@@ -1,12 +1,15 @@
 /** @jest-environment jsdom */
 import type { ReactNode } from 'react';
 
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EStrk20ErrorCode } from '@onekeyhq/shared/types/starknetPrivacy';
-import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
+import {
+  EDecodedTxActionType,
+  EDecodedTxStatus,
+} from '@onekeyhq/shared/types/tx';
 
 import { StarknetPrivateHistory } from './StarknetPrivateHistory';
 
@@ -47,9 +50,21 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('../hooks/useStarknetPrivateHistory', () => ({
   useStarknetPrivateHistory: () => mockHistory,
 }));
+let mockFxReady = true;
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [{ currencyInfo: { id: 'eur' } }],
+  useCurrencyPersistAtom: () => [
+    {
+      currencyMap: mockFxReady
+        ? { usd: { value: '1' }, eur: { value: '0.8' } }
+        : {},
+    },
+  ],
+}));
+const mockPush = jest.fn();
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ push: jest.fn() }),
+  default: () => ({ push: mockPush }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => true,
@@ -72,6 +87,7 @@ jest.mock(
     NativeHistoryList: ({
       ListHeaderComponent,
       ListEmptyComponent,
+      onPressHistory,
       ListFooterComponent,
       data,
     }: {
@@ -79,13 +95,23 @@ jest.mock(
       ListEmptyComponent?: ReactNode;
       ListFooterComponent?: ReactNode;
       data: IAccountHistoryTx[];
+      onPressHistory: (row: IAccountHistoryTx) => void;
     }) => (
       <div>
         {ListHeaderComponent}
         {ListFooterComponent}
         {data.length ? (
-          <span data-testid="history-rows">{data.length}</span>
+          <button
+            type="button"
+            data-testid="history-rows"
+            onClick={() => onPressHistory(data[0])}
+          >
+            {data.length}
+          </button>
         ) : null}
+        <span data-testid="history-price">
+          {data[0]?.decodedTx.actions[0]?.assetTransfer?.sends[0]?.price}
+        </span>
         {data.length === 0 && ListEmptyComponent === undefined ? (
           <span>No transactions</span>
         ) : null}
@@ -140,7 +166,7 @@ it('does not show a password action or an empty result while private history is 
   expect(ui.queryByTestId('history-error')).toBeNull();
 });
 
-it('renders private transactions after verification without the locked hint', () => {
+it('renders unlocked private transactions in the selected fiat currency', () => {
   mockHistory.errorKey = undefined;
   mockHistory.errorCode = undefined;
   mockHistory.isEnabled = true;
@@ -148,12 +174,34 @@ it('renders private transactions after verification without the locked hint', ()
     {
       id: '0x123',
       isLocalCreated: false,
+      fiatCurrency: 'usd',
       decodedTx: {
         txid: '0x123',
         owner: '0x1',
         signer: '0x1',
         nonce: 0,
-        actions: [],
+        actions: [
+          {
+            type: EDecodedTxActionType.ASSET_TRANSFER,
+            assetTransfer: {
+              from: '0x1',
+              to: '0x2',
+              sends: [
+                {
+                  from: '0x1',
+                  to: '0x2',
+                  amount: '2',
+                  icon: '',
+                  name: props.tokenInfo.name,
+                  symbol: props.tokenInfo.symbol,
+                  tokenIdOnNetwork: props.tokenInfo.address,
+                  price: '0.25',
+                },
+              ],
+              receives: [],
+            },
+          },
+        ],
         extraInfo: null,
         status: EDecodedTxStatus.Confirmed,
         accountId: props.accountId,
@@ -163,6 +211,13 @@ it('renders private transactions after verification without the locked hint', ()
   ];
   const ui = render(<StarknetPrivateHistory {...props} />);
   expect(ui.getByTestId('history-rows').textContent).toBe('1');
+  expect(ui.getByTestId('history-price').textContent).toBe('0.2');
+  mockFxReady = false;
+  ui.rerender(<StarknetPrivateHistory {...props} />);
+  expect(ui.getByTestId('history-price').textContent).toBe('');
+  fireEvent.click(ui.getByTestId('history-rows'));
+  mockFxReady = true;
+  expect(mockPush.mock.lastCall?.[1].historyTx).toBe(mockHistory.txs[0]);
   expect(ui.queryByTestId('starknet-private-history-locked')).toBeNull();
 });
 

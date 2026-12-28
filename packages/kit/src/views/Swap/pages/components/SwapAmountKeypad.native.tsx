@@ -19,10 +19,13 @@ import Animated, {
 } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
-import { YStack } from '@onekeyhq/components';
+import { XStack, YStack, getIsTabletWindow } from '@onekeyhq/components';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
+  AMOUNT_KEYPAD_BOTTOM_ROOM,
+  AMOUNT_KEYPAD_MIN_ROW_HEIGHT,
+  AMOUNT_KEYPAD_RAISED_EDGE,
   AMOUNT_KEYPAD_SLOT_ROOM,
   AmountKeypad,
   AmountKeypadPanel,
@@ -38,10 +41,16 @@ import {
   useSwapAmountKeypadSelector,
   useSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
+import {
+  SWAP_TWO_PANE_GAP,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from './SwapTwoPane';
 
 import type { ISwapAmountKeypadProps } from './SwapAmountKeypad';
-import type { KeyboardEvent } from 'react-native';
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 
+const dismissKeyboard = () => Keyboard.dismiss();
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
 // As the system keyboard: a quick ease-out up, a little quicker down
 const RISE_MS = 250;
@@ -49,7 +58,9 @@ const FALL_MS = 200;
 const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 const QUICK_STAGES = [25, 50, 75, 100] as const;
 // The window's home indicator room: the keypad sits on the window's edge,
-// whatever page or sheet it serves
+// whatever page or sheet it serves. Keyboard events don't change it: the pay
+// amount turns iPadOS's shortcut bar off, but with a hardware keyboard iPadOS
+// can still report the height of one left over from another field.
 const WINDOW_BOTTOM_INSET = initialWindowMetrics?.insets.bottom ?? 0;
 const NO_WINDOW_OFFSET = { x: 0, y: 0 };
 // Android mounts the overlay outside the app's root view, where no gesture
@@ -67,33 +78,6 @@ const styles = StyleSheet.create({
   },
 });
 
-// iPadOS keeps its shortcut bar up for the focused pay amount even with the
-// system keyboard swapped out (79pt on an 11-inch iPad), over the keys' last
-// row; the keys sit above it instead. Only a bar-sized height counts, and the
-// reported position doesn't: on rotation iPadOS briefly reports a full
-// keyboard (which must not lift the keys) and can leave the bar's last
-// position off screen while it still shows.
-const SHORTCUT_BAR_MAX = 120;
-function useIpadShortcutBarCover() {
-  const [cover, setCover] = useState(0);
-  useEffect(() => {
-    if (!platformEnv.isNativeIOSPad) return undefined;
-    const read = (height: number | undefined) => {
-      if (height && height > 0 && height <= SHORTCUT_BAR_MAX) setCover(height);
-    };
-    if (Keyboard.isVisible()) read(Keyboard.metrics()?.height);
-    const onFrame = (event: KeyboardEvent) =>
-      read(event.endCoordinates?.height);
-    const subscriptions = [
-      Keyboard.addListener('keyboardDidShow', onFrame),
-      Keyboard.addListener('keyboardDidChangeFrame', onFrame),
-      Keyboard.addListener('keyboardDidHide', () => setCover(0)),
-    ];
-    return () => subscriptions.forEach((subscription) => subscription.remove());
-  }, []);
-  return cover;
-}
-
 function KeypadGestureRoot({ children }: { children: ReactNode }) {
   if (!platformEnv.isNativeAndroid) return children;
   return (
@@ -107,14 +91,16 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   maxDecimals?: number;
   tokenSymbol?: string;
   rowHeight: number;
+  coversAction: boolean;
   slotAction: ReactNode;
-  bottomInset: number;
   pane?: { x: number; width: number };
+  slotPane?: ISwapFormPane;
 };
 
 function SwapAmountKeypadPanel({
   visible,
   value,
+  editor,
   onChange,
   maxDecimals,
   onReject,
@@ -123,9 +109,10 @@ function SwapAmountKeypadPanel({
   onSelectStage,
   tokenSymbol,
   rowHeight,
+  coversAction,
   slotAction,
-  bottomInset,
   pane,
+  slotPane,
 }: ISwapAmountKeypadPanelProps) {
   const reduceMotion = useReducedMotion();
   const panelHeight = useSharedValue(0);
@@ -135,8 +122,11 @@ function SwapAmountKeypadPanel({
     if (reduceMotion) duration = 0;
     progress.value = withTiming(visible ? 1 : 0, { duration, easing: EASE });
   }, [progress, reduceMotion, visible]);
-  // Slides on transform, so nothing under it moves; off screen until measured
+  // Slides on transform, so nothing under it moves; off screen until measured.
+  // Lowered, it isn't drawn either: it sits right past the window's edge, and
+  // an iPad turning moves that edge a frame before the panel
   const panelStyle = useAnimatedStyle(() => ({
+    opacity: progress.value > 0 ? 1 : 0,
     transform: [
       {
         translateY: (1 - progress.value) * (panelHeight.value || 1000),
@@ -187,14 +177,25 @@ function SwapAmountKeypadPanel({
           ]}
         >
           <KeypadGestureRoot>
-            <YStack bg="$bgApp" pb={bottomInset}>
+            <YStack
+              bg="$bgApp"
+              {...AMOUNT_KEYPAD_RAISED_EDGE}
+              pb={WINDOW_BOTTOM_INSET}
+            >
               {/* The quick amounts stay while the page's button is in view
-                above the keys, and give way to a copy of it where the keys
-                would cover it */}
+                  above the keys, and give way to a copy of it where the keys
+                  would cover it. There the slot is as tall as that button from
+                  the start, or the keypad's edge would jump as it comes in */}
               <AmountKeypadPanel
-                compact
+                compact={!coversAction}
                 showAction={Boolean(slotAction)}
-                action={<YStack px="$5">{slotAction}</YStack>}
+                action={
+                  // Laid out like the page's own row, to end where the form does
+                  <XStack px="$5" columnGap={SWAP_TWO_PANE_GAP}>
+                    <SwapTwoPaneForm>{slotAction}</SwapTwoPaneForm>
+                    {slotPane ? <SwapTwoPaneSide pane={slotPane} /> : null}
+                  </XStack>
+                }
                 shortcuts={QUICK_STAGES.map((stage) => (
                   <AmountKeypadShortcut
                     key={stage}
@@ -211,6 +212,7 @@ function SwapAmountKeypadPanel({
                   testID={SwapTestIDs.amountKeypad}
                   size={rowHeight}
                   value={value}
+                  editor={editor}
                   onChange={onChange}
                   maxDecimals={maxDecimals}
                   onReject={onReject}
@@ -231,8 +233,8 @@ function SwapAmountKeypadPanel({
 // Swap's pay amount keypad, in place of the system keyboard: mounted from
 // the app's root overlay host, so it covers the tab bar as the system
 // keyboard does, and slid up while the amount holds the focus. Its rows are
-// 64pt while the page's button stays clear of them, shortened (down to 48pt)
-// as they would cover it; where even that isn't enough (short phones), the
+// 64pt while the page's button stays clear of them, shortened (down to 48pt,
+// or 40pt on a tablet) as they would cover it; where even that isn't enough (short phones), the
 // quick amounts give way to a copy of the button, as on the send page.
 // Rendered in the page itself is only a hidden overlay, whose native host
 // reports how far a native sheet around the page sits from the window's
@@ -241,6 +243,7 @@ export function SwapAmountKeypad({
   visible,
   token,
   value,
+  editor,
   onChange,
   onReject,
   disabled,
@@ -251,10 +254,8 @@ export function SwapAmountKeypad({
   const handleRef = useRef<IImperativeOverlayMountHandle | undefined>(
     undefined,
   );
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const fit = useSwapAmountKeypadSelector(store, (state) => state);
-  const shortcutBarCover = useIpadShortcutBarCover();
-  const bottomInset = Math.max(WINDOW_BOTTOM_INSET, shortcutBarCover);
 
   useEffect(() => {
     const handle = mountImperativeOverlay({ target: 'global', node: null });
@@ -280,7 +281,12 @@ export function SwapAmountKeypad({
     actionBottom: fit.actionBottom,
     windowOffsetY: windowOffset.y,
     slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
-    bottomInset,
+    bottomInset: WINDOW_BOTTOM_INSET + AMOUNT_KEYPAD_BOTTOM_ROOM,
+    // A tablet's keys span its wide window, so its rows may get shorter
+    // before the page's button has to move over them
+    minRowHeight: getIsTabletWindow(width)
+      ? AMOUNT_KEYPAD_MIN_ROW_HEIGHT
+      : undefined,
   });
   const giveWay = coversAction && fit.slotWanted && Boolean(fit.slotAction);
   const slotActive = visible && giveWay;
@@ -293,11 +299,12 @@ export function SwapAmountKeypad({
     if (visible) store?.measureAction();
   }, [store, visible]);
 
+  const dismiss = editor?.blur ?? dismissKeyboard;
   // Touches on the page put the keypad away only while it's up
   useEffect(() => {
-    store?.setRaised(visible);
+    store?.setRaised(visible, dismiss);
     return () => store?.setRaised(false);
-  }, [store, visible]);
+  }, [dismiss, store, visible]);
 
   // Android back puts the keys away before it leaves the page, as it does
   // the system keyboard (which isn't up to take it)
@@ -306,20 +313,18 @@ export function SwapAmountKeypad({
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        Keyboard.dismiss();
+        dismiss();
         return true;
       },
     );
     return () => subscription.remove();
-  }, [visible]);
+  }, [dismiss, visible]);
 
-  const maxDecimals = getSwapDisplayDecimals(
-    token?.decimals,
-    token?.balanceMultiplier,
-  );
+  const maxDecimals =
+    getSwapDisplayDecimals(token?.decimals, token?.balanceMultiplier) ?? 6;
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
-  const { paneX, paneWidth } = fit;
+  const { paneX, paneWidth, slotPane } = fit;
   // Asked again as the keypad rises and as the page's column moves (an iPad
   // turning), so the offset matches the sheet as it is now
   useEffect(() => {
@@ -331,6 +336,7 @@ export function SwapAmountKeypad({
       <SwapAmountKeypadPanel
         visible={visible}
         value={value}
+        editor={editor}
         onChange={onChange}
         maxDecimals={maxDecimals}
         onReject={onReject}
@@ -339,14 +345,16 @@ export function SwapAmountKeypad({
         onSelectStage={onSelectStage}
         tokenSymbol={tokenSymbol}
         rowHeight={rowHeight}
+        coversAction={coversAction}
         slotAction={slotAction}
-        bottomInset={bottomInset}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
+        slotPane={slotPane}
       />,
     );
   }, [
-    bottomInset,
+    coversAction,
     disabled,
+    editor,
     maxDecimals,
     onChange,
     onReject,
@@ -355,6 +363,7 @@ export function SwapAmountKeypad({
     paneWindowX,
     rowHeight,
     slotAction,
+    slotPane,
     stagesDisabled,
     tokenSymbol,
     value,

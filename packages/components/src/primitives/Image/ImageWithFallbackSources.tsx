@@ -1,5 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 
+import noop from 'lodash/noop';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { ImageV2 } from './ImageV2';
 
 import type { IImageV2Props } from './type';
@@ -10,6 +14,9 @@ export type IImageWithFallbackSourcesProps = Omit<
 > & {
   sources: string[];
 };
+
+// Removing a mounted callback sends null to Nitro 0.37.0 on Android.
+const idleOnLoad = platformEnv.isNativeAndroid ? noop : undefined;
 
 export function ImageWithFallbackSources({
   sources,
@@ -77,7 +84,7 @@ export function ImageWithFallbackSources({
       src={currentSrc}
       fallback={fallback}
       onError={handleError}
-      onLoad={failedSource ? handleLoad : onLoad}
+      onLoad={failedSource ? handleLoad : (onLoad ?? idleOnLoad)}
     />
   );
 }

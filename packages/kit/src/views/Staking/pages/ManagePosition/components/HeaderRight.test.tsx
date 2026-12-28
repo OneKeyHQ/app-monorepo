@@ -21,7 +21,13 @@ jest.mock('@onekeyhq/components/src/actions/Tooltip', () => ({
   Tooltip: () => null,
 }));
 jest.mock('@onekeyhq/components', () => ({
-  XStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  XStack: ({
+    children,
+    enterStyle,
+  }: {
+    children?: ReactNode;
+    enterStyle?: { opacity: number };
+  }) => <div data-enter-opacity={enterStyle?.opacity}>{children}</div>,
   IconButton: ({
     icon,
     disabled,
@@ -128,6 +134,36 @@ describe('manage header controls', () => {
 describe('history clock (EARN-22, MANAGE-04)', () => {
   beforeEach(() => {
     mockPendingCount = 0;
+  });
+
+  it('keeps the desktop picker clock visible through a protocol remount', () => {
+    const openNext = jest.fn();
+    const { rerender } = render(
+      <HeaderRightView
+        key="loading"
+        {...LOADING_HEADER_CONTROLS}
+        historyIconOnly
+        isDesktopOfferPicker
+      />,
+    );
+    const clock = () => screen.getByRole('button');
+    expect(clock().closest('[data-enter-opacity="0"]')).toBeNull();
+    expect(clock().getAttribute('aria-disabled')).toBe('true');
+    rerender(
+      <HeaderRightView
+        key="next"
+        {...viewProps}
+        showHistory
+        onHistory={openNext}
+        historyIconOnly
+        isDesktopOfferPicker
+      />,
+    );
+    expect(clock().closest('[data-enter-opacity="0"]')).toBeNull();
+    fireEvent.click(clock());
+    expect(openNext).toHaveBeenCalledTimes(1);
+    rerender(<HeaderRightView {...viewProps} showHistory historyIconOnly />);
+    expect(clock().closest('[data-enter-opacity="0"]')).toBeTruthy();
   });
 
   it("keeps the Earn window's clock when transactions are pending", () => {

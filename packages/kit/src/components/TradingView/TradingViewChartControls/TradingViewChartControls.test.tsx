@@ -6,6 +6,8 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { TradingViewNativeMultiChartLayoutSelect } from '../TradingViewNative/multiChart/TradingViewNativeMultiChartLayoutSelect';
+
 import {
   TradingViewChartControls,
   TradingViewChartModeSelect,
@@ -47,18 +49,32 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => ({
   Icon: () => null,
   IconButton: ({
+    hotKey,
+    hoverStyle,
+    iconSize,
     onPress,
     testID,
     title,
   }: {
+    hotKey?: boolean;
+    hoverStyle?: { bg?: string };
+    iconSize?: string;
     onPress?: () => void;
     testID?: string;
     title?: string;
   }) => (
-    <button data-testid={testID} onClick={onPress} type="button">
+    <button
+      data-testid={testID}
+      data-hot-key={hotKey}
+      data-hover-bg={hoverStyle?.bg}
+      data-icon-size={iconSize}
+      onClick={onPress}
+      type="button"
+    >
       {title}
     </button>
   ),
+  Popover: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
   ScrollView: ({
     children,
     testID,
@@ -114,6 +130,7 @@ jest.mock('@onekeyhq/components', () => ({
     minHeight,
     mr,
     pb,
+    pr,
     pt,
     py,
     testID,
@@ -129,6 +146,7 @@ jest.mock('@onekeyhq/components', () => ({
     minHeight?: number;
     mr?: number;
     pb?: string;
+    pr?: string;
     pt?: string;
     py?: string;
     testID?: string;
@@ -144,6 +162,7 @@ jest.mock('@onekeyhq/components', () => ({
       data-justify-content={justifyContent}
       data-min-height={minHeight}
       data-pb={pb}
+      data-pr={pr}
       data-pt={pt}
       data-py={py}
       data-testid={testID}
@@ -523,7 +542,7 @@ describe('TradingView chart controls', () => {
       });
     };
 
-    // A tablet split-view pane leaves room beside the trailing tools.
+    // A tablet column leaves room beside the trailing tools.
     layoutIntervalArea(480);
     expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -898,6 +917,54 @@ describe('view actions in a host header', () => {
         .contains(screen.getByTestId('trading-view-chart-switch-trigger')),
     ).toBe(true);
     expect(countSeparators()).toBe(0);
+  });
+
+  it('matches the header actions and leaves room outside the trailing switch hover background', () => {
+    const controls = (
+      <TradingViewChartControls
+        {...DESKTOP_PROPS}
+        trailingControl={
+          <TradingViewNativeMultiChartLayoutSelect
+            preset="1"
+            sync={{
+              symbol: false,
+              interval: false,
+              crosshair: false,
+              time: false,
+              dateRange: false,
+            }}
+            onChange={jest.fn()}
+            onSyncChange={jest.fn()}
+          />
+        }
+      />
+    );
+    const { rerender } = render(controls);
+    const rightInset = () =>
+      screen.getByTestId('trading-view-chart-controls').getAttribute('data-pr');
+    const switchPadding = () =>
+      screen
+        .getByTestId('trading-view-chart-switch-trigger')
+        .getAttribute('data-pr');
+    expect(rightInset()).toBe('$4');
+    expect(switchPadding()).toBe('$3');
+    rerender(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        {controls}
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(rightInset()).toBe('$1.5');
+    expect(switchPadding()).toBe('$1.5');
+    const expand = screen.getByTestId('trading-view-native-fullscreen-toggle');
+    const layout = screen.getByTestId(
+      'trading-view-multi-chart-layout-trigger',
+    );
+    expect(layout.tagName).toBe('BUTTON');
+    expect(layout.dataset.hotKey).toBe('true');
+    expect(layout.dataset.iconSize).toBe(expand.dataset.iconSize);
+    expect(layout.dataset.hoverBg).toBe(expand.dataset.hoverBg);
   });
 
   it('still expands from the header', () => {

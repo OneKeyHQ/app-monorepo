@@ -49,6 +49,7 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
 
 import {
   PerpFloatingChartButton,
@@ -68,7 +69,7 @@ const renderNoHeaderActions = () => null;
 export function PerpCandles({
   chartMode,
   collapseChartExpandSignal,
-  isVisible = true,
+  isVisible: isVisibleInPage = true,
   onTouchScroll,
   onInteractionOverlayOpenChange,
   nativeChartGrowsWithSubIndicators,
@@ -82,6 +83,7 @@ export function PerpCandles({
   onTouchScroll?: (deltaY: number) => void;
   onInteractionOverlayOpenChange?: (isOpen: boolean) => void;
 }) {
+  const isVisible = useContext(PerpTabInFrontContext) && isVisibleInPage;
   const intl = useIntl();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [currentAccount] = usePerpsActiveAccountAtom();
@@ -447,7 +449,8 @@ export function PerpCandles({
             {showDepthChart ? (
               <XStack
                 h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
-                px={isDesktopLayout ? '$4' : '$2'}
+                pl="$4"
+                pr={renderHeaderActions ? '$1.5' : '$4'}
                 flexShrink={0}
                 alignItems="center"
                 justifyContent="flex-end"
@@ -456,6 +459,7 @@ export function PerpCandles({
               >
                 <TradingViewChartModeSelect
                   chartMode={savedChartMode}
+                  isAtRightEdge={Boolean(renderHeaderActions)}
                   onChartSwitch={handleChartSwitch}
                 />
                 {renderHeaderActions

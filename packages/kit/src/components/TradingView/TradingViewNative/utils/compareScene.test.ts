@@ -605,6 +605,54 @@ describe('TradingViewNative compare scene', () => {
     expect(value.y).toBe(tag.y);
   });
 
+  it.each([
+    // At the height of the symbol's label, and a little above it.
+    { price: 120, last: 12, plain: 0, gap: -20 },
+    { price: 121, last: 12, plain: 10.75, gap: 20 },
+    // Right over the main series' label, with no room between the two.
+    { price: 117, last: 11.6, plain: 1.5, gap: 41.5 },
+  ])(
+    'keeps a label off a line that reserves its price at $price',
+    ({ price, last, plain, gap }) => {
+      // How far below the line's price on the axis the symbol's label is.
+      const gapOf = (reservesPriceLabel: boolean) => {
+        const { commands } = buildScene({
+          chartComponents: [
+            {
+              id: 'line',
+              type: 'referenceLine',
+              props: {
+                anchor: { type: 'price', price },
+                color: '#ff0000',
+                interactive: true,
+                reservesPriceLabel,
+                style: 'dashed',
+                title: '',
+              },
+            },
+          ],
+          compareSeries: [compareSeries({ values: [10, 13, 10, last] })],
+          mainSeriesLabel: 'MAIN',
+          // The main series ends 15% up.
+          points: buildPoints([100, 130, 100, 115]),
+        });
+        const line = commands.find(
+          (command) =>
+            command.kind === 'rect' &&
+            command.customPaintId ===
+              'chart.component.referenceLine.line.label',
+        );
+        // The symbol's name stays beside its value.
+        const [value, name] = labelRects(commands, 'eth');
+        expect(name.y).toBe(value.y);
+        return line?.kind === 'rect' ? value.y - line.y : undefined;
+      };
+      expect(gapOf(true)).toBe(gap);
+      // Any other line's price stays as it was.
+      expect(gapOf(false)).toBe(plain);
+    },
+  );
+
   it('stacks a name above the main one where the chart ends below it', () => {
     // Both series end at the low of their scales, at the chart's bottom.
     const options = {

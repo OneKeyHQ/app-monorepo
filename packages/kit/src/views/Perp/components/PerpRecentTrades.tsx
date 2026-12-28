@@ -1,4 +1,4 @@
-import { type ReactNode, memo, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -307,6 +307,8 @@ function RecentTradesList({
   coin,
   szDecimals,
   inline,
+  pagerPage,
+  scrollEnabled,
   active,
   visible,
   loadingMinHeight,
@@ -314,6 +316,8 @@ function RecentTradesList({
   coin: string;
   szDecimals?: number;
   inline: boolean;
+  pagerPage: boolean;
+  scrollEnabled: boolean;
   active: boolean;
   visible: boolean;
   loadingMinHeight?: number;
@@ -337,9 +341,51 @@ function RecentTradesList({
       );
     }, 0);
   }, [trades, szDecimals, visible]);
-  if (!visible) return null;
+  const useNativePagerList = pagerPage && RECENT_TRADES_NATIVE_ROWS_SUPPORTED;
+  if (!visible && !useNativePagerList) return null;
   const hasStatus = isError || isDisconnected;
   const showInitialLoading = trades.length === 0 && (isLoading || hasStatus);
+  const headerLine = (
+    <TradeLine
+      inline={inline || useNativePagerList}
+      price={intl.formatMessage({ id: ETranslations.perp_orderbook_price })}
+      size={intl.formatMessage({ id: ETranslations.perp_orderbook_size })}
+      sizeSymbol={parseDexCoin(coin).displayName}
+      time={intl.formatMessage({ id: ETranslations.global_time })}
+    />
+  );
+  if (useNativePagerList) {
+    const showPreviewOrLoading = !visible || showInitialLoading;
+    const emptyView = (
+      <YStack
+        minHeight={loadingMinHeight || 160}
+        px="$4"
+        py="$10"
+        gap="$2"
+        alignItems="center"
+        justifyContent="center"
+      >
+        {showPreviewOrLoading ? (
+          <Spinner />
+        ) : (
+          <SizableText size="$bodySm" color="$textSubdued">
+            {intl.formatMessage({ id: ETranslations.global_no_data })}
+          </SizableText>
+        )}
+      </YStack>
+    );
+    return (
+      <RecentTradesNativeRows
+        trades={visible ? trades : []}
+        priceDecimals={visible ? priceDecimals : 0}
+        szDecimals={szDecimals}
+        scrollEnabled={scrollEnabled}
+        listHeader={headerLine}
+        listEmpty={emptyView}
+        testID="perp-recent-trades"
+      />
+    );
+  }
   const inlineMinHeight =
     showInitialLoading && loadingMinHeight ? loadingMinHeight : '$20';
   const renderReactRows = () =>
@@ -352,20 +398,8 @@ function RecentTradesList({
         szDecimals={szDecimals}
       />
     ));
-  let inlineRows: ReactNode = null;
-  if (inline) {
-    inlineRows = RECENT_TRADES_NATIVE_ROWS_SUPPORTED ? (
-      <RecentTradesNativeRows
-        trades={trades}
-        priceDecimals={priceDecimals}
-        szDecimals={szDecimals}
-      />
-    ) : (
-      renderReactRows()
-    );
-  }
   const listContent = inline ? (
-    inlineRows
+    renderReactRows()
   ) : (
     <ScrollView
       testID="perp-recent-trades-scroll"
@@ -383,13 +417,7 @@ function RecentTradesList({
       testID="perp-recent-trades"
       aria-busy={active && showInitialLoading}
     >
-      <TradeLine
-        inline={inline}
-        price={intl.formatMessage({ id: ETranslations.perp_orderbook_price })}
-        size={intl.formatMessage({ id: ETranslations.perp_orderbook_size })}
-        sizeSymbol={parseDexCoin(coin).displayName}
-        time={intl.formatMessage({ id: ETranslations.global_time })}
-      />
+      {headerLine}
 
       {trades.length > 0 ? (
         listContent
@@ -419,11 +447,15 @@ export const useRecentTradesForeground = usePerpMarketForeground;
 
 export function PerpRecentTrades({
   inline = false,
+  pagerPage = false,
+  scrollEnabled = true,
   active = true,
   visible = true,
   loadingMinHeight,
 }: {
   inline?: boolean;
+  pagerPage?: boolean;
+  scrollEnabled?: boolean;
   active?: boolean;
   visible?: boolean;
   loadingMinHeight?: number;
@@ -436,6 +468,8 @@ export function PerpRecentTrades({
       coin={instrument.coin}
       szDecimals={instrument.universe?.szDecimals}
       inline={inline}
+      pagerPage={pagerPage}
+      scrollEnabled={scrollEnabled}
       active={active && foreground}
       visible={visible}
       loadingMinHeight={loadingMinHeight}

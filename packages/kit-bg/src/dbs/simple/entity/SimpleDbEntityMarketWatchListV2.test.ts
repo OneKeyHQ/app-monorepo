@@ -4,6 +4,7 @@ import type { IMarketWatchListDataV2 } from '@onekeyhq/shared/types/market';
 import { SimpleDbEntityMarketWatchListV2 } from './SimpleDbEntityMarketWatchListV2';
 
 let mockStored: Record<string, IMarketWatchListDataV2> = {};
+let mockReadCounts: Record<string, number> = {};
 let mockFailKey: string | undefined;
 let mockSkippedKey: string | undefined;
 const mockWriteError = new OneKeyLocalError('write failed');
@@ -11,6 +12,8 @@ jest.mock('../base/SimpleDbEntityBase', () => ({
   SimpleDbEntityBase: class {
     entityName!: string;
     async getRawData() {
+      mockReadCounts[this.entityName] =
+        (mockReadCounts[this.entityName] ?? 0) + 1;
       return mockStored[this.entityName];
     }
     async setRawData(
@@ -62,6 +65,7 @@ const legacy = {
 };
 beforeEach(() => {
   mockStored = {};
+  mockReadCounts = {};
   mockFailKey = undefined;
   mockSkippedKey = undefined;
 });
@@ -196,3 +200,12 @@ it.each(['marketListingWatchList', 'marketWatchListV2'])(
     ).toEqual([legacy, asset, stock]);
   },
 );
+
+it('does not re-read legacy storage when missing key returns undefined', async () => {
+  const db = new SimpleDbEntityMarketWatchListV2();
+  expect((await db.getMarketWatchListV2()).data).toEqual([]);
+  expect(mockReadCounts).toEqual({
+    marketWatchListV2: 1,
+    marketListingWatchList: 1,
+  });
+});

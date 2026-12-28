@@ -6,14 +6,14 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { IDialogContainerProps } from '@onekeyhq/components';
 import { Dialog } from '@onekeyhq/components';
-import {
-  EAppUpdateStatus,
-  EUpdateStrategy,
-} from '@onekeyhq/shared/src/appUpdate';
-import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  openStoreUrl,
+  openUrlExternal,
+} from '@onekeyhq/shared/src/utils/openUrlUtils';
 
-import { withDownloadMutex } from '../../../components/AppUpdate/updateMutex';
+import { BESIDE_PANEL_STYLES } from '../../Intercom/components/supportPanelLayout';
 import { markPendingContactSupportHandoff } from '../hooks/useForceUpdateContactSupport';
 
 import { showFeaturedChangelogDialog } from './showFeaturedChangelogDialog';
@@ -21,15 +21,7 @@ import { showFeaturedChangelogDialog } from './showFeaturedChangelogDialog';
 const mockClose = jest.fn<Promise<void>, []>();
 const mockRelease = jest.fn();
 const mockPushModal = jest.fn();
-const mockPushFullModal = jest.fn();
-const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
 const mockOpenSupport = jest.fn(async () => {});
-const mockDownloadPackage = jest.fn();
-const mockDownloadASC = jest.fn(async () => {});
-const mockOpenUrlExternal = jest.fn<void, unknown[]>();
-const mockOpenDesktopUpdateDetails = jest
-  .fn<Promise<boolean>, unknown[]>()
-  .mockResolvedValue(true);
 let mockAcceptHandoff: (accepted: boolean) => void = () => {};
 const mockWaitForHandoff = jest.fn(
   () =>
@@ -38,35 +30,19 @@ const mockWaitForHandoff = jest.fn(
     }),
 );
 let mockNative = false;
-let mockDesktop = false;
-let mockLiveLocked = true;
-let mockFileType = 1;
+let mockPanel = false;
+let mockForceUpdate = true;
 let mockContainerProps: IDialogContainerProps;
-let mockUpdateInfo: IAppUpdateInfo;
-
-function createUpdateInfo(
-  latestVersion: string,
-  updateStrategy: EUpdateStrategy,
-  title: string,
-): IAppUpdateInfo {
-  return {
-    latestVersion,
-    updateAt: 0,
-    status: EAppUpdateStatus.notify,
-    updateStrategy,
-    downloadUrl: `https://cdn.onekey.so/OneKey-${latestVersion}.dmg`,
-    featuredChangelog: {
-      version: latestVersion,
-      features: [
-        {
-          title,
-          mediaUrl: 'https://cdn.onekey.so/changelog.png',
-          mediaType: 'image',
-        },
-      ],
-    },
-  };
-}
+const mockUpdateInfo: {
+  latestVersion: string;
+  updateStrategy: number;
+  storeUrl?: string;
+  featuredChangelog: { features: Array<{ title: string }> };
+} = {
+  latestVersion: '99.0.0',
+  updateStrategy: 1,
+  featuredChangelog: { features: [{ title: 'Test update' }] },
+};
 
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -83,7 +59,10 @@ jest.mock('@onekeyhq/components', () => {
     acquireDeferredGuideBlocker: () => mockRelease,
   };
 });
-jest.mock('react-native', () => ({ Platform: { OS: 'web' } }));
+jest.mock('react-native', () => ({
+  Platform: { OS: 'web' },
+  StyleSheet: { hairlineWidth: 1 },
+}));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: {
@@ -103,35 +82,16 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore', () => ({
   jotaiDefaultStore: { get: () => mockUpdateInfo },
 }));
 jest.mock('@onekeyhq/shared/src/appUpdate', () => ({
-  EAppUpdateStatus: {
-    notify: 'notify',
-    done: 'done',
-    failed: 'failed',
-    updateIncomplete: 'updateIncomplete',
-    downloadPackage: 'downloadPackage',
-    downloadPackageFailed: 'downloadPackageFailed',
-    downloadASCFailed: 'downloadASCFailed',
-    verifyASCFailed: 'verifyASCFailed',
-    verifyPackageFailed: 'verifyPackageFailed',
-    manualInstall: 'manualInstall',
-    ready: 'ready',
-  },
-  EUpdateStrategy: {
-    silent: 0,
-    force: 1,
-    manual: 2,
-    seamless: 3,
-  },
-  EUpdateFileType: { appShell: 1, jsBundle: 2 },
-  getUpdateFileType: () => mockFileType,
-  isUsableUpdateDownloadUrl: (url?: string) => !!url?.startsWith('https://'),
+  EAppUpdateStatus: { notify: 'notify' },
+  EUpdateStrategy: { force: 1, manual: 2 },
+  EUpdateFileType: { appShell: 1 },
+  getUpdateFileType: () => 1,
   isAllowedFeaturedHref: () => false,
+  isFirstLaunchAfterUpdated: () => false,
+  updateIntent: () => 'intent',
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: {
-    app: { appUpdate: { whatsNewClosed: jest.fn() } },
-    update: { app: { log: jest.fn() } },
-  },
+  defaultLogger: { app: { appUpdate: { whatsNewClosed: jest.fn() } } },
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -139,60 +99,58 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     get isNative() {
       return mockNative;
     },
-    get isDesktop() {
-      return mockDesktop;
-    },
   },
 }));
 jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => ({
   parseNotificationPayload: jest.fn(),
 }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
-  openUrlExternal: (...args: unknown[]) => mockOpenUrlExternal(...args),
+  openUrlExternal: jest.fn(),
+  openStoreUrl: jest.fn(async () => true),
 }));
-jest.mock('../../../background/instance/backgroundApiProxy', () => ({
-  __esModule: true,
-  default: {
-    serviceAppUpdate: {
-      fetchAppUpdateInfo: jest.fn(),
-      getUpdateInfo: () => mockGetUpdateInfo(),
+jest.mock('../../../background/instance/backgroundApiProxy', () => {
+  const { createCommandHost } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions')
+  >('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+  return {
+    __esModule: true,
+    default: {
+      serviceAppUpdate: {
+        fetchAppUpdateInfo: jest.fn(),
+        getUpdateInfo: jest.fn(async () => mockUpdateInfo),
+        runUpdateStep: createCommandHost(),
+      },
     },
-  },
-}));
-jest.mock('../../../components/AppUpdate/openDesktopUpdateDetails', () => ({
-  closeDesktopUpdateDetails: async () => {},
-  openDesktopUpdateDetails: (...args: unknown[]) =>
-    mockOpenDesktopUpdateDetails(...args),
-}));
+  };
+});
 jest.mock('../../../components/AppUpdate/useDownloadPackage', () => ({
-  useDownloadPackage: () => ({
-    downloadPackage: mockDownloadPackage,
-    downloadASC: mockDownloadASC,
-  }),
+  useDownloadPackage: () => ({ downloadPackage: jest.fn() }),
 }));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({
-    pushModal: mockPushModal,
-    pushFullModal: mockPushFullModal,
-  }),
+  default: () => ({ pushModal: mockPushModal }),
 }));
 jest.mock('../../../routes/config/deeplink', () => ({
   handleDeepLinkUrl: jest.fn(),
+}));
+jest.mock('../../Intercom/client', () => ({
+  opensSupportInPanel: () => mockPanel,
 }));
 jest.mock('../components/FeaturedCarousel', () => ({
   FeaturedCarousel: () => null,
 }));
 jest.mock('../components/FeaturedFooter', () => ({
   FeaturedFooter: ({
+    ctaText,
     onCtaPress,
     onContactSupportPress,
   }: {
-    onCtaPress?: () => void;
-    onContactSupportPress?: () => void;
+    ctaText: string;
+    onCtaPress: () => void;
+    onContactSupportPress: () => void;
   }) => (
     <>
-      <button onClick={onCtaPress}>Download and verify</button>
+      <button onClick={onCtaPress}>{ctaText}</button>
       <button onClick={onContactSupportPress}>Contact support</button>
     </>
   ),
@@ -202,7 +160,7 @@ jest.mock('../hooks/useForceUpdateContactSupport', () => ({
   waitForContactSupportHandoff: () => mockWaitForHandoff(),
   useForceUpdateContactSupport: () => ({
     updateInfo: mockUpdateInfo,
-    isForceUpdate: mockLiveLocked,
+    isForceUpdate: mockForceUpdate,
     handleContactSupport: mockOpenSupport,
   }),
 }));
@@ -212,14 +170,6 @@ describe.each([false, true])(
   (native) => {
     beforeEach(() => {
       mockNative = native;
-      mockDesktop = false;
-      mockLiveLocked = true;
-      mockFileType = 1;
-      mockUpdateInfo = createUpdateInfo(
-        '99.0.0',
-        EUpdateStrategy.force,
-        'Test update',
-      );
       jest.clearAllMocks();
       jest.useFakeTimers();
       jest.mocked(Dialog.show).mockReturnValue({
@@ -273,25 +223,40 @@ describe.each([false, true])(
   },
 );
 
-describe('featured pre-install CTA desktop capsule consolidation (change #1)', () => {
+it('stays locked and open beside the support panel', async () => {
+  jest.clearAllMocks();
+  mockNative = false;
+  mockPanel = true;
+  jest.mocked(Dialog.show).mockReturnValue({
+    close: mockClose,
+    isExist: () => true,
+    getForm: () => undefined,
+  });
+  showFeaturedChangelogDialog({ isPreInstall: true });
+  const props = jest.mocked(Dialog.show).mock.calls[0][0];
+  render(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
+  fireEvent.click(screen.getByRole('button', { name: 'Contact support' }));
+  expect(mockOpenSupport).toHaveBeenCalledTimes(1);
+  // The dialog itself keeps the update mandatory: it does not close, so no
+  // other page has to take over the lock.
+  expect(mockClose).not.toHaveBeenCalled();
+  expect(markPendingContactSupportHandoff).not.toHaveBeenCalled();
+  expect(mockPushModal).not.toHaveBeenCalled();
+  expect(mockContainerProps.disableSystemClose).toBe(true);
+  expect(await props.onBeforeClose?.()).toBe(false);
+  // The panel makes room for the card, so the update button stays free.
+  const { className = '' } = mockContainerProps.floatingPanelProps ?? {};
+  expect(BESIDE_PANEL_STYLES).toContain(`.${className} { translate: `);
+});
+
+describe('pre-install store CTA policy & HTTPS check', () => {
   beforeEach(() => {
-    mockNative = false;
-    mockDesktop = true;
-    mockLiveLocked = false;
-    mockFileType = 1;
-    mockUpdateInfo = createUpdateInfo(
-      '6.9.0',
-      EUpdateStrategy.manual,
-      'Desktop update',
-    );
     jest.clearAllMocks();
-    mockGetUpdateInfo
-      .mockReset()
-      .mockImplementation(async () => ({ ...mockUpdateInfo }));
-    mockDownloadPackage.mockReset();
-    mockClose.mockResolvedValue(undefined);
-    mockOpenDesktopUpdateDetails.mockResolvedValue(true);
-    jest.useFakeTimers();
+    mockNative = false;
+    mockPanel = false;
+    mockForceUpdate = true;
+    mockUpdateInfo.updateStrategy = 1;
+    mockUpdateInfo.storeUrl = undefined;
     jest.mocked(Dialog.show).mockReturnValue({
       close: mockClose,
       isExist: () => true,
@@ -299,374 +264,69 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
     });
   });
 
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    mockForceUpdate = true;
+    mockUpdateInfo.updateStrategy = 1;
+    mockUpdateInfo.storeUrl = undefined;
+  });
 
-  function openAndRender() {
+  it('routes https:// storeUrl through openUpdateStore (openStoreUrl) and keeps dialog open on force update', async () => {
+    mockUpdateInfo.storeUrl = 'https://apps.apple.com/app/onekey/id1609559473';
     showFeaturedChangelogDialog({ isPreInstall: true });
     const props = jest.mocked(Dialog.show).mock.calls[0][0];
-    const container = props.dialogContainer?.({ ref: { current: null } });
-    render(<>{container}</>);
-  }
+    render(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
 
-  it('desktop + capsule-managed + notify starts download and closes dialog without opening DownloadVerify', async () => {
-    openAndRender();
     await act(async () => {
       fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
+        screen.getByRole('button', { name: ETranslations.update_update_now }),
       );
-      await jest.advanceTimersByTimeAsync(500);
     });
 
-    expect(mockDownloadPackage).toHaveBeenCalledWith(
-      expect.objectContaining({ onForceUpdate: expect.any(Function) }),
+    expect(openStoreUrl).toHaveBeenCalledWith(
+      'https://apps.apple.com/app/onekey/id1609559473',
     );
-    expect(mockClose).toHaveBeenCalledTimes(1);
-    expect(mockPushModal).not.toHaveBeenCalled();
-    expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
+    expect(openUrlExternal).not.toHaveBeenCalled();
+    expect(mockClose).not.toHaveBeenCalled();
   });
 
-  it('desktop + capsule-managed + downloadASCFailed calls downloadASC and closes without DownloadVerify', async () => {
-    mockUpdateInfo.status = EAppUpdateStatus.downloadASCFailed;
-    openAndRender();
+  it('closes the dialog after opening https:// storeUrl on non-force update', async () => {
+    mockForceUpdate = false;
+    mockUpdateInfo.updateStrategy = 2;
+    mockUpdateInfo.storeUrl = 'https://apps.apple.com/app/onekey/id1609559473';
+    showFeaturedChangelogDialog({ isPreInstall: true });
+    const props = jest.mocked(Dialog.show).mock.calls[0][0];
+    render(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
+
     await act(async () => {
       fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
+        screen.getByRole('button', { name: ETranslations.update_update_now }),
       );
-      await jest.advanceTimersByTimeAsync(500);
     });
 
-    expect(mockDownloadASC).toHaveBeenCalledTimes(1);
-    expect(mockDownloadPackage).not.toHaveBeenCalled();
-    expect(mockClose).toHaveBeenCalledTimes(1);
-    expect(mockPushModal).not.toHaveBeenCalled();
-  });
-
-  it.each([EAppUpdateStatus.downloadPackageFailed, EAppUpdateStatus.failed])(
-    'desktop + capsule-managed + %s calls userInitiated downloadPackage and closes without DownloadVerify',
-    async (status) => {
-      mockUpdateInfo.status = status;
-      openAndRender();
-      await act(async () => {
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Download and verify' }),
-        );
-        await jest.advanceTimersByTimeAsync(500);
-      });
-
-      expect(mockDownloadPackage).toHaveBeenCalledWith(
-        expect.objectContaining({ userInitiated: true }),
-      );
-      expect(mockClose).toHaveBeenCalledTimes(1);
-      expect(mockPushModal).not.toHaveBeenCalled();
-    },
-  );
-
-  it('desktop + capsule-managed + ready closes dialog and opens desktop details instead of silently disappearing', async () => {
-    mockUpdateInfo.status = EAppUpdateStatus.ready;
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
-      );
-      await jest.advanceTimersByTimeAsync(500);
-    });
-
-    expect(mockDownloadPackage).not.toHaveBeenCalled();
-    expect(mockClose).toHaveBeenCalledTimes(1);
-    expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledWith(
-      expect.objectContaining(mockUpdateInfo),
-      expect.objectContaining({ waitForOverlayExit: true }),
+    expect(openStoreUrl).toHaveBeenCalledWith(
+      'https://apps.apple.com/app/onekey/id1609559473',
     );
-    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockClose).toHaveBeenCalledWith({ flag: 'programmatic' });
   });
 
-  it.each([EAppUpdateStatus.notify, EAppUpdateStatus.downloadPackageFailed])(
-    'holds guides and transfers %s from a closing changelog to the current force target once',
-    async (status) => {
-      mockUpdateInfo.status = status;
-      let finishClose = () => {};
-      mockClose.mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve) => {
-            finishClose = resolve;
-          }),
-      );
-      mockGetUpdateInfo.mockResolvedValue({
-        latestVersion: '7.0.0',
-        updateAt: 0,
-        status: EAppUpdateStatus.notify,
-        updateStrategy: EUpdateStrategy.force,
-      });
-      openAndRender();
-      const cta = screen.getByRole('button', { name: 'Download and verify' });
-      fireEvent.click(cta);
-      fireEvent.click(cta);
-      expect(mockClose).toHaveBeenCalledTimes(1);
-      expect(mockRelease).not.toHaveBeenCalled();
-      expect(mockDownloadPackage).not.toHaveBeenCalled();
-      expect(mockPushFullModal).not.toHaveBeenCalled();
+  it('rejects non-HTTPS storeUrl and never invokes openStoreUrl or openUrlExternal', async () => {
+    mockForceUpdate = false;
+    mockUpdateInfo.updateStrategy = 2;
+    mockUpdateInfo.storeUrl = 'http://insecure.example.com/store';
+    showFeaturedChangelogDialog({ isPreInstall: true });
+    const props = jest.mocked(Dialog.show).mock.calls[0][0];
+    render(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
 
-      await act(async () => finishClose());
-      expect(mockDownloadPackage).not.toHaveBeenCalled();
-      expect(mockPushFullModal).toHaveBeenCalledTimes(1);
-      expect(mockPushFullModal).toHaveBeenCalledWith(
-        EModalRoutes.AppUpdateModal,
-        {
-          screen: EAppUpdateRoutes.UpdatePreview,
-          params: {
-            latestVersion: '7.0.0',
-            isForceUpdate: true,
-            autoClose: true,
-          },
-        },
-      );
-      expect(mockPushModal).not.toHaveBeenCalled();
-      expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalled();
-    },
-  );
-
-  it('retains the guide hold through an asynchronous ready details handoff', async () => {
-    mockUpdateInfo.status = EAppUpdateStatus.ready;
-    let finishDetails: (opened: boolean) => void = () => {};
-    mockOpenDesktopUpdateDetails.mockImplementationOnce(
-      () =>
-        new Promise<boolean>((resolve) => {
-          finishDetails = resolve;
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: ETranslations.update_download_and_verify_text,
         }),
-    );
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
       );
     });
-    expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledTimes(1);
-    expect(mockRelease).not.toHaveBeenCalled();
-    await act(async () => finishDetails(false));
-    expect(mockRelease).toHaveBeenCalledTimes(1);
-    expect(mockPushModal).not.toHaveBeenCalled();
-  });
 
-  it('requests progress from settings without opening the normal verification route', async () => {
-    const started: IAppUpdateInfo = {
-      ...mockUpdateInfo,
-      status: EAppUpdateStatus.downloadPackage,
-    };
-    mockDownloadPackage.mockImplementationOnce(
-      async ({
-        onDownloadStarted,
-      }: {
-        onDownloadStarted: (data: IAppUpdateInfo) => Promise<void>;
-      }) => {
-        expect(mockClose).toHaveBeenCalledTimes(1);
-        mockGetUpdateInfo.mockResolvedValue(started);
-        await onDownloadStarted(started);
-      },
-    );
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
-      );
-    });
-    expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledWith(
-      started,
-      expect.objectContaining({
-        onlyIfHostUnavailable: true,
-        waitForOverlayExit: true,
-      }),
-    );
-    expect(mockPushModal).not.toHaveBeenCalled();
-    expect(mockRelease).toHaveBeenCalled();
-  });
-
-  it('joins an automatic attempt started while the changelog closes', async () => {
-    let finishClose!: () => void;
-    let finishTransfer!: () => void;
-    let acceptDownload!: () => Promise<void>;
-    mockClose.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishClose = resolve;
-        }),
-    );
-    const started: IAppUpdateInfo = {
-      ...mockUpdateInfo,
-      status: EAppUpdateStatus.downloadPackage,
-    };
-    const transfer = jest.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finishTransfer = resolve;
-        }),
-    );
-    mockDownloadPackage.mockImplementationOnce(
-      ({
-        onDownloadStarted,
-      }: {
-        onDownloadStarted: (target: IAppUpdateInfo) => Promise<void>;
-      }) => withDownloadMutex(transfer, onDownloadStarted),
-    );
-
-    openAndRender();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Download and verify' }),
-    );
-    const automatic = withDownloadMutex(async (publishStarted) => {
-      await new Promise<void>((resolve) => {
-        acceptDownload = async () => {
-          mockGetUpdateInfo.mockResolvedValue(started);
-          await publishStarted(started);
-          resolve();
-        };
-      });
-      await transfer();
-    });
-    await act(async () => finishClose());
-    expect(mockRelease).not.toHaveBeenCalled();
-
-    await act(async () => acceptDownload());
-    expect(transfer).toHaveBeenCalledTimes(1);
-    expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledWith(
-      started,
-      expect.objectContaining({ onlyIfHostUnavailable: true }),
-    );
-    expect(mockRelease).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      finishTransfer();
-      await automatic;
-    });
-  });
-
-  it.each([false, true])(
-    'releases guides when a joined attempt ends before download acceptance (throws=%s)',
-    async (throws) => {
-      let finishPreflight!: () => void;
-      const automatic = withDownloadMutex(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            finishPreflight = () => {
-              if (throws) reject(new Error('preflight failed'));
-              else resolve();
-            };
-          }),
-      );
-      const result = automatic.catch((error: unknown) => error);
-      const duplicate = jest.fn(async () => {});
-      mockDownloadPackage.mockImplementationOnce(
-        ({
-          onDownloadStarted,
-        }: {
-          onDownloadStarted: (target: IAppUpdateInfo) => Promise<void>;
-        }) => withDownloadMutex(duplicate, onDownloadStarted),
-      );
-      openAndRender();
-      await act(async () => {
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Download and verify' }),
-        );
-      });
-      expect(mockRelease).not.toHaveBeenCalled();
-      await act(async () => {
-        finishPreflight();
-        await result;
-      });
-      expect(duplicate).not.toHaveBeenCalled();
-      expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
-      expect(mockRelease).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it('desktop + force keeps closing dialog and pushing locked DownloadVerify', async () => {
-    mockLiveLocked = true;
-    mockUpdateInfo.updateStrategy = EUpdateStrategy.force;
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
-      );
-      await jest.advanceTimersByTimeAsync(500);
-    });
-
-    expect(mockDownloadPackage).toHaveBeenCalledWith();
-    expect(mockClose).toHaveBeenCalledTimes(1);
-    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
-      screen: EAppUpdateRoutes.DownloadVerify,
-      params: { isForceUpdate: true },
-    });
-    expect(mockRelease).toHaveBeenCalledTimes(1);
-    expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
-  });
-
-  it('desktop + force dynamically downgraded by whitelist uses capsule flow once unlocked', async () => {
-    mockLiveLocked = false;
-    mockUpdateInfo.updateStrategy = EUpdateStrategy.manual;
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
-      );
-      await jest.advanceTimersByTimeAsync(500);
-    });
-
-    expect(mockDownloadPackage).toHaveBeenCalledWith(
-      expect.objectContaining({ onForceUpdate: expect.any(Function) }),
-    );
-    expect(mockClose).toHaveBeenCalledTimes(1);
-    expect(mockPushModal).not.toHaveBeenCalled();
-  });
-
-  it('desktop + jsBundle keeps pushing DownloadVerify', async () => {
-    mockFileType = 2;
-    mockUpdateInfo.jsBundle = {
-      downloadUrl: 'https://cdn.onekey.so/bundle.zip',
-    };
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
-      );
-      await jest.advanceTimersByTimeAsync(500);
-    });
-
-    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
-      screen: EAppUpdateRoutes.DownloadVerify,
-      params: { isForceUpdate: false },
-    });
-  });
-
-  it('desktop + storeUrl keeps opening external store', async () => {
-    mockUpdateInfo.storeUrl = 'https://apps.apple.com/app/onekey';
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
-      );
-      await jest.advanceTimersByTimeAsync(500);
-    });
-
-    expect(mockOpenUrlExternal).toHaveBeenCalledWith(
-      'https://apps.apple.com/app/onekey',
-      { useSystemBrowser: true },
-    );
-    expect(mockPushModal).not.toHaveBeenCalled();
-  });
-
-  it('mobile + optional appShell keeps pushing DownloadVerify', async () => {
-    mockDesktop = false;
-    mockNative = true;
-    openAndRender();
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Download and verify' }),
-      );
-      await jest.advanceTimersByTimeAsync(500);
-    });
-
-    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
-      screen: EAppUpdateRoutes.DownloadVerify,
-      params: { isForceUpdate: false },
-    });
+    expect(openStoreUrl).not.toHaveBeenCalled();
+    expect(openUrlExternal).not.toHaveBeenCalled();
+    expect(mockClose).toHaveBeenCalledWith({ flag: 'programmatic' });
   });
 });

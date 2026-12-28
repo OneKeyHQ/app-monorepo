@@ -32,6 +32,7 @@ import {
   tokenDetailPreviewAtom,
   tokenDetailRequestIdAtom,
   tokenDetailWebsocketAtom,
+  useTokenDetailAtom,
   useTokenDetailSymbolAtom,
 } from './atoms';
 import { useMarketAssetTokenDetailAction } from './marketAssetDetail';
@@ -2038,6 +2039,85 @@ describe('marketV2 asset token detail actions', () => {
       symbol: 'DOGE',
     });
   });
+});
+
+describe('token pages mounted below each other', () => {
+  it.each(['token', 'asset'] as const)(
+    'keeps the %s detail one page waits for while another asks for its own',
+    async (kind) => {
+      const { store } = createWrapper();
+      const openPage = (tokenAddress: string, networkId: string) => {
+        const detailStore = createStore();
+        const { result } = renderHook(
+          () => ({
+            actions: useTokenDetailActions().current,
+            fetchAsset: useMarketAssetTokenDetailAction(),
+            isListed: useWatchListV2Actions().current.isInWatchListV2,
+            shown: useTokenDetailAtom()[0]?.name,
+          }),
+          {
+            wrapper: ({ children }) => (
+              <ProviderJotaiContextMarketV2
+                store={store}
+                detailStore={detailStore}
+              >
+                {children}
+              </ProviderJotaiContextMarketV2>
+            ),
+          },
+        );
+        act(() =>
+          result.current.actions.prepareTokenDetailPreview(undefined, {
+            tokenAddress,
+            networkId,
+            isNative: !tokenAddress,
+          }),
+        );
+        return result;
+      };
+      const covered = openPage('0xa', 'evm--1');
+      const front = openPage('', 'doge--0');
+      const answer = createDeferred<unknown>();
+      const unanswered = new Promise<never>(() => undefined);
+
+      await act(async () => {
+        let request: Promise<unknown>;
+        if (kind === 'token') {
+          mockFetchMarketTokenDetailByTokenAddress.mockReturnValueOnce(
+            answer.promise,
+          );
+          request = front.current.actions.fetchTokenDetail('', 'doge--0');
+        } else {
+          mockFetchMarketAssetDetail.mockReturnValueOnce(
+            answer.promise as Promise<IMarketAssetDetailData>,
+          );
+          request = front.current.fetchAsset({
+            assetId: 'doge',
+            tokenAddress: '',
+            networkId: 'doge--0',
+          });
+        }
+        mockFetchMarketTokenDetailByTokenAddress.mockReturnValueOnce(
+          unanswered,
+        );
+        void covered.current.actions.fetchTokenDetail('0xa', 'evm--1');
+        answer.resolve(
+          kind === 'token'
+            ? { data: { token: { address: '', name: 'Dogecoin', price: '1' } } }
+            : dogeAssetDetail,
+        );
+        await request;
+      });
+      expect(front.current.shown).toBe('Dogecoin');
+      expect(covered.current.shown).toBeUndefined();
+
+      // The watchlist stays one for all of them.
+      store.set(marketWatchListV2Atom(), {
+        data: [{ chainId: 'evm--1', contractAddress: '0xa' }],
+      });
+      expect(front.current.isListed('evm--1', '0xa')).toBe(true);
+    },
+  );
 });
 
 describe('marketV2 watchlist optimistic actions', () => {

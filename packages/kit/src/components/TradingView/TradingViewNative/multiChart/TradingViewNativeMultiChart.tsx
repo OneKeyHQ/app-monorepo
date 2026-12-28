@@ -48,6 +48,7 @@ import {
   getTradingViewNativeMultiChartSourceOwnerPanelId,
   getTradingViewNativeMultiChartSync,
   hasUnfilledTradingViewNativeMultiChartPanel,
+  isTradingViewNativeMultiChartCornerPanel,
   normalizeTradingViewNativeMultiChartLayout,
   resizeTradingViewNativeMultiChartTracks,
   selectTradingViewNativeMultiChartPanel,
@@ -71,6 +72,7 @@ import type {
   ITradingViewNativeMultiChartProps,
 } from './TradingViewNativeMultiChart.types';
 import type {
+  ITradingViewNativeDividerPointerListener,
   ITradingViewNativeMultiChartControlsSlot,
   ITradingViewNativeMultiChartPanelScope,
 } from './TradingViewNativeMultiChartPanelContext';
@@ -1376,6 +1378,16 @@ export function TradingViewNativeMultiChart({
     },
     [drawingToolsColumn],
   );
+  const [dividerPointerListeners] = useState(
+    () => new Set<ITradingViewNativeDividerPointerListener>(),
+  );
+  const handleDividerHover =
+    useCallback<ITradingViewNativeDividerPointerListener>(
+      (pointer) => {
+        dividerPointerListeners.forEach((listener) => listener(pointer));
+      },
+      [dividerPointerListeners],
+    );
   // Each panel's slot while it is selected and while it is not, so a
   // selection gives a new one only to the two panels it moves between.
   const controlsSlots = useMemo(() => {
@@ -1389,8 +1401,12 @@ export function TradingViewNativeMultiChart({
         container: isActive ? drawingToolsColumn : null,
         isCollapsed: drawingToolsCollapsed,
         onCollapsedChange: onDrawingToolsCollapsedChange,
+        isToggleOver:
+          index === maximizedIndex ||
+          isTradingViewNativeMultiChartCornerPanel(preset, index),
         getCollapseGain: () => getDrawingToolsCollapseGain(index),
       },
+      dividerPointerListeners,
       maximize: isSplit
         ? {
             isMaximized: index === maximizedIndex,
@@ -1404,6 +1420,7 @@ export function TradingViewNativeMultiChart({
     }));
   }, [
     controlsBar,
+    dividerPointerListeners,
     drawingToolsCollapsed,
     drawingToolsColumn,
     getDrawingToolsCollapseGain,
@@ -1411,6 +1428,7 @@ export function TradingViewNativeMultiChart({
     maximizedIndex,
     onDrawingToolsCollapsedChange,
     panelIds,
+    preset,
     toggleMaximized,
   ]);
   const activeResize = useRef<{
@@ -1661,6 +1679,7 @@ export function TradingViewNativeMultiChart({
               onStart={handleResizeStart}
               onMove={handleResizeMove}
               onEnd={handleResizeEnd}
+              onHover={handleDividerHover}
             />
           ))}
         </Stack>

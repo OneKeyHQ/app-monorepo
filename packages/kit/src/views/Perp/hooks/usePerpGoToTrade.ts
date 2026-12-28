@@ -10,6 +10,8 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { openPerpPairFromModal } from '../PerpTabLayout/perpTabLayoutState';
+
 import { usePerpsTradingUiMode } from './usePerpsTradingUiMode';
 
 // For modal entry points that return to the trading page in professional mode.
@@ -67,7 +69,7 @@ export function usePerpGoToTrade(
         } else if (sourceSimpleMarketCoin === coin) {
           navigation.popStack();
         } else {
-          navigation.replace(EModalPerpRoutes.MobilePerpSimpleMarket, { coin });
+          openPerpPairFromModal(navigation, { coin });
         }
       } catch (error) {
         errorToastUtils.toastIfError(error);

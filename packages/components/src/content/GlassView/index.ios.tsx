@@ -23,10 +23,9 @@ export { isLiquidGlassAvailable } from 'expo-glass-effect';
 export { GlassContainer } from 'expo-glass-effect';
 
 // With the default 'auto' scheme the glass picks its light/dark variant from
-// the content behind it, and every time the view is shown again (a tab switch,
-// or the iPad split-view main pane returning after full-screen onboarding) it
-// starts from the dark variant and fades to light ~0.5 s later. The glass hosts
-// theme-colored content, so pin it to the app theme like BlurView's tint.
+// the content behind it, and every time the view is shown again (a tab switch)
+// it starts from the dark variant and fades to light ~0.5 s later. The glass
+// hosts theme-colored content, so pin it to the app theme like BlurView's tint.
 export function GlassView({ colorScheme, ...props }: GlassViewProps) {
   const themeName = useThemeName();
   return (

@@ -1,8 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-import { useWindowDimensions } from 'react-native';
-
 import type { IElement } from '@onekeyhq/components';
+import { useTabSceneWindow } from '@onekeyhq/components';
 import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 
 // Leading margin that keeps a top row clear of the iPadOS window controls.
@@ -17,7 +16,7 @@ export function useWindowControlsLeadingMargin({
   contentPadding: number;
   enabled?: boolean;
 }) {
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useTabSceneWindow();
   const ref = useRef<IElement | null>(null);
   const measureRequest = useRef(0);
   const [hostWindowX, setHostWindowX] = useState(0);

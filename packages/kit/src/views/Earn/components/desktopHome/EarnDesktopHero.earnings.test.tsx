@@ -1,9 +1,10 @@
 /** @jest-environment jsdom */
 import type { ComponentProps, ReactNode } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 
+import { DeFiPortfolioStackedBar } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/DeFiPortfolioStackedBar';
 import { loadLocaleMessages } from '@onekeyhq/shared/src/locale/localeLoaders';
 
 import { EarnDesktopHero } from './EarnDesktopHero';
@@ -20,6 +21,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({ activeAccount: {} }),
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
+  NetworkAvatarGroup: () => null,
+}));
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('./earnDesktopPressable', () => ({
@@ -37,19 +41,46 @@ jest.mock('@onekeyhq/components', () => {
     children,
     bg,
     h,
+    flex,
+    position,
     testID,
     role,
+    onPress,
   }: {
     children?: ReactNode;
     bg?: string;
     h?: number;
+    flex?: number;
+    position?: string;
     testID?: string;
     role?: string;
-  }) => (
-    <div data-background={bg} data-height={h} data-testid={testID} role={role}>
-      {children}
-    </div>
-  );
+    onPress?: () => void;
+  }) =>
+    onPress ? (
+      <button
+        type="button"
+        data-background={bg}
+        data-height={h}
+        data-flex={flex}
+        data-position={position}
+        data-testid={testID}
+        role={role}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ) : (
+      <div
+        data-background={bg}
+        data-height={h}
+        data-flex={flex}
+        data-position={position}
+        data-testid={testID}
+        role={role}
+      >
+        {children}
+      </div>
+    );
 
   return {
     Stack: Box,
@@ -74,7 +105,17 @@ jest.mock('@onekeyhq/components', () => {
       children?: ReactNode;
       color?: string;
     }) => <span data-color={color}>{hideValue ? '****' : children}</span>,
-    Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
+    Tooltip: ({
+      renderTrigger,
+      triggerAsChild,
+    }: {
+      renderTrigger: ReactNode;
+      triggerAsChild?: boolean | string;
+    }) => (
+      <span data-trigger-as-child={String(triggerAsChild ?? '')}>
+        {renderTrigger}
+      </span>
+    ),
     Popover: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
     getFontSize: () => 14,
   };
@@ -150,7 +191,7 @@ it('keeps the earnings row and known protocol shares when an airdrop cannot be v
     screen.getByText('+$0.0034', { selector: '[data-color="$textSuccess"]' }),
   ).toBeTruthy();
   expect(screen.getByText('ether.fi')).toBeTruthy();
-  expect(screen.getByText('100%')).toBeTruthy();
+  expect(screen.getByText('100.0%')).toBeTruthy();
   expect(screen.queryByText('部分记录暂时无法加载')).toBeNull();
 
   view.rerender(hero({ earnings24h: undefined }));
@@ -193,17 +234,16 @@ it('uses neutral zero earnings and an empty allocation bar only for a confirmed 
     shares: { top: [], total: 0 },
   };
   const view = render(hero({ ...empty, isEmptyPortfolio: true }));
-  const bar = '[data-background="$neutral4"][data-height="10"]';
   expect(screen.getByText('预计 24 小时收益')).toBeTruthy();
   expect(
     screen.getByText('+$0.00', { selector: '[data-color="$text"]' }),
   ).toBeTruthy();
-  expect(view.container.querySelector(bar)).toBeTruthy();
+  expect(screen.getByTestId('defi-stacked-bar-empty')).toBeTruthy();
 
   view.rerender(hero({ ...empty, hasUnpricedPosition: true }));
   expect(screen.queryByText('预计 24 小时收益')).toBeNull();
   expect(screen.queryByText('+$0.00')).toBeNull();
-  expect(view.container.querySelector(bar)).toBeNull();
+  expect(screen.queryByTestId('defi-stacked-bar-empty')).toBeNull();
 });
 
 it('shows a confirmed empty account Net Worth and +$0.00 on the phone layout, never Ready to earn', () => {
@@ -366,4 +406,51 @@ it('reads a plain $0.00 for a confirmed empty account that never earned', () => 
   expect(
     screen.getByTestId('earn-total-earned-trigger').getAttribute('role'),
   ).toBeNull();
+});
+
+it('attaches Tooltip with triggerAsChild="except-style" directly to flex=1 bar segments so slice clicks work on Desktop/Web', () => {
+  const onPressSlice = jest.fn();
+  render(
+    <IntlProvider locale="zh-CN" messages={messages}>
+      <DeFiPortfolioStackedBar
+        onPressSlice={onPressSlice}
+        slices={[
+          {
+            key: 'morpho',
+            label: 'Morpho',
+            percent: 70,
+            netWorth: 70,
+            colorToken: '$chart1',
+            networkIds: ['evm--1'],
+            protocolKeys: ['morpho'],
+          },
+          {
+            key: 'others',
+            label: 'Others',
+            percent: 30,
+            netWorth: 30,
+            colorToken: '$chart2',
+            networkIds: ['evm--8453'],
+            protocolKeys: ['aave', 'spark'],
+          },
+        ]}
+      />
+    </IntlProvider>,
+  );
+
+  const segment = screen.getByTestId('defi-stacked-bar-segment-morpho');
+  expect(segment.getAttribute('data-flex')).toBe('1');
+  expect(segment.getAttribute('data-position')).toBeNull();
+  expect(segment.parentElement?.getAttribute('data-trigger-as-child')).toBe(
+    'except-style',
+  );
+
+  fireEvent.click(segment);
+  expect(onPressSlice).toHaveBeenLastCalledWith(['morpho']);
+
+  fireEvent.click(screen.getByTestId('defi-stacked-bar-segment-others'));
+  expect(onPressSlice).toHaveBeenLastCalledWith(['aave', 'spark']);
+
+  fireEvent.click(screen.getByTestId('defi-stacked-bar-legend-morpho'));
+  expect(onPressSlice).toHaveBeenLastCalledWith(['morpho']);
 });

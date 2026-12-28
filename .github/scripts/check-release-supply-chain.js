@@ -206,14 +206,30 @@ function checkEasLock(toolsDir, errors) {
   const lock = YAML.parse(
     fs.readFileSync(path.join(toolsDir, 'yarn.lock'), 'utf8'),
   );
-  const entry = Object.entries(lock).find(([key]) =>
-    key.split(', ').includes(`eas-cli@npm:${version}`),
-  )?.[1];
-  if (
-    !/^\d+\.\d+\.\d+$/u.test(version || '') ||
-    entry?.version !== version ||
-    !entry.checksum
-  ) {
+  // Yarn keeps the registry source and installed patch as separate lock entries.
+  const source = `npm:${version}`;
+  const resolutions = manifest.resolutions || {};
+  const selected =
+    resolutions[`eas-cli@${version}`] ??
+    resolutions[`eas-cli@${source}`] ??
+    resolutions['eas-cli'] ??
+    source;
+  const descriptors = new Set([
+    source,
+    selected === version ? source : selected,
+  ]);
+  const entries = Object.entries(lock);
+  const valid = [...descriptors].every((reference) => {
+    const entry = entries.find(([key]) =>
+      key.split(', ').includes(`eas-cli@${reference}`),
+    )?.[1];
+    return (
+      entry?.version === version &&
+      typeof entry?.checksum === 'string' &&
+      entry.checksum.trim().length > 0
+    );
+  });
+  if (!/^\d+\.\d+\.\d+$/u.test(version || '') || !valid) {
     errors.push(
       'EAS CLI must have an exact version and a matching checksummed yarn.lock entry',
     );

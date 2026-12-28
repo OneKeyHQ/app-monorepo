@@ -359,6 +359,7 @@ export class LedgerAdapter
   async searchDevices(
     options?: IThirdPartyHardwareSearchOptions,
   ): Promise<DeviceInfo[]> {
+    await this.ensureDesktopBleSearchPermission(options?.transportType);
     defaultLogger.hardware.sdkLog.log('[3rdPartyHW][Ledger] searchDevices()');
     const devices = await (
       this.hw as IHardwareWallet & {
@@ -376,6 +377,7 @@ export class LedgerAdapter
   async searchDeviceTargets(
     options?: IThirdPartyHardwareSearchOptions,
   ): Promise<IThirdPartyHardwareSearchTarget[]> {
+    await this.ensureDesktopBleSearchPermission(options?.transportType);
     const targets = await this.hw.searchDeviceTargets(options);
     return targets.map((target) => ({
       ...target,
@@ -476,6 +478,7 @@ export class LedgerAdapter
   }
 
   async reset(): Promise<void> {
+    this.stopWatchingDesktopBluetoothAvailability();
     defaultLogger.hardware.sdkLog.log('[3rdPartyHW][Ledger] reset()');
     const operationId = this.activeOperationId;
     this.activeOperationId = undefined;

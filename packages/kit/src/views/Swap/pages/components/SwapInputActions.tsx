@@ -29,6 +29,7 @@ const SwapInputActions = ({
   showPercentageInput,
   percentageInputDisabled = false,
   showActionBuy,
+  isTwap,
   actionBuyHighlighted = true,
   onDepositClose = noop,
   onSelectStage,
@@ -42,6 +43,7 @@ const SwapInputActions = ({
   showPercentageInput: boolean;
   percentageInputDisabled?: boolean;
   showActionBuy: boolean;
+  isTwap?: boolean;
   // Green when the chip is the only recovery action; subdued when the main
   // button is already the top-up entry (zero or short balance).
   actionBuyHighlighted?: boolean;
@@ -66,6 +68,7 @@ const SwapInputActions = ({
   const getStockTopUp = useSwapStockTopUpRequest();
   const handleBuyPress = useSwapDepositEntryPress({
     getStockTopUp,
+    twapEntry: isTwap ? 'form' : undefined,
     token: fromToken,
     accountInfo,
     activeAccount,

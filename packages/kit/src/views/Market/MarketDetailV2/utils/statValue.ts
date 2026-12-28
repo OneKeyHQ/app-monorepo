@@ -153,7 +153,18 @@ export function formatPriceChangeDisplay(value?: string | number | null): {
 
   const isPriceUp = numericValue > 0;
   const prefix = isPriceUp ? '+' : '';
-  const truncated = stringValue.slice(0, 6);
+  // A number that prints with an exponent is written out first: the cut would
+  // show the digits before the exponent as the change (1.2e-7 as 1.2).
+  const plainValue = /e/i.test(stringValue)
+    ? new BigNumber(stringValue).toFixed()
+    : stringValue;
+  // Six characters of the value. The cut never goes into the whole part,
+  // where it would show another number (1234567.8 as 123456), and never
+  // ends on the decimal point (27505.32 as 27505.).
+  const wholePartLength = plainValue.split('.')[0].length;
+  const truncated = plainValue
+    .slice(0, Math.max(6, wholePartLength))
+    .replace(/\.$/, '');
 
   return {
     color: isPriceUp ? '$textSuccess' : '$textCritical',

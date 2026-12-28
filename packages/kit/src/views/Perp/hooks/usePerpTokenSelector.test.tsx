@@ -229,6 +229,30 @@ it('only updates for the markets represented by the native rows', () => {
   expect(result.current).toBe(empty);
 });
 
+it('pauses retained pages and reads current quotes on preview', () => {
+  const feeds = createQuoteFeeds();
+  const items = [
+    { dexIndex: 0, index: 0 },
+    { dexIndex: -1, index: 0, spotUniverse: { name: '@1' } as ISpotUniverse },
+  ];
+  const { result, rerender } = renderHook(
+    (visible: boolean) => useTokenSelectorListQuotes(items, visible),
+    { wrapper: feeds.wrapper, initialProps: false },
+  );
+  const hidden = result.current;
+  feeds.spot('1');
+  feeds.perp('2');
+  expect(result.current).toBe(hidden);
+  rerender(true);
+  expect(result.current.spotPriceMap['@1'].markPx).toBe('1');
+  expect(result.current.assetCtxsByDex?.[0][0].markPx).toBe('2');
+  rerender(false);
+  const paused = result.current;
+  feeds.spot('3');
+  feeds.perp('4');
+  expect(result.current).toBe(paused);
+});
+
 it('hydrates spot sorting once and reads fresh prices on demand', () => {
   const feeds = createQuoteFeeds();
   const { result, rerender } = renderHook(

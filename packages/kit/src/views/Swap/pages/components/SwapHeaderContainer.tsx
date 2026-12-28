@@ -54,6 +54,7 @@ import {
 } from '../../utils/swapTypeUtils';
 
 import SwapHeaderRightActionContainer from './SwapHeaderRightActionContainer';
+import { useSwapHistoryTradeAgainHandler } from './SwapHistoryTradeAgainContext';
 
 import type { IMarketPresetSettingsState } from '../../../Market/MarketDetailV2/components/SwapPanel/hooks/useMarketPresetSettings';
 
@@ -180,6 +181,7 @@ const SwapHeaderContainer = ({
   });
   const navigation = useAppNavigation<IPageNavigationProp<ITabSwapParamList>>();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  const twapEntry = useSwapHistoryTradeAgainHandler()?.twapEntry;
   const [swapProEntryIntent] = useSwapProJumpTokenAtom();
   const [swapProSelectToken] = useSwapProSelectTokenAtom();
   const { swapTypeSwitchAction } = useSwapActions().current;
@@ -311,6 +313,7 @@ const SwapHeaderContainer = ({
           : (value as ESwapTabSwitchType);
       if (swapTypeSwitch === newType) return;
 
+      twapEntry?.mark(newType === ESwapTabSwitchType.TWAP ? 'tab' : undefined);
       onSwapTypeSwitch?.(newType);
 
       defaultLogger.swap.tradeCategorySwitch.tradeCategorySwitch({
@@ -368,6 +371,7 @@ const SwapHeaderContainer = ({
       swapTypeSwitch,
       swapTypeSwitchAction,
       onSwapTypeSwitch,
+      twapEntry,
       syncRouteTabParam,
       networkId,
       fromToken?.networkId,

@@ -171,7 +171,7 @@ test.each(['healthy', 'hardware failure', 'software failure'] as const)(
   },
 );
 
-test('builds only the requested IndexedAccount from business records when the cache has neither key nor ciphertext', async () => {
+test('buildInitSyncDBItems skips legacy scattered IndexedAccount emission (converged into wallet-accounts-v4)', async () => {
   const { backgroundApi, rows, keyInfos, decrypt } = await setup();
   const manager =
     backgroundApi.servicePrimeCloudSync.syncManagers.indexedAccount;
@@ -203,20 +203,8 @@ test('builds only the requested IndexedAccount from business records when the ca
     syncCredential: credential,
     requiredSyncItems: new Map([[keyInfos[0].key, undefined]]),
   });
-  expect(items).toHaveLength(1);
-  expect(items[0]).toMatchObject({
-    id: keyInfos[0].key,
-    data: 'new-ciphertext',
-  });
-  expect(build).toHaveBeenCalledWith(
-    expect.objectContaining({
-      rawDataJson: expect.objectContaining({
-        rawKey: keyInfos[0].rawKey,
-        payload: expect.objectContaining({ name: 'Business name 0' }),
-      }),
-      dataTime: undefined,
-    }),
-  );
+  expect(items).toEqual([]);
+  expect(build).not.toHaveBeenCalled();
   expect(decrypt).not.toHaveBeenCalled();
 });
 
@@ -287,7 +275,7 @@ test('metadata target finds a later same-xfp wallet when the first lacks the ind
   ).toEqual(index);
 });
 
-test('initializing a default indexed name does not promote it to a fresh edit', async () => {
+test('initializing a default indexed name does not emit legacy scattered IndexedAccount or promote it to a fresh edit', async () => {
   const clock = jest.fn(async () => 999_999);
   const backgroundApi = {
     localDb: {
@@ -324,15 +312,7 @@ test('initializing a default indexed name does not promote it to a fresh edit', 
     initDataTime: undefined,
     syncCredential: credential,
   });
-  expect(items).toHaveLength(1);
-  expect(items[0].dataTime).toBeUndefined();
+  expect(items).toEqual([]);
   expect(clock).not.toHaveBeenCalled();
-  expect(build).toHaveBeenCalledWith(
-    expect.objectContaining({
-      dataTime: undefined,
-      rawDataJson: expect.objectContaining({
-        payload: expect.objectContaining({ name: 'Account #1' }),
-      }),
-    }),
-  );
+  expect(build).not.toHaveBeenCalled();
 });

@@ -70,7 +70,8 @@ function setup(chain: keyof typeof providers, address = fixtures.hex) {
     account,
     accountInfo: {
       accountId: account.id,
-      networkId: 'test-network',
+      // EVM typed data is checked against the chain of the connected network.
+      networkId: chain === 'evm' ? 'evm--1' : 'test-network',
       address,
       walletId: 'hd-test',
     },

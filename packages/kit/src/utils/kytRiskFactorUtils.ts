@@ -71,3 +71,30 @@ export function formatKytRiskFactorName({
     ? formatKytRiskFactorEntity({ entity: factor.entity, intl })
     : formatKytRiskFactorCategory({ category: factor.category, intl });
 }
+
+// Names for a tagged sender or address, where the breakdown is hidden: the
+// category says what the risk is and the entity who, so both are kept when
+// they differ (a sanctioned exchange is not just its brand name). Repeats
+// of the same pair are dropped.
+export function formatKytRiskTagNames({
+  factors,
+  intl,
+}: {
+  factors: Pick<IKytRiskFactor, 'entity' | 'category'>[];
+  intl: IntlShape;
+}) {
+  const names = factors.map((factor) => {
+    const category = formatKytRiskFactorCategory({
+      category: factor.category,
+      intl,
+    }).trim();
+    const entity = factor.entity
+      ? formatKytRiskFactorEntity({ entity: factor.entity, intl }).trim()
+      : '';
+    if (!entity || entity.toLowerCase() === category.toLowerCase()) {
+      return category;
+    }
+    return category ? `${category} · ${entity}` : entity;
+  });
+  return Array.from(new Set(names.filter(Boolean)));
+}

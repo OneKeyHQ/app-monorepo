@@ -6,9 +6,11 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import { useIntl } from 'react-intl';
 
 import {
+  GlassButtonCapsule,
   type ITabBarItemProps,
   type IXStackProps,
   type IYStackProps,
+  LIQUID_GLASS_HEADER_BAR_HEIGHT,
   NavBackButton,
   Page,
   SizableText,
@@ -31,6 +33,7 @@ import {
   EEnterWay,
   EWatchlistFrom,
 } from '@onekeyhq/shared/src/logger/scopes/dex';
+import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type ETabMarketRoutes,
@@ -57,14 +60,9 @@ import { useMarketDetailBackNavigation } from '../MarketDetailV2/hooks/useMarket
 import { useMarketDetailTabBarVisibility } from '../MarketDetailV2/hooks/useMarketDetailTabBarVisibility';
 import { useToDetailPage } from '../MarketHomeV2/components/MarketTokenList/hooks/useToMarketDetailPage';
 import { MarketTokenListBase } from '../MarketHomeV2/components/MarketTokenList/MarketTokenListBase';
-import {
-  getStockPeRatioValue,
-  shouldUseStockMetadataColumnsForTokens,
-} from '../MarketHomeV2/components/MarketTokenList/utils/tokenListHelpers';
-import {
-  COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS,
-  MARKET_FIXED_24H_RANGE,
-} from '../MarketHomeV2/utils';
+import { marketTokenKey } from '../MarketHomeV2/components/MarketTokenList/utils/tokenListHelpers';
+import { MARKET_FIXED_24H_RANGE } from '../MarketHomeV2/utils';
+import { marketSelectedRowKeyStore } from '../MarketTabLayout/marketTabLayoutState';
 import { MarketWatchListProviderMirrorV2 } from '../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../testIDs';
 import {
@@ -91,8 +89,8 @@ type IMarketBannerDetailRouteParams = RouteProp<
   ETabMarketRoutes.MarketBannerDetail | EModalMarketRoutes.MarketBannerDetail
 >;
 
-// Stock metadata uses the liquidity column for volume, so only token lists hide it.
-const BANNER_DETAIL_HIDDEN_DESKTOP_COLUMNS = ['liquidity'] as const;
+const TAB_LAYOUT_HEADER_PADDING = 16;
+const TAB_LAYOUT_HEADER_BUTTON_SIZE = 44;
 
 const WEB_TAB_PANEL_STYLE: CSSProperties = {
   display: 'flex',
@@ -123,9 +121,71 @@ function getBannerSpotTabLabelId(
     : ETranslations.prime_crypto_payment__label;
 }
 
-function MarketBannerDetailContent({ title }: { title: string }) {
-  const route = useRoute<IMarketBannerDetailRouteParams>();
-  const { tokenListId, type, assetType } = route.params;
+type IMarketBannerDetailParams = IMarketBannerDetailRouteParams['params'];
+
+// Not a screen, the page in the tab layout has no navigation header: this row
+// takes the place of one.
+function TabLayoutHeader({
+  title,
+  onBack,
+}: {
+  title: string;
+  onBack: () => void;
+}) {
+  const intl = useIntl();
+  const { top } = useSafeAreaInsets();
+  const windowControlsOffset = useWindowControlsLeadingOffset(
+    TAB_LAYOUT_HEADER_PADDING,
+  );
+  return (
+    <XStack
+      ai="center"
+      h={top + LIQUID_GLASS_HEADER_BAR_HEIGHT}
+      pt={top}
+      pb={LIQUID_GLASS_HEADER_BAR_HEIGHT - TAB_LAYOUT_HEADER_BUTTON_SIZE}
+      pl={TAB_LAYOUT_HEADER_PADDING + windowControlsOffset}
+      pr={TAB_LAYOUT_HEADER_PADDING}
+      gap="$3"
+    >
+      <Stack
+        w={TAB_LAYOUT_HEADER_BUTTON_SIZE}
+        h={TAB_LAYOUT_HEADER_BUTTON_SIZE}
+        ai="center"
+        jc="center"
+      >
+        <GlassButtonCapsule circular>
+          <NavBackButton
+            onPress={onBack}
+            borderWidth={0}
+            hitSlop={4}
+            accessibilityLabel={intl.formatMessage({
+              id: ETranslations.global_back,
+            })}
+          />
+        </GlassButtonCapsule>
+      </Stack>
+      <SizableText
+        flex={1}
+        size="$headingLg"
+        textAlign="center"
+        numberOfLines={1}
+      >
+        {title}
+      </SizableText>
+      <Stack w={TAB_LAYOUT_HEADER_BUTTON_SIZE} />
+    </XStack>
+  );
+}
+
+function MarketBannerDetailContent({
+  params,
+  onBack,
+}: {
+  params: IMarketBannerDetailParams;
+  // Set in the tab layout, which renders the page outside the tab's screens.
+  onBack?: () => void;
+}) {
+  const { title, tokenListId, type, assetType } = params;
   const isPerps = type === EMarketBannerType.Perps;
   const isMixed = isMarketMixedBanner(type);
   const [activeTab, setActiveTab] = useState<'spot' | 'perps'>('spot');
@@ -149,9 +209,11 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   const { top } = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const isModalPage = useIsModalPage();
-  const { gtMd } = useMedia();
+  const media = useMedia();
+  // The list column keeps the phone's insets, however wide the window is.
+  const gtMd = media.gtMd && !onBack;
   const usesTranslucentHeader =
-    Boolean(platformEnv.isNativeIOS26Plus) && !isModalPage;
+    Boolean(platformEnv.isNativeIOS26Plus) && !isModalPage && !onBack;
   const estimatedHeaderHeight = useNativeStackHeaderHeightEstimate();
   const headerHeightCacheKey = useHeaderHeightCacheKey();
   const { paddingTop: settledHeaderHeight, isSettled: isHeaderHeightSettled } =
@@ -163,7 +225,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
 
   const isWebDesktop = (platformEnv.isWeb || platformEnv.isDesktop) && gtMd;
   // Non-native wide layouts (web, Electron, extension expanded tab) mirror
-  // the home page's DesktopLayout; the native tablet keeps the legacy table.
+  // the home page's DesktopLayout.
   const isDesktopTable = gtMd && !platformEnv.isNative;
   const {
     changeSortType,
@@ -173,21 +235,6 @@ function MarketBannerDetailContent({ title }: { title: string }) {
     stockItems,
     tickerIsLoading,
   } = useMarketBannerDetail({ tokenListId, isPerps, isStock, isIndex });
-  const useStockColumns = shouldUseStockMetadataColumnsForTokens(
-    listResult.data,
-    { forceStockMetadataColumns: isStock },
-  );
-  const hiddenDesktopColumns = useMemo(() => {
-    if (!useStockColumns) return BANNER_DETAIL_HIDDEN_DESKTOP_COLUMNS;
-    const hasPeRatio = listResult.data.some(
-      (item) => getStockPeRatioValue(item) !== undefined,
-    );
-    // The turnover column renders P/E in stock metadata mode.
-    return hasPeRatio
-      ? COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS
-      : ([...COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS, 'turnover'] as const);
-  }, [listResult.data, useStockColumns]);
-
   const renderHeaderLeft = useCallback(
     () => <NavBackButton onPress={handleBackPress} />,
     [handleBackPress],
@@ -222,6 +269,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
 
   const handleItemPress = useCallback(
     (item: IMarketToken) => {
+      marketSelectedRowKeyStore.set(marketTokenKey(item));
       void toDetailPage({
         ...item,
         tokenAddress: item.address,
@@ -234,6 +282,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   );
   const handleStockItemPress = useCallback(
     (item: IMarketStockPublicItem) => {
+      marketSelectedRowKeyStore.set(item.stockId);
       // `toDetailPage` resolves the stock route from `stockId`, keeping the
       // BannerList enter way the page logs today.
       void toDetailPage({
@@ -371,7 +420,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
     });
     // Narrow layouts use the mobile home lists' rows: the desktop table's
     // intrinsic width would overflow the viewport.
-    if (platformEnv.isNative || !gtMd) {
+    if (!isDesktopTable) {
       const isListLoading = tickerIsLoading !== false;
       if (isStock) {
         return (
@@ -386,7 +435,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
       }
       return (
         <BannerDetailTokenFlatList
-          data={mobileData}
+          items={mobileData}
           isLoading={isListLoading}
           changeSortType={changeSortType}
           change24hColumnTitle={change24hColumnTitle}
@@ -396,65 +445,41 @@ function MarketBannerDetailContent({ title }: { title: string }) {
       );
     }
 
-    if (isDesktopTable) {
-      if (isStock) {
-        return (
-          <YStack flex={1} width="100%">
-            <BannerDetailStockTable
-              items={stockItems}
-              isLoading={Boolean(tickerIsLoading)}
-              onItemPress={
-                isIndex ? handleIndexItemPress : handleStockItemPress
-              }
-            />
-          </YStack>
-        );
-      }
+    if (isStock) {
       return (
-        <YStack px="$3" flex={1}>
-          <MarketTokenListBase
-            result={{
-              ...listResult,
-              // Desktop sorts in memory through the trending header; the
-              // persisted 24h-change sort belongs to the mobile list.
-              currentSortBy: undefined,
-              currentSortType: undefined,
-            }}
-            onItemPress={onItemPress}
-            clientSort
-            // The banner endpoint carries no `firstTradeTime`.
-            hideTokenAge
-            watchlistFrom={EWatchlistFrom.BannerList}
-            copyFrom={ECopyFrom.BannerList}
-            desktopColumnVariant="trending"
-            timeRange={MARKET_FIXED_24H_RANGE}
+        <YStack flex={1} width="100%">
+          <BannerDetailStockTable
+            items={stockItems}
+            isLoading={Boolean(tickerIsLoading)}
+            onItemPress={isIndex ? handleIndexItemPress : handleStockItemPress}
           />
         </YStack>
       );
     }
-
-    const tokenList = (
-      <MarketTokenListBase
-        result={listResult}
-        onItemPress={onItemPress}
-        hideTokenAge
-        clientSort
-        watchlistFrom={EWatchlistFrom.BannerList}
-        copyFrom={ECopyFrom.BannerList}
-        change24hColumnTitle={change24hColumnTitle}
-        showStockSubtitle={useStockColumns ? 'auto' : true}
-        forceStockMetadataColumns={useStockColumns}
-        hiddenDesktopColumns={hiddenDesktopColumns}
-      />
+    return (
+      <YStack px="$3" flex={1}>
+        <MarketTokenListBase
+          result={{
+            ...listResult,
+            // Desktop sorts in memory through the trending header; the
+            // persisted 24h-change sort belongs to the mobile list.
+            currentSortBy: undefined,
+            currentSortType: undefined,
+          }}
+          onItemPress={onItemPress}
+          clientSort
+          // The banner endpoint carries no `firstTradeTime`.
+          hideTokenAge
+          watchlistFrom={EWatchlistFrom.BannerList}
+          copyFrom={ECopyFrom.BannerList}
+          desktopColumnVariant="trending"
+          timeRange={MARKET_FIXED_24H_RANGE}
+        />
+      </YStack>
     );
-    // Native tablet: the legacy table, without the web scroller.
-    return tokenList;
   }, [
-    useStockColumns,
-    hiddenDesktopColumns,
     listResult,
     onItemPress,
-    gtMd,
     isDesktopTable,
     isStock,
     isIndex,
@@ -499,7 +524,9 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   }
 
   let bodyTopInset: number;
-  if (usesTranslucentHeader) {
+  if (onBack) {
+    bodyTopInset = 0;
+  } else if (usesTranslucentHeader) {
     // Only a pushed page's iOS 26 bar is translucent over the body. A modal
     // (an iPad overlay) has an opaque bar the body already sits below.
     bodyTopInset = settledHeaderHeight;
@@ -509,64 +536,79 @@ function MarketBannerDetailContent({ title }: { title: string }) {
     bodyTopInset = top;
   }
 
+  const body = (
+    <Stack
+      flex={1}
+      pt={bodyTopInset}
+      gap="$4"
+      testID="market-banner-detail-body"
+      {...(isDesktopTable
+        ? MARKET_DESKTOP_CONTENT_FRAME_PROPS
+        : { px: gtMd ? '$4' : 0 })}
+    >
+      {onBack ? null : renderTitleSection}
+      {/* On desktop the table sits the design's 12px below the tab row,
+          as it does under the home tab bar on pages with no toolbar. */}
+      <YStack
+        flex={1}
+        gap={isDesktopTable ? MARKET_DESKTOP_NO_TOOLBAR_TABLE_INSET : '$4'}
+      >
+        {isMixed ? (
+          <XStack role="tablist" {...tabListProps}>
+            {(['spot', 'perps'] as const).map((name) => (
+              <TabBarItem
+                key={name}
+                name={name}
+                label={intl.formatMessage({
+                  // The non-perps list of a mixed banner comes from the
+                  // stock endpoint, so its tab is labelled by what it shows.
+                  id: getBannerSpotTabLabelId(name, isStock),
+                })}
+                isFocused={activeTab === name}
+                onPress={handleTabPress}
+                testID={`market-banner-detail-tab-${name}`}
+                {...tabItemActiveProps}
+                tabItemStyle={{
+                  ...tabItemBaseStyle,
+                  'aria-selected': activeTab === name,
+                }}
+              />
+            ))}
+          </XStack>
+        ) : null}
+        {tokenList}
+      </YStack>
+    </Stack>
+  );
+  if (onBack) {
+    return (
+      <YStack flex={1} bg="$bgApp">
+        <TabLayoutHeader title={title} onBack={onBack} />
+        {body}
+      </YStack>
+    );
+  }
   return (
     <Page>
       {renderPageHeader}
-      <Page.Body opacity={isHeaderHeightSettled ? 1 : 0}>
-        <Stack
-          flex={1}
-          pt={bodyTopInset}
-          gap="$4"
-          testID="market-banner-detail-body"
-          {...(isDesktopTable
-            ? MARKET_DESKTOP_CONTENT_FRAME_PROPS
-            : { px: gtMd ? '$4' : 0 })}
-        >
-          {renderTitleSection}
-          {/* On desktop the table sits the design's 12px below the tab row,
-              as it does under the home tab bar on pages with no toolbar. */}
-          <YStack
-            flex={1}
-            gap={isDesktopTable ? MARKET_DESKTOP_NO_TOOLBAR_TABLE_INSET : '$4'}
-          >
-            {isMixed ? (
-              <XStack role="tablist" {...tabListProps}>
-                {(['spot', 'perps'] as const).map((name) => (
-                  <TabBarItem
-                    key={name}
-                    name={name}
-                    label={intl.formatMessage({
-                      // The non-perps list of a mixed banner comes from the
-                      // stock endpoint, so its tab is labelled by what it shows.
-                      id: getBannerSpotTabLabelId(name, isStock),
-                    })}
-                    isFocused={activeTab === name}
-                    onPress={handleTabPress}
-                    testID={`market-banner-detail-tab-${name}`}
-                    {...tabItemActiveProps}
-                    tabItemStyle={{
-                      ...tabItemBaseStyle,
-                      'aria-selected': activeTab === name,
-                    }}
-                  />
-                ))}
-              </XStack>
-            ) : null}
-            {tokenList}
-          </YStack>
-        </Stack>
-      </Page.Body>
+      <Page.Body opacity={isHeaderHeightSettled ? 1 : 0}>{body}</Page.Body>
     </Page>
   );
 }
 
-export function MarketBannerDetail() {
-  const route = useRoute<IMarketBannerDetailRouteParams>();
-  const { title, tokenListId, type, assetType } = route.params;
-  const isOverlayPage = useIsOverlayPage();
-  useMarketDetailTabBarVisibility(
-    Boolean(platformEnv.isNative) && !isOverlayPage,
-  );
+// On a tablet the Market tab's layout renders the page below the tab's screens,
+// so it stays when a detail opens beside it.
+export function MarketBannerDetailPage({
+  params,
+  hidesTabBar,
+  onBack,
+}: {
+  params: IMarketBannerDetailParams;
+  hidesTabBar: boolean;
+  onBack?: () => void;
+}) {
+  const { tokenListId, type, assetType } = params;
+  useMarketDetailTabBarVisibility(hidesTabBar);
 
   return (
     <AccountSelectorProviderMirror
@@ -581,9 +623,21 @@ export function MarketBannerDetail() {
       >
         <MarketBannerDetailContent
           key={`${tokenListId}:${type ?? ''}:${assetType ?? ''}`}
-          title={title}
+          params={params}
+          onBack={onBack}
         />
       </MarketWatchListProviderMirrorV2>
     </AccountSelectorProviderMirror>
+  );
+}
+
+export function MarketBannerDetail() {
+  const { params } = useRoute<IMarketBannerDetailRouteParams>();
+  const isOverlayPage = useIsOverlayPage();
+  return (
+    <MarketBannerDetailPage
+      params={params}
+      hidesTabBar={Boolean(platformEnv.isNative) && !isOverlayPage}
+    />
   );
 }

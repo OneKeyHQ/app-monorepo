@@ -1563,6 +1563,46 @@ describe('buildHoldRows', () => {
     });
   });
 
+  // OK-68935: USDC on Arbitrum alone. A market's form (Pendle) and USDai's
+  // take nothing from another network, so the offers Pay with brings it to
+  // lead, the best rate first
+  it('leads with what the token pays for from where it is held', () => {
+    const inputs = {
+      groups: [usdcGroups[1]],
+      assets: [earnAsset('USDC')],
+      protocolsBySymbol: new Map([
+        [
+          'usdc',
+          [
+            protocol('pendle', 'evm--1', '9'),
+            protocol('USDai', 'evm--1', '8'),
+            protocol('spark', 'evm--1', '5.42'),
+          ],
+        ],
+      ]),
+      lendingOffers: usdcLending,
+    };
+    const [usdc] = buildHoldRows(inputs);
+    expect(usdc.offers.map((offer) => offer.apr)).toEqual([
+      5.42, 3.85, 2.37, 9, 8,
+    ]);
+    expect(getHoldRowTarget(usdc)).toEqual({
+      networkId: 'evm--1',
+      provider: 'spark',
+      offerKey: 'evm--1-spark-spark-vault',
+    });
+    // Neither pays: the token has no row
+    expect(
+      buildHoldRows({
+        ...inputs,
+        protocolsBySymbol: new Map([
+          ['usdc', [protocol('pendle', 'evm--1', '9')]],
+        ]),
+        lendingOffers: new Map(),
+      }),
+    ).toEqual([]);
+  });
+
   it('opens the current lending offer when the same symbol’s staking list fails', () => {
     const [row] = buildHoldRows({
       groups: usdcGroups,

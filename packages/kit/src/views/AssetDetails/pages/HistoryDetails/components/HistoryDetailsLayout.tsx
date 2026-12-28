@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -24,9 +24,9 @@ import {
 import type { IKeyOfIcons, ISizableTextProps } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { fs } from '@onekeyhq/components/src/utils/scale';
+import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import {
   CONFIRM_WIDE_LINE,
   ConfirmModalSizeProvider,
@@ -115,7 +115,24 @@ export type IHistoryDetailsEndpoint = {
   label: string;
   testID?: string;
   description?: ReactNode;
-} & ({ address: string; hasExplorer?: boolean } | { text: string });
+} & (
+  | {
+      address: string;
+      // The address's own network, where it isn't the transaction's.
+      networkId?: string;
+      hasExplorer?: boolean;
+    }
+  | { text: string }
+);
+
+// What an address goes by (its wallet account, its contact, what the server calls it), under it and lined up as it is:
+// at the row's end on a phone, at the labels' column in the desktop modal.
+export function HistoryAddressInfo(
+  props: Omit<ComponentProps<typeof AddressInfo>, 'align'>,
+) {
+  const valueAlign = useSignatureConfirmValueAlign();
+  return <AddressInfo {...props} align={valueAlign.items} />;
+}
 
 // A row whose value is a hash or a chain's detail (a tag, a preimage): a tap on it copies it, and ↗ beside it shows it in
 // the explorer (S8.1).
@@ -164,12 +181,14 @@ function AddressRow({
   address,
   onOpenExplorer,
   description,
+  isFlagged,
 }: {
   label: string;
   address: string;
   onOpenExplorer?: () => void;
   // Under the address, such as whose it is.
   description?: ReactNode;
+  isFlagged?: boolean;
 }) {
   return (
     <SignatureConfirmRow label={label} alignTop isValueWhole>
@@ -178,6 +197,7 @@ function AddressRow({
         address={address}
         onOpenExplorer={onOpenExplorer}
         note={description}
+        isFlagged={isFlagged}
       />
     </SignatureConfirmRow>
   );
@@ -186,10 +206,13 @@ function AddressRow({
 function EndpointRow({
   endpoint,
   onOpenAddressExplorer,
+  isFlaggedAddress,
 }: {
   endpoint: IHistoryDetailsEndpoint;
-  onOpenAddressExplorer?: (address: string) => void;
-}) {
+} & Pick<
+  IHistoryDetailsLayoutProps,
+  'onOpenAddressExplorer' | 'isFlaggedAddress'
+>) {
   const valueAlign = useSignatureConfirmValueAlign();
   if ('text' in endpoint) {
     return (
@@ -215,6 +238,7 @@ function EndpointRow({
             : undefined
         }
         description={endpoint.description}
+        isFlagged={isFlaggedAddress?.(address, endpoint.networkId)}
       />
     </YStack>
   );
@@ -468,36 +492,6 @@ function HistoryHero({
   );
 }
 
-// Opened from a notification: the account it was sent to.
-function NotificationReceiverRow({
-  accountId,
-  networkId,
-  onOpenExplorer,
-}: {
-  accountId: string;
-  networkId: string;
-  onOpenExplorer?: (address: string) => void;
-}) {
-  const intl = useIntl();
-  const { account } = useAccountData({ networkId, accountId });
-  const address =
-    account?.addressDetail?.normalizedAddress || account?.address || '';
-  if (!address) {
-    return null;
-  }
-  return (
-    <AddressRow
-      label={intl.formatMessage({
-        id: ETranslations.history_notification_receiver_label,
-      })}
-      address={address}
-      onOpenExplorer={
-        onOpenExplorer ? () => onOpenExplorer(address) : undefined
-      }
-    />
-  );
-}
-
 type IHistoryDetailsLayoutProps = {
   accountId: string;
   networkId: string;
@@ -528,14 +522,19 @@ type IHistoryDetailsLayoutProps = {
     main: IHistoryDetailsEndpoint[];
     own: IHistoryDetailsEndpoint[];
   };
-  // The wallet's own side, under Show more: From for what it sent, To for what it received.
-  ownLabel: string;
+  // The wallet's own side, under Show more, is From for what it sent and To for what it received.
+  isReceived: boolean;
+  // Opened from a notification, which can be about any of the wallet's accounts and not only the one in use: the own
+  // side then stands among the rows, From above To.
+  isFromNotification?: boolean;
   // The own side's address when the account holds many (Bitcoin's): the one this transaction used, or null when it
   // used several. Left out, the row shows the account's own address.
   ownAddress?: string | null;
   txid: string;
-  notificationAccountId?: string;
   onOpenAddressExplorer?: (address: string) => void;
+  // Whether the server warns about an address, whose ends then stay plain as on the confirm page. It is on the
+  // transaction's network unless one is given.
+  isFlaggedAddress?: (address: string, networkId?: string) => boolean;
   onOpenTxExplorer?: () => void;
   // Blocks that follow the rows, such as the source of funds check.
   extra?: ReactNode;
@@ -561,11 +560,12 @@ function HistoryDetailsContent({
   counterparty,
   endpoints,
   detailRows,
-  ownLabel,
+  isReceived,
+  isFromNotification,
   ownAddress,
   txid,
-  notificationAccountId,
   onOpenAddressExplorer,
+  isFlaggedAddress,
   onOpenTxExplorer,
   extra,
   moreRows,
@@ -577,7 +577,8 @@ function HistoryDetailsContent({
   // In the desktop modal the details always show, as the confirmation's do.
   const isMoreShown = isWide || isMoreOpen;
   const moreRef = useRef<TamaguiElement | null>(null);
-  const hasMore = !endpoints || endpoints.own.length > 0 || moreRows.length > 0;
+  const hasOwnSide = !endpoints || endpoints.own.length > 0;
+  const hasMore = (hasOwnSide && !isFromNotification) || moreRows.length > 0;
   useEffect(() => {
     const element = moreRef.current as unknown as HTMLElement | null;
     if (platformEnv.isNative || !element) {
@@ -589,27 +590,32 @@ function HistoryDetailsContent({
       element.setAttribute('inert', '');
     }
   }, [hasMore, isMoreShown]);
+  const ownLabel = intl.formatMessage({
+    id: isReceived ? ETranslations.global_to : ETranslations.global_from,
+  });
+  const ownSide = endpoints ? (
+    endpoints.own.map((endpoint, index) => (
+      <EndpointRow
+        key={`${endpoint.label}-${index}`}
+        endpoint={endpoint}
+        onOpenAddressExplorer={onOpenAddressExplorer}
+        isFlaggedAddress={isFlaggedAddress}
+      />
+    ))
+  ) : (
+    <SignatureConfirmRow label={ownLabel}>
+      <SignatureConfirmAccountValue
+        accountId={accountId}
+        networkId={networkId}
+        label={ownLabel}
+        usedAddress={ownAddress}
+        onOpenExplorer={onOpenAddressExplorer}
+      />
+    </SignatureConfirmRow>
+  );
   const moreContent = (
     <>
-      {endpoints ? (
-        endpoints.own.map((endpoint, index) => (
-          <EndpointRow
-            key={`${endpoint.label}-${index}`}
-            endpoint={endpoint}
-            onOpenAddressExplorer={onOpenAddressExplorer}
-          />
-        ))
-      ) : (
-        <SignatureConfirmRow label={ownLabel}>
-          <SignatureConfirmAccountValue
-            accountId={accountId}
-            networkId={networkId}
-            label={ownLabel}
-            usedAddress={ownAddress}
-            onOpenExplorer={onOpenAddressExplorer}
-          />
-        </SignatureConfirmRow>
-      )}
+      {isFromNotification ? null : ownSide}
       {moreRows.map((row) => (
         <SignatureConfirmRow
           key={row.label}
@@ -686,11 +692,13 @@ function HistoryDetailsContent({
           </SignatureConfirmRow>
         ))}
         <SignatureConfirmRow label={feeLabel}>{fee}</SignatureConfirmRow>
+        {isFromNotification && !isReceived ? ownSide : null}
         {endpoints?.main.map((endpoint, index) => (
           <EndpointRow
             key={`${endpoint.label}-${index}`}
             endpoint={endpoint}
             onOpenAddressExplorer={onOpenAddressExplorer}
+            isFlaggedAddress={isFlaggedAddress}
           />
         ))}
         {!endpoints && counterparty ? (
@@ -703,15 +711,10 @@ function HistoryDetailsContent({
                 : undefined
             }
             description={counterparty.description}
+            isFlagged={isFlaggedAddress?.(counterparty.address)}
           />
         ) : null}
-        {notificationAccountId ? (
-          <NotificationReceiverRow
-            accountId={notificationAccountId}
-            networkId={networkId}
-            onOpenExplorer={onOpenAddressExplorer}
-          />
-        ) : null}
+        {isFromNotification && isReceived ? ownSide : null}
         {detailRows?.map((row) => (
           // Copied whole, as a hash is: a preimage cut into lines still copies in one piece.
           <CopyRow

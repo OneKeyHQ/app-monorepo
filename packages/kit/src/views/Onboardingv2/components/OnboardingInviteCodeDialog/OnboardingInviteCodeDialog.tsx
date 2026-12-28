@@ -27,6 +27,7 @@ import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/a
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { getPerpsInviteOnBound } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog/acceptedPerpsInvite';
 import { useGetReferralCodeWalletInfo } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useGetReferralCodeWalletInfo';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useWalletBoundReferralCode';
 import { readInstallReferralAutoFillCode } from '@onekeyhq/kit/src/views/ReferFriends/utils/installReferralAutoFill';
@@ -109,10 +110,8 @@ const APPLY_LABEL_MOTION_PROPS = {
 function OnboardingInviteCodeDialogContent({
   wallet,
   onDone,
-}: {
-  wallet: IDBWallet;
-  onDone: () => void;
-}) {
+  perpsInviteCode,
+}: Parameters<IShowOnboardingInviteCodeDialog>[0]) {
   const intl = useIntl();
   const dialogInstance = useDialogInstance();
   // `bindStatus` drives what the Apply button *renders* (Apply text /
@@ -293,6 +292,13 @@ function OnboardingInviteCodeDialogContent({
         suppressSuccessToast: true,
         suppressErrorToast: true,
         source: 'onboarding_dialog',
+        // After "Create Wallet" on a Perps invite link: binding that link's
+        // code to this wallet also stores it for Perps.
+        onBound: getPerpsInviteOnBound({
+          perpsInviteCode,
+          referralCode,
+          address: walletInfo?.address,
+        }),
       });
       // The spinner stands for the bind, which has landed. Stop its grace
       // timer before any local bookkeeping, or a slow write below could make
@@ -384,6 +390,7 @@ function OnboardingInviteCodeDialogContent({
     confirmBindReferralCode,
     walletInfo,
     navigationToMessageConfirmAsync,
+    perpsInviteCode,
     onDone,
     dialogInstance,
     intl,
@@ -484,6 +491,8 @@ function OnboardingInviteCodeDialogContent({
 export type IShowOnboardingInviteCodeDialog = (opts: {
   wallet: IDBWallet;
   onDone: () => void;
+  // The code of a Perps invite link that this wallet setup owns, if any.
+  perpsInviteCode?: string;
 }) => void;
 
 // Anchor the dialog to the current modal page's portal (via useInPageDialog)
@@ -498,8 +507,8 @@ export function useShowOnboardingInviteCodeDialog(): IShowOnboardingInviteCodeDi
   const intl = useIntl();
   const dialog = useInPageDialog(EInPageDialogType.inModalPage);
 
-  return useCallback(
-    ({ wallet, onDone }: { wallet: IDBWallet; onDone: () => void }) => {
+  return useCallback<IShowOnboardingInviteCodeDialog>(
+    ({ wallet, onDone, perpsInviteCode }) => {
       defaultLogger.referral.page.onboardingDialogShown({
         walletId: wallet.id,
         walletType: wallet.type,
@@ -537,6 +546,7 @@ export function useShowOnboardingInviteCodeDialog(): IShowOnboardingInviteCodeDi
                 <OnboardingInviteCodeDialogContent
                   wallet={wallet}
                   onDone={callOnDoneOnce}
+                  perpsInviteCode={perpsInviteCode}
                 />
               }
               onClose={async () => undefined}

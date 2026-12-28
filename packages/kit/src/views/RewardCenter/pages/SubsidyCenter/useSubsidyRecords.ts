@@ -766,7 +766,7 @@ export function useSubsidyHistoryPage(
   });
 }
 
-// The desktop panel packs local pages by height. Continue from the server
+// Both layouts pack local pages by height. Continue from the server
 // cursor only when the user reaches the end of the buffered records.
 //
 // The panel reports the rows of the local page on screen with `setPageRows`.
@@ -778,7 +778,7 @@ export function useSubsidyHistoryPage(
 // later batch that holds a pending row of that page. Their rows are replaced
 // where they are, and every batch stays in the buffer with its cursor, so the
 // local page stays in place.
-export function useDesktopSubsidyHistory(identity: string | undefined) {
+export function useBufferedSubsidyHistory(identity: string | undefined) {
   type IBuffer = ISubsidyHistoryView & {
     batch: number;
     emptyBatches: number;
@@ -799,7 +799,7 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
   const pendingPageIdsRef = useRef<string[]>([]);
   const query = useSubsidyQuery<IBuffer>({
     identity,
-    scope: `${HISTORY_PAGE_SCOPE}:desktop`,
+    scope: `${HISTORY_PAGE_SCOPE}:buffered`,
     followRefresh: false,
     getRecords: getHistoryRecords,
     // The buffer holds more than the screen shows: the local page decides.

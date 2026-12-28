@@ -84,6 +84,7 @@ import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDi
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
 import { ORDER_BOOK_SUMMARY_HEIGHT } from '../layouts/perpLayoutUtils';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { useIsPerpTabInFront } from '../PerpTabLayout/perpTabLayoutState';
 import { shouldShowPerpsFirstDepositPrompt } from '../utils/enableTradingDialogConfirm';
 import {
   getFreshL2BookSnapshotFromColdCache,
@@ -102,6 +103,7 @@ import {
   getPerpsOrderBookVisualSnapshotDelayMs,
 } from '../utils/orderBookVisualScheduler';
 import { PerpsCensusProfiler } from '../utils/PerpsCensusProfiler';
+import { getFundingRateTextColor } from '../utils/styleUtils';
 
 import {
   type IOrderBookSelection,
@@ -167,7 +169,7 @@ function FundingDialogContent({
   const weeklyFundingRate = (fundingRateNumber * 100 * 24 * 7).toFixed(4);
   const monthlyFundingRate = (fundingRateNumber * 100 * 24 * 30).toFixed(4);
   const annualizedFundingRate = (fundingRateNumber * 100 * 24 * 365).toFixed(4);
-  const fundingColor = fundingRateNumber >= 0 ? '$green11' : '$red11';
+  const fundingColor = getFundingRateTextColor(fundingRateNumber);
 
   const handleViewFundingHistory = useCallback(() => {
     void closeDialog();
@@ -373,13 +375,17 @@ function FundingDialogDivider() {
   );
 }
 
+function MobileFundingCountdown() {
+  const isForeground = usePerpNativeMarketForeground();
+  const isTabInFront = useIsPerpTabInFront();
+  return useFundingCountdown(undefined, {
+    enabled: isForeground && isTabInFront,
+  });
+}
+
 function MobileHeader() {
   const intl = useIntl();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
-  const isForeground = usePerpNativeMarketForeground();
-  const countdown = useFundingCountdown(undefined, {
-    enabled: isForeground,
-  });
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [connectionState] = useConnectionStateAtom();
   const {
@@ -397,12 +403,9 @@ function MobileHeader() {
   };
   const fundingRateNumber = parseFloat(fundingRate);
   const hasFundingValue = Number.isFinite(fundingRateNumber);
-  const fundingColor = useMemo(() => {
-    if (!hasFundingValue) {
-      return '$textSubdued';
-    }
-    return fundingRateNumber >= 0 ? '$green11' : '$red11';
-  }, [fundingRateNumber, hasFundingValue]);
+  const fundingColor = hasFundingValue
+    ? getFundingRateTextColor(fundingRateNumber)
+    : '$textSubdued';
 
   const fundingDisplay = hasFundingValue
     ? `${(fundingRateNumber * 100).toFixed(4)}%`
@@ -487,7 +490,7 @@ function MobileHeader() {
                 {fundingDisplay}
               </SizableText>
               <SizableText size="$bodySmMedium" color="$text">
-                {countdown}
+                <MobileFundingCountdown />
               </SizableText>
             </XStack>
           )}
@@ -634,6 +637,68 @@ const PerpDepthBookBridge = memo(function PerpDepthBookBridge({
   return null;
 });
 
+function PerpPagerDepthChart({
+  active,
+  visible,
+  instrument,
+  entry,
+  showHeader,
+}: Pick<IPerpOrderBookProps, 'entry'> & {
+  active: boolean;
+  visible: boolean;
+  instrument: IActiveTradeInstrument;
+  showHeader?: boolean;
+}) {
+  const live = active && visible;
+  const [display, setDisplay] = useState<{
+    current?: IDepthBook;
+    preview?: IDepthBook;
+  }>();
+  // Only a snapshot from the current activation can enable interaction.
+  if (!live && display?.current) {
+    setDisplay({ preview: display.preview });
+  }
+  const handleDisplay = useCallback(
+    (snapshot: IDepthBook) => {
+      if (!live) return;
+      setDisplay((previous) => ({
+        current: snapshot,
+        preview: snapshot.status === 'ready' ? snapshot : previous?.preview,
+      }));
+    },
+    [live],
+  );
+  const current = live ? display?.current : undefined;
+  const depthBook: IDepthBook = current ??
+    display?.preview ?? {
+      book: undefined,
+      status: 'loading',
+      independentFailed: false,
+      targetKey: `${instrument.mode}:${instrument.coin}`,
+      referenceMidPrice: undefined,
+      referencePriceDecimals: 0,
+      priceStep: undefined,
+    };
+
+  return (
+    <>
+      <PerpDepthChartView
+        instrument={instrument}
+        entry={entry}
+        depthBook={depthBook}
+        showHeader={showHeader}
+        interactionEnabled={Boolean(current)}
+      />
+      {active ? (
+        <PerpDepthBookBridge
+          instrument={instrument}
+          onDisplay={handleDisplay}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function PerpWorkspaceDepthChart({
   active,
   instrument,
@@ -739,9 +804,11 @@ function PerpDepthChartForActiveInstrument({
   entry,
   visible,
   showHeader,
+  pagerPreview,
 }: Pick<IPerpOrderBookProps, 'entry'> & {
   visible: boolean;
   showHeader?: boolean;
+  pagerPreview?: boolean;
 }) {
   const [instrument] = useActiveTradeInstrumentAtom();
   const foreground = usePerpMarketForeground();
@@ -780,6 +847,18 @@ function PerpDepthChartForActiveInstrument({
         key={marketKey}
       />
     ) : null;
+  }
+  if (pagerPreview) {
+    return (
+      <PerpPagerDepthChart
+        key={marketKey}
+        active={active}
+        visible={visible}
+        instrument={instrument}
+        entry={entry}
+        showHeader={showHeader}
+      />
+    );
   }
   return active ? (
     <PerpDepthChartContent
@@ -984,6 +1063,8 @@ function PerpOrderBookSummary({
 type IPerpOrderBookProps = {
   depthChart?: boolean;
   depthChartVisible?: boolean;
+  depthChartPagerPreview?: boolean;
+  visualUpdatesEnabled?: boolean;
   depthChartShowHeader?: boolean;
   entry?: 'perpTab' | 'perpMobileMarket';
   backgroundColor?: IColorTokens;
@@ -997,12 +1078,14 @@ export function PerpOrderBook({
   depthChart,
   depthChartVisible = true,
   depthChartShowHeader,
+  depthChartPagerPreview,
   ...props
 }: IPerpOrderBookProps) {
   return depthChart ? (
     <PerpDepthChartForActiveInstrument
       entry={props.entry}
       visible={depthChartVisible}
+      pagerPreview={depthChartPagerPreview}
       showHeader={depthChartShowHeader}
     />
   ) : (
@@ -1017,9 +1100,13 @@ function PerpOrderBookLadder({
   backgroundColor = '$bgApp',
   summaryMode,
   readOnly = false,
+  visualUpdatesEnabled = true,
 }: Omit<
   IPerpOrderBookProps,
-  'depthChart' | 'depthChartVisible' | 'depthChartShowHeader'
+  | 'depthChart'
+  | 'depthChartVisible'
+  | 'depthChartShowHeader'
+  | 'depthChartPagerPreview'
 >) {
   const { gtMd } = useMedia();
   const isMobileLayout = platformEnv.isNative || !gtMd;
@@ -1529,7 +1616,7 @@ function PerpOrderBookLadder({
   const dataBridge = (
     <PerpOrderBookDataBridgeMemo
       enableVisualSnapshot={enableVisualSnapshot}
-      pauseVisualSnapshot={!isForeground}
+      pauseVisualSnapshot={!isForeground || !visualUpdatesEnabled}
       onInteractiveChange={handleOrderBookInteractiveChange}
       onVisualBookChange={handleVisualBookChange}
       subscriptionOptions={l2SubscriptionOptions}

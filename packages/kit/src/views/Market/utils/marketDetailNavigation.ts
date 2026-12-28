@@ -5,24 +5,34 @@ import {
 } from '@react-navigation/native';
 import { isEqual, omit } from 'lodash';
 
-import { rootNavigationRef } from '@onekeyhq/components';
+import {
+  getIsInPageTwoColumn,
+  isNativeTablet,
+  rootNavigationRef,
+} from '@onekeyhq/components';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type {
-  ETabRoutes,
-  IWebviewPerpTradeParamList,
-} from '@onekeyhq/shared/src/routes';
+import type { IWebviewPerpTradeParamList } from '@onekeyhq/shared/src/routes';
 import {
   EModalSwapRoutes,
   ERootRoutes,
   ETabDiscoveryRoutes,
+  ETabHomeRoutes,
   ETabMarketRoutes,
+  ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import {
   createHideTabBarOwnerId,
   releaseHideTabBar,
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
+
+import {
+  MARKET_DETAIL_V2_ROUTE_NAMES,
+  MARKET_TWO_COLUMN_OPTIONS,
+  highlightRowOfDetail,
+  isMarketDetailBesideList,
+} from '../MarketTabLayout/marketTabLayoutState';
 
 import type {
   NavigatorScreenParams,
@@ -100,7 +110,11 @@ export function prepareMarketDetailTabBarTransition() {
   // hide has to land in the same commit as the navigation. iOS sizes scenes
   // from the container bounds regardless of tab bar visibility and has not
   // been measured for this, so it keeps releasing the tab bar on focus.
-  if (!platformEnv.isNativeAndroid) {
+  // Beside the list the tab bar stays, or goes with the page of that list.
+  if (
+    !platformEnv.isNativeAndroid ||
+    getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS)
+  ) {
     return;
   }
 
@@ -135,16 +149,17 @@ const REPLACEABLE_MARKET_DETAIL_ROUTE_NAMES = new Set<string>([
   ETabMarketRoutes.MarketNativeDetail,
 ]);
 
-// These tab routes share the same MarketDetailV2 screen component.
-const MARKET_DETAIL_V2_ROUTE_NAMES = new Set<string>([
-  ETabMarketRoutes.MarketDetailV2,
-  ETabMarketRoutes.MarketStockDetail,
-  ETabMarketRoutes.MarketNativeDetail,
-]);
-
 const MARKET_HOST_ROUTE_NAMES = new Set<string>([
   ...REPLACEABLE_MARKET_DETAIL_ROUTE_NAMES,
   ETabMarketRoutes.MarketBannerDetail,
+]);
+
+// The pages a detail that covers them is closed onto.
+const DETAIL_BASE_ROUTE_NAMES = new Set<string>([
+  ETabMarketRoutes.TabMarket,
+  ETabMarketRoutes.MarketBannerDetail,
+  ETabHomeRoutes.TabHome,
+  ETabDiscoveryRoutes.TabDiscovery,
 ]);
 
 const DETAIL_ROUTE_PARAM_KEYS = [
@@ -189,18 +204,18 @@ export type INavigationStateNode = {
   type?: string;
   key?: string;
   index?: number;
+  routeNames?: string[];
   routes?: INavigationRouteNode[];
 };
 
 export type IMarketDetailBackAction =
   | { type: 'pop' }
   | { type: 'popToTop' }
-  | { type: 'popAndSwitchMarket' }
   // A Swap "view full data" detail that is its stack's only screen: reset the
   // Market tab to its list, then return to Swap. Deeper stacks just pop and
   // the detail page's beforeRemove listener does the switch.
   | { type: 'resetAndSwitchSwap' }
-  | { type: 'reset'; name: string; params?: Record<string, unknown> };
+  | { type: 'reset' };
 
 type INavigationLike = {
   dispatch: (action: object) => void;
@@ -254,16 +269,6 @@ export function canReuseMarketDetailRoute(
         (currentName === ETabMarketRoutes.MarketStockDetail &&
           nextName === ETabMarketRoutes.MarketDetailV2)))
   );
-}
-
-export function getMarketListRootName() {
-  return ETabMarketRoutes.TabMarket;
-}
-
-export function getNativeMarketListResetParams():
-  | Record<string, unknown>
-  | undefined {
-  return undefined;
 }
 
 export function buildReplacedMarketDetailParams(
@@ -326,14 +331,30 @@ function getMarketTabStackScore(stack: INavigationStateNode) {
   if (routes.some((route) => isReplaceableMarketDetailRouteName(route.name))) {
     return 3;
   }
-  const listRootName = getMarketListRootName();
-  if (routes.some((route) => route.name === listRootName)) {
+  if (routes.some((route) => route.name === ETabMarketRoutes.TabMarket)) {
     return 2;
   }
   return 1;
 }
 
+function getCurrentRouteOf(state?: INavigationStateNode) {
+  return state?.routes?.[state.index ?? state.routes.length - 1];
+}
+
+/** The bottom tab the user is on, also under an overlay. */
+function getShownTab(root?: INavigationStateNode) {
+  return getCurrentRouteOf(
+    root?.routes?.find(({ name }) => name === ERootRoutes.Main)?.state,
+  );
+}
+
 export function findMarketTabStack(state?: INavigationStateNode) {
+  // A phone opens a searched detail on the tab the user is on. The page they
+  // see goes before one that is still open in the Market tab.
+  const shownStack = getShownTab(state)?.state;
+  if (isReplaceableMarketDetailRouteName(getCurrentRouteOf(shownStack)?.name)) {
+    return shownStack;
+  }
   const stacks: INavigationStateNode[] = [];
   collectMarketTabStacks(state, stacks);
   if (!stacks.length) {
@@ -346,11 +367,46 @@ export function findMarketTabStack(state?: INavigationStateNode) {
   );
 }
 
-export function getCurrentMarketStockDetailRoute() {
+function getRootState() {
   const navigation = rootNavigationRef.current as INavigationLike | undefined;
-  const stack = findMarketTabStack(navigation?.getRootState?.());
-  const routes = stack?.routes ?? [];
-  const current = routes[stack?.index ?? routes.length - 1];
+  return navigation?.getRootState?.();
+}
+
+function getCurrentMarketTabRoute() {
+  return getCurrentRouteOf(findMarketTabStack(getRootState()));
+}
+
+/**
+ * The tab a detail from outside its list opens on. A phone uses the one the
+ * user is on, so that closing the detail returns there. A tablet shows it
+ * beside the Market list.
+ *
+ * `isPageReused` tells whether that tab already shows this route. The
+ * navigation then updates the page, which keeps its state, such as the picked
+ * chart range.
+ */
+export function resolveMarketDetailTab(routeName: string): {
+  tab: ETabRoutes;
+  isPageReused: boolean;
+} {
+  const shownTab =
+    platformEnv.isNative && !isNativeTablet()
+      ? getShownTab(getRootState())
+      : undefined;
+  if (shownTab?.name && shownTab.state?.routeNames?.includes(routeName)) {
+    return {
+      tab: shownTab.name as ETabRoutes,
+      isPageReused: getCurrentRouteOf(shownTab.state)?.name === routeName,
+    };
+  }
+  return {
+    tab: ETabRoutes.Market,
+    isPageReused: getCurrentMarketTabRoute()?.name === routeName,
+  };
+}
+
+export function getCurrentMarketStockDetailRoute() {
+  const current = getCurrentMarketTabRoute();
   if (
     !canReuseMarketDetailRoute(
       current?.name,
@@ -390,6 +446,8 @@ function findTabStackOwner(
   return undefined;
 }
 
+// Leaves the market for a trade. Coming back to it shows the list again, so a
+// detail that covers the list is closed on the way. One beside the list stays.
 export function dismissDiscoveryMarketDetailForTrade(
   expectedRouteKey?: string,
   targetTab?: ETabRoutes,
@@ -416,6 +474,10 @@ export function dismissDiscoveryMarketDetailForTrade(
   ) {
     return 'ready';
   }
+  const isBesideList = isMarketDetailBesideList(
+    routes.slice(0, index + 1).map(({ name }) => name ?? ''),
+  );
+  if (isBesideList) return 'ready';
   let listIndex = index - 1;
   while (
     listIndex >= 0 &&
@@ -423,10 +485,7 @@ export function dismissDiscoveryMarketDetailForTrade(
   ) {
     listIndex -= 1;
   }
-  if (
-    routes[listIndex]?.name !== ETabMarketRoutes.TabMarket &&
-    routes[listIndex]?.name !== ETabMarketRoutes.MarketBannerDetail
-  ) {
+  if (!DETAIL_BASE_ROUTE_NAMES.has(routes[listIndex]?.name ?? '')) {
     return 'ready';
   }
   if (platformEnv.isNativeIOS) {
@@ -567,7 +626,7 @@ type IResetRoute = {
 
 function toResetRoute(route: INavigationRouteNode): IResetRoute {
   return {
-    name: route.name ?? getMarketListRootName(),
+    name: route.name ?? ETabMarketRoutes.TabMarket,
     ...(route.key ? { key: route.key } : {}),
     ...(route.params ? { params: route.params } : {}),
   };
@@ -584,7 +643,7 @@ function getPreservedHostRoutes(stack: INavigationStateNode): IResetRoute[] {
   if (preserved.length) {
     return preserved;
   }
-  return [toResetRoute({ name: getMarketListRootName() })];
+  return [toResetRoute({ name: ETabMarketRoutes.TabMarket })];
 }
 
 function canUpdateCurrentDetailInPlace(
@@ -663,6 +722,7 @@ export function openOrReplaceMarketDetailRoute({
     return false;
   }
 
+  highlightRowOfDetail(params);
   const nextParams = buildReplacedMarketDetailParams(params);
   const current = stack.routes[stack.index ?? stack.routes.length - 1];
   if (canUpdateCurrentDetailInPlace(stack, routeName) && current?.key) {
@@ -709,6 +769,7 @@ export function replaceFocusedMarketDetailRoute({
     });
     return true;
   }
+  highlightRowOfDetail(params);
   if (canReuseMarketDetailRoute(current?.name, routeName)) {
     navigation.dispatch({
       ...CommonActions.setParams(nextParams),
@@ -723,15 +784,6 @@ export function replaceFocusedMarketDetailRoute({
   return true;
 }
 
-function buildNativeListResetAction(): IMarketDetailBackAction {
-  const params = getNativeMarketListResetParams();
-  return {
-    type: 'reset',
-    name: ETabMarketRoutes.TabMarket,
-    ...(params ? { params } : {}),
-  };
-}
-
 function resolveEntryBackAction({
   isNative,
   from,
@@ -743,9 +795,9 @@ function resolveEntryBackAction({
 }): IMarketDetailBackAction | undefined {
   if (isNative && from === EEnterWay.Search) {
     if (!routes?.length || routes.length <= 1) {
-      return buildNativeListResetAction();
+      return { type: 'reset' };
     }
-    return { type: 'popAndSwitchMarket' };
+    return { type: 'pop' };
   }
   if (from === EEnterWay.SwapPro || from === EEnterWay.BannerList) {
     return { type: 'pop' };
@@ -760,11 +812,6 @@ function resolveEntryBackAction({
   return undefined;
 }
 
-/**
- * Runs once after the next paint, so a tab switch commits before the Market
- * stack changes underneath it. Frames pause in a hidden window, so a short
- * timeout makes sure the step still happens.
- */
 /**
  * Whether a params change only consumed the one-shot `initialSection` request.
  * That is not a new entry: entry analytics and the Swap trip carry on.
@@ -865,6 +912,11 @@ export function isSwapStockTripEnded(routeKey: string) {
   return endedSwapStockTripRouteKeys.has(routeKey);
 }
 
+/**
+ * Runs once after the next paint, so a tab switch commits before the Market
+ * stack changes underneath it. Frames pause in a hidden window, so a short
+ * timeout makes sure the step still happens.
+ */
 export function runAfterNextFrame(callback: () => void) {
   let done = false;
   const run = () => {
@@ -877,32 +929,23 @@ export function runAfterNextFrame(callback: () => void) {
 }
 
 export function resolveMarketDetailBackAction({
-  isTabletDetailView,
   isNative,
   from,
   routes,
   index,
 }: {
-  isTabletDetailView: boolean;
   isNative: boolean;
   from?: EEnterWay;
   routes?: Array<{ name?: string }>;
   index?: number;
 }): IMarketDetailBackAction {
-  if (isTabletDetailView) {
-    return { type: 'pop' };
-  }
-
   const fromAction = resolveEntryBackAction({ isNative, from, routes });
   if (fromAction) {
     return fromAction;
   }
 
-  const listRootName = ETabMarketRoutes.TabMarket;
   if (!routes?.length || routes.length <= 1) {
-    return isNative
-      ? buildNativeListResetAction()
-      : { type: 'reset', name: listRootName };
+    return { type: 'reset' };
   }
 
   const currentIndex = index ?? routes.length - 1;
@@ -911,4 +954,45 @@ export function resolveMarketDetailBackAction({
     return { type: 'popToTop' };
   }
   return { type: 'pop' };
+}
+
+export function getMarketDetailIOSNavigationOptions({
+  isNativeIOS,
+  isNativeIOS26Plus,
+  isNativeIOSPad,
+  backSwipeEdgeWidth,
+}: {
+  isNativeIOS: boolean;
+  isNativeIOS26Plus: boolean;
+  isNativeIOSPad: boolean;
+  backSwipeEdgeWidth: number;
+}) {
+  if (!isNativeIOS) {
+    return undefined;
+  }
+
+  const baseOptions = {
+    orientation: isNativeIOSPad ? ('default' as const) : ('portrait' as const),
+    gestureEnabled: true,
+  };
+
+  // iOS 26+ enables UIKit's native interactiveContentPopGestureRecognizer when
+  // fullScreenGestureEnabled is unset. Leaving gestureResponseDistance unset
+  // allows swiping back across the full top region (header and price panel),
+  // while the chart reserves the start edge and claims drags beyond it.
+  if (isNativeIOS26Plus) {
+    return baseOptions;
+  }
+
+  // Pre-iOS 26 uses RNSPanGestureRecognizer, which has no direction check and
+  // would claim chart pans and vertical scrolls if left unrestricted. Native
+  // stack checks the touch position after activation, so leave room beyond the
+  // start edge reserved by children.
+  return {
+    ...baseOptions,
+    fullScreenGestureEnabled: true,
+    gestureResponseDistance: {
+      end: backSwipeEdgeWidth * 2,
+    },
+  };
 }

@@ -205,7 +205,8 @@ export function MDHeader({
   pageScrollPosition?: SharedValue<number>;
 }) {
   const { top } = useSafeAreaInsets();
-  // Measure the host before applying the row margin: a detail pane may start beyond the window controls.
+  // Measure the host before applying the row margin: a detail column may
+  // start beyond the window controls.
   const {
     ref: headerRef,
     onLayout: measureHeaderPosition,

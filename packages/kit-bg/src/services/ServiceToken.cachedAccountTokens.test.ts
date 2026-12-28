@@ -390,7 +390,9 @@ describe('ServiceToken display token snapshots', () => {
       [null],
     );
     await service.fetchAccountTokens({ ...scope, flag: 'dust-sweep' });
-    const callback = listener.mock.calls[0][1];
+    const callback = listener.mock.calls[0][1] as (payload: {
+      level: string;
+    }) => void;
     callback({ level: 'critical' });
     expect(await service.getCachedAccountTokens({ accounts: [scope] })).toEqual(
       [null],

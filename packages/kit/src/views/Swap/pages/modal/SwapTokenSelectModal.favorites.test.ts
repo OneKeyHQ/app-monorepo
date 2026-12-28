@@ -590,6 +590,90 @@ describe('Swap token selector favorites', () => {
     });
   });
 
+  describe('favorites on networks that are not offered', () => {
+    const twapNetworks = [
+      { networkId: 'onekeyall--0', isAllNetworks: true },
+      { networkId: 'evm--1', name: 'Ethereum' },
+      { networkId: 'evm--42161', name: 'Arbitrum' },
+      { networkId: 'evm--8453', name: 'Base' },
+    ] as ISwapNetwork[];
+    const solUsdcFavorite = {
+      chainId: 'sol--101',
+      contractAddress: SOL_USDC_ADDRESS,
+    };
+
+    const usdcFavorite = { chainId: 'evm--1', contractAddress: USDC_ADDRESS };
+
+    it('finds all of them elsewhere without a request', () => {
+      const { rows, pendingLookups, otherNetworks } = resolveRows({
+        favorites: [
+          solUsdcFavorite,
+          { chainId: 'evm--137', contractAddress: '0xwmatic' },
+        ],
+        networks: twapNetworks,
+        tokenDetails: new Map(),
+      });
+
+      expect(rows).toEqual([]);
+      expect(pendingLookups).toEqual([]);
+      expect(otherNetworks).toBe('all');
+    });
+
+    it('finds some of them elsewhere when others can be listed', () => {
+      const { rows, otherNetworks } = resolveRows({
+        favorites: [solUsdcFavorite, usdcFavorite],
+        networks: twapNetworks,
+        tokenDetails: detailsOf(usdc),
+      });
+
+      expect(rows).toEqual(['evm--1:USDC']);
+      expect(otherNetworks).toBe('some');
+    });
+
+    it('does not place a favorite Swap cannot resolve on another network', () => {
+      const unresolved = detailsOf([
+        `evm--1:${USDC_ADDRESS.toLowerCase()}`,
+        null,
+      ]);
+      const resolveWith = (favorites: IMarketWatchListItemV2[]) => {
+        const { rows, otherNetworks } = resolveRows({
+          favorites,
+          networks: twapNetworks,
+          tokenDetails: unresolved,
+        });
+        expect(rows).toEqual([]);
+        return otherNetworks;
+      };
+
+      expect(resolveWith([usdcFavorite])).toBe('none');
+      expect(resolveWith([usdcFavorite, solUsdcFavorite])).toBe('some');
+    });
+
+    it('places an asset or stock elsewhere only when none of its tokens is offered', () => {
+      const resolveWith = (networkId: string) =>
+        resolveRows({
+          favorites: [googlFavorite],
+          networks: [{ networkId, name: networkId }] as ISwapNetwork[],
+          listings: new Map([['stock:GOOGL', googlListing]]),
+          tokenDetails: new Map(),
+        }).otherNetworks;
+
+      expect(resolveWith('evm--8453')).toBe('all');
+      expect(resolveWith('evm--1')).toBe('none');
+    });
+
+    it('does not place an asset or stock before its tokens are known', () => {
+      const { otherNetworks } = resolveRows({
+        favorites: [googlFavorite, ethFavorite],
+        networks: twapNetworks,
+        listings: new Map([['asset:eth', null]]),
+        tokenDetails: new Map(),
+      });
+
+      expect(otherNetworks).toBe('none');
+    });
+  });
+
   describe('suggestions for a user without favorites', () => {
     const recommended = (
       token: Partial<{

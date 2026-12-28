@@ -95,6 +95,21 @@ export function isStockPayTokenSymbol(symbol: string | undefined) {
   return STOCK_PAY_TOKEN_SYMBOLS.has(symbol?.toUpperCase() ?? '');
 }
 
+export function getStockFundingStablecoinFamily(symbol: string) {
+  switch (symbol.toUpperCase()) {
+    case 'USDT':
+    case 'USDT0':
+    case 'USD₮0':
+      return 'USDT';
+    case 'USDC':
+    case 'USDC.E':
+    case 'USDBC':
+      return 'USDC';
+    default:
+      return undefined;
+  }
+}
+
 export function isPreferredStockTokenVariant(
   variant: IMarketStockTokenVariant,
 ) {

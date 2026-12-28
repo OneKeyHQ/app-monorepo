@@ -165,6 +165,7 @@ describe('useMarketTopCoins', () => {
       {
         networkId: 'evm--1',
         tokenAddress: '0xbtc',
+        autoHandleError: false,
       },
     ]);
     expect(mockToMarketDetailPage).toHaveBeenCalledWith({
@@ -295,5 +296,49 @@ describe('useMarketTopCoins', () => {
       title: ETranslations.global_an_error_occurred,
     });
     expect(mockToMarketDetailPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the Top Coins row logo when the asset detail omits logoUrl', async () => {
+    serviceMarket.fetchMarketAssetDetail.mockResolvedValueOnce({
+      ...bitcoinDetail,
+      asset: {
+        ...bitcoinDetail.asset,
+        logoUrl: '',
+      },
+    });
+    const { result } = renderHook(() => useMarketTopCoins());
+
+    await act(async () => {
+      await result.current.handleItemPress(bitcoin);
+    });
+
+    expect(mockToMarketDetailPage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenImageUri: bitcoin.logoUrl,
+      }),
+    );
+  });
+
+  it('keeps a populated detail logo first and carries the row logo as fallback', async () => {
+    const detailLogoUrl = 'https://cdn.example.com/btc-detail.png';
+    serviceMarket.fetchMarketAssetDetail.mockResolvedValueOnce({
+      ...bitcoinDetail,
+      asset: {
+        ...bitcoinDetail.asset,
+        logoUrl: detailLogoUrl,
+      },
+    });
+    const { result } = renderHook(() => useMarketTopCoins());
+
+    await act(async () => {
+      await result.current.handleItemPress(bitcoin);
+    });
+
+    expect(mockToMarketDetailPage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenImageUri: detailLogoUrl,
+        tokenImageUris: [detailLogoUrl, bitcoin.logoUrl],
+      }),
+    );
   });
 });

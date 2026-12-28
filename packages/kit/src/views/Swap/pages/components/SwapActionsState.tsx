@@ -5,15 +5,12 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
 } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
   BUTTON_DISABLED_COLORS,
-  Badge,
   Button,
   DashText,
   ESwitchSize,
@@ -48,23 +45,29 @@ import {
   useSwapActions,
   useSwapDeferredQuoteAtom,
   useSwapFromTokenAmountAtom,
+  useSwapLimitPriceUseRateAtom,
   useSwapManualSelectQuoteProvidersAtom,
   useSwapProviderSupportReceiveAddressAtom,
   useSwapQuoteActionLockAtom,
+  useSwapQuoteCurrentEventProviderKeysAtom,
   useSwapQuoteCurrentSelectAtom,
   useSwapQuoteEventCompletedAtom,
   useSwapQuoteEventTotalCountAtom,
+  useSwapQuoteIntervalCountAtom,
   useSwapQuoteListAtom,
   useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
+  useSwapSelectedFromTokenMultiplierStatusAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
+  useSwapShouldRefreshQuoteAtom,
   useSwapToAnotherAccountAddressAtom,
   useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
+  ESwapQuoteUiPhase,
   isSwapOrBridgeQuoteType,
   isSwapQuoteInputAmountValid,
   isSwapQuoteProvenForCurrentRequest,
@@ -131,7 +134,9 @@ import {
   SWAP_ACTION_CONTENT_RISE_MS,
   SWAP_ACTION_CONTENT_RISE_PX,
 } from '../../utils/swapActionContentMotion';
+import { isSwapBalanceScaleUnknown } from '../../utils/swapBalanceOwnerUtils';
 import { resolveSwapActionGate } from '../../utils/swapCreateAddressActionUtils';
+import { getSwapQuoteSavings } from '../../utils/swapQuoteSavings';
 
 import { SwapActionContentMotion } from './SwapActionContentMotion';
 import {
@@ -140,6 +145,8 @@ import {
 } from './SwapAmountKeypadContext';
 import { SwapIncognitoRecipientInput } from './SwapIncognitoRecipientInput';
 import { PercentageStageOnKeyboard } from './SwapInputContainer';
+import { SwapRecipientRow, useSwapRecipientLabels } from './SwapRecipientRow';
+import { SwapSavingsReveal } from './SwapSavingsReveal';
 import { SwapSmoothReveal } from './SwapSmoothReveal';
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
 
@@ -483,6 +490,7 @@ const SwapActionsState = ({
   const [swapToAnotherAccountAddress] = useSwapToAnotherAccountAddressAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
+  const [fromMultiplierStatus] = useSwapSelectedFromTokenMultiplierStatusAtom();
   const [deferredQuote] = useSwapDeferredQuoteAtom();
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
@@ -515,12 +523,15 @@ const SwapActionsState = ({
   );
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
   const swapSlippageRef = useRef(slippageItem);
-  const hasEverShownCostSavingsRef = useRef(false);
+  const [limitPrice] = useSwapLimitPriceUseRateAtom();
+  const [automaticRefreshCount] = useSwapQuoteIntervalCountAtom();
+  const [shouldRefreshQuote] = useSwapShouldRefreshQuoteAtom();
+  const [currentEventProviderKeys] = useSwapQuoteCurrentEventProviderKeysAtom();
   const [swapProviderSupportReceiveAddress] =
     useSwapProviderSupportReceiveAddressAtom();
   const [{ swapIncognitoMode }, setSettings] = useSettingsAtom();
   const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
-  const [swapToAnotherAccountSwitchOn, setRecipientEnabled] =
+  const [swapToAnotherAccountSwitchOn, , resetRecipient] =
     useSwapToAnotherAccountSwitch();
   const isPrivacyModeActive =
     swapIncognitoMode && isSwapOrBridgeQuoteType(swapTypeSwitch);
@@ -531,7 +542,8 @@ const SwapActionsState = ({
   const { isBlocked: isPrivacyRegionBlocked, status: privacyRegionStatus } =
     privacyRegion;
   const [settingsPersistAtom] = useSettingsPersistAtom();
-  const { quoteLoading, quoteEventFetching } = useSwapQuoteProgressState();
+  const { quoteLoading, quoteEventFetching, phase } =
+    useSwapQuoteProgressState();
   const swapRecipientAddressInfo = useSwapRecipientAddressInfo(
     swapEnableRecipientAddress && !isXmrDestination,
   );
@@ -539,7 +551,6 @@ const SwapActionsState = ({
     swapSlippageRef.current = slippageItem;
   }
   const themeVariant = useThemeVariant();
-  const [desktopActionWidth, setDesktopActionWidth] = useState<number>();
 
   const isModalPage = useIsOverlayPage();
   const { gtMd, md } = useMedia();
@@ -1057,15 +1068,6 @@ const SwapActionsState = ({
 
   const applyIncognitoModeChange = useCallback(
     (value: boolean) => {
-      const nextSettings = buildSwapIncognitoSettingsUpdate(
-        {
-          swapEnableRecipientAddress,
-          swapIncognitoMode,
-          swapToAnotherAccountSwitchOn,
-        },
-        value,
-      );
-
       setSettings((settings) => {
         if (settings.swapIncognitoMode === value) return settings;
         const update = buildSwapIncognitoSettingsUpdate(settings, value);
@@ -1074,19 +1076,16 @@ const SwapActionsState = ({
           swapToAnotherAccountSwitchOn: settings.swapToAnotherAccountSwitchOn,
         };
       });
-      setRecipientEnabled(nextSettings.swapToAnotherAccountSwitchOn);
-
       cleanQuoteInterval();
       closeQuoteEvent(quoteActionLock.quoteRequestId);
       setSwapManualSelectQuoteProvider(undefined);
       setSwapQuoteEventTotalCount({ count: 0 });
       setSwapQuoteList([]);
 
-      if (
-        swapToAnotherAccountSwitchOn &&
-        !nextSettings.swapToAnotherAccountSwitchOn
-      ) {
-        return;
+      if (!value && !swapEnableRecipientAddress) {
+        // Drop this window's hidden address even if another window owns the switch.
+        resetRecipient();
+        if (swapToAnotherAccountSwitchOn) return;
       }
 
       void quoteAction(
@@ -1108,14 +1107,13 @@ const SwapActionsState = ({
       quoteAction,
       quoteActionLock.quoteRequestId,
       setSettings,
-      setRecipientEnabled,
+      resetRecipient,
       setSwapManualSelectQuoteProvider,
       setSwapQuoteEventTotalCount,
       setSwapQuoteList,
       swapEnableRecipientAddress,
       swapFromAddressInfo?.accountInfo?.account?.id,
       swapFromAddressInfo?.address,
-      swapIncognitoMode,
       swapToAnotherAccountSwitchOn,
       swapToAddressInfo.address,
     ],
@@ -1216,102 +1214,19 @@ const SwapActionsState = ({
     ],
   );
 
-  const recipientAccountLabel = useMemo(() => {
-    if (!swapRecipientAddressInfo?.showAddress) {
-      return '';
-    }
-
-    if (swapRecipientAddressInfo?.isExtAccount) {
-      return intl.formatMessage({
-        id: ETranslations.swap_page_recipient_external_account,
-      });
-    }
-
-    const rawRecipientAccountLabel = [
-      swapRecipientAddressInfo?.accountInfo?.walletName,
-      swapRecipientAddressInfo?.accountInfo?.accountName,
-    ]
-      .filter((item): item is string => Boolean(item))
-      .join('-');
-
-    if (!rawRecipientAccountLabel) {
-      return '';
-    }
-
-    return rawRecipientAccountLabel;
-  }, [
-    intl,
-    swapRecipientAddressInfo?.accountInfo?.accountName,
-    swapRecipientAddressInfo?.accountInfo?.walletName,
-    swapRecipientAddressInfo?.isExtAccount,
-    swapRecipientAddressInfo?.showAddress,
-  ]);
-
-  const recipientSendToLabel = intl.formatMessage({
-    id: ETranslations.swap_page_recipient_send_to,
-  });
-
-  const recipientAddLabel = intl.formatMessage({
-    id: ETranslations.swap_page_recipient_add,
-  });
-
-  const recipientAddressDisplayLabel =
-    swapRecipientAddressInfo?.showAddress ?? recipientAddLabel;
-
-  const recipientAccountDisplayLabel =
-    swapRecipientAddressInfo?.showAddress && recipientAccountLabel
-      ? `(${recipientAccountLabel})`
-      : null;
-
-  const recipientAccountComponent = useMemo(
-    () =>
-      recipientAccountDisplayLabel ? (
-        <XStack flexShrink={1} minWidth={0}>
-          <SizableText
-            testID="swap-recipient-account"
-            flexShrink={1}
-            minWidth={0}
-            size="$bodyMd"
-            color="$textSubdued"
-            numberOfLines={1}
-            ellipsizeMode="tail"
-          >
-            {`(${recipientAccountLabel}`}
-          </SizableText>
-          <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-            )
-          </SizableText>
-        </XStack>
-      ) : null,
-    [recipientAccountDisplayLabel, recipientAccountLabel],
-  );
+  const recipientLabels = useSwapRecipientLabels(swapRecipientAddressInfo);
 
   const recipientComponent = useMemo(() => {
     const recipientRow = (
       <XStack
         testID="swap-recipient-action-row"
-        gap="$1.5"
         minWidth={0}
         {...(isDesktopModalPage ? { flex: 1 } : { pb: '$4' })}
       >
-        <Stack>
-          <Icon name="AddedPeopleOutline" size="$5" color="$iconSubdued" />
-        </Stack>
-        <XStack flex={1} gap="$1.5" minWidth={0}>
-          <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-            {recipientSendToLabel}
-          </SizableText>
-          <SizableText
-            flexShrink={0}
-            size="$bodyMd"
-            cursor="pointer"
-            textDecorationLine="underline"
-            onPress={onOpenRecipientAddress}
-          >
-            {recipientAddressDisplayLabel}
-          </SizableText>
-          {recipientAccountComponent}
-        </XStack>
+        <SwapRecipientRow
+          labels={recipientLabels}
+          onOpenRecipientAddress={onOpenRecipientAddress}
+        />
       </XStack>
     );
     if (isDesktopModalPage) {
@@ -1337,9 +1252,7 @@ const SwapActionsState = ({
       </SwapSmoothReveal>
     );
   }, [
-    recipientAccountComponent,
-    recipientAddressDisplayLabel,
-    recipientSendToLabel,
+    recipientLabels,
     onOpenRecipientAddress,
     isDesktopModalPage,
     shouldShowRecipientInActionRow,
@@ -1373,7 +1286,7 @@ const SwapActionsState = ({
           overflow="hidden"
         >
           <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-            {recipientSendToLabel}
+            {recipientLabels.sendTo}
           </SizableText>
           <SizableText
             flexShrink={1}
@@ -1385,9 +1298,9 @@ const SwapActionsState = ({
             numberOfLines={1}
             ellipsizeMode="middle"
           >
-            {recipientAddressDisplayLabel}
+            {recipientLabels.address}
           </SizableText>
-          {recipientAccountDisplayLabel ? (
+          {recipientLabels.account ? (
             <SizableText
               flexShrink={1}
               minWidth={0}
@@ -1396,7 +1309,7 @@ const SwapActionsState = ({
               numberOfLines={1}
               ellipsizeMode="middle"
             >
-              {recipientAccountDisplayLabel}
+              {`(${recipientLabels.account})`}
             </SizableText>
           ) : null}
         </XStack>
@@ -1405,9 +1318,7 @@ const SwapActionsState = ({
   }, [
     isDesktopModalPage,
     onOpenRecipientAddress,
-    recipientAccountDisplayLabel,
-    recipientAddressDisplayLabel,
-    recipientSendToLabel,
+    recipientLabels,
     shouldShowRecipient,
   ]);
 
@@ -1418,147 +1329,78 @@ const SwapActionsState = ({
 
     return (
       <XStack testID="swap-recipient-meta-row" flex={1} minWidth={0}>
-        <XStack
-          flex={1}
-          minWidth={0}
-          gap="$1.5"
-          alignItems="center"
-          justifyContent="flex-start"
-          maxWidth="100%"
-        >
-          <Stack>
-            <Icon name="AddedPeopleOutline" size="$5" color="$iconSubdued" />
-          </Stack>
-          <XStack
-            flex={1}
-            alignItems="center"
-            justifyContent="flex-start"
-            gap="$1.5"
-            minWidth={0}
-          >
-            <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-              {recipientSendToLabel}
-            </SizableText>
-            <SizableText
-              flexShrink={0}
-              size="$bodyMd"
-              cursor="pointer"
-              textDecorationLine="underline"
-              onPress={onOpenRecipientAddress}
-            >
-              {recipientAddressDisplayLabel}
-            </SizableText>
-            {recipientAccountComponent}
-          </XStack>
-        </XStack>
+        <SwapRecipientRow
+          labels={recipientLabels}
+          onOpenRecipientAddress={onOpenRecipientAddress}
+        />
       </XStack>
     );
+  }, [onOpenRecipientAddress, recipientLabels, shouldShowRecipientInMetaRow]);
+
+  // A background refresh clears the current event before loading starts.
+  // Keep the slot across that gap and partial responses, never the old text.
+  const refreshingSavings =
+    automaticRefreshCount > 0 &&
+    quoteRequestMatchesCurrentInput &&
+    !shouldRefreshQuote &&
+    !quoteEventTotalCount.paused &&
+    !quoteEventTotalCount.interrupted &&
+    phase !== ESwapQuoteUiPhase.Error &&
+    (!quoteEventCompleted || quoteLoading || quoteEventFetching);
+  const savingsText = useMemo(() => {
+    const savings = getSwapQuoteSavings({
+      quote: currentQuoteRes,
+      settledForCurrentInput:
+        quoteSettledWithResult && phase === ESwapQuoteUiPhase.HasQuote,
+      shouldRefreshQuote,
+      event: quoteEventTotalCount,
+      providerKeys: currentEventProviderKeys,
+      toAmountIsInput: toTokenAmount.isInput,
+      limitPrice,
+      scaledLimitPriceKey: quoteActionLock.scaledLimitPriceKey,
+      fromToken,
+      toToken,
+      fromAmount: fromTokenAmount.value,
+      toAmount: toTokenAmount.value,
+      swapType: swapTypeSwitch,
+    });
+    if (!savings) return undefined;
+
+    const fee = numberFormat(savings.costSavings, {
+      formatter: 'value',
+      formatterOptions: {
+        currency: settingsPersistAtom.currencyInfo.symbol,
+      },
+    });
+    return intl.formatMessage({ id: savings.messageId }, { fee });
   }, [
-    onOpenRecipientAddress,
-    recipientAccountComponent,
-    recipientAddressDisplayLabel,
-    recipientSendToLabel,
-    shouldShowRecipientInMetaRow,
-  ]);
-
-  const costSavingsComponent = useMemo(() => {
-    const hasCostSavings =
-      currentQuoteRes?.fee?.costSavings &&
-      new BigNumber(currentQuoteRes?.fee?.costSavings || 0).gt(0);
-
-    if (hasCostSavings) {
-      const isLoadingQuote = quoteEventFetching || quoteLoading;
-      const shouldShow = hasEverShownCostSavingsRef.current || !isLoadingQuote;
-
-      if (shouldShow) {
-        if (!hasEverShownCostSavingsRef.current) {
-          hasEverShownCostSavingsRef.current = true;
-        }
-
-        const formattedFee = numberFormat(
-          currentQuoteRes.fee?.costSavings ?? '0',
-          {
-            formatter: 'value',
-            formatterOptions: {
-              currency: settingsPersistAtom.currencyInfo.symbol,
-            },
-          },
-        );
-
-        return (
-          <Badge
-            badgeSize="sm"
-            badgeType="success"
-            alignSelf="center"
-            gap="$1.5"
-          >
-            <Icon name="PartyCelebrateSolid" size="$3" color="$iconSuccess" />
-            <SizableText size="$bodySmMedium" color="$textSuccess">
-              {intl.formatMessage(
-                { id: ETranslations.swap_fee_save },
-                { fee: formattedFee },
-              )}
-            </SizableText>
-          </Badge>
-        );
-      }
-    } else {
-      hasEverShownCostSavingsRef.current = false;
-    }
-    return null;
-  }, [
-    currentQuoteRes?.fee?.costSavings,
+    limitPrice,
+    quoteActionLock.scaledLimitPriceKey,
+    currentQuoteRes,
+    quoteSettledWithResult,
+    phase,
+    shouldRefreshQuote,
+    quoteEventTotalCount,
+    currentEventProviderKeys,
+    toTokenAmount.isInput,
+    fromToken,
+    toToken,
+    fromTokenAmount.value,
+    toTokenAmount.value,
+    swapTypeSwitch,
     settingsPersistAtom.currencyInfo.symbol,
-    quoteEventFetching,
-    quoteLoading,
     intl,
   ]);
 
-  // OK-58846: reveal the fee-save badge smoothly instead of letting it shove
-  // the surrounding layout; height is measured so localized or wrapped badge
-  // content can never be clipped. parentGap offsets the hosting Stack gap
-  // ("$2" = 8), which sits below the badge when it renders above the button.
-  const costSavingsAboveButtonComponent = useMemo(
+  const costSavingsComponent = useMemo(
     () => (
-      <SwapSmoothReveal
-        visible={!!costSavingsComponent}
-        parentGap={8}
-        gapSide="bottom"
-      >
-        {costSavingsComponent}
-      </SwapSmoothReveal>
+      <SwapSavingsReveal
+        text={savingsText}
+        refreshing={refreshingSavings}
+        desktopModal={isDesktopModalPage}
+      />
     ),
-    [costSavingsComponent],
-  );
-
-  const costSavingsBelowButtonComponent = useMemo(
-    () => (
-      <SwapSmoothReveal visible={!!costSavingsComponent} parentGap={8}>
-        {costSavingsComponent}
-      </SwapSmoothReveal>
-    ),
-    [costSavingsComponent],
-  );
-
-  useEffect(() => {
-    if (!costSavingsComponent) {
-      setDesktopActionWidth(undefined);
-    }
-  }, [costSavingsComponent]);
-
-  const onDesktopActionTagLayout = useCallback(
-    (event: { nativeEvent: { layout: { width: number } } }) => {
-      const nextWidth = event?.nativeEvent?.layout?.width;
-
-      if (typeof nextWidth !== 'number' || Number.isNaN(nextWidth)) {
-        return;
-      }
-
-      setDesktopActionWidth((prevWidth) =>
-        prevWidth === nextWidth ? prevWidth : nextWidth,
-      );
-    },
-    [],
+    [savingsText, refreshingSavings, isDesktopModalPage],
   );
 
   let actionLabel = swapActionState.label;
@@ -1715,8 +1557,6 @@ const SwapActionsState = ({
       >
         {recipientComponent}
         <Stack gap="$2">
-          {/* In desktop modal: show savings above button; otherwise show below */}
-          {isDesktopModalPage ? costSavingsAboveButtonComponent : null}
           {xmrPrivacyNotice}
           <Button
             ref={setActionButtonElement}
@@ -1743,8 +1583,7 @@ const SwapActionsState = ({
               {actionButtonChildren}
             </SwapActionContentMotion>
           </Button>
-          {/* In regular pages and non-desktop modal: show savings below button */}
-          {!isDesktopModalPage ? costSavingsBelowButtonComponent : null}
+          {costSavingsComponent}
         </Stack>
       </Stack>
     ),
@@ -1758,8 +1597,7 @@ const SwapActionsState = ({
       isDesktopModalPage,
       recipientComponent,
       shouldShowRecipientInActionRow,
-      costSavingsAboveButtonComponent,
-      costSavingsBelowButtonComponent,
+      costSavingsComponent,
       xmrPrivacyNotice,
     ],
   );
@@ -1826,23 +1664,16 @@ const SwapActionsState = ({
     );
   }, [incognitoComponent, incognitoRecipientInputComponent]);
 
+  const isPercentageStageDisabled = isXmrSource
+    ? multiplierStatus !== 'ready'
+    : fromMultiplierStatus !== 'ready' ||
+      isSwapBalanceScaleUnknown(fromToken, swapTypeSwitch);
+
   const desktopFooterComponent = useMemo(
     () => (
       <Page.Footer>
         <Stack p="$5" bg="$bgApp" gap="$2">
-          <SwapSmoothReveal
-            visible={!!costSavingsComponent}
-            parentGap={8}
-            gapSide="bottom"
-          >
-            <XStack width="100%" justifyContent="flex-end">
-              <Stack flexShrink={0} alignItems="stretch">
-                <Stack alignItems="center" onLayout={onDesktopActionTagLayout}>
-                  {costSavingsComponent}
-                </Stack>
-              </Stack>
-            </XStack>
-          </SwapSmoothReveal>
+          {costSavingsComponent}
           {xmrPrivacyNotice}
           <XStack width="100%" alignItems="center" gap="$4">
             <XStack
@@ -1854,12 +1685,7 @@ const SwapActionsState = ({
             >
               {recipientFooterComponent}
             </XStack>
-            <Stack
-              flexShrink={0}
-              alignItems="stretch"
-              gap="$2"
-              minWidth={desktopActionWidth}
-            >
+            <Stack flexShrink={0} alignItems="stretch" gap="$2">
               <Button
                 ref={desktopActionButtonRef}
                 testID={SwapTestIDs.actionPrimaryButton}
@@ -1883,7 +1709,7 @@ const SwapActionsState = ({
         </Stack>
         {!platformEnv.isNativeIOS ? (
           <PercentageStageOnKeyboard
-            disabled={multiplierStatus !== 'ready'}
+            disabled={isPercentageStageDisabled}
             onSelectPercentageStage={onSelectPercentageStage}
           />
         ) : null}
@@ -1894,11 +1720,9 @@ const SwapActionsState = ({
       actionContentKey,
       costSavingsComponent,
       desktopActionButtonRef,
-      desktopActionWidth,
       isActionDisabled,
-      multiplierStatus,
+      isPercentageStageDisabled,
       onActionHandlerBefore,
-      onDesktopActionTagLayout,
       onSelectPercentageStage,
       recipientFooterComponent,
       xmrPrivacyNotice,
@@ -1912,14 +1736,14 @@ const SwapActionsState = ({
         {!platformEnv.isNativeIOS ? (
           <Page.Footer>
             <PercentageStageOnKeyboard
-              disabled={multiplierStatus !== 'ready'}
+              disabled={isPercentageStageDisabled}
               onSelectPercentageStage={onSelectPercentageStage}
             />
           </Page.Footer>
         ) : null}
       </>
     ),
-    [actionComponent, multiplierStatus, onSelectPercentageStage],
+    [actionComponent, isPercentageStageDisabled, onSelectPercentageStage],
   );
 
   return (

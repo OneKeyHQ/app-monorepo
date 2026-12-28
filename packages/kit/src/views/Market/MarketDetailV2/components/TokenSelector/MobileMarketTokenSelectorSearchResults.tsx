@@ -175,10 +175,12 @@ function SearchTokenRow<T>({
   entry,
   onPress,
   tableLayout,
+  showTradeButton,
 }: {
   entry: IMobileMarketSearchTokenEntry<T>;
   onPress: (item: T) => void;
   tableLayout?: boolean;
+  showTradeButton?: boolean;
 }) {
   const handlePress = useCallback(
     () => onPress(entry.raw),
@@ -189,6 +191,7 @@ function SearchTokenRow<T>({
       item={entry.token}
       onPress={handlePress}
       tableLayout={tableLayout}
+      showTradeButton={showTradeButton}
     />
   );
 }
@@ -271,12 +274,15 @@ export function MobileMarketSearchTokenRows<T>({
   onShowMore,
   onPress,
   tableLayout,
+  showTradeButton,
 }: {
   entries: IMobileMarketSearchTokenEntry<T>[];
   showMore: boolean;
   onShowMore: () => void;
   onPress: (item: T) => void;
   tableLayout?: boolean;
+  // Ends each row of the wide layout with a trade button, as on desktop.
+  showTradeButton?: boolean;
 }) {
   return (
     <YStack>
@@ -286,6 +292,7 @@ export function MobileMarketSearchTokenRows<T>({
           entry={entry}
           onPress={onPress}
           tableLayout={tableLayout}
+          showTradeButton={showTradeButton}
         />
       ))}
       {showMore ? (

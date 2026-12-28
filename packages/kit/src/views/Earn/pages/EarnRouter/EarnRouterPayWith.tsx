@@ -13,6 +13,7 @@ import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 
 import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
+import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 
 import {
   canPayEarnDepositWithOtherTokens,
@@ -45,6 +46,12 @@ const pickedPayTokenRefreshes = new WeakMap<IEarnRouterPayToken, symbol>();
 // kept for the next form, read again as each one opens
 let payWithSwapNetworks: ISwapNetwork[] | undefined;
 let payWithSwapNetworksRead: Promise<ISwapNetwork[] | undefined> | undefined;
+
+// The form has already read the catalog before the picker normally opens.
+// The picker filters this metadata against its own captured payment accounts.
+export function getCachedPayWithSwapNetworks() {
+  return payWithSwapNetworks;
+}
 
 function readPayWithSwapNetworks() {
   if (!payWithSwapNetworksRead) {
@@ -169,9 +176,22 @@ export async function refreshPickedPayToken({
       accountAddress,
       accountId,
       contractAddress: item.token.address,
+      balanceMultiplier: item.token.balanceMultiplier,
       currency: USD_CURRENCY_ID,
     });
-    const detail = details?.[0];
+    const detail = details?.find(
+      (candidate) =>
+        candidate.decimals === item.token.decimals &&
+        matchesEarnDepositToken(
+          item.token,
+          networkId,
+          {
+            address: candidate.contractAddress,
+            isNative: candidate.isNative ?? !candidate.contractAddress,
+          },
+          candidate.networkId,
+        ),
+    );
     if (
       owner &&
       (!owner.isCurrent() ||
@@ -243,6 +263,7 @@ export function usePayTokens({
   depositToken,
   zapInputs,
   supportsSwapFunding,
+  supportsStandaloneSwap = isEarnDesktopDesignPlatform(),
   enabled = true,
   acrossNetworks = false,
 }: {
@@ -256,6 +277,7 @@ export function usePayTokens({
   // False where the protocol runs the stake itself: no combined order of a
   // swap and the deposit; another token pays in two steps through Swap
   supportsSwapFunding?: boolean;
+  supportsStandaloneSwap?: boolean;
   enabled?: boolean;
   acrossNetworks?: boolean;
 }) {
@@ -377,8 +399,15 @@ export function usePayTokens({
       depositToken,
       zapInputs,
       supportsSwapFunding,
+      supportsStandaloneSwap,
     }),
-    [depositToken, networkId, supportsSwapFunding, zapInputs],
+    [
+      depositToken,
+      networkId,
+      supportsStandaloneSwap,
+      supportsSwapFunding,
+      zapInputs,
+    ],
   );
   // Whether Pay with has anything to pick but the deposit's own token
   const canPickOtherTokens = useMemo(
@@ -411,7 +440,7 @@ export function usePayTokens({
     () =>
       acrossNetworks
         ? pickDefaultPayTokenAcrossNetworks(heldTokens, depositSymbol, funding)
-        : pickDefaultPayToken(heldTokens),
+        : pickDefaultPayToken(heldTokens, funding),
     [acrossNetworks, depositSymbol, funding, heldTokens],
   );
   // After a transaction: the wallet's balances, and the picks' own, which

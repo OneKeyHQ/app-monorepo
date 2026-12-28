@@ -38,9 +38,6 @@ import type {
 // status (earnings, risk), so the protocols' logos tell them apart instead
 const SHARE_COLORS = ['$neutral11', '$neutral9', '$neutral7'] as const;
 const REST_SHARE_COLOR = '$neutral5';
-// The share pointed at takes the strongest step; the others step back
-const ACTIVE_SHARE_COLOR = '$neutral12';
-const RESTING_SHARE_OPACITY = 0.4;
 const BAR_HEIGHT = 10;
 // The bar is thin: the pointer finds a share anywhere in this band
 const BAR_HIT_HEIGHT = 22;
@@ -54,8 +51,8 @@ const CARD_TOKEN_COUNT = 3;
 // The protocols "N more" lists before counting the rest
 const REST_CARD_ROW_COUNT = 8;
 const REST_KEY = '__rest';
-// Crossing the gap between two legend entries, the bar doesn't flicker back
-// for a moment
+// Crossing the gap between two shares or two legend entries, the card stays
+// instead of folding for a moment
 const RELEASE_DELAY_MS = 90;
 // How far a hidden amount's asterisks drop, as a share of their size
 const ASTERISK_DROP = 0.16;
@@ -63,10 +60,6 @@ const ASTERISK_DROP = 0.16;
 const ANIMATE_ONLY_FLEX_GROW = Platform.select({
   web: ['flex-grow'],
   default: ['flexGrow'],
-});
-const ANIMATE_ONLY_TONE = Platform.select({
-  web: ['background-color', 'opacity'],
-  default: ['backgroundColor', 'opacity'],
 });
 
 // Skeletons in the loaded boxes, so nothing below moves as they load
@@ -308,8 +301,10 @@ function RestCard({
 /**
  * Where a total sits: the biggest shares by name, the rest as "N more". A
  * share and its legend entry are one: pointing at either (or focusing the
- * entry) brings that share forward, steps the others back and shows its card,
- * what it is worth and what it holds; "N more" names the rest. The card has
+ * entry) shows its card, what it is worth and what it holds; "N more" names
+ * the rest. The bar stays as it is, as the wallet's DeFi bar does: a share
+ * brought forward and the others stepped back flickered as the pointer ran
+ * along the bar (OK-69079). The card has
  * one place, under the entry: over the bar it covered the row above and
  * jumped sides as the pointer crossed from the bar to the legend (QA 106).
  * Given
@@ -442,7 +437,6 @@ export function ProtocolSplit({
         {items.map((item, index) => {
           const isFirst = index === 0;
           const isLast = index === items.length - 1;
-          const isActive = active?.key === item.key;
           return (
             <YStack
               key={item.key}
@@ -466,14 +460,11 @@ export function ProtocolSplit({
             >
               <YStack
                 h={BAR_HEIGHT}
-                bg={isActive ? ACTIVE_SHARE_COLOR : item.color}
-                opacity={active && !isActive ? RESTING_SHARE_OPACITY : 1}
+                bg={item.color}
                 borderTopLeftRadius={isFirst ? '$full' : 0}
                 borderBottomLeftRadius={isFirst ? '$full' : 0}
                 borderTopRightRadius={isLast ? '$full' : 0}
                 borderBottomRightRadius={isLast ? '$full' : 0}
-                transition={toneTransition}
-                animateOnly={ANIMATE_ONLY_TONE}
               />
             </YStack>
           );

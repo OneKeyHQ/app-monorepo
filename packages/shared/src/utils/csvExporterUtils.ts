@@ -1,8 +1,10 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Sharing from 'expo-sharing';
 
 import { defaultLogger } from '../logger/logger';
+import Sharing from '../modules3rdParty/sharing';
 import platformEnv from '../platformEnv';
+
+import { generateUUID } from './miscUtils';
 
 function convertToCSV(data: any[]) {
   if (!data || data.length === 0) return '';
@@ -41,6 +43,7 @@ async function exportCSVExpo(
   filename = 'export.csv',
   skipConversion = false,
 ): Promise<boolean> {
+  let ownedDirectory: string | undefined;
   try {
     // Get CSV string
     const csvString =
@@ -53,17 +56,21 @@ async function exportCSVExpo(
       return false;
     }
 
-    const fileUri = `${FileSystem.cacheDirectory ?? ''}${filename}`;
-    await FileSystem.writeAsStringAsync(fileUri, csvString);
-
-    if (!(await Sharing.isAvailableAsync())) {
-      // Without a share sheet the file stays in the sandboxed cache directory,
-      // which the user cannot reach — treat it as a failure.
-      defaultLogger.app.error.log(
-        `exportCSV: sharing unavailable, file saved to: ${fileUri}`,
-      );
+    if (!FileSystem.cacheDirectory || !(await Sharing.isAvailableAsync())) {
+      defaultLogger.app.error.log('exportCSV: sharing unavailable');
       return false;
     }
+
+    const directory = `${FileSystem.cacheDirectory}onekey-csv-${generateUUID()}/`;
+    await FileSystem.makeDirectoryAsync(directory);
+    ownedDirectory = directory;
+    const basename = filename.replace(/[\\/]/g, '_');
+    const safeFilename =
+      !basename || basename === '.' || basename === '..'
+        ? 'export.csv'
+        : basename;
+    const fileUri = `${directory}${encodeURIComponent(safeFilename)}`;
+    await FileSystem.writeAsStringAsync(fileUri, csvString);
     await Sharing.shareAsync(fileUri, {
       mimeType: 'text/csv',
       UTI: 'public.comma-separated-values-text',
@@ -72,6 +79,13 @@ async function exportCSVExpo(
   } catch (error) {
     defaultLogger.app.error.log(`exportCSV failed: ${String(error)}`);
     return false;
+  } finally {
+    if (ownedDirectory) {
+      // Sharing owns the staged copy. Only remove this export's directory.
+      await FileSystem.deleteAsync(ownedDirectory, { idempotent: true }).catch(
+        () => {},
+      );
+    }
   }
 }
 

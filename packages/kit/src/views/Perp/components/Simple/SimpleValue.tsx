@@ -1,9 +1,12 @@
 import { Icon, SizableText, Skeleton, XStack } from '@onekeyhq/components';
 import type { IIconProps } from '@onekeyhq/components';
 
+import { simplePerpsEditableRowStyle } from './simpleStyles';
+
 export function SimpleValue({
   label,
   value,
+  valueColor = '$text',
   compact = false,
   loading = false,
   singleLine = false,
@@ -15,6 +18,7 @@ export function SimpleValue({
 }: {
   label: string;
   value: string;
+  valueColor?: '$text' | '$green11' | '$red11';
   compact?: boolean;
   loading?: boolean;
   singleLine?: boolean;
@@ -29,6 +33,7 @@ export function SimpleValue({
       testID={testID}
       onPress={onPress}
       disabled={disabled}
+      {...(onPress && actionIcon && !disabled && simplePerpsEditableRowStyle)}
       accessibilityRole={onPress ? 'button' : undefined}
       accessibilityState={onPress ? { disabled } : undefined}
       gap="$3"
@@ -60,7 +65,7 @@ export function SimpleValue({
         ) : (
           <SizableText
             size={compact ? '$bodyMdMedium' : '$bodyLgMedium'}
-            color="$text"
+            color={valueColor}
             {...(singleLine && {
               flexShrink: 1,
               minWidth: 0,

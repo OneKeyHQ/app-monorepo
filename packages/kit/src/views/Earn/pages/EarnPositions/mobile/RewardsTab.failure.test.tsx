@@ -36,7 +36,19 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
-    Empty: ({ title }: { title: string }) => <div>empty: {title}</div>,
+    Empty: ({
+      testID,
+      illustration,
+      title,
+    }: {
+      testID?: string;
+      illustration?: string;
+      title: string;
+    }) => (
+      <div data-testid={testID} data-illustration={illustration}>
+        empty: {title}
+      </div>
+    ),
     Spinner: () => <div>loading</div>,
     SizableText: Box,
     Stack: Box,
@@ -146,7 +158,7 @@ beforeEach(() => {
 
 it('shows a ledger failure with retry instead of a false claimable empty state', () => {
   render(<RewardsTab {...props} isLedgerUnavailable />);
-  expect(screen.getByText('global.failed')).toBeTruthy();
+  expect(screen.getByText('referral_perks_load_failed__msg')).toBeTruthy();
   expect(screen.queryByText(/_empty__title/)).toBeNull();
   fireEvent.click(screen.getByText('global.retry'));
   expect(retry).toHaveBeenCalledTimes(1);
@@ -183,14 +195,46 @@ it('allows distributed rewards to be empty even if positions are unavailable', (
       isPositionsUnavailable
     />,
   );
-  // The wide layout keeps the list's shape: its rows as fading shapes and
-  // one title line, no illustration, the stage pills where they were
+  // The wide layout shows the product's empty state as the phone does, the
+  // stage pills where they were
   expect(
-    screen.getByText('earn_portfolio_distributed_rewards_empty__title'),
+    screen.getByText('empty: earn_portfolio_distributed_rewards_empty__title'),
   ).toBeTruthy();
-  expect(screen.queryByText(/empty:/)).toBeNull();
   expect(screen.getByText('referral.distributed')).toBeTruthy();
 });
+
+// OK-68967, OK-69654: the wide layout drew three of the list's rows as
+// outlines over its line, with no picture, and they read as rewards still
+// loading
+it.each(['claimable', 'pending', 'distributed'] as const)(
+  "shows %s with nothing in it as the product's empty state on the wide layout, and only once the read has ended",
+  (stage) => {
+    const view = render(
+      <RewardsTab {...props} stage={stage} rewards={undefined} isLoading />,
+    );
+    expect(screen.getByText('loading')).toBeTruthy();
+    expect(screen.queryByTestId('earn-rewards-empty')).toBeNull();
+    view.rerender(
+      <RewardsTab {...props} stage={stage} rewards={emptyRewards(stage)} />,
+    );
+    expect(screen.queryByText('loading')).toBeNull();
+    const empty = screen.getByTestId('earn-rewards-empty');
+    expect(empty.dataset.illustration).toBe('BlockCoins');
+    expect(empty.children).toHaveLength(0);
+    expect(screen.queryByTestId('earn-empty-ghost')).toBeNull();
+    // A read that failed is no empty list
+    view.rerender(
+      <RewardsTab
+        {...props}
+        stage={stage}
+        rewards={emptyRewards(stage)}
+        isLedgerUnavailable
+      />,
+    );
+    expect(screen.queryByTestId('earn-rewards-empty')).toBeNull();
+    expect(screen.getByText('referral_perks_load_failed__msg')).toBeTruthy();
+  },
+);
 
 it('keeps the illustrated empty state on the earlier phone layout', () => {
   mockTableLayout = false;
@@ -206,7 +250,7 @@ it('keeps the illustrated empty state on the earlier phone layout', () => {
   ).toBeTruthy();
 });
 
-it("draws Paid with nothing in it as its group rows' outlines in the phone design (P156)", () => {
+it("shows Paid with nothing in it as the product's empty state in the phone design too (P156)", () => {
   mockTableLayout = false;
   mockPhoneDesign = true;
   render(
@@ -216,12 +260,13 @@ it("draws Paid with nothing in it as its group rows' outlines in the phone desig
       rewards={emptyRewards('distributed')}
     />,
   );
-  expect(screen.getByTestId('earn-rewards-empty')).toBeTruthy();
-  expect(screen.getByTestId('earn-empty-ghost').children).toHaveLength(3);
+  expect(screen.getByTestId('earn-rewards-empty').dataset.illustration).toBe(
+    'BlockCoins',
+  );
+  expect(screen.queryByTestId('earn-empty-ghost')).toBeNull();
   expect(
-    screen.getByText('earn_portfolio_distributed_rewards_empty__title'),
+    screen.getByText('empty: earn_portfolio_distributed_rewards_empty__title'),
   ).toBeTruthy();
-  expect(screen.queryByText(/empty:/)).toBeNull();
   // The stage pills stay above it
   expect(screen.getByText('referral.distributed')).toBeTruthy();
 });
@@ -237,7 +282,7 @@ it('keeps available reward groups visible alongside a ledger failure', () => {
     />,
   );
   expect(screen.getByText('Available reward')).toBeTruthy();
-  expect(screen.getByText('global.failed')).toBeTruthy();
+  expect(screen.getByText('referral_perks_load_failed__msg')).toBeTruthy();
   expect(screen.queryByText(/_empty__title/)).toBeNull();
 });
 
@@ -265,7 +310,7 @@ describe('a positions read that failed, where the page has no line of its own', 
           onRetryPositions={retryPositions}
         />,
       );
-      expect(screen.getByText('global.failed')).toBeTruthy();
+      expect(screen.getByText('referral_perks_load_failed__msg')).toBeTruthy();
       expect(screen.queryByText(/_empty__title/)).toBeNull();
       fireEvent.click(screen.getByText('global.retry'));
       expect(retryPositions).toHaveBeenCalledTimes(1);
@@ -282,7 +327,7 @@ describe('a positions read that failed, where the page has no line of its own', 
         onRetryPositions={retryPositions}
       />,
     );
-    expect(screen.queryByText('global.failed')).toBeNull();
+    expect(screen.queryByText('referral_perks_load_failed__msg')).toBeNull();
     mockHasGroups = true;
     rerender(
       <RewardsTab
@@ -294,7 +339,7 @@ describe('a positions read that failed, where the page has no line of its own', 
       />,
     );
     expect(screen.getByText('Available reward')).toBeTruthy();
-    expect(screen.queryByText('global.failed')).toBeNull();
+    expect(screen.queryByText('referral_perks_load_failed__msg')).toBeNull();
     mockHasGroups = false;
     rerender(
       <RewardsTab
@@ -305,7 +350,7 @@ describe('a positions read that failed, where the page has no line of its own', 
         onRetryPositions={retryPositions}
       />,
     );
-    expect(screen.queryByText('global.failed')).toBeNull();
+    expect(screen.queryByText('referral_perks_load_failed__msg')).toBeNull();
   });
 
   it('leaves the line to the page where the page draws its own', () => {
@@ -316,6 +361,6 @@ describe('a positions read that failed, where the page has no line of its own', 
         isPositionsUnavailable
       />,
     );
-    expect(screen.queryByText('global.failed')).toBeNull();
+    expect(screen.queryByText('referral_perks_load_failed__msg')).toBeNull();
   });
 });

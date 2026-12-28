@@ -161,6 +161,7 @@ export enum EAppEventBusNames {
   BatchSendTxBroadcasted = 'BatchSendTxBroadcasted',
   HideTabBar = 'HideTabBar',
   RequestHardwareUIDialog = 'RequestHardwareUIDialog',
+  DesktopBluetoothAvailabilityChanged = 'DesktopBluetoothAvailabilityChanged',
   ShowThirdPartyHardwarePermissionDialog = 'ShowThirdPartyHardwarePermissionDialog',
   RequestDeviceInBootloaderForWebDevice = 'RequestDeviceInBootloaderForWebDevice',
   RequestDeviceForSwitchFirmwareWebDevice = 'RequestDeviceForSwitchFirmwareWebDevice',
@@ -201,6 +202,7 @@ export enum EAppEventBusNames {
   // hook, whose serviceAppUpdate.downloadPackage() flips `notify` →
   // `downloadPackage`. This event bridges the two runtimes.
   StartAutoDownloadUpdate = 'StartAutoDownloadUpdate',
+  CancelAppUpdateTransfer = 'CancelAppUpdateTransfer',
   OpenAppUpdateDetails = 'OpenAppUpdateDetails',
   AppUpdateCompleted = 'AppUpdateCompleted',
   BundleUpdateRestartFailed = 'BundleUpdateRestartFailed',
@@ -238,10 +240,6 @@ export enum EAppEventBusNames {
   EarnFundingChanged = 'EarnFundingChanged',
   SwitchEarnMode = 'SwitchEarnMode',
   SwitchEarnTab = 'SwitchEarnTab',
-  SwitchTabBar = 'SwitchTabBar',
-  PushPageInTabletDetailView = 'PushPageInTabletDetailView',
-  PushModalPageInTabletDetailView = 'PushModalPageInTabletDetailView',
-  CleanTokenDetailInTabletDetailView = 'CleanTokenDetailInTabletDetailView',
   MarketHomePageEnter = 'MarketHomePageEnter',
   MarketWatchListV2Changed = 'MarketWatchListV2Changed',
   MarketWidgetConfigurationSynced = 'MarketWidgetConfigurationSynced',

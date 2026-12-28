@@ -2,14 +2,9 @@ import {
   DEV_UNKNOWN_AVATAR_DEVICE_ID,
   WALLET_TYPE_QR,
 } from '@onekeyhq/shared/src/consts/dbConsts';
-import {
-  EPrimeCloudSyncDataType,
-  PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
-} from '@onekeyhq/shared/src/consts/primeConsts';
-import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { resolveQrWalletDeviceType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
-import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   ICloudSyncCredential,
   ICloudSyncDBRecords,
@@ -21,7 +16,6 @@ import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import {
   extractQrWalletAirGapAccounts,
   isCustomQrWalletAvatar,
-  isEligibleSyncedQrWallet,
   mergeQrWalletAirGapAccounts,
   parseQrDeviceFeaturesJson,
   parseWalletAvatarJson,
@@ -51,13 +45,6 @@ export {
   type IQrWalletSceneApplyOutcome,
 } from '../qrWalletSyncUtils';
 
-type IQrWalletSceneSyncContext = {
-  syncCredential: ICloudSyncCredential | undefined;
-  localOnly: boolean | undefined;
-  onQrWalletsMaterialized?: (walletIds: string[]) => void;
-  onQrWalletsChanged?: () => void;
-};
-
 export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   EPrimeCloudSyncDataType.QrWallet,
   IDBWallet
@@ -67,18 +54,12 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   // Retain tombstones so removed QR wallets cannot resurrect on replay or init.
   override removeSyncItemIfServerDeleted = false;
 
-  // Per-invocation read-only context attached only to a throwaway Object.create(this)
-  // delegate inside syncToScene(), keeping the singleton manager stateless.
-  private readonly scopedSceneContext?: IQrWalletSceneSyncContext;
-
   override async isSupportSync(
-    target: ICloudSyncTargetQrWallet,
+    _target: ICloudSyncTargetQrWallet,
   ): Promise<boolean> {
-    return isEligibleSyncedQrWallet({
-      wallet: target.wallet,
-      dbDevice: target.dbDevice,
-      requireDevice: true,
-    });
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
+    // Local QR wallets still sync name/avatar via Wallet and accounts via wallet-accounts-v4.
+    return false;
   }
 
   override async buildSyncRawKey({
@@ -145,83 +126,26 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   }
 
   override async buildSyncItem(
-    params: Parameters<
+    _params: Parameters<
       CloudSyncFlowManagerBase<
         EPrimeCloudSyncDataType.QrWallet,
         IDBWallet
       >['buildSyncItem']
     >[0],
   ): Promise<IDBCloudSyncItem | undefined> {
-    if (!params.isDeleted) {
-      return super.buildSyncItem({
-        ...params,
-        ...(params.dataTime === PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME
-          ? { allowHistoricalTime: true }
-          : {}),
-      });
-    }
-    if (!(await this.isSupportSync(params.target))) {
-      return undefined;
-    }
-    try {
-      const { key, rawKey, dataType, payload } =
-        await this.buildSyncKeyAndPayload({
-          target: params.target,
-          callerName: 'buildSyncItem',
-        });
-      const finalDataTime =
-        params.preserveUndefinedDataTime && params.dataTime === undefined
-          ? undefined
-          : await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime(
-              {
-                syncItemKey: params.dataTimeScope
-                  ? `${params.dataTimeScope}:${key}`
-                  : key,
-                existingDataTime: params.existingDataTime,
-                explicitHistoricalTime: params.dataTime,
-                allowHistoricalTime: params.allowHistoricalTime,
-              },
-            );
-      // Bind deletion intent and version inside the authenticated GCM payload.
-      const tombstonePayload: ICloudSyncPayloadQrWallet = {
-        ...payload,
-        isDeleted: true,
-        ...(typeof finalDataTime === 'number'
-          ? { deletedAt: finalDataTime }
-          : {}),
-      };
-      const item = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
-        key,
-        rawDataJson: {
-          rawKey,
-          payload: tombstonePayload,
-          dataType,
-        },
-        syncCredential: params.syncCredential,
-        dataTime: finalDataTime,
-      });
-      item.localSceneUpdated = true;
-      item.serverUploaded = false;
-      item.isDeleted = true;
-      if (item.data) {
-        item.rawData = '';
-      }
-      return item;
-    } catch (error) {
-      console.error('buildSyncItem error', error);
-      return undefined;
-    }
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
+    return undefined;
   }
 
   override async syncToScene({
-    syncCredential,
-    items,
-    forceSync,
-    isCurrent,
-    localOnly,
-    onWalletNameHistoryDeferred,
-    onQrWalletsMaterialized,
-    onQrWalletsChanged,
+    syncCredential: _syncCredential,
+    items: _items,
+    forceSync: _forceSync,
+    isCurrent: _isCurrent,
+    localOnly: _localOnly,
+    onWalletNameHistoryDeferred: _onWalletNameHistoryDeferred,
+    onQrWalletsMaterialized: _onQrWalletsMaterialized,
+    onQrWalletsChanged: _onQrWalletsChanged,
   }: {
     syncCredential: ICloudSyncCredential | undefined;
     items: IDBCloudSyncItem[];
@@ -232,157 +156,18 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     onQrWalletsMaterialized?: (walletIds: string[]) => void;
     onQrWalletsChanged?: () => void;
   }) {
-    const scopedManager = Object.assign(
-      Object.create(this) as CloudSyncFlowManagerQrWallet,
-      {
-        scopedSceneContext: {
-          syncCredential,
-          localOnly,
-          onQrWalletsMaterialized,
-          onQrWalletsChanged,
-        },
-      },
-    );
-    await super.syncToScene.call(scopedManager, {
-      syncCredential,
-      items,
-      forceSync,
-      isCurrent,
-      localOnly,
-      onWalletNameHistoryDeferred,
-    });
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
   }
 
-  override async syncToSceneEachItem(params: {
+  override async syncToSceneEachItem(_params: {
     isCurrent?: () => boolean;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetQrWallet;
     payload: ICloudSyncPayloadQrWallet;
   }): Promise<boolean> {
-    const { item, payload, isCurrent } = params;
-    if (isCurrent && !isCurrent()) {
-      return false;
-    }
-
-    const outcome = await this.backgroundApi.localDb.applyCloudSyncQrWalletItem(
-      {
-        item,
-        payload,
-        isCurrent,
-      },
-    );
-    if (!outcome) {
-      return false;
-    }
-
-    if (
-      !item.isDeleted &&
-      item.serverUploaded &&
-      outcome.updatedWalletId &&
-      outcome.previousWalletName?.trim() &&
-      outcome.previousWalletName !== payload.wallet.name
-    ) {
-      const retainedWalletId = outcome.updatedWalletId;
-      const retainedName = outcome.previousWalletName;
-      await resolveBeforeTimeout(
-        Promise.resolve().then(() =>
-          this.backgroundApi.simpleDb?.changeHistory?.retainWalletName({
-            walletId: retainedWalletId,
-            name: retainedName,
-          }),
-        ),
-        1500,
-      ).catch((error) => errorUtils.autoPrintErrorIgnore(error));
-    }
-
-    if (
-      !item.isDeleted &&
-      outcome.mergedExtraAirGapAccounts &&
-      outcome.updatedWalletId &&
-      this.scopedSceneContext?.syncCredential &&
-      !this.scopedSceneContext.localOnly
-    ) {
-      if (isCurrent && !isCurrent()) {
-        return false;
-      }
-      const activeCredential = this.scopedSceneContext.syncCredential;
-      const mergedWallet = await this.backgroundApi.localDb.getWalletSafe({
-        walletId: outcome.updatedWalletId,
-      });
-      if (
-        mergedWallet &&
-        !mergedWallet.isMocked &&
-        (!isCurrent || isCurrent())
-      ) {
-        const mergedTarget = await this.buildSyncTargetByDBQuery({
-          dbRecord: mergedWallet,
-        });
-        const baseTime = item.dataTime ?? 0;
-        let reuploadItem = await this.buildSyncItem({
-          target: mergedTarget,
-          syncCredential: activeCredential,
-          isDeleted: false,
-          dataTime: undefined,
-          existingDataTime: baseTime || undefined,
-        });
-        if (reuploadItem && (reuploadItem.dataTime ?? 0) <= baseTime) {
-          reuploadItem = await this.buildSyncItem({
-            target: mergedTarget,
-            syncCredential: activeCredential,
-            isDeleted: false,
-            dataTime: baseTime + 1,
-            allowHistoricalTime: true,
-            existingDataTime: baseTime,
-          });
-        }
-        if (
-          reuploadItem?.data &&
-          (reuploadItem.dataTime ?? 0) > baseTime &&
-          (!isCurrent || isCurrent())
-        ) {
-          reuploadItem.localSceneUpdated = true;
-          reuploadItem.serverUploaded = false;
-          await this.backgroundApi.localDb.commitMergedQrWalletSyncItem({
-            rawDeviceId: payload.qrDevice.deviceId,
-            walletId: outcome.updatedWalletId,
-            expectedSourceItemId: item.id,
-            expectedSourceDataTime: baseTime,
-            reuploadItem,
-            isCurrent,
-          });
-        }
-      }
-    }
-
-    if (outcome.removedWalletIds.length) {
-      for (const removedWalletId of outcome.removedWalletIds) {
-        try {
-          await this.backgroundApi.serviceDApp?.removeDappConnectionAfterWalletRemove(
-            {
-              walletId: removedWalletId,
-            },
-          );
-        } catch (error) {
-          errorUtils.autoPrintErrorIgnore(error);
-        }
-        void this.backgroundApi.serviceAccount?.cleanupOrphanedHyperLiquidAgentCredentials?.(
-          {
-            walletId: removedWalletId,
-          },
-        );
-      }
-    }
-
-    if (outcome.changed) {
-      this.scopedSceneContext?.onQrWalletsChanged?.();
-    }
-    if (outcome.materializedWalletIds.length > 0) {
-      this.scopedSceneContext?.onQrWalletsMaterialized?.(
-        outcome.materializedWalletIds,
-      );
-    }
-    return true;
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
+    return false;
   }
 
   override async getDBRecordBySyncPayload(params: {
@@ -514,56 +299,14 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     };
   }
 
-  override async buildInitSyncDBItems({
-    dbRecords,
-    allDevices,
-    initDataTime,
-    syncCredential,
-    requiredSyncItems,
-  }: {
+  override async buildInitSyncDBItems(_params: {
     dbRecords: ICloudSyncDBRecords;
     allDevices?: IDBDevice[];
     initDataTime: number | undefined;
     syncCredential: ICloudSyncCredential;
     requiredSyncItems?: ReadonlyMap<string, string | undefined>;
   }): Promise<IDBCloudSyncItem[]> {
-    const wallets = (dbRecords as IDBWallet[]).filter(
-      (w) =>
-        accountUtils.isQrWallet({ walletId: w.id }) && !w.isMocked && !w.isTemp,
-    );
-    if (!wallets.length) {
-      return [];
-    }
-    const eligible: IDBWallet[] = [];
-    for (const wallet of wallets) {
-      const target = await this.buildSyncTargetByDBQuery({
-        dbRecord: wallet,
-        allDevices,
-      });
-      const keyInfo = await this.buildSyncKeyInfo({ target });
-      if (!keyInfo?.key) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      const existing = await this.backgroundApi.localDb.getSyncItemSafe({
-        id: keyInfo.key,
-      });
-      // Preserve sticky tombstones and pending offline deletions during full init.
-      if (existing?.isDeleted || existing?.pendingPublicAccountDeletionAt) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      eligible.push(wallet);
-    }
-    if (!eligible.length) {
-      return [];
-    }
-    return this._buildInitSyncDBItems({
-      dbRecords: eligible,
-      allDevices,
-      initDataTime,
-      syncCredential,
-      requiredSyncItems,
-    });
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
+    return [];
   }
 }

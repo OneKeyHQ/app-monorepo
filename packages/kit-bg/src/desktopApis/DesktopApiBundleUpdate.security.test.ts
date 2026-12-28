@@ -327,7 +327,7 @@ test('rejects a managed ZIP symlink escaping the download root', async () => {
     api.verifyBundleASC({
       latestVersion: '6.6.0',
       bundleVersion: '123',
-      sha256: 'hash',
+      sha256: crypto.createHash('sha256').update('untouched').digest('hex'),
       signature: 'signature',
     }),
     { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
@@ -419,7 +419,10 @@ test.each([false, true])(
         api.verifyBundleASC({
           latestVersion: identity.appVersion,
           bundleVersion: identity.bundleVersion,
-          sha256: 'unused',
+          sha256: crypto
+            .createHash('sha256')
+            .update('managed ZIP')
+            .digest('hex'),
           skipGPGVerification: true,
         }),
         { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
@@ -498,7 +501,9 @@ test.each([
 
     expect(mockExtractAllToSpy).toHaveBeenCalledTimes(1);
     const stagingDir = mockExtractAllToSpy.mock.calls[0][0] as string;
-    expect(path.dirname(stagingDir)).toBe(path.dirname(extractDir));
+    expect(path.dirname(stagingDir)).toBe(
+      path.join(path.dirname(extractDir), '.diff-staging'),
+    );
     expect(stagingDir).not.toBe(extractDir);
     expect(finalVisibilityDuringHash).toEqual([false]);
     expect(fs.existsSync(stagingDir)).toBe(false);
@@ -774,7 +779,8 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
   );
   const inactiveDir = getBundleExtractDir({ appVersion, bundleVersion });
   fs.mkdirSync(inactiveDir, { recursive: true });
-  fs.writeFileSync(path.join(inactiveDir, 'stale.txt'), 'stale');
+  const existingFile = path.join(inactiveDir, 'stale.txt');
+  fs.writeFileSync(existingFile, 'stale');
   const destZip = path.join(
     api.getDownloadDir(),
     `${appVersion}-${bundleVersion}.zip`,
@@ -816,7 +822,7 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
   );
   expect(mockGetEntriesOverride).not.toHaveBeenCalled();
   expect(mockExtractAllToSpy).not.toHaveBeenCalled();
-  expect(fs.existsSync(inactiveDir)).toBe(false);
+  expect(fs.readFileSync(existingFile, 'utf8')).toBe('stale');
   fs.writeFileSync(destZip, originalZip);
 
   // 2. Single entry size > MAX_BUNDLE_UNCOMPRESSED_BYTES

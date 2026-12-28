@@ -3,7 +3,11 @@ import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
-import { KNOWN_TABLE_STORE_NAMES, assertValidTableIdentifier } from './types';
+import {
+  KNOWN_TABLE_STORE_NAMES,
+  RETIRED_TABLE_STORE_NAMES,
+  assertValidTableIdentifier,
+} from './types';
 
 import type {
   ITableListOptions,
@@ -410,7 +414,10 @@ export async function clearAllTableStoresForAppReset(): Promise<void> {
   if (!idbFactory) {
     return;
   }
-  for (const name of KNOWN_TABLE_STORE_NAMES) {
+  for (const name of [
+    ...KNOWN_TABLE_STORE_NAMES,
+    ...RETIRED_TABLE_STORE_NAMES,
+  ]) {
     if (!cleared.has(name)) {
       const dbName = `onekey-table-store-${name}-v${TABLE_STORE_IDB_VERSION}`;
       await new Promise<void>((resolve, reject) => {

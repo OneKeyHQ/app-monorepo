@@ -25,6 +25,12 @@ import {
   publicAccountTestSnapshot,
 } from '../../services/ServicePrimeCloudSync/publicAccountSnapshot.test-utils';
 import { rememberOfflinePublicAccountSnapshotFill } from '../../services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard';
+import {
+  buildWalletAccountsV4Record,
+  isWalletAccountsV4Tombstone,
+  parseWalletAccountsV4Record,
+  snapshotToWalletAccountsV4Entry,
+} from '../../services/ServicePrimeCloudSync/walletAccountsV4';
 
 import { LocalDbIndexed } from './indexed/LocalDbIndexed';
 import { ELocalDBStoreNames } from './localDBStoreNames';
@@ -879,53 +885,53 @@ it.each([
     const accounts = source.map((snapshot) =>
       publicAccountSnapshotToAccount(snapshot, h.wallet.id),
     );
-    const syncItems = await Promise.all(
-      source.map(async (snapshot, index) => {
-        const accountId = getPublicAccountSnapshotId(snapshot);
-        const rawKey = `${EPrimeCloudSyncDataType.Account} >> ${accountId}`;
-        const key = h.accountManager.rawKeyToHashKey(rawKey);
-        return {
-          ...(await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
-            key,
-            rawDataJson: {
-              rawKey,
-              dataType: EPrimeCloudSyncDataType.Account,
-              payload: {
-                accountId,
-                name: snapshot.account.name,
-                publicAccountSnapshot: snapshot,
-              },
-            },
-            dataTime: requestedAt + (index === 0 ? delta : -100),
-            syncCredential: index === 2 ? undefined : selectedCredential,
-          })),
-          ...(index === 2 ? {} : { rawData: '', serverUploaded: true }),
-          localSceneUpdated: true,
-          isDeleted: false,
-        };
-      }),
-    );
-    if (lateConflict) conflictingWireId = syncItems[1].id;
-    if (deadline) stalledWireId = syncItems[1].id;
+    const v4Entries: Record<
+      string,
+      ReturnType<typeof snapshotToWalletAccountsV4Entry>['entry']
+    > = {};
+    const accountKeys: string[] = [];
+    for (let index = 0; index < source.length; index += 1) {
+      const converted = snapshotToWalletAccountsV4Entry(
+        source[index],
+        requestedAt + (index === 0 ? delta : -100),
+      );
+      v4Entries[converted.accountKey] = converted.entry;
+      accountKeys.push(converted.accountKey);
+    }
+    const { keyInfo: v4KeyInfo, rawDataJson: v4RawDataJson } =
+      buildWalletAccountsV4Record({
+        v: 4,
+        w: h.snapshot.wallet,
+        a: v4Entries,
+      });
+    const initialV4DataTime = requestedAt + delta;
+    const initialV4Item: IDBCloudSyncItem = {
+      ...(await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+        key: v4KeyInfo.key,
+        rawDataJson: v4RawDataJson,
+        dataTime: initialV4DataTime,
+        syncCredential: selectedCredential,
+      })),
+      rawData: '',
+      serverUploaded: true,
+      localSceneUpdated: true,
+      isDeleted: false,
+    };
+    if (lateConflict) conflictingWireId = v4KeyInfo.key;
+    if (deadline) stalledWireId = v4KeyInfo.key;
     await h.db.withTransaction(
       EIndexedDBBucketNames.account,
       async (tx) => {
-        await h.db.txUpdateRecords({
+        await h.db.txAddRecords({
           tx,
           name: ELocalDBStoreNames.CloudSyncItem,
-          ids: [h.old.id],
-          updater: (row) => Object.assign(row, syncItems[0]),
+          records: [initialV4Item],
         });
         if (batch) {
           await h.db.txAddRecords({
             tx,
             name: ELocalDBStoreNames.Account,
             records: accounts.slice(1),
-          });
-          await h.db.txAddRecords({
-            tx,
-            name: ELocalDBStoreNames.CloudSyncItem,
-            records: syncItems.slice(1),
           });
           await h.db.txUpdateWallet({
             tx,
@@ -974,7 +980,7 @@ it.each([
               h.other.txUpdateRecords({
                 tx,
                 name: ELocalDBStoreNames.CloudSyncItem,
-                ids: [syncItems[0].id],
+                ids: [v4KeyInfo.key],
                 updater: (row) =>
                   Object.assign(row, { dataTime: requestedAt + 101 }),
               }),
@@ -991,60 +997,60 @@ it.each([
             ([operation]) => operation.name === ELocalDBStoreNames.Account,
           ),
         ).toHaveLength(1);
-      for (let index = 0; index < accounts.length; index += 1) {
-        const account = accounts[index];
-        const original = syncItems[index];
+      for (const account of accounts) {
         expect(
           await h.other.getAccountSafe({ accountId: account.id }),
         ).toBeFalsy();
-        if (deadline && index === 2) {
-          expect(
-            await h.other.getSyncItemSafe({ id: original.id }),
-          ).toBeFalsy();
-          // eslint-disable-next-line no-continue
-          continue;
-        }
-        const pool = await h.other.getSyncItem({ id: original.id });
-        if (deadline && (index === 1 || switchAtCommit || unsupportedCommit)) {
-          expect(pool).toEqual(original);
-        } else if (newerPrefix && index === 0) {
-          expect(pool).toEqual({ ...original, dataTime: requestedAt + 101 });
-        } else if (lateConflict && index === 1) {
-          expect(pool).toMatchObject({
-            isDeleted: false,
-            dataTime: requestedAt + 100,
-            data: original.data,
-          });
-        } else if ((delta >= 0 && index === 0) || clockAdjustment) {
-          expect(pool).toMatchObject({
-            isDeleted: false,
-            dataTime: original.dataTime,
-            data: original.data,
-          });
+      }
+      const pool = await h.other.getSyncItem({ id: v4KeyInfo.key });
+      const hasOlderBatchEntry = batch && delta > 0;
+      const shouldWriteTombstone =
+        !deadline &&
+        !lateConflict &&
+        !switchAtCommit &&
+        !unsupportedCommit &&
+        !newerPrefix &&
+        (delta < 0 || hasOlderBatchEntry) &&
+        !clockAdjustment;
+      if (newerPrefix) {
+        expect(pool).toEqual({
+          ...initialV4Item,
+          dataTime: requestedAt + 101,
+        });
+      } else if (lateConflict) {
+        expect(pool).toMatchObject({
+          isDeleted: false,
+          dataTime: requestedAt + 100,
+          data: initialV4Item.data,
+        });
+      } else if (!shouldWriteTombstone) {
+        expect(pool).toEqual(initialV4Item);
+      } else {
+        expect(pool).toMatchObject({
+          isDeleted: false,
+          pwdHash: selectedCredential.keylessCredential?.pwdHash,
+          serverUploaded: false,
+        });
+        if (hasOlderBatchEntry) {
+          expect(pool.dataTime).toBeGreaterThan(initialV4DataTime);
         } else {
-          expect(pool).toMatchObject({
-            isDeleted: true,
-            dataTime: requestedAt,
-            pwdHash: selectedCredential.keylessCredential?.pwdHash,
-            serverUploaded: false,
-          });
+          expect(pool.dataTime).toBe(requestedAt);
+        }
+        const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+          item: { ...pool },
+          syncCredential: selectedCredential,
+        });
+        const parsed = parseWalletAccountsV4Record(decrypted.rawDataJson);
+        for (let index = 0; index < accountKeys.length; index += 1) {
+          const expectedTombstone = index === 0 ? delta < 0 : true;
+          expect(
+            isWalletAccountsV4Tombstone(parsed.bundle.a[accountKeys[index]]),
+          ).toBe(expectedTombstone);
         }
       }
       release.resolve();
       await jest.advanceTimersByTimeAsync(1000);
-      if (deadline)
-        expect(await h.other.getSyncItem({ id: syncItems[1].id })).toEqual(
-          syncItems[1],
-        );
-      expect(h.syncLater).toHaveBeenCalledTimes(
-        !clockAdjustment &&
-          !newerPrefix &&
-          !switchAtCommit &&
-          !unsupportedCommit &&
-          (batch || delta < 0)
-          ? 1
-          : 0,
-      );
+      expect(h.syncLater).toHaveBeenCalledTimes(shouldWriteTombstone ? 1 : 0);
     } finally {
       if (unsupportedCommit && beforeCommit)
         Object.defineProperty(IDBTransaction.prototype, 'commit', beforeCommit);
@@ -1071,33 +1077,34 @@ it.each([
         jest.setSystemTime(wallClick + 250);
       },
     });
-    const rawKey = h.old.rawKey;
+    const converted = snapshotToWalletAccountsV4Entry(
+      h.snapshot,
+      correctedClick + delta,
+    );
+    const { keyInfo: v4KeyInfo, rawDataJson: v4RawDataJson } =
+      buildWalletAccountsV4Record({
+        v: 4,
+        w: h.snapshot.wallet,
+        a: { [converted.accountKey]: converted.entry },
+      });
     const sealed = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
-      key: h.old.id,
-      rawDataJson: {
-        rawKey,
-        dataType: EPrimeCloudSyncDataType.Account,
-        payload: {
-          accountId: getPublicAccountSnapshotId(h.snapshot),
-          name: h.snapshot.account.name,
-          publicAccountSnapshot: h.snapshot,
-        },
-      },
+      key: v4KeyInfo.key,
+      rawDataJson: v4RawDataJson,
       dataTime: correctedClick + delta,
       syncCredential,
     });
     await h.db.withTransaction(EIndexedDBBucketNames.account, (tx) =>
-      h.db.txUpdateRecords({
+      h.db.txAddRecords({
         tx,
         name: ELocalDBStoreNames.CloudSyncItem,
-        ids: [h.old.id],
-        updater: (row) =>
-          Object.assign(row, {
+        records: [
+          {
             ...sealed,
             rawData: '',
             localSceneUpdated: true,
             serverUploaded: true,
-          }),
+          },
+        ],
       }),
     );
     jest.useFakeTimers({
@@ -1113,10 +1120,19 @@ it.each([
       expect(
         await h.other.getAccountSafe({ accountId: h.account.id }),
       ).toBeFalsy();
-      expect(await h.other.getSyncItem({ id: h.old.id })).toMatchObject({
-        isDeleted: shouldDeleteInCloud,
+      const updated = await h.other.getSyncItem({ id: v4KeyInfo.key });
+      expect(updated).toMatchObject({
+        isDeleted: false,
         dataTime: shouldDeleteInCloud ? correctedClick : correctedClick + delta,
       });
+      const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+        item: { ...updated },
+        syncCredential,
+      });
+      const parsed = parseWalletAccountsV4Record(decrypted.rawDataJson);
+      expect(
+        isWalletAccountsV4Tombstone(parsed.bundle.a[converted.accountKey]),
+      ).toBe(shouldDeleteInCloud);
       await jest.advanceTimersByTimeAsync(1000);
       expect(h.syncLater).toHaveBeenCalledTimes(shouldDeleteInCloud ? 1 : 0);
     } finally {

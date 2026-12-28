@@ -1,81 +1,80 @@
 /** @jest-environment jsdom */
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { EarnListEmptyState } from './EarnListEmptyState';
+import { EarnEmptyFrame, EarnListEmptyState } from './EarnListEmptyState';
 
-const mockPlatformEnv = { isNative: false };
-
-jest.mock('@onekeyhq/components', () => {
-  const Box = ({
-    children,
+jest.mock('@onekeyhq/components', () => ({
+  Stack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  // The product's empty state, showing what it was given
+  Empty: ({
     testID,
-    style,
-    opacity,
+    illustration,
+    title,
+    description,
+    buttonProps,
   }: {
-    children?: ReactNode;
     testID?: string;
-    style?: CSSProperties;
-    opacity?: number;
-  }) => (
-    <div
-      data-testid={testID}
-      data-masked={style?.maskImage ? 'yes' : 'no'}
-      data-opacity={opacity}
-    >
-      {children}
-    </div>
-  );
-  return {
-    Stack: Box,
-    XStack: Box,
-    YStack: Box,
-    SizableText: ({ children }: { children?: ReactNode }) => (
-      <span>{children}</span>
-    ),
-    Button: ({
-      children,
-      testID,
-      onPress,
-    }: {
-      children?: ReactNode;
+    illustration?: string;
+    title?: ReactNode;
+    description?: ReactNode;
+    buttonProps?: {
       testID?: string;
+      variant?: string;
+      size?: string;
+      loading?: boolean;
       onPress?: () => void;
-    }) => (
-      <button type="button" data-testid={testID} onClick={onPress}>
-        {children}
-      </button>
-    ),
-  };
-});
+      children?: ReactNode;
+    };
+  }) => (
+    <div data-testid={testID} data-illustration={illustration}>
+      <span>{title}</span>
+      {description ? <p>{description}</p> : null}
+      {buttonProps ? (
+        <button
+          type="button"
+          data-testid={buttonProps.testID}
+          data-variant={buttonProps.variant ?? 'its own'}
+          data-size={buttonProps.size ?? 'its own'}
+          data-loading={buttonProps.loading ? 'yes' : 'no'}
+          onClick={buttonProps.onPress}
+        >
+          {buttonProps.children}
+        </button>
+      ) : null}
+    </div>
+  ),
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
-jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
-  __esModule: true,
-  get default() {
-    return mockPlatformEnv;
-  },
-}));
-
-beforeEach(() => {
-  mockPlatformEnv.isNative = false;
-});
 
 describe('EarnListEmptyState', () => {
-  it("draws the list's rows as faded outlines over one line, with nothing to press when nothing is filtered", () => {
+  it("shows the product's empty state, its picture over one line, with nothing to press when nothing is filtered", () => {
     render(<EarnListEmptyState isFiltered={false} onReset={jest.fn()} />);
-    const ghost = screen.getByTestId('earn-empty-ghost');
-    expect(ghost.children).toHaveLength(3);
-    expect(ghost.dataset.masked).toBe('yes');
+    const empty = screen.getByTestId('earn-list-empty');
+    expect(empty.dataset.illustration).toBe('BlockCoins');
     expect(screen.getByText(ETranslations.global_no_data)).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('offers Reset only for a filtered miss it can clear', () => {
+  // OK-69504, OK-68967: the list's rows were drawn here as faded outlines,
+  // and read as a list still loading
+  it('draws no rows of its own, filtered or not', () => {
+    const view = render(<EarnListEmptyState isFiltered={false} />);
+    expect(screen.queryByTestId('earn-empty-ghost')).toBeNull();
+    expect(screen.getByTestId('earn-list-empty').children).toHaveLength(1);
+
+    view.rerender(<EarnListEmptyState isFiltered onReset={jest.fn()} />);
+    expect(screen.queryByTestId('earn-empty-ghost')).toBeNull();
+    // The line and the button, and nothing else
+    expect(screen.getByTestId('earn-list-empty').children).toHaveLength(2);
+  });
+
+  it("offers Reset only for a filtered miss it can clear, under the searches' own picture", () => {
     const onReset = jest.fn();
     const view = render(
       <EarnListEmptyState
@@ -83,6 +82,9 @@ describe('EarnListEmptyState', () => {
         onReset={onReset}
         resetTestID="earn-list-reset"
       />,
+    );
+    expect(screen.getByTestId('earn-list-empty').dataset.illustration).toBe(
+      'QuestionMark',
     );
     expect(
       screen.getByText(ETranslations.global_search_no_results_title),
@@ -94,29 +96,34 @@ describe('EarnListEmptyState', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it("takes the list's own row shape and title", () => {
+  it("takes the list's own title", () => {
+    render(<EarnListEmptyState isFiltered={false} title="No deposits yet" />);
+    expect(screen.getByText('No deposits yet')).toBeTruthy();
+    expect(screen.queryByText(ETranslations.global_no_data)).toBeNull();
+  });
+});
+
+describe('EarnEmptyFrame', () => {
+  it("leaves the empty state's button as the product has it", () => {
     render(
-      <EarnListEmptyState
-        isFiltered={false}
-        title="No deposits yet"
-        ghost={[0, 1].map((index) => (
-          <span key={index} data-testid="own-ghost" />
-        ))}
+      <EarnEmptyFrame
+        title="Nothing here"
+        action={{ testID: 'clear', label: 'Clear', onPress: jest.fn() }}
       />,
     );
-    expect(screen.getAllByTestId('own-ghost')).toHaveLength(2);
-    expect(screen.getByTestId('earn-empty-ghost').children).toHaveLength(2);
-    expect(screen.getByText('No deposits yet')).toBeTruthy();
+    const button = screen.getByTestId('clear');
+    expect(button.textContent).toBe('Clear');
+    expect(button.dataset.variant).toBe('its own');
+    expect(button.dataset.size).toBe('its own');
   });
 
-  it('fades the rows in steps on native, which has no mask', () => {
-    mockPlatformEnv.isNative = true;
-    render(<EarnListEmptyState isFiltered={false} />);
-    const ghost = screen.getByTestId('earn-empty-ghost');
-    expect(ghost.dataset.masked).toBe('no');
-    const opacities = Array.from(ghost.children).map(
-      (row) => (row as HTMLElement).dataset.opacity,
+  it('says more on a second line where one helps', () => {
+    render(
+      <EarnEmptyFrame
+        title="No rewards paid"
+        description="Paid rewards show here"
+      />,
     );
-    expect(opacities).toEqual(['0.8', '0.45', '0.15']);
+    expect(screen.getByText('Paid rewards show here')).toBeTruthy();
   });
 });

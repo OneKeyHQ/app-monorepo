@@ -29,6 +29,20 @@ const FOCUS_VISIBLE_STYLE = {
   outlineColor: '$focusRing',
 } as const;
 
+// On a wide web, desktop or extension screen support floats in a window with
+// 24 px corners ($6, see createWebModalNavigator). The bar insets its tabs by
+// 8 px ($2), so the tab corners beside the window's take 24 - 8 = 16 px ($4)
+// and stay concentric with them. Elsewhere the window's bottom corners are
+// square or the screen's own, and every tab corner keeps 8 px. Physical
+// corners: Tamagui's web styles do not turn the Start and End corner props
+// into CSS.
+function windowCornerStyle(index: number, count: number) {
+  if (platformEnv.isNative) return undefined;
+  if (index === 0) return { borderBottomLeftRadius: '$4' } as const;
+  if (index === count - 1) return { borderBottomRightRadius: '$4' } as const;
+  return undefined;
+}
+
 export function SupportNavigation({
   home,
   unread,
@@ -100,6 +114,7 @@ export function SupportNavigation({
           justifyContent="center"
           gap="$1"
           borderRadius="$2"
+          $gtMd={windowCornerStyle(index, items.length)}
           hoverStyle={{ bg: '$bgHover' }}
           pressStyle={{ bg: '$bgActive' }}
           onPress={item.onPress}

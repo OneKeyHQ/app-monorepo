@@ -8,9 +8,7 @@ import {
   Icon,
   XStack,
   rootNavigationRef,
-  tabletMainViewNavigationRef,
   useOnRouterChange,
-  useSplitMainView,
   willTabFocusTransition,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -74,7 +72,6 @@ function useWebHeaderNavigation({
   const intl = useIntl();
   const navigation = useAppNavigation();
   const toReferFriendsModal = useToReferFriendsModalByRootNavigation();
-  const isSplitMainView = useSplitMainView();
   const [currentTab, setCurrentTab] = useState<ETabRoutes | null>(null);
 
   useOnRouterChange((state) => {
@@ -182,10 +179,7 @@ function useWebHeaderNavigation({
       if (
         (tabKey === ETabRoutes.Perp ||
           tabKey === ETabRoutes.WebviewPerpTrade) &&
-        willTabFocusTransition(
-          tabKey,
-          isSplitMainView ? tabletMainViewNavigationRef : rootNavigationRef,
-        )
+        willTabFocusTransition(tabKey)
       ) {
         setPerpPageEnterSource(EPerpPageEnterSource.TabBar);
       }
@@ -196,13 +190,7 @@ function useWebHeaderNavigation({
         navigation.switchTab(tabKey as ETabRoutes);
       }
     },
-    [
-      isSplitMainView,
-      navigation,
-      onNavigationChange,
-      perpTabShowWeb,
-      toReferFriendsModal,
-    ],
+    [navigation, onNavigationChange, perpTabShowWeb, toReferFriendsModal],
   );
 
   const navigationItems: IHeaderNavigationItem[] = useMemo(

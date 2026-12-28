@@ -32,7 +32,7 @@ import {
   SignatureConfirmValueText,
   getSignatureConfirmPressProps,
 } from './SignatureConfirmRow';
-import { AddressText } from './SignatureConfirmValues';
+import { AddressText, WarnedAddressesProvider } from './SignatureConfirmValues';
 import { SIGN_GUARD_MARK } from './signGuardFindings';
 
 import type {
@@ -308,32 +308,37 @@ function PrimeDetails({
         reason={result.detail.content}
       />
       <Rule />
-      <YStack gap="$4">
-        {features.map((feature, index) => {
-          const mark =
-            SIGN_GUARD_MARK[FEATURE_TONE[feature.level] ?? 'neutral'];
-          return (
-            <XStack
-              key={`${feature.code}-${index}`}
-              gap="$2"
-              alignItems="flex-start"
-            >
-              <Icon name={mark.icon} size="$5" color={mark.iconColor} />
-              <YStack flex={1} minWidth={0} gap="$0.5">
-                <SizableText size="$bodyMdMedium">{feature.title}</SizableText>
-                {feature.content ? (
-                  <SizableText size="$bodyMd" color="$textSubdued">
-                    {feature.content}
+      {/* An address is marked by all that was found about it, as on its row. */}
+      <WarnedAddressesProvider result={result}>
+        <YStack gap="$4">
+          {features.map((feature, index) => {
+            const mark =
+              SIGN_GUARD_MARK[FEATURE_TONE[feature.level] ?? 'neutral'];
+            return (
+              <XStack
+                key={`${feature.code}-${index}`}
+                gap="$2"
+                alignItems="flex-start"
+              >
+                <Icon name={mark.icon} size="$5" color={mark.iconColor} />
+                <YStack flex={1} minWidth={0} gap="$0.5">
+                  <SizableText size="$bodyMdMedium">
+                    {feature.title}
                   </SizableText>
-                ) : null}
-                {feature.address ? (
-                  <AddressText address={feature.address} align="left" />
-                ) : null}
-              </YStack>
-            </XStack>
-          );
-        })}
-      </YStack>
+                  {feature.content ? (
+                    <SizableText size="$bodyMd" color="$textSubdued">
+                      {feature.content}
+                    </SizableText>
+                  ) : null}
+                  {feature.address ? (
+                    <AddressText address={feature.address} align="left" />
+                  ) : null}
+                </YStack>
+              </XStack>
+            );
+          })}
+        </YStack>
+      </WarnedAddressesProvider>
     </YStack>
   );
 }

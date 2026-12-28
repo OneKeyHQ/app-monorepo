@@ -87,6 +87,7 @@ function mockCreateGestureBuilder(
 jest.mock(
   '@onekeyhq/components/src/composite/HeaderScrollGestureContext',
   () => ({
+    useTabSceneWindow: () => ({ width: 400, height: 874 }),
     HeaderScrollGestureContext: jest
       .requireActual<typeof import('react')>('react')
       .createContext({ gestures: [], excludeStartEdgeWidth: 0 }),
@@ -111,7 +112,6 @@ jest.mock('react-native-gesture-handler', () => ({
 jest.mock('react-native', () => ({
   ...jest.requireActual<typeof import('react-native')>('react-native'),
   I18nManager: { isRTL: false },
-  useWindowDimensions: () => ({ width: 400, height: 874 }),
 }));
 
 jest.mock('react-native-reanimated', () => ({

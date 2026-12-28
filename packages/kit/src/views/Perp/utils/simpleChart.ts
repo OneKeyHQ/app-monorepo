@@ -66,6 +66,11 @@ const RANGE_CONFIG: Record<
   All: { interval: '1d', intervalSeconds: DAY_SECONDS },
 };
 
+export function getDisplayTtlMs(range: IMobileSimpleChartRange) {
+  const { seconds } = RANGE_CONFIG[range];
+  return (seconds === undefined ? DAY_SECONDS : seconds * 0.05) * 1000;
+}
+
 export function getSimpleChartRequest(
   range: IMobileSimpleChartRange,
   nowSeconds: number,

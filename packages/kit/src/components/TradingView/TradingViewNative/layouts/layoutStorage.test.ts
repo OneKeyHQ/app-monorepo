@@ -1,6 +1,7 @@
 import { TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { writeChartLocalStorage } from '../chartLocalStorage';
+import { getTradingViewNativeMarketTokenKey } from '../data/getTradingViewNativeSource';
 
 import {
   TRADING_VIEW_NATIVE_DRAWINGS_KEY_PREFIX,
@@ -69,6 +70,32 @@ describe('layout drawing keys', () => {
       }),
     ).toBe('market:evm--1:0xabc');
   });
+
+  it.each([
+    ['only a type', '0xAb::pool::LP<0xCd::usdc::USDC>', ''],
+    ['a native token', '0x2::sui::SUI', ':native'],
+    ['a CoinGecko ID', '0xAb::pool::USD', ':coingecko:Some-Id'],
+    ['a module named coingecko', '0xAb::coingecko::USD', ''],
+    ['both', '0xAb::coingecko::USD', ':coingecko:Some-Id'],
+  ])(
+    'finds the drawings saved while the key folded all of a Move type: %s',
+    (_name, tokenAddress, suffix) => {
+      const dataProviderKey = `${getTradingViewNativeMarketTokenKey({
+        networkId: 'sui--mainnet',
+        tokenAddress,
+      })}${suffix}`;
+      const savedKey = `market:sui--mainnet:${tokenAddress.toLowerCase()}${suffix}`;
+      expect(getTradingViewNativeLayoutDrawingKey({ dataProviderKey })).toBe(
+        savedKey,
+      );
+      expect(
+        getTradingViewNativeLayoutDrawingKey({
+          dataProviderKey,
+          layoutId: 'l1',
+        }),
+      ).toBe(`layout:market:l1:${savedKey}`);
+    },
+  );
 
   it('scopes every other layout, but never Swap, which has none', () => {
     expect(

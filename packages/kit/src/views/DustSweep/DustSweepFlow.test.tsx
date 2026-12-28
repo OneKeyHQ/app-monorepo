@@ -153,6 +153,7 @@ jest.mock('@onekeyhq/components', () => ({
   rootNavigationRef: { current: undefined },
   createStackNavigator: () => createTestStack(),
   useTheme: () => ({ bgApp: { val: '#fff' }, text: { val: '#000' } }),
+  useTabSceneWindow: () => ({ width: 390, height: 844 }),
   useIsOverlayPage: () => mockOverlay,
   useInPageDialog: () => mockInPageDialog,
   usePageType: () => 'modal',

@@ -3,13 +3,15 @@
 const { execFileSync } = require('node:child_process');
 
 const {
+  collectPullDiff,
   fetchReviewThreads,
   getThreads,
   threadComments,
 } = require('./agent-github-review');
 
 const REPOSITORY_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
-const PR_FIELDS = 'number,title,body,baseRefOid,headRefOid,author,labels,files';
+const PR_FIELDS =
+  'number,title,body,baseRefOid,headRefOid,author,labels,changedFiles,files';
 const EXPLICIT_DECISION_RE =
   /^\s*(?:\*\*)?(?:(?:Final decision|Scope decision|Accepted product\/scope boundary|Decision)\b|最终结论|范围结论)\s*(?:\([^)\n]*\)\s*)?(?:\*\*)?[:：](?:\*\*)?\s*\S/i;
 
@@ -35,6 +37,7 @@ function describeThread(thread, prAuthor) {
     authorType: root?.author?.__typename || '',
     title: root?.body?.split(/\r?\n/, 1)[0],
     body: root?.body || '',
+    originalCommit: root?.originalCommit?.oid ?? null,
     replyCount: replies.length,
     ...(decision && {
       reviewerDecision: {
@@ -47,7 +50,56 @@ function describeThread(thread, prAuthor) {
   };
 }
 
-function collectClosedThreadContext(repository, prNumber) {
+function runGh(args) {
+  return execFileSync('gh', args, {
+    encoding: 'utf8',
+    maxBuffer: 50 * 1024 * 1024,
+  });
+}
+
+function reviewHistory(threads, repository, head, gh) {
+  // Multiple bots or comments reviewing the same revision count as one wave.
+  const prior = threads
+    .map((t) => threadComments(t)[0])
+    .filter(
+      (root) =>
+        root?.author?.__typename === 'Bot' &&
+        root.originalCommit?.oid &&
+        root.originalCommit.oid !== head,
+    )
+    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const revisions = new Set(prior.map((root) => root.originalCommit.oid));
+  const reviewWave = revisions.size + 1;
+  if (reviewWave < 3) return { reviewWave };
+  const previous = prior[0].originalCommit.oid;
+  try {
+    const { status, files } = JSON.parse(
+      gh(['api', `repos/${repository}/compare/${previous}...${head}`]),
+    );
+    // GitHub caps compare results at 300 files. Diverged histories and
+    // partial comparisons cannot prove that a finding predates the push.
+    if (
+      status === 'ahead' &&
+      Array.isArray(files) &&
+      files.length < 300 &&
+      files.every((f) => f.filename)
+    ) {
+      return {
+        reviewWave,
+        latestPushFiles: files.flatMap((f) =>
+          [f.filename, f.previous_filename].filter(Boolean),
+        ),
+      };
+    }
+  } catch {
+    process.stderr.write(
+      'Review comparison unavailable. Skipping wave decay.\n',
+    );
+  }
+  return { reviewWave };
+}
+
+function collectClosedThreadContext(repository, prNumber, gh = runGh) {
   if (
     !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
     !Number.isSafeInteger(prNumber) ||
@@ -55,8 +107,6 @@ function collectClosedThreadContext(repository, prNumber) {
   ) {
     throw new Error('Expected --github-repo OWNER/REPO and --pr NUMBER.');
   }
-  const gh = (args) =>
-    execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
   const pr = String(prNumber);
   const view = (fields) =>
     JSON.parse(gh(['pr', 'view', pr, '--repo', repository, '--json', fields]));
@@ -77,7 +127,12 @@ function collectClosedThreadContext(repository, prNumber) {
   if (!threads.ok) {
     throw new Error(threads.error);
   }
-  const diffText = gh(['pr', 'diff', pr, '--repo', repository]);
+  const diff = collectPullDiff(gh, repository, pr, metadata.files, {
+    requireComplete: true,
+    expectedFileCount: metadata.changedFiles,
+  });
+  const nodes = getThreads(threads.data);
+  const history = reviewHistory(nodes, repository, metadata.headRefOid, gh);
   const current = view('baseRefOid,headRefOid');
   if (
     current.headRefOid !== metadata.headRefOid ||
@@ -89,8 +144,9 @@ function collectClosedThreadContext(repository, prNumber) {
   }
   return {
     ...metadata,
-    diffText,
-    existingThreads: getThreads(threads.data).map((thread) =>
+    ...history,
+    ...diff,
+    existingThreads: nodes.map((thread) =>
       describeThread(thread, metadata.author?.login),
     ),
   };

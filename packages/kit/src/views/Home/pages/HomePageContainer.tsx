@@ -9,7 +9,6 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { ExtOneKeyIdAuthOnMount } from '../../../components/OneKeyAuth/ExtOneKeyIdAuthOnMount';
-import { TabletHomeContainer } from '../../../components/TabletHomeContainer';
 import { ProviderJotaiContextAccountOverview } from '../../../states/jotai/contexts/accountOverview';
 import {
   useActiveAccount,
@@ -67,44 +66,42 @@ function HomePageContainer() {
   }
   const sceneName = EAccountSelectorSceneName.home;
   return (
-    <TabletHomeContainer>
-      <Stack
-        flex={1}
-        className="HomeRootTabPageContainer"
-        bg={isDesktopModeUI ? '$bgSubdued' : '$bgApp'}
+    <Stack
+      flex={1}
+      className="HomeRootTabPageContainer"
+      bg={isDesktopModeUI ? '$bgSubdued' : '$bgApp'}
+    >
+      <AccountSelectorProviderMirror
+        perfDebugName="home-page"
+        config={{
+          sceneName,
+          sceneUrl: '',
+        }}
+        enabledNum={[0]}
       >
-        <AccountSelectorProviderMirror
-          perfDebugName="home-page"
-          config={{
-            sceneName,
-            sceneUrl: '',
-          }}
-          enabledNum={[0]}
-        >
-          <HomePageView
-            key={sceneName}
-            sceneName={sceneName}
-            onPressHide={() => setIsHide((v) => !v)}
-          />
-          <DAppConnectExtensionFloatingTrigger />
-          <OnboardingOnMount />
-          <ExtOneKeyIdAuthOnMount />
-          <NotificationRegisterDaily />
-          <BTCFreshAddressProvider />
-          {platformEnv.isNative ? <NativeStorageRecoveryTestOnHome /> : null}
-          {/* <UrlAccountAutoReplaceHistory num={0} /> */}
+        <HomePageView
+          key={sceneName}
+          sceneName={sceneName}
+          onPressHide={() => setIsHide((v) => !v)}
+        />
+        <DAppConnectExtensionFloatingTrigger />
+        <OnboardingOnMount />
+        <ExtOneKeyIdAuthOnMount />
+        <NotificationRegisterDaily />
+        <BTCFreshAddressProvider />
+        {platformEnv.isNative ? <NativeStorageRecoveryTestOnHome /> : null}
+        {/* <UrlAccountAutoReplaceHistory num={0} /> */}
 
-          {process.env.NODE_ENV !== 'production' ? (
-            <>
-              <SelectedAccountsMapTest />
-              <SelectedAccountTest />
-              <ActiveAccountTest />
-              <EmptyRenderTest />
-            </>
-          ) : null}
-        </AccountSelectorProviderMirror>
-      </Stack>
-    </TabletHomeContainer>
+        {process.env.NODE_ENV !== 'production' ? (
+          <>
+            <SelectedAccountsMapTest />
+            <SelectedAccountTest />
+            <ActiveAccountTest />
+            <EmptyRenderTest />
+          </>
+        ) : null}
+      </AccountSelectorProviderMirror>
+    </Stack>
   );
 }
 

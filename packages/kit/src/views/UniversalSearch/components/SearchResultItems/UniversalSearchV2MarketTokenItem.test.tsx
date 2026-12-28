@@ -245,6 +245,7 @@ describe('UniversalSearchV2MarketTokenItem', () => {
     });
     expect(mockToMarketDetailPage).toHaveBeenCalledWith(
       expect.objectContaining({ assetId: 'bitcoin', networkId: 'btc--0' }),
+      { tappedAt: expect.any(Number) },
     );
   });
 
@@ -298,27 +299,30 @@ describe('UniversalSearchV2MarketTokenItem', () => {
         itemTitle: 'ABNBon',
       }),
     );
-    expect(mockToMarketDetailPage).toHaveBeenCalledWith({
-      tokenAddress: '0xabnb',
-      networkId: 'evm--56',
-      name: 'Airbnb (Ondo Tokenized)',
-      symbol: 'ABNBon',
-      isNative: false,
-      stockId: undefined,
-      stock: undefined,
-      tokenDetailPreview: expect.objectContaining({
-        address: '0xabnb',
+    expect(mockToMarketDetailPage).toHaveBeenCalledWith(
+      {
+        tokenAddress: '0xabnb',
         networkId: 'evm--56',
         name: 'Airbnb (Ondo Tokenized)',
         symbol: 'ABNBon',
         isNative: false,
-        decimals: 18,
-        price: 183.37,
-        turnover: 625_182_693.52,
-        stock: item.payload.stock,
-        selectedAt: expect.any(Number),
-      }),
-    });
+        stockId: undefined,
+        stock: undefined,
+        tokenDetailPreview: expect.objectContaining({
+          address: '0xabnb',
+          networkId: 'evm--56',
+          name: 'Airbnb (Ondo Tokenized)',
+          symbol: 'ABNBon',
+          isNative: false,
+          decimals: 18,
+          price: 183.37,
+          turnover: 625_182_693.52,
+          stock: item.payload.stock,
+          selectedAt: expect.any(Number),
+        }),
+      },
+      { tappedAt: expect.any(Number) },
+    );
   });
 
   it('opens asset-only results through their asset id', () => {
@@ -360,6 +364,7 @@ describe('UniversalSearchV2MarketTokenItem', () => {
         tokenAddress: '',
         networkId: '',
       }),
+      { tappedAt: expect.any(Number) },
     );
     expect(mockAddIntoRecentSearchList).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'asset:bitcoin', text: 'BTC' }),
@@ -403,6 +408,7 @@ describe('UniversalSearchV2MarketTokenItem', () => {
         tokenAddress: '0xweth',
         networkId: 'evm--1',
       }),
+      { tappedAt: expect.any(Number) },
     );
   });
 
@@ -455,22 +461,25 @@ describe('UniversalSearchV2MarketTokenItem', () => {
         itemTitle: 'AAPL',
       }),
     );
-    expect(mockToMarketDetailPage).toHaveBeenCalledWith({
-      tokenAddress: '',
-      networkId: '',
-      name: 'Apple Inc.',
-      symbol: 'AAPL',
-      isNative: false,
-      stockId: 'AAPL',
-      stock: item.payload.stock,
-      tokenDetailPreview: expect.objectContaining({
-        address: '',
+    expect(mockToMarketDetailPage).toHaveBeenCalledWith(
+      {
+        tokenAddress: '',
         networkId: '',
         name: 'Apple Inc.',
         symbol: 'AAPL',
+        isNative: false,
+        stockId: 'AAPL',
         stock: item.payload.stock,
-      }),
-    });
+        tokenDetailPreview: expect.objectContaining({
+          address: '',
+          networkId: '',
+          name: 'Apple Inc.',
+          symbol: 'AAPL',
+          stock: item.payload.stock,
+        }),
+      },
+      { tappedAt: expect.any(Number) },
+    );
   });
 
   it('preserves xStocks metadata when stock identity is omitted', () => {
@@ -503,27 +512,30 @@ describe('UniversalSearchV2MarketTokenItem', () => {
       jest.advanceTimersByTime(80);
     });
 
-    expect(mockToMarketDetailPage).toHaveBeenCalledWith({
-      tokenAddress: '0xc156',
-      networkId: 'evm--196',
-      name: 'Airbnb xStock',
-      symbol: 'ABNBx',
-      isNative: false,
-      stockId: undefined,
-      stock: undefined,
-      tokenDetailPreview: expect.objectContaining({
-        address: '0xc156',
+    expect(mockToMarketDetailPage).toHaveBeenCalledWith(
+      {
+        tokenAddress: '0xc156',
         networkId: 'evm--196',
         name: 'Airbnb xStock',
         symbol: 'ABNBx',
         isNative: false,
-        decimals: 18,
-        price: 182.3,
-        turnover: 0,
+        stockId: undefined,
         stock: undefined,
-        selectedAt: expect.any(Number),
-      }),
-    });
+        tokenDetailPreview: expect.objectContaining({
+          address: '0xc156',
+          networkId: 'evm--196',
+          name: 'Airbnb xStock',
+          symbol: 'ABNBx',
+          isNative: false,
+          decimals: 18,
+          price: 182.3,
+          turnover: 0,
+          stock: undefined,
+          selectedAt: expect.any(Number),
+        }),
+      },
+      { tappedAt: expect.any(Number) },
+    );
   });
 });
 

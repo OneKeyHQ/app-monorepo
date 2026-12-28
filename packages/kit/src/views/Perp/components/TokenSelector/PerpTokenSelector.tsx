@@ -36,7 +36,7 @@ import {
   Tooltip,
   XStack,
   YStack,
-  useIsSplitMainActive,
+  useInPagePane,
   usePopoverContext,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -2368,7 +2368,7 @@ const BasePerpTokenSelectorMobileView = memo(
 BasePerpTokenSelectorMobileView.displayName = 'BasePerpTokenSelectorMobileView';
 function BasePerpTokenSelectorMobile() {
   const navigation = useAppNavigation();
-  const isSplitMainActive = useIsSplitMainActive();
+  const isBesideChart = useInPagePane() === 'primary';
   const prewarmTokenSelectorImages = usePrewarmPerpsTokenSelectorImages();
   const isOpeningRef = useRef(false);
   // Only low-frequency fields here (coin/displayName/mode change on coin
@@ -2394,13 +2394,13 @@ function BasePerpTokenSelectorMobile() {
     ).finally(() => {
       isOpeningRef.current = false;
     });
-    const openTokenSelector = isSplitMainActive
+    const openTokenSelector = isBesideChart
       ? navigation.pushFullModal
       : navigation.pushModal;
     openTokenSelector(EModalRoutes.PerpModal, {
       screen: EModalPerpRoutes.MobileTokenSelector,
     });
-  }, [isSplitMainActive, navigation, prewarmTokenSelectorImages]);
+  }, [isBesideChart, navigation, prewarmTokenSelectorImages]);
 
   return (
     <BasePerpTokenSelectorMobileView

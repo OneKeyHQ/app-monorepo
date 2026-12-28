@@ -100,6 +100,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
   };
 });
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { IReferralBindSource } from '@onekeyhq/shared/src/logger/scopes/referral/scenes/page';
+
 import { useWalletBoundReferralCode } from './useWalletBoundReferralCode';
 
 function createWalletInfo() {
@@ -454,5 +458,177 @@ describe('useWalletBoundReferralCode', () => {
     expect(
       globalMockBag.__referralBg?.serviceReferralCode.checkWalletBindStatus,
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
+  const bg = () => {
+    const service = globalMockBag.__referralBg?.serviceReferralCode;
+    if (!service) {
+      throw new OneKeyLocalError('backgroundApiProxy mock is missing');
+    }
+    return service;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    bg().getBoundReferralCodeUnsignedMessage.mockResolvedValue('bind message');
+    bg().autoSignBoundReferralCodeMessageByHDWallet.mockResolvedValue('0xsig');
+    bg().boundReferralCodeWithSignedMessage.mockResolvedValue(true);
+    bg().setWalletReferralCode.mockResolvedValue(undefined);
+    bg().setCachedInviteCode.mockResolvedValue(undefined);
+  });
+
+  async function confirmBind({
+    onBound,
+    onSuccess,
+    source,
+  }: {
+    onBound: () => Promise<void>;
+    onSuccess: () => void;
+    source?: IReferralBindSource;
+  }) {
+    const { result } = renderHook(() => useWalletBoundReferralCode());
+    let error: unknown;
+    await act(async () => {
+      try {
+        await result.current.confirmBindReferralCode({
+          referralCode: 'R7EKUT',
+          walletInfo: createWalletInfo(),
+          navigationToMessageConfirmAsync: jest.fn(),
+          suppressErrorToast: true,
+          onBound,
+          onSuccess,
+          source,
+        });
+      } catch (e) {
+        error = e;
+      }
+    });
+    return { error };
+  }
+
+  async function bindOnConfirmationPage(
+    wallet?: Partial<ReturnType<typeof createWalletInfo>>,
+  ) {
+    bg().autoSignBoundReferralCodeMessageByHDWallet.mockResolvedValue(null);
+    bg().boundReferralCodeWithSignedMessage.mockResolvedValue(false);
+    const navigationToMessageConfirmAsync = jest.fn(async () => '0xconfirmed');
+    const { result } = renderHook(() => useWalletBoundReferralCode());
+
+    await act(async () => {
+      await result.current.confirmBindReferralCode({
+        referralCode: 'R7EKUT',
+        walletInfo: { ...createWalletInfo(), ...wallet },
+        navigationToMessageConfirmAsync,
+      });
+    });
+    return navigationToMessageConfirmAsync;
+  }
+
+  it('asks the user to confirm a message that is not signed automatically', async () => {
+    const navigationToMessageConfirmAsync = await bindOnConfirmationPage();
+
+    expect(
+      bg().autoSignBoundReferralCodeMessageByHDWallet,
+    ).toHaveBeenCalledWith(expect.objectContaining({ referralCode: 'R7EKUT' }));
+    expect(navigationToMessageConfirmAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unsignedMessage: expect.objectContaining({ message: 'bind message' }),
+      }),
+    );
+    expect(bg().boundReferralCodeWithSignedMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ signature: '0xconfirmed' }),
+    );
+  });
+
+  const code = 'R7EKUT';
+  const address = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
+  const bindText = `
+Onekey wants you to sign in with your account:
+${address}
+
+Bind current wallet to invite code: ${code}
+
+Nonce: 49d2e008900e33585c255346de1ee9e4
+Issued At: 2026-12-23T02:28:52.731Z
+`;
+  const btcOnly = { networkId: 'btc--0', isBtcOnlyWallet: true };
+
+  // The page hides its findings about an internal message.
+  it.each([
+    ['the expected text', true, bindText, { address }],
+    ['the expected text and more', false, `${bindText}Hello`, { address }],
+    ['the text for another wallet', false, bindText, {}],
+    ['a message for a BTC-only wallet', true, 'bind message', btcOnly],
+  ])(
+    'opens the page for %s with walletInternalSign: %s',
+    async (_name, walletInternalSign, message, wallet) => {
+      bg().getBoundReferralCodeUnsignedMessage.mockResolvedValue(message);
+
+      expect(await bindOnConfirmationPage(wallet)).toHaveBeenCalledWith(
+        expect.objectContaining({ walletInternalSign }),
+      );
+    },
+  );
+
+  it('runs onBound before the local bookkeeping, even when a local write fails', async () => {
+    const calls: string[] = [];
+    const localWriteError = new OneKeyLocalError('local write failed');
+    bg().setWalletReferralCode.mockImplementation(async () => {
+      calls.push('setWalletReferralCode');
+      throw localWriteError;
+    });
+    const onBound = jest.fn(async () => {
+      calls.push('onBound');
+    });
+    const onSuccess = jest.fn();
+
+    const { error } = await confirmBind({ onBound, onSuccess });
+
+    expect(error).toBe(localWriteError);
+    expect(calls).toEqual(['onBound', 'setWalletReferralCode']);
+    expect(onBound).toHaveBeenCalledTimes(1);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('does not run onBound when the server does not bind', async () => {
+    bg().boundReferralCodeWithSignedMessage.mockResolvedValue(false);
+    const onBound = jest.fn(async () => undefined);
+    const onSuccess = jest.fn();
+
+    const { error } = await confirmBind({ onBound, onSuccess });
+
+    expect(error).toBeUndefined();
+    expect(onBound).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(bg().setWalletReferralCode).not.toHaveBeenCalled();
+  });
+
+  it('reports the completed bind without the wallet address', async () => {
+    const emitLog = jest
+      .spyOn(defaultLogger.referral.page, '_emitLog')
+      .mockImplementation(() => undefined);
+    const onSuccess = jest.fn();
+
+    const { error } = await confirmBind({
+      onBound: jest.fn(async () => undefined),
+      onSuccess,
+      source: 'settings',
+    });
+
+    expect(error).toBeUndefined();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(bg().boundReferralCodeWithSignedMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ address: '0xabc' }),
+    );
+    expect(emitLog.mock.calls).toEqual([
+      [
+        'referralBindingCompleted',
+        [{ referralCode: 'R7EKUT', networkId: 'evm--1', source: 'settings' }],
+        expect.anything(),
+      ],
+    ]);
+    emitLog.mockRestore();
   });
 });

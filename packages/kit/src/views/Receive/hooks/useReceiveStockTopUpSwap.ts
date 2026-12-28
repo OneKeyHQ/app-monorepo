@@ -1,26 +1,66 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
+import { useSwapTokenRiskCheck } from '../../Swap/hooks/useSwapTokenRiskCheck';
 import { buildSwapStockTopUpRoute } from '../../Swap/utils/swapStockFundingEntryUtils';
 
+// Delay pushing the funding modal until the risk reminder dismissal settles on native stacks.
+const RISK_CONFIRM_NAVIGATE_DELAY_MS = 100;
+
 /**
- * The swap a stock buy's deposit page offers next to buying and receiving:
- * into the pay token, from what the account already holds. The option is
- * always there; the swap finds its own source once open, so the page only
- * asks ahead to have that answer ready.
+ * Stocks and TWAP offer a swap into the pay token from the deposit page.
+ * The swap finds its own source once open, so the page just asks ahead.
  *
  * Once that swap is broadcast it closes itself, and this page follows as soon
  * as it is back in front, which returns the user to the buy they came from.
  */
-export function useReceiveStockTopUpSwap(request?: IReceiveStockTopUpParams) {
+export function useReceiveStockTopUpSwap(
+  request: IReceiveStockTopUpParams | undefined,
+  onError: () => void,
+) {
   const navigation = useAppNavigation();
   const isFocused = useRouteIsFocused();
+  const checkRiskToken = useSwapTokenRiskCheck();
   const [isSwapBroadcast, setIsSwapBroadcast] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const closedRef = useRef(false);
+  const attemptRef = useRef<{ confirming: boolean } | undefined>(undefined);
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+
+  const clearAttempt = useCallback(() => {
+    attemptRef.current = undefined;
+    if (openTimerRef.current !== undefined) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = undefined;
+    }
+    setIsLoading(false);
+  }, []);
+
+  useLayoutEffect(() => clearAttempt, [clearAttempt, request]);
+
+  useLayoutEffect(() => {
+    // Blur is expected only while the reminder is open. On confirmation
+    // we clear `confirming` before closing it, so returning to focus is safe.
+    const attempt = attemptRef.current;
+    if (attempt && (isFocused ? attempt.confirming : !attempt.confirming)) {
+      clearAttempt();
+    }
+  }, [clearAttempt, isFocused]);
 
   useEffect(() => {
     if (!request) return;
@@ -29,6 +69,7 @@ export function useReceiveStockTopUpSwap(request?: IReceiveStockTopUpParams) {
         stockFunding: request.stockFunding,
         toToken: request.payToken,
         neededUsd: request.fromAmount,
+        buyToken: request.buyToken,
       })
       .catch(() => undefined);
   }, [request]);
@@ -41,13 +82,80 @@ export function useReceiveStockTopUpSwap(request?: IReceiveStockTopUpParams) {
 
   const onPress = useCallback(() => {
     if (!request) return;
-    navigation.pushModal(
-      ...buildSwapStockTopUpRoute({
-        request,
-        onSwapBroadcast: () => setIsSwapBroadcast(true),
-      }),
-    );
-  }, [navigation, request]);
+    const openSwap = (topUp: IReceiveStockTopUpParams) => {
+      navigation.pushModal(
+        ...buildSwapStockTopUpRoute({
+          request: topUp,
+          onSwapBroadcast: () => setIsSwapBroadcast(true),
+        }),
+      );
+    };
+    // Only TWAP supplies a buy token. Stock top-ups already use the selected pay token.
+    if (!request.buyToken) {
+      openSwap(request);
+      return;
+    }
+    if (!isFocused || attemptRef.current) return;
+    const attempt = { confirming: false };
+    attemptRef.current = attempt;
+    setIsLoading(true);
 
-  return { onPress };
+    const fail = () => {
+      if (attemptRef.current !== attempt) return;
+      clearAttempt();
+      onError();
+    };
+
+    // A TWAP order identifies the destination but cannot supply its risk data.
+    const checkDestination = async () => {
+      const { payToken } = request;
+      const details =
+        await backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
+          networkId: payToken.networkId,
+          contractAddress: payToken.contractAddress,
+        });
+      if (attemptRef.current !== attempt) return;
+      const token = details?.find(
+        (candidate) =>
+          !candidate.isNative &&
+          candidate.contractAddress &&
+          candidate.decimals === payToken.decimals &&
+          equalTokenNoCaseSensitive({ token1: candidate, token2: payToken }),
+      );
+      if (!token) {
+        fail();
+        return;
+      }
+      const needsConfirmation = await checkRiskToken(token);
+      if (attemptRef.current !== attempt) return;
+      const resolved = { ...request, payToken: token };
+      if (!needsConfirmation) {
+        clearAttempt();
+        openSwap(resolved);
+        return;
+      }
+      attempt.confirming = true;
+      setIsLoading(false);
+      navigation.pushModal(EModalRoutes.SwapModal, {
+        screen: EModalSwapRoutes.TokenRiskReminder,
+        params: {
+          storeName: EJotaiContextStoreNames.swapStockFunding,
+          token,
+          onConfirm: (close) => {
+            if (attemptRef.current !== attempt || !attempt.confirming) return;
+            attempt.confirming = false;
+            close();
+            openTimerRef.current = setTimeout(() => {
+              if (attemptRef.current !== attempt) return;
+              clearAttempt();
+              openSwap(resolved);
+            }, RISK_CONFIRM_NAVIGATE_DELAY_MS);
+          },
+        },
+      });
+    };
+    void checkDestination().catch(fail);
+  }, [checkRiskToken, clearAttempt, isFocused, navigation, onError, request]);
+
+  return { onPress, isLoading };
 }

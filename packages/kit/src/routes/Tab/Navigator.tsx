@@ -11,9 +11,7 @@ import {
   TabStackNavigator,
   rootNavigationRef,
   switchTab,
-  useIsSplitView,
   useMedia,
-  useSplitSubView,
 } from '@onekeyhq/components';
 import { setLastBrowserRoute } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/lastBrowserRoute';
 import { SidebarAppearanceContext } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/SidebarAppearanceContext';
@@ -189,13 +187,11 @@ export function TabNavigator() {
         : undefined,
     [intl, isTravelMode],
   );
-  const isLandscape = useIsSplitView();
   const profileDrawer = useProfileTabDrawer();
   const routerConfigParams = useMemo(() => ({ freezeOnBlur }), [freezeOnBlur]);
   const config = useTabRouterConfig(routerConfigParams);
   const isShowWebTabBar = platformEnv.isDesktop;
   const { gtMd, md } = useMedia();
-  const isTabletDetailView = useSplitSubView();
   const shouldHideExtTabBar = isExtPopupOrSidePanel && md;
 
   useGlobalShortcuts();
@@ -280,9 +276,7 @@ export function TabNavigator() {
         <TabStackNavigator<ETabRoutes>
           config={config}
           extraConfig={isShowWebTabBar ? tabExtraConfig : undefined}
-          showTabBar={Boolean(
-            !(isTabletDetailView && isLandscape) && !shouldHideExtTabBar,
-          )}
+          showTabBar={!shouldHideExtTabBar}
           bottomMenu={<BottomMenu />}
           deviceTabBadge={<DeviceTabBadge />}
           webPageTabBar={<WebPageTabBar />}

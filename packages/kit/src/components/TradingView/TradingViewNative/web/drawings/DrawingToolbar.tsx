@@ -40,6 +40,12 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
 import {
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_BOTTOM_GAP,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_COLLAPSED_REACH,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_REACH,
+} from '../../chartConstants';
+import {
   DrawingAnchorFields,
   DrawingStyleOptions,
 } from '../../drawings/DrawingStyleOptions';
@@ -88,6 +94,7 @@ type IActionIcon =
 type IPropertiesPosition = { left: number; top: number };
 
 const TOOLS_WIDTH = 48;
+const TOGGLE_WIDTH = 16;
 
 /** Whether the user collapsed the drawing tools, shared by every chart. */
 export function readDrawingToolsCollapsed() {
@@ -1002,10 +1009,17 @@ export function DrawingToolbar({
       </ScrollView>
       <Stack
         position="absolute"
-        left={collapsed ? 10 : 39}
-        bottom={mainChartBottomInset + 8}
-        width={16}
-        height={32}
+        left={
+          (collapsed
+            ? TRADING_VIEW_NATIVE_DRAWING_TOGGLE_COLLAPSED_REACH
+            : TOOLS_WIDTH + TRADING_VIEW_NATIVE_DRAWING_TOGGLE_REACH) -
+          TOGGLE_WIDTH
+        }
+        bottom={
+          mainChartBottomInset + TRADING_VIEW_NATIVE_DRAWING_TOGGLE_BOTTOM_GAP
+        }
+        width={TOGGLE_WIDTH}
+        height={TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT}
         borderRadius="$full"
         backgroundColor="$bg"
         zIndex={5}

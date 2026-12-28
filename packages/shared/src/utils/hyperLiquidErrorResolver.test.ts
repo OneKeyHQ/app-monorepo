@@ -83,6 +83,30 @@ describe('hyperLiquidErrorResolver', () => {
     expect(extractHyperLiquidErrorMessage(error)).toBeUndefined();
   });
 
+  it('preserves a plain wallet rejection and its toast preference', async () => {
+    const cause = { code: 4001, message: 'User rejected', autoToast: false };
+    const error = Object.assign(new Error('Signing failed'), {
+      name: 'AbstractWalletError',
+      cause,
+    });
+    await expect(
+      convertHyperLiquidResponse(() => Promise.reject(error)),
+    ).rejects.toBe(cause);
+  });
+
+  it.each([undefined, null, {}, { message: '  ' }, { message: 117 }])(
+    'keeps the SDK error when its cause has no usable message: %p',
+    async (cause) => {
+      const error = Object.assign(new Error('Signing failed'), {
+        name: 'AbstractWalletError',
+        cause,
+      });
+      await expect(
+        convertHyperLiquidResponse(() => Promise.reject(error)),
+      ).rejects.toBe(error);
+    },
+  );
+
   describe('per-order SDK rejections', () => {
     const minimum = {
       i18nKey: 'perps_error_order_minimum_value',

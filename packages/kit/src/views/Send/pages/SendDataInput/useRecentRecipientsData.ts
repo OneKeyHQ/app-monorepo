@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAddressQueryResult } from '@onekeyhq/kit/src/components/AddressInput';
-import { isReusableLightningRecipient } from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IAddressBadge } from '@onekeyhq/shared/types/address';
 import type {
@@ -134,16 +133,10 @@ async function enrichAddresses(
 ): Promise<IEnrichedRecentRecipient[]> {
   if (addresses.length === 0) return [];
 
-  const filteredAddresses = networkUtils.isLightningNetworkByNetworkId(
-    networkId,
-  )
-    ? addresses.filter((addr) => isReusableLightningRecipient(addr))
-    : addresses;
-
-  if (filteredAddresses.length === 0) return [];
+  if (networkUtils.isLightningNetworkByNetworkId(networkId)) return [];
 
   const addressInfoResults = await Promise.all(
-    filteredAddresses.map((recipient) =>
+    addresses.map((recipient) =>
       backgroundApiProxy.serviceAccountProfile.queryAddress({
         networkId,
         address: recipient,
@@ -155,7 +148,7 @@ async function enrichAddresses(
         // picks an address — AddressInput does its own queryAddress with
         // full flags at that point. When transfer-recipient API provides
         // badge data (EVM / BTC), it's merged from extraMap below without
-        // an extra request. For unsupported chains (Solana / Lightning)
+        // an extra request. For unsupported chains (Solana)
         // this avoids N parallel /badges calls on page open.
         enableAddressContract: false,
         skipValidateAddress: true,

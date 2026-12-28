@@ -2124,7 +2124,7 @@ describe('hardware Cloud key source lifecycle', () => {
       );
       jest
         .spyOn(prime, 'publishPublicAccountSnapshotStatus')
-        .mockResolvedValue(undefined);
+        .mockResolvedValue(true);
       jest
         .spyOn(prime, 'fillingSyncItemsMissingDataFromRawData')
         .mockResolvedValue(undefined);

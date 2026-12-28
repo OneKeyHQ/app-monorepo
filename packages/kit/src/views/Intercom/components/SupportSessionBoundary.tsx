@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { ReactElement } from 'react';
 
 import { useRoute } from '@react-navigation/native';
 import { AppState } from 'react-native';
 
-import { Page } from '@onekeyhq/components';
-import type { IModalNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { Page, YStack } from '@onekeyhq/components';
 import {
   createIntercomMessengerSession,
   getIntercomSessionGeneration,
@@ -24,6 +27,11 @@ import type {
   IIntercomSupportRoute,
 } from '@onekeyhq/shared/src/routes/intercom';
 
+import {
+  SupportPanelContext,
+  useSupportIsFocused,
+  useSupportNavigation,
+} from '../hooks/useSupportNavigation';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 import type { RouteProp } from '@react-navigation/native';
@@ -42,7 +50,7 @@ function SupportSessionContent({
   route: IIntercomSupportRoute;
   children: (props: ISupportSessionProps) => ReactElement;
 }) {
-  const focused = useRouteIsFocused();
+  const focused = useSupportIsFocused();
   const [foreground, setForeground] = useState(
     !platformEnv.isNative || AppState.currentState === 'active',
   );
@@ -85,8 +93,7 @@ export function SupportSessionBoundary({
   children: (props: ISupportSessionProps) => ReactElement;
 }) {
   const route = useRoute<RouteProp<IIntercomParamList, EIntercomRoutes>>();
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const navigation = useSupportNavigation();
   const [{ isLoggedIn, onekeyUserId }] = usePrimePersistAtom();
   const [locked] = useAppIsLockedAtom();
   // A retired session (lock, account change, revoked or replaced visitor)
@@ -98,19 +105,36 @@ export function SupportSessionBoundary({
     getIntercomSessionGeneration,
   );
   const sameUser = (isLoggedIn ? onekeyUserId : null) === route.params.userId;
+  // Support of another user closes. A page does it with a redirect, which goes
+  // back in the app's own navigation. In the panel that would close the page
+  // behind it.
+  const inPanel = !!useContext(SupportPanelContext);
+  const closesPanel = inPanel && !sameUser;
+  useEffect(() => {
+    if (closesPanel) navigation.close();
+  }, [closesPanel, navigation]);
   if (!sameUser || locked)
     return (
       <Page
-        shouldRedirect={() => !sameUser}
-        onRedirected={() => navigation.popStack()}
+        shouldRedirect={() => !sameUser && !inPanel}
+        onRedirected={() => navigation.close()}
       />
     );
-  return (
+  const content = (
     <SupportSessionContent
       key={`${route.key}-${route.params.userId ?? 'anonymous'}-${sessionGeneration}`}
       route={route.params}
     >
       {children}
     </SupportSessionContent>
+  );
+  if (platformEnv.isNative) return content;
+  // The whole support window shows the arrow cursor: its tabs, cards and rows
+  // show they can be pressed by their hover background, and its text does not
+  // switch the cursor to an I-beam. Text fields keep theirs.
+  return (
+    <YStack flex={1} cursor="default">
+      {content}
+    </YStack>
   );
 }

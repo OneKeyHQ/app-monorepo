@@ -41,14 +41,15 @@ import {
   glassBarItem,
   usePreventRemove,
 } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import {
   AmountKeypad,
   AmountKeypadPanel,
   AmountKeypadShortcut,
   AmountRejectShake,
-  applyAmountKey,
-  parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -67,8 +68,6 @@ import {
   MOTION_PRESS_MS,
 } from '@onekeyhq/kit/src/utils/motionTokens';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
-import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
-import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IOnramperLogContext } from '@onekeyhq/shared/src/logger/scopes/fiatCrypto/scenes/onramper';
@@ -195,10 +194,9 @@ function HeadlessBuyPage() {
 
   const handleAmountChange = useCallback((value: string) => {
     // USD input → 2 decimal places.
-    if (!validateAmountInput(value, 2)) {
-      return;
-    }
+    if (!validateAmountInput(value, 2)) return false;
     setAmountText(value);
+    return true;
   }, []);
 
   // Bumped to shake the amount when it refuses a key or a paste
@@ -206,30 +204,25 @@ function HeadlessBuyPage() {
   const handleAmountReject = useCallback(() => {
     setAmountRejectTick((tick) => tick + 1);
   }, []);
-  // Paste and a hardware keyboard reach the read-only amount through an
-  // invisible native field over it, as on the send page. A paste replaces the
-  // amount, and only when it reads as one number in the app's format.
+  const amountEditor = useAmountEditor(amountText);
   const amountTextRef = useRef(amountText);
   amountTextRef.current = amountText;
   const handleAmountExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
-      if (input.type === 'key') {
-        const result = applyAmountKey(amountTextRef.current, input.key, {
-          maxDecimals: 2,
-        });
-        if (result.status === 'rejected') handleAmountReject();
-        if (result.status === 'accepted') handleAmountChange(result.value);
-        return;
-      }
-      const pasted = parseAmountText(input.text, { maxDecimals: 2 });
-      if (pasted === undefined) {
-        Haptics.warning();
+      const options = { maxDecimals: 2, accept: handleAmountChange };
+      const result =
+        input.type === 'paste'
+          ? amountEditor.applyPaste(amountTextRef.current, input.text, {
+              ...options,
+              trimExcessZeros: true,
+            })
+          : amountEditor.applyKey(amountTextRef.current, input.key, options);
+      if (result.status === 'rejected') {
+        if (input.type === 'paste') Haptics.warning();
         handleAmountReject();
-        return;
       }
-      handleAmountChange(pasted);
     },
-    [handleAmountChange, handleAmountReject],
+    [amountEditor, handleAmountChange, handleAmountReject],
   );
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
@@ -1042,7 +1035,7 @@ function HeadlessBuyPage() {
               <Animated.View style={amountPressStyle}>
                 {/* Refusals shake the amount */}
                 <AmountRejectShake trigger={amountRejectTick}>
-                  <SendAutoSizeAmountInput
+                  <AutoSizeAmountInput
                     value={amountText}
                     onChange={handleAmountChange}
                     justifyContent="center"
@@ -1088,6 +1081,7 @@ function HeadlessBuyPage() {
                     }
                     // Only while the amount is being edited: in review a key
                     // must not change the amount under the order
+                    editor={mode === 'input' ? amountEditor : undefined}
                     onExternalInput={
                       mode === 'input' ? handleAmountExternalInput : undefined
                     }
@@ -1216,6 +1210,7 @@ function HeadlessBuyPage() {
                 >
                   <AmountKeypad
                     testID="headless-buy-keypad"
+                    editor={amountEditor}
                     value={amountText}
                     onChange={handleAmountChange}
                     maxDecimals={2}

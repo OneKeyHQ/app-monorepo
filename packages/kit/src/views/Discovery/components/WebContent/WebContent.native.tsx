@@ -19,11 +19,13 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { handleOneKeyStoreLink } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { EValidateUrlEnum } from '@onekeyhq/shared/types/dappConnection';
 
+import { ESiteMode } from '../../types';
 import {
   BITREFILL_BRIDGE_SCRIPT,
   isBitrefillEmbedUrl,
 } from '../../utils/bitrefillUtils';
 import { getWebviewWrapperRef, webviewRefs } from '../../utils/explorerUtils';
+import { JUST_LEND_MOBILE_PROVIDER_SCRIPT } from '../../utils/justLendMobileConnect';
 import {
   PAGE_THEME_COLOR_SCRIPT,
   applyCachedPageThemeColor,
@@ -33,6 +35,7 @@ import {
   tryDispatchPageThemeMessage,
 } from '../../utils/pageThemeColor';
 import { showTabBar } from '../../utils/tabBarUtils';
+import { closeWebPage } from '../../utils/webPageTrip';
 import BlockAccessView from '../BlockAccessView';
 import { PAGE_DRAWS_UNDER_BROWSER_BAR } from '../MobileBrowser/browserChrome';
 
@@ -263,6 +266,11 @@ function WebContent({
     [id],
   );
 
+  const justLendMobileProviderScript =
+    siteMode === ESiteMode.desktop || platformEnv.isNativeIOSPad
+      ? ''
+      : JUST_LEND_MOBILE_PROVIDER_SCRIPT;
+
   const webview = useMemo(
     () => (
       <WebView
@@ -301,15 +309,20 @@ function WebContent({
             void gotoSite({
               url: targetUrl,
               siteMode,
+              isLinkOpen: true,
             });
           }
         }}
         allowpopups
         onMessage={handleMessage}
         onLoadStart={onLoadStart}
-        // Read the page color as soon as the document is parsed (document
-        // end), rather than waiting for onLoadEnd and every subresource.
-        injectedJavaScript={PAGE_THEME_COLOR_SCRIPT}
+        nativeInjectedJavaScriptBeforeContentLoaded={
+          justLendMobileProviderScript
+        }
+        // Android may miss document-start injection.
+        injectedJavaScript={
+          justLendMobileProviderScript + PAGE_THEME_COLOR_SCRIPT
+        }
         onLoadEnd={onLoadEnd as any}
         onScroll={onScroll}
         displayProgressBar={false}
@@ -322,6 +335,7 @@ function WebContent({
       fiatPaySiteWhitelist,
       gotoSite,
       id,
+      justLendMobileProviderScript,
       showHome,
       siteMode,
       url,
@@ -336,9 +350,11 @@ function WebContent({
           url={blockedUrl}
           urlValidateState={urlValidateState}
           onCloseTab={() => {
-            closeWebTab({ tabId: id, entry: 'BlockView' });
-            setCurrentWebTab(null);
-            showTabBar();
+            void closeWebPage(() => {
+              closeWebTab({ tabId: id, entry: 'BlockView' });
+              setCurrentWebTab(null);
+              showTabBar();
+            });
           }}
           // onContinue={() => {
           //   addUrlToPhishingCache({ url: phishingUrlRef.current });

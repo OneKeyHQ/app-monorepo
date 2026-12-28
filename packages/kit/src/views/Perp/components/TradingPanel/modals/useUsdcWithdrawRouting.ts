@@ -13,6 +13,12 @@ import {
   getUsdcWithdrawDestination,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
+// Only a display hint across modal mounts. A new form must confirm its own route.
+let lastArbitrumRoute:
+  | { route: 'bridge' | 'cctp'; fetchedAt: number }
+  | undefined;
+const ROUTE_PREVIEW_TTL_MS = 5 * 60_000;
+
 export function useUsdcWithdrawRouting({
   enabled,
   isSubmitting,
@@ -36,37 +42,77 @@ export function useUsdcWithdrawRouting({
     }
   }, [isSubmitting, serverForceLegacy]);
 
-  const previousResultRef = useRef<
-    { route: 'bridge' | 'cctp'; forceLegacyUsdcWithdraw: boolean } | undefined
-  >(undefined);
-  const { result, run: refreshWithdrawRoute } = usePromiseResult(
+  const saved = getUsdcWithdrawDestination(
+    settings.lastUsdcWithdrawDestinationId,
+  );
+  const withdrawDestinationId =
+    forceLegacyUsdcWithdraw || !saved
+      ? DEFAULT_USDC_WITHDRAW_DESTINATION_ID
+      : saved.id;
+  const isArbitrum = withdrawDestinationId === 'arbitrum';
+
+  const [arbitrumPreview, setArbitrumPreview] = useState<'cctp' | 'bridge'>(
+    () =>
+      lastArbitrumRoute &&
+      Date.now() - lastArbitrumRoute.fetchedAt < ROUTE_PREVIEW_TTL_MS
+        ? lastArbitrumRoute.route
+        : 'cctp',
+  );
+  // An explicit retry uses the same runner as focus changes so its nonce still
+  // protects the form from an older response.
+  const retryRef = useRef<{ needsChecks: boolean } | undefined>(undefined);
+  // Reuse the preload on open and resume. Submission rechecks the live policy.
+  const {
+    result,
+    run: refreshWithdrawRoute,
+    setResult: setRouteResult,
+  } = usePromiseResult(
     async () => {
-      if (!enabled || isSubmitting) {
-        return undefined;
+      if (!enabled || isSubmitting) return undefined;
+      const retry = retryRef.current;
+      retryRef.current = undefined;
+      const route = await backgroundApiProxy.serviceHyperliquidExchange
+        .getUsdcWithdrawRoute({
+          destinationId: withdrawDestinationId,
+          forceRefresh: Boolean(retry),
+        })
+        .catch(() => undefined);
+      if (retry) {
+        retry.needsChecks =
+          route === 'cctp' ||
+          (withdrawDestinationId === 'hyperevm' && route !== 'bridge');
       }
-      try {
-        const route =
-          await backgroundApiProxy.serviceHyperliquidExchange.getUsdcWithdrawRoute(
-            { forceRefresh: true },
-          );
-        return { route, forceLegacyUsdcWithdraw };
-      } catch {
-        // Automatic refreshes may fail offline. Keep the last accepted quote;
-        // policy matching below and submission-time validation still apply.
-        return previousResultRef.current;
-      }
+      return { route, forceLegacyUsdcWithdraw, withdrawDestinationId };
     },
-    [enabled, isSubmitting, forceLegacyUsdcWithdraw],
+    [enabled, isSubmitting, forceLegacyUsdcWithdraw, withdrawDestinationId],
     {
-      pollingInterval: 30_000,
       overrideIsFocused: (focused) => focused && enabled && !isSubmitting,
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
     },
   );
+  const retryWithdrawRoute = async () => {
+    const retry = { needsChecks: false };
+    retryRef.current = retry;
+    try {
+      await refreshWithdrawRoute();
+      return retry.needsChecks;
+    } finally {
+      if (retryRef.current === retry) retryRef.current = undefined;
+    }
+  };
+
   useEffect(() => {
-    previousResultRef.current = result;
-  }, [result]);
+    if (
+      !forceLegacyUsdcWithdraw &&
+      result?.withdrawDestinationId === 'arbitrum' &&
+      !result.forceLegacyUsdcWithdraw &&
+      result.route
+    ) {
+      lastArbitrumRoute = { route: result.route, fetchedAt: Date.now() };
+      setArbitrumPreview(result.route);
+    }
+  }, [result, forceLegacyUsdcWithdraw]);
   useEffect(
     () =>
       onVisibilityStateChange((visible) => {
@@ -76,21 +122,28 @@ export function useUsdcWithdrawRouting({
       }),
     [enabled, isSubmitting, refreshWithdrawRoute],
   );
-  // A late quote obtained under a different policy is not eligible for display
-  // or submission, including a bridge result after the override is removed.
-  let withdrawRoute =
-    result?.forceLegacyUsdcWithdraw === forceLegacyUsdcWithdraw
-      ? result.route
+  const currentResult =
+    result?.forceLegacyUsdcWithdraw === forceLegacyUsdcWithdraw &&
+    result.withdrawDestinationId === withdrawDestinationId
+      ? result
       : undefined;
-  if (forceLegacyUsdcWithdraw) {
-    withdrawRoute = 'bridge';
-  }
-  const withdrawDestinationId =
-    forceLegacyUsdcWithdraw ||
-    !getUsdcWithdrawDestination(settings.lastUsdcWithdrawDestinationId)
-      ? DEFAULT_USDC_WITHDRAW_DESTINATION_ID
-      : settings.lastUsdcWithdrawDestinationId;
+  // HyperEVM uses sendAsset directly, without an external withdrawal route.
+  const isHyperEvm = withdrawDestinationId === 'hyperevm';
+  const isWithdrawRouteReady =
+    isHyperEvm ||
+    Boolean(
+      currentResult?.route && (isArbitrum || currentResult.route === 'cctp'),
+    );
+  const hasWithdrawRouteFetchFailed = Boolean(
+    !isHyperEvm && currentResult && !currentResult.route,
+  );
+  // Never apply a cached Arbitrum bridge preview to a CCTP-only chain.
+  const preferredRoute = isArbitrum
+    ? (currentResult?.route ?? arbitrumPreview)
+    : 'cctp';
+  const withdrawRoute = forceLegacyUsdcWithdraw ? 'bridge' : preferredRoute;
   const previousRoutingRef = useRef({
+    withdrawDestinationId,
     forceLegacyUsdcWithdraw,
     route: withdrawRoute,
   });
@@ -102,28 +155,38 @@ export function useUsdcWithdrawRouting({
     const previous = previousRoutingRef.current;
     if (
       previous.forceLegacyUsdcWithdraw !== forceLegacyUsdcWithdraw ||
-      (previous.route && withdrawRoute && previous.route !== withdrawRoute)
+      (previous.withdrawDestinationId === withdrawDestinationId &&
+        previous.route !== withdrawRoute)
     ) {
       onRoutingChange();
     }
     previousRoutingRef.current = {
+      withdrawDestinationId,
       forceLegacyUsdcWithdraw,
       route: withdrawRoute,
     };
     if (
       forceLegacyUsdcWithdraw &&
-      settings.lastUsdcWithdrawDestinationId !== 'arbitrum'
+      settings.lastUsdcWithdrawDestinationId !==
+        DEFAULT_USDC_WITHDRAW_DESTINATION_ID
     ) {
-      setSettings((current) => ({
-        ...current,
-        lastUsdcWithdrawDestinationId: 'arbitrum',
-      }));
+      setSettings((current) =>
+        current.lastUsdcWithdrawDestinationId ===
+        settings.lastUsdcWithdrawDestinationId
+          ? {
+              ...current,
+              lastUsdcWithdrawDestinationId:
+                DEFAULT_USDC_WITHDRAW_DESTINATION_ID,
+            }
+          : current,
+      );
     }
   }, [
     enabled,
     isSubmitting,
     forceLegacyUsdcWithdraw,
     withdrawRoute,
+    withdrawDestinationId,
     onRoutingChange,
     settings.lastUsdcWithdrawDestinationId,
     setSettings,
@@ -139,8 +202,12 @@ export function useUsdcWithdrawRouting({
 
   return {
     withdrawRoute,
+    isWithdrawRouteReady,
+    hasWithdrawRouteFetchFailed,
     withdrawDestinationId,
     withdrawDestinations,
+    setRouteResult,
     refreshWithdrawRoute,
+    retryWithdrawRoute,
   };
 }

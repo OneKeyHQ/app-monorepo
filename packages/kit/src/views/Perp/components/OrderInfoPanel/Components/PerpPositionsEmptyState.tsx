@@ -11,6 +11,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import { MobileTradingTabEmptyContent } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -131,6 +132,8 @@ export function PerpPositionsEmptyState({ isMobile }: { isMobile?: boolean }) {
     />
   );
 
+  const title = intl.formatMessage({ id: ETranslations.perp_position_empty });
+
   return (
     <YStack
       flex={1}
@@ -148,23 +151,20 @@ export function PerpPositionsEmptyState({ isMobile }: { isMobile?: boolean }) {
         onLayout={(event) => handleTraceLayout('content', event)}
       >
         {isMobile ? (
-          <YStack h={64} alignItems="center" overflow="visible">
-            <Illustration name="Orders" size={88} />
-          </YStack>
+          <MobileTradingTabEmptyContent title={title} />
         ) : (
-          <Illustration name="Orders" size={100} mb={-24} />
+          <>
+            <Illustration name="Orders" size={100} mb={-24} />
+            <SizableText
+              size="$headingSm"
+              color="$text"
+              textAlign="center"
+              maxWidth={360}
+            >
+              {title}
+            </SizableText>
+          </>
         )}
-
-        <SizableText
-          size="$headingSm"
-          color="$text"
-          textAlign="center"
-          maxWidth={isMobile ? 280 : 360}
-        >
-          {intl.formatMessage({
-            id: ETranslations.perp_position_empty,
-          })}
-        </SizableText>
 
         <XStack
           gap="$2"

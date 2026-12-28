@@ -532,7 +532,29 @@ const ClosePositionForm = memo(
 
     if (!positionMatches) return null;
 
-    return (
+    const confirmButton = (
+      <TradingGuardWrapper buttonSize={dialogButtonSize}>
+        <Button
+          testID="perp-processed-value-btn"
+          size={dialogButtonSize}
+          variant="primary"
+          onPress={handleSubmit}
+          disabled={!isFormValid || isSubmitting}
+          loading={
+            isSubmitting ||
+            (formData.type === 'market' &&
+              !isPriceValid &&
+              !isMarketPriceUnavailable)
+          }
+        >
+          {intl.formatMessage({
+            id: ETranslations.perp_confirm_order,
+          })}
+        </Button>
+      </TradingGuardWrapper>
+    );
+
+    const renderForm = (actionPinned: boolean) => (
       <YStack gap="$4">
         {aggressiveLimitPriceWarning ? (
           <AggressiveLimitPriceWarning warning={aggressiveLimitPriceWarning} />
@@ -631,13 +653,17 @@ const ClosePositionForm = memo(
             formData.amount || (formData.percentage > 0 ? calculatedAmount : '')
           }
           onChange={handleAmountChange}
-          keypadShortcuts={getSizeKeypadShortcuts({
-            intl,
-            maxAmount: positionSize,
-            decimals: tokenInfo?.universe?.szDecimals,
-            onAmountChange: handleAmountChange,
-            onPercent: handlePercentageChange,
-          })}
+          keypadShortcuts={
+            tradingUiMode === 'simple'
+              ? undefined
+              : getSizeKeypadShortcuts({
+                  intl,
+                  maxAmount: positionSize,
+                  decimals: tokenInfo?.universe?.szDecimals,
+                  onAmountChange: handleAmountChange,
+                  onPercent: handlePercentageChange,
+                })
+          }
           suffix={tokenDisplayName}
           validator={(value: string) => {
             const processedValue = value.replace(/。/g, '.');
@@ -647,6 +673,7 @@ const ClosePositionForm = memo(
         />
 
         <PerpsSlider
+          alignToInput={tradingUiMode !== 'simple'}
           value={sliderPercentage}
           onChange={handlePercentageChange}
           max={100}
@@ -670,28 +697,18 @@ const ClosePositionForm = memo(
             {estimatedProfit}
           </SizableText>
         </XStack>
-        <YStack pt={platformEnv.isNative ? '$4' : 0}>
-          <TradingGuardWrapper buttonSize={dialogButtonSize}>
-            <Button
-              testID="perp-processed-value-btn"
-              size={dialogButtonSize}
-              variant="primary"
-              onPress={handleSubmit}
-              disabled={!isFormValid || isSubmitting}
-              loading={
-                isSubmitting ||
-                (formData.type === 'market' &&
-                  !isPriceValid &&
-                  !isMarketPriceUnavailable)
-              }
-            >
-              {intl.formatMessage({
-                id: ETranslations.perp_confirm_order,
-              })}
-            </Button>{' '}
-          </TradingGuardWrapper>
-        </YStack>
+        {actionPinned ? null : (
+          <YStack pt={platformEnv.isNative ? '$4' : 0}>{confirmButton}</YStack>
+        )}
       </YStack>
+    );
+
+    return (
+      <PerpKeyboardAwareDialogContent
+        keypadAction={tradingUiMode === 'simple' ? undefined : confirmButton}
+      >
+        {renderForm}
+      </PerpKeyboardAwareDialogContent>
     );
   },
 );
@@ -733,15 +750,13 @@ export function showClosePositionDialog({
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent>
-            <ClosePositionForm
-              tradingUiMode={tradingUiMode}
-              expectedAccountAddress={expectedAccountAddress}
-              position={position}
-              type={type}
-              onClose={() => dialogInstance.close()}
-            />
-          </PerpKeyboardAwareDialogContent>
+          <ClosePositionForm
+            tradingUiMode={tradingUiMode}
+            expectedAccountAddress={expectedAccountAddress}
+            position={position}
+            type={type}
+            onClose={() => dialogInstance.close()}
+          />
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),

@@ -6,12 +6,21 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
-import type { IDialogShowProps } from '@onekeyhq/components';
+import type {
+  IAutoSizeInputProps,
+  IDialogShowProps,
+} from '@onekeyhq/components';
+import { formatAmountInput } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
 const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
 let keysHaveDecimal: boolean | undefined;
+let keysSize: string | undefined;
+let isTabletWindow = false;
+let windowHeight = 874;
+let inputProps: IAutoSizeInputProps | undefined;
 const close = jest.fn();
 const dialogInstance = {
   close,
@@ -63,34 +72,34 @@ const mocks = {
     }),
   },
   'react-intl': { useIntl: () => intl },
+  'react-native': {
+    useWindowDimensions: () => ({ width: 1133, height: windowHeight }),
+  },
   '@onekeyhq/components': {
+    useIsTabletWindow: () => isTabletWindow,
     Button: Box,
-    Input: ({
-      value,
-      onChangeText,
-      onSelectionChange,
-    }: {
-      value: string;
-      onChangeText: (text: string) => void;
-      onSelectionChange: (event: {
-        nativeEvent: { selection: { start: number; end: number } };
-      }) => void;
-    }) => (
-      <input
-        value={value}
-        onChange={(event) => onChangeText(event.currentTarget.value)}
-        onSelect={({ currentTarget }) =>
-          onSelectionChange({
-            nativeEvent: {
-              selection: {
-                start: currentTarget.selectionStart ?? 0,
-                end: currentTarget.selectionEnd ?? 0,
-              },
-            },
-          })
-        }
-      />
-    ),
+    AutoSizeInput: (props: IAutoSizeInputProps) => {
+      inputProps = props;
+      const { editor, value, onChangeText } = props;
+      return (
+        <input
+          value={formatAmountInput(value)}
+          onChange={(event) => {
+            editor?.onSelection({ value, start: 0, end: value.length });
+            editor?.applyPaste(value, event.currentTarget.value, {
+              accept: (next) => onChangeText?.(next) !== false,
+            });
+          }}
+          onSelect={({ currentTarget }) =>
+            editor?.onSelection({
+              value,
+              start: currentTarget.selectionStart ?? 0,
+              end: currentTarget.selectionEnd ?? 0,
+            })
+          }
+        />
+      );
+    },
     SizableText: Box,
     XStack: Box,
     YStack: Box,
@@ -120,10 +129,13 @@ const mocks = {
     AmountKeypadKeys: ({
       onKeyPress,
       hasDecimal,
+      size,
     }: {
       onKeyPress: (key: string) => void;
       hasDecimal?: boolean;
+      size?: string;
     }) => {
+      keysSize = size;
       pressKey = onKeyPress;
       keysHaveDecimal = hasDecimal;
       return null;
@@ -258,7 +270,52 @@ it('edits at the native caret and replaces or deletes the selected range', () =>
   expect(input.value).toBe('34');
 });
 
+it('raises neither the system keyboard nor the iPad shortcut bar', () => {
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '87' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  expect(inputProps?.editor?.selection).toEqual({ start: 0, end: 2 });
+  expect(inputProps).toMatchObject({
+    autoSize: false,
+    animated: false,
+    autoFocus: true,
+  });
+  act(() => pressKey('9'));
+  expect(inputProps?.value).toBe('9');
+});
+
+it.each([
+  ['an iPad mini in landscape', true, 744, 'compact'],
+  ['a taller iPad window', true, 834, 'default'],
+  ['a phone', false, 667, 'default'],
+])('fits the keys of %s', (_, isPad, height, size) => {
+  isTabletWindow = isPad;
+  windowHeight = height;
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '87' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  expect(keysSize).toBe(size);
+});
+
 afterEach(() => {
+  isTabletWindow = false;
+  windowHeight = 874;
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
 });
 
@@ -280,16 +337,54 @@ it.each([false, true])(
     const input = screen.getByRole('textbox');
     const confirm = screen.getByTestId('perps-simple-order-type-confirm');
     fireEvent.change(input, { target: { value: '0.00' } });
-    const message = input.nextElementSibling;
+    const message = input.parentElement?.nextElementSibling;
     expect(message?.textContent).toBeTruthy();
     expect(confirm.hasAttribute('disabled')).toBe(true);
     fireEvent.change(input, { target: { value: '80' } });
     if (android) {
-      expect(input.nextElementSibling).toBe(message);
+      expect(input.parentElement?.nextElementSibling).toBe(message);
       expect(message?.getAttribute('aria-hidden')).toBe('true');
     } else {
       expect(message?.isConnected).toBe(false);
     }
     expect(confirm.hasAttribute('disabled')).toBe(false);
+  },
+);
+
+it.each([
+  ['en-US', '5125', '1.23456', '1234.56', '5.125'],
+  ['de', '5,125', '1234,56', '1,23456', '5125'],
+] as const)(
+  'interprets localized limit prices in %s before validation',
+  (locale, comma, european, american, dot) => {
+    const original = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = locale;
+      showSimpleOrderTypeDialog(
+        {
+          value: { type: 'limit', price: '87' },
+          side: 'long',
+          coin: 'BTC',
+          szDecimals: 2,
+          onConfirm: jest.fn(),
+        },
+        intl,
+      );
+      render(<>{content}</>);
+      const input = screen.getByRole<HTMLInputElement>('textbox');
+      for (const [value, expected] of [
+        ['5.125。', '87'],
+        ['5,125', comma],
+        ['1.234,56', european],
+        ['1,234.56', american],
+        ['5.125', dot],
+        ['1,250 USDC', dot],
+      ]) {
+        fireEvent.change(input, { target: { value } });
+        expect(input.value).toBe(expected);
+      }
+    } finally {
+      appLocale.intl.locale = original;
+    }
   },
 );

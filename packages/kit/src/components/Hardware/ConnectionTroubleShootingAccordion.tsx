@@ -21,7 +21,10 @@ import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   HARDWARE_TROUBLESHOOTING_URL,
   TREZOR_TROUBLESHOOTING_URL,
@@ -301,7 +304,7 @@ export function DeviceNotFoundDialogContent() {
       <Button
         testID="hardware-ui-contact-us-btn"
         onPress={async () => {
-          await dialog.close();
+          if (!opensSupportInPanel()) await dialog.close();
           await showIntercom();
         }}
         size="large"
@@ -332,7 +335,7 @@ export function TrezorDeviceNotFoundDialogContent() {
       <Button
         testID="hardware-ui-contact-us-btn"
         onPress={async () => {
-          await dialog.close();
+          if (!opensSupportInPanel()) await dialog.close();
           await showIntercom();
         }}
         size="large"

@@ -1,13 +1,11 @@
-import {
-  createContext,
-  useContext,
-  useLayoutEffect,
-  useReducer,
-  useRef,
-} from 'react';
+import { createContext, useContext, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 
-import { applyAmountKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components';
+import {
+  useAmountEditor,
+  useFocusedAmountEditSession,
+} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 
 import type {
@@ -16,8 +14,6 @@ import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
   ScrollViewInstance,
-  TextInputFocusEvent,
-  TextInputSelectionChangeEvent,
 } from 'react-native';
 
 export type ITradingKeypadShortcut = {
@@ -35,6 +31,7 @@ type IField = {
   shortcuts?: ITradingKeypadShortcut[];
   onKeyPress: (key: IAmountKeypadKey) => void;
   onClear: () => void;
+  blurInput: () => void;
 };
 
 const TAP_MAX_DISTANCE = 8;
@@ -46,7 +43,8 @@ export function createTradingKeypad(
     | { scrollBy: (dy: number) => void },
 ) {
   let active: IField | undefined;
-  let input: (HostInstance & { blur: () => void }) | undefined;
+  let session = 0;
+  let input: HostInstance | undefined;
   let scrollY = 0;
   let fieldTouch: number | undefined;
   let outsideTap: { x: number; y: number } | undefined;
@@ -55,16 +53,19 @@ export function createTradingKeypad(
   };
   const listeners = new Set<() => void>();
   const publish = (field?: IField) => {
-    if (field?.id !== active?.id) cancelTap();
+    if (field?.id !== active?.id) {
+      session += 1;
+      cancelTap();
+    }
     active = field;
     listeners.forEach((notify) => notify());
   };
   const dismiss = () => {
     if (!active) return;
-    const node = input;
+    const { blurInput } = active;
     input = undefined;
     publish();
-    node?.blur();
+    blurInput();
   };
   return {
     subscribe: (listener: () => void) => {
@@ -75,6 +76,7 @@ export function createTradingKeypad(
     },
     getField: () => active,
     getActiveId: () => active?.id,
+    getFieldSession: (id: string) => (active?.id === id ? session : undefined),
     // Measure within the scroll content. A fitted sheet changes its window
     // position when the keys appear, but its content coordinates stay valid.
     revealInDialog(id: string, viewportHeight: number) {
@@ -93,8 +95,8 @@ export function createTradingKeypad(
         }
       });
     },
-    focus(field: IField, event: TextInputFocusEvent) {
-      input = event.currentTarget as typeof input;
+    focus(field: IField, node: HostInstance | null) {
+      input = node ?? undefined;
       publish(field);
     },
     update(field: IField) {
@@ -154,8 +156,6 @@ export const TradingKeypadContext = createContext<ITradingKeypad | undefined>(
   undefined,
 );
 
-type IFieldSelection = { value: string; start: number; end: number };
-
 export function useTradingKeypadField({
   id,
   enabled,
@@ -165,6 +165,7 @@ export function useTradingKeypadField({
   showDecimal,
   shortcuts,
   replaceOnKeyPress,
+  percentSign,
 }: {
   id: string;
   enabled: boolean;
@@ -175,37 +176,37 @@ export function useTradingKeypadField({
   showDecimal: boolean;
   shortcuts?: ITradingKeypadShortcut[];
   replaceOnKeyPress?: boolean;
+  percentSign?: '+' | '-';
 }) {
   const context = useContext(TradingKeypadContext);
   const keypad = enabled ? context : undefined;
-  const [, refreshSelection] = useReducer(
-    (revision: number) => revision + 1,
-    0,
-  );
-  const committedSelection = useRef<IFieldSelection>(undefined);
-  const pendingEdits = useRef<IFieldSelection[]>([]);
-  // Keep the caret for the value the field accepted. If it rejected the
-  // edit, the selection for the previous value still applies.
-  const selection =
-    pendingEdits.current.findLast((edit) => edit.value === value) ??
-    (committedSelection.current?.value === value
-      ? committedSelection.current
-      : undefined);
-  // A percentage preset is a display value. Edit it like a full selection.
-  const start = replaceOnKeyPress ? 0 : (selection?.start ?? value.length);
-  const end = replaceOnKeyPress
-    ? value.length
-    : (selection?.end ?? value.length);
-  const clearSelection = () => {
-    committedSelection.current = undefined;
-    pendingEdits.current = [];
-    refreshSelection();
+  const editor = useAmountEditor(value, { synchronous: true });
+  const { active, bindFocus } = useFocusedAmountEditSession(id, keypad);
+  const options = {
+    replaceAll: replaceOnKeyPress,
+    maxDecimals: showDecimal ? undefined : 0,
+    accept: (next: string) =>
+      (showDecimal || /^\d*$/.test(next)) &&
+      validator?.(next) !== false &&
+      onChange(next) !== false,
   };
-  const replace = (text: string, caret: number) => {
-    if (keypad?.getField()?.id !== id || validator?.(text) === false) return;
-    if (onChange(text) === false) return;
-    pendingEdits.current.push({ value: text, start: caret, end: caret });
-    refreshSelection();
+  const press = (key: IAmountKeypadKey | 'clear') => {
+    if (active()) editor.applyKey(value, key, options);
+  };
+  const onExternalInput = (input: IAutoSizeExternalInput) => {
+    if (!active()) return;
+    if (input.type === 'key') {
+      press(input.key);
+      return;
+    }
+    let { text } = input;
+    // A signed return must agree with the sign printed by this field.
+    if (percentSign && /^[+-]/.test(text)) {
+      if (text[0] !== percentSign || !/\d/.test(text)) return;
+      text = text.slice(1);
+    }
+    if (!showDecimal && !/^\d+$/.test(text)) return;
+    editor.applyPaste(value, text, options);
   };
   const field: IField = {
     id,
@@ -213,62 +214,34 @@ export function useTradingKeypadField({
     shortcuts: shortcuts?.map((shortcut) => ({
       ...shortcut,
       onPress: () => {
-        if (shortcut.disabled || keypad?.getField()?.id !== id) return;
-        clearSelection();
+        if (shortcut.disabled || !active()) return;
+        editor.reset();
         shortcut.onPress();
       },
     })),
     isEmpty: !value,
-    hasDecimal: (value.slice(0, start) + value.slice(end)).includes('.'),
-    onKeyPress(key) {
-      // Key presses between renders build on the last accepted edit.
-      const pending = pendingEdits.current.at(-1);
-      const text = pending?.value ?? value;
-      const from = pending?.start ?? start;
-      const to = pending?.end ?? end;
-      const before = text.slice(0, from);
-      const after = text.slice(to);
-      if (key === 'backspace' && from !== to) {
-        replace(before + after, from);
-        return;
-      }
-      if (key === '.' && (!showDecimal || after.includes('.'))) return;
-      const next = applyAmountKey(before, key);
-      if (next.status === 'accepted') {
-        replace(next.value + after, next.value.length);
-      } else if (next.status === 'unchanged' && key === '0' && from !== to) {
-        // A leading zero stays zero, but it still replaces the selected text.
-        replace(before + after, from);
-      }
-    },
-    onClear: () => replace('', 0),
+    hasDecimal:
+      !replaceOnKeyPress && value.includes('.') && !editor.decimalSelected,
+    onKeyPress: press,
+    onClear: () => press('clear'),
+    blurInput: editor.blur,
   };
   useLayoutEffect(() => {
-    committedSelection.current = selection;
-    pendingEdits.current = [];
     keypad?.update(field);
   });
   useLayoutEffect(() => () => keypad?.blur(id), [id, keypad]);
   if (!keypad) return undefined;
   return {
-    showSoftInputOnFocus: false,
-    autoScrollToTop: false,
+    editor,
+    onExternalInput,
     onTouchStart: keypad.keepTouch,
-    onFocus: (event: TextInputFocusEvent) => keypad.focus(field, event),
+    onKeypadFocus: (host: HostInstance | null) => {
+      keypad.focus(field, host);
+      bindFocus();
+    },
     onBlur: () => {
       keypad.blur(id);
-      clearSelection();
-    },
-    selection: selection && { start, end },
-    onSelectionChange: ({ nativeEvent }: TextInputSelectionChangeEvent) => {
-      const next = nativeEvent.selection;
-      if (
-        keypad.getField()?.id === id &&
-        (next.start !== start || next.end !== end)
-      ) {
-        committedSelection.current = { value, ...next };
-        refreshSelection();
-      }
+      editor.reset();
     },
   };
 }

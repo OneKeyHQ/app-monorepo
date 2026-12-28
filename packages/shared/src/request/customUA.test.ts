@@ -310,6 +310,23 @@ describe('withCustomUAHeaders', () => {
     });
   });
 
+  it.each([
+    [
+      'https://swap.onekeycn.com/swap/v1/quote/events?fromTokenAddress=a#f',
+      'https://swap.onekeycn.com/swap/v1/quote',
+    ],
+    [
+      'https://user:pass@custom.example.com:8443/swap/v1/quote?a=1',
+      'https://custom.example.com:8443',
+    ],
+  ])('reports a conflict on %s as on %s', async (url, logged) => {
+    checkIsOneKeyDomainMock.mockResolvedValueOnce(true);
+    await withCustomUAHeaders(url, { 'User-Agent': 'caller-explicit' });
+    expect(mockCallerConflict.mock.calls).toEqual([
+      [{ url: logged, existing: 'caller-explicit' }],
+    ]);
+  });
+
   it('bridges the UA only for desktop browser transports', async () => {
     checkIsOneKeyDomainMock.mockResolvedValue(true);
     expect(

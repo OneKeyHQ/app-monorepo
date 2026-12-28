@@ -74,6 +74,7 @@ const initialProps = {
   accountAddress: '0x1111111111111111111111111111111111111111',
   networkId: 'evm--42161',
   vault: sUSDai,
+  protocolLogoURI: 'https://example.org/provider.png',
   logos: DEFAULT_USD_AI_ROUTE_LOGOS,
   currencyInfo: { id: 'usd', symbol: '$' },
   isPaymentIntentCurrent: () => true,
@@ -138,6 +139,15 @@ it('checks each settled route C input, even when no approval is needed', async (
     ],
   ]);
   expect(mockSend).toHaveBeenCalledTimes(2);
+  for (const [index, kind] of ['mint_usdai', 'stake'].entries()) {
+    expect(mockSend).toHaveBeenNthCalledWith(
+      index + 1,
+      expect.objectContaining({
+        kind,
+        protocolLogoURI: initialProps.protocolLogoURI,
+      }),
+    );
+  }
   expect(mockSuccess).toHaveBeenCalledTimes(1);
   expect(mockSuccess).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -183,7 +193,11 @@ it.each([
     expect(mockSwap).not.toHaveBeenCalled();
     expect(mockSend).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ kind, amount: expected }),
+      expect.objectContaining({
+        kind,
+        amount: expected,
+        protocolLogoURI: initialProps.protocolLogoURI,
+      }),
     );
     expect(mockSuccess).toHaveBeenCalledTimes(1);
     expect(mockSuccess).toHaveBeenCalledWith(

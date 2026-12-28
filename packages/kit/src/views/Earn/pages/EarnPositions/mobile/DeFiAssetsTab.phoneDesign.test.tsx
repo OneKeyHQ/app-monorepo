@@ -22,16 +22,16 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('../../../components/EarnEmptyState', () => ({
   EarnEmptyState: ({
-    ghost,
+    kind,
     title,
     action,
   }: {
-    ghost?: string;
+    kind?: string;
     title: string;
     action?: { label: string; onPress: () => void };
   }) => (
     <div>
-      {ghost} empty state: {title}
+      {kind} state: {title}
       {action ? (
         <button type="button" onClick={action.onPress}>
           {action.label}
@@ -102,14 +102,12 @@ function renderTab(
   );
 }
 
-it("keeps the empty bar over the list's own outlines and No positions yet (P157)", () => {
+it('keeps the empty bar over the empty state and No positions yet (P157)', () => {
   renderTab({});
   expect(screen.getByText('network filter')).toBeTruthy();
   expect(screen.getByText('shares of 0')).toBeTruthy();
   expect(
-    screen.getByText(
-      'group empty state: earn_portfolio_no_positions_yet__title',
-    ),
+    screen.getByText('empty state: earn_portfolio_no_positions_yet__title'),
   ).toBeTruthy();
   expect(screen.queryByRole('button')).toBeNull();
 });
@@ -117,9 +115,7 @@ it("keeps the empty bar over the list's own outlines and No positions yet (P157)
 it('offers to clear a network filter that left nothing', () => {
   const clear = jest.fn();
   renderTab({ isNetworkFiltered: true, onClearNetworkFilter: clear });
-  expect(
-    screen.getByText('group empty state: market.no_positions'),
-  ).toBeTruthy();
+  expect(screen.getByText('miss state: market.no_positions')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'global.clear' }));
   expect(clear).toHaveBeenCalledTimes(1);
 });

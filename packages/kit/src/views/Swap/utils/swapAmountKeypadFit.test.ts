@@ -42,4 +42,34 @@ describe('fitSwapAmountKeypad', () => {
       fitSwapAmountKeypad({ ...PHONE, actionBottom: 640, windowOffsetY: 0 }),
     ).toEqual({ rowHeight: 48, coversAction: true });
   });
+
+  // iPad mini in landscape: a 756pt window with its 20pt home indicator. The
+  // keys span the window, so shorter rows still leave wide keys, and the
+  // button stays in the form.
+  const IPAD_LANDSCAPE = { windowHeight: 756, slotRoom: 64, bottomInset: 20 };
+
+  test('lets an iPad shorten rows past 48pt so the button stays put', () => {
+    // 186pt left for four rows
+    expect(
+      fitSwapAmountKeypad({
+        ...IPAD_LANDSCAPE,
+        actionBottom: 478,
+        windowOffsetY: 0,
+        minRowHeight: 40,
+      }),
+    ).toEqual({ rowHeight: 46, coversAction: false });
+  });
+
+  test('keeps 48pt rows once even 40pt rows would cover the button', () => {
+    // TWAP's taller form: its button ends 601pt down the window, so it moves
+    // over the keys and shorter rows would gain nothing
+    expect(
+      fitSwapAmountKeypad({
+        ...IPAD_LANDSCAPE,
+        actionBottom: 601,
+        windowOffsetY: 0,
+        minRowHeight: 40,
+      }),
+    ).toEqual({ rowHeight: 48, coversAction: true });
+  });
 });

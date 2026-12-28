@@ -104,7 +104,6 @@ jest.mock('@onekeyhq/components', () => ({
   Dialog: {
     show: (props: Parameters<typeof Dialog.show>[0]) => mockShowDialog(props),
   },
-  useIsSplitView: () => false,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   appIsLocked: { get: jest.fn() },

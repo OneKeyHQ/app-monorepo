@@ -18,8 +18,8 @@ jest.mock('@onekeyhq/components', () => {
     testID?: string;
   }) => <div data-testid={testID}>{children}</div>;
   return {
-    Accordion: Box,
     Button: Box,
+    HeightTransition: Box,
     Stack: Box,
     XStack: Box,
     YStack: Box,
@@ -118,6 +118,14 @@ it('writes no yearly line where the balance or the rate earns nothing a year', (
   for (const row of [
     { ...fixedRateRow, offers: [{ ...best, apr: 0 }] },
     { ...fixedRateRow, fiatValueUsd: '0' },
+    // A recommendation moved to points or a rate not known (OK-68935)
+    {
+      ...fixedRateRow,
+      recommendation: {
+        item: { annualEarningsFiatValue: '0' },
+        currency: 'usd',
+      },
+    },
   ] as IEarnDesktopHoldRow[]) {
     view.rerender(<EarnDesktopHoldCard rows={[row]} onOpenRow={jest.fn()} />);
     expect(screen.queryByText('≈')).toBeNull();

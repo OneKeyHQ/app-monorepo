@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IProtocolSummary } from '@onekeyhq/shared/types/defi';
+import type { IEarnRewardsPortfolioResponse } from '@onekeyhq/shared/types/staking';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
@@ -23,12 +24,14 @@ import { resetSentDepositsForTest } from './useSentDepositCards';
 import type { IEarnPositionView } from './earnPositionModel';
 import type { IStakePendingTx } from '../../../hooks/useStakingPendingTxs';
 
+const mockRedeemOpening = jest.fn();
 const mockNavigation = { pushModal: jest.fn() };
 const mockNoTxs: IStakePendingTx[] = [];
 let mockPendingTxs: IStakePendingTx[] = mockNoTxs;
 // PHONE-BUILD-PLAN §4.6: the phases as dev settings set them, each one
 // named, so the tests don't follow the release's defaults
 let mockPortfolioPhaseOn = false;
+let mockLedgerTotals: IEarnRewardsPortfolioResponse['totals'] | undefined;
 let mockSheetsPhaseOn = false;
 const mockGetProtocolDetailsV2 = jest.fn();
 const mockGetEarnAccount = jest.fn();
@@ -96,11 +99,8 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Container,
     SizableText: Container,
     View: Container,
-    Accordion: Object.assign(
-      ({ value, children }: PropsWithChildren<{ value: string }>) =>
-        value ? children : null,
-      { Item: Container, Content: Container, HeightAnimator: Container },
-    ),
+    // A group's fold: what it draws is the fold's own (EarnFormFold)
+    HeightTransition: Container,
     Badge: Object.assign(Container, { Text: Container }),
     Empty: ({ title }: { title: string }) => <div>empty: {title}</div>,
     Icon: () => null,
@@ -125,7 +125,9 @@ jest.mock('../../../earnUtils', () => ({
 jest.mock('./useEarnPortfolioPositions', () => ({
   useEarnPortfolioPositions: jest.fn(),
 }));
-jest.mock('./useRewardsPortfolio', () => ({ useRewardsPortfolio: () => ({}) }));
+jest.mock('./useRewardsPortfolio', () => ({
+  useRewardsPortfolio: () => ({ totals: mockLedgerTotals }),
+}));
 jest.mock('../../../hooks/useEarnServerOrderRefresh', () => ({
   useEarnServerOrderRefresh: jest.fn(),
 }));
@@ -158,7 +160,11 @@ jest.mock('../../../components/NetworkFilterControl', () => ({
   NetworkFilterControl: () => null,
 }));
 jest.mock('./PortfolioTotalsHeader', () => ({
-  PortfolioTotalsHeader: () => null,
+  PortfolioTotalsHeader: ({
+    rewardsFiatValue,
+  }: {
+    rewardsFiatValue?: string;
+  }) => <span data-testid="rewards-total">{rewardsFiatValue}</span>,
 }));
 jest.mock('./UnderlineTabs', () => ({ UnderlineTabs: () => null }));
 jest.mock('./RewardsTab', () => ({ RewardsTab: () => null }));
@@ -169,7 +175,7 @@ jest.mock('./EarnHoldingSections', () => ({
     redeem,
   }: {
     position: IEarnPositionView;
-    redeem?: { label: string; onPress: () => void };
+    redeem?: { label: string; onPress: () => void | Promise<void> };
   }) => (
     <>
       <span>
@@ -185,7 +191,12 @@ jest.mock('./EarnHoldingSections', () => ({
           .join(',')}
       </span>
       {redeem ? (
-        <button type="button" onClick={redeem.onPress}>
+        <button
+          type="button"
+          onClick={() => {
+            mockRedeemOpening(redeem.onPress());
+          }}
+        >
           redeem: {redeem.label}
         </button>
       ) : null}
@@ -270,6 +281,32 @@ const emptyDiscovery = {
 // The page keeps an account's sent deposits for the runtime (PORT-08)
 beforeEach(() => {
   resetSentDepositsForTest();
+  mockLedgerTotals = undefined;
+});
+
+it('counts only claimable rewards when the ledger total stays the same', () => {
+  // The Base fixture has pending KAT. Neither it nor pending ledger rewards count.
+  jest.mocked(useEarnPortfolioPositions).mockReturnValue({
+    ...emptyDiscovery,
+    response: {
+      positions: {
+        'evm--8453': EARN_PORTFOLIO_POSITIONS_FIXTURE.positions['evm--8453'],
+      },
+      protocolSummaries: [],
+      errors: [],
+    },
+    hasError: false,
+    readOnlyPositions: new Set(),
+    isLoading: false,
+    refresh: jest.fn(),
+  });
+  mockLedgerTotals = { claimable: '0', pending: '0.08', rewards: '0.08' };
+  const view = render(<MyPortfolioPage />);
+  expect(screen.getByTestId('rewards-total').textContent).toBe('0');
+
+  mockLedgerTotals = { claimable: '0.05', pending: '0.03', rewards: '0.08' };
+  view.rerender(<MyPortfolioPage />);
+  expect(screen.getByTestId('rewards-total').textContent).toBe('0.05');
 });
 
 it('opens a matured Pendle holding in its account-scoped portfolio detail tab', () => {
@@ -501,6 +538,7 @@ describe("a per-stake provider's Withdraw on the apps (P252)", () => {
           networkId,
           provider: 'everstake',
           symbol: 'SOL',
+          tokenImageUri: 'https://logo/SOL.png',
           tab: 'withdraw',
         }),
       },
@@ -512,6 +550,8 @@ describe("a per-stake provider's Withdraw on the apps (P252)", () => {
 
   it("keeps today's order picker with the phase off", async () => {
     pressWithdraw();
+    // RowAction keeps the button busy until the order picker opens.
+    expect(mockRedeemOpening).toHaveBeenLastCalledWith(expect.any(Promise));
     await waitFor(() =>
       expect(openedScreens()).toEqual([EModalStakingRoutes.WithdrawOptions]),
     );

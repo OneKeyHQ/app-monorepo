@@ -193,6 +193,7 @@ describe('buildPortfolioStats', () => {
     expect(others.netWorth).toBe(3 + 2 + 1);
     expect(others.percent).toBe(6);
     expect(others.colorToken).toBe(PORTFOLIO_OTHERS_TOKEN);
+    expect(others.protocolKeys).toEqual(['p5', 'p6', 'p7']);
   });
 
   it('demotes Top-N candidates below the 3% floor to Others', () => {

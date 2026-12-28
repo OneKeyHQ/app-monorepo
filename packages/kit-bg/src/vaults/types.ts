@@ -90,6 +90,7 @@ import type { IBackgroundApi } from '../apis/IBackgroundApi';
 import type { EDBAccountType } from '../dbs/local/consts';
 import type { IDBAccount, IDBWalletId } from '../dbs/local/types';
 import type { HardwareAllNetworkGetAddressResponse } from '../services/ServiceHardware/HardwareAllNetworkGetAddressResponse';
+import type { IPerpsDepositOrderAtom } from '../states/jotai/atoms';
 import type { AllNetworkAddressParams, IDeviceType } from '@onekeyfe/hd-core';
 import type { HDNodeType } from '@onekeyfe/hd-transport';
 import type { ChainForFingerprint } from '@onekeyfe/hwk-adapter-core';
@@ -864,6 +865,17 @@ export type ISendConfirmationPreparation = {
   };
 };
 
+// Goes with the transaction of a Perps deposit, so that the background can
+// follow the deposit without the form that started it.
+export type IPerpsDepositInfo = Omit<
+  IPerpsDepositOrderAtom,
+  'fromTxId' | 'toTxId' | 'status' | 'time' | 'keepForHistoryConfirmation'
+> & {
+  // The Perps account that gets the money, whatever network it comes from.
+  receiverAddress: string;
+  fromAmount: string;
+};
+
 export interface IBuildUnsignedTxParams {
   unsignedTx?: IUnsignedTxPro;
   encodedTx?: IEncodedTx;
@@ -872,6 +884,7 @@ export interface IBuildUnsignedTxParams {
   wrappedInfo?: IWrappedInfo;
   swapInfo?: ISwapTxInfo;
   stakingInfo?: IStakingInfo;
+  perpsDepositInfo?: IPerpsDepositInfo;
   specifiedFeeRate?: string;
   prevNonce?: number;
   prefetchedOnChainNonce?: {
@@ -912,6 +925,8 @@ export interface IBroadcastTransactionParams {
   networkId: string;
   accountAddress: string;
   signedTx: ISignedTxPro;
+  // First dispatch only. A later preflight failure cannot rule out a prior send.
+  twapWrapDispatch?: 'initial' | 'relay';
   signature?: string;
   rawTxType?: 'json' | 'hex';
   tronResourceRentalInfo?: ITronResourceRentalInfo;
@@ -957,6 +972,8 @@ export type ISignTransactionPrefetchedCredentials = {
 
 export type ISignAndSendTransactionParams = ISignTransactionParams;
 export type ISignTransactionParams = ISignTransactionParamsBase & {
+  // Request-local to the background. Never included in the provider payload.
+  externalSendAttempt?: { dispatched: boolean };
   password: string;
   deviceParams: IDeviceSharedCallParams | undefined;
   // addressEncoding other derive address
@@ -1027,7 +1044,14 @@ export type IPreActionsBeforeSendingParams = Pick<
   | 'reviewQuoteValidUntil'
 >;
 
+// Background-only. Never pass callbacks or promises across the UI bridge.
+export interface IExternalSignGuard {
+  assertActive: () => void;
+  interrupted: Promise<never>;
+}
+
 export interface ISignMessageParams extends IPbkdf2KdfParams {
+  externalSignGuard?: IExternalSignGuard;
   messages: IUnsignedMessage[];
   password: string;
   deviceParams: IDeviceSharedCallParams | undefined;

@@ -191,10 +191,10 @@ export interface IDevSettings {
   // (OK-68612). The request is on by default while dev mode is enabled and is
   // never made outside it.
   disableSwapGasAccountApproveSequence?: boolean;
-  // Offer the Perps liquidation map (OK-67764) on the desktop-layout chart:
-  // its chart settings section, the map, its hover card and its provider
-  // reads. Off by default; only honored while dev mode is enabled.
-  enablePerpsLiquidationMap?: boolean;
+  // Let the Market detail chart send its first request itself instead of with
+  // the tap that opens the page, to compare the two on one build. iOS and
+  // Android only; only honored while dev mode is enabled.
+  disableMarketChartEarlyRequest?: boolean;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -269,15 +269,13 @@ export function getDevSettingsSwapGasAccountApproveSequenceEnabled(
   return devSettings.settings?.disableSwapGasAccountApproveSequence !== true;
 }
 
-// The liquidation map is a prototype: without dev mode and its own switch the
-// Perps chart neither offers, draws nor reads it.
-export function getDevSettingsPerpsLiquidationMapEnabled(
+// Everyone gets the early request; a developer can turn it off to compare.
+export function getDevSettingsMarketChartEarlyRequestEnabled(
   devSettings: IDevSettingsPersistAtom,
 ) {
-  if (!devSettings.enabled) {
-    return false;
-  }
-  return devSettings.settings?.enablePerpsLiquidationMap === true;
+  return !(
+    devSettings.enabled && devSettings.settings?.disableMarketChartEarlyRequest
+  );
 }
 
 export const {

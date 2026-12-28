@@ -11,7 +11,10 @@ import {
 } from '@testing-library/react';
 
 import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import type {
+  ISwapNetwork,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 
 let mockCurrent = true;
 let mockAcrossNetworks = false;
@@ -30,6 +33,9 @@ let mockNetworkId = 'evm--1';
 let mockLpFilterShown = false;
 let mockShowLpTokensOnly = false;
 let mockPayTokenAddresses: string[] | undefined;
+let mockVerifiedBalance: { address: string; amount: string } | undefined;
+let mockCurrencyId = 'usd';
+let mockCurrencyMap: Record<string, { value: string }> = {};
 const mockListeners = new Set<() => void>();
 const mockBlurListeners = new Set<() => void>();
 const mockScreenNavigation = {
@@ -47,6 +53,21 @@ const mockPopStack = jest.fn();
 const mockPush = jest.fn();
 const mockReadAddress = jest.fn<Promise<string | undefined>, [unknown]>();
 const mockReadTokens = jest.fn<Promise<ISwapToken[]>, [unknown]>();
+const mockReadNetworks = jest.fn<Promise<ISwapNetwork[]>, []>();
+const mockNetworks = [
+  {
+    networkId: 'evm--1',
+    name: 'Ethereum',
+    symbol: 'ETH',
+    supportCrossChainSwap: true,
+  },
+  {
+    networkId: 'evm--8453',
+    name: 'Base',
+    symbol: 'ETH',
+    supportCrossChainSwap: true,
+  },
+];
 const mockReadHeldDeFiTokens = jest.fn<Promise<ISwapToken[]>, [unknown]>();
 const mockCheckRisk = jest.fn<Promise<boolean>, [unknown]>();
 const mockVerifyOwner = jest.fn<Promise<boolean>, []>();
@@ -141,10 +162,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
-      fetchSwapNetworks: async () => [
-        { networkId: 'evm--1', name: 'Ethereum', supportCrossChainSwap: true },
-        { networkId: 'evm--8453', name: 'Base', supportCrossChainSwap: true },
-      ],
+      fetchSwapNetworks: () => mockReadNetworks(),
       fetchSwapTokensByHex64Contract: async () => [],
     },
   },
@@ -185,12 +203,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
       accountIdByNetwork: { 'evm--8453': 'external--wc--test--0' },
       externalOwner: mockOwner,
       payTokenAddresses: mockPayTokenAddresses,
+      verifiedBalance: mockVerifiedBalance,
       onSelect: mockOnSelect,
     },
   }),
-}));
-jest.mock('@onekeyhq/kit/src/hooks/useDebounce', () => ({
-  useDebounce: (value: string) => value,
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector',
@@ -209,8 +225,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: { swap: 'swap' },
   // The phone design's phase, read by the picker since P451-P454
   useDevSettingsPersistAtom: () => [{ enabled: false }],
-  useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
-  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
+  useSettingsPersistAtom: () => [
+    { currencyInfo: { id: mockCurrencyId, symbol: '$' } },
+  ],
+  useCurrencyPersistAtom: () => [{ currencyMap: mockCurrencyMap }],
   useTokenSelectorFilterPersistAtom: () => [
     { swapShowLpTokensOnly: mockShowLpTokensOnly },
     jest.fn(),
@@ -249,6 +267,9 @@ jest.mock(
       tokens,
       onSelectToken,
       tokenListEmptyComponent,
+      hideNetworkColumn,
+      networkListPlaceholder,
+      allNetwork,
       networks,
       onSelectNetwork,
       tokenSearchValue,
@@ -258,6 +279,9 @@ jest.mock(
       tokens: (ISwapToken | { item: ISwapToken })[];
       onSelectToken: (token: ISwapToken | { item: ISwapToken }) => void;
       tokenListEmptyComponent?: import('react').ReactNode;
+      hideNetworkColumn?: boolean;
+      networkListPlaceholder?: import('react').ReactNode;
+      allNetwork: { networkId: string; isAllNetworks?: boolean };
       networks: { networkId: string }[];
       onSelectNetwork: (network: { networkId: string }) => void;
       tokenSearchValue: string;
@@ -273,17 +297,26 @@ jest.mock(
           onChange: (event: { target: { value: string } }) =>
             onTokenSearchChange(event.target.value),
         }),
-        networks.map((network) =>
+        !hideNetworkColumn &&
           React.createElement(
-            'button',
-            {
-              key: network.networkId,
-              'data-testid': `network-${network.networkId}`,
-              onClick: () => onSelectNetwork(network),
-            },
-            network.networkId,
+            'div',
+            { 'data-testid': 'network-column' },
+            networkListPlaceholder ??
+              (allNetwork.isAllNetworks
+                ? [allNetwork, ...networks]
+                : networks
+              ).map((network) =>
+                React.createElement(
+                  'button',
+                  {
+                    key: network.networkId,
+                    'data-testid': `network-${network.networkId}`,
+                    onClick: () => onSelectNetwork(network),
+                  },
+                  network.networkId,
+                ),
+              ),
           ),
-        ),
         tokens.length
           ? tokens.map((entry) => {
               const token = 'item' in entry ? entry.item : entry;
@@ -292,7 +325,7 @@ jest.mock(
                 {
                   key: token.contractAddress,
                   'data-testid': 'picker-token',
-                  onClick: () => onSelectToken(entry),
+                  onClick: () => onSelectToken(token),
                 },
                 token.symbol,
               );
@@ -343,6 +376,9 @@ beforeEach(() => {
   mockLpFilterShown = false;
   mockShowLpTokensOnly = false;
   mockPayTokenAddresses = undefined;
+  mockVerifiedBalance = undefined;
+  mockCurrencyId = 'usd';
+  mockCurrencyMap = {};
   mockListeners.clear();
   mockBlurListeners.clear();
   mockOnSelect.mockReset();
@@ -353,6 +389,7 @@ beforeEach(() => {
   });
   mockReadAddress.mockReset().mockResolvedValue('0xaaa');
   mockReadTokens.mockReset().mockResolvedValue([mockToken]);
+  mockReadNetworks.mockReset().mockResolvedValue(mockNetworks);
   mockReadHeldDeFiTokens.mockReset().mockResolvedValue([]);
   mockCheckRisk.mockReset().mockResolvedValue(false);
   mockVerifyOwner.mockReset().mockImplementation(async () => mockCurrent);
@@ -492,6 +529,35 @@ it('retries an unavailable network address', async () => {
   expect(await screen.findByTestId('picker-token')).toBeTruthy();
 });
 
+it('reserves the network column before the directory arrives without replacing the search input', async () => {
+  mockAcrossNetworks = true;
+  const directory = Promise.withResolvers<ISwapNetwork[]>();
+  mockReadNetworks.mockReturnValueOnce(directory.promise);
+  render(<EarnPayWithTokenSelectPage />);
+  const input = screen.getByTestId('token-search');
+  const column = screen.getByTestId('network-column');
+  expect(screen.queryByTestId('network-evm--8453')).toBeNull();
+  expect(await screen.findByTestId('picker-token')).toBeTruthy();
+  await act(async () => {
+    directory.resolve(mockNetworks);
+    await directory.promise;
+  });
+  expect(await screen.findByTestId('network-evm--8453')).toBeTruthy();
+  expect(screen.getByTestId('network-column')).toBe(column);
+  expect(screen.getByTestId('token-search')).toBe(input);
+});
+
+it('keeps the column in place when the directory fails and retries in that column', async () => {
+  mockAcrossNetworks = true;
+  mockReadNetworks.mockResolvedValueOnce([]);
+  render(<EarnPayWithTokenSelectPage />);
+  const column = screen.getByTestId('network-column');
+  fireEvent.click(await screen.findByTestId('earn-pay-with-networks-retry'));
+  expect(await screen.findByTestId('network-evm--8453')).toBeTruthy();
+  expect(screen.getByTestId('network-column')).toBe(column);
+  expect(mockReadNetworks).toHaveBeenCalledTimes(2);
+});
+
 it('keeps the across-networks width for the risk reminder of the wide picker', async () => {
   mockAcrossNetworks = true;
   mockCheckRisk.mockResolvedValue(true);
@@ -516,7 +582,64 @@ it('keeps network selection available when one network address fails', async () 
   expect(await screen.findByTestId('picker-token')).toBeTruthy();
 });
 
+it('clears old rows during debounce and waits for the new search before allowing selection', async () => {
+  mockReadTokens.mockImplementation(async (params) => {
+    const { keyword } = params as { keyword: string };
+    return [{ ...mockToken, symbol: keyword || 'USDC' }];
+  });
+  render(<EarnPayWithTokenSelectPage />);
+  const input = await screen.findByTestId('token-search');
+  fireEvent.change(input, { target: { value: 'AAVE' } });
+  expect(await screen.findByText('AAVE')).toBeTruthy();
+  fireEvent.change(input, { target: { value: 'LINK' } });
+  expect(screen.queryByTestId('picker-token')).toBeNull();
+  expect(mockReadTokens).not.toHaveBeenCalledWith(
+    expect.objectContaining({ keyword: 'LINK' }),
+  );
+  expect(await screen.findByText('LINK')).toBeTruthy();
+  expect(screen.queryByText('AAVE')).toBeNull();
+});
+
+it('searches all payable networks without sending an account and binds the result to its payer', async () => {
+  mockAcrossNetworks = true;
+  const link = { ...mockToken, networkId: 'evm--8453', symbol: 'LINK' };
+  mockReadTokens.mockImplementation(async (params) =>
+    (params as { keyword: string }).keyword === 'LINK'
+      ? [link, { ...link, networkId: 'evm--56' }]
+      : [],
+  );
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('network-onekeyall--0'));
+  fireEvent.change(screen.getByTestId('token-search'), {
+    target: { value: 'LINK' },
+  });
+  const row = await screen.findByText('LINK');
+  expect(mockReadTokens).toHaveBeenCalledWith(
+    expect.objectContaining({
+      networkId: 'onekeyall--0',
+      keyword: 'LINK',
+      accountAddress: '',
+      accountId: '',
+    }),
+  );
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(mockOnSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...link,
+        payWithAccountId: 'external--wc--test--0',
+      }),
+    ),
+  );
+});
+
 describe('search text that is 32-byte hex', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
   // secp256k1 private key 1: as text it has the form of an Aptos token contract.
   const contract = `0x${'0'.repeat(63)}1`;
   const popular = swapPopularTokens['aptos--1'].find(
@@ -531,8 +654,7 @@ describe('search text that is 32-byte hex', () => {
       target: { value: text },
     });
     await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(500);
     });
   }
 
@@ -637,8 +759,7 @@ describe('search text that is 32-byte hex', () => {
         target: { value: contract },
       });
       await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
+        await jest.advanceTimersByTimeAsync(500);
       });
       return view;
     }
@@ -687,5 +808,99 @@ describe('search text that is 32-byte hex', () => {
       expect(screen.queryByTestId('contract-lookup')).toBeNull();
       expect(askedKeywords()).not.toContain(contract);
     });
+  });
+
+  it('applies verifiedBalance with empty address only to the native token on the deposit network', async () => {
+    mockVerifiedBalance = { address: '', amount: '0.75' };
+    const nativeEth: ISwapToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      isNative: true,
+      symbol: 'ETH',
+      decimals: 18,
+      price: '2000',
+      balanceParsed: '0.1',
+      fiatValue: '200',
+    };
+    const emptyContractErc20: ISwapToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      isNative: false,
+      symbol: 'BAD',
+      decimals: 18,
+      price: '10',
+      balanceParsed: '5',
+      fiatValue: '50',
+    };
+    mockReadTokens.mockResolvedValue([
+      nativeEth,
+      mockToken,
+      emptyContractErc20,
+    ]);
+    mockVerifyOwner.mockResolvedValue(true);
+
+    render(<EarnPayWithTokenSelectPage />);
+    const buttons = await screen.findAllByTestId('picker-token');
+    expect(buttons.map((item) => item.textContent)).toEqual([
+      'ETH',
+      'USDC',
+      'BAD',
+    ]);
+
+    fireEvent.click(buttons[0]);
+    await waitFor(() =>
+      expect(mockOnSelect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol: 'ETH',
+          balanceParsed: '0.75',
+          fiatValue: '1500',
+        }),
+      ),
+    );
+
+    mockOnSelect.mockClear();
+    fireEvent.click(buttons[2]);
+    await waitFor(() =>
+      expect(mockOnSelect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol: 'BAD',
+          balanceParsed: '5',
+          fiatValue: '50',
+        }),
+      ),
+    );
+  });
+
+  it('preserves non-USD converted fiatValue when re-applying verifiedBalance on already-converted rows', async () => {
+    mockVerifiedBalance = { address: '', amount: '0.75' };
+    mockCurrencyId = 'cny';
+    mockCurrencyMap = { usd: { value: '1' }, cny: { value: '7' } };
+    const convertedNativeEth: ISwapToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      isNative: true,
+      symbol: 'ETH',
+      decimals: 18,
+      price: '2000',
+      balanceParsed: '0.1',
+      fiatValue: '1400',
+      currency: 'cny',
+    };
+    mockReadTokens.mockResolvedValue([convertedNativeEth]);
+    mockVerifyOwner.mockResolvedValue(true);
+
+    render(<EarnPayWithTokenSelectPage />);
+    const button = await screen.findByTestId('picker-token');
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(mockOnSelect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol: 'ETH',
+          balanceParsed: '0.75',
+          fiatValue: '10500',
+          currency: 'cny',
+        }),
+      ),
+    );
   });
 });

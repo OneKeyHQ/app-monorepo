@@ -298,6 +298,46 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     expect(mockRefreshRequested.from).toBe(false);
   });
 
+  it('does not reset the 300ms detail debounce when useSwapAddressInfo returns a fresh object with identical fields', () => {
+    mockBalanceAddressInfo = {
+      address: 'sol-wallet',
+      networkId: 'sol--101',
+      isAddressInfoReady: true,
+      accountInfo: { account: { id: 'sol-account-1' } },
+    };
+    const solSelectedToken: ISwapToken = {
+      ...token,
+      networkId: 'sol--101',
+      contractAddress: solanaContract,
+    };
+    const { rerender } = renderHook(() =>
+      useSwapSelectedTokenInfo({
+        type: ESwapDirectionType.FROM,
+        token: solSelectedToken,
+      }),
+    );
+
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+
+    // Simulate unrelated atom renders producing a new addressInfo wrapper
+    // object with identical account and address primitives.
+    mockBalanceAddressInfo = {
+      address: 'sol-wallet',
+      networkId: 'sol--101',
+      isAddressInfoReady: true,
+      accountInfo: { account: { id: 'sol-account-1' } },
+    };
+    rerender();
+
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+  });
+
   it('retains forced refresh through selector browsing, unresolved address and ordinary debounce replacement', () => {
     mockRefreshRequested = { from: true, to: false };
     mockSelectedNetwork = solanaNetwork;

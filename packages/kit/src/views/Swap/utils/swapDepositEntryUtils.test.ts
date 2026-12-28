@@ -83,6 +83,22 @@ describe('openSwapDepositEntry', () => {
     );
   });
 
+  it.each(['form', 'orderDetail'] as const)(
+    'attributes a TWAP top up from %s once',
+    (twapEntry) => {
+      const navigation = { pushModal: jest.fn() } as unknown as INavigation;
+      openSwapDepositEntry({ navigation, token, accountInfo, twapEntry });
+      expect(mockBuyOnLowBalance).toHaveBeenCalledTimes(1);
+      expect(mockBuyOnLowBalance).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: 'swap',
+          swapType: 'twap',
+          entry: twapEntry,
+        }),
+      );
+    },
+  );
+
   it('skips the funnel event for always-visible entries', () => {
     const pushModal = jest.fn();
     const navigation = { pushModal } as unknown as INavigation;

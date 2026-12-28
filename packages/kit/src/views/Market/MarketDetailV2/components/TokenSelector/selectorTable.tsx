@@ -33,6 +33,8 @@ export interface ISelectorHeaderCell {
   /** Shown on a dashed label, like the Market Stocks table's price header. */
   tooltip?: string;
   flex?: number;
+  /** A fixed width instead of a flex share. */
+  width?: number;
   /** Present on sortable columns; `undefined` order means unsorted. */
   sort?: {
     order?: ISelectorSortOrder;
@@ -151,8 +153,9 @@ function BasicSelectorTableHeader({
       {cells.map((cell) => (
         <XStack
           key={cell.key}
-          flex={cell.flex ?? 1}
-          flexBasis={0}
+          {...(cell.width
+            ? { width: cell.width, flexShrink: 0 }
+            : { flex: cell.flex ?? 1, flexBasis: 0 })}
           minWidth={0}
           px={TOKEN_SELECTOR_COLUMN_PADDING}
           alignItems="center"

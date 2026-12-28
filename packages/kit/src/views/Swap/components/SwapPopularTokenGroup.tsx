@@ -8,21 +8,20 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 interface ISwapPopularTokenGroupProps {
   onSelectToken: (token: ISwapToken) => void;
   tokens: ISwapToken[];
-  variant?: 'default' | 'desktop' | 'earnDesktop';
+  variant?: 'default' | 'desktop';
+  enableKeyboard?: boolean;
 }
 
 const SwapPopularTokenGroup = ({
   onSelectToken,
   tokens,
   variant = 'default',
+  enableKeyboard,
 }: ISwapPopularTokenGroupProps) => {
   const isDesktop = variant !== 'default';
   const defaultPadding = isDesktop ? '$2' : '$1.5';
-  const paddingProps =
-    variant === 'earnDesktop' ? { pl: 11, pr: 9 } : { px: defaultPadding };
-  const desktopLabelPadding = variant === 'earnDesktop' ? 4 : '$1.5';
   const getKeyboardProps = (token: ISwapToken) =>
-    variant === 'earnDesktop'
+    enableKeyboard
       ? {
           tabIndex: 0,
           onKeyDown: (event: {
@@ -53,7 +52,7 @@ const SwapPopularTokenGroup = ({
           role="button"
           userSelect="none"
           alignItems="center"
-          {...paddingProps}
+          px={defaultPadding}
           height={isDesktop ? 36 : undefined}
           py="$1"
           bg="$bg"
@@ -89,7 +88,7 @@ const SwapPopularTokenGroup = ({
             }}
           />
           <SizableText
-            pl={isDesktop ? desktopLabelPadding : '$1'}
+            pl={isDesktop ? '$1.5' : '$1'}
             size={isDesktop ? '$bodyMdMedium' : '$bodyLgMedium'}
           >
             {token.symbol}

@@ -12,6 +12,7 @@ import { TradingViewNativeChartReadyContext } from './TradingViewNativeChartRead
 import type { ITradingViewNativeChartProps } from './TradingViewNativeChart.types';
 
 let mockOnSkiaError: (() => void) | undefined;
+let mockOnChartDrawn: ((drawnAt: number) => void) | undefined;
 
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -26,10 +27,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 jest.mock('./native/TradingViewNativeChart', () => ({
   TradingViewNativeChart: function MockNativeChart({
+    onChartDrawn,
     onSkiaError,
   }: {
+    onChartDrawn?: (drawnAt: number) => void;
     onSkiaError: () => void;
   }) {
+    mockOnChartDrawn = onChartDrawn;
     mockOnSkiaError = onSkiaError;
     return <div data-testid="native-chart" />;
   },
@@ -38,6 +42,7 @@ jest.mock('./native/TradingViewNativeChart', () => ({
 test('replaces a failed native chart with text and reveals the fullscreen layer', () => {
   const onChartUnavailable = jest.fn();
   const onChartReady = jest.fn();
+  const onChartDrawn = jest.fn();
   const props: ITradingViewNativeChartProps = {
     candleIntervalSeconds: 60,
     chartComponents: [],
@@ -50,6 +55,7 @@ test('replaces a failed native chart with text and reveals the fullscreen layer'
     indicatorSeriesSettingsKey: '',
     isSwitchingInterval: false,
     locale: 'zh-CN',
+    onChartDrawn,
     onChartUnavailable,
     onSubIndicatorSettingsPress: jest.fn(),
     candleLabels: { close: 'Close', high: 'High', low: 'Low', open: 'Open' },
@@ -63,7 +69,12 @@ test('replaces a failed native chart with text and reveals the fullscreen layer'
   expect(screen.getByTestId('native-chart')).toBeTruthy();
   expect(onChartUnavailable).not.toHaveBeenCalled();
 
-  act(() => mockOnSkiaError?.());
+  act(() => {
+    mockOnSkiaError?.();
+    // The report of the frame that failed, before the text replaces the chart.
+    mockOnChartDrawn?.(1300);
+  });
+  expect(onChartDrawn).not.toHaveBeenCalled();
 
   expect(
     screen.getByText('Charts are not supported on this device.'),

@@ -272,7 +272,10 @@ export function useTokenSelectorSpotQuotes(mode: 'live' | 'initial' | 'off') {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useTokenSelectorListQuotes(items: ITokenSelectorListItem[]) {
+export function useTokenSelectorListQuotes(
+  items: ITokenSelectorListItem[],
+  visible = true,
+) {
   const { hasPerps, hasSpot } = useMemo(
     () => ({
       hasPerps: items.some((item) => !item.spotUniverse),
@@ -280,7 +283,9 @@ export function useTokenSelectorListQuotes(items: ITokenSelectorListItem[]) {
     }),
     [items],
   );
-  const assetCtxsByDex = useSimpleMarketAssetCtxs(hasPerps);
-  const spotPriceMap = useTokenSelectorSpotQuotes(hasSpot ? 'live' : 'off');
+  const assetCtxsByDex = useSimpleMarketAssetCtxs(visible && hasPerps);
+  const spotPriceMap = useTokenSelectorSpotQuotes(
+    visible && hasSpot ? 'live' : 'off',
+  );
   return { assetCtxsByDex, spotPriceMap };
 }

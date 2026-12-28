@@ -383,6 +383,10 @@ function getHeldValue(token: ISwapToken) {
  * `prefetchListings` and `prefetchLookups` are the pending requests of the
  * first `prefetchRows` favorites: what is worth asking before the view is
  * opened, however few of those favorites Swap can list.
+ *
+ * `otherNetworks` is how many of the favorites have no token on an offered
+ * network. A favorite that is missing for any other reason, or not known yet,
+ * is not one of them.
  */
 export function resolveSwapFavoriteEntries({
   favorites,
@@ -406,6 +410,7 @@ export function resolveSwapFavoriteEntries({
   pendingLookups: IMarketWatchListItemV2[];
   prefetchListings: IMarketWatchListItemV2[];
   prefetchLookups: IMarketWatchListItemV2[];
+  otherNetworks: 'none' | 'some' | 'all';
 } {
   const networkMap = new Map(
     networks
@@ -419,6 +424,7 @@ export function resolveSwapFavoriteEntries({
     string,
     Extract<ISwapFavoriteEntry, { kind: 'token' }>
   >();
+  let otherNetworkCount = 0;
   // Every request a favorite needs counts, answered or not. A listing costs
   // one request until it is known and one more per token after that.
   let remainingLookups = lookupLimit;
@@ -460,7 +466,8 @@ export function resolveSwapFavoriteEntries({
     };
   };
 
-  getSwapWatchlistFavorites(favorites).forEach((favorite, favoriteIndex) => {
+  const swapFavorites = getSwapWatchlistFavorites(favorites);
+  swapFavorites.forEach((favorite, favoriteIndex) => {
     if (favoriteIndex === prefetchRows) {
       prefetchEnd.listings = pendingListings.length;
       prefetchEnd.lookups = pendingLookups.length;
@@ -477,9 +484,17 @@ export function resolveSwapFavoriteEntries({
       }
       listing = known;
     }
+    const listingTokens = listing?.tokens ?? [{ favorite }];
+    if (
+      listingTokens.length &&
+      !listingTokens.some((token) => networkMap.has(token.favorite.chainId))
+    ) {
+      otherNetworkCount += 1;
+      return;
+    }
     const memberKeys = new Set<string>();
     const members: ISwapFavoriteGroupMember[] = [];
-    (listing?.tokens ?? [{ favorite }]).forEach((listingToken) => {
+    listingTokens.forEach((listingToken) => {
       const member = resolveMember(listingToken);
       const key = member && getSwapTokenFavoriteKey(member.token);
       if (member && key && !memberKeys.has(key)) {
@@ -525,12 +540,17 @@ export function resolveSwapFavoriteEntries({
     tokenRows.set(tokenKey, entry);
     entries.push(entry);
   });
+  let otherNetworks: 'none' | 'some' | 'all' = 'none';
+  if (otherNetworkCount) {
+    otherNetworks = otherNetworkCount === swapFavorites.length ? 'all' : 'some';
+  }
   return {
     entries,
     pendingListings,
     pendingLookups,
     prefetchListings: pendingListings.slice(0, prefetchEnd.listings),
     prefetchLookups: pendingLookups.slice(0, prefetchEnd.lookups),
+    otherNetworks,
   };
 }
 

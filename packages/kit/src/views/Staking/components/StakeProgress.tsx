@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EApproveType } from '@onekeyhq/shared/types/staking';
 
 import type { LayoutChangeEvent } from 'react-native';
@@ -92,10 +93,14 @@ function StepLine({ isTraveled }: { isTraveled: boolean }) {
   }, []);
   return (
     <Stack
+      testID="earn-step-line"
       flex={1}
+      flexBasis={0}
       minWidth="$4"
       h={MARK_SIZE}
+      position="relative"
       jc="center"
+      overflow="hidden"
       onLayout={handleLayout}
     >
       {isTraveled ? (
@@ -110,18 +115,27 @@ function StepLine({ isTraveled }: { isTraveled: boolean }) {
         />
       ) : null}
       {!isTraveled && width > 0 ? (
-        <Svg width={width} height={LINE_HEIGHT}>
-          <Line
-            x1={1}
-            y1={LINE_HEIGHT / 2}
-            x2={width - 1}
-            y2={LINE_HEIGHT / 2}
-            stroke={theme.borderStrong.val}
-            strokeWidth={LINE_HEIGHT}
-            strokeDasharray={DASH}
-            strokeLinecap="round"
-          />
-        </Svg>
+        <Stack
+          testID="earn-step-line-dashed-track"
+          position="absolute"
+          left={0}
+          right={0}
+          h={LINE_HEIGHT}
+          overflow="hidden"
+        >
+          <Svg width={width} height={LINE_HEIGHT}>
+            <Line
+              x1={1}
+              y1={LINE_HEIGHT / 2}
+              x2={Math.max(1, width - 1)}
+              y2={LINE_HEIGHT / 2}
+              stroke={theme.borderStrong.val}
+              strokeWidth={LINE_HEIGHT}
+              strokeDasharray={DASH}
+              strokeLinecap="round"
+            />
+          </Svg>
+        </Stack>
       ) : null}
     </Stack>
   );
@@ -241,6 +255,10 @@ export function StakeTaskProgress({
   return (
     <XStack testID="earn-step-path" ai="center" gap="$2">
       {steps.map((step, index) => {
+        const submitted =
+          step.status === 'submitted'
+            ? `${step.label} (${intl.formatMessage({ id: ETranslations.feedback_transaction_submitted })})`
+            : undefined;
         let state: IStepState = step.isRunning ? 'running' : 'next';
         if (step.status === 'completed') state = 'done';
         else if (step.status === 'waiting') state = 'todo';
@@ -264,12 +282,27 @@ export function StakeTaskProgress({
                     : '$textSubdued'
                 }
                 numberOfLines={1}
+                aria-label={platformEnv.isNative ? submitted : undefined}
+                aria-hidden={
+                  !platformEnv.isNative && submitted ? true : undefined
+                }
               >
                 {step.label}
-                {step.status === 'submitted'
-                  ? ` (${intl.formatMessage({ id: ETranslations.feedback_transaction_submitted })})`
-                  : null}
               </SizableText>
+              {!platformEnv.isNative ? (
+                <XStack
+                  role="status"
+                  aria-live="polite"
+                  position="absolute"
+                  width={1}
+                  height={1}
+                  overflow="hidden"
+                  opacity={0}
+                  pointerEvents="none"
+                >
+                  {submitted ? <SizableText>{submitted}</SizableText> : null}
+                </XStack>
+              ) : null}
             </XStack>
           </Fragment>
         );

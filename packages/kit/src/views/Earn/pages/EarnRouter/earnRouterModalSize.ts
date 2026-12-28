@@ -23,6 +23,24 @@ export const EARN_ROUTER_MODAL_HEIGHT = 700;
 export const EARN_PAY_WITH_PICKER_SIZE = { width: 640, height: 700 };
 export const EARN_PAY_WITH_PICKER_ACROSS_WIDTH = 880;
 
+// The navigator needs the final width before the lazy picker sets its header.
+export function getEarnPayWithPickerModalSize(
+  params:
+    | Pick<
+        IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenSelect],
+        'acrossNetworks' | 'usdAiOnly'
+      >
+    | undefined,
+) {
+  return {
+    modalContentMaxWidth:
+      isEarnWideDesktopDesign() && params?.acrossNetworks && !params.usdAiOnly
+        ? EARN_PAY_WITH_PICKER_ACROSS_WIDTH
+        : EARN_PAY_WITH_PICKER_SIZE.width,
+    modalContentMaxHeight: EARN_PAY_WITH_PICKER_SIZE.height,
+  };
+}
+
 export function getEarnPayWithRiskModalSize({
   wideDesktopPicker,
 }: {

@@ -13,7 +13,6 @@ import { trackWalletConnectProposal } from '../../../components/WalletConnect/wa
 
 import { GlobalWalletConnectModalContainer } from './GlobalWalletConnectModalContainer';
 
-let mockSplitViewType = 'unknown';
 let mockIsNative = true;
 const mockOverlayView = jest.fn(
   ({ children }: { children?: ReactNode; [key: string]: unknown }) => children,
@@ -27,15 +26,6 @@ const mockCloseModal = jest.fn();
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   OverlayView: (props: { children?: ReactNode; [key: string]: unknown }) =>
     mockOverlayView(props),
-}));
-
-jest.mock('@onekeyhq/components', () => ({
-  ESplitViewType: {
-    MAIN: 'main',
-    SUB: 'sub',
-    UNKNOWN: 'unknown',
-  },
-  useSplitViewType: () => mockSplitViewType,
 }));
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -61,7 +51,6 @@ jest.mock('../../../components/WalletConnect/WalletConnectModal', () => ({
 describe('GlobalWalletConnectModalContainer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockSplitViewType = 'unknown';
     mockIsNative = true;
   });
 
@@ -318,34 +307,6 @@ describe('GlobalWalletConnectModalContainer', () => {
       expect(mockWalletConnectModal).toHaveBeenCalledTimes(1);
     });
     expect(mockOverlayView).not.toHaveBeenCalled();
-
-    act(() => {
-      appEventBus.emit(EAppEventBusNames.WalletConnectCloseModal, undefined);
-    });
-    view.unmount();
-  });
-
-  it('renders the modal only in the detail tree for split view', async () => {
-    mockSplitViewType = 'main';
-    const view = render(<GlobalWalletConnectModalContainer />);
-
-    act(() => {
-      appEventBus.emit(EAppEventBusNames.WalletConnectOpenModal, {
-        uri: 'wc:split-view',
-      });
-    });
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(mockWalletConnectModal).not.toHaveBeenCalled();
-
-    mockSplitViewType = 'sub';
-    view.rerender(<GlobalWalletConnectModalContainer />);
-
-    await waitFor(() => {
-      expect(mockWalletConnectModal).toHaveBeenCalledTimes(1);
-    });
 
     act(() => {
       appEventBus.emit(EAppEventBusNames.WalletConnectCloseModal, undefined);

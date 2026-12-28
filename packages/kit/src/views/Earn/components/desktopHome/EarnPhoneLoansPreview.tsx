@@ -13,7 +13,6 @@ import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import {
   EarnDesktopLoanFailedRow,
   EarnDesktopLoanPairRow,
-  EarnDesktopLoansGhostFrame,
   useEarnDesktopLoanPairs,
 } from './EarnDesktopBorrowTab';
 import {
@@ -164,16 +163,12 @@ function BasicEarnPhoneLoansPreview({
           ))}
         </YStack>
       ) : (
-        // A section that failed keeps its title and its rows' shapes
+        // A section that failed keeps its title, and says so in one line
         <YStack gap={EARN_LIST_ROW_GAP}>
           {failedRows}
-          <EarnDesktopLoansGhostFrame
-            isWide={false}
-            hidesChevron
-            testID="earn-phone-loans-failed"
-          >
+          <YStack testID="earn-phone-loans-failed" px="$pagePadding">
             {error}
-          </EarnDesktopLoansGhostFrame>
+          </YStack>
         </YStack>
       )}
     </YStack>

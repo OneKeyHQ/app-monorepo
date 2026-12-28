@@ -29,6 +29,7 @@ export function useNotificationDappNavigation(navigation: IAppNavigation) {
           navigation,
           useCurrentWindow: false,
           tabId: '',
+          shouldReturnToOrigin: false,
         });
       }
       openUrlExternal(url);

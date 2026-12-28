@@ -142,7 +142,9 @@ export function useHoldingEarn({
         if (isExternalOwner && !(await verifyOwnerCurrent())) return undefined;
         return {
           scope,
-          rows: data.items.map((item) => projectHolding(item, data.currency)),
+          rows: data.items.flatMap(
+            (item) => projectHolding(item, data.currency) ?? [],
+          ),
           failed: false,
         };
       } catch {

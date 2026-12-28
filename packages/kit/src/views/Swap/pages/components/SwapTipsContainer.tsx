@@ -16,9 +16,11 @@ import { shouldShowSwapTips } from './SwapTipsContainer.utils';
 
 interface ISwapTipsContainerProps {
   pageType?: EPageType;
+  // The width the page caps its column at, if it does.
+  maxWidth?: number;
 }
 
-const SwapTipsContainer = ({ pageType }: ISwapTipsContainerProps) => {
+const SwapTipsContainer = ({ pageType, maxWidth }: ISwapTipsContainerProps) => {
   const [swapTipsState, setSwapTipsState] = useSwapTipsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const intl = useIntl();
@@ -78,6 +80,9 @@ const SwapTipsContainer = ({ pageType }: ISwapTipsContainerProps) => {
     <YStack
       collapsable={platformEnv.isNativeAndroid ? false : undefined}
       testID={SwapTestIDs.tipsContainer}
+      {...(maxWidth
+        ? { width: '100%', maxWidth, alignSelf: 'center' }
+        : undefined)}
       opacity={shouldShowTips ? 1 : 0}
       pointerEvents={shouldShowTips ? 'auto' : 'none'}
       aria-hidden={!shouldShowTips}

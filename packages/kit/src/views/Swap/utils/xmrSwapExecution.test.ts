@@ -21,7 +21,7 @@ const intl = createIntl({
   locale: 'en',
   messages: enUS,
   onError: (error) => {
-    if (error.code !== 'MISSING_TRANSLATION') throw error;
+    throw error;
   },
 });
 const invalidOrderMessage = intl.formatMessage({

@@ -1,8 +1,6 @@
-import { memo, useCallback, useEffect } from 'react';
-import type { ReactElement } from 'react';
+import { memo, useEffect } from 'react';
 
 import {
-  HeaderScrollGestureWrapper,
   RefreshControl,
   YStack,
   useScrollContentTabBarOffset,
@@ -12,10 +10,7 @@ import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 
 import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { useEarnGuideHome } from '../desktopHome/useEarnGuideHome';
-import {
-  EARN_HOME_BANNER_BLOCK_HEIGHT,
-  EarnHomeBanner,
-} from '../EarnHomeBanner';
+import { EarnHomeBanner } from '../EarnHomeBanner';
 
 import {
   clearEarnHomeCategoryRequest,
@@ -49,7 +44,6 @@ function BasicEarnPhoneHomeHost({
   onRetryCatalog,
   onOpenPortfolio,
   onOpenLoans,
-  onHeaderHorizontalSwipe,
   portfolioData,
   displayTotalFiatValue,
   displayEarnings24h,
@@ -78,7 +72,6 @@ function BasicEarnPhoneHomeHost({
   onOpenPortfolio: () => void;
   /** With the Loans phase off, the Loans tab opens Loans as its own page */
   onOpenLoans: () => void;
-  onHeaderHorizontalSwipe?: (direction: 'left' | 'right') => void;
 }) {
   const model = useEarnHomeModel({
     portfolioData,
@@ -110,28 +103,6 @@ function BasicEarnPhoneHomeHost({
     if (loansRequestAt) clearEarnHomeLoansTabRequest(loansRequestAt);
   }, [loansRequestAt]);
   const hideRetainedLayout = keepHiddenLayout && !showContent;
-  const wrapTop = useCallback(
-    (top: ReactElement) => (
-      // disableVerticalScroll is required here (OK-59963): this wrapper drives
-      // scrolling through CollapsibleTabContext, but the Earn home is a plain
-      // list with no Tabs.Container above it, so the context is undefined and
-      // the vertical pan swallows the drag (cancelsTouchesInView) without
-      // scrolling anything. Only the horizontal tab-switch swipe is wanted
-      // here; its failOffsetY lets vertical drags fall through to the list.
-      <HeaderScrollGestureWrapper
-        onHorizontalSwipe={onHeaderHorizontalSwipe}
-        disableVerticalScroll
-        // OK-61516: the banner is the bottom-most block inside this wrapper,
-        // and the wrapper's horizontal pan (activeOffsetX 10) sits right on
-        // top of it, so every banner swipe also armed the top-tab switch.
-        // Exclude the banner's own height
-        excludeBottomEdgeHeight={EARN_HOME_BANNER_BLOCK_HEIGHT}
-      >
-        {top}
-      </HeaderScrollGestureWrapper>
-    ),
-    [onHeaderHorizontalSwipe],
-  );
   return (
     <YStack
       testID="earn-phone-home-host"
@@ -157,7 +128,6 @@ function BasicEarnPhoneHomeHost({
             autoPlayEnabled={isActive && bannerAutoPlayEnabled}
           />
         }
-        wrapTop={wrapTop}
         faqList={faqList}
         isFaqLoading={isFaqLoading}
         onOpenPortfolio={onOpenPortfolio}

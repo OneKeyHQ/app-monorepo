@@ -4,7 +4,13 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { UniversalStake } from '.';
 
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from '@testing-library/react';
 
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
@@ -99,6 +105,8 @@ const mockWaysState: {
   purpose: 'fee',
   run: jest.fn(),
 };
+// What the form last asked the ways for
+const mockWaysParams: { pairOutsideWays?: boolean } = {};
 const mockFeeShortfall = { isFeeShort: false, refresh: jest.fn() };
 jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   ...jest.requireActual<
@@ -113,7 +121,10 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   EarnWaysRow: () => <div data-testid="earn-ways-row" />,
   useEarnFeeShortReason: () => 'fee-short-reason',
   useEarnFeeShortfall: () => mockFeeShortfall,
-  useEarnWays: () => mockWaysState,
+  useEarnWays: (params: { pairOutsideWays?: boolean }) => {
+    mockWaysParams.pairOutsideWays = params.pairOutsideWays;
+    return mockWaysState;
+  },
   // As the row's own does: the second button runs its way by key
   getEarnWaysSecondaryAction: (state?: typeof mockWaysState) => {
     const secondary = state?.secondary;
@@ -310,6 +321,8 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
+    ButtonPressHapticProvider: Container,
+    ImpactFeedbackStyle: { Light: 'light' },
     NoticeGroup: Container,
     Notice: ({
       action,
@@ -460,12 +473,23 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
-// The in-app keypad is native only, so these renders never show it
+// The in-app keypad's own suites cover its keys: here, whether it's up
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AmountKeypad: () => null,
   AmountKeypadPanel: () => null,
   AmountKeypadShortcut: () => null,
-  AmountRejectShake: () => null,
+  AmountKeypadCover: ({
+    raised,
+    children,
+  }: {
+    raised: boolean;
+    children?: ReactNode;
+  }) => (
+    <div data-testid="keypad-cover" data-raised={raised}>
+      {children}
+    </div>
+  ),
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -621,6 +645,8 @@ jest.mock('../StakingAmountInput', () => ({
     holdsLook,
     tokenSelectorTriggerProps,
     balanceProps,
+    inAppKeypad,
+    onKeypadFocusChange,
   }: {
     value: string;
     onChange: (value: string) => void;
@@ -628,6 +654,8 @@ jest.mock('../StakingAmountInput', () => ({
     holdsLook?: boolean;
     tokenSelectorTriggerProps?: { disabled?: boolean; onPress?: () => void };
     balanceProps?: { value?: string; loading?: boolean; onPress?: () => void };
+    inAppKeypad?: boolean;
+    onKeypadFocusChange?: (focused: boolean) => void;
   }) => {
     mockAmountInputChange.current = onChange;
     return (
@@ -637,8 +665,11 @@ jest.mock('../StakingAmountInput', () => ({
           disabled={disabled}
           data-holds-look={holdsLook ? 'true' : undefined}
           data-balance={balanceProps?.loading ? 'loading' : balanceProps?.value}
+          data-in-app-keypad={inAppKeypad}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onFocus={() => onKeypadFocusChange?.(true)}
+          onBlur={() => onKeypadFocusChange?.(false)}
         />
         {balanceProps?.onPress ? (
           <button type="button" onClick={balanceProps.onPress}>
@@ -1387,12 +1418,17 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it.each(['web', 'native'] as const)(
-    'requires an explicit deposit after retrying a failed automatic amount check on %s',
-    async (platform) => {
+  it.each([
+    { platform: 'web', provider: 'etherfi', code: 1 },
+    { platform: 'web', provider: 'morpho', code: 70_006 },
+    { platform: 'web', provider: 'spark', code: 70_006 },
+    { platform: 'native', provider: 'etherfi', code: 1 },
+  ])(
+    'requires an explicit deposit after retrying a failed automatic amount check on $platform (code $code)',
+    async ({ platform, provider, code }) => {
       platformEnv.isNative = platform === 'native';
       mockCheck.mockResolvedValueOnce({
-        code: 1,
+        code,
         message: 'validation failed',
         data: {},
       });
@@ -1402,6 +1438,7 @@ describe('EtherFi USDT approval reset', () => {
       const screen = render(
         <StakeTaskHarness
           {...props}
+          providerName={provider}
           initialAmount="2"
           currentAllowance="5"
           autoSubmitKey={1}
@@ -1413,6 +1450,11 @@ describe('EtherFi USDT approval reset', () => {
         name: 'global.retry',
       });
       await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      expect(mockCheck).toHaveBeenCalledWith(
+        expect.objectContaining({ provider, symbol: 'USDT', amount: '2' }),
+      );
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
       fireEvent.click(retry);
       await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
       const deposit = screen.getByRole('button', { name: 'earn.deposit' });
@@ -4536,7 +4578,9 @@ describe('EtherFi USDT approval reset', () => {
     expect(second.queryAllByTestId('skeleton')).toHaveLength(0);
   });
 
-  it('starts a fresh EtherFi form after cancelling and unmounting', async () => {
+  function getWrapProps(
+    providerName = 'etherfi',
+  ): ComponentProps<typeof UniversalStake> {
     const nativeToken = {
       ...token,
       uniqueKey: 'eth',
@@ -4556,11 +4600,24 @@ describe('EtherFi USDT approval reset', () => {
       isNative: false,
     };
     if (!props.tokenInfo) throw new OneKeyLocalError('Missing token info');
-    const wrapProps: ComponentProps<typeof UniversalStake> = {
+    return {
       ...props,
+      providerName,
+      preparationPolicy:
+        providerName === props.providerName
+          ? props.preparationPolicy
+          : undefined,
       decimals: 18,
       tokenSymbol: 'ETH',
-      tokenInfo: { ...props.tokenInfo, token: nativeToken },
+      tokenInfo: {
+        ...props.tokenInfo,
+        provider: providerName,
+        token: nativeToken,
+      },
+      protocolInfo: props.protocolInfo && {
+        ...props.protocolInfo,
+        provider: providerName,
+      },
       approveType: undefined,
       approveTarget: { ...props.approveTarget, token: nativeToken },
       postWrapApproveTarget: {
@@ -4569,6 +4626,52 @@ describe('EtherFi USDT approval reset', () => {
       },
       stakeType: 'wrap',
     };
+  }
+
+  it.each(['0', '5'])(
+    'names the active Native step after wrapping ETH with WETH allowance %s',
+    async (allowance) => {
+      mockAllowance.mockResolvedValue({ allowanceParsed: allowance });
+      mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
+      const view = render(<RetainedStakeHarness {...getWrapProps('native')} />);
+      fireEvent.change(view.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      const wrap = await view.findByRole('button', {
+        name: 'Limit.native_token_no_sell_wrap',
+      });
+      await waitFor(() => expect(wrap.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(wrap);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await submitConfirmation(0, 'wrap-tx');
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+
+      const checkStep = (id: string, label: string) => {
+        expect(mockStakeTaskProgress).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            steps: expect.arrayContaining([
+              expect.objectContaining({ id: 'wrap', status: 'completed' }),
+              expect.objectContaining({ id, label, status: 'current' }),
+            ]),
+          }),
+        );
+        const button = view.getByRole('button', { name: label });
+        expect(button.hasAttribute('disabled')).toBe(true);
+        expect(button.getAttribute('data-loading')).toBe('true');
+      };
+      if (allowance === '0') {
+        checkStep('approve', 'global.approve');
+        mockAllowance.mockResolvedValue({ allowanceParsed: '2' });
+        await submitConfirmation(1, 'approval-tx');
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(3));
+      }
+      checkStep('deposit', 'earn.deposit');
+      await act(async () => mockNavigate.mock.calls.at(-1)?.[0].onCancel?.());
+    },
+  );
+
+  it('starts a fresh EtherFi form after cancelling and unmounting', async () => {
+    const wrapProps = getWrapProps();
     mockAllowance.mockResolvedValue({ allowanceParsed: '0' });
     mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
     const first = render(<RetainedStakeHarness {...wrapProps} />);
@@ -7592,44 +7695,57 @@ describe('EtherFi USDT approval reset', () => {
     }
   });
 
-  it("gives Receive the window's second button beside Buy (12-10)", () => {
-    const runWay = jest.fn(async (_key: string) => undefined);
-    mockWaysState.run.mockClear();
-    Object.assign(mockWaysState, {
-      visible: true,
-      active: true,
-      purpose: 'balance',
-      button: { label: 'Buy USDT' },
-      secondary: { key: 'receive', label: 'Receive USDT' },
-      runWay,
-    });
-    try {
-      const screen = render(
-        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
-      );
-      fireEvent.click(screen.getByRole('button', { name: 'Receive USDT' }));
-      expect(runWay).toHaveBeenCalledWith('receive');
-      expect(mockWaysState.run).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole('button', { name: 'Buy USDT' }));
-      expect(mockWaysState.run).toHaveBeenCalledTimes(1);
-      // No second way: one button
-      mockWaysState.secondary = undefined;
-      screen.rerender(
-        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
-      );
-      expect(screen.queryByRole('button', { name: 'Receive USDT' })).toBeNull();
-    } finally {
+  it.each([
+    { where: 'the window', isInModalContext: true },
+    { where: 'the details page', isInModalContext: false },
+  ])(
+    'gives Receive a second button beside Buy in $where (12-10, OK-68939)',
+    ({ isInModalContext }) => {
+      const runWay = jest.fn(async (_key: string) => undefined);
       mockWaysState.run.mockClear();
       Object.assign(mockWaysState, {
-        visible: false,
-        active: false,
-        purpose: 'fee',
-        button: undefined,
-        secondary: undefined,
-        runWay: undefined,
+        visible: true,
+        active: true,
+        purpose: 'balance',
+        button: { label: 'Buy USDT' },
+        secondary: { key: 'receive', label: 'Receive USDT' },
+        runWay,
       });
-    }
-  });
+      const draw = () => (
+        <UniversalStake
+          {...props}
+          currentAllowance="10"
+          isInModalContext={isInModalContext}
+        />
+      );
+      try {
+        const screen = render(draw());
+        // Both footers pair Buy and Receive
+        expect(mockWaysParams.pairOutsideWays).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: 'Receive USDT' }));
+        expect(runWay).toHaveBeenCalledWith('receive');
+        expect(mockWaysState.run).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'Buy USDT' }));
+        expect(mockWaysState.run).toHaveBeenCalledTimes(1);
+        // No second way: one button
+        mockWaysState.secondary = undefined;
+        screen.rerender(draw());
+        expect(
+          screen.queryByRole('button', { name: 'Receive USDT' }),
+        ).toBeNull();
+      } finally {
+        mockWaysState.run.mockClear();
+        Object.assign(mockWaysState, {
+          visible: false,
+          active: false,
+          purpose: 'fee',
+          button: undefined,
+          secondary: undefined,
+          runWay: undefined,
+        });
+      }
+    },
+  );
 
   // The phone design gets the same row (P499, P483) once its panel phase is
   // active; while the phase is off, native keeps TradeOrBuy instead
@@ -7674,9 +7790,35 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  // P491: the keyboard covers Details; the year's result stays in view over
-  // the lifted button
-  it("folds the phone panel's Details away while the keyboard shows", () => {
+  // OK-70031: up from the start, the keypad would hold the steps and the
+  // button under it
+  it('opens with the in-app keypad down, over the button only for the amount', () => {
+    const initialNative = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      const screen = render(
+        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
+      );
+      const amount = screen.getByLabelText('amount');
+      const cover = screen.getByTestId('keypad-cover');
+      expect(amount.dataset.inAppKeypad).toBe('true');
+      expect(cover.dataset.raised).toBe('false');
+      fireEvent.focus(amount);
+      expect(cover.dataset.raised).toBe('true');
+      // An amount leaves the button where it was, under the keypad
+      const button = within(cover).getByRole('button');
+      fireEvent.change(amount, { target: { value: '1' } });
+      expect(within(cover).getByRole('button')).toBe(button);
+      expect(cover.dataset.raised).toBe('true');
+      fireEvent.blur(amount);
+      expect(cover.dataset.raised).toBe('false');
+    } finally {
+      platformEnv.isNative = initialNative;
+    }
+  });
+
+  // P491: Details gives way to the keyboard, so the year's result stays in view
+  it("folds the phone panel's Details away while the keyboard or the in-app keypad shows", () => {
     const initialNative = platformEnv.isNative;
     platformEnv.isNative = true;
     mockEarnPhoneSheet = true;
@@ -7688,6 +7830,13 @@ describe('EtherFi USDT approval reset', () => {
       );
       const screen = render(draw());
       expect(screen.getByTestId('summary-part-result')).toBeTruthy();
+      expect(screen.getByTestId('summary-part-details')).toBeTruthy();
+      // OK-70031: Android reports no keyboard for the in-app keypad
+      const amount = screen.getByLabelText('amount');
+      fireEvent.focus(amount);
+      expect(screen.getByTestId('summary-part-result')).toBeTruthy();
+      expect(screen.queryByTestId('summary-part-details')).toBeNull();
+      fireEvent.blur(amount);
       expect(screen.getByTestId('summary-part-details')).toBeTruthy();
       mockKeyboardShown = true;
       screen.rerender(draw());

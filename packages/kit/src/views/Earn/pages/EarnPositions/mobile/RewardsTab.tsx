@@ -214,7 +214,7 @@ function BasicRewardsTab({
   } else if (groups.length === 0 && isUnavailable) {
     content = null;
   } else if (groups.length === 0) {
-    // The list's shape stays (dev-doc §3.8): Paid with nothing in it (P156)
+    // Paid with nothing in it (P156)
     content = <PortfolioListEmpty title={emptyTitle} />;
   } else {
     content = <RewardsLedgerList groups={groups} expansion={expansion} />;
@@ -230,17 +230,22 @@ function BasicRewardsTab({
           </Stack>
         ) : null}
       </YStack>
+      {/* In line with the stage pills above them */}
       {isLedgerUnavailable ? (
-        <EarnAccountMarketsError
-          onRetry={onRetryLedger}
-          testID="earn-rewards-retry"
-        />
+        <Stack px="$5">
+          <EarnAccountMarketsError
+            onRetry={onRetryLedger}
+            testID="earn-rewards-retry"
+          />
+        </Stack>
       ) : null}
       {saysPositionsFailed && onRetryPositions ? (
-        <EarnAccountMarketsError
-          onRetry={onRetryPositions}
-          testID="earn-rewards-positions-retry"
-        />
+        <Stack px="$5">
+          <EarnAccountMarketsError
+            onRetry={onRetryPositions}
+            testID="earn-rewards-positions-retry"
+          />
+        </Stack>
       ) : null}
       {content}
       {isLoadingMore ? (

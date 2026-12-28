@@ -46,6 +46,15 @@ const BtcRewardSuccess = LazyLoadPage(
 const BtcRewardDetail = LazyLoadPage(
   () => import('../../Redemption/pages/BtcReward/BtcRewardDetail'),
 );
+const PrizeClaim = LazyLoadPage(
+  () => import('../../Redemption/pages/PrizeClaim/PrizeClaim'),
+);
+const PrizeClaimSuccess = LazyLoadPage(
+  () => import('../../Redemption/pages/PrizeClaim/PrizeClaimSuccess'),
+);
+const PrizeClaimDetail = LazyLoadPage(
+  () => import('../../Redemption/pages/PrizeClaim/PrizeClaimDetail'),
+);
 
 export const ReferFriendsRouter: IModalFlowNavigatorConfig<
   EModalReferFriendsRoutes,
@@ -130,5 +139,17 @@ export const ReferFriendsRouter: IModalFlowNavigatorConfig<
   {
     name: EModalReferFriendsRoutes.BtcRewardDetail,
     component: BtcRewardDetail,
+  },
+  {
+    name: EModalReferFriendsRoutes.PrizeClaim,
+    component: PrizeClaim,
+  },
+  {
+    name: EModalReferFriendsRoutes.PrizeClaimSuccess,
+    component: PrizeClaimSuccess,
+  },
+  {
+    name: EModalReferFriendsRoutes.PrizeClaimDetail,
+    component: PrizeClaimDetail,
   },
 ];

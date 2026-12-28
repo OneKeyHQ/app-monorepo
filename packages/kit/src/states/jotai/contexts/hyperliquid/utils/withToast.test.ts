@@ -31,7 +31,9 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 import { waitFor } from '@testing-library/react-native';
 
 import { Toast } from '@onekeyhq/components';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { OneKeyLocalError, UserCancel } from '@onekeyhq/shared/src/errors';
+import { ThirdPartyUserRejected } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { hyperLiquidErrorResolver } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 
@@ -46,6 +48,54 @@ describe('withToast', () => {
     hyperLiquidErrorResolver.updateLocales(undefined);
     toastErrorSpy.mockClear();
     jest.clearAllTimers();
+  });
+
+  it.each([
+    [UserCancel, false],
+    [UserCancel, true],
+    [ThirdPartyUserRejected, false],
+    [ThirdPartyUserRejected, true],
+  ] as const)(
+    'closes TP/SL loading without another toast on %p (RPC=%s)',
+    async (Cancellation, rpc) => {
+      jest.useFakeTimers();
+      try {
+        const close = jest.fn();
+        const settle = jest.fn();
+        jest.mocked(Toast.loading).mockReturnValueOnce({ close, settle });
+        const operation = Promise.withResolvers<void>();
+        const cancel = new Cancellation();
+        const error = rpc ? toPlainErrorObject(cancel) : cancel;
+        const result = withToast({
+          actionType: EActionType.SET_POSITION_TPSL,
+          asyncFn: () => operation.promise,
+        });
+        await jest.advanceTimersByTimeAsync(350);
+        operation.reject(error);
+        await expect(result).rejects.toBe(error);
+        await jest.advanceTimersByTimeAsync(350);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(settle).not.toHaveBeenCalled();
+        expect(toastErrorSpy).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('still shows an unrelated failure with the same numeric code', async () => {
+    const error = Object.assign(new Error('Request failed'), { code: 803 });
+    await expect(
+      withToast({
+        actionType: EActionType.SET_POSITION_TPSL,
+        asyncFn: async () => {
+          throw error;
+        },
+      }),
+    ).rejects.toBe(error);
+    await waitFor(() =>
+      expect(toastErrorSpy).toHaveBeenCalledWith({ title: error.message }),
+    );
   });
 
   it('localizes the trading-not-enabled guard message', () => {
@@ -126,6 +176,44 @@ describe('withToast', () => {
           { showAtFront: true },
         );
         success.mockRestore();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it.each([EActionType.SET_ACCOUNT_MODE, EActionType.WITHDRAW])(
+    'settles a wallet error once without a second automatic toast for %s',
+    async (actionType) => {
+      jest.useFakeTimers();
+      try {
+        const settle = jest.fn(() => true);
+        jest
+          .mocked(Toast.loading)
+          .mockReturnValueOnce({ close: jest.fn(), settle });
+        const operation = Promise.withResolvers<void>();
+        const error = {
+          code: 117,
+          message: 'Wallet disconnected',
+          autoToast: true,
+        };
+        const result = withToast({
+          actionType,
+          asyncFn: () => operation.promise,
+          args: ['10'],
+        });
+        await jest.advanceTimersByTimeAsync(300);
+        operation.reject(error);
+        await expect(result).rejects.toBe(error);
+        expect(error.autoToast).toBe(false);
+        await jest.advanceTimersByTimeAsync(301);
+        expect(settle).toHaveBeenCalledTimes(1);
+        expect(settle).toHaveBeenCalledWith(
+          'error',
+          { title: error.message },
+          { showAtFront: true },
+        );
+        expect(Toast.error).not.toHaveBeenCalled();
       } finally {
         jest.useRealTimers();
       }

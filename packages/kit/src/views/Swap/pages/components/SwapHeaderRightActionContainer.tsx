@@ -4,7 +4,12 @@ import type { ReactNode } from 'react';
 import BigNumber from 'bignumber.js';
 import { debounce } from 'lodash';
 import { useIntl } from 'react-intl';
-import { Platform, StyleSheet, useWindowDimensions } from 'react-native';
+import {
+  Dimensions,
+  Platform,
+  StyleSheet,
+  useWindowDimensions,
+} from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -100,6 +105,7 @@ import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalD
 import { useSwapMarketDetailToken } from '../../hooks/useSwapMarketDetailToken';
 import { useSwapSlippagePercentageModeInfo } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
+import { getSwapKLineDialogLayout } from '../../utils/swapKLineDialogLayout';
 import {
   filterSwapMarketHistoryItems,
   getSwapLimitOpenOrderCount,
@@ -755,6 +761,7 @@ const SwapKLineHeaderButton = ({
     dismissKeyboard();
     if (showKLineAsDialog) {
       void kLineDialogRef.current?.close();
+      const layout = getSwapKLineDialogLayout(Dimensions.get('window'));
       let dialog: ReturnType<typeof Dialog.show> | null = null;
       dialog = Dialog.show({
         testID: SwapTestIDs.kLineModal,
@@ -762,7 +769,11 @@ const SwapKLineHeaderButton = ({
           id: ETranslations.market_chart,
         }),
         disableDrag: true,
-        estimatedContentHeight: 460,
+        nativeCentered: Boolean(layout),
+        floatingPanelProps: layout
+          ? { width: layout.cardWidth, maxWidth: '95%' }
+          : undefined,
+        estimatedContentHeight: layout?.contentHeight ?? 460,
         contentContainerProps: {
           px: '$0',
           pb: '$0',
@@ -1130,7 +1141,6 @@ const SwapHeaderRightActionContainer = ({
   hideKLine,
   marketPresetSettings,
   routeSwapType,
-  onHistoryPress,
 }: {
   storeName?: EJotaiContextStoreNames;
   pageType?: EPageType;
@@ -1140,7 +1150,6 @@ const SwapHeaderRightActionContainer = ({
   hideKLine?: boolean;
   marketPresetSettings?: IMarketPresetSettingsState;
   routeSwapType?: ESwapTabSwitchType;
-  onHistoryPress?: () => void;
 }) => {
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
@@ -1223,10 +1232,6 @@ const SwapHeaderRightActionContainer = ({
     swapActivityHubActionPlacement === 'settings';
   const onOpenHistoryListModal = useCallback(() => {
     dismissKeyboard();
-    if (onHistoryPress) {
-      onHistoryPress();
-      return;
-    }
     navigation.pushModal(EModalRoutes.SwapModal, {
       screen: EModalSwapRoutes.SwapHistoryList,
       params: {
@@ -1235,13 +1240,7 @@ const SwapHeaderRightActionContainer = ({
         onTradeAgain,
       },
     });
-  }, [
-    historyProtocolType,
-    navigation,
-    onHistoryPress,
-    onTradeAgain,
-    swapStoreName,
-  ]);
+  }, [historyProtocolType, navigation, onTradeAgain, swapStoreName]);
 
   const showKLineButton =
     !hideKLine &&

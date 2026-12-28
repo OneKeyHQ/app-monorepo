@@ -8,6 +8,7 @@ import type {
   ITradingViewNativeReferenceLineComponent,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { getPerpLiquidationMapBucketGroups } from '../utils/perpLiquidationMap';
 
@@ -18,39 +19,34 @@ import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 import type { IHydromancerLiquidationMap } from '../utils/perpLiquidationMap';
 
 let mockThemeName: 'light' | 'dark' = 'light';
-let mockDevModeEnabled = true;
-// The developer setting that offers the map.
-let mockIsMapDevSettingOn: boolean | undefined = true;
+// Off for everyone but developers.
+const DEV_MODE_OFF = { enabled: false };
+let mockDevSettings: { enabled: boolean; settings?: object } = DEV_MODE_OFF;
 let mockShowLiquidationMap: boolean | undefined;
 let mockSettings: IPerpsLiquidationMapSettings | undefined;
-let mockPublishableKey: string | undefined;
-let mockIsLiveDataSupported = true;
+let mockEndpoint = 'https://utility.onekey-test.test';
 let mockLive: IPerpLiquidationMapLiveData = { status: 'idle' };
 const mockLiveParams = jest.fn();
+const mockFetchCandles = jest.fn();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
-  getDevSettingsPerpsLiquidationMapEnabled: (devSettings: {
-    enabled: boolean;
-    settings?: { enablePerpsLiquidationMap?: boolean };
-  }) =>
-    devSettings.enabled &&
-    devSettings.settings?.enablePerpsLiquidationMap === true,
-  useDevSettingsPersistAtom: () => [
-    {
-      enabled: mockDevModeEnabled,
-      settings: { enablePerpsLiquidationMap: mockIsMapDevSettingOn },
-    },
-  ],
+  ...jest.requireActual<object>(
+    '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings',
+  ),
+  useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [
     {
-      liquidationMapPublishableKey: mockPublishableKey,
       liquidationMapSettings: mockSettings,
       showLiquidationMap: mockShowLiquidationMap,
     },
   ],
+}));
+
+jest.mock('../utils/fetchPerpOiHistory', () => ({
+  getPerpOiSource: () => ({ endpoint: mockEndpoint, cacheScope: 'prod' }),
 }));
 
 jest.mock('./usePerpLiquidationMapLiveData', () => ({
@@ -60,17 +56,20 @@ jest.mock('./usePerpLiquidationMapLiveData', () => ({
   },
 }));
 
-jest.mock('../utils/perpLiquidationMapClient', () => ({
-  getPerpLiquidationMapLiveKey: (key: string | undefined) =>
-    mockIsLiveDataSupported ? key : undefined,
-}));
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway',
+  () => ({
+    tradingViewNativeHyperliquidGateway: {
+      fetchCandles: (params: unknown) => mockFetchCandles(params) as unknown,
+    },
+  }),
+);
 
 jest.mock('@onekeyhq/components', () => ({
   useThemeName: () => mockThemeName,
-  useTheme: () => ({ text: { val: '#111111' } }),
+  useTheme: () => ({ text: { val: '#111111' }, textSubdued: { val: '#777' } }),
 }));
 
-// Labels read their copy from the English catalog.
 jest.mock('react-intl', () => {
   const actual: typeof import('react-intl') = jest.requireActual('react-intl');
   const intl = actual.createIntl({
@@ -102,27 +101,66 @@ const BTC: IPerpsChartInstrument = { mode: 'perp', coin: 'BTC' };
 const ETH: IPerpsChartInstrument = { mode: 'perp', coin: 'ETH' };
 const SPOT: IPerpsChartInstrument = { mode: 'spot', coin: '@107' };
 const SNAPSHOT_INTERVAL_MS = 12 * 60 * 1000;
-// Two minutes into a snapshot.
 const NOW = Date.UTC(2026, 11, 1, 6, 50);
-// The ways the map stops being offered and is offered again.
-const AWAY_AND_BACK = [
-  {
-    away: 'its developer setting went off',
-    leave: () => {
-      mockIsMapDevSettingOn = false;
-      return BTC;
+const MARK = 60_000;
+
+const side = (levels: number[], notional: string[]) => ({
+  k: levels,
+  t0: notional,
+  count: levels.map(() => 3),
+  iso: levels.map(() => '0'),
+  max: notional,
+});
+
+function makeMap(
+  market: string,
+  revision: string,
+  longNotional: string[] = ['1000', '2000'],
+  markPrice = MARK,
+): IHydromancerLiquidationMap {
+  // Levels around 60,000 on 0.05% grid: 1.0005 ** 22_011 ≈ 59,989
+  return {
+    market,
+    revision,
+    grid: { levelWidth: '0.0005', groupSizes: [1, 2, 5, 10] },
+    szDecimals: 5,
+    collateral: 'USDC',
+    markAtSnapshot: String(markPrice),
+    tiers: ['0'],
+    groups: {
+      '1': {
+        long: side([22_009, 22_010], longNotional),
+        short: side([22_013, 22_014], ['3000', '4000']),
+      },
+      '2': {
+        long: side([22_008], ['3000']),
+        short: side([22_014], ['7000']),
+      },
+      '5': {
+        long: side([22_005], ['3000']),
+        short: side([22_015], ['7000']),
+      },
+      '10': {
+        long: side([22_000], ['3000']),
+        short: side([22_020], ['7000']),
+      },
     },
-    back: () => {
-      mockIsMapDevSettingOn = true;
-      return BTC;
-    },
-  },
-  {
-    away: 'the chart showed a spot market',
-    leave: () => SPOT,
-    back: () => BTC,
-  },
-];
+  };
+}
+
+const SNAPSHOT = {
+  snapshotId: 'snapshot-1',
+  asOf: NOW - 2 * 60_000,
+  nextAtEstimate: NOW - 2 * 60_000 + SNAPSHOT_INTERVAL_MS,
+};
+const MAP = makeMap('BTC', 'revision-1');
+const PREVIOUS_MAP = makeMap('BTC', 'revision-0', ['500', '2000']);
+const READY: IPerpLiquidationMapLiveData = {
+  status: 'ready',
+  coin: 'BTC',
+  snapshot: SNAPSHOT,
+  map: MAP,
+};
 
 function renderMap(target?: IPerpsChartInstrument) {
   return renderHook(
@@ -150,48 +188,31 @@ function findWhatIfLine(
   );
 }
 
-function reportPrice(result: IRenderedMap, price: number) {
+function reportPrice(
+  result: IRenderedMap,
+  price: number,
+  source: 'history' | 'realtime' = 'realtime',
+) {
   act(() => {
     result.current.onPriceUpdate?.({
       price,
       receivedAt: Date.now(),
-      source: 'realtime',
+      source,
       timestamp: Date.now(),
     });
   });
 }
 
-// Longs end right below the price the map was taken at, shorts start right
-// above it.
-function expectMapAround(result: IRenderedMap, price: number) {
-  expect(result.current.chartComponents).toHaveLength(1);
-  const buckets =
-    findMap(result.current.chartComponents)?.props.groups[0]?.buckets ?? [];
-  const highestLong = Math.max(
-    ...buckets.flatMap((bucket) =>
-      bucket.side === 'long' ? [bucket.priceHigh] : [],
-    ),
-  );
-  const lowestShort = Math.min(
-    ...buckets.flatMap((bucket) =>
-      bucket.side === 'short' ? [bucket.priceLow] : [],
-    ),
-  );
-  expect(highestLong).toBeLessThanOrEqual(price);
-  expect(highestLong).toBeGreaterThan(price * 0.99);
-  expect(lowestShort).toBeGreaterThanOrEqual(price);
-  expect(lowestShort).toBeLessThan(price * 1.01);
-}
-
 beforeEach(() => {
-  mockDevModeEnabled = true;
-  mockIsMapDevSettingOn = true;
+  mockThemeName = 'light';
+  mockDevSettings = DEV_MODE_OFF;
   mockShowLiquidationMap = true;
   mockSettings = undefined;
-  mockPublishableKey = undefined;
-  mockIsLiveDataSupported = true;
+  mockEndpoint = 'https://utility.onekey-test.test';
   mockLive = { status: 'idle' };
   mockLiveParams.mockClear();
+  // Never answers.
+  mockFetchCandles.mockReset().mockReturnValue(new Promise(() => undefined));
   jest.useFakeTimers();
   jest.setSystemTime(NOW);
 });
@@ -201,151 +222,171 @@ afterEach(() => {
 });
 
 describe('usePerpsNativeChartLiquidationMap', () => {
-  it('draws nothing outside dev mode, even when switched on', () => {
-    mockDevModeEnabled = false;
-    const { result } = renderMap(BTC);
-
-    expect(result.current.onPriceUpdate).toBeUndefined();
-    expect(result.current.chartComponents).toEqual([]);
-    expect(result.current.card.groups).toEqual([]);
-  });
-
-  it('draws nothing in dev mode until its developer setting is on', () => {
-    // Switched on in the chart settings, with its what-if line.
-    mockIsMapDevSettingOn = undefined;
-    mockSettings = { whatIf: true };
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
-    act(() => {
-      jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
-    });
-
-    expect(result.current.onPriceUpdate).toBeUndefined();
-    expect(result.current.chartComponents).toEqual([]);
-    expect(result.current.card.groups).toEqual([]);
-    expect(result.current.card.snapshot).toBeUndefined();
-    expect(result.current.whatIfLineId).toBeUndefined();
-  });
-
-  it('shows the map the chart settings switched on once its developer setting is turned on', () => {
-    mockIsMapDevSettingOn = false;
-    const { result, rerender } = renderMap(BTC);
-    expect(result.current.chartComponents).toEqual([]);
-
-    mockIsMapDevSettingOn = true;
-    rerender(BTC);
-    reportPrice(result, 60_000);
-
-    expectMapAround(result, 60_000);
-  });
-
-  it('draws nothing in the spot market', () => {
-    const { result } = renderMap(SPOT);
-
-    expect(result.current.onPriceUpdate).toBeUndefined();
-    expect(result.current.chartComponents).toEqual([]);
-  });
-
-  it('is off until switched on', () => {
+  it.each([
+    ['dev mode off', DEV_MODE_OFF],
+    ['dev mode on', { enabled: true, settings: {} }],
+    // What an install saved under the developer setting that offered the map.
+    [
+      'the former developer setting saved as on',
+      { enabled: true, settings: { enablePerpsLiquidationMap: true } },
+    ],
+    [
+      'the former developer setting saved as off',
+      { enabled: true, settings: { enablePerpsLiquidationMap: false } },
+    ],
+  ])('follows only the switch in the chart settings: %s', (_, devSettings) => {
+    mockDevSettings = devSettings;
     mockShowLiquidationMap = undefined;
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
-
-    expect(result.current.chartComponents).toEqual([]);
-  });
-
-  it('shows at once when switched on, without waiting for a new price', () => {
-    mockShowLiquidationMap = false;
+    mockLive = READY;
     const { result, rerender } = renderMap(BTC);
-    reportPrice(result, 59_000);
-    reportPrice(result, 60_000);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: false }),
+    );
+    expect(result.current.chartComponents).toEqual([]);
 
     mockShowLiquidationMap = true;
     rerender(BTC);
-
-    expectMapAround(result, 60_000);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: true }),
+    );
+    expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
+      getPerpLiquidationMapBucketGroups(MAP),
+    );
   });
 
-  it('shows with the first price when switched on before there was one', () => {
-    const { result } = renderMap();
-    expect(result.current.chartComponents).toEqual([]);
-
-    for (const price of [NaN, 0, -1]) reportPrice(result, price);
-    expect(result.current.chartComponents).toEqual([]);
-
-    reportPrice(result, 60_000);
-    expectMapAround(result, 60_000);
-  });
-
-  it('follows the coin of the chart', () => {
+  it('stays off while showLiquidationMap is off and shows once enabled', () => {
+    mockShowLiquidationMap = false;
+    mockLive = READY;
     const { result, rerender } = renderMap(BTC);
-    reportPrice(result, 60_000);
-
-    // Never the map of one coin on the chart of another.
-    rerender(ETH);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: false }),
+    );
     expect(result.current.chartComponents).toEqual([]);
 
-    reportPrice(result, 1700);
-    expectMapAround(result, 1700);
+    mockShowLiquidationMap = true;
+    rerender(BTC);
+    expect(mockLiveParams).toHaveBeenLastCalledWith({
+      coin: 'BTC',
+      endpoint: mockEndpoint,
+      isEnabled: true,
+      isVisible: true,
+      withPrevious: false,
+    });
+    expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
+      getPerpLiquidationMapBucketGroups(MAP),
+    );
+  });
+
+  it('draws nothing in the spot market', () => {
+    mockLive = READY;
+    const { result } = renderMap(SPOT);
+
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: false }),
+    );
+    expect(result.current.onPriceUpdate).toBeUndefined();
+    expect(result.current.chartComponents).toEqual([]);
+  });
+
+  it('follows the coin and Utility endpoint of the chart', () => {
+    mockLive = READY;
+    const { result, rerender } = renderMap(BTC);
+    expect(findMap(result.current.chartComponents)?.id).toBe(
+      'perp-liquidation-map-BTC',
+    );
+
+    mockEndpoint = 'http://127.0.0.1:9010';
+    mockLive = {
+      status: 'ready',
+      coin: 'ETH',
+      snapshot: SNAPSHOT,
+      map: makeMap('ETH', 'revision-eth'),
+    };
+    rerender(ETH);
+    expect(mockLiveParams).toHaveBeenLastCalledWith({
+      coin: 'ETH',
+      endpoint: 'http://127.0.0.1:9010',
+      isEnabled: true,
+      isVisible: true,
+      withPrevious: false,
+    });
     expect(findMap(result.current.chartComponents)?.id).toBe(
       'perp-liquidation-map-ETH',
     );
   });
 
-  it('keeps a snapshot on its price until the next one is due', () => {
+  it.each([
+    ['loading', { status: 'loading', coin: 'BTC' }],
+    ['error', { status: 'error', errorReason: 'network', coin: 'BTC' }],
+    ['noMarket', { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT }],
+    ['another coin', { ...READY, coin: 'ETH' }],
+  ] as const)('never draws mock data when backend is %s', (_, live) => {
+    mockLive = live;
     const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
-    const { groups, snapshot } = result.current.card;
-    expect(snapshot?.nextAtEstimate).toBeGreaterThan(Date.now());
+    reportPrice(result, MARK);
 
-    reportPrice(result, 57_000);
-    act(() => {
-      jest.advanceTimersByTime(60_000);
-    });
-    expect(result.current.card.groups).toBe(groups);
-
-    act(() => {
-      jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
-    });
-    expect(result.current.card.snapshot?.snapshotId).not.toBe(
-      snapshot?.snapshotId,
-    );
-    expectMapAround(result, 57_000);
+    const map = findMap(result.current.chartComponents);
+    expect(map?.props.groups ?? []).toEqual([]);
+    expect(result.current.card.groups).toEqual([]);
+    expect(result.current.card.snapshot).toBeUndefined();
   });
 
-  // No price reaches the map while it is not offered, and the chart does not
-  // repeat its price when it is offered again.
-  it.each(AWAY_AND_BACK)(
-    'starts over with the next price when offered again after $away',
-    ({ leave, back }) => {
-      const { result, rerender } = renderMap(BTC);
-      const tradedPriceRange = () =>
-        findMap(result.current.chartComponents)?.props.tradedPriceRange;
-      reportPrice(result, 60_000);
-      reportPrice(result, 59_400);
-      expect(tradedPriceRange()).toEqual({ high: 60_000, low: 59_400 });
+  it.each<IPerpLiquidationMapLiveData>([
+    { status: 'error', errorReason: 'network', coin: 'BTC' },
+    { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT },
+    { ...READY, map: { ...MAP, groups: {} } },
+  ])('says a read without a map has no data ($status)', (live) => {
+    mockSettings = { whatIf: true };
+    mockLive = { status: 'loading', coin: 'BTC' };
+    const { result, rerender } = renderMap(BTC);
+    expect(result.current.chartComponents).toEqual([]);
+    // The strip of a rail is there before the map, so the candles do not move.
+    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    rerender(BTC);
+    const strip = { emptyNote: undefined, groups: [], layout: 'rail' };
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
 
-      // Back within the snapshot: measured from the next price only.
-      rerender(leave());
-      expect(result.current.onPriceUpdate).toBeUndefined();
-      rerender(back());
-      expect(result.current.chartComponents).toEqual([]);
-      reportPrice(result, 63_000);
-      expectMapAround(result, 63_000);
-      reportPrice(result, 63_100);
-      expect(tradedPriceRange()).toEqual({ high: 63_100, low: 63_000 });
+    mockLive = live;
+    rerender(BTC);
+    expect(result.current.chartComponents).toHaveLength(1);
+    expect(findMap(result.current.chartComponents)?.props).toMatchObject({
+      emptyNote: { color: '#777', text: 'No liquidation data available' },
+      groups: [],
+      layout: live.status === 'noMarket' ? undefined : 'rail',
+      side: 'left',
+    });
 
-      // Back after the next snapshot was due.
-      rerender(leave());
-      act(() => {
-        jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
-      });
-      rerender(back());
-      expect(result.current.chartComponents).toEqual([]);
-      reportPrice(result, 66_000);
-      expectMapAround(result, 66_000);
-    },
-  );
+    // Another market waits for an answer of its own.
+    rerender(ETH);
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
+    mockShowLiquidationMap = false;
+    rerender(BTC);
+    expect(result.current.chartComponents).toEqual([]);
+
+    mockShowLiquidationMap = true;
+    mockLive = READY;
+    rerender(BTC);
+    const drawn = findMap(result.current.chartComponents)?.props;
+    expect(drawn?.groups).toEqual(getPerpLiquidationMapBucketGroups(MAP));
+    expect(drawn?.emptyNote?.text).toBe('No liquidation levels in view');
+  });
+
+  it('asks for the previous snapshot only when change marks are on', () => {
+    mockLive = { ...READY, previousMap: PREVIOUS_MAP };
+    const { result, rerender } = renderMap(BTC);
+    const buckets = () =>
+      findMap(result.current.chartComponents)?.props.groups[0]?.buckets ?? [];
+    expect(buckets()[0]?.previousNotionalUsd).toBeUndefined();
+
+    mockSettings = { changes: true };
+    rerender(BTC);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ withPrevious: true }),
+    );
+    expect(buckets().map((bucket) => bucket.previousNotionalUsd)).toEqual([
+      500, 2000, 3000, 4000,
+    ]);
+  });
 
   it('hands the hovered range to the card', () => {
     const { result } = renderMap(BTC);
@@ -357,9 +398,9 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(setHover).toHaveBeenCalledWith(null);
   });
 
-  it('draws the cumulative area by default when enabled', () => {
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
+  it('draws the cumulative area by default and follows saved settings & theme', () => {
+    mockLive = READY;
+    const { result, rerender } = renderMap(BTC);
 
     expect(findMap(result.current.chartComponents)?.props).toMatchObject({
       backgroundColor: '#ffffff',
@@ -375,20 +416,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       whatIf: undefined,
     });
     expect(result.current.card.isEnabled).toBe(true);
-  });
 
-  it('respects a saved cumulative line style', () => {
-    mockSettings = { cumulativeStyle: 'line' };
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
-    expect(
-      findMap(result.current.chartComponents)?.props.cumulative?.style,
-    ).toBe('line');
-  });
-
-  it('uses the order book depth colors when the area chart changes theme', () => {
-    const { result, rerender } = renderMap(BTC);
-    reportPrice(result, 60_000);
     for (const name of ['light', 'dark', 'light'] as const) {
       mockThemeName = name;
       rerender(BTC);
@@ -399,9 +427,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
         short: colorTokens[name].green.green3,
       });
     }
-  });
 
-  it('follows its settings', () => {
     mockSettings = {
       changes: true,
       cumulative: false,
@@ -411,91 +437,99 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       tooltip: false,
       widthPercent: 40,
     };
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
-
+    mockLive = { ...READY, previousMap: PREVIOUS_MAP };
+    rerender(BTC);
     const map = findMap(result.current.chartComponents);
     expect(map?.props).toMatchObject({
       cumulative: undefined,
       layout: 'rail',
-      longColor: '#ff0000',
       maxWidthRatio: 0.4,
-      shortColor: '#00ff00',
       showChanges: true,
       side: 'left',
     });
-    // 10 grid steps per bar is the fourth grouping: 1, 2, 5, 10.
     expect(map?.props.groupIndex).toBe(3);
     expect(map?.props.groups[3]).toMatchObject({ groupSize: 10 });
-    // Compared with the snapshot before.
-    expect(
-      map?.props.groups[0]?.buckets.every(
-        (bucket) => bucket.previousNotionalUsd !== undefined,
-      ),
-    ).toBe(true);
     expect(result.current.card.isEnabled).toBe(false);
   });
 
-  it('fades what the price went through since the snapshot', () => {
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
+  it('fades what the price went through since the snapshot and keeps range across a spot market', () => {
+    mockLive = READY;
+    const { result, rerender } = renderMap(BTC);
+    reportPrice(result, MARK);
+    reportPrice(result, MARK * 0.99);
+
     expect(
       findMap(result.current.chartComponents)?.props.tradedPriceRange,
-    ).toBeUndefined();
+    ).toEqual({ low: MARK * 0.99, high: MARK });
 
-    reportPrice(result, 59_400);
-    reportPrice(result, 60_300);
-    reportPrice(result, 60_100);
+    mockLive = { status: 'idle' };
+    rerender(SPOT);
+    mockLive = { ...READY };
+    rerender(BTC);
+    reportPrice(result, MARK * 1.002);
 
-    const tradedPriceRange = findMap(result.current.chartComponents)?.props
-      .tradedPriceRange;
-    expect(tradedPriceRange).toEqual({ high: 60_300, low: 59_400 });
-    // The card counts with the same range.
-    expect(result.current.card.tradedPriceRange).toBe(tradedPriceRange);
+    expect(
+      findMap(result.current.chartComponents)?.props.tradedPriceRange,
+    ).toEqual({ low: MARK * 0.99, high: MARK * 1.002 });
   });
 
-  it('leaves what the price went through out of the what-if total', () => {
-    mockSettings = { whatIf: true };
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
-    const title = () =>
-      findWhatIfLine(result.current.chartComponents)?.props.title ?? '';
-    expect(title()).toMatch(/^60,600 \(\+1\.0%\) → \$[\d.]+[KM]? shorts/);
-    expect(title()).not.toContain('→ $0 ');
+  it('counts where the price was when the snapshot arrived', () => {
+    mockLive = { status: 'loading', coin: 'BTC' };
+    const { result, rerender } = renderMap(BTC);
+    reportPrice(result, MARK * 1.003);
+    mockLive = READY;
+    rerender(BTC);
+    reportPrice(result, MARK);
 
-    // Up through the line's price and back: those shorts are gone.
-    reportPrice(result, 61_000);
-    reportPrice(result, 60_000);
-
-    expect(title()).toBe('60,600 (+1.0%) → $0 shorts liquidated · 0 positions');
+    expect(
+      findMap(result.current.chartComponents)?.props.tradedPriceRange,
+    ).toEqual({ low: MARK, high: MARK * 1.003 });
   });
 
-  it('puts a what-if line 1% above the price that the trader can drag', async () => {
+  it('counts a price that came while its snapshot reloaded after a spot market', () => {
+    mockLive = READY;
+    const { result, rerender } = renderMap(BTC);
+    reportPrice(result, MARK);
+    reportPrice(result, MARK * 0.99);
+
+    mockLive = { status: 'idle' };
+    rerender(SPOT);
+    mockLive = { status: 'loading', coin: 'BTC' };
+    rerender(BTC);
+    reportPrice(result, MARK * 1.01);
+    mockLive = { ...READY };
+    rerender(BTC);
+    reportPrice(result, MARK);
+
+    expect(
+      findMap(result.current.chartComponents)?.props.tradedPriceRange,
+    ).toEqual({ low: MARK * 0.99, high: MARK * 1.01 });
+  });
+
+  it('puts a draggable what-if line 1% above the snapshot mark and updates totals on drag and price ticks', async () => {
     mockSettings = { whatIf: true };
+    mockLive = READY;
     const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
 
     const line = findWhatIfLine(result.current.chartComponents);
     expect(line?.id).toBe(result.current.whatIfLineId);
     expect(line?.props).toMatchObject({
-      anchor: { price: 60_600, type: 'price' },
+      anchor: { price: MARK * 1.01, type: 'price' },
       color: '#0000ff',
       draggable: true,
       interactive: true,
+      reservesPriceLabel: true,
       style: 'dashed',
     });
-    expect(line?.props.title).toMatch(
-      /^60,600 \(\+1\.0%\) → \$[\d.]+[KM]? shorts liquidated · \d+ positions?$/,
-    );
     expect(findMap(result.current.chartComponents)?.props.whatIf).toEqual({
       color: '#0000ff',
-      price: 60_600,
+      price: MARK * 1.01,
     });
 
     await act(async () => {
       await result.current.onWhatIfLineAction({
         id: line?.id ?? '',
-        originalPrice: 60_600,
+        originalPrice: MARK * 1.01,
         price: 59_400,
         type: 'priceChange',
       });
@@ -503,257 +537,565 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
     const moved = findWhatIfLine(result.current.chartComponents);
     expect(moved?.props.anchor.price).toBe(59_400);
-    expect(moved?.props.title).toMatch(
-      /^59,400 \(-1\.0%\) → .* longs liquidated/,
+    expect(moved?.props.title).toMatch(/^59,400 \(-1\.0%\)/);
+
+    // Crossing the line's price clears its shorts/longs total.
+    await act(async () => {
+      await result.current.onWhatIfLineAction({
+        id: line?.id ?? '',
+        originalPrice: 59_400,
+        price: 60_600,
+        type: 'priceChange',
+      });
+    });
+    reportPrice(result, 61_000);
+    reportPrice(result, 60_000);
+    expect(findWhatIfLine(result.current.chartComponents)?.props.title).toBe(
+      '60,600 (+1.0%) → $0 shorts liquidated · 0 positions',
     );
   });
 
-  it('measures the what-if line from the latest price whenever it is turned on', () => {
-    mockSettings = { whatIf: false };
-    const { result, rerender } = renderMap(BTC);
-    const title = () =>
-      findWhatIfLine(result.current.chartComponents)?.props.title ?? '';
-    // The snapshot is taken at 60,000; the price rises 2% with the line off.
-    reportPrice(result, 60_000);
-    reportPrice(result, 61_200);
-
-    mockSettings = { whatIf: true };
-    rerender(BTC);
-    // 1% above the snapshot's price is under the latest one.
-    expect(title()).toMatch(/^60,600 \(-1\.0%\) → .* longs liquidated/);
-
-    // Off, down to 59,400, and on again.
-    mockSettings = { whatIf: false };
-    rerender(BTC);
-    reportPrice(result, 59_400);
-    mockSettings = { whatIf: true };
-    rerender(BTC);
-    expect(title()).toMatch(/^60,600 \(\+2\.0%\) → .* shorts liquidated/);
-  });
-
-  it('shows no what-if line while it is off', () => {
-    const { result } = renderMap(BTC);
-    reportPrice(result, 60_000);
-
-    expect(findWhatIfLine(result.current.chartComponents)).toBeUndefined();
-    expect(result.current.whatIfLineId).toBeUndefined();
-  });
-
-  describe('with a publishable key', () => {
-    // A fixture in the form of the provider's key; it is not a key.
-    const KEY = 'pk_TEST_FIXTURE';
-    const MARK = 60_000;
-    // Grid levels right below and above the mark: 1.0005 ** 22_011 is 59,989.
-    const side = (levels: number[], notional: string[]) => ({
-      k: levels,
-      t0: notional,
-      count: levels.map(() => 3),
-      iso: levels.map(() => '0'),
-      max: notional,
-    });
-    const makeMap = (
-      revision: string,
-      longNotional: string[],
-    ): IHydromancerLiquidationMap => ({
-      market: 'BTC',
-      revision,
-      grid: { levelWidth: '0.0005', groupSizes: [1] },
-      szDecimals: 5,
-      collateral: 'USDC',
-      markAtSnapshot: String(MARK),
-      tiers: ['0'],
-      groups: {
-        '1': {
-          long: side([22_009, 22_010], longNotional),
-          short: side([22_013, 22_014], ['3000', '4000']),
-        },
-      },
-    });
-    const MAP = makeMap('revision-1', ['1000', '2000']);
-    const PREVIOUS_MAP = makeMap('revision-0', ['500', '2000']);
-    const SNAPSHOT = {
-      snapshotId: 'snapshot-1',
-      // Two minutes into a snapshot, as NOW is.
-      asOf: NOW - 2 * 60_000,
-      nextAtEstimate: NOW - 2 * 60_000 + SNAPSHOT_INTERVAL_MS,
+  it('keeps the what-if label off a rail on the plot', () => {
+    mockLive = READY;
+    const getEndInset = (settings: typeof mockSettings) => {
+      mockSettings = { ...settings, whatIf: true };
+      const { result } = renderMap(BTC);
+      reportPrice(result, 60_000);
+      const label = findWhatIfLine(result.current.chartComponents)?.props.label;
+      return label?.withoutPriceAxis?.endInset;
     };
-    const READY: IPerpLiquidationMapLiveData = {
-      status: 'ready',
-      coin: 'BTC',
-      snapshot: SNAPSHOT,
-      map: MAP,
+    expect(getEndInset({ layout: 'rail', side: 'left' })).toBe(0);
+    // Beside the price axis, and on the plot where the axis is hidden.
+    expect(getEndInset({ layout: 'rail', side: 'right' })).toBe(64);
+    expect(getEndInset({ layout: 'dock', side: 'left' })).toBe(0);
+  });
+
+  const whatIfTitle = (result: IRenderedMap) =>
+    findWhatIfLine(result.current.chartComponents)?.props.title;
+  const dragWhatIfLine = (result: IRenderedMap, price: number) =>
+    act(() =>
+      result.current.onWhatIfLineAction({
+        id: result.current.whatIfLineId ?? '',
+        originalPrice: MARK,
+        price,
+        type: 'priceChange',
+      }),
+    );
+
+  it('measures the what-if line from the last price, however little it moved', async () => {
+    mockSettings = { whatIf: true };
+    mockLive = READY;
+    const { result } = renderMap(BTC);
+    // In the first short range, 60,099 to 60,129.
+    reportPrice(result, 60_100);
+    await dragWhatIfLine(result, 60_110);
+    expect(whatIfTitle(result)).toBe(
+      '60,110 (0.0%) → $3K shorts liquidated · 3 positions',
+    );
+    // OK-70082: what the label shrinks to in a chart too narrow for it.
+    expect(
+      findWhatIfLine(result.current.chartComponents)?.props.label,
+    ).toMatchObject({
+      withoutPriceAxis: { prefix: '60,110 → ' },
+      shorterTitles: [
+        '$3K shorts liquidated · 3 positions',
+        '$3K shorts liquidated',
+        '$3K',
+      ],
+    });
+
+    // The price goes over the line, and back onto it.
+    reportPrice(result, 60_115);
+    expect(whatIfTitle(result)).toBe(
+      '60,110 (0.0%) → $0 longs liquidated · 0 positions',
+    );
+    reportPrice(result, 60_110);
+    expect(whatIfTitle(result)).toContain('→ $0 ');
+    // The line goes under a price that barely moved.
+    reportPrice(result, 60_115);
+    await dragWhatIfLine(result, 60_112);
+    expect(whatIfTitle(result)).toContain('→ $0 longs liquidated');
+  });
+
+  describe('where the what-if line starts', () => {
+    const drawPrices = (
+      result: IRenderedMap,
+      [minPrice, maxPrice]: readonly [number, number],
+      candleIntervalSeconds = 3600,
+      priceChartHeight = 400,
+    ) =>
+      act(() =>
+        result.current.onPriceRangeDrawn(
+          { maxPrice, minPrice, priceChartHeight },
+          candleIntervalSeconds,
+        ),
+      );
+    // The line, and the map that shades up to it.
+    const startOf = (result: IRenderedMap) => {
+      const { chartComponents } = result.current;
+      const price = findWhatIfLine(chartComponents)?.props.anchor.price;
+      expect(findMap(chartComponents)?.props.whatIf?.price).toBe(price);
+      return price;
     };
 
     beforeEach(() => {
-      mockPublishableKey = KEY;
-    });
-
-    it("draws the provider's map, without waiting for a price", () => {
+      mockSettings = { whatIf: true };
       mockLive = READY;
-      const { result } = renderMap(BTC);
-
-      expect(mockLiveParams).toHaveBeenLastCalledWith({
-        coin: 'BTC',
-        isEnabled: true,
-        publishableKey: KEY,
-        withPrevious: false,
-      });
-      expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
-        getPerpLiquidationMapBucketGroups(MAP),
-      );
-      expect(result.current.card.snapshot).toEqual(SNAPSHOT);
-      expect(result.current.card.groups).toEqual(
-        getPerpLiquidationMapBucketGroups(MAP),
-      );
     });
 
     it.each([
-      ['loading', { status: 'loading', coin: 'BTC' }],
-      ['refused', { status: 'error', errorReason: 'unknownKey', coin: 'BTC' }],
-      ['no map', { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT }],
-      ['another coin', { ...READY, coin: 'ETH' }],
-    ] as const)('never draws sample data in its place: %s', (_, live) => {
-      mockLive = live;
+      ['1% above the price in view', 60_600, 400, [59_000, 61_000]],
+      ['halfway up with 1% out of view', 60_200, 400, [59_800, 60_400]],
+      // It takes 40px.
+      ['halfway down without room above', 59_550, 400, [59_100, 60_099]],
+      ['halfway up with just enough room', 60_050, 400, [59_100, 60_100]],
+      ['halfway down in a low panel', 59_700, 120, [59_400, 60_200]],
+      ['halfway up in one too low for it', 60_050, 60, [59_900, 60_100]],
+      ['in the middle of prices above', 61_500, 400, [61_000, 62_000]],
+      ['in the middle of prices below', 58_500, 400, [58_000, 59_000]],
+      ['halfway to zero on an axis below it', 30_000, 400, [-90_000, 60_099]],
+      ['1% above without a price in view', 60_600, 400, [-90_000, -10_000]],
+    ] as const)('starts %s', (_, price, height, range) => {
       const { result } = renderMap(BTC);
-      // A price is what brings the sample map up.
-      reportPrice(result, MARK);
-
-      expect(result.current.chartComponents).toEqual([]);
-      expect(result.current.card.groups).toEqual([]);
-      expect(result.current.card.snapshot).toBeUndefined();
+      expect(startOf(result)).toBe(MARK * 1.01);
+      drawPrices(result, range, undefined, height);
+      expect(startOf(result)).toBe(price);
     });
 
-    it('asks for the snapshot before only for change marks', () => {
-      mockLive = { ...READY, previousMap: PREVIOUS_MAP };
-      const { result, rerender } = renderMap(BTC);
-      const buckets = () =>
-        findMap(result.current.chartComponents)?.props.groups[0]?.buckets ?? [];
-      expect(buckets()[0]?.previousNotionalUsd).toBeUndefined();
-
-      mockSettings = { changes: true };
-      rerender(BTC);
-      expect(mockLiveParams).toHaveBeenLastCalledWith(
-        expect.objectContaining({ withPrevious: true }),
-      );
-      expect(buckets().map((bucket) => bucket.previousNotionalUsd)).toEqual([
-        500, 2000, 3000, 4000,
-      ]);
-    });
-
-    it('fades what the price went through since the snapshot was taken', () => {
-      mockLive = READY;
+    it('measures from the latest price once there is one', () => {
       const { result } = renderMap(BTC);
-      reportPrice(result, MARK * 1.002);
-
-      expect(
-        findMap(result.current.chartComponents)?.props.tradedPriceRange,
-      ).toEqual({ low: MARK, high: MARK * 1.002 });
+      reportPrice(result, 60_100);
+      drawPrices(result, [59_800, 60_400]);
+      expect(startOf(result)).toBe(60_250);
+      // It stays while the price moves on.
+      reportPrice(result, 60_300);
+      expect(startOf(result)).toBe(60_250);
     });
 
-    it('counts where the price was when the snapshot arrived', () => {
-      mockLive = { status: 'loading', coin: 'BTC' };
-      const { result, rerender } = renderMap(BTC);
-      reportPrice(result, MARK * 1.003);
-      mockLive = READY;
-      rerender(BTC);
-      // Back at the mark of the snapshot with the next price.
-      reportPrice(result, MARK);
-
-      expect(
-        findMap(result.current.chartComponents)?.props.tradedPriceRange,
-      ).toEqual({ low: MARK, high: MARK * 1.003 });
-    });
-
-    it('keeps what the price went through when offered again within the snapshot', () => {
-      mockLive = READY;
-      const { result, rerender } = renderMap(BTC);
-      reportPrice(result, MARK);
-      reportPrice(result, MARK * 0.99);
-
-      mockIsMapDevSettingOn = false;
-      mockLive = { status: 'idle' };
-      rerender(BTC);
-      // The provider's snapshot again.
-      mockIsMapDevSettingOn = true;
-      mockLive = { ...READY };
-      rerender(BTC);
-      reportPrice(result, MARK * 1.002);
-
-      expect(
-        findMap(result.current.chartComponents)?.props.tradedPriceRange,
-      ).toEqual({ low: MARK * 0.99, high: MARK * 1.002 });
-    });
-
-    it.each(AWAY_AND_BACK)(
-      'counts a price that came while its snapshot reloaded after $away',
-      ({ leave, back }) => {
-        mockLive = READY;
-        const { result, rerender } = renderMap(BTC);
-        reportPrice(result, MARK);
-        reportPrice(result, MARK * 0.99);
-
-        mockLive = { status: 'idle' };
-        rerender(leave());
-        mockLive = { status: 'loading', coin: 'BTC' };
-        rerender(back());
-        reportPrice(result, MARK * 1.01);
-        // The same snapshot, with the price back right after it arrived.
-        mockLive = { ...READY };
-        rerender(BTC);
-        reportPrice(result, MARK);
-
-        expect(
-          findMap(result.current.chartComponents)?.props.tradedPriceRange,
-        ).toEqual({ low: MARK * 0.99, high: MARK * 1.01 });
+    it.each([
+      ['1% above the price', [59_000, 61_000], 60_600],
+      ['halfway up', [59_800, 60_400], 60_200],
+    ] as const)(
+      'stays while the chart zooms and pans: %s',
+      (_, range, price) => {
+        const { result } = renderMap(BTC);
+        drawPrices(result, range);
+        for (const other of [
+          [59_900, 60_100],
+          [50_000, 70_000],
+          [57_000, 58_000],
+        ] as const) {
+          drawPrices(result, other);
+          expect(startOf(result)).toBe(price);
+        }
       },
     );
 
-    it('starts the what-if line 1% above the price of the snapshot', () => {
-      mockSettings = { whatIf: true };
-      mockLive = READY;
+    it('starts again for another interval, until somebody moves it', async () => {
       const { result } = renderMap(BTC);
+      drawPrices(result, [59_800, 60_400], 300);
+      drawPrices(result, [59_900, 60_100], 60);
+      expect(startOf(result)).toBe(60_050);
+      drawPrices(result, [59_000, 61_000], 3600);
+      expect(startOf(result)).toBe(60_600);
 
-      expect(
-        findMap(result.current.chartComponents)?.props.whatIf?.price,
-      ).toBeCloseTo(MARK * 1.01, 6);
+      await dragWhatIfLine(result, 60_350);
+      for (const interval of [60, 300]) {
+        drawPrices(result, [59_900, 60_100], interval);
+        expect(startOf(result)).toBe(60_350);
+      }
     });
 
-    it('stays off the provider until its developer setting is on', () => {
-      mockIsMapDevSettingOn = undefined;
-      mockLive = READY;
-      const { result } = renderMap(BTC);
+    it('starts again for another market', () => {
+      const { result, rerender } = renderMap(BTC);
+      drawPrices(result, [59_900, 60_100]);
+      expect(startOf(result)).toBe(60_050);
 
-      expect(mockLiveParams).toHaveBeenLastCalledWith(
-        expect.objectContaining({ isEnabled: false }),
-      );
-      expect(result.current.chartComponents).toEqual([]);
-      expect(result.current.card.groups).toEqual([]);
+      mockLive = { status: 'loading', coin: 'ETH' };
+      rerender(ETH);
+      expect(startOf(result)).toBeUndefined();
+      drawPrices(result, [2990, 3010]);
+      mockLive = {
+        ...READY,
+        coin: 'ETH',
+        map: makeMap('ETH', 'revision-eth', undefined, 3000),
+      };
+      rerender(ETH);
+      expect(startOf(result)).toBe(3005);
     });
 
-    it('stays off the provider while the map is off', () => {
-      mockShowLiquidationMap = false;
-      mockLive = READY;
-      const { result } = renderMap(BTC);
-
-      expect(mockLiveParams).toHaveBeenLastCalledWith(
-        expect.objectContaining({ isEnabled: false }),
-      );
-      expect(result.current.chartComponents).toEqual([]);
+    it('starts in view as it is switched on', () => {
+      mockSettings = { whatIf: false };
+      const { result, rerender } = renderMap(BTC);
+      const setOn = (whatIf: boolean) => {
+        mockSettings = { whatIf };
+        rerender(BTC);
+        return startOf(result);
+      };
+      drawPrices(result, [59_800, 60_400]);
+      expect(startOf(result)).toBeUndefined();
+      expect(setOn(true)).toBe(60_200);
+      expect(setOn(false)).toBeUndefined();
+      drawPrices(result, [59_900, 60_100]);
+      expect(setOn(true)).toBe(60_050);
     });
+  });
 
-    it('draws sample data where live data is not supported', () => {
-      mockIsLiveDataSupported = false;
-      mockLive = READY;
-      const { result } = renderMap(BTC);
-      expect(mockLiveParams).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          isEnabled: false,
-          publishableKey: undefined,
+  it('counts what the candles show the price went through while the map was off', async () => {
+    mockSettings = { whatIf: true };
+    mockLive = READY;
+    const { result, rerender } = renderMap(BTC);
+    const tradedPriceRange = () =>
+      findMap(result.current.chartComponents)?.props.tradedPriceRange;
+    // The hour candle the snapshot was taken in.
+    const setCandleLow = (l: number) => {
+      const t = Date.UTC(2026, 11, 1, 6) / 1000;
+      const candle = { t, o: MARK, h: 60_500, l, c: MARK, v: 1 };
+      act(() => result.current.candlesRef([candle]));
+    };
+    setCandleLow(59_900);
+    reportPrice(result, MARK);
+    // In a long range, 59,979 to 60,009.
+    await dragWhatIfLine(result, 59_990);
+    // The candle's high and low may be older than the snapshot.
+    expect(tradedPriceRange()).toEqual({ low: MARK, high: MARK });
+    expect(whatIfTitle(result)).toContain('→ $1K longs');
+
+    mockShowLiquidationMap = false;
+    mockLive = { status: 'idle' };
+    rerender(BTC);
+    setCandleLow(59_800);
+
+    mockShowLiquidationMap = true;
+    mockLive = { ...READY };
+    rerender(BTC);
+    expect(tradedPriceRange()).toEqual({ low: 59_800, high: MARK });
+    expect(whatIfTitle(result)).toContain('→ $0 longs liquidated · 0 pos');
+
+    // Left on, a new low counts with its candle, the last price unchanged.
+    setCandleLow(59_700);
+    expect(tradedPriceRange()).toEqual({ low: 59_700, high: MARK });
+  });
+
+  // OK-69779: the hour candle the snapshot was taken in already had a lower
+  // low, or a higher high, so a crossing while the map is off sets no new one.
+  const CROSSINGS = [
+    {
+      coin: 'HYPE',
+      // Longs from 65.265 to 65.298.
+      long: [8359],
+      short: [],
+      notional: '84900',
+      candle: { h: 65.5, l: 65.24 },
+      prices: [65.418, 65.257, 65.302, 65.311],
+      whatIf: 65.27,
+      leftOn: '→ $0 longs liquidated · 0 positions',
+    },
+    {
+      coin: 'BTC',
+      // Three short ranges under 50,500; the first one ends at 50,125.98.
+      long: [],
+      short: [21_649, 21_655, 21_660],
+      notional: '30000',
+      candle: { h: 50_155, l: 49_900 },
+      prices: [50_000, 50_126, 50_000],
+      whatIf: 50_500,
+      leftOn: '→ $60K shorts liquidated · 6 positions',
+    },
+  ];
+  const renderCrossing = async (crossing: (typeof CROSSINGS)[number]) => {
+    const { candle, coin, long, notional, prices, short, whatIf } = crossing;
+    const target: IPerpsChartInstrument = { mode: 'perp', coin };
+    const live: IPerpLiquidationMapLiveData = {
+      ...READY,
+      coin,
+      map: {
+        ...makeMap(coin, 'revision-1', undefined, prices[0]),
+        groups: {
+          '1': {
+            long: side(
+              long,
+              long.map(() => notional),
+            ),
+            short: side(
+              short,
+              short.map(() => notional),
+            ),
+          },
+        },
+      },
+    };
+    mockSettings = { whatIf: true };
+    mockLive = live;
+    const { result, rerender } = renderMap(target);
+    const t = Date.UTC(2026, 11, 1, 6) / 1000;
+    act(() => result.current.candlesRef([{ t, o: 0, c: 0, v: 1, ...candle }]));
+    reportPrice(result, prices[0]);
+    await dragWhatIfLine(result, whatIf);
+    // Back on, the map can have another snapshot or its chart another market.
+    const setMapOn = (
+      isOn: boolean,
+      snapshotId = 'snapshot-1',
+      market = coin,
+    ) => {
+      mockShowLiquidationMap = isOn;
+      mockLive = isOn
+        ? {
+            ...live,
+            coin: market,
+            map: live.map && { ...live.map, market },
+            snapshot: { ...SNAPSHOT, snapshotId },
+          }
+        : { status: 'idle' };
+      rerender({ mode: 'perp', coin: market });
+    };
+    const cross = () =>
+      prices.slice(1).forEach((price) => reportPrice(result, price));
+    return { cross, result, setMapOn };
+  };
+
+  it.each(CROSSINGS)(
+    'counts the same after the map was off while the price went through a range: $coin',
+    async (crossing) => {
+      const leftOn = await renderCrossing(crossing);
+      leftOn.cross();
+      expect(whatIfTitle(leftOn.result)).toContain(crossing.leftOn);
+
+      const switched = await renderCrossing(crossing);
+      switched.setMapOn(false);
+      const renders = mockLiveParams.mock.calls.length;
+      switched.cross();
+      // Off, the prices are kept without a render.
+      expect(mockLiveParams).toHaveBeenCalledTimes(renders);
+      switched.setMapOn(true);
+      expect(whatIfTitle(switched.result)).toContain(crossing.leftOn);
+    },
+  );
+
+  it.each([
+    ['snapshot', 'snapshot-2', 'BTC'],
+    ['market', 'snapshot-1', 'ETH'],
+  ])(
+    'leaves out what came while the map was off once it has another %s',
+    async (_, snapshotId, market) => {
+      const { cross, result, setMapOn } = await renderCrossing(CROSSINGS[1]);
+      setMapOn(false);
+      cross();
+      setMapOn(true, snapshotId, market);
+      reportPrice(result, 50_000);
+      // Those prices are not that map's: all three short ranges still count.
+      expect(whatIfTitle(result)).toContain('→ $90K shorts liquidated · 9 pos');
+    },
+  );
+
+  it('leaves out a close the chart loaded from history while the map was off', async () => {
+    const { result, setMapOn } = await renderCrossing(CROSSINGS[1]);
+    setMapOn(false);
+    // A date range far back: the last candle there closed above all three
+    // short ranges. Then the live price again.
+    reportPrice(result, 50_410, 'history');
+    reportPrice(result, 50_000);
+    setMapOn(true);
+    expect(whatIfTitle(result)).toContain('→ $90K shorts liquidated · 9 pos');
+  });
+
+  it('keeps its map, and what the price went through, while its chart is hidden', async () => {
+    mockSettings = { whatIf: true };
+    mockLive = READY;
+    const { result, rerender } = renderHook(
+      (isVisible: boolean) => usePerpsNativeChartLiquidationMap(BTC, isVisible),
+      { initialProps: true },
+    );
+    const tradedPriceRange = () =>
+      findMap(result.current.chartComponents)?.props.tradedPriceRange;
+    reportPrice(result, MARK);
+    // In a long range, 59,979 to 60,009.
+    await dragWhatIfLine(result, 59_990);
+    expect(whatIfTitle(result)).toContain('→ $1K longs');
+
+    // Only the refresh stops: the map stays switched on.
+    rerender(false);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: true, isVisible: false }),
+    );
+    expect(whatIfTitle(result)).toContain('→ $1K longs');
+    // The price goes through that range and comes back.
+    reportPrice(result, 59_900);
+    reportPrice(result, MARK);
+
+    rerender(true);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: true, isVisible: true }),
+    );
+    expect(tradedPriceRange()).toEqual({ low: 59_900, high: MARK });
+    expect(whatIfTitle(result)).toContain('→ $0 longs liquidated · 0 pos');
+  });
+
+  describe('prices between the snapshot and the opening of the chart', () => {
+    // Taken 20 seconds into its minute.
+    const MINUTE = (NOW - 5 * 60_000) / 1000;
+    const LATE: IPerpLiquidationMapLiveData = {
+      ...READY,
+      snapshot: { ...SNAPSHOT, asOf: MINUTE * 1000 + 20_000 },
+    };
+    const candle = (t: number, h: number, l: number) => ({
+      t,
+      o: MARK,
+      h,
+      l,
+      c: MARK,
+      v: 1,
+    });
+    // Its high and low may be older than the snapshot.
+    const HOUR = candle(Date.UTC(2026, 11, 1, 6) / 1000, 61_000, 59_000);
+    const MISSED = [
+      candle(MINUTE, 60_100, 59_900),
+      candle(MINUTE + 60, 60_300, 59_950),
+    ];
+    const setCandles = (result: IRenderedMap, candles = [HOUR]) =>
+      act(() => result.current.candlesRef(candles));
+    const rangeOf = (result: IRenderedMap) =>
+      findMap(result.current.chartComponents)?.props.tradedPriceRange;
+    const openChart = (live = LATE, candles = [HOUR]) => {
+      mockLive = live;
+      const chart = renderMap(BTC);
+      setCandles(chart.result, candles);
+      reportPrice(chart.result, MARK);
+      return chart;
+    };
+    // An answer of the exchange, for the test to send.
+    const holdAnswer = () => {
+      let send: (answer: { points: typeof MISSED }) => void = () => undefined;
+      mockFetchCandles.mockReturnValueOnce(
+        new Promise((resolve) => {
+          send = resolve;
         }),
       );
+      return () => act(async () => send({ points: MISSED }));
+    };
 
-      reportPrice(result, 50_000);
-      expectMapAround(result, 50_000);
+    it('are asked for once and counted', async () => {
+      const answer = holdAnswer();
+      const { result, rerender } = openChart();
+      expect(mockFetchCandles).toHaveBeenCalledWith({
+        coin: 'BTC',
+        environment: 'mainnet',
+        interval: '1m',
+        timeFrom: MINUTE,
+        timeTo: NOW / 1000,
+        waitOutRateLimit: false,
+      });
+      expect(rangeOf(result)).toEqual({ low: MARK, high: MARK });
+      await answer();
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+
+      for (const isOn of [false, true]) {
+        mockShowLiquidationMap = isOn;
+        mockLive = isOn ? { ...LATE } : { status: 'idle' };
+        rerender(BTC);
+        setCandles(result);
+        reportPrice(result, MARK);
+      }
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+      expect(mockFetchCandles).toHaveBeenCalledTimes(1);
+    });
+
+    it('are asked for once the map is there, and for a later snapshot that is old too', () => {
+      const { result, rerender } = openChart({
+        status: 'loading',
+        coin: 'BTC',
+      });
+      expect(mockFetchCandles).not.toHaveBeenCalled();
+      mockLive = LATE;
+      rerender(BTC);
+      expect(mockFetchCandles).toHaveBeenCalledTimes(1);
+
+      // The computer slept: the next snapshot is three minutes old.
+      jest.setSystemTime(NOW + SNAPSHOT_INTERVAL_MS);
+      const asOf = NOW + SNAPSHOT_INTERVAL_MS - 3 * 60_000;
+      mockLive = {
+        ...LATE,
+        snapshot: { ...SNAPSHOT, asOf, snapshotId: 'snapshot-2' },
+      };
+      rerender(BTC);
+      setCandles(result);
+      expect(mockFetchCandles).toHaveBeenCalledTimes(2);
+      expect(mockFetchCandles).toHaveBeenLastCalledWith(
+        expect.objectContaining({ timeFrom: asOf / 1000 }),
+      );
+    });
+
+    it('are not asked for while the chart stays open', () => {
+      const live = {
+        ...READY,
+        snapshot: { ...SNAPSHOT, asOf: NOW - 45_000 },
+      };
+      const { result } = openChart(live);
+      jest.setSystemTime(NOW + 5 * 60_000);
+      setCandles(result);
+      reportPrice(result, MARK);
+      expect(mockFetchCandles).not.toHaveBeenCalled();
+    });
+
+    it('are not asked for where the candles of the chart tell them', () => {
+      const { result } = openChart(LATE, [
+        candle(MINUTE - 60, 61_000, 59_000),
+        ...MISSED,
+      ]);
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+      expect(mockFetchCandles).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['snapshot', BTC, NOW - 45_000, 'snapshot-2'],
+      ['market', ETH, LATE.snapshot?.asOf ?? 0, 'snapshot-1'],
+    ])(
+      'never reach another %s with a late answer',
+      async (_, target, asOf, snapshotId) => {
+        const answer = holdAnswer();
+        const { result, rerender } = openChart();
+        mockLive = {
+          status: 'ready',
+          coin: target.coin,
+          map: makeMap(target.coin, 'revision-2'),
+          snapshot: { ...SNAPSHOT, asOf, snapshotId },
+        };
+        rerender(target);
+        reportPrice(result, MARK);
+        await answer();
+        reportPrice(result, MARK);
+        expect(rangeOf(result)).toEqual({ low: MARK, high: MARK });
+      },
+    );
+
+    it('are counted once the map is back on', async () => {
+      const answer = holdAnswer();
+      const { result, rerender } = openChart();
+      mockShowLiquidationMap = false;
+      mockLive = { status: 'idle' };
+      rerender(BTC);
+      await answer();
+
+      mockShowLiquidationMap = true;
+      mockLive = { ...LATE };
+      rerender(BTC);
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+    });
+
+    it('leave the map as it is when the exchange refuses them', async () => {
+      const log = jest.spyOn(defaultLogger.app.error, 'log');
+      mockFetchCandles.mockRejectedValueOnce(new TypeError('refused'));
+      const { result } = openChart();
+      await act(async () => undefined);
+      expect(log.mock.calls).toEqual([
+        ['Perps liquidation map candles failed: TypeError'],
+      ]);
+      log.mockRestore();
+
+      setCandles(result);
+      reportPrice(result, 60_050);
+      expect(rangeOf(result)).toEqual({ low: MARK, high: 60_050 });
+      expect(mockFetchCandles).toHaveBeenCalledTimes(1);
     });
   });
 });

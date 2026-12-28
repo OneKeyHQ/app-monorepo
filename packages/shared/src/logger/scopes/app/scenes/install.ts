@@ -25,22 +25,56 @@ export type IAppClipInstallAttributionParams = IInstallAttributionParams & {
   shortLinkVersion?: number;
 };
 
+export type IDirectInstallChannel = 'win' | 'macosARM' | 'macosX86' | 'apk';
+
+export type IDirectInstallAttributionParams = IInstallAttributionParams & {
+  attributionSource: 'direct_install_inferred';
+  installChannel: IDirectInstallChannel;
+  $insertId?: string;
+  $timestamp?: number;
+};
+
 export class InstallScene extends BaseScene {
   @LogToServer({ level: 'info', waitForServer: true })
-  @LogToLocal({ level: 'info' })
   private installAttribution(params: IInstallAttributionParams) {
     return params;
+  }
+
+  @LogToLocal({ level: 'info' })
+  private logInstallAttribution(params: IInstallAttributionParams) {
+    return params;
+  }
+
+  @LogToLocal({ level: 'warn' })
+  public warnInstallAttribution(message: string, reason: string) {
+    return [message, reason];
   }
 
   public reportGooglePlayInstallAttribution(
     params: IInstallAttributionParams,
   ): Promise<void> {
+    this.logInstallAttribution(params);
     return this.installAttribution(params) as unknown as Promise<void>;
   }
 
   public reportAppClipInstallAttribution(
     params: IAppClipInstallAttributionParams,
   ): Promise<void> {
+    this.logInstallAttribution(params);
+    return this.installAttribution(params) as unknown as Promise<void>;
+  }
+
+  public reportDirectInstallAttribution(
+    params: IDirectInstallAttributionParams,
+  ): Promise<void> {
+    // Strip transport dedupe fields before writing to local logs so install
+    // identifiers do not persist in log files across Reset App.
+    const {
+      $insertId: _insertId,
+      $timestamp: _timestamp,
+      ...localParams
+    } = params;
+    this.logInstallAttribution(localParams);
     return this.installAttribution(params) as unknown as Promise<void>;
   }
 

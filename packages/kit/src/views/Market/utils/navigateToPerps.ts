@@ -1,9 +1,16 @@
 import { Semaphore } from 'async-mutex';
 
-import { Toast, rootNavigationRef, switchTabAsync } from '@onekeyhq/components';
+import {
+  Toast,
+  getIsInPageTwoColumn,
+  isNativeTablet,
+  rootNavigationRef,
+  switchTabAsync,
+} from '@onekeyhq/components';
 import type useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { preloadModalNavigator } from '@onekeyhq/kit/src/routes/LazyRootNavigators';
 import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
+import { openPerpPairBesideList } from '@onekeyhq/kit/src/views/Perp/PerpTabLayout/perpTabLayoutState';
 import { MobilePerpSimpleMarketPage } from '@onekeyhq/kit/src/views/Perp/router/simplePerpPages';
 import { WEBVIEW_PERP_TRADE_INITIAL_WAIT_MS } from '@onekeyhq/shared/src/consts/perp';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -89,7 +96,6 @@ export async function navigateToPerps({
   isCurrentRequest,
   isCurrentNavigation,
   navigation,
-  isSplitView,
   source,
   perpTabShowWeb,
   intl,
@@ -102,7 +108,6 @@ export async function navigateToPerps({
   isCurrentRequest: () => boolean;
   isCurrentNavigation: () => boolean;
   navigation: ReturnType<typeof useAppNavigation>;
-  isSplitView: () => boolean;
   source?: EPerpPageEnterSource;
   perpTabShowWeb: boolean | undefined;
   intl: IntlShape;
@@ -113,7 +118,7 @@ export async function navigateToPerps({
   const logTimeout = (stage: 'selector' | 'easy-tab') => {
     if (isCurrentRequest()) {
       defaultLogger.app.error.log(
-        `Perps route timeout stage=${stage} targetTab=${targetTab} splitView=${isSplitView()}`,
+        `Perps route timeout stage=${stage} targetTab=${targetTab} twoColumn=${getIsInPageTwoColumn()}`,
       );
     }
   };
@@ -138,10 +143,19 @@ export async function navigateToPerps({
     }
     const simpleMode = !perpTabShowWeb && (await isPerpsSimpleModeEnabled());
     if (!isCurrentNavigation()) return;
+    // On a phone the simple mode's pair is a modal of its own, which opens over
+    // the page the user is on: closing it returns there. A notification comes
+    // from no page and brings up the Perps tab first.
+    const keepsCurrentPage =
+      simpleMode &&
+      !isNativeTablet() &&
+      source !== EPerpPageEnterSource.Notification;
     if (simpleMode) {
       // Both the modal navigator and its screen are lazy on first entry.
       // Warm them during target preparation without blocking navigation.
-      if (!isSplitView()) void preloadModalNavigator().catch(() => undefined);
+      if (!getIsInPageTwoColumn()) {
+        void preloadModalNavigator().catch(() => undefined);
+      }
       void MobilePerpSimpleMarketPage.preload().catch(() => undefined);
     }
     // Prepare the target before mounting the tab. Web Perps requires this
@@ -215,7 +229,7 @@ export async function navigateToPerps({
     };
     let navigationCommitted = false;
     try {
-      if (entryRouteKey && !dismissOverlays) {
+      if (entryRouteKey && !dismissOverlays && !keepsCurrentPage) {
         const result = perpTabShowWeb
           ? dismissDiscoveryMarketDetailForTrade(
               entryRouteKey,
@@ -247,12 +261,15 @@ export async function navigateToPerps({
       }
       // A modal detail can cover the source tab until switchTab pops it.
       const origin = simpleMode ? getTabLocation() : undefined;
+      const shownTab = keepsCurrentPage
+        ? ((origin?.tab as ETabRoutes | undefined) ?? targetTab)
+        : targetTab;
       if (dismissOverlays) {
-        await switchTabAsync(targetTab, {
+        await switchTabAsync(shownTab, {
           shouldContinue: isCurrentRequest,
         });
         if (!isCurrentRequest()) return;
-      } else {
+      } else if (!keepsCurrentPage) {
         navigation.switchTab(targetTab);
       }
       navigationCommitted = true;
@@ -262,7 +279,7 @@ export async function navigateToPerps({
           isCurrentRequest() &&
           top?.name === ERootRoutes.Main &&
           (!origin?.main || top.key === origin.main.key) &&
-          tab === targetTab
+          tab === shownTab
         );
       };
       // The focused Simple detail owns the switch and cancels it on blur.
@@ -270,7 +287,7 @@ export async function navigateToPerps({
       if (simpleMode) {
         // Popping the entry modal can expose Main before its tabs mount.
         // A different modal or a user-selected tab cancels the request.
-        if (!isCurrentTarget()) {
+        if ((dismissOverlays || !keepsCurrentPage) && !isCurrentTarget()) {
           const result = await waitForPerpsRoute(isCurrentTarget, () => {
             if (!isCurrentRequest() || !origin) return false;
             const { top, main, tab } = getTabLocation();
@@ -291,11 +308,8 @@ export async function navigateToPerps({
           screen: EModalPerpRoutes.MobilePerpSimpleMarket,
           params: { coin },
         } as const;
-        if (isSplitView()) {
-          rootNavigationRef.current?.navigate(ERootRoutes.Main, {
-            screen: ETabRoutes.Perp,
-            params: { ...details, initial: false },
-          });
+        if (getIsInPageTwoColumn()) {
+          openPerpPairBesideList(details.params);
         } else if (dismissOverlays) {
           // Search and notification overlays have already left the stack.
           rootNavigationRef.current?.navigate(ERootRoutes.Modal, {

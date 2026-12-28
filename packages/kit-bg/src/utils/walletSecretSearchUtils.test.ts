@@ -1348,4 +1348,212 @@ describe('isWalletSecretSearchInput', () => {
       );
     });
   });
+
+  describe('localhost URLs', () => {
+    // Every character percent-encoded.
+    const percentEncoded = (text: string) =>
+      text
+        .split('')
+        .map((char) => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
+        .join('');
+
+    it.each([
+      ['recovery phrase after a colon', `localhost: ${MNEMONIC_12}`],
+      ['recovery phrase in the path', `localhost/${MNEMONIC_12}`],
+      ['key alone in the path', `http://localhost/${HEX_KEY}`],
+      ['key with 0x right after the host', `localhost/${HEX_KEY_0X}`],
+      ['key after a path segment', `localhost:3000/tx/${HEX_KEY_0X}`],
+      ['key in the query', `localhost:3000/?key=${HEX_KEY}`],
+      ['key in the fragment', `127.0.0.1:8080/#/tx/${HEX_KEY}`],
+      ['key on the IPv6 loopback', `http://[::1]:3000/tx/${HEX_KEY}`],
+      ['percent-encoded phrase', `localhost/${percentEncoded(MNEMONIC_12)}`],
+      ['percent-encoded key', `localhost/${percentEncoded(HEX_KEY_0X)}`],
+      [
+        'key behind percent-encoding that is no valid UTF-8',
+        `localhost/?k=%FF%20%30%78${HEX_KEY}`,
+      ],
+      [
+        'key after a full-width host',
+        `${toFullWidth('localhost')}/${HEX_KEY_0X}`,
+      ],
+      ['key before a `..` segment', `localhost/${HEX_KEY_0X}/..`],
+      [
+        'key before `..` segments of a longer path',
+        `http://localhost:3000/tx/${HEX_KEY_0X}/../..`,
+      ],
+      [
+        'key in the query of a link-shaped part',
+        `127.0.0.1/example.com?k=${HEX_KEY}`,
+      ],
+      [
+        'key in the fragment of a link-shaped part',
+        `http://127.0.0.1:8080/a/example.com#${HEX_KEY_0X}`,
+      ],
+      [
+        'key percent-encoded twice',
+        `localhost/${percentEncoded(percentEncoded(HEX_KEY_0X))}`,
+      ],
+      [
+        'key percent-encoded three times',
+        `localhost/${percentEncoded(percentEncoded(percentEncoded(HEX_KEY_0X)))}`,
+      ],
+      ['key after a backslash', `localhost\\${HEX_KEY_0X}`],
+      [
+        'percent-encoded WIF key before a full-width `..` segment',
+        `http://localhost:3000/${percentEncoded(WIF_COMPRESSED)}/${toFullWidth('..')}/view`,
+      ],
+      ['key as the user name', `http://${HEX_KEY}@127.0.0.1/`],
+      ['key as the password', `http://user:${HEX_KEY}@localhost/`],
+      [
+        'key before a `..` segment on 127.0.0.1',
+        `http://127.0.0.1:3000/${HEX_KEY}/..`,
+      ],
+      [
+        'key before an encoded `..` segment',
+        `http://127.0.0.1:3000/${HEX_KEY}/%2e%2e`,
+      ],
+      [
+        'key in the query of a page',
+        `http://127.0.0.1:3000/index.html?key=${HEX_KEY}`,
+      ],
+      [
+        'key in the fragment of a page',
+        `http://127.0.0.1:3000/index.html#${HEX_KEY}`,
+      ],
+      [
+        'percent-encoded key in groups of four',
+        `localhost:3000/?k=${percentEncoded(groupsOf(HEX_KEY, 4).join(' '))}`,
+      ],
+    ])('withholds a %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(true);
+    });
+
+    it.each([
+      // Search text.
+      'how to stake eth',
+      'bitcoin price',
+      'uniswap',
+      // Other hosts: 32-byte hex after a path segment, in a query or in a
+      // fragment of a link reads as a public value, such as a transaction id.
+      `https://etherscan.io/tx/${HEX_KEY_0X}`,
+      `example.com/tx/${HEX_KEY_0X}`,
+      `https://example.com/tx?hash=${HEX_KEY_0X}`,
+      `https://example.com/#/tx/${HEX_KEY_0X}`,
+      `https://example.com/a/../tx?hash=${HEX_KEY_0X}`,
+      // Localhost input without a credential.
+      'localhost:3000',
+      'localhost: how to stake eth',
+      'http://localhost:3000/swap?from=eth&to=btc',
+      'localhost:3000/#/dapp/uniswap',
+      '127.0.0.1:8080/api/v1?limit=20',
+      'http://[::1]:3000/',
+      'localhost:3000/app/../swap?from=eth&to=btc',
+      '127.0.0.1:8080/example.com?ref=home',
+      `localhost:3000/${percentEncoded('how to stake eth')}`,
+      // Two 16-byte IDs side by side are no key.
+      `localhost:3000/assets/${'a1'.repeat(16)}/${'b2'.repeat(16)}`,
+    ])('keeps searching %s', (input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+    });
+  });
+
+  // Official SLIP-39 test vectors (trezor/python-shamir-mnemonic vectors.json):
+  // 1 and 20, 42 and 44 with the extendable flag.
+  describe('SLIP-39 shares', () => {
+    const SHARE_20 =
+      'duckling enlarge academic academic agency result length solution fridge kidney coal piece deal husband erode duke ajar critical decision keyboard';
+    const SHARE_33 =
+      'theory painting academic academic armed sweater year military elder discuss acne wildlife boring employer fused large satoshi bundle carbon diagnose anatomy hamster leaves tracks paces beyond phantom capital marvel lips brave detect luck';
+    const SHARE_20_EXTENDABLE =
+      'testify swimming academic academic column loyalty smear include exotic bedroom exotic wrist lobe cover grief golden smart junior estimate learn';
+    const SHARE_33_EXTENDABLE =
+      'impulse calcium academic academic alcohol sugar lyrics pajamas column facility finance tension extend space birthday rainbow swimming purple syndrome facility trial warn duration snapshot shadow hormone rhyme public spine counter easy hawk album';
+    const SHARES = [
+      SHARE_20,
+      SHARE_33,
+      SHARE_20_EXTENDABLE,
+      SHARE_33_EXTENDABLE,
+    ];
+    const wordsOf = (share: string) => share.split(' ');
+    // Every piece of a share that has this many words in a row.
+    const piecesOf = (share: string, length: number) =>
+      wordsOf(share)
+        .slice(length - 1)
+        .map((_, start) =>
+          wordsOf(share)
+            .slice(start, start + length)
+            .join(' '),
+        );
+    const searched = (inputs: string[]) =>
+      inputs.filter((input) => !isWalletSecretSearchInput(input));
+
+    it.each(SHARES)('withholds a share however it is written: %s', (share) => {
+      const labels = ['', 'Share 1 of 3: ', 'shamir backup=', '"', '1. '];
+      const separators = [' ', '\n', ', ', '\u3000', '\u200b', '\u00ad', '-'];
+      const inputs = [
+        ...labels.flatMap((label) =>
+          separators.map(
+            (separator) => `${label}${wordsOf(share).join(separator)}`,
+          ),
+        ),
+        share.toUpperCase(),
+        toFullWidth(share),
+        share.replace('academic', 'aca\u200ddemic'),
+        wordsOf(share)
+          .map((word, index) => `${index + 1}) ${word}`)
+          .join('\n'),
+        `secret phrase ${share} group member`,
+        `${SHARE_33}\n${share}`,
+        `localhost/${share}`,
+        // The checksum does not count: its words in another order.
+        wordsOf(share).toSorted().join(' '),
+      ];
+      expect(searched(inputs)).toEqual([]);
+    });
+
+    it('searches a share cut to seven words and withholds it from eight on', () => {
+      const lengths = wordsOf(SHARE_20).map((_, index) => index + 1);
+      const cut = (length: number) =>
+        wordsOf(SHARE_20).slice(0, length).join(' ');
+      expect(
+        lengths.filter((length) => isWalletSecretSearchInput(cut(length))),
+      ).toEqual(lengths.slice(7));
+      expect(isWalletSecretSearchInput(`backup:\n${cut(7)}`)).toBe(false);
+      // The same for a piece from any place in a share.
+      for (const share of SHARES) {
+        expect(searched(piecesOf(share, 7))).toEqual(piecesOf(share, 7));
+        expect(searched(piecesOf(share, 8))).toEqual([]);
+      }
+    });
+
+    it.each(SHARES)(
+      'withholds a share with one wrong or missing word, wherever it is: %s',
+      (share) => {
+        const inputs = wordsOf(share).flatMap((_, index) => [
+          // A word off the list, a wrong word of the list, no word.
+          wordsOf(share).toSpliced(index, 1, 'onekey').join(' '),
+          wordsOf(share).toSpliced(index, 1, 'zero').join(' '),
+          wordsOf(share).toSpliced(index, 1).join(' '),
+        ]);
+        expect(searched(inputs)).toEqual([]);
+      },
+    );
+
+    it.each([
+      // Five and seven list words in a row.
+      'best mobile game music video',
+      'music video game market network software system',
+      'email support about a payment that should already have arrived last week',
+      'how to move my bitcoin from an exchange to a hardware wallet without paying high network fees today',
+      'what is the difference between a recovery phrase and a private key and which one should I keep on paper',
+      'the best way to learn a language is to listen often, speak early and practice with a teacher every evening',
+      'gold silver market trend forecast, energy and mineral industry news, weekly research review',
+      // A share with every eighth word off the list.
+      wordsOf(SHARE_33)
+        .map((word, index) => (index % 8 === 7 ? 'onekey' : word))
+        .join(' '),
+    ])('searches ordinary text: %s', (input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+    });
+  });
 });

@@ -171,6 +171,54 @@ jobs:
   );
 });
 
+test('guards release-ota-base-archive push-to-x trigger to approval paths, protected branches, and Linux runners', (t) => {
+  const relPath = '.github/workflows/release-ota-base-archive.yml';
+  const source = fs.readFileSync(
+    path.join(__dirname, '../..', relPath),
+    'utf8',
+  );
+  const root = createFixture(t, { [relPath]: source });
+  assert.deepEqual(checkCiBudget(root).errors, []);
+
+  const mutations = {
+    'drops paths filter on push': (doc) => {
+      delete doc.on.push.paths;
+    },
+    'broadens paths filter beyond approval JSON': (doc) => {
+      doc.on.push.paths = ['.github/ota-base-approvals/**'];
+    },
+    'adds extra path to push filter': (doc) => {
+      doc.on.push.paths.push('packages/**');
+    },
+    'broadens branches to include hotfix/*': (doc) => {
+      doc.on.push.branches.push('hotfix/*');
+    },
+    'switches archive-base to macOS runner': (doc) => {
+      doc.jobs['archive-base']['runs-on'] = 'macos-26';
+    },
+    'switches resolve-targets to Windows runner': (doc) => {
+      doc.jobs['resolve-targets']['runs-on'] = 'windows-2022';
+    },
+    'drops github.ref_protected guard on resolve-targets': (doc) => {
+      doc.jobs['resolve-targets'].if = "github.event_name == 'push'";
+    },
+    'drops protected publish environment on archive-base': (doc) => {
+      delete doc.jobs['archive-base'].environment;
+    },
+  };
+
+  for (const [description, mutate] of Object.entries(mutations)) {
+    const parsed = YAML.parse(source);
+    mutate(parsed);
+    fs.writeFileSync(path.join(root, relPath), YAML.stringify(parsed));
+    const { errors } = checkCiBudget(root);
+    assert.ok(
+      errors.some((e) => e.includes('OTA base archive push-to-x trigger')),
+      `expected CI budget rejection when mutation: ${description}`,
+    );
+  }
+});
+
 test('rejects duplicate reusable-workflow concurrency groups with cancel-in-progress', (t) => {
   const root = createFixture(t, {
     '.github/workflows/dev-artifacts-dispatch.yml': `

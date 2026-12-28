@@ -2,6 +2,7 @@ import type { ITabSubNavigatorConfig } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ETabHomeRoutes,
+  ETabMarketRoutes,
   PRIME_DASHBOARD_LANDING_PATH,
   PRIME_PURCHASE_COMPLETE_PATH,
   PRIME_REDEEM_LANDING_PATH,
@@ -9,6 +10,7 @@ import {
 } from '@onekeyhq/shared/src/routes';
 
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
+import { MarketDetailV2 } from '../../../routes/Tab/Marktet/router';
 import HomePageContainer from '../pages/HomePageContainer';
 import { urlAccountLandingRewrite } from '../pages/urlAccount/urlAccountUtils';
 
@@ -214,4 +216,10 @@ export const homeRouters: ITabSubNavigatorConfig<any, any>[] = [
     exact: true,
     rewrite: '/dust-sweep',
   },
+  // A phone opens a token or stock from search here, so closing it returns here.
+  ...(platformEnv.isNative
+    ? [ETabMarketRoutes.MarketDetailV2, ETabMarketRoutes.MarketStockDetail].map(
+        (name) => ({ name, component: MarketDetailV2, headerShown: false }),
+      )
+    : []),
 ];

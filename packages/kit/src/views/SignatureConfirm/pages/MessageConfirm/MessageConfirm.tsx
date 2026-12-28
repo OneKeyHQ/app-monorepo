@@ -88,6 +88,7 @@ import {
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { SignatureConfirmRow } from '../../components/SignatureConfirmPage/SignatureConfirmRow';
+import { WarnedAddressesProvider } from '../../components/SignatureConfirmPage/SignatureConfirmValues';
 import { useSignGuardFindingDetails } from '../../components/SignatureConfirmPage/SignGuardFindingDetails';
 import { SignGuardFindingsProvider } from '../../components/SignatureConfirmPage/signGuardFindings';
 import {
@@ -581,25 +582,27 @@ function MessageConfirm() {
         ) : null}
 
         {isNewConfirmLayout ? (
-          <SignatureConfirmPageBody
-            model={pageModel}
-            kind="message"
-            accountId={accountId}
-            networkId={networkId}
-            renderFromNote={
-              backupBlock.isNotBackedUp
-                ? () => <WalletBackupNote wallet={backupBlock.wallet} />
-                : undefined
-            }
-            renderMessage={() => (
-              <SignatureConfirmMessage content={messageContent} />
-            )}
-            renderDetails={() => (
-              <SignatureConfirmRow label={messageTitle} onPress={openMessage}>
-                {null}
-              </SignatureConfirmRow>
-            )}
-          />
+          <WarnedAddressesProvider result={transactionSecurityInfo}>
+            <SignatureConfirmPageBody
+              model={pageModel}
+              kind="message"
+              accountId={accountId}
+              networkId={networkId}
+              renderFromNote={
+                backupBlock.isNotBackedUp
+                  ? () => <WalletBackupNote wallet={backupBlock.wallet} />
+                  : undefined
+              }
+              renderMessage={() => (
+                <SignatureConfirmMessage content={messageContent} />
+              )}
+              renderDetails={() => (
+                <SignatureConfirmRow label={messageTitle} onPress={openMessage}>
+                  {null}
+                </SignatureConfirmRow>
+              )}
+            />
+          </WarnedAddressesProvider>
         ) : (
           <>
             <MessageConfirmDetails
@@ -657,6 +660,7 @@ function MessageConfirm() {
     networkId,
     swapInfo,
     securityCheckModel,
+    transactionSecurityInfo,
     retryTransactionSecurityCheck,
     pageModel,
     messageContent,

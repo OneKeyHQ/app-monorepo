@@ -3,17 +3,26 @@ import { getCreate2Address } from '@ethersproject/address';
 import { BigNumber as EthersBigNumber } from '@ethersproject/bignumber';
 import { HashZero } from '@ethersproject/constants';
 import { keccak256 } from '@ethersproject/keccak256';
+import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+import {
+  getSwapTwapMinPartLimit,
+  isSwapTwapProtectionPercentInRange,
+  isValidTokenDecimals,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
+  SWAP_TWAP_MAX_PARTS,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapCowTwapQuoteCtx,
   ISwapTwapEvmTx,
+  ISwapTwapLocalOrder,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -35,6 +44,99 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
   'evm--42161',
   'evm--8453',
 ]);
+// The native token and its wrapper are ETH and WETH on each of these networks.
+const VERIFIED_ETH_DECIMALS = 18;
+
+/** Whether the order contract treats this token as ETH. The address decides. */
+export function isNativeTwapToken(token: ISwapToken) {
+  return (
+    !token.contractAddress ||
+    isSameAddress(token.contractAddress, EVM_NATIVE_TOKEN_ADDRESS)
+  );
+}
+
+/** The precision of ETH and WETH. Other tokens need a contract read. */
+export function getKnownTwapDecimals(token: ISwapToken): number | undefined {
+  const isEthOrWeth =
+    VERIFIED_COW_TWAP_NETWORK_IDS.has(token.networkId) &&
+    (isNativeTwapToken(token) ||
+      wrappedTokens.some(
+        (item) =>
+          item.networkId === token.networkId &&
+          isSameAddress(item.address, token.contractAddress),
+      ));
+  return isEthOrWeth ? VERIFIED_ETH_DECIMALS : undefined;
+}
+
+/**
+ * Corrects what the address already tells about a token, before any amount is
+ * shifted by its precision.
+ */
+export function withVerifiedTwapToken(token: ISwapToken): ISwapToken {
+  const isNative = isNativeTwapToken(token);
+  return {
+    ...token,
+    isNative,
+    symbol: isNative ? 'ETH' : token.symbol,
+    decimals: getKnownTwapDecimals(token) ?? token.decimals,
+  };
+}
+
+export function assertTwapDecimalsMatch(token: ISwapToken, decimals: number) {
+  if (!isValidTokenDecimals(token.decimals) || token.decimals !== decimals) {
+    throw new OneKeyLocalError(
+      'TWAP order rejected: unexpected token precision',
+    );
+  }
+}
+
+/**
+ * The review already showed this token with its precision and native flag.
+ * Correcting them now would sign something else, so reject instead.
+ */
+export function assertVerifiedTwapToken(token: ISwapToken) {
+  const verified = withVerifiedTwapToken(token);
+  assertTwapDecimalsMatch(token, verified.decimals);
+  if (Boolean(token.isNative) !== verified.isNative) {
+    throw new OneKeyLocalError('TWAP order rejected: unexpected native token');
+  }
+  // The review multiplies the shown amount. The order is signed without it.
+  if (
+    !tokenRebaseUtils.equalBalanceMultipliers(
+      token.balanceMultiplier,
+      undefined,
+    )
+  ) {
+    throw new OneKeyLocalError(
+      'TWAP order rejected: unexpected amount scaling',
+    );
+  }
+}
+
+/**
+ * Whether a listed order's tokens are the ones that its contract trades. The
+ * contract never sells ETH, so a native sell token means a missing address. A
+ * missing buy address means ETH only if the contract or the native flag says so.
+ */
+export function isTwapOrderPair(
+  fromToken: ISwapToken,
+  toToken: ISwapToken,
+  order?: Partial<Pick<ISwapTwapStaticInput, 'sellToken' | 'buyToken'>>,
+) {
+  const flaggedNative =
+    toToken.isNative === true ? EVM_NATIVE_TOKEN_ADDRESS : undefined;
+  return (
+    !isNativeTwapToken(fromToken) &&
+    isSameAddress(
+      fromToken.contractAddress,
+      order?.sellToken || fromToken.contractAddress,
+    ) &&
+    isSameAddress(
+      toToken.contractAddress || EVM_NATIVE_TOKEN_ADDRESS,
+      order?.buyToken || toToken.contractAddress || flaggedNative,
+    )
+  );
+}
 
 // ComposableCoW uses a different deployment from the default CoW Shed.
 // CoW Shed 2.1.0, proxyOf and deployment constants from the official SDK.
@@ -130,8 +232,14 @@ export interface ISwapTwapStaticInput {
   appData: string;
 }
 
-export function isSameAddress(a?: string, b?: string) {
-  return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+// Also compares unchecked server values, so any type is accepted.
+export function isSameAddress(a: unknown, b: unknown) {
+  return (
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    a !== '' &&
+    a.toLowerCase() === b.toLowerCase()
+  );
 }
 
 function isZeroValue(value?: string) {
@@ -191,11 +299,11 @@ export function resolveVerifiedTwapWrappedToken(
   return {
     name: candidate?.name ?? 'Wrapped Ether',
     symbol: candidate?.symbol ?? 'WETH',
-    decimals: candidate?.decimals ?? 18,
     logoURI: candidate?.logoURI ?? entry.logo,
     ...candidate,
     networkId,
     contractAddress: entry.address,
+    decimals: VERIFIED_ETH_DECIMALS,
     isNative: false,
   };
 }
@@ -250,6 +358,25 @@ export function decodeTwapStaticInput(
     span: Number(String(data.span)),
     appData: String(data.appData),
   };
+}
+
+/** The terms that an order's ID was derived from, if the order has them. */
+export function readVerifiedTwapPlan(
+  order: ISwapTwapLocalOrder,
+): ISwapTwapStaticInput | undefined {
+  const { id, networkId, userAddress, twapSalt, twapStaticInput } = order;
+  try {
+    const singleOrderHash = computeComposableCowOrderHash({
+      twapSalt,
+      twapStaticInput,
+    });
+    return id ===
+      buildSwapTwapOrderId({ networkId, userAddress, singleOrderHash })
+      ? decodeTwapStaticInput(twapStaticInput)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 type IShedCall = {
@@ -443,6 +570,39 @@ function getShedAppDataHash(
   return keccak256(Buffer.from(stringUtils.stableStringify(doc), 'utf8'));
 }
 
+// The create check below compares the order with the quote's own minimum per
+// part, so that minimum is checked here against what the user reviewed: at least
+// what the chosen protection leaves, at most the quoted amount. A percent the
+// form does not offer would only lower that bound, so it is rejected too.
+export function assertTwapMinPartLimitInRange({
+  cowTwap,
+  toAmount,
+  toDecimals,
+  priceProtectionPercent,
+}: {
+  cowTwap: ISwapCowTwapQuoteCtx;
+  toAmount: string;
+  toDecimals: number;
+  priceProtectionPercent: number;
+}) {
+  const minPartLimit = new BigNumber(cowTwap.minPartLimit);
+  const limitAt = (percent: number) =>
+    getSwapTwapMinPartLimit({
+      toAmount,
+      toDecimals,
+      priceProtectionPercent: percent,
+      numberOfParts: cowTwap.numberOfParts,
+    });
+  if (
+    !isSwapTwapProtectionPercentInRange(priceProtectionPercent) ||
+    !minPartLimit.gt(0) ||
+    !minPartLimit.gte(limitAt(priceProtectionPercent)) ||
+    !minPartLimit.lte(limitAt(0))
+  ) {
+    throw new OneKeyLocalError('TWAP quote rejected: minimum out of range');
+  }
+}
+
 // Fail closed unless the create tx registers the exact locally reviewed tokens,
 // total sell amount, and schedule on the verified ComposableCoW TWAP handler.
 export function assertTwapCreateTxMatchesQuote({
@@ -546,7 +706,27 @@ export function assertTwapCreateTxMatchesQuote({
   return plan;
 }
 
+export const SETTLEMENT_ADDRESS = '0x9008D19f58AAbD9eD0D60971565AA8510560ab41';
+const settlement = new Interface(['function invalidateOrder(bytes orderUid)']);
+
+function readInvalidationUid(callData: string) {
+  try {
+    const [uid] = settlement.decodeFunctionData('invalidateOrder', callData);
+    if (
+      typeof uid === 'string' &&
+      /^0x[0-9a-f]{112}$/i.test(uid) &&
+      settlement.encodeFunctionData('invalidateOrder', [uid]) ===
+        callData.toLowerCase()
+    )
+      return uid.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 type IExpectedPollerRevoke = {
+  isPartUid?: (uid: string) => boolean;
   funder: string;
   salt?: string;
   owner?: string;
@@ -573,11 +753,12 @@ function decodeBundledRemoveHash(
   } catch {
     fail('unexpected contract');
   }
-  if (calls.length < 1 || calls.length > 2) {
+  if (calls.length < 1 || calls.length > SWAP_TWAP_MAX_PARTS + 2) {
     fail('unexpected call');
   }
   let removeHash = '';
   let sawRevoke = false;
+  const invalidated = new Set<string>();
   for (const call of calls) {
     const value = call.value?.toString?.() ?? String(call.value);
     if (!isZeroValue(value) || call.allowFailure || call.isDelegateCall) {
@@ -593,7 +774,7 @@ function decodeBundledRemoveHash(
       }
       removeHash = hash;
     } else if (isSameAddress(call.target, COMPOSABLE_COW_POLLER_ADDRESS)) {
-      if (sawRevoke) {
+      if (sawRevoke || removeHash) {
         fail('unexpected call');
       }
       sawRevoke = true;
@@ -619,6 +800,15 @@ function decodeBundledRemoveHash(
       ) {
         fail('unexpected call');
       }
+    } else if (removeHash && isSameAddress(call.target, SETTLEMENT_ADDRESS)) {
+      const uid = readInvalidationUid(call.callData);
+      if (
+        !uid ||
+        invalidated.has(uid) ||
+        !expectedPollerRevoke.isPartUid?.(uid)
+      )
+        fail('unexpected call');
+      invalidated.add(uid);
     } else {
       fail('unexpected call');
     }

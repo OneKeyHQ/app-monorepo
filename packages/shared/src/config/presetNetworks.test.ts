@@ -13,6 +13,10 @@ describe('Delisted preset networks', () => {
     { name: 'Blast', networkId: 'evm--81457' },
     { name: 'Aleph Zero EVM', networkId: 'evm--41455' },
     { name: 'Manta Atlantic', networkId: 'dot--manta' },
+    { name: 'DataTradeChain', networkId: 'evm--9798' },
+    { name: 'BirdLayer', networkId: 'evm--53456' },
+    { name: 'InitVerse', networkId: 'evm--7233' },
+    { name: 'MegaETH', networkId: 'evm--4326' },
   ])('does not offer $name as a preset or default network', ({ networkId }) => {
     expect(
       Object.values(presetNetworksMap).map((network) => network.id),
@@ -70,6 +74,25 @@ describe('Monero preset network', () => {
   it('is in the list the network selector is built from, not only the id map', () => {
     const listed = getPresetNetworks().map((network) => network.id);
     expect(listed).toContain('xmr--0');
+  });
+});
+
+describe('Ethereum Classic preset network', () => {
+  // The server retired the ETC indexer (OK-70274) and serves ETC through the
+  // generic RPC fallback. Presets take priority over the server network list,
+  // so a stale `backendIndex: true` here makes the replace-tx nonce precheck
+  // read the wallet API's pending-inclusive nonce and wrongly drop the pending
+  // tx on speed-up / cancel (OK-57049).
+  it('is not marked as backend indexed', () => {
+    expect(presetNetworksMap.etc).toMatchObject({
+      id: 'evm--61',
+      backendIndex: false,
+    });
+    const listed = getPresetNetworks().find(
+      (network) => network.id === 'evm--61',
+    );
+    expect(listed).toBeDefined();
+    expect(listed?.backendIndex).toBe(false);
   });
 });
 

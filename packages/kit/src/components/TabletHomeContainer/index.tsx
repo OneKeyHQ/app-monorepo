@@ -8,46 +8,9 @@ import {
   useState,
 } from 'react';
 
-import {
-  ESplitViewType,
-  Icon,
-  YStack,
-  isNativeTablet,
-  useIsSplitView,
-  useSplitViewType,
-} from '@onekeyhq/components';
+import { YStack, isNativeTablet } from '@onekeyhq/components';
 
 import type { LayoutChangeEvent } from 'react-native';
-
-export function TabletHomeContainer({ children }: PropsWithChildren) {
-  const splitViewType = useSplitViewType();
-  const isLandscape = useIsSplitView();
-
-  if (splitViewType === ESplitViewType.MAIN && !isLandscape) {
-    return null;
-  }
-
-  if (splitViewType === ESplitViewType.SUB && isLandscape) {
-    return (
-      <YStack
-        flex={1}
-        justifyContent="center"
-        alignItems="center"
-        bg="$bgSubdued"
-      >
-        <Icon
-          name="OnekeyLogoMonoIllus"
-          width={80}
-          height={80}
-          color="$neutral4"
-          mb="$16"
-        />
-      </YStack>
-    );
-  }
-
-  return children;
-}
 
 export const TabletModalContainerContext = createContext<{
   width: number;

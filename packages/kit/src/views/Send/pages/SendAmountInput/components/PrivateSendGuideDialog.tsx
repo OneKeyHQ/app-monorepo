@@ -124,8 +124,15 @@ function PrivateSendGuideDialogContent({ intl }: { intl: IntlShape }) {
   );
 }
 
-export function showPrivateSendGuideDialog({ intl }: { intl: IntlShape }) {
+export function showPrivateSendGuideDialog({
+  intl,
+  onClose,
+}: {
+  intl: IntlShape;
+  onClose: () => void;
+}) {
   return Dialog.show({
+    onClose,
     title: intl.formatMessage({
       id: ETranslations.private_send_private_send,
     }),

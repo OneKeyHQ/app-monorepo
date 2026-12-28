@@ -12,6 +12,11 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
+import {
+  getDesktopBluetoothAvailability,
+  isDesktopHardwareTransportAllowed,
+} from './BaseAdapter';
+
 import type { IThirdPartyHardwareAdapter } from './types';
 import type {
   IConnector,
@@ -68,7 +73,12 @@ function isTrezorThpCredential(
 }
 
 type IDevicePermissionAwareAdapter = {
-  on: (event: string, listener: () => Promise<void>) => void;
+  on: (
+    event: string,
+    listener: (event?: {
+      payload?: { transportType?: string };
+    }) => Promise<void>,
+  ) => void;
   uiResponse: (response: UiResponseEvent) => void;
 };
 
@@ -76,8 +86,8 @@ type IDevicePermissionAwareAdapter = {
  * Wire the host's BLE permission gate for one vendor's adapter. The SDK emits
  * REQUEST_DEVICE_PERMISSION before scanning/connecting; on native we check the
  * app-level BLE permission and Bluetooth power state, show the matching dialog,
- * then reply. Desktop/web/ext have no app-level BLE permission (the OS/browser
- * handles WebHID/WebUSB/system Bluetooth), so we grant immediately.
+ * then reply. Desktop uses the shared Bluetooth gate. Browser USB and HID
+ * permissions remain with the browser.
  *
  * Without this handler the SDK's gate no-ops (listenerCount === 0) and a
  * missing-permission scan surfaces as a raw BleError toast instead of the
@@ -89,13 +99,19 @@ async function registerThirdPartyDevicePermissionHandler(
 ): Promise<void> {
   const { UI_REQUEST, UI_RESPONSE } =
     await import('@onekeyfe/hwk-adapter-core');
-  hw.on(UI_REQUEST.REQUEST_DEVICE_PERMISSION, async () => {
+  hw.on(UI_REQUEST.REQUEST_DEVICE_PERMISSION, async (event) => {
     defaultLogger.hardware.sdkLog.log(
       '[3rdPartyHW][Registry] REQUEST_DEVICE_PERMISSION',
     );
     let granted = true;
     let reason: EThirdPartyDevicePermissionDeniedReason | undefined;
-    if (platformEnv.isNative) {
+    if (
+      platformEnv.isSupportDesktopBle &&
+      event?.payload?.transportType === 'ble'
+    ) {
+      reason = (await getDesktopBluetoothAvailability()) ?? undefined;
+      granted = !reason;
+    } else if (platformEnv.isNative) {
       const isPermissionGranted = !!(await checkBLEPermissions());
       if (!isPermissionGranted) {
         granted = false;
@@ -231,14 +247,27 @@ export const thirdPartyHardwareAdapterRegistry = {
 
     const HwkTrezorAdapterCtor = HwkTrezorAdapter as unknown as new (
       adapterConnector: typeof connector,
-      options: { knownDeviceConnections: typeof knownDeviceConnections },
+      options: {
+        knownDeviceConnections: typeof knownDeviceConnections;
+        isTransportAllowed?: typeof isDesktopHardwareTransportAllowed;
+      },
     ) => InstanceType<typeof HwkTrezorAdapter>;
-    const hw = new HwkTrezorAdapterCtor(connector, { knownDeviceConnections });
+    if (platformEnv.isSupportDesktopBle)
+      await getDesktopBluetoothAvailability();
+    const hw = new HwkTrezorAdapterCtor(connector, {
+      knownDeviceConnections,
+      ...(platformEnv.isSupportDesktopBle
+        ? { isTransportAllowed: isDesktopHardwareTransportAllowed }
+        : {}),
+    });
     await registerThirdPartyDevicePermissionHandler(hw, EHardwareVendor.trezor);
     defaultLogger.hardware.sdkLog.log(
       '[3rdPartyHW][Registry] trezor adapter ready',
     );
-    return new TrezorAdapter(hw, disposeSdkEvents);
+    const adapter = new TrezorAdapter(hw, disposeSdkEvents);
+    if (platformEnv.isSupportDesktopBle)
+      adapter.watchDesktopBluetoothAvailability();
+    return adapter;
   },
   [EHardwareVendor.ledger]: async () => {
     defaultLogger.hardware.sdkLog.log(
@@ -266,14 +295,22 @@ export const thirdPartyHardwareAdapterRegistry = {
     // Auto-install a missing Ledger app in-flight: on AppNotInstalled the SDK
     // prompts (REQUEST_INSTALL_APP), installs with progress, then retries.
     // A specific call can opt out via commonParams.autoInstallApp = false.
+    if (platformEnv.isSupportDesktopBle)
+      await getDesktopBluetoothAvailability();
     const hw = new HwkLedgerAdapter(connector, {
       autoInstallApp: LEDGER_CONFIG.autoInstallApp,
+      ...(platformEnv.isSupportDesktopBle
+        ? { isTransportAllowed: isDesktopHardwareTransportAllowed }
+        : {}),
     });
     await registerThirdPartyDevicePermissionHandler(hw, EHardwareVendor.ledger);
     defaultLogger.hardware.sdkLog.log(
       '[3rdPartyHW][Registry] ledger adapter ready',
     );
-    return new LedgerAdapter(hw);
+    const adapter = new LedgerAdapter(hw);
+    if (platformEnv.isSupportDesktopBle)
+      adapter.watchDesktopBluetoothAvailability();
+    return adapter;
   },
   [EHardwareVendor.keystone]: async () => {
     defaultLogger.hardware.sdkLog.log(

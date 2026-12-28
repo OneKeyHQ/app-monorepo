@@ -1,0 +1,194 @@
+import { useCallback } from 'react';
+
+import { useIntl } from 'react-intl';
+
+import {
+  Button,
+  NumberSizeableText,
+  SizableText,
+  Stack,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
+import { Token } from '@onekeyhq/kit/src/components/Token';
+import { TokenTagsPopover } from '@onekeyhq/kit/src/views/Market/components/TokenTagsPopover';
+import {
+  TOKEN_SELECTOR_COLUMN_PADDING,
+  TOKEN_SELECTOR_TABLE_PADDING,
+} from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/constants';
+import { SelectorAmountCell } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/selectorTable';
+import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  formatTokenSymbolForDisplay,
+  getTokenPriceChangeStyle,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
+import type { IUniversalSearchV2MarketToken } from '@onekeyhq/shared/types/search';
+
+import { UniversalSearchTestIDs } from '../testIDs';
+
+import { formatContractAddress } from './SearchResultItems/utils/contractAddress';
+
+// The symbol's line height. Figures are centred in it, whatever their own (a
+// price with a subscript is shorter), so the second lines align.
+const TITLE_LINE_HEIGHT = 24;
+
+/**
+ * The token a searched contract address belongs to, with its key figures and
+ * a button into its Market detail page, where it is traded.
+ * For narrow lists: wide ones show it as a table row with a trade button.
+ */
+export function UniversalSearchTokenCard({
+  item,
+  onPress,
+}: {
+  item: IUniversalSearchV2MarketToken;
+  onPress: (item: IUniversalSearchV2MarketToken) => void;
+}) {
+  const intl = useIntl();
+  const { payload } = item;
+  const symbol = formatTokenSymbolForDisplay(payload.symbol);
+  const name = payload.name?.trim();
+  const price = parseMarketStockNumber(payload.price);
+  const priceChange = parseMarketStockNumber(payload.priceChange24hPercent);
+  const liquidity = parseMarketStockNumber(payload.liquidity);
+  const { changeColor, showPlusMinusSigns } = getTokenPriceChangeStyle({
+    priceChange: priceChange ?? 0,
+  });
+  const handlePress = useCallback(() => onPress(item), [item, onPress]);
+
+  const figures = [
+    {
+      key: 'marketCap',
+      label: intl.formatMessage({ id: ETranslations.global_market_cap }),
+      value: parseMarketStockNumber(payload.marketCap),
+    },
+    {
+      key: 'liquidity',
+      label: intl.formatMessage({ id: ETranslations.global_liquidity }),
+      value: liquidity,
+    },
+    {
+      key: 'volume',
+      label: intl.formatMessage(
+        { id: ETranslations.market_volume_in_range },
+        { range: '24h' },
+      ),
+      value:
+        parseMarketStockNumber(payload.volume24h) ??
+        parseMarketStockNumber(payload.volume_24h),
+    },
+  ];
+
+  // Nothing can be traded without liquidity, so the button only offers a look.
+  const button = (
+    <Button
+      testID={UniversalSearchTestIDs.tokenCardBtn}
+      variant={liquidity ? 'primary' : 'secondary'}
+      size="medium"
+      onPress={handlePress}
+    >
+      {intl.formatMessage({
+        id: liquidity ? ETranslations.global_trade : ETranslations.global_view,
+      })}
+    </Button>
+  );
+
+  return (
+    <YStack
+      testID={UniversalSearchTestIDs.tokenCard}
+      // Lands the content on the page gutter, with the logo and the text on
+      // the same lines as the wallet and dApp rows below.
+      mx={TOKEN_SELECTOR_TABLE_PADDING}
+      px={TOKEN_SELECTOR_COLUMN_PADDING}
+      py="$2"
+      gap="$4"
+      borderRadius="$3"
+      borderCurve="continuous"
+      cursor="default"
+      hoverStyle={{ bg: '$bgHover' }}
+      pressStyle={{ bg: '$bgActive' }}
+      onPress={handlePress}
+    >
+      <XStack alignItems="center" gap="$3">
+        <Token
+          size="lg"
+          tokenImageUri={payload.logoUrl}
+          tokenImageUris={payload.logoUrls}
+          symbol={symbol}
+          networkId={payload.network}
+          showNetworkIcon
+          fallbackIcon="CryptoCoinOutline"
+        />
+        <YStack flex={1} minWidth={0}>
+          <XStack alignItems="center" gap="$1" minWidth={0}>
+            <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
+              {symbol}
+            </SizableText>
+            <TokenTagsPopover
+              communityRecognized={payload.communityRecognized}
+              stock={payload.stock}
+            />
+          </XStack>
+          <XStack alignItems="center" gap="$1.5" minWidth={0}>
+            {name ? (
+              <SizableText
+                size="$bodySm"
+                color="$textSubdued"
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {name}
+              </SizableText>
+            ) : null}
+            <SizableText size="$bodySm" color="$textSubdued" flexShrink={0}>
+              {formatContractAddress(payload.address)}
+            </SizableText>
+          </XStack>
+        </YStack>
+        <YStack alignItems="flex-end" flexShrink={0}>
+          <Stack height={TITLE_LINE_HEIGHT} justifyContent="center">
+            {price === undefined ? (
+              <SizableText size="$bodyLgMedium" color="$textSubdued">
+                --
+              </SizableText>
+            ) : (
+              <NumberSizeableText
+                size="$bodyLgMedium"
+                formatter="price"
+                formatterOptions={{ currency: '$' }}
+              >
+                {payload.price}
+              </NumberSizeableText>
+            )}
+          </Stack>
+          {priceChange === undefined ? (
+            <SizableText size="$bodySm" color="$textSubdued">
+              --
+            </SizableText>
+          ) : (
+            <NumberSizeableText
+              size="$bodySm"
+              color={changeColor}
+              formatter="priceChangeCapped"
+              formatterOptions={{ showPlusMinusSigns }}
+            >
+              {payload.priceChange24hPercent}
+            </NumberSizeableText>
+          )}
+        </YStack>
+      </XStack>
+      <YStack gap="$2">
+        {figures.map(({ key, label, value }) => (
+          <XStack key={key} justifyContent="space-between" gap="$4">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {label}
+            </SizableText>
+            <SelectorAmountCell value={value} />
+          </XStack>
+        ))}
+      </YStack>
+      {button}
+    </YStack>
+  );
+}

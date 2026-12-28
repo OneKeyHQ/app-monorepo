@@ -60,10 +60,7 @@ export interface ISolanaValue extends Omit<IChainValue, 'address'> {
 }
 export type ISuiValue = IChainValue;
 
-export interface ILightningNetworkValue extends IBaseValue {
-  tag?: string;
-  k1?: string;
-}
+export type ILightningNetworkValue = IChainValue;
 export interface IWalletConnectValue extends IBaseValue {
   version: string;
   wcUri: string;

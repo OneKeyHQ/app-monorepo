@@ -1927,9 +1927,10 @@ function PerpSigningManagementAccountContent({
       {dialogHeader}
       <SigningStep step="main">
         {isExternal ? (
-          // TODO(i18n): add a translation key once the copy is confirmed.
           <SizableText size="$bodyMd" color="$textSubdued">
-            External wallets can only trade through an agent wallet.
+            {intl.formatMessage({
+              id: ETranslations.perp_external_wallet_agent_only__desc,
+            })}
           </SizableText>
         ) : (
           <SegmentControl

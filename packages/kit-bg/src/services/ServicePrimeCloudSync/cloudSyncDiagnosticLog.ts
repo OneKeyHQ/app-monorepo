@@ -1,9 +1,11 @@
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
+  ICloudSyncAccountSnapshotUnsupportedLog,
   ICloudSyncApplyTimingLog,
   ICloudSyncCheckFailedLog,
   ICloudSyncCheckSummaryLog,
   ICloudSyncCheckTypeStats,
+  ICloudSyncLegacyCleanupLog,
   ICloudSyncReconciliationExceptionLog,
   ICloudSyncReconciliationFinishedLog,
 } from '@onekeyhq/shared/src/logger/scopes/cloudSync/scenes/reconciliation';
@@ -13,9 +15,11 @@ import type {
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
 import { isSupportedCloudSyncDataType } from './cloudSyncCheckUtils';
+import { isPublicAccountSnapshotImpl } from './publicAccountSnapshotV2';
 
 const SAFE_ERROR_NAME_REGEX = /^[A-Za-z0-9_]{1,64}$/;
 const SAFE_ERROR_CODE_REGEX = /^[A-Z0-9_]{1,40}$/;
+const SAFE_SNAPSHOT_CAP_REGEX = /^(account-copy|wallet-accounts)-v\d{1,3}$/;
 
 // Match client upper bounds in runCloudSyncReconciliation so untrusted server
 // metadata cannot inject arbitrary strings or out-of-range values into logs.
@@ -41,7 +45,9 @@ type IDiagnosticEventName =
   | 'checkFailed'
   | 'applyTiming'
   | 'reconciliationFinished'
-  | 'reconciliationException';
+  | 'reconciliationException'
+  | 'legacyCleanup'
+  | 'accountSnapshotUnsupported';
 
 const budgetByEvent = new Map<IDiagnosticEventName, IBudgetBucket>();
 
@@ -295,12 +301,15 @@ export function shouldLogCloudSyncReconciliationFinished(
   );
 }
 
-export function logCloudSyncCheckSummary(params: ICloudSyncCheckSummaryLog) {
+function emitDiagnostic<T extends { suppressedCount?: number }>(
+  eventName: IDiagnosticEventName,
+  params: T,
+  emit: (payload: T) => void,
+) {
   try {
-    if (!shouldLogCloudSyncCheckSummary(params)) return;
-    const budget = consumeDiagnosticBudget('checkSummary');
+    const budget = consumeDiagnosticBudget(eventName);
     if (!budget.allowed) return;
-    defaultLogger.cloudSync.reconciliation.checkSummary({
+    emit({
       ...params,
       ...(budget.suppressedCount !== undefined
         ? { suppressedCount: budget.suppressedCount }
@@ -309,70 +318,134 @@ export function logCloudSyncCheckSummary(params: ICloudSyncCheckSummaryLog) {
   } catch {
     // Diagnostics must never interrupt cloud sync.
   }
+}
+
+export function logCloudSyncCheckSummary(params: ICloudSyncCheckSummaryLog) {
+  if (!shouldLogCloudSyncCheckSummary(params)) return;
+  emitDiagnostic('checkSummary', params, (p) =>
+    defaultLogger.cloudSync.reconciliation.checkSummary(p),
+  );
 }
 
 export function logCloudSyncCheckFailed(params: ICloudSyncCheckFailedLog) {
-  try {
-    const budget = consumeDiagnosticBudget('checkFailed');
-    if (!budget.allowed) return;
-    defaultLogger.cloudSync.reconciliation.checkFailed({
-      ...params,
-      ...(budget.suppressedCount !== undefined
-        ? { suppressedCount: budget.suppressedCount }
-        : {}),
-    });
-  } catch {
-    // Diagnostics must never interrupt cloud sync.
-  }
+  emitDiagnostic('checkFailed', params, (p) =>
+    defaultLogger.cloudSync.reconciliation.checkFailed(p),
+  );
 }
 
 export function logCloudSyncApplyTiming(params: ICloudSyncApplyTimingLog) {
-  try {
-    if (!shouldLogCloudSyncApplyTiming(params)) return;
-    const budget = consumeDiagnosticBudget('applyTiming');
-    if (!budget.allowed) return;
-    defaultLogger.cloudSync.reconciliation.applyTiming({
-      ...params,
-      ...(budget.suppressedCount !== undefined
-        ? { suppressedCount: budget.suppressedCount }
-        : {}),
-    });
-  } catch {
-    // Diagnostics must never interrupt cloud sync.
-  }
+  if (!shouldLogCloudSyncApplyTiming(params)) return;
+  emitDiagnostic('applyTiming', params, (p) =>
+    defaultLogger.cloudSync.reconciliation.applyTiming(p),
+  );
 }
 
 export function logCloudSyncReconciliationFinished(
   params: ICloudSyncReconciliationFinishedLog,
 ) {
-  try {
-    if (!shouldLogCloudSyncReconciliationFinished(params)) return;
-    const budget = consumeDiagnosticBudget('reconciliationFinished');
-    if (!budget.allowed) return;
-    defaultLogger.cloudSync.reconciliation.reconciliationFinished({
-      ...params,
-      ...(budget.suppressedCount !== undefined
-        ? { suppressedCount: budget.suppressedCount }
-        : {}),
-    });
-  } catch {
-    // Diagnostics must never interrupt cloud sync.
-  }
+  if (!shouldLogCloudSyncReconciliationFinished(params)) return;
+  emitDiagnostic('reconciliationFinished', params, (p) =>
+    defaultLogger.cloudSync.reconciliation.reconciliationFinished(p),
+  );
 }
 
 export function logCloudSyncReconciliationException(
   params: ICloudSyncReconciliationExceptionLog,
 ) {
+  emitDiagnostic('reconciliationException', params, (p) =>
+    defaultLogger.cloudSync.reconciliation.reconciliationException(p),
+  );
+}
+
+export function logCloudSyncLegacyCleanup(params: ICloudSyncLegacyCleanupLog) {
+  if (
+    !params.obsoleteCount &&
+    !params.prunedCount &&
+    !params.storedNeedsUpdate &&
+    !params.atomNeedsUpdate
+  )
+    return;
+  emitDiagnostic('legacyCleanup', params, (p) =>
+    defaultLogger.cloudSync.reconciliation.legacyCleanup(p),
+  );
+}
+
+export function extractSafeAccountSnapshotMetadata(rawDataJson: unknown): {
+  schema?: string;
+  version?: number;
+  cap?: string;
+  walletKind?: string;
+  impl?: string;
+} {
   try {
-    const budget = consumeDiagnosticBudget('reconciliationException');
-    if (!budget.allowed) return;
-    defaultLogger.cloudSync.reconciliation.reconciliationException({
-      ...params,
-      ...(budget.suppressedCount !== undefined
-        ? { suppressedCount: budget.suppressedCount }
+    const snap = (
+      rawDataJson as
+        | { payload?: { publicAccountSnapshot?: unknown } }
+        | undefined
+    )?.payload?.publicAccountSnapshot;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return {};
+    const s = snap as Record<string, unknown>;
+    const wallet = s.wallet as Record<string, unknown> | undefined;
+    const account = s.account as Record<string, unknown> | undefined;
+    const firstCap = Array.isArray(s.capabilities)
+      ? s.capabilities[0]
+      : undefined;
+    return {
+      ...(typeof s.schema === 'string'
+        ? {
+            schema: s.schema === 'onekey-public-account' ? s.schema : 'unknown',
+          }
         : {}),
-    });
+      ...(typeof s.version === 'number' &&
+      Number.isSafeInteger(s.version) &&
+      s.version >= 0 &&
+      s.version <= 999
+        ? { version: s.version }
+        : {}),
+      ...(typeof firstCap === 'string'
+        ? { cap: SAFE_SNAPSHOT_CAP_REGEX.test(firstCap) ? firstCap : 'unknown' }
+        : {}),
+      ...(typeof wallet?.kind === 'string'
+        ? {
+            walletKind:
+              wallet.kind === 'hd' ||
+              wallet.kind === 'hardware' ||
+              wallet.kind === 'qr'
+                ? wallet.kind
+                : 'other',
+          }
+        : {}),
+      ...(typeof account?.impl === 'string'
+        ? {
+            impl: isPublicAccountSnapshotImpl(account.impl)
+              ? account.impl
+              : 'unknown',
+          }
+        : {}),
+    };
   } catch {
-    // Diagnostics must never interrupt cloud sync.
+    return {};
   }
+}
+
+export function formatCloudSyncItemFlags(item: {
+  isDeleted?: boolean;
+  serverUploaded?: boolean;
+  localSceneUpdated?: boolean;
+  rawKey?: string;
+}): string {
+  const parts: string[] = [];
+  if (item.isDeleted) parts.push('del');
+  if (item.serverUploaded) parts.push('up');
+  if (item.localSceneUpdated) parts.push('scene');
+  if (item.rawKey) parts.push('rawKey');
+  return parts.join(',') || 'none';
+}
+
+export function logCloudSyncAccountSnapshotUnsupported(
+  params: ICloudSyncAccountSnapshotUnsupportedLog,
+) {
+  emitDiagnostic('accountSnapshotUnsupported', params, (p) =>
+    defaultLogger.cloudSync.reconciliation.accountSnapshotUnsupported(p),
+  );
 }

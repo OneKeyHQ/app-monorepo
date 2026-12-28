@@ -934,9 +934,7 @@ describe('Perps trading signer dialog', () => {
     });
     expect(screen.queryByText('main')).toBeNull();
     expect(
-      screen.getByText(
-        'External wallets can only trade through an agent wallet.',
-      ),
+      screen.getByText(messages.perp_external_wallet_agent_only__desc),
     ).toBeTruthy();
     expect(screen.getByText(messages.perp_manage_agents__action)).toBeTruthy();
   });

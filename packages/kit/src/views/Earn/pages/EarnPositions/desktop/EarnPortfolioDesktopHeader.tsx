@@ -222,7 +222,7 @@ export function EarnPortfolioRewardsTabFigure({
       placement="top"
       onPress={onPress}
       renderContent={intl.formatMessage({
-        id: ETranslations.earn_portfolio_rewards_tooltip__desc,
+        id: ETranslations.defi_claimable_rewards,
       })}
       renderTrigger={
         <YStack testID="earn-my-portfolio-tab-rewards-figure">

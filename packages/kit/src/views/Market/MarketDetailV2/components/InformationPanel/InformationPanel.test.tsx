@@ -15,8 +15,12 @@ import { InformationPanel } from './InformationPanel';
 let mockSecurityData: IMarketTokenSecurityData | null = null;
 let mockDetail: IMarketTokenDetail;
 let mockMissingDetail = false;
+let mockIsPreviewTokenDetail = false;
+let mockIsLoading = false;
 let mockStockRoute = false;
 let mockCurrency = { id: 'usd', symbol: '$' };
+let mockRoute = { tokenAddress: '', isNative: false };
+const mockUseTokenSecurity = jest.fn();
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -29,8 +33,11 @@ jest.mock('@onekeyhq/components', () => {
   const View = ({
     children,
     testID,
-  }: PropsWithChildren<{ testID?: string }>) => (
-    <div data-testid={testID}>{children}</div>
+    flexShrink,
+  }: PropsWithChildren<{ testID?: string; flexShrink?: number }>) => (
+    <div data-testid={testID} data-shrink={flexShrink}>
+      {children}
+    </div>
   );
   return {
     XStack: View,
@@ -70,11 +77,17 @@ jest.mock('../../hooks/useMarketDetailDisplayData', () => ({
   useMarketDetailDisplayData: () => ({
     tokenDetail: mockMissingDetail ? undefined : mockDetail,
     networkId: mockDetail?.networkId,
+    ...mockRoute,
+    isPreviewTokenDetail: mockIsPreviewTokenDetail,
+    isLoading: mockIsLoading,
     isStockToken: mockStockRoute || Boolean(mockDetail?.stock),
   }),
 }));
 jest.mock('../TokenSecurityAlert/hooks', () => ({
-  useTokenSecurity: () => ({ securityData: mockSecurityData }),
+  useTokenSecurity: (params: unknown) => {
+    mockUseTokenSecurity(params);
+    return { securityData: mockSecurityData };
+  },
 }));
 jest.mock('../TokenSecurityAlert', () => ({
   TokenSecurityAlert: () => <span>risk result</span>,
@@ -88,7 +101,11 @@ beforeEach(() => {
   mockSecurityData = null;
   mockStockRoute = false;
   mockMissingDetail = false;
+  mockIsPreviewTokenDetail = false;
+  mockIsLoading = false;
   mockCurrency = { id: 'usd', symbol: '$' };
+  mockRoute = { tokenAddress: '', isNative: false };
+  mockUseTokenSecurity.mockClear();
   mockDetail = {
     address: '0xabc',
     networkId: 'evm--1',
@@ -144,6 +161,29 @@ it.each([true, false])(
   },
 );
 
+it('requests the security report by the route address until the detail lands', () => {
+  const lastRequest = () => mockUseTokenSecurity.mock.lastCall?.[0] as unknown;
+  mockMissingDetail = true;
+  // A native coin has no contract to audit, whatever its route address is.
+  mockRoute = { tokenAddress: '0xroute', isNative: true };
+  const { rerender } = render(<InformationPanel mobileDetailKind="trending" />);
+  expect(lastRequest()).toMatchObject({ tokenAddress: '' });
+
+  mockRoute = { tokenAddress: '0xroute', isNative: false };
+  rerender(<InformationPanel mobileDetailKind="trending" />);
+  expect(lastRequest()).toMatchObject({
+    tokenAddress: '0xroute',
+    isDetailReady: false,
+  });
+
+  mockMissingDetail = false;
+  rerender(<InformationPanel mobileDetailKind="trending" />);
+  expect(lastRequest()).toMatchObject({
+    tokenAddress: '0xabc',
+    isDetailReady: true,
+  });
+});
+
 it('preserves the non-native converted price visibility', () => {
   jest.replaceProperty(platformEnv, 'isNative', false);
   mockCurrency = { id: 'cny', symbol: '¥' };
@@ -166,6 +206,21 @@ it('shows audit in the native trending price header once security data arrives',
     screen.getByTestId('market-detail-security-row').textContent,
   ).toContain('risk result');
   expect(screen.queryByText(ETranslations.global_market_cap)).toBeNull();
+});
+
+it('lets a long price change give way to the audit badge, not push it off a narrow column', () => {
+  mockDetail = { ...mockDetail, priceChange24hPercent: '3357.06' };
+  mockSecurityData = {
+    check: { value: true, content: 'Test', riskType: 'caution' },
+  };
+  render(<InformationPanel mobileDetailKind="trending" />);
+  const priceColumn = screen
+    .getByTestId('market-mobile-price-change-value')
+    .closest('[data-shrink="1"]');
+  expect(priceColumn).toBeTruthy();
+  expect(
+    priceColumn?.contains(screen.getByTestId('market-detail-security-row')),
+  ).toBe(false);
 });
 
 it('hides audit on the native stock header even with security data', () => {
@@ -292,6 +347,83 @@ it.each([
     expect(screen.getByText(`percent:${expected}`)).toBeTruthy();
   },
 );
+
+it('renders the skeleton when a pending market asset carries no preview quote', () => {
+  mockMissingDetail = true;
+  const { rerender } = render(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      pendingMarketAsset={{ symbol: 'ETH' }}
+    />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  // Even when a previous token's detail is still in shared state, a pending
+  // asset without a quote keeps the skeleton instead of showing stale data.
+  mockMissingDetail = false;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      pendingMarketAsset={{ symbol: 'ETH' }}
+    />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+});
+
+it('keeps the skeleton for a quote-less preview while initial detail refresh is pending and falls back once settled', () => {
+  mockIsPreviewTokenDetail = true;
+  mockDetail = {
+    address: '',
+    networkId: 'evm--1',
+    isNative: true,
+    name: 'Ethereum',
+    symbol: 'ETH',
+    decimals: 18,
+    logoUrl: '',
+  };
+
+  const { rerender } = render(
+    <InformationPanel mobileDetailKind="topCoin" isTokenDetailRequestPending />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  mockIsLoading = true;
+  rerender(<InformationPanel mobileDetailKind="topCoin" />);
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  mockIsLoading = false;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      isTokenDetailRequestPending={false}
+    />,
+  );
+  expect(
+    screen.queryByTestId('market-detail-information-panel-skeleton'),
+  ).toBeNull();
+  expect(screen.getByTestId('preview-price').textContent).toBe('--');
+
+  // Subsequent polling retries must not flip the settled placeholder back to the skeleton.
+  mockIsLoading = true;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      isTokenDetailRequestPending={false}
+    />,
+  );
+  expect(
+    screen.queryByTestId('market-detail-information-panel-skeleton'),
+  ).toBeNull();
+  expect(screen.getByTestId('preview-price').textContent).toBe('--');
+});
 
 it.each(['trending', 'topCoin'] as const)(
   'shows the dollar move and percentage for %s',

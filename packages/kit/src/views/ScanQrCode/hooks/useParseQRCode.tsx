@@ -48,7 +48,10 @@ import {
 import { EOnboardingV2Routes } from '@onekeyhq/shared/src/routes/onboardingv2';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { hasLightningUriScheme } from '@onekeyhq/shared/src/utils/lnUrlUtils';
+import {
+  hasLightningUriScheme,
+  isLnurlCode,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EQRCodeHandlerType } from '@onekeyhq/shared/types/qrCode';
 import type { IToken } from '@onekeyhq/shared/types/token';
@@ -517,6 +520,14 @@ export async function parseQRCodeWithDeps(
     default: {
       if (defaultHandler) {
         defaultHandler(value);
+      } else if (hasLightningUriScheme(value) || isLnurlCode(value.trim())) {
+        if (await closeScanPage(true)) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.send_invalid_lightning_payment_request,
+            }),
+          });
+        }
       } else {
         await closeScanPage();
         showCopyDialog(value);

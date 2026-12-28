@@ -253,10 +253,16 @@ export function SignatureConfirmCopyValue({
       </YStack>
     );
   }
-  // At the row's end, what is under the value keeps its right edge, ↗ standing past both.
+  // At the row's end, what is under the value keeps its right edge, ↗ standing past both, and has the room the row gives
+  // the value rather than the value's own width.
   return (
-    <XStack maxWidth="100%" alignItems="flex-start" gap={EXPLORER_GAP}>
-      <YStack flexShrink={1} alignItems="flex-end" gap={noteGap}>
+    <XStack
+      alignSelf="stretch"
+      maxWidth="100%"
+      alignItems="flex-start"
+      gap={EXPLORER_GAP}
+    >
+      <YStack flexGrow={1} flexShrink={1} alignItems="flex-end" gap={noteGap}>
         {value}
         {note}
       </YStack>

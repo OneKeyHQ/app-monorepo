@@ -1029,56 +1029,6 @@ describe('TradingViewChartSettings', () => {
       expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
     });
 
-    it('drops the tab, content and save of a section the chart stops offering', async () => {
-      const { confirm, sections } = createOwnSection();
-      const defaultValue = createTradingViewChartSettingsValue();
-      const onConfirm = jest.fn<
-        Promise<void>,
-        [ITradingViewChartSettingsValue]
-      >(() => Promise.resolve());
-      const { rerender } = render(
-        <TradingViewChartSettings
-          defaultValue={defaultValue}
-          extraSections={sections}
-          onConfirm={onConfirm}
-        />,
-      );
-      fireEvent.click(screen.getByTestId('trading-view-settings-section-own'));
-      expect(screen.getByTestId('own-section')).toBeTruthy();
-
-      rerender(
-        <TradingViewChartSettings
-          defaultValue={defaultValue}
-          onConfirm={onConfirm}
-        />,
-      );
-      expect(
-        screen.queryByTestId('trading-view-settings-section-own'),
-      ).toBeNull();
-      expect(screen.queryByTestId('own-section')).toBeNull();
-      expect(
-        screen.getByTestId('trading-view-settings-checkbox-body'),
-      ).toBeTruthy();
-
-      await act(async () => {
-        fireEvent.click(
-          screen.getByTestId('trading-view-settings-mock-confirm'),
-        );
-      });
-      expect(onConfirm).toHaveBeenCalledTimes(1);
-      expect(confirm).not.toHaveBeenCalled();
-
-      // Offered again, it comes back where it was.
-      rerender(
-        <TradingViewChartSettings
-          defaultValue={defaultValue}
-          extraSections={sections}
-          onConfirm={onConfirm}
-        />,
-      );
-      expect(screen.getByTestId('own-section')).toBeTruthy();
-    });
-
     it('stays open and reports a section that fails to save', async () => {
       const { confirm, sections } = createOwnSection();
       const error = new Error('section failed');

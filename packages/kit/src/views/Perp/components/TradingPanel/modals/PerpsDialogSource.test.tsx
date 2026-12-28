@@ -3,7 +3,7 @@
 import { Dialog } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { showAddPositionDialog } from '../../OrderInfoPanel/AddPositionModal';
+import { showAddPositionDialog } from '../../OrderInfoPanel/AddPositionDialog';
 import { showLimitOrderDialog } from '../panels/LimitOrderForm';
 
 import { showOrderConfirmDialog } from './OrderConfirmModal';

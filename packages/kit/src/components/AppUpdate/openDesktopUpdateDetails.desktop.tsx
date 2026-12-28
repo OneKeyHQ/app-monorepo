@@ -36,7 +36,8 @@ const LazyDetails = lazy(async () => {
 });
 
 function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
-  const { data, onViewReleaseInfo } = useAppUpdateInfo();
+  const { data, onViewReleaseInfo, onUpdateActionWithInfo } =
+    useAppUpdateInfo();
   const [isLocked] = useAppIsLockedAtom();
   const shouldClose =
     isLocked ||
@@ -52,6 +53,18 @@ function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
         data={data}
         showUpdate
         detailsOnly
+        onManualInstall={() => {
+          void close()
+            .then(async () => {
+              if (!(await appIsLocked.get()))
+                await onUpdateActionWithInfo(data);
+            })
+            .catch(() =>
+              defaultLogger.update.app.log(
+                'desktopUpdateDetails manual-install-failed',
+              ),
+            );
+        }}
         onWhatsNew={() => {
           void close().then(onViewReleaseInfo);
         }}

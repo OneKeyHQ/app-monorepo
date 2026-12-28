@@ -18,6 +18,7 @@ import { SwapProScene } from './scenes/swapPro';
 import { SwapQuoteScene } from './scenes/swapQuote';
 import { SwapReviewScene } from './scenes/swapReview';
 import { SwapSendTxScene } from './scenes/swapSendTx';
+import { SwapTwapScene } from './scenes/swapTwap';
 import { TokenSelectorSearchScene } from './scenes/tokenSelectorSearch';
 import { TradeCategorySwitchScene } from './scenes/tradeCategorySwitch';
 import { ValueDropTipScene } from './scenes/valueDropTip';
@@ -80,6 +81,8 @@ export class SwapScope extends BaseScope {
     'swapOrderLongPendingWarning',
     SwapOrderLongPendingWarningScene,
   );
+
+  swapTwap = this.createScene('swapTwap', SwapTwapScene);
 
   swapPro = this.createScene('swapPro', SwapProScene);
 }

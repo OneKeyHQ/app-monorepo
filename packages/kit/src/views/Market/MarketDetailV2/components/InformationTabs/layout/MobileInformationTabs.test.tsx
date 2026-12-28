@@ -18,6 +18,7 @@ import type { IMarketDetailPagerProps } from './MarketDetailPager';
 import type { useStockFinancials } from '../../StockFinancials/useStockFinancials';
 
 const mockContainerProps = jest.fn();
+const mockTabPress = jest.fn();
 const mockChartMount = jest.fn();
 const mockChartUnmount = jest.fn();
 const mockRegisterScrollContent = jest.fn();
@@ -52,6 +53,7 @@ jest.mock('./MarketDetailScroll', () => ({
 jest.mock('react-native-pager-view', () => ({
   useWebCollapsiblePagerPage: () => null,
 }));
+jest.mock('react-native-reanimated', () => ({}));
 
 jest.mock('../../StockFinancials/useStockFinancials', () => ({
   useStockFinancials: () => mockFinancials,
@@ -60,20 +62,46 @@ jest.mock('../../StockFinancials/useStockFinancials', () => ({
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({
+  ScrollableFilterBar: ({
+    children,
+    selectedItemId,
+  }: {
+    children: ReactNode;
+    selectedItemId: string;
+  }) => (
+    <div data-testid="information-tab-bar" data-selected={selectedItemId}>
+      {children}
+    </div>
+  ),
+  useScrollableFilterBar: () => ({ handleItemLayout: jest.fn() }),
+}));
 jest.mock('./MarketDetailPager', () => ({
   MarketDetailPager: (props: IMarketDetailPagerProps) => {
     mockContainerProps(props);
+    const { AppPagerContext } = jest.requireActual<
+      typeof import('@onekeyhq/kit/src/components/AppPager/context')
+    >('@onekeyhq/kit/src/components/AppPager/context');
+    const tabNames = props.children.map((tab) => tab.props.name);
+    const focusedName = props.initialTabName ?? tabNames[0];
+    const { useMemo } = jest.requireActual<typeof import('react')>('react');
+    const pagerContext = useMemo(
+      () => ({ focusedName, scrollToTop: jest.fn() }),
+      [focusedName],
+    );
     const headerProps = {
-      tabNames: ['transactions'],
-      focusedTab: { value: 'transactions' } as Parameters<
+      tabNames,
+      focusedTab: { value: focusedName } as Parameters<
         IMarketDetailPagerProps['renderTabBar']
       >[0]['focusedTab'],
-      onTabPress: jest.fn(),
+      onTabPress: mockTabPress,
     };
     return (
       <div data-testid="information-scroll-container">
         {props.renderHeader()}
-        {props.renderTabBar(headerProps)}
+        <AppPagerContext.Provider value={pagerContext}>
+          {props.renderTabBar(headerProps)}
+        </AppPagerContext.Provider>
         {props.children}
       </div>
     );
@@ -84,7 +112,22 @@ jest.mock('@onekeyhq/components', () => {
   return {
     DelayedFreeze:
       jest.requireActual<typeof import('react-freeze')>('react-freeze').Freeze,
-    XStack: Box,
+    XStack: ({
+      children,
+      testID,
+      onPress,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+      onPress?: () => void;
+    }) =>
+      testID?.startsWith('market-detail-information-tab-') ? (
+        <button type="button" data-testid={testID} onClick={onPress}>
+          {children}
+        </button>
+      ) : (
+        <Box>{children}</Box>
+      ),
     YStack: ({
       children,
       ref,
@@ -109,7 +152,6 @@ jest.mock('@onekeyhq/components', () => {
     Tab: ({ name, children }: { name?: string; children?: ReactNode }) => (
       <div data-testid={`information-tab-${name ?? ''}`}>{children}</div>
     ),
-    TabBar: () => <div data-testid="information-tab-bar" />,
   };
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -251,6 +293,22 @@ describe('stock financials availability', () => {
       isLoading: false,
       retry: jest.fn(),
     };
+  });
+
+  it('keeps the current stock tab in view and forwards only new tab presses', () => {
+    mockFinancials = { ...mockFinancials, result: undefined, isLoading: true };
+    render(renderTabs());
+    expect(screen.getByTestId('information-tab-bar').dataset.selected).toBe(
+      'global.overview',
+    );
+    fireEvent.click(screen.getByTestId('market-detail-information-tab-0'));
+    expect(mockTabPress).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('market-detail-information-tab-1'));
+    expect(mockTabPress).toHaveBeenCalledWith('market.stock_financials__title');
+    fireEvent.click(screen.getByTestId('market-detail-information-tab-2'));
+    expect(mockTabPress).toHaveBeenLastCalledWith(
+      'dexmarket.details_myposition',
+    );
   });
 
   it('removes the Financials tab after complete empty responses', () => {

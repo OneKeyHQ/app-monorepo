@@ -6,6 +6,7 @@ import { preloadImages } from '@onekeyhq/components/src/primitives/Image/preload
 import { getTokenImageResizeWidth } from '@onekeyhq/kit/src/components/Token/tokenSize';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { uniqueImageUris } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -331,7 +332,7 @@ export function useMarketBannerList(): {
       return createTimeoutPromise({
         asyncFunc: async () => {
           await Promise.all(
-            [...new Set(uris)].filter(Boolean).map((uri) =>
+            uniqueImageUris(uris).map((uri) =>
               limit(async () => {
                 if (Date.now() >= deadline) return;
                 // Keep the slot until the actual request settles, even if

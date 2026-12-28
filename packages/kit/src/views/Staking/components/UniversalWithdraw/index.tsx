@@ -29,17 +29,8 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import {
-  AmountKeypad,
-  AmountKeypadPanel,
-  AmountKeypadShortcut,
-  AmountRejectShake,
-} from '@onekeyhq/kit/src/components/AmountKeypad';
-import {
-  PercentageStageOnKeyboard,
-  calcPercentBalance,
-} from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
+import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -221,6 +212,7 @@ type IUniversalWithdrawProps = {
   initialAmount?: string;
   /** Stands in the amount box's place: a whole-stake withdrawal lists its stakes there (D397) */
   amountSlot?: ReactNode;
+  preserveSubmittedAmount?: boolean;
   tokenImageUri?: string;
   tokenSymbol?: string;
   requestSymbol?: string;
@@ -391,6 +383,7 @@ export function UniversalWithdraw({
   providerName,
   initialAmount,
   amountSlot,
+  preserveSubmittedAmount,
   minAmount = '0',
   decimals,
   protocolVault,
@@ -450,7 +443,6 @@ export function UniversalWithdraw({
     }),
     [copy],
   );
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const navigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnWideDesktop();
   // The phone design's withdraw sheet, once Phase 2 ships (P251-P270)
@@ -1603,6 +1595,43 @@ export function UniversalWithdraw({
     ICheckAmountAlert[]
   >([]);
 
+  // The stake the host withdraws and the amount it fixes for it: a stake
+  // picked in the host's list is the same form with another withdrawal to
+  // make. The amount follows it, and nothing typed, chosen or answered for
+  // the last stake stays, as on a form opened for it; the button and the
+  // rows keep their place while its answers come (OK-69809)
+  const amountSeed = JSON.stringify([identity, initialAmount]);
+  const [seededAmount, setSeededAmount] = useState(amountSeed);
+  if (seededAmount !== amountSeed) {
+    setSeededAmount(amountSeed);
+    setAmountValue(isCancelWithdrawal ? '0' : (initialAmount ?? ''));
+    setIsWithdrawAll(false);
+    setSelectedWithdrawPathIndex(0);
+    setWithdrawProgressStep(EStakeProgressStep.approve);
+    setIgnoreAllowanceCheck(false);
+    setPendingEthenaCooldownUnstake(false);
+    setCheckoutAmountMessage('');
+    setCheckAmountAlerts([]);
+    // The last stake's answer too: where the form reads an answer whatever
+    // it was asked for, it would stand for this stake until its own came
+    setTransactionConfirmation(undefined);
+    setResolvedRequestKey(undefined);
+    setResolvedQuoteScope(undefined);
+    // And its withdrawal still on the way: the button is this stake's
+    setLoading(false);
+  }
+  // Each seeding a mark of its own, as the button's guard keeps for its
+  // scope: the same stake picked again after another is seeded anew, so
+  // what a press made before does when it ends is not for this seeding
+  const seedingRef = useRef<object>({});
+  useLayoutEffect(() => {
+    seedingRef.current = {};
+    withdrawAllRef.current = false;
+    manualWithdrawTypeRef.current = undefined;
+    ethenaCooldownCompletedRef.current = false;
+    loadingOwnerRef.current = undefined;
+  }, [amountSeed]);
+
   const estimateAction = getWithdrawEstimateStep({
     requireConfirmedApproval: requiresConfirmedWithdrawal,
     assetsReady: areWithdrawAssetsReady,
@@ -1675,121 +1704,145 @@ export function UniversalWithdraw({
   }, []);
   const [failedEstimateFeeScope, setFailedEstimateFeeScope] =
     useState<typeof estimateFeeScope>();
-  const { result: estimateFeeResult, isLoading: isFeeEstimateLoading } =
-    usePromiseResult(
-      async () => {
-        estimateFeeRequestId.current += 1;
-        const requestId = estimateFeeRequestId.current;
-        if (isEtherFiShareWithdrawal) {
-          setFailedEstimateFeeScope((previous) =>
-            previous === estimateFeeScope ? undefined : previous,
-          );
-        }
+  // The estimate that failed, by what it was asked for: its row says so and
+  // asks again, where a dash read as nothing to estimate (OK-69218)
+  const [failedFeeEstimateKey, setFailedFeeEstimateKey] = useState<string>();
+  const {
+    result: estimateFeeResult,
+    isLoading: isFeeEstimateLoading,
+    run: runFeeEstimate,
+  } = usePromiseResult(
+    async () => {
+      estimateFeeRequestId.current += 1;
+      const requestId = estimateFeeRequestId.current;
+      setFailedFeeEstimateKey(undefined);
+      if (isEtherFiShareWithdrawal) {
+        setFailedEstimateFeeScope((previous) =>
+          previous === estimateFeeScope ? undefined : previous,
+        );
+      }
+      if (
+        !accountId ||
+        !networkId ||
+        !providerName ||
+        !actionSymbol ||
+        (!isCancelWithdrawal && !BigNumber(amountValue).isGreaterThan(0))
+      ) {
+        return { scope: estimateFeeScope, value: undefined };
+      }
+
+      if (skipWithdrawFeeEstimate) {
+        return { scope: estimateFeeScope, value: undefined };
+      }
+
+      if (!estimateAction || isDisabled)
+        return { scope: estimateFeeScope, value: undefined };
+      const markFeeFailure = (error: unknown): never => {
+        // Only the latest estimate may fail the row: an older one's
+        // failure says nothing of the stake or amount on screen
         if (
-          !accountId ||
-          !networkId ||
-          !providerName ||
-          !actionSymbol ||
-          (!isCancelWithdrawal && !BigNumber(amountValue).isGreaterThan(0))
+          estimateFeeMounted.current &&
+          estimateFeeRequestId.current === requestId
         ) {
-          return { scope: estimateFeeScope, value: undefined };
+          setFailedFeeEstimateKey(feeFundingKey);
         }
-
-        if (skipWithdrawFeeEstimate) {
-          return { scope: estimateFeeScope, value: undefined };
-        }
-
-        if (!estimateAction || isDisabled)
-          return { scope: estimateFeeScope, value: undefined };
-        const markFeeFailure = (error: unknown): never => {
-          if (
-            isEtherFiShareWithdrawal &&
-            estimateFeeMounted.current &&
-            committedEstimateFeeScope.current === estimateFeeScope &&
-            estimateFeeRequestId.current === requestId
-          ) {
-            setFailedEstimateFeeScope(estimateFeeScope);
-          }
-          throw error;
-        };
-        const account = await backgroundApiProxy.serviceAccount
-          .getAccount({
-            accountId,
-            networkId,
-          })
-          .catch(markFeeFailure);
         if (
-          accountAddress &&
-          normalizeTaskAccountAddress(networkId, account.address) !==
-            normalizeTaskAccountAddress(networkId, accountAddress)
-        )
-          return { scope: estimateFeeScope, value: undefined };
+          isEtherFiShareWithdrawal &&
+          estimateFeeMounted.current &&
+          committedEstimateFeeScope.current === estimateFeeScope &&
+          estimateFeeRequestId.current === requestId
+        ) {
+          setFailedEstimateFeeScope(estimateFeeScope);
+        }
+        throw error;
+      };
+      const account = await backgroundApiProxy.serviceAccount
+        .getAccount({
+          accountId,
+          networkId,
+        })
+        .catch(markFeeFailure);
+      if (
+        accountAddress &&
+        normalizeTaskAccountAddress(networkId, account.address) !==
+          normalizeTaskAccountAddress(networkId, accountAddress)
+      )
+        return { scope: estimateFeeScope, value: undefined };
 
-        const resp = await backgroundApiProxy.serviceStaking
-          .estimateFee({
-            networkId,
-            provider: providerName,
-            symbol: actionSymbol,
-            action: estimateAction,
-            amount: isCancelWithdrawal
-              ? '0'
-              : amountForRequest || balance || '1',
-            txId: includeTransactionIdentity ? identity : undefined,
-            protocolVault: shouldSendProtocolVault ? protocolVault : undefined,
-            identity,
-            accountAddress: account.address,
-            withdrawAll: estimateWithdrawAll,
-            inputTokenAddress: transactionInputTokenAddress,
-            outputTokenAddress: transactionOutputTokenAddress,
-            withdrawType: selectedWithdrawType,
-          })
-          .catch(markFeeFailure);
-        return {
-          scope: estimateFeeScope,
-          value: resp,
-          feeFundingKey,
-          feePayerAddress: account.address,
-        };
-      },
-      [
-        amountValue,
-        amountForRequest,
-        estimateAction,
-        estimateWithdrawAll,
-        skipWithdrawFeeEstimate,
-        includeTransactionIdentity,
-        isDisabled,
-        accountId,
-        accountAddress,
-        networkId,
-        providerName,
-        actionSymbol,
-        identity,
-        protocolVault,
-        shouldSendProtocolVault,
-        balance,
-        transactionInputTokenAddress,
-        transactionOutputTokenAddress,
-        selectedWithdrawType,
-        isCancelWithdrawal,
+      const resp = await backgroundApiProxy.serviceStaking
+        .estimateFee({
+          networkId,
+          provider: providerName,
+          symbol: actionSymbol,
+          action: estimateAction,
+          amount: isCancelWithdrawal ? '0' : amountForRequest || balance || '1',
+          txId: includeTransactionIdentity ? identity : undefined,
+          protocolVault: shouldSendProtocolVault ? protocolVault : undefined,
+          identity,
+          accountAddress: account.address,
+          withdrawAll: estimateWithdrawAll,
+          inputTokenAddress: transactionInputTokenAddress,
+          outputTokenAddress: transactionOutputTokenAddress,
+          withdrawType: selectedWithdrawType,
+        })
+        .catch(markFeeFailure);
+      return {
+        scope: estimateFeeScope,
+        value: resp,
         feeFundingKey,
-        estimateFeeScope,
-        isEtherFiShareWithdrawal,
-      ],
-      {
-        undefinedResultIfReRun: true,
-        resumeOnEffectReconnect: isEtherFiShareWithdrawal,
-        // The fee row holds a placeholder while its figure is on the way
-        watchLoading: true,
-      },
-    );
+        feePayerAddress: account.address,
+      };
+    },
+    [
+      amountValue,
+      amountForRequest,
+      estimateAction,
+      estimateWithdrawAll,
+      skipWithdrawFeeEstimate,
+      includeTransactionIdentity,
+      isDisabled,
+      accountId,
+      accountAddress,
+      networkId,
+      providerName,
+      actionSymbol,
+      identity,
+      protocolVault,
+      shouldSendProtocolVault,
+      balance,
+      transactionInputTokenAddress,
+      transactionOutputTokenAddress,
+      selectedWithdrawType,
+      isCancelWithdrawal,
+      feeFundingKey,
+      estimateFeeScope,
+      isEtherFiShareWithdrawal,
+    ],
+    {
+      undefinedResultIfReRun: true,
+      resumeOnEffectReconnect: isEtherFiShareWithdrawal,
+      // The fee row holds a placeholder while its figure is on the way
+      watchLoading: true,
+    },
+  );
+  // The fee asked for what is on screen: a provider's stakes share one scope,
+  // so the last stake's fee would stand for the stake picked until its own
   const estimateFeeResp =
-    estimateFeeResult?.scope === estimateFeeScope
+    estimateFeeResult?.scope === estimateFeeScope &&
+    estimateFeeResult.feeFundingKey === feeFundingKey
       ? estimateFeeResult.value
       : undefined;
   const isEstimatingFee =
     estimateFeeResult?.scope !== estimateFeeScope &&
     failedEstimateFeeScope !== estimateFeeScope;
+  const isFeeEstimateFailed =
+    failedFeeEstimateKey === feeFundingKey &&
+    !isFeeEstimateLoading &&
+    !estimateFeeResp;
+  const retryFeeEstimate = useCallback(() => {
+    // An estimate that fails again is on the row already, with Retry
+    runFeeEstimate().catch(() => undefined);
+  }, [runFeeEstimate]);
   const [lastFeeScope, setLastFeeScope] = useState<string>();
   if (
     isTransactionConfirmationCurrent &&
@@ -1813,15 +1866,27 @@ export function UniversalWithdraw({
     [networkId],
   ).result;
 
+  // Whole-stake order withdrawals (no editable amount box, or a disabled fixed
+  // order input) pass preserveSubmittedAmount so closing the wallet
+  // confirmation without signing returns to the picked stake ready to retry
+  // (OK-70089)
+  const keepsSubmittedAmount = Boolean(preserveSubmittedAmount);
+
   const resetAmount = useCallback(() => {
-    setAmountValue(isCancelWithdrawal ? '0' : '');
-    setCheckoutAmountMessage('');
-    setCheckAmountAlerts([]);
+    if (!keepsSubmittedAmount) {
+      setAmountValue(isCancelWithdrawal ? '0' : '');
+      setCheckoutAmountMessage('');
+      setCheckAmountAlerts([]);
+      withdrawAllRef.current = false;
+      setIsWithdrawAll(false);
+    } else if (initialAmount !== undefined) {
+      setAmountValue(isCancelWithdrawal ? '0' : initialAmount);
+      withdrawAllRef.current = false;
+      setIsWithdrawAll(false);
+    }
     setIgnoreAllowanceCheck(false);
     setPendingEthenaCooldownUnstake(false);
-    withdrawAllRef.current = false;
-    setIsWithdrawAll(false);
-  }, [isCancelWithdrawal]);
+  }, [initialAmount, isCancelWithdrawal, keepsSubmittedAmount]);
 
   const handleSelectWithdrawPath = useCallback(
     (index: number) => {
@@ -1915,6 +1980,7 @@ export function UniversalWithdraw({
       }
       sendAttemptRef.current += 1;
       const sendAttempt = sendAttemptRef.current;
+      const pressedSeeding = seedingRef.current;
       const isResultCurrent =
         requiresConfirmedWithdrawal || workflowHandoff
           ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
@@ -2022,7 +2088,11 @@ export function UniversalWithdraw({
           started === false ||
           (workflowHandoff && !workflowRegistered) ||
           !isPolicyCurrent() ||
-          (isActionCurrent && !isActionCurrent())
+          (isActionCurrent && !isActionCurrent()) ||
+          // Another stake was picked while this one's withdrawal was on its
+          // way, even if this one was picked again since: what follows a
+          // withdrawal is not for the stake now picked
+          seedingRef.current !== pressedSeeding
         ) {
           return;
         }
@@ -2135,19 +2205,48 @@ export function UniversalWithdraw({
       ]),
     [accountAddress, requiresConfirmedWithdrawal, checkAmountRequestParams],
   );
+  // USDai has one queued path. Its share minimum is the same before and
+  // after the quote selects that path. Keep only that message across the
+  // automatic rechecks, without reusing a verdict or skipping a check.
+  const minimumScope =
+    earnUtils.isUSDaiProvider({ providerName: providerName ?? '' }) &&
+    (!selectedWithdrawType || selectedWithdrawType === 'queued') &&
+    areWithdrawAssetsReady &&
+    !isDisabled
+      ? JSON.stringify([
+          { ...checkAmountRequestParams, withdrawType: undefined },
+          accountAddress,
+          amountUnit,
+          checkAmountRetrySequence,
+          claimRefreshKey,
+          intl.locale,
+        ])
+      : undefined;
   const checkAmountLifecycleKey = JSON.stringify([
     checkAmountRequestKey,
     checkAmountRetrySequence,
     isWithdrawPathReady,
     areWithdrawAssetsReady,
     isDisabled,
+    minimumScope,
   ]);
-  const [checkAmountSettlement, setCheckAmountSettlement] = useState({
+  const [checkAmountSettlement, setCheckAmountSettlement] = useState<{
+    key: string;
+    settled: boolean;
+    minimumScope?: string;
+  }>({
     key: checkAmountLifecycleKey,
     settled: false,
   });
   if (checkAmountSettlement.key !== checkAmountLifecycleKey) {
-    setCheckAmountSettlement({ key: checkAmountLifecycleKey, settled: false });
+    setCheckAmountSettlement({
+      key: checkAmountLifecycleKey,
+      settled: false,
+      minimumScope:
+        checkAmountSettlement.minimumScope === minimumScope
+          ? minimumScope
+          : undefined,
+    });
   }
   useLayoutEffect(() => {
     checkAmountRequestKeyRef.current = checkAmountRequestKey;
@@ -2159,12 +2258,15 @@ export function UniversalWithdraw({
       requestKey,
       settlementKey,
       params,
+      messageScope,
     }: {
       requestId: number;
       requestKey: string;
       settlementKey: string;
       params: typeof checkAmountRequestParams;
+      messageScope?: string;
     }) => {
+      let minimumMessageScope: string | undefined;
       try {
         const response =
           await backgroundApiProxy.serviceStaking.checkAmount(params);
@@ -2184,6 +2286,9 @@ export function UniversalWithdraw({
           setCheckoutAmountMessage('');
           setCheckAmountAlerts(verdict.alerts);
         } else {
+          if (response.code === 70_044 && verdict.message) {
+            minimumMessageScope = messageScope;
+          }
           setCheckoutAmountMessage(
             verdict.message ??
               intl.formatMessage({
@@ -2216,7 +2321,11 @@ export function UniversalWithdraw({
             requestKey,
           })
         ) {
-          setCheckAmountSettlement({ key: settlementKey, settled: true });
+          setCheckAmountSettlement({
+            key: settlementKey,
+            settled: true,
+            minimumScope: minimumMessageScope,
+          });
           setCheckAmountLoading(false);
         }
       }
@@ -2251,6 +2360,7 @@ export function UniversalWithdraw({
       requestId,
       requestKey,
       settlementKey: checkAmountLifecycleKey,
+      messageScope: minimumScope,
     });
 
     return () => {
@@ -2270,6 +2380,7 @@ export function UniversalWithdraw({
     checkAmountRetrySequence,
     checkAmountRequestParams,
     debouncedCheckAmount,
+    minimumScope,
     isCancelWithdrawal,
   ]);
 
@@ -2536,11 +2647,11 @@ export function UniversalWithdraw({
   const onChangeAmountValue = useCallback(
     (text: string, isMax = false) => {
       if (isCancelWithdrawal) {
-        return;
+        return false;
       }
       const value = fillLeadingZero(text);
       if (!validateAmountInputForStaking(value, decimals)) {
-        return;
+        return false;
       }
       const valueBN = new BigNumber(value);
       if (valueBN.isNaN()) {
@@ -2559,7 +2670,7 @@ export function UniversalWithdraw({
           setIsWithdrawAll(false);
           withdrawAllRef.current = false;
         }
-        return;
+        return value === '';
       }
       const isOverflowDecimals = Boolean(
         decimals &&
@@ -2580,6 +2691,7 @@ export function UniversalWithdraw({
       }
       withdrawAllRef.current = !!isMax;
       setIsWithdrawAll(!!isMax);
+      return !isOverflowDecimals;
     },
     [decimals, isCancelWithdrawal, amountValue, isWithdrawAll, sendScopeGuard],
   );
@@ -2629,14 +2741,8 @@ export function UniversalWithdraw({
     [balance, decimals, onChangeAmountValue],
   );
 
-  // Bumped to shake the amount when the keypad refuses a key
-  const [amountRejectTick, setAmountRejectTick] = useState(0);
-  const handleAmountReject = useCallback(() => {
-    setAmountRejectTick((tick) => tick + 1);
-  }, []);
-
   // Only the settled check of the amount, path and retry on screen counts:
-  // until it settles the form shows no verdict and holds its button. Pending
+  // pending checks hold the button even when a minimum stays visible. Pending
   // mirrors isCheckableAmount in the check effect, so it never waits for a
   // check that is not made.
   const hasCurrentCheckAmountResult =
@@ -2659,9 +2765,13 @@ export function UniversalWithdraw({
     availableAmount.isFinite() &&
     availableAmount.gte(0) &&
     new BigNumber(amountValue).gt(availableAmount);
+  const recheckingMinimum =
+    isCurrentCheckAmountPending &&
+    !!minimumScope &&
+    checkAmountSettlement.minimumScope === minimumScope;
   const isCheckAmountMessageError =
     isOverBalance ||
-    (hasCurrentCheckAmountResult &&
+    ((hasCurrentCheckAmountResult || recheckingMinimum) &&
       amountValue.length > 0 &&
       !!checkAmountMessage);
   const amountErrorText = isOverBalance
@@ -2669,6 +2779,24 @@ export function UniversalWithdraw({
     : checkAmountMessage;
   const hasCurrentCheckAmountAlerts =
     hasCurrentCheckAmountResult && checkAmountAlerts.length > 0;
+  // Unitas rechecks the amount after the quote selects a withdrawal path.
+  // Present that verdict and the path's tips together. A failed quote must
+  // still let the first check explain why the amount cannot be sent.
+  const syncPathFeedback =
+    isEarnDesktopDesign &&
+    isProtocolExecutedWithdraw &&
+    areWithdrawAssetsReady &&
+    !isDisabled &&
+    !isCancelWithdrawal &&
+    !isOverBalance &&
+    new BigNumber(amountForRequest).gt(0);
+  const waitForPathVerdict =
+    syncPathFeedback &&
+    !checkAmountFetchFailed &&
+    quoteSettlement.status === 'pending';
+  const showAmountError = isCheckAmountMessageError && !waitForPathVerdict;
+  const holdFormTips =
+    waitForPathVerdict || (syncPathFeedback && isCurrentCheckAmountPending);
 
   const isDisable = useMemo<boolean>(
     () =>
@@ -2875,11 +3003,24 @@ export function UniversalWithdraw({
   });
   const isFeeShort = canUseFeeWays && feeShortfall.isFeeShort;
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
-  // On native the modal's form types its amount on the in-app keypad
-  // (Send's keypad zone) instead of the system keyboard; a form whose
-  // button stands inline, or one that lists stakes in the amount's place,
-  // keeps the system keyboard
+  // On native the modal's form types its amount on the in-app keypad instead
+  // of the system keyboard; a form whose button stands inline, or one that
+  // lists stakes in the amount's place, keeps the system keyboard. The keypad
+  // comes up over the steps and the button only while the amount is being
+  // typed (OK-70031). 100% is Max, the whole balance
   const isInAppKeypad = platformEnv.isNative && !isActionInline && !amountSlot;
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad,
+    testIDPrefix: 'earn-withdraw-amount',
+    value: typedAmountValue,
+    onChange: onChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: (stage) =>
+      stage === 100 ? onMax() : onSelectPercentageStage(stage),
+    tokenSymbol: inputSymbol,
+    disabled: amountInputDisabled || isTransacting,
+  });
 
   const confirmText = useMemo(() => {
     if (shouldApprove) {
@@ -2925,6 +3066,9 @@ export function UniversalWithdraw({
     networkId,
     providerName,
     protocolVault,
+    // Two stakes of the same amount are two withdrawals: a press waiting on
+    // one stake's answers never goes for the stake picked after it
+    identity,
     amountForRequest,
     transactionInputTokenAddress,
     transactionOutputTokenAddress,
@@ -3058,7 +3202,11 @@ export function UniversalWithdraw({
     ) {
       shownQuoteRef.current = undefined;
     }
-    if (isTransactionConfirmationCurrent && transactionConfirmation) {
+    if (
+      !holdFormTips &&
+      isTransactionConfirmationCurrent &&
+      transactionConfirmation
+    ) {
       shownQuoteRef.current = {
         scope: summaryScope,
         path: selectedWithdrawType,
@@ -3066,6 +3214,7 @@ export function UniversalWithdraw({
       };
     }
   }, [
+    holdFormTips,
     summaryScope,
     selectedWithdrawType,
     isTransactionConfirmationCurrent,
@@ -3110,10 +3259,10 @@ export function UniversalWithdraw({
   // and came back a second later, the rows jumping up and down (QA 096).
   // Held, a tip takes no press, as a held way takes none (WD-04)
   const shownTips = getWithdrawFormTips(
-    displayConfirmation,
+    holdFormTips ? heldConfirmation : displayConfirmation,
     effectiveSelectedWithdrawPathIndex,
   );
-  const isShownTipHeld = !isTransactionConfirmationCurrent;
+  const isShownTipHeld = holdFormTips || !isTransactionConfirmationCurrent;
   const displaySelectedPath =
     displayConfirmation?.withdrawPath?.data?.confirmBoxes?.find(
       (box) => box.withdrawType === selectedWithdrawType,
@@ -3596,7 +3745,7 @@ export function UniversalWithdraw({
           intl.formatMessage({ id: ETranslations.global_withdraw })
         }
         disabled={amountInputDisabled}
-        hasError={isCheckAmountMessageError}
+        hasError={showAmountError}
         value={typedAmountValue}
         onChange={onChangeAmountValue}
         onBlur={onBlurAmountValue}
@@ -3624,8 +3773,7 @@ export function UniversalWithdraw({
         }}
         enableMaxAmount
         usePercentageKeyboardAccessory
-        inAppKeypad={isInAppKeypad}
-        onAmountFocusChange={onAmountFocusChange}
+        {...amountKeypad.inputProps}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       {amountInputDisabled ? (
@@ -3634,53 +3782,22 @@ export function UniversalWithdraw({
     </Stack>
   );
 
-  // Send's keypad zone under the form: the quick amounts until there's an
-  // amount, then the button in their place. 100% is Max, the whole balance.
-  // A button that doesn't act on an amount (cancelling a withdrawal, the
-  // page's or a guard's own action) takes the slot from the start.
-  const isAmountFreeAction = Boolean(
-    isCancelWithdrawal || footerActionOverride || actionGuard?.action,
+  const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
+  const renderRetry = (testID: string, handleRetry: () => void) => (
+    <Button
+      testID={testID}
+      size="small"
+      variant="tertiary"
+      hitSlop={smallButtonHitSlop}
+      onPress={handleRetry}
+    >
+      {retryLabel}
+    </Button>
   );
-  const keypadZone = isInAppKeypad
-    ? (action: ReactNode) => (
-        <AmountKeypadPanel
-          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
-          action={action}
-          shortcuts={[25, 50, 100].map((stage) => (
-            <AmountKeypadShortcut
-              key={stage}
-              testID={`earn-withdraw-amount-shortcut-${stage}`}
-              disabled={
-                amountInputDisabled || isTransacting || !(Number(balance) > 0)
-              }
-              onPress={() =>
-                stage === 100 ? onMax() : onSelectPercentageStage(stage)
-              }
-            >
-              {`${stage}%`}
-            </AmountKeypadShortcut>
-          ))}
-        >
-          <AmountKeypad
-            testID="earn-withdraw-amount-keypad"
-            value={typedAmountValue}
-            onChange={onChangeAmountValue}
-            maxDecimals={decimals}
-            onReject={handleAmountReject}
-            // The keys stay on screen while submitting, so they stop with it
-            disabled={amountInputDisabled || isTransacting}
-            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
-              inputSymbol ?? ''
-            }`}
-          />
-        </AmountKeypadPanel>
-      )
-    : undefined;
-
   // The fee over the button on every platform (WD-12): a dash until there is
   // something to send, and for Lido, whose fee can't be estimated before its
   // permit is signed (WD-13); why it can't be paid, or the balance a way is
-  // bringing its coin from
+  // bringing its coin from; Retry where the estimate failed
   const canEstimateFee =
     !isDisabled &&
     !skipWithdrawFeeEstimate &&
@@ -3701,9 +3818,12 @@ export function UniversalWithdraw({
     isFunding:
       canUseFeeWays && feeWays.phase === 'funding' && feeWays.purpose === 'fee',
     isFeeShort,
+    isFailed: isFeeEstimateFailed,
   });
   let feeValue: ReactNode;
-  if (feeRowState === 'sponsored') {
+  if (feeRowState === 'failed') {
+    feeValue = renderRetry('earn-withdraw-network-fee-retry', retryFeeEstimate);
+  } else if (feeRowState === 'sponsored') {
     feeValue = (
       <SizableText size="$bodyMdMedium" color="$textSuccess">
         {intl.formatMessage({
@@ -3742,25 +3862,13 @@ export function UniversalWithdraw({
     showsEarnFeeRow({ state: feeRowState, feeFiatValue: shownFeeFiatValue });
   const showsFeeWaysRow = canUseFeeWays && feeWays.visible;
 
-  const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
-  const renderRetry = (testID: string, handleRetry: () => void) => (
-    <Button
-      testID={testID}
-      size="small"
-      variant="tertiary"
-      hitSlop={smallButtonHitSlop}
-      onPress={handleRetry}
-    >
-      {retryLabel}
-    </Button>
-  );
   // What the form has to say sits on a line under the amount or the ways,
   // never in a page banner (WD-16): a problem with the amount or with a read
   // the form needs, with Retry where one helps (GLOBAL-12), then the server's
   // warnings, then its tips
   const formLines: ReactElement[] = [];
-  if (isCheckAmountMessageError && amountErrorText) {
-    formLines.push(
+  const amountErrorLine =
+    showAmountError && amountErrorText ? (
       <WithdrawFormLine
         key="amount-error"
         testID="earn-amount-error"
@@ -3774,8 +3882,13 @@ export function UniversalWithdraw({
               )
             : undefined
         }
-      />,
-    );
+      />
+    ) : null;
+  // Keep a balance error next to the amount, above the protocol card.
+  const showErrorByAmount = isOverBalance && Boolean(offerSwitch);
+  const showLegacyAmountError = isCheckAmountMessageError && !showErrorByAmount;
+  if (amountErrorLine && !showErrorByAmount) {
+    formLines.push(amountErrorLine);
   }
   if (
     amountUnit === 'shares' &&
@@ -3926,18 +4039,29 @@ export function UniversalWithdraw({
         disabled: effectiveConfirmDisabled,
       };
 
+  // Where the stakes stand in place of the amount box, what the stake
+  // picked brings sits over the button, over its fee: the list takes the
+  // window's height, and the rows under it would leave view (OK-69217)
+  const pinsSummaryToFoot =
+    usesWithdrawRedesign && Boolean(amountSlot) && !isActionInline;
+  const showsPinnedSummary =
+    pinsSummaryToFoot && new BigNumber(amountValue).gt(0);
+  const formSummary = (
+    <EarnFormSummary
+      outcome={outcome}
+      isLoading={isSummaryUpdating && !isOverBalance}
+      isDimmed={isEmptyHold}
+      rows={summaryRows}
+      footnote={summaryFootnote}
+      hidesEmptyFigures={Boolean(isInModalContext)}
+    />
+  );
+
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <Stack position="relative">
         <YStack gap="$2">
-          {amountSlot ??
-            (isInAppKeypad ? (
-              <AmountRejectShake trigger={amountRejectTick}>
-                {amountBox}
-              </AmountRejectShake>
-            ) : (
-              amountBox
-            ))}
+          {amountSlot ?? amountKeypad.renderAmountBox(amountBox)}
           <ManagePageV2ReceiveInput
             receive={transactionConfirmation?.receive}
             config={effectiveReceiveInputConfig}
@@ -3975,6 +4099,7 @@ export function UniversalWithdraw({
         ) : null}
       </Stack>
 
+      {showErrorByAmount ? <Stack px="$3.5">{amountErrorLine}</Stack> : null}
       {offerSwitch}
       {usesWithdrawRedesign ? (
         <>
@@ -4116,7 +4241,7 @@ export function UniversalWithdraw({
               })
             : null}
           <HeightTransition duration={200}>
-            {isCheckAmountMessageError && !checkAmountFetchFailed ? (
+            {showLegacyAmountError && !checkAmountFetchFailed ? (
               <YStack pt="$2" px="$3.5">
                 <SizableText
                   testID="earn-amount-error"
@@ -4128,7 +4253,7 @@ export function UniversalWithdraw({
               </YStack>
             ) : null}
           </HeightTransition>
-          {isCheckAmountMessageError && checkAmountFetchFailed ? (
+          {showLegacyAmountError && checkAmountFetchFailed ? (
             <Notice
               type="critical"
               announce
@@ -4240,14 +4365,7 @@ export function UniversalWithdraw({
           </NoticeGroup>
         </>
       )}
-      <EarnFormSummary
-        outcome={outcome}
-        isLoading={isSummaryUpdating && !isOverBalance}
-        isDimmed={isEmptyHold}
-        rows={summaryRows}
-        footnote={summaryFootnote}
-        hidesEmptyFigures={Boolean(isInModalContext)}
-      />
+      {pinsSummaryToFoot ? null : formSummary}
       {!usesWithdrawRedesign &&
       amountUnit === 'shares' &&
       !isCancelWithdrawal &&
@@ -4293,13 +4411,21 @@ export function UniversalWithdraw({
         extraContent={
           usesWithdrawRedesign ? (
             <YStack>
+              {pinsSummaryToFoot ? (
+                <EarnFormFold shows={showsPinnedSummary}>
+                  <Stack px="$5" pt="$5">
+                    {formSummary}
+                  </Stack>
+                </EarnFormFold>
+              ) : null}
               <EarnFormFold shows={showsFootFee}>
                 {isActionInline ? (
                   <Stack px="$3.5" pb="$3">
                     {feeRow}
                   </Stack>
                 ) : (
-                  <Stack px="$5" pt="$5">
+                  // Under the pinned rows, a row's distance from them
+                  <Stack px="$5" pt={showsPinnedSummary ? '$3' : '$5'}>
                     <Stack px="$3.5">{feeRow}</Stack>
                   </Stack>
                 )}
@@ -4346,16 +4472,8 @@ export function UniversalWithdraw({
         }
         confirmText={feeWaysButton?.label ?? effectiveConfirmText}
         confirmButtonProps={confirmButtonProps}
-        keypadZone={keypadZone}
-        keyboardStage={
-          isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && !amountInputDisabled}
-              onSelectPercentageStage={onSelectPercentageStage}
-              reserveSpaceUntilKeyboardShown={!amountInputDisabled}
-            />
-          )
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </StakingFormWrapper>
   );

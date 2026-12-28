@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
+import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import type {
   IEarnLoanPairs,
   IEarnLoanPairsParams,
@@ -44,6 +45,11 @@ type IPage = {
   facets: IEarnLoanPairs['facets'];
 };
 
+// The preview over the tabs and the Loans table on its default filters read
+// one first page. A reader it failed for reads it again when another starts
+// reading it (the service shares the request), so one Retry brings both back
+const failedFirstPages = new Map<string, Map<object, () => void>>();
+
 function useLoanPages(
   query: IQuery | undefined,
   refreshGeneration = 0,
@@ -56,14 +62,22 @@ function useLoanPages(
     status: 'loading' | 'failed' | 'ready';
   }>();
   const sequence = useRef(0);
+  const firstPageKey = query
+    ? stableStringify([refreshGeneration, query])
+    : undefined;
 
   const load = useCallback(
-    async (previous?: IPage) => {
+    async (previous?: IPage, toldByAnother = false) => {
       if (!query) return;
       sequence.current += 1;
       const id = sequence.current;
       const page = (previous?.page ?? 0) + 1;
       setRequest({ query, refreshGeneration, status: 'loading' });
+      if (!previous && firstPageKey && !toldByAnother) {
+        failedFirstPages.get(firstPageKey)?.forEach((readAgain, reader) => {
+          if (reader !== sequence) readAgain();
+        });
+      }
       try {
         const result =
           await backgroundApiProxy.serviceStaking.getBorrowLoanPairs({
@@ -92,7 +106,7 @@ function useLoanPages(
           setRequest({ query, refreshGeneration, status: 'failed' });
       }
     },
-    [query, refreshGeneration],
+    [query, refreshGeneration, firstPageKey],
   );
 
   // Covering the page should not reset pagination. Only invalidate the
@@ -121,6 +135,18 @@ function useLoanPages(
   const previous =
     current?.refreshGeneration === refreshGeneration ? current : undefined;
   const retry = useCallback(() => load(previous), [previous, load]);
+  const firstPageFailed = status === 'failed' && !previous;
+  useEffect(() => {
+    if (!firstPageKey || !firstPageFailed) return;
+    const readers =
+      failedFirstPages.get(firstPageKey) ?? new Map<object, () => void>();
+    failedFirstPages.set(firstPageKey, readers);
+    readers.set(sequence, () => void load(undefined, true));
+    return () => {
+      readers.delete(sequence);
+      if (!readers.size) failedFirstPages.delete(firstPageKey);
+    };
+  }, [firstPageKey, firstPageFailed, load]);
   const remaining = current ? current.total - current.page * PAGE_SIZE : 0;
   return {
     rows: current?.rows ?? [],

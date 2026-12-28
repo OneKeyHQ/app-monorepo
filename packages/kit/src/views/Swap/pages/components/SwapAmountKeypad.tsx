@@ -1,3 +1,4 @@
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 export type ISwapAmountKeypadProps = {
@@ -5,6 +6,7 @@ export type ISwapAmountKeypadProps = {
   visible: boolean;
   token?: ISwapToken;
   value: string;
+  editor?: IAmountEditor;
   onChange: (value: string) => void;
   // A key the amount refused
   onReject: () => void;

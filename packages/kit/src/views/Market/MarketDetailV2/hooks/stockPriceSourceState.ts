@@ -18,10 +18,13 @@ export function useStockPriceSourceState({
   stockId,
   stockDetail,
   isStockDetailError,
+  isMarketStatusFresh = true,
 }: {
   stockId?: string;
   stockDetail?: { marketStatus?: { isOpen?: boolean } } | null;
   isStockDetailError?: boolean;
+  // False while the status comes from a cache that may predate this visit.
+  isMarketStatusFresh?: boolean;
 }) {
   const [selection, setSelection] = useState<{
     stockId?: string;
@@ -36,11 +39,23 @@ export function useStockPriceSourceState({
   const source = currentSelection ?? defaultSource;
 
   useLayoutEffect(() => {
-    // Lock the first known default. Quote polling must preserve manual choices.
-    if (stockId && hasMarketStatus && !currentSelection) {
+    // Lock the first fresh default. Quote polling must preserve manual choices,
+    // while a cached status only previews the default until the response lands.
+    if (
+      stockId &&
+      hasMarketStatus &&
+      isMarketStatusFresh &&
+      !currentSelection
+    ) {
       setSelection({ stockId, source: defaultSource });
     }
-  }, [stockId, hasMarketStatus, currentSelection, defaultSource]);
+  }, [
+    stockId,
+    hasMarketStatus,
+    isMarketStatusFresh,
+    currentSelection,
+    defaultSource,
+  ]);
 
   const handlePriceModeChange = useCallback(
     (nextSource: IMarketPriceSource) => {

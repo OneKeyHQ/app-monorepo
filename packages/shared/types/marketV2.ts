@@ -1031,6 +1031,9 @@ export interface IMarketStockPublicChartPoint {
   c: number;
   v: number;
   t: number;
+  // Periods shorter than a day only: `preMarket`, `regular`, `postMarket` or
+  // `overnight`. Post-market buckets currently come without it.
+  session?: string;
 }
 
 export interface IMarketStockPublicChartResponse {

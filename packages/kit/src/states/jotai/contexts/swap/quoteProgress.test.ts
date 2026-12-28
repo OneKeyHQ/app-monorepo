@@ -131,6 +131,13 @@ describe('swap quote progress', () => {
   it('waits for the quote event to settle before showing limit warnings', () => {
     expect(
       shouldShowSwapQuoteLimitWarning({
+        quoteEventCompleted: true,
+        quoteEventFetching: false,
+        quoteEventInterrupted: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowSwapQuoteLimitWarning({
         quoteEventCompleted: false,
         quoteEventFetching: true,
       }),
@@ -138,6 +145,17 @@ describe('swap quote progress', () => {
     expect(
       shouldShowSwapQuoteLimitWarning({
         quoteEventCompleted: true,
+        quoteEventFetching: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldOfferSwapQuoteRefresh({
+        hasValidQuoteInput: true,
+        isRefreshQuote: false,
+        isQuoteEventInterrupted: true,
+        quoteResultNoMatch: false,
+        quoteResultNoMatchDebounced: false,
+        quoteLoading: false,
         quoteEventFetching: false,
       }),
     ).toBe(true);

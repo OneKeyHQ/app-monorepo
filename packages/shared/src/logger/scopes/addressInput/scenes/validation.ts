@@ -7,20 +7,13 @@ export class ValidationScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public failWithUnknownError({
     networkId,
-    address,
     serverError,
     localError,
   }: {
     networkId: string;
-    address: string;
     serverError: string;
     localError: string;
   }) {
-    return [
-      networkId,
-      address,
-      devOnlyData(serverError),
-      devOnlyData(localError),
-    ];
+    return [networkId, devOnlyData(serverError), devOnlyData(localError)];
   }
 }

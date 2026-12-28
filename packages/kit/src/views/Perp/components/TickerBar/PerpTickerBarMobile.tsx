@@ -11,7 +11,6 @@ import {
   Stack,
   XStack,
   YStack,
-  useIsSplitMainActive,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -77,15 +76,12 @@ function PerpTopChartButtonMobile({
 
 function PerpCandleChartButtonMobile() {
   const navigation = useAppNavigation();
-  const isSplitMainActive = useIsSplitMainActive();
 
+  // On a tablet in landscape the page covers the form and the chart beside it.
   const onPressCandleChart = useCallback(() => {
-    if (isSplitMainActive) return;
     navigation.push(EModalPerpRoutes.MobilePerpMarket);
-  }, [isSplitMainActive, navigation]);
+  }, [navigation]);
 
-  // The chart is already rendered alongside this form in the sub pane —
-  // tapping the icon would push another instance on top of MAIN's stack.
   return (
     <DebugRenderTracker name="PerpCandleChartButtonMobile">
       <IconButton

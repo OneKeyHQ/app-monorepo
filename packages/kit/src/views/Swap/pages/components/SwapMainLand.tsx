@@ -22,10 +22,13 @@ import {
   EPageType,
   Page,
   Toast,
+  XStack,
   YStack,
+  isNativeTablet,
   rootNavigationRef,
   useInModalDialog,
   useInTabDialog,
+  useIsInPageTwoColumn,
   useMedia,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
@@ -64,6 +67,7 @@ import {
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectedFromTokenBalanceAtom,
+  useSwapSelectedFromTokenMultiplierStatusAtom,
   useSwapSelectedTokenBalanceMetaAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapShouldRefreshQuoteAtom,
@@ -105,6 +109,7 @@ import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import { isDualScreenDevice } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -171,6 +176,7 @@ import { useMarketPresetSwapOverridesEffect } from '../../hooks/useMarketPresetS
 import {
   SwapFormSourceAccountContext,
   SwapTabPrefillPendingContext,
+  SwapTwapFundingContext,
   useSwapAddressInfo,
   useSwapFormSourceAccountState,
 } from '../../hooks/useSwapAccount';
@@ -201,6 +207,10 @@ import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
 import SwapTwapContainer from '../../twap/SwapTwapContainer';
 import {
+  createTwapEntry,
+  createTwapVisit,
+} from '../../twap/utils/twapAnalytics';
+import {
   type ISwapReviewTokens,
   buildSwapReviewState,
   resolveSwapReviewTokenAmounts,
@@ -208,6 +218,7 @@ import {
 import { fetchSwapReviewQuote } from '../../utils/fetchSwapReviewQuote';
 import {
   buildSwapBalanceAccountIdentity,
+  isSwapBalanceScaleUnknown,
   resolveVerifiedSwapBalance,
 } from '../../utils/swapBalanceOwnerUtils';
 import { getSwapSafeInputBalanceAmount } from '../../utils/swapBalanceUtils';
@@ -230,8 +241,14 @@ import {
 } from '../../utils/swapReviewState';
 import { getSwapAnalyticsTokenListType } from '../../utils/swapStockAnalytics';
 import {
+  HIDDEN_PANE,
+  SWAP_HEADER_ROW_HEIGHT,
+  getSwapTradePaneLayout,
+} from '../../utils/swapTradePaneLayout';
+import {
   getSwapExecutionTypeFromQuoteResult,
   isSwapProModeActive,
+  shouldShowSwapOrderTypeSelect,
 } from '../../utils/swapTypeUtils';
 import {
   readXmrSwapAmountAtomic,
@@ -261,12 +278,17 @@ import SwapOldSwapBridgeLimitContainer from './SwapOldSwapBridgeLimitContainer';
 import SwapProContainer from './SwapProContainer';
 import { SwapRevealSnapshotProvider } from './SwapSmoothReveal';
 import {
-  SWAP_STOCK_TWO_PANE_MIN_ROW_WIDTH,
   SwapStockDesktopContainer,
   SwapStockMobileContainer,
 } from './SwapStockDesktopContainer';
 import SwapSwapMbContainer from './SwapSwapMbContainer';
 import SwapTipsContainer from './SwapTipsContainer';
+import {
+  SWAP_TWO_PANE_GAP,
+  SWAP_TWO_PANE_MIN_ROW_WIDTH,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from './SwapTwoPane';
 import { StockReceiveSnapshotProvider } from './useStockReceiveDisplaySnapshot';
 
 import type { ISwapHistoryScrollHandle } from './SwapHistoryTradeAgainContext';
@@ -311,7 +333,6 @@ type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
 };
 
 const SWAP_CONTENT_ENTER_STYLE = { opacity: 0 } as const;
-const SWAP_HEADER_ROW_HEIGHT = 56;
 // The $5 page padding beside the form, in points.
 const SWAP_FOLDABLE_PAGE_PADDING = 20;
 // Widest a tab without a second pane grows on a foldable iPhone screen that
@@ -321,7 +342,7 @@ const SWAP_FOLDABLE_SINGLE_PANE_MAX_WIDTH = 520;
 // Narrowest page that has room for two panes: the Stocks row and the page
 // padding beside it. Swap and Bridge split at the same width.
 const SWAP_FOLDABLE_TWO_PANE_MIN_PAGE_WIDTH =
-  SWAP_STOCK_TWO_PANE_MIN_ROW_WIDTH + SWAP_FOLDABLE_PAGE_PADDING * 2;
+  SWAP_TWO_PANE_MIN_ROW_WIDTH + SWAP_FOLDABLE_PAGE_PADDING * 2;
 
 function supportsSwapReviewPreBuild({
   quote,
@@ -434,7 +455,11 @@ const SwapMainLoad = ({
   });
   // A value, not a lookup: the review keeps the callback it is confirmed
   // with, so the trade is judged as it stood then, before it clears the form.
-  const isStockTopUpOnTarget = useSwapStockTopUpOnTarget(openerSwapInitParams);
+  const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
+  const isStockTopUpOnTarget = useSwapStockTopUpOnTarget(
+    openerSwapInitParams,
+    toAddressInfo.address,
+  );
   const onSwapBroadcast = useCallback(
     async (isReviewCurrent?: () => boolean) => {
       // Not the top-up this dialog was opened for: leave it and its opener be.
@@ -447,6 +472,7 @@ const SwapMainLoad = ({
     undefined,
   );
   const {
+    captureTwapReviewInput,
     preSwapStepsStart,
     preSwapBeforeStepActions,
     rebuildSwapWithSlippage,
@@ -456,6 +482,7 @@ const SwapMainLoad = ({
     invalidateSwapReview,
     markCurrentGasAccountReviewSubmitted,
   } = useSwapBuildTx({
+    isFocused,
     reviewAnalyticsRef,
     onSwapBroadcast,
     // Order attribution must not change the quote's provider pool.
@@ -475,6 +502,21 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  // Match SwapPageContainer's visit boundary. Pushing a selector/detail
+  // above the trade or locking the app keeps the same visit.
+  const keepTwapVisit =
+    swapTypeSwitch === ESwapTabSwitchType.TWAP &&
+    (isFocused ||
+      isAppLocked ||
+      getRootRoutersLength() > initialRootRouterCountRef.current);
+  const twapVisit = useMemo(
+    () => (keepTwapVisit ? createTwapVisit() : undefined),
+    [keepTwapVisit],
+  );
+  const hideOrderTypeSelect = !shouldShowSwapOrderTypeSelect({
+    pageType,
+    swapType: swapTypeSwitch,
+  });
   // On phones and tablets a focused pay amount raises a keypad (in-app or
   // system) over the positions, history and recent pairs below it, so only
   // pointer platforms focus it on entry; a tap on the pay card raises it.
@@ -501,13 +543,13 @@ const SwapMainLoad = ({
   const { checkBeforeAction: checkPrivacyRegion, status: privacyRegionStatus } =
     privacyRegion;
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
+  const [fromMultiplierStatus] = useSwapSelectedFromTokenMultiplierStatusAtom();
   useSwapLimitOrdersVisibilityRefresh({
     enabled: isFocused && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
   });
   const [rateDifference] = useRateDifferenceAtom();
   const [settingsPersistAtom] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
-  const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const isFormSourceAccountUnresolved =
     swapFromAddressInfo.isImportedSourceAccountUnresolved;
@@ -881,27 +923,30 @@ const SwapMainLoad = ({
     swapFromAddressInfo.address,
   ]);
   const safeFromTokenBalanceAmount = useMemo(() => {
+    const verifiedBalance = resolveVerifiedSwapBalance({
+      balance: fromTokenBalance,
+      balanceMeta: swapTokenBalanceMeta.from,
+      token: fromSelectToken,
+      accountAddress: swapFromAddressInfo.address,
+      accountIdentity: buildSwapBalanceAccountIdentity(
+        swapFromAddressInfo.activeAccount,
+      ),
+      isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      isSourceAccountUnresolved: isFormSourceAccountUnresolved,
+    });
     if (isFormSourceAccountUnresolved === undefined) {
       return getSwapSafeInputBalanceAmount({
-        balance: fromTokenBalance,
+        // The Swap balance atom keeps the previous token's figure until the
+        // new token's detail loads, so only a figure recorded for this token
+        // and account may fill Max or stages. Swap Pro reads its own balance.
+        balance: focusSwapPro ? fromTokenBalance : verifiedBalance,
         fallbackBalance: fallbackFromTokenBalance,
       });
     }
-    return getSwapSafeInputBalanceAmount({
-      balance: resolveVerifiedSwapBalance({
-        balance: fromTokenBalance,
-        balanceMeta: swapTokenBalanceMeta.from,
-        token: fromSelectToken,
-        accountAddress: swapFromAddressInfo.address,
-        accountIdentity: buildSwapBalanceAccountIdentity(
-          swapFromAddressInfo.activeAccount,
-        ),
-        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-        isSourceAccountUnresolved: isFormSourceAccountUnresolved,
-      }),
-    });
+    return getSwapSafeInputBalanceAmount({ balance: verifiedBalance });
   }, [
     fallbackFromTokenBalance,
+    focusSwapPro,
     fromSelectToken,
     fromTokenBalance,
     isFormSourceAccountUnresolved,
@@ -1192,8 +1237,16 @@ const SwapMainLoad = ({
       balance: verifiedXmrBalance,
     });
   const onBalanceMaxPress = useCallback(() => {
-    if (multiplierStatus !== 'ready' || !fromSelectToken) return;
+    if (!fromSelectToken) return;
     if (isXmrFromNetwork && !canUseXmrMax) return;
+    if (focusSwapPro || isXmrFromNetwork) {
+      if (multiplierStatus !== 'ready') return;
+    } else if (isSwapBalanceScaleUnknown(fromSelectToken, swapTypeSwitch)) {
+      // No balance number is on screen yet, so there is nothing to fill. Once
+      // one is, Max copies it; a check still running for either token only
+      // holds the quote back.
+      return;
+    }
 
     const balance = isXmrFromNetwork
       ? getSwapSafeInputBalanceAmount({ balance: verifiedXmrBalance })
@@ -1248,6 +1301,7 @@ const SwapMainLoad = ({
     applyMaxAmount,
     canUseXmrMax,
     currentXmrMax,
+    focusSwapPro,
     fromSelectToken,
     intl,
     isXmrFromNetwork,
@@ -1256,6 +1310,7 @@ const SwapMainLoad = ({
     retryXmrPaymentCheck,
     safeFromTokenBalanceAmount,
     shouldReserveFromTokenGas,
+    swapTypeSwitch,
     verifiedXmrBalance,
     xmrPaymentStatus,
   ]);
@@ -1266,9 +1321,17 @@ const SwapMainLoad = ({
         onBalanceMaxPress();
         return;
       }
-      // The token multiplier must be ready before a share of the balance can
-      // be shown in display units.
-      if (!safeFromTokenBalanceAmount || multiplierStatus !== 'ready') {
+      // Only the paying token's multiplier is needed to fill a share of its
+      // balance; a pending check on the receiving token only defers quoting.
+      if (!safeFromTokenBalanceAmount) {
+        return;
+      }
+      if (focusSwapPro || isXmrFromNetwork) {
+        if (multiplierStatus !== 'ready') return;
+      } else if (
+        fromMultiplierStatus !== 'ready' ||
+        isSwapBalanceScaleUnknown(fromSelectToken, swapTypeSwitch)
+      ) {
         return;
       }
       // A share of the balance is only as precise as the balance the user
@@ -1304,9 +1367,12 @@ const SwapMainLoad = ({
     [
       safeFromTokenBalanceAmount,
       fromSelectToken,
+      fromMultiplierStatus,
       multiplierStatus,
       focusSwapPro,
+      isXmrFromNetwork,
       swapProTradeType,
+      swapTypeSwitch,
       onBalanceMaxPress,
       setSwapProInputAmount,
       setSwapUserInputAmount,
@@ -2351,23 +2417,6 @@ const SwapMainLoad = ({
     Boolean(embeddedStockTrade) ||
     isMarketEmbeddedSwap;
 
-  // The media driver keeps iPhones on phone breakpoints, so no $gtMd layout
-  // ever applies on an unfolded iPhone and the form would stretch the amount
-  // and the token selector to opposite edges. The unfolded screen gets two
-  // panes instead. Embedded panels are sized by their host.
-  const isFoldableSwapPage =
-    isFoldableIPhone() &&
-    pageType !== EPageType.modal &&
-    !embeddedStockTrade &&
-    !isMarketEmbeddedSwap;
-  // Swap and Bridge place the provider panel beside the form themselves.
-  const foldableProviderPanelTab =
-    isFoldableSwapPage &&
-    (swapTypeSwitch === ESwapTabSwitchType.SWAP ||
-      swapTypeSwitch === ESwapTabSwitchType.BRIDGE);
-  // Stocks places the price chart beside the trade ticket itself.
-  const foldableChartPanelTab =
-    isFoldableSwapPage && swapTypeSwitch === ESwapTabSwitchType.STOCK;
   // Whether the page is wider than the single-pane cap yet too narrow for two
   // panes, as the unfolded screen is when turned upright. Such a page is laid
   // out like a phone: the content fills it. The folded screen is narrower
@@ -2376,6 +2425,24 @@ const SwapMainLoad = ({
   // window size: while a foldable folds or unfolds the two disagree for a few
   // frames.
   const [foldablePhoneWidth, setFoldablePhoneWidth] = useState(false);
+  // The media driver keeps phones and tablets on phone breakpoints, so no
+  // $gtMd layout ever applies on an unfolded foldable or a landscape tablet and
+  // the form would stretch the amount and the token selector to opposite
+  // edges. Those screens get two panes instead: the form, and beside it the
+  // tab's own detail. Embedded panels are sized by their host.
+  const isTwoColumnWindow = useIsInPageTwoColumn();
+  const { usesPaneWrapper, pane, capSinglePane } = getSwapTradePaneLayout({
+    isTablet: isNativeTablet(),
+    isFoldable: isFoldableIPhone() || isDualScreenDevice(),
+    isTwoColumnWindow,
+    isStandalonePage:
+      pageType !== EPageType.modal &&
+      !embeddedStockTrade &&
+      !isMarketEmbeddedSwap,
+    swapTypeSwitch,
+    focusSwapPro,
+    foldablePhoneWidth,
+  });
   const handleFoldableContentLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const { width } = event.nativeEvent.layout;
@@ -2462,7 +2529,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2493,13 +2560,22 @@ const SwapMainLoad = ({
           alerts={alerts}
           stockSpeedConfig={stockSpeedConfig}
           showThirdPartyNotice={showThirdPartyNotice}
-          chartPanelCapable={foldableChartPanelTab}
+          pane={pane}
         />
       );
     }
     if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
       return (
         <SwapTwapContainer
+          visit={twapVisit}
+          visible={isFocused && !isAppLocked}
+          tradeAgain={swapInitParams?.tradeAgainFromHistory}
+          entryRequestId={
+            swapInitParams?.tradeAgainRequestId ??
+            swapInitParams?.swapTabNavigationId
+          }
+          swapSource={analyticsSwapSource}
+          captureReviewInput={captureTwapReviewInput}
           pageType={pageType}
           storeName={storeName}
           onSelectToken={onSelectToken}
@@ -2513,6 +2589,7 @@ const SwapMainLoad = ({
           routeSwapType={swapInitParams?.swapTabSwitchType}
           autoFocusFromInput={autoFocusFromInput}
           showThirdPartyNotice={showThirdPartyNotice}
+          pane={pane}
           headerContent={
             gtLg &&
             pageType !== EPageType.modal &&
@@ -2527,7 +2604,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2562,7 +2639,7 @@ const SwapMainLoad = ({
           routeSwapType={swapInitParams?.swapTabSwitchType}
           alerts={alerts}
           isWrapped={!!isWrapped}
-          hideOrderTypeSelect={swapBridgeOnly}
+          hideOrderTypeSelect={hideOrderTypeSelect}
           onOpenOrdersClick={onOpenOrdersClick}
           onSelectRecentTokenPairs={onSelectRecentTokenPairs}
           fromTokenAmountValue={fromTokenAmount.value}
@@ -2584,7 +2661,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2621,12 +2698,16 @@ const SwapMainLoad = ({
         supportNetworksReady={!fetchLoading}
         showThirdPartyNotice={showThirdPartyNotice}
         isWrapped={!!isWrapped}
-        hideOrderTypeSelect={swapBridgeOnly}
-        providerPanelCapable={foldableProviderPanelTab}
+        hideOrderTypeSelect={hideOrderTypeSelect}
+        pane={pane}
         autoFocusFromInput={autoFocusFromInput}
       />
     );
   }, [
+    captureTwapReviewInput,
+    twapVisit,
+    isFocused,
+    isAppLocked,
     showThirdPartyNotice,
     swapTypeSwitch,
     marketStockTrade,
@@ -2662,16 +2743,17 @@ const SwapMainLoad = ({
     swapBridgeSupportNetworksFilterAllNet,
     storeName,
     isWrapped,
-    swapBridgeOnly,
+    hideOrderTypeSelect,
     swapInitParams?.swapTabSwitchType,
-    swapInitParams?.swapSource,
+    analyticsSwapSource,
+    swapInitParams?.swapTabNavigationId,
+    swapInitParams?.tradeAgainRequestId,
     swapInitParams?.tradeAgainFromHistory,
     gtLg,
     isMarketEmbeddedSwap,
     autoFocusFromInput,
     shouldRenderDesktopSwapHeader,
-    foldableProviderPanelTab,
-    foldableChartPanelTab,
+    pane,
   ]);
 
   // Desktop: show provider panel on the right side, need wider layout
@@ -2758,7 +2840,7 @@ const SwapMainLoad = ({
         hideRightActions={showDesktopProviderPanel}
         hideStockAndProTabs={marketNonStockTrade}
         swapBridgeOnly={swapBridgeOnly}
-        enterFrom={swapInitParams?.swapSource}
+        enterFrom={analyticsSwapSource}
         singleSwapBridgeTab={singleSwapBridgeHeader}
         singleSwapBridgeTitle={singleSwapBridgeTitle}
         marketPresetSettings={
@@ -2766,6 +2848,43 @@ const SwapMainLoad = ({
         }
       />
     );
+    if (!shouldRenderDesktopSwapHeader && usesPaneWrapper) {
+      // Laid out like the trade row below it, so beside a pane the header
+      // ends where the form does. Without a pane the spacer wraps under the
+      // header with no height and the header spans the page; it keeps its
+      // parent either way, so turning the tablet never remounts it.
+      return (
+        <XStack
+          flexWrap="wrap"
+          columnGap={SWAP_TWO_PANE_GAP}
+          px={SWAP_FOLDABLE_PAGE_PADDING}
+          width="100%"
+          maxWidth={pane?.maxPageWidth}
+          alignSelf="center"
+          zIndex={1}
+          pointerEvents="box-none"
+        >
+          <SwapTwoPaneForm>
+            {/* The header pads itself like the page; the content scrolls
+                under it, so it hides what passes beneath. */}
+            <YStack
+              mx={-SWAP_FOLDABLE_PAGE_PADDING}
+              bg="$bgApp"
+              // A tablet's pane makes room for a header this tall, which
+              // Android's is not by itself.
+              height={pane?.isEven ? SWAP_HEADER_ROW_HEIGHT : undefined}
+              justifyContent="center"
+            >
+              {header}
+            </YStack>
+          </SwapTwoPaneForm>
+          <SwapTwoPaneSide
+            pane={pane?.topInset ? pane : HIDDEN_PANE}
+            pointerEvents="none"
+          />
+        </XStack>
+      );
+    }
     if (!shouldRenderDesktopSwapHeader) {
       return header;
     }
@@ -2862,7 +2981,7 @@ const SwapMainLoad = ({
               </YStack>
             </SwapRevealSnapshotProvider>
           ) : null}
-          {!shouldRenderDesktopSwapHeader && isFoldableSwapPage ? (
+          {!shouldRenderDesktopSwapHeader && usesPaneWrapper ? (
             // Foldable phones keep one wrapper in every posture, so folding
             // never remounts the content. The outer one always spans the
             // page and reports its width. Tabs that have no second pane are
@@ -2874,6 +2993,9 @@ const SwapMainLoad = ({
               flex={1}
               minHeight={0}
               width="100%"
+              // The content moves up into the room the header leaves beside
+              // it; the form keeps its place by starting as far down its column.
+              mt={pane ? -pane.topInset : 0}
               onLayout={handleFoldableContentLayout}
             >
               <YStack
@@ -2882,18 +3004,16 @@ const SwapMainLoad = ({
                 width="100%"
                 alignSelf="center"
                 maxWidth={
-                  foldableProviderPanelTab ||
-                  foldableChartPanelTab ||
-                  foldablePhoneWidth
-                    ? undefined
-                    : SWAP_FOLDABLE_SINGLE_PANE_MAX_WIDTH
+                  capSinglePane
+                    ? SWAP_FOLDABLE_SINGLE_PANE_MAX_WIDTH
+                    : undefined
                 }
               >
                 {swapContent}
               </YStack>
             </YStack>
           ) : null}
-          {!shouldRenderDesktopSwapHeader && !isFoldableSwapPage
+          {!shouldRenderDesktopSwapHeader && !usesPaneWrapper
             ? swapContent
             : null}
         </YStack>
@@ -3050,6 +3170,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const tradeAgainHandler = useMemo(
     () => ({
       storeName: providedStoreName,
+      twapEntry: createTwapEntry(),
       isAllowed: isTradeAgainAllowed,
       refreshEligibility: (params: ISwapInitParams) =>
         refreshMarketStockTradeAgainEligibility(
@@ -3188,16 +3309,24 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                   <SwapTabPrefillPendingContext.Provider
                     value={isSwapTabPrefillPending}
                   >
-                    <SwapFormSourceAccountContext.Provider value={formSource}>
-                      <SwapMainLoad
-                        {...props}
-                        storeName={storeName}
-                        pageType={pageType}
-                        pendingSwapDraft={pendingSwapDraft}
-                        swapInitParams={effectiveSwapInitParams}
-                        openerSwapInitParams={swapInitParams}
-                      />
-                    </SwapFormSourceAccountContext.Provider>
+                    <SwapTwapFundingContext.Provider
+                      value={
+                        effectiveSwapInitParams?.stockFunding?.twapTarget
+                          ? effectiveSwapInitParams
+                          : undefined
+                      }
+                    >
+                      <SwapFormSourceAccountContext.Provider value={formSource}>
+                        <SwapMainLoad
+                          {...props}
+                          storeName={storeName}
+                          pageType={pageType}
+                          pendingSwapDraft={pendingSwapDraft}
+                          swapInitParams={effectiveSwapInitParams}
+                          openerSwapInitParams={swapInitParams}
+                        />
+                      </SwapFormSourceAccountContext.Provider>
+                    </SwapTwapFundingContext.Provider>
                   </SwapTabPrefillPendingContext.Provider>
                 </SwapHistoryScrollRefContext.Provider>
               </SwapHistoryChannelIntentContext.Provider>

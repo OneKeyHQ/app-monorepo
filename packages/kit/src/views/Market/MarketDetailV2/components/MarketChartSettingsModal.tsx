@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -95,36 +95,11 @@ type IMarketChartSettingsContentProps = {
   onClose?: () => void;
 };
 
-/**
- * The chart's own sidebar sections as they are now. The chart keeps them
- * current, so an open dialog drops a section the chart stops offering.
- */
-export type IMarketChartSettingsExtraSectionsSource = {
-  getSnapshot: () => ITradingViewChartSettingsProps['extraSections'];
-  subscribe: (onChange: () => void) => () => void;
-};
-
 function MarketChartSettingsContent(props: IMarketChartSettingsContentProps) {
   const settingsState = useTradingViewNativeChartSettings(
     props.storageNamespace,
   );
   return <ChartSettingsContent {...props} settingsState={settingsState} />;
-}
-
-function MarketChartSettingsLiveSectionsContent({
-  extraSectionsSource,
-  ...props
-}: Omit<IMarketChartSettingsContentProps, 'extraSections'> & {
-  extraSectionsSource: IMarketChartSettingsExtraSectionsSource;
-}) {
-  const extraSections = useSyncExternalStore(
-    extraSectionsSource.subscribe,
-    extraSectionsSource.getSnapshot,
-    extraSectionsSource.getSnapshot,
-  );
-  return (
-    <MarketChartSettingsContent {...props} extraSections={extraSections} />
-  );
 }
 
 function ChartSettingsContent({
@@ -205,27 +180,20 @@ export function showMarketChartSettingsDialog({
   showNavigationButtons?: boolean;
   storageNamespace?: ITradingViewNativeStorageNamespace;
   /** The chart's own sidebar sections, after the dialog's. */
-  extraSections?: IMarketChartSettingsExtraSectionsSource;
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
 } = {}) {
   return showTradingViewChartSettingsDialog({
     hostDocument,
-    renderContent: (closeDialog, dialogRef) => {
-      const contentProps = {
-        dialogRef,
-        storageNamespace,
-        showPreviousClose,
-        showNavigationButtons,
-        onClose: closeDialog,
-      };
-      return extraSections ? (
-        <MarketChartSettingsLiveSectionsContent
-          {...contentProps}
-          extraSectionsSource={extraSections}
-        />
-      ) : (
-        <MarketChartSettingsContent {...contentProps} />
-      );
-    },
+    renderContent: (closeDialog, dialogRef) => (
+      <MarketChartSettingsContent
+        dialogRef={dialogRef}
+        storageNamespace={storageNamespace}
+        showPreviousClose={showPreviousClose}
+        showNavigationButtons={showNavigationButtons}
+        extraSections={extraSections}
+        onClose={closeDialog}
+      />
+    ),
   });
 }
 

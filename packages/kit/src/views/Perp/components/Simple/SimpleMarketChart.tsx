@@ -24,7 +24,6 @@ import {
   TRADING_VIEW_NATIVE_INLINE_MOBILE_PLOT_PROPS,
   TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartConstants';
-import { tradingViewNativeHyperliquidGateway } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway';
 import { getTradingViewNativeVisibleSubIndicatorCount } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/indicatorSettingsAdapter';
 import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
 import type {
@@ -41,7 +40,6 @@ import { TOKEN_SIMPLE_CHART_RANGES } from '@onekeyhq/kit/src/views/Market/Market
 import {
   STOCK_SIMPLE_CHART_POLLING_MS,
   mergeStockSimpleChartLivePrice,
-  resolveStockSimpleChartMinRefreshMs,
 } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/stockSimpleChartData';
 import {
   ChartModeButton,
@@ -64,7 +62,6 @@ import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
 } from '@onekeyhq/shared/src/utils/appVisibility';
-import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   type IPerpsAllDexsAssetCtxsUpdate,
   getPerpsAssetCtxFieldsFromAllDexsUpdate,
@@ -84,9 +81,14 @@ import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 import { usePerpsMarketDataFreshness } from '../../hooks/usePerpsMarketDataFreshness';
 import {
   getSimpleChartPerformance,
-  getSimpleChartPoints,
   getSimpleChartRequest,
 } from '../../utils/simpleChart';
+import {
+  type ISimpleMarketChartHistory,
+  fetchHistory,
+  getFreshHistory,
+  getRecentHistory,
+} from '../../utils/simpleChartHistory';
 import { PerpsNativeChart } from '../PerpsNativeChart';
 
 import {
@@ -103,67 +105,6 @@ const PRO_CHART_CONTROLS = {
   fullscreenButton: SIMPLE_CHART_CONTROLS.fullscreenButton,
   denseIndicators: SIMPLE_CHART_CONTROLS.denseIndicators,
 };
-
-type ISimpleMarketChartHistory = {
-  coin: string;
-  range: IMobileSimpleChartRange;
-  data: ReturnType<typeof getSimpleChartPoints>;
-  intervalSeconds: number;
-  fetchedAt: number;
-  error: boolean;
-};
-
-// Public history lives in the UI runtime. Live quotes and positions have their
-// own freshness and instrument checks.
-const historyCache = new LRUCache<string, ISimpleMarketChartHistory>({
-  max: 20,
-});
-const pendingHistory = new Map<string, Promise<ISimpleMarketChartHistory>>();
-
-function getFreshHistory(
-  coin: string,
-  range: IMobileSimpleChartRange,
-  local?: ISimpleMarketChartHistory,
-) {
-  const history = historyCache.get(`${coin}:${range}`) ?? local;
-  if (history?.coin !== coin || history.range !== range) return undefined;
-  const age = Date.now() - history.fetchedAt;
-  return age >= 0 && age < resolveStockSimpleChartMinRefreshMs({ range })
-    ? history
-    : undefined;
-}
-
-function fetchHistory(coin: string, range: IMobileSimpleChartRange) {
-  const key = `${coin}:${range}`;
-  const pending = pendingHistory.get(key);
-  if (pending) return pending;
-
-  const request = getSimpleChartRequest(range, Math.floor(Date.now() / 1000));
-  const promise = tradingViewNativeHyperliquidGateway
-    .fetchCandles({
-      coin,
-      environment: 'mainnet',
-      interval: request.interval,
-      timeFrom: request.timeFrom,
-      timeTo: request.timeTo,
-    })
-    .then(({ points }) => {
-      const history = {
-        coin,
-        range,
-        data: getSimpleChartPoints({ points, ...request }),
-        intervalSeconds: request.intervalSeconds,
-        fetchedAt: Date.now(),
-        error: false,
-      };
-      if (history.data.length) historyCache.set(key, history);
-      else historyCache.delete(key);
-      return history;
-    })
-    .finally(() => pendingHistory.delete(key));
-  pendingHistory.set(key, promise);
-  return promise;
-}
 
 function SimpleMarketLineChart({
   backgroundColor,
@@ -187,7 +128,14 @@ function SimpleMarketLineChart({
   ) => void;
 }) {
   const intl = useIntl();
-  const [initialHistory] = useState(() => getFreshHistory(coin, range));
+  const [initialHistory] = useState(() => getRecentHistory(coin, range));
+  // History older than a refresh only draws the line. Its change uses an
+  // outdated baseline, so the header keeps the live day change until then.
+  const [staleSeed] = useState(() =>
+    initialHistory && !getFreshHistory(coin, range, initialHistory)
+      ? initialHistory
+      : undefined,
+  );
   const lastSuccessfulHistory = useRef(initialHistory);
   const requestId = useRef(0);
   const forceRefresh = useRef(false);
@@ -324,9 +272,15 @@ function SimpleMarketLineChart({
     });
   }, [current, isReady, latestHistoryAt, quote]);
   const performance = useMemo(() => getSimpleChartPerformance(data), [data]);
-  const change = performance?.change;
-  const changePercent = performance?.changePercent;
-  const priceLoading = !current || (!data.length && !!isLoading);
+  const showsStaleSeed =
+    !!staleSeed &&
+    current?.coin === staleSeed.coin &&
+    current.range === staleSeed.range &&
+    current.fetchedAt === staleSeed.fetchedAt;
+  const change = showsStaleSeed ? undefined : performance?.change;
+  const changePercent = showsStaleSeed ? undefined : performance?.changePercent;
+  const priceLoading =
+    !current || ((!data.length || showsStaleSeed) && !!isLoading);
   useEffect(() => {
     onPerformanceChange?.(
       active

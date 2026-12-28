@@ -226,7 +226,7 @@ function TabBarItem({
   );
 }
 
-function PerpOrderInfoPanel() {
+function PerpOrderInfoPanel({ isVisible }: { isVisible: boolean }) {
   const intl = useIntl();
   const actions = useHyperliquidActions();
   const [tradeRouteViewState] = useTradeRouteViewStateAtom();
@@ -326,7 +326,7 @@ function PerpOrderInfoPanel() {
       case 'Open Orders':
         return <PerpOpenOrdersList />;
       case 'TWAP':
-        return <PerpTwapList />;
+        return <PerpTwapList isActive={isVisible && activeTab === 'TWAP'} />;
       case 'Trades History':
         return (
           <PerpTradesHistoryList

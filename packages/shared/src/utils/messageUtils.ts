@@ -13,6 +13,8 @@ import { IMPL_CFX } from '../engine/engineConsts';
 import { OneKeyError } from '../errors';
 import { OneKeyLocalError } from '../errors/errors/localError';
 
+import stringUtils from './stringUtils';
+
 /**
  * Fixes a personal sign message by ensuring it has a valid hex prefix.
  * If the message is not a valid hex-prefixed buffer input, it tries prepending '0x'.
@@ -278,6 +280,17 @@ export async function validateTypedSignMessageDataV1(
   }
 }
 
+// The keyrings and the confirm page read typed data as a JSON string. A DApp may
+// hand it over as an object too. A string is what the DApp wrote: it is kept.
+export function typedDataToJson(typedData: unknown): string {
+  return typeof typedData === 'string'
+    ? typedData
+    : stringUtils.stableStringify(typedData);
+}
+
+// The digits of the largest uint256.
+const MAX_CHAIN_ID_LENGTH = 78;
+
 export async function validateTypedSignMessageDataV3V4(
   unsignedMessage: IUnsignedMessageEth,
   currentChainId: string | undefined,
@@ -329,18 +342,23 @@ export async function validateTypedSignMessageDataV3V4(
 
   const { chainId } = messageObject.domain;
   if (chainId) {
+    // The DApp chose it: reading one of thousands of digits blocks for seconds.
+    if (String(chainId).length > MAX_CHAIN_ID_LENGTH) {
+      throw new OneKeyError('Provided chainId is longer than a uint256.');
+    }
     const activeChainIdBN = new BigNumber(currentChainId);
     const chainIdBN = new BigNumber(chainId);
 
+    // valueOf keeps a huge exponent as one, where toFixed writes out every digit.
     if (activeChainIdBN.isNaN()) {
       throw new OneKeyError(
-        `Cannot sign messages for chainId "${chainIdBN.toFixed()}", because OneKey is switching networks.`,
+        `Cannot sign messages for chainId "${chainIdBN.valueOf()}", because OneKey is switching networks.`,
       );
     }
 
     if (!activeChainIdBN.isEqualTo(chainIdBN)) {
       throw new OneKeyError(
-        `OneKey Sign Message ERROR: Provided chainId "${chainIdBN.toFixed()}" must match the active chainId "${activeChainIdBN.toFixed()}"`,
+        `OneKey Sign Message ERROR: Provided chainId "${chainIdBN.valueOf()}" must match the active chainId "${activeChainIdBN.toFixed()}"`,
       );
     }
   }

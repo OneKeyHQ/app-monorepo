@@ -6,6 +6,7 @@ export const SwapTestIDs = {
   // Token selection
   fromTokenSelector: 'swap-from-token-selector',
   toTokenSelector: 'swap-to-token-selector',
+  tokenSelectorSeeAll: 'swap-token-selector-see-all',
   switchTokensButton: 'swap-switch-tokens-button',
 
   // Amount
@@ -34,6 +35,7 @@ export const SwapTestIDs = {
   slippageCustomInput: 'swap-slippage-custom-input',
 
   // Provider
+  unavailableProvidersToggle: 'swap-unavailable-providers-toggle',
   providerSelector: 'swap-provider-selector',
   quoteDetailsToggle: 'swap-quote-details-toggle',
   providerItem: (name: string) => `swap-provider-${name}`,

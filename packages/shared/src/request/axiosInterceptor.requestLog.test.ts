@@ -90,9 +90,11 @@ jest.mock('lodash', () => ({
   debounce: <T>(fn: T) => fn,
 }));
 
-const SWAP_ENDPOINT = 'https://swap.onekey.test';
+const SWAP_ENDPOINT = 'https://swap.onekeytest.com';
 const TOKEN_DETAIL_PATH = '/swap/v1/token/detail';
-const NETWORKS_PATH = '/swap/v1/networks';
+const PROVIDERS_PATH = '/swap/v1/providers/list';
+// A line holds the first three parts of the path.
+const PROVIDERS_LOGGED = `${SWAP_ENDPOINT}/swap/v1/providers`;
 // The master private key of BIP32 test vector 1, a published test vector. With
 // `0x` it has the form of an Aptos token contract.
 const HEX_64 =
@@ -312,15 +314,15 @@ describe('the request log of the lookup by contract address', () => {
 
   it('logs the status and the code of a failed request to another endpoint, and not the message', async () => {
     const lines = await requestLogOf({
-      path: NETWORKS_PATH,
+      path: PROVIDERS_PATH,
       fetch: answerWith(400, { code: 4000, message: 'bad request' }),
     });
 
     expect(lines).toEqual([
-      `axios:get:${NETWORKS_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${NETWORKS_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${NETWORKS_PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
-      `axios:get:${NETWORKS_PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
+      `axios:get:${PROVIDERS_LOGGED}, requestId: request-1`,
+      `fetch:GET:${PROVIDERS_LOGGED}, requestId: request-1`,
+      `fetch:GET:${PROVIDERS_LOGGED}:400, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${PROVIDERS_LOGGED}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
     ]);
   });
 
@@ -379,7 +381,7 @@ describe('the request log of the lookup by contract address', () => {
 
     it('keeps the codes of another endpoint as before', async () => {
       await requestLogOf({
-        path: NETWORKS_PATH,
+        path: PROVIDERS_PATH,
         fetch: answerWith(400, { code: 'BAD_REQUEST', message: 'bad request' }),
       });
 
@@ -395,6 +397,7 @@ describe('the request log of the lookup by contract address', () => {
 describe('the request log of the Add Token lookup', () => {
   const TOKEN_SEARCH_PATH = '/wallet/v1/account/token/search';
   const TOKEN_SEARCH_BATCH_PATH = '/wallet/v1/account/token/search-batch';
+  const TOKEN_SEARCH_BATCH_LOGGED = `${SWAP_ENDPOINT}/wallet/v1/account`;
   // The Add Token form's lookup on Starknet, where the form takes 32-byte hex.
   const SEARCH_BODY = {
     networkId: 'starknet--0x534e5f4d41494e',
@@ -465,10 +468,10 @@ describe('the request log of the Add Token lookup', () => {
     });
 
     expect(lines).toEqual([
-      `axios:post:${TOKEN_SEARCH_BATCH_PATH}, requestId: request-1`,
-      `fetch:POST:${SWAP_ENDPOINT}${TOKEN_SEARCH_BATCH_PATH}, requestId: request-1`,
-      `fetch:POST:${SWAP_ENDPOINT}${TOKEN_SEARCH_BATCH_PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
-      `axios:post:${TOKEN_SEARCH_BATCH_PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
+      `axios:post:${TOKEN_SEARCH_BATCH_LOGGED}, requestId: request-1`,
+      `fetch:POST:${TOKEN_SEARCH_BATCH_LOGGED}, requestId: request-1`,
+      `fetch:POST:${TOKEN_SEARCH_BATCH_LOGGED}:400, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:post:${TOKEN_SEARCH_BATCH_LOGGED}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
     ]);
   });
 });
@@ -479,8 +482,10 @@ describe('the request log of a service that repeats the account address in its m
   const ADDRESS = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
   // The account details lookup, with the address in its query.
   const ACCOUNT_PATH = '/wallet/v1/account/get-account';
+  const ACCOUNT_LOGGED = `${SWAP_ENDPOINT}/wallet/v1/account`;
   // The deposit history lookup, whose client leaves error codes to its caller.
   const DEPOSIT_PATH = '/wallet/v1/perp/unifold/deposit-executions';
+  const DEPOSIT_LOGGED = `${SWAP_ENDPOINT}/wallet/v1/perp`;
   const ANSWER_REPEATING_THE_ADDRESS = {
     code: 4000,
     message: `account ${ADDRESS} not found`,
@@ -505,10 +510,10 @@ describe('the request log of a service that repeats the account address in its m
       });
 
       expect(lines).toEqual([
-        `axios:get:${ACCOUNT_PATH}, requestId: request-1`,
-        `fetch:GET:${SWAP_ENDPOINT}${ACCOUNT_PATH}, requestId: request-1`,
-        `fetch:GET:${SWAP_ENDPOINT}${ACCOUNT_PATH}:${status}, requestId: request-1, responseCode: 0, errorMessage: `,
-        `axios:get:${ACCOUNT_PATH}:${status}, requestId: request-1, responseCode: 4000, errorMessage: `,
+        `axios:get:${ACCOUNT_LOGGED}, requestId: request-1`,
+        `fetch:GET:${ACCOUNT_LOGGED}, requestId: request-1`,
+        `fetch:GET:${ACCOUNT_LOGGED}:${status}, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:get:${ACCOUNT_LOGGED}:${status}, requestId: request-1, responseCode: 4000, errorMessage: `,
       ]);
       expectNoAddressInTheLog('accountAddress');
     },
@@ -535,10 +540,10 @@ describe('the request log of a service that repeats the account address in its m
     });
 
     expect(lines).toEqual([
-      `axios:get:${DEPOSIT_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${DEPOSIT_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${DEPOSIT_PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
-      `axios:get:${DEPOSIT_PATH}:200, requestId: request-1, responseCode: 4000, errorMessage: `,
+      `axios:get:${DEPOSIT_LOGGED}, requestId: request-1`,
+      `fetch:GET:${DEPOSIT_LOGGED}, requestId: request-1`,
+      `fetch:GET:${DEPOSIT_LOGGED}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${DEPOSIT_LOGGED}:200, requestId: request-1, responseCode: 4000, errorMessage: `,
     ]);
     expectNoAddressInTheLog('recipientAddress');
     // The caller reads the message from the answer, as before.
@@ -561,7 +566,7 @@ describe('the request log of a service that repeats the account address in its m
     });
 
     expect(lines).toContain(
-      `axios:get:${DEPOSIT_PATH}:${status}, requestId: request-1, responseCode: , errorMessage: `,
+      `axios:get:${DEPOSIT_LOGGED}:${status}, requestId: request-1, responseCode: , errorMessage: `,
     );
     expectNoAddressInTheLog('recipientAddress');
     // The caller gets the answer with its code.
@@ -584,5 +589,164 @@ describe('the request log of a service that repeats the account address in its m
       requestId: 'request-1',
     });
     expectNoAddressInTheLog('recipientAddress');
+  });
+});
+
+describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
+  const LIQUIDATION_MAP_PATH = '/utility/v2/market/perps/liquidation-map';
+  const LIQUIDATION_MAP_LOGGED = `${SWAP_ENDPOINT}/utility/v2/market`;
+  const createEmptyBodyAdapter =
+    (
+      status: number,
+      statusText: string,
+      data: unknown = null,
+    ): AxiosRequestConfig['adapter'] =>
+    async (reqConfig) => ({
+      data,
+      status,
+      statusText,
+      headers: reqConfig.headers,
+      config: reqConfig,
+    });
+  const emptyBodySni503Adapter = createEmptyBodyAdapter(
+    503,
+    'Service Unavailable',
+  );
+  const emptyBodySni503Config: AxiosRequestConfig & {
+    autoHandleError: boolean;
+  } = {
+    autoHandleError: false,
+    adapter: emptyBodySni503Adapter,
+  };
+
+  it('rejects empty-body SNI non-2xx responses on OneKey domains by default when autoHandleError is enabled', async () => {
+    await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, {}),
+      config: {
+        adapter: emptyBodySni503Adapter,
+      },
+    });
+
+    expect(callerGot.response).toBeUndefined();
+    expect(callerGot.error).toMatchObject({
+      className: 'OneKeyServerApiError',
+      httpStatusCode: 503,
+      autoToast: false,
+      message: 'OneKeyServer Unknown Error',
+      requestId: 'request-1',
+    });
+  });
+
+  it('rejects empty-body SNI non-2xx responses on OneKey domains even when autoHandleError is false and recovers on retry', async () => {
+    await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, {}),
+      config: emptyBodySni503Config,
+    });
+
+    expect(callerGot.response).toBeUndefined();
+    expect(callerGot.error).toMatchObject({
+      className: 'OneKeyServerApiError',
+      httpStatusCode: 503,
+      autoToast: false,
+      message: 'OneKeyServer Unknown Error',
+      requestId: 'request-1',
+    });
+
+    await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, { code: 0, data: [] }),
+      config: { autoHandleError: false },
+    });
+
+    expect(callerGot.error).toBeUndefined();
+    expect(callerGot.response).toMatchObject({
+      status: 200,
+      data: { code: 0, data: [] },
+    });
+  });
+
+  it('passes through empty-body HTTP 204 responses on OneKey domains when autoHandleError is false', async () => {
+    const lines = await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, {}),
+      config: {
+        autoHandleError: false,
+        adapter: createEmptyBodyAdapter(204, 'No Content'),
+      },
+    });
+
+    expect(callerGot.error).toBeUndefined();
+    expect(callerGot.response).toMatchObject({
+      status: 204,
+      data: null,
+    });
+    expect(lines).toContain(
+      `axios:get:${LIQUIDATION_MAP_LOGGED}:204, requestId: request-1, responseCode: 0, errorMessage: `,
+    );
+  });
+
+  it.each([
+    ['empty body', null],
+    ['raw text body', 'upstream timeout'],
+  ])(
+    'passes through non-2xx %s on OneKey domains when autoHandleError is false and validateStatus accepts it',
+    async (_, responseData) => {
+      const lines = await requestLogOf({
+        path: LIQUIDATION_MAP_PATH,
+        params: { coin: 'BTC' },
+        fetch: answerWith(200, {}),
+        config: {
+          autoHandleError: false,
+          validateStatus: () => true,
+          adapter: createEmptyBodyAdapter(
+            503,
+            'Service Unavailable',
+            responseData,
+          ),
+        },
+      });
+
+      expect(callerGot.error).toBeUndefined();
+      expect(callerGot.response).toMatchObject({
+        status: 503,
+        data: responseData,
+      });
+      expect(lines).toContain(
+        `axios:get:${LIQUIDATION_MAP_LOGGED}:503, requestId: request-1, responseCode: 0, errorMessage: `,
+      );
+    },
+  );
+
+  it('passes through empty-body SNI non-2xx responses on non-OneKey domains without throwing', async () => {
+    const { checkRequestIsOneKeyDomain } = jest.requireMock<{
+      checkRequestIsOneKeyDomain: jest.Mock<Promise<boolean>>;
+    }>('./Interceptor');
+    checkRequestIsOneKeyDomain.mockResolvedValue(false);
+
+    try {
+      const lines = await requestLogOf({
+        path: LIQUIDATION_MAP_PATH,
+        params: { coin: 'BTC' },
+        fetch: answerWith(200, {}),
+        config: emptyBodySni503Config,
+      });
+
+      expect(callerGot.error).toBeUndefined();
+      expect(callerGot.response).toMatchObject({
+        status: 503,
+        data: null,
+      });
+      expect(lines).toContain(
+        `axios:get:${LIQUIDATION_MAP_LOGGED}:503, requestId: , responseCode: 0, errorMessage: `,
+      );
+    } finally {
+      checkRequestIsOneKeyDomain.mockResolvedValue(true);
+    }
   });
 });

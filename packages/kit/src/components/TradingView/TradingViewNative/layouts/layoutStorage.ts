@@ -109,6 +109,18 @@ export function writeTradingViewNativeLayoutSnapshot(
 }
 
 /**
+ * Drawings were first saved while the data provider key folded the case of a
+ * whole `0x` token address, Move names included. They keep that key.
+ */
+function getDrawingSourceKey(dataProviderKey: string) {
+  return dataProviderKey.replace(
+    /^(market:[^:]*:)(0x(?:[^:]|::)*)/,
+    (_key, scope: string, tokenAddress: string) =>
+      `${scope}${tokenAddress.toLowerCase()}`,
+  );
+}
+
+/**
  * The key a token's drawings are saved under. The default layout keeps the
  * keys drawings had before layouts existed; Swap charts keep no layouts.
  */
@@ -122,16 +134,15 @@ export function getTradingViewNativeLayoutDrawingKey({
   storageNamespace?: ITradingViewNativeStorageNamespace;
 }) {
   const namespace = getTradingViewNativeLayoutNamespace(storageNamespace);
+  const sourceKey = getDrawingSourceKey(dataProviderKey);
   if (
     namespace &&
     layoutId &&
     layoutId !== TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID
   ) {
-    return `${LAYOUT_DRAWING_SCOPE}${namespace}:${layoutId}:${dataProviderKey}`;
+    return `${LAYOUT_DRAWING_SCOPE}${namespace}:${layoutId}:${sourceKey}`;
   }
-  return storageNamespace === 'perps'
-    ? `perps:${dataProviderKey}`
-    : dataProviderKey;
+  return storageNamespace === 'perps' ? `perps:${sourceKey}` : sourceKey;
 }
 
 /** The layout a stored drawings key belongs to, if any. */

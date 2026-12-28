@@ -4,6 +4,7 @@ import { acquireDeferredGuideBlocker } from '@onekeyhq/components/src/hooks/useD
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -144,7 +145,10 @@ export function useDesktopUpdateHandoff(
         }
         switch (current.status) {
           case EAppUpdateStatus.downloadASCFailed:
-            void downloadASC().catch(() => {
+            void downloadASC({
+              intent: updateIntent(current),
+              expectedStatus: current.status,
+            }).catch(() => {
               defaultLogger.update.app.log(
                 'desktopUpdateHandoff asc-resume-failed',
               );
@@ -159,6 +163,8 @@ export function useDesktopUpdateHandoff(
           case EAppUpdateStatus.verifyASCFailed:
           case EAppUpdateStatus.verifyPackageFailed:
             await downloadPackage({
+              intent: updateIntent(current),
+              expectedStatus: current.status,
               userInitiated:
                 current.status === EAppUpdateStatus.notify ? undefined : true,
               onDownloadStarted: openDetails,

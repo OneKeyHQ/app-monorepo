@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -28,16 +29,14 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { DeFiPortfolioStackedBar } from '../../../Home/components/DeFiListBlock/DeFiPortfolioStackedBar';
 import { EarnTestIDs } from '../../testIDs';
 import { EarnAccountTotalEarnedLine } from '../EarnTotalEarned/EarnAccountTotalEarned';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
+import { buildEarnHeroPortfolioSlices } from './earnDesktopHome.utils';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
-import {
-  ProtocolSplit,
-  ProtocolSplitSkeleton,
-  SkeletonLine,
-} from './EarnDesktopProtocolSplit';
+import { SkeletonLine } from './EarnDesktopProtocolSplit';
 import { EarnDesktopRewardPillsSkeleton } from './EarnDesktopRewardPills';
 import { warmEarnPositions } from './earnDesktopWarm';
 import {
@@ -47,6 +46,7 @@ import {
 import { TotalValue } from './EarnTickingTotal';
 
 import type { IEarnDesktopShares } from './earnDesktopHome.utils';
+import type { IPortfolioSlice } from '../../../Home/components/DeFiListBlock/DeFiPortfolioStats';
 import type { IEarnAccountTotalEarned } from '../../hooks/usePortfolioEarnings';
 
 // The wallet home's balance size, with the same line height. A total too long
@@ -78,6 +78,7 @@ const REWARDS_EASE = ['smooth', { duration: REWARDS_EASE_MS }] as [
   'smooth',
   { duration: number },
 ];
+const EMPTY_PORTFOLIO_SLICES: IPortfolioSlice[] = [];
 // Whether an account had rewards to claim when its hero last loaded: while
 // it loads again, their row keeps its place unless they are known to be none
 const hadRewardsByAccount = new Map<string, boolean>();
@@ -286,19 +287,24 @@ function BasicEarnDesktopHero({
         isHidden={isHidden}
       />
     );
+  const portfolioSlices = useMemo(
+    () => buildEarnHeroPortfolioSlices(shares),
+    [shares],
+  );
   let split: ReactNode = null;
   if (hidesSplit) {
     split = null;
   } else if (isEstimateLoading) {
-    split = <ProtocolSplitSkeleton />;
+    split = (
+      <DeFiPortfolioStackedBar slices={EMPTY_PORTFOLIO_SLICES} isLoading />
+    );
   } else if (hasIncompleteValue && earnings24h === undefined) {
     // A read that failed: the split of a part would pass for the whole
     split = null;
   } else if (isEmptyPortfolio) {
-    split = <YStack h={10} borderRadius={5} bg="$neutral4" />;
-  } else if (shares.top.length) {
-    // The home's split answers hover only (D100): My portfolio's opens
-    split = <ProtocolSplit shares={shares} />;
+    split = <DeFiPortfolioStackedBar slices={EMPTY_PORTFOLIO_SLICES} />;
+  } else if (portfolioSlices.length) {
+    split = <DeFiPortfolioStackedBar slices={portfolioSlices} />;
   }
 
   return (

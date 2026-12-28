@@ -30,9 +30,16 @@ import { CloudSyncFlowManagerWallet } from '../ServicePrimeCloudSync/CloudSyncFl
 import cloudSyncItemBuilder from '../ServicePrimeCloudSync/cloudSyncItemBuilder';
 import {
   getPublicAccountSnapshotId,
+  getPublicAccountWalletMatchKey,
   publicAccountSnapshotToAccount,
 } from '../ServicePrimeCloudSync/publicAccountSnapshot';
 import { publicAccountTestSnapshot } from '../ServicePrimeCloudSync/publicAccountSnapshot.test-utils';
+import {
+  buildWalletAccountsV4AccountKeyFromAccount,
+  buildWalletAccountsV4KeyInfo,
+  isWalletAccountsV4Tombstone,
+  parseWalletAccountsV4Record,
+} from '../ServicePrimeCloudSync/walletAccountsV4';
 
 import {
   commitVerifiedWalletCaches,
@@ -1250,20 +1257,23 @@ test.each([
       await expect(
         mockDb.getAccountSafe({ accountId: account.id }),
       ).resolves.toBeUndefined();
-      await expect(mockDb.getSyncItem({ id })).resolves.toMatchObject({
+      const v4KeyInfo = buildWalletAccountsV4KeyInfo(
+        getPublicAccountWalletMatchKey(snapshot.wallet),
+      );
+      const v4Item = await mockDb.getSyncItem({ id: v4KeyInfo.key });
+      expect(v4Item).toMatchObject({
         pwdHash,
-        isDeleted: true,
+        isDeleted: false,
         serverUploaded: false,
+        rawKey: v4KeyInfo.rawKey,
       });
-      const tombstone = await mockDb.getSyncItem({ id });
       const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
-        item: tombstone,
+        item: v4Item,
         syncCredential: signedCredential,
       });
-      expect(decrypted.rawDataJson).toMatchObject({
-        rawKey,
-        dataType: EPrimeCloudSyncDataType.Account,
-      });
+      const { bundle } = parseWalletAccountsV4Record(decrypted.rawDataJson);
+      const accountKey = buildWalletAccountsV4AccountKeyFromAccount(account)!;
+      expect(isWalletAccountsV4Tombstone(bundle.a[accountKey])).toBe(true);
       await new Promise<void>((resolve) => setTimeout(resolve, 1100));
       expect(startServerSyncFlowSilently).toHaveBeenCalledWith({
         callerName: 'Public account deletion',

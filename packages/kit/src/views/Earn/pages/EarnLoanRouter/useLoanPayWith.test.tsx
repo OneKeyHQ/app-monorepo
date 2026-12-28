@@ -173,6 +173,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
   useSignatureConfirm: () => ({ navigationToTxConfirm: jest.fn() }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
   useTokenSelectorFilterPersistAtom: () => [{ swapShowLpTokensOnly: false }],
 }));
@@ -1415,6 +1416,108 @@ const daiHolding: IEarnRouterPayToken = {
 const receiverAccount = { accountId: 'receiver-a' };
 const swapQuote = (toAmount: string) => ({ toAmount }) as IFetchQuoteResult;
 
+describe('standalone bridge into Aave ETH (OK-70213)', () => {
+  const weth = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const nativeRoute = {
+    ...route,
+    collateral: {
+      ...route.collateral,
+      symbol: 'ETH',
+      address: '',
+      reserveAddress: '',
+      decimals: 18,
+    },
+  };
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+
+  it.each([
+    { reserve: weth, market: '0xmarket', builds: 0 },
+    { reserve: '', market: '0xmarket', builds: 0 },
+    { reserve: weth, market: '0xother', builds: 1 },
+  ])(
+    'checks the receiver for a supply under "$reserve" in $market after risk review',
+    async ({ reserve, market, builds }) => {
+      const view = renderHook(() =>
+        useLoanPayWith({
+          route: nativeRoute,
+          loanAccount,
+          networkAccountId: 'receiver-a',
+          typedAmount: '1',
+          isLocked: false,
+          startKey: oldPick.key,
+          markets: [],
+        }),
+      );
+      await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+      expect(view.result.current.isBridging).toBe(true);
+      jest.mocked(fetchEarnSwapQuote).mockResolvedValueOnce(swapQuote('0.1'));
+      jest
+        .mocked(prepareEarnSwap)
+        .mockReset()
+        .mockRejectedValue(new EarnSwapError('cancelled'));
+      const beforeSend = jest.fn(async () => {
+        // The form could not see this receipt when the button was pressed.
+        const scope = JSON.stringify([
+          'loan-operation',
+          'supply',
+          'receiver-a',
+          'evm--1',
+          '0xreceiver-a',
+          'aave',
+          market,
+          reserve,
+        ]);
+        mockRefreshFunding.mockImplementation(async (key) =>
+          key === scope
+            ? { status: 'submitted', txId: 'prior-supply' }
+            : undefined,
+        );
+        return true;
+      });
+      await act(async () => {
+        await view.result.current.sendTransfer(
+          { key: 'bridge', kind: 'bridge', source: oldPick, fromAmount: '1' },
+          { onBroadcast: jest.fn() },
+          { beforeSend },
+        );
+      });
+      expect(beforeSend).toHaveBeenCalledWith('0.1', '0.1');
+      expect(prepareEarnSwap).toHaveBeenCalledTimes(builds);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it('disallows a scaled payer on a standalone loan bridge (OK-69814)', async () => {
+  const scaled = {
+    ...oldPick,
+    token: { ...oldPick.token, balanceMultiplier: '1.5' },
+  };
+  mockPickedTokens = [scaled];
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '1',
+      isLocked: false,
+      startKey: scaled.key,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  expect(view.result.current.isBridging).toBe(true);
+  expect(view.result.current.isSwapFundingUnavailable).toBe(true);
+  await act(async () => {
+    await view.result.current.sendTransfer(
+      { key: 'bridge', kind: 'bridge', source: scaled, fromAmount: '1' },
+      { onBroadcast: jest.fn() },
+    );
+  });
+  expect(fetchEarnSwapQuote).not.toHaveBeenCalled();
+});
+
 function renderSwapPayWith({
   activeRoute = verifiedRoute,
   typedAmount = '10',
@@ -1503,6 +1606,43 @@ describe('a same-network swap that funds the collateral', () => {
       expect(mockToastError).not.toHaveBeenCalled();
     },
   );
+
+  it('does not swap again while an older WETH supply is pending (OK-70213)', async () => {
+    prepareSendableSwap();
+    const address = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+    const scope = JSON.stringify([
+      'loan-operation',
+      'supply',
+      'receiver-a',
+      'evm--1',
+      '0xreceiver-a',
+      'aave',
+      '0xmarket',
+      address,
+    ]);
+    mockRefreshFunding.mockImplementation(async (key) =>
+      key === scope ? { status: 'submitted', txId: 'prior-supply' } : undefined,
+    );
+    const view = renderSwapPayWith({
+      activeRoute: {
+        ...verifiedRoute,
+        collateral: {
+          ...verifiedRoute.collateral,
+          symbol: 'WETH',
+          address,
+          reserveAddress: address,
+          decimals: 18,
+        },
+      },
+    });
+    await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+    await act(async () => {
+      await view.result.current.swap({ payAmount: '10' });
+    });
+    expect(mockRefreshFunding).toHaveBeenCalledWith(scope);
+    expect(mockReserveFunding).not.toHaveBeenCalled();
+    expect(confirmEarnSwap).not.toHaveBeenCalled();
+  });
 
   it('blocks a new payment and allows recovery for a swap without a hash', async () => {
     prepareSendableSwap();
@@ -1684,6 +1824,250 @@ describe('a same-network swap that funds the collateral', () => {
     expect(view.result.current.isSwapFundingUnavailable).toBe(false);
   });
 
+  it('cancels preparation when a refreshed payer multiplier blocks the swap (OK-69814)', async () => {
+    const claim = prepareSendableSwap();
+    const quote = Promise.withResolvers<IFetchQuoteResult>();
+    jest.mocked(fetchEarnSwapQuote).mockReturnValueOnce(quote.promise);
+    const view = renderSwapPayWith({ typedAmount: '' });
+    await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+    const { fundingKey, swap } = view.result.current;
+    let pending: ReturnType<typeof swap> | undefined;
+    await act(async () => {
+      pending = swap({ payAmount: '10' });
+    });
+    expect(view.result.current.swapPhase).toBe('preparing');
+    mockHeldTokens = [
+      {
+        ...daiHolding,
+        token: { ...daiHolding.token, balanceMultiplier: '1.25' },
+      },
+    ];
+    view.rerender({ activeRoute: verifiedRoute, typedAmount: '' });
+    await act(async () => {
+      quote.resolve(swapQuote('9.9'));
+      await pending;
+    });
+    expect(view.result.current.fundingKey).toBe(fundingKey);
+    expect(view.result.current.isSwapFundingUnavailable).toBe(true);
+    expect(prepareEarnSwap).not.toHaveBeenCalled();
+    expect(claim.release).toHaveBeenCalledTimes(1);
+    expect(view.result.current.swapPhase).toBe('idle');
+  });
+
+  function solLoanFixture() {
+    const solNetworkId = 'sol--101';
+    const usdgAddress = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH';
+    const pyusdAddress = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo';
+    const solHolding: IEarnRouterPayToken = {
+      ...daiHolding,
+      key: 'sol--101|SOL',
+      networkId: solNetworkId,
+      accountId: 'receiver-a',
+      amount: '0.2649',
+      fiatValueUsd: '16.34',
+      priceUsd: '61.68',
+      token: {
+        ...daiHolding.token,
+        $key: 'sol--101|SOL',
+        networkId: solNetworkId,
+        address: '',
+        symbol: 'SOL',
+        name: 'Solana',
+        decimals: 9,
+        isNative: true,
+      },
+    };
+    const kaminoUsdgRoute: ILoanRoute = {
+      ...route,
+      key: 'kamino-usdg-pyusd',
+      market: { ...route.market, provider: 'kamino', networkId: solNetworkId },
+      collateral: {
+        ...route.collateral,
+        symbol: 'USDG',
+        name: 'Global Dollar',
+        address: usdgAddress,
+        reserveAddress: 'ESCkPWKHmgNE7Msf77n9yzqJd5kQVWWGy3o5Mgxhvavp',
+        decimals: 6,
+        networkId: solNetworkId,
+      },
+      borrow: {
+        ...route.borrow,
+        symbol: 'PYUSD',
+        name: 'PayPal USD',
+        address: pyusdAddress,
+        reserveAddress: '2gc9Dm1eB6UgVYFBUN9bWks6Kes9PbWSaPaa9DqyvEiN',
+        decimals: 6,
+        networkId: solNetworkId,
+      },
+    };
+    return { solHolding, solNetworkId, usdgAddress, kaminoUsdgRoute };
+  }
+
+  it('blocks scaled collateral in the executable Solana path, including an earlier quote (OK-69814)', async () => {
+    const { solHolding, usdgAddress, kaminoUsdgRoute } = solLoanFixture();
+    const scaledOutput = {
+      ...solHolding,
+      key: 'scaled-output',
+      token: {
+        ...solHolding.token,
+        $key: 'scaled-output',
+        symbol: 'USDG',
+        isNative: false,
+        address: usdgAddress,
+        decimals: 6,
+        balanceMultiplier: '1.25',
+      },
+    };
+    const unrelated = [
+      { ...scaledOutput, key: 'other-account', accountId: 'receiver-b' },
+      { ...scaledOutput, key: 'other-chain', networkId: 'evm--1' },
+      {
+        ...scaledOutput,
+        key: 'other-mint',
+        token: { ...scaledOutput.token, address: usdgAddress.toLowerCase() },
+      },
+    ];
+    mockHeldTokens = [solHolding, ...unrelated];
+    jest.mocked(fetchEarnSwapQuote).mockResolvedValueOnce(swapQuote('2.41'));
+    const view = renderHook(() =>
+      useLoanPayWith({
+        route: kaminoUsdgRoute,
+        loanAccount: receiverAccount,
+        networkAccountId: 'receiver-a',
+        typedAmount: '0.03901829',
+        isLocked: false,
+        startKey: solHolding.key,
+        canQuoteBridge: true,
+        markets: [],
+      }),
+    );
+    await waitFor(
+      () => expect(view.result.current.estimatedSupply).toBe('2.41'),
+      { timeout: 3000 },
+    );
+    const original = view.result.current;
+    expect(original.isStandaloneSwap).toBe(true);
+    mockHeldTokens = [...mockHeldTokens, scaledOutput];
+    view.rerender();
+    expect(view.result.current.payToken?.key).toBe(solHolding.key);
+    expect(view.result.current.isStandaloneSwap).toBe(false);
+    expect(view.result.current.isSwapFundingUnavailable).toBe(true);
+    expect(view.result.current.estimatedSupply).toBeUndefined();
+    expect(view.result.current.quoteFor('0.03901829')).toBeUndefined();
+    expect(view.result.current.fundingKey).toBe(original.fundingKey);
+    for (const handler of [
+      original.sendTransfer,
+      view.result.current.sendTransfer,
+    ]) {
+      await act(async () => {
+        await expect(
+          handler(
+            {
+              key: 'swap',
+              kind: 'swap',
+              source: solHolding,
+              fromAmount: '0.03901829',
+            },
+            { onBroadcast: jest.fn() },
+          ),
+        ).resolves.toBe(false);
+      });
+    }
+    expect(fetchEarnSwapQuote).toHaveBeenCalledTimes(1);
+    mockHeldTokens = [
+      solHolding,
+      {
+        ...scaledOutput,
+        token: { ...scaledOutput.token, balanceMultiplier: '1' },
+      },
+    ];
+    view.rerender();
+    expect(view.result.current.isStandaloneSwap).toBe(true);
+    expect(view.result.current.isSwapFundingUnavailable).toBe(false);
+  });
+
+  it('quotes a Solana Kamino contract collateral swap as a standalone two-step transfer when ways are active, while still refusing a one-press combined swap (OK-69814)', async () => {
+    jest.mocked(fetchEarnSwapQuote).mockResolvedValueOnce(swapQuote('2.41'));
+    const { solHolding, solNetworkId, usdgAddress, kaminoUsdgRoute } =
+      solLoanFixture();
+    mockHeldTokens = [solHolding];
+    const view = renderHook(
+      (props: { activeRoute: ILoanRoute; canQuoteBridge: boolean }) =>
+        useLoanPayWith({
+          route: props.activeRoute,
+          loanAccount: receiverAccount,
+          networkAccountId: 'receiver-a',
+          typedAmount: '0.03901829',
+          isLocked: false,
+          canQuoteBridge: props.canQuoteBridge,
+          markets: [],
+        }),
+      { initialProps: { activeRoute: kaminoUsdgRoute, canQuoteBridge: true } },
+    );
+    await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+    expect(view.result.current.isSwapping).toBe(true);
+    expect(view.result.current.isBridging).toBe(false);
+    expect(view.result.current.isStandaloneSwap).toBe(true);
+    expect(view.result.current.isSwapFundingUnavailable).toBe(false);
+    await waitFor(
+      () => expect(view.result.current.estimatedSupply).toBe('2.41'),
+      { timeout: 3000 },
+    );
+    expect(fetchEarnSwapQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: '0.03901829',
+        standalone: true,
+        fromToken: expect.objectContaining({
+          networkId: solNetworkId,
+          isNative: true,
+        }),
+        toToken: expect.objectContaining({
+          networkId: solNetworkId,
+          contractAddress: usdgAddress,
+        }),
+      }),
+    );
+    await act(async () => {
+      await expect(
+        view.result.current.swap({ payAmount: '0.03901829' }),
+      ).resolves.toBeUndefined();
+    });
+    expect(mockReserveFunding).not.toHaveBeenCalled();
+
+    // Native SOL collateral paid with SPL USDC still cannot verify output via balance growth
+    mockHeldTokens = [
+      {
+        ...solHolding,
+        key: 'sol--101|USDC',
+        token: {
+          ...solHolding.token,
+          $key: 'sol--101|USDC',
+          address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          symbol: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+      },
+    ];
+    const kaminoNativeSolRoute: ILoanRoute = {
+      ...kaminoUsdgRoute,
+      key: 'kamino-sol-pyusd',
+      collateral: {
+        ...kaminoUsdgRoute.collateral,
+        symbol: 'SOL',
+        name: 'Solana',
+        address: '',
+        decimals: 9,
+      },
+    };
+    view.rerender({
+      activeRoute: kaminoNativeSolRoute,
+      canQuoteBridge: true,
+    });
+    expect(view.result.current.isStandaloneSwap).toBe(false);
+    expect(view.result.current.isSwapFundingUnavailable).toBe(true);
+  });
+
   it('estimates the supply only from a quote for this amount and this pair', async () => {
     jest.mocked(fetchEarnSwapQuote).mockResolvedValueOnce(swapQuote('9.9'));
     const view = renderSwapPayWith();
@@ -1859,5 +2243,80 @@ describe('a retained WETH to ETH conversion (PR-191-212)', () => {
     expect(view.result.current.fundedReceipt).toBeUndefined();
     expect(view.result.current.wrappedFundingToken?.address).toBe(wethAddress);
     expect(view.result.current.path).toBe('direct');
+  });
+
+  it('supplies native ETH directly for an Aave WETH directory route while no conversion is on record', async () => {
+    const wethRoute: ILoanRoute = {
+      ...ethRoute,
+      collateral: {
+        ...ethRoute.collateral,
+        address: wethAddress,
+        reserveAddress: wethAddress,
+        symbol: 'WETH',
+        name: 'Wrapped Ether',
+      },
+    };
+    const nativeEth: IEarnRouterPayToken = {
+      ...weth,
+      key: 'eth-holding',
+      token: {
+        ...weth.token,
+        $key: 'eth-holding',
+        address: '',
+        symbol: 'ETH',
+        name: 'Ether',
+        isNative: true,
+      },
+    };
+    mockHeldTokens = [nativeEth];
+    const wethGatewayMarkets = [
+      {
+        market: wethMarkets[0]?.market,
+        reserves: {
+          supply: {
+            assets: [
+              {
+                reserveAddress: '',
+                canBeCollateral: true,
+                token: {
+                  symbol: 'ETH',
+                  address: '',
+                  decimals: 18,
+                  name: 'Ether',
+                  logoURI: '',
+                },
+              },
+              ...(wethMarkets[0]?.reserves?.supply?.assets ?? []),
+            ],
+          },
+        },
+      },
+    ] as unknown as IEarnDesktopMarketReserves[];
+    const view = renderHook(() =>
+      useLoanPayWith({
+        route: wethRoute,
+        loanAccount: receiverAccount,
+        networkAccountId: 'receiver-a',
+        typedAmount: '0.00124965',
+        isLocked: false,
+        markets: wethGatewayMarkets,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.fundingKey).not.toBe(''));
+    expect(view.result.current.payToken?.key).toBe(nativeEth.key);
+    expect(view.result.current.wrappedFundingToken).toEqual(
+      expect.objectContaining({
+        symbol: 'ETH',
+        address: '',
+        reserveAddress: '',
+      }),
+    );
+    expect(view.result.current.path).toBe('direct');
+    expect(view.result.current.isSwapping).toBe(false);
+
+    record = { status: 'funded', txId: '0xswap', receivedAmount: '0.00124965' };
+    view.rerender();
+    expect(view.result.current.wrappedFundingToken).toBeUndefined();
+    expect(view.result.current.path).toBe('swap');
   });
 });

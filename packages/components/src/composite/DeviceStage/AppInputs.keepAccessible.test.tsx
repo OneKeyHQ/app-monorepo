@@ -9,6 +9,10 @@ import { fireEvent, render } from '@testing-library/react';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { PassphraseForm } from './AppInputs';
+import { PassphraseIntro } from './PassphraseIntro';
+import { useStagePreference } from './useStagePreference';
+
+import type { IPassphraseFormProps } from './AppInputs';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -18,7 +22,7 @@ jest.mock('react-intl', () => ({
 
 // The primitives resolve through shared/tamagui.ts, whose @tamagui/web
 // re-export is untransformed ESM under jest (the shared tamagui test mocks
-// it the same way). The seed logic lives in PassphraseForm itself, so the
+// it the same way). The stage owns the switch state, so the
 // chrome around it is stood in by bare react-native views that keep the
 // two things the test drives: testIDs and presses.
 jest.mock('../../primitives', () => {
@@ -31,7 +35,7 @@ jest.mock('../../primitives', () => {
   );
   const Press = ({ children, testID, onPress }: IPressProps) => (
     <Pressable testID={testID} onPress={onPress}>
-      {children}
+      {typeof children === 'string' ? <Text>{children}</Text> : children}
     </Pressable>
   );
   const Txt = ({ children, testID }: IBoxProps) => (
@@ -135,6 +139,109 @@ function exitWith(
   return onSwitchToDevice.mock.calls[onSwitchToDevice.mock.calls.length - 1];
 }
 
+// The stage stays mounted when its native host replaces the input subtree.
+function StageForm({
+  host = 0,
+  active = true,
+  initialKeepAccessible,
+  ...props
+}: Omit<IPassphraseFormProps, 'keepAccessible' | 'onKeepAccessibleChange'> & {
+  host?: number;
+  active?: boolean;
+  initialKeepAccessible?: boolean;
+}) {
+  const [choice, setChoice] = useStagePreference(
+    active && props.mode === 'create',
+    initialKeepAccessible,
+  );
+  return (
+    <PassphraseForm
+      key={host}
+      {...props}
+      keepAccessible={choice}
+      onKeepAccessibleChange={setChoice}
+    />
+  );
+}
+
+function StageIntro({
+  host,
+  onContinue,
+}: {
+  host: number;
+  onContinue: (options: { keepShortcut: boolean }) => void;
+}) {
+  const [choice, setChoice] = useStagePreference(true);
+  return (
+    <PassphraseIntro
+      key={host}
+      keepShortcut={choice}
+      onKeepShortcutChange={setChoice}
+      onContinue={onContinue}
+    />
+  );
+}
+
+describe('hardware overlay recovery', () => {
+  it('keeps the wallet choice while discarding unconfirmed text', () => {
+    const onSubmit = jest.fn();
+    const form = (host: number) => (
+      <StageForm host={host} mode="create" onSubmit={onSubmit} />
+    );
+    const { getByTestId, rerender } = render(form(0));
+    const input = () =>
+      getByTestId('device-stage-passphrase-input') as HTMLInputElement;
+    fireEvent.click(getByTestId('device-stage-passphrase-keep-accessible'));
+    fireEvent.change(input(), { target: { value: 'discard' } });
+    expect(input().value).toBe('discard');
+    rerender(form(1));
+    expect(input().value).toBe('');
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(input(), { target: { value: 'new entry' } });
+    fireEvent.click(getByTestId('device-stage-passphrase-confirm'));
+    expect(onSubmit).toHaveBeenCalledWith('new entry', {
+      keepAccessible: false,
+    });
+  });
+
+  it('drops an unsubmitted choice on leaving the step', () => {
+    const onSwitchToDevice: IExitMock = jest.fn();
+    const form = (active: boolean, host: number) => (
+      <StageForm
+        mode="create"
+        active={active}
+        host={host}
+        initialKeepAccessible={false}
+        onSwitchToDevice={onSwitchToDevice}
+      />
+    );
+    const { getByTestId, rerender } = render(form(true, 0));
+    fireEvent.click(getByTestId('device-stage-passphrase-keep-accessible'));
+    rerender(form(true, 1));
+    expect(
+      getByTestId('device-stage-passphrase-keep-accessible').textContent,
+    ).toMatch(/:on$/);
+    rerender(form(false, 1));
+    rerender(form(true, 1));
+    expect(exitWith(getByTestId, onSwitchToDevice)).toEqual([
+      { keepAccessible: false },
+    ]);
+  });
+
+  it('keeps the shortcut choice across host replacement', () => {
+    const onContinue = jest.fn();
+    const intro = (host: number) => (
+      <StageIntro host={host} onContinue={onContinue} />
+    );
+    const { getByTestId, rerender } = render(intro(0));
+    fireEvent.click(getByTestId('device-stage-passphrase-intro-keep-shortcut'));
+    rerender(intro(1));
+    expect(onContinue).not.toHaveBeenCalled();
+    fireEvent.click(getByTestId('device-stage-passphrase-intro-continue'));
+    expect(onContinue).toHaveBeenCalledWith({ keepShortcut: false });
+  });
+});
+
 describe('PassphraseForm Keep-accessible seed', () => {
   it('starts from the remembered choice, not from a hardcoded ON', () => {
     // A person who turned Keep-accessible off asked for a wallet that does
@@ -142,7 +249,7 @@ describe('PassphraseForm Keep-accessible seed', () => {
     // back on and persist the wallet on Confirm.
     const onSwitchToDevice: IExitMock = jest.fn();
     const { getByTestId } = render(
-      <PassphraseForm
+      <StageForm
         mode="create"
         initialKeepAccessible={false}
         onSwitchToDevice={onSwitchToDevice}
@@ -164,12 +271,7 @@ describe('PassphraseForm Keep-accessible seed', () => {
       onSwitchToDevice,
     };
     const { getByTestId, rerender } = render(
-      <PassphraseForm
-        {...props}
-        initialKeepAccessible
-        resetSignal={0}
-        activationSignal={1}
-      />,
+      <StageForm {...props} initialKeepAccessible resetSignal={0} />,
     );
     // The person turns it off in the form.
     fireEvent.click(getByTestId('device-stage-passphrase-keep-accessible'));
@@ -179,31 +281,26 @@ describe('PassphraseForm Keep-accessible seed', () => {
 
     // Left: the exit signal fires while the prop still says ON.
     rerender(
-      <PassphraseForm
+      <StageForm
         {...props}
         initialKeepAccessible
         resetSignal={1}
-        activationSignal={1}
+        active={false}
       />,
     );
     // The save lands: the prop now says OFF, but the form is parked, so
     // nothing may move yet.
     rerender(
-      <PassphraseForm
+      <StageForm
         {...props}
         initialKeepAccessible={false}
         resetSignal={1}
-        activationSignal={1}
+        active={false}
       />,
     );
     // Entered again: the seed read now is the saved OFF.
     rerender(
-      <PassphraseForm
-        {...props}
-        initialKeepAccessible={false}
-        resetSignal={1}
-        activationSignal={2}
-      />,
+      <StageForm {...props} initialKeepAccessible={false} resetSignal={1} />,
     );
     expect(exitWith(getByTestId, onSwitchToDevice)).toEqual([
       { keepAccessible: false },
@@ -213,31 +310,29 @@ describe('PassphraseForm Keep-accessible seed', () => {
   it('ignores a seed change while the form is up until the next entry', () => {
     const onSwitchToDevice: IExitMock = jest.fn();
     const { getByTestId, rerender } = render(
-      <PassphraseForm
+      <StageForm
         mode="create"
         initialKeepAccessible={false}
-        activationSignal={1}
         onSwitchToDevice={onSwitchToDevice}
       />,
     );
     // A background settings sync arriving mid-entry must not move the
     // switch under the person's hand.
     rerender(
-      <PassphraseForm
+      <StageForm
         mode="create"
         initialKeepAccessible
-        activationSignal={1}
         onSwitchToDevice={onSwitchToDevice}
       />,
     );
     expect(exitWith(getByTestId, onSwitchToDevice)).toEqual([
       { keepAccessible: false },
     ]);
+    rerender(<StageForm mode="create" active={false} initialKeepAccessible />);
     rerender(
-      <PassphraseForm
+      <StageForm
         mode="create"
         initialKeepAccessible
-        activationSignal={2}
         onSwitchToDevice={onSwitchToDevice}
       />,
     );
@@ -249,7 +344,7 @@ describe('PassphraseForm Keep-accessible seed', () => {
   it('keeps ON as the first-run default when no choice is remembered', () => {
     const onSwitchToDevice: IExitMock = jest.fn();
     const { getByTestId } = render(
-      <PassphraseForm mode="create" onSwitchToDevice={onSwitchToDevice} />,
+      <StageForm mode="create" onSwitchToDevice={onSwitchToDevice} />,
     );
 
     expect(exitWith(getByTestId, onSwitchToDevice)).toEqual([
@@ -262,7 +357,7 @@ describe('PassphraseForm ASCII entry feedback', () => {
   it('shows the allowed range and rejects non-ASCII characters while typing', () => {
     const onSubmit = jest.fn();
     const { getByTestId, getByText, queryByText } = render(
-      <PassphraseForm
+      <StageForm
         mode="create"
         asciiCreationFeedback
         allowProtocolV2Utf8={false}
@@ -297,7 +392,7 @@ describe('PassphraseForm ASCII entry feedback', () => {
   it('keeps the previous feedback for other devices in create mode', () => {
     const onSubmit = jest.fn();
     const { getByTestId, queryByText } = render(
-      <PassphraseForm mode="create" onSubmit={onSubmit} />,
+      <StageForm mode="create" onSubmit={onSubmit} />,
     );
 
     expect(
@@ -319,7 +414,7 @@ describe('PassphraseForm ASCII entry feedback', () => {
   it('keeps Unicode entry available when verifying an existing wallet', () => {
     const onSubmit = jest.fn();
     const { getByTestId, queryByText } = render(
-      <PassphraseForm mode="verify" allowProtocolV2Utf8 onSubmit={onSubmit} />,
+      <StageForm mode="verify" allowProtocolV2Utf8 onSubmit={onSubmit} />,
     );
 
     fireEvent.change(getByTestId('device-stage-passphrase-input'), {

@@ -24,10 +24,6 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNativeIOS: true },
 }));
 
-jest.mock('react-native', () => ({
-  useWindowDimensions: () => mockDimensions,
-}));
-
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Host = React.forwardRef(
@@ -47,6 +43,7 @@ jest.mock('@onekeyhq/components', () => {
   );
   Host.displayName = 'HeaderHost';
   return {
+    useTabSceneWindow: () => mockDimensions,
     View: Host,
     YStack: Host,
     XStack: ({ children, ml }: { children?: ReactNode; ml?: number }) => (

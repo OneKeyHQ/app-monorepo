@@ -20,7 +20,9 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { getVendorProfile } from '@onekeyhq/shared/src/hardware/config/vendorProfile';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { getReferralBindMessageMismatch } from '@onekeyhq/shared/src/referralCode/bindMessageUtils';
 import { resolveWalletCreatedAtForCreationRecord } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { EInviteCodeAttributionSource } from '@onekeyhq/shared/src/referralCode/installReferrerUtils';
 import {
@@ -29,6 +31,12 @@ import {
   isInstallReferrerExpired,
   isValidInviteCode,
 } from '@onekeyhq/shared/src/referralCode/installReferrerUtils';
+import type {
+  IPrizeClaimRecord,
+  IPrizeClaimSubmitData,
+  IPrizeClaimSubmitParams,
+  IRedemptionCodeResolveData,
+} from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import { isPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import { EBtcRewardErrorCode } from '@onekeyhq/shared/src/referralCode/type';
@@ -103,6 +111,7 @@ import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenU
 import { ensureHttpsPrefix } from '@onekeyhq/shared/src/utils/uriUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IHyperLiquidSignatureRSV } from '@onekeyhq/shared/types/hyperliquid/webview';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { perpsRecallProgressAtom } from '../states/jotai/atoms/perps';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
@@ -1125,6 +1134,10 @@ class ServiceReferralCode extends ServiceBase {
       inviteCode,
     });
     const message = response.data.data.message;
+    // No wallet can sign anything but a string as the bind text.
+    if (typeof message !== 'string') {
+      throw new OneKeyLocalError('Invalid referral bind message');
+    }
     return message;
   }
 
@@ -1173,6 +1186,22 @@ class ServiceReferralCode extends ServiceBase {
     return this.backgroundApi.simpleDb.referralCode.setWalletReferralCode({
       walletId,
       referralCodeInfo,
+    });
+  }
+
+  // Called once the wallet invite from a Perps link is bound on the server,
+  // with the address the invite was bound with.
+  @backgroundMethod()
+  async setAcceptedPerpsInviteCode({
+    address,
+    referralCode,
+  }: {
+    address: string;
+    referralCode: string;
+  }) {
+    await this.backgroundApi.simpleDb.referralCode.setAcceptedPerpsInviteCode({
+      address,
+      referralCode,
     });
   }
 
@@ -1676,10 +1705,12 @@ class ServiceReferralCode extends ServiceBase {
     unsignedMessage,
     networkId,
     accountId,
+    referralCode,
   }: {
     unsignedMessage: IUnsignedMessage;
     networkId: string;
     accountId: string;
+    referralCode: string;
   }) {
     if (!accountUtils.isHdAccount({ accountId })) {
       return null;
@@ -1687,6 +1718,28 @@ class ServiceReferralCode extends ServiceBase {
     const cachedPassword =
       await this.backgroundApi.servicePassword.getCachedPassword();
     if (!cachedPassword) {
+      return null;
+    }
+
+    // Only the text that binds this account to this code is signed without
+    // asking. For any other message, null opens the confirmation page.
+    const { address } = await this.backgroundApi.serviceAccount.getAccount({
+      accountId,
+      networkId,
+    });
+    const mismatch =
+      networkId === getNetworkIdsMap().eth &&
+      unsignedMessage.type === EMessageTypesEth.PERSONAL_SIGN
+        ? getReferralBindMessageMismatch({
+            message: unsignedMessage.message,
+            address,
+            referralCode,
+          })
+        : 'format';
+    if (mismatch) {
+      defaultLogger.referral.page.referralBindMessageMismatch({
+        reason: mismatch,
+      });
       return null;
     }
 
@@ -1865,9 +1918,10 @@ class ServiceReferralCode extends ServiceBase {
     method: 'get' | 'post',
     path: string,
     params: unknown,
+    headers?: Record<string, string>,
   ): Promise<IBtcRewardResult<TData>> {
     const client = await this.getClient(EServiceEndpointEnum.Rebate);
-    const opts = { autoHandleError: false } as any;
+    const opts = { autoHandleError: false, headers } as any;
     try {
       const response =
         method === 'post'
@@ -1939,6 +1993,44 @@ class ServiceReferralCode extends ServiceBase {
       'get',
       '/rebate/v1/btc-reward/history',
       params,
+    );
+  }
+
+  // Redemption-center prize endpoints (OK-68864) share the BTC reward shape:
+  // no login, X-Onekey-Instance-Id from the shared interceptor identifies the
+  // device, and non-zero codes come back as results instead of throwing.
+  @backgroundMethod()
+  async resolveRedemptionCode(params: {
+    code: string;
+  }): Promise<IBtcRewardResult<IRedemptionCodeResolveData>> {
+    return this.btcRewardRequest<IRedemptionCodeResolveData>(
+      'post',
+      '/rebate/v1/redemption-center/code/resolve',
+      params,
+    );
+  }
+
+  @backgroundMethod()
+  async submitPrizeClaim({
+    idempotencyKey,
+    ...params
+  }: IPrizeClaimSubmitParams): Promise<
+    IBtcRewardResult<IPrizeClaimSubmitData>
+  > {
+    return this.btcRewardRequest<IPrizeClaimSubmitData>(
+      'post',
+      '/rebate/v1/prize/claim/submit',
+      params,
+      { 'Idempotency-Key': idempotencyKey },
+    );
+  }
+
+  @backgroundMethod()
+  async getPrizeClaims(): Promise<IBtcRewardResult<IPrizeClaimRecord[]>> {
+    return this.btcRewardRequest<IPrizeClaimRecord[]>(
+      'get',
+      '/rebate/v1/prize/claims',
+      undefined,
     );
   }
 

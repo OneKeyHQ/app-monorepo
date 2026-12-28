@@ -9,38 +9,36 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
-import {
-  isSpotInstrument,
-  parseDexCoin,
-} from '@onekeyhq/shared/src/utils/perpsUtils';
+import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
-import { usePerpsAccountScopedActiveTwapOrders } from '../../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsAccountScopedOpenOrdersByCoin } from '../../hooks/usePerpsAccountScopedOpenOrdersByCoin';
 import { useShowPositionShare } from '../../hooks/useShowPositionShare';
-import { simplePrice } from '../../utils/simpleDisplay';
+import { isPerpsAccountAddressMatched } from '../../utils/accountScopedData';
 import {
   getSimpleOrderSummary,
-  isSimplePositionSizedOrder,
+  isSimpleLimitOrder,
 } from '../../utils/simpleOrderSummary';
 import { useOpenOrderActions } from '../OrderInfoPanel/hooks/useOpenOrderActions';
 import { canChasePerpsOrder } from '../OrderInfoPanel/utils';
+import { selectPositionTpslOrders } from '../OrderInfoPanel/utils/positionTpslSnapshot';
 
 import { SimpleOrderList } from './SimpleOrderList';
 import { SimpleOrderSummary } from './SimpleOrderSummary';
 import { SimplePortfolioTabs } from './SimplePortfolioTabs';
 import { SimplePositionCard } from './SimplePositionCard';
-import { SimpleTwapEntry } from './SimpleTwapEntry';
 
 export function SimpleMarketPortfolio({
   coin,
+  assetId,
   position,
   positionAccountAddress,
   entry,
   initialTab,
 }: {
   coin: string;
+  assetId?: number;
   position?: IPerpsAssetPosition;
   positionAccountAddress?: string;
   entry?: object;
@@ -82,7 +80,6 @@ export function SimpleMarketPortfolio({
   };
 
   const scopedOrders = usePerpsAccountScopedOpenOrdersByCoin(coin);
-  const orders = scopedOrders.filter((order) => !isSpotInstrument(order.coin));
   const accountAddress = usePerpsAccountScopedCacheAddress();
   const {
     canMutateScopedOrders,
@@ -90,16 +87,21 @@ export function SimpleMarketPortfolio({
     handleCancelOrder,
     handleChaseOrderPress,
   } = useOpenOrderActions(accountAddress, 'simple');
-  const { twapOrders: activeTwapOrders } =
-    usePerpsAccountScopedActiveTwapOrders(accountAddress);
-  const twapOrders = activeTwapOrders.filter(
-    (order) => order.state.coin === coin && !isSpotInstrument(order.state.coin),
-  );
+  const tpslOrders =
+    position?.position.coin === coin &&
+    isPerpsAccountAddressMatched({
+      activeAccountAddress: accountAddress,
+      dataAccountAddress: positionAccountAddress,
+    })
+      ? selectPositionTpslOrders(scopedOrders, coin)
+      : undefined;
+  const orders = scopedOrders.filter(isSimpleLimitOrder);
   const symbol = parseDexCoin(coin).displayName;
-  const quantity = (value: BigNumber.Value) => {
-    const number = new BigNumber(value);
-    return number.isFinite()
-      ? `${formatLocalizedNumberString(number.toFixed())} ${symbol}`
+  const quantity = (remaining: string, total: string) => {
+    const size = new BigNumber(remaining);
+    const original = new BigNumber(total);
+    return size.isFinite() && original.isFinite()
+      ? `${formatLocalizedNumberString(size.toFixed())} / ${formatLocalizedNumberString(original.toFixed())} ${symbol}`
       : '--';
   };
   const detail = (id: ETranslations, value: string) => ({
@@ -110,30 +112,16 @@ export function SimpleMarketPortfolio({
     formatTime(new Date(timestamp), {
       formatTemplate: 'yyyy-LL-dd HH:mm:ss',
     });
-  const triggerCondition = (value: string) =>
-    value.replace(
-      /^Price (above|below)\b(\s*)(.*)$/,
-      (_match, direction: string, separator: string, price: string) => {
-        const label = intl.formatMessage({
-          id:
-            direction === 'above'
-              ? ETranslations.perp_tp_sl_above
-              : ETranslations.perp_tp_sl_below,
-        });
-        return `${label}${separator}${formatLocalizedNumberString(price)}`;
-      },
-    );
   let positionCount: number | undefined = position ? 1 : 0;
   if (!position && accountAddress && !positionAccountAddress)
     positionCount = undefined;
-  if (positionCount === 0 && orders.length === 0 && twapOrders.length === 0)
-    return null;
+  if (positionCount === 0 && orders.length === 0) return null;
   return (
     <YStack gap="$3">
       <SimplePortfolioTabs
         key={accountAddress}
         positionCount={positionCount}
-        orderCount={orders.length + twapOrders.length}
+        orderCount={orders.length}
         testIDPrefix="perps-simple-market"
         entry={entry}
         initialTab={initialTab}
@@ -143,106 +131,71 @@ export function SimpleMarketPortfolio({
             {activePortfolioTab === 'positions' && position ? (
               <SimplePositionCard
                 item={position}
+                assetId={assetId}
                 accountAddress={positionAccountAddress}
                 onShare={handleShare}
+                tpslOrders={tpslOrders}
               />
             ) : null}
             {activePortfolioTab === 'orders' ? (
               <SimpleOrderList>
-                {orders.map((order) => {
-                  const summary = getSimpleOrderSummary(order);
-                  const positionSized = isSimplePositionSizedOrder(order);
-                  const details = [
-                    detail(
-                      ETranslations.perp_open_orders_original_size,
-                      positionSized ? '--' : quantity(order.origSz),
-                    ),
-                    detail(
-                      ETranslations.perp_executed_size__title,
-                      positionSized
-                        ? '--'
-                        : quantity(
-                            BigNumber.maximum(
-                              0,
-                              new BigNumber(order.origSz).minus(order.sz),
-                            ),
-                          ),
-                    ),
-                    detail(
-                      ETranslations.perp_chase_unfilled_size__title,
-                      positionSized ? '--' : quantity(order.sz),
-                    ),
-                    detail(
-                      ETranslations.perp_open_orders_time,
-                      time(order.timestamp),
-                    ),
-                  ];
-                  if (order.isTrigger) {
-                    details.unshift(
+                {orders.map((order) => (
+                  <SimpleOrderSummary
+                    key={order.oid}
+                    {...getSimpleOrderSummary(order)}
+                    accountAddress={accountAddress}
+                    leverage={position?.position.leverage.value}
+                    details={[
                       detail(
-                        ETranslations.perp_orderbook_price,
-                        summary.orderType.endsWith('Market')
-                          ? intl.formatMessage({
-                              id: ETranslations.perp_position_market,
-                            })
-                          : simplePrice(order.limitPx),
+                        ETranslations.perp_position_mobile_fill,
+                        quantity(order.sz, order.origSz),
                       ),
                       detail(
-                        ETranslations.perp_open_orders_trigger_condition,
-                        triggerCondition(order.triggerCondition || '--'),
+                        ETranslations.perp_open_orders_time,
+                        time(order.timestamp),
                       ),
-                    );
-                  }
-                  return (
-                    <SimpleOrderSummary
-                      key={order.oid}
-                      {...summary}
-                      accountAddress={accountAddress}
-                      leverage={position?.position.leverage.value}
-                      details={details}
-                      actions={
-                        <XStack gap="$3">
-                          {canChasePerpsOrder(order) ? (
-                            <Button
-                              testID={`perps-simple-chase-order-${order.oid}`}
-                              flex={1}
-                              variant="secondary"
-                              borderRadius="$full"
-                              disabled={
-                                !canMutateScopedOrders ||
-                                chasingOrderIds.has(order.oid)
-                              }
-                              loading={chasingOrderIds.has(order.oid)}
-                              onPressLoadingEnabled
-                              onPress={() => handleChaseOrderPress(order)}
-                            >
-                              {intl.formatMessage({
-                                id: ETranslations.chase__action,
-                              })}
-                            </Button>
-                          ) : null}
+                    ]}
+                    actions={
+                      <XStack gap="$3">
+                        {canChasePerpsOrder(order) ? (
                           <Button
-                            testID={`perps-simple-close-order-${order.oid}`}
+                            testID={`perps-simple-chase-order-${order.oid}`}
                             flex={1}
-                            variant="primary"
+                            variant="secondary"
                             borderRadius="$full"
                             disabled={
                               !canMutateScopedOrders ||
                               chasingOrderIds.has(order.oid)
                             }
+                            loading={chasingOrderIds.has(order.oid)}
                             onPressLoadingEnabled
-                            onPress={() => handleCancelOrder(order)}
+                            onPress={() => handleChaseOrderPress(order)}
                           >
                             {intl.formatMessage({
-                              id: ETranslations.perp_open_orders_cancel,
+                              id: ETranslations.chase__action,
                             })}
                           </Button>
-                        </XStack>
-                      }
-                    />
-                  );
-                })}
-                <SimpleTwapEntry count={twapOrders.length} />
+                        ) : null}
+                        <Button
+                          testID={`perps-simple-close-order-${order.oid}`}
+                          flex={1}
+                          variant="primary"
+                          borderRadius="$full"
+                          disabled={
+                            !canMutateScopedOrders ||
+                            chasingOrderIds.has(order.oid)
+                          }
+                          onPressLoadingEnabled
+                          onPress={() => handleCancelOrder(order)}
+                        >
+                          {intl.formatMessage({
+                            id: ETranslations.perp_open_orders_cancel,
+                          })}
+                        </Button>
+                      </XStack>
+                    }
+                  />
+                ))}
               </SimpleOrderList>
             ) : null}
           </>

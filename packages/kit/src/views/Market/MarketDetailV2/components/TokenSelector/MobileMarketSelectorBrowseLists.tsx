@@ -70,6 +70,7 @@ import {
   TOKEN_SELECTOR_NAME_GAP,
   TOKEN_SELECTOR_POLLING_INTERVAL,
   TOKEN_SELECTOR_STAR_COLUMN_WIDTH,
+  TOKEN_SELECTOR_TRADE_COLUMN_WIDTH,
 } from './constants';
 import { SelectorTokenStar } from './selectorStar';
 import { SelectorWatchlistRecommendations } from './SelectorWatchlistRecommendations';
@@ -206,6 +207,7 @@ function BasicMobileMarketSelectorListItem({
   tableLayout = false,
   metricValue,
   volumeValue,
+  tableAction,
 }: {
   testID?: string;
   tokenImageUri: string;
@@ -233,6 +235,8 @@ function BasicMobileMarketSelectorListItem({
   tableLayout?: boolean;
   metricValue?: number;
   volumeValue?: number;
+  /** Ends the row of the wide layout, e.g. a trade button. */
+  tableAction?: ReactNode;
 }) {
   // List rows may arrive without a chain logo (the all-networks list leaves it
   // empty), so it resolves from the row's own network instead.
@@ -325,7 +329,7 @@ function BasicMobileMarketSelectorListItem({
         {subtitle}
       </YStack>
       {tableLayout ? (
-        <XStack flexShrink={0}>
+        <XStack flexShrink={0} alignItems="center">
           {priceColumn}
           {[metricValue, volumeValue].map((value, index) => (
             <XStack key={index} width={120} justifyContent="flex-end">
@@ -345,6 +349,7 @@ function BasicMobileMarketSelectorListItem({
               )}
             </XStack>
           ))}
+          {tableAction}
         </XStack>
       ) : (
         priceColumn
@@ -1129,11 +1134,15 @@ export const MobileSelectorSearchTokenRow = memo(
     item,
     onPress,
     tableLayout,
+    showTradeButton,
   }: {
     item: IMarketToken;
     onPress: () => void;
     tableLayout?: boolean;
+    /** Left out without liquidity, like the desktop row's. */
+    showTradeButton?: boolean;
   }) => {
+    const intl = useIntl();
     const handlePressIn = useCallback(
       () => prewarmMarketTokenImages(item),
       [item],
@@ -1191,6 +1200,24 @@ export const MobileSelectorSearchTokenRow = memo(
         tableLayout={tableLayout}
         metricValue={item.liquidity}
         volumeValue={item.turnover}
+        tableAction={
+          showTradeButton ? (
+            <XStack
+              width={TOKEN_SELECTOR_TRADE_COLUMN_WIDTH}
+              justifyContent="flex-end"
+            >
+              {item.liquidity ? (
+                <Button
+                  testID={MarketTestIDs.tokenRowTradeBtn(item.symbol)}
+                  size="small"
+                  onPress={onPress}
+                >
+                  {intl.formatMessage({ id: ETranslations.global_trade })}
+                </Button>
+              ) : null}
+            </XStack>
+          ) : null
+        }
         height={isNativeCoin ? ROW_HEIGHT : SEARCH_TOKEN_ROW_HEIGHT}
         star={<SelectorTokenStar item={item} />}
         nameGap={isNativeCoin ? '$1' : '$0.5'}

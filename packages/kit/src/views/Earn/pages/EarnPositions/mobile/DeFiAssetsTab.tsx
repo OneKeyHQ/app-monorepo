@@ -10,6 +10,7 @@ import { useCardFocus, useFocusRequestOnce } from '../useCardFocus';
 
 import { EarnPositionProtocolList } from './EarnPositionProtocolList';
 import { useGroupExpansion } from './GroupRow';
+import { prioritizeAtRiskPositions } from './myPortfolio.utils';
 import { usePortfolioPhoneDesign } from './portfolioPhoneDesign';
 import { PortfolioPhoneShares } from './PortfolioPhoneTop';
 import { withSentDepositCards } from './sentDeposits.utils';
@@ -61,11 +62,25 @@ export function DeFiAssetsTab({
       open: expansion.open,
     },
   );
+  const cards = useMemo(
+    () =>
+      prioritizeAtRiskPositions(
+        withSentDepositCards(protocols, sentDepositCards),
+        // The earlier layout keeps the last health badge beside Retry.
+        { showFailedHealth: !isPhoneDesign },
+      ),
+    [protocols, sentDepositCards, isPhoneDesign],
+  );
   useFocusRequestOnce(
     focusCardRequest,
     useCallback(
-      (request: { cardKeys: string[] }) => scrollToCards(request.cardKeys),
-      [scrollToCards],
+      (request: { cardKeys: string[] }) =>
+        scrollToCards(
+          cards
+            .filter((card) => request.cardKeys.includes(card.key))
+            .map((card) => card.key),
+        ),
+      [cards, scrollToCards],
     ),
   );
   useFocusRequestOnce(
@@ -74,10 +89,6 @@ export function DeFiAssetsTab({
       (request: IEarnCardLanding) => flashCards(request.cardKeys),
       [flashCards],
     ),
-  );
-  const cards = useMemo(
-    () => withSentDepositCards(protocols, sentDepositCards),
-    [protocols, sentDepositCards],
   );
 
   let placeholder: React.ReactNode = null;
@@ -89,11 +100,11 @@ export function DeFiAssetsTab({
         </Stack>
       );
     } else if (isPhoneDesign) {
-      // The list's own rows fading out under the empty bar (P157)
+      // Under the empty bar (P157)
       placeholder = (
         <Stack px="$5">
           <EarnEmptyState
-            ghost="group"
+            kind={isNetworkFiltered ? 'miss' : 'empty'}
             testID="earn-my-portfolio-empty"
             title={intl.formatMessage({
               id: isNetworkFiltered

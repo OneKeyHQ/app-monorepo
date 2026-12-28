@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { NativeList } from '@onekeyfe/react-native-native-list';
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
+import { type LayoutChangeEvent, useWindowDimensions } from 'react-native';
 
 import { Stack, useTheme } from '@onekeyhq/components';
 import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
@@ -11,7 +12,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import {
-  RECENT_TRADES_ROW_HEIGHT,
   buildRecentTradeRow,
   buildRecentTradesNativeSnapshot,
   getRecentTradeExplorerActionUrl,
@@ -26,18 +26,22 @@ import type {
   NativeListRef,
   RowActionEvent,
 } from '@onekeyfe/react-native-native-list';
-import type { LayoutChangeEvent } from 'react-native';
 
 export const RECENT_TRADES_NATIVE_ROWS_SUPPORTED = true;
 
-// Rows are drawn natively inside the page's scroll view. NativeList has no
-// insert patch, so a new trade at the top would replace the whole snapshot on
-// every push (about as slow as the React rows). Rows are keyed by position
-// instead: a push shifts values through fixed slots and sends value patches.
+// Rows are drawn and scrolled natively inside the chart book pager. NativeList
+// has no insert patch, so a new trade at the top would replace the whole
+// snapshot on every push (about as slow as the React rows). Rows are keyed by
+// position instead: a push shifts values through fixed slots and sends value
+// patches.
 function RecentTradesNativeRowsView({
   trades,
   priceDecimals,
   szDecimals,
+  scrollEnabled = true,
+  listHeader,
+  listEmpty,
+  testID,
 }: IRecentTradesNativeRowsProps) {
   const intl = useIntl();
   const nativeTheme = useNativeListTheme();
@@ -51,7 +55,9 @@ function RecentTradesNativeRowsView({
     [bgAccent.val, bgCriticalStrong.val, nativeTheme],
   );
   const listRef = useRef<NativeListRef>(null);
-  const [width, setWidth] = useState(0);
+  const { width: windowWidth } = useWindowDimensions();
+  const [measuredWidth, setMeasuredWidth] = useState(0);
+  const width = measuredWidth > 0 ? measuredWidth : Math.round(windowWidth);
   const widths = useMemo(() => getRecentTradesColumnWidths(width), [width]);
   const labels = useMemo(
     () => ({
@@ -71,6 +77,7 @@ function RecentTradesNativeRowsView({
   }, [labels, priceDecimals, szDecimals, widths]);
 
   const rows = useMemo(() => {
+    if (width <= 0) return [];
     const tradeKeys = new Set<string>();
     const nextRows = trades.map((trade, index) => {
       const tradeKey = `${trade.coin}:${getRecentTradeKey(trade)}`;
@@ -96,7 +103,7 @@ function RecentTradesNativeRowsView({
       }
     }
     return nextRows;
-  }, [labels, priceDecimals, rowCache, szDecimals, trades, widths]);
+  }, [labels, priceDecimals, rowCache, szDecimals, trades, width, widths]);
 
   const snapshot = useMemo(
     () => buildRecentTradesNativeSnapshot({ rows, theme }),
@@ -111,25 +118,26 @@ function RecentTradesNativeRowsView({
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
-    if (nextWidth > 0) setWidth(nextWidth);
+    if (nextWidth > 0) setMeasuredWidth(nextWidth);
   }, []);
 
   return (
     <Stack
+      flex={1}
+      minHeight={0}
       width="100%"
-      height={trades.length * RECENT_TRADES_ROW_HEIGHT}
       onLayout={handleLayout}
-      testID="perp-recent-trades-native-list"
+      testID={testID ?? 'perp-recent-trades-native-list'}
     >
-      {width > 0 ? (
-        <NativeList
-          ref={listRef}
-          style={{ flex: 1 }}
-          snapshot={nativeSnapshot}
-          scrollEnabled={false}
-          onRowAction={handleRowAction}
-        />
-      ) : null}
+      <NativeList
+        ref={listRef}
+        style={{ flex: 1 }}
+        snapshot={nativeSnapshot}
+        scrollEnabled={scrollEnabled}
+        listHeader={listHeader}
+        listEmpty={listEmpty}
+        onRowAction={handleRowAction}
+      />
     </Stack>
   );
 }

@@ -40,6 +40,7 @@ import { MarketRecommendList } from '../MarketRecommendList';
 
 import { InlineActionBar } from './components/InlineActionBar';
 import { TokenListSkeleton } from './components/TokenListSkeleton';
+import { useMobileMarketTokenListLiveQuotes } from './hooks/useMarketHomeTokenListWebSocket';
 import { useMarketWatchlistTokenList } from './hooks/useMarketWatchlistTokenList';
 import { useToDetailPage } from './hooks/useToMarketDetailPage';
 import { useWatchlistFilteredGroups } from './hooks/useWatchlistFilteredGroups';
@@ -51,6 +52,8 @@ import type { IMarketNativeListPresentation } from '../MarketNativeList/marketNa
 
 interface IMobileMarketWatchlistFlatListProps {
   selectedFilter?: IWatchlistFilterType;
+  isTabActive?: boolean;
+  enableWebSocket?: boolean;
   shouldSuppressItemPress?: () => boolean;
   // Reports whether the list renders its empty state, so the owning layout
   // can hide the watchlist sub-header in step with the list body.
@@ -61,6 +64,8 @@ const EMPTY_DATA: IMarketToken[] = [];
 
 function MobileMarketWatchlistFlatListImpl({
   selectedFilter = DEFAULT_WATCHLIST_FILTER,
+  isTabActive = true,
+  enableWebSocket = false,
   shouldSuppressItemPress,
   onEmptyStateChange,
 }: IMobileMarketWatchlistFlatListProps) {
@@ -100,6 +105,7 @@ function MobileMarketWatchlistFlatListImpl({
   const watchlistResult = useMarketWatchlistTokenList({
     watchlist,
     pageSize: 999,
+    isTabActive,
   });
 
   const { showsEmptyState } = watchlistResult;
@@ -111,6 +117,16 @@ function MobileMarketWatchlistFlatListImpl({
   const filteredGroups = useWatchlistFilteredGroups(watchlistResult.data);
 
   const filteredData = filteredGroups[selectedFilter];
+  const { data: liveFilteredData, onVisibleRangeChanged } =
+    useMobileMarketTokenListLiveQuotes({
+      tokens: filteredData,
+      enabled: Boolean(
+        enableWebSocket &&
+        isTabActive &&
+        watchlistState.isMounted &&
+        !showsEmptyState,
+      ),
+    });
 
   const portalRef = useRef<IPortalManager | null>(null);
   const tokenToWatchListItem = useCallback(
@@ -285,12 +301,13 @@ function MobileMarketWatchlistFlatListImpl({
 
   return (
     <WebMarketCompactList<IMarketToken>
-      data={showSkeleton ? EMPTY_DATA : filteredData}
+      data={showSkeleton ? EMPTY_DATA : liveFilteredData}
       buildRow={buildWebRow}
       onPress={handleWebPress}
       onPressIn={handleWebPressIn}
       onLongPress={handleShowContextMenu}
       onScrollBegin={dismissInlineActionBar}
+      onVisibleRangeChanged={onVisibleRangeChanged}
       empty={ListEmptyComponent}
       contentPaddingBottom={tabBarHeight}
     />

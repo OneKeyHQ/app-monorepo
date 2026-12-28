@@ -28,6 +28,7 @@ import {
 } from './earnRouterSwapHistory';
 
 import type { IEarnSwapAccount } from './earnRouterSwap';
+import type { IEarnSwapReviewDialogOptions } from './EarnSwapReviewDialog';
 
 // Standalone payments hand the order to Swap history. Until then the same
 // payment is reserved across forms, including when its broadcast is uncertain.
@@ -40,9 +41,11 @@ export async function sendEarnTransfer({
   currencyInfo,
   navigateToConfirm,
   isCurrent,
+  conflictScopes,
   beforeSend,
   onQuote,
   onBroadcast,
+  reviewDialog,
 }: {
   amount: string;
   fromToken: ISwapToken;
@@ -57,12 +60,17 @@ export async function sendEarnTransfer({
   >['navigationToTxConfirm'];
   // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
+  conflictScopes?: string[];
   // The provider's own check of the least that will arrive; false stops it
-  beforeSend?: (expectedAmount: string) => Promise<boolean>;
+  beforeSend?: (
+    expectedAmount: string,
+    quotedAmount?: string,
+  ) => Promise<boolean>;
   // The quote the wallet is asked to confirm, for the window to show
   onQuote?: (quote: IFetchQuoteResult) => void;
   // The moment the wallet has sent it
-  onBroadcast: () => void;
+  onBroadcast: (txId: string) => void;
+  reviewDialog?: Omit<IEarnSwapReviewDialogOptions, 'rebuildPrepared'>;
 }): Promise<boolean> {
   const receiver =
     isEarnBridge({ fromToken, toToken }) && toAccount ? toAccount : account;
@@ -86,9 +94,9 @@ export async function sendEarnTransfer({
       { flow: 'funding', step: 'recordTransfer', networkId: account.networkId },
       error,
     );
-  const notifyBroadcast = () => {
+  const notifyBroadcast = (txId: string) => {
     try {
-      onBroadcast();
+      onBroadcast(txId);
     } catch (error) {
       log(error);
     }
@@ -105,7 +113,7 @@ export async function sendEarnTransfer({
       }))
     )
       throw new EarnSwapError('unknown');
-    notifyBroadcast();
+    notifyBroadcast(held.txId);
     await releaseEarnFunding(fundingKey, held.txId);
     return true;
   }
@@ -115,12 +123,16 @@ export async function sendEarnTransfer({
     amount,
     account,
     toAccount,
+    standalone: true,
   });
   if (!isCurrent()) return false;
   onQuote?.(quote);
   const mayProceed =
     !beforeSend ||
-    (await beforeSend(quote.minToAmount || quote.toAmount || '0'));
+    (await beforeSend(
+      quote.minToAmount || quote.toAmount || '0',
+      quote.toAmount,
+    ));
   if (!mayProceed || !isCurrent()) return false;
   const prepared = await prepareEarnSwap({
     quote,
@@ -131,27 +143,88 @@ export async function sendEarnTransfer({
     toAccount,
     allowsDeskOrder: true,
   });
+  let activePrepared = prepared;
   if (!isCurrent()) return false;
-  const swapRecovery = createEarnSwapRecovery({ prepared, currencyInfo });
-  const reservation = reserveEarnFunding(fundingKey, { amount });
+  // The builder can reduce the quoted minimum before the first review,
+  // just as it can when the user edits slippage.
+  const built = prepared.buildRes.result;
+  const minimum = built.minToAmount || built.toAmount || '0';
+  if (
+    beforeSend &&
+    (minimum !== (quote.minToAmount || quote.toAmount || '0') ||
+      built.toAmount !== quote.toAmount) &&
+    (!(await beforeSend(minimum, built.toAmount)) || !isCurrent())
+  ) {
+    return false;
+  }
+  const swapRecovery = createEarnSwapRecovery({
+    prepared: activePrepared,
+    currencyInfo,
+  });
+  const reservation = reserveEarnFunding(fundingKey, {
+    amount,
+    conflictScopes,
+  });
   if (!reservation) throw new EarnSwapError('unknown');
   let broadcast = false;
   try {
     await confirmEarnSwap({
-      prepared,
+      prepared: activePrepared,
       swapRecovery,
       reservation,
       fundingKey,
       isCurrent,
       signal: new AbortController().signal,
       navigateToConfirm,
+      onPreparedChange: (nextPrepared) => {
+        activePrepared = nextPrepared;
+      },
+      reviewDialog: reviewDialog
+        ? {
+            ...reviewDialog,
+            rebuildPrepared: async (slippagePercentage) => {
+              const rebuiltPrepared = await prepareEarnSwap({
+                quote,
+                fromToken,
+                toToken,
+                amount,
+                account,
+                toAccount,
+                allowsDeskOrder: true,
+                slippageOverride: slippagePercentage,
+              });
+              const rebuiltResult = rebuiltPrepared.buildRes.result;
+              const mayUseRebuilt =
+                !beforeSend ||
+                (await beforeSend(
+                  rebuiltResult.minToAmount ||
+                    rebuiltResult.toAmount ||
+                    quote.toAmount ||
+                    '0',
+                  rebuiltResult.toAmount || quote.toAmount,
+                ));
+              if (!mayUseRebuilt) {
+                const blockedError = new EarnSwapError('unsupported');
+                blockedError.autoToast = false;
+                throw blockedError;
+              }
+              return {
+                prepared: rebuiltPrepared,
+                swapRecovery: createEarnSwapRecovery({
+                  prepared: rebuiltPrepared,
+                  currencyInfo,
+                }),
+              };
+            },
+          }
+        : undefined,
       onAccepted: async (txId, sent) => {
         broadcast = true;
         try {
-          notifyBroadcast();
+          notifyBroadcast(txId);
           await persistEarnSwapHistory({
             txId,
-            swapInfo: prepared.execution.swapInfo,
+            swapInfo: activePrepared.execution.swapInfo,
             sent,
             currencyInfo,
           });

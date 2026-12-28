@@ -1,7 +1,7 @@
 import { forwardRef, useId } from 'react';
 
-import { Input } from '@onekeyhq/components';
 import type { IInputProps, IInputRef } from '@onekeyhq/components';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 
 import { useTradingKeypadField } from './tradingKeypad';
 
@@ -23,22 +23,16 @@ export const TradingIntegerInput = forwardRef<
     showDecimal: false,
   });
   return (
-    <Input
+    <KeypadInput
       {...props}
       testID={props.testID}
       ref={ref}
       value={value}
       onChangeText={onChange}
       maxLength={maxLength}
-      {...keypad}
-      onFocus={(event) => {
-        keypad?.onFocus(event);
-        onFocus?.(event);
-      }}
-      onBlur={(event) => {
-        keypad?.onBlur();
-        onBlur?.(event);
-      }}
+      keypad={keypad}
+      onFocus={onFocus}
+      onBlur={onBlur}
     />
   );
 });

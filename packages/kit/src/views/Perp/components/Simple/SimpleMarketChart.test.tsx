@@ -7,6 +7,8 @@ import { act, fireEvent, render } from '@testing-library/react';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type { IMarketTokenKLineResponse } from '@onekeyhq/shared/types/marketV2';
 
+import type { ISimpleChartPerformance } from '../../utils/simpleChart';
+
 const fetchCandles = jest.fn<
   Promise<IMarketTokenKLineResponse>,
   [{ coin: string; interval: string }]
@@ -241,7 +243,7 @@ it('replays a late response only when its own market is reopened', async () => {
   });
 });
 
-it('refetches expired data and permits an immediate retry after a failed load', async () => {
+it('keeps recent history visible on reopen and allows retry after a failed refresh', async () => {
   fetchCandles
     .mockResolvedValueOnce(response(10))
     .mockRejectedValueOnce(new Error('offline'))
@@ -252,12 +254,82 @@ it('refetches expired data and permits an immediate retry after a failed load', 
   first.unmount();
   await tick(60_001);
   const reopened = render(chart('DOGE', 3));
-  expect(reopened.queryByTestId('drawn-history')).toBeNull();
+  expect(reopened.getByTestId('drawn-history').textContent).toBe(line(10));
+  expect(reopened.queryByTestId('perps-simple-chart-loading')).toBeNull();
+  expect(fetchCandles).toHaveBeenCalledTimes(2);
   await tick();
-  fireEvent.click(reopened.getByTestId('perps-simple-chart-retry'));
+  expect(reopened.getByTestId('drawn-history').textContent).toBe(line(10));
+  fireEvent.click(reopened.getByTestId('perps-simple-chart-refresh-retry'));
   await tick();
   expect(reopened.getByTestId('drawn-history').textContent).toBe(line(11));
   expect(fetchCandles).toHaveBeenCalledTimes(3);
+});
+
+it('keeps the live day change while history older than a refresh is shown', async () => {
+  const history = (first: number, last: number) => ({
+    points: [first, last].map((price, index) => ({
+      t: now - 300 + index * 300,
+      o: price,
+      h: price,
+      l: price,
+      c: price,
+      v: 1,
+    })),
+    total: 2,
+  });
+  fetchCandles
+    .mockResolvedValueOnce(history(100, 110))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(history(100, 105));
+  const onPerformanceChange = jest.fn<
+    void,
+    [ISimpleChartPerformance | undefined]
+  >();
+  const view = (
+    <SimpleMarketChart
+      coin="LINK"
+      active
+      onPerformanceChange={onPerformanceChange}
+    />
+  );
+  const first = render(view);
+  await tick();
+  expect(onPerformanceChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ change: '10', isLoading: false }),
+  );
+  first.unmount();
+  await tick(60_001);
+  onPerformanceChange.mockClear();
+  const reopened = render(view);
+  await tick();
+  expect(reopened.getByTestId('drawn-history')).toBeTruthy();
+  expect(
+    onPerformanceChange.mock.calls.map(([performance]) => performance?.change),
+  ).not.toContain('10');
+  expect(onPerformanceChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ change: undefined, isLoading: false }),
+  );
+  fireEvent.click(reopened.getByTestId('perps-simple-chart-refresh-retry'));
+  await tick();
+  expect(onPerformanceChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ change: '5', isLoading: false }),
+  );
+});
+
+it('shows the loading mask when 1D history is older than 72 minutes', async () => {
+  fetchCandles
+    .mockResolvedValueOnce(response(30))
+    .mockResolvedValueOnce(response(31));
+  const first = render(chart('AVAX'));
+  await tick();
+  expect(first.getByTestId('drawn-history').textContent).toBe(line(30));
+  first.unmount();
+  await tick(72 * 60_000 + 1);
+  const reopened = render(chart('AVAX'));
+  expect(reopened.getByTestId('perps-simple-chart-loading')).toBeTruthy();
+  expect(reopened.queryByTestId('drawn-history')).toBeNull();
+  await tick();
+  expect(reopened.getByTestId('drawn-history').textContent).toBe(line(31));
 });
 
 it('reserves the saved candle layout before instrument metadata can own its overlays', () => {

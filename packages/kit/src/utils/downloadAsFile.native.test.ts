@@ -1,6 +1,6 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import RNShare from '@onekeyhq/shared/src/modules3rdParty/expo-sharing';
 import RNFS from '@onekeyhq/shared/src/modules3rdParty/react-native-fs';
+import RNShare from '@onekeyhq/shared/src/modules3rdParty/sharing';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { downloadAsFile } from './downloadAsFile.native';
@@ -14,7 +14,7 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/react-native-fs', () => ({
     unlink: jest.fn(async () => {}),
   },
 }));
-jest.mock('@onekeyhq/shared/src/modules3rdParty/expo-sharing', () => ({
+jest.mock('@onekeyhq/shared/src/modules3rdParty/sharing', () => ({
   __esModule: true,
   default: { shareAsync: jest.fn(async () => {}) },
 }));

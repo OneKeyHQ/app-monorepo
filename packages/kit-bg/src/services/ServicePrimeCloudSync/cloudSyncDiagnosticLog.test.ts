@@ -5,10 +5,13 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { ICloudSyncCheckServerStatusResult } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
 import {
+  extractSafeAccountSnapshotMetadata,
   extractSafeCloudSyncErrorInfo,
   extractSafeReconciliationContractFields,
+  logCloudSyncAccountSnapshotUnsupported,
   logCloudSyncApplyTiming,
   logCloudSyncCheckSummary,
+  logCloudSyncLegacyCleanup,
   logCloudSyncReconciliationFinished,
   resetCloudSyncDiagnosticLogBudgetForTest,
   summarizeCloudSyncCheckResponse,
@@ -305,5 +308,110 @@ describe('cloudSyncDiagnosticLog', () => {
       }),
     ).not.toThrow();
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('extracts only allowlisted snapshot metadata and redacts sensitive values placed inside metadata fields', () => {
+    const metadata = extractSafeAccountSnapshotMetadata({
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: 'Account >> public-account:secret-key',
+      payload: {
+        accountId: 'public-account:secret-id',
+        name: 'My Secret Account',
+        publicAccountSnapshot: {
+          schema: 'onekey-public-account',
+          version: 5,
+          capabilities: ['wallet-accounts-v5', 'extra-cap'],
+          z: 'compressed-secret-payload',
+          wallet: { kind: 'hardware', xfp: 'deadbeef' },
+          account: {
+            impl: 'evm',
+            address: '0x1234567890abcdef',
+            pub: '02abcdef',
+            xpub: 'xpub661MyMwAqRbc',
+            name: 'Vault #1',
+          },
+        },
+      },
+    });
+
+    expect(metadata).toEqual({
+      schema: 'onekey-public-account',
+      version: 5,
+      cap: 'wallet-accounts-v5',
+      walletKind: 'hardware',
+      impl: 'evm',
+    });
+
+    const hostile = extractSafeAccountSnapshotMetadata({
+      payload: {
+        publicAccountSnapshot: {
+          schema: '0x1234567890abcdef1234567890abcdef12345678',
+          version: 987_654_321,
+          capabilities: ['a'.repeat(64)],
+          wallet: { kind: 'secret-wallet-name' },
+          account: { impl: 'MySavingsAccount' },
+        },
+      },
+    });
+    expect(hostile).toEqual({
+      schema: 'unknown',
+      cap: 'unknown',
+      walletKind: 'other',
+      impl: 'unknown',
+    });
+    const serialized = JSON.stringify({ metadata, hostile });
+    expect(serialized).not.toContain('secret');
+    expect(serialized).not.toContain('0x1234567890abcdef');
+    expect(serialized).not.toContain('a'.repeat(64));
+    expect(serialized).not.toContain('MySavingsAccount');
+  });
+
+  it('skips legacyCleanup log when idle and emits when cleanup or needsUpdate occurs', () => {
+    const cleanupSpy = jest
+      .spyOn(defaultLogger.cloudSync.reconciliation, 'legacyCleanup')
+      .mockImplementation(() => ({}) as never);
+    const unsupportedSpy = jest
+      .spyOn(
+        defaultLogger.cloudSync.reconciliation,
+        'accountSnapshotUnsupported',
+      )
+      .mockImplementation(() => ({}) as never);
+
+    logCloudSyncLegacyCleanup({
+      poolCount: 20,
+      obsoleteCount: 0,
+      removedCount: 0,
+      removeFailed: false,
+      spaceMatches: true,
+      storedNeedsUpdate: 0,
+      atomNeedsUpdate: 0,
+      prunedCount: 0,
+      prunedNeedsUpdate: 0,
+      remainingNeedsUpdate: 0,
+    });
+    expect(cleanupSpy).not.toHaveBeenCalled();
+
+    logCloudSyncLegacyCleanup({
+      poolCount: 20,
+      obsoleteCount: 2,
+      removedCount: 2,
+      removeFailed: false,
+      spaceMatches: true,
+      storedNeedsUpdate: 2,
+      atomNeedsUpdate: 2,
+      prunedCount: 2,
+      prunedNeedsUpdate: 2,
+      remainingNeedsUpdate: 0,
+    });
+    expect(cleanupSpy).toHaveBeenCalledTimes(1);
+
+    logCloudSyncAccountSnapshotUnsupported({
+      source: 'syncToScene',
+      schema: 'onekey-public-account',
+      version: 5,
+      cap: 'wallet-accounts-v5',
+      itemFlags: 'up',
+    });
+    expect(unsupportedSpy).toHaveBeenCalledTimes(1);
   });
 });

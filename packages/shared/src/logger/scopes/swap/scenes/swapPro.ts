@@ -50,15 +50,6 @@ export class SwapProScene extends BaseScene {
 
   @LogToServer({ level: 'info' })
   @LogToLocal({ level: 'info' })
-  public swapProCurrentSymbolToggle(params: {
-    enabled: boolean;
-    tab: ESwapProAnalyticsTab;
-  }) {
-    return params;
-  }
-
-  @LogToServer({ level: 'info' })
-  @LogToLocal({ level: 'info' })
   public swapProTokenSwitch(params: {
     selectFrom: ESwapProAnalyticsTokenSelectFrom;
     tokenSymbol: string;

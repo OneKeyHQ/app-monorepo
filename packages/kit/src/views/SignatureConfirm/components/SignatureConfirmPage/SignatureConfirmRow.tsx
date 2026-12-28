@@ -307,6 +307,10 @@ export function SignatureConfirmRow({
   const valueArea = column
     ? ({ flex: 1, minWidth: 0 } as const)
     : ({ flexShrink: 1 } as const);
+  // An address has the room from its label to the row's end, whatever its own width, for the names under it: in an area
+  // only as wide as they are, a phone breaks the last one off on a rounding (OK-69830).
+  const wholeValueArea =
+    isValueWhole && !column ? ({ flexGrow: 1 } as const) : undefined;
   // A row that opens something and has no value of its own (Data) ends in its mark, as on the phone, rather than leaving
   // it where a value would start.
   const pressedValueArea = hasValue
@@ -314,7 +318,7 @@ export function SignatureConfirmRow({
     : ({ flex: 1 } as const);
   const value = (
     <YStack
-      {...(onPress ? pressedValueArea : valueArea)}
+      {...(onPress ? pressedValueArea : { ...valueArea, ...wholeValueArea })}
       alignItems={column ? 'flex-start' : 'flex-end'}
       gap="$1"
     >

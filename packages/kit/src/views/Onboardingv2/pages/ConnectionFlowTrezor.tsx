@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isKnownNonTargetHardwareVendor } from '@onekeyfe/hwk-adapter-core';
 import { useIsFocused } from '@react-navigation/core';
 import natsort from 'natsort';
 import { useIntl } from 'react-intl';
@@ -7,6 +8,7 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   EVideoResizeMode,
+  Empty,
   HeightTransition,
   type IVideoSource,
   LottieView,
@@ -41,6 +43,11 @@ import { WalletAvatar } from '../../../components/WalletAvatar';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useThemeVariant } from '../../../hooks/useThemeVariant';
 import {
+  EBluetoothStatus,
+  useDesktopBluetoothStatusPolling,
+  useDesktopBluetoothUnavailableState,
+} from '../hooks/useDesktopBluetoothStatusPolling';
+import {
   getForceTransportType,
   getThirdPartySearchTarget,
   sortDevicesData,
@@ -49,7 +56,7 @@ import {
 import {
   TREZOR_SCAN_MAX_TRY_COUNT,
   TREZOR_SCAN_POLL_INTERVAL_MS,
-  getTrezorSearchTransportType,
+  getTrezorTabSearchTransportType,
   shouldRequestTrezorWebUsbPermissionBeforeListing,
   shouldShowTrezorScanTimeout,
 } from './ConnectionFlowTrezorUtils';
@@ -158,6 +165,27 @@ export default function TrezorConnectionFlow() {
   const isBle =
     tabValue === EConnectDeviceChannel.bluetooth ||
     (tabValue === EConnectDeviceChannel.usbOrBle && !!platformEnv.isNative);
+  const isDesktopBleTab = Boolean(
+    platformEnv.isSupportDesktopBle &&
+    tabValue === EConnectDeviceChannel.bluetooth,
+  );
+  const [bluetoothStatus, setBluetoothStatus] = useState<EBluetoothStatus>(
+    EBluetoothStatus.checking,
+  );
+  const { checkBluetoothStatus } = useDesktopBluetoothStatusPolling(
+    tabValue,
+    setBluetoothStatus,
+  );
+  const unavailableState = useDesktopBluetoothUnavailableState({
+    bluetoothStatus,
+    checkBluetoothStatus,
+    enabled: isDesktopBleTab,
+  });
+  const isDesktopBleBlocked =
+    isDesktopBleTab && bluetoothStatus !== EBluetoothStatus.enabled;
+  const isDesktopBleBlockedRef = useRef(isDesktopBleBlocked);
+  isDesktopBleBlockedRef.current = isDesktopBleBlocked;
+
   const connectionSteps: {
     id: ETranslations;
     values?: Record<string, string>;
@@ -182,6 +210,7 @@ export default function TrezorConnectionFlow() {
   const [isCheckingDeviceLoading, setIsChecking] = useState(false);
   const searchStateRef = useRef<'start' | 'stop'>('stop');
   const isSearchingRef = useRef(false);
+  const scanGenerationRef = useRef(0);
   const didAutoStartRef = useRef(false);
   const prevTabRef = useRef(tabValue);
 
@@ -195,22 +224,35 @@ export default function TrezorConnectionFlow() {
 
   // --- Scan logic ---
   const scanDevice = useCallback(async () => {
-    if (isSearchingRef.current) {
+    if (isSearchingRef.current || isDesktopBleBlockedRef.current) {
       return;
     }
 
-    // One shared fused scan (both transports); tabs only filter the UI.
-    const forceTransportType = await getForceTransportType(
-      EConnectDeviceChannel.usbOrBle,
-    );
+    const generation = scanGenerationRef.current;
+    const forceTransportType = await getForceTransportType(tabValue);
+    // The focus effect can start the same scan while the transport resolves.
+    if (
+      generation !== scanGenerationRef.current ||
+      isSearchingRef.current ||
+      isDesktopBleBlockedRef.current
+    ) {
+      return;
+    }
 
     let pollsCompleted = 0;
-    const transportType = getTrezorSearchTransportType(forceTransportType);
+    const transportType = getTrezorTabSearchTransportType({
+      isSupportDesktopBle: Boolean(platformEnv.isSupportDesktopBle),
+      isBle,
+      forceTransportType,
+    });
 
     isSearchingRef.current = true;
     setScanTimedOut(false);
     deviceScanner.startDeviceScan(
       (response) => {
+        if (generation !== scanGenerationRef.current) {
+          return;
+        }
         pollsCompleted += 1;
         if (!response.success) {
           const error = convertDeviceError(response.payload, {
@@ -244,22 +286,22 @@ export default function TrezorConnectionFlow() {
 
         setSearchedDevices(sortedDevices);
 
-        if (
-          shouldShowTrezorScanTimeout({
-            pollsCompleted,
-            deviceCount: sortedDevices.length,
-          })
-        ) {
+        if (pollsCompleted >= TREZOR_SCAN_MAX_TRY_COUNT) {
           isSearchingRef.current = false;
+          deviceScanner.stopScan();
           setConnectStatus(EConnectionStatus.init);
-          setScanTimedOut(true);
-          deviceScanner.stopScan();
-        } else if (pollsCompleted >= TREZOR_SCAN_MAX_TRY_COUNT) {
-          isSearchingRef.current = false;
-          deviceScanner.stopScan();
+          setScanTimedOut(
+            shouldShowTrezorScanTimeout({
+              pollsCompleted,
+              deviceCount: sortedDevices.length,
+            }),
+          );
         }
       },
       (state) => {
+        if (generation !== scanGenerationRef.current) {
+          return;
+        }
         searchStateRef.current = state;
       },
       1,
@@ -274,20 +316,24 @@ export default function TrezorConnectionFlow() {
         discoveryMethod: 'searchDeviceTargets',
       },
     );
-  }, [deviceScanner, vendor, intl]);
+  }, [deviceScanner, vendor, intl, tabValue, isBle]);
 
   const stopScan = useCallback(() => {
+    scanGenerationRef.current += 1;
     isSearchingRef.current = false;
     deviceScanner.stopScan();
   }, [deviceScanner]);
 
   const ensureStopScan = useCallback(async () => {
+    scanGenerationRef.current += 1;
+    const generation = scanGenerationRef.current;
     isSearchingRef.current = false;
     try {
       await deviceScanner.stopScanAndWait();
     } catch {
-      deviceScanner.stopScan();
+      if (generation === scanGenerationRef.current) deviceScanner.stopScan();
     }
+    return generation === scanGenerationRef.current;
   }, [deviceScanner]);
 
   // --- Device list data ---
@@ -298,15 +344,20 @@ export default function TrezorConnectionFlow() {
           vendorModel?: string;
           vendorModelName?: string;
         };
+        const searchTarget = getThirdPartySearchTarget(item);
         return {
           title: item.name,
           src: ThirdPartyWalletAvatarImages.trezor,
           device: item,
-          searchTarget: getThirdPartySearchTarget(item),
+          searchTarget,
           avatarImg: getThirdPartyDeviceAvatarImage({
             vendor: EHardwareVendor.trezor,
             vendorModel: vendorFields.vendorModel,
-            vendorModelName: vendorFields.vendorModelName,
+            vendorModelName:
+              vendorFields.vendorModelName ||
+              (searchTarget?.connectionType === 'usb'
+                ? searchTarget.label
+                : undefined),
             fallback: 'trezor',
           }),
         };
@@ -332,8 +383,9 @@ export default function TrezorConnectionFlow() {
   // --- Device select ---
   const handleDeviceSelect = useCallback(
     async (data: IConnectYourDeviceItem) => {
-      if (!data.device) return;
+      if (!data.device || isDesktopBleBlockedRef.current) return;
       await ensureStopScan();
+      if (isDesktopBleBlockedRef.current) return;
 
       navigation.push(EOnboardingPagesV2.FinalizeWalletSetup, {
         deviceData: {
@@ -349,17 +401,27 @@ export default function TrezorConnectionFlow() {
 
   // --- Listing mode ---
   const listingDevice = useCallback(async () => {
+    if (isDesktopBleBlockedRef.current) {
+      stopScan();
+      setSearchedDevices([]);
+      setScanTimedOut(false);
+      setConnectStatus(EConnectionStatus.init);
+      return;
+    }
     setSearchedDevices([]);
     setScanTimedOut(false);
     setConnectStatus(EConnectionStatus.listing);
     await scanDevice();
-  }, [scanDevice]);
+  }, [scanDevice, stopScan]);
 
   // --- Start connection ---
   // WebUSB only lists previously authorized devices, so web/extension need
   // a click-bound picker before scan. Desktop keeps scanning after a picker
   // cancel so BLE-only users are not blocked by USB permission.
   const onStartConnection = useCallback(async () => {
+    if (isDesktopBleBlockedRef.current) {
+      return;
+    }
     if (
       shouldRequestTrezorWebUsbPermissionBeforeListing({
         isDesktop: !!platformEnv.isDesktop,
@@ -369,10 +431,20 @@ export default function TrezorConnectionFlow() {
     ) {
       setIsChecking(true);
       try {
-        await promptWebUsbDeviceAccess(EHardwareVendor.trezor);
+        const selectedDevice = await promptWebUsbDeviceAccess(
+          EHardwareVendor.trezor,
+        );
+        if (
+          selectedDevice &&
+          isKnownNonTargetHardwareVendor(selectedDevice, 'trezor')
+        ) {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.hardware_not_same }),
+          });
+          return;
+        }
       } catch {
         if (!platformEnv.isDesktop) {
-          setIsChecking(false);
           return;
         }
       } finally {
@@ -380,10 +452,13 @@ export default function TrezorConnectionFlow() {
       }
     }
     void listingDevice();
-  }, [promptWebUsbDeviceAccess, listingDevice]);
+  }, [intl, promptWebUsbDeviceAccess, listingDevice]);
 
   // --- Focus / unfocus ---
   useEffect(() => {
+    if (isDesktopBleTab) {
+      return;
+    }
     if (isFocused) {
       if (connectStatus === EConnectionStatus.listing) {
         void listingDevice();
@@ -391,32 +466,54 @@ export default function TrezorConnectionFlow() {
     } else {
       stopScan();
     }
-  }, [connectStatus, isFocused, listingDevice, stopScan]);
+  }, [connectStatus, isDesktopBleTab, isFocused, listingDevice, stopScan]);
+
+  // --- Desktop Bluetooth tab gate ---
+  // Only scan BLE once both app-level and system-level Bluetooth are enabled.
+  useEffect(() => {
+    if (!isDesktopBleTab) {
+      return;
+    }
+    if (isFocused && bluetoothStatus === EBluetoothStatus.enabled) {
+      void listingDevice();
+    } else {
+      stopScan();
+      setSearchedDevices([]);
+      setScanTimedOut(false);
+      setConnectStatus(EConnectionStatus.init);
+    }
+  }, [bluetoothStatus, isDesktopBleTab, isFocused, listingDevice, stopScan]);
 
   // --- Desktop auto-start ---
   // Desktop auto-scans once on entry (ref-guarded so a timed-out scan reverting
   // to init doesn't auto-restart). Web/ext/native keep click.
   useEffect(() => {
-    if (!platformEnv.isDesktop || !isFocused || didAutoStartRef.current) {
+    if (
+      !platformEnv.isDesktop ||
+      !isFocused ||
+      didAutoStartRef.current ||
+      isDesktopBleTab
+    ) {
       return;
     }
     didAutoStartRef.current = true;
     void listingDevice();
-  }, [isFocused, listingDevice]);
+  }, [isDesktopBleTab, isFocused, listingDevice]);
 
   // --- Tab switch ---
-  // Switching tabs restarts the shared scan so the newly-selected transport
-  // gets fresh results (like OneKey, which re-scans on tab entry).
+  // Switching tabs restarts discovery for the newly selected transport.
   useEffect(() => {
     if (prevTabRef.current === tabValue) {
       return;
     }
     prevTabRef.current = tabValue;
     void (async () => {
-      await ensureStopScan();
+      // A newer tab or the Bluetooth availability effect owns its own list.
+      const current = await ensureStopScan();
+      if (!current || isDesktopBleTab) return;
       await listingDevice();
     })();
-  }, [tabValue, ensureStopScan, listingDevice]);
+  }, [tabValue, ensureStopScan, isDesktopBleTab, listingDevice]);
 
   useEffect(
     () => () => {
@@ -431,115 +528,142 @@ export default function TrezorConnectionFlow() {
         <SegmentControl
           fullWidth
           value={tabValue}
-          onChange={(v) => setTabValue(v as EConnectDeviceChannel)}
+          onChange={(v) => {
+            const nextTab = v as EConnectDeviceChannel;
+            if (nextTab === tabValue) {
+              return;
+            }
+            if (
+              platformEnv.isSupportDesktopBle &&
+              nextTab === EConnectDeviceChannel.bluetooth
+            ) {
+              setBluetoothStatus(EBluetoothStatus.checking);
+            }
+            setTabValue(nextTab);
+          }}
           options={tabOptions}
         />
       ) : null}
-      <ConnectionIndicator>
-        <ConnectionIndicator.Card>
-          <ConnectionIndicator.Animation>
-            <DevicePlaceholder isBle={isBle} />
-          </ConnectionIndicator.Animation>
-          <ConnectionIndicator.Content gap="$2">
-            <ConnectionIndicator.Title>
-              {isBle
-                ? intl.formatMessage({
-                    id: ETranslations.onboarding_bluetooth_prepare_to_connect,
-                  })
-                : intl.formatMessage(
-                    {
-                      id: ETranslations.connect_device_to_computer_via_usb,
-                    },
-                    { deviceLabel },
-                  )}
-            </ConnectionIndicator.Title>
-            <YStack gap="$1">
-              {connectionSteps.map(({ id, values }, index) => (
-                <SizableText key={id} color="$textSubdued">
-                  {`${index + 1}. ${intl.formatMessage({ id }, values)}`}
-                </SizableText>
-              ))}
-              <SizableText size="$bodySm" color="$textSubdued">
-                {intl.formatMessage({
-                  id: isBle
-                    ? ETranslations.trezor_ble_binding__desc
-                    : ETranslations.trezor_onboarding_unlock_after_power_on__desc,
-                })}
-              </SizableText>
-            </YStack>
-            {connectStatus === EConnectionStatus.init ? (
-              <Button
-                testID="trezor-start-connection"
-                variant="primary"
-                mt="$2"
-                onPress={onStartConnection}
-                loading={isCheckingDeviceLoading}
-                disabled={isCheckingDeviceLoading}
-              >
-                {intl.formatMessage({
-                  id: ETranslations.global_start_connection,
-                })}
-              </Button>
-            ) : null}
-            {scanTimedOut ? (
-              <SizableText size="$bodySm" color="$textSubdued">
-                {intl.formatMessage({
-                  id: isBle
-                    ? ETranslations.trezor_ble_binding_scan_timeout__msg
-                    : ETranslations.trezor_onboarding_scan_timeout__msg,
-                })}
-              </SizableText>
-            ) : null}
-          </ConnectionIndicator.Content>
-        </ConnectionIndicator.Card>
-
-        {connectStatus === EConnectionStatus.listing ||
-        visibleDevicesData.length > 0 ? (
-          <ConnectionIndicator.Footer>
-            {connectStatus === EConnectionStatus.listing ? (
-              <YStack px="$5">
-                <XStack alignItems="center" justifyContent="space-between">
-                  <SizableText color="$textDisabled">
-                    {intl.formatMessage({
-                      id: isBle
-                        ? ETranslations.trezor_ble_binding_searching__desc
-                        : ETranslations.onboarding_bluetooth_connect_help_text,
-                    })}
-                    {isBle ? '' : '...'}
+      {unavailableState ? (
+        <Empty
+          title={intl.formatMessage({ id: unavailableState.title })}
+          description={intl.formatMessage({
+            id: unavailableState.description,
+          })}
+          buttonProps={{
+            variant: 'primary',
+            children: intl.formatMessage({ id: unavailableState.action }),
+            onPress: unavailableState.onPress,
+          }}
+        />
+      ) : (
+        <ConnectionIndicator>
+          <ConnectionIndicator.Card>
+            <ConnectionIndicator.Animation>
+              <DevicePlaceholder isBle={isBle} />
+            </ConnectionIndicator.Animation>
+            <ConnectionIndicator.Content gap="$2">
+              <ConnectionIndicator.Title>
+                {isBle
+                  ? intl.formatMessage({
+                      id: ETranslations.onboarding_bluetooth_prepare_to_connect,
+                    })
+                  : intl.formatMessage(
+                      {
+                        id: ETranslations.connect_device_to_computer_via_usb,
+                      },
+                      { deviceLabel },
+                    )}
+              </ConnectionIndicator.Title>
+              <YStack gap="$1">
+                {connectionSteps.map(({ id, values }, index) => (
+                  <SizableText key={id} color="$textSubdued">
+                    {`${index + 1}. ${intl.formatMessage({ id }, values)}`}
                   </SizableText>
-                </XStack>
+                ))}
+                <SizableText size="$bodySm" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: isBle
+                      ? ETranslations.trezor_ble_binding__desc
+                      : ETranslations.trezor_onboarding_unlock_after_power_on__desc,
+                  })}
+                </SizableText>
               </YStack>
-            ) : null}
-            <HeightTransition initialHeight={0}>
-              {visibleDevicesData.length > 0 ? (
-                <>
-                  {visibleDevicesData.map((data) => (
-                    <ListItem
-                      key={
-                        data.searchTarget?.searchTargetId ||
-                        data.device?.deviceId ||
-                        data.device?.connectId ||
-                        'trezor-device'
-                      }
-                      drillIn
-                      onPress={async () => {
-                        await handleDeviceSelect(data);
-                      }}
-                      userSelect="none"
-                    >
-                      <WalletAvatar
-                        wallet={undefined}
-                        img={data.avatarImg ?? 'trezor'}
-                      />
-                      <ListItem.Text primary={data.device?.name} flex={1} />
-                    </ListItem>
-                  ))}
-                </>
+              {connectStatus === EConnectionStatus.init &&
+              !isDesktopBleBlocked ? (
+                <Button
+                  testID="trezor-start-connection"
+                  variant="primary"
+                  mt="$2"
+                  onPress={onStartConnection}
+                  loading={isCheckingDeviceLoading}
+                  disabled={isCheckingDeviceLoading}
+                >
+                  {intl.formatMessage({
+                    id: ETranslations.global_start_connection,
+                  })}
+                </Button>
               ) : null}
-            </HeightTransition>
-          </ConnectionIndicator.Footer>
-        ) : null}
-      </ConnectionIndicator>
+              {scanTimedOut ? (
+                <SizableText size="$bodySm" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: isBle
+                      ? ETranslations.trezor_ble_binding_scan_timeout__msg
+                      : ETranslations.trezor_onboarding_scan_timeout__msg,
+                  })}
+                </SizableText>
+              ) : null}
+            </ConnectionIndicator.Content>
+          </ConnectionIndicator.Card>
+
+          {connectStatus === EConnectionStatus.listing ||
+          visibleDevicesData.length > 0 ? (
+            <ConnectionIndicator.Footer>
+              {connectStatus === EConnectionStatus.listing ? (
+                <YStack px="$5">
+                  <XStack alignItems="center" justifyContent="space-between">
+                    <SizableText color="$textDisabled">
+                      {intl.formatMessage({
+                        id: isBle
+                          ? ETranslations.trezor_ble_binding_searching__desc
+                          : ETranslations.onboarding_bluetooth_connect_help_text,
+                      })}
+                      {isBle ? '' : '...'}
+                    </SizableText>
+                  </XStack>
+                </YStack>
+              ) : null}
+              <HeightTransition initialHeight={0}>
+                {visibleDevicesData.length > 0 ? (
+                  <>
+                    {visibleDevicesData.map((data) => (
+                      <ListItem
+                        key={
+                          data.searchTarget?.searchTargetId ||
+                          data.device?.deviceId ||
+                          data.device?.connectId ||
+                          'trezor-device'
+                        }
+                        drillIn
+                        onPress={async () => {
+                          await handleDeviceSelect(data);
+                        }}
+                        userSelect="none"
+                      >
+                        <WalletAvatar
+                          wallet={undefined}
+                          img={data.avatarImg ?? 'trezor'}
+                        />
+                        <ListItem.Text primary={data.device?.name} flex={1} />
+                      </ListItem>
+                    ))}
+                  </>
+                ) : null}
+              </HeightTransition>
+            </ConnectionIndicator.Footer>
+          ) : null}
+        </ConnectionIndicator>
+      )}
     </>
   );
 }

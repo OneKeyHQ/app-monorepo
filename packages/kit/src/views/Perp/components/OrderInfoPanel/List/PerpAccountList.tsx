@@ -9,6 +9,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsLedgerUpdatesAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -22,8 +23,9 @@ import type {
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { usePerpDepositOrder } from '../../../hooks/usePerpDeposit';
+import { usePerpsAccountSelectionState } from '../../../hooks/usePerpsAccountScopedCacheAddress';
+import { isPerpsAccountAddressMatched } from '../../../utils/accountScopedData';
 import { AccountRow } from '../Components/AccountRow';
-import { PerpMobileEmptyState } from '../Components/PerpMobileEmptyState';
 
 import { CommonTableListView, type IColumnConfig } from './CommonTableListView';
 
@@ -72,8 +74,17 @@ function PerpAccountList({
   ListHeaderComponent,
 }: IPerpAccountListProps) {
   const intl = useIntl();
-  const [{ updates, isLoaded }] = usePerpsLedgerUpdatesAtom();
+  const [ledger] = usePerpsLedgerUpdatesAtom();
   const [currentUser] = usePerpsActiveAccountAtom();
+  const { isAccountSelectionResolved, isAccountSelectionPending } =
+    usePerpsAccountSelectionState();
+  const accountAddress = isAccountSelectionResolved
+    ? currentUser?.accountAddress
+    : undefined;
+  const isCurrentLedger = isPerpsAccountAddressMatched({
+    activeAccountAddress: accountAddress,
+    dataAccountAddress: ledger.accountAddress,
+  });
   const actions = useHyperliquidActions();
   const [currentListPage, setCurrentListPage] = useState(1);
   const { perpDepositOrder } = usePerpDepositOrder({
@@ -84,10 +95,10 @@ function PerpAccountList({
     setCurrentListPage(1);
   }, [currentUser?.accountAddress]);
   useEffect(() => {
-    if (isActive && currentUser?.accountAddress) {
+    if (isActive && accountAddress) {
       void actions.current.loadLedgerUpdatesByRest();
     }
-  }, [actions, currentUser?.accountAddress, isActive]);
+  }, [accountAddress, actions, isActive]);
 
   const columnsConfig: IColumnConfig[] = useMemo(
     () => [
@@ -139,7 +150,16 @@ function PerpAccountList({
     [columnsConfig],
   );
   const mergedData = useMemo(() => {
+    if (!accountAddress) return [];
     const depositUpdates: IUserNonFundingLedgerUpdate[] = perpDepositOrder
+      .filter(
+        (order) =>
+          !order.perpsAccountAddress ||
+          isPerpsAccountAddressMatched({
+            activeAccountAddress: accountAddress,
+            dataAccountAddress: order.perpsAccountAddress,
+          }),
+      )
       .map((order: IPerpsDepositOrderAtom) => {
         const delta: IDepositPending = {
           type: 'deposit',
@@ -154,7 +174,9 @@ function PerpAccountList({
       })
       .filter((update) => update.delta.status === ESwapTxHistoryStatus.PENDING);
 
-    const allUpdates = [...updates, ...depositUpdates];
+    const allUpdates = isCurrentLedger
+      ? [...ledger.updates, ...depositUpdates]
+      : depositUpdates;
     const sortedUpdates = allUpdates.toSorted((a, b) => b.time - a.time);
 
     const seenHashes = new Set<string>();
@@ -168,7 +190,7 @@ function PerpAccountList({
       seenHashes.add(update.hash);
       return true;
     });
-  }, [updates, perpDepositOrder]);
+  }, [accountAddress, isCurrentLedger, ledger.updates, perpDepositOrder]);
 
   const renderAccountRow = (
     item: IUserNonFundingLedgerUpdate,
@@ -209,11 +231,13 @@ function PerpAccountList({
       }
       // If account has no Perp address (unsupported or not created),
       // show empty state instead of skeleton loading.
-      listLoading={currentUser?.accountAddress ? !isLoaded : false}
+      listLoading={
+        isAccountSelectionPending ||
+        (Boolean(accountAddress) && (!isCurrentLedger || !ledger.isLoaded))
+      }
       ListEmptyComponent={
         isMobile ? (
-          <PerpMobileEmptyState
-            contentOffsetY={-96}
+          <MobileTradingTabEmpty
             title={intl.formatMessage({
               id: ETranslations.perp_trade_history_empty,
             })}

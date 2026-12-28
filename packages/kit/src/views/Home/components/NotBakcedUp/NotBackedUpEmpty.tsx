@@ -7,6 +7,7 @@ import {
   Illustration,
   SizableText,
   YStack,
+  useIsTabletWindow,
 } from '@onekeyhq/components';
 import { WalletBackupActions } from '@onekeyhq/kit/src/components/WalletBackup';
 import { useBackUpWallet } from '@onekeyhq/kit/src/hooks/useBackUpWallet';
@@ -21,8 +22,11 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EHomeTab } from '@onekeyhq/shared/types';
 
+const WIDE_BUTTONS = { w: 280 } as const;
+
 function NotBackedUp() {
   const intl = useIntl();
+  const isTabletWindow = useIsTabletWindow();
   const {
     activeAccount: { wallet, account, network },
   } = useActiveAccount({
@@ -114,7 +118,14 @@ function NotBackedUp() {
         </SizableText>
       </YStack>
 
-      <YStack gap="$4" w="100%" $gtMd={{ w: 280 }}>
+      <YStack
+        gap="$4"
+        // A tablet's media queries never reach `$gtMd`, so it needs the width
+        // directly.
+        {...(isTabletWindow
+          ? WIDE_BUTTONS
+          : { w: '100%', $gtMd: WIDE_BUTTONS })}
+      >
         <Button
           variant="primary"
           size="large"

@@ -48,6 +48,17 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceStaking: { waitForServerExecutedOrder: (p: unknown) => mockWait(p) },
 }));
+jest.mock('../../Earn/pages/EarnRouter/EarnDepositDone', () => ({
+  EarnDepositDoneReceipt: ({
+    info,
+  }: {
+    info: { target?: string; amount: string; symbol: string };
+  }) => (
+    <div data-testid="server-order-deposit-receipt">
+      {`${info.target ?? ''} ${info.amount} ${info.symbol}`}
+    </div>
+  ),
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/components/PreSwapConfirmResult',
   () => ({
@@ -56,15 +67,26 @@ jest.mock(
       lastStep,
       fromToken,
       onConfirm,
+      secondaryAction,
+      actionsLayout,
       children,
     }: ComponentProps<typeof PreSwapConfirmResult>) => (
-      <div>
+      <div data-layout={actionsLayout}>
         {children}
         <span data-testid="receipt-hash">{lastStep.txHash}</span>
         <span>{fromToken?.networkId}</span>
         <button type="button" onClick={onConfirm}>
           Done
         </button>
+        {secondaryAction ? (
+          <button
+            type="button"
+            data-testid={secondaryAction.testID}
+            onClick={secondaryAction.onPress}
+          >
+            {secondaryAction.label}
+          </button>
+        ) : null}
       </div>
     ),
   }),
@@ -129,3 +151,24 @@ it.each([{ orderId: 'different-order' }, { networkId: 'evm--1' }])(
     await expect(closed).resolves.toBeUndefined();
   },
 );
+it('presents the unified deposit receipt and closes on My portfolio press', async () => {
+  const first = Promise.withResolvers<IEarnServerOrderWaitResult>();
+  mockWait.mockReturnValueOnce(first.promise);
+  const onPortfolio = jest.fn();
+  const onShown = jest.fn();
+  const closed = showServerExecutedOrderDialog(scope, {
+    amount: '1',
+    symbol: 'USDT',
+    target: 'Unitas USDu Vault',
+    portfolioLabel: 'My portfolio',
+    onPortfolio,
+    onShown,
+  });
+  expect(onShown).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByTestId('server-order-deposit-receipt').textContent,
+  ).toContain('Unitas USDu Vault 1 USDT');
+  fireEvent.click(screen.getByTestId('earn-deposit-done-portfolio'));
+  expect(onPortfolio).toHaveBeenCalledTimes(1);
+  await expect(closed).resolves.toBeUndefined();
+});

@@ -163,6 +163,7 @@ type IPayWithPickerTokensRequest = {
   lpToken?: boolean;
   currencyId: string;
   keyword: string;
+  searchRound?: number;
   ownerScope?: string;
   isOwnerCurrent?: () => boolean;
   verifyOwnerCurrent?: () => Promise<boolean>;
@@ -174,6 +175,7 @@ export function buildPayWithPickerRequestKey({
   lpToken,
   currencyId,
   keyword,
+  searchRound,
   ownerScope,
 }: IPayWithPickerTokensRequest) {
   return [
@@ -182,6 +184,7 @@ export function buildPayWithPickerRequestKey({
     String(lpToken),
     currencyId,
     keyword,
+    ...(searchRound === undefined ? [] : [searchRound]),
     ...(ownerScope ? [ownerScope] : []),
   ].join('|');
 }
@@ -189,8 +192,7 @@ export function buildPayWithPickerRequestKey({
 const pickerTokenReads = new Map<string, Promise<ISwapToken[]>>();
 
 // A list as Swap's picker asks for it; a full one is kept for the next open.
-// A read of a list already on its way shares that request: Swap's service
-// cancels its earlier list request when another one starts
+// Share in-flight reads within a search round, never with an older search.
 export function readPayWithPickerTokens(request: IPayWithPickerTokensRequest) {
   const requestKey = buildPayWithPickerRequestKey(request);
   const reading = pickerTokenReads.get(requestKey);
@@ -200,8 +202,8 @@ export function readPayWithPickerTokens(request: IPayWithPickerTokensRequest) {
   const { accountId, networkId, accountAddress, lpToken, currencyId, keyword } =
     request;
   const read = backgroundApiProxy.serviceSwap
-    .fetchSwapTokens(
-      buildSwapTokenFetchParams({
+    .fetchSwapTokens({
+      ...buildSwapTokenFetchParams({
         currentNetworkId: networkId,
         keywords: keyword || undefined,
         swapType: ESwapTabSwitchType.SWAP,
@@ -212,7 +214,8 @@ export function readPayWithPickerTokens(request: IPayWithPickerTokensRequest) {
         currentAccountNetworkId: networkId,
         currentAccountId: accountId,
       }),
-    )
+      ...(request.searchRound === undefined ? {} : { throwOnError: true }),
+    })
     .then(async (tokens) => {
       const scopedTokens =
         request.ownerScope && !accountAddress

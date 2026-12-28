@@ -41,6 +41,19 @@ const walletTies = new WeakMap<
   { state: IWalletTieState; verified?: IPreviousSnapshotVersion }
 >();
 
+export function copyPublicAccountSnapshotWriteGuard(
+  target: IDBCloudSyncItem,
+  source: IDBCloudSyncItem,
+): IDBCloudSyncItem {
+  if (previousVersions.has(source)) {
+    const prev = previousVersions.get(source);
+    if (prev !== undefined) {
+      previousVersions.set(target, prev);
+    }
+  }
+  return target;
+}
+
 export function guardWalletTie(item: IDBCloudSyncItem, state: IWalletTieState) {
   walletTies.set(item, { state });
 }

@@ -313,6 +313,15 @@ describe('marketReviewExecutionUtils', () => {
         isReviewDialogOpen: false,
       }),
     ).toBe(true);
+    expect(
+      shouldAutoContinueMarketResetApprove({
+        approvedSwapInfo: {
+          ...approvedSwapInfo,
+          disableMarketResetAutoContinue: true,
+        },
+        isReviewDialogOpen: false,
+      }),
+    ).toBe(false);
   });
 
   it('skips signed-order prebuild when the review has no approve txs', () => {

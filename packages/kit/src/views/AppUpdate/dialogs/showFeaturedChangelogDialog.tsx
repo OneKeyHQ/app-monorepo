@@ -34,15 +34,16 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   getUpdateFileType,
   isAllowedFeaturedHref,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type {
   IFeaturedChangelog,
   IFeaturedItem,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -51,6 +52,7 @@ import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificatio
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
 import {
   canShowDesktopPackageDetails,
   isForceUpdateStrategy,
@@ -58,7 +60,9 @@ import {
 import { useDesktopUpdateHandoff } from '../../../components/AppUpdate/useDesktopUpdateHandoff';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import { useHelpLink } from '../../../hooks/useHelpLink';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
+import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
 import { FeaturedFooter } from '../components/FeaturedFooter';
 import {
@@ -143,8 +147,9 @@ function useFeaturedCta({
   const navigation = useAppNavigation();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
+  const helpLink = useHelpLink({ path: 'articles/11461166' });
   const downloadActions = useDownloadPackage();
-  const { downloadPackage, downloadASC } = downloadActions;
+  const { requestTransfer } = downloadActions;
   const handoffDesktopUpdate = useDesktopUpdateHandoff(
     navigation.pushFullModal,
     downloadActions,
@@ -170,17 +175,36 @@ function useFeaturedCta({
       }),
     [latestVersion, jsBundleVersion],
   );
-  const shouldOpenStore =
-    isPreInstall && updateFileType === EUpdateFileType.appShell && !!storeUrl;
+  const previewAction = Machine.rules.PreviewAction({
+    extension: !!platformEnv.isExtension,
+    shell: updateFileType === EUpdateFileType.appShell,
+    store: !!storeUrl?.startsWith('https://'),
+    source: !!(downloadUrl || jsBundle?.downloadUrl),
+  });
+  const preInstallLabelId = Machine.flow(
+    'PreviewAction',
+    {
+      extension: !!platformEnv.isExtension,
+      shell: updateFileType === EUpdateFileType.appShell,
+      store: !!storeUrl?.startsWith('https://'),
+      source: !!(downloadUrl || jsBundle?.downloadUrl),
+    },
+    {
+      Store: (): ETranslations => ETranslations.update_update_now,
+      HelpLink: (): ETranslations => ETranslations.update_manual_update,
+      Ignore: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+      Transfer: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+    },
+  );
 
   let ctaText =
     activeFeature?.ctaText ??
     intl.formatMessage({ id: ETranslations.global_done });
   if (isPreInstall) {
     ctaText = intl.formatMessage({
-      id: shouldOpenStore
-        ? ETranslations.update_update_now
-        : ETranslations.update_download_and_verify_text,
+      id: preInstallLabelId,
     });
   } else if (activeFeature?.ctaAction === 'next') {
     ctaText = intl.formatMessage({
@@ -217,57 +241,49 @@ function useFeaturedCta({
     const closeIfUnlocked = isLocked ? () => undefined : closeDialog;
 
     if (isPreInstall) {
-      if (shouldOpenStore && storeUrl) {
-        // Server-driven store URL must reach the store app via the system
-        // browser; in-app browsers never trigger universal links.
-        openUrlExternal(storeUrl, { useSystemBrowser: true });
-        await closeIfUnlocked();
-        return;
-      }
-      if (downloadUrl || jsBundle?.downloadUrl) {
-        if (!isLocked && canShowDesktopPackageDetails(appUpdateInfo)) {
-          await handoffDesktopUpdate(appUpdateInfo, closeDialog, (descriptor) =>
-            intl.formatMessage(descriptor),
-          );
-          return;
-        }
-        if (status === EAppUpdateStatus.notify) {
-          void downloadPackage();
-        } else if (status === EAppUpdateStatus.downloadASCFailed) {
-          void downloadASC?.();
-        } else if (
-          status &&
-          [
-            EAppUpdateStatus.done,
-            EAppUpdateStatus.failed,
-            EAppUpdateStatus.updateIncomplete,
-            EAppUpdateStatus.downloadPackageFailed,
-            EAppUpdateStatus.verifyASCFailed,
-            EAppUpdateStatus.verifyPackageFailed,
-          ].includes(status)
-        ) {
-          void downloadPackage({ userInitiated: true });
-        }
-        const release = acquireDeferredGuideBlocker();
-        try {
-          await closeDialog();
-        } catch (error) {
-          release();
-          throw error;
-        }
-        setTimeout(() => {
-          try {
-            navigation.pushModal(EModalRoutes.AppUpdateModal, {
-              screen: EAppUpdateRoutes.DownloadVerify,
-              params: { isForceUpdate: isLocked },
-            });
-          } finally {
-            release();
+      await Machine.act(previewAction, {
+        Store: async () => {
+          if (storeUrl?.startsWith('https://')) {
+            await openUpdateStore(storeUrl, isLocked);
           }
-        }, 300);
-        return;
-      }
-      await closeIfUnlocked();
+          await closeIfUnlocked();
+        },
+        HelpLink: async () => {
+          openUrlExternal(helpLink);
+          await closeIfUnlocked();
+        },
+        Ignore: async () => {
+          await closeIfUnlocked();
+        },
+        Transfer: async () => {
+          if (!isLocked && canShowDesktopPackageDetails(appUpdateInfo)) {
+            await handoffDesktopUpdate(
+              appUpdateInfo,
+              closeDialog,
+              (descriptor) => intl.formatMessage(descriptor),
+            );
+            return;
+          }
+          void requestTransfer(status, updateIntent(appUpdateInfo));
+          const release = acquireDeferredGuideBlocker();
+          try {
+            await closeDialog();
+          } catch (error) {
+            release();
+            throw error;
+          }
+          setTimeout(() => {
+            try {
+              navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                screen: EAppUpdateRoutes.DownloadVerify,
+                params: { isForceUpdate: isLocked },
+              });
+            } finally {
+              release();
+            }
+          }, 300);
+        },
+      });
       return;
     }
 
@@ -279,14 +295,12 @@ function useFeaturedCta({
     preview,
     isPreInstall,
     isLocked,
-    shouldOpenStore,
+    previewAction,
     storeUrl,
-    downloadUrl,
-    jsBundle?.downloadUrl,
     status,
-    downloadASC,
-    downloadPackage,
     handoffDesktopUpdate,
+    requestTransfer,
+    helpLink,
     navigation,
     closeDialog,
     activeFeature,
@@ -364,7 +378,13 @@ function FeaturedChangelogContent({
   });
 
   const handleContactSupportPress = useCallback(async () => {
-    // Global dialogs cover the RN support route on every platform. Transfer
+    // The support panel is beside this dialog, which keeps the update lock and
+    // the whitelist polling.
+    if (opensSupportInPanel()) {
+      await handleContactSupport();
+      return;
+    }
+    // Global dialogs cover the RN support route. Transfer
     // the update lock and whitelist polling before opening support above it.
     markPendingContactSupportHandoff();
     const release = acquireDeferredGuideBlocker();
@@ -568,7 +588,12 @@ export function showFeaturedChangelogDialog(
         store={dialogStore}
         showFooter={false}
         showHeader={false}
-        floatingPanelProps={{ width: 480, overflow: 'hidden' }}
+        floatingPanelProps={{
+          width: 480,
+          overflow: 'hidden',
+          // The support panel moves this card (see supportPanelLayout).
+          className: 'onekey-update-dialog',
+        }}
         renderContent={
           <FeaturedChangelogPreviewContext.Provider value={previewData}>
             <FeaturedChangelogContent

@@ -26,13 +26,11 @@ import type { IServerNetwork } from '../../types';
 // 12	cosmos	N/A	0x3ac84c5b051d55098e207e8bc120fa650d8be6692944e6518c6d67d1abd90b04	N/A	cosmos1l65dl2stwxk4w9gf0vt2mnxhst48ygys50evrj
 // 12	CronosPOS	N/A	0x3ac84c5b051d55098e207e8bc120fa650d8be6692944e6518c6d67d1abd90b04	N/A	cro1l65dl2stwxk4w9gf0vt2mnxhst48ygysv534lr
 // 12	DOGE	N/A	dgpv58tkpgt8udMcqnJrCswRYNsJe8sY7VZkrwypFqD7PKTwN4Sdz4cLSULcvGdCF7cphd34zEYufT3D4aowgxMnsHomhgpL3aMtM5dG1NRFWeA	dgub8smnANp2Tn1x8dy1F7ZPfEQu6hFAwcbU9Ym2Qwc6BSWwv7ZLPqA75mkGVVDb6tGqHQS8NBMzQ3TGGvZrv7EjRqTeHidQHBwXioiTcWpvJ4g	D5UJ81u33vJBco3fMZxpaHrSrbwCyMejcY
-// 12	Dynex	N/A	N/A	N/A	Xwo6CFYgd4TQEMhvgh9jy2XWdXiEQhd6DEdMAGWRWUNLJJKr1or8xjjKswVhgeWDTfeJeEXe5udsJehqvxaHGQvn13tnb32BX
 // 12	ETH	bip44	0xf357470894ac56d21893d045001e207509bbeae7b9004d08ab099a60176c376a	N/A	0x4cf1495a7786cEbE16b92671e8Ff98bc710B0A83
 // 12	ETH	ledger live	0xf357470894ac56d21893d045001e207509bbeae7b9004d08ab099a60176c376a	N/A	0x4cf1495a7786cEbE16b92671e8Ff98bc710B0A83
 // 12	Fetch.ai 	N/A	0x3ac84c5b051d55098e207e8bc120fa650d8be6692944e6518c6d67d1abd90b04	N/A	fetch1l65dl2stwxk4w9gf0vt2mnxhst48ygys8jsgp9
 // 12	Filecoin	N/A	7b2254797065223a22736563703235366b31222c22507269766174654b6579223a227050415a744c5344353451425039754c6b2b395350356e4150434f34473876312b4d63594b5666567175733d227d	N/A	f1qx24etmdkfpaqrxm5daj2cfe6ymu4eh5mbyamyy
 // 12	Joystream	N/A	0xc052cb9ba86a213302c9518890420f9493f3a00fde54c74582bcb46ad30ce846	N/A	j4VtXaetok5FZaQbiqP71fHEshSeMpbiBhmm7FovUdbEG512F
-// 12	juno	N/A	0x3ac84c5b051d55098e207e8bc120fa650d8be6692944e6518c6d67d1abd90b04	N/A	juno1l65dl2stwxk4w9gf0vt2mnxhst48ygysza6hyw
 // 12	kaspa	Onekey	ae5ab015a709194d1c8bcc06892c13ac4ff4b18687714ec1e2cf7ca33d570773	N/A	kaspa:qpyzj30sk5jvrh0n6zxwgy8w7h3dnxxgy5yc5jz3eusp7g55wxcx6kcp6hhc9
 // 12	kaspa	Official	ae5ab015a709194d1c8bcc06892c13ac4ff4b18687714ec1e2cf7ca33d570773	N/A	kaspa:qzx6wxwxxnvkwnvdcexsfpdf8mp6p9klklm92p39t8j6sz3qep5mgudpd43aq
 // 12	Kusama	N/A	0xc052cb9ba86a213302c9518890420f9493f3a00fde54c74582bcb46ad30ce846	N/A	H9EfvziVimTVSyRL7UNi5ttKer28NxCSCyRGvA7gKJ8APBy
@@ -130,14 +128,6 @@ async function _detectNetworkByAddress({
       {
         networkId: presetNetworksMap.osmosis.id,
         impl: presetNetworksMap.osmosis.impl,
-      },
-    ];
-  }
-  if (/^juno1[0-9a-z]+$/i.test(a)) {
-    return [
-      {
-        networkId: presetNetworksMap.juno.id,
-        impl: presetNetworksMap.juno.impl,
       },
     ];
   }

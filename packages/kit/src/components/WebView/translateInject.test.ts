@@ -10,6 +10,7 @@ import {
 type ITranslateInjectApi = {
   start: (lang: string, mode: string, session: string) => void;
   stop: () => void;
+  restore: () => void;
   isRequestPending: (id: string, session: string) => boolean;
 };
 
@@ -281,4 +282,165 @@ describe('translateInject sessions', () => {
       ]);
     },
   );
+});
+
+describe('translateInject restart on the same document', () => {
+  // Minimal IntersectionObserver: `scrollTo` reports an element as visible to
+  // the observers that are observing it, as the browser would.
+  let observers: Set<FakeIntersectionObserver>;
+
+  class FakeIntersectionObserver {
+    targets = new Set<Element>();
+
+    constructor(
+      readonly callback: (
+        entries: Array<{ target: Element; isIntersecting: boolean }>,
+      ) => void,
+    ) {
+      observers.add(this);
+    }
+
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+
+    disconnect() {
+      this.targets.clear();
+      observers.delete(this);
+    }
+  }
+
+  function scrollTo(id: string) {
+    const target = document.getElementById(id) as Element;
+    observers.forEach((observer) => {
+      if (observer.targets.has(target)) {
+        observer.callback([{ target, isIntersecting: true }]);
+      }
+    });
+  }
+
+  // Sends the queued batch and answers every request not answered yet.
+  async function answerRequests(prefix: string) {
+    await flushMicrotasks();
+    jest.advanceTimersByTime(BATCH_DELAY_MS);
+    for (const request of sentRequests()) {
+      respond({
+        id: request.id,
+        sessionId: request.sessionId,
+        translations: request.texts.map((text) => `${prefix}:${text}`),
+      });
+    }
+    await flushMicrotasks();
+  }
+
+  const textOf = (id: string) => document.getElementById(id)?.textContent;
+  const stubbedAddEventListener = globalThis.addEventListener;
+  const page = globalThis as unknown as {
+    IntersectionObserver?: unknown;
+    ReactNativeWebView: unknown;
+    requestIdleCallback?: unknown;
+  };
+  let idleCallbacks: Array<() => void>;
+  const originalRequestIdleCallback = page.requestIdleCallback;
+  const originalIntersectionObserver = page.IntersectionObserver;
+
+  beforeAll(() => {
+    delete (globalThis as unknown as { addEventListener?: unknown })
+      .addEventListener;
+  });
+
+  afterAll(() => {
+    globalThis.addEventListener = stubbedAddEventListener;
+    page.IntersectionObserver = originalIntersectionObserver;
+    page.requestIdleCallback = originalRequestIdleCallback;
+  });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    postMessage.mockReset();
+    page.ReactNativeWebView = { postMessage };
+    observers = new Set();
+    page.IntersectionObserver = FakeIntersectionObserver;
+    idleCallbacks = [];
+    page.requestIdleCallback = (callback: () => void) =>
+      idleCallbacks.push(callback);
+    document.body.innerHTML =
+      '<p id="top">Top text</p><p id="below">Text below the fold</p>';
+  });
+
+  afterEach(() => {
+    translator?.stop();
+    translator = undefined;
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('translates text first scrolled to after switching engines (OK-69087)', async () => {
+    const translate = loadScript();
+    translate.start('zh', 'replace', 'ai');
+    scrollTo('top');
+    jest.advanceTimersByTime(BATCH_DELAY_MS);
+    // AI unavailable: the app restores the page, then starts the standard
+    // engine on the same document.
+    const [request] = sentRequests();
+    respond({ id: request.id, sessionId: 'ai', abort: true });
+    await flushMicrotasks();
+    translate.restore();
+    translate.start('zh', 'replace', 'standard');
+
+    scrollTo('top');
+    await answerRequests('std');
+    expect(textOf('top')).toBe('std:Top text');
+
+    scrollTo('below');
+    await answerRequests('std');
+    expect(textOf('below')).toBe('std:Text below the fold');
+  });
+
+  it('translates a page update of a restored text after a restart', async () => {
+    const translate = loadScript();
+    translate.start('zh', 'replace', 'ai');
+    scrollTo('top');
+    await answerRequests('ai');
+    expect(textOf('top')).toBe('ai:Top text');
+
+    translate.restore();
+    expect(textOf('top')).toBe('Top text');
+    translate.start('zh', 'replace', 'standard');
+    // The page changes the text before it is translated again.
+    (document.getElementById('top')?.firstChild as Text).nodeValue = 'New text';
+    await answerRequests('std');
+
+    expect(textOf('top')).toBe('std:New text');
+  });
+
+  it('translates content added right before a restart', async () => {
+    const translate = loadScript();
+    translate.start('zh', 'replace', 'ai');
+    const added = document.createElement('p');
+    added.id = 'added';
+    added.textContent = 'Added text';
+    document.body.appendChild(added);
+    await flushMicrotasks();
+
+    // The scan of added elements waits for an idle moment: it runs after the
+    // page was restored.
+    expect(idleCallbacks).toHaveLength(1);
+    translate.restore();
+    idleCallbacks.forEach((callback) => callback());
+    // The user presses the switch action a while later.
+    jest.advanceTimersByTime(20_000);
+    await flushMicrotasks();
+    expect(sentRequests()).toHaveLength(0);
+    translate.start('zh', 'replace', 'standard');
+
+    scrollTo('added');
+    await answerRequests('std');
+    expect(textOf('added')).toBe('std:Added text');
+  });
 });

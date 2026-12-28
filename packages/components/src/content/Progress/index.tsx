@@ -51,6 +51,7 @@ export function Progress({
   progressColor = '$neutral5',
   indicatorColor = '$bgPrimary',
   gap = 0,
+  onLayout: onLayoutProp,
   ...props
 }: Omit<IProgressProps, 'max' | 'gap'> & {
   gap?: number;
@@ -62,13 +63,15 @@ export function Progress({
   );
   const [showIndicator, progressValue] = useLazyShowIndicator(val, animated);
   const [width, setWidth] = useState(0);
-  const onLayout = useCallback(
+  const handleNativeGapLayout = useCallback(
     (event: LayoutChangeEvent) => {
-      if (gap) {
-        setWidth(event.nativeEvent.layout.width);
-      }
+      setWidth(event.nativeEvent.layout.width);
+      onLayoutProp?.(event);
     },
-    [gap],
+    [onLayoutProp],
+  );
+  const clampedGapPct = Number(
+    ((Math.max(0, Math.min(DEFAULT_MAX, val)) / DEFAULT_MAX) * 100).toFixed(4),
   );
   return (
     <TMProgress
@@ -79,7 +82,9 @@ export function Progress({
         // passing floating point values can cause crashes as the underlying implementation expects long type
         platformEnv.isNativeAndroid ? Math.round(progressValue) : progressValue
       }
-      onLayout={onLayout}
+      onLayout={
+        platformEnv.isNative && gap ? handleNativeGapLayout : onLayoutProp
+      }
       max={DEFAULT_MAX}
       {...(props as any)}
     >
@@ -99,7 +104,9 @@ export function Progress({
           width={gap as any}
           position="absolute"
           bg="$bgApp"
-          left={(val / DEFAULT_MAX) * width - gap / 2}
+          {...(platformEnv.isNative
+            ? { left: (val / DEFAULT_MAX) * width - gap / 2 }
+            : { left: `${clampedGapPct}%`, ml: -gap / 2 })}
         />
       ) : null}
     </TMProgress>

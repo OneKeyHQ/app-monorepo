@@ -19,6 +19,7 @@ import {
   isUsableUpdateDownloadUrl,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -26,19 +27,17 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 // can reuse it; re-export here so existing UI callers keep their import path.
 export { isAutoUpdateStrategy };
 
-/** Returns true when the strategy means "no user-visible toast on failure". */
+/** The policy controls error visibility. */
 export const isShowToastError = (updateStrategy: EUpdateStrategy) => {
-  return (
-    updateStrategy !== EUpdateStrategy.silent &&
-    updateStrategy !== EUpdateStrategy.seamless
-  );
+  return Machine.rules.ShowError({
+    silent: updateStrategy === EUpdateStrategy.silent,
+    seamless: updateStrategy === EUpdateStrategy.seamless,
+  });
 };
 
 /**
- * Whether the update-in-progress UI surface should be visible. seamless
- * is always invisible; manual / force are always visible; silent only
- * surfaces once the package is ready to install so background retries and
- * self-healing remain imperceptible to the user.
+ * Keep automatic retries hidden. A verified package that needs a manual
+ * installation must stay accessible even when delivery was silent.
  */
 export const isShowAppUpdateUIWhenUpdating = ({
   updateStrategy,
@@ -47,16 +46,12 @@ export const isShowAppUpdateUIWhenUpdating = ({
   updateStrategy: EUpdateStrategy;
   updateStatus: EAppUpdateStatus;
 }) => {
-  if (updateStrategy === EUpdateStrategy.seamless) {
-    return false;
-  }
-  if (
-    updateStrategy === EUpdateStrategy.manual ||
-    updateStrategy === EUpdateStrategy.force
-  ) {
-    return true;
-  }
-  return updateStatus === EAppUpdateStatus.ready;
+  return Machine.rules.Visible({
+    silent: updateStrategy === EUpdateStrategy.silent,
+    seamless: updateStrategy === EUpdateStrategy.seamless,
+    ready: updateStatus === EAppUpdateStatus.ready,
+    manualInstall: updateStatus === EAppUpdateStatus.manualInstall,
+  });
 };
 
 export const isForceUpdateStrategy = (updateStrategy: EUpdateStrategy) => {
@@ -76,10 +71,17 @@ export const getUpdateReminderActionLabelId = ({
   fileType: EUpdateFileType;
   updateStatus: EAppUpdateStatus;
 }): ETranslations =>
-  fileType === EUpdateFileType.jsBundle &&
-  updateStatus === EAppUpdateStatus.ready
-    ? ETranslations.update_update_now
-    : ETranslations.global_view;
+  Machine.flow(
+    'Reminder',
+    {
+      bundle: fileType === EUpdateFileType.jsBundle,
+      ready: updateStatus === EAppUpdateStatus.ready,
+    },
+    {
+      true: () => ETranslations.update_update_now,
+      false: () => ETranslations.global_view,
+    },
+  );
 
 /**
  * Whether a desktop update is owned by the top-right update capsule:
@@ -91,12 +93,14 @@ export const canShowDesktopPackageDetails = (
   isDesktop = Boolean(platformEnv.isDesktop),
 ): boolean =>
   isDesktop &&
-  getUpdateFileType(info) === EUpdateFileType.appShell &&
-  info.updateStrategy !== EUpdateStrategy.force &&
-  info.updateStrategy !== EUpdateStrategy.seamless &&
-  info.status !== EAppUpdateStatus.manualInstall &&
-  !info.storeUrl &&
-  isUsableUpdateDownloadUrl(info.downloadUrl);
+  Machine.rules.MenuDetails({
+    shell: getUpdateFileType(info) === EUpdateFileType.appShell,
+    forced: info.updateStrategy === EUpdateStrategy.force,
+    seamless: info.updateStrategy === EUpdateStrategy.seamless,
+    manual: info.status === EAppUpdateStatus.manualInstall,
+    store: !!info.storeUrl,
+    source: isUsableUpdateDownloadUrl(info.downloadUrl),
+  });
 
 /**
  * Whether an update has already progressed past the initial states
@@ -127,7 +131,13 @@ export const isToolboxUpdateIndicatorRedundant = ({
   appUpdateInfo?: IAppUpdateInfo;
 }): boolean => {
   if (!isDesktop) return false;
-  if (fileType === EUpdateFileType.jsBundle) return true;
+  if (
+    Machine.rules.HideIndicator({
+      desktop: isDesktop,
+      bundle: fileType === EUpdateFileType.jsBundle,
+    })
+  )
+    return true;
   return appUpdateInfo
     ? canShowDesktopPackageDetails(appUpdateInfo, isDesktop)
     : false;

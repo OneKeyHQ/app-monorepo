@@ -64,6 +64,6 @@ export const v4CoinTypeToNetworkId: Partial<
   [COINTYPE_LIGHTNING]: networkIdsMap.lightning,
   [COINTYPE_LIGHTNING_TESTNET]: networkIdsMap.tlightning,
   [COINTYPE_NOSTR]: networkIdsMap.nostr,
-  [COINTYPE_DNX]: networkIdsMap.dnx,
+  [COINTYPE_DNX]: 'dynex--0', // retired preset, kept for v4 account migration
   [COINTYPE_CKB]: networkIdsMap.ckb,
 };

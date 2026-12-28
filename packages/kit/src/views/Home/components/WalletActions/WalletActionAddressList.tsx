@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList, runAfterActionListClose } from '@onekeyhq/components';
+import { runAfterActionListClose } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -15,6 +15,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionAddressList({ onClose }: { onClose: () => void }) {
   const intl = useIntl();
@@ -91,7 +93,7 @@ export function WalletActionAddressList({ onClose }: { onClose: () => void }) {
   if (!enabled) return null;
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-address-list"
       icon="BulletListOutline"
       label={intl.formatMessage({

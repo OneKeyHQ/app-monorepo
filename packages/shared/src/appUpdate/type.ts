@@ -90,6 +90,7 @@ export enum EPendingInstallTaskStatus {
 }
 
 export interface IJsBundleSwitchTaskPayload {
+  sha256?: string;
   appVersion: string;
   bundleVersion: string;
   signature: string;
@@ -103,6 +104,7 @@ export interface IAppUpdateInstallTaskPayload {
   downloadUrl?: string;
   fileSize?: number;
   sha256?: string;
+  sha512?: string;
   signature?: string;
 }
 
@@ -123,6 +125,10 @@ export interface IPendingInstallTaskBase {
   retryCount: number;
   status: EPendingInstallTaskStatus;
   runningStartedAt?: number;
+  /** Builtin reset committed. Retry only the restart, never the original switch. */
+  restartOnly?: boolean;
+  /** Retry targeted Electron revocation before any automatic handoff. */
+  quitRevocation?: 'manual' | 'withdraw';
   /** Native process that already consumed this task's manual startup attempt. */
   startupProcessStartAt?: number;
   nextRetryAt?: number;
@@ -186,6 +192,10 @@ export interface IBasicAppUpdateInfo {
     fileSize?: number;
     sha256?: string;
     signature?: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
   };
 }
 

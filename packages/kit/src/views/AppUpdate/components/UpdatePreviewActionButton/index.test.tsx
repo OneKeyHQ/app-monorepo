@@ -21,6 +21,7 @@ const mockCloseDesktopUpdateDetails = jest.fn(async () => {});
 const mockPopStack = jest.fn();
 const mockDownloadPackage = jest.fn();
 const mockDownloadASC = jest.fn(async () => {});
+const mockRequestTransfer = jest.fn();
 const mockOpenUrlExternal = jest.fn<void, unknown[]>();
 const mockOpenDesktopUpdateDetails = jest
   .fn<Promise<boolean>, unknown[]>()
@@ -112,6 +113,7 @@ jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => {
     ...strategy,
     useAppUpdateInfo: () => ({ data: mockUpdateData }),
     useDownloadPackage: () => ({
+      requestTransfer: mockRequestTransfer,
       downloadPackage: mockDownloadPackage,
       downloadASC: mockDownloadASC,
     }),
@@ -356,7 +358,10 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
     render(<UpdatePreviewActionButton autoClose={false} isForceUpdate />);
     fireEvent.click(screen.getByRole('button'));
 
-    expect(mockDownloadPackage).toHaveBeenCalledWith();
+    expect(mockRequestTransfer).toHaveBeenCalledWith(
+      EAppUpdateStatus.notify,
+      expect.any(String),
+    );
     expect(mockPopStack).not.toHaveBeenCalled();
     expect(mockPush).toHaveBeenCalledWith(EAppUpdateRoutes.DownloadVerify, {
       isForceUpdate: true,
@@ -388,7 +393,7 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
 
     expect(mockOpenUrlExternal).toHaveBeenCalledWith(
       'https://apps.apple.com/app/onekey',
-      { useSystemBrowser: true },
+      false,
     );
     expect(mockPopStack).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
@@ -407,3 +412,7 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
     });
   });
 });
+
+jest.mock('@onekeyhq/kit/src/components/AppUpdate/updateDialogs', () => ({
+  openUpdateStore: (...args: unknown[]) => mockOpenUrlExternal(...args),
+}));

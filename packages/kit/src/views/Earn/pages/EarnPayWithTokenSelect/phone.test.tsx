@@ -264,6 +264,7 @@ jest.mock('@onekeyhq/components', () => {
     }),
     useMedia: () => ({ gtMd: false, md: true }),
     useSafeAreaInsets: () => ({ bottom: 0 }),
+    useTheme: () => new Proxy({}, { get: () => ({ val: '#777777' }) }),
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => () => undefined,
     useDeferredPromise: deferred.useDeferredPromise,
@@ -402,45 +403,75 @@ jest.mock(
     },
   }),
 );
+// Exercise the real Swap row adapter. Only the platform list and the
+// surrounding network column are replaced in this jsdom test.
+jest.mock('@onekeyfe/react-native-native-list', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    NativeList: ({
+      snapshot,
+      listEmpty,
+    }: {
+      snapshot: import('@onekeyfe/react-native-native-list').NativeListSnapshot;
+      listEmpty?: ReactNode;
+    }) => {
+      const rows = snapshot.rows.flatMap((row) => {
+        if (row.type !== 'identity') return [];
+        const menu = row.trailing?.find(
+          (item) => item.kind === 'icon' && item.actionKey === 'menu',
+        );
+        return [
+          React.createElement(
+            'div',
+            {
+              key: row.key,
+              'data-testid': `token-row-${row.title}`,
+              'data-contract': row.tertiary ?? '',
+              'data-search': String(Boolean(row.tertiary)),
+              'data-height': row.height,
+            },
+            row.subtitle,
+            menu?.kind === 'icon'
+              ? React.createElement('button', {
+                  'data-testid': 'token-menu',
+                  'data-disabled': String(Boolean(menu.disabled)),
+                })
+              : null,
+          ),
+        ];
+      });
+      return rows.length ? rows : listEmpty;
+    },
+  };
+});
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop',
   () => {
     const React = jest.requireActual<typeof import('react')>('react');
+    const { SwapTokenSelectorNativeList } = jest.requireActual<
+      typeof import('../../../Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorNativeList')
+    >(
+      '../../../Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorNativeList',
+    );
     return {
-      SwapTokenSelectorDesktop: ({
-        tokens,
-        renderToken,
-        tokenListEmptyComponent,
-        tokenSearchValue,
-        tokenSearchPlaceholder,
-        onTokenSearchChange,
-      }: {
-        tokens: unknown[];
-        renderToken: (info: { item: unknown; index: number }) => ReactNode;
-        tokenListEmptyComponent?: ReactNode;
-        tokenSearchValue: string;
-        tokenSearchPlaceholder: string;
-        onTokenSearchChange: (text: string) => void;
-      }) =>
+      SwapTokenSelectorDesktop: (
+        props: React.ComponentProps<
+          typeof import('../../../Swap/components/SwapTokenSelectorDesktop').SwapTokenSelectorDesktop
+        >,
+      ) =>
         React.createElement(
           'div',
           null,
           React.createElement('input', {
             'data-testid': 'picker-search',
-            placeholder: tokenSearchPlaceholder,
-            value: tokenSearchValue,
+            value: props.tokenSearchValue,
             onChange: (event: { target: { value: string } }) =>
-              onTokenSearchChange(event.target.value),
+              props.onTokenSearchChange(event.target.value),
           }),
-          tokens.length
-            ? tokens.map((item, index) =>
-                React.createElement(
-                  React.Fragment,
-                  { key: index },
-                  renderToken({ item, index }),
-                ),
-              )
-            : tokenListEmptyComponent,
+          React.createElement(SwapTokenSelectorNativeList, {
+            ...props,
+            desktop: true,
+          }),
         ),
     };
   },
@@ -701,7 +732,7 @@ describe('outside the phone design', () => {
     expect(screen.queryByTestId('earn-pay-with-search-empty')).toBeNull();
   });
 
-  it("keeps the desktop design's rows, search rows and empty state", async () => {
+  it('uses Swap desktop rows, search rows and empty state', async () => {
     mockIsDesktop = true;
     render(<EarnPayWithTokenSelectPage />);
     const eth = await screen.findByTestId('token-row-ETH');
@@ -709,10 +740,12 @@ describe('outside the phone design', () => {
       within(eth).getByTestId('token-menu').getAttribute('data-disabled'),
     ).toBe('true');
     expect(within(eth).queryByTestId('earn-pay-with-token-menu')).toBeNull();
-    expect(eth.getAttribute('data-pr')).toBe('');
+    expect(eth.getAttribute('data-height')).toBe('60');
     search('us');
     const usdt = await screen.findByTestId('token-row-USDT');
     expect(usdt.getAttribute('data-search')).toBe('true');
+    expect(usdt.getAttribute('data-height')).toBe('76');
+    expect(usdt.textContent).toContain('Tether USD');
     expect(usdt.getAttribute('data-contract')).not.toBe('');
     search(UNKNOWN_ADDRESS);
     expect((await screen.findByTestId('legacy-empty')).textContent).toBe(

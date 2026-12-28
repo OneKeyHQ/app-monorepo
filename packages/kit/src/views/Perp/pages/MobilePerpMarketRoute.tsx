@@ -2,7 +2,6 @@ import { useRef } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 
 import {
   GlassButtonCapsule,
@@ -10,10 +9,11 @@ import {
   Page,
   XStack,
   YStack,
+  useInPagePane,
   useIsOverlayPage,
-  useIsSplitDetailActive,
   useMedia,
   useSafeAreaInsets,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
@@ -32,39 +32,38 @@ const LazyMarketDetail = LazyLoadPage(loadPerpsMobileMarketPage);
 export function MobilePerpMarketRoute() {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const isSplitDetailActive = useIsSplitDetailActive();
+  const isChartPane = useInPagePane() === 'secondary';
   const isOverlayPage = useIsOverlayPage();
   const isFocused = useIsFocused();
   const media = useMedia();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
   const { top: safeAreaTop } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const isInPageHeaderTarget =
     platformEnv.isNativeIOS26Plus &&
-    !platformEnv.isNativeIOSPad &&
     !isTitleInLeftItem &&
     !isOverlayPage &&
-    !isSplitDetailActive;
-  const portraitHeaderGeometryRef = useRef<{
+    !isChartPane;
+  const headerGeometryRef = useRef<{
     width: number;
     top: number;
   } | null>(null);
   // Match Market detail: keep the header in the page during interactive pop,
-  // and retain portrait geometry while a fullscreen chart owns orientation.
+  // and retain portrait geometry while a fullscreen chart owns orientation. An
+  // iPad shows the page itself in both orientations.
   if (
     isInPageHeaderTarget &&
     isFocused &&
-    media.md &&
-    windowWidth <= windowHeight &&
+    (platformEnv.isNativeIOSPad || (media.md && windowWidth <= windowHeight)) &&
     safeAreaTop > 0
   ) {
-    portraitHeaderGeometryRef.current = {
+    headerGeometryRef.current = {
       width: windowWidth,
       top: safeAreaTop,
     };
   }
   const inPageHeaderGeometry = isInPageHeaderTarget
-    ? portraitHeaderGeometryRef.current
+    ? headerGeometryRef.current
     : null;
 
   return (

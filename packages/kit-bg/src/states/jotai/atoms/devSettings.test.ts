@@ -1,8 +1,8 @@
 import {
   devSettingsPersistAtom,
   firmwareUpdateDevSettingsPersistAtom,
+  getDevSettingsMarketChartEarlyRequestEnabled,
   getDevSettingsNewConfirmLayout,
-  getDevSettingsPerpsLiquidationMapEnabled,
   getDevSettingsSkipInsufficientBalanceCheck,
   getDevSettingsSwapGasAccountApproveSequenceEnabled,
   getGatedFirmwareUpdateDevSetting,
@@ -93,6 +93,33 @@ describe('getDevSettingsNewConfirmLayout', () => {
   });
 });
 
+describe('getDevSettingsMarketChartEarlyRequestEnabled', () => {
+  const disabled = { disableMarketChartEarlyRequest: true };
+
+  it.each([
+    ['is on by default', { enabled: false }, true],
+    [
+      'is on by default in developer mode',
+      { enabled: true, settings: {} },
+      true,
+    ],
+    [
+      'can be turned off in developer mode',
+      { enabled: true, settings: disabled },
+      false,
+    ],
+    [
+      'ignores the setting outside developer mode',
+      { enabled: false, settings: disabled },
+      true,
+    ],
+  ])('%s', (_name, devSettings, isEnabled) => {
+    expect(getDevSettingsMarketChartEarlyRequestEnabled(devSettings)).toBe(
+      isEnabled,
+    );
+  });
+});
+
 describe('getDevSettingsSkipInsufficientBalanceCheck', () => {
   const settings = {
     alwaysSignOnlySendTx: true,
@@ -157,36 +184,6 @@ describe('getDevSettingsSwapGasAccountApproveSequenceEnabled (OK-68612)', () => 
       getDevSettingsSwapGasAccountApproveSequenceEnabled({
         enabled: false,
         settings: { disableSwapGasAccountApproveSequence: false },
-      }),
-    ).toBe(false);
-  });
-});
-
-describe('getDevSettingsPerpsLiquidationMapEnabled (OK-67764)', () => {
-  it('is off by default, also in developer mode', () => {
-    expect(getDevSettingsPerpsLiquidationMapEnabled({ enabled: true })).toBe(
-      false,
-    );
-    expect(
-      getDevSettingsPerpsLiquidationMapEnabled({ enabled: true, settings: {} }),
-    ).toBe(false);
-  });
-
-  it('is on once its switch is turned on in developer mode', () => {
-    expect(
-      getDevSettingsPerpsLiquidationMapEnabled({
-        enabled: true,
-        settings: { enablePerpsLiquidationMap: true },
-      }),
-    ).toBe(true);
-  });
-
-  it('is never on outside developer mode', () => {
-    // The switch keeps its value while developer mode is off.
-    expect(
-      getDevSettingsPerpsLiquidationMapEnabled({
-        enabled: false,
-        settings: { enablePerpsLiquidationMap: true },
       }),
     ).toBe(false);
   });

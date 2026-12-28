@@ -78,7 +78,8 @@ const SwapToAnotherAddressPage = () => {
 
   const [, setRecipientAddressSetting] = useSwapRecipientAddressSetting();
   const [, setSwapToAddress] = useSwapToAnotherAccountAddressAtom();
-  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
+  const [, setRecipientEnabled, resetRecipient] =
+    useSwapToAnotherAccountSwitch();
   const [selectedQuote] = useSwapQuoteCurrentSelectAtom();
   const [, setSwapManualSelectQuote] = useSwapManualSelectQuoteProvidersAtom();
   const intl = useIntl();
@@ -178,11 +179,6 @@ const SwapToAnotherAddressPage = () => {
     ],
   );
 
-  const handleOnCancel = useCallback(() => {
-    setRecipientEnabled(false);
-    setSwapToAddress((v) => ({ ...v, address: undefined }));
-  }, [setSwapToAddress, setRecipientEnabled]);
-
   return editorAccountInfo && networkId ? (
     <Page scrollEnabled>
       <Page.Header
@@ -240,7 +236,7 @@ const SwapToAnotherAddressPage = () => {
         onCancelText={intl.formatMessage({
           id: ETranslations.swap_account_to_address_edit_button,
         })}
-        onCancel={handleOnCancel}
+        onCancel={resetRecipient}
       />
     </Page>
   ) : null;

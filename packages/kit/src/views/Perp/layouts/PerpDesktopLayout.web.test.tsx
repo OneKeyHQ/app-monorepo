@@ -143,7 +143,9 @@ jest.mock('../components/MarketDetail/PerpMarketWorkspacePanel', () => ({
   },
 }));
 jest.mock('../components/OrderInfoPanel/PerpOrderInfoPanel', () => ({
-  PerpOrderInfoPanel: () => <div>Order info</div>,
+  PerpOrderInfoPanel: ({ isVisible }: { isVisible: boolean }) => (
+    <div data-visible={isVisible}>Order info</div>
+  ),
 }));
 jest.mock('../components/PerpNetworkAlert', () => ({
   PerpNetworkAlert: () => null,
@@ -295,8 +297,10 @@ describe('PerpDesktopLayout web chart split', () => {
     ).toHaveBeenLastCalledWith([620, 448]);
   });
 
-  it('keeps the TradingView workspace mounted when fullscreen changes', () => {
+  it('keeps the workspace mounted and updates order panel visibility in fullscreen', () => {
     const view = render(<PerpDesktopLayout />);
+    const panel = view.getByText('Order info');
+    expect(panel.dataset.visible).toBe('true');
 
     expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
     expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
@@ -304,6 +308,10 @@ describe('PerpDesktopLayout web chart split', () => {
     mockLayoutState = { ...mockLayoutState, chartExpanded: true };
     view.rerender(<PerpDesktopLayout />);
 
+    expect(panel.dataset.visible).toBe('false');
+    mockLayoutState = { ...mockLayoutState, chartExpanded: false };
+    view.rerender(<PerpDesktopLayout />);
+    expect(panel.dataset.visible).toBe('true');
     expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
     expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
   });

@@ -11,6 +11,7 @@ import {
   clampTradingViewNativePanOffset,
   clampTradingViewNativeZoomScale,
   getTradingViewNativeCandleX,
+  getTradingViewNativeDrawnZoomScale,
 } from './chartViewport';
 
 import type { ITradingViewNativeChartRuntimeViewport } from './chartRuntime';
@@ -115,7 +116,7 @@ export function getTradingViewNativeSyncedViewport({
   const pointCount = points.length;
   if (!pointCount || !(chartWidth > 0)) return null;
   const timeline = { candleIntervalSeconds, candleTimeMode, points };
-  const zoomScale = clampTradingViewNativeZoomScale(viewport.zoomScale);
+  const zoomScale = getTradingViewNativeDrawnZoomScale(viewport.zoomScale);
   const candleStep = TRADING_VIEW_NATIVE_CANDLE_STEP * zoomScale;
   const plotLeft = TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING;
   const plotRight = plotLeft + chartWidth;

@@ -8,6 +8,7 @@ let mockStock: {
   stockId?: string;
   stockDetail?: { marketStatus?: { isOpen: boolean } };
   isStockDetailError?: boolean;
+  isMarketStatusFresh?: boolean;
 };
 
 const useStockPriceSource = () => useStockPriceSourceState(mockStock);
@@ -45,6 +46,34 @@ describe('useStockPriceSourceState', () => {
     mockStock.stockDetail = { marketStatus: { isOpen: true } };
     const { result } = renderHook(() => useStockPriceSource());
     expect(result.current.isPriceSourceReady).toBe(true);
+    expect(result.current.priceMode).toBe('share');
+  });
+
+  it('follows the fresh status when a cached one is outdated, then locks it', () => {
+    mockStock.stockDetail = { marketStatus: { isOpen: true } };
+    mockStock.isMarketStatusFresh = false;
+    const { result, rerender } = renderHook(() => useStockPriceSource());
+    expect(result.current.priceMode).toBe('share');
+
+    mockStock.stockDetail = { marketStatus: { isOpen: false } };
+    mockStock.isMarketStatusFresh = true;
+    rerender();
+    expect(result.current.priceMode).toBe('token');
+
+    mockStock.stockDetail = { marketStatus: { isOpen: true } };
+    rerender();
+    expect(result.current.priceMode).toBe('token');
+  });
+
+  it('keeps a manual choice made on a cached status', () => {
+    mockStock.stockDetail = { marketStatus: { isOpen: true } };
+    mockStock.isMarketStatusFresh = false;
+    const { result, rerender } = renderHook(() => useStockPriceSource());
+    act(() => result.current.handlePriceModeChange('share'));
+
+    mockStock.stockDetail = { marketStatus: { isOpen: false } };
+    mockStock.isMarketStatusFresh = true;
+    rerender();
     expect(result.current.priceMode).toBe('share');
   });
 

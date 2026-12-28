@@ -228,6 +228,19 @@ export function clampTradingViewNativeZoomScale(scale: number) {
   );
 }
 
+/**
+ * The scale candles are drawn at. Beside a rail that is less than the smallest
+ * zoom, so the plot still shows the candles it shows without one.
+ */
+export function getTradingViewNativeDrawnZoomScale(scale: number) {
+  'worklet';
+
+  return Math.min(
+    Math.max(scale, TRADING_VIEW_NATIVE_MIN_ZOOM_SCALE / 10),
+    TRADING_VIEW_NATIVE_MAX_ZOOM_SCALE,
+  );
+}
+
 export function getTradingViewNativeRelativePinchScale({
   baselineScale,
   gestureScale,
@@ -305,7 +318,7 @@ export function getTradingViewNativePanOffsetBounds({
   }
 
   const resolvedCandleGap = candleGap ?? TRADING_VIEW_NATIVE_CANDLE_GAP;
-  const scale = clampTradingViewNativeZoomScale(zoomScale);
+  const scale = getTradingViewNativeDrawnZoomScale(zoomScale);
   const candleStep =
     (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + resolvedCandleGap) * scale;
   const rightOffsetWidth = getTradingViewNativeRightOffsetWidth({
@@ -590,7 +603,7 @@ function getTradingViewNativeLastCandlePosition({
 }) {
   'worklet';
 
-  const clampedZoomScale = clampTradingViewNativeZoomScale(zoomScale);
+  const clampedZoomScale = getTradingViewNativeDrawnZoomScale(zoomScale);
   const clampedOffset = clampTradingViewNativePanOffset({
     candleGap,
     chartWidth,
@@ -746,7 +759,7 @@ export function getTradingViewNativeCandleX({
     return priceAxisX;
   }
 
-  const clampedZoomScale = clampTradingViewNativeZoomScale(zoomScale);
+  const clampedZoomScale = getTradingViewNativeDrawnZoomScale(zoomScale);
   const clampedIndex = Math.min(Math.max(Math.floor(index), 0), pointCount - 1);
   const distanceFromNewest = pointCount - clampedIndex - 1;
   const candleStep = TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + resolvedCandleGap;
@@ -801,7 +814,7 @@ export function getTradingViewNativePointIndexAtX({
     return null;
   }
 
-  const clampedZoomScale = clampTradingViewNativeZoomScale(zoomScale);
+  const clampedZoomScale = getTradingViewNativeDrawnZoomScale(zoomScale);
   const candleStep =
     (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + resolvedCandleGap) *
     clampedZoomScale;

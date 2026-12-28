@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import {
   ThemeableStack,
@@ -9,6 +9,7 @@ import {
   withStaticProperties,
 } from '@onekeyhq/components/src/shared/tamagui';
 import type { GetProps } from '@onekeyhq/components/src/shared/tamagui';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ANIMATE_ONLY_TRANSFORM } from '../../utils/animationConstants';
 
@@ -49,8 +50,26 @@ function isNumber(value: any): value is number {
   return typeof value === 'number';
 }
 
+const DEFAULT_MAX = 100;
+
 function isValidMaxNumber(max: any): max is number {
-  return isNumber(max) && !Number.isNaN(max) && max > 0;
+  return isNumber(max) && Number.isFinite(max) && max > 0;
+}
+
+export function getProgressIndicatorTranslateX(
+  value: number | null,
+  max: number,
+): `${number}%` {
+  const safeMax = isValidMaxNumber(max) ? max : DEFAULT_MAX;
+  const clampedValue =
+    value === null || !Number.isFinite(value)
+      ? 0
+      : Math.max(0, Math.min(safeMax, value));
+  const remainingPct = Number(
+    (((safeMax - clampedValue) / safeMax) * 100).toFixed(4),
+  );
+  const offsetPct = remainingPct <= 0 ? 0 : -remainingPct;
+  return `${offsetPct}%`;
 }
 
 function isValidValueNumber(value: any, max: number): value is number {
@@ -88,9 +107,36 @@ const ProgressIndicator = ProgressIndicatorFrame.styleable<
   ) => {
     const { __scopeProgress, transition, ...indicatorProps } = props;
     const context = useProgressContext(INDICATOR_NAME, __scopeProgress);
-    const pct = context.max - (context.value ?? 0);
+    const translateX = getProgressIndicatorTranslateX(
+      context.value,
+      context.max,
+    );
+    const webTransform = useMemo(() => [{ translateX }], [translateX]);
+
+    // On Web, percentage translateX resolves against the indicator's own
+    // unscaled CSS layout box (width: 100%), avoiding getBoundingClientRect()
+    // double-scaling during modal scale-in animations and 10-frame resize lag.
+    if (!platformEnv.isNative) {
+      return (
+        <ProgressIndicatorFrame
+          data-state={getProgressState(context.value, context.max)}
+          data-value={context.value ?? undefined}
+          data-max={context.max}
+          transform={webTransform}
+          width="100%"
+          {...(!props.unstyled && {
+            animateOnly: ANIMATE_ONLY_TRANSFORM,
+          })}
+          {...indicatorProps}
+          ref={forwardedRef}
+          transition={transition}
+        />
+      );
+    }
+
+    const remainingRatio = (context.max - (context.value ?? 0)) / context.max;
     // default somewhat far off
-    const x = -(context.width === 0 ? 300 : context.width) * (pct / 100);
+    const x = -(context.width === 0 ? 300 : context.width) * remainingRatio;
 
     return (
       <ProgressIndicatorFrame
@@ -111,8 +157,6 @@ const ProgressIndicator = ProgressIndicatorFrame.styleable<
     );
   },
 );
-
-const DEFAULT_MAX = 100;
 
 type IProgressState = 'indeterminate' | 'complete' | 'loading';
 
@@ -182,6 +226,7 @@ const Progress = withStaticProperties(
         // eslint-disable-next-line @typescript-eslint/unbound-method
         getValueLabel = defaultGetValueLabel,
         size = '$true',
+        onLayout: onLayoutProp,
         ...IProgressProps
       } = props;
 
@@ -195,9 +240,9 @@ const Progress = withStaticProperties(
       const handleLayout = useCallback(
         (e: LayoutChangeEvent) => {
           setWidth(e.nativeEvent.layout.width);
-          IProgressProps.onLayout?.(e);
+          onLayoutProp?.(e);
         },
-        [IProgressProps],
+        [onLayoutProp],
       );
 
       return (
@@ -221,7 +266,7 @@ const Progress = withStaticProperties(
               size,
             })}
             {...IProgressProps}
-            onLayout={handleLayout}
+            onLayout={platformEnv.isNative ? handleLayout : onLayoutProp}
             ref={forwardedRef}
           />
         </ProgressProvider>

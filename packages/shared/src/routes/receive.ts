@@ -64,6 +64,9 @@ export type IReceiveStockTopUpParams = {
   payToken: ISwapToken;
   // What the buy is short of; the swap starts on it when given.
   fromAmount?: string;
+  // What the buy is for, when it is not the stock itself. The swap never
+  // starts from the same asset, or it would sell what is being bought.
+  buyToken?: ISwapToken;
 };
 
 export type IModalReceiveParamList = {

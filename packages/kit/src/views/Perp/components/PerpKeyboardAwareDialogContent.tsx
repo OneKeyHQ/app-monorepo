@@ -26,9 +26,18 @@ import {
 const PERP_DIALOG_TOP_SAFE_GAP = 16;
 const FALLBACK_DIALOG_CHROME_HEIGHT = 176;
 
-type IContentProps = { children: ReactNode; inPage?: boolean };
+type IContentProps = {
+  inPage?: boolean;
+  // The form omits its inline button while the keypad hosts the same action.
+  keypadAction?: ReactNode;
+  children: ReactNode | ((actionPinned: boolean) => ReactNode);
+};
 
-function NativeDialogContent({ children, inPage }: IContentProps) {
+function NativeDialogContent({
+  children,
+  inPage,
+  keypadAction,
+}: IContentProps) {
   const scroll = useRef<ScrollViewInstance>(null);
   const [keypad] = useState(() => createTradingKeypad(scroll));
   const activeId = useSyncExternalStore(
@@ -36,6 +45,7 @@ function NativeDialogContent({ children, inPage }: IContentProps) {
     keypad.getActiveId,
     keypad.getActiveId,
   );
+  const actionPinned = Boolean(activeId && keypadAction && !inPage);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [chromeHeight, setChromeHeight] = useState<number>();
@@ -93,21 +103,24 @@ function NativeDialogContent({ children, inPage }: IContentProps) {
             px={inPage ? '$4' : undefined}
             pb={activeId || inPage ? 0 : '$5'}
           >
-            {children}
+            {typeof children === 'function' ? children(actionPinned) : children}
           </YStack>
         </TradingKeypadContext.Provider>
       </ScrollView>
       <YStack flexShrink={0} mx={inPage ? 0 : '$-5'}>
-        <TradingFormKeypad keypad={keypad} inline />
+        <TradingFormKeypad
+          keypad={keypad}
+          inline
+          action={actionPinned ? keypadAction : undefined}
+        />
       </YStack>
     </YStack>
   );
 }
 
 export function PerpKeyboardAwareDialogContent(props: IContentProps) {
-  return platformEnv.isNative ? (
-    <NativeDialogContent {...props} />
-  ) : (
-    props.children
-  );
+  if (platformEnv.isNative) return <NativeDialogContent {...props} />;
+  return typeof props.children === 'function'
+    ? props.children(false)
+    : props.children;
 }

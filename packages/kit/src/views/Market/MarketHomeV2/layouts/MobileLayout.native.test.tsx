@@ -115,6 +115,10 @@ const mockNativeSelections = {
   stocks: '',
   topCoins: '',
 };
+const mockNativeActivityState: Record<
+  string,
+  { isTabActive?: boolean; isRouteFocused?: boolean }
+> = {};
 
 const mockSpotTabItems = [
   { categoryId: 'trending', tabName: 'Trending' },
@@ -134,7 +138,7 @@ const mockTabsLogic = {
   isTabSelectionInFlight: () => mockSelectionInFlight,
 };
 const mockTheme = Object.fromEntries(
-  ['bgApp', 'bgActive', 'text', 'textSubdued'].map((key) => [
+  ['bgApp', 'bgActive', 'text', 'textSubdued', 'borderActive'].map((key) => [
     key,
     { val: '#000000' },
   ]),
@@ -182,21 +186,28 @@ jest.mock('@onekeyhq/components', () => ({
     bold: 'Inter-Bold',
   },
   IconButton: () => null,
-  Tabs: { TabBar: () => null },
+  getFontSize: (size: string) => (size === '$headingSm' ? 14 : 16),
+  getTokenValue: (token: string) => Number(token.slice(1)) * 4,
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   YStack: ({
     children,
     pt,
     bg,
+    borderBottomWidth,
     onLayout,
   }: PropsWithChildren<{
     pt?: number;
     bg?: string;
+    borderBottomWidth?: string;
     onLayout?: (event: IMockLayoutEvent) => void;
   }>) => {
     if (onLayout) mockStickyHeaderLayout = onLayout;
     return (
-      <div data-padding-top={pt} data-background={bg}>
+      <div
+        data-padding-top={pt}
+        data-background={bg}
+        data-divider={borderBottomWidth}
+      >
         {children}
       </div>
     );
@@ -288,44 +299,66 @@ jest.mock('../components/MarketFilterBarSmall', () => ({
   MarketFilterBarSmall: () => null,
 }));
 jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
-  MobileMarketNativePerpsList: () => null,
+  MobileMarketNativePerpsList: ({ isTabActive }: { isTabActive?: boolean }) => {
+    mockNativeActivityState.perps = { isTabActive };
+    return null;
+  },
   MobileMarketNativeStockList: ({
     selectedCategoryId,
+    isTabActive,
   }: {
     selectedCategoryId: string;
+    isTabActive?: boolean;
   }) => {
     mockNativeSelections.stocks = selectedCategoryId;
+    mockNativeActivityState.stocks = { isTabActive };
     return null;
   },
   MobileMarketNativeTokenList: ({
     listContainerProps,
     selectedCategory,
+    isTabActive,
+    isRouteFocused,
   }: {
     listContainerProps: IMockListContainerProps;
     selectedCategory: string;
+    isTabActive?: boolean;
+    isRouteFocused?: boolean;
   }) => {
     if (selectedCategory === 'trending') {
       mockTrendingListContainerProps = listContainerProps;
     }
+    mockNativeActivityState[`spot:${selectedCategory}`] = {
+      isTabActive,
+      isRouteFocused,
+    };
     return null;
   },
   MobileMarketNativeTopCoinsList: ({
     selectedCategoryId,
+    isTabActive,
   }: {
     selectedCategoryId: string;
+    isTabActive?: boolean;
   }) => {
     mockNativeSelections.topCoins = selectedCategoryId;
+    mockNativeActivityState.topCoins = { isTabActive };
     return null;
   },
   MobileMarketNativeWatchlist: ({
     selectedFilter,
     listContainerProps,
+    isTabActive,
+    isRouteFocused,
   }: {
     selectedFilter: string;
     listContainerProps: IMockListContainerProps;
+    isTabActive?: boolean;
+    isRouteFocused?: boolean;
   }) => {
     mockWatchlistContainerProps = listContainerProps;
     mockNativeSelections.watchlist = selectedFilter;
+    mockNativeActivityState.watchlist = { isTabActive, isRouteFocused };
     return null;
   },
 }));
@@ -677,9 +710,19 @@ it('keeps Market tabs opaque when native scroll edge support is available', () =
   );
   expect(mockPagerProps?.topScrollEdgeEffect).toBeUndefined();
   expect(mockPagerProps?.externalTopOverlayTag).toBeUndefined();
-  expect(mockPagerProps?.nativeTabBar?.style?.backgroundColor).toBe(
-    mockTheme.bgApp.val,
-  );
+  expect(mockPagerProps?.nativeTabBar?.style).toMatchObject({
+    backgroundColor: 'transparent',
+    contentPaddingHorizontal: 12,
+    itemPaddingHorizontal: 8,
+    itemSpacing: 0,
+    fontSize: 14,
+    fontFamily: 'Inter-SemiBold',
+    indicatorHeight: 1.5,
+    indicatorBottom: 1,
+  });
+  expect(
+    container.querySelector('[data-background="$bgApp"][data-divider="$px"]'),
+  ).not.toBeNull();
   const backgrounds = Array.from(
     container.querySelectorAll('[data-background]'),
     (node) => node.getAttribute('data-background'),
@@ -959,4 +1002,53 @@ it('keeps Android empty Favorites scrollable without a header-sized blank area',
   });
   expect(mockWatchlistContainerProps?.emptyContentPaddingTop).toBe(16);
   expect(mockWatchlistContainerProps?.emptyScrollContentMinHeight).toBe(569);
+});
+
+it('forwards isTabActive only to the active pager tab and propagates isRouteFocused (OK-62112)', () => {
+  Object.keys(mockNativeActivityState).forEach((key) => {
+    delete mockNativeActivityState[key];
+  });
+  const view = render(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      isFocused
+    />,
+  );
+
+  // Favorites is the initial active tab; sibling mounted Trending tab is inactive.
+  expect(mockNativeActivityState.watchlist).toEqual({
+    isTabActive: true,
+    isRouteFocused: true,
+  });
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: false,
+    isRouteFocused: true,
+  });
+
+  // Switching to Trending via native tab press activates Trending and deactivates Favorites.
+  pressNativeTab('Trending');
+  expect(mockNativeActivityState.watchlist).toEqual({
+    isTabActive: false,
+    isRouteFocused: true,
+  });
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: true,
+    isRouteFocused: true,
+  });
+
+  // Leaving Market route sets isRouteFocused=false while keeping active tab state.
+  view.rerender(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      isFocused={false}
+    />,
+  );
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: true,
+    isRouteFocused: false,
+  });
 });

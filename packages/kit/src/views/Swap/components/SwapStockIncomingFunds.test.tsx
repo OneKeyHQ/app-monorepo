@@ -1,7 +1,17 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
 
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react';
+
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type {
   ISwapToken,
   ISwapTxHistory,
@@ -11,8 +21,12 @@ import {
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { useSwapStockIncomingFunds } from './SwapStockIncomingFunds';
+import {
+  SwapStockIncomingFunds,
+  useSwapStockIncomingFunds,
+} from './SwapStockIncomingFunds';
 
+const mockPushModal = jest.fn();
 let mockPendingList: ISwapTxHistory[] = [];
 let mockIsFocused = true;
 let mockWindowFocused = true;
@@ -23,7 +37,28 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     list.filter(Boolean),
   useInAppNotificationAtom: () => [{ swapHistoryPendingList: mockPendingList }],
 }));
-jest.mock('@onekeyhq/components', () => ({}));
+jest.mock('@onekeyhq/components', () => ({
+  XStack: ({
+    children,
+    onPress,
+  }: PropsWithChildren<{ onPress?: () => void }>) =>
+    onPress ? (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ) : (
+      <span>{children}</span>
+    ),
+  SizableText: ({ children }: PropsWithChildren) => <span>{children}</span>,
+  NumberSizeableText: ({ children }: PropsWithChildren) => (
+    <span>{children}</span>
+  ),
+  Icon: () => null,
+  Spinner: () => null,
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocusedWhenEnabled: () => mockIsFocused,
 }));
@@ -41,7 +76,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ pushModal: jest.fn() }),
+  default: () => ({ pushModal: mockPushModal }),
 }));
 
 const receiver = '0xreceiver';
@@ -94,6 +129,42 @@ function renderIncomingFunds() {
     useSwapStockIncomingFunds({ token: usdt, receiverAddress: receiver }),
   );
 }
+
+it('opens the latest swap from the incoming row while keeping the stock pill compact', () => {
+  const orders = [
+    createOrder('latest', PENDING),
+    createOrder('older', PENDING),
+  ];
+  const onOpen = jest.fn();
+  const props = {
+    token: usdt,
+    funds: {
+      phase: 'pending' as const,
+      orders,
+      totalAmount: '4',
+      arrivedKeys: [],
+    },
+    onOpen,
+  };
+  const { rerender } = render(<SwapStockIncomingFunds {...props} />);
+  expect(screen.getByRole('button').textContent).not.toContain(
+    ETranslations.perp_account_action_transfer_in,
+  );
+
+  rerender(<SwapStockIncomingFunds {...props} layout="row" />);
+  const row = screen.getByRole('button');
+  expect(row.textContent).toContain(
+    ETranslations.perp_account_action_transfer_in,
+  );
+  expect(row.textContent).toContain('4');
+  expect(row.textContent).toContain(ETranslations.swap_history_status_pending);
+  fireEvent.click(row);
+  expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.SwapModal, {
+    screen: EModalSwapRoutes.SwapHistoryDetail,
+    params: { txHistoryOrderId: 'latest', txHistoryList: orders },
+  });
+  expect(onOpen).toHaveBeenCalledTimes(1);
+});
 
 describe('useSwapStockIncomingFunds', () => {
   beforeEach(() => {

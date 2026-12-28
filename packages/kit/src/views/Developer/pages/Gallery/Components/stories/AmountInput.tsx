@@ -15,9 +15,9 @@ import {
 } from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import { NetworksFilterItem } from '@onekeyhq/kit/src/components/NetworksFilterItem';
 import { TokenListItem } from '@onekeyhq/kit/src/components/TokenListItem';
-import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 
 import { Layout } from './utils/Layout';
 
@@ -67,7 +67,7 @@ function AutoSizeAmountInputGalleryExample() {
         borderWidth={1}
         borderColor="$borderSubdued"
       >
-        <SendAutoSizeAmountInput
+        <AutoSizeAmountInput
           value={value}
           onChange={setValue}
           tokenSymbol={tokenSymbol}

@@ -9,6 +9,7 @@ import { get, isNil } from 'lodash';
 import { hashMessage } from '@onekeyhq/core/src/chains/evm/message';
 import { autoFixPersonalSignMessage } from '@onekeyhq/core/src/chains/evm/sdkEvm/signMessage';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
+import type { IUnsignedMessageEth } from '@onekeyhq/core/src/types';
 import {
   backgroundClass,
   permissionRequired,
@@ -30,7 +31,12 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { check } from '@onekeyhq/shared/src/utils/assertUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
+import {
+  typedDataToJson,
+  validateTypedSignMessageDataV3V4,
+} from '@onekeyhq/shared/src/utils/messageUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { IHyperLiquidTypedDataApproveAgent } from '@onekeyhq/shared/types/hyperliquid';
@@ -748,12 +754,14 @@ class ProviderApiEthereum extends ProviderApiBase {
     this.assertAccountAddress(account, signingAddress, normalizeSigningAddress);
 
     let parsedData = message;
-    try {
-      parsedData = typeof message === 'string' && JSON.parse(message);
-      // eslint-disable-next-line no-empty
-    } catch {}
+    if (typeof message === 'string') {
+      try {
+        parsedData = JSON.parse(message);
+        // eslint-disable-next-line no-empty
+      } catch {}
+    }
 
-    const { types, primaryType, domain } = parsedData;
+    const { types, primaryType, domain } = parsedData ?? {};
     let ethMessageType = EMessageTypesEth.TYPED_DATA_V1;
     if (typeof parsedData === 'object' && (types || primaryType || domain)) {
       ethMessageType = EMessageTypesEth.TYPED_DATA_V4;
@@ -762,19 +770,54 @@ class ProviderApiEthereum extends ProviderApiBase {
     // Convert to a JSON string
     let messageStr = message;
     if (typeof message === 'object') {
-      messageStr = JSON.stringify(message);
+      messageStr = typedDataToJson(message);
+    }
+
+    const unsignedMessage: IUnsignedMessageEth = {
+      type: ethMessageType,
+      message: messageStr,
+      // The address and the data come in either order. The checks read the
+      // later versions address first.
+      payload:
+        ethMessageType === EMessageTypesEth.TYPED_DATA_V4
+          ? [signingAddress, message]
+          : messages,
+    };
+    if (ethMessageType === EMessageTypesEth.TYPED_DATA_V4) {
+      await this._assertTypedDataForConnectedNetwork({
+        unsignedMessage,
+        networkId,
+      });
     }
 
     return this.backgroundApi.serviceDApp.openSignMessageModal({
       request,
-      unsignedMessage: {
-        type: ethMessageType,
-        message: messageStr,
-        payload: messages,
-      },
+      unsignedMessage,
       networkId: networkId ?? '',
       accountId: accountId ?? '',
     });
+  }
+
+  // EIP-712 typed data names the chain it is valid on, and the confirm page
+  // names the connected one. A request for another chain is refused here,
+  // before any confirm UI is shown; the confirm page runs the same check again
+  // on approval.
+  private async _assertTypedDataForConnectedNetwork({
+    unsignedMessage,
+    networkId,
+  }: {
+    unsignedMessage: IUnsignedMessageEth;
+    networkId: string | undefined;
+  }) {
+    try {
+      await validateTypedSignMessageDataV3V4(
+        unsignedMessage,
+        networkId ? networkUtils.getNetworkChainId({ networkId }) : undefined,
+        IMPL_EVM,
+      );
+    } catch (e) {
+      throw web3Errors.rpc.invalidParams((e as Error | undefined)?.message);
+    }
   }
 
   @providerApiMethod()
@@ -802,13 +845,18 @@ class ProviderApiEthereum extends ProviderApiBase {
     if (process.env.NODE_ENV !== 'production') {
       console.log('eth_signTypedData_v3', messages, request);
     }
+    const unsignedMessage: IUnsignedMessageEth = {
+      type: EMessageTypesEth.TYPED_DATA_V3,
+      message: typedDataToJson(messages[1]),
+      payload: messages,
+    };
+    await this._assertTypedDataForConnectedNetwork({
+      unsignedMessage,
+      networkId,
+    });
     return this.backgroundApi.serviceDApp.openSignMessageModal({
       request,
-      unsignedMessage: {
-        type: EMessageTypesEth.TYPED_DATA_V3,
-        message: messages[1],
-        payload: messages,
-      },
+      unsignedMessage,
       networkId: networkId ?? '',
       accountId: accountId ?? '',
     });
@@ -855,13 +903,18 @@ class ProviderApiEthereum extends ProviderApiBase {
     if (process.env.NODE_ENV !== 'production') {
       console.log('eth_signTypedData_v4', messages, request);
     }
+    const unsignedMessage: IUnsignedMessageEth = {
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message: typedDataToJson(messages[1]),
+      payload: messages,
+    };
+    await this._assertTypedDataForConnectedNetwork({
+      unsignedMessage,
+      networkId,
+    });
     const result = await this.backgroundApi.serviceDApp.openSignMessageModal({
       request,
-      unsignedMessage: {
-        type: EMessageTypesEth.TYPED_DATA_V4,
-        message: messages[1],
-        payload: messages,
-      },
+      unsignedMessage,
       networkId: networkId ?? '',
       accountId: accountId ?? '',
     });

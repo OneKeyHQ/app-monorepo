@@ -11,6 +11,7 @@ import type {
 import { parseTokenDetailPreviewParam } from '@onekeyhq/shared/src/utils/marketTokenPreviewRoute';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
+import { abandonMarketDetailChartOpen } from '../MarketDetailV2/utils/marketDetailChartOpenTiming';
 import { resolveMarketMobileDetailKind } from '../MarketDetailV2/utils/marketMobileDetailKind';
 
 export type IMarketDetailAnalyticsAsset = Pick<
@@ -175,6 +176,7 @@ export function useMarketDetailChartAnalytics() {
         toMode: IDexChartDisplayMode,
       ) => {
         if (fromMode === toMode) return;
+        abandonMarketDetailChartOpen();
         defaultLogger.dex.tradingView.dexChartDisplayModeSwitch({
           fromMode,
           toMode,
@@ -183,12 +185,14 @@ export function useMarketDetailChartAnalytics() {
       },
       onSimpleChartRangeSelect: (fromRange: string, toRange: string) => {
         if (fromRange === toRange) return;
+        abandonMarketDetailChartOpen();
         defaultLogger.dex.tradingView.dexSimpleChartRange({
           rangeSelect: toRange,
           detailKind,
         });
       },
       onNativeChartIntervalSelect: (interval: string) => {
+        abandonMarketDetailChartOpen();
         defaultLogger.dex.tradingView.dexNativeChartInterval({
           intervalSelect: interval,
           detailKind,
@@ -205,6 +209,7 @@ export function logMarketDetailChartModeSwitch({
   fromMode: IDexChartMode;
   detailKind: IDexDetailKind;
 }) {
+  abandonMarketDetailChartOpen();
   defaultLogger.dex.tradingView.dexChartModeSwitch({
     fromMode,
     toMode: fromMode === 'native' ? 'tradingView' : 'native',

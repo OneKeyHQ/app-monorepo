@@ -86,19 +86,15 @@ export const calcPercentBalance = ({
 };
 export function PercentageStageOnKeyboard({
   onSelectPercentageStage,
-  reserveSpaceUntilKeyboardShown,
   isAmountFocused = false,
 }: {
   onSelectPercentageStage?: (stage: number) => void;
-  /** Keep the footer height stable while an auto-focused input opens the keyboard. */
-  reserveSpaceUntilKeyboardShown?: boolean;
   isAmountFocused?: boolean;
 }) {
   const isKeyboardShown = useIsKeyboardShown();
   const [isAndroidKeyboardShown, setIsAndroidKeyboardShown] = useState(
     () => !!platformEnv.isNativeAndroid && Keyboard.isVisible(),
   );
-  const [hasKeyboardShown, setHasKeyboardShown] = useState(false);
 
   useEffect(() => {
     if (!platformEnv.isNativeAndroid) return;
@@ -116,24 +112,11 @@ export function PercentageStageOnKeyboard({
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, []);
 
-  const keyboardShown = platformEnv.isNativeAndroid
-    ? isAndroidKeyboardShown
-    : isKeyboardShown;
   const isShow = platformEnv.isNativeAndroid
-    ? keyboardShown && isAmountFocused
-    : keyboardShown;
+    ? isAndroidKeyboardShown && isAmountFocused
+    : isKeyboardShown;
 
-  useEffect(() => {
-    if (keyboardShown) {
-      setHasKeyboardShown(true);
-    }
-  }, [keyboardShown]);
-
-  const shouldReserveSpace =
-    platformEnv.isNative && reserveSpaceUntilKeyboardShown && !hasKeyboardShown;
-  const shouldRender = isShow || shouldReserveSpace;
-
-  return shouldRender ? (
+  return isShow ? (
     <XStack
       collapsable={platformEnv.isNativeAndroid ? false : undefined}
       transition="quick"
@@ -142,8 +125,6 @@ export function PercentageStageOnKeyboard({
       justifyContent="space-around"
       bg="$bgSubdued"
       h="$10"
-      opacity={isShow ? 1 : 0}
-      pointerEvents={isShow ? 'auto' : 'none'}
     >
       <PercentageStageRow
         onSelectPercentageStage={onSelectPercentageStage}

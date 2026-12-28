@@ -74,3 +74,9 @@ export function getTradingSideTextColor(
 ): '$green11' | '$red11' {
   return side === 'long' ? '$green11' : '$red11';
 }
+
+export function getFundingRateTextColor(
+  fundingRate: number,
+): '$green11' | '$red11' {
+  return fundingRate >= 0 ? '$green11' : '$red11';
+}

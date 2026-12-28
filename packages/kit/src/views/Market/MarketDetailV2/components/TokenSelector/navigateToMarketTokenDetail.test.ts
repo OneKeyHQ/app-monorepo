@@ -60,6 +60,7 @@ const tokenDetailActions = {
 >[1]['tokenDetailActions'];
 
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   Toast: {
     error: (...args: unknown[]) => {
       mockToastError(...args);
@@ -295,9 +296,15 @@ describe('navigateToMarketTokenDetail', () => {
       jest.runAllTimers();
       expect(beforeNavigate).toHaveBeenCalledTimes(1);
       expect(mockFetchAssetDetail).not.toHaveBeenCalled();
-      expect(changeActiveTokenMock).toHaveBeenCalledWith(
-        expect.objectContaining({ networkId: 'evm--1', tokenAddress: '' }),
-      );
+      if (isNativePlatform) {
+        // Only the preview: an answer to a request from here would clear it.
+        expect(prepareTokenDetailPreviewMock).toHaveBeenCalledWith(preview);
+        expect(changeActiveTokenMock).not.toHaveBeenCalled();
+      } else {
+        expect(changeActiveTokenMock).toHaveBeenCalledWith(
+          expect.objectContaining({ networkId: 'evm--1', tokenAddress: '' }),
+        );
+      }
       expect(navigateMock).toHaveBeenCalledWith('main', {
         screen: 'Market',
         params: {

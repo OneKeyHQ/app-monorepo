@@ -66,6 +66,7 @@ export async function sendUSDaiContinuation({
   amount,
   token,
   spender,
+  protocolLogoURI,
   fundingTxId,
   navigationToTxConfirm,
   isCurrent,
@@ -76,6 +77,7 @@ export async function sendUSDaiContinuation({
   amount: string;
   token: { address: string; symbol: string; name: string; decimals: number };
   spender?: string;
+  protocolLogoURI?: string;
   fundingTxId: string;
   navigationToTxConfirm: INavigate;
   isCurrent: () => boolean;
@@ -133,6 +135,7 @@ export async function sendUSDaiContinuation({
         stakingInfo: {
           label: EEarnLabels.Stake,
           protocol: earnUtils.getEarnProviderName({ providerName: 'usdai' }),
+          protocolLogoURI,
           tags: [],
           send: { amount, token: { ...token, isNative: false } },
         },

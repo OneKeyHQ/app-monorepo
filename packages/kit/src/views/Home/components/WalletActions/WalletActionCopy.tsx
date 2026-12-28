@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
-import { ActionList, runAfterActionListClose } from '@onekeyhq/components';
+import { runAfterActionListClose } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -21,6 +21,8 @@ import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { useAllNetworkCopyAddressHandler } from '../../../WalletAddress/hooks/useAllNetworkCopyAddressHandler';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionCopy({ onClose }: { onClose: () => void }) {
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -168,7 +170,7 @@ export function WalletActionCopy({ onClose }: { onClose: () => void }) {
   ]);
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-copy"
       icon="Copy3Outline"
       label={intl.formatMessage({ id: ETranslations.global_copy_address })}

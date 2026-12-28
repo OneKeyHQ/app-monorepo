@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 
+import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
@@ -66,6 +67,28 @@ function buildOrder(
   };
 }
 
+async function loadSnapshot(lastState: unknown) {
+  const store = createIsolatedStore();
+  const order = buildOrder('legacy');
+  const payloadJson = JSON.stringify({ ...order, lastState });
+  await store.upsertMany([
+    {
+      id: order.id,
+      networkId: order.networkId,
+      userAddressLower: order.userAddress.toLowerCase(),
+      createdAt: order.createdAt,
+      updatedAt: order.createdAt,
+      payloadJson,
+    },
+  ]);
+  return {
+    entity: new SimpleDbEntitySwapTwapOrders(store),
+    store,
+    order,
+    payloadJson,
+  };
+}
+
 describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
   it.each([
     ['open', 'pending'],
@@ -76,22 +99,10 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
   ])(
     'reads a legacy %s parent without changing part statuses',
     async (status, expected) => {
-      const store = createIsolatedStore();
-      const entity = new SimpleDbEntitySwapTwapOrders(store);
-      const order = buildOrder('legacy');
-      await store.upsertMany([
-        {
-          id: order.id,
-          networkId: order.networkId,
-          userAddressLower: order.userAddress.toLowerCase(),
-          createdAt: order.createdAt,
-          updatedAt: order.createdAt,
-          payloadJson: JSON.stringify({
-            ...order,
-            lastState: { status, parts: [{ status: 'open' }] },
-          }),
-        },
-      ]);
+      const { entity, order } = await loadSnapshot({
+        status,
+        parts: [{ status: 'open' }],
+      });
 
       expect((await entity.getOrder(order.id))?.lastState).toEqual({
         status: expected,
@@ -99,6 +110,65 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
       });
     },
   );
+
+  it('reads legacy and current part statuses offline without rewriting the cache', async () => {
+    const parts = [
+      'filled',
+      'skipped',
+      'cancelled',
+      'success',
+      'expired',
+      'canceled',
+      'pending',
+      'open',
+    ].map((status, i) => ({ index: i + 1, status }));
+    const { entity, store, order, payloadJson } = await loadSnapshot({
+      status: 'open',
+      totalSellAmount: '80',
+      executedSellAmount: '20',
+      numberOfParts: parts.length,
+      parts,
+    });
+    const [cached] = await entity.getOrders({ userAddress: order.userAddress });
+    const state = cached.lastState;
+    expect(state?.parts).toEqual([
+      { index: 1, status: 'success' },
+      { index: 2, status: 'expired' },
+      { index: 3, status: 'canceled' },
+      ...parts.slice(3),
+    ]);
+    expect(state && getSwapTwapOrderProgress(state)).toMatchObject({
+      skippedParts: 2,
+      remainingParts: 2,
+      unsoldSellAmount: '60',
+    });
+    expect(await entity.getOrder(order.id)).toEqual(cached);
+    expect((await store.getById(order.id))?.payloadJson).toBe(payloadJson);
+  });
+
+  it.each([
+    [undefined, []],
+    ['corrupt', []],
+    [[null, {}, 42, { status: 'skipped' }], [{ status: 'expired' }]],
+  ])('keeps the order when cached parts are %j', async (parts, expected) => {
+    const { entity, order } = await loadSnapshot({ status: 'open', parts });
+    expect(await entity.getOrder(order.id)).toMatchObject({
+      id: order.id,
+      lastState: { status: 'pending', parts: expected },
+    });
+  });
+
+  it('does not overwrite a concurrent cancellation while importing an unseen order', async () => {
+    const store = createIsolatedStore();
+    const first = new SimpleDbEntitySwapTwapOrders(store);
+    const second = new SimpleDbEntitySwapTwapOrders(store);
+    const order = buildOrder('concurrent');
+    await first.upsertOrder(order);
+    const cancelTxId = `0x${'12'.repeat(32)}`;
+    await first.patchOrder(order.id, { cancelTxId });
+    await second.upsertOrder(order, { onlyIfMissing: true });
+    expect((await second.getOrder(order.id))?.cancelTxId).toBe(cancelTxId);
+  });
 
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {
     const entity = createIsolatedEntity();
@@ -177,5 +247,99 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     ).toContain('order-draft');
     await entity.deleteOrder('order-draft');
     expect(await entity.getOrder('order-draft')).toBeUndefined();
+  });
+
+  it('sanitizes untrusted image URLs on legacy reads and new writes', async () => {
+    const trustedLogo = 'https://uni.onekey-asset.com/static/usdc.png';
+    const trustedChainLogo = 'https://onekey-asset.com/static/eth.png';
+    const untrustedLogo = 'https://evil.example/tracker.png';
+
+    const store = createIsolatedStore();
+    const legacyOrder = buildOrder('legacy-images', {
+      fromToken: {
+        ...buildOrder('legacy-images').fromToken,
+        logoURI: untrustedLogo,
+        networkLogoURI: trustedChainLogo,
+      },
+      toToken: {
+        ...buildOrder('legacy-images').toToken,
+        logoURI: trustedLogo,
+        networkLogoURI: untrustedLogo,
+      },
+      providerLogo: untrustedLogo,
+      lastState: {
+        singleOrderHash: '0x11',
+        active: true,
+        status: ESwapTwapOrderStatus.OPEN,
+        numberOfParts: 6,
+        timeBetweenParts: 3600,
+        filledParts: 0,
+        totalSellAmount: '120000000000',
+        executedSellAmount: '0',
+        executedBuyAmount: '0',
+        partSellAmount: '20000000000',
+        minPartLimit: '17000000',
+        t0: 1_700_000_000,
+        endTime: 1_700_021_600,
+        sellToken: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+        buyToken: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599',
+        receiver: '0xAbCdEf0000000000000000000000000000000001',
+        fromTokenInfo: {
+          networkId: 'evm--1',
+          symbol: 'USDC',
+          logoURI: untrustedLogo,
+        },
+        toTokenInfo: {
+          networkId: 'evm--1',
+          symbol: 'WBTC',
+          logoURI: trustedLogo,
+        },
+        parts: [],
+      },
+    });
+    await store.upsertMany([
+      {
+        id: legacyOrder.id,
+        networkId: legacyOrder.networkId,
+        userAddressLower: legacyOrder.userAddress.toLowerCase(),
+        createdAt: legacyOrder.createdAt,
+        updatedAt: legacyOrder.createdAt,
+        payloadJson: JSON.stringify(legacyOrder),
+      },
+    ]);
+
+    const entity = new SimpleDbEntitySwapTwapOrders(store);
+    const single = await entity.getOrder(legacyOrder.id);
+    const [listed] = await entity.getOrders({
+      userAddress: legacyOrder.userAddress,
+    });
+    for (const order of [single, listed]) {
+      expect(order?.fromToken.logoURI).toBeUndefined();
+      expect(order?.fromToken.networkLogoURI).toBe(trustedChainLogo);
+      expect(order?.toToken.logoURI).toBe(trustedLogo);
+      expect(order?.toToken.networkLogoURI).toBeUndefined();
+      expect(order?.providerLogo).toBeUndefined();
+      expect(order?.lastState?.fromTokenInfo?.logoURI).toBeUndefined();
+      expect(order?.lastState?.toTokenInfo?.logoURI).toBe(trustedLogo);
+    }
+
+    const written = buildOrder('written-images', {
+      providerLogo: untrustedLogo,
+      fromToken: {
+        ...buildOrder('written-images').fromToken,
+        logoURI: untrustedLogo,
+      },
+    });
+    await entity.upsertOrder(written);
+    const persisted = await store.getById(written.id);
+    expect(persisted?.payloadJson).not.toContain('evil.example');
+
+    const patched = await entity.patchOrder(written.id, {
+      providerLogo: untrustedLogo,
+    });
+    expect(patched?.providerLogo).toBeUndefined();
+    expect((await store.getById(written.id))?.payloadJson).not.toContain(
+      'evil.example',
+    );
   });
 });

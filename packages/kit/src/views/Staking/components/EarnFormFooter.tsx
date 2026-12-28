@@ -3,13 +3,17 @@ import { createContext, useContext, useRef, useState } from 'react';
 
 import {
   Button,
+  ButtonPressHapticProvider,
   HeightTransition,
+  ImpactFeedbackStyle,
   Page,
   Stack,
   XStack,
   YStack,
 } from '@onekeyhq/components';
 import type { IButtonProps, IXStackProps } from '@onekeyhq/components';
+import { AmountKeypadCover } from '@onekeyhq/kit/src/components/AmountKeypad';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnWaysRow } from '../../Earn/components/EarnWaysRow';
 import { EarnGuideFooterSlotContext } from '../../Earn/components/phoneGuide/earnGuideFooterSlot';
@@ -19,24 +23,12 @@ import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/
 import { EarnFooterFade } from './EarnFooterFade';
 import { EARN_BUTTON_LOOK_TRANSITION } from './UniversalStake/EarnFormSummary';
 
-import type { GestureResponderEvent } from 'react-native';
-
 /**
  * A number reserves the side column's width in the modal footer.
  */
 export const EarnFormActionPlacementContext = createContext<
   'footer' | 'inline' | 'fixed' | number
 >('footer');
-
-// The page's body hands its form the touches that land anywhere on it, the
-// empty room under the form included, so a form whose in-app keypad comes up
-// only for the amount puts it away on a touch off the amount (OK-69465)
-export type IEarnFormPageTouchTarget = {
-  current: ((event: GestureResponderEvent) => void) | undefined;
-};
-export const EarnFormPageTouchContext = createContext<
-  IEarnFormPageTouchTarget | undefined
->(undefined);
 
 export function useIsEarnActionInline(isInModalContext: boolean) {
   const placement = useContext(EarnFormActionPlacementContext);
@@ -53,6 +45,16 @@ export const EARN_HALF_BUTTON: IButtonProps = {
   size: 'large',
   flexGrow: 1,
   flexBasis: 0,
+};
+// The details page keeps its footer's own button size, large only on a
+// narrow screen: the second button beside it takes the same. A Button reads
+// its size from a media query too, as the page footer's own buttons do
+type IMediaSizedButtonProps = IButtonProps & {
+  $md?: IButtonProps['$md'] & Pick<IButtonProps, 'size'>;
+};
+const PAGE_SECOND_BUTTON: IMediaSizedButtonProps = {
+  size: 'medium',
+  $md: { size: 'large' },
 };
 
 // The guide's pointer at the wide window's button: the card stands 12 px
@@ -104,8 +106,9 @@ function FooterPath({
  * An Earn form's button, as Swap's: one large button the form's full width,
  * with the steps it runs above it whenever it names more than one. On a page
  * (the details page) and in a wide window it ends the form; elsewhere in a
- * modal it is the modal's footer, over the amount stages a phone keyboard
- * shows
+ * modal it is the modal's footer. On native the footer stays at the page's
+ * bottom and the in-app keypad, or the system keyboard, comes up over it
+ * (OK-70031)
  */
 export function EarnFormFooter({
   isInModalContext,
@@ -114,9 +117,9 @@ export function EarnFormFooter({
   confirmText,
   confirmButtonProps,
   secondaryAction,
-  keyboardStage,
   extraContent,
-  keypadZone,
+  keypad,
+  keypadRaised = false,
 }: {
   isInModalContext: boolean;
   progress?: ReactNode;
@@ -130,12 +133,11 @@ export function EarnFormFooter({
     disabled?: boolean;
     loading?: boolean;
   };
-  keyboardStage?: ReactNode;
   extraContent?: ReactNode;
-  // The in-app keypad's zone (Send's), given the button: in the modal's
-  // footer the button then shares one slot with the quick amounts, over
-  // the keys
-  keypadZone?: (action: ReactNode) => ReactNode;
+  // The in-app keypad (EarnAmountKeypad) that types the amount in place of
+  // the system keyboard, up while it's being typed
+  keypad?: ReactNode;
+  keypadRaised?: boolean;
 }) {
   const isInline = useIsEarnActionInline(isInModalContext);
   const placement = useContext(EarnFormActionPlacementContext);
@@ -185,7 +187,9 @@ export function EarnFormFooter({
         <Page.FooterActions
           p={0}
           onConfirmText={confirmText}
-          cancelButton={renderSecondary()}
+          cancelButton={renderSecondary(
+            isInModalContext ? undefined : PAGE_SECOND_BUTTON,
+          )}
           buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
             ...buttonProps,
@@ -199,51 +203,56 @@ export function EarnFormFooter({
   // The button 12 px over the window's edge (D200, D400: at 578 of 640)
   const footerPaddingBottom =
     isWide || placement === 'fixed' ? '$3' : undefined;
+  const action = (
+    <Page.FooterActions
+      pb={footerPaddingBottom}
+      onConfirmText={confirmText}
+      cancelButton={renderSecondary(isWide ? { minHeight: 50 } : undefined)}
+      buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
+      confirmButtonProps={{
+        ...buttonProps,
+        size: 'large',
+        ...(isWide ? { minHeight: 50 } : undefined),
+      }}
+    />
+  );
+  const content = (
+    <YStack bg="$bgApp">
+      {guideSlot?.card && !isWide ? (
+        <YStack px="$5" pt="$3">
+          <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
+        </YStack>
+      ) : null}
+      {guideSlot?.ways ? (
+        <EarnWaysRow ways={guideSlot.ways} px="$5" pt="$3" />
+      ) : null}
+      {extraContent}
+      <FooterPath progress={progress} animate={animateProgress}>
+        {(path) => (
+          <Stack px="$5" pt="$5">
+            <Stack px={PATH_INSET}>{path}</Stack>
+          </Stack>
+        )}
+      </FooterPath>
+      {keypad ? (
+        // With the keypad's keys ticking, the button answers a press as well
+        <ButtonPressHapticProvider value={ImpactFeedbackStyle.Light}>
+          {action}
+        </ButtonPressHapticProvider>
+      ) : (
+        action
+      )}
+    </YStack>
+  );
   const actions = (
     <EarnFooterFade>
-      <YStack bg="$bgApp">
-        {guideSlot?.card && !isWide ? (
-          <YStack px="$5" pt="$3">
-            <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
-          </YStack>
-        ) : null}
-        {guideSlot?.ways ? (
-          <EarnWaysRow ways={guideSlot.ways} px="$5" pt="$3" />
-        ) : null}
-        {extraContent}
-        <FooterPath progress={progress} animate={animateProgress}>
-          {(path) => (
-            <Stack px="$5" pt="$5">
-              <Stack px={PATH_INSET}>{path}</Stack>
-            </Stack>
-          )}
-        </FooterPath>
-        {keypadZone ? (
-          keypadZone(
-            <Page.FooterActions
-              onConfirmText={confirmText}
-              cancelButton={renderSecondary()}
-              buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-              confirmButtonProps={{ ...buttonProps, size: 'large' }}
-            />,
-          )
-        ) : (
-          <Page.FooterActions
-            pb={footerPaddingBottom}
-            onConfirmText={confirmText}
-            cancelButton={renderSecondary(
-              isWide ? { minHeight: 50 } : undefined,
-            )}
-            buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-            confirmButtonProps={{
-              ...buttonProps,
-              size: 'large',
-              ...(isWide ? { minHeight: 50 } : undefined),
-            }}
-          />
-        )}
-      </YStack>
-      {keyboardStage}
+      {keypad ? (
+        <AmountKeypadCover raised={keypadRaised} keypad={keypad}>
+          {content}
+        </AmountKeypadCover>
+      ) : (
+        content
+      )}
     </EarnFooterFade>
   );
   let footer = actions;
@@ -275,9 +284,12 @@ export function EarnFormFooter({
     );
   }
   return (
-    // The keypad never raises the system keyboard, yet iOS reports one for
-    // a focused field the page has typed into; it must not lift the footer
-    <Page.Footer disableKeyboardAnimation={Boolean(keypadZone)}>
+    <Page.Footer
+      // The keypad never raises the system keyboard, yet iOS reports one for
+      // a focused field the page has typed into; it must not move the footer
+      disableKeyboardAnimation={Boolean(keypad)}
+      coveredByKeyboard={Boolean(platformEnv.isNative) && !keypad}
+    >
       {footer}
     </Page.Footer>
   );

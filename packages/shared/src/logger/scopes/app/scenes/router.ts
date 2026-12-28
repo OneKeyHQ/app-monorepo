@@ -1,3 +1,5 @@
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
+
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
@@ -20,7 +22,11 @@ export class RouterScene extends BaseScene {
     address?: string;
     routeName?: string;
   }) {
-    return params;
+    // Bare 32-byte hex is the format of a private key too, so the line leaves
+    // such an address out.
+    return params.address && isHex64KeyFormat(params.address)
+      ? { ...params, address: undefined }
+      : params;
   }
 
   @LogToLocal()

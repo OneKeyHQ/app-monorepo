@@ -35,6 +35,7 @@ export type IHeaderRightViewProps = {
   // History by its icon alone, its word on hover, as the Swap page's
   // header keeps its controls (the Earn window)
   historyIconOnly?: boolean;
+  isDesktopOfferPicker?: boolean;
   eagerHistoryTooltip?: boolean;
 };
 
@@ -66,6 +67,7 @@ export function HeaderRightView({
   onOpenSlippage,
   onRefreshQuote,
   historyIconOnly,
+  isDesktopOfferPicker,
   eagerHistoryTooltip = false,
 }: IHeaderRightViewProps) {
   const intl = useIntl();
@@ -101,16 +103,17 @@ export function HeaderRightView({
   // transactions too (T9)
   const showsClock =
     Boolean(historyIconOnly) && (showHistory || pendingCount > 0);
-  // Figma order: Slippage → History → Refresh. They come with the form's
-  // data, after the frame that holds its place: they fade in, as the
-  // figures that come later do
+  // The picker remounts its header when the protocol changes. Its clock
+  // is already visible in the loading header, so don't fade it in again.
   return (
     <XStack
       ai="center"
       gap="$3.5"
       transition="quick"
       animateOnly={ANIMATE_ONLY_OPACITY}
-      enterStyle={HEADER_CONTROLS_ENTER}
+      enterStyle={
+        isDesktopOfferPicker && showsClock ? undefined : HEADER_CONTROLS_ENTER
+      }
     >
       {showPendleControls ? (
         <IconButton

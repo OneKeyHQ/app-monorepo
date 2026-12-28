@@ -29,6 +29,8 @@ export interface ITradingViewNativeCanvasPriceAxisLabels {
   autoPriceRange: ITradingViewNativePriceRange | null;
   /** Room after the labels, for a liquidation map rail. */
   extraWidth?: number;
+  /** Room a liquidation map rail takes before the plot. */
+  stripWidth?: number;
   priceAxisFont?: string;
   chartComponentPrice: string;
   /**
@@ -177,6 +179,7 @@ export function getTradingViewNativeCanvasPriceAxisWidth(
   );
 }
 
+/** The width the viewport is kept for: the plot's as without a strip before it. */
 export function getTradingViewNativeCanvasChartWidth(
   canvas: HTMLCanvasElement,
   labels: ITradingViewNativeCanvasPriceAxisLabels,
@@ -184,7 +187,7 @@ export function getTradingViewNativeCanvasChartWidth(
   priceAxisFontSize?: number,
 ) {
   return getTradingViewNativeChartWidth(
-    canvas.getBoundingClientRect().width,
+    canvas.getBoundingClientRect().width + (labels.stripWidth ?? 0),
     getTradingViewNativeCanvasPriceAxisWidth(
       canvas,
       labels,

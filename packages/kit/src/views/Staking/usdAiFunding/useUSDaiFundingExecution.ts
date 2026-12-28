@@ -626,6 +626,7 @@ export function useUSDaiFundingExecution({
   networkId,
   vault,
   logos,
+  protocolLogoURI,
   isPaymentIntentCurrent,
   beforeSwap,
   validateStakeAmount,
@@ -638,6 +639,7 @@ export function useUSDaiFundingExecution({
   networkId: string;
   vault: string;
   logos: IUSDaiRouteLogos;
+  protocolLogoURI?: string;
   isPaymentIntentCurrent: () => boolean;
   isDisabled?: boolean;
   currencyInfo: { id: string; symbol: string };
@@ -831,6 +833,7 @@ export function useUSDaiFundingExecution({
           amount: input,
           token: { address, ...getTokenMetaByAddress(address) },
           spender,
+          protocolLogoURI,
           fundingTxId: sourceTxId,
           navigationToTxConfirm,
           isCurrent,

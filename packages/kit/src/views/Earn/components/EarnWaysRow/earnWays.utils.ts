@@ -10,6 +10,7 @@ import {
   countLeadingZeroDecimals,
   numberFormat,
 } from '@onekeyhq/shared/src/utils/numberUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { ICurrencyItem } from '@onekeyhq/shared/types';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
@@ -127,8 +128,16 @@ export function getEarnWayEta(
 /** The address Swap history reports for the token: '' for a native coin. */
 export function getEarnWayTokenAddress(
   token: Pick<IToken, 'address' | 'isNative'>,
+  networkId?: string,
 ) {
-  return token.isNative ? '' : (token.address ?? '').toLowerCase();
+  if (token.isNative) return '';
+  const raw = token.address ?? '';
+  return networkId
+    ? (normalizeTokenContractAddress({
+        networkId,
+        contractAddress: raw,
+      }) ?? '')
+    : raw.toLowerCase();
 }
 
 export type IEarnWaysSupport = {
@@ -265,7 +274,7 @@ export function buildEarnWays({
   };
 
   const best: { bridge?: IEarnWayCandidate; swap?: IEarnWayCandidate } = {};
-  const needTokenAddress = getEarnWayTokenAddress(needToken);
+  const needTokenAddress = getEarnWayTokenAddress(needToken, needNetworkId);
   (sources ?? []).forEach((source) => {
     const amount = toPositive(source.amount);
     if (!amount) return;
@@ -273,7 +282,8 @@ export function buildEarnWays({
     // The short token itself is what is short, not a way to it
     if (
       sameNetwork &&
-      getEarnWayTokenAddress(source.token) === needTokenAddress
+      getEarnWayTokenAddress(source.token, source.networkId) ===
+        needTokenAddress
     )
       return;
     // The same coin elsewhere is bridged; on the short network another
@@ -376,13 +386,16 @@ export function buildEarnResumedWays({
   sources: IEarnWaySource[] | undefined;
 }): { way: IEarnWay; ways: IEarnWay[] } {
   const { fromToken, fromAmount } = order.baseInfo;
-  const fromAddress = getEarnWayTokenAddress({
-    address: fromToken.contractAddress,
-    isNative: fromToken.isNative,
-  });
+  const fromAddress = getEarnWayTokenAddress(
+    {
+      address: fromToken.contractAddress,
+      isNative: fromToken.isNative,
+    },
+    fromToken.networkId,
+  );
   const isFrom = (source: IEarnWaySource) =>
     source.networkId === fromToken.networkId &&
-    getEarnWayTokenAddress(source.token) === fromAddress;
+    getEarnWayTokenAddress(source.token, source.networkId) === fromAddress;
   const listed = ways.find((way) => way.source && isFrom(way.source));
   if (listed) return { way: listed, ways };
   const source: IEarnWaySource = sources?.find(isFrom) ?? {
@@ -499,6 +512,8 @@ export type IEarnFeeRowState =
   /** A bridge or swap brings the fee coin in: EarnWaysFundingValue */
   | 'funding'
   | 'short'
+  /** The estimate failed: the row asks again */
+  | 'failed'
   | 'amount';
 
 /**
@@ -512,6 +527,7 @@ export function resolveEarnFeeRowState({
   isSponsored,
   isFunding,
   isFeeShort,
+  isFailed,
 }: {
   canEstimate: boolean;
   isLoading?: boolean;
@@ -520,6 +536,8 @@ export function resolveEarnFeeRowState({
   /** The fee's ways run a bridge or swap (phase 'funding', purpose 'fee') */
   isFunding?: boolean;
   isFeeShort?: boolean;
+  /** The last estimate for what is on screen failed */
+  isFailed?: boolean;
 }): IEarnFeeRowState {
   if (!canEstimate) return 'dash';
   if (isSponsored) return 'sponsored';
@@ -527,7 +545,8 @@ export function resolveEarnFeeRowState({
   if (isFeeShort) return 'short';
   const fee = new BigNumber(feeFiatValue ?? '');
   if (fee.isFinite() && fee.gte(0)) return 'amount';
-  return isLoading ? 'loading' : 'dash';
+  if (isLoading) return 'loading';
+  return isFailed ? 'failed' : 'dash';
 }
 
 /**

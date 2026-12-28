@@ -48,7 +48,6 @@ import type {
   IAccountDeriveInfoItems,
   IAccountDeriveTypes,
 } from '@onekeyhq/kit-bg/src/vaults/types';
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -647,18 +646,12 @@ function BatchCreateAccountPreviewPage({
     return '';
   }, [totalCount]);
 
-  const buildRelPathSuffix = useCallback(
-    (account: INetworkAccount) => {
-      if (networkId === getNetworkIdsMap().dnx) {
-        return '';
-      }
-      if (account.relPath) {
-        return `/${account.relPath.replace(/^\/+/, '')}`;
-      }
-      return '';
-    },
-    [networkId],
-  );
+  const buildRelPathSuffix = useCallback((account: INetworkAccount) => {
+    if (account.relPath) {
+      return `/${account.relPath.replace(/^\/+/, '')}`;
+    }
+    return '';
+  }, []);
 
   const getAccountCheckedState = useCallback(
     (account: IBatchCreateAccount) => {
