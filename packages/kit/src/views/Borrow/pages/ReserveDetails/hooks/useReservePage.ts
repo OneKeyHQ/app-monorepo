@@ -483,7 +483,7 @@ export function useReservePage() {
     marketLabel,
     details,
     isLoading: isLoading ?? false,
-    refreshData,
+    refreshData: refreshAll,
     isModalPage,
     isShareMetadataReady,
     shareUrl,
