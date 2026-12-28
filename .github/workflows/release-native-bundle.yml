@@ -361,6 +361,13 @@ jobs:
           console.log('6.9.0 daily verified', platform, digest);
           NODE
 
+      - name: Move temporary CLI dependencies out of the app checkout
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        run: |
+          set -euo pipefail
+          mv .github/tools/eas-cli/node_modules "$RUNNER_TEMP/qa-eas-modules"
+          mv .qa-eas-view "$RUNNER_TEMP/qa-eas-view"
+
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
       # verifies the result against this checkout's brand.lock.json.
