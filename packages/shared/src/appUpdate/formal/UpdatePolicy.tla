@@ -433,6 +433,8 @@ VerifyReceiptState(f) ==
        ELSE IF f.status = "verifyPackage" \/ (f.retrying /\ f.status = "verifyPackageFailed") THEN "processing"
        ELSE IF f.status = "ready" \/ postVerifyFailed THEN "done"
        ELSE "pending"
+AutomaticMode(mode) == mode # "Unknown" /\ Decide("Mode",mode)[1] = "Preference"
+
 MachineRules == [
   PostUpdateSurface |-> [f \in [standalone:BOOLEAN,panel:BOOLEAN,pushed:BOOLEAN] |->
     IF f.standalone \/ (f.panel /\ f.pushed) THEN "Defer" ELSE IF f.panel THEN "ReadApproval" ELSE "Continue"],
@@ -573,7 +575,7 @@ MachineRules == [
     ELSE IF f.rollback /\ f.notify THEN "BundleOlder" ELSE "NoChange"],
   Release |-> [f \in ReleaseFacts |-> ReleasePath(f)],
   DownloadRelease |-> [f \in ReleaseFacts |-> ReleasePath(f) = "ReadArtifact"],
-  IsAuto |-> [f \in [mode:WireModes] |-> f.mode # "Unknown" /\ Decide("Mode",f.mode)[1] = "Preference"],
+  IsAuto |-> [f \in [mode:WireModes] |-> AutomaticMode(f.mode)],
   FinalResult |-> [f \in [mode:WireModes,rollback:BOOLEAN,desktopPackage:BOOLEAN,alreadySeen:BOOLEAN] |->
     IF f.rollback THEN "Rollback" ELSE IF f.desktopPackage THEN "DesktopPackage" ELSE IF f.alreadySeen \/ f.mode = "Unknown" THEN "AlreadySeen" ELSE f.mode],
   CompletionAction |-> [f \in [mode:WireModes,rollback:BOOLEAN,desktopPackage:BOOLEAN,alreadySeen:BOOLEAN] |->
@@ -770,6 +772,10 @@ MachineRules == [
     f.same /\ ~f.done /\ ~f.ready /\ ~f.notify],
   RetainReceipt |-> [f \in [status:Wire] |-> f.status = "downloadPackageFailed"],
   SignatureTarget |-> [f \in [status:Wire] |-> f.status \in {"verifyASC","verifyASCFailed"}],
+  \* Refresh can retain the original queue entry while switching automatic modes.
+  QuitConsent |-> [f \in [queued:WireModes,captured:WireModes,live:WireModes] |->
+    {f.queued,f.captured,f.live} = {"Manual"} \/
+    (AutomaticMode(f.queued) /\ AutomaticMode(f.captured) /\ AutomaticMode(f.live))],
   ResumeDesktop |-> [f \in [desktop:BOOLEAN,ready:BOOLEAN,shell:BOOLEAN,forced:BOOLEAN,store:BOOLEAN,installed:BOOLEAN] |->
     f.desktop /\ f.ready /\ f.shell /\ ~f.forced /\ ~f.store /\ ~f.installed],
   ConfirmDialog |-> [f \in [extension:BOOLEAN,shell:BOOLEAN,store:BOOLEAN] |->
@@ -1112,6 +1118,9 @@ PolicyChecks ==
         f.status = "manualInstall" => MachineRules.Capsule[f] = "Manual")
   /\ (\A f \in DOMAIN MachineRules.VerifyReceipt :
         (f.status \in {"ready","manualInstall"} /\ f.code = "UNKNOWN" /\ f.step = "none") => MachineRules.VerifyReceipt[f] = "done")
+  /\ (\A f \in DOMAIN MachineRules.QuitConsent :
+        LET modes == {f.queued,f.captured,f.live}
+        IN MachineRules.QuitConsent[f] <=> (modes = {"Manual"} \/ modes \subseteq {"Silent","Seamless"}))
   /\ (\A f \in DOMAIN MachineRules.ResumeDesktop :
         MachineRules.ResumeDesktop[f] <=> (f.desktop /\ f.ready /\ f.shell /\ ~f.forced /\ ~f.store /\ ~f.installed))
 

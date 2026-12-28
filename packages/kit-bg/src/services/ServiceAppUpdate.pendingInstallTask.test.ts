@@ -431,6 +431,45 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     },
   );
 
+  test.each([
+    [EUpdateStrategy.silent, EUpdateStrategy.seamless],
+    [EUpdateStrategy.seamless, EUpdateStrategy.silent],
+  ] as const)(
+    'deferred startup re-arms a retained automatic installer after refresh (%s to %s)',
+    async (queued, live) => {
+      const { AppUpdate } = jest.requireMock<{
+        AppUpdate: { prepareQuitInstall: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      resetAppUpdateState({
+        ...installer,
+        status: EAppUpdateStatus.verifyPackage,
+        updateStrategy: queued,
+        downloadedEvent: installer,
+      });
+      await expect(service.readyToInstall()).resolves.toBe('Published');
+      const task = pendingTaskValue;
+      mockReleaseInfoForFetch({
+        ...installer,
+        version: installer.latestVersion,
+        updateStrategy: live,
+      });
+      await service.fetchAppUpdateInfo(true);
+      expect(appUpdateState.updateStrategy).toBe(live);
+      expect(pendingTaskValue).toEqual(task);
+      expect(pendingTaskValue?.payload.updateStrategy).toBe(queued);
+
+      AppUpdate.prepareQuitInstall.mockClear();
+      jest.spyOn(service, 'canRestartForUpdate').mockResolvedValue(false);
+      await service.reconcileForeground();
+
+      expect(pendingTaskValue?.status).toBe('pending');
+      expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+      expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+        expect.objectContaining({ ...installer, updateStrategy: live }),
+      );
+    },
+  );
+
   test.each(['receipt', 'strategy'])(
     'a pending installer cannot re-arm a different %s for the same version',
     async (changed) => {

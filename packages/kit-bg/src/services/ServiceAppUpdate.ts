@@ -46,6 +46,7 @@ import {
   sameUpdateArtifact,
   shouldDownloadRelease,
   stateName,
+  wireMode,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
   type EDesktopUpdateArch,
@@ -170,6 +171,16 @@ function matchesExpectedUpdateSnapshot(
   expected: IAppUpdateInfo,
 ) {
   return (
+    current.updateStrategy === expected.updateStrategy &&
+    matchesUpdateSnapshotExceptStrategy(current, expected)
+  );
+}
+
+function matchesUpdateSnapshotExceptStrategy(
+  current: IAppUpdateInfo,
+  expected: IAppUpdateInfo,
+) {
+  return (
     matchesFailedPackageSnapshot(current, expected) &&
     Object.is(current.readyAt, expected.readyAt) &&
     current.isRollbackTarget === expected.isRollbackTarget &&
@@ -178,7 +189,6 @@ function matchesExpectedUpdateSnapshot(
     current.jsBundle?.fileSize === expected.jsBundle?.fileSize &&
     current.jsBundle?.diffFileSize === expected.jsBundle?.diffFileSize &&
     current.storeUrl === expected.storeUrl &&
-    current.updateStrategy === expected.updateStrategy &&
     current.jsBundle?.diffDownloadUrl === expected.jsBundle?.diffDownloadUrl &&
     sameSha256(current.jsBundle?.diffSha256, expected.jsBundle?.diffSha256) &&
     current.jsBundle?.diffSignature === expected.jsBundle?.diffSignature &&
@@ -1252,7 +1262,7 @@ class ServiceAppUpdate extends ServiceBase {
       const info = await updateStore.get();
       if (
         !pendingTaskMatches(task) ||
-        !matchesExpectedUpdateSnapshot(info, expected)
+        !matchesUpdateSnapshotExceptStrategy(info, expected)
       )
         return;
       await Machine.flow('Control', this.foregroundControl(info, Date.now()), {
@@ -1266,11 +1276,15 @@ class ServiceAppUpdate extends ServiceBase {
               ready:
                 info.status === EAppUpdateStatus.ready &&
                 task.payload?.channel === 'direct' &&
-                task.payload.updateStrategy === info.updateStrategy &&
                 isMatchingDownloadedRelease(info, false) &&
                 task.targetAppVersion === info.latestVersion &&
                 task.payload.latestVersion === info.latestVersion &&
-                !!getMatchingInstallerUrl(info, task.payload),
+                !!getMatchingInstallerUrl(info, task.payload) &&
+                Machine.rules.QuitConsent({
+                  queued: wireMode(task.payload.updateStrategy),
+                  captured: wireMode(expected.updateStrategy),
+                  live: wireMode(info.updateStrategy),
+                }),
               shell: getUpdateFileType(info) === EUpdateFileType.appShell,
               forced: info.updateStrategy === EUpdateStrategy.force,
               store: isStoreUpdateChannel(info),
