@@ -6638,6 +6638,7 @@ export enum ETranslations {
   swap_favorites_supported_networks_only__desc = 'swap_favorites_supported_networks_only__desc',
   swap_favorites_unavailable__desc = 'swap_favorites_unavailable__desc',
   swap_favorites_unavailable__title = 'swap_favorites_unavailable__title',
+  swap_fee_save_zero_onekey__msg = 'swap_fee_save_zero_onekey__msg',
   swap_history_all_history = 'swap_history.all_history',
   swap_history_all_history_title = 'swap_history.all_history_title',
   swap_history_pending_history = 'swap_history.pending_history',

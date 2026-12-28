@@ -24,6 +24,7 @@ import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/util
 import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { SwapFromTokenHighlightContext } from '@onekeyhq/kit/src/components/SwapFromTokenHighlight';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -256,6 +257,7 @@ const SwapInputContainer = ({
     tokenSelectionState.status === 'ready'
       ? tokenSelectionState.token
       : undefined;
+  const highlightFrom = useContext(SwapFromTokenHighlightContext);
   const selectedTokenImageRecyclingKey = platformEnv.isDesktop
     ? getTokenIdentityKey(tokenSelectorDisplayToken) || undefined
     : undefined;
@@ -941,6 +943,13 @@ const SwapInputContainer = ({
         keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
       }
     >
+      {direction === ESwapDirectionType.FROM
+        ? highlightFrom?.(
+            fromToken,
+            tokenSelectorDisplayToken,
+            themeVariant === 'dark',
+          )
+        : null}
       {usesAmountKeypad ? null : (
         <XStack
           pt="$3.5"

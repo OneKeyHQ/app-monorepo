@@ -1,5 +1,3 @@
-import { useMemo } from 'react';
-
 import { useIntl } from 'react-intl';
 
 import {
@@ -17,7 +15,6 @@ import {
 } from '@onekeyhq/kit/src/views/Market/components/MarketTokenPrice';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 
 import { StockMarketStatusBadge } from '../../../components/PerpsBadges';
 import {
@@ -25,16 +22,20 @@ import {
   useMarketSimpleChartRangePriceChange,
 } from '../../hooks/MarketSimpleChartRangeChangeContext';
 import { useStockDetail } from '../../hooks/StockDetailContext';
+import { useStockShareTitleQuote } from '../../hooks/StockShareTitleQuoteContext';
 import { useSelectedStockTokenTrading } from '../../hooks/useSelectedStockTokenTrading';
+import { useStockHeaderStatus } from '../../hooks/useStockHeaderStatus';
 import { useStockPriceSource } from '../../hooks/useStockPriceSource';
 import { useTokenDetail } from '../../hooks/useTokenDetail';
+import { resolveDisplayedPriceChange } from '../../utils/displayedPriceChange';
 import {
   STAT_FALLBACK_VALUE,
   formatPriceChangeDisplay,
 } from '../../utils/statValue';
-import { buildStockInfoFromPublicDetail } from '../../utils/stockPublicDataUtils';
-
-import { resolveDisplayedPriceChange } from './stockMobilePriceChange';
+import {
+  StockShareTitleMobileChange,
+  StockShareTitleMobileStatus,
+} from '../StockShareTitle/StockShareTitle';
 
 function PriceModeButton({
   selected,
@@ -86,7 +87,7 @@ function StockPriceChangeLine({
   return (
     // Wrapping moves the whole label to the next line when a wide figure
     // leaves no room beside it, instead of breaking the label in two.
-    <XStack alignItems="center" gap="$1.5" flexWrap="wrap">
+    <XStack alignItems="baseline" gap="$1" flexWrap="wrap">
       {changeValueText ? (
         <NumberSizeableText
           testID="stock-mobile-price-change-value"
@@ -98,7 +99,7 @@ function StockPriceChangeLine({
           {changeValueText}
         </NumberSizeableText>
       ) : null}
-      <XStack alignItems="center">
+      <XStack alignItems="baseline">
         {changeValueText ? (
           <SizableText size="$bodyMdMedium" color={color}>
             (
@@ -115,9 +116,9 @@ function StockPriceChangeLine({
       </XStack>
       <SizableText
         testID="stock-mobile-price-change-label"
-        // Figma 25227:67442: 10px from the change, past the row's 6px gap.
+        // Same place and style as the share title's close time.
         ml="$1"
-        size="$bodyMd"
+        size="$bodySm"
         color="$textSubdued"
         numberOfLines={1}
         flexShrink={0}
@@ -140,8 +141,7 @@ export function StockMobilePriceHeader() {
     isPriceSourceReady,
   } = useStockPriceSource();
   const { tokenDetail } = useTokenDetail();
-  const { stockDetail, stockPreview, selectedTokenVariant, stockId } =
-    useStockDetail();
+  const { stockDetail, stockPreview, stockId } = useStockDetail();
   const sharePreview =
     stockPreview?.quote?.source === 'share' ? stockPreview.quote : undefined;
   // The list quote is explicitly labeled until the default source is known.
@@ -150,6 +150,10 @@ export function StockMobilePriceHeader() {
   const isSharePrice = isSharePreview || priceMode === 'share';
   const shareQuote =
     stockDetail?.price !== undefined ? stockDetail : sharePreview;
+  const shareTitleQuote = useStockShareTitleQuote();
+  // A preview quote carries no session or close to split the price by.
+  const titleQuote =
+    isPriceSourceReady && isSharePrice ? shareTitleQuote : undefined;
   const price = isSharePrice ? shareQuote?.price : tokenDetail?.price;
   // The simple chart's selected range replaces the 24h move while it is drawn.
   const rangePriceChange = useMarketSimpleChartRangePriceChange(
@@ -176,15 +180,7 @@ export function StockMobilePriceHeader() {
   });
   const { color: priceChangeColor } =
     formatPriceChangeDisplay(priceChangePercent);
-  const stockStatus = useMemo<IMarketStockInfo | undefined>(() => {
-    if (!stockDetail) return tokenDetail?.stock;
-    return buildStockInfoFromPublicDetail(stockDetail, {
-      source: tokenDetail?.stock?.source ?? selectedTokenVariant?.issuer,
-      isPaused:
-        tokenDetail?.stock?.isPaused ??
-        selectedTokenVariant?.tradingHours?.isPaused,
-    });
-  }, [stockDetail, tokenDetail?.stock, selectedTokenVariant]);
+  const stockStatus = useStockHeaderStatus();
   const tokenTrading = useSelectedStockTokenTrading(!isSharePrice);
   const changeValueText = priceChangeValue?.toFixed();
   const tokenName = stockDetail?.name ?? tokenDetail?.name ?? '';
@@ -199,6 +195,14 @@ export function StockMobilePriceHeader() {
       <Stack height={36} justifyContent="center">
         <Skeleton width={140} height={32} />
       </Stack>
+    );
+  } else if (titleQuote) {
+    priceContent = (
+      <BaseMarketTokenPrice
+        testID="stock-share-main-price"
+        size="$heading3xl"
+        price={titleQuote.main.price}
+      />
     );
   } else if (price) {
     const priceProps = {
@@ -222,6 +226,24 @@ export function StockMobilePriceHeader() {
           }
         />
       );
+  }
+
+  let priceChangeContent = (
+    <Stack height={20} justifyContent="center">
+      <Skeleton width={100} height={16} />
+    </Stack>
+  );
+  if (titleQuote) {
+    priceChangeContent = <StockShareTitleMobileChange quote={titleQuote} />;
+  } else if (isDisplayedPriceReady) {
+    priceChangeContent = (
+      <StockPriceChangeLine
+        changeValueText={changeValueText}
+        priceChangePercent={priceChangePercent}
+        color={priceChangeColor}
+        label={intl.formatMessage({ id: priceChangeLabelId })}
+      />
+    );
   }
 
   return (
@@ -262,18 +284,7 @@ export function StockMobilePriceHeader() {
             </XStack>
           ) : null}
         </XStack>
-        {isDisplayedPriceReady ? (
-          <StockPriceChangeLine
-            changeValueText={changeValueText}
-            priceChangePercent={priceChangePercent}
-            color={priceChangeColor}
-            label={intl.formatMessage({ id: priceChangeLabelId })}
-          />
-        ) : (
-          <Stack height={20} justifyContent="center">
-            <Skeleton width={100} height={16} />
-          </Stack>
-        )}
+        {priceChangeContent}
       </YStack>
       {/* Keep the status row's bodySm line box while its first quote loads. */}
       <Stack
@@ -292,7 +303,10 @@ export function StockMobilePriceHeader() {
             {intl.formatMessage({ id: ETranslations.preview__action })}
           </SizableText>
         ) : null}
-        {isPriceSourceReady ? (
+        {titleQuote ? (
+          <StockShareTitleMobileStatus quote={titleQuote} stock={stockStatus} />
+        ) : null}
+        {isPriceSourceReady && !titleQuote ? (
           <StockMarketStatusBadge
             stock={stockStatus}
             variant="inline"

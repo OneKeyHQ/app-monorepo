@@ -84,6 +84,7 @@ import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDi
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
 import { ORDER_BOOK_SUMMARY_HEIGHT } from '../layouts/perpLayoutUtils';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { useIsPerpTabInFront } from '../PerpTabLayout/perpTabLayoutState';
 import { shouldShowPerpsFirstDepositPrompt } from '../utils/enableTradingDialogConfirm';
 import {
   getFreshL2BookSnapshotFromColdCache,
@@ -374,13 +375,17 @@ function FundingDialogDivider() {
   );
 }
 
+function MobileFundingCountdown() {
+  const isForeground = usePerpNativeMarketForeground();
+  const isTabInFront = useIsPerpTabInFront();
+  return useFundingCountdown(undefined, {
+    enabled: isForeground && isTabInFront,
+  });
+}
+
 function MobileHeader() {
   const intl = useIntl();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
-  const isForeground = usePerpNativeMarketForeground();
-  const countdown = useFundingCountdown(undefined, {
-    enabled: isForeground,
-  });
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [connectionState] = useConnectionStateAtom();
   const {
@@ -485,7 +490,7 @@ function MobileHeader() {
                 {fundingDisplay}
               </SizableText>
               <SizableText size="$bodySmMedium" color="$text">
-                {countdown}
+                <MobileFundingCountdown />
               </SizableText>
             </XStack>
           )}

@@ -60,17 +60,37 @@ interface INetworkFilterControlProps {
   triggerProps?: IXStackProps;
   /** What the pill's list counts, above the numeric column. */
   countLabel?: string;
+  /** Only for counts that can be added across networks, such as positions. */
+  allNetworksCount?: number;
   keepSheetLayout?: boolean;
 }
 
 type INetworkFilterContent = Pick<
   INetworkFilterControlProps,
-  'selectedNetworkIds' | 'networkAssetCounts' | 'keepSheetLayout'
+  | 'selectedNetworkIds'
+  | 'networkAssetCounts'
+  | 'keepSheetLayout'
+  | 'allNetworksCount'
 > & {
   networks: IServerNetwork[] | undefined;
   selectNetwork: (networkId: string) => void;
   handleReset: () => void;
 };
+
+function NetworkCount({ count }: { count?: number }) {
+  return count && count > 0 ? (
+    <Badge
+      badgeType="default"
+      badgeSize="sm"
+      minWidth={20}
+      borderRadius="$full"
+      justifyContent="center"
+      px="$1"
+    >
+      {String(count)}
+    </Badge>
+  ) : null;
+}
 
 // The picked row's tick, or a blank as wide, so the names line up
 function NetworkRowCheck({ isSelected }: { isSelected: boolean }) {
@@ -93,6 +113,7 @@ function NetworkFilterContent() {
   const {
     selectedNetworkIds,
     networkAssetCounts,
+    allNetworksCount,
     keepSheetLayout,
     networks,
     selectNetwork,
@@ -160,6 +181,7 @@ function NetworkFilterContent() {
               id: ETranslations.global_all_networks,
             })}
           </SizableText>
+          <NetworkCount count={allNetworksCount} />
           <NetworkRowCheck isSelected={isAllNetworksSelected} />
         </XStack>
         {networks?.map((network) => {
@@ -187,18 +209,7 @@ function NetworkFilterContent() {
               <SizableText size="$bodyLgMedium" flex={1}>
                 {network.name}
               </SizableText>
-              {count > 0 ? (
-                <Badge
-                  badgeType="default"
-                  badgeSize="sm"
-                  minWidth={20}
-                  borderRadius="$full"
-                  justifyContent="center"
-                  px="$1"
-                >
-                  {String(count)}
-                </Badge>
-              ) : null}
+              <NetworkCount count={count} />
               <NetworkRowCheck isSelected={isSelected} />
             </XStack>
           );
@@ -223,6 +234,7 @@ function NetworkFilterControl({
   keepSheetLayout,
   triggerProps,
   countLabel,
+  allNetworksCount,
 }: INetworkFilterControlProps) {
   const intl = useIntl();
   const [isOpen, setIsOpen] = useState(false);
@@ -326,6 +338,7 @@ function NetworkFilterControl({
     () => ({
       selectedNetworkIds,
       networkAssetCounts,
+      allNetworksCount,
       keepSheetLayout,
       networks: sortedNetworks,
       selectNetwork,
@@ -334,6 +347,7 @@ function NetworkFilterControl({
     [
       selectedNetworkIds,
       networkAssetCounts,
+      allNetworksCount,
       keepSheetLayout,
       sortedNetworks,
       selectNetwork,
@@ -349,6 +363,7 @@ function NetworkFilterControl({
         selectedNetworkIds={selectedNetworkIds}
         networkAssetCounts={networkAssetCounts}
         countLabel={countLabel}
+        allNetworksCount={allNetworksCount}
         isOpen={isOpen}
         onOpenChange={setIsOpen}
         onSelect={selectNetwork}
