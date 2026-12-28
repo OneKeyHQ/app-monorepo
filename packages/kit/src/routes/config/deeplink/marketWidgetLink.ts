@@ -23,8 +23,8 @@ import type { IMarketWidgetLinkTarget } from '@onekeyhq/shared/src/utils/marketW
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
+import { preloadMarketDetailV2Page } from '../../../views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import {
   EModalMarketRoutes,
   type IModalMarketParamList,
@@ -115,11 +115,19 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
       appGlobals.$rootAppNavigation &&
       appGlobals.$navigationRef?.current?.isReady(),
     ),
-  wait: () => timerUtils.wait(100),
+  wait: () => timerUtils.wait(20),
   isAllowed: () => !travelModeManager.isMaskingDataSync(),
   async resolve(target) {
     if (target.kind === 'home') return target;
-    if (target.kind === 'stock') return target;
+    if (target.kind === 'stock') {
+      void preloadMarketDetailV2Page({
+        includeBodyModules: true,
+        includeHeavyModules: true,
+        isStockRoute: true,
+        layout: 'mobile',
+      });
+      return target;
+    }
     if (target.kind === 'editor') {
       logMarketWidgetEvent('link.resolve_editor', {}, target.editorSession);
       if (
@@ -135,31 +143,40 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
         await marketWidget.getEditorState(target.editorSession);
       return target;
     }
-    let token: {
-      chainId: string;
-      contractAddress: string;
-      isNative: boolean;
-      marketTokenId?: string;
-      marketVariantId?: string;
-    };
     if (target.kind === 'asset') {
-      const { selectedVariant } =
-        await backgroundApiProxy.serviceMarket.fetchMarketAssetDetail({
-          assetId: target.assetId,
-          currency: 'usd',
-          autoHandleError: false,
-        });
-      if (!selectedVariant) return { kind: 'home' };
-      token = {
-        chainId: selectedVariant.networkId,
-        contractAddress: selectedVariant.tokenAddress,
-        isNative: selectedVariant.isNative,
-        marketTokenId: target.assetId,
-        marketVariantId: selectedVariant.variantId,
+      void preloadMarketDetailV2Page({
+        includeBodyModules: false,
+        includeHeavyModules: true,
+        isStockRoute: false,
+        layout: 'mobile',
+      });
+      // Navigate immediately and let MarketDetailV2's usePendingMarketAsset
+      // resolve the selected variant in-place instead of blocking cold start on
+      // bg boot and the asset detail network roundtrip.
+      return {
+        kind: 'detail',
+        detail: {
+          screen: ETabMarketRoutes.MarketDetailV2,
+          params: {
+            network: '',
+            tokenAddress: '',
+            marketTokenId: target.assetId,
+            marketTokenCategory: MARKET_TOP_COINS_CATEGORY_ID,
+            pendingMarketAsset: {
+              symbol: '',
+            },
+            showFavoriteButton: true,
+          },
+        },
       };
-    } else {
-      token = target;
     }
+    void preloadMarketDetailV2Page({
+      includeBodyModules: true,
+      includeHeavyModules: true,
+      isStockRoute: false,
+      layout: 'mobile',
+    });
+    const token = target;
     return {
       kind: 'detail',
       detail: {
@@ -170,14 +187,7 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
             token.chainId,
           tokenAddress: token.contractAddress,
           isNative: token.isNative,
-          marketTokenId: token.marketTokenId,
-          marketVariantId: token.marketVariantId,
-          ...(token.marketTokenId
-            ? { marketTokenCategory: MARKET_TOP_COINS_CATEGORY_ID }
-            : {}),
-          ...(platformEnv.isNativeIOS &&
-          target.kind === 'token' &&
-          token.isNative
+          ...(platformEnv.isNativeIOS && token.isNative
             ? {
                 marketWidgetToken: {
                   networkId: token.chainId,
@@ -186,9 +196,7 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
                 },
               }
             : {}),
-          ...(platformEnv.isNativeIOS &&
-          target.kind === 'token' &&
-          !token.isNative
+          ...(platformEnv.isNativeIOS && !token.isNative
             ? { preserveTokenQuote: true }
             : {}),
           showFavoriteButton: true,
