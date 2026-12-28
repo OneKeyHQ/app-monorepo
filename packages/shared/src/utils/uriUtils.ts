@@ -586,9 +586,10 @@ export const checkIsDomain = (domain: string) => DOMAIN_REGEXP.test(domain);
 
 // oxlint-disable-next-line @cspell/spellchecker
 // check the ens format 元宇宙.bnb / diamondgs198.x
+// No name service allows white space in a name.
 export const addressIsEnsFormat = (address: string) => {
   const parts = address.split('.');
-  return parts.length > 1 && parts.every((o) => Boolean(o) && o === o.trim());
+  return parts.length > 1 && parts.every((o) => Boolean(o) && !/\s/.test(o));
 };
 
 export function isValidDeepLink(url: string) {
