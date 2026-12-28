@@ -308,9 +308,20 @@ jobs:
         working-directory: .github/tools/eas-cli
         run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
 
+      # build:view loads Expo plugins in the app directory. Read only the
+      # project identity so the CLI can resolve it before app dependencies install.
+      - name: Prepare isolated Expo project for QA lookup
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        run: |
+          set -euo pipefail
+          mkdir .qa-eas-view
+          jq -e '.expo.extra.eas.projectId == "640c3c38-d160-48c3-b4a3-40d4fc8aeb08"' apps/mobile/app.json
+          jq '{expo: (.expo | {owner,slug,name,version,extra:{eas:{projectId:.extra.eas.projectId}}})}' apps/mobile/app.json > .qa-eas-view/app.json
+          echo '{"name":"qa-eas-view","private":true,"version":"1.0.0"}' > .qa-eas-view/package.json
+
       - name: Download pinned QA daily with EAS CLI
         if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
-        working-directory: apps/mobile
+        working-directory: .qa-eas-view
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           PLATFORM: ${{ matrix.platform }}
@@ -327,7 +338,7 @@ jobs:
             android: ['6656a59e-99bc-44c5-b48f-a6313bee7e60', 'd7b1eb09c4e3fddab61b7ddbbebf75cb167bd6aa5efe4c0a5dee8c75686123d1'],
           }[platform];
           const raw = execFileSync(process.execPath, [
-            '../../.github/tools/eas-cli/node_modules/eas-cli/bin/run', 'build:view', id, '--json',
+            '../.github/tools/eas-cli/node_modules/eas-cli/bin/run', 'build:view', id, '--json',
           ], { encoding: 'utf8', stdio: ['ignore','pipe','inherit'], maxBuffer: 8*1024*1024 });
           delete process.env.EXPO_TOKEN;
           const build = JSON.parse(raw.slice(raw.indexOf('{')));
