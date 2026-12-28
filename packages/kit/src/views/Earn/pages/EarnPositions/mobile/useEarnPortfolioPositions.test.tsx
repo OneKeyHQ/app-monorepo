@@ -1465,6 +1465,57 @@ describe('useEarnPortfolioPositions read order', () => {
     },
   );
 
+  it('waits for the wide home to revalidate cached principal after narrowing', async () => {
+    platformEnv.isDesktop = true;
+    const view = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+    const balance = (amount: string) => ({
+      positions: {
+        'evm--1': [
+          makePosition({
+            networkId: 'evm--1',
+            chain: 'evm',
+            protocol: 'morpho',
+            protocolName: 'Morpho',
+            category: 'yield',
+            groupId: 'live',
+            name: 'USDC',
+            earn: { symbol: 'USDC', vault: '0xA' },
+            assets: [token({ symbol: 'USDC', amount, price: 1 })],
+          }),
+        ],
+      },
+      protocolSummaries: [],
+      errors: [],
+    });
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(balance('10'));
+      await flush();
+    });
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+    mockWide = false;
+    view.rerender({});
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 21_000);
+    try {
+      mockWide = true;
+      view.rerender({});
+      await act(flush);
+      expect(reads).toHaveLength(2);
+      // The cache stays visible for normal reveals. It cannot settle a resize.
+      expect(view.result.current.isLoading).toBe(false);
+      expect(view.result.current.hasSettledRead).toBe(false);
+      await act(async () => {
+        reads[1].resolve(balance('25'));
+        await flush();
+      });
+      expect(view.result.current.hasSettledRead).toBe(true);
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('25');
+    } finally {
+      clock.mockRestore();
+      view.unmount();
+    }
+  });
+
   it('does not let an older failed scope overwrite a later successful refresh', async () => {
     const { result } = renderHook(() =>
       useEarnPortfolioPositions({ isActive: true }),

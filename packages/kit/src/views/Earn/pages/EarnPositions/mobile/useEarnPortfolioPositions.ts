@@ -346,6 +346,9 @@ export function useEarnPortfolioPositions({
     accountKey: string;
     results: Record<string, IEarnPortfolioPositionsResponse>;
   }>(() => ({ accountKey, results: cached }));
+  // Cached rows can render immediately. A home switching readers still needs
+  // to know when this activation (including discovery) finishes a full read.
+  const [settledScope, setSettledScope] = useState<typeof accountScope>();
   const [isLoadingState, setIsLoadingState] = useState(pendingSeed);
   const isSeeded = resultsState.accountKey === accountKey;
   const results = isSeeded ? resultsState.results : cached;
@@ -486,6 +489,7 @@ export function useEarnPortfolioPositions({
         failuresRef.current.scopes.clear();
         publishFailures();
         publish();
+        setSettledScope(accountScope);
         setIsLoadingState(false);
         return;
       }
@@ -742,6 +746,7 @@ export function useEarnPortfolioPositions({
         }
       } finally {
         if (fullRead && !isStale()) {
+          setSettledScope(accountScope);
           setIsLoadingState(false);
         }
       }
@@ -884,6 +889,7 @@ export function useEarnPortfolioPositions({
     response,
     hasIncompletePrincipal,
     readOnlyPositions,
+    hasSettledRead: settledScope === accountScope,
     isLoading,
     hasError,
     refresh,

@@ -64,8 +64,9 @@ jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => jest.fn());
 jest.mock('../../earnPhoneRollout', () => ({ useEarnPhonePhase: () => false }));
 jest.mock('../../earnUtils', () => ({ EarnNavigation: {} }));
+let mockWide = true;
 jest.mock('../../hooks/useEarnLayout', () => ({
-  useIsEarnDesktopDesign: () => true,
+  useIsEarnDesktopDesign: () => mockWide,
 }));
 jest.mock('../EarnHomeBanner', () => ({}));
 jest.mock('../EarnTotalEarned/EarnEarningsPeriodContext', () => ({
@@ -154,7 +155,9 @@ jest.mock('./EarnDesktopTiles', () => ({
 jest.mock('./EarnDesktopYourLoans', () => ({
   useEarnDesktopYourLoansProps: jest.fn(),
 }));
-jest.mock('./EarnPhoneHome', () => ({}));
+jest.mock('./EarnPhoneHome', () => ({
+  EarnPhoneHome: ({ header }: { header: React.ReactNode }) => header,
+}));
 jest.mock('./EarnPhoneLoansPreview', () => ({}));
 
 function loan(fiatValue: string, accountDataUnavailable = false, amount = '1') {
@@ -223,12 +226,14 @@ const portfolioData: ComponentProps<typeof EarnDesktopHome>['portfolioData'] = {
 
 function Home({
   openAt = 1,
+  previousDesktopDesign,
   loansRequestAt,
   data = portfolioData,
   value,
   income,
 }: {
   openAt?: number;
+  previousDesktopDesign?: boolean;
   loansRequestAt?: number;
   data?: typeof portfolioData;
   value?: string;
@@ -240,6 +245,7 @@ function Home({
   });
   return (
     <EarnDesktopHome
+      previousDesktopDesign={previousDesktopDesign}
       portfolioData={data}
       displayTotalFiatValue={value}
       displayEarnings24h={income}
@@ -269,6 +275,7 @@ const position = (
 });
 
 beforeEach(() => {
+  mockWide = true;
   jest.mocked(publishHomeNetWorth).mockClear();
   mockMarkets.mockReturnValue(markets());
   mockAssets.mockReturnValue({});
@@ -665,4 +672,108 @@ it('keeps Loans unmounted during cold start and preloads it hidden when pointed 
   expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
     'none',
   );
+});
+
+describe('net worth when the home changes readers', () => {
+  const settled: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'complete',
+    investments: [position('native', '37')],
+  };
+  const waitingMarkets = {
+    ...markets(),
+    hasPositionSnapshot: false,
+    isLoaded: false,
+  };
+  const hero = () => screen.getByTestId('hero').dataset;
+
+  it('waits for both reads on resize, including a refresh of cached principal', () => {
+    mockMarkets.mockReturnValue(markets([loan('3')]));
+    const view = render(<Home data={settled} value="37" />);
+    expect(hero()).toMatchObject({ loading: 'false', value: '34' });
+    jest.mocked(publishHomeNetWorth).mockClear();
+
+    mockWide = false;
+    mockMarkets.mockReturnValue(waitingMarkets);
+    view.rerender(<Home data={settled} value="37" />);
+    expect(hero().loading).toBe('true');
+
+    mockMarkets.mockReturnValue(markets([loan('3')]));
+    view.rerender(
+      <Home data={{ ...settled, isLoading: true, investments: [] }} />,
+    );
+    expect(hero().loading).toBe('true');
+    expect(publishHomeNetWorth).not.toHaveBeenCalled();
+
+    view.rerender(<Home data={settled} value="38" />);
+    expect(hero()).toMatchObject({ loading: 'false', value: '35' });
+    expect(publishHomeNetWorth).toHaveBeenCalledWith(
+      expect.objectContaining({ value: '35' }),
+    );
+    view.rerender(<Home data={{ ...settled, isLoading: true }} value="38" />);
+    expect(hero()).toMatchObject({ loading: 'false', value: '35' });
+  });
+
+  it('waits out a cached principal failure and a previous market generation', () => {
+    const view = render(<Home data={settled} value="37" />);
+    mockWide = false;
+    mockMarkets.mockReturnValue(waitingMarkets);
+    view.rerender(
+      <Home data={{ ...settled, principalRead: 'failed', isLoading: true }} />,
+    );
+    view.rerender(<Home data={settled} value="37" />);
+    expect(hero().loading).toBe('true');
+
+    mockWide = true;
+    mockMarkets.mockReturnValue({ ...markets(), isLoaded: false });
+    view.rerender(<Home data={settled} value="37" />);
+    expect(hero().loading).toBe('true');
+    mockMarkets.mockReturnValue(markets());
+    view.rerender(
+      <Home data={{ ...settled, hasSettledRead: false }} value="37" />,
+    );
+    expect(hero().loading).toBe('true');
+    view.rerender(
+      <Home data={{ ...settled, isLoading: true, investments: [] }} />,
+    );
+    expect(hero().loading).toBe('true');
+    view.rerender(<Home data={settled} value="39" />);
+    expect(hero()).toMatchObject({ loading: 'false', value: '39' });
+  });
+
+  it('distinguishes a remounted phone list from an initial read', () => {
+    mockWide = false;
+    mockMarkets.mockReturnValue(waitingMarkets);
+    const view = render(
+      <Home previousDesktopDesign data={settled} value="37" />,
+    );
+    expect(hero().loading).toBe('true');
+    mockMarkets.mockReturnValue(markets());
+    view.rerender(
+      <Home data={{ ...settled, principalRead: 'failed' }} value="37" />,
+    );
+    expect(hero()).toMatchObject({ loading: 'false', error: 'true' });
+  });
+
+  it('keeps first-read progress and ends an interrupted handoff on failure', () => {
+    mockMarkets.mockReturnValue(waitingMarkets);
+    const view = render(<Home data={settled} value="37" />);
+    expect(hero()).toMatchObject({ loading: 'false', value: '37' });
+    mockMarkets.mockReturnValue(markets());
+    view.rerender(<Home data={settled} value="37" />);
+    mockWide = false;
+    mockMarkets.mockReturnValue(waitingMarkets);
+    view.rerender(<Home data={settled} value="37" />);
+    mockWide = true;
+    view.rerender(<Home data={settled} value="37" />);
+    expect(hero().loading).toBe('true');
+
+    mockMarkets.mockReturnValue(markets([loan('3', true)]));
+    view.rerender(<Home data={settled} value="37" />);
+    expect(hero()).toMatchObject({ loading: 'false', error: 'true' });
+    mockMarkets.mockReturnValue(markets());
+    view.rerender(<Home data={{ ...settled, investments: [] }} />);
+    expect(hero()).toMatchObject({ loading: 'false', empty: 'true' });
+  });
 });

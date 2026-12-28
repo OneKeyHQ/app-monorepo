@@ -327,6 +327,9 @@ describe('desktop Earn portfolio account ownership', () => {
       errors: [],
     });
     view.rerender({ wide: false });
+    // Cached rows from the previous narrow session cannot settle this read.
+    expect(view.result.current.isSettled).toBe(false);
+    expect(view.result.current.principalRead).toBe('pending');
     await waitFor(() =>
       expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('25'),
     );

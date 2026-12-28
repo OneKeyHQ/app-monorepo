@@ -41,6 +41,7 @@ export function useEarnHomePortfolio({
   const {
     response,
     readOnlyPositions,
+    hasSettledRead,
     isLoading,
     hasError,
     hasIncompletePrincipal,
@@ -112,6 +113,7 @@ export function useEarnHomePortfolio({
     cachedOverviewEarnings24h: undefined,
     isLoading,
     isSettled: !isLoading,
+    hasSettledRead,
     principalRead: isLoading ? 'pending' : settledRead,
     refresh,
   };

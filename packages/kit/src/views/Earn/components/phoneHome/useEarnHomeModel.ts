@@ -47,6 +47,7 @@ export type IEarnHomeModelParams = {
   isActive: boolean;
   /** Wide desktop uses the catalog and shows only positions that loaded. */
   desktopCatalog?: boolean;
+  previousDesktopDesign?: boolean;
   /** Whether Total earned is enabled for the active layout */
   totalEarnedEnabled?: boolean;
   /** The page's refresh (pull or a settled Earn transaction) asks this too */
@@ -69,6 +70,7 @@ export function useEarnHomeModel({
   displayEarnings24h,
   isActive,
   desktopCatalog = false,
+  previousDesktopDesign,
   totalEarnedEnabled = true,
   onRegisterRefresh,
   onRegisterBorrowRefresh,
@@ -355,6 +357,23 @@ export function useEarnHomeModel({
     hasPartialPrincipal ||
     portfolioData.principalRead === 'failed' ||
     portfolioData.principalRead === 'airdropIncomplete';
+  // Changing width switches both position readers. A cached principal can
+  // still be 'complete' while the new reader is rebuilding its rows. Do not
+  // show or publish either subtotal as net worth during that handoff.
+  const [settledLayout, setSettledLayout] = useState<boolean | undefined>(
+    previousDesktopDesign ?? desktopCatalog,
+  );
+  const isChangingLayout =
+    settledLayout !== desktopCatalog &&
+    !hasNoWallet &&
+    (!positionsSettled ||
+      portfolioData.hasSettledRead === false ||
+      portfolioData.isLoading ||
+      (!accountMarkets.isLoaded && !accountMarkets.hasError));
+  // A second resize before settlement must also wait for both sources.
+  const nextLayout = isChangingLayout ? undefined : desktopCatalog;
+  if (settledLayout !== nextLayout) setSettledLayout(nextLayout);
+
   const hasUnavailableTotal =
     hasUnpricedLending ||
     airdropPrincipal.hasMissingPrice ||
@@ -375,7 +394,7 @@ export function useEarnHomeModel({
     (!wallet.isExternalOwner || (wallet.ownerToken && wallet.isOwnerCurrent())),
   );
   const isValueUpdating = isHomeSubtotalUpdating({
-    canDisplay: hasCurrentDesktopOwner && !hasNoWallet,
+    canDisplay: hasCurrentDesktopOwner && !hasNoWallet && !isChangingLayout,
     hasPricedPrincipal,
     principalRead: portfolioData.principalRead,
     isPortfolioSettled,
@@ -386,6 +405,7 @@ export function useEarnHomeModel({
   // Wait for both reads before showing the empty home. A failed read keeps
   // its failure status for refresh, the guide and cross-page caching.
   const isEmptyPortfolio =
+    !isChangingLayout &&
     hasCurrentDesktopOwner &&
     !hasPositions &&
     !portfolioData.hasIncompletePrincipal &&
@@ -422,6 +442,7 @@ export function useEarnHomeModel({
         !hasMissingAssetError &&
         !hold.isLoaded));
   const isBalanceLoading =
+    isChangingLayout ||
     !hasCurrentDesktopOwner ||
     (desktopCatalog && !arePositionsSettled) ||
     (isHeroDisplayLoading && !hasPrincipalError && !accountMarkets.hasError);
@@ -444,7 +465,7 @@ export function useEarnHomeModel({
   });
   const { id: netWorthCurrencyId } = useCurrency();
   useEffect(() => {
-    if (!hasCurrentDesktopOwner) return;
+    if (!hasCurrentDesktopOwner || isChangingLayout) return;
     if (
       hasUnavailableTotal &&
       netWorthAccountKey &&
@@ -474,6 +495,7 @@ export function useEarnHomeModel({
     hasPositions,
     hasCurrentDesktopOwner,
     hasUnavailableTotal,
+    isChangingLayout,
     isHeroLoading,
     netWorthAccountKey,
     netWorthCurrencyId,

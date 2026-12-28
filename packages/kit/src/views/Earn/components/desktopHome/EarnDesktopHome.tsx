@@ -202,6 +202,7 @@ function HomeTabs({
 }
 
 export function EarnDesktopHome({
+  previousDesktopDesign,
   portfolioData,
   displayTotalFiatValue,
   displayEarnings24h,
@@ -221,6 +222,7 @@ export function EarnDesktopHome({
   loansRequestAt,
   openCategoryRequest,
 }: {
+  previousDesktopDesign?: boolean;
   portfolioData: IUseEarnPortfolioReturn;
   displayTotalFiatValue?: string;
   displayEarnings24h?: string;
@@ -266,6 +268,7 @@ export function EarnDesktopHome({
     getEarnHomeLayout({ isDesktopDesign: isWideDesktop, isPhoneHome }) ===
     'phone';
   const model = useEarnHomeModel({
+    previousDesktopDesign,
     desktopCatalog: isWideDesktop,
     portfolioData,
     displayTotalFiatValue,
