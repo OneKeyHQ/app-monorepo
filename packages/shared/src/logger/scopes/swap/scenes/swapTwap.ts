@@ -1,6 +1,7 @@
 import { pick } from 'lodash';
 
 import type { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type { ITwapProtectionAnalytics } from '@onekeyhq/shared/types/swap/reviewAnalytics';
 import type { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -60,7 +61,12 @@ export type ITwapOrderAction =
 export type ITwapInteraction =
   | { action: 'partsChange'; numberOfParts: number }
   | { action: 'intervalChange'; intervalSeconds: number }
-  | { action: 'protectionConfirm'; checked: boolean }
+  | {
+      action: 'protectionConfirm' | 'protectionUncheck';
+      checked: boolean;
+      changedAtMs: number;
+      protectionRange: number;
+    }
   | {
       action: 'chartOpen' | 'chartReverse' | 'chartRetry' | 'rateReverse';
       layout: 'inline' | 'dialog';
@@ -93,20 +99,22 @@ export class SwapTwapScene extends BaseScene {
   }
 
   @LogToServer()
-  public swapTwapSubmitResult(params: {
-    reviewSessionId: string;
-    attempt: number;
-    stage: ITwapSubmitStage;
-    status:
-      | 'recorded'
-      | 'pending'
-      | 'rejected'
-      | 'failed'
-      | 'interrupted'
-      | 'gasShortfall';
-    hasTxId?: boolean;
-    durationMs: number;
-  }) {
+  public swapTwapSubmitResult(
+    params: ITwapProtectionAnalytics & {
+      reviewSessionId: string;
+      attempt: number;
+      stage: ITwapSubmitStage;
+      status:
+        | 'recorded'
+        | 'pending'
+        | 'rejected'
+        | 'failed'
+        | 'interrupted'
+        | 'gasShortfall';
+      hasTxId?: boolean;
+      durationMs: number;
+    },
+  ) {
     return pick(params, [
       'reviewSessionId',
       'attempt',
@@ -114,6 +122,10 @@ export class SwapTwapScene extends BaseScene {
       'status',
       'hasTxId',
       'durationMs',
+      'protectionMode',
+      'protectionRange',
+      'highProtectionConfirmed',
+      'highProtectionConfirmedAtMs',
     ]);
   }
 
@@ -139,6 +151,8 @@ export class SwapTwapScene extends BaseScene {
       'visitId',
       'layout',
       'checked',
+      'changedAtMs',
+      'protectionRange',
       'fromPeriod',
       'toPeriod',
       'numberOfParts',

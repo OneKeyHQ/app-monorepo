@@ -281,6 +281,7 @@ function openReview({
   native = false,
   accountId = 'hd-1--evm--1',
   priceProtectionPercent = 5,
+  highProtectionConfirmedAtMs,
   receivingAddress,
   quoteShowTip,
   swapSource,
@@ -288,6 +289,7 @@ function openReview({
   native?: boolean;
   accountId?: string;
   priceProtectionPercent?: number;
+  highProtectionConfirmedAtMs?: number;
   receivingAddress?: string;
   quoteShowTip?: IQuoteTip;
   swapSource?: ESwapSource;
@@ -307,6 +309,8 @@ function openReview({
       numberOfParts: 2,
       intervalSeconds: 300,
       priceProtectionPercent,
+      protectionMode: 'percent',
+      highProtectionConfirmedAtMs,
       quote: {
         quoteShowTip,
         provider: SWAP_TWAP_PROVIDER,
@@ -486,7 +490,14 @@ it('blocks creation after preparation fails and allows it after a successful reo
   expect(open).toHaveBeenCalledTimes(2);
   expect(open.mock.calls[1][0].isAddReceiveAddress).toBe(false);
   expect(open.mock.calls[1][0]).not.toHaveProperty('tipWaitMs');
-  expect(confirm.mock.calls[0][0].swapSource).toBe(ESwapSource.WALLET_HOME);
+  expect(confirm.mock.calls[0][0]).toMatchObject({
+    swapSource: ESwapSource.WALLET_HOME,
+    protectionRange: 5,
+    highProtectionConfirmed: false,
+  });
+  expect(confirm.mock.calls[0][0]).not.toHaveProperty(
+    'highProtectionConfirmedAtMs',
+  );
   expect(open.mock.calls[0][0]).toMatchObject({
     swapType: 'TWAP',
     numberOfParts: 2,
@@ -606,6 +617,23 @@ describe('native TWAP wrap', () => {
   });
 
   it('links retries to a single confirmation and records only the persisted submission', async () => {
+    cleanup();
+    const open = jest
+      .spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen')
+      .mockClear();
+    const protection = {
+      protectionMode: 'percent',
+      protectionRange: 50.25,
+      highProtectionConfirmed: true,
+      highProtectionConfirmedAtMs: Date.now() - 5000,
+    };
+    openReview({
+      native: true,
+      priceProtectionPercent: protection.protectionRange,
+      highProtectionConfirmedAtMs: protection.highProtectionConfirmedAtMs,
+    });
+    await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    expect(open.mock.calls[0][0]).toMatchObject(protection);
     const confirm = jest.spyOn(
       defaultLogger.swap.swapReview,
       'swapReviewConfirm',
@@ -618,9 +646,11 @@ describe('native TWAP wrap', () => {
     await submit();
     await finishPendingWrap();
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject(protection);
     const { reviewSessionId } = confirm.mock.calls[0][0];
     expect(report.mock.calls.map(([event]) => event)).toEqual([
       {
+        ...protection,
         reviewSessionId,
         attempt: 1,
         status: 'pending',
@@ -628,6 +658,7 @@ describe('native TWAP wrap', () => {
         durationMs: expect.any(Number),
       },
       {
+        ...protection,
         reviewSessionId,
         attempt: 2,
         status: 'recorded',

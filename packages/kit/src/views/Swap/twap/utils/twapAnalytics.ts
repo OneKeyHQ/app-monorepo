@@ -9,6 +9,7 @@ import type {
 } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapTwap';
 import type { ISwapHistoryTradeAgainHandler } from '@onekeyhq/shared/src/routes/swap';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import type { ITwapProtectionAnalytics } from '@onekeyhq/shared/types/swap/reviewAnalytics';
 import {
   COW_SWAP_PROVIDER_NAME,
   SWAP_TWAP_PROVIDER,
@@ -175,7 +176,10 @@ export function logTwapQuote(
 
 // An attempt can stop without throwing (e.g. waiting for a wrap receipt).
 // Only count a recorded submission after the UI receives persistence acknowledgement.
-export function createTwapSubmissionTracker(reviewSessionId: string) {
+export function createTwapSubmissionTracker(
+  reviewSessionId: string,
+  protection: ITwapProtectionAnalytics,
+) {
   let attempt = 0;
   let recorded = false;
   return () => {
@@ -191,6 +195,7 @@ export function createTwapSubmissionTracker(reviewSessionId: string) {
         recorded = status === 'recorded';
         safelyLogSwapEvent(() =>
           defaultLogger.swap.swapTwap.swapTwapSubmitResult({
+            ...protection,
             reviewSessionId,
             attempt: currentAttempt,
             stage: this.stage,
