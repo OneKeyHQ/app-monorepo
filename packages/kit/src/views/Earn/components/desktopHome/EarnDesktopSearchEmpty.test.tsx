@@ -54,7 +54,7 @@ it.each([
   {
     locale: 'en-US' as const,
     kind: 'tokens' as const,
-    title: 'No tokens match “ETH & USDC”',
+    title: 'No Results Found',
     clear: 'Clear search',
   },
   {

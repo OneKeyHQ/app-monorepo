@@ -361,9 +361,19 @@ describe('amounts', () => {
     expect(isEarnWayNeedShort({ amount: '0', held: '0' })).toBe(false);
   });
 
-  it('reads the address Swap history reports', () => {
+  it('reads the address Swap history reports, preserving case on Base58 chains', () => {
     expect(getEarnWayTokenAddress(eth)).toBe('');
     expect(getEarnWayTokenAddress(usdc)).toBe('0xusdc');
+    expect(getEarnWayTokenAddress(usdc, 'evm--1')).toBe('0xusdc');
+    expect(
+      getEarnWayTokenAddress(
+        {
+          address: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+          isNative: false,
+        },
+        'sol--101',
+      ),
+    ).toBe('2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH');
   });
 
   it('says a quoted wait in seconds under a minute, else in minutes', () => {

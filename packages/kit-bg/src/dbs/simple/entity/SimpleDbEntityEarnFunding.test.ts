@@ -69,6 +69,56 @@ function createFundingEntity(storage = createMemoryStorage(null)) {
 
 const scope = 'wallet-a|evm--1|wallet-a-base|evm--8453|vault-a';
 
+it('rechecks conflicting supplies inside the claim after an older window writes (OK-70213)', async () => {
+  const { entity, storage, store } = createFundingEntity();
+  const older = createFundingEntity(storage).entity;
+  await expect(entity.getFunding('weth')).resolves.toBeNull();
+  await older.changeFunding('weth', { type: 'claim', attemptId: 'old' });
+  const claim = { type: 'claim', attemptId: 'new' } as const;
+  await expect(
+    entity.changeFunding('eth', { ...claim, conflictScopes: ['weth'] }),
+  ).resolves.toMatchObject({ applied: false });
+  await expect(entity.getFunding('eth')).resolves.toBeNull();
+  await expect(
+    entity.changeFunding('transfer', {
+      ...claim,
+      conflictScopes: ['eth', 'weth'],
+    }),
+  ).resolves.toMatchObject({ applied: false });
+  await expect(older.getFunding('weth')).resolves.toMatchObject({
+    status: 'unknown',
+  });
+  await older.changeFunding('weth', { type: 'cancelled', attemptId: 'old' });
+  await expect(
+    entity.changeFunding('transfer', {
+      ...claim,
+      conflictScopes: ['eth', 'weth'],
+    }),
+  ).resolves.toMatchObject({ applied: true });
+  expect((await store.getById('transfer'))?.recordJson).not.toContain(
+    'conflictScopes',
+  );
+});
+
+it('rejects invalid conflict scopes without creating a claim', async () => {
+  const { entity } = createFundingEntity();
+  for (const conflictScopes of [
+    [],
+    [' '],
+    ['a'.repeat(2049)],
+    ['a', 'b', 'c'],
+  ]) {
+    await expect(
+      entity.changeFunding(scope, {
+        type: 'claim',
+        attemptId: 'a',
+        conflictScopes,
+      }),
+    ).resolves.toMatchObject({ applied: false });
+  }
+  await expect(entity.getFunding(scope)).resolves.toBeNull();
+});
+
 it('rejects new claims at capacity without dropping sent records', async () => {
   const { entity } = createFundingEntity();
   await entity.setRawData(
@@ -1598,6 +1648,13 @@ it('blocks claims against an unreadable submitted row without losing its hash or
   await expect(entity.getGroupFunding('g')).resolves.toEqual([
     { scope, funding: { status: 'unknown' } },
   ]);
+  await expect(
+    entity.changeFunding('conflicting', {
+      type: 'claim',
+      attemptId: 'other-window',
+      conflictScopes: [scope],
+    }),
+  ).resolves.toMatchObject({ applied: false });
   await expect(
     entity.changeFunding('same-group', {
       type: 'claim',

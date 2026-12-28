@@ -144,8 +144,8 @@ type IUSDaiSwapQuoteLike = {
 
 /**
  * Matches LI.FI swap quotes across OneKey Swap provider identifier variants
- * (`SwapLifi`, `lifi`, `Li.fi`). Both routes require LI.FI for call verification and onchain
- * attribution via `LiFiGenericSwapCompleted(integrator="onekey")`.
+ * (`SwapLifi`, `lifi`, `Li.fi`). Both routes require LI.FI for GenericSwapFacetV3
+ * call verification and partner attribution.
  */
 export function isLifiSwapQuote(
   quote: IUSDaiSwapQuoteLike | undefined,

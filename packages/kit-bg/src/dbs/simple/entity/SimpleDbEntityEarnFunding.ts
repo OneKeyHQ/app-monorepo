@@ -1550,6 +1550,27 @@ export class SimpleDbEntityEarnFunding {
             }
           }
 
+          // Another window may have submitted an alternate payment since
+          // the form checked. Even an unreadable row must block a new send.
+          if (change.type === 'claim' && change.conflictScopes !== undefined) {
+            const { conflictScopes } = change;
+            if (
+              !Array.isArray(conflictScopes) ||
+              conflictScopes.length < 1 ||
+              conflictScopes.length > 2
+            ) {
+              return commitPruneOnlyAndReturn();
+            }
+            for (const conflict of conflictScopes) {
+              if (
+                !isValidId(conflict, 2048) ||
+                (await readEffectiveRow(conflict))
+              ) {
+                return commitPruneOnlyAndReturn();
+              }
+            }
+          }
+
           if (change.type === 'claim' && change.group !== undefined) {
             if (!isValidId(change.group, 2048)) {
               return commitPruneOnlyAndReturn();
