@@ -11273,7 +11273,7 @@ __metadata:
     react-native-modal: "npm:^13.0.1"
     react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.9.0-22"
     react-native-network-logger: "npm:2.0.1"
-    react-native-nitro-modules: "npm:0.37.0"
+    react-native-nitro-modules: "npm:0.37.2"
     react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.9.0-22"
     react-native-passkeys: "npm:0.3.3"
     react-native-permissions: "npm:5.4.4"
@@ -40002,6 +40002,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"nitro-core@npm:0.37.2":
+  version: 0.37.2
+  resolution: "nitro-core@npm:0.37.2"
+  checksum: 10/94b69303cfef0b2f060bac3ee9907d2b31fa217b054cd0134721f14eb9a0de575ff39a7556b821cf36f0c17a3533e73535fe3385b48ed6e5e79847a73df3a500
+  languageName: node
+  linkType: hard
+
 "no-case@npm:^3.0.4":
   version: 3.0.4
   resolution: "no-case@npm:3.0.4"
@@ -43847,13 +43854,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-nitro-modules@npm:0.37.0":
-  version: 0.37.0
-  resolution: "react-native-nitro-modules@npm:0.37.0"
+"react-native-nitro-modules@npm:0.37.2":
+  version: 0.37.2
+  resolution: "react-native-nitro-modules@npm:0.37.2"
+  dependencies:
+    nitro-core: "npm:0.37.2"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10/b04414f7a49e1cef031ff17fdbf535b62ccd577f9af1e5f952f0d8531872e0726f0cdca19821ae84c9237bab0bc524320c37baf56a5008cfc956ecec3a8dd39b
+  checksum: 10/3460802e8830f6f92e95b773c9f277acfe94d33289108b57be6814adbcceac9adb136f16c3af308b8591ddfe0ceedf7979a65c2f43d30cbe91a67abe1b20bb0f
   languageName: node
   linkType: hard
 

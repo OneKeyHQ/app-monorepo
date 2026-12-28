@@ -526,7 +526,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - NitroModules (0.37.0):
+  - NitroModules (0.37.2):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -4844,7 +4844,7 @@ SPEC CHECKSUMS:
   NativeOverlay: 046be662d6834eac8a170c4f2a866facf026a794
   NetworkInfo: efd9433f250058385867d665a8fe77eb359dcb8f
   NitroMmkv: dab8e85e78160675f3abc5d4d0823729373b5cc2
-  NitroModules: 478fffe07d5f054cc24ce7a5449714f4c26a0fe0
+  NitroModules: 45962ce2bd4c2c501d09dce34fb7ecf7c993a37b
   OneKeyImage: 95e30dd512073304abd50e6990d5dd9befb4d8ce
   OneKeyTextInput: 54ee2acca0f0ebab6f967e471e086071e101145c
   OnramperReactNative: 288960a8f2ebb2d76458480389a3f8b5648cfa2e
