@@ -20,7 +20,7 @@ import {
 import type { IPerpsActiveOrderBookOptionsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
 import {
   perpsActiveOrderBookOptionsAtom,
-  usePerpsAccountLoadingInfoAtom,
+  usePerpsAccountDisplayReadyAtom,
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountRefreshHookAtom,
   usePerpsActiveAssetAtom,
@@ -101,7 +101,6 @@ import { capturePerpsInstrumentChangeGuard } from '../../../states/jotai/context
 import {
   useOrderBookTickOptionsAtom,
   usePerpsActiveAssetCtxColdCacheAtom,
-  useSubscriptionActiveAtom,
 } from '../../../states/jotai/contexts/hyperliquid/atoms';
 import { markPerpsL2BookReceived } from '../../../states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
@@ -110,6 +109,7 @@ import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsToke
 import {
   getIsPerpPairOverOtherTab,
   useIsPerpPairOverOtherTab,
+  useIsPerpTabInFront,
 } from '../PerpTabLayout/perpTabLayoutState';
 import {
   isTradeInstrumentBackedBySubscriptionState,
@@ -702,30 +702,6 @@ function useHyperliquidEventBusListener() {
   }, [actions]);
 }
 
-// OK-53208: perps atoms/WS must survive unmount — mobile modal push
-// detaches this tab and re-mount has no recovery. Resets on account
-// switch / logout are owned by clearActiveAccountData / ServiceApp.resetApp.
-function useHyperliquidSession() {
-  const [subscriptionActive] = useSubscriptionActiveAtom();
-
-  const [currentAccount] = usePerpsActiveAccountAtom();
-  useListenTabFocusState(
-    ETabRoutes.Perp,
-    (isFocus: boolean, isHiddenByModal: boolean) => {
-      if (resolvePerpRouteFocused(isFocus) && !isHiddenByModal) {
-        // Handle tab focus
-      } else {
-        // Handle tab unfocus
-      }
-    },
-  );
-
-  return {
-    userAddress: currentAccount?.accountAddress,
-    isActive: subscriptionActive,
-  };
-}
-
 function useRefreshHyperLiquidAgentPasswordStatus() {
   useEffect(() => {
     void backgroundApiProxy.servicePassword.refreshHyperLiquidAgentPasswordStatus();
@@ -740,13 +716,28 @@ function useHyperliquidAccountSelect() {
   const isFocused = usePerpRouteFocused();
   const [indexedAccountAddressCreationState] =
     useIndexedAccountAddressCreationStateAtom();
-  const perpsAccountAddressRef = useRef(activePerpsAccount?.accountAddress);
-  perpsAccountAddressRef.current = activePerpsAccount?.accountAddress;
+  // Keep the account live under a Perps modal, on a pair over another tab,
+  // and in the desktop/web floating chart.
+  const tabInFront = useIsPerpTabInFront();
+  const hasFloatingChart = useHasFloatingChart();
+  const inUse =
+    shouldTreatPerpAsFocusedOnMount ||
+    tabInFront ||
+    isFocused ||
+    hasFloatingChart;
+  const hasUsedPerps = useRef(inUse);
+  const boundId =
+    activePerpsAccount.indexedAccountId ||
+    activePerpsAccount.accountId ||
+    activePerpsAccount.unavailableForAccountId ||
+    null;
+  const perpsAccountAddressRef = useRef(activePerpsAccount.accountAddress);
+  perpsAccountAddressRef.current = activePerpsAccount.accountAddress;
 
-  // const [perpsAccountStatus] = usePerpsSelectedAccountStatusAtom();
-  // const perpsAccountStatusRef = useRef(perpsAccountStatus);
-  // perpsAccountStatusRef.current = perpsAccountStatus;
-
+  const selectionResolved = useIsPerpsAccountSelectionResolved();
+  const [{ statusReady }] = usePerpsAccountDisplayReadyAtom();
+  const statusReadyRef = useRef(statusReady);
+  statusReadyRef.current = statusReady;
   const lastCheckTimeRef = useRef(0);
   const checkPerpsAccountStatus = useCallback(
     async (accountAddress?: string | null) => {
@@ -786,41 +777,61 @@ function useHyperliquidAccountSelect() {
 
   const [{ refreshHook: activeAccountRefreshHook }] =
     usePerpsActiveAccountRefreshHookAtom();
-  const hasBeenFocusedRef = useRef(shouldTreatPerpAsFocusedOnMount);
-  const pendingSelectRef = useRef(false);
-  // Dedupe by business-semantic params: the callback's deps include several
-  // refs that resolve in separate ticks during mount (account.address after
-  // id, async globalDeriveType), so the effect would otherwise re-fire the
-  // network check each time. refreshHook is included so manual refresh still
-  // triggers; account.address is excluded from the id-based key because for
-  // HD/indexed accounts it follows id asynchronously. The one exception is an
-  // external account whose address mutates in place (a web-dapp
-  // connected-account switch, OK-56744) — that case is detected separately via
-  // lastSelectAddressRef so the rebind still fires. See shouldRunPerpsAccountSelect.
+
+  // HD addresses can arrive after the account ID. Only an external wallet
+  // can change address in place under the same ID (OK-56744).
   const lastSelectParamsRef = useRef<string | null>(null);
   const lastSelectAddressRef = useRef<string | null>(null);
   const isSelectingAccountRef = useRef(false);
   const selectAccountRunIdRef = useRef(0);
 
+  const accountId = activeAccount.account?.id || null;
+  const indexedAccountId = activeAccount.indexedAccount?.id || null;
+  const isExternalAccount = accountId
+    ? accountUtils.isExternalAccount({ accountId })
+    : false;
+  const currentAddress = isExternalAccount
+    ? normalizePerpsAccountAddress(activeAccount.account?.address)
+    : null;
+
+  const boundExternalAddress = isExternalAccount
+    ? normalizePerpsAccountAddress(activePerpsAccount.accountAddress)
+    : null;
+
   const selectPerpsAccount = useCallback(async () => {
-    if (!globalDeriveType) {
+    if (!globalDeriveType || !activeAccount.ready) {
       return;
     }
-    const accountId = activeAccount?.account?.id || null;
-    const currentAddress = normalizePerpsAccountAddress(
-      activeAccount?.account?.address,
-    );
-    const isExternalAccount = accountId
-      ? accountUtils.isExternalAccount({ accountId })
-      : false;
+    const selectedId = indexedAccountId || accountId;
+    if (!selectedId && !boundId && !isSelectingAccountRef.current) {
+      return;
+    }
+    // Avoid eager work on startup. Once used, Perps must follow the wallet
+    // even on Home, where a deposit or market can change the same binding.
+    if (
+      !hasUsedPerps.current &&
+      selectedId &&
+      (!boundId ||
+        !accountUtils.isExternalAccount({ accountId: boundId }) ||
+        (boundId === selectedId && currentAddress === boundExternalAddress))
+    ) {
+      return;
+    }
+    // Home's network-specific account can change while the indexed account
+    // still resolves to exactly the same Perps address.
     const params = JSON.stringify({
-      indexedAccountId: activeAccount?.indexedAccount?.id || null,
-      accountId,
+      selectedId,
       walletId: activeAccount?.wallet?.id || null,
       deriveType: globalDeriveType,
       refreshHook: activeAccountRefreshHook,
     });
+    // Home can bind B for a deposit while A's selection or status check
+    // is still pending. A cached request key only applies to its own binding.
     if (
+      boundId === selectedId &&
+      (!currentAddress ||
+        !boundExternalAddress ||
+        currentAddress === boundExternalAddress) &&
       !shouldRunPerpsAccountSelect({
         lastParams: lastSelectParamsRef.current,
         currentParams: params,
@@ -839,15 +850,24 @@ function useHyperliquidAccountSelect() {
     isSelectingAccountRef.current = true;
     try {
       const perpsAccount = await actions.current.changeActivePerpsAccount({
-        indexedAccountId: activeAccount?.indexedAccount?.id || null,
-        accountId: activeAccount?.account?.id || null,
+        indexedAccountId,
+        accountId,
         walletId: activeAccount?.wallet?.id || null,
         deriveType: globalDeriveType,
       });
-      await checkPerpsAccountStatus(perpsAccount?.accountAddress);
+      if (selectAccountRunIdRef.current !== runId) return;
+      if (!perpsAccount) {
+        lastSelectParamsRef.current = null;
+        return;
+      }
+      if (perpsAccount.accountAddress) {
+        await checkPerpsAccountStatus(perpsAccount.accountAddress);
+      }
     } catch (error) {
-      lastSelectParamsRef.current = null;
-      lastSelectAddressRef.current = null;
+      if (selectAccountRunIdRef.current === runId) {
+        lastSelectParamsRef.current = null;
+        lastSelectAddressRef.current = null;
+      }
       throw error;
     } finally {
       if (selectAccountRunIdRef.current === runId) {
@@ -856,55 +876,45 @@ function useHyperliquidAccountSelect() {
     }
   }, [
     actions,
-    activeAccount.account?.address,
-    activeAccount.account?.id,
+    activeAccount.ready,
     activeAccount?.wallet?.id,
-    activeAccount?.indexedAccount?.id,
+    accountId,
+    indexedAccountId,
+    isExternalAccount,
+    currentAddress,
     checkPerpsAccountStatus,
     globalDeriveType,
     activeAccountRefreshHook,
+    boundId,
+    boundExternalAddress,
   ]);
 
   const selectPerpsAccountRef = useRef(selectPerpsAccount);
   selectPerpsAccountRef.current = selectPerpsAccount;
 
-  useListenTabFocusState(ETabRoutes.Perp, (isFocus: boolean) => {
-    if (resolvePerpRouteFocused(isFocus) && !hasBeenFocusedRef.current) {
-      hasBeenFocusedRef.current = true;
-      if (pendingSelectRef.current) {
-        pendingSelectRef.current = false;
-        void selectPerpsAccountRef.current();
-      }
-    }
-  });
-
   useEffect(() => {
-    if (!hasBeenFocusedRef.current) {
-      pendingSelectRef.current = true;
-      return;
-    }
     void selectPerpsAccount();
   }, [selectPerpsAccount]);
+
+  useUpdateEffect(() => {
+    if (!inUse) return;
+    hasUsedPerps.current = true;
+    // Retry interrupted bindings on entry. A healthy selection is deduplicated.
+    if (!isSelectingAccountRef.current) void selectPerpsAccountRef.current();
+  }, [inUse]);
 
   useEffect(() => {
     const fn = async (
       payload: IAppEventBusPayload[EAppEventBusNames.AddDBAccountsToWallet],
     ) => {
       await timerUtils.wait(600);
-      if (!perpsAccountAddressRef.current) {
-        if (payload?.accounts?.find((item) => item.coinType === COINTYPE_ETH)) {
-          if (!hasBeenFocusedRef.current) {
-            pendingSelectRef.current = true;
-            return;
-          }
-          // The dedup key intentionally excludes account.address (it resolves
-          // asynchronously after account id). Clear it here so that
-          // selectPerpsAccount actually runs for the "same indexed account now
-          // has an ETH address" case — otherwise the unchanged key causes an
-          // early return and the new address is never picked up.
-          lastSelectParamsRef.current = null;
-          await selectPerpsAccountRef.current();
-        }
+      if (
+        !perpsAccountAddressRef.current &&
+        payload?.accounts?.some((item) => item.coinType === COINTYPE_ETH)
+      ) {
+        // An indexed account gaining its ETH address keeps the same dedup key.
+        lastSelectParamsRef.current = null;
+        await selectPerpsAccountRef.current();
       }
     };
     appEventBus.on(EAppEventBusNames.AddDBAccountsToWallet, fn);
@@ -915,37 +925,37 @@ function useHyperliquidAccountSelect() {
 
   useUpdateEffect(() => {
     if (!accountIsAutoCreating && !indexedAccountAddressCreationState) {
-      if (!hasBeenFocusedRef.current) {
-        pendingSelectRef.current = true;
-        return;
-      }
       void selectPerpsAccountRef.current();
     }
   }, [accountIsAutoCreating, indexedAccountAddressCreationState]);
 
   useUpdateEffect(() => {
-    void (async () => {
-      if (!isFocused) {
-        return;
-      }
-      await timerUtils.wait(600);
+    if (!isFocused || !selectionResolved) return;
+    const timer = setTimeout(() => {
       if (
         shouldCheckPerpsAccountStatusOnFocus({
           isFocused,
-          hasSelectedAccountParams: Boolean(lastSelectParamsRef.current),
+          hasSelectedAccountParams: Boolean(perpsAccountAddressRef.current),
           isSelectingAccount: isSelectingAccountRef.current,
-          lastCheckTimeMs: lastCheckTimeRef.current,
+          // Home may have switched away and back, disposing the live status
+          // without changing the final account or its last check timestamp.
+          lastCheckTimeMs: statusReadyRef.current
+            ? lastCheckTimeRef.current
+            : 0,
           nowMs: Date.now(),
-          staleMs: timerUtils.getTimeDurationMs({
-            // seconds: 10,
-            hour: 1,
-          }),
+          staleMs: timerUtils.getTimeDurationMs({ hour: 1 }),
         })
       ) {
-        await checkPerpsAccountStatus();
+        void checkPerpsAccountStatus();
       }
-    })();
-  }, [isFocused, checkPerpsAccountStatus]);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [
+    isFocused,
+    selectionResolved,
+    activePerpsAccount.accountAddress,
+    checkPerpsAccountStatus,
+  ]);
 }
 
 // The floating window of the web and the desktop app shows the account's
@@ -958,7 +968,6 @@ function useHasFloatingChart() {
 }
 
 function WebSocketSubscriptionUpdate() {
-  const [loadingInfo] = usePerpsAccountLoadingInfoAtom();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [activeOrderBookOptions] = usePerpsActiveOrderBookOptionsAtom();
@@ -972,9 +981,6 @@ function WebSocketSubscriptionUpdate() {
   const { checkDeps } = useDebugHooksDepsChangedChecker(
     'PerpsGlobalEffects.WebSocketSubscriptionUpdate',
   );
-
-  // eslint-disable-next-line @typescript-eslint/no-inferrable-types
-  const isLoading: boolean = !!loadingInfo?.selectAccountLoading;
 
   // Primitives as deps — avoids re-running on same-value object changes
   const instrumentCoin = activeTradeInstrument?.coin;
@@ -1023,7 +1029,6 @@ function WebSocketSubscriptionUpdate() {
   useEffect(() => {
     checkDeps({
       isWebSocketConnected,
-      isLoading,
       actions,
       address: accountAddress,
       coin: instrumentCoin,
@@ -1084,7 +1089,6 @@ function WebSocketSubscriptionUpdate() {
   }, [
     checkDeps,
     isWebSocketConnected,
-    isLoading,
     actions,
     accountAddress,
     instrumentCoin,
@@ -1750,7 +1754,6 @@ function PerpsGlobalEffectsView() {
   usePrewarmPerpsTokenSelectorImages();
   useHydrateFavoritesBarMarketCache();
   useHyperliquidEventBusListener();
-  useHyperliquidSession();
   useRefreshHyperLiquidAgentPasswordStatus();
   useHyperliquidAccountSelect();
   usePerpTokenUrlSync();
