@@ -190,6 +190,32 @@ describe('useBulkRevoke: revoking one by one', () => {
     expect(params.unsignedTxQueue).toBeDefined();
   });
 
+  // A guest gets no claim: the vault answers with the tx its sign-in offer is
+  // for, and the confirm page shows the offer for the tx with that uuid.
+  it('hands the sign-in offer of a guest to the first tx of a TRON queue', async () => {
+    mockPreActionsBeforeConfirm.mockResolvedValue({
+      tronResourceLoginTxUuid: 'tx-1',
+    });
+    const { result } = renderHook(() => useBulkRevoke());
+    const first = tx('tx-1', TRON_ACCOUNT, TRON);
+
+    await act(async () => {
+      await result.current.navigationToOneByOneRevoke({
+        unsignedTxs: [first, tx('tx-2', TRON_ACCOUNT, TRON)],
+      });
+    });
+
+    const params = confirmParams() as {
+      unsignedTxs: { uuid: string }[];
+      transferPayload: { tronResourceLoginTxUuid: string };
+    };
+    expect(params.transferPayload).toEqual({ tronResourceLoginTxUuid: 'tx-1' });
+    expect(params.unsignedTxs).toEqual([first]);
+    expect(params.unsignedTxs[0].uuid).toBe(
+      params.transferPayload.tronResourceLoginTxUuid,
+    );
+  });
+
   it('opens a queue across networks without the step of the first network', async () => {
     const { result } = renderHook(() => useBulkRevoke());
 
