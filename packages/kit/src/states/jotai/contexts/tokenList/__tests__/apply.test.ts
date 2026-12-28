@@ -404,6 +404,56 @@ describe('applyStructureSnapshot', () => {
 });
 
 describe('applyValuationFrame', () => {
+  it('clears missing normal and aggregate values only in full snapshots', () => {
+    const { ctx, store, projection, deps } = setup();
+    applyStructureSnapshot(
+      ctx,
+      projection,
+      makeStructure({
+        orderedIds: ['a'],
+        aggMembership: { agg: ['net1', 'net2'] },
+      }),
+      deps,
+    );
+    const normal = cell(ctx, 'a');
+    const first = subcell(ctx, 'agg', 'net1');
+    const second = subcell(ctx, 'agg', 'net2');
+    const fiat = makeFiat({ fiatValue: '10' });
+    applyValuationFrame(
+      ctx,
+      projection,
+      makeValuation({
+        changedFiatById: { a: fiat },
+        changedAggFiat: { agg: { net1: fiat, net2: fiat } },
+      }),
+      deps,
+    );
+    const partial = makeValuation({
+      changedFiatById: {},
+      changedAggFiat: { agg: { net2: fiat } },
+    });
+    applyValuationFrame(ctx, projection, partial, deps);
+    expect(store.get(normal)).toBe(fiat);
+    expect(store.get(first)).toBe(fiat);
+    const batch = (fn: () => void) => fn();
+    applyValuationFrame(ctx, projection, partial, deps, batch, true);
+    expect(store.get(normal)).toBeUndefined();
+    expect(store.get(first)).toBeUndefined();
+    expect(store.get(second)).toBe(fiat);
+    applyValuationFrame(
+      ctx,
+      projection,
+      makeValuation({
+        changedFiatById: {},
+        changedAggFiat: {},
+      }),
+      deps,
+      batch,
+      true,
+    );
+    expect(store.get(second)).toBeUndefined();
+  });
+
   it('sums a mounted aggregate once per frame and publishes only its complete value', () => {
     const { store, ctx, projection, deps } = setup();
     const networks = Array.from({ length: 22 }, (_, index) => `net${index}`);

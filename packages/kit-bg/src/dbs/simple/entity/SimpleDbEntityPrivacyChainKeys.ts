@@ -110,6 +110,19 @@ export class SimpleDbEntityPrivacyChainKeys extends SimpleDbEntityBase<IPrivacyC
     return parseKeyRecord(raw?.keys?.[storageKey]);
   }
 
+  async getUnscopedKeys(
+    accountIds: string[],
+  ): Promise<Map<string, IPrivacyChainKeyRecord>> {
+    const raw = await this.getRawData();
+    const records = new Map<string, IPrivacyChainKeyRecord>();
+    for (const accountId of accountIds) {
+      const storageKey = buildPrivacyChainStorageKey({ accountId });
+      const record = parseKeyRecord(raw?.keys?.[storageKey]);
+      if (record) records.set(accountId, record);
+    }
+    return records;
+  }
+
   // Never replaces a readable record with another identity: an account's key
   // can only change after it is removed.
   async saveKey({

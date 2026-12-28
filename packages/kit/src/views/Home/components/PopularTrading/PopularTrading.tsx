@@ -406,7 +406,13 @@ function RecommendCardItem({
   );
 }
 
-function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
+function PopularTrading({
+  tableLayout,
+  isActive = true,
+}: {
+  tableLayout?: boolean;
+  isActive?: boolean;
+}) {
   const intl = useIntl();
   const { md } = useMedia();
   const shouldUseTableLayout = Boolean(tableLayout && !md);
@@ -447,6 +453,17 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
   const refreshDataRef = useRef<() => Promise<void>>(async () => {});
   const favoriteRefreshIdRef = useRef(0);
   const pendingWatchlistKeysRef = useRef(new Set<string>());
+  const refreshMembershipAfterMutationRef = useRef(false);
+  const finishWatchlistMutation = useCallback((key: string) => {
+    pendingWatchlistKeysRef.current.delete(key);
+    if (
+      pendingWatchlistKeysRef.current.size === 0 &&
+      refreshMembershipAfterMutationRef.current
+    ) {
+      refreshMembershipAfterMutationRef.current = false;
+      void refreshDataRef.current();
+    }
+  }, []);
   const displayTokenCacheRef = useRef(new Map<string, IFavoriteTokenDisplay>());
   const handleRemoveFromWatchlistRef = useRef<
     (record: IFavoriteTokenDisplay) => void
@@ -454,29 +471,27 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
 
   // Always show 4 tokens in empty state
   const displayCount = 4;
+  const recommendationsInFlightRef = useRef<
+    Promise<IFavoriteTokenDisplay[]> | undefined
+  >(undefined);
   const loadRecommendations = useCallback(async () => {
+    if (recommendationsInFlightRef.current) {
+      return recommendationsInFlightRef.current;
+    }
+    const pending = loadHomeRecommendDisplayTokens(displayCount).finally(() => {
+      if (recommendationsInFlightRef.current === pending) {
+        recommendationsInFlightRef.current = undefined;
+      }
+    });
+    recommendationsInFlightRef.current = pending;
     try {
-      return await loadHomeRecommendDisplayTokens(displayCount);
+      return await pending;
     } catch (error) {
       // Optional background recommendations must not surface unrelated errors.
       errorToastUtils.toastIfErrorDisable(error);
       throw error;
     }
   }, [displayCount]);
-  const { result: recommendedDisplayTokens } = usePromiseResult(
-    loadRecommendations,
-    [loadRecommendations],
-    {
-      keepResultIfError: true,
-      resumeOnEffectReconnect: true,
-      pollingInterval: timerUtils.getTimeDurationMs({ seconds: 30 }),
-      revalidateOnFocus: true,
-      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
-        seconds: 15,
-      }),
-      revalidateOnReconnect: true,
-    },
-  );
 
   const marketTab = ETabRoutes.Market;
 
@@ -548,10 +563,37 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
       ? undefined
       : resolvedSelectedCategoryId || DEFAULT_MARKET_CATEGORY_ID;
 
+  const shouldPollFavorites = isActive && !selectedMarketCategoryId;
+  const shouldPollFavoritesRef = useRef(shouldPollFavorites);
+  shouldPollFavoritesRef.current = shouldPollFavorites;
+  const shouldPollRecommendations =
+    shouldPollFavorites && (!hasUserFavorites || showRecommendCards);
+  const { result: recommendedDisplayTokens } = usePromiseResult(
+    loadRecommendations,
+    [loadRecommendations],
+    {
+      keepResultIfError: true,
+      resumeOnEffectReconnect: true,
+      pollingInterval: shouldPollRecommendations
+        ? timerUtils.getTimeDurationMs({ seconds: 30 })
+        : undefined,
+      revalidateOnFocus: true,
+      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
+        seconds: 15,
+      }),
+      revalidateOnReconnect: true,
+      overrideIsFocused: (isPageFocused) =>
+        isPageFocused && shouldPollRecommendations,
+    },
+  );
+  const recommendedDisplayTokensRef = useRef(recommendedDisplayTokens);
+  recommendedDisplayTokensRef.current = recommendedDisplayTokens;
+
   const { categoryTokens, isCategoryLoading } = useHomeMarketCategoryTokens({
     minLiquidity,
     selectedMarketCategoryId,
     marketCategories: homeCategories,
+    isActive,
   });
 
   useEffect(() => {
@@ -697,10 +739,10 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
           }),
         });
       } finally {
-        pendingWatchlistKeysRef.current.delete(key);
+        finishWatchlistMutation(key);
       }
     },
-    [intl, isTokenInWatchList, watchListItems],
+    [finishWatchlistMutation, intl, isTokenInWatchList, watchListItems],
   );
 
   // Favorites are already in the watchlist, so the star always removes.
@@ -771,6 +813,27 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
     }
     return { visibleWatchlistItems, refreshId };
   }, []);
+
+  useEffect(() => {
+    if (!isActive || !selectedMarketCategoryId) return;
+    const refresh = () => {
+      // The explicit refresh owns the pending toggle; an event must not
+      // supersede that read before it updates the membership used by clicks.
+      if (pendingWatchlistKeysRef.current.size > 0) {
+        refreshMembershipAfterMutationRef.current = true;
+        return;
+      }
+      void refreshMembership().catch(errorToastUtils.toastIfErrorDisable);
+    };
+
+    refresh();
+    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
+    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    return () => {
+      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
+      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    };
+  }, [isActive, refreshMembership, selectedMarketCategoryId]);
 
   const refreshFavoriteQuotes = useCallback(
     async ({
@@ -962,7 +1025,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
           visibleFavoriteCount: displayTokens.length,
         });
         const nextTokens = recommendInstead
-          ? (recommendedDisplayTokens ??
+          ? (recommendedDisplayTokensRef.current ??
             (await loadRecommendations().catch(() => [])))
           : displayTokens;
         if (refreshId !== favoriteRefreshIdRef.current) return;
@@ -970,7 +1033,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
         setShowRecommendCards(recommendInstead);
       } else {
         const nextTokens =
-          recommendedDisplayTokens ??
+          recommendedDisplayTokensRef.current ??
           (await loadRecommendations().catch(() => []));
         if (refreshId !== favoriteRefreshIdRef.current) return;
         setFavoriteTokens(nextTokens);
@@ -982,30 +1045,46 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
       setTotalFavoritesCount(visibleWatchlistItems.length);
       initializedRef.current = true;
     },
-    [loadRecommendations, recommendedDisplayTokens],
+    [loadRecommendations],
   );
+
+  useEffect(() => {
+    if (
+      recommendedDisplayTokens &&
+      initializedRef.current &&
+      (!hasUserFavorites || showRecommendCards)
+    ) {
+      setFavoriteTokens(recommendedDisplayTokens);
+    }
+  }, [hasUserFavorites, recommendedDisplayTokens, showRecommendCards]);
 
   const { isLoading, run: refreshData } = usePromiseResult(
     async () => {
       const snapshot = await refreshMembership();
-      if (snapshot) await refreshFavoriteQuotes(snapshot);
+      if (snapshot && shouldPollFavoritesRef.current) {
+        await refreshFavoriteQuotes(snapshot);
+      }
     },
     [refreshMembership, refreshFavoriteQuotes],
     {
       watchLoading: true,
       resumeOnEffectReconnect: true,
-      pollingInterval: timerUtils.getTimeDurationMs({ seconds: 30 }),
+      pollingInterval: shouldPollFavorites
+        ? timerUtils.getTimeDurationMs({ seconds: 30 })
+        : undefined,
       revalidateOnFocus: true,
       focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
         seconds: 15,
       }),
       revalidateOnReconnect: true,
+      overrideIsFocused: (isPageFocused) =>
+        isPageFocused && shouldPollFavorites,
     },
   );
   refreshDataRef.current = async () => {
     try {
       const snapshot = await refreshMembership();
-      if (snapshot) {
+      if (snapshot && shouldPollFavoritesRef.current) {
         void refreshFavoriteQuotes(snapshot).catch(
           errorToastUtils.toastIfErrorDisable,
         );
@@ -1185,10 +1264,10 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
           }),
         });
       } finally {
-        pendingWatchlistKeysRef.current.delete(key);
+        finishWatchlistMutation(key);
       }
     },
-    [intl],
+    [finishWatchlistMutation, intl],
   );
   handleRemoveFromWatchlistRef.current = handleRemoveFromWatchlist;
 

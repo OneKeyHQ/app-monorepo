@@ -24,6 +24,7 @@ import {
 } from '../../localWallet/privacyChainCacheStore';
 import { capLocalWalletScanBatch } from '../../localWallet/remoteConfig';
 import { runBoundedSyncTurn } from '../../localWallet/syncTurn';
+import { getLocalWalletViewingKeyFingerprints } from '../../localWallet/viewingKeyStore';
 
 import {
   XMR_BIRTHDAY_PENDING_SOURCE,
@@ -782,6 +783,17 @@ export function buildXmrLocalWalletCapability(
     },
 
     getAccountAliases,
+    getBalanceRefreshAliases: async ({ accountIds }) => {
+      const registeredIds = await stateDb().listAccountIds({ networkId });
+      const fingerprints = await getLocalWalletViewingKeyFingerprints({
+        backgroundApi: vault.backgroundApi,
+        networkId,
+        accountIds: [...new Set([...accountIds, ...registeredIds])],
+      });
+      const changed = new Set(accountIds.map((id) => fingerprints.get(id)));
+      changed.delete(undefined);
+      return registeredIds.filter((id) => changed.has(fingerprints.get(id)));
+    },
 
     async getChainTip() {
       const tip = await fetchXmrChainTipDirect(vault);

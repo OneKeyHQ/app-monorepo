@@ -352,6 +352,21 @@ export function NativeHistoryList(
       }
       const revalidated = revalidatedRef.current.keys;
       const cache = historyNetworkDataCache;
+      const vaultReads = new Map<
+        string,
+        ReturnType<typeof backgroundApiProxy.serviceNetwork.getVaultSettings>
+      >();
+      const readVault = (networkId: string) => {
+        let pending = vaultReads.get(networkId);
+        if (!pending) {
+          pending = backgroundApiProxy.serviceNetwork.getVaultSettings({
+            networkId,
+          });
+          vaultReads.set(networkId, pending);
+        }
+        return pending;
+      };
+
       // Reads without a native symbol serve this render only and are tried again
       const incomplete = new Map<string, IHistoryNetworkData>();
       await promiseAllSettledEnhanced(
@@ -361,9 +376,7 @@ export function NativeHistoryList(
             historyNetworkDataReadCount += 1;
             const readStart = historyNetworkDataReadCount;
             const [vault, token] = await Promise.all([
-              backgroundApiProxy.serviceNetwork.getVaultSettings({
-                networkId: target.networkId,
-              }),
+              readVault(target.networkId),
               backgroundApiProxy.serviceToken.getNativeToken(target),
             ]);
             if (!token?.symbol) {
@@ -558,21 +571,46 @@ export function NativeHistoryList(
         targets: [string, { networkId: string; address: string }][];
       };
       const cache = addressCacheRef.current;
-      await promiseAllSettledEnhanced(
-        targets
-          .filter(([key]) => !cache.has(key))
-          .map(([key, target]) => async () => {
-            const result =
-              await backgroundApiProxy.serviceAccountProfile.queryAddress({
+      const missingTargets = targets.filter(([key]) => !cache.has(key));
+      if (missingTargets.length > 0) {
+        if (
+          typeof backgroundApiProxy.serviceAccountProfile
+            ?.queryAddressLabelsBatch === 'function'
+        ) {
+          const batchLabels = await backgroundApiProxy.serviceAccountProfile
+            .queryAddressLabelsBatch({
+              targets: missingTargets.map(([key, target]) => ({
+                key,
                 ...target,
-                enableAddressBook: true,
-                enableWalletName: true,
-                skipValidateAddress: true,
-              });
-            cache.set(key, result.addressBookName || result.walletAccountName);
-          }),
-        { concurrency: 4, continueOnError: true },
-      );
+              })),
+            })
+            .catch(() => undefined);
+          if (batchLabels) {
+            for (const [key] of missingTargets) {
+              if (Object.hasOwn(batchLabels, key)) {
+                cache.set(key, batchLabels[key] ?? undefined);
+              }
+            }
+          }
+        } else {
+          await promiseAllSettledEnhanced(
+            missingTargets.map(([key, target]) => async () => {
+              const result =
+                await backgroundApiProxy.serviceAccountProfile.queryAddress({
+                  ...target,
+                  enableAddressBook: true,
+                  enableWalletName: true,
+                  skipValidateAddress: true,
+                });
+              cache.set(
+                key,
+                result.addressBookName || result.walletAccountName,
+              );
+            }),
+            { concurrency: 4, continueOnError: true },
+          );
+        }
+      }
       return Object.fromEntries(targets.map(([key]) => [key, cache.get(key)]));
     }, [addressRequestIdentity]);
   useEffect(() => {
