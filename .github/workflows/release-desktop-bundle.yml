@@ -521,6 +521,10 @@ jobs:
             exit 0
           fi
 
+          if [ ! -f development/scripts/verify-ota-diff-bundle.js ]; then
+            echo "::warning::This checkout predates OTA diff verification. Continuing with full-only archive."
+            exit 0
+          fi
           DIFF_ZIP_PATH="apps/desktop/bundle-zip/electron-diff-bundle.zip"
           DIFF_ZIP_INFO_PATH="apps/desktop/bundle-zip/electron-diff-bundle.json.info"
           DIFF_MANIFEST_INFO_PATH="apps/desktop/bundle-zip/electron.diff-manifest.json.info"
@@ -541,6 +545,8 @@ jobs:
             --output-diff-manifest-path "$DIFF_MANIFEST_PATH"; then
             echo "::warning::Optional diff bundle generation failed for desktop ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
             rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
+          else
+            node development/scripts/verify-ota-diff-bundle.js electron "$BASE_DIR" apps/desktop/bundle-zip
           fi
 
       - name: upload bundle
@@ -635,6 +641,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
+        id: qa_upload
         uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
@@ -643,3 +650,40 @@ jobs:
           commit-hash: ${{ steps.meta.outputs.commit }}
           branch: ${{ steps.meta.outputs.branch }}
           pr-title: ${{ steps.meta.outputs.commit_message }}
+
+      - name: Verify QA upload receipts
+        env:
+          RESULTS: ${{ steps.qa_upload.outputs.results }}
+          PLATFORM: electron
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in ios|android|electron) ;; *) exit 1 ;; esac
+          cd bundle-zip
+          full="$PLATFORM-bundle.zip"
+          diff="$PLATFORM-diff-bundle.zip"
+          diff_sha=''
+          diff_size=''
+          if [ -f "$diff" ]; then
+            diff_sha=$(sha256sum "$diff" | cut -d' ' -f1)
+            diff_size=$(wc -c < "$diff" | tr -d ' ')
+          fi
+          jq -se --arg platform "$PLATFORM" \
+            --arg sha "$(sha256sum "$full" | cut -d' ' -f1)" \
+            --arg size "$(wc -c < "$full" | tr -d ' ')" \
+            --arg diff "$diff_sha" --arg bytes "$diff_size" '
+            def present: type == "string" and length > 0;
+            select(length == 1 and (.[0] | type == "array")) | .[0] |
+            map(select(.isDiff != true)) as $f |
+            map(select(.isDiff == true)) as $d |
+            all(.[]; .platform == $platform) and
+            ($f | length) == 1 and ($f[0].downloadUrl | present) and
+            ($f[0].bundleVersion | present) and $f[0].sha256 == $sha and
+            ($f[0].fileSize | tostring) == $size and
+            (if $diff == "" then ($d | length) == 0 else
+              ($d | length) == 1 and $d[0].bundleVersion == $f[0].bundleVersion and
+              ($d[0].diffDownloadUrl | present) and $d[0].diffDownloadUrl != $f[0].downloadUrl and
+              $d[0].diffSha256 == $diff and ($d[0].diffFileSize | tostring) == $bytes
+            end)' <<< "$RESULTS" >/dev/null || {
+              echo "::error::QA upload receipts do not match $PLATFORM bundle ZIPs"
+              exit 1
+            }

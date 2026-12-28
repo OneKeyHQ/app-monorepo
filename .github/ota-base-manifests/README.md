@@ -149,3 +149,23 @@ Android records also include `"assetIndexSha256"` (64-char SHA-256 hex of
    - Without a pinned record on `x` (or with an unpullable/mismatched record):
      workflow emits `::warning::` and succeeds full-only without breaking upload
      or signature checks.
+
+## Diff verification
+
+The mobile archive uses the locked EAS CLI with a temporary static Expo
+project derived from `apps/mobile/app.json`. The release checks still require
+the approved build identity and package digest. Android indexes only
+split-safe, allowlisted media and fonts staged under `base-bundle/.android-res`.
+Unknown or density-dependent resources travel in the diff when needed.
+
+For a generated diff, CI validates the four descriptors, checks the base
+metadata digest and reconstructs from the archived files alone. Any file
+or byte mismatch with the full ZIP stops artifact upload. The step summary
+reports byte counts and reuse, patch and change counts. Ratios above 5%
+produce a warning because larger updates can legitimately exceed that size.
+Older checkouts without the verifier continue full-only.
+
+The isolated QA upload job checks the returned platform, SHA-256 and size
+against each downloaded ZIP. A pair must have distinct URLs and the same
+server-assigned version, which can differ from the CI bundle version.
+An invalid receipt fails the job after upload. Check the server before retrying.

@@ -80,6 +80,14 @@ Supported `<platform>` values: `ios`, `android`, `desktop`.
         Client ID).
       - **Environment secret**: `OTA_BASE_PIN_PR_APP_PRIVATE_KEY` (GitHub App
         PEM private key).
+    - Before the first archive or after rotating the PEM, dispatch
+      [Check OTA pin GitHub App](../workflows/check-ota-pin-app.yml) on protected
+      `x` and approve the environment request. Confirm the token step succeeds.
+      A skipped job does not verify the installation. This checks credential
+      presence and requests the same repository and permissions as the live job
+      without checking out code, publishing a package or creating a PR.
+      If issuance fails, verify the Client ID belongs to the PEM's App and
+      approve the requested permissions on its repository installation.
     - Automated PRs **never** enable auto-merge and always require human
       `@OneKeyHQ/big-fe-reviewer` CODEOWNERS approval and manual merge on `x`.
 - Active GitHub branch protection rules on `x` and `release/*` enforce
