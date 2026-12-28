@@ -7,6 +7,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   EApproveType,
   EEarnLabels,
+  type IEarnServerClaimRequestResult,
   type IStakeTxResponse,
 } from '@onekeyhq/shared/types/staking';
 
@@ -35,7 +36,10 @@ type IMockNavigationParams = {
 const mockBuildStake = jest.fn<Promise<IStakeTxResponse>, [unknown]>();
 const mockBuildUnstake = jest.fn<Promise<IStakeTxResponse>, [unknown]>();
 const mockBuildClaim = jest.fn<Promise<IStakeTxResponse>, [unknown]>();
-const mockConversion = jest.fn(async (_params: unknown) => 'success' as const);
+const mockConversion = jest.fn<
+  Promise<IEarnServerClaimRequestResult>,
+  [unknown]
+>();
 const mockNavigate = jest.fn(
   async (_params: IMockNavigationParams) => undefined,
 );
@@ -61,6 +65,21 @@ const mockToastMessage = jest.fn<void, [unknown]>();
 const mockToastError = jest.fn<void, [unknown]>();
 
 jest.mock('@onekeyhq/components', () => ({
+  Dialog: {
+    show: ({
+      showFooter,
+      onClose,
+    }: {
+      showFooter?: boolean;
+      onClose: () => void;
+    }) => {
+      // Acknowledge result notices. Leave the progress dialog open until settlement.
+      if (showFooter !== false) onClose();
+      return { close: onClose };
+    },
+  },
+  Spinner: () => null,
+  YStack: () => null,
   Toast: {
     success: jest.fn(),
     message: (params: unknown) => mockToastMessage(params),
@@ -77,6 +96,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     serviceStaking: {
       getEarnFunding: async () => null,
+      requestServerExecutedClaim: (params: unknown) => mockConversion(params),
       assertEarnApproval: (params: unknown) => mockAssertApproval(params),
       fetchTokenAllowance: () => mockFetchAllowance(),
       buildStakeTransaction: (params: unknown) => mockBuildStake(params),
@@ -93,9 +113,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock('../components/ServerExecutedOrderDialog', () => ({
   showServerExecutedOrderDialog: (scope: unknown) => mockShowOrder(scope),
-}));
-jest.mock('../components/ClaimConversionDialog', () => ({
-  runClaimConversion: (...params: [unknown]) => mockConversion(...params),
 }));
 jest.mock('../components/EarnRiskWarningDialog', () => ({
   showEarnRiskWarningDialog: () => mockRiskAccepted(),
@@ -138,6 +155,7 @@ const expectedTracking = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockAssertApproval.mockResolvedValue(undefined);
+  mockConversion.mockResolvedValue({ status: 'accepted', orderId: 'order-a' });
   mockAccountAddress.mockResolvedValue('0xaccount');
   mockWaitForOrder.mockResolvedValue({ status: 'timeout' });
   mockShowOrder.mockResolvedValue({ status: 'success' });
@@ -397,25 +415,76 @@ it('tracks a claim accepted after the account changes', async () => {
   expect(onSuccess).not.toHaveBeenCalled();
 });
 
+const directConversion = {
+  ...stake,
+  identity: 'convert',
+  vault: 'vault-a',
+  claimFollowUp: { identity: 'convert' },
+};
+
+it.each(['a lost reply', 'an unknown order'] as const)(
+  'keeps a direct conversion unconfirmed after acknowledging %s',
+  async (reason) => {
+    if (reason === 'a lost reply') {
+      mockConversion.mockResolvedValueOnce({ status: 'unconfirmed' });
+    }
+    const onSuccess = jest.fn();
+    const onFail = jest.fn();
+    const onConversionUnconfirmed = jest.fn();
+    const { result } = renderHook(() => useUniversalClaim(account));
+    const finished = await result.current({
+      ...directConversion,
+      onSuccess,
+      onFail,
+      onConversionUnconfirmed,
+    });
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(finished).toBe(false);
+    expect(onFail).not.toHaveBeenCalled();
+    expect(onConversionUnconfirmed).toHaveBeenCalledTimes(1);
+    expect(mockConversion).toHaveBeenCalledTimes(1);
+    expect(mockWaitForOrder).toHaveBeenCalledTimes(
+      reason === 'a lost reply' ? 0 : 1,
+    );
+  },
+);
+
+it('ignores an unconfirmed conversion from the previous account', async () => {
+  const pending = deferred<IEarnServerClaimRequestResult>();
+  mockConversion.mockReturnValueOnce(pending.promise);
+  const onConversionUnconfirmed = jest.fn();
+  const onSuccess = jest.fn();
+  const { result, rerender } = renderHook(
+    ({ accountId }) => useUniversalClaim({ ...account, accountId }),
+    { initialProps: { accountId: account.accountId } },
+  );
+  const operation = result.current({
+    ...directConversion,
+    onSuccess,
+    onConversionUnconfirmed,
+  });
+  await waitFor(() => expect(mockConversion).toHaveBeenCalledTimes(1));
+  rerender({ accountId: 'account-b' });
+  pending.resolve({ status: 'unconfirmed' });
+  await expect(operation).resolves.toBe(false);
+  expect(onConversionUnconfirmed).not.toHaveBeenCalled();
+  expect(onSuccess).not.toHaveBeenCalled();
+});
+
 it('runs a direct conversion without building a claim transaction', async () => {
+  mockWaitForOrder.mockResolvedValueOnce({ status: 'success' });
   const onSuccess = jest.fn();
   const { result } = renderHook(() => useUniversalClaim(account));
   await act(async () => {
-    await result.current({
-      ...stake,
-      identity: 'convert',
-      vault: 'vault-a',
-      claimFollowUp: { identity: 'convert' },
-      onSuccess,
-    });
+    await expect(
+      result.current({ ...directConversion, onSuccess }),
+    ).resolves.toBe(true);
   });
   expect(mockBuildClaim).not.toHaveBeenCalled();
   expect(mockConversion).toHaveBeenCalledWith(
     expect.objectContaining({
-      request: expect.objectContaining({
-        identity: 'convert',
-        expectedAccountAddress: '0xaccount',
-      }),
+      identity: 'convert',
+      expectedAccountAddress: '0xaccount',
     }),
   );
   expect(onSuccess).toHaveBeenCalledWith([]);
@@ -511,51 +580,58 @@ it('asks to try a Unitas claim again later when its approval has not landed', as
   }
 });
 
-it('records a broadcast claim before running its conversion and refreshing', async () => {
-  const events: string[] = [];
-  mockBuildClaim.mockResolvedValue({
-    tx: { exitBroadcasted: true, validators: [] },
-    orderId: 'claim-order',
-  });
-  mockBuildInternal.mockResolvedValue({ from: '0xaccount' });
-  mockAddOrder.mockImplementation(async () => {
-    events.push('record');
-  });
-  mockConversion.mockImplementation(async () => {
-    events.push('convert');
-    return 'success';
-  });
-  const onSuccess = jest.fn(() => {
-    events.push('refresh');
-  });
-  const { result } = renderHook(() => useUniversalClaim(account));
-  await act(async () => {
-    await result.current({
-      ...stake,
-      identity: 'claim',
-      vault: 'vault-a',
-      claimFollowUp: { identity: 'convert' },
-      stakingInfo: { label: EEarnLabels.Claim, protocol: 'unitas', tags: [] },
-      onSuccess,
+it.each(['accepted', 'unconfirmed'] as const)(
+  'records a broadcast claim and refreshes after an %s conversion',
+  async (status) => {
+    const onConversionUnconfirmed = jest.fn();
+    mockWaitForOrder.mockResolvedValueOnce({ status: 'success' });
+    const events: string[] = [];
+    mockBuildClaim.mockResolvedValue({
+      tx: { exitBroadcasted: true, validators: [] },
+      orderId: 'claim-order',
     });
-  });
-  const navigation = mockNavigate.mock.calls[0]?.[0];
-  if (!navigation?.onSuccess) {
-    throw new OneKeyLocalError('Claim confirmation was not opened');
-  }
-  const onConfirmationSuccess = navigation.onSuccess;
-  await act(async () => {
-    await onConfirmationSuccess([
-      { decodedTx: { txid: '0xclaim', status: 'pending' } },
-    ]);
-  });
-  expect(events).toEqual(['record', 'convert', 'refresh']);
-  expect(mockConversion).toHaveBeenCalledWith(
-    expect.objectContaining({
-      request: expect.objectContaining({
+    mockBuildInternal.mockResolvedValue({ from: '0xaccount' });
+    mockAddOrder.mockImplementation(async () => {
+      events.push('record');
+    });
+    mockConversion.mockImplementationOnce(async () => {
+      events.push('convert');
+      return status === 'accepted'
+        ? { status, orderId: 'order-a' }
+        : { status };
+    });
+    const onSuccess = jest.fn(() => {
+      events.push('refresh');
+    });
+    const { result } = renderHook(() => useUniversalClaim(account));
+    await act(async () => {
+      await result.current({
+        ...stake,
+        identity: 'claim',
+        onConversionUnconfirmed,
+        vault: 'vault-a',
+        claimFollowUp: { identity: 'convert' },
+        stakingInfo: { label: EEarnLabels.Claim, protocol: 'unitas', tags: [] },
+        onSuccess,
+      });
+    });
+    const navigation = mockNavigate.mock.calls[0]?.[0];
+    if (!navigation?.onSuccess) {
+      throw new OneKeyLocalError('Claim confirmation was not opened');
+    }
+    const onConfirmationSuccess = navigation.onSuccess;
+    await act(async () => {
+      await onConfirmationSuccess([
+        { decodedTx: { txid: '0xclaim', status: 'pending' } },
+      ]);
+    });
+    expect(events).toEqual(['record', 'convert', 'refresh']);
+    expect(onConversionUnconfirmed).not.toHaveBeenCalled();
+    expect(mockConversion).toHaveBeenCalledWith(
+      expect.objectContaining({
         identity: 'convert',
         expectedAccountAddress: '0xaccount',
       }),
-    }),
-  );
-});
+    );
+  },
+);

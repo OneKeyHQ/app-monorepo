@@ -3818,6 +3818,7 @@ export function useUniversalClaim({
       stakingInfo,
       claimApprove,
       claimFollowUp,
+      onConversionUnconfirmed,
       taskAccountAddress,
       onSubmitted,
       onSuccess,
@@ -3842,6 +3843,8 @@ export function useUniversalClaim({
       claimApprove?: IClaimApproveInfo;
       /** Server-executed step that follows the claim, from the claimable list. */
       claimFollowUp?: IClaimFollowUpInfo;
+      /** A direct conversion may have executed without returning an order. */
+      onConversionUnconfirmed?: () => void;
       onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
       onFail?: IModalSendParamList['SendConfirm']['onFail'];
       portfolioSymbol?: string;
@@ -4040,10 +4043,13 @@ export function useUniversalClaim({
             symbol,
             amount: normalizedAmount,
           });
-          if (outcome !== 'failed' && isResultCurrent()) {
-            await Promise.resolve(onSuccess?.([]));
+          if (!isResultCurrent() || outcome === 'failed') return false;
+          if (outcome === 'unconfirmed') {
+            onConversionUnconfirmed?.();
+            return false;
           }
-          return outcome !== 'failed' && isCurrent();
+          await Promise.resolve(onSuccess?.([]));
+          return isCurrent();
         }
         const followUpIdentity = claimFollowUp?.identity;
         let serverClaimResult: boolean | undefined;
