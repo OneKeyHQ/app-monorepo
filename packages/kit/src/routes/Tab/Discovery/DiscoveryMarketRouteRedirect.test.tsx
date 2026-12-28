@@ -25,6 +25,8 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   }),
 }));
 
+jest.mock('../Marktet/router', () => ({}));
+
 describe('DiscoveryMarketRouteRedirect', () => {
   beforeEach(() => {
     jest.clearAllMocks();

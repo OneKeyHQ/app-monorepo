@@ -295,3 +295,35 @@ describe('UniversalSearchAddressItem account select', () => {
     expect(mockToastError).not.toHaveBeenCalled();
   });
 });
+
+describe('UniversalSearchAddressItem opened address', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  // secp256k1 private key 1: public, and the shape of an Aptos address.
+  const HEX = '0'.repeat(63).concat('1');
+  it.each([
+    [`0x${HEX}`, 0],
+    [HEX, 0],
+    ['0x2a5bd3b8e5f2c4f3c1d0d4e09a4b3a1f3e5c6d7e', 1],
+  ])('keeps %s in recent searches %i time(s)', async (displayAddress, kept) => {
+    const payload = {
+      network: { id: 'x--1' },
+      addressInfo: { displayAddress },
+    };
+    render(
+      <UniversalSearchAddressItem
+        item={{ type: 'address', payload } as unknown as typeof item}
+        getSearchInput={() => displayAddress}
+        source={'searchPage' as never}
+      />,
+    );
+    void capturedOnPress?.();
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    expect(mockNavigationPop).toHaveBeenCalledTimes(1);
+    expect(mockAddIntoRecentSearchList).toHaveBeenCalledTimes(kept);
+  });
+});

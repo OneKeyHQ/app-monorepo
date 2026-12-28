@@ -20,6 +20,7 @@ import {
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
+  resolveMarketDetailTab,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -212,7 +213,9 @@ export function useToMarketStockDetailPage(
         // Dismiss the root overlay before updating its child stack, so its
         // captured navigation state cannot restore the previous detail route.
         request?.onNavigationStart?.();
-        await switchTabAsync(ETabRoutes.Market);
+        await switchTabAsync(
+          resolveMarketDetailTab(ETabMarketRoutes.MarketStockDetail).tab,
+        );
         if (!isCurrentRequest()) return false;
       }
 

@@ -16,6 +16,7 @@ import {
   XStack,
   YStack,
   getIsInPageTwoColumn,
+  isNativeTablet,
   rootNavigationRef,
   useMedia,
   useScrollContentTabBarOffset,
@@ -287,7 +288,11 @@ function useOpenPerpAsset() {
             if (!isCurrent()) return;
           }
           setPerpPageEnterSource(EPerpPageEnterSource.Home);
-          navigation.switchTab(ETabRoutes.Perp);
+          // On a phone the simple mode's pair is a modal of its own, which
+          // opens over this tab: closing it returns here.
+          const staysOnTab =
+            coin && simple && mode === 'perp' && !isNativeTablet();
+          if (!staysOnTab) navigation.switchTab(ETabRoutes.Perp);
           navigationCommitted = true;
           if (coin && simple && mode === 'spot') {
             await perpsCustomSettingsAtom.set((previous) => ({

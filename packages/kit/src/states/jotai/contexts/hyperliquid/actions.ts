@@ -98,7 +98,6 @@ import type {
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
 import { SUB_DEX_LIST } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
-import type { IUsdcWithdrawDestinationId } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type * as HL from '@onekeyhq/shared/types/hyperliquid/sdk';
 import {
   EPerpsSizeInputMode,
@@ -111,6 +110,7 @@ import {
   type IPerpsTradeAnalyticsContext,
   type IPerpsTradingUiMode,
   type IPlaceOrderByCoinParams,
+  type IWithdrawParams,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
@@ -4763,37 +4763,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     },
   );
 
-  withdraw = contextAtomMethod(
-    async (
-      get,
-      set,
-      params: {
-        tradingUiMode?: IPerpsTradingUiMode;
-        userAccountId: string;
-        userAddress: string;
-        amount: string;
-        destinationId: IUsdcWithdrawDestinationId;
-        expectedRoute?: 'bridge' | 'cctp';
-        expectedCctpFee?: string;
+  withdraw = contextAtomMethod(async (get, set, params: IWithdrawParams) => {
+    return withToast({
+      asyncFn: async () => {
+        await backgroundApiProxy.serviceHyperliquidExchange.withdraw(params);
       },
-    ) => {
-      return withToast({
-        asyncFn: async () => {
-          await backgroundApiProxy.serviceHyperliquidExchange.withdraw({
-            tradingUiMode: params.tradingUiMode,
-            userAccountId: params.userAccountId,
-            userAddress: params.userAddress,
-            amount: params.amount,
-            destinationId: params.destinationId,
-            expectedRoute: params.expectedRoute,
-            expectedCctpFee: params.expectedCctpFee,
-          });
-        },
-        actionType: EActionType.WITHDRAW,
-        args: [params.amount],
-      });
-    },
-  );
+      actionType: EActionType.WITHDRAW,
+      args: [params.amount],
+    });
+  });
 
   ensureTradingEnabled = contextAtomMethod(
     async (_get, _set, runEnableTradingFlow: IRunEnableTradingFlow) => {

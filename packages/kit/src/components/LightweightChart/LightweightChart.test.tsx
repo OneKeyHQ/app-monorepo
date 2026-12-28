@@ -682,6 +682,7 @@ describe('LightweightChart', () => {
     const plot = (price?: number) => (
       <LightweightChart
         data={data}
+        monospaceAxis
         height={240}
         seriesType="dotted-area"
         lineType="curved"
@@ -715,6 +716,9 @@ describe('LightweightChart', () => {
     await waitFor(() =>
       expect(series.createPriceLine).toHaveBeenCalledTimes(1),
     );
+    expect(
+      jest.mocked(createChart).mock.calls[0][1]?.layout?.fontFamily,
+    ).toContain('monospace');
     const options = chart.addCustomSeries.mock.calls[0][1] as {
       priceFormat: { formatter: (n: number) => string };
     };

@@ -76,6 +76,7 @@ import {
   AmountKeypadShortcut,
   AmountRejectShake,
   useAmountKeypadFit,
+  useKeyboardOverKeypad,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
@@ -143,6 +144,10 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  blurFocusedInput,
+  hideKeyboardKeepingFocus,
+} from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -268,6 +273,9 @@ const MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN = '$3';
 // what an iPhone SE has with 48pt keys, where the amount still has room
 // above and below it
 const KEYPAD_MIN_AMOUNT_ROOM = 240;
+// The system keyboard typing the message carries the slot and the amount card
+// (68pt): the message stops 20pt above the card, where it sits without it
+const KEYPAD_SCROLL_BOTTOM_OFFSET = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 100;
 // Keeps the hint row's height with nothing in it
 const EMPTY_HINT_ROW = '\u200B';
 // MOTION_EASE_IN_OUT as CSS: turning private send on (large screens) unfolds
@@ -3196,6 +3204,11 @@ function SendAmountInputContainer({
 
   const handleAmountInputFocus = useCallback(() => {
     setIsAmountInputFocused(true);
+    // The amount is typed on the keypad: Android would leave the message's
+    // keyboard up in its place, iOS puts it away
+    if (platformEnv.isNativeAndroid && isInAppKeypadRef.current) {
+      hideKeyboardKeepingFocus();
+    }
     // Auto-collapse quote details only on small screens where vertical space
     // is limited; large screens keep the expanded state while typing.
     if (shouldUsePrivateSendQuoteCollapse && !media.gtMd) {
@@ -4547,7 +4560,11 @@ function SendAmountInputContainer({
         }
         // Only the system input needs dismissal. The keypad keeps focus
         // across modes so external keyboards can continue editing.
-        if (platformEnv.isNativeAndroid && !isInAppKeypadRef.current) {
+        if (isInAppKeypadRef.current) {
+          // The message hides with public mode, so its keyboard goes too. The
+          // amount isn't an RN input: this leaves its focus alone.
+          blurFocusedInput();
+        } else if (platformEnv.isNativeAndroid) {
           // Apply the unfocused layout in the same render as the new mode;
           // the native blur callback can arrive after that render.
           setIsAmountInputFocused(false);
@@ -5045,6 +5062,9 @@ function SendAmountInputContainer({
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
   });
+  // The message is typed on the system keyboard, which takes the keypad's
+  // place while it's up (OK-70176)
+  const { liftStyle, keysStyle } = useKeyboardOverKeypad(keypadSize);
   // Bumped to shake the amount when it refuses a key or a paste
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   // Typed digits roll in and out (the Perps amount animation); amounts set
@@ -6966,7 +6986,11 @@ function SendAmountInputContainer({
           showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ flexGrow: 1 }}
-          bottomOffset={KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET}
+          bottomOffset={
+            isInAppKeypad
+              ? KEYPAD_SCROLL_BOTTOM_OFFSET
+              : KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET
+          }
         >
           <YStack
             px="$5"
@@ -7084,27 +7108,40 @@ function SendAmountInputContainer({
             </AmountKeypadShortcut>
           ))}
         >
-          <AmountKeypad
-            testID="send-amount-keypad"
-            size={keypadSize}
-            value={keypadAmountValue}
-            editor={amountEditor}
-            onChange={handleKeypadAmountChange}
-            maxDecimals={keypadMaxDecimals}
-            onReject={handleAmountReject}
-            disabled={isSubmitting}
-            accessibilityAnnouncement={
-              isUseFiat
-                ? `${currencySymbol}${keypadAmountValue || '0'}`
-                : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
-            }
-          />
+          <Animated.View style={keysStyle}>
+            <AmountKeypad
+              testID="send-amount-keypad"
+              size={keypadSize}
+              value={keypadAmountValue}
+              editor={amountEditor}
+              onChange={handleKeypadAmountChange}
+              maxDecimals={keypadMaxDecimals}
+              onReject={handleAmountReject}
+              disabled={isSubmitting}
+              accessibilityAnnouncement={
+                isUseFiat
+                  ? `${currencySymbol}${keypadAmountValue || '0'}`
+                  : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
+              }
+            />
+          </Animated.View>
         </AmountKeypadPanel>
       ) : (
         renderFooterActions
       )}
     </>
   );
+  const footerProps = isInAppKeypad
+    ? {
+        disableKeyboardAnimation: true,
+        children: (
+          <Animated.View style={liftStyle}>
+            {/* Rising, it covers the end of the body */}
+            <Stack bg="$bgApp">{footerContent}</Stack>
+          </Animated.View>
+        ),
+      }
+    : { children: footerContent };
   // Keep the direct footer until a private mode reset completes if support
   // changes while the page is open.
   const useDirectFooter =
@@ -7116,7 +7153,7 @@ function SendAmountInputContainer({
       safeAreaEnabled
       directFooter={
         platformEnv.isNativeAndroid
-          ? { enabled: useDirectFooter, children: footerContent }
+          ? { enabled: useDirectFooter, ...footerProps }
           : undefined
       }
     >
@@ -7142,7 +7179,7 @@ function SendAmountInputContainer({
 
       {renderPageBody}
 
-      {useDirectFooter ? null : <Page.Footer>{footerContent}</Page.Footer>}
+      {useDirectFooter ? null : <Page.Footer {...footerProps} />}
     </Page>
   );
 }

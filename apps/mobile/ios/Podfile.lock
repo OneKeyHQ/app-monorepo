@@ -2390,7 +2390,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-native-list (6.9.0-22):
+  - react-native-native-list (6.9.0-29):
     - hermes-engine
     - NitroModules
     - OneKeyImage
@@ -4901,7 +4901,7 @@ SPEC CHECKSUMS:
   react-native-compat: 3daa09b83589170412693b46ff289f868ac9bd8e
   react-native-document-picker: 58a3a5797bb334a2c4dad0583416057657a0c44f
   react-native-keyboard-controller: 8e4aaae6b15664bda1cf867ab1720213cbf52492
-  react-native-native-list: 51981825ffa8a78534350ec3c0c2895f3f50c91f
+  react-native-native-list: 53af6928e221c88df4797718b115f98363fb1bfc
   react-native-netinfo: aac21e38ce217d5625187e3388fba2ff22a422d1
   react-native-pager-view: 087f4053f0381d95c83dfd774c4b470d45142246
   react-native-quick-base64: 3f24d3c28843c94ac266b2d7b3afb3c32e86196f

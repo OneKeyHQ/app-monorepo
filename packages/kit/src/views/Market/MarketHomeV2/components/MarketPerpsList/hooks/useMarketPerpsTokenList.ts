@@ -23,11 +23,13 @@ export interface IMarketPerpsDataCache {
 interface IUseMarketPerpsTokenListParams {
   selectedCategoryId: string;
   dataCacheRef?: RefObject<IMarketPerpsDataCache | undefined>;
+  isTabActive?: boolean;
 }
 
 export function useMarketPerpsTokenList({
   selectedCategoryId,
   dataCacheRef: pageDataCacheRef,
+  isTabActive,
 }: IUseMarketPerpsTokenListParams) {
   const requestCategoryId =
     selectedCategoryId || MARKET_PERPS_DEFAULT_CATEGORY_ID;
@@ -95,8 +97,16 @@ export function useMarketPerpsTokenList({
     {
       pollingInterval: timerUtils.getTimeDurationMs({ seconds: 30 }),
       watchLoading: true,
+      revalidateOnFocus: true,
+      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
+        seconds: 5,
+      }),
       revalidateOnReconnect: platformEnv.isNative,
       keepResultIfError: true,
+      overrideIsFocused:
+        isTabActive === undefined
+          ? undefined
+          : (isFocused) => isFocused && isTabActive,
     },
   );
 

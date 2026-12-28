@@ -16,9 +16,9 @@ import { useMarketSideListOptions } from '@onekeyhq/kit/src/views/Market/MarketT
 import {
   buildReplacedMarketDetailParams,
   canReuseMarketDetailRoute,
-  isCurrentMarketTabRoute,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
+  resolveMarketDetailTab,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -27,7 +27,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ERootRoutes,
   ETabMarketRoutes,
-  ETabRoutes,
   type ITabMarketParamList,
 } from '@onekeyhq/shared/src/routes';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -57,9 +56,9 @@ interface IMarketToken extends Partial<IMarketHomeToken> {
 
 interface IUseToDetailPageOptions {
   /**
-   * Switch to Market tab first before navigating to detail page.
-   * - On mobile (native): switches to Discovery tab first, then pushes detail
-   * - On desktop/web: switches to Market tab first, then pushes detail
+   * For a caller outside the stack of a tab, such as the search modal.
+   * - On a phone: pushes the detail on the tab the user is on
+   * - Elsewhere: switches to the Market tab and pushes the detail there
    */
   switchToMarketTabFirst?: boolean;
   /**
@@ -333,7 +332,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
             shouldUpdateCurrentDetail ||
             Boolean(
               options?.switchToMarketTabFirst &&
-              isCurrentMarketTabRoute(detailRouteName),
+              resolveMarketDetailTab(detailRouteName).isPageReused,
             ),
           marketTokenCategory,
           networkId: resolvedItem.networkId,
@@ -413,8 +412,6 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
           }
         }
 
-        const targetTab = ETabRoutes.Market;
-
         if (marketDetailShellPreloadPromise && !pendingMarketAssetId) {
           await marketDetailShellPreloadPromise;
           if (navigationGenerationRef.current !== navigationGeneration) {
@@ -424,7 +421,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
         // Select the tab and detail together. Desktop preview state is initialized
         // by the destination route, never by the still-visible previous detail.
         rootNavigationRef.current?.navigate(ERootRoutes.Main, {
-          screen: targetTab,
+          screen: resolveMarketDetailTab(detailRouteName).tab,
           params: {
             screen: detailRouteName,
             params,

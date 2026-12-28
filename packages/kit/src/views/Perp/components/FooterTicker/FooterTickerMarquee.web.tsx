@@ -10,6 +10,8 @@ import {
 
 import { XStack } from '@onekeyhq/components';
 
+import { useIsPerpTabInFront } from '../../PerpTabLayout/perpTabLayoutState';
+
 import { FooterTickerItem } from './FooterTickerItem.web';
 import {
   getFooterTickerItemKey,
@@ -41,11 +43,10 @@ function FooterTickerMarquee({
   const offsetRef = useRef(0);
   const loopWidthRef = useRef(0);
   const lastFrameTimeRef = useRef<number | null>(null);
-  const pausedRef = useRef(false);
-  const prefersReducedMotionRef = useRef(false);
-  const needsScrollRef = useRef(false);
+  const [paused, setPaused] = useState(false);
   const [displayItems, setDisplayItems] = useState(items);
   const [needsScroll, setNeedsScroll] = useState(false);
+  const isTabInFront = useIsPerpTabInFront();
 
   latestItemsRef.current = items;
 
@@ -76,41 +77,43 @@ function FooterTickerMarquee({
     [],
   );
 
-  const syncLoopMetrics = useCallback(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     const track = trackRef.current;
     const firstLoop = firstLoopRef.current;
-    if (!container || !firstLoop) return 0;
+    if (!isTabInFront || !container || !track || !firstLoop) return;
 
-    const singleLoopWidth =
-      firstLoop.getBoundingClientRect().width || firstLoop.scrollWidth;
-    loopWidthRef.current = singleLoopWidth;
-    const nextNeedsScroll = shouldAnimateFooterTicker({
-      contentWidth: singleLoopWidth,
-      containerWidth: container.clientWidth,
-      prefersReducedMotion: prefersReducedMotionRef.current,
-    });
-    needsScrollRef.current = nextNeedsScroll;
-    setNeedsScroll((previous) =>
-      previous === nextNeedsScroll ? previous : nextNeedsScroll,
+    const mediaQuery = globalThis.matchMedia?.(
+      '(prefers-reduced-motion: reduce)',
     );
-
-    if (!nextNeedsScroll) {
-      offsetRef.current = 0;
-      lastFrameTimeRef.current = null;
-      if (track) {
+    const syncLoopMetrics = () => {
+      const width =
+        firstLoop.getBoundingClientRect().width || firstLoop.scrollWidth;
+      loopWidthRef.current = width;
+      const shouldScroll = shouldAnimateFooterTicker({
+        contentWidth: width,
+        containerWidth: container.clientWidth,
+        prefersReducedMotion: Boolean(mediaQuery?.matches),
+      });
+      setNeedsScroll(shouldScroll);
+      if (!shouldScroll) {
+        offsetRef.current = 0;
         track.style.transform = 'translate3d(0, 0, 0)';
+      } else if (offsetRef.current >= width) {
+        offsetRef.current %= width;
       }
-    } else if (offsetRef.current >= singleLoopWidth) {
-      offsetRef.current %= singleLoopWidth;
-    }
+    };
 
-    return singleLoopWidth;
-  }, []);
-
-  useLayoutEffect(() => {
     syncLoopMetrics();
-  }, [displayStructureKey, syncLoopMetrics]);
+    const observer = new ResizeObserver(syncLoopMetrics);
+    observer.observe(container);
+    observer.observe(firstLoop);
+    mediaQuery?.addEventListener?.('change', syncLoopMetrics);
+    return () => {
+      observer.disconnect();
+      mediaQuery?.removeEventListener?.('change', syncLoopMetrics);
+    };
+  }, [displayStructureKey, isTabInFront]);
 
   useEffect(() => {
     const structureChanged =
@@ -121,11 +124,7 @@ function FooterTickerMarquee({
       return;
     }
 
-    if (
-      prefersReducedMotionRef.current ||
-      !needsScrollRef.current ||
-      !deferStructureUpdates
-    ) {
+    if (!deferStructureUpdates || !needsScroll || !isTabInFront) {
       commitDisplayItems(items);
       return;
     }
@@ -136,46 +135,27 @@ function FooterTickerMarquee({
         latestItems: items,
       }),
     );
-  }, [commitDisplayItems, deferStructureUpdates, items, latestStructureKey]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    const firstLoop = firstLoopRef.current;
-    if (!container || !firstLoop) return;
-
-    const observer = new ResizeObserver(syncLoopMetrics);
-    observer.observe(container);
-    observer.observe(firstLoop);
-    return () => observer.disconnect();
-  }, [displayStructureKey, syncLoopMetrics]);
+  }, [
+    commitDisplayItems,
+    deferStructureUpdates,
+    isTabInFront,
+    items,
+    latestStructureKey,
+    needsScroll,
+  ]);
 
   useLayoutEffect(() => {
     const track = trackRef.current;
-    if (!track) return;
-
-    const mediaQuery = globalThis.matchMedia?.(
-      '(prefers-reduced-motion: reduce)',
-    );
-    const syncReducedMotion = () => {
-      prefersReducedMotionRef.current = Boolean(mediaQuery?.matches);
-      if (prefersReducedMotionRef.current) {
-        commitDisplayItems(latestItemsRef.current);
-      }
-      syncLoopMetrics();
-    };
-    syncReducedMotion();
-    mediaQuery?.addEventListener?.('change', syncReducedMotion);
+    if (!track || !isTabInFront || !needsScroll || paused) return;
 
     let frameId = 0;
     const step = (timestamp: number) => {
-      const loopWidth = loopWidthRef.current || syncLoopMetrics();
+      const loopWidth = loopWidthRef.current;
       const lastTimestamp = lastFrameTimeRef.current ?? timestamp;
       const elapsedSeconds = Math.min(timestamp - lastTimestamp, 1000) / 1000;
       lastFrameTimeRef.current = timestamp;
 
-      if (prefersReducedMotionRef.current || !needsScrollRef.current) {
-        track.style.transform = 'translate3d(0, 0, 0)';
-      } else if (!pausedRef.current && loopWidth > 0) {
+      if (loopWidth > 0) {
         const nextOffset =
           offsetRef.current + elapsedSeconds * SCROLL_SPEED_PX_PER_SEC;
         if (nextOffset >= loopWidth) {
@@ -200,17 +180,15 @@ function FooterTickerMarquee({
 
     return () => {
       cancelAnimationFrame(frameId);
-      mediaQuery?.removeEventListener?.('change', syncReducedMotion);
       lastFrameTimeRef.current = null;
     };
-  }, [commitDisplayItems, syncLoopMetrics]);
+  }, [commitDisplayItems, isTabInFront, needsScroll, paused]);
 
   const handleMouseEnter = useCallback(() => {
-    pausedRef.current = true;
+    setPaused(true);
   }, []);
   const handleMouseLeave = useCallback(() => {
-    pausedRef.current = false;
-    lastFrameTimeRef.current = null;
+    setPaused(false);
   }, []);
 
   const renderLoop = useCallback(

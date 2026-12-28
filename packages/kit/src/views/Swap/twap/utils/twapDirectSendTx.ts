@@ -68,6 +68,7 @@ export interface ISendTwapDirectTransactionParams {
   encodedTx?: IEncodedTx;
   approveInfo?: IApproveInfo;
   wrappedInfo?: IWrappedInfo;
+  twapCancelOrderId?: string;
   wrapAttempt?: {
     uuid: string;
     onSubmission: (
@@ -131,6 +132,7 @@ export async function sendTwapDirectTransaction({
   approveInfo,
   wrappedInfo,
   wrapAttempt,
+  twapCancelOrderId,
 }: ISendTwapDirectTransactionParams): Promise<ISendTwapDirectTransactionResult> {
   if (approveInfo || wrappedInfo) {
     await backgroundApiProxy.serviceSwap.assertTwapDirectTxAllowed?.({
@@ -219,6 +221,7 @@ export async function sendTwapDirectTransaction({
         accountId,
         unsignedTx: updatedUnsignedTx,
         signOnly: false,
+        ...(twapCancelOrderId && { twapCancelOrderId }),
         ...(wrapAttempt && {
           isTwapWrap: true,
           twapWrapReplayTxId,

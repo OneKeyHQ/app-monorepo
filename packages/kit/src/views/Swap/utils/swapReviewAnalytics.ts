@@ -10,6 +10,7 @@ import type {
   ISwapReviewOpen,
   ISwapReviewReady,
   ISwapReviewStage,
+  ITwapProtectionAnalytics,
 } from '@onekeyhq/shared/types/swap/reviewAnalytics';
 import { ESwapQuoteSource } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -67,11 +68,13 @@ export function createSwapReviewAnalytics({
   reviewSessionId = generateUUID(),
   logger = defaultLogger.swap.swapReview,
   swapSource,
+  twapProtection,
 }: {
   clock?: () => number;
   reviewSessionId?: string;
   logger?: ISwapReviewLogger;
   swapSource?: ESwapSource;
+  twapProtection?: ITwapProtectionAnalytics;
 } = {}) {
   const clickedAt = clock();
   // Every review event and the context handed to order/send events carry the
@@ -120,6 +123,7 @@ export function createSwapReviewAnalytics({
       safelyLogSwapEvent(() => {
         logger.swapReviewOpen({
           ...params,
+          ...twapProtection,
           ...identity,
           openDelayMs: duration(clickedAt, currentOpenedAt),
           ...(tipWaitMs === undefined ? {} : { tipWaitMs }),
@@ -240,6 +244,7 @@ export function createSwapReviewAnalytics({
       const confirmedAt = clock();
       safelyLogSwapEvent(() => {
         logger.swapReviewConfirm({
+          ...twapProtection,
           ...identity,
           quoteId: quoteId ?? identity.quoteId,
           orderId: currentOrderId ?? orderId,

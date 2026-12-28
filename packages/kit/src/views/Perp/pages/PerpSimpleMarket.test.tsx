@@ -15,6 +15,11 @@ import { atom, createStore } from 'jotai';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -119,9 +124,12 @@ const dispatchClose = jest.fn();
 let closeContent: ReactNode;
 let dismissClose: (() => void) | undefined;
 let modalPage = true;
+let tabInFront = ETabRoutes.Perp;
+const switchTabAsync = jest.fn();
 const navigation = {
   setOptions: jest.fn(),
   push: jest.fn(),
+  pushModal: jest.fn(),
   popStack: jest.fn(),
   popToTop: jest.fn(),
 };
@@ -228,8 +236,26 @@ const mocks = {
     },
   },
   '@onekeyhq/components': {
+    HeaderIconButton: Box,
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
+    switchTabAsync,
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { routes: [{ name: tabInFront }] },
+            },
+            {
+              name: ERootRoutes.Modal,
+              state: { routes: [{ state: { routes: [route] } }] },
+            },
+          ],
+        }),
+      },
+    },
     useSafeAreaInsets: () => ({ bottom: 20 }),
     useScrollContentTabBarOffset: () => 70,
     NavCloseButton: ({ onPress }: { onPress: () => void }) => (
@@ -279,13 +305,16 @@ const mocks = {
       Header: ({
         headerTitle,
         headerLeft,
+        headerRight,
       }: {
         headerTitle?: () => ReactNode;
         headerLeft?: () => ReactNode;
+        headerRight?: () => ReactNode;
       }) => (
         <>
           {headerLeft?.()}
           {headerTitle?.()}
+          <header>{headerRight?.()}</header>
         </>
       ),
       Body: Box,
@@ -475,7 +504,20 @@ const mocks = {
   },
   '../hooks/useCoinOrderBookTop': { useCoinOrderBookTop: () => ({}) },
   '../components/PerpKeyboardAwareDialogContent': {
-    PerpKeyboardAwareDialogContent: Mirror,
+    PerpKeyboardAwareDialogContent: ({
+      children,
+      keypadAction,
+    }: {
+      children: ReactNode | ((pinned: boolean) => ReactNode);
+      keypadAction?: ReactNode;
+    }) => (
+      <div
+        data-testid="dialog-body"
+        data-has-keypad-action={Boolean(keypadAction)}
+      >
+        {typeof children === 'function' ? children(false) : children}
+      </div>
+    ),
   },
   '../components/PerpsSlider': { PerpsSlider: Empty },
   '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
@@ -520,9 +562,6 @@ const mocks = {
     PerpOrderBook: ({ summaryMode }: { summaryMode?: string }) => (
       <div data-testid="book-summary">{summaryMode}</div>
     ),
-  },
-  '../components/Simple/SimpleTradeHistory': {
-    SimpleTradeHistory: Empty,
   },
   '../components/TokenSelector/PerpTokenSelectorRow': {
     FavoriteButton: Empty,
@@ -764,6 +803,27 @@ it('centers the visible token group only on iPad without reserving hidden quote 
   ).toBeUndefined();
 });
 
+it('opens trade history for the displayed market from the header even before the instrument switches', () => {
+  const view = render(<PerpSimpleMarket />);
+  try {
+    for (const coin of ['BTC', 'xyz:TSLA']) {
+      route.params = { coin };
+      view.rerender(<PerpSimpleMarket />);
+      const header = within(view.getByRole('banner'));
+      fireEvent.click(header.getByTestId('perps-simple-history'));
+      expect(navigation.pushModal).toHaveBeenLastCalledWith(
+        EModalRoutes.PerpModal,
+        {
+          screen: EModalPerpRoutes.PerpTradersHistoryList,
+          params: { initialTab: 'Trades', coin, sourceSimpleMarketCoin: coin },
+        },
+      );
+    }
+  } finally {
+    route.params = { coin: 'BTC' };
+  }
+});
+
 it('shows mark price and funding and opens all seven live metrics without moving the chart', () => {
   const close = jest.fn();
   pageDialog.show.mockClear().mockReturnValueOnce({ close });
@@ -914,21 +974,34 @@ it('shows the position in both the card and footer with assets hidden on home', 
   }
 });
 
-it.each([false, true])(
-  'exits Easy market on a Pro switch (modal=%s)',
-  async (modal) => {
+it.each([
+  ['a page of the Perps tab', false, ETabRoutes.Perp, 'popToTop'],
+  ['a modal over the Perps tab', true, ETabRoutes.Perp, 'popStack'],
+  ['a modal over another tab', true, ETabRoutes.Home, 'switchTabAsync'],
+] as const)(
+  'goes on in the Perps tab after a Pro switch in %s',
+  async (_page, modal, tab, exit) => {
     modalPage = modal;
+    tabInFront = tab;
     const view = render(<PerpSimpleMarket />);
     try {
       marketSettings.mobileTradingMode = 'pro';
       await act(async () => {
         view.rerender(<PerpSimpleMarket />);
       });
-      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+      expect(navigation.popStack.mock.calls).toHaveLength(
+        exit === 'popStack' ? 1 : 0,
+      );
+      expect(navigation.popToTop.mock.calls).toHaveLength(
+        exit === 'popToTop' ? 1 : 0,
+      );
+      expect(switchTabAsync.mock.calls.map(([to]: ETabRoutes[]) => to)).toEqual(
+        exit === 'switchTabAsync' ? [ETabRoutes.Perp] : [],
+      );
     } finally {
       marketSettings.mobileTradingMode = 'simple';
       modalPage = true;
+      tabInFront = ETabRoutes.Perp;
       view.unmount();
       jest.clearAllMocks();
     }
@@ -1540,6 +1613,9 @@ it.each(['Easy', 'Pro'] as const)(
       }
       pressClose(view);
       const dialog = render(<>{closeContent}</>);
+      expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
+        String(mode === 'Pro'),
+      );
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();

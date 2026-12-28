@@ -8,7 +8,10 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
+import { getServerApiErrorMessage } from '@onekeyhq/shared/src/errors/utils/serverApiErrorMessage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { BorrowRepayPosition } from './BorrowRepayPosition';
 
@@ -16,6 +19,7 @@ const mockQuote = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockConfirmation = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockManagePosition = jest.fn<void, [Record<string, unknown>]>();
+let mockActionInline = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -45,7 +49,8 @@ jest.mock('@onekeyhq/components', () => {
     Notice: ({ title }: { title?: string }) =>
       React.createElement('div', null, title),
     Dialog: {},
-    Divider: Box,
+    Divider: () =>
+      React.createElement('hr', { 'data-testid': 'repay-divider' }),
     Icon: Box,
     IconButton: Box,
     Image: Box,
@@ -88,13 +93,33 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
-jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children?: import('react').ReactNode }) =>
+    children,
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({ useAmountInputFocus: () => ({}) }),
-);
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    tokenSymbol,
+    onSelectStage,
+  }: {
+    balance: string;
+    maxDecimals?: number;
+    tokenSymbol?: string;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <div data-testid="in-app-keypad">
+      {`${balance} ${tokenSymbol ?? ''}, ${maxDecimals ?? ''} decimals`}
+      {[25, 100].map((stage) => (
+        <button key={stage} type="button" onClick={() => onSelectStage(stage)}>
+          {`${stage}%`}
+        </button>
+      ))}
+    </div>
+  ),
+}));
 jest.mock('@onekeyhq/kit/src/components/SlippageSettingDialog', () => ({
   __esModule: true,
   default: () => null,
@@ -115,17 +140,24 @@ jest.mock(
       title,
       value,
       onChange,
+      onKeypadFocusChange,
+      inAppKeypad,
     }: {
       title: string;
       value: string;
       onChange: (value: string) => void;
+      onKeypadFocusChange?: (focused: boolean) => void;
+      inAppKeypad?: boolean;
     }) => (
       <div>
         <span data-testid="amount-title">{title}</span>
         <input
           aria-label="amount"
+          data-in-app-keypad={inAppKeypad}
           value={value}
           onChange={(event) => onChange(event.target.value)}
+          onFocus={() => onKeypadFocusChange?.(true)}
+          onBlur={() => onKeypadFocusChange?.(false)}
         />
       </div>
     ),
@@ -141,20 +173,28 @@ jest.mock(
   () => ({ EarnTooltip: () => null }),
 );
 jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
+  useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({
     confirmText,
     confirmButtonProps,
+    keypad,
+    keypadRaised,
   }: {
     confirmText: string;
     confirmButtonProps: { onPress?: () => void; disabled?: boolean };
+    keypad?: import('react').ReactNode;
+    keypadRaised?: boolean;
   }) => (
-    <button
-      type="button"
-      disabled={confirmButtonProps.disabled}
-      onClick={confirmButtonProps.onPress}
-    >
-      {confirmText}
-    </button>
+    <div>
+      <button
+        type="button"
+        disabled={confirmButtonProps.disabled}
+        onClick={confirmButtonProps.onPress}
+      >
+        {confirmText}
+      </button>
+      {keypadRaised ? keypad : null}
+    </div>
   ),
 }));
 jest.mock('@onekeyhq/kit/src/views/Staking/components/StakeProgress', () => ({
@@ -182,20 +222,29 @@ jest.mock('./ManagePosition', () => ({
 }));
 jest.mock('./ManagePosition/hooks/useAmountInput', () => ({
   useAmountInput: ({
+    balance,
     setAmountValue,
   }: {
+    balance: string;
     setAmountValue: (v: string) => void;
-  }) => ({ onChangeAmountValue: setAmountValue }),
+  }) => ({
+    onChangeAmountValue: setAmountValue,
+    onMax: () => setAmountValue(`${balance}.000000`),
+    onSelectPercentageStage: (percent: number) =>
+      setAmountValue(String((Number(balance) * percent) / 100)),
+  }),
 }));
 jest.mock('./ManagePosition/hooks/useTokenSelector', () => ({
   useTokenSelector: () => ({}),
 }));
 jest.mock(
   './ManagePosition/modules/InfoDisplaySection/HealthFactorInfo',
-  () => ({ HealthFactorInfo: () => null }),
+  () => ({
+    HealthFactorInfo: () => <div data-testid="collateral-repay-health" />,
+  }),
 );
 jest.mock('./ManagePosition/modules/InfoDisplaySection/PositionInfo', () => ({
-  PositionInfo: () => null,
+  PositionInfo: () => <div data-testid="collateral-repay-my-borrow" />,
 }));
 
 function deferred<T>() {
@@ -422,6 +471,123 @@ describe('repay with collateral amount check', () => {
     );
   };
 
+  it.each([
+    { code: 70_018, message: '', checkFails: false },
+    {
+      code: 70_004,
+      message: 'No repay-with-collateral routes available',
+      checkFails: false,
+    },
+    {
+      code: 70_004,
+      message: 'No repay-with-collateral routes available',
+      checkFails: true,
+    },
+  ])(
+    'shows quote failure $code once and recovers (checkFails=$checkFails, OK-70446)',
+    async ({ checkFails, ...data }) => {
+      // The native bridge keeps the server error fields but strips its data.
+      const error = new OneKeyServerApiError({
+        code: data.code,
+        autoToast: Boolean(data.message),
+        httpStatusCode: 200,
+        message: getServerApiErrorMessage(data),
+      });
+      mockQuote
+        .mockReset()
+        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce({ swapIn: '2', fillPrice: '2' });
+      mockConfirmation.mockReset().mockResolvedValue({});
+      mockCheckAmount
+        .mockReset()
+        .mockResolvedValue({ code: 0, data: { result: true, alerts: [] } });
+      if (checkFails) {
+        mockCheckAmount.mockRejectedValueOnce(
+          new OneKeyServerApiError({
+            ...data,
+            httpStatusCode: 200,
+            autoToast: true,
+          }),
+        );
+      }
+      render(<BorrowRepayPosition {...props} />);
+      fireEvent.click(screen.getByText('collateral'));
+      const input = screen.getByLabelText('amount');
+      fireEvent.change(input, { target: { value: '1' } });
+      const reason = data.message || ETranslations.defi_action_unavailable__msg;
+      expect(await screen.findByText(reason)).toBeTruthy();
+      expect(error.autoToast).toBe(false);
+      expect(screen.queryByText(ETranslations.global_network_error)).toBeNull();
+      expect(screen.queryByText('0')).toBeNull();
+      expect(repayButton().hasAttribute('disabled')).toBe(true);
+
+      fireEvent.change(input, { target: { value: '2' } });
+      expect(screen.queryByText(reason)).toBeNull();
+      expect(await screen.findByText('1 BTC = 2 USDC')).toBeTruthy();
+      expect(repayButton().hasAttribute('disabled')).toBe(false);
+    },
+  );
+
+  it('keeps a late quote error out of both the new amount and the global toast', async () => {
+    const pending = deferred<void>();
+    const data = {
+      code: 70_004,
+      message: 'No repay-with-collateral routes available',
+    };
+    const error = new OneKeyServerApiError({
+      data,
+      ...data,
+      autoToast: true,
+      httpStatusCode: 200,
+    });
+    mockQuote
+      .mockReset()
+      .mockImplementationOnce(async () => {
+        await pending.promise;
+        throw error;
+      })
+      .mockResolvedValueOnce({ swapIn: '2', fillPrice: '2' });
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount
+      .mockReset()
+      .mockResolvedValue({ code: 0, data: { result: true, alerts: [] } });
+    render(<BorrowRepayPosition {...props} />);
+    fireEvent.click(screen.getByText('collateral'));
+    const input = screen.getByLabelText('amount');
+    fireEvent.change(input, { target: { value: '1' } });
+    await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: '2' } });
+    expect(await screen.findByText('1 BTC = 2 USDC')).toBeTruthy();
+    await act(async () => pending.resolve());
+    expect(error.autoToast).toBe(false);
+    expect(screen.queryByText(data.message)).toBeNull();
+    expect(repayButton().hasAttribute('disabled')).toBe(false);
+  });
+
+  it('preserves the HTTP 403 notification without using it as a quote', async () => {
+    const error = new OneKeyServerApiError({
+      code: 403,
+      httpStatusCode: 403,
+      autoToast: true,
+      message: 'Region restricted',
+    });
+    mockQuote.mockReset().mockRejectedValueOnce(error);
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount
+      .mockReset()
+      .mockResolvedValue({ code: 0, data: { result: true } });
+    render(<BorrowRepayPosition {...props} />);
+    fireEvent.click(screen.getByText('collateral'));
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '1' },
+    });
+    expect(
+      await screen.findByText(ETranslations.defi_action_unavailable__msg),
+    ).toBeTruthy();
+    expect(error.autoToast).toBe(true);
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+  });
+
   it('lets a check that answered yes through', async () => {
     await renderCollateralRepay(async () => ({
       code: 0,
@@ -556,5 +722,137 @@ describe('the amount box title (MANAGE-10)', () => {
         preserveSubmittedAmount: true,
       }),
     );
+  });
+});
+
+// Repaying from the wallet types on the in-app keypad; this form beside it
+// kept the system keyboard, which hid its button from the start (OK-70031)
+describe('the keypad under the amount', () => {
+  const props = {
+    accountId: 'same-account',
+    networkId: 'sol--101',
+    providerName: 'kamino',
+    accountAddress: 'address-A',
+    borrowMarketAddress: 'market',
+    borrowReserveAddress: 'debt',
+    balance: '10',
+    debtBalance: '10',
+    decimals: 6,
+    price: '1',
+    tokenSymbol: 'USDC',
+    collateralAssets: collateral,
+    onRepayWithCollateralConfirm: jest.fn(),
+  };
+  const initialNative = platformEnv.isNative;
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const amount = () => screen.getByLabelText<HTMLInputElement>('amount');
+  const renderCollateralRepay = (isNative: boolean) => {
+    platformEnv.isNative = isNative;
+    const view = render(<BorrowRepayPosition {...props} />);
+    fireEvent.click(screen.getByText('collateral'));
+    return view;
+  };
+
+  beforeEach(() => {
+    mockQuote.mockReset().mockResolvedValue({ swapIn: '2', fillPrice: '2' });
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount
+      .mockReset()
+      .mockResolvedValue({ code: 0, data: { result: true } });
+  });
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockActionInline = false;
+  });
+
+  it("is the in-app one on native, up from a tap on the amount until it's locked", async () => {
+    const { rerender } = renderCollateralRepay(true);
+    expect(amount().dataset.inAppKeypad).toBe('true');
+    expect(keypad()).toBeNull();
+
+    fireEvent.focus(amount());
+    expect(keypad()?.textContent).toContain('10 USDC, 6 decimals');
+    fireEvent.click(screen.getByText('25%'));
+    expect(amount().value).toBe('2.5');
+    // All of it is Max, which keeps every decimal of the debt
+    fireEvent.click(screen.getByText('100%'));
+    expect(amount().value).toBe('10.000000');
+
+    rerender(<BorrowRepayPosition {...props} isDisabled />);
+    expect(keypad()).toBeNull();
+    rerender(<BorrowRepayPosition {...props} />);
+    expect(keypad()).not.toBeNull();
+    fireEvent.blur(amount());
+    expect(keypad()).toBeNull();
+    await act(async () => undefined);
+  });
+
+  it.each([
+    { place: 'off native', isNative: false, isInline: false },
+    { place: 'where the button stands inline', isNative: true, isInline: true },
+  ])('is the system keyboard $place', ({ isNative, isInline }) => {
+    mockActionInline = isInline;
+    renderCollateralRepay(isNative);
+    expect(amount().dataset.inAppKeypad).toBeUndefined();
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
+  });
+
+  it('separates primary position rows from secondary rows even when remainingCollateral is empty, and avoids leading dividers without position rows', async () => {
+    mockQuote.mockResolvedValue({ swapIn: '', fillPrice: '' });
+    mockConfirmation.mockResolvedValue({
+      remainingCollateral: {
+        title: { text: '' },
+        description: { text: '' },
+      },
+    });
+
+    renderCollateralRepay(false);
+    fireEvent.change(amount(), { target: { value: '0.5' } });
+    await waitFor(() => expect(mockConfirmation).toHaveBeenCalled());
+    // Only Slippage Tolerance is visible (no quoteSummary, no position rows, empty remainingCollateral)
+    expect(screen.queryAllByTestId('repay-divider')).toHaveLength(0);
+
+    mockConfirmation.mockResolvedValue({
+      remainingCollateral: {
+        title: { text: 'Remaining Collateral' },
+        description: { text: '8 BTC' },
+      },
+    });
+    fireEvent.change(amount(), { target: { value: '1' } });
+    await waitFor(() =>
+      expect(screen.getByText('Remaining Collateral')).toBeTruthy(),
+    );
+    // Still no primary position rows above secondary rows -> no leading divider
+    expect(screen.queryAllByTestId('repay-divider')).toHaveLength(0);
+
+    mockConfirmation.mockResolvedValue({
+      myBorrow: {
+        current: { title: { text: '10 USDC' } },
+      },
+      remainingCollateral: {
+        title: { text: '' },
+        description: { text: '' },
+      },
+    });
+    fireEvent.change(amount(), { target: { value: '1.5' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('collateral-repay-my-borrow')).toBeTruthy(),
+    );
+    // Primary myBorrow row + secondary Slippage Tolerance row -> exactly one divider between them
+    expect(screen.getAllByTestId('repay-divider')).toHaveLength(1);
+
+    mockConfirmation.mockResolvedValue({
+      myBorrow: {
+        current: { title: { text: '10 USDC' } },
+      },
+      remainingCollateral: {
+        title: { text: 'Remaining Collateral' },
+        description: { text: '7 BTC' },
+      },
+    });
+    fireEvent.change(amount(), { target: { value: '2' } });
+    await waitFor(() => expect(screen.getByText('7 BTC')).toBeTruthy());
+    expect(screen.getAllByTestId('repay-divider')).toHaveLength(1);
   });
 });

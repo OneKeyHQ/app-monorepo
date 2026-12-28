@@ -42,10 +42,27 @@ import {
 import { showTwapReviewDialog } from './TwapReviewDialog';
 
 let mockDismissReview: () => void;
+let mockWindowHeight = 800;
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  useWindowDimensions: () => ({ width: 1200, height: mockWindowHeight }),
+}));
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     Dialog: {
+      ScrollView: ({
+        children,
+        testID,
+        maxHeight,
+      }: PropsWithChildren<{ testID?: string; maxHeight?: number }>) => (
+        <div
+          data-testid={testID}
+          data-max-height={maxHeight !== undefined ? String(maxHeight) : ''}
+        >
+          {children}
+        </div>
+      ),
       show: ({
         renderContent,
         onClose,
@@ -68,16 +85,19 @@ jest.mock('@onekeyhq/components', () => {
     // Let clicks through so the test exercises the execution guard as well.
     Button: ({
       children,
+      testID,
       loading,
       disabled,
       onPress,
     }: PropsWithChildren<{
+      testID?: string;
       loading: boolean;
       disabled: boolean;
       onPress: () => void;
     }>) => (
       <button
         type="button"
+        data-testid={testID}
         aria-busy={loading}
         aria-disabled={disabled}
         onClick={onPress}
@@ -86,6 +106,7 @@ jest.mock('@onekeyhq/components', () => {
       </button>
     ),
     useMedia: () => ({ md: false }),
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
     XStack: Stack,
     YStack: Stack,
     SizableText: ({
@@ -259,12 +280,16 @@ const built = {
 function openReview({
   native = false,
   accountId = 'hd-1--evm--1',
+  priceProtectionPercent = 5,
+  highProtectionConfirmedAtMs,
   receivingAddress,
   quoteShowTip,
   swapSource,
 }: {
   native?: boolean;
   accountId?: string;
+  priceProtectionPercent?: number;
+  highProtectionConfirmedAtMs?: number;
   receivingAddress?: string;
   quoteShowTip?: IQuoteTip;
   swapSource?: ESwapSource;
@@ -283,7 +308,9 @@ function openReview({
       fromAmount: native ? '1' : '10',
       numberOfParts: 2,
       intervalSeconds: 300,
-      priceProtectionPercent: 5,
+      priceProtectionPercent,
+      protectionMode: 'percent',
+      highProtectionConfirmedAtMs,
       quote: {
         quoteShowTip,
         provider: SWAP_TWAP_PROVIDER,
@@ -303,7 +330,20 @@ function openReview({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockWindowHeight = 800;
 });
+
+it.each([0.01, 40, 50, 80, 99.99])(
+  'reports the exact protection percentage %s when review opens',
+  (priceProtectionPercent) => {
+    const open = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen');
+    mockPrepare.mockReturnValueOnce(
+      Promise.withResolvers<ISwapTwapPreparedPlan>().promise,
+    );
+    openReview({ priceProtectionPercent });
+    expect(open.mock.calls[0][0].protectionRange).toBe(priceProtectionPercent);
+  },
+);
 
 it('times the visible tip separately while preparing the review in parallel', async () => {
   jest.useFakeTimers();
@@ -450,12 +490,19 @@ it('blocks creation after preparation fails and allows it after a successful reo
   expect(open).toHaveBeenCalledTimes(2);
   expect(open.mock.calls[1][0].isAddReceiveAddress).toBe(false);
   expect(open.mock.calls[1][0]).not.toHaveProperty('tipWaitMs');
-  expect(confirm.mock.calls[0][0].swapSource).toBe(ESwapSource.WALLET_HOME);
+  expect(confirm.mock.calls[0][0]).toMatchObject({
+    swapSource: ESwapSource.WALLET_HOME,
+    protectionRange: 5,
+    highProtectionConfirmed: false,
+  });
+  expect(confirm.mock.calls[0][0]).not.toHaveProperty(
+    'highProtectionConfirmedAtMs',
+  );
   expect(open.mock.calls[0][0]).toMatchObject({
     swapType: 'TWAP',
     numberOfParts: 2,
     intervalSeconds: 300,
-    protectionRange: '5to15',
+    protectionRange: 5,
   });
   expect(ready.mock.calls.map(([event]) => event.status)).toEqual([
     'error',
@@ -570,6 +617,23 @@ describe('native TWAP wrap', () => {
   });
 
   it('links retries to a single confirmation and records only the persisted submission', async () => {
+    cleanup();
+    const open = jest
+      .spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen')
+      .mockClear();
+    const protection = {
+      protectionMode: 'percent',
+      protectionRange: 50.25,
+      highProtectionConfirmed: true,
+      highProtectionConfirmedAtMs: Date.now() - 5000,
+    };
+    openReview({
+      native: true,
+      priceProtectionPercent: protection.protectionRange,
+      highProtectionConfirmedAtMs: protection.highProtectionConfirmedAtMs,
+    });
+    await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    expect(open.mock.calls[0][0]).toMatchObject(protection);
     const confirm = jest.spyOn(
       defaultLogger.swap.swapReview,
       'swapReviewConfirm',
@@ -582,9 +646,11 @@ describe('native TWAP wrap', () => {
     await submit();
     await finishPendingWrap();
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject(protection);
     const { reviewSessionId } = confirm.mock.calls[0][0];
     expect(report.mock.calls.map(([event]) => event)).toEqual([
       {
+        ...protection,
         reviewSessionId,
         attempt: 1,
         status: 'pending',
@@ -592,6 +658,7 @@ describe('native TWAP wrap', () => {
         durationMs: expect.any(Number),
       },
       {
+        ...protection,
         reviewSessionId,
         attempt: 2,
         status: 'recorded',
@@ -1115,4 +1182,46 @@ describe('native TWAP wrap', () => {
     await submit();
     await finishPendingWrap();
   });
+});
+
+// OK-69994: short desktop/web windows must cap the review body inside a
+// Dialog.ScrollView while keeping the primary button pinned outside it
+it('caps the review body in a Dialog.ScrollView and keeps the confirm button pinned outside it in short windows (OK-69994)', async () => {
+  mockWindowHeight = 450;
+  mockPrepare.mockResolvedValueOnce({
+    wrappedToken: weth,
+    effectiveSellToken: weth,
+    allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    requiredApproveAmount: '1',
+    needsApprove: true,
+    shouldResetApprove: false,
+    preBuiltCreate: built,
+  });
+  openReview({ native: true });
+  await waitFor(() => expect(mockPrepare).toHaveBeenCalledTimes(1));
+
+  const scrollRegion = screen.getByTestId('swap-twap-review-scroll');
+  const confirmBtn = screen.getByTestId('swap-twap-confirm-btn');
+  // 450 * 0.9 - 120 (up to 2-line header/padding) - 60 (button+gap) = 225 <= 405 card cap
+  expect(scrollRegion.getAttribute('data-max-height')).toBe('225');
+  expect(scrollRegion.contains(confirmBtn)).toBe(false);
+  mockDismissReview();
+});
+
+it('caps the quote warning tip in a Dialog.ScrollView in short windows (OK-69994)', () => {
+  mockWindowHeight = 500;
+  mockPrepare.mockResolvedValueOnce({
+    effectiveSellToken: fromToken,
+    allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    requiredApproveAmount: '10',
+    needsApprove: false,
+    shouldResetApprove: false,
+    preBuiltCreate: built,
+  });
+  openReview({ quoteShowTip: { title: 'Check price' } });
+
+  const tipScroll = screen.getByTestId('swap-twap-tip-scroll');
+  // 500 * 0.9 - 120 (header/padding) = 330 <= 450 card cap
+  expect(tipScroll.getAttribute('data-max-height')).toBe('330');
+  mockDismissReview();
 });

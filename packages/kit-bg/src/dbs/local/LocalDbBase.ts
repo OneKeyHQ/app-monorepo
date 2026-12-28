@@ -18,6 +18,7 @@ import {
   isString,
   map,
   merge,
+  sortBy,
   uniq,
   uniqBy,
 } from 'lodash';
@@ -4757,6 +4758,48 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           if (!isNil(walletOrder)) {
             item.walletOrderSaved = walletOrder;
           }
+          return item;
+        },
+      });
+    });
+  }
+
+  /**
+   * Put a hidden wallet behind another one of its hardware wallet, or first.
+   * The whole group gets new numbers: the middle between two of them can be the
+   * walletNo of a newer hidden wallet, and equal numbers have no order.
+   */
+  async updateHiddenWalletOrder({
+    parentWalletId,
+    walletId,
+    startWalletId,
+  }: {
+    parentWalletId: string;
+    walletId: string;
+    startWalletId: string | undefined;
+  }) {
+    await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
+      const { records } = await this.txGetAllRecords({
+        tx,
+        name: ELocalDBStoreNames.Wallet,
+      });
+      const group = sortBy(
+        records.filter(({ id }) => id.startsWith(`${parentWalletId}-`)),
+        ({ walletOrderSaved, walletNo }) => walletOrderSaved ?? walletNo,
+      ).map(({ id }) => id);
+      if ([walletId, startWalletId].some((id) => id && !group.includes(id))) {
+        throw new OneKeyLocalError(
+          'updateHiddenWalletOrder ERROR: Not a hidden wallet of this group',
+        );
+      }
+      const ids = group.filter((id) => id !== walletId);
+      ids.splice(ids.indexOf(startWalletId ?? '') + 1, 0, walletId);
+      await this.txUpdateRecords({
+        tx,
+        name: ELocalDBStoreNames.Wallet,
+        ids,
+        updater(item) {
+          item.walletOrderSaved = ids.indexOf(item.id) + 1;
           return item;
         },
       });

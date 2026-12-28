@@ -1,5 +1,12 @@
-import type { ReactNode } from 'react';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -47,6 +54,7 @@ interface ISwapProTabListContainerProps {
   onSearchClick?: () => void;
   supportNetworksList: (IMarketBasicConfigNetwork | ISwapNetwork)[];
   supportNetworksReady: boolean;
+  orderHistoryRef?: Ref<() => void>;
   customOpenOrdersContent?: ReactNode;
   customOrderHistoryContent?: ReactNode;
   // Lists limit orders whatever the order type: the open ones in their own
@@ -99,6 +107,7 @@ const SwapProTabListContainer = memo(
     onSearchClick,
     supportNetworksList,
     supportNetworksReady,
+    orderHistoryRef,
     customOpenOrdersContent,
     customOrderHistoryContent,
     showLimitOrders,
@@ -156,6 +165,11 @@ const SwapProTabListContainer = memo(
     const intl = useIntl();
     const { activeTab, setActiveTab, pagerProps } =
       useMobileTradingTabs<ETabName>(ETabName.Positions);
+    useImperativeHandle(
+      orderHistoryRef,
+      () => () => setActiveTab(ETabName.SwapOrderHistory),
+      [setActiveTab],
+    );
     const shouldRenderListContent = shouldRenderLists;
     const shouldRenderPositionsContent =
       shouldRenderListContent || positionTokenList.length > 0;

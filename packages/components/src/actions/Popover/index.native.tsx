@@ -362,6 +362,22 @@ function RawPopover({
             (showHeader ? SHEET_HEADER_CONTENT_OVERLAP : 0),
         )
       : undefined;
+  // Android's BottomSheetBehavior leaves touches on a nested-scrolling view to
+  // that view, and a ScrollView whose content fits ignores drags. With no
+  // header to drag, such a sheet could not be pulled down at all; without the
+  // flag the sheet takes the drag itself. The last result is kept while new
+  // content is measured: the behavior only rereads the flag on layout, so a
+  // brief flip could stick.
+  const sheetContentFitsRef = useRef(false);
+  if (
+    sheetScrollContentHeight !== undefined &&
+    sheetScrollViewMaxHeight !== undefined
+  ) {
+    sheetContentFitsRef.current =
+      sheetScrollContentHeight <= sheetScrollViewMaxHeight;
+  }
+  const isSheetDraggedByContent =
+    isEdgeSheet && !showHeader && sheetContentFitsRef.current;
   const nativeFitSheetHeight =
     isFitSheet &&
     resolvedSheetHeaderHeight !== undefined &&
@@ -541,7 +557,7 @@ function RawPopover({
           contentContainerStyle={
             sheetContentScrollable ? undefined : FIXED_SHEET_CONTENT_STYLE
           }
-          nestedScrollEnabled
+          nestedScrollEnabled={!isSheetDraggedByContent}
           keyboardShouldPersistTaps="handled"
           flexShrink={1}
           minHeight={0}

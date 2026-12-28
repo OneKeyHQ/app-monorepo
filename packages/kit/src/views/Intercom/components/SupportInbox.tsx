@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
-import { FlatList, View } from 'react-native';
+import { Animated, FlatList, View } from 'react-native';
+import { useAnimatedRef, useScrollOffset } from 'react-native-reanimated';
 
 import {
   Button,
@@ -19,8 +20,6 @@ import {
   useSafeAreaInsets,
   useTheme,
 } from '@onekeyhq/components';
-import type { IModalNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { getIntercomResponseCache } from '@onekeyhq/kit/src/views/Intercom/client';
@@ -35,10 +34,7 @@ import type {
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
-import type {
-  IIntercomParamList,
-  IIntercomSupportRoute,
-} from '@onekeyhq/shared/src/routes/intercom';
+import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { appendUtmSourceToUrl } from '@onekeyhq/shared/src/utils/uriUtils';
@@ -48,15 +44,22 @@ import {
   ConversationRowSkeleton,
 } from '../components/ConversationRow';
 import {
+  NativeHomeBarBackground,
   SupportCloseButton,
+  SupportHomeBar,
   SupportHomeHeader,
   getSupportCloseInset,
+  getSupportHomeScrollPadding,
+  useNativeHomeBarScroll,
 } from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
 import { SupportPrimeNote } from '../components/SupportPrimeNote';
+import { useSupportNavigation } from '../hooks/useSupportNavigation';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 import { SupportError } from './SupportError';
+
+import type { ViewStyle } from 'react-native';
 
 const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
 // One surface for every home card: a hairline edge that carries dark mode and
@@ -250,11 +253,11 @@ export function SupportInbox({
   sessionError?: () => void;
 }) {
   const intl = useIntl();
-  const { top } = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
+  const top = platformEnv.isNativeAndroid ? insets.top : 0;
   const theme = useTheme();
   const dark = useThemeVariant() === 'dark';
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const navigation = useSupportNavigation();
   const unread = useIntercomUnreadCount();
   const [tab, setTab] = useState(initialTab);
   // Support reopened on this screen with new params (say, for an unread
@@ -263,7 +266,10 @@ export function SupportInbox({
     setTab(initialTab);
   }, [initialTab, route]);
   const home = tab === 'home';
-  const list = useRef<FlatList<IIntercomConversation>>(null);
+  const list = useAnimatedRef<FlatList<IIntercomConversation>>();
+  const nativeScroll = useNativeHomeBarScroll();
+  const scrollOffset = useScrollOffset(nativeScroll ? null : list);
+  const List = (nativeScroll ? Animated.FlatList : FlatList) as typeof FlatList;
   const switchTab = (next: 'home' | 'messages') => {
     if (next === tab) return;
     setTab(next);
@@ -495,21 +501,27 @@ export function SupportInbox({
         )}
       </XStack>
       {refreshButton}
-      <SupportCloseButton onPress={navigation.popStack} />
+      <SupportCloseButton onPress={navigation.close} />
     </XStack>
   );
   // Cards that already answered stay behind the placeholders until then.
   const homeCards = homeLoading ? undefined : homeContent.data;
   const recentLimit = homeCards?.recentConversationLimit ?? 0;
+  const homeBar = home ? (
+    <SupportHomeBar
+      appearance={appearance}
+      avatars={open.data?.header.avatars}
+      loading={homeLoading}
+      onClose={navigation.close}
+      scrollOffset={scrollOffset}
+      top={top}
+    />
+  ) : null;
   const header = (
     <YStack>
+      {nativeScroll ? null : homeBar}
       {home ? (
-        <SupportHomeHeader
-          appearance={appearance}
-          avatars={open.data?.header.avatars}
-          loading={homeLoading}
-          onClose={navigation.popStack}
-        />
+        <SupportHomeHeader appearance={appearance} loading={homeLoading} />
       ) : null}
       <YStack px="$5" gap="$3" pb={home ? '$4' : '$2'}>
         {home && recentLimit && conversations.length ? (
@@ -699,7 +711,7 @@ export function SupportInbox({
   return (
     <Page>
       <Page.Body>
-        <YStack flex={1} bg="$bgApp" pt={platformEnv.isNativeAndroid ? top : 0}>
+        <YStack flex={1} bg="$bgApp" pt={top}>
           {/* Both tabs draw their own header. */}
           <Page.Header headerShown={false} />
           {/* The dark theme's subdued background is lighter than its page,
@@ -718,9 +730,27 @@ export function SupportInbox({
             />
           ) : null}
           {home ? null : messagesHeader}
-          <FlatList
+          {nativeScroll ? (
+            <>
+              <NativeHomeBarBackground
+                filled={nativeScroll.filled}
+                hidden={!home}
+                top={top}
+              />
+              {homeBar}
+            </>
+          ) : null}
+          <List
             ref={list}
             testID="support-conversation-list"
+            onScroll={nativeScroll?.onScroll}
+            style={
+              home && !platformEnv.isNative
+                ? ({
+                    scrollPaddingTop: getSupportHomeScrollPadding(),
+                  } as ViewStyle)
+                : undefined
+            }
             data={home ? [] : conversations}
             contentContainerStyle={{ paddingBottom: 20, flexGrow: 1 }}
             keyExtractor={(item) => item.id}

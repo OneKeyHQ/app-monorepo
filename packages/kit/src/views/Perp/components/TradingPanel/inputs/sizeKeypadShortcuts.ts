@@ -55,7 +55,7 @@ export function getSizeKeypadShortcuts(
       : () => onAmountChange(amount.toFixed(decimals, BigNumber.ROUND_DOWN));
   };
 
-  return [undefined, 25, 50, 100].map((percent) => {
+  return [undefined, 50, 100].map((percent) => {
     const action = getAction(percent);
     return {
       testID:

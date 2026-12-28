@@ -3,9 +3,12 @@ import type { ReactNode } from 'react';
 
 import { render, screen, within } from '@testing-library/react';
 
+import { buildValueShares } from '../../../components/desktopHome/earnDesktopHome.utils';
+
 import {
   PortfolioPhoneRewardsFigure,
   PortfolioPhoneShares,
+  PortfolioPhoneSharesBar,
 } from './PortfolioPhoneTop';
 
 import type { IEarnProtocolView } from './earnPositionModel';
@@ -26,10 +29,19 @@ jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
     testID,
+    flexGrow,
   }: {
     children?: ReactNode;
     testID?: string;
-  }) => <div data-testid={testID}>{children}</div>;
+    flexGrow?: number;
+  }) => (
+    <div
+      data-testid={flexGrow === undefined ? testID : 'bar-segment'}
+      style={{ flexGrow }}
+    >
+      {children}
+    </div>
+  );
   return {
     Stack: Box,
     XStack: Box,
@@ -82,9 +94,6 @@ jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
-jest.mock('../../../components/desktopHome/earnDesktopHome.utils', () => ({
-  formatSharePercent: (percent: number) => `${percent}%`,
-}));
 jest.mock('../desktop/EarnPortfolioOverview', () => ({
   usePortfolioValueShares: () => mockShares,
 }));
@@ -101,6 +110,34 @@ beforeEach(() => {
 });
 
 describe('PortfolioPhoneShares', () => {
+  it('fills the track for a single position worth less than a cent', () => {
+    const shares = buildValueShares({
+      items: [{ key: 'lista', name: 'Lista', value: 0.005 }],
+    });
+    render(<PortfolioPhoneSharesBar shares={shares} />);
+    const bar = screen.getByTestId('earn-my-portfolio-shares');
+    expect(within(bar).getByText('100%')).toBeTruthy();
+    expect(within(bar).getByTestId('bar-segment').style.flexGrow).toBe('1');
+  });
+
+  it('keeps the relative widths of small shares, including the rest', () => {
+    const shares = buildValueShares({
+      items: [
+        { key: 'lista', name: 'Lista', value: 0.004 },
+        { key: 'aave', name: 'Aave', value: 0.002 },
+        { key: 'lido', name: 'Lido', value: 0.001 },
+        { key: 'spark', name: 'Spark', value: 0.001 },
+      ],
+    });
+    render(
+      <PortfolioPhoneSharesBar shares={shares} testIDPrefix="earn-phone" />,
+    );
+    const segments = screen.getAllByTestId('bar-segment');
+    expect(segments.map((segment) => Number(segment.style.flexGrow))).toEqual([
+      0.5, 0.25, 0.125, 0.125,
+    ]);
+  });
+
   it('names the biggest three under the bar and the rest as N more, every one in its sheet (P150, P163)', () => {
     mockShares = {
       top: [
@@ -164,9 +201,7 @@ describe('PortfolioPhoneRewardsFigure', () => {
       <PortfolioPhoneRewardsFigure value="0.14" isLoading={false} showInfo />,
     );
     expect(screen.getByTestId('earn-my-portfolio-rewards-info')).toBeTruthy();
-    expect(
-      screen.getByText('earn_portfolio_rewards_tooltip__desc'),
-    ).toBeTruthy();
+    expect(screen.getByText('defi.claimable_rewards')).toBeTruthy();
     // No false zero while the figure is unknown
     view.rerender(<PortfolioPhoneRewardsFigure value="0" isLoading showInfo />);
     expect(

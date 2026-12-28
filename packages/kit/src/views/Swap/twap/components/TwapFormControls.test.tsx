@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ESwapTwapFormError,
   getSwapTwapProtectionTier,
@@ -1360,6 +1361,84 @@ describe('TwapPriceProtectionCard', () => {
     fireEvent.click(btn);
     expect(onOpenRateChart).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('swap_twap_price_protection__desc')).toBeNull();
+  });
+
+  it('hides native Android inputs beneath the display and loading overlays with a non-zero 0-alpha color and restores text color while focused (OK-70180)', () => {
+    const toAndroidColorInt = (rawColor: string | null) => {
+      if (rawColor === 'transparent' || rawColor === 'rgba(0, 0, 0, 0)') {
+        return 0;
+      }
+      const match =
+        /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/.exec(
+          rawColor ?? '',
+        );
+      if (!match) return null;
+      const [, r, g, b, a] = match;
+      return (
+        ((Math.round(Number(a) * 255) & 0xff) << 24) |
+        ((Number(r) & 0xff) << 16) |
+        ((Number(g) & 0xff) << 8) |
+        (Number(b) & 0xff)
+      );
+    };
+
+    const prevIsNative = platformEnv.isNative;
+    const prevIsAndroid = platformEnv.isNativeAndroid;
+    const prevIsIOS = platformEnv.isNativeIOS;
+    try {
+      platformEnv.isNative = true;
+      platformEnv.isNativeAndroid = true;
+      platformEnv.isNativeIOS = false;
+      const view = render(<ControlledProtection />);
+
+      // Idle blurred state on Android: both rate and percent inputs carry a
+      // non-zero Android int32 color (distinct from UndefinedColor === 0) with 0 alpha,
+      // and suppress placeholder '--' while the overlay owns display (preventing a
+      // 1-frame '--' flash during BaseInput's initial empty-value Android mount).
+      for (const field of [rate(), percent()]) {
+        const colorAttr = field.getAttribute('data-color');
+        const androidInt = toAndroidColorInt(colorAttr);
+        expect(androidInt).not.toBeNull();
+        expect(androidInt).not.toBe(0);
+        expect(((androidInt ?? 0) >>> 24) & 0xff).toBe(0);
+        expect(field.placeholder).toBe('');
+      }
+
+      // Focusing restores normal editable text color; blurring hides it again.
+      fireEvent.focus(rate());
+      expect(rate().getAttribute('data-color')).toBeNull();
+      change(rate(), '1444.5375');
+      // While rate is focused and typing, percent is busy (loading) and stays hidden on Android.
+      expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
+      expect(toAndroidColorInt(percent().getAttribute('data-color'))).not.toBe(
+        0,
+      );
+
+      fireEvent.blur(rate());
+      expect(toAndroidColorInt(rate().getAttribute('data-color'))).not.toBe(0);
+      expect(rate().placeholder).toBe('');
+
+      // iOS keeps 'transparent' when blurred and null when focused.
+      platformEnv.isNativeAndroid = false;
+      platformEnv.isNativeIOS = true;
+      fireEvent.focus(rate());
+      expect(rate().getAttribute('data-color')).toBeNull();
+      fireEvent.blur(rate());
+      expect(rate().getAttribute('data-color')).toBe('transparent');
+
+      // Blurred empty state (awaiting quote with no rate yet) keeps '--' placeholder
+      // visible without applying the hidden text color.
+      platformEnv.isNativeAndroid = true;
+      platformEnv.isNativeIOS = false;
+      view.rerender(<ControlledProtection fromAmount="2" />);
+      expect(percent().value).toBe('');
+      expect(percent().placeholder).toBe('--');
+      expect(percent().getAttribute('data-color')).toBeNull();
+    } finally {
+      platformEnv.isNative = prevIsNative;
+      platformEnv.isNativeAndroid = prevIsAndroid;
+      platformEnv.isNativeIOS = prevIsIOS;
+    }
   });
 });
 

@@ -34,7 +34,7 @@ const {
   ARCH_BRIEF_RULES,
   DIMENSIONS,
   TEST_FILE_RE,
-  isClientRuntimeFile,
+  isRawConsoleRestrictedFile,
   getRuleInlinePolicy,
   selectTriggeredRules,
 } = require('./arch-brief-rules');
@@ -1396,11 +1396,13 @@ async function runSingleModelPass({
             const rule = ruleMap.get(item.ruleId);
             const normalized = normalizeModelItem(item, rule, filesByPath);
             if (item.ruleId === 'OBS-02') {
-              normalized.files = normalized.files.filter(isClientRuntimeFile);
+              normalized.files = normalized.files.filter(
+                isRawConsoleRestrictedFile,
+              );
               if (
                 normalized.files.length &&
                 (!normalized.diffAnchor ||
-                  isClientRuntimeFile(normalized.diffAnchor.path))
+                  isRawConsoleRestrictedFile(normalized.diffAnchor.path))
               ) {
                 byRuleId.set(item.ruleId, normalized);
               }

@@ -9,6 +9,21 @@ export const useReanimatedKeyboardAnimation = () => {
   };
 };
 
+// No keyboard of its own to follow on web and desktop; see the native file.
+type IKeyboardMoveHandler = (event: {
+  height: number;
+  progress: number;
+}) => void;
+export const useKeyboardHandler = (
+  _handler: {
+    onStart?: IKeyboardMoveHandler;
+    onMove?: IKeyboardMoveHandler;
+    onInteractive?: IKeyboardMoveHandler;
+    onEnd?: IKeyboardMoveHandler;
+  },
+  _deps?: unknown[],
+) => {};
+
 export const useKeyboardState = () => {
   return {
     isVisible: false,

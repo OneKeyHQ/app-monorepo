@@ -1071,12 +1071,26 @@ class BackgroundApiBase implements IBackgroundApiBridge {
         //   code: 3881,
         //   message: 'test custom error to dapp',
         // });
-        const result = await provider.handleMethods(payload);
-        ensureSerializable(result);
-        // TODO non rpc result return in some chain provider
-        const resultWrapped = this.rpcResult(result, payloadData);
+        const startTime = Date.now();
+        const logEnd = (success: boolean, error?: unknown) =>
+          defaultLogger.discovery.dapp.dappRequestFinished({
+            request: payload,
+            durationMs: Date.now() - startTime,
+            success,
+            error,
+          });
+        try {
+          const result = await provider.handleMethods(payload);
+          ensureSerializable(result);
+          // TODO non rpc result return in some chain provider
+          const resultWrapped = this.rpcResult(result, payloadData);
 
-        return resultWrapped;
+          logEnd(true);
+          return resultWrapped;
+        } catch (error) {
+          logEnd(false, error);
+          throw error;
+        }
       },
     });
   }

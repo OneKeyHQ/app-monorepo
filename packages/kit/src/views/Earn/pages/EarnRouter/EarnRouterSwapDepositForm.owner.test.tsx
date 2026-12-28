@@ -102,11 +102,15 @@ let mockIsDesktopDesign = true;
 // The phone panel's phase (EARN_PHONE_ROLLOUT.earnSheet) and its keyboard
 let mockEarnSheetOn = true;
 let mockKeyboardShown = false;
+let mockActionInline = false;
+// What the form answered to the last amount typed
+let mockAmountAnswer: boolean | void;
 const mockNavigateToConfirm = jest.fn<Promise<void>, [unknown]>();
 const mockPersistHistory = jest.fn<Promise<void>, [unknown]>();
 let mockWaysPhase: 'idle' | 'funding' | 'added' = 'idle';
 // What a whole payment brought, as the ways report it once it landed
 let mockWaysLanded: string | undefined;
+let mockLandedOrderAmount: string | undefined;
 // The ways row's hooks (WAYS-01/02): a short need gets one way, which takes
 // the button
 type IUseEarnWays = typeof import('../../components/EarnWaysRow').useEarnWays;
@@ -147,6 +151,7 @@ const mockUseEarnWays = jest.fn(
       secondary: isShort ? mockWaysSecondary : undefined,
       runWay: mockRunWayByKey,
       landed: mockWaysLanded,
+      landedOrderAmount: mockLandedOrderAmount,
       networkNames: {},
     };
   },
@@ -191,11 +196,16 @@ jest.mock('@onekeyhq/components', () => ({
   ),
   HeightTransition: ({
     hide,
+    skipInitialAnimation = false,
     children,
   }: {
     hide?: boolean;
+    skipInitialAnimation?: boolean;
     children?: ReactNode;
-  }) => (hide ? null : <div>{children}</div>),
+  }) =>
+    hide ? null : (
+      <div data-skips-initial={skipInitialAnimation}>{children}</div>
+    ),
   Button: ({
     testID,
     disabled,
@@ -276,13 +286,11 @@ jest.mock('@onekeyhq/shared/src/utils/numberUtils', () => ({
   >('@onekeyhq/shared/src/utils/numberUtils'),
   numberFormat: (value: string) => value,
 }));
-jest.mock('@onekeyhq/shared/src/utils/tokenRebaseUtils', () => ({
-  __esModule: true,
-  default: {
-    isScalingBalanceMultiplier: () => false,
-    equalBalanceMultipliers: () => true,
-  },
-}));
+jest.mock('@onekeyhq/shared/src/utils/tokenRebaseUtils', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/shared/src/utils/tokenRebaseUtils')
+  >('@onekeyhq/shared/src/utils/tokenRebaseUtils'),
+);
 jest.mock(
   '../../../Borrow/components/ManagePosition/modules/InfoDisplaySection/EarnLendingSummary',
   () => ({
@@ -299,11 +307,13 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: createContext<
     'footer' | 'inline' | 'fixed' | number
   >('footer'),
-  useIsEarnActionInline: () => false,
+  useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({
     confirmButtonProps,
     confirmText,
     extraContent,
+    keypad,
+    keypadRaised,
     secondaryAction,
   }: {
     confirmButtonProps: {
@@ -313,6 +323,8 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     };
     confirmText: string;
     extraContent?: ReactNode;
+    keypad?: ReactNode;
+    keypadRaised?: boolean;
     secondaryAction?: { label: string; onPress: () => void };
   }) => (
     <div>
@@ -334,6 +346,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
       >
         {confirmText}
       </button>
+      {keypadRaised ? keypad : null}
     </div>
   ),
 }));
@@ -388,13 +401,17 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
   StakingAmountInput: ({
     value,
     onChange,
+    onKeypadFocusChange,
+    inAppKeypad,
     balanceProps,
     enableMaxAmount,
     tokenSelectorTriggerProps,
     onSelectPercentageStage,
   }: {
     value: string;
-    onChange: (value: string) => void;
+    onChange: (value: string) => boolean | void;
+    onKeypadFocusChange?: (focused: boolean) => void;
+    inAppKeypad?: boolean;
     balanceProps: { onPress?: () => void };
     enableMaxAmount?: boolean;
     tokenSelectorTriggerProps: { disabled?: boolean; onPress?: () => void };
@@ -403,8 +420,13 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     <div>
       <input
         data-testid="amount"
+        data-in-app-keypad={inAppKeypad}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          mockAmountAnswer = onChange(e.target.value);
+        }}
+        onFocus={() => onKeypadFocusChange?.(true)}
+        onBlur={() => onKeypadFocusChange?.(false)}
       />
       <button
         type="button"
@@ -464,7 +486,13 @@ jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
     </div>
   ),
   EarnFormSummary: Box,
-  EarnFormSummaryPart: Box,
+  EarnFormSummaryPart: ({
+    part,
+    children,
+  }: {
+    part: string;
+    children?: ReactNode;
+  }) => <div data-testid={`summary-part-${part}`}>{children}</div>,
   buildOutcomeValueFromText: () => undefined,
   buildRewardNoteRows: () => [],
   buildRewardsOutcome: () => ({}),
@@ -533,8 +561,30 @@ jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
   persistEarnSwapHistory: (params: unknown) => mockPersistHistory(params),
 }));
-jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
+}));
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    tokenSymbol,
+    onSelectStage,
+  }: {
+    balance: string;
+    maxDecimals?: number;
+    tokenSymbol?: string;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="in-app-keypad"
+      onClick={() => onSelectStage(25)}
+    >
+      {`${balance} ${tokenSymbol ?? ''}, ${maxDecimals ?? ''} decimals`}
+    </button>
+  ),
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/pages/components/SwapReviewDialog',
@@ -652,8 +702,11 @@ beforeEach(() => {
   mockUseEarnWays.mockClear();
   mockEarnSheetOn = true;
   mockKeyboardShown = false;
+  mockActionInline = false;
+  mockAmountAnswer = undefined;
   mockWaysPhase = 'idle';
   mockWaysLanded = undefined;
+  mockLandedOrderAmount = undefined;
   mockUseFeeShortfall.mockClear();
   mockFeeShortfall = {
     feeShortfall: undefined,
@@ -1378,6 +1431,52 @@ describe.each([
       expect(openPicker).toHaveBeenCalledTimes(1);
     });
 
+    it.each([undefined, 'evm--56'])(
+      'drops an in-flight standalone quote when its payer becomes scaled on %s (OK-69814)',
+      async (payNetworkId) => {
+        mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+        const draw = (balanceMultiplier?: string) => (
+          <EarnRouterSwapDepositForm
+            {...props}
+            payNetworkId={payNetworkId}
+            payToken={{
+              ...payToken,
+              token: { ...payToken.token, balanceMultiplier },
+            }}
+            summaryRequest={sendable}
+            supportsSwapFunding={false}
+          />
+        );
+        const view = render(draw());
+        await settleQuote();
+        const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+        const delayed = Promise.withResolvers<IFetchQuoteResult>();
+        mockQuote.mockClear().mockReturnValueOnce(delayed.promise);
+        const onBroadcast = jest.fn();
+        const pending = ways?.sendTransfer?.(
+          {
+            key: 'swap:pay',
+            kind: payNetworkId ? 'bridge' : 'swap',
+            source: payToken,
+            fromAmount: '1',
+          },
+          { onBroadcast },
+        );
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(mockQuote).toHaveBeenCalledTimes(1);
+        view.rerender(draw('1.5'));
+        await act(async () => {
+          delayed.resolve({ toAmount: '0.99' } as IFetchQuoteResult);
+          await pending;
+        });
+        expect(mockPrepareSwap).not.toHaveBeenCalled();
+        expect(mockNavigateToConfirm).not.toHaveBeenCalled();
+        expect(onBroadcast).not.toHaveBeenCalled();
+      },
+    );
+
     // No combined order across networks (#312): the bridge is a step of
     // its own, run from the ways, then the offer's own form deposits
     // (PHONE-BUILD-PLAN Phase 1, the two-step table). Pay with's token pays
@@ -1596,11 +1695,21 @@ describe.each([
     });
 
     it.each([
-      { output: 'native coin', networkId: 'evm--1', isNativeOutput: true },
-      { output: 'non-EVM token', networkId: 'sol--101', isNativeOutput: false },
+      {
+        output: 'native coin',
+        networkId: 'evm--1',
+        isNativeOutput: true,
+        balanceMultiplier: undefined,
+      },
+      {
+        output: 'scaled token',
+        networkId: 'evm--1',
+        isNativeOutput: false,
+        balanceMultiplier: '1.5',
+      },
     ])(
       'blocks a swap into a $output before quoting while keeping its record recoverable',
-      async ({ networkId, isNativeOutput }) => {
+      async ({ networkId, isNativeOutput, balanceMultiplier }) => {
         const draw = () => (
           <EarnRouterSwapDepositForm
             {...props}
@@ -1609,6 +1718,7 @@ describe.each([
               ...depositToken,
               address: isNativeOutput ? '' : depositToken.address,
               isNative: isNativeOutput,
+              balanceMultiplier,
             }}
             summaryRequest={summary}
           />
@@ -1634,6 +1744,101 @@ describe.each([
         expect(unavailable.textContent).toBe('global.refresh');
         expect(unavailable.disabled).toBe(false);
         expect(mockQuote).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['settlement', 'recovery'])(
+      'runs a two-step Solana Kamino deposit through Swap: %s (OK-69814)',
+      async (scenario) => {
+        mockQuote.mockResolvedValue({ toAmount: '2.41' } as IFetchQuoteResult);
+        const solPayToken: ComponentProps<
+          typeof EarnRouterSwapDepositForm
+        >['payToken'] = {
+          ...payToken,
+          key: 'sol--101|SOL',
+          networkId: 'sol--101',
+          amount: '0.2649',
+          fiatValueUsd: '16.34',
+          priceUsd: '61.68',
+          token: {
+            ...payToken.token,
+            $key: 'sol--101|SOL',
+            networkId: 'sol--101',
+            address: '',
+            symbol: 'SOL',
+            name: 'Solana',
+            decimals: 9,
+            isNative: true,
+          },
+        };
+        const usdgAddress = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH';
+        const onBridgeLanded = jest.fn();
+        const draw = () => (
+          <EarnRouterSwapDepositForm
+            {...props}
+            networkId="sol--101"
+            onBridgeLanded={onBridgeLanded}
+            payToken={solPayToken}
+            depositToken={{
+              address: usdgAddress,
+              symbol: 'USDG',
+              decimals: 6,
+              priceUsd: '1',
+              isNative: false,
+            }}
+            initialAmount="0.03901829"
+            summaryRequest={{ ...sendable, symbol: 'USDG' }}
+          />
+        );
+        const view = render(draw());
+        await settleQuote();
+        const button = screen.getByTestId<HTMLButtonElement>(
+          'earn-router-swap-deposit',
+        );
+        expect(button.textContent).toBe('Deposit');
+        expect(button.disabled).toBe(false);
+        expect(amountLine()).toContain('2.41');
+        expect(screen.queryByTestId('alert')).toBeNull();
+        expect(mockQuote.mock.calls.at(-1)?.[0]).toMatchObject({
+          amount: '0.03901829',
+          standalone: true,
+          fromToken: { networkId: 'sol--101', isNative: true },
+          toToken: { networkId: 'sol--101', contractAddress: usdgAddress },
+        });
+        const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+        expect(ways?.transfer).toEqual({
+          source: solPayToken,
+          fromAmount: '0.03901829',
+        });
+        fireEvent.click(button);
+        expect(mockRunWays).toHaveBeenCalledTimes(1);
+        expect(mockReserveFunding).not.toHaveBeenCalled();
+
+        if (scenario === 'settlement') {
+          mockWaysPhase = 'funding';
+          view.rerender(draw());
+          mockWaysPhase = 'added';
+          mockWaysLanded = '2.45';
+          mockLandedOrderAmount = '2.45';
+          view.rerender(draw());
+          mockWaysPhase = 'idle';
+          view.rerender(draw());
+          expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+          expect(onBridgeLanded).toHaveBeenCalledWith('2.45');
+          return;
+        }
+        mockRetainedFunding = { status: 'submitted', txId: 'old-sol-swap' };
+        view.rerender(draw());
+        expect(button.textContent).toBe('global.refresh');
+        expect(button.disabled).toBe(false);
+        mockRetainedFunding = {
+          status: 'funded',
+          txId: 'old-sol-swap',
+          receivedAmount: '2.41',
+        };
+        view.rerender(draw());
+        expect(button.textContent).toBe('global.refresh');
+        expect(button.disabled).toBe(false);
       },
     );
 
@@ -2284,6 +2489,109 @@ it('requests separate summaries for quotes with the same displayed deposit', asy
     '0.12345678',
     '0.12345679',
   ]);
+});
+
+// The height transition lays its content out by it: changed on a later draw, it
+// left the line cut off or without any height
+it('decides once whether the deposit line grows in under the box', async () => {
+  mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+  const skipsInitial = () =>
+    screen
+      .getByTestId('earn-router-swap-deposit-amount')
+      .closest<HTMLElement>('[data-skips-initial]')?.dataset.skipsInitial;
+  const picked = render(
+    <EarnRouterSwapDepositForm {...props} revealsDepositLine />,
+  );
+  expect(skipsInitial()).toBe('false');
+  picked.rerender(
+    <EarnRouterSwapDepositForm {...props} revealsDepositLine={false} />,
+  );
+  await act(async () => jest.advanceTimersByTimeAsync(500));
+  expect(skipsInitial()).toBe('false');
+  picked.unmount();
+
+  render(<EarnRouterSwapDepositForm {...props} revealsDepositLine={false} />);
+  expect(skipsInitial()).toBe('true');
+  await act(async () => jest.advanceTimersByTimeAsync(500));
+});
+
+// Pay with changed the token and, with it, the keypad: this form kept the
+// system keyboard, which hid its button from the start (OK-70031)
+describe('the keypad under the amount', () => {
+  const initialNative = platformEnv.isNative;
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const amount = () => screen.getByTestId<HTMLInputElement>('amount');
+  const renderForm = async (isNative: boolean) => {
+    platformEnv.isNative = isNative;
+    mockIsDesktopDesign = !isNative;
+    mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+    const view = render(<EarnRouterSwapDepositForm {...props} />);
+    await act(async () => jest.advanceTimersByTimeAsync(500));
+    return view;
+  };
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockIsDesktopDesign = true;
+  });
+
+  it("is the in-app one on native, up from a tap on the amount until it's locked", async () => {
+    const { rerender } = await renderForm(true);
+    expect(amount().dataset.inAppKeypad).toBe('true');
+    expect(keypad()).toBeNull();
+
+    fireEvent.focus(amount());
+    expect(keypad()?.textContent).toBe('10 PAY, 18 decimals');
+    fireEvent.click(screen.getByTestId('in-app-keypad'));
+    expect(amount().value).toBe('2.5');
+
+    rerender(<EarnRouterSwapDepositForm {...props} isDisabled />);
+    expect(keypad()).toBeNull();
+    rerender(<EarnRouterSwapDepositForm {...props} />);
+    expect(keypad()).not.toBeNull();
+    fireEvent.blur(amount());
+    expect(keypad()).toBeNull();
+  });
+
+  // Unanswered, the keypad moves its caret past a digit the amount never got
+  it('hears of an amount the form refuses', async () => {
+    await renderForm(true);
+    fireEvent.change(amount(), { target: { value: '1.5' } });
+    expect(mockAmountAnswer).toBe(true);
+    fireEvent.change(amount(), { target: { value: `0.${'1'.repeat(19)}` } });
+    expect(mockAmountAnswer).toBe(false);
+    expect(amount().value).toBe('1.5');
+  });
+
+  // P491: Android reports no keyboard for it
+  it("folds the phone panel's Details away while it's up", async () => {
+    const { EarnFormCompactContext } = jest.requireMock<
+      typeof import('../../../Staking/components/UniversalStake/EarnFormSummary')
+    >('../../../Staking/components/UniversalStake/EarnFormSummary');
+    const { rerender } = await renderForm(true);
+    rerender(
+      <EarnFormCompactContext.Provider value>
+        <EarnRouterSwapDepositForm {...props} />
+      </EarnFormCompactContext.Provider>,
+    );
+    await act(async () => jest.advanceTimersByTimeAsync(500));
+    expect(screen.getByTestId('summary-part-details')).toBeTruthy();
+    fireEvent.focus(amount());
+    expect(screen.getByTestId('summary-part-result')).toBeTruthy();
+    expect(screen.queryByTestId('summary-part-details')).toBeNull();
+    fireEvent.blur(amount());
+    expect(screen.getByTestId('summary-part-details')).toBeTruthy();
+  });
+
+  it.each([
+    { place: 'off native', isNative: false, isInline: false },
+    { place: 'where the button stands inline', isNative: true, isInline: true },
+  ])('is the system keyboard $place', async ({ isNative, isInline }) => {
+    mockActionInline = isInline;
+    await renderForm(isNative);
+    expect(amount().dataset.inAppKeypad).toBeUndefined();
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
+  });
 });
 
 describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {

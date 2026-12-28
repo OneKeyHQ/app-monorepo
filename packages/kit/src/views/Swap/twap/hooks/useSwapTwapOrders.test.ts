@@ -91,7 +91,19 @@ const { atom, createStore, useAtom } =
   jest.requireActual<typeof import('jotai')>('jotai');
 let mockStore: ReturnType<typeof createStore>;
 const mockOrders = atom<ISwapTwapLocalOrder[]>([]);
+let mockSelectionReady: boolean;
+let mockSelectedAccountId: string | undefined;
 
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useAccountSelectorStorageInitDoneAtom: () => [mockSelectionReady],
+  useActiveAccount: () => ({
+    activeAccount: { ready: true, account: { id: 'account' } },
+  }),
+  useIsAccountSelectorActiveAccountInitDone: () => mockSelectionReady,
+  useSelectedAccount: () => ({
+    selectedAccount: { othersWalletAccountId: mockSelectedAccountId },
+  }),
+}));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTwapOrdersAtom: () => useAtom(mockOrders, { store: mockStore }),
 }));
@@ -125,7 +137,10 @@ function setVisibility(visible?: boolean) {
 }
 
 jest.mock('../../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => ({ address: mockAddress }),
+  useSwapAddressInfo: () => ({
+    address: mockAddress,
+    accountInfo: { account: { id: 'account' } },
+  }),
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceSwap: {
@@ -140,11 +155,41 @@ describe('TWAP order list reconciliation', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     mockStore = createStore();
+    mockSelectionReady = true;
+    mockSelectedAccountId = 'account';
     mockAddress = order.userAddress;
     mockFocused = true;
     mockGet.mockResolvedValue([]);
     mockRefresh.mockResolvedValue([]);
     mockBalances.mockResolvedValue([]);
+  });
+
+  it('waits for the current selector to initialize before using a persisted account', async () => {
+    mockSelectionReady = false;
+    mockStore.set(mockOrders, [open]);
+    const { result, rerender } = renderHook(() => useSwapTwapOrders());
+    await act(async () => {});
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockRefresh).not.toHaveBeenCalled();
+    expect(result.current.openOrders).toEqual([]);
+    expect(result.current.loading).toBe(true);
+    mockSelectionReady = true;
+    rerender();
+    await act(async () => {});
+    expect(mockRefresh).toHaveBeenCalledWith({
+      userAddress: order.userAddress,
+    });
+  });
+
+  it('hides a retained active account after the selection is cleared', async () => {
+    mockSelectedAccountId = undefined;
+    mockStore.set(mockOrders, [open]);
+    const { result } = renderHook(() => useSwapTwapOrders());
+    await act(async () => {});
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockRefresh).not.toHaveBeenCalled();
+    expect(result.current.openOrders).toEqual([]);
+    expect(result.current.loading).toBe(false);
   });
 
   it('shares list funding only for an open order in the same wallet, network, token and spender', async () => {
@@ -284,6 +329,26 @@ describe('TWAP order list reconciliation', () => {
     expect(result.current.loading).toBe(false);
     expect(result.current.historyOrders).toEqual([cancelled]);
     await act(async () => refresh.resolve([cancelled]));
+    expect(result.current.openOrders).toEqual([]);
+  });
+
+  it('retries an unconfirmed empty snapshot and shows a successful empty result', async () => {
+    const remote = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    mockGet.mockRejectedValue(new Error('local read failed'));
+    mockRefresh
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(remote.promise);
+    const { result } = renderHook(() => useSwapTwapOrders());
+    await waitFor(() => expect(result.current.onRetry).toBeDefined());
+    await act(async () => {
+      result.current.onRetry?.();
+    });
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    expect(result.current.loading).toBe(true);
+    expect(result.current.onRetry).toBeUndefined();
+    await act(async () => remote.resolve([]));
+    expect(result.current.onRetry).toBeUndefined();
+    expect(result.current.loading).toBe(false);
     expect(result.current.openOrders).toEqual([]);
   });
 
@@ -439,6 +504,30 @@ describe('TWAP order list reconciliation', () => {
     await act(async () => retry.resolve([open, ended]));
     expect(result.current.openOrders).toEqual([open]);
     expect(result.current.historyOrders).toEqual([ended]);
+  });
+
+  it('moves a confirmed cancellation into history but still polls for the actual fills', async () => {
+    jest.useFakeTimers();
+    try {
+      const acknowledged = { ...open, manualCancel: true };
+      mockRefresh
+        .mockResolvedValueOnce([acknowledged])
+        .mockResolvedValueOnce([cancelled]);
+      const { result } = renderHook(() =>
+        useSwapTwapOrders({ watchForNewOrders: false }),
+      );
+      await waitFor(() =>
+        expect(result.current.historyOrders).toEqual([acknowledged]),
+      );
+      expect(result.current.openOrders).toEqual([]);
+      expect(mockBalances).not.toHaveBeenCalled();
+      await act(async () => jest.advanceTimersByTimeAsync(15_000));
+      expect(result.current.historyOrders).toEqual([cancelled]);
+      await act(async () => jest.advanceTimersByTimeAsync(15_000));
+      expect(mockRefresh).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('falls back offline and polls the wallet until cancellation is indexed', async () => {

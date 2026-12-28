@@ -574,13 +574,9 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
           <Checkbox
             testID="swap-twap-protection-confirm-checkbox"
             value={priceProtectionConfirmed}
-            onChange={(checked) => {
-              logTwapInteraction(visit?.visitId, {
-                action: 'protectionConfirm',
-                checked: Boolean(checked),
-              });
-              onPriceProtectionConfirmedChange(Boolean(checked));
-            }}
+            onChange={(checked) =>
+              onPriceProtectionConfirmedChange(Boolean(checked))
+            }
             label={intl.formatMessage({
               id: ETranslations.swap_twap_price_protection_confirm__action,
             })}

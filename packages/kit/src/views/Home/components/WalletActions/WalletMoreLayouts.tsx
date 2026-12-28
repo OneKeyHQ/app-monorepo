@@ -20,7 +20,6 @@ import {
   WalletMoreGridContext,
 } from './WalletMoreItem';
 
-import type { IWalletMoreTileFrame } from './WalletMoreItem';
 import type { LayoutChangeEvent } from 'react-native';
 
 // Where an entry goes: Assets when it acts on the coins themselves (trade,
@@ -75,63 +74,25 @@ export function indexEntriesByKey(elements: ReactNode[]) {
   return map;
 }
 
-const COLUMNS = 3;
-const TILE_GAP = 8;
-// The ActionList pads 12pt and the grid 8pt more, so the tiles line up with
-// the sheet title and close button, 20pt in from the screen edges.
-const GRID_PADDING_X = 8;
-const GRID_FALLBACK_INSET = (12 + GRID_PADDING_X) * 2;
+const COLUMNS = 2;
+const TILE_GAP = 12;
+// Tiles and section titles start 20pt in from the sheet edges, as sheet
+// content does elsewhere. The ActionList pads 12pt itself, 4pt in wide windows.
+const GRID_PADDING = {
+  px: '$2',
+  pt: '$6',
+  $gtMd: { px: '$4', pt: '$5', pb: '$2' },
+} as const;
+const GRID_FALLBACK_INSET = 20 * 2;
 
-// Tiles per row. Every row is full: three across, the rest in pairs, so there
-// is never an empty cell or a lone tile under a full row.
-export function resolveWalletMoreGridRows(count: number): number[] {
-  if (count <= 0) return [];
-  if (count <= COLUMNS) return [count];
-  const rest = count % COLUMNS;
-  const threes = Math.floor(count / COLUMNS) - (rest === 1 ? 1 : 0);
-  const rows = Array.from({ length: threes }, () => COLUMNS);
-  if (rest === 1) rows.push(2, 2);
-  if (rest === 2) rows.push(2);
-  return rows;
-}
-
-// Tile widths of one row in points. Whole device pixels that add up to the
-// content width; pixels that do not divide evenly go to the first tiles one
-// each, so rows of two and three end on the same right edge.
-export function resolveWalletMoreRowWidths(
+// The width of every tile in points, in whole device pixels. A short last row
+// leaves its cells empty.
+export function resolveWalletMoreTileWidth(
   contentWidth: number,
-  columns: number,
   pixelRatio: number,
-): number[] {
-  const total = Math.round(
-    (contentWidth - TILE_GAP * (columns - 1)) * pixelRatio,
-  );
-  const base = Math.floor(total / columns);
-  const extra = total - base * columns;
-  return Array.from(
-    { length: columns },
-    (_, index) => (base + (index < extra ? 1 : 0)) / pixelRatio,
-  );
-}
-
-function resolveTileFrames(
-  keys: string[],
-  contentWidth: number,
-): Map<string, IWalletMoreTileFrame> {
-  const frames = new Map<string, IWalletMoreTileFrame>();
-  let index = 0;
-  for (const columns of resolveWalletMoreGridRows(keys.length)) {
-    const widths = resolveWalletMoreRowWidths(
-      contentWidth,
-      columns,
-      PixelRatio.get(),
-    );
-    keys.slice(index, index + columns).forEach((key, column) => {
-      frames.set(key, { width: widths[column], isRow: columns === 1 });
-    });
-    index += columns;
-  }
-  return frames;
+): number {
+  const available = (contentWidth - TILE_GAP * (COLUMNS - 1)) * pixelRatio;
+  return Math.floor(available / COLUMNS) / pixelRatio;
 }
 
 // The sections with the entries that are on screen. Some entries decide their
@@ -222,19 +183,11 @@ export function WalletMoreGridLayout({
   }, []);
 
   const sections = useWalletMoreSections(entries);
-  const frames = useMemo(() => {
-    const map = new Map<string, IWalletMoreTileFrame>();
-    for (const section of sections) {
-      resolveTileFrames(section.visibleKeys, contentWidth).forEach(
-        (frame, key) => map.set(key, frame),
-      );
-    }
-    return map;
-  }, [contentWidth, sections]);
+  const tileWidth = resolveWalletMoreTileWidth(contentWidth, PixelRatio.get());
 
   return (
-    <WalletMoreGridContext.Provider value={frames}>
-      <YStack px={GRID_PADDING_X}>
+    <WalletMoreGridContext.Provider value={tileWidth}>
+      <YStack {...GRID_PADDING}>
         <YStack onLayout={handleLayout}>
           {sections.map((section) => (
             <YStack
@@ -243,17 +196,17 @@ export function WalletMoreGridLayout({
             >
               {section.visibleKeys.length > 0 ? (
                 <SizableText
-                  size="$headingSm"
-                  color="$textSubdued"
-                  pt={section.isFirstVisible ? undefined : '$5'}
-                  pb="$2"
+                  size="$headingXl"
+                  color="$text"
+                  pt={section.isFirstVisible ? undefined : '$7'}
+                  pb="$3"
                   userSelect="none"
                 >
                   {intl.formatMessage({ id: section.titleId })}
                 </SizableText>
               ) : null}
-              {/* A point of slack: the widths add up to the full row, and a
-                  rounding error must not wrap its last tile. */}
+              {/* A point of slack: the widths can add up to the full row, and
+                  a rounding error must not wrap its last tile. */}
               <XStack flexWrap="wrap" gap={TILE_GAP} mr={-1}>
                 {section.content}
               </XStack>

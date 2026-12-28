@@ -1468,7 +1468,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async updatePerpsConfigByServer() {
-    // Focus, modal polling and submission must share one request so an older
+    // Focus, modal open and submission must share one request so an older
     // response cannot overwrite a newer emergency withdrawal policy.
     if (!this._perpsConfigRequest) {
       this._perpsConfigRequest = this._fetchPerpsConfigByServer().finally(

@@ -1,9 +1,11 @@
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import {
   buildSwapBalanceAccountIdentity,
   buildSwapBalanceOwner,
   isSameSwapBalanceOwner,
+  isSwapBalanceScaleUnknown,
   resolveVerifiedSwapBalance,
 } from './swapBalanceOwnerUtils';
 
@@ -240,5 +242,49 @@ describe('resolveVerifiedSwapBalance', () => {
         balanceMeta: { unverified: false },
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('isSwapBalanceScaleUnknown', () => {
+  const solToken = {
+    networkId: 'sol--101',
+    contractAddress: 'mint',
+    balanceMultiplier: undefined as string | undefined,
+  };
+  const { SWAP, BRIDGE, LIMIT, PRIVATE_SEND } = ESwapTabSwitchType;
+
+  it.each([
+    ['a Solana token without a multiplier', solToken, SWAP, true],
+    [
+      'a TON token without a multiplier, on Bridge',
+      { ...solToken, networkId: 'ton--mainnet' },
+      BRIDGE,
+      true,
+    ],
+    [
+      'a multiplier Wallet cannot have sent',
+      { ...solToken, balanceMultiplier: '0' },
+      SWAP,
+      true,
+    ],
+    [
+      'a confirmed unit multiplier',
+      { ...solToken, balanceMultiplier: '1' },
+      SWAP,
+      false,
+    ],
+    [
+      'a confirmed scaling multiplier',
+      { ...solToken, balanceMultiplier: '1.5' },
+      SWAP,
+      false,
+    ],
+    ['native SOL', { ...solToken, contractAddress: '' }, SWAP, false],
+    ['an EVM token', uniToken, SWAP, false],
+    ['a tab that quotes without the Wallet check', solToken, LIMIT, false],
+    ['Private Send, which never looks it up', solToken, PRIVATE_SEND, false],
+    ['no token', undefined, SWAP, false],
+  ] as const)('%s', (_case, token, swapType, expected) => {
+    expect(isSwapBalanceScaleUnknown(token, swapType)).toBe(expected);
   });
 });

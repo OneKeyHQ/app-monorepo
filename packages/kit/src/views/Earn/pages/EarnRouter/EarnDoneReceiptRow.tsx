@@ -8,12 +8,14 @@ export function EarnDoneReceiptRow({
   targetLogoURI,
   amount,
   accessibilityLabel,
+  animated = true,
 }: {
   target?: string;
   targetLogoURI?: string;
   amount: string;
   // Read in place of the row's own text, where a sentence says it better
   accessibilityLabel?: string;
+  animated?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   return (
@@ -26,7 +28,7 @@ export function EarnDoneReceiptRow({
       jc="space-between"
       gap="$3"
       minHeight={24}
-      {...(reduceMotion
+      {...(!animated || reduceMotion
         ? null
         : {
             transition: 'fast',
@@ -34,12 +36,13 @@ export function EarnDoneReceiptRow({
             enterStyle: { opacity: 0 },
           })}
     >
-      <XStack ai="center" gap="$2" flexShrink={1} minWidth={0}>
+      <XStack ai="center" gap="$2" flex={1} minWidth={0}>
         {targetLogoURI ? (
           <Image
             w={20}
             h={20}
             borderRadius="$1"
+            flexShrink={0}
             source={{ uri: targetLogoURI }}
           />
         ) : null}
@@ -58,8 +61,8 @@ export function EarnDoneReceiptRow({
       <SizableText
         size="$bodyLgMedium"
         textAlign="right"
-        flexShrink={1}
-        minWidth={0}
+        flexShrink={0}
+        maxWidth="58%"
         wordWrap="break-word"
       >
         {amount}

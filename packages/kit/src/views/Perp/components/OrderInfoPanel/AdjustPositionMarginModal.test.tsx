@@ -157,9 +157,11 @@ jest.mock('../../PerpsProviderMirror', () => ({
 }));
 
 jest.mock('../PerpKeyboardAwareDialogContent', () => ({
-  PerpKeyboardAwareDialogContent: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="perp-keyboard-aware-content">{children}</div>
-  ),
+  PerpKeyboardAwareDialogContent: ({
+    children,
+  }: {
+    children: (actionPinned: boolean) => ReactNode;
+  }) => <div data-testid="perp-keyboard-aware-content">{children(false)}</div>,
 }));
 
 jest.mock('../TradingGuardWrapper', () => ({
@@ -257,7 +259,7 @@ describe('AdjustPositionMarginModal', () => {
     }
   });
 
-  it('uses page dialog only on iOS and keeps desktop, web, and Android global', () => {
+  it('uses page dialog only on iOS and keeps desktop, web, and Android global', async () => {
     const pageDialogShow = jest.fn<
       {
         close: jest.Mock;
@@ -309,9 +311,14 @@ describe('AdjustPositionMarginModal', () => {
     expect(pageDialogShow.mock.calls[0]?.[0]?.sheetDragArea).toBeUndefined();
     expect(mockDialogShow).toHaveBeenCalledTimes(2);
 
-    const { getByTestId } = render(
-      <>{pageDialogShow.mock.calls[0]?.[0]?.renderContent}</>,
-    );
-    expect(getByTestId('perp-keyboard-aware-content')).toBeTruthy();
+    mockPositionVisible = true;
+    try {
+      const { findByTestId } = render(
+        <>{pageDialogShow.mock.calls[0]?.[0]?.renderContent}</>,
+      );
+      expect(await findByTestId('perp-keyboard-aware-content')).toBeTruthy();
+    } finally {
+      mockPositionVisible = false;
+    }
   });
 });

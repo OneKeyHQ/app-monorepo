@@ -4,10 +4,6 @@ import axios from 'axios';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
-import type {
-  ISwapTwapLocalOrder,
-  ISwapTwapOrderState,
-} from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { TwapOrderExplorerButton } from './TwapOrderExplorerButton';
 
@@ -58,7 +54,10 @@ describe('TWAP order explorer', () => {
       const postSpy = jest.spyOn(axios, 'post');
       render(
         <TwapOrderExplorerButton
-          order={{ networkId, cowEventId: validEventId }}
+          order={{
+            networkId,
+            twapSupportUrl: `https://explorer.cow.fi${prefix}/twap/${validEventId}`,
+          }}
         />,
       );
       expect(postSpy).not.toHaveBeenCalled();
@@ -73,34 +72,21 @@ describe('TWAP order explorer', () => {
     },
   );
 
-  it.each([undefined, '', 'invalid'] as const)(
-    'falls back to lastState.cowEventId when top-level cowEventId is %j',
-    (topLevel) => {
-      render(
-        <TwapOrderExplorerButton
-          order={{
-            networkId: 'evm--42161',
-            cowEventId: topLevel,
-            lastState: { cowEventId: validEventId } as ISwapTwapOrderState,
-          }}
-        />,
-      );
-      fireEvent.click(explorerButton());
-      expect(openUrlExternal).toHaveBeenCalledWith(
-        `https://explorer.cow.fi/arb1/twap/${validEventId}`,
-      );
-    },
-  );
-
-  it.each<[string, Pick<ISwapTwapLocalOrder, 'networkId' | 'cowEventId'>]>([
-    ['missing event ID', { networkId: 'evm--1' }],
-    ['unsupported network', { networkId: 'evm--10', cowEventId: validEventId }],
-    [
-      'path traversal event ID',
-      { networkId: 'evm--1', cowEventId: '../orders/invalid' },
-    ],
-    ['short event ID', { networkId: 'evm--1', cowEventId: '12345' }],
-  ])('stays hidden and makes no network request for %s', (_label, order) => {
+  it.each([
+    undefined,
+    '',
+    'data:text/plain,unsafe',
+    'https://explorer.cow.fi@invalid.test/twap/123',
+    'https://explorer.cow.fi/../twap/123',
+    'https://explorer.cow.fi/orders/123',
+    'https://evil.test/twap/123',
+    'http://explorer.cow.fi/twap/123',
+  ])('hides unsafe or absent order links %s', (twapSupportUrl) => {
+    const order = {
+      networkId: 'evm--1',
+      cowEventId: validEventId,
+      twapSupportUrl,
+    };
     const postSpy = jest.spyOn(axios, 'post');
     render(<TwapOrderExplorerButton order={order} />);
     expect(screen.queryByRole('button')).toBeNull();

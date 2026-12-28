@@ -11,11 +11,27 @@ const APP_MODULES_REPO_URL = 'https://github.com/OneKeyHQ/app-modules';
 const PATCHABLE_FILE_RE = /\.[jt]sx?$/u;
 const RELEASE_BRANCH_RE = /^release\/.+/u;
 
-// Only an explicit PR base can grant the release exception in CI.
+function getMergeGroupTargetBranch(env) {
+  if (env.GITHUB_EVENT_NAME !== 'merge_group' || !env.GITHUB_EVENT_PATH) {
+    return '';
+  }
+  try {
+    const payload = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+    const baseRef = payload?.merge_group?.base_ref;
+    if (typeof baseRef !== 'string' || !baseRef) return '';
+    return baseRef.replace(/^refs\/heads\//u, '');
+  } catch {
+    return '';
+  }
+}
+
+// Only an explicit PR or merge_group base can grant the release exception in CI.
 // Locally, null keeps file checks active when no open PR can be found.
 function getTargetBranch(env, run = spawnSync) {
   if (env.GITHUB_BASE_REF) return env.GITHUB_BASE_REF;
-  if (env.GITHUB_ACTIONS || env.CI === 'true') return '';
+  if (env.GITHUB_ACTIONS || env.CI === 'true') {
+    return getMergeGroupTargetBranch(env);
+  }
 
   const result = run(
     'gh',

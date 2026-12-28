@@ -11,14 +11,13 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
+import type { IEarnFormPageTouchTarget } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import { ManagePosition } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition';
-import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
-import type { IEarnFormPageTouchTarget } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from './ManagePositionContext';
 
-import type { IManagePositionActions } from './types';
 import type { GestureResponderEvent } from 'react-native';
 
 const mockConfirm = jest.fn<
@@ -27,7 +26,8 @@ const mockConfirm = jest.fn<
 >(async () => true);
 const mockApprovalParams = jest.fn();
 const mockReportRunning = jest.fn<void, [boolean]>();
-const mockApprovalState = { approving: false };
+const mockApprovalState = { approving: false, isFormInteractionLocked: false };
+let mockActionInline = false;
 const mockResult = {
   checkAmountLoading: true,
   checkAmountResult: undefined as boolean | undefined,
@@ -37,8 +37,6 @@ const mockResult = {
     | undefined,
   transactionConfirmationLoading: false,
 };
-
-let mockLastActions: IManagePositionActions | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => 'Supply' }),
@@ -75,25 +73,31 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     isRuntimeBrowser: true,
   },
 }));
-jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
-  AmountKeypad: () => null,
-  AmountKeypadPanel: () => null,
-  AmountKeypadShortcut: () => null,
-  AmountRejectShake: ({ children }: { children?: unknown }) => children,
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({}));
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    onSelectStage,
+  }: {
+    balance: string;
+    maxDecimals?: number;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <div data-testid="in-app-keypad">
+      {`${balance}, ${maxDecimals ?? ''} decimals`}
+      {[25, 100].map((stage) => (
+        <button key={stage} type="button" onClick={() => onSelectStage(stage)}>
+          {`${stage}%`}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
   calcPercentBalance: () => '5',
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({
-    useAmountInputFocus: () => ({
-      isAmountFocused: false,
-      onAmountFocusChange: jest.fn(),
-    }),
-  }),
-);
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
@@ -134,22 +138,26 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext('footer'),
-  EarnFormPageTouchContext: jest
-    .requireActual<typeof import('react')>('react')
-    .createContext(undefined),
-  useIsEarnActionInline: () => false,
+  useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({
     confirmButtonProps,
+    keypad,
+    keypadRaised,
   }: {
     confirmButtonProps: { onPress: () => void; disabled?: boolean };
+    keypad?: ReactNode;
+    keypadRaised?: boolean;
   }) => (
-    <button
-      type="button"
-      onClick={confirmButtonProps.onPress}
-      disabled={confirmButtonProps.disabled}
-    >
-      Supply
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={confirmButtonProps.onPress}
+        disabled={confirmButtonProps.disabled}
+      >
+        Supply
+      </button>
+      {keypadRaised ? keypad : null}
+    </>
   ),
 }));
 jest.mock('@onekeyhq/kit/src/views/Staking/components/StakeProgress', () => ({
@@ -176,7 +184,7 @@ jest.mock('./hooks/useBorrowApproval', () => ({
     mockApprovalParams(params);
     return {
       ensureReadyToSubmit: async () => true,
-      approving: mockApprovalState.approving,
+      ...mockApprovalState,
     };
   },
 }));
@@ -226,8 +234,7 @@ jest.mock('./hooks/useExternalFundsBalance', () => ({
 const mockBlurAmount = jest.fn();
 jest.mock('./modules/AmountInputSection', () => ({
   AmountInputSection: () => {
-    const { state, actions } = useManagePositionContext();
-    mockLastActions = actions;
+    const { state, actions, amountKeypad } = useManagePositionContext();
     return (
       <>
         <input
@@ -255,17 +262,17 @@ jest.mock('./modules/AmountInputSection', () => ({
         <button
           type="button"
           onClick={() => {
-            if (state.amountInputEditor)
-              state.amountInputEditor.fieldRef.current = {
-                focus: jest.fn(),
-                blur: mockBlurAmount,
-              };
-            actions.onKeypadFocusChange?.(true);
+            const { inputProps } = amountKeypad;
+            if (!inputProps) return;
+            inputProps.keypad.editor.fieldRef.current = {
+              focus: jest.fn(),
+              blur: mockBlurAmount,
+            };
+            inputProps.onKeypadFocusChange(true);
           }}
         >
-          Raise keypad
+          Tap the amount
         </button>
-        <span data-testid="keypad-raised">{String(state.keypadRaised)}</span>
       </>
     );
   },
@@ -293,6 +300,8 @@ beforeEach(() => {
   mockApprovalParams.mockClear();
   mockReportRunning.mockClear();
   mockApprovalState.approving = false;
+  mockApprovalState.isFormInteractionLocked = false;
+  mockActionInline = false;
   mockResult.checkAmountLoading = true;
   mockResult.checkAmountResult = undefined;
   mockResult.transactionConfirmation = undefined;
@@ -808,17 +817,61 @@ describe('the running press reported to the Earn window', () => {
 });
 
 // OK-69465: with the keys up only for the amount, a touch anywhere on the
-// page's body (the empty room under the form included) puts them away; one on
-// the amount doesn't
+// page's body (the empty room under the form included) puts them away
 const PAGE_TOUCH_TARGET: IEarnFormPageTouchTarget = { current: undefined };
 
-describe('the raised keypad on the page', () => {
+describe('the in-app keypad', () => {
   const formProps = { ...props, autoSubmitKey: undefined, decimals: 6 };
   const touch = (timestamp: number) =>
     ({ nativeEvent: { timestamp } }) as unknown as GestureResponderEvent;
+  const amount = () => screen.getByLabelText<HTMLInputElement>('amount');
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const tapAmount = () => fireEvent.click(screen.getByText('Tap the amount'));
+
+  beforeEach(() => {
+    platformEnv.isNative = true;
+    mockBlurAmount.mockClear();
+  });
+
+  it('types the amount in a native window, up from a tap on it', () => {
+    render(<ManagePosition {...formProps} />);
+    expect(keypad()).toBeNull();
+    tapAmount();
+    expect(keypad()?.textContent).toContain('10, 6 decimals');
+    fireEvent.click(screen.getByText('25%'));
+    expect(amount().value).toBe('5');
+    // All of it is Max
+    fireEvent.click(screen.getByText('100%'));
+    expect(amount().value).toBe('10');
+  });
+
+  it('uses the form default while token precision is unresolved', () => {
+    render(<ManagePosition {...formProps} decimals={undefined} />);
+    tapAmount();
+    expect(keypad()?.textContent).toContain('6 decimals');
+  });
+
+  it('goes down while the form is locked for an approval', () => {
+    const view = render(<ManagePosition {...formProps} />);
+    tapAmount();
+    expect(keypad()).not.toBeNull();
+    mockApprovalState.isFormInteractionLocked = true;
+    view.rerender(<ManagePosition {...formProps} price="2" />);
+    expect(keypad()).toBeNull();
+  });
+
+  it.each([
+    { place: 'off native', isNative: false, isInline: false },
+    { place: 'where the button stands inline', isNative: true, isInline: true },
+  ])('is the system keyboard $place', ({ isNative, isInline }) => {
+    platformEnv.isNative = isNative;
+    mockActionInline = isInline;
+    render(<ManagePosition {...formProps} />);
+    tapAmount();
+    expect(keypad()).toBeNull();
+  });
 
   it('takes the touches the page hands it and puts the raised keys away', () => {
-    mockBlurAmount.mockClear();
     const target = PAGE_TOUCH_TARGET;
     target.current = undefined;
     render(
@@ -830,20 +883,12 @@ describe('the raised keypad on the page', () => {
     // keys up
     expect(target.current).toBeUndefined();
 
-    fireEvent.click(screen.getByText('Raise keypad'));
-    expect(target.current).toBeDefined();
-    expect(screen.getByTestId('keypad-raised').textContent).toBe('true');
-    // A touch the amount stamped first keeps them up
-    mockLastActions?.markAmountTouch?.(touch(2));
-    act(() => target.current?.(touch(2)));
-    expect(mockBlurAmount).not.toHaveBeenCalled();
-    // Any other touch on the body puts them away
+    tapAmount();
     act(() => target.current?.(touch(3)));
     expect(mockBlurAmount).toHaveBeenCalledTimes(1);
   });
 
   it('gives the touches to the form whose keys are up when the page holds two', () => {
-    mockBlurAmount.mockClear();
     const target = PAGE_TOUCH_TARGET;
     target.current = undefined;
     render(
@@ -852,7 +897,7 @@ describe('the raised keypad on the page', () => {
         <ManagePosition {...formProps} action="withdraw" />
       </EarnFormPageTouchContext.Provider>,
     );
-    fireEvent.click(screen.getAllByText('Raise keypad')[0]);
+    fireEvent.click(screen.getAllByText('Tap the amount')[0]);
     act(() => target.current?.(touch(4)));
     expect(mockBlurAmount).toHaveBeenCalledTimes(1);
   });

@@ -58,6 +58,7 @@ import { EnterPhase } from '../../../components/Hardware/Hardware';
 import {
   OpenBleSettingsDialog,
   RequireBlePermissionDialog,
+  buildEnableAppBluetoothDialogProps,
 } from '../../../components/Hardware/HardwareDialog';
 import { showThirdPartyDeviceSelectionDialog } from '../../../components/Hardware/ThirdPartyDeviceSelectionDialog';
 import { useThemeVariant } from '../../../hooks/useThemeVariant';
@@ -1113,12 +1114,20 @@ function ThirdPartyHardwareUiStateContainerCmp() {
       await permissionDialogInstanceRef.current?.close();
       await yieldDeviceStageToDialog();
       if (seq !== permissionShowSeqRef.current) return;
+      const dialogOptions =
+        reason ===
+        EThirdPartyDevicePermissionDeniedReason.bluetoothDisabledInApp
+          ? buildEnableAppBluetoothDialogProps(intl)
+          : {
+              dialogContainer:
+                reason ===
+                EThirdPartyDevicePermissionDeniedReason.bluetoothTurnedOff
+                  ? OpenBleSettingsDialogRender
+                  : RequireBlePermissionDialogRender,
+            };
       permissionDialogInstanceRef.current = Dialog.show({
+        ...dialogOptions,
         overlayLevel: 'hardware',
-        dialogContainer:
-          reason === EThirdPartyDevicePermissionDeniedReason.bluetoothTurnedOff
-            ? OpenBleSettingsDialogRender
-            : RequireBlePermissionDialogRender,
         onClose: async () => {
           const cleared = await clearThirdPartyHardwareUiStateIfCurrent({
             expectedState,
@@ -1143,7 +1152,7 @@ function ThirdPartyHardwareUiStateContainerCmp() {
         callback,
       );
     };
-  }, []);
+  }, [intl]);
 
   const handleUserCancel = useCallback(
     async (close: () => Promise<void>) => {

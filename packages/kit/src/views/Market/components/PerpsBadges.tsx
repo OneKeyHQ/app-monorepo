@@ -741,7 +741,6 @@ const StockMarketStatusBadge = memo(
           onPress={(event) => {
             event.stopPropagation();
             Dialog.show({
-              icon: 'ChartTrendingOutline',
               title: intl.formatMessage({
                 id: ETranslations.market_token_trading__title,
               }),

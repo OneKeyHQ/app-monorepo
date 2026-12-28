@@ -41,6 +41,40 @@ export function isCityOptional(country: string): boolean {
   return CITY_OPTIONAL_COUNTRIES.has(country);
 }
 
+// The claim server's limits per address part, after trimming. The config does
+// not carry them, and over the limit the server only says "invalid params".
+export const PRIZE_ADDRESS_MAX_LENGTH = {
+  region: 200,
+  city: 200,
+  line1: 200,
+  line2: 200,
+  postalCode: 64,
+} as const;
+
+export type IPrizeAddressPart = keyof typeof PRIZE_ADDRESS_MAX_LENGTH;
+
+const ADDRESS_PARTS = Object.keys(
+  PRIZE_ADDRESS_MAX_LENGTH,
+) as IPrizeAddressPart[];
+
+/** The parts to fix: required ones left empty, and ones that are too long. */
+export function checkPrizeAddress(address: IPrizeAddressValue): {
+  missing: IPrizeAddressPart[];
+  tooLong: IPrizeAddressPart[];
+} {
+  const lengthOf = (part: IPrizeAddressPart) =>
+    address[part]?.trim().length ?? 0;
+  const required: IPrizeAddressPart[] = isCityOptional(address.country)
+    ? ['line1']
+    : ['city', 'line1'];
+  return {
+    missing: required.filter((part) => !lengthOf(part)),
+    tooLong: ADDRESS_PARTS.filter(
+      (part) => lengthOf(part) > PRIZE_ADDRESS_MAX_LENGTH[part],
+    ),
+  };
+}
+
 // Keys the shipping field presets use. Their answers read as one parcel
 // label; forms with other keys show every answer as a labelled row.
 const SHIPPING_LABEL_KEYS = {

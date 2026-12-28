@@ -169,7 +169,10 @@ it.each(['active', 'unused', 'timed out'])(
           warn: () => events.push('dispose-timeout'),
           error: jest.fn(),
         },
-        getDesktopApiAppUpdate: jest.fn(),
+        getDesktopApiAppUpdate: () => ({
+          hasPreparedQuitInstall: () => false,
+          installOnQuit: jest.fn(),
+        }),
         markAppQuitStarted: jest.fn(),
         unregisterShortcuts: jest.fn(),
         getBleQuitStarted: () => bleQuitStarted,

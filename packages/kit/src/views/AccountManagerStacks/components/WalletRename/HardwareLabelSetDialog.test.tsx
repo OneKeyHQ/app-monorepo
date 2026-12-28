@@ -5,13 +5,16 @@ import { EDeviceType } from '@onekeyfe/hd-shared';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { createIntl } from 'react-intl';
 
-import { Dialog } from '@onekeyhq/components';
+import { Dialog, Toast } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { buildChangeHistoryInputAddon } from '@onekeyhq/kit/src/components/ChangeHistoryDialog/ChangeHistoryDialog';
 import { RenameInputWithNameSelector } from '@onekeyhq/kit/src/components/RenameDialog';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import { ThirdPartyUserAborted } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 import { showLabelSetDialog } from './HardwareLabelSetDialog';
 
@@ -140,6 +143,11 @@ jest.mock(
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatar: () => null,
 }));
+
+const mockGetDeviceLabel = jest.spyOn(
+  backgroundApiProxy.serviceHardware,
+  'getDeviceLabel',
+);
 
 async function renderDeviceLabel(deviceType: EDeviceType) {
   const isProtocolV2 =
@@ -276,5 +284,72 @@ describe('hardware label form presentation', () => {
       screen.getByText('Do not enter sensitive information.'),
     ).toBeTruthy();
     expect(screen.getByText('7/80')).toBeTruthy();
+  });
+});
+
+describe('Trezor device label editing', () => {
+  const wallet = {
+    id: 'hw--trezor-label',
+    associatedDeviceInfo: { vendor: EHardwareVendor.trezor },
+  } as IDBWallet;
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('waits for the live label before showing the editor', async () => {
+    let resolveLabel!: (label: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      resolveLabel = resolve;
+    });
+    mockGetDeviceLabel.mockReturnValueOnce(pending);
+    const onSubmit = jest.fn();
+    const opening = showLabelSetDialog(
+      { wallet, intl: mockIntl },
+      { onSubmit },
+    );
+
+    expect(mockGetDeviceLabel).toHaveBeenCalledWith({
+      walletId: wallet.id,
+      refresh: true,
+    });
+    expect(Dialog.show).not.toHaveBeenCalled();
+
+    resolveLabel('New device label');
+    await opening;
+    const options = jest.mocked(Dialog.show).mock.calls.at(-1)?.[0];
+    render(<>{options?.renderContent}</>);
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(
+      'New device label',
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('does not show a dialog or toast for a cancelled read and can edit again', async () => {
+    mockGetDeviceLabel
+      .mockRejectedValueOnce(new ThirdPartyUserAborted())
+      .mockResolvedValueOnce('Next label');
+    const open = () =>
+      showLabelSetDialog({ wallet, intl: mockIntl }, { onSubmit: jest.fn() });
+
+    await expect(open()).resolves.toBeUndefined();
+    expect(Dialog.show).not.toHaveBeenCalled();
+    expect(Toast.error).not.toHaveBeenCalled();
+
+    await open();
+    expect(Dialog.show).toHaveBeenCalledTimes(1);
+    const options = jest.mocked(Dialog.show).mock.calls.at(-1)?.[0];
+    render(<>{options?.renderContent}</>);
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(
+      'Next label',
+    );
+  });
+
+  it('keeps the original failure and does not show an editor', async () => {
+    const error = new Error('Label read failed');
+    mockGetDeviceLabel.mockRejectedValueOnce(error);
+
+    await expect(
+      showLabelSetDialog({ wallet, intl: mockIntl }, { onSubmit: jest.fn() }),
+    ).rejects.toBe(error);
+    expect(Dialog.show).not.toHaveBeenCalled();
   });
 });

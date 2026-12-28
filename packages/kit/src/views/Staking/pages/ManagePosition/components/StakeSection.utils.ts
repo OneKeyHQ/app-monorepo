@@ -8,6 +8,22 @@ import {
 import type { IEarnRpcRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { EApproveType } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
+import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
+
+export function getLastSignedTxid(
+  data: ISendTxOnSuccessData[] | undefined,
+): string | undefined {
+  if (!Array.isArray(data)) {
+    return undefined;
+  }
+  for (let i = data.length - 1; i >= 0; i -= 1) {
+    const txid = data[i]?.signedTx?.txid || data[i]?.decodedTx?.txid;
+    if (txid) {
+      return txid;
+    }
+  }
+  return undefined;
+}
 
 export function resolveStakeInitialAllowanceTarget({
   borrowSupplyApproveTarget,

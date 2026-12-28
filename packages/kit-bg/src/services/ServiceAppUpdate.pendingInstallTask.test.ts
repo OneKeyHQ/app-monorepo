@@ -48,16 +48,33 @@ jest.mock('../states/jotai/atoms/devSettings', () => ({
   },
 }));
 
+const queueJournal = new Map<string, string>();
+const extraSyncObjects = new Map<string, unknown>();
 const appStorageMock = {
+  getItem: async (key: string) => queueJournal.get(key) ?? null,
+  setItem: async (key: string, value: string) => {
+    queueJournal.set(key, value);
+  },
   syncStorage: {
-    getObject: jest.fn((key: string) =>
-      key === 'onekey_failed_ota_bundle' ? failedOtaTarget : pendingTaskValue,
-    ),
-    setObject: jest.fn(async (_key: string, task: any) => {
+    getObject: jest.fn((key: string) => {
+      if (key === 'onekey_failed_ota_bundle') return failedOtaTarget;
+      if (key === 'onekey_update_launch')
+        return extraSyncObjects.get(key) ?? null;
+      return pendingTaskValue;
+    }),
+    setObject: jest.fn(async (key: string, task: any) => {
+      if (key === 'onekey_update_launch') {
+        extraSyncObjects.set(key, task);
+        return task;
+      }
       pendingTaskValue = task;
       return pendingTaskValue;
     }),
-    delete: jest.fn(async () => {
+    delete: jest.fn(async (key?: string) => {
+      if (key === 'onekey_update_launch') {
+        extraSyncObjects.delete(key);
+        return;
+      }
       pendingTaskValue = undefined;
     }),
   },
@@ -341,6 +358,102 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
+  test('a stale package loss cannot invalidate a later release', async () => {
+    setReadyState({ status: EAppUpdateStatus.ready });
+    const expected = appUpdateState;
+    setReadyState({
+      status: EAppUpdateStatus.ready,
+      currentUpdateAttemptId: 'new-attempt',
+    });
+    await service.reconcileAppShellPackage({
+      expected,
+      forceMissing: true,
+      allowJsBundle: true,
+    });
+    expect(appUpdateState.downloadedEvent?.bundleVersion).toBe('2');
+    expect(appUpdateState.currentUpdateAttemptId).toBe('new-attempt');
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+  });
+
+  test('an older fetch cannot retire the newer pending release', async () => {
+    setReadyState();
+    expect(await service.readyToInstall()).toBe('Published');
+    const task = pendingTaskValue;
+    const latest = {
+      version: '1.0.0',
+      jsBundleVersion: '2',
+      updateStrategy: EUpdateStrategy.seamless,
+      jsBundle: appUpdateState.jsBundle,
+    };
+    mockReleaseInfoForFetch(latest);
+    const start = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<typeof latest>();
+    jest.spyOn(service, 'getAppLatestInfo').mockImplementationOnce(async () => {
+      start.resolve();
+      return late.promise;
+    });
+    const first = service.fetchAppUpdateInfo(true);
+    await start.promise;
+    await service.fetchAppUpdateInfo(true);
+    late.resolve({ ...latest, jsBundleVersion: '1' });
+    await first;
+    expect(pendingTaskValue).toEqual(task);
+    expect(appUpdateState.jsBundleVersion).toBe('2');
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+  });
+
+  test.each([
+    [false, true],
+    [true, true],
+    [false, false],
+    [true, false],
+  ])(
+    'interrupted queue commit rollback=%s matching=%s',
+    async (rollback, matching) => {
+      const env = require('@onekeyhq/shared/src/platformEnv').default;
+      env.bundleVersion = rollback ? '3' : '1';
+      setReadyState({
+        updateStrategy: rollback
+          ? EUpdateStrategy.manual
+          : EUpdateStrategy.seamless,
+      });
+      const { recoverUpdateQueue } = require('./appUpdateQueue');
+      const {
+        Event,
+      } = require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+      const store = appStorageMock.setItem;
+      let lost = false;
+      const fault = jest
+        .spyOn(appStorageMock, 'setItem')
+        .mockImplementation(async (key, value) => {
+          if (key === 'app-update:queue-intent:v1' && value === '' && !lost) {
+            lost = true;
+            return Promise.reject(new Error('lost queue commit'));
+          }
+          await store(key, value);
+        });
+      try {
+        await service.readyToInstall();
+      } finally {
+        fault.mockRestore();
+      }
+      expect(lost).toBe(true);
+      expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+      expect(pendingTaskValue).toMatchObject({ status: 'pending' });
+      if (!matching)
+        pendingTaskValue = {
+          ...pendingTaskValue,
+          revision: pendingTaskValue.revision + 1,
+        };
+      const saved = pendingTaskValue;
+      expect(await recoverUpdateQueue()).toBe(
+        matching ? Event.Stored : Event.Rejected,
+      );
+      expect(pendingTaskValue).toBe(saved);
+      expect(await recoverUpdateQueue()).toBeUndefined();
+    },
+  );
+
   test('readyToInstall creates pending jsbundle task after download/verify completes', async () => {
     setReadyState();
 
@@ -507,7 +620,8 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
       },
     });
 
-    await service.readyToInstall();
+    expect(await service.readyToInstall()).toBe('Rejected');
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.verifyPackage);
 
     expect(pendingTaskValue).toMatchObject({
       taskId: 'jsbundle:1.0.0:2',
@@ -711,35 +825,38 @@ describe('processPendingInstallTask', () => {
     expect(logger.fullFlowRetryTriggered).not.toHaveBeenCalled();
   });
 
-  test('CANCELLED leaves a newer target task untouched', async () => {
-    const newerTask = makeSwitchTask({
-      taskId: 'jsbundle:1.0.0:3',
-      revision: 2,
-      targetBundleVersion: '3',
-      payload: {
-        appVersion: '1.0.0',
-        bundleVersion: '3',
-        signature: 'sig-3',
-      },
-    });
-    autoUpdate.BundleUpdate.switchBundle.mockImplementationOnce(async () => {
-      resetPendingTask(newerTask);
-      throw createUpdateError({
-        code: EUpdateErrorCode.cancelled,
-        step: 'install',
+  test.each([EUpdateErrorCode.cancelled, EUpdateErrorCode.timeout])(
+    'failed handoff leaves a newer target task untouched (%s)',
+    async (code) => {
+      const newerTask = makeSwitchTask({
+        taskId: 'jsbundle:1.0.0:3',
+        revision: 2,
+        targetBundleVersion: '3',
+        payload: {
+          appVersion: '1.0.0',
+          bundleVersion: '3',
+          signature: 'sig-3',
+        },
       });
-    });
-    resetPendingTask(makeSwitchTask());
+      autoUpdate.BundleUpdate.switchBundle.mockImplementationOnce(async () => {
+        resetPendingTask(newerTask);
+        throw createUpdateError({
+          code,
+          step: 'install',
+        });
+      });
+      resetPendingTask(makeSwitchTask());
 
-    await service.processPendingInstallTask();
+      await service.processPendingInstallTask();
 
-    expect(pendingTaskValue).toEqual(newerTask);
-    expect(appUpdateState.fullFlowRetryByTarget).toEqual({});
-    const logger = require('@onekeyhq/shared/src/logger/logger').defaultLogger
-      .app.appUpdate;
-    expect(logger.pendingRetryScheduled).not.toHaveBeenCalled();
-    expect(logger.fullFlowRetryTriggered).not.toHaveBeenCalled();
-  });
+      expect(pendingTaskValue).toEqual(newerTask);
+      expect(appUpdateState.fullFlowRetryByTarget).toEqual({});
+      const logger = require('@onekeyhq/shared/src/logger/logger').defaultLogger
+        .app.appUpdate;
+      expect(logger.pendingRetryScheduled).not.toHaveBeenCalled();
+      expect(logger.fullFlowRetryTriggered).not.toHaveBeenCalled();
+    },
+  );
 
   test('expired task is cleared', async () => {
     resetPendingTask(makeSwitchTask({ expiresAt: Date.now() - 1 }));
@@ -1412,7 +1529,7 @@ describe('syncPendingInstallTaskWithReleaseInfo', () => {
 
       await service.processPendingInstallTask();
       expect(pendingTaskValue).toBeUndefined();
-      await service.readyToInstall();
+      await expect(service.readyToInstall()).resolves.toBe('Published');
       expect(pendingTaskValue).toBeUndefined();
       expect(appUpdateState.readyAt).toBe(readyAt);
       expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
@@ -1427,6 +1544,69 @@ describe('syncPendingInstallTaskWithReleaseInfo', () => {
       );
     },
   );
+
+  test('Windows/Linux manual ready older than 7-day queue window retires startup task without blocking reconcileForeground', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const readyAt = Date.now() - 8 * day;
+    setReadyState({
+      status: EAppUpdateStatus.ready,
+      latestVersion: '2.0.0',
+      jsBundleVersion: undefined,
+      updateStrategy: EUpdateStrategy.manual,
+      readyAt,
+      downloadUrl: 'feedUrl',
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      },
+    });
+    pendingTaskValue = {
+      taskId: 'appShell:2.0.0:direct',
+      revision: 1,
+      action: 'install-app-update',
+      type: 'app-install' as any,
+      targetAppVersion: '2.0.0',
+      targetBundleVersion: '1',
+      scheduledEnvAppVersion: '1.0.0',
+      scheduledEnvBundleVersion: '1',
+      scheduledEnvBuildNumber: '100',
+      createdAt: readyAt,
+      expiresAt: readyAt + 7 * day,
+      retryCount: 0,
+      status: 'pending' as any,
+      payload: {
+        latestVersion: '2.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+        channel: 'direct',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      },
+    };
+    jest
+      .spyOn(service, 'reconcileAppShellPackage')
+      .mockImplementation(async () => appUpdateState);
+
+    // First cold start after 7-day expiry: expires pending task and still returns ready snapshot.
+    const firstInfo = await service.reconcileForeground();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(firstInfo).toMatchObject({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      readyAt,
+    });
+
+    // Subsequent cold start with no pending task: still returns ready snapshot without manufacturing a task.
+    const secondService = createService();
+    jest
+      .spyOn(secondService, 'reconcileAppShellPackage')
+      .mockImplementation(async () => appUpdateState);
+    const secondInfo = await secondService.reconcileForeground();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(secondInfo).toMatchObject({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      readyAt,
+    });
+  });
 
   test('frozen target blocks app-install scheduling', async () => {
     setReadyState({
@@ -1512,6 +1692,8 @@ describe('executeBundleSwitchTask rollback to builtin', () => {
     BundleUpdate.switchBundle.mockReset().mockResolvedValue(undefined);
 
     const rollbackTask = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now(),
       taskId: 'jsbundle:1.0.0:0',
       targetBundleVersion: '0',
       payload: {
@@ -1521,6 +1703,7 @@ describe('executeBundleSwitchTask rollback to builtin', () => {
       },
     });
 
+    resetPendingTask(rollbackTask);
     // Call executeBundleSwitchTask directly via prototype.
     // It throws BUILTIN_FALLBACK_RELAUNCH after clearing the task and
     // triggering relaunch, so the caller's success path is skipped.
