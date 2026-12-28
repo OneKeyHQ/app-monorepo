@@ -142,12 +142,11 @@ class ServiceSignature extends ServiceBase {
     try {
       await localDb.addSignedMessage(params);
     } catch (e) {
-      const errMsg = (e as Error).message;
       defaultLogger.signatureRecord.normal.failToCreateSignedMessage({
         params,
-        error: errMsg,
+        error: e,
       });
-      console.error(errMsg);
+      console.error((e as Error).message);
     } finally {
       signatureIndexes.delete(ELocalDBStoreNames.SignedMessage);
     }
@@ -178,12 +177,11 @@ class ServiceSignature extends ServiceBase {
     try {
       await localDb.addSignedTransaction(params);
     } catch (e: unknown) {
-      const errMsg = (e as Error).message;
       defaultLogger.signatureRecord.normal.failToCreateSignedTransaction({
         params,
-        error: errMsg,
+        error: e,
       });
-      console.error(errMsg);
+      console.error((e as Error).message);
     } finally {
       signatureIndexes.delete(ELocalDBStoreNames.SignedTransaction);
     }
@@ -246,12 +244,11 @@ class ServiceSignature extends ServiceBase {
     try {
       await localDb.addConnectedSite({ url, networkIds, addresses });
     } catch (e) {
-      const errMsg = (e as Error).message;
       defaultLogger.signatureRecord.normal.failToAddConnectedSite({
         params: { url, networkIds, addresses },
-        error: errMsg,
+        error: e,
       });
-      console.error(errMsg);
+      console.error((e as Error).message);
     } finally {
       signatureIndexes.delete(ELocalDBStoreNames.ConnectedSite);
     }

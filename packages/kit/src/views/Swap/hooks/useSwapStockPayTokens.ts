@@ -28,6 +28,7 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { resolveSwapNetworkAccount } from './resolveSwapNetworkAccount';
 import {
   ESwapStockChannelAsyncStatus,
   buildStockPayTokenDisplaySeed,
@@ -44,10 +45,7 @@ import {
   shouldRefreshStockPayTokensForHistoryEvent,
   shouldSyncStockPayTokenDetail,
 } from './swapStockPayTokenUtils';
-import {
-  resolveSwapNetworkAccount,
-  useSwapNetworkDeriveTypeRevision,
-} from './useSwapAccount';
+import { useSwapNetworkDeriveTypeRevision } from './useSwapAccount';
 import { resolveSwapBalanceAccount } from './useSwapAccount.utils';
 import { getSwapStockPayTokenDisplayFromGlobalSnapshot } from './useSwapColdStartDisplayTokens';
 

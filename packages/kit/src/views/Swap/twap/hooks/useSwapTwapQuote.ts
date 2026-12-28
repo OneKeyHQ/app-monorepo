@@ -51,6 +51,7 @@ import {
 import {
   type ITwapQuoteMetrics,
   getTwapTradeFields,
+  logTwapInteraction,
   logTwapQuote,
 } from '../utils/twapAnalytics';
 import {
@@ -256,13 +257,24 @@ export function useSwapTwapQuote({
     priceProtectionPercent <= storedConfirmation.maxPercent;
   const setPriceProtectionConfirmed = useCallback(
     (confirmed: boolean) => {
+      const changedAtMs = Date.now();
       setConfirmation(
         confirmed
-          ? { orderKey, maxPercent: priceProtectionPercent }
+          ? {
+              orderKey,
+              maxPercent: priceProtectionPercent,
+              confirmedAtMs: changedAtMs,
+            }
           : undefined,
       );
+      logTwapInteraction(visitId, {
+        action: confirmed ? 'protectionConfirm' : 'protectionUncheck',
+        checked: confirmed,
+        changedAtMs,
+        protectionRange: priceProtectionPercent,
+      });
     },
-    [orderKey, priceProtectionPercent, setConfirmation],
+    [orderKey, priceProtectionPercent, setConfirmation, visitId],
   );
   // `quote` answers the form as it stands, so review never runs on numbers from
   // an earlier amount or schedule. `displayQuote` also covers the moment a
@@ -820,6 +832,9 @@ export function useSwapTwapQuote({
     priceProtectionPercent,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
+    priceProtectionConfirmedAtMs: priceProtectionConfirmed
+      ? storedConfirmation.confirmedAtMs
+      : undefined,
     setPriceProtectionConfirmed,
     quote,
     quoteExpired,

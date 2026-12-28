@@ -40,6 +40,7 @@ import type {
   NativeListActionAnchor,
   NativeListRef,
   RowActionEvent,
+  VisibleRangeChangedEvent,
 } from '@onekeyfe/react-native-native-list';
 import type { LayoutChangeEvent, ViewInstance } from 'react-native';
 
@@ -150,6 +151,7 @@ type INativeMarketListProps = {
   onRowAction: (event: RowActionEvent) => void;
   onActionAnchorInvalidated?: (event: ActionAnchorInvalidatedEvent) => void;
   onEndReached?: () => void;
+  onVisibleRangeChanged?: (event: VisibleRangeChangedEvent) => void;
   onRefresh?: () => void;
   refreshing?: boolean;
   listEmpty?: ReactElement;
@@ -176,6 +178,7 @@ export function NativeMarketList({
   onRowAction,
   onActionAnchorInvalidated,
   onEndReached,
+  onVisibleRangeChanged,
   onRefresh,
   refreshing,
   listEmpty,
@@ -406,6 +409,7 @@ export function NativeMarketList({
       onRowAction={onRowAction}
       onActionAnchorInvalidated={handleAnchorInvalidated}
       onEndReached={onEndReached}
+      onVisibleRangeChanged={onVisibleRangeChanged}
     />
   );
 }

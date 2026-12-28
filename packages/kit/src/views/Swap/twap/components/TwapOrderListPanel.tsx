@@ -3,6 +3,7 @@ import { memo, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
+  Button,
   Heading,
   Notice,
   ScrollView,
@@ -112,18 +113,35 @@ export const TwapOrderList = memo(function TwapOrderList({
   type,
   orders,
   loading,
+  onRetry,
   warningsByOrderId,
   onOrderPress,
 }: {
   type: ITwapOrderPanelTab;
   orders: ISwapTwapLocalOrder[];
   loading: boolean;
+  onRetry?: () => void;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
+  const intl = useIntl();
   const { gtMd } = useMedia();
   const groups = useMemo(() => groupTwapOrdersByDay(orders), [orders]);
   if (!orders.length) {
+    if (!loading && onRetry) {
+      return (
+        <YStack py="$8" alignItems="center">
+          <Button
+            size="small"
+            variant="secondary"
+            testID="twap-orders-retry"
+            onPress={onRetry}
+          >
+            {intl.formatMessage({ id: ETranslations.global_retry })}
+          </Button>
+        </YStack>
+      );
+    }
     if (!gtMd && !loading) return <SwapOrdersEmpty />;
     return (
       <YStack py="$8" alignItems="center" justifyContent="center">
@@ -172,12 +190,14 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
   openOrders,
   historyOrders,
   loading,
+  onRetry,
   warningsByOrderId,
   onOrderPress,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
   loading: boolean;
+  onRetry?: () => void;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder, onViewHistory: () => void) => void;
 }) {
@@ -220,12 +240,13 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
         value={activeTab}
       />
       {/* The Limit dialog shows its empty state without extra padding. */}
-      {orders.length || loading ? (
+      {orders.length || loading || onRetry ? (
         <ScrollView flex={1} showsVerticalScrollIndicator={false}>
           <TwapOrderList
             type={activeTab}
             orders={orders}
             loading={loading}
+            onRetry={onRetry}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={(order) =>
               onOrderPress(order, () => setActiveTab('history'))
@@ -243,6 +264,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   openOrders,
   historyOrders,
   loading,
+  onRetry,
   warningsByOrderId,
   onOrderPress,
   borderless,
@@ -251,6 +273,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
   loading: boolean;
+  onRetry?: () => void;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   borderless?: boolean;
@@ -267,6 +290,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
           <TwapOrderList
             type={activeTab}
             loading={loading}
+            onRetry={onRetry}
             orders={activeTab === 'open' ? openOrders : historyOrders}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={onOrderPress}

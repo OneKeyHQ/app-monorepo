@@ -149,11 +149,12 @@ export function verifyUSDaiSwap({
 
   const data = readUSDaiCall(encodedTx, owner, ROUTER);
   const { name, args } = decodeSwap(data);
+  // LI.FI can omit attribution in calldata. Reject a conflicting value.
   const [, integrator, , receiver, minAmountOut, swaps] = args;
   const output = new BigNumber(String(minAmountOut));
   const slippage = getUSDaiSwapSlippage(quote, build.slippage);
   if (
-    integrator !== 'onekey' ||
+    (integrator !== '' && integrator !== 'onekey') ||
     !isAddress(receiver, owner) ||
     output.lt(minimum) ||
     output.lt(minimumOutput(quote, decimals, slippage)) ||

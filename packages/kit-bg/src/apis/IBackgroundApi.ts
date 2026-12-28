@@ -250,8 +250,8 @@ export interface IBackgroundApi extends IBackgroundApiBridge {
   serviceCloudBackupV2: ServiceCloudBackupV2;
   serviceLiteCardMnemonic: ServiceLiteCardMnemonic;
   serviceAddressBook: ServiceAddressBook;
-  serviceAppUpdate: ServiceAppUpdate;
-  servicePendingInstallTask: ServicePendingInstallTask;
+  serviceAppUpdate: ILazyServiceProxy<ServiceAppUpdate>;
+  servicePendingInstallTask: ILazyServiceProxy<ServicePendingInstallTask>;
   serviceSpotlight: ServiceSpotlight;
   serviceMarket: ServiceMarket;
   serviceMarketV2: ServiceMarketV2;

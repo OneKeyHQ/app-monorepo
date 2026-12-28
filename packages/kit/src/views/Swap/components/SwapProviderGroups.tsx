@@ -19,6 +19,7 @@ export function useSwapProviderGroups(
   quotes: IFetchQuoteResult[],
   fromTokenAmount?: string,
   quoteContextKey?: string,
+  isFetching = false,
 ) {
   const groups = useMemo(() => {
     const availableList: IFetchQuoteResult[] = [];
@@ -33,17 +34,43 @@ export function useSwapProviderGroups(
     return { availableList, unavailableList };
   }, [quotes, fromTokenAmount]);
 
-  const [expanded, setExpanded] = useState(false);
+  const [expansion, setExpansion] = useState<{
+    contextKey?: string;
+    defaultExpanded: boolean;
+    expanded: boolean;
+  }>();
   const pendingReveal = useRef(false);
 
+  // An empty or partial refresh cannot prove that the last available quote is gone.
+  const current =
+    expansion?.contextKey === quoteContextKey ? expansion : undefined;
+  const defaultExpanded =
+    groups.availableList.length === 0 &&
+    (isFetching
+      ? !!current?.defaultExpanded
+      : groups.unavailableList.length > 0);
+  const sameMode = current?.defaultExpanded === defaultExpanded;
+  const expanded = sameMode ? current.expanded : defaultExpanded;
+
   useEffect(() => {
+    if (sameMode || (!expansion && !defaultExpanded)) {
+      return;
+    }
     pendingReveal.current = false;
-    setExpanded(false);
-  }, [quoteContextKey]);
+    setExpansion(
+      defaultExpanded
+        ? { contextKey: quoteContextKey, defaultExpanded, expanded: true }
+        : undefined,
+    );
+  }, [defaultExpanded, expansion, quoteContextKey, sameMode]);
 
   const toggle = () => {
     pendingReveal.current = !expanded;
-    setExpanded(!expanded);
+    setExpansion({
+      contextKey: quoteContextKey,
+      defaultExpanded,
+      expanded: !expanded,
+    });
   };
 
   // Reveal only on opening, never on subsequent quote updates.

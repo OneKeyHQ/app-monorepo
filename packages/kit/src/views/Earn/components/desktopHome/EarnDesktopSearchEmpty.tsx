@@ -20,15 +20,16 @@ export function EarnDesktopSearchEmpty({
   return (
     <EarnEmptyFrame
       kind="miss"
-      title={intl.formatMessage(
-        {
-          id:
-            kind === 'tokens'
-              ? ETranslations.earn_search_no_tokens_match__title
-              : ETranslations.earn_search_no_pairs_match__title,
-        },
-        { query: query.trim() },
-      )}
+      title={
+        kind === 'tokens'
+          ? intl.formatMessage({
+              id: ETranslations.global_search_no_results_title,
+            })
+          : intl.formatMessage(
+              { id: ETranslations.earn_search_no_pairs_match__title },
+              { query: query.trim() },
+            )
+      }
       action={{
         testID,
         label: intl.formatMessage({

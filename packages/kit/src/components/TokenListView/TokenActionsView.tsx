@@ -34,7 +34,7 @@ import { useIsMounted } from '../../hooks/useIsMounted';
 import { useUserWalletProfile } from '../../hooks/useUserWalletProfile';
 import { useActiveAccount } from '../../states/jotai/contexts/accountSelector';
 import { useAggregateSubTokenFiat } from '../../states/jotai/contexts/tokenList/cells/useAggregateSubTokenFiatMap';
-import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/useSwapAccount';
+import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/resolveSwapNetworkAccount';
 
 import {
   buildTokenActionSwapFromToken,
@@ -263,8 +263,8 @@ function TokenActionsView(props: IProps) {
         swapTabSwitchType: ESwapTabSwitchType.SWAP,
         swapSource: ESwapSource.WALLET_HOME_TOKEN_LIST,
       };
-      if (swapHandoff) {
-        swapHandoff(swapParams);
+      if (swapHandoff?.onSwap) {
+        swapHandoff.onSwap(swapParams);
         return;
       }
       navigation.pushModal(EModalRoutes.SwapModal, {
@@ -277,10 +277,33 @@ function TokenActionsView(props: IProps) {
 
   const selectingRef = useRef(false);
   const [isSelecting, setIsSelecting] = useState(false);
+  const isMountedRef = useIsMounted();
+  // Superseding a press releases its button immediately. The catalog request
+  // is shared, so it keeps running and must not clear a later wait on this row.
+  const startSelecting = useCallback(
+    (signal?: AbortSignal) => {
+      selectingRef.current = true;
+      setIsSelecting(true);
+      const release = () => {
+        selectingRef.current = false;
+        if (isMountedRef.current) setIsSelecting(false);
+      };
+      signal?.addEventListener('abort', release, { once: true });
+      return () => {
+        if (signal?.aborted) return;
+        signal?.removeEventListener('abort', release);
+        release();
+      };
+    },
+    [isMountedRef],
+  );
+
   const handleHomeAggregateSwap = useCallback(async () => {
     if (!homeAggregateSwap || !homeSwapNetworks || selectingRef.current) return;
-    const isCurrent = homeAggregateSwap.beginSelection();
-    if (!isCurrent()) return;
+    const isCurrentRow = homeAggregateSwap.beginSelection();
+    if (!isCurrentRow()) return;
+    const signal = swapHandoff?.beginSelection();
+    const isCurrent = () => isCurrentRow() && !signal?.aborted;
     const { readMembers } = homeAggregateSwap;
     const indexedAccountId = activeAccount.indexedAccount?.id;
     const walletId = activeAccount.wallet?.id;
@@ -290,8 +313,7 @@ function TokenActionsView(props: IProps) {
         >
       | undefined;
 
-    selectingRef.current = true;
-    setIsSelecting(true);
+    const finish = startSelecting(signal);
     try {
       const selection = await selectHomeAggregateSwapSource({
         readMembers: () => readMembers(token.$key),
@@ -362,8 +384,7 @@ function TokenActionsView(props: IProps) {
         title: intl.formatMessage({ id: message }),
       });
     } finally {
-      selectingRef.current = false;
-      setIsSelecting(false);
+      finish();
     }
   }, [
     activeAccount,
@@ -371,6 +392,8 @@ function TokenActionsView(props: IProps) {
     homeSwapNetworks,
     intl,
     openSwap,
+    startSelecting,
+    swapHandoff,
     token.$key,
   ]);
 
@@ -388,7 +411,6 @@ function TokenActionsView(props: IProps) {
       )
     : swapTokenUnsupportedMessage;
 
-  const isMountedRef = useIsMounted();
   const homeAccountKey =
     buildSwapSelectedTokensColdStartAccountKey(activeAccount);
   const homeAccountKeyRef = useRef(homeAccountKey);
@@ -405,6 +427,9 @@ function TokenActionsView(props: IProps) {
       isSwapNetworkUnsupported
     )
       return;
+    // A newer press supersedes this row even if both checks are still pending.
+    if (selectingRef.current) return;
+    const signal = swapHandoff?.beginSelection();
     const openTokenSwap = () => {
       homeAggregateSwap?.beginSelection();
       openSwap({
@@ -420,15 +445,14 @@ function TokenActionsView(props: IProps) {
     }
     // The catalog was not ready when the row rendered: check it on press, and
     // say why instead of handing Swap a token it will clear.
-    if (selectingRef.current) return;
     const accountKeyAtPress = homeAccountKeyRef.current;
-    selectingRef.current = true;
-    setIsSelecting(true);
+    const finish = startSelecting(signal);
     void refreshSwapNetworks()
       .then((swapNetworks) => {
         if (
           !isMountedRef.current ||
-          homeAccountKeyRef.current !== accountKeyAtPress
+          homeAccountKeyRef.current !== accountKeyAtPress ||
+          signal?.aborted
         )
           return;
         if (
@@ -443,10 +467,7 @@ function TokenActionsView(props: IProps) {
         // A failed refresh leaves the decision to Swap, as before.
         openTokenSwap();
       })
-      .finally(() => {
-        selectingRef.current = false;
-        if (isMountedRef.current) setIsSelecting(false);
-      });
+      .finally(finish);
   }, [
     balanceMultiplier,
     network,
@@ -463,6 +484,8 @@ function TokenActionsView(props: IProps) {
     openSwap,
     refreshSwapNetworks,
     resolvedActiveToken,
+    startSelecting,
+    swapHandoff,
     swapNetworkSupport,
     swapNetworkUnsupportedMessage,
   ]);

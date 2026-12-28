@@ -191,6 +191,9 @@ export function USDaiUsdcDepositForm({
   const amount = getTypedAmountValue(displayAmount);
   const amountBN = useMemo(() => new BigNumber(amount || '0'), [amount]);
   const hasAmount = amountBN.isFinite() && amountBN.gt(0);
+  const exceedsUsdcPrecision = (amountBN.decimalPlaces() ?? 0) > 6;
+  const showSwapDetails =
+    (hasAmount && !exceedsUsdcPrecision) || hasRecovery || execution.isRunning;
   const balanceBN = useMemo(
     () => new BigNumber(payToken.amount || '0'),
     [payToken.amount],
@@ -470,7 +473,7 @@ export function USDaiUsdcDepositForm({
         isInsufficient ||
         quote.isQuoting ||
         !quote.activeSwapQuote ||
-        (amountBN.decimalPlaces() ?? 0) > 6));
+        exceedsUsdcPrecision));
   const handleConfirm = () => {
     if (!isConfirmDisabled)
       void execution.execute({ route: effectiveRoute, amount });
@@ -665,41 +668,43 @@ export function USDaiUsdcDepositForm({
           <Divider />
 
           <YStack gap="$3.5">
-            <XStack
-              role="button"
-              cursor="pointer"
-              ai="center"
-              jc="space-between"
-              onPress={() => setDetailsExpanded((prev) => !prev)}
-              testID="usdai-usdc-details-toggle"
-            >
-              <XStack ai="center" gap="$1.5">
-                <Token
-                  size="xs"
-                  borderRadius="$1"
-                  tokenImageUri={protocolLogoURI || tokenMeta.logos.usdAi}
-                />
-                <SizableText size="$bodyMdMedium" color="$text">
-                  USD.AI
-                </SizableText>
+            {showSwapDetails ? (
+              <XStack
+                role="button"
+                cursor="pointer"
+                ai="center"
+                jc="space-between"
+                onPress={() => setDetailsExpanded((prev) => !prev)}
+                testID="usdai-usdc-details-toggle"
+              >
+                <XStack ai="center" gap="$1.5">
+                  <Token
+                    size="xs"
+                    borderRadius="$1"
+                    tokenImageUri={protocolLogoURI || tokenMeta.logos.usdAi}
+                  />
+                  <SizableText size="$bodyMdMedium" color="$text">
+                    USD.AI
+                  </SizableText>
+                </XStack>
+                <XStack ai="center" gap="$1">
+                  <SizableText size="$bodyMd" color="$textSubdued">
+                    {intl.formatMessage({ id: ETranslations.global_details })}
+                  </SizableText>
+                  <Icon
+                    name={
+                      detailsExpanded
+                        ? 'ChevronTopSmallSolid'
+                        : 'ChevronDownSmallSolid'
+                    }
+                    size="$5"
+                    color="$iconSubdued"
+                  />
+                </XStack>
               </XStack>
-              <XStack ai="center" gap="$1">
-                <SizableText size="$bodyMd" color="$textSubdued">
-                  {intl.formatMessage({ id: ETranslations.global_details })}
-                </SizableText>
-                <Icon
-                  name={
-                    detailsExpanded
-                      ? 'ChevronTopSmallSolid'
-                      : 'ChevronDownSmallSolid'
-                  }
-                  size="$5"
-                  color="$iconSubdued"
-                />
-              </XStack>
-            </XStack>
+            ) : null}
 
-            {detailsExpanded ? (
+            {showSwapDetails && detailsExpanded ? (
               <YStack gap="$2.5">
                 <USDaiNetworkFees
                   swapFee={quote.estimatedFeeFiat}
@@ -780,7 +785,12 @@ export function USDaiUsdcDepositForm({
 
       <EarnFormFooter
         isInModalContext={Boolean(isInModalContext)}
-        progress={<StakeTaskProgress steps={progressSteps} />}
+        animateProgress={false}
+        progress={
+          showSwapDetails ? (
+            <StakeTaskProgress steps={progressSteps} />
+          ) : undefined
+        }
         confirmText={confirmText}
         confirmButtonProps={{
           testID: 'usdai-usdc-deposit-submit',

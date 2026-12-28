@@ -37,6 +37,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useMedia } from '../../hooks/useStyle';
+import { hardwareWindow } from '../Dialog/dialogInstances';
 
 import type { IMorphOverlayPose, IMorphOverlayProps } from '.';
 import type { StyleProp, ViewStyle } from 'react-native';
@@ -172,6 +173,7 @@ const dragEvent = {
 
 beforeEach(() => {
   Object.assign(platformEnv, {
+    isDesktop: false,
     isNative: false,
     isNativeAndroid: false,
     isNativeIOS: false,
@@ -371,6 +373,31 @@ describe('MorphOverlay wall', () => {
     view.unmount();
     const open = setup();
     expect(open.view.queryByTestId('morph-overlay-wall')).toBeNull();
+  });
+
+  it('counts as an open dialog on desktop for exactly as long as its wall stands', () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const extra = { modal: true };
+    const { view, setPose } = setup(extra);
+    const expectWall = (stands: boolean) => {
+      expect(!!view.queryByTestId('morph-overlay-wall')).toBe(stands);
+      expect(hardwareWindow.isHeld()).toBe(stands);
+    };
+    expectWall(true);
+    // A cancel, or the end of a success, hides it. The next request is back.
+    setPose('hidden');
+    expectWall(false);
+    setPose('card');
+    expectWall(true);
+    // A refusal and a lost device end as a notice that leaves the page free.
+    extra.modal = false;
+    setPose('capsule');
+    expectWall(false);
+    extra.modal = true;
+    setPose('card');
+    expectWall(true);
+    view.unmount();
+    expectWall(false);
   });
 });
 

@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EApproveType } from '@onekeyhq/shared/types/staking';
 
 import type { LayoutChangeEvent } from 'react-native';
@@ -254,6 +255,10 @@ export function StakeTaskProgress({
   return (
     <XStack testID="earn-step-path" ai="center" gap="$2">
       {steps.map((step, index) => {
+        const submitted =
+          step.status === 'submitted'
+            ? `${step.label} (${intl.formatMessage({ id: ETranslations.feedback_transaction_submitted })})`
+            : undefined;
         let state: IStepState = step.isRunning ? 'running' : 'next';
         if (step.status === 'completed') state = 'done';
         else if (step.status === 'waiting') state = 'todo';
@@ -277,12 +282,27 @@ export function StakeTaskProgress({
                     : '$textSubdued'
                 }
                 numberOfLines={1}
+                aria-label={platformEnv.isNative ? submitted : undefined}
+                aria-hidden={
+                  !platformEnv.isNative && submitted ? true : undefined
+                }
               >
                 {step.label}
-                {step.status === 'submitted'
-                  ? ` (${intl.formatMessage({ id: ETranslations.feedback_transaction_submitted })})`
-                  : null}
               </SizableText>
+              {!platformEnv.isNative ? (
+                <XStack
+                  role="status"
+                  aria-live="polite"
+                  position="absolute"
+                  width={1}
+                  height={1}
+                  overflow="hidden"
+                  opacity={0}
+                  pointerEvents="none"
+                >
+                  {submitted ? <SizableText>{submitted}</SizableText> : null}
+                </XStack>
+              ) : null}
             </XStack>
           </Fragment>
         );

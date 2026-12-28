@@ -2,6 +2,7 @@
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import {
@@ -37,14 +38,19 @@ jest.mock('../states/jotai/atoms', () => ({
   appUpdatePersistAtom,
 }));
 
+const queueJournal = new Map<string, string>();
 const appStorageMock = {
+  getItem: async (key: string) => queueJournal.get(key) ?? null,
+  setItem: async (key: string, value: string) => {
+    queueJournal.set(key, value);
+  },
   syncStorage: {
-    getObject: jest.fn(async () => pendingTaskValue),
-    setObject: jest.fn(async (_key: string, task: any) => {
-      pendingTaskValue = task;
+    getObject: jest.fn(() => pendingTaskValue),
+    setObject: jest.fn((_key: string, task: any) => {
+      pendingTaskValue = JSON.parse(JSON.stringify(task));
       return pendingTaskValue;
     }),
-    delete: jest.fn(async () => {
+    delete: jest.fn(() => {
       pendingTaskValue = undefined;
     }),
   },
@@ -84,6 +90,7 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
     checkPackageAvailability: jest.fn(async () => ({
       status: 'notApplicable',
     })),
+    clearPackage: jest.fn(async () => undefined),
     installPackage: jest.fn(async () => true),
   },
   BundleUpdate: {
@@ -238,6 +245,487 @@ describe('servicePendingInstallTask', () => {
     if (originalDesktopApi)
       Object.defineProperty(globalThis, 'desktopApi', originalDesktopApi);
     else Reflect.deleteProperty(globalThis, 'desktopApi');
+  });
+
+  test('a fresh running task remains owned by its installer on startup', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const running = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now(),
+    });
+    pendingTaskValue = running;
+    const refresh = jest.fn(async () => undefined);
+    await createService(refresh).processPendingInstallTask();
+    expect(pendingTaskValue).toEqual(running);
+    expect(BundleUpdate.isBundleExists).not.toHaveBeenCalled();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(appEventBus.emit).toHaveBeenCalledWith(
+      EAppEventBusNames.PendingInstallTaskProcessFinished,
+      undefined,
+    );
+  });
+
+  function builtinTask(restartOnly = false) {
+    return makeSwitchTask({
+      taskId: 'jsbundle:1.0.0:0',
+      targetBundleVersion: '0',
+      restartOnly,
+      payload: { appVersion: '1.0.0', bundleVersion: '0', signature: 'sig-0' },
+    });
+  }
+
+  test('an existence error is not a confirmed missing rollback directory', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.packageMissing,
+        step: 'verifyPackage',
+      }),
+    );
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.getBuiltinBundleVersion).not.toHaveBeenCalled();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+    expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:0']?.count).toBe(1);
+  });
+
+  test('a replacement during the directory probe prevents the old claim and rollback', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const replacement = makeSwitchTask({ revision: 2 });
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      pendingTaskValue = replacement;
+      return false;
+    });
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toEqual(replacement);
+    expect(BundleUpdate.getBuiltinBundleVersion).not.toHaveBeenCalled();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
+  test('quarantine after a negative probe stops before inspecting builtin rollback', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      const now = Date.now();
+      setState({
+        ignoredTargets: {
+          '1.0.0:0': {
+            reason: 'BOOT_FAILED',
+            createdAt: now,
+            expiresAt: now + 60_000,
+          },
+        },
+      });
+      return false;
+    });
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(BundleUpdate.getBuiltinBundleVersion).not.toHaveBeenCalled();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
+  test('losing an existing rollback archive during verification does not authorize a builtin reset', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+    BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.packageMissing,
+        step: 'verifyPackage',
+      }),
+    );
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:0']?.count).toBe(1);
+  });
+
+  test.each([
+    EUpdateErrorCode.cancelled,
+    EUpdateErrorCode.packageMissing,
+    EUpdateErrorCode.incompatible,
+  ])(
+    'builtin reset failure %s preserves the original task semantics',
+    async (code) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = builtinTask();
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.resetToBuiltInBundle.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'install' }),
+      );
+      const refresh = jest.fn(async () => undefined);
+      await createService(refresh).processPendingInstallTask();
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.restart).not.toHaveBeenCalled();
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+      expect(appEventBus.emit).toHaveBeenCalledWith(
+        EAppEventBusNames.PendingInstallTaskProcessFinished,
+        undefined,
+      );
+      if (code === EUpdateErrorCode.cancelled) {
+        expect(pendingTaskValue).toMatchObject({
+          status: 'pending',
+          retryCount: 0,
+          restartOnly: false,
+        });
+        expect(refresh).not.toHaveBeenCalled();
+      } else {
+        expect(pendingTaskValue).toBeUndefined();
+        expect(
+          appUpdateState.fullFlowRetryByTarget?.['1.0.0:0']?.count ?? 0,
+        ).toBe(code === EUpdateErrorCode.packageMissing ? 1 : 0);
+      }
+    },
+  );
+
+  test.each([true, false])(
+    'replacement during builtin %s never restarts an older revision',
+    async (restartOnly) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const replacement = makeSwitchTask({ revision: 3 });
+      pendingTaskValue = builtinTask(restartOnly);
+      if (restartOnly) {
+        BundleUpdate.getBuiltinBundleVersion.mockImplementationOnce(
+          async () => {
+            pendingTaskValue = replacement;
+            return '0';
+          },
+        );
+      } else {
+        BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+        BundleUpdate.resetToBuiltInBundle.mockImplementationOnce(async () => {
+          pendingTaskValue = replacement;
+        });
+      }
+      await createService().processPendingInstallTask();
+      expect(pendingTaskValue).toEqual(replacement);
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(
+        restartOnly ? 0 : 1,
+      );
+      expect(BundleUpdate.restart).not.toHaveBeenCalled();
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a failed restart-only retry retains the checkpoint without resetting the native pointer', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask(true);
+    BundleUpdate.restart.mockRejectedValueOnce(
+      new Error('native restart unavailable'),
+    );
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      restartOnly: true,
+      retryCount: 1,
+      lastError: EUpdateErrorCode.installFailed,
+    });
+    expect(BundleUpdate.restart).toHaveBeenCalledTimes(1);
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.isBundleExists).not.toHaveBeenCalled();
+  });
+
+  test('already active builtin clears the pointer and completes without restarting', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+    BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce('1');
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+  });
+
+  test('replacement checks phase and revision in the synchronous write', () => {
+    const { replacePendingTask } = require('./servicePendingInstallTask');
+    const pending = makeSwitchTask();
+    pendingTaskValue = pending;
+    const running = {
+      ...pending,
+      status: 'running',
+      runningStartedAt: Date.now(),
+    };
+    expect(replacePendingTask(pending, running)).toBe(true);
+    expect(replacePendingTask(pending)).toBe(false);
+    expect(replacePendingTask(running)).toBe(false);
+    expect(pendingTaskValue).toEqual(running);
+    const replacement = { ...running, revision: 2 };
+    pendingTaskValue = replacement;
+    expect(replacePendingTask(running, undefined, true)).toBe(false);
+    expect(pendingTaskValue).toEqual(replacement);
+    expect(replacePendingTask(replacement, undefined, true)).toBe(true);
+    expect(pendingTaskValue).toBeUndefined();
+  });
+
+  test('activation inspection rechecks the grace period without starting an installer or refreshing recursively', async () => {
+    const refresh = jest.fn(async () => undefined);
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const service = createService(refresh);
+    const now = Date.now();
+    const task = makeAppShellInstallTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: now - 5000,
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(task);
+    const older = { ...task, runningStartedAt: now - 11 * 60_000 };
+    pendingTaskValue = older;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(older);
+    await service.inspectActivation(older);
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      retryCount: 1,
+    });
+    await service.inspectActivation(pendingTaskValue);
+    expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+  test('replacement during the builtin probe fences the old activation', async () => {
+    const service = createService();
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const task = makeSwitchTask({
+      restartOnly: true,
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now() - 3_600_000,
+    });
+    const replacement = makeSwitchTask({ revision: 9 });
+    pendingTaskValue = task;
+    BundleUpdate.getBuiltinBundleVersion.mockImplementationOnce(async () => {
+      pendingTaskValue = replacement;
+      return '1';
+    });
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(replacement);
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
+  test('JS activation inspection retains a fresh handoff but clears aligned or expired receipts', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now(),
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(task);
+    for (const override of [
+      { expiresAt: Date.now() - 1 },
+      {
+        targetBundleVersion: '1',
+        payload: { ...task.payload, bundleVersion: '1' },
+      },
+    ]) {
+      pendingTaskValue = { ...task, ...override };
+      await service.inspectActivation(pendingTaskValue);
+      expect(pendingTaskValue).toBeUndefined();
+    }
+  });
+
+  test('a JS handoff outside the restart window records mismatch without applying it again', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now() - 3_600_000,
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue?.status).not.toBe('applied_waiting_verify');
+  });
+
+  test('activation inspection clears only the applied shell already active', async () => {
+    const service = createService();
+    const task = makeAppShellInstallTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now(),
+      targetAppVersion: '1.0.0',
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation({ ...task, revision: 2 });
+    expect(pendingTaskValue).toEqual(task);
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toBeUndefined();
+  });
+
+  test('already running builtin retains the task if clearing the rollback pointer fails', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = makeSwitchTask({
+      targetBundleVersion: '0',
+      payload: {
+        appVersion: '1.0.0',
+        bundleVersion: '0',
+        signature: 'signature',
+      },
+    });
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+    BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce('1');
+    BundleUpdate.resetToBuiltInBundle.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.installFailed,
+        step: 'install',
+      }),
+    );
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      retryCount: 1,
+    });
+    expect(pendingTaskValue.restartOnly).toBeUndefined();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
+  test.each([true, false])(
+    'builtin recovery after reset retries only the restart (already active=%s)',
+    async (active) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = makeSwitchTask({
+        targetBundleVersion: '0',
+        payload: {
+          appVersion: '1.0.0',
+          bundleVersion: '0',
+          signature: 'signature',
+        },
+      });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.restart.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.installFailed,
+          step: 'install',
+        }),
+      );
+      await createService().processPendingInstallTask();
+      expect(pendingTaskValue).toMatchObject({
+        restartOnly: true,
+        status: 'pending',
+        retryCount: 1,
+      });
+      pendingTaskValue = { ...pendingTaskValue, nextRetryAt: Date.now() - 1 };
+      BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce(
+        active ? '1' : '0',
+      );
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.isBundleExists).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.restart).toHaveBeenCalledTimes(active ? 1 : 2);
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+      expect(pendingTaskValue).toBeUndefined();
+    },
+  );
+
+  test.each([
+    'revoked',
+    'replaced',
+    'quarantined',
+    'expired',
+    'reset_done',
+    'reset_notify',
+  ])('never switches a bundle %s during verification', async (change) => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const replacement = makeSwitchTask({ revision: 2 });
+    pendingTaskValue = makeSwitchTask();
+    BundleUpdate.verifyExtractedBundle.mockImplementationOnce(async () => {
+      if (change === 'replaced') pendingTaskValue = replacement;
+      if (change === 'revoked') pendingTaskValue = undefined;
+      if (change === 'expired')
+        pendingTaskValue = { ...pendingTaskValue, expiresAt: Date.now() - 1 };
+      if (change === 'quarantined') {
+        setState({
+          ignoredTargets: {
+            '1.0.0:2': {
+              reason: 'BOOT_FAILED',
+              createdAt: Date.now(),
+              expiresAt: Number.MAX_SAFE_INTEGER,
+            },
+          },
+        });
+      }
+      if (change === 'reset_done') {
+        setState({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '1',
+          status: EAppUpdateStatus.done,
+        });
+      }
+      if (change === 'reset_notify') {
+        setState({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '2',
+          status: EAppUpdateStatus.notify,
+          jsBundle: {
+            downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+            fileSize: 1024,
+            sha256: 'a'.repeat(64),
+            signature: 'sig-2',
+          },
+          downloadedEvent: undefined,
+        });
+      }
+    });
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.verifyExtractedBundle).toHaveBeenCalledTimes(1);
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    if (change === 'replaced') expect(pendingTaskValue).toEqual(replacement);
+    else expect(pendingTaskValue).toBeUndefined();
+  });
+
+  test('a replacement during package lookup prevents the shell handoff', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const replacement = makeAppShellInstallTask({ revision: 2 });
+    pendingTaskValue = makeAppShellInstallTask();
+    setState({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.pkg',
+      },
+    });
+    AppUpdate.checkPackageAvailability.mockImplementationOnce(async () => {
+      pendingTaskValue = replacement;
+      return { status: 'notApplicable' };
+    });
+    await createService().processPendingInstallTask();
+    expect(AppUpdate.checkPackageAvailability).toHaveBeenCalledTimes(1);
+    expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+    expect(pendingTaskValue).toEqual(replacement);
   });
 
   test('emits process finished event when there is no pending task', async () => {
@@ -705,7 +1193,10 @@ describe('servicePendingInstallTask', () => {
         const processing = service.processPendingInstallTask();
         await jest.advanceTimersByTimeAsync(0);
         if (isBuiltinFallback) {
-          expect(pendingTaskValue).toBeUndefined();
+          expect(pendingTaskValue).toMatchObject({
+            status: 'running',
+            restartOnly: true,
+          });
         } else {
           expect(pendingTaskValue.status).toBe('applied_waiting_verify');
         }
@@ -910,7 +1401,9 @@ describe('servicePendingInstallTask', () => {
         jsBundleVersion: change === 'new target' ? '3' : '2',
         updateStrategy: EUpdateStrategy.seamless,
         jsBundle: {
-          downloadUrl: `https://cdn.onekey.so/bundle-v${change === 'new target' ? '3' : '2'}.zip`,
+          downloadUrl: `https://cdn.onekey.so/bundle-v${
+            change === 'new target' ? '3' : '2'
+          }.zip`,
           signature: change === 'new target' ? 'sig-3' : 'sig-2',
           sha256: (change === 'new target' ? 'b' : 'a').repeat(64),
         },
@@ -932,50 +1425,63 @@ describe('servicePendingInstallTask', () => {
     },
   );
 
-  test('ready_to_install stage creates rollback jsbundle task when remote bundle is lower than local', async () => {
-    const service = createService();
-    const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
-    platformEnvMock.bundleVersion = '3';
-    setState({
-      status: 'verifyPackage' as any,
-      latestVersion: '1.0.0',
-      jsBundleVersion: '2',
-      updateStrategy: EUpdateStrategy.seamless,
-      downloadedEvent: {
+  test.each([false, true])(
+    'rollback preserves newer tasks when one exists (%s)',
+    async (newer) => {
+      const replacement = makeSwitchTask({
+        revision: 7,
+        targetBundleVersion: '8',
+      });
+      if (newer) pendingTaskValue = replacement;
+      const service = createService();
+      const platformEnvMock =
+        require('@onekeyhq/shared/src/platformEnv').default;
+      platformEnvMock.bundleVersion = '3';
+      setState({
+        status: 'verifyPackage' as any,
         latestVersion: '1.0.0',
-        bundleVersion: '2',
-        downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
-        signature: 'sig-2',
-        sha256: 'a'.repeat(64),
-      },
-    });
-
-    await service.syncPendingInstallTaskWithReleaseInfo({
-      releaseInfo: {
-        version: '1.0.0',
         jsBundleVersion: '2',
         updateStrategy: EUpdateStrategy.seamless,
-        jsBundle: {
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
           signature: 'sig-2',
           sha256: 'a'.repeat(64),
-          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
         },
-      },
-      requestSeq: 3,
-      traceId: 'trace-rollback',
-      stage: 'ready_to_install',
-      appInfo: appUpdateState,
-    });
+      });
 
-    expect(pendingTaskValue).toMatchObject({
-      type: 'jsbundle-switch',
-      targetAppVersion: '1.0.0',
-      targetBundleVersion: '2',
-      payload: {
-        bundleVersion: '2',
-      },
-    });
-  });
+      await service.syncPendingInstallTaskWithReleaseInfo({
+        releaseInfo: {
+          version: '1.0.0',
+          jsBundleVersion: '2',
+          updateStrategy: EUpdateStrategy.seamless,
+          jsBundle: {
+            signature: 'sig-2',
+            sha256: 'a'.repeat(64),
+            downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+          },
+        },
+        requestSeq: 3,
+        traceId: 'trace-rollback',
+        stage: 'ready_to_install',
+        appInfo: appUpdateState,
+      });
+
+      if (newer) {
+        expect(pendingTaskValue).toEqual(replacement);
+        return;
+      }
+      expect(pendingTaskValue).toMatchObject({
+        type: 'jsbundle-switch',
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '2',
+        payload: {
+          bundleVersion: '2',
+        },
+      });
+    },
+  );
 
   test('ready_to_install stage does not create pending task when app and bundle are already aligned', async () => {
     const service = createService();
@@ -1005,40 +1511,47 @@ describe('servicePendingInstallTask', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
-  test('ready_to_install stage does not create pending task for non-seamless strategy', async () => {
-    const service = createService();
-    setState({
-      latestVersion: '1.0.0',
-      jsBundleVersion: '2',
-      updateStrategy: EUpdateStrategy.manual,
-      downloadedEvent: {
+  test.each([
+    EUpdateStrategy.manual,
+    EUpdateStrategy.force,
+    EUpdateStrategy.silent,
+  ])(
+    'ready_to_install stage defers strategy %s to the UI',
+    async (strategy) => {
+      const service = createService();
+      setState({
         latestVersion: '1.0.0',
-        bundleVersion: '2',
-        downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
-        signature: 'sig-2',
-        sha256: 'a'.repeat(64),
-      },
-    });
-
-    await service.syncPendingInstallTaskWithReleaseInfo({
-      releaseInfo: {
-        version: '1.0.0',
         jsBundleVersion: '2',
-        updateStrategy: EUpdateStrategy.manual,
-        jsBundle: {
+        updateStrategy: strategy,
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
           signature: 'sig-2',
           sha256: 'a'.repeat(64),
-          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
         },
-      },
-      requestSeq: 5,
-      traceId: 'trace-manual',
-      stage: 'ready_to_install',
-      appInfo: appUpdateState,
-    });
+      });
 
-    expect(pendingTaskValue).toBeUndefined();
-  });
+      await service.syncPendingInstallTaskWithReleaseInfo({
+        releaseInfo: {
+          version: '1.0.0',
+          jsBundleVersion: '2',
+          updateStrategy: strategy,
+          jsBundle: {
+            signature: 'sig-2',
+            sha256: 'a'.repeat(64),
+            downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+          },
+        },
+        requestSeq: 5,
+        traceId: 'trace-manual',
+        stage: 'ready_to_install',
+        appInfo: appUpdateState,
+      });
+
+      expect(pendingTaskValue).toBeUndefined();
+    },
+  );
 
   test('newer requestSeq replaces existing pending target even when new bundle version is lower', async () => {
     const service = createService();
@@ -1117,6 +1630,61 @@ describe('servicePendingInstallTask', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
+  test('refresh checks a running task again after the interruption window', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now(),
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(task);
+    const older = { ...task, runningStartedAt: Date.now() - 10 * 60_000 };
+    pendingTaskValue = older;
+    await service.inspectActivation(older);
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      retryCount: 1,
+    });
+  });
+
+  test('running task retry exhaustion cannot freeze a replacement', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now() - 10 * 60_000,
+      retryCount: 2,
+    });
+    pendingTaskValue = task;
+    setState({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '3',
+      status: EAppUpdateStatus.downloadPackage,
+    });
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.freezeUntil).toBeUndefined();
+    expect(appUpdateState.jsBundleVersion).toBe('3');
+  });
+
+  test('a reentrant pending task call leaves only its owner heartbeat', async () => {
+    const service = createService();
+    const start = jest.spyOn(globalThis, 'setInterval');
+    const stop = jest.spyOn(globalThis, 'clearInterval');
+    try {
+      await Promise.all([
+        service.processPendingInstallTask(),
+        service.processPendingInstallTask(),
+      ]);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledWith(expect.any(Function), 5000);
+      expect(stop).toHaveBeenCalledWith(start.mock.results[0].value);
+    } finally {
+      start.mockRestore();
+      stop.mockRestore();
+    }
+  });
+
   test('stale running task is recovered to pending with retry', async () => {
     const service = createService();
     pendingTaskValue = makeSwitchTask({
@@ -1193,8 +1761,8 @@ describe('servicePendingInstallTask', () => {
     expect(pendingTaskValue).toMatchObject({
       status: 'pending',
       retryCount: 0,
-      runningStartedAt: undefined,
     });
+    expect(pendingTaskValue.runningStartedAt).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.PendingInstallTaskProcessFinished,
       undefined,
@@ -1226,7 +1794,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.downloadedEvent).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'appShellPackageRecovery' },
+      {
+        decision: 'appShellPackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
   });
 
@@ -1394,7 +1965,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.freezeUntil).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'appShellPackageRecovery' },
+      {
+        decision: 'appShellPackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
   });
 
@@ -1610,6 +2184,45 @@ describe('servicePendingInstallTask', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
+  test.each(['match', 'different', 'timeout'] as const)(
+    'legacy shell queue validates SHA-512 against the download receipt (%s)',
+    async (mode) => {
+      const service = createService();
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const digest = `${'a'.repeat(86)}==`;
+      const task = makeAppShellInstallTask();
+      pendingTaskValue = task;
+      setState({
+        latestVersion: task.targetAppVersion,
+        status: 'ready' as any,
+        sha512: digest,
+        downloadedEvent: {
+          latestVersion: task.targetAppVersion,
+          downloadUrl: task.payload.downloadUrl,
+          sha512: mode === 'different' ? `${'b'.repeat(86)}==` : digest,
+        },
+      });
+      if (mode === 'timeout')
+        AppUpdate.installPackage.mockRejectedValueOnce(
+          createUpdateError({
+            code: EUpdateErrorCode.timeout,
+            step: 'install',
+          }),
+        );
+      await service.processPendingInstallTask();
+      expect(AppUpdate.installPackage).toHaveBeenCalledTimes(
+        mode === 'different' ? 0 : 1,
+      );
+      if (mode === 'timeout')
+        expect(pendingTaskValue).toMatchObject({
+          status: 'pending',
+          nextRetryAt: expect.any(Number),
+        });
+    },
+  );
+
   test('app-install retry exhausted freezes target', async () => {
     const service = createService();
     const autoUpdate = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
@@ -1746,19 +2359,25 @@ describe('servicePendingInstallTask', () => {
     expect(autoUpdate.AppUpdate.installPackage).not.toHaveBeenCalled();
   });
 
-  test('aligned app install clears without waiting for its grace period', async () => {
-    const service = createService();
-    const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
-    platformEnvMock.version = '2.0.0';
-    pendingTaskValue = makeAppShellInstallTask({
-      status: 'applied_waiting_verify',
-      runningStartedAt: Date.now(),
-    });
+  test.each(['applied_waiting_verify', 'running'] as const)(
+    'aligned app install preserves completion evidence (%s)',
+    async (status) => {
+      const refresh = jest.fn(async () => undefined);
+      const service = createService(refresh);
+      const platformEnvMock =
+        require('@onekeyhq/shared/src/platformEnv').default;
+      platformEnvMock.version = '2.0.0';
+      pendingTaskValue = makeAppShellInstallTask({
+        status,
+        runningStartedAt: Date.now(),
+      });
 
-    await service.processPendingInstallTask();
+      await service.processPendingInstallTask();
 
-    expect(pendingTaskValue).toBeUndefined();
-  });
+      expect(pendingTaskValue).toBeUndefined();
+      expect(refresh).not.toHaveBeenCalled();
+    },
+  );
 
   test('unconfirmed old app install cannot overwrite a replacement task', async () => {
     const service = createService();
@@ -1830,6 +2449,144 @@ describe('servicePendingInstallTask', () => {
       targetBundleVersion: '2',
     });
   });
+
+  test.each(['cleanup', 'budget commit'] as const)(
+    'a newer attempt during corrupt package %s keeps its ready receipt and cannot be frozen',
+    async (stage) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = makeSwitchTask();
+      const replacement = makeSwitchTask({ revision: 2 });
+      setState({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.seamless,
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          signature: 'sig-2',
+        },
+        fullFlowRetryByTarget: {
+          '1.0.0:2': { count: 2, updatedAt: Date.now() },
+        },
+      });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+      BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.integrityFailed,
+          step: 'verifyPackage',
+        }),
+      );
+      if (stage === 'cleanup') {
+        BundleUpdate.clearDownload.mockImplementationOnce(async () => {
+          pendingTaskValue = replacement;
+        });
+      } else {
+        const logger = require('@onekeyhq/shared/src/logger/logger')
+          .defaultLogger.app.appUpdate;
+        logger.fullFlowRetryTriggered.mockImplementationOnce(() => {
+          pendingTaskValue = replacement;
+        });
+      }
+      await createService().processPendingInstallTask();
+      expect(pendingTaskValue).toEqual(replacement);
+      if (stage === 'cleanup')
+        expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:2']?.count).toBe(
+          2,
+        );
+      expect(appUpdateState.freezeUntil).toBeUndefined();
+      expect(appUpdateState.ignoredTargets?.['1.0.0:2']).toBeUndefined();
+      expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+      expect(appUpdateState.downloadedEvent?.signature).toBe('sig-2');
+    },
+  );
+
+  test('a legacy missing shell still exhausts the retry budget after invalidating its receipt', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const task = makeAppShellInstallTask();
+    pendingTaskValue = task;
+    const sha512 = `${'a'.repeat(86)}==`;
+    setState({
+      latestVersion: task.targetAppVersion,
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.seamless,
+      sha512,
+      downloadedEvent: {
+        latestVersion: task.targetAppVersion,
+        downloadUrl: task.payload.downloadUrl,
+        sha512,
+      },
+      fullFlowRetryByTarget: { '2.0.0:1': { count: 2, updatedAt: Date.now() } },
+    });
+    AppUpdate.checkPackageAvailability.mockResolvedValueOnce({
+      status: 'missing',
+    });
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.downloadedEvent).toBeUndefined();
+    expect(appUpdateState.freezeUntil).toBeGreaterThan(Date.now());
+    expect(appUpdateState.ignoredTargets?.['2.0.0:1']?.reason).toBe(
+      'FULL_FLOW_RETRY_EXHAUSTED',
+    );
+  });
+
+  test.each([false, true])(
+    'a legacy missing bundle rechecks its digest after cleanup (replacement=%s)',
+    async (replaced) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = makeSwitchTask();
+      const sha256 = 'a'.repeat(64);
+      const jsBundle = {
+        signature: 'sig-2',
+        sha256,
+        downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+      };
+      setState({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle,
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          ...jsBundle,
+        },
+        fullFlowRetryByTarget: {
+          '1.0.0:2': { count: 2, updatedAt: Date.now() },
+        },
+      });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.clearDownload.mockImplementationOnce(async () => {
+        if (replaced)
+          setState({
+            ...appUpdateState,
+            jsBundle: { ...jsBundle, sha256: 'b'.repeat(64) },
+          });
+      });
+      await createService().processPendingInstallTask();
+      expect(appUpdateState.downloadedEvent).toBeUndefined();
+      expect(pendingTaskValue).toBeUndefined();
+      if (replaced) {
+        expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:2']?.count).toBe(
+          2,
+        );
+        expect(appUpdateState.freezeUntil).toBeUndefined();
+        expect(appUpdateState.ignoredTargets?.['1.0.0:2']).toBeUndefined();
+      } else {
+        expect(appUpdateState.freezeUntil).toBeGreaterThan(Date.now());
+        expect(appUpdateState.ignoredTargets?.['1.0.0:2']?.reason).toBe(
+          'FULL_FLOW_RETRY_EXHAUSTED',
+        );
+      }
+    },
+  );
 
   test('fullFlowRetryCount exceeds MAX_FULL_FLOW_RETRY freezes target', async () => {
     const service = createService();
@@ -1911,7 +2668,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.readyAt).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'jsBundlePackageRecovery' },
+      {
+        decision: 'jsBundlePackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
   });
 
@@ -2014,7 +2774,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.updateError).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'jsBundlePackageRecovery' },
+      {
+        decision: 'jsBundlePackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
 
     // Exhaust MAX_FULL_FLOW_RETRY (2): third failure stops looping and freezes target
@@ -2111,6 +2874,9 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.jsBundleVersion).toBe('3');
     expect(appUpdateState.status).toBe(EAppUpdateStatus.downloadPackage);
 
+    expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:2']).toBeUndefined();
+    expect(appUpdateState.freezeUntil).toBeUndefined();
+
     // Case B: integrityFailed on stale v2 while v3 is ready
     autoUpdate.BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
     autoUpdate.BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
@@ -2136,5 +2902,159 @@ describe('servicePendingInstallTask', () => {
     expect(autoUpdate.BundleUpdate.clearDownload).not.toHaveBeenCalled();
     expect(appUpdateState.jsBundleVersion).toBe('3');
     expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+  });
+
+  test('emergency force jsBundleRollback queues Cold pending task even during an active freezeUntil window', async () => {
+    const env = require('@onekeyhq/shared/src/platformEnv').default;
+    const oldBundle = env.bundleVersion;
+    Object.assign(env, { bundleVersion: '5' });
+    try {
+      const service = createService();
+      const sha = 'a'.repeat(64);
+      setState({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '3',
+        status: EAppUpdateStatus.verifyPackage,
+        updateStrategy: EUpdateStrategy.force,
+        isRollbackTarget: true,
+        freezeUntil: Date.now() + 3_600_000,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/bundle-3.zip',
+          fileSize: 100,
+          sha256: sha,
+          signature: 'valid-sig',
+        },
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '3',
+          downloadUrl: 'https://cdn.onekey.so/bundle-3.zip',
+          sha256: sha,
+          signature: 'valid-sig',
+        },
+      });
+      const pub = await service.syncPendingInstallTaskWithReleaseInfo({
+        releaseInfo: {
+          version: '1.0.0',
+          jsBundleVersion: '3',
+          updateStrategy: EUpdateStrategy.force,
+          jsBundle: appUpdateState.jsBundle,
+        },
+        requestSeq: await service.nextRequestSeq(),
+        traceId: 'force-rollback-under-freeze',
+        stage: 'ready_to_install',
+        appInfo: appUpdateState,
+      });
+      expect(pub.result).toBe('Stored');
+      expect(pendingTaskValue).toMatchObject({
+        type: 'jsbundle-switch',
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '3',
+        status: 'pending',
+      });
+    } finally {
+      Object.assign(env, { bundleVersion: oldBundle });
+    }
+  });
+
+  test('desktop appInstall startup integrity failure quarantines blockedDownloadUrl via CorruptCleanup', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const badUrl = 'https://cdn.onekey.so/corrupt-2.0.0.exe';
+    setState({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: badUrl,
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: badUrl,
+      },
+    });
+    pendingTaskValue = makeAppShellInstallTask({
+      payload: {
+        ...makeAppShellInstallTask().payload,
+        downloadUrl: badUrl,
+      },
+    });
+    AppUpdate.checkPackageAvailability.mockResolvedValueOnce({
+      status: 'available',
+    });
+    AppUpdate.installPackage.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'install',
+      }),
+    );
+
+    const service = createService();
+    await service.processPendingInstallTask();
+
+    expect(pendingTaskValue).toBeUndefined();
+    expect(AppUpdate.clearPackage).toHaveBeenCalledTimes(1);
+    expect(appUpdateState.blockedDownloadUrl).toBe(badUrl);
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.verifyPackageFailed);
+  });
+
+  test('rejected native build identity probe defers scheduling and defers pending execution instead of matching empty/hotfix build', async () => {
+    const { BundleUpdate } = jest.requireMock<{
+      BundleUpdate: {
+        getNativeBuildNumber: jest.Mock;
+        switchBundle: jest.Mock;
+      };
+    }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const service = createService();
+    setState({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '9',
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.silent,
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/bundle-9.zip',
+        sha256: 'a'.repeat(64),
+        fileSize: 1024,
+        signature: 'sig-9',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '9',
+        downloadUrl: 'https://cdn.onekey.so/bundle-9.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'sig-9',
+      },
+    });
+
+    // 1. Rejection during scheduling must NOT persist a task with empty scheduledEnvBuildNumber.
+    BundleUpdate.getNativeBuildNumber.mockRejectedValueOnce(
+      new Error('native bridge unavailable'),
+    );
+    const pub = await service.syncPendingInstallTaskWithReleaseInfo({
+      releaseInfo: {
+        version: '1.0.0',
+        jsBundleVersion: '9',
+        updateStrategy: EUpdateStrategy.silent,
+        jsBundle: appUpdateState.jsBundle,
+      },
+      requestSeq: await service.nextRequestSeq(),
+      traceId: 'rejected-build-probe-schedule',
+      stage: 'ready_to_install',
+      appInfo: appUpdateState,
+    });
+    expect(pub.result).toBe('Rejected');
+    expect(pendingTaskValue).toBeUndefined();
+
+    // 2. Rejection during startup execution must defer a task staged on build 100 without executing switchBundle or retiring it.
+    pendingTaskValue = makeSwitchTask({
+      scheduledEnvBuildNumber: '100',
+    });
+    BundleUpdate.getNativeBuildNumber.mockRejectedValueOnce(
+      new Error('native bridge unavailable'),
+    );
+    await service.processPendingInstallTask();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      scheduledEnvBuildNumber: '100',
+    });
   });
 });
