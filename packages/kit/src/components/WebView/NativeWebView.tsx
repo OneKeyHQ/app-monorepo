@@ -26,6 +26,7 @@ import uriUtils, {
 } from '@onekeyhq/shared/src/utils/uriUtils';
 
 import ErrorView from './ErrorView';
+import { SitePageBridge } from './SitePageBridge';
 import { WEBVIEW_LOAD_TIMEOUT_MS, createMessageInjectedScript } from './utils';
 
 import type { IInpageProviderWebViewProps, IWebViewRef } from './types';
@@ -132,14 +133,14 @@ const NativeWebView = forwardRef(
       };
     }, [clearLoadTimeout]);
 
-    const jsBridge = useMemo(
-      () =>
-        new JsBridgeNativeHost({
-          webviewRef,
-          receiveHandler,
-        }),
-      [receiveHandler],
-    );
+    // The app's own files are loaded through `source`, sites through `src`.
+    const isSitePage = !props.source;
+    const jsBridge = useMemo(() => {
+      const config = { webviewRef, receiveHandler };
+      return isSitePage
+        ? new SitePageBridge(config)
+        : new JsBridgeNativeHost(config);
+    }, [isSitePage, receiveHandler]);
 
     const webviewOnMessage = useCallback(
       (event: WebViewMessageEvent) => {
