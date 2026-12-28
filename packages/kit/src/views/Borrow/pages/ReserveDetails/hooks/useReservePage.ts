@@ -122,16 +122,22 @@ export function useReservePage() {
     routeIndexedAccountId: indexedAccountId,
   });
 
-  const { earnAccount, details, reserveToken, isLoading, refreshData } =
-    useBorrowReserveDetailData({
-      accountId: scopedAccountId,
-      networkId,
-      indexedAccountId: scopedIndexedAccountId,
-      provider,
-      marketAddress,
-      reserveAddress,
-      resolveTokenMetadata: !routeLogoURI,
-    });
+  const {
+    earnAccount,
+    details,
+    reserveToken: fallbackToken,
+    isLoading,
+    refreshData: refreshDetails,
+  } = useBorrowReserveDetailData({
+    accountId: scopedAccountId,
+    networkId,
+    indexedAccountId: scopedIndexedAccountId,
+    provider,
+    marketAddress,
+    reserveAddress,
+    resolveTokenMetadata:
+      !routeLogoURI && (usesRedesignReserve ? 'public-only' : true),
+  });
 
   // The verified account on the market's own network for reading positions and
   // health; action windows fall back to the active others-wallet id if the
@@ -140,10 +146,6 @@ export function useReservePage() {
   const windowAccountId = accountId || scopedAccountId || '';
   const windowIndexedAccountId =
     earnAccount?.account?.indexedAccountId ?? scopedIndexedAccountId;
-  const symbol = reserveToken?.symbol || routeSymbol;
-  const logoURI = reserveToken?.logoURI || routeLogoURI;
-  const isShareMetadataReady = Boolean(routeLogoURI || reserveToken?.logoURI);
-
   // The market's name and logo, as the Earn pages show them: Aave Core
   const { markets } = useBorrowMarkets();
   const marketKey = buildBorrowMarketKey({
@@ -158,7 +160,10 @@ export function useReservePage() {
   const marketLabel = market ? getBorrowMarketLabel(market) : undefined;
 
   const accountAddress = earnAccount?.account?.address;
+  const readsPositionToken =
+    !routeLogoURI && usesRedesignReserve && !!accountId && !!accountAddress;
   const position = useReserveAccountPosition({
+    resolveTokenMetadata: readsPositionToken,
     accountId,
     accountAddress,
     networkId,
@@ -167,6 +172,13 @@ export function useReservePage() {
     reserveAddress,
     enabled: usesRedesignReserve,
   });
+  const reserveToken = readsPositionToken
+    ? position.reserveToken
+    : fallbackToken;
+  const symbol = reserveToken?.symbol || routeSymbol;
+  const logoURI = reserveToken?.logoURI || routeLogoURI;
+  const isShareMetadataReady = Boolean(routeLogoURI || reserveToken?.logoURI);
+
   const hasPosition = Boolean(position.supplied || position.borrowed);
   // What the supply earned once the server counts it (12-06, state B), in
   // the 24h estimate's place. A loan in the market leads with its Health
@@ -222,8 +234,14 @@ export function useReservePage() {
   // a window closing brings the page back into focus, and each read again
   // there; a transaction settling reads them once the history says so
   const { refresh: refreshPosition } = position;
+  const refreshData = useCallback(async () => {
+    await Promise.all([
+      refreshDetails(),
+      readsPositionToken && refreshPosition(),
+    ]);
+  }, [refreshDetails, refreshPosition, readsPositionToken]);
   const refreshAll = useCallback(() => {
-    void refreshData();
+    void refreshDetails();
     void refreshPosition();
     if (hasPosition && position.hasMarketDebt) {
       void refreshHealthFactor();
@@ -231,7 +249,7 @@ export function useReservePage() {
   }, [
     hasPosition,
     position.hasMarketDebt,
-    refreshData,
+    refreshDetails,
     refreshHealthFactor,
     refreshPosition,
   ]);

@@ -16,6 +16,7 @@ import {
   type IEarnPortfolioReadScope,
   useEarnPortfolioPositionsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import { shouldInvalidateAccountScopedData } from '@onekeyhq/kit/src/utils/accountUpdate';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
@@ -50,8 +51,9 @@ type IPositionCache = ReturnType<typeof useEarnPortfolioPositionsAtom>[0];
 type IPositionRead = {
   accountScope: string;
   request: IPositionsRequest;
-  settlementRevision: number;
+  positionRevision: number;
   reusable: boolean;
+  completedAt?: number;
   promise: Promise<IEarnPortfolioPositionsResponse>;
 };
 type IPositionReads = Map<string, IPositionRead>;
@@ -60,18 +62,22 @@ const verifiedResponses = new WeakMap<
   IEarnPortfolioPositionsResponse,
   { key: string; read: IPositionRead; readAt: number }
 >();
-let settlementRevision = 0;
-let observingSettlements = false;
+let positionRevision = 0;
+let observingPositionChanges = false;
 
-function observePositionSettlements() {
-  if (observingSettlements) return;
-  observingSettlements = true;
+function observePositionChanges() {
+  if (observingPositionChanges) return;
+  observingPositionChanges = true;
   const invalidate = () => {
-    settlementRevision += 1;
+    positionRevision += 1;
   };
-  // A transaction can settle while the Portfolio route is closed.
+  // A transaction can settle or the wallet can refresh while Portfolio is closed.
   appEventBus.on(EAppEventBusNames.LocalPendingTxConfirmed, invalidate);
   appEventBus.on(EAppEventBusNames.EarnServerOrderSettled, invalidate);
+  appEventBus.on(EAppEventBusNames.AccountDataUpdate, invalidate);
+  appEventBus.on(EAppEventBusNames.AccountUpdate, (payload) => {
+    if (shouldInvalidateAccountScopedData(payload)) invalidate();
+  });
 }
 
 function readsFor(cache: IPositionCache): IPositionReads {
@@ -117,14 +123,18 @@ function discoverSharedPositions(
   if (
     reuse &&
     prior?.key === key &&
-    prior.revision === settlementRevision &&
+    prior.revision === positionRevision &&
     (retryFailed || Date.now() - prior.readAt < POSITION_REOPEN_FRESH_MS)
   )
     return prior.promise;
+  // A result completed off screen belongs only to the discovery that sent it.
+  for (const [readKey, read] of reads) {
+    if (read.completedAt !== undefined) reads.delete(readKey);
+  }
   const promise = discoverPositions(accountId, indexedAccountId);
   discoveries.set(reads, {
     key,
-    revision: settlementRevision,
+    revision: positionRevision,
     readAt: Date.now(),
     promise,
   });
@@ -140,7 +150,7 @@ function carryReads(previous: IPositionCache, next: IPositionCache) {
 }
 
 function isReusableRead(read: IPositionRead) {
-  return read.reusable && read.settlementRevision === settlementRevision;
+  return read.reusable && read.positionRevision === positionRevision;
 }
 
 function positionReadKey(accountScope: string, request: IPositionsRequest) {
@@ -161,26 +171,48 @@ function readPositionScope({
   reads,
   key,
   request,
-  reusePending,
+  reuseRead,
 }: {
   accountScope: string;
   reads: IPositionReads;
   key: string;
   request: IPositionsRequest;
-  reusePending: boolean;
+  reuseRead: boolean;
 }) {
   const previous = reads.get(key);
-  if (reusePending && previous && isReusableRead(previous)) return previous;
+  if (
+    reuseRead &&
+    previous &&
+    isReusableRead(previous) &&
+    (previous.completedAt === undefined ||
+      Date.now() - previous.completedAt < POSITION_REOPEN_FRESH_MS)
+  )
+    return previous;
+  const discovery = discoveries.get(reads);
   if (previous) previous.reusable = false;
   const read: IPositionRead = {
     accountScope,
     request,
-    settlementRevision,
+    positionRevision,
     reusable: true,
     promise: backgroundApiProxy.serviceStaking
       .getPortfolioPositions(request)
+      .then((response) => {
+        // Preserve a successful shared read until a current page accepts it.
+        // A blurred page still cannot publish rows or update the atom.
+        if (
+          discovery?.key === accountScope &&
+          discoveries.get(reads) === discovery &&
+          isReusableRead(read) &&
+          !response.errors.length
+        ) {
+          read.completedAt = Date.now();
+        }
+        return response;
+      })
       .finally(() => {
-        if (reads.get(key) === read) reads.delete(key);
+        if (read.completedAt === undefined && reads.get(key) === read)
+          reads.delete(key);
       }),
   };
   reads.set(key, read);
@@ -441,7 +473,7 @@ export function useEarnPortfolioPositions({
         }
       }
       if (!isActive) return;
-      if (desktopPositions) observePositionSettlements();
+      if (desktopPositions) observePositionChanges();
       if (fullRead) {
         requestIdRef.current += 1;
       }
@@ -642,7 +674,7 @@ export function useEarnPortfolioPositions({
                       reads,
                       key,
                       request,
-                      reusePending: canReuse,
+                      reuseRead: canReuse,
                     })
                   : undefined;
                 const response = await (read?.promise ??
@@ -656,6 +688,7 @@ export function useEarnPortfolioPositions({
                 ) {
                   return;
                 }
+                if (read && reads.get(key) === read) reads.delete(key);
                 shownSeqRef.current.set(request.key, seq);
                 const previousFailure = failuresRef.current.scopes.get(
                   request.key,
@@ -674,7 +707,7 @@ export function useEarnPortfolioPositions({
                   verifiedResponses.set(response, {
                     key,
                     read,
-                    readAt: Date.now(),
+                    readAt: read.completedAt ?? Date.now(),
                   });
                 }
                 resultsRef.current.set(

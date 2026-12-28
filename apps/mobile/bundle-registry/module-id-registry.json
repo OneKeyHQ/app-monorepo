@@ -25046,6 +25046,7 @@
     "packages/kit/src/views/Borrow/pages/ReserveDetails/components/reservePosition.utils.ts": 15643,
     "packages/kit/src/views/Borrow/pages/ReserveDetails/hooks/useBorrowChartData.tsx": 3337,
     "packages/kit/src/views/Borrow/pages/ReserveDetails/hooks/useBorrowReserveDetailData.ts": 14616,
+    "packages/kit/src/views/Borrow/pages/ReserveDetails/hooks/usePendingReserveRead.ts": 24305,
     "packages/kit/src/views/Borrow/pages/ReserveDetails/hooks/useReserveAccountPosition.ts": 23382,
     "packages/kit/src/views/Borrow/pages/ReserveDetails/hooks/useReservePage.ts": 8824,
     "packages/kit/src/views/Borrow/pages/ReserveDetails/hooks/useReserveTotalEarned.ts": 21119,

@@ -958,7 +958,7 @@ describe('useEarnPortfolioPositions read order', () => {
     expect(reads).toHaveLength(8);
     view.rerender(false);
     await act(async () => {
-      reads.forEach((read) => read.resolve(response('stale')));
+      reads.forEach((read, i) => read.resolve(response(String(i))));
       void oldRefresh();
       await flush();
     });
@@ -967,9 +967,95 @@ describe('useEarnPortfolioPositions read order', () => {
     expect(amountsOf(view.result.current.response)).toEqual([]);
     view.rerender(true);
     await act(flush);
-    expect(reads).toHaveLength(16);
+    expect(reads).toHaveLength(9);
+    expect(amountsOf(view.result.current.response).toSorted()).toEqual([
+      '0',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+    ]);
     view.unmount();
   });
+
+  it.each([
+    'failed',
+    'partial',
+    'settled',
+    'expired',
+    'currency',
+    'manual',
+    'account',
+  ] as const)(
+    'reads again on return after shared scope invalidation (%s)',
+    async (reason) => {
+      const view = renderHook(
+        ({ active, currency }: { active: boolean; currency: string }) =>
+          useEarnPortfolioPositions({
+            isActive: active,
+            sharedCurrency: currency,
+          }),
+        { initialProps: { active: true, currency: 'usd' } },
+      );
+      await act(flush);
+      view.rerender({ active: false, currency: 'usd' });
+      await act(async () => {
+        if (reason === 'failed') reads[0].reject(new Error('offline'));
+        else if (reason === 'partial')
+          reads[0].resolve({
+            ...response('old'),
+            errors: [{ symbol: 'USDC', vault: '0xA', errorCode: 'failed' }],
+          });
+        else reads[0].resolve(response('old'));
+        await flush();
+      });
+      if (reason === 'manual') {
+        appEventBus.emit(EAppEventBusNames.AccountDataUpdate, {
+          isManualRefresh: true,
+          refreshSource: 'home-header',
+        });
+      }
+      if (reason === 'account') {
+        appEventBus.emit(EAppEventBusNames.AccountUpdate, {
+          isAccountDataChanged: true,
+        });
+      }
+      if (reason === 'settled') {
+        appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+          accountId: 'acc-1',
+          indexedAccountId: 'idx-1',
+          provider: 'morpho',
+          networkId: 'evm--1',
+          orderId: 'settled-order',
+          status: 'success',
+        });
+      }
+      const clock =
+        reason === 'expired'
+          ? jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 21_000)
+          : undefined;
+      try {
+        view.rerender({
+          active: true,
+          currency: reason === 'currency' ? 'eur' : 'usd',
+        });
+        await act(flush);
+        expect(reads).toHaveLength(2);
+        expect(amountsOf(view.result.current.response)).toEqual([]);
+        await act(async () => {
+          reads[1].resolve(response('new'));
+          await flush();
+        });
+        expect(amountsOf(view.result.current.response)).toEqual(['new']);
+      } finally {
+        clock?.mockRestore();
+        view.unmount();
+      }
+    },
+  );
 
   it('keeps a shared partial seed pending without reloading the completed source', async () => {
     const assets = ['morpho', 'pendle'].map((provider) => ({

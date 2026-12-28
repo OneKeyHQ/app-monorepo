@@ -1810,7 +1810,13 @@ const StakeSectionContent = ({
     protocolInfo?.allowanceRefreshVersion,
   ].join(':');
 
-  const isInitialAllowanceReady = Boolean(hasRequiredData);
+  // The preparation form reads the chain itself, even with a seed. Feeding
+  // that read back as a new seed also schedules a second reconciliation.
+  const isInitialAllowanceReady = Boolean(
+    hasRequiredData &&
+    (isBorrowStake ||
+      earnProtocol.getLegacyApprovalGuardPolicy() !== 'etherfi'),
+  );
   const { result: initialAllowanceResult, isLoading: _isLoading = true } =
     usePromiseResult(
       async () => {
@@ -1865,6 +1871,7 @@ const StakeSectionContent = ({
       },
     );
   const initialAllowance =
+    isInitialAllowanceReady &&
     initialAllowanceResult?.scopeKey === allowanceScopeKey
       ? initialAllowanceResult.allowanceParsed
       : undefined;

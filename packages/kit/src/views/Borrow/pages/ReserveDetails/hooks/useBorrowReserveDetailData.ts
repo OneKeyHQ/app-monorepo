@@ -13,6 +13,8 @@ import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowReserveTokenByAddress } from '../../../components/borrowReserve.utils';
 
+import { usePendingReserveRead } from './usePendingReserveRead';
+
 export function useReserveAccountScope({
   isModalPage,
   routeAccountId,
@@ -65,7 +67,7 @@ export function useBorrowReserveDetailData({
   provider: string;
   marketAddress: string;
   reserveAddress: string;
-  resolveTokenMetadata?: boolean;
+  resolveTokenMetadata?: boolean | 'public-only';
 }) {
   const normalizedAccountId = accountId?.trim() || undefined;
   const currencyInfo = useCurrency();
@@ -122,6 +124,9 @@ export function useBorrowReserveDetailData({
 
   // The last answer, to stand through a later read of the same reserve for
   // the same account that fails
+  const { read: readDetail, pending } =
+    usePendingReserveRead<IBorrowReserveDetail>();
+  const sequence = useRef(0);
   const lastReadRef = useRef<
     { details: IBorrowReserveDetail; scope: string } | undefined
   >(undefined);
@@ -131,11 +136,13 @@ export function useBorrowReserveDetailData({
     run,
   } = usePromiseResult(
     async () => {
+      sequence.current += 1;
+      const request = sequence.current;
       if (isAccountPending) return undefined;
       try {
         const read = {
-          details:
-            await backgroundApiProxy.serviceStaking.getBorrowReserveDetails({
+          details: await readDetail(detailScope, () =>
+            backgroundApiProxy.serviceStaking.getBorrowReserveDetails({
               networkId,
               provider,
               marketAddress,
@@ -147,9 +154,10 @@ export function useBorrowReserveDetailData({
                   }
                 : {}),
             }),
+          ),
           scope: detailScope,
         };
-        lastReadRef.current = read;
+        if (sequence.current === request) lastReadRef.current = read;
         return read;
       } catch {
         // A read that fails answers for its own scope: the page shows its
@@ -170,6 +178,7 @@ export function useBorrowReserveDetailData({
       readAccountId,
       accountAddress,
       isAccountPending,
+      readDetail,
       detailScope,
     ],
     { watchLoading: true, revalidateOnFocus: true },
@@ -179,15 +188,20 @@ export function useBorrowReserveDetailData({
     detailResult !== undefined && detailResult.scope !== detailScope;
   const details = isDetailStale ? undefined : detailResult?.details;
 
-  const reserveTokenScopeKey = resolveTokenMetadata
-    ? JSON.stringify([
-        networkId,
-        provider,
-        marketAddress,
-        reserveAddress,
-        readAccountId,
-      ])
-    : undefined;
+  // On the redesigned page the verified position read already includes
+  // the reserve token. Share links without a wallet still need a public read.
+  const reserveTokenScopeKey =
+    resolveTokenMetadata &&
+    (resolveTokenMetadata !== 'public-only' ||
+      (!isAccountPending && !readAccountId))
+      ? JSON.stringify([
+          networkId,
+          provider,
+          marketAddress,
+          reserveAddress,
+          readAccountId,
+        ])
+      : undefined;
 
   const { result: reserveTokenResult, run: refreshReserveToken } =
     usePromiseResult(
@@ -233,8 +247,9 @@ export function useBorrowReserveDetailData({
       : undefined;
 
   const refreshData = useCallback(async () => {
+    pending.clear();
     await Promise.all([run(), refreshReserveToken()]);
-  }, [refreshReserveToken, run]);
+  }, [pending, refreshReserveToken, run]);
 
   const userInfo = useMemo<IBorrowReserveDetail['userInfo'] | undefined>(
     () => details?.userInfo,
