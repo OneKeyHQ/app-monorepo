@@ -156,6 +156,16 @@ const usePerpDeposit = (
   const [perpDepositQuoteLoading, setPerpDepositQuoteLoading] = useState(false);
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const quoteRequestIdRef = useRef(0);
+  // Keep stale callbacks and repeated quote responses from reusing an order.
+  // Quotes without an order ID can still be identified by the original object.
+  const consumedQuotesRef = useRef(
+    new Set<string | IPerpDepositQuoteResponse>(),
+  );
+  const isQuoteConsumed = useCallback(
+    (quote: IPerpDepositQuoteResponse) =>
+      consumedQuotesRef.current.has(quote.orderId || quote),
+    [],
+  );
   const getPerpsDepositTargetScope = useCallback(async () => {
     if (!indexedAccountId && !selectedAccountId) {
       return {};
@@ -332,6 +342,10 @@ const usePerpDeposit = (
     [isActiveQuoteRequest],
   );
 
+  const invalidateDepositQuote = useCallback(() => {
+    resetPerpDepositQuote(getNextQuoteRequestId());
+  }, [getNextQuoteRequestId, resetPerpDepositQuote]);
+
   const perpDepositQuoteAction = useCallback(async () => {
     const requestId = getNextQuoteRequestId();
     const amountBN = new BigNumber(amount ?? '0');
@@ -372,7 +386,9 @@ const usePerpDeposit = (
         if (!isActiveQuoteRequest(requestId)) {
           return;
         }
-        setPerpDepositQuote(quoteRes);
+        setPerpDepositQuote(
+          quoteRes && isQuoteConsumed(quoteRes) ? undefined : quoteRes,
+        );
         setPerpDepositQuoteLoading(false);
       } else {
         await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
@@ -402,6 +418,7 @@ const usePerpDeposit = (
     result?.perpReceiverAddress,
     shouldWaitForDepositQuoteAccount,
     token,
+    isQuoteConsumed,
   ]);
 
   useEffect(() => {
@@ -891,6 +908,17 @@ const usePerpDeposit = (
         unsignedTx: updatedUnsignedTxItem,
         signOnly: false,
       });
+      // Only the deposit consumes the quote, never an approval. A later
+      // failure to save local history cannot undo a successful send.
+      if (
+        res?.txid &&
+        updatedUnsignedTxItem.perpsDepositInfo &&
+        perpDepositQuote
+      ) {
+        consumedQuotesRef.current.add(
+          perpDepositQuote.orderId || perpDepositQuote,
+        );
+      }
       const decodedTx = await backgroundApiProxy.serviceSend.buildDecodedTx({
         networkId: token.networkId,
         accountId,
@@ -919,7 +947,7 @@ const usePerpDeposit = (
       });
       return res;
     },
-    [accountId, token?.networkId],
+    [accountId, perpDepositQuote, token?.networkId],
   );
 
   const perpSendTxAction = useCallback(
@@ -1179,7 +1207,11 @@ const usePerpDeposit = (
 
   const buildPerpDepositTx = useCallback(async () => {
     const receiverAddress = result?.perpReceiverAddress;
-    if (!perpDepositQuote || !receiverAddress) {
+    if (
+      !perpDepositQuote ||
+      isQuoteConsumed(perpDepositQuote) ||
+      !receiverAddress
+    ) {
       throw new OneKeyError('perpDepositQuote is not found');
     }
     if (!token?.networkId) {
@@ -1279,7 +1311,9 @@ const usePerpDeposit = (
         throw error;
       }
     }
+    return isQuoteConsumed(perpDepositQuote);
   }, [
+    isQuoteConsumed,
     tradingUiMode,
     perpDepositQuote,
     token,
@@ -1361,6 +1395,7 @@ const usePerpDeposit = (
     isArbitrumUsdcToken,
     checkRefreshQuote,
     perpDepositQuoteAction,
+    invalidateDepositQuote,
     buildPerpsDepositInfo,
   };
 };

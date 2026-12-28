@@ -23,7 +23,11 @@ import {
   USDC_TOKEN_INFO,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
-type ITx = { uuid: string; encodedTx: object; perpsDepositInfo?: object };
+type ITx = {
+  uuid: string;
+  encodedTx: object;
+  perpsDepositInfo?: { orderId?: string };
+};
 
 const PROCESSING = ETranslations.perp_unifold_deposit_processing__title;
 const ACCOUNT_1 = {
@@ -123,6 +127,22 @@ const mockQuoteTx = {
   value: '50000000000000000',
   data: '0xabcd',
 };
+const quote = (orderId: string) => ({
+  orderId,
+  tx: mockQuoteTx,
+  result: {
+    fromTokenInfo: ETH,
+    toTokenInfo: ARB_USDC,
+    fromAmount: '0.05',
+    toAmount: '100',
+  },
+});
+const mockFetchQuote = jest.fn(async () => quote('order-1'));
+const mockSaveHistory = jest.fn(async () => undefined);
+const sentOrderIds = () =>
+  mockSend.mock.calls.map(
+    ([{ unsignedTx }]) => unsignedTx.perpsDepositInfo?.orderId,
+  );
 const mockGas = { gasPrice: '1', gasLimit: '21000' };
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockNavigation = {
@@ -148,18 +168,11 @@ const mockBackground = mockWithFallback(
       getGlobalDeriveTypeOfNetwork: async () => 'default',
       getVaultSettings: async () => ({}),
     }),
-    serviceSwap: mockService({
-      fetchPerpDepositQuote: async () => ({
-        orderId: 'order-1',
-        tx: mockQuoteTx,
-        result: {
-          fromTokenInfo: ETH,
-          toTokenInfo: ARB_USDC,
-          fromAmount: '0.05',
-          toAmount: '100',
-        },
-      }),
+    serviceSwap: mockService({ fetchPerpDepositQuote: mockFetchQuote }),
+    serviceWebviewPerp: mockService({
+      fetchPerpsDepositTokensFromWalletTokenList: async () => ({ tokens: [] }),
     }),
+    serviceHistory: mockService({ saveSendConfirmHistoryTxs: mockSaveHistory }),
     serviceGas: mockService({
       buildEstimateFeeParams: async (params: ITx) => params,
       estimateFee: async () => ({
@@ -222,6 +235,9 @@ jest.mock('@onekeyhq/components', () => {
   return mockWithFallback(
     {
       Button,
+      IconButton: Button,
+      PageHeader: ({ headerRight }: { headerRight: () => ReactNode }) =>
+        headerRight(),
       Dialog: {
         Header: Box,
         Footer: (props: { extraContent: ReactNode }) => props.extraContent,
@@ -383,6 +399,12 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
   };
   return {
     text: () => button()?.textContent,
+    amount: () => (form.getByTestId('amount') as HTMLInputElement).value,
+    openHistory: () => {
+      fireEvent.click(form.getByTestId('perp-deposit-withdraw-history'));
+      expect(mockPushModal).toHaveBeenCalledTimes(1);
+      mockIsFocused.mockReturnValue(false);
+    },
     press,
     deposit: async () => {
       fireEvent.change(form.getByTestId('amount'), {
@@ -423,6 +445,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  platformEnv.isNative = false;
   jest.useRealTimers();
   jest.restoreAllMocks();
 });
@@ -498,13 +521,87 @@ describe('a deposit through a swap', () => {
     },
   );
 
-  it('takes the next one when its page stays open under another page', async () => {
+  async function openHistoryDuringSend() {
+    const send = createDeferred<{ txid: string }>();
+    mockSend.mockReturnValueOnce(send.promise);
     const form = await openForm();
-    mockIsFocused.mockReturnValue(false);
     await form.deposit();
-    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(form.amount()).toBe('100');
+    expect(sentOrderIds()).toEqual(['order-1']);
+    form.openHistory();
+    return { form, send };
+  }
+
+  it.each([false, true])(
+    'requires a new quote after a deposit succeeds under History (native: %s)',
+    async (isNative) => {
+      platformEnv.isNative = isNative;
+      const { form, send } = await openHistoryDuringSend();
+      send.resolve({ txid: '0x1' });
+      await settle();
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      mockIsFocused.mockReturnValue(true);
+      await form.press();
+      expect(mockFetchQuote).toHaveBeenCalledTimes(1);
+      expect(sentOrderIds()).toEqual(['order-1']);
+      expect(form.amount()).toBe('');
+
+      mockFetchQuote.mockResolvedValueOnce(quote('order-2'));
+      await form.deposit();
+      expect(sentOrderIds()).toEqual(['order-1', 'order-2']);
+    },
+  );
+
+  it.each([
+    ['send fails', new OneKeyLocalError('send failed')],
+    ['user cancels', new PasswordPromptDialogCancel()],
+    ['device rejects', new UserCancelFromOutside()],
+  ] as const)(
+    'keeps the amount for retry when the %s under History',
+    async (_, error) => {
+      const { form, send } = await openHistoryDuringSend();
+      send.reject(error);
+      await settle();
+
+      mockIsFocused.mockReturnValue(true);
+      expect(form.amount()).toBe('100');
+      await form.press();
+      expect(sentOrderIds()).toEqual(['order-1', 'order-1']);
+      expect(mockSaveHistory).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('discards a repeated order even if saving the sent transaction failed', async () => {
+    const { form, send } = await openHistoryDuringSend();
+    mockSaveHistory.mockRejectedValueOnce(new OneKeyLocalError('save failed'));
+    send.resolve({ txid: '0x1' });
+    await settle();
+    mockIsFocused.mockReturnValue(true);
+    expect(form.amount()).toBe('');
+    // Re-entering the same amount gets the same order back from the service.
     await form.deposit();
-    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(form.text()).toBe(ETranslations.swap_page_button_refresh_quotes);
+    expect(sentOrderIds()).toEqual(['order-1']);
+  });
+
+  it('does not clear the next account when the first deposit finishes', async () => {
+    const { form, send } = await openHistoryDuringSend();
+    mockFetchQuote.mockResolvedValueOnce(quote('order-2'));
+    act(() => mockAccount.set(ACCOUNT_2));
+    await settle();
+    expect(form.amount()).toBe('100');
+    send.resolve({ txid: '0x1' });
+    await settle();
+    mockIsFocused.mockReturnValue(true);
+    expect(form.amount()).toBe('100');
+    await form.press();
+    expect(sentOrderIds()).toEqual(['order-1', 'order-2']);
+    expect(
+      mockSend.mock.lastCall?.[0].unsignedTx.perpsDepositInfo,
+    ).toMatchObject({
+      receiverAddress: ACCOUNT_2.accountAddress,
+    });
   });
 
   it('locks neither another account nor a withdrawal', async () => {
@@ -594,9 +691,6 @@ describe('a deposit through a swap', () => {
 
 describe('a direct USDC deposit', () => {
   beforeEach(() => useToken(ARB_USDC));
-  afterEach(() => {
-    platformEnv.isNative = false;
-  });
 
   it('leaves nothing behind when its confirm page is left unconfirmed', async () => {
     const form = await openForm();

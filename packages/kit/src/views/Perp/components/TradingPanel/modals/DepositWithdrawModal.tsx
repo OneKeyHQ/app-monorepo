@@ -1180,6 +1180,7 @@ function DepositWithdrawContent({
     shouldResetApprove,
     checkRefreshQuote,
     perpDepositQuoteAction,
+    invalidateDepositQuote,
     buildPerpsDepositInfo,
   } = usePerpDeposit(
     shouldEnableDepositQuote ? depositQuoteAmountDebounced : amount,
@@ -1639,10 +1640,22 @@ function DepositWithdrawContent({
           });
           directDepositErrorStage = 'sign';
         } else {
-          await buildPerpDepositTx();
+          const sent = await buildPerpDepositTx();
           isDepositFormClosing = true;
           void backgroundApiProxy.serviceHyperliquidSubscription.enableLedgerUpdatesSubscription();
-          onClose?.(unlock);
+          onClose?.(() => {
+            // History can keep this form mounted after the send.
+            if (
+              sent &&
+              depositTokenRequestKeyRef.current === depositTokenRequestKey &&
+              previousDepositTokenIdentityRef.current ===
+                currentDepositTokenIdentity
+            ) {
+              invalidateDepositQuote();
+              setAmount('');
+            }
+            unlock();
+          });
         }
       } else {
         await withdraw({
@@ -1717,6 +1730,10 @@ function DepositWithdrawContent({
     buildPerpsDepositInfo,
     onClose,
     buildPerpDepositTx,
+    depositTokenRequestKey,
+    currentDepositTokenIdentity,
+    invalidateDepositQuote,
+    setAmount,
     withdraw,
     isDepositQuotePendingDebounce,
     shouldRefreshDepositQuote,
