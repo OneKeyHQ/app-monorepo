@@ -48,9 +48,10 @@ function starknetWalletError(
 function redactDappRequestForLog(request: IJsBridgeMessagePayload) {
   const rpc = request.data as IJsonRpcRequest | undefined;
   return {
+    id: request.id,
     origin: request.origin,
     scope: request.scope,
-    method: rpc?.method,
+    data: { method: rpc?.method },
   };
 }
 

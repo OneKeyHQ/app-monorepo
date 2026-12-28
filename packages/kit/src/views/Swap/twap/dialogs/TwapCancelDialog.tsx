@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import {
   Button,
+  Dialog,
   Divider,
   Icon,
   NumberSizeableText,
@@ -14,6 +16,7 @@ import {
   Toast,
   XStack,
   YStack,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
@@ -50,6 +53,7 @@ import {
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
 import {
+  getTwapDialogScrollMaxHeight,
   getTwapKnownFillAmounts,
   getTwapOrderStatusBadgeConfig,
   isTwapOrderAtomAmount,
@@ -343,35 +347,33 @@ export function TwapCancelDialog({
   const confirmLabel = isHardware
     ? intl.formatMessage({ id: ETranslations.global_confirm_on_device })
     : confirmCancellation;
+  const { height: windowHeight } = useWindowDimensions();
+  const { bottom: safeAreaBottom } = useSafeAreaInsets();
+  const cancelScrollMaxHeight = getTwapDialogScrollMaxHeight({
+    windowHeight,
+    safeAreaBottom,
+    hasFooterButton: !pending,
+    isNative: Boolean(platformEnv.isNative),
+  });
 
-  const renderAction = () => {
+  const renderStatusSection = () => {
     if (done) {
       const message = intl.locale?.startsWith('zh')
         ? '取消请求已确认，待 CoW Swap 更新最终状态'
         : 'Cancellation request confirmed. Waiting for the final order status from CoW Swap.';
       return (
-        <>
-          <XStack alignItems="center" gap="$2">
-            <Icon name="CheckRadioSolid" size="$4" color="$iconSuccess" />
-            <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
-              {ended
-                ? intl.formatMessage({
-                    id: getTwapOrderStatusBadgeConfig(effectiveState.status)
-                      .labelKey,
-                  })
-                : message}
-            </SizableText>
-            {!ended ? <TwapOrderExplorerButton order={order} /> : null}
-          </XStack>
-          <Button
-            testID="swap-twap-cancel-done"
-            variant="primary"
-            size={platformEnv.isNative ? 'large' : 'medium'}
-            onPress={onDone}
-          >
-            {intl.formatMessage({ id: ETranslations.global_done })}
-          </Button>
-        </>
+        <XStack alignItems="center" gap="$2">
+          <Icon name="CheckRadioSolid" size="$4" color="$iconSuccess" />
+          <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
+            {ended
+              ? intl.formatMessage({
+                  id: getTwapOrderStatusBadgeConfig(effectiveState.status)
+                    .labelKey,
+                })
+              : message}
+          </SizableText>
+          {!ended ? <TwapOrderExplorerButton order={order} /> : null}
+        </XStack>
       );
     }
     if (pending)
@@ -385,104 +387,142 @@ export function TwapCancelDialog({
           </SizableText>
         </XStack>
       );
-    return (
-      <>
-        {steps ? (
-          <PreSwapStep
-            steps={steps}
-            onRetry={() => {
-              void executeCancel();
-            }}
-          />
-        ) : null}
+    return steps ? (
+      <PreSwapStep
+        steps={steps}
+        onRetry={() => {
+          void executeCancel();
+        }}
+      />
+    ) : null;
+  };
+
+  const renderActionButton = () => {
+    if (done) {
+      return (
         <Button
-          testID="swap-twap-cancel-confirm-btn"
+          testID="swap-twap-cancel-done"
+          flexShrink={0}
           variant="primary"
           size={platformEnv.isNative ? 'large' : 'medium'}
-          loading={executing || preparing}
-          disabled={!canCancel || executing || preparing}
-          onPress={() => {
-            void executeCancel();
-          }}
+          onPress={onDone}
         >
-          {confirmLabel}
+          {intl.formatMessage({ id: ETranslations.global_done })}
         </Button>
-      </>
+      );
+    }
+    if (pending) return null;
+    return (
+      <Button
+        testID="swap-twap-cancel-confirm-btn"
+        flexShrink={0}
+        variant="primary"
+        size={platformEnv.isNative ? 'large' : 'medium'}
+        loading={executing || preparing}
+        disabled={!canCancel || executing || preparing}
+        onPress={() => {
+          void executeCancel();
+        }}
+      >
+        {confirmLabel}
+      </Button>
     );
   };
 
+  const statusSection = renderStatusSection();
+
   return (
     <YStack gap="$5">
-      <XStack alignItems="center" justifyContent="space-between" gap="$3">
-        <YStack gap="$1" flex={1}>
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage({
-              id: ETranslations.swap_twap_not_sold_yet__title,
-            })}
-          </SizableText>
-          {unsoldDecimal !== undefined ? (
-            <NumberSizeableText
-              size="$heading3xl"
-              formatter="balance"
-              formatterOptions={{ tokenSymbol: order.fromToken.symbol }}
-            >
-              {unsoldDecimal}
-            </NumberSizeableText>
-          ) : (
-            <SizableText size="$heading3xl">
-              {`– ${order.fromToken.symbol}`}
-            </SizableText>
-          )}
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage(
-              { id: ETranslations.swap_twap_parts_left__desc },
-              {
-                count: ended
-                  ? Math.max(
-                      0,
-                      effectiveState.numberOfParts - effectiveState.filledParts,
-                    )
-                  : progress.remainingParts,
-              },
-            )}
-          </SizableText>
+      <Dialog.ScrollView
+        testID="swap-twap-cancel-scroll"
+        maxHeight={cancelScrollMaxHeight}
+        flexGrow={0}
+        mx="$-5"
+        px="$5"
+        showsVerticalScrollIndicator
+        keyboardShouldPersistTaps="handled"
+      >
+        <YStack gap="$5">
+          <XStack alignItems="center" justifyContent="space-between" gap="$3">
+            <YStack gap="$1" flex={1}>
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage({
+                  id: ETranslations.swap_twap_not_sold_yet__title,
+                })}
+              </SizableText>
+              {unsoldDecimal !== undefined ? (
+                <NumberSizeableText
+                  size="$heading3xl"
+                  formatter="balance"
+                  formatterOptions={{ tokenSymbol: order.fromToken.symbol }}
+                >
+                  {unsoldDecimal}
+                </NumberSizeableText>
+              ) : (
+                <SizableText size="$heading3xl">
+                  {`– ${order.fromToken.symbol}`}
+                </SizableText>
+              )}
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage(
+                  { id: ETranslations.swap_twap_parts_left__desc },
+                  {
+                    count: ended
+                      ? Math.max(
+                          0,
+                          effectiveState.numberOfParts -
+                            effectiveState.filledParts,
+                        )
+                      : progress.remainingParts,
+                  },
+                )}
+              </SizableText>
+            </YStack>
+            <Token
+              tokenImageUri={
+                effectiveState.fromTokenInfo?.logoURI || order.fromToken.logoURI
+              }
+              symbol={order.fromToken.symbol}
+              networkImageUri={networkImageUri}
+              size="lg"
+            />
+          </XStack>
+
+          <Divider />
+
+          <YStack gap="$2.5">
+            <PreSwapInfoItem
+              title={intl.formatMessage({
+                id: ETranslations.Limit_order_status_filled,
+              })}
+              value={filledSummary}
+            />
+
+            <PreSwapInfoItem
+              title={intl.formatMessage({
+                id: ETranslations.global_est_network_fee,
+              })}
+              value={
+                preparing && canCancel ? (
+                  <Skeleton width={80} height={18} />
+                ) : (
+                  <SizableText size="$bodyMd">
+                    {feeSummaryText ?? '--'}
+                  </SizableText>
+                )
+              }
+            />
+          </YStack>
+
+          {statusSection ? (
+            <>
+              <Divider />
+              {statusSection}
+            </>
+          ) : null}
         </YStack>
-        <Token
-          tokenImageUri={
-            effectiveState.fromTokenInfo?.logoURI || order.fromToken.logoURI
-          }
-          symbol={order.fromToken.symbol}
-          networkImageUri={networkImageUri}
-          size="lg"
-        />
-      </XStack>
-
-      <Divider />
-
-      <YStack gap="$2.5">
-        <PreSwapInfoItem
-          title={intl.formatMessage({
-            id: ETranslations.Limit_order_status_filled,
-          })}
-          value={filledSummary}
-        />
-
-        <PreSwapInfoItem
-          title={intl.formatMessage({
-            id: ETranslations.global_est_network_fee,
-          })}
-          value={
-            preparing && canCancel ? (
-              <Skeleton width={80} height={18} />
-            ) : (
-              <SizableText size="$bodyMd">{feeSummaryText ?? '--'}</SizableText>
-            )
-          }
-        />
-      </YStack>
-
-      {done || pending || steps ? <Divider /> : null}
-      {renderAction()}
+      </Dialog.ScrollView>
+      {renderActionButton()}
     </YStack>
   );
 }

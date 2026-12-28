@@ -682,6 +682,13 @@ jobs:
           fi
           target_sha="$head_sha"
 
+          # The signing environment only accepts release refs. On any other
+          # ref, package an unsigned test build instead of failing the job.
+          case "$GITHUB_REF" in
+            refs/heads/x | refs/heads/release/* | refs/heads/hotfix/* | refs/tags/v*) ;;
+            *) is_daily_build="false" ;;
+          esac
+
           echo "upstream_verified=${is_daily_build}" >> "$GITHUB_OUTPUT"
           echo "checkout_sha=${target_sha}" >> "$GITHUB_OUTPUT"
           echo "source_ref_name=${head_branch}" >> "$GITHUB_OUTPUT"

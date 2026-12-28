@@ -44,7 +44,13 @@ type IMarketStockListResult = {
   failed?: boolean;
 };
 
-export function useMarketStockList({ category }: { category?: string }) {
+export function useMarketStockList({
+  category,
+  isTabActive,
+}: {
+  category?: string;
+  isTabActive?: boolean;
+}) {
   const locale = useLocaleVariant();
   const [sortBy, setSortBy] = useState<IMarketStockPublicListSortBy>(
     DEFAULT_MARKET_STOCK_SORT_BY,
@@ -224,6 +230,10 @@ export function useMarketStockList({ category }: { category?: string }) {
       watchLoading: true,
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
+      overrideIsFocused:
+        isTabActive === undefined
+          ? undefined
+          : (isFocused) => isFocused && isTabActive,
     },
   );
 

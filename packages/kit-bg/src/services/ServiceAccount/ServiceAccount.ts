@@ -6825,13 +6825,28 @@ class ServiceAccount extends ServiceBase {
     targetWalletId,
     startWalletId,
     endWalletId,
+    parentWalletId,
     emitEvent,
   }: {
     targetWalletId: string;
     startWalletId: string | undefined;
     endWalletId: string | undefined;
+    // Only for a hidden wallet that is listed under its hardware wallet.
+    parentWalletId?: string;
     emitEvent?: boolean;
   }) {
+    if (parentWalletId) {
+      await localDb.updateHiddenWalletOrder({
+        parentWalletId,
+        walletId: targetWalletId,
+        startWalletId,
+      });
+      if (emitEvent) {
+        appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
+      }
+      return;
+    }
+
     const checkIsNotHiddenWallet = (wallet: IDBWallet | undefined) => {
       if (wallet && accountUtils.isHwHiddenWallet({ wallet })) {
         throw new OneKeyLocalError(

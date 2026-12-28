@@ -71,11 +71,12 @@ it('keeps the authenticated RPC URL on the wire and out of network diagnostics',
   expect(start).toHaveBeenCalledWith(
     'fetch',
     'POST',
-    'Sui custom RPC',
+    '',
     undefined,
+    'Sui custom RPC',
   );
   expect(end).toHaveBeenCalledWith(
-    expect.objectContaining({ path: 'Sui custom RPC', statusCode: 200 }),
+    expect.objectContaining({ label: 'Sui custom RPC', statusCode: 200 }),
   );
 
   send.mockRejectedValueOnce(new TypeError(`Fetch failed for ${methodUrl}`));
@@ -83,7 +84,7 @@ it('keeps the authenticated RPC URL on the wire and out of network diagnostics',
     client.ledgerService.getServiceInfo({}).response,
   ).rejects.toThrow();
   expect(logError).toHaveBeenCalledWith(
-    expect.objectContaining({ path: 'Sui custom RPC' }),
+    expect.objectContaining({ label: 'Sui custom RPC' }),
   );
   const output = JSON.stringify([
     start.mock.calls,
@@ -99,9 +100,11 @@ it('preserves existing diagnostics for ordinary requests', async () => {
   const error = new TypeError('ordinary network error');
   send.mockRejectedValueOnce(error);
   await expect(interceptedFetch(url)).rejects.toBe(error);
+  // The log scene cuts the URL.
   expect(logError).toHaveBeenCalledWith(
     expect.objectContaining({
-      path: 'https://ordinary.example/path',
+      path: url,
+      label: undefined,
       errorMessage: 'TypeError',
     }),
   );

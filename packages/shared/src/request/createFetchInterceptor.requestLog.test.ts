@@ -1,3 +1,5 @@
+import { INVOICE } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
+
 import { checkRequestIsOneKeyDomain } from './Interceptor';
 import requestHelper from './requestHelper';
 
@@ -91,8 +93,10 @@ jest.mock('lodash', () => ({
   debounce: <T>(fn: T) => fn,
 }));
 
-const ORIGIN = 'https://wallet.onekey.test';
+const ORIGIN = 'https://wallet.onekeytest.com';
 const PATH = '/wallet/v1/account/get-account';
+// A line holds the first three parts of the path of a OneKey API URL.
+const LOGGED = `${ORIGIN}/wallet/v1/account`;
 const TYPED_TEXT = 'typed-search-words';
 // The address and the extended public key of BIP32 test vector 1 (m), both
 // published test values.
@@ -103,12 +107,14 @@ const QUERY = `keywords=${TYPED_TEXT}&accountAddress=${ADDRESS}&xpub=${XPUB}`;
 const FRAGMENT = `fragment-${TYPED_TEXT}`;
 const FULL_URL = `${ORIGIN}${PATH}?${QUERY}#${FRAGMENT}`;
 
-// The address of a custom RPC as a user can type it, with a made-up login.
+// The address of a custom RPC as a user can type it, with a made-up login and
+// a made-up value in the path.
 const LOGIN_USER = 'rpc-user-name';
 const LOGIN_PASSWORD = 'rpc-pass-word';
 const LOGIN = `${LOGIN_USER}:${LOGIN_PASSWORD}`;
 const RPC_HOST = 'rpc.onekey.test';
-const RPC_PATH = '/rpc/v1';
+const RPC_PATH_VALUE = 'rpc-path-value';
+const RPC_PATH = `/v1/${RPC_PATH_VALUE}`;
 const PLACEHOLDER = '<redacted-url>';
 
 type ILoggedUrlCase = { name: string; url: string; logged: string };
@@ -117,7 +123,12 @@ const LOGGED_URL_CASES: ILoggedUrlCase[] = [
   {
     name: 'a login, a port, a query and a fragment',
     url: `http://${LOGIN}@127.0.0.1:8545${RPC_PATH}?${QUERY}#${FRAGMENT}`,
-    logged: `http://127.0.0.1:8545${RPC_PATH}`,
+    logged: 'http://127.0.0.1:8545',
+  },
+  {
+    name: 'a value in the path',
+    url: `https://${RPC_HOST}${RPC_PATH}`,
+    logged: `https://${RPC_HOST}`,
   },
   {
     name: 'a login in a URL that does not parse',
@@ -127,7 +138,7 @@ const LOGGED_URL_CASES: ILoggedUrlCase[] = [
   {
     name: 'a relative path',
     url: `${RPC_PATH}?${QUERY}#${FRAGMENT}`,
-    logged: RPC_PATH,
+    logged: PLACEHOLDER,
   },
   {
     name: 'a data URL',
@@ -188,9 +199,11 @@ function expectTheQueryOnlyInTheRequest() {
   expect(log).not.toContain('#');
 }
 
-// No line of any scene holds a part of the login, the query or the fragment.
-function expectNoLoginInTheLog() {
+// No line of any scene holds a part of the login, the path, the query or the
+// fragment.
+function expectOnlyTheHostInTheLog() {
   const log = mockLogLines.join('\n');
+  expect(log).not.toContain(RPC_PATH_VALUE);
   expect(log).not.toContain(LOGIN_USER);
   expect(log).not.toContain(LOGIN_PASSWORD);
   expect(log).not.toContain(TYPED_TEXT);
@@ -222,7 +235,7 @@ describe('the request log of a request whose URL holds a query', () => {
     ['a URL', () => new URL(FULL_URL)],
     ['a Request', () => new Request(FULL_URL)],
   ])('sent with fetch as %s', (_kind, createResource) => {
-    it('holds the origin and the path in the start and the end line of an answer with HTTP 200', async () => {
+    it('holds the origin and three path parts in the start and the end line of an answer with HTTP 200', async () => {
       stubFetch.mockImplementation(answerWith(200, { code: 0 }));
       const resource = createResource();
 
@@ -230,8 +243,8 @@ describe('the request log of a request whose URL holds a query', () => {
 
       expect(response.status).toBe(200);
       expect(await requestLogLines()).toEqual([
-        `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
-        `fetch:GET:${ORIGIN}${PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+        `fetch:GET:${LOGGED}, requestId: request-1`,
+        `fetch:GET:${LOGGED}:200, requestId: request-1, responseCode: 0, errorMessage: `,
       ]);
       // The transport gets what the caller passed.
       expect(stubFetch.mock.calls[0][0]).toBe(resource);
@@ -239,15 +252,15 @@ describe('the request log of a request whose URL holds a query', () => {
     });
   });
 
-  it('holds the origin and the path in the end line of an answer with HTTP 404', async () => {
+  it('holds the origin and three path parts in the end line of an answer with HTTP 404', async () => {
     stubFetch.mockImplementation(answerWith(404, { code: 0 }));
 
     const response = await fetch(FULL_URL);
 
     expect(response.status).toBe(404);
     expect(await requestLogLines()).toEqual([
-      `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
-      `fetch:GET:${ORIGIN}${PATH}:404, requestId: request-1, responseCode: 0, errorMessage: `,
+      `fetch:GET:${LOGGED}, requestId: request-1`,
+      `fetch:GET:${LOGGED}:404, requestId: request-1, responseCode: 0, errorMessage: `,
     ]);
     expectTheQueryOnlyInTheRequest();
   });
@@ -259,21 +272,21 @@ describe('the request log of a request whose URL holds a query', () => {
         .get(`${PATH}?${QUERY}#${FRAGMENT}`)
         .catch(() => undefined);
 
-    it('holds the path in the lines of Axios and the origin and the path in the lines of fetch', async () => {
+    it('holds the origin and three path parts in the lines of Axios and of fetch', async () => {
       stubFetch.mockImplementation(answerWith(200, { code: 0, data: [] }));
 
       await send();
 
       expect(await requestLogLines()).toEqual([
-        `axios:get:${PATH}, requestId: request-1`,
-        `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
-        `fetch:GET:${ORIGIN}${PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
-        `axios:get:${PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:get:${LOGGED}, requestId: request-1`,
+        `fetch:GET:${LOGGED}, requestId: request-1`,
+        `fetch:GET:${LOGGED}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:get:${LOGGED}:200, requestId: request-1, responseCode: 0, errorMessage: `,
       ]);
       expectTheQueryOnlyInTheRequest();
     });
 
-    it('holds the path in the error line of Axios for an answer with HTTP 400', async () => {
+    it('holds the origin and three path parts in the error line of Axios for an answer with HTTP 400', async () => {
       stubFetch.mockImplementation(
         answerWith(400, { code: 4000, message: 'bad request' }),
       );
@@ -281,13 +294,34 @@ describe('the request log of a request whose URL holds a query', () => {
       await send();
 
       expect(await requestLogLines()).toEqual([
-        `axios:get:${PATH}, requestId: request-1`,
-        `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
-        `fetch:GET:${ORIGIN}${PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
-        `axios:get:${PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
+        `axios:get:${LOGGED}, requestId: request-1`,
+        `fetch:GET:${LOGGED}, requestId: request-1`,
+        `fetch:GET:${LOGGED}:400, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:get:${LOGGED}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
       ]);
       expectTheQueryOnlyInTheRequest();
     });
+  });
+
+  // The interceptors pass the URL as given. The transport reads `\` as `/`, and so
+  // must the log scene.
+  it('holds no invoice when the decode route is given with a backslash', async () => {
+    stubFetch.mockImplementation(answerWith(200, { code: 0, data: {} }));
+    const origin = 'https://lightning.onekeytest.com';
+    const path = `/invoices\\decode/${INVOICE}?${QUERY}`;
+    const logged = `${origin}/invoices/decode`;
+
+    await fetch(`${origin}${path}`);
+    await axios.create({ baseURL: origin }).get(path);
+
+    expect(await requestLogLines()).toEqual([
+      `fetch:GET:${logged}`,
+      `fetch:GET:${logged}:200`,
+      `axios:get:${logged}`,
+      `fetch:GET:${logged}`,
+      `fetch:GET:${logged}:200`,
+      `axios:get:${logged}:200`,
+    ]);
   });
 
   // A custom RPC is not a OneKey service, and its address can hold a login.
@@ -350,7 +384,7 @@ describe('the request log of a request whose URL holds a query', () => {
         // The transport gets what the caller passed.
         expect(stubFetch).toHaveBeenCalledTimes(1);
         expect(stubFetch.mock.calls[0][0]).toBe(resource);
-        expectNoLoginInTheLog();
+        expectOnlyTheHostInTheLog();
       });
     });
 
@@ -371,11 +405,11 @@ describe('the request log of a request whose URL holds a query', () => {
         expect(stubFetch.mock.calls.map(([resource]) => resource)).toEqual([
           url,
         ]);
-        expectNoLoginInTheLog();
+        expectOnlyTheHostInTheLog();
       },
     );
 
-    it('holds no login in the error line of Axios for an answer with HTTP 401', async () => {
+    it('holds the host alone in the error line of Axios for an answer with HTTP 401', async () => {
       stubFetch.mockImplementation(
         answerWith(401, { code: 4010, message: 'unauthorized' }),
       );
@@ -389,7 +423,19 @@ describe('the request log of a request whose URL holds a query', () => {
         `axios:post:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 4010, errorMessage: `,
       ]);
       expect(stubFetch.mock.calls[0][0]).toBe(LOGIN_URL);
-      expectNoLoginInTheLog();
+      expectOnlyTheHostInTheLog();
+    });
+
+    it('holds the host of a URL that axios refuses to send', async () => {
+      await expect(
+        axios({ url: `https:${LOGIN}@${RPC_HOST}${RPC_PATH}`, method: 'POST' }),
+      ).rejects.toMatchObject({ code: 'ERR_INVALID_URL' });
+
+      expect(await requestLogLines()).toEqual([
+        `axios:post:https://${RPC_HOST}, requestId: `,
+      ]);
+      expect(stubFetch).not.toHaveBeenCalled();
+      expectOnlyTheHostInTheLog();
     });
 
     // The error line of a failed fetch holds fixed words only, never the
@@ -406,7 +452,7 @@ describe('the request log of a request whose URL holds a query', () => {
       ]);
       // The caller still gets the engine's own message.
       expect(failure.message).toContain(`${LOGIN}@`);
-      expectNoLoginInTheLog();
+      expectOnlyTheHostInTheLog();
     });
 
     it('holds no code of the error that is text', async () => {
@@ -421,7 +467,7 @@ describe('the request log of a request whose URL holds a query', () => {
         `fetch:GET:${LOGIN_URL_LOGGED}, requestId: `,
         `fetch:GET:${LOGIN_URL_LOGGED}:, requestId: , responseCode: 0, errorMessage: TypeError`,
       ]);
-      expectNoLoginInTheLog();
+      expectOnlyTheHostInTheLog();
     });
 
     it('holds the name of the error when its message names a part of the URL', async () => {
@@ -430,7 +476,7 @@ describe('the request log of a request whose URL holds a query', () => {
       // Android, refuses it and names the login: Java 17's parser ran this
       // URL, and Android 35 has the same code.
       const url = `https://${LOGIN}@[::1]\t:8545${RPC_PATH}?${QUERY}`;
-      const logged = `https://[::1]:8545${RPC_PATH}`;
+      const logged = 'https://[::1]:8545';
       const failure = androidRefusal(`${LOGIN}@[::1]\t:8545`);
       stubFetch.mockRejectedValue(failure);
 
@@ -441,7 +487,7 @@ describe('the request log of a request whose URL holds a query', () => {
         `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: Error`,
       ]);
       expect(failure.message).toContain(`${LOGIN}@`);
-      expectNoLoginInTheLog();
+      expectOnlyTheHostInTheLog();
     });
 
     it('holds the token of a known cause after the name of the error', async () => {
@@ -458,17 +504,17 @@ describe('the request log of a request whose URL holds a query', () => {
       ).rejects.toBe(failure);
 
       expect(await requestLogLines()).toEqual([
-        `fetch:GET:https://${RPC_HOST}${RPC_PATH}, requestId: `,
-        `fetch:GET:https://${RPC_HOST}${RPC_PATH}:-1, requestId: , responseCode: 0, errorMessage: Error: ${token}`,
+        `fetch:GET:https://${RPC_HOST}, requestId: `,
+        `fetch:GET:https://${RPC_HOST}:-1, requestId: , responseCode: 0, errorMessage: Error: ${token}`,
       ]);
-      expectNoLoginInTheLog();
+      expectOnlyTheHostInTheLog();
     });
 
     it('holds the name alone when the URL holds a word of a known cause', async () => {
       // `dns` is a word of the cause table, here in the login that
       // `java.net.URL` names. No name lookup failed.
       const login = `dns-${LOGIN}`;
-      const logged = `https://[::1]:8545${RPC_PATH}`;
+      const logged = 'https://[::1]:8545';
       const failure = androidRefusal(`${login}@[::1]\t:8545`);
       stubFetch.mockRejectedValue(failure);
 
@@ -480,10 +526,10 @@ describe('the request log of a request whose URL holds a query', () => {
         `fetch:GET:${logged}, requestId: `,
         `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: Error`,
       ]);
-      expectNoLoginInTheLog();
+      expectOnlyTheHostInTheLog();
     });
 
-    it('holds no login in the lines of a custom RPC check that the extension background refuses to send', async () => {
+    it('holds the host alone in the lines of a custom RPC check that the extension background refuses to send', async () => {
       stubFetch.mockImplementation(async (resource) => {
         throw new TypeError(`${REFUSAL}${urlOf(resource)}`);
       });
@@ -496,7 +542,7 @@ describe('the request log of a request whose URL holds a query', () => {
         `fetch:POST:${LOGIN_URL_LOGGED}:-1, requestId: , responseCode: 0, errorMessage: TypeError`,
       ]);
       expect(stubFetch.mock.calls[0][0]).toBe(LOGIN_URL);
-      expectNoLoginInTheLog();
+      expectOnlyTheHostInTheLog();
     });
   });
 });

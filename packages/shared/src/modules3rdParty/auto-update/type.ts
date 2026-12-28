@@ -125,7 +125,7 @@ export interface IAppUpdate {
   downloadASC: IDownloadASC;
   checkPackageAvailability: ICheckPackageAvailability;
   installPackage: IInstallPackage;
-  prepareMacInstall?: (params: IAppUpdateInfo) => Promise<void>;
+  preflightMacInstall?: (params: IAppUpdateInfo) => Promise<void>;
   prepareQuitInstall?: (
     params?: IAppUpdateInfo,
     expectedTarget?: Pick<

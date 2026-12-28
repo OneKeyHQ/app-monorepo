@@ -22,6 +22,8 @@ export enum EEnterWay {
   Highlights = 'Highlights',
   // A Market row of the desktop tray menu (watchlist, assets).
   DesktopTray = 'DesktopTray',
+  // "View full data in Markets" on the wallet's token details.
+  WalletTokenDetails = 'WalletTokenDetails',
 }
 
 // Analytics-only list context for detail entries whose route has no

@@ -25,6 +25,7 @@ export type IEarnSentTransfer = {
   ways: IEarnWay[];
   /** When the Swap modal opened for it: its order is created after */
   sentAt: number;
+  txId?: string;
   /** What the account held where it lands, before it */
   startHeld: string | undefined;
 };
@@ -52,7 +53,7 @@ export function buildEarnWayNeedKey(
     purpose,
     need.networkId,
     need.accountId,
-    getEarnWayTokenAddress(need.token),
+    getEarnWayTokenAddress(need.token, need.networkId),
   ]);
 }
 
@@ -61,18 +62,21 @@ export function buildEarnTransferKey({
   needKey,
   source,
   fromAmount,
+  scope,
 }: {
   needKey: string;
   source: IEarnTransferSource;
   fromAmount: string;
+  scope?: string;
 }) {
   const amount = new BigNumber(fromAmount);
   return JSON.stringify([
     needKey,
     source.networkId,
     source.accountId ?? '',
-    getEarnWayTokenAddress(source.token),
+    getEarnWayTokenAddress(source.token, source.networkId),
     amount.isFinite() ? amount.toFixed() : fromAmount,
+    ...(scope ? [scope] : []),
   ]);
 }
 
@@ -102,10 +106,12 @@ export function isEarnTransferSent({
   need,
   source,
   fromAmount,
+  scope,
 }: {
   need: IEarnWayTarget;
   source: IEarnTransferSource;
   fromAmount: string;
+  scope?: string;
 }) {
   return Boolean(
     readEarnSentTransfer(
@@ -113,6 +119,7 @@ export function isEarnTransferSent({
         needKey: buildEarnWayNeedKey('balance', need),
         source,
         fromAmount,
+        scope,
       }),
     ),
   );

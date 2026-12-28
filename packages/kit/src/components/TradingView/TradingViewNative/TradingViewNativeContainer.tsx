@@ -362,6 +362,7 @@ const TradingViewNativeContent = memo(
     chartComponents,
     onReferenceLineAction,
     onLiquidationMapHover,
+    onPriceRangeDrawn,
     accountMarksContext,
     previousClose,
     enablePreviousClose = false,
@@ -1708,6 +1709,7 @@ const TradingViewNativeContent = memo(
           compareSymbols={isCompareEnabled ? chartCompareSymbols : undefined}
           onReferenceLineAction={onReferenceLineAction}
           onLiquidationMapHover={onLiquidationMapHover}
+          onPriceRangeDrawn={onPriceRangeDrawn}
           chartSettings={chartSettings}
           chartType={forcedChartType ?? chartType}
           chartPictureVersion={chartPictureVersion}

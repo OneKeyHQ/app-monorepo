@@ -217,6 +217,31 @@ describe('desktop app update adapter', () => {
     jest.useRealTimers();
   });
 
+  test('macOS preflight uses only the read-only availability IPC on legacy desktops', async () => {
+    const receipt = {
+      latestVersion: '6.6.0',
+      downloadUrl: 'https://example.com/artifact.zip',
+    };
+    const info: IAppUpdateInfo = {
+      ...receipt,
+      downloadedEvent: receipt,
+      status: EAppUpdateStatus.verifyPackage,
+      updateStrategy: EUpdateStrategy.manual,
+      updateAt: 0,
+    };
+    await AppUpdate.preflightMacInstall?.(info);
+    expect(getDownloadedFileAvailability).toHaveBeenCalledWith({
+      ...receipt,
+      checkInstallLocation: true,
+    });
+    expect(prepareQuitInstall).not.toHaveBeenCalled();
+    expect(installPackage).not.toHaveBeenCalled();
+    getDownloadedFileAvailability.mockResolvedValueOnce({ status: 'missing' });
+    await expect(AppUpdate.preflightMacInstall?.(info)).rejects.toMatchObject({
+      data: { updateError: { code: EUpdateErrorCode.packageMissing } },
+    });
+  });
+
   test('quit preparation uses the verified artifact identity and forwards targeted revocation', async () => {
     const appInfo: IAppUpdateInfo = {
       latestVersion: '6.6.0',

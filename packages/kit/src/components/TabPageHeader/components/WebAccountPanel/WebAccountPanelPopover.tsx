@@ -24,7 +24,6 @@ const FLOATING_PANEL_PROPS = {
   maxWidth: PANEL_WIDTH,
   p: 0,
   overflow: 'hidden',
-  style: { transformOrigin: 'top right' },
 } as const;
 
 const LazyWebAccountPanelPopoverContent = lazy(
