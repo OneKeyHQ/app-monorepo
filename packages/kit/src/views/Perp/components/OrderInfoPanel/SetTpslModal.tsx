@@ -54,7 +54,6 @@ import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogConten
 import { PerpsSlider } from '../PerpsSlider';
 import { SimpleTpslPnl } from '../Simple/SimpleTpsl';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
-import { getSizeKeypadShortcuts } from '../TradingPanel/inputs/sizeKeypadShortcuts';
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 
@@ -776,17 +775,6 @@ const SetTpslForm = memo(
                       (formData.percentage > 0 ? calculatedAmount : '')
                     }
                     onChange={handleAmountChange}
-                    keypadShortcuts={
-                      tradingUiMode === 'simple'
-                        ? getSizeKeypadShortcuts({
-                            intl,
-                            maxAmount: positionSize,
-                            decimals: szDecimals,
-                            onAmountChange: handleAmountChange,
-                            onPercent: handlePercentageChange,
-                          })
-                        : undefined
-                    }
                     suffix={displayName}
                     validator={(value: string) => {
                       const processedValue = value.replace(/。/g, '.');
