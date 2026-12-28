@@ -78,6 +78,48 @@ const styles = StyleSheet.create({
   },
 });
 
+// Clip the selector from the top as the From card rises. Measure its natural
+// height including the form gap so larger text does not leave part of it visible.
+export function SwapKeypadOrderRow({ children }: { children: ReactNode }) {
+  const store = useSwapAmountKeypadStore();
+  const motion = useSwapAmountKeypadSelector(store, (state) => state.motion);
+  const progress = motion?.progress;
+  const rowHeight = useSharedValue(0);
+  useEffect(() => () => store?.setOrderRowHeight(0), [store]);
+  const style = useAnimatedStyle(() => ({
+    // Changing the wrapper's height also constrains the measured child
+    // under Yoga, so it would never regain its natural height on blur.
+    marginTop: -rowHeight.value * (progress?.value ?? 0),
+  }));
+  return (
+    <YStack
+      overflow="hidden"
+      mb="$-5"
+      onLayout={(event) =>
+        store?.setOrderRowHeight(event.nativeEvent.layout.height)
+      }
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      pointerEvents={motion?.visible ? 'none' : 'auto'}
+      accessibilityElementsHidden={motion?.visible}
+      importantForAccessibility={
+        motion?.visible ? 'no-hide-descendants' : 'auto'
+      }
+    >
+      <Animated.View style={style}>
+        <YStack
+          flexShrink={0}
+          pb="$5"
+          onLayout={(event) => {
+            rowHeight.value = event.nativeEvent.layout.height;
+          }}
+        >
+          {children}
+        </YStack>
+      </Animated.View>
+    </YStack>
+  );
+}
+
 function KeypadGestureRoot({ children }: { children: ReactNode }) {
   if (!platformEnv.isNativeAndroid) return children;
   return (
@@ -93,6 +135,8 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   rowHeight: number;
   coversAction: boolean;
   slotAction: ReactNode;
+  slotSavings?: ReactNode;
+  store: ReturnType<typeof useSwapAmountKeypadStore>;
   pane?: { x: number; width: number };
   slotPane?: ISwapFormPane;
 };
@@ -111,6 +155,8 @@ function SwapAmountKeypadPanel({
   rowHeight,
   coversAction,
   slotAction,
+  slotSavings,
+  store,
   pane,
   slotPane,
 }: ISwapAmountKeypadPanelProps) {
@@ -122,7 +168,11 @@ function SwapAmountKeypadPanel({
     if (reduceMotion) duration = 0;
     progress.value = withTiming(visible ? 1 : 0, { duration, easing: EASE });
   }, [progress, reduceMotion, visible]);
-  // Slides on transform, so nothing under it moves; off screen until measured.
+  useEffect(() => {
+    store?.setState({ motion: { progress, visible } });
+    return () => store?.setState({ motion: undefined });
+  }, [progress, store, visible]);
+  // Keep the panel off screen until measured.
   // Lowered, it isn't drawn either: it sits right past the window's edge, and
   // an iPad turning moves that edge a frame before the panel
   const panelStyle = useAnimatedStyle(() => ({
@@ -208,6 +258,10 @@ function SwapAmountKeypadPanel({
                   </AmountKeypadShortcut>
                 ))}
               >
+                {slotAction && slotSavings ? (
+                  // The reveal offsets its parent's 8pt gap when collapsed.
+                  <YStack pt="$2">{slotSavings}</YStack>
+                ) : null}
                 <AmountKeypad
                   testID={SwapTestIDs.amountKeypad}
                   size={rowHeight}
@@ -324,7 +378,7 @@ export function SwapAmountKeypad({
     getSwapDisplayDecimals(token?.decimals, token?.balanceMultiplier) ?? 6;
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
-  const { paneX, paneWidth, slotPane } = fit;
+  const { paneX, paneWidth, slotPane, slotSavings } = fit;
   // Asked again as the keypad rises and as the page's column moves (an iPad
   // turning), so the offset matches the sheet as it is now
   useEffect(() => {
@@ -347,6 +401,8 @@ export function SwapAmountKeypad({
         rowHeight={rowHeight}
         coversAction={coversAction}
         slotAction={slotAction}
+        slotSavings={slotSavings}
+        store={store}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
         slotPane={slotPane}
       />,
@@ -364,6 +420,8 @@ export function SwapAmountKeypad({
     rowHeight,
     slotAction,
     slotPane,
+    slotSavings,
+    store,
     stagesDisabled,
     tokenSymbol,
     value,

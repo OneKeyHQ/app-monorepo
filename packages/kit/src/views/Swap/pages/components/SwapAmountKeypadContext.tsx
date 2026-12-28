@@ -16,12 +16,16 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { GestureResponderEvent } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 
 // What the page's parts tell the pay amount's in-app keypad
 // (SwapAmountKeypad): where the page's main button ends on screen, a copy of
 // that button for the keypad's slot, and the page's column on screen.
 export type ISwapAmountKeypadState = {
   actionBottom?: number;
+  // Shared by the native overlay and the order type row on the page.
+  motion?: { progress: SharedValue<number>; visible: boolean };
+  slotSavings?: ReactNode;
   // The page's column on screen, which the keypad spans
   paneX?: number;
   paneWidth?: number;
@@ -51,6 +55,7 @@ export function createSwapAmountKeypadStore() {
   const dismissKeyboard = () => Keyboard.dismiss();
   let dismiss = dismissKeyboard;
   let payCardTouchStamp: number | undefined;
+  let orderRowHeight = 0;
   let actionMeasurer: (() => void) | undefined;
   return {
     getState: () => state,
@@ -105,6 +110,13 @@ export function createSwapAmountKeypadStore() {
       };
     },
     measureAction: () => actionMeasurer?.(),
+    // Project the button to its resting position above the raised keypad.
+    // The selector still occupies space at focus and during the slide. Using
+    // that transient bottom can flash the slot button for just a few frames.
+    setOrderRowHeight: (height: number) => {
+      orderRowHeight = height;
+    },
+    raisedActionBottom: (bottom: number) => bottom - orderRowHeight,
   };
 }
 

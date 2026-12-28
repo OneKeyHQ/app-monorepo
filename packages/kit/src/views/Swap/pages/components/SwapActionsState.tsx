@@ -153,6 +153,7 @@ import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
 import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 
 interface ISwapActionsStateProps {
+  fitKeypadSavings?: boolean;
   disabled?: boolean;
   forceNoConnectWallet?: boolean;
   forceQuoteActionLoading?: boolean;
@@ -461,6 +462,7 @@ function useActionContentMotion(contentKey: string | null, fillKey: boolean) {
 }
 
 const SwapActionsState = ({
+  fitKeypadSavings = false,
   disabled,
   forceNoConnectWallet,
   forceQuoteActionLoading,
@@ -1439,12 +1441,23 @@ const SwapActionsState = ({
     },
     [actionButtonRef],
   );
+  // Include the live savings reveal, even when it wraps. The page copy
+  // stays in layout while its action is hosted by the keypad.
+  const actionBlock = useRef<IElement | null>(null);
   const measureActionForKeypad = useCallback(() => {
     if (!amountKeypadStore) return;
-    actionButtonElement.current?.measureInWindow((_x, y, _width, height) => {
-      amountKeypadStore.setState({ actionBottom: Math.round(y + height) });
+    const target = fitKeypadSavings ? actionBlock : actionButtonElement;
+    target.current?.measureInWindow((_x, y, _width, height) => {
+      const bottom = y + height;
+      amountKeypadStore.setState({
+        actionBottom: Math.round(
+          fitKeypadSavings
+            ? amountKeypadStore.raisedActionBottom(bottom)
+            : bottom,
+        ),
+      });
     });
-  }, [amountKeypadStore]);
+  }, [amountKeypadStore, fitKeypadSavings]);
   useEffect(
     () => amountKeypadStore?.registerActionMeasurer(measureActionForKeypad),
     [amountKeypadStore, measureActionForKeypad],
@@ -1529,20 +1542,59 @@ const SwapActionsState = ({
           {actionButtonChildren}
         </Button>
       ),
+      slotSavings: fitKeypadSavings ? costSavingsComponent : null,
       slotWanted: !isActionDisabled || Number(fromTokenAmount.value) > 0,
     });
     return () =>
-      amountKeypadStore.setState({ slotAction: null, slotWanted: false });
+      amountKeypadStore.setState({
+        slotAction: null,
+        slotSavings: null,
+        slotWanted: false,
+      });
   }, [
     actionButtonChildren,
     amountKeypadStore,
+    costSavingsComponent,
+    fitKeypadSavings,
     fromTokenAmount.value,
     isActionDisabled,
     onActionHandlerBefore,
   ]);
 
-  const actionRowComponent = useMemo(
-    () => (
+  const actionRowComponent = useMemo(() => {
+    const hiddenActionProps = keypadSlotActive
+      ? {
+          opacity: 0,
+          pointerEvents: 'none' as const,
+          accessibilityElementsHidden: true,
+          importantForAccessibility: 'no-hide-descendants' as const,
+        }
+      : undefined;
+    const controls = (
+      <>
+        <Button
+          ref={setActionButtonElement}
+          testID={SwapTestIDs.swapButton}
+          onPress={onActionHandlerBefore}
+          size={isDesktopModalPage ? 'medium' : 'large'}
+          variant="primary"
+          disabled={isActionDisabled}
+          {...(isActionDisabled && ACTION_BUTTON_DISABLED_STYLE)}
+          borderRadius="$full"
+          childrenAsText={false}
+          {...(!fitKeypadSavings && hiddenActionProps)}
+        >
+          <SwapActionContentMotion
+            contentKey={actionContentKey}
+            fillKey={!!isActionDisabled}
+          >
+            {actionButtonChildren}
+          </SwapActionContentMotion>
+        </Button>
+        {costSavingsComponent}
+      </>
+    );
+    return (
       <Stack
         flex={1}
         {...(isDesktopModalPage
@@ -1558,49 +1610,35 @@ const SwapActionsState = ({
         {recipientComponent}
         <Stack gap="$2">
           {xmrPrivacyNotice}
-          <Button
-            ref={setActionButtonElement}
-            testID={SwapTestIDs.swapButton}
-            onPress={onActionHandlerBefore}
-            size={isDesktopModalPage ? 'medium' : 'large'}
-            variant="primary"
-            disabled={isActionDisabled}
-            {...(isActionDisabled && ACTION_BUTTON_DISABLED_STYLE)}
-            borderRadius="$full"
-            childrenAsText={false}
-            {...(keypadSlotActive && {
-              opacity: 0,
-              pointerEvents: 'none' as const,
-              // Its copy in the keypad slot is the one screen readers get
-              accessibilityElementsHidden: true,
-              importantForAccessibility: 'no-hide-descendants' as const,
-            })}
-          >
-            <SwapActionContentMotion
-              contentKey={actionContentKey}
-              fillKey={!!isActionDisabled}
+          {fitKeypadSavings ? (
+            <Stack
+              gap="$2"
+              ref={actionBlock}
+              collapsable={false}
+              {...hiddenActionProps}
             >
-              {actionButtonChildren}
-            </SwapActionContentMotion>
-          </Button>
-          {costSavingsComponent}
+              {controls}
+            </Stack>
+          ) : (
+            controls
+          )}
         </Stack>
       </Stack>
-    ),
-    [
-      onActionHandlerBefore,
-      actionButtonChildren,
-      actionContentKey,
-      setActionButtonElement,
-      keypadSlotActive,
-      isActionDisabled,
-      isDesktopModalPage,
-      recipientComponent,
-      shouldShowRecipientInActionRow,
-      costSavingsComponent,
-      xmrPrivacyNotice,
-    ],
-  );
+    );
+  }, [
+    onActionHandlerBefore,
+    actionButtonChildren,
+    actionContentKey,
+    setActionButtonElement,
+    fitKeypadSavings,
+    keypadSlotActive,
+    isActionDisabled,
+    isDesktopModalPage,
+    recipientComponent,
+    shouldShowRecipientInActionRow,
+    costSavingsComponent,
+    xmrPrivacyNotice,
+  ]);
 
   const actionComponent = useMemo(() => {
     let metaRow = incognitoComponent;

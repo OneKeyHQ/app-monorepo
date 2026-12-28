@@ -54,7 +54,7 @@ jest.mock('./SwapQuoteResult', () => ({
   },
 }));
 jest.mock('./SwapAmountKeypadContext', () => ({
-  useSwapAmountKeypadPane: () => ({}),
+  useSwapAmountKeypadPane: () => ({ keypadStore: {} }),
 }));
 jest.mock('./SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryScrollToTop: () => undefined,
@@ -71,7 +71,15 @@ jest.mock('../../components/SwapThirdPartyNotice', () => ({
   SwapThirdPartyNotice: () => null,
 }));
 jest.mock('./LimitInfoContainer', () => () => null);
-jest.mock('./SwapActionsState', () => () => null);
+jest.mock('./SwapAmountKeypad', () => ({
+  SwapKeypadOrderRow: mockView('moving-order-row'),
+}));
+jest.mock(
+  './SwapActionsState',
+  () =>
+    ({ fitKeypadSavings }: { fitKeypadSavings?: boolean }) =>
+      fitKeypadSavings ? <div data-testid="fit-savings" /> : null,
+);
 jest.mock('./SwapAlertContainer', () => () => null);
 jest.mock('./SwapProTabListContainer', () => ({
   __esModule: true,
@@ -176,3 +184,28 @@ describe('the lists below the swap form', () => {
     expect(mockRefreshesLimitOrders).toBe(false);
   });
 });
+
+it('lifts only the single-column phone form, including a folded phone', () => {
+  const view = renderContainer(ESwapTabSwitchType.SWAP, {
+    isEven: false,
+    isHidden: false,
+    topInset: 0,
+  });
+  expect(view.queryByTestId('moving-order-row')).toBeNull();
+  expect(view.queryByTestId('fit-savings')).toBeNull();
+  act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 360 } } }));
+  expect(view.getByTestId('moving-order-row')).toBeTruthy();
+  expect(view.getByTestId('fit-savings')).toBeTruthy();
+  act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 1200 } } }));
+  expect(view.queryByTestId('moving-order-row')).toBeNull();
+  expect(view.queryByTestId('fit-savings')).toBeNull();
+});
+
+it.each([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.LIMIT])(
+  'leaves a tablet in %s alone even without a side panel',
+  (tab) => {
+    const view = renderContainer(tab, UPRIGHT_TABLET_PANE);
+    expect(view.queryByTestId('moving-order-row')).toBeNull();
+    expect(view.queryByTestId('fit-savings')).toBeNull();
+  },
+);

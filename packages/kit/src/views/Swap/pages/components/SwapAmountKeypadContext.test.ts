@@ -175,3 +175,15 @@ it('blurs the registered native field on outside touch, scroll and action', () =
   expect(blur).toHaveBeenCalledTimes(3);
   expect(dismiss).not.toHaveBeenCalled();
 });
+
+it('fits against the raised form before the first keypad frame and through a reversal', () => {
+  const store = createSwapAmountKeypadStore();
+  // On an 812pt iPhone the 531pt block would move into the keypad slot
+  // until the 44pt order selector folds away, flashing a second layout.
+  for (const remaining of [44, 22, 0, 18, 12, 44]) {
+    store.setOrderRowHeight(remaining);
+    expect(store.raisedActionBottom(487 + remaining)).toBe(487);
+  }
+  store.setOrderRowHeight(0);
+  expect(store.raisedActionBottom(513)).toBe(513);
+});

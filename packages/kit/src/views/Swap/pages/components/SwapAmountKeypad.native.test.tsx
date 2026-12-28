@@ -14,6 +14,11 @@ type IFrameListener = (event: { endCoordinates: { height: number } }) => void;
 
 const mockKeyboardListeners = new Map<string, Set<IFrameListener>>();
 let mockShowInOverlay: ((node: ReactNode) => void) | undefined;
+type IRowLayout = (event: {
+  nativeEvent: { layout: { height: number } };
+}) => void;
+let mockRowLayout: IRowLayout | undefined;
+let mockRowStyle: (() => { marginTop?: number }) | undefined;
 let mockPanelStyle: (() => { opacity?: number }) | undefined;
 
 const mockPlatform = {
@@ -51,12 +56,15 @@ jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: ({ children }: PropsWithChildren) => <div>{children}</div> },
   Easing: { bezier: () => undefined },
-  useAnimatedStyle: (style: () => { opacity?: number }) => {
-    mockPanelStyle = style;
+  useAnimatedStyle: (style: () => { opacity?: number; marginTop?: number }) => {
+    if ('marginTop' in style()) mockRowStyle = style;
+    else mockPanelStyle = style;
     return {};
   },
   useReducedMotion: () => true,
-  useSharedValue: (value: unknown) => ({ value }),
+  useSharedValue: (value: unknown) =>
+    jest.requireActual<typeof import('react')>('react').useRef({ value })
+      .current,
   withTiming: (value: unknown) => value,
 }));
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
@@ -70,11 +78,18 @@ jest.mock('@onekeyhq/components', () => ({
     destroy: jest.fn(),
   }),
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  YStack: ({ children, pb }: PropsWithChildren<{ pb?: number }>) => (
-    <div data-testid="keypad-panel" data-pb={pb}>
-      {children}
-    </div>
-  ),
+  YStack: ({
+    children,
+    pb,
+    onLayout,
+  }: PropsWithChildren<{ pb?: number; onLayout?: IRowLayout }>) => {
+    if (onLayout) mockRowLayout = onLayout;
+    return (
+      <div data-testid="keypad-panel" data-pb={pb}>
+        {children}
+      </div>
+    );
+  },
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -128,7 +143,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
     <button type="button">{children}</button>
   ),
 }));
-const { SwapAmountKeypad } = jest.requireActual<
+const { SwapAmountKeypad, SwapKeypadOrderRow } = jest.requireActual<
   typeof import('./SwapAmountKeypad.native')
 >('./SwapAmountKeypad.native');
 
@@ -298,4 +313,68 @@ test('keeps the height of a covered page button from the start', () => {
   act(() => store.setState({ slotWanted: true }));
   expect(screen.getByText('Review')).toBeTruthy();
   expect(slot()).toBe('false');
+});
+
+test('shares the keypad motion with the order row and restores it on blur', () => {
+  const store = createSwapAmountKeypadStore();
+  const page = (visible: boolean) => (
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapKeypadOrderRow>Market</SwapKeypadOrderRow>
+        <SwapAmountKeypad
+          visible={visible}
+          value="10"
+          onChange={jest.fn()}
+          onReject={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>
+    </>
+  );
+  const { rerender, unmount } = render(page(true));
+  mockRowLayout?.({ nativeEvent: { layout: { height: 44 } } });
+  expect(mockRowStyle?.().marginTop).toBe(-44);
+  const motion = store.getState().motion;
+  expect(motion).toBeDefined();
+  if (motion) motion.progress.value = 0.5;
+  expect(mockRowStyle?.().marginTop).toBe(-22);
+  rerender(page(false));
+  expect(mockRowStyle?.().marginTop).toBeCloseTo(0);
+  mockRowLayout?.({ nativeEvent: { layout: { height: 54 } } });
+  rerender(page(true));
+  expect(mockRowStyle?.().marginTop).toBe(-54);
+  expect(store.getState().motion?.visible).toBe(true);
+  unmount();
+  expect(store.getState().motion).toBeUndefined();
+});
+
+test('keeps savings with the action when the last line would be covered', () => {
+  const store = createSwapAmountKeypadStore();
+  store.setState({
+    actionBottom: 490,
+    slotWanted: true,
+    slotAction: <div>Review</div>,
+    slotSavings: <div>Estimated savings</div>,
+  });
+  render(
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapAmountKeypad
+          visible
+          value="10"
+          onChange={jest.fn()}
+          onReject={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>
+    </>,
+  );
+  expect(screen.queryByText('Estimated savings')).toBeNull();
+  act(() => store.setState({ actionBottom: 530 }));
+  expect(screen.getByText('Review')).toBeTruthy();
+  expect(screen.getByText('Estimated savings')).toBeTruthy();
+  act(() => store.setState({ slotSavings: null }));
+  expect(screen.queryByText('Estimated savings')).toBeNull();
+  act(() => store.setState({ actionBottom: 490 }));
+  expect(screen.getByText('25%')).toBeTruthy();
 });

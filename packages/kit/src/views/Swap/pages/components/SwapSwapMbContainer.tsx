@@ -35,6 +35,7 @@ import { useSwapLimitOrdersVisibilityRefresh } from '../../hooks/useSwapLimitOrd
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
+import { SwapKeypadOrderRow } from './SwapAmountKeypad';
 import { useSwapAmountKeypadPane } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
@@ -177,9 +178,19 @@ const SwapSwapMbContainer = ({
       maxWidth={pane?.maxPageWidth}
     />
   );
+  // A folded phone still owns a pane, but it wraps below the form.
+  const fitKeypadSavings =
+    Boolean(keypadStore) && !isLimitMode && !pane?.isEven && !showPane;
+  const orderType = fitKeypadSavings ? (
+    <SwapKeypadOrderRow>
+      <SwapOrderTypeSelect pageType={pageType} />
+    </SwapKeypadOrderRow>
+  ) : (
+    <SwapOrderTypeSelect pageType={pageType} />
+  );
   const formContent = (
     <>
-      {hideOrderTypeSelect ? null : <SwapOrderTypeSelect pageType={pageType} />}
+      {hideOrderTypeSelect ? null : orderType}
       <SwapQuoteInput
         fromAmount={fromTokenAmountValue}
         autoFocusFromInput={autoFocusFromInput}
@@ -190,6 +201,7 @@ const SwapSwapMbContainer = ({
       />
       {isLimitMode && !isWrapped ? <LimitInfoContainer /> : null}
       <SwapActionsState
+        fitKeypadSavings={fitKeypadSavings}
         onPreSwap={onPreSwap}
         privacyRegion={privacyRegion}
         xmrPaymentStatus={xmrPaymentStatus}
