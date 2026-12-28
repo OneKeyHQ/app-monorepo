@@ -1,10 +1,12 @@
 import BigNumber from 'bignumber.js';
 
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/utils/loanRouteKey';
 import { getLoanAssetType } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHome.utils';
 import type {
   EModalStakingRoutes,
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../borrowMarketKey';
 
@@ -55,6 +57,15 @@ export function buildReserveBorrowParams({
   const loan = {
     borrow: symbol,
     borrowContractAddress: contractAddress || undefined,
+    // Kamino quotes the mint in reserve-detail but lists its native SOL
+    // reserve without a contract. Carry the exact reserve for that case.
+    borrowReserveKey:
+      market.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+      market.marketAddress &&
+      reserveAddress &&
+      symbol === 'SOL'
+        ? `${marketKey}|${reserveAddress}`
+        : undefined,
     networkId: market.networkId,
     wide,
   };
@@ -63,10 +74,12 @@ export function buildReserveBorrowParams({
       ...loan,
       collateral: collateral.symbol,
       collateralContractAddress: collateral.contractAddress || undefined,
-      // The Loans window's own key for a pair in a market
-      routeKey: `${marketKey}|${collateral.reserveAddress || collateral.symbol}|${
-        reserveAddress || symbol
-      }`,
+      // Shared links may use a mixed-case EVM reserve. Use the directory's
+      // network-aware identity, including its fallback for native assets.
+      routeKey: getDirectoryLoanRouteKey(market, collateral, {
+        reserveAddress,
+        symbol,
+      }),
     };
   }
   return {

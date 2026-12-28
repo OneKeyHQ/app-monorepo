@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 
 import { render } from '@testing-library/react';
 
+import type { IBorrowAlert } from '@onekeyhq/shared/types/staking';
+
 import { EBorrowDataStatus } from '../borrowDataStatus';
 import { buildBorrowMarketKey } from '../borrowMarketKey';
 import { BorrowTestIDs } from '../testIDs';
@@ -27,7 +29,10 @@ const mockEModeStatusState = {
 };
 const context = {
   reserves: {
-    data: null as { supply: { assets: never[] } } | null,
+    data: null as {
+      supply: { assets: never[] };
+      alerts?: IBorrowAlert[];
+    } | null,
     loading: false,
     refresh: jest.fn(),
     ownerMarketKey: undefined as string | undefined,
@@ -159,7 +164,11 @@ jest.mock('../components/Overview', () => ({
 
 jest.mock('../components/BorrowAlerts', () => ({
   __esModule: true,
-  BorrowAlerts: () => null,
+  BorrowAlerts: ({ alerts }: { alerts: IBorrowAlert[] }) => (
+    <div data-testid="borrow-alerts">
+      {alerts.map((alert) => alert.title.text).join('|')}
+    </div>
+  ),
 }));
 jest.mock('../components/BorrowCard', () => ({
   __esModule: true,
@@ -237,15 +246,46 @@ jest.mock('../hooks/useBorrowEModeStatus', () => ({
   __esModule: true,
   useBorrowEModeStatus: () => mockEModeStatusState,
 }));
+const mockOverviewData: { healthFactorData?: { alerts: IBorrowAlert[] } } = {};
 jest.mock('../hooks/useBorrowOverviewData', () => ({
   __esModule: true,
-  useBorrowOverviewData: () => ({}),
+  useBorrowOverviewData: () => mockOverviewData,
 }));
 const mockPositionEntries: unknown[] = [];
 jest.mock('../hooks/useBorrowPositionEntries', () => ({
   __esModule: true,
   useBorrowPositionEntries: () => mockPositionEntries,
 }));
+
+describe('BorrowHome alerts', () => {
+  afterEach(() => {
+    delete mockOverviewData.healthFactorData;
+    context.reserves.data = { supply: { assets: [] } };
+  });
+
+  it('keeps one risk notice when reserves arrive after the health factor', () => {
+    context.borrowDataStatus = EBorrowDataStatus.Ready;
+    const risk: IBorrowAlert = {
+      title: { text: 'Close to liquidation' },
+      badge: 'warning',
+    };
+    mockOverviewData.healthFactorData = { alerts: [risk, { ...risk }] };
+    const { getByTestId, rerender } = render(<BorrowHome />);
+    expect(getByTestId('borrow-alerts').textContent).toBe(risk.title.text);
+
+    context.reserves.data = {
+      supply: { assets: [] },
+      alerts: [
+        { title: { text: 'Frozen' }, badge: 'warning' },
+        { ...risk, title: { ...risk.title }, buttons: [] },
+      ],
+    };
+    rerender(<BorrowHome header={<div />} />);
+    expect(getByTestId('borrow-alerts').textContent).toBe(
+      'Frozen|Close to liquidation',
+    );
+  });
+});
 
 describe('BorrowHome e-mode entry point', () => {
   beforeEach(() => {

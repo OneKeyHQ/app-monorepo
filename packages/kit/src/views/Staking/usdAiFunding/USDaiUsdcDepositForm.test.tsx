@@ -92,19 +92,26 @@ jest.mock('../components/EarnFormFooter', () => ({
   EarnFormFooter: ({
     keypad,
     keypadRaised,
+    progress,
   }: {
     keypad?: ReactNode;
     keypadRaised?: boolean;
-  }) => <div>{keypadRaised ? keypad : null}</div>,
+    progress?: ReactNode;
+  }) => (
+    <div>
+      {progress}
+      {keypadRaised ? keypad : null}
+    </div>
+  ),
 }));
 jest.mock('../components/ManagePageV2ReceiveInput', () => ({
   ManagePageV2ReceiveInput: () => null,
 }));
 jest.mock('../components/ProtocolDetails/EarnSwapRoute', () => ({
-  EarnSwapRoute: () => null,
+  EarnSwapRoute: () => <div data-testid="route" />,
 }));
 jest.mock('../components/StakeProgress', () => ({
-  StakeTaskProgress: () => null,
+  StakeTaskProgress: () => <div data-testid="progress" />,
 }));
 jest.mock('../components/StakingAmountInput', () => ({
   useOnBlurAmountValue: () => () => undefined,
@@ -138,7 +145,9 @@ jest.mock('../components/StakingFormWrapper', () => ({
 jest.mock('../hooks/useHandleSwap', () => ({
   useHandleSwap: () => ({ handleSwap: jest.fn() }),
 }));
-jest.mock('./USDaiNetworkFees', () => ({ USDaiNetworkFees: () => null }));
+jest.mock('./USDaiNetworkFees', () => ({
+  USDaiNetworkFees: () => <div data-testid="fees" />,
+}));
 jest.mock('./useUSDaiFundingExecution', () => ({
   useUSDaiFundingExecution: () => ({
     progress: { kind: 'new' },
@@ -189,6 +198,26 @@ describe('the keypad under the amount', () => {
     platformEnv.isNative = initialNative;
     mockActionInline = false;
     mockAmountAnswer = undefined;
+  });
+
+  it('hides swap details for a carried amount beyond USDC precision', () => {
+    render(<USDaiUsdcDepositForm {...props} initialAmount="0.0000001" />);
+    expect(screen.queryByTestId('route')).toBeNull();
+    expect(screen.queryByTestId('fees')).toBeNull();
+    expect(screen.queryByTestId('progress')).toBeNull();
+  });
+
+  it('shows swap details and steps only for a positive new amount', () => {
+    render(<USDaiUsdcDepositForm {...props} />);
+    const visibleParts = () =>
+      ['route', 'fees', 'progress'].filter((id) => screen.queryByTestId(id));
+    expect(visibleParts()).toEqual([]);
+    for (const value of ['1', '', '0', '2.5', '0.00']) {
+      fireEvent.change(amount(), { target: { value } });
+      expect(visibleParts()).toEqual(
+        Number(value) > 0 ? ['route', 'fees', 'progress'] : [],
+      );
+    }
   });
 
   it("is the in-app one on native, up from a tap on the amount until it's locked", () => {

@@ -6,7 +6,11 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { resolvePayMode, toPickedPayToken } from './earnRouter.utils';
+import {
+  canFundEarnDepositOnNetwork,
+  resolvePayMode,
+  toPickedPayToken,
+} from './earnRouter.utils';
 import {
   refreshPickedPayToken,
   rememberPickedPayToken,
@@ -346,6 +350,68 @@ it('keeps a replacement wallet pick when the previous wallet balance arrives lat
   });
 
   expect(result.current.tokens).toEqual([newPick]);
+});
+
+it('uses only the exact wallet detail to block a scaled picker-only payer (OK-69814)', async () => {
+  const solana = 'sol--101';
+  const accountId = 'wallet-picker-sol';
+  const payer = {
+    ...token('0'),
+    networkId: solana,
+    contractAddress: 'PickerMint',
+    symbol: 'TSLAx',
+  };
+  const item = toPickedPayToken({
+    token: payer,
+    tokens: [],
+    accountId,
+    depositSymbol: 'USDG',
+    depositNetworkId: solana,
+  });
+  rememberPickedPayToken(solana, item);
+  const { result } = renderHook(() =>
+    usePayTokens({ accountId, networkId: solana, depositSymbol: 'USDG' }),
+  );
+  const other = { ...payer, balanceParsed: '99', balanceMultiplier: '1' };
+  const unrelated = [
+    { ...other, networkId: 'evm--1' },
+    { ...other, contractAddress: 'pickermint' },
+    { ...other, decimals: 18 },
+  ];
+  const detail = {
+    ...payer,
+    balanceParsed: '2',
+    balanceMultiplier: '1.5',
+    fiatValue: '900',
+  };
+  const refresh = async (details: ISwapToken[]) => {
+    mockFetchSwapTokenDetails.mockResolvedValueOnce(details);
+    await act(async () => {
+      await refreshPickedPayToken({
+        accountId,
+        networkId: solana,
+        item: result.current.tokens[0],
+      });
+    });
+    return result.current.tokens[0];
+  };
+  expect(await refresh(unrelated)).toBe(item);
+  const updated = await refresh([...unrelated, detail]);
+  expect(updated).toMatchObject({
+    amount: '3',
+    fiatValueUsd: '900',
+    token: { balanceMultiplier: '1.5' },
+  });
+  const funding = {
+    depositNetworkId: solana,
+    depositToken: { address: 'USDGmint', decimals: 6 },
+    supportsStandaloneSwap: true,
+  };
+  expect(canFundEarnDepositOnNetwork(updated, funding)).toBe(false);
+  expect(await refresh([detail])).toEqual(updated);
+  const restored = await refresh([{ ...detail, balanceMultiplier: '1' }]);
+  expect(restored.amount).toBe('2');
+  expect(canFundEarnDepositOnNetwork(restored, funding)).toBe(true);
 });
 
 it('publishes only the latest request for the same cached pick', async () => {

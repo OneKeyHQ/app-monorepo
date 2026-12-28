@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -110,11 +110,11 @@ const MobileTwapOpenOrdersRow = memo(
         coin: state.coin,
       });
     }, [actions, state.coin]);
-    const [now, setNow] = useState(Date.now());
+    const [now, setNow] = useState(Date.now);
     const [spotDisplayMap] = useSpotPairDisplayMapAtom();
     const [spotPairDisplayNameMap] = useSpotPairDisplayNameMapAtom();
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!isPanelActive || status === 'waitingForTrigger') {
         return undefined;
       }

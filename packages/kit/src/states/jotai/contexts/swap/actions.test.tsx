@@ -1208,11 +1208,13 @@ describe('useSwapActions', () => {
 
     function prepare({
       swapType = ESwapTabSwitchType.SWAP,
+      userMarketPriceRate,
       source,
       quotedFromToken = fromToken,
       quotedToToken = toToken,
     }: {
       swapType?: ESwapTabSwitchType;
+      userMarketPriceRate?: string;
       source?: ESwapQuoteSource;
       quotedFromToken?: typeof fromToken;
       quotedToToken?: ISwapToken;
@@ -1250,6 +1252,7 @@ describe('useSwapActions', () => {
           params: {
             source,
             protocol: protocols[swapType],
+            userMarketPriceRate,
             fromNetworkId: quotedFromToken.networkId,
             fromTokenAddress: quotedFromToken.contractAddress,
             toNetworkId: quotedToToken.networkId,
@@ -1261,6 +1264,18 @@ describe('useSwapActions', () => {
       };
       return { store, publish, actions: result.current };
     }
+
+    it('binds the submitted limit price to its quote event for savings', () => {
+      const { store, publish } = prepare({
+        swapType: ESwapTabSwitchType.LIMIT,
+        userMarketPriceRate: '2400',
+      });
+      act(() => publish('message', { totalQuoteCount: 1, eventId: 'limit' }));
+      expect(store.get(swapQuoteEventTotalCountAtom())).toMatchObject({
+        eventId: 'limit',
+        userMarketPriceRate: '2400',
+      });
+    });
 
     it('refreshes the native ETH price without accepting multiplier metadata for an XMR pair', async () => {
       const { store, publish } = prepare({
@@ -1957,6 +1972,7 @@ describe('useSwapActions', () => {
         current.set(swapTwapPriceProtectionConfirmedAtom(), {
           orderKey: 'order',
           maxPercent: 40,
+          confirmedAtMs: 1_700_000_000_000,
         });
         current.set(swapTwapPriceProtectionEditedAtom(), !edited);
       });
@@ -13034,8 +13050,8 @@ describe('useSwapActions', () => {
       wrapper: Wrapper,
     });
 
-    await act(async () => {
-      await result.current.swapProLoadSupportNetworksTokenList(
+    const load = (retryMode?: ESwapTabSwitchType) =>
+      result.current.swapProLoadSupportNetworksTokenList(
         [
           { networkId: 'evm--1', name: 'Ethereum', symbol: 'ETH' },
           { networkId: 'evm--56', name: 'BNB Smart Chain', symbol: 'BNB' },
@@ -13043,19 +13059,45 @@ describe('useSwapActions', () => {
         'indexed-account',
         undefined,
         'usd',
-        { positionLoader: loadSwapProPositions },
+        {
+          positionLoader: loadSwapProPositions,
+          forceRefresh: !!retryMode,
+          retryMode,
+        },
       );
-    });
+    await act(async () => load());
 
     expect(
       store.get(swapProPositionsRuntimeDataAtom())[ownerKey],
     ).toMatchObject({
       status: 'error',
+      failedNetworkIds: ['evm--56'],
       tokens: [{ ...ethToken, fiatValue: '100' }],
     });
     expect(
       store.get(swapProPositionsCacheAtom()).byOwner[ownerKey],
     ).toBeUndefined();
+
+    const retry = createDeferred<ISwapToken[]>();
+    mockFetchSwapTokens.mockImplementation(() => retry.promise);
+    let pending: Promise<void> | undefined;
+    act(() => {
+      pending = load(ESwapTabSwitchType.LIMIT);
+    });
+    expect(
+      store.get(swapProPositionsRuntimeDataAtom())[ownerKey],
+    ).toMatchObject({
+      status: 'refreshing',
+      retryMode: ESwapTabSwitchType.LIMIT,
+      tokens: [{ ...ethToken, fiatValue: '100' }],
+    });
+    await act(async () => {
+      retry.resolve([]);
+      await pending;
+    });
+    const settled = store.get(swapProPositionsRuntimeDataAtom())[ownerKey];
+    expect(settled.status).toBe('success');
+    expect(settled.retryMode).toBeUndefined();
   });
 
   it('keeps the full runtime list while bounding the persisted last-good snapshot', async () => {

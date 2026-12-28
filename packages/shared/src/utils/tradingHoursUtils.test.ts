@@ -160,6 +160,41 @@ describe('market and token status precedence', () => {
     ).toBe(EUSMarketStatusVariant.Open);
   });
 
+  it('names the session a caller resolved over a status polled apart', () => {
+    // Without a schedule the live status can lag a session behind, or fail.
+    expect(
+      resolveUSMarketStatusVariant({
+        isUSListing: true,
+        isOpen: true,
+        session: 'overnight',
+        status: { open: true, session: 'PRE_MARKET', reason: null },
+      }),
+    ).toBe(EUSMarketStatusVariant.Overnight);
+    expect(
+      resolveUSMarketStatusVariant({
+        isUSListing: true,
+        isOpen: true,
+        session: 'overnight',
+      }),
+    ).toBe(EUSMarketStatusVariant.Overnight);
+    // A halt and the schedule still come first.
+    expect(
+      resolveUSMarketStatusVariant({
+        isOpen: true,
+        isPaused: true,
+        session: 'overnight',
+      }),
+    ).toBe(EUSMarketStatusVariant.Halted);
+    expect(
+      resolveUSMarketStatusVariant({
+        isUSListing: true,
+        isOpen: true,
+        session: 'overnight',
+        marketTradingHours: regularHours,
+      }),
+    ).toBe(EUSMarketStatusVariant.Open);
+  });
+
   it('preserves per-stock pause/closed signals and excludes non-US listings', () => {
     expect(
       resolveUSMarketStatusVariant({

@@ -40,8 +40,8 @@ import { CompactNetworkSelector } from '../components/CompactNetworkSelector';
 import { MarketBannerList } from '../components/MarketBanner';
 import { MarketBannerLayout } from '../components/MarketBanner/MarketBannerList';
 import {
+  MarketDesktopStockTableLoadingFallback,
   MarketDesktopTableLoadingFallback,
-  MarketListLoadingFallback,
 } from '../components/MarketTokenList/MarketListLoadingFallback';
 import { MarketNormalTokenList } from '../components/MarketTokenList/MarketNormalTokenList';
 import { MarketTopCoinsList } from '../components/MarketTopCoinsList/MarketTopCoinsList';
@@ -464,7 +464,13 @@ export function DesktopLayout({
       if (hasActivated(item.tabName)) {
         if (isStockCategory) {
           tabContent = (
-            <Suspense fallback={<MarketListLoadingFallback />}>
+            <Suspense
+              fallback={
+                <MarketDesktopStockTableLoadingFallback
+                  showToolbarChips={stockCategories.length > 0}
+                />
+              }
+            >
               <LazyMarketStockList
                 categories={stockCategories}
                 selectedCategoryId={selectedStockCategoryId}

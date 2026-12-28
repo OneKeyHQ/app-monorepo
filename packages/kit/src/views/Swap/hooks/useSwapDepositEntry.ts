@@ -16,8 +16,8 @@ import {
   openSwapDepositEntry,
 } from '../utils/swapDepositEntryUtils';
 
+import { resolveSwapNetworkAccount } from './resolveSwapNetworkAccount';
 import { getTokenIdentityKey } from './swapStockChannelUtils';
-import { resolveSwapNetworkAccount } from './useSwapAccount';
 
 // Returns a stable press handler for the swap deposit entry. The inputs are
 // read through a ref at press time, so callers may pass objects rebuilt on
