@@ -59,5 +59,22 @@
     "date": "2026-12-21T05:40:20Z",
     "prs": ["#15312", "#15311"],
     "notes": "Restore the hardware PIN keypad after system dismissal on iOS and Android (#15312), and upgrade the Zcash SDK to 0.1.2 for NU8 compatibility and handle short SLIP-39 seeds (#15311)."
+  },
+  {
+    "seq": 7,
+    "commit": "5d5ec9a208d9bdf2a4196459fda1587ad2db4e3e",
+    "date": "2026-12-28T09:59:48Z",
+    "prs": [
+      "#15345",
+      "#15362",
+      "#15516",
+      "#15533",
+      "#15468",
+      "#15515",
+      "#15530",
+      "#15487",
+      "#15488"
+    ],
+    "notes": "Skip unauthorized iOS local notifications (#15345), stop expired XRP transfers from staying pending (#15362), enforce the 5 USDC minimum and preserve the full balance on Max for Arbitrum deposits (#15516, #15533), validate addresses on the device before querying the server (#15468), recover from missing IndexedDB token cache files (#15515), prevent iOS scanner and Android token image crashes (#15530), attribute iOS WebView messages to their sending frame (#15487), and restrict page events to the intended site (#15488)."
   }
 ]
