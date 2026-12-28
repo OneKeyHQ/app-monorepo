@@ -1,40 +1,19 @@
-// How the window's frame was left: the sidebar's width and whether it is hidden, and whether the Swap panel is open beside
-// Wallet. Kept on this computer.
+// The window's frame as it is now (components/src/desktop/frameState.ts), for all that draws or changes it.
 import { useSyncExternalStore } from 'react';
 
-// The width a new window starts at; double-clicking the sidebar's edge returns to it.
-export const SIDEBAR_WIDTH = 220;
-// 190 is where the buttons at the top stand 5 apart; any narrower and they overlap.
-export const WIDTH_RANGE = { min: 190, max: 300 } as const;
+import {
+  FRAME_KEY,
+  loadFrame,
+} from '@onekeyhq/components/src/desktop/frameState';
+import type { IFrame } from '@onekeyhq/components/src/desktop/frameState';
 
-type IFrame = { collapsed: boolean; width: number; swapPanel: boolean };
+export {
+  SIDEBAR_WIDTH,
+  WIDTH_RANGE,
+  clampWidth,
+} from '@onekeyhq/components/src/desktop/frameState';
 
-const KEY = '$onekey_desktop_frame';
-const DEFAULTS: IFrame = {
-  collapsed: false,
-  width: SIDEBAR_WIDTH,
-  swapPanel: false,
-};
-
-export const clampWidth = (value: number) =>
-  Math.round(Math.min(WIDTH_RANGE.max, Math.max(WIDTH_RANGE.min, value)));
-
-function load(): IFrame {
-  try {
-    const saved = JSON.parse(
-      localStorage.getItem(KEY) ?? '{}',
-    ) as Partial<IFrame>;
-    return {
-      collapsed: saved.collapsed === true,
-      width: clampWidth(Number(saved.width) || SIDEBAR_WIDTH),
-      swapPanel: saved.swapPanel === true,
-    };
-  } catch {
-    return DEFAULTS;
-  }
-}
-
-let state = load();
+let state = loadFrame();
 const listeners = new Set<() => void>();
 
 // The width goes straight to a CSS variable, so resizing never re-renders the app.
@@ -46,7 +25,7 @@ export const frame = {
   get: () => state,
   set(patch: Partial<IFrame>) {
     state = { ...state, ...patch };
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(FRAME_KEY, JSON.stringify(state));
     applyWidth();
     listeners.forEach((listener) => listener());
   },

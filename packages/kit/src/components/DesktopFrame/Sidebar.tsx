@@ -16,6 +16,8 @@ import {
 } from 'react';
 import type { ComponentType } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { Image, XStack } from '@onekeyhq/components';
 import type { IGlyph } from '@onekeyhq/components/src/desktop/glyphs';
 import { Row, useFit } from '@onekeyhq/components/src/desktop/parts';
@@ -27,6 +29,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import {
@@ -47,6 +50,7 @@ import { usePlaces } from './places';
 import { ResizeHandle, atOnce } from './ResizeHandle';
 import { SidebarAccount } from './SidebarAccount';
 import { SidebarTop } from './SidebarTop';
+import { useStartFrame } from './startFrame';
 
 import type { IPlaceRoute } from './places';
 
@@ -80,6 +84,8 @@ const ROUTE_GLYPH: Partial<Record<string, IGlyph>> = {
 };
 // At the bottom right, in this order: the promotion, then the device.
 const CORNER_ROUTES = [ETabRoutes.ReferFriends, ETabRoutes.DeviceManagement];
+
+const glyphOf = (route: IPlaceRoute) => ROUTE_GLYPH[route.name] ?? 'more';
 
 const PROFILE_FALLBACK = (
   <span className="ws-row">
@@ -129,6 +135,7 @@ export function Sidebar({
   const collapsed = useCollapse();
   const peek = usePeek(collapsed);
   const watchFit = useFit();
+  const intl = useIntl();
   // The row the open page belongs to, which is not always the tab the app keeps it in.
   const { owner, press: pressPlace } = usePlaces({ state, navigation });
   const { Over, Beside } = parts ?? ({} as ISidebarParts);
@@ -217,6 +224,17 @@ export function Sidebar({
     );
   };
 
+  // The app always opens on Wallet.
+  useStartFrame({
+    pages: pages.map((route) => ({
+      glyph: glyphOf(route),
+      label: titleOf(route),
+      active: route.name === ETabRoutes.Home,
+    })),
+    corner: corner.map(glyphOf),
+    loadingLabel: intl.formatMessage({ id: ETranslations.tray_loading_title }),
+  });
+
   return (
     <TipGroup>
       <XStack testID="Desktop-AppSideBar-Container" zIndex={2}>
@@ -255,7 +273,7 @@ export function Sidebar({
                   <Row
                     key={route.key}
                     label={titleOf(route)}
-                    glyph={ROUTE_GLYPH[route.name] ?? 'more'}
+                    glyph={glyphOf(route)}
                     active={active}
                     data-testid={route.name.toLowerCase()}
                     onClick={() => press(route, active)}
@@ -277,7 +295,7 @@ export function Sidebar({
                 <Row
                   key={route.key}
                   label={titleOf(route)}
-                  glyph={ROUTE_GLYPH[route.name] ?? 'device'}
+                  glyph={glyphOf(route)}
                   active={isActive(route)}
                   badge={
                     route.name === ETabRoutes.DeviceManagement

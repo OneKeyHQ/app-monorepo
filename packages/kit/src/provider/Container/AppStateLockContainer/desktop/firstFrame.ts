@@ -12,6 +12,7 @@ import {
   colorsAsked,
 } from '@onekeyhq/components/src/desktop/lock/firstFrame';
 import type { IFirstFrame } from '@onekeyhq/components/src/desktop/lock/firstFrame';
+import { lookNow } from '@onekeyhq/kit/src/components/DesktopFrame/lookNow';
 import {
   appIsLocked,
   passwordPersistAtom,
@@ -55,42 +56,6 @@ export const takeEarly = () => {
     delete input.dataset.sent;
   }
   return taken;
-};
-
-const colorsOf = (theme: 'light' | 'dark') => {
-  const probe = document.body.appendChild(document.createElement('i'));
-  probe.className = `t_${theme}`;
-  const style = getComputedStyle(probe);
-  const colors = Object.fromEntries(
-    colorsAsked()
-      .map((name) => [name, style.getPropertyValue(name)] as const)
-      .filter(([, value]) => value),
-  );
-  probe.remove();
-  return colors;
-};
-
-// The app's font, or the first words would change shape as it comes. Until it is in, there are none.
-const fontsNow = () => {
-  const [family] = getComputedStyle(document.documentElement)
-    .getPropertyValue('--ws-font')
-    .split(',');
-  return [...document.styleSheets]
-    .flatMap((sheet) => {
-      try {
-        return [...sheet.cssRules];
-      } catch {
-        return [];
-      }
-    })
-    .filter(
-      (rule) =>
-        rule instanceof CSSFontFaceRule &&
-        rule.style.getPropertyValue('font-family') === family.trim() &&
-        /^[45]00$/.test(rule.style.getPropertyValue('font-weight')),
-    )
-    .map((rule) => rule.cssText.replace('swap', 'block'))
-    .join('');
 };
 
 export function useFirstFrame(
@@ -145,8 +110,7 @@ export function useFirstFrame(
       const next: IFirstFrame = {
         label,
         loadingLabel,
-        colors: { light: colorsOf('light'), dark: colorsOf('dark') },
-        fonts: fontsNow(),
+        ...lookNow(colorsAsked()),
       };
       localStorage.setItem(FIRST_FRAME_KEY, JSON.stringify(next));
     }, 800);

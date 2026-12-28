@@ -4,6 +4,9 @@ import { paintLockFirstFrame } from './lockFirstFrame';
 // jest maps every `@onekeyhq/components/...` onto one shared mock: here it is the real ones.
 jest.mock('@onekeyhq/components', () => ({
   ...jest.requireActual<object>(
+    '../../../../packages/components/src/desktop/asked',
+  ),
+  ...jest.requireActual<object>(
     '../../../../packages/components/src/desktop/lock/firstFrame',
   ),
   ...jest.requireActual<object>(

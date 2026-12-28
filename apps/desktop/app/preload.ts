@@ -17,6 +17,7 @@ import {
   installShellSelectAll,
   selectAllInFocusedWebview,
 } from './libs/shellSelectAll';
+import { paintStartFrame } from './libs/startFrame';
 
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
 import type { NobleBleAPI } from '@onekeyfe/hd-transport-electron';
@@ -193,7 +194,8 @@ if (
   globalThis.window.opener === null &&
   process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT)
 ) {
-  paintLockFirstFrame();
+  // The door where there is a passcode, else the app's own frame.
+  if (!paintLockFirstFrame()) paintStartFrame();
   const selectAll = installShellSelectAll(document, {
     isMac: platformInfo.platform === 'darwin',
     selectInWebview: () => {
