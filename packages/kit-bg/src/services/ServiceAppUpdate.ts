@@ -797,10 +797,11 @@ class ServiceAppUpdate extends ServiceBase {
       // For jsBundleUpgrade/jsBundleRollback, jsBundleVersion must be present
       // (resolveUpdateDecision requires remoteBundleVersion). Return null if
       // unexpectedly empty rather than using a mismatched fallback.
-      if (!targetBundleVersion) return null;
+      if (decision.decision !== 'appShellUpdate' && !targetBundleVersion)
+        return null;
       return getTargetKey({
         targetAppVersion: appInfo.latestVersion,
-        targetBundleVersion,
+        targetBundleVersion: targetBundleVersion ?? '',
       });
     }
     return null;

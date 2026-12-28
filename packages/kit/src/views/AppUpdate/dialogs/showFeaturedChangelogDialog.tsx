@@ -56,6 +56,7 @@ import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
 import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import { useHelpLink } from '../../../hooks/useHelpLink';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
 import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
@@ -143,6 +144,7 @@ function useFeaturedCta({
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const { requestTransfer } = useDownloadPackage();
+  const helpLink = useHelpLink({ path: 'articles/11461166' });
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -238,7 +240,7 @@ function useFeaturedCta({
           await closeIfUnlocked();
         },
         HelpLink: async () => {
-          openUrlExternal('https://help.onekey.so/en/articles/11461166');
+          openUrlExternal(helpLink);
           await closeIfUnlocked();
         },
         Ignore: async () => {
@@ -279,6 +281,7 @@ function useFeaturedCta({
     status,
     appUpdateInfo,
     requestTransfer,
+    helpLink,
     navigation,
     closeDialog,
     activeFeature,
