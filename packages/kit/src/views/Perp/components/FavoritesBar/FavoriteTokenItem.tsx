@@ -251,37 +251,6 @@ export const CtxPriceDisplay = memo(
 );
 CtxPriceDisplay.displayName = 'CtxPriceDisplay';
 
-// Shared price display: change% (colored) + price (subdued)
-export const PriceChangeDisplay = memo(
-  ({ change, markPrice }: { change: number; markPrice?: string }) => {
-    const color = change >= 0 ? '$textSuccess' : '$textCritical';
-    const sign = change >= 0 ? '+' : '';
-    const price = markPrice ? formatPriceToSignificantDigits(markPrice) : '-';
-    const priceMinWidth = getStablePriceMinWidth(price);
-    return (
-      <>
-        <SizableText
-          size="$bodySmMedium"
-          color={color}
-          style={TABULAR_NUMS_STYLE}
-        >
-          {`${sign}${change.toFixed(2)}%`}
-        </SizableText>
-        <SizableText
-          size="$bodySmMedium"
-          color="$textSubdued"
-          style={TABULAR_NUMS_STYLE}
-          minWidth={priceMinWidth}
-          textAlign="right"
-        >
-          {price}
-        </SizableText>
-      </>
-    );
-  },
-);
-PriceChangeDisplay.displayName = 'PriceChangeDisplay';
-
 function FavoriteTokenItem({
   displayName,
   coinName,
