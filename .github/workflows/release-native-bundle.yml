@@ -12,6 +12,9 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      qa_daily:
+        type: boolean
+        default: false
       build_number:
         type: string
         required: true
@@ -51,6 +54,8 @@ on:
         required: false
         default: ''
     secrets:
+      EXPO_TOKEN:
+        required: false
       PRIVATE_FONTS_TOKEN:
         required: false
       PRIVATE_FONTS_ARTIFACT_KEY:
@@ -285,6 +290,38 @@ jobs:
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
           echo "Building platform: ${{ matrix.platform }}"
 
+      - name: Download pinned QA daily before checkout
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, urllib.request
+          from urllib.parse import urlsplit
+          platform = os.environ['PLATFORM']
+          build_id, digest = {
+              'ios': ('f54c55c3-e9a8-484c-880f-2a7da7b68b9b', '0bd9af5e8509ffa39c6e7aa389b556fdec4cb49bb269a2f0e42b028b3cd67445'),
+              'android': ('6656a59e-99bc-44c5-b48f-a6313bee7e60', 'd7b1eb09c4e3fddab61b7ddbbebf75cb167bd6aa5efe4c0a5dee8c75686123d1'),
+          }[platform]
+          query = 'query { builds { byId(buildId: "' + build_id + '") { id status platform artifacts { buildUrl } } } }'
+          req = urllib.request.Request('https://api.expo.dev/graphql', data=json.dumps({'query':query}).encode(), headers={'Content-Type':'application/json', 'Authorization':'Bearer ' + os.environ.pop('EXPO_TOKEN')})
+          with urllib.request.urlopen(req,timeout=45) as resp:
+              build = json.load(resp)['data']['builds']['byId']
+          if build['id'] != build_id or build['platform'].lower() != platform or build['status'] != 'FINISHED':
+              raise SystemExit('Unexpected QA daily provenance')
+          url = build['artifacts']['buildUrl']
+          if urlsplit(url).scheme != 'https' or urlsplit(url).hostname not in ('expo.dev','expo.io','artifacts.eascdn.net'):
+              raise SystemExit('Unexpected EAS archive host')
+          dest = pathlib.Path(os.environ['RUNNER_TEMP'])/'qa-shell'
+          with urllib.request.urlopen(url,timeout=180) as resp, dest.open('xb') as out:
+              shutil.copyfileobj(resp,out)
+          with dest.open('rb') as f:
+              if hashlib.file_digest(f,'sha256').hexdigest()!=digest:
+                  raise SystemExit('Unexpected QA daily digest')
+          print('6.9.0 daily verified', platform, digest)
+          PY
+
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -490,13 +527,19 @@ jobs:
           path: apps/web-embed/web-build
 
       - name: Install ORAS
+        if: ${{ !inputs.qa_daily }}
         id: install-oras
         continue-on-error: true
         uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
         with:
           version: 1.3.1
 
+      - name: Stage verified daily IPA or APK for QA
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' }}
+        run: node .github/scripts/qa-ota-daily.cjs stage "${{ matrix.platform }}"
+
       - name: Pull Official OTA Base Bundle
+        if: ${{ !inputs.qa_daily }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -644,6 +687,10 @@ jobs:
             rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
           fi
 
+      - name: Verify QA reconstruction and size before upload
+        if: ${{ inputs.qa_daily }}
+        run: node .github/scripts/qa-ota-daily.cjs verify ${{ matrix.platform }}
+
       - name: upload zips
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         # Hard fail: the downstream `qa-upload` job downloads this artifact.
@@ -766,6 +813,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
+        id: qa_upload
         uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
@@ -774,3 +822,20 @@ jobs:
           commit-hash: ${{ steps.meta.outputs.commit }}
           branch: ${{ steps.meta.outputs.branch }}
           pr-title: ${{ steps.meta.outputs.commit_message }}
+
+      - name: Verify separate full and diff receipts
+        if: ${{ inputs.qa_daily }}
+        env:
+          RESULTS: ${{ steps.qa_upload.outputs.results }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          cd bundle-zip
+          full=$(sha256sum "$PLATFORM-bundle.zip" | cut -d' ' -f1)
+          diff=$(sha256sum "$PLATFORM-diff-bundle.zip" | cut -d' ' -f1)
+          jq -e --arg full "$full" --arg diff "$diff" '
+            map(select(.sha256 == $full))[0] as $a |
+            map(select(.isDiff and .diffSha256 == $diff))[0] as $b |
+            length == 2 and ($a.downloadUrl | length) > 0 and
+            ($b.diffDownloadUrl | length) > 0 and $a.downloadUrl != $b.diffDownloadUrl and
+            $a.bundleVersion == $b.bundleVersion' <<< "$RESULTS"

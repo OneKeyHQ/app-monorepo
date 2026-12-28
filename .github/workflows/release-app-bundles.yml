@@ -3,8 +3,8 @@ name: release-app-bundles
 on:
   workflow_dispatch:
     inputs:
-      qa_diff:
-        description: 'QA only, reconstruct and upload 31250720 to 31252722'
+      qa_daily:
+        description: 'Use the QA daily 31250720 as the 6.9.0 base'
         type: boolean
         default: false
       pr_number:
@@ -31,116 +31,11 @@ env:
   ONEKEY_REQUIRE_PRIVATE_FONTS: '1'
 
 jobs:
-  qa-diff:
-    if: inputs.qa_diff && !inputs.pr_number && github.ref == 'refs/heads/test/ota-690-31250720'
-    permissions:
-      actions: read
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ios
-            base_run: '52340015694'
-            baseline: release-native-bundle-ios-zips-6.9.0-2026122802-31250720-503d3e7a5b47ea80841933a8e397179470f3dbfa
-            target: release-native-bundle-ios-zips-6.9.0-1026122885-31252722-86f66c0059743c1da3df0221f0616e8d991c6cd7
-          - platform: android
-            base_run: '52340015694'
-            baseline: release-native-bundle-android-zips-6.9.0-2026122802-31250720-503d3e7a5b47ea80841933a8e397179470f3dbfa
-            target: release-native-bundle-android-zips-6.9.0-1026122885-31252722-86f66c0059743c1da3df0221f0616e8d991c6cd7
-          - platform: electron
-            base_run: '52340000642'
-            baseline: desktop-renderer-503d3e7a5b47ea80841933a8e397179470f3dbfa
-            target: onekey-desktop-bundle-6.9.0-1026122885-31252722-86f66c0059743c1da3df0221f0616e8d991c6cd7
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/scripts
-            development/scripts
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 24.x
-          package-manager-cache: false
-      - name: Check target provenance
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52345918607" |
-            jq -e '.head_sha == "86f66c0059743c1da3df0221f0616e8d991c6cd7" and
-                   .head_branch == "test/ota-690-31250720" and .conclusion == "success"'
-      - name: Download pinned QA baseline
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ matrix.base_run }}
-          name: ${{ matrix.baseline }}
-          path: baseline
-      - name: Download pinned full target
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          github-token: ${{ github.token }}
-          run-id: '52345918607'
-          name: ${{ matrix.target }}
-          path: target
-      - name: Generate QA diff and verify reconstruction
-        run: node .github/scripts/qa-ota-31252722.cjs "${{ matrix.platform }}"
-      - name: Archive verified full and diff bundles
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: qa-ota-${{ matrix.platform }}-31250720-to-31252722
-          path: delivery/
-          if-no-files-found: error
-          compression-level: 0
-
-  qa-diff-upload:
-    needs: qa-diff
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ios, android, electron]
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: qa-ota-${{ matrix.platform }}-31250720-to-31252722
-          path: delivery
-      - name: Upload QA Bundles
-        id: upload
-        uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87
-        with:
-          server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
-          upload-secret: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
-          bundle-dir: ./delivery
-          commit-hash: 86f66c0059743c1da3df0221f0616e8d991c6cd7
-          branch: test/ota-690-31250720
-          pr-title: Incremental OTA QA 31250720 to 31252722
-      - name: Verify distinct full and diff receipts
-        env:
-          RESULTS: ${{ steps.upload.outputs.results }}
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          set -euo pipefail
-          full=$(sha256sum "delivery/$PLATFORM-bundle.zip" | cut -d' ' -f1)
-          diff=$(sha256sum "delivery/$PLATFORM-diff-bundle.zip" | cut -d' ' -f1)
-          jq -e --arg full "$full" --arg diff "$diff" '
-            map(select(.sha256 == $full))[0] as $a |
-            map(select(.isDiff and .diffSha256 == $diff))[0] as $b |
-            length == 2 and ($a.downloadUrl | length) > 0 and
-            ($b.diffDownloadUrl | length) > 0 and $a.downloadUrl != $b.diffDownloadUrl and
-            $a.bundleVersion == $b.bundleVersion' <<< "$RESULTS"
-
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
     needs: prepare-params
-    if: ${{ !inputs.qa_diff && !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -271,7 +166,7 @@ jobs:
 
   prepare-params:
     needs: [validate-pr]
-    if: ${{ !inputs.qa_diff && always() && (needs.validate-pr.result == 'success' || needs.validate-pr.result == 'skipped') }}
+    if: ${{ always() && (needs.validate-pr.result == 'success' || needs.validate-pr.result == 'skipped') }}
     runs-on: ubuntu-24.04
     outputs:
       build_number: ${{ steps.params.outputs.build_number }}
@@ -355,7 +250,7 @@ jobs:
   # build.
   web-embed-build:
     needs: [prepare-params, private-fonts]
-    if: ${{ !inputs.qa_diff && !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     env:
       YARN_ENABLE_GLOBAL_CACHE: true
@@ -586,9 +481,10 @@ jobs:
 
   desktop-bundle:
     needs: prepare-params
-    if: ${{ !inputs.qa_diff && !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-desktop-bundle.yml
     with:
+      qa_daily: ${{ inputs.qa_daily && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
       build_source: ${{ needs.prepare-params.outputs.build_source }}
@@ -619,9 +515,10 @@ jobs:
   # parallel — a failure in one does not block the other.
   native-bundle-ios:
     needs: [prepare-params, web-embed-build]
-    if: ${{ !inputs.qa_diff && !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      qa_daily: ${{ inputs.qa_daily && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' }}
       platform: ios
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -631,6 +528,7 @@ jobs:
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
     secrets:
+      EXPO_TOKEN: ${{ inputs.qa_daily && !inputs.pr_number && github.ref == 'refs/heads/test/ota-690-31250720' && github.actor == 'huhuanming' && secrets.EXPO_TOKEN || '' }}
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
@@ -653,9 +551,10 @@ jobs:
 
   native-bundle-android:
     needs: [prepare-params, web-embed-build]
-    if: ${{ !inputs.qa_diff && !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      qa_daily: ${{ inputs.qa_daily && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' }}
       platform: android
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -665,6 +564,7 @@ jobs:
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
     secrets:
+      EXPO_TOKEN: ${{ inputs.qa_daily && !inputs.pr_number && github.ref == 'refs/heads/test/ota-690-31250720' && github.actor == 'huhuanming' && secrets.EXPO_TOKEN || '' }}
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
@@ -684,7 +584,7 @@ jobs:
 
   web-bundle:
     needs: prepare-params
-    if: ${{ !inputs.qa_diff && !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-web.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
