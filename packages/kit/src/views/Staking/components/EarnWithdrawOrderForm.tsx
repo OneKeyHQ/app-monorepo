@@ -627,6 +627,7 @@ export function EarnWithdrawOrderForm({
         initialAmount={
           picked && !allowPartialWithdraw ? picked.amount : undefined
         }
+        preserveSubmittedAmount={!allowPartialWithdraw}
         tokenSymbol={symbol}
         requestSymbol={symbol}
         tokenImageUri={token.logoURI}

@@ -60,14 +60,25 @@ function isSameSwapHistoryItem(a: ISwapTxHistory, b: ISwapTxHistory) {
   return !!bPrimaryId && aPrimaryId === bPrimaryId;
 }
 
-function isSwapHistoryItemMatchedById(item: ISwapTxHistory, id: string) {
-  if (!isPrivateSendSwapHistoryItem(item)) {
-    return item.txInfo.txId === id;
-  }
+// Provider settlements can span orders. Use the same deposit identity for
+// guarded writes, pending outbox updates, and the in-memory projection.
+export function matchesSwapHistoryDeposit(
+  history: ISwapTxHistory,
+  item: ISwapTxHistory,
+  txId: string | undefined,
+) {
   return (
-    item.txInfo.txId === id ||
-    item.txInfo.orderId === id ||
-    item.swapInfo.orderId === id
+    !!txId &&
+    history.txInfo.txId === txId &&
+    !isPrivateSendSwapHistoryItem(history) &&
+    !isPrivateSendSwapHistoryItem(item) &&
+    history.baseInfo.fromToken.networkId ===
+      item.baseInfo.fromToken.networkId &&
+    history.accountInfo.sender.accountId ===
+      item.accountInfo.sender.accountId &&
+    Boolean(history.txInfo.useOrderId) === Boolean(item.txInfo.useOrderId) &&
+    (!item.txInfo.useOrderId ||
+      (!!item.txInfo.orderId && item.txInfo.orderId === history.txInfo.orderId))
   );
 }
 
@@ -95,24 +106,20 @@ function findSwapHistoryItemIndex(
   oldTxId?: string,
 ) {
   if (oldTxId) {
-    return histories.findIndex((history) => {
-      if (
-        isPrivateSendSwapHistoryItem(history) ||
-        isPrivateSendSwapHistoryItem(item)
-      ) {
-        return (
+    if (isPrivateSendSwapHistoryItem(item)) {
+      return histories.findIndex(
+        (history) =>
           isPrivateSendSwapHistoryItem(history) &&
-          isPrivateSendSwapHistoryItem(item) &&
           hasSamePrivateSendHistoryOwner(history, item) &&
-          isSwapHistoryItemMatchedById(history, oldTxId)
-        );
-      }
-      return (
-        history.baseInfo.fromToken.networkId ===
-          item.baseInfo.fromToken.networkId &&
-        isSwapHistoryItemMatchedById(history, oldTxId)
+          (history.txInfo.txId
+            ? history.txInfo.txId === oldTxId
+            : history.txInfo.orderId === oldTxId ||
+              history.swapInfo.orderId === oldTxId),
       );
-    });
+    }
+    return histories.findIndex((history) =>
+      matchesSwapHistoryDeposit(history, item, oldTxId),
+    );
   }
   return histories.findIndex((history) => isSameSwapHistoryItem(history, item));
 }
@@ -466,6 +473,20 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
     const pendingWrites = [...(currentData?.pendingWrites ?? [])];
     const historyIndex = findSwapHistoryItemIndex(histories, item, oldTxId);
     const pendingIndex = findSwapHistoryItemIndex(pendingWrites, item, oldTxId);
+    // A concurrent poll can finish the deposit before a rename arrives.
+    // FAILED remains eligible for the provider's subsequent refund updates.
+    if (
+      oldTxId &&
+      [histories[historyIndex], pendingWrites[pendingIndex]].some(
+        (existing) =>
+          existing &&
+          existing.status !== item.status &&
+          existing.status !== ESwapTxHistoryStatus.FAILED &&
+          isSwapHistoryTerminalStatus(existing.status),
+      )
+    ) {
+      return { updatedItem: undefined, data: currentData ?? { histories: [] } };
+    }
     if (
       historyIndex !== -1 &&
       pendingIndex !== -1 &&
@@ -516,6 +537,8 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
   @backgroundMethod()
   async markEarnSwapSourceFailed(expected: ISwapTxHistory) {
     let result: ISwapTxHistory | undefined;
+    const matches = (item: ISwapTxHistory) =>
+      matchesSwapHistoryDeposit(item, expected, expected.txInfo.txId);
     const safeStatuses = new Set([
       ESwapTxHistoryStatus.PENDING,
       ESwapTxHistoryStatus.FAILED,
@@ -527,7 +550,7 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
       const candidates = [
         ...(data?.histories ?? []),
         ...(data?.pendingWrites ?? []),
-      ].filter((item) => item.txInfo.txId === expected.txInfo.txId);
+      ].filter(matches);
       if (
         !candidates.length ||
         candidates.some(
@@ -538,7 +561,7 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
       )
         return data ?? { histories: [] };
       const update = (item: ISwapTxHistory) => {
-        if (item.txInfo.txId !== expected.txInfo.txId) return item;
+        if (!matches(item)) return item;
         const next = {
           ...item,
           sourceTxFailed: true as const,
@@ -558,11 +581,11 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
           .map(update)
           .filter(
             (item) =>
-              item.txInfo.txId !== expected.txInfo.txId ||
+              !matches(item) ||
               !histories.some(
                 (history) =>
                   history.sourceTxFailed &&
-                  history.txInfo.txId === item.txInfo.txId &&
+                  matches(history) &&
                   hasSameSourceIdentity(history, item),
               ),
           ),

@@ -31,6 +31,7 @@ import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk
 
 import { usePerpsAccountScopedActiveTwapOrders } from '../../../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../../../hooks/usePerpsAccountScopedCacheAddress';
+import { useIsPerpTabInFront } from '../../../PerpTabLayout/perpTabLayoutState';
 import {
   getPerpsAccountScopedListData,
   isPerpsAccountScopedDataReady,
@@ -200,6 +201,7 @@ function PerpOpenOrdersList({
   disableListScroll,
 }: IPerpOpenOrdersListProps) {
   const intl = useIntl();
+  const isTabInFront = useIsPerpTabInFront();
   const [tradeRouteViewState] = useTradeRouteViewStateAtom();
   const [activeOpenOrdersSubTab, setActiveOpenOrdersSubTab] =
     useState<IOpenOrdersSubTab>(
@@ -428,7 +430,7 @@ function PerpOpenOrdersList({
       });
       return (
         <MobileTwapOpenOrdersRow
-          isPanelActive={isPanelActive}
+          isPanelActive={isTabInFront && isPanelActive !== false}
           order={item.order}
           status={status}
           activatedAt={

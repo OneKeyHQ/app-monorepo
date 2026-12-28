@@ -9,7 +9,10 @@ import type {
   IEarnSwapRecovery,
 } from '@onekeyhq/shared/types/earn/funding';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+import {
+  EProtocolOfExchange,
+  ESwapTxHistoryStatus,
+} from '@onekeyhq/shared/types/swap/types';
 
 import { inAppNotificationAtom } from '../states/jotai/atoms';
 import { globalJotaiStorageReadyHandler } from '../states/jotai/jotaiStorage';
@@ -231,6 +234,75 @@ describe('Earn swap history recovery', () => {
       expect.objectContaining({
         txInfo: expect.objectContaining({ txId: 'tx' }),
       }),
+    );
+  });
+
+  it('reuses a replacement without staging the original hash again', async () => {
+    const {
+      service,
+      stagePendingSwapHistoryItem,
+      setHistories,
+      setFunding,
+      markEarnSwapSourceFailed,
+    } = setup();
+    const replacement = buildRecoveredEarnSwapHistory(recovery, 'replacement');
+    replacement.txInfo.replacedOriginalTxId = 'tx';
+    setHistories([replacement]);
+    await expect(
+      service.restoreEarnSwapHistory({ scope, txId: 'tx' }),
+    ).resolves.toBe(true);
+    expect(stagePendingSwapHistoryItem).not.toHaveBeenCalled();
+    setFunding({ ...initial, sourceTxFailed: true });
+    await expect(
+      service.restoreEarnSwapHistory({ scope, txId: 'tx' }),
+    ).resolves.toBe(false);
+    expect(markEarnSwapSourceFailed).not.toHaveBeenCalled();
+    expect(stagePendingSwapHistoryItem).not.toHaveBeenCalled();
+  });
+
+  it('keeps private sends out of replacement-aware Earn lookups', async () => {
+    const { service, setHistories } = setup();
+    const privateSend = buildRecoveredEarnSwapHistory(recovery, 'tx');
+    privateSend.protocol = EProtocolOfExchange.PRIVATE_SEND;
+    const replacement = buildRecoveredEarnSwapHistory(recovery, 'replacement');
+    replacement.txInfo.replacedOriginalTxId = 'tx';
+    setHistories([privateSend, replacement]);
+    await expect(service.getSwapHistoryByTxId({ txId: 'tx' })).resolves.toEqual(
+      privateSend,
+    );
+    await expect(
+      service.getSwapHistoryByTxId({
+        txId: 'tx',
+        replacementNetworkId: 'evm--1',
+      }),
+    ).resolves.toEqual(replacement);
+  });
+
+  it('preserves private sends and another chain when restoring a failed payment', async () => {
+    const { service, setHistories, setFunding } = setup();
+    const privateSend = buildRecoveredEarnSwapHistory(recovery, 'tx');
+    privateSend.protocol = EProtocolOfExchange.PRIVATE_SEND;
+    const otherNetwork = buildRecoveredEarnSwapHistory(recovery, 'tx');
+    otherNetwork.baseInfo.fromToken = {
+      ...otherNetwork.baseInfo.fromToken,
+      networkId: 'evm--10',
+    };
+    otherNetwork.accountInfo.sender.networkId = 'evm--10';
+    const unrelated = [privateSend, otherNetwork];
+    setFunding({ ...initial, sourceTxFailed: true });
+    setHistories(unrelated);
+    await inAppNotificationAtom.set((previousState) => ({
+      ...previousState,
+      swapHistoryPendingList: [
+        ...unrelated,
+        buildRecoveredEarnSwapHistory(recovery, 'tx'),
+      ],
+    }));
+    await expect(
+      service.restoreEarnSwapHistory({ scope, txId: 'tx' }),
+    ).resolves.toBe(true);
+    expect((await inAppNotificationAtom.get()).swapHistoryPendingList).toEqual(
+      unrelated,
     );
   });
 
