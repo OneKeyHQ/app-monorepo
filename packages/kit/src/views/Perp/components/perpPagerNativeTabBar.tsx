@@ -36,19 +36,6 @@ export const PERP_PRO_TAB_BAR_METRICS: IPerpPagerTabBarMetrics = {
   labelOffsetY: 0,
 };
 
-// Market detail tabs: pt $0.5 / pb $2 items with a $0.5 underline, the first
-// item at $5 and the others $2 + $4 apart.
-export const PERP_MARKET_TAB_BAR_METRICS: IPerpPagerTabBarMetrics = {
-  height: s(2) + LABEL_LINE_HEIGHT + s(8) + s(2),
-  contentPaddingHorizontal: s(20),
-  itemSpacing: s(24),
-  indicatorHeight: s(2),
-  // The label sat $0.5 below the top, not centered: its center is at
-  // $0.5 + 8 against the bar's (height / 2).
-  labelOffsetY:
-    s(2) + LABEL_LINE_HEIGHT / 2 - (s(2) + LABEL_LINE_HEIGHT + s(8) + s(2)) / 2,
-};
-
 // Sticky slot height: the native bar plus the divider below it.
 export function getPerpPagerStickyHeight(metrics: IPerpPagerTabBarMetrics) {
   return metrics.height + DIVIDER_HEIGHT;

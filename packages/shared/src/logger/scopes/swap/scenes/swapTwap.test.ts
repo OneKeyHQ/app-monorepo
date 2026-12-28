@@ -43,16 +43,28 @@ describe('Swap TWAP server events', () => {
       status: 'recorded',
       durationMs: 42,
       hasTxId: true,
+      protectionRange: 50.25,
+      protectionMode: 'percent',
+      highProtectionConfirmed: true,
+      highProtectionConfirmedAtMs: 1_700_000_000_000,
     } as const;
     const action = {
       action: 'warning',
-      reason: 'balance',
+      reason: 'insufficient balance',
       networkId: 'evm--1',
     } as const;
     const interaction = {
       visitId: 'v',
       action: 'protectionConfirm',
       checked: true,
+      changedAtMs: 1_700_000_000_000,
+      protectionRange: 50.25,
+    } as const;
+    const uncheck = {
+      ...interaction,
+      action: 'protectionUncheck',
+      checked: false,
+      changedAtMs: 1_700_000_001_000,
     } as const;
     const topUp = {
       source: 'swap',
@@ -68,6 +80,7 @@ describe('Swap TWAP server events', () => {
     scene.swapTwapSubmitResult({ ...result, ...extra });
     scene.swapTwapOrderAction({ ...action, ...extra });
     scene.swapTwapInteraction({ ...interaction, ...extra });
+    scene.swapTwapInteraction({ ...uncheck, ...extra });
     for (const params of [topUp, formTopUp, detailTopUp]) {
       defaultLogger.wallet.walletActions.buyOnLowBalance({
         ...params,
@@ -82,6 +95,7 @@ describe('Swap TWAP server events', () => {
       ['swapTwapSubmitResult', result],
       ['swapTwapOrderAction', action],
       ['swapTwapInteraction', interaction],
+      ['swapTwapInteraction', uncheck],
       ['buyOnLowBalance', topUp],
       ['buyOnLowBalance', formTopUp],
       ['buyOnLowBalance', detailTopUp],

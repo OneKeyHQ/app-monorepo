@@ -1747,6 +1747,24 @@ describe('TWAP order details', () => {
     return { ...render(<TwapOrderDetailModal />), balance };
   }
 
+  it('reports insufficient balance only once across detail refreshes', async () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
+    openShortOrder();
+    await poll();
+
+    expect(
+      event.mock.calls.filter(([item]) => item.action === 'warning'),
+    ).toHaveLength(1);
+    expect(event).toHaveBeenCalledWith({
+      action: 'warning',
+      networkId: mockOrder.networkId,
+      reason: 'insufficient balance',
+    });
+  });
+
   it('allows a top-up only when both the active address and the funding selection belong to the owner', async () => {
     const { rerender } = openShortOrder();
     await act(async () => {});
@@ -1975,6 +1993,10 @@ describe('TWAP order details', () => {
   });
 
   it('keeps a list allowance warning display-only until the detail check settles', async () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
     mockInitialOrder = {
       ...mockOrder,
       lastState: confirmedSchedule(mockOrder),
@@ -1993,6 +2015,11 @@ describe('TWAP order details', () => {
     }>();
     mockAllowance.mockReturnValue(allowance.promise);
     render(<TwapOrderDetailModal />);
+    expect(event).toHaveBeenCalledWith({
+      action: 'warning',
+      networkId: mockOrder.networkId,
+      reason: 'allowance',
+    });
     expect(
       screen.getByText(
         ETranslations.swap_twap_insufficient_allowance_for_part__title,
