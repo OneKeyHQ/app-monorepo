@@ -1,5 +1,6 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useFocusEffect } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import {
@@ -219,28 +220,50 @@ export function ViewInMarketButton({
     switchToMarketTabFirst: true,
     from: EEnterWay.WalletTokenDetails,
   });
+  // Button's own press loading ends at once, as it never sees the promise of a
+  // debounced press or of a page footer.
+  const [isOpening, setIsOpening] = useState(false);
+  const pressRef = useRef<{ isCancelled: boolean } | undefined>(undefined);
+  const { networkId, tokenAddress } = target;
+  const cancelPress = useCallback(() => {
+    if (pressRef.current) pressRef.current.isCancelled = true;
+  }, []);
+  // Leaving the page or changing the token drops a press that still waits.
+  useFocusEffect(useCallback(() => cancelPress, [cancelPress]));
+  useEffect(() => cancelPress, [cancelPress, networkId, tokenAddress]);
   const handlePress = useCallback(async () => {
-    const tappedAt = Date.now();
-    const marketAssetId = isAssetPending ? await waitForAssetId() : assetId;
-    if (platformEnv.isNativeIOS) {
-      // Dismissing a modal while the tab changes can orphan native screen
-      // stacks on iOS and freeze navigation, so finish one before the other.
-      resetAboveMainRoute();
-      await timerUtils.wait(IOS_MODAL_DISMISS_WAIT_MS);
-    } else {
-      popStack();
+    if (pressRef.current) return;
+    const press = { isCancelled: false };
+    pressRef.current = press;
+    setIsOpening(true);
+    try {
+      const tappedAt = Date.now();
+      const marketAssetId = isAssetPending ? await waitForAssetId() : assetId;
+      // Checked before the dismissal below, which also takes the focus away.
+      if (press.isCancelled) return;
+      if (platformEnv.isNativeIOS) {
+        // Dismissing a modal while the tab changes can orphan native screen
+        // stacks on iOS and freeze navigation, so finish one before the other.
+        resetAboveMainRoute();
+        await timerUtils.wait(IOS_MODAL_DISMISS_WAIT_MS);
+      } else {
+        popStack();
+      }
+      await toMarketDetailPage(
+        {
+          ...target,
+          ...(stockId ? { stockId } : undefined),
+          ...(marketAssetId
+            ? // CoinGecko symbols are lowercase, and the page shows this one first.
+              { assetId: marketAssetId, symbol: target.symbol.toUpperCase() }
+            : undefined),
+        },
+        { tappedAt },
+      );
+    } finally {
+      pressRef.current = undefined;
+      setIsOpening(false);
     }
-    await toMarketDetailPage(
-      {
-        ...target,
-        ...(stockId ? { stockId } : undefined),
-        ...(marketAssetId
-          ? // CoinGecko symbols are lowercase, and the page shows this one first.
-            { assetId: marketAssetId, symbol: target.symbol.toUpperCase() }
-          : undefined),
-      },
-      { tappedAt },
-    );
   }, [
     assetId,
     isAssetPending,
@@ -265,7 +288,7 @@ export function ViewInMarketButton({
           variant: 'secondary',
           disabled: !isAvailable,
           opacity: isAvailable ? 1 : 0,
-          onPressLoadingEnabled: true,
+          loading: isOpening,
         }}
       />
     ) : null;
@@ -287,7 +310,7 @@ export function ViewInMarketButton({
         variant="tertiary"
         iconAfter="OpenOutline"
         onPress={handlePress}
-        onPressLoadingEnabled
+        loading={isOpening}
       >
         {label}
       </Button>
