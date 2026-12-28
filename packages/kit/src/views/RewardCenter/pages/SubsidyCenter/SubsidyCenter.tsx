@@ -7,6 +7,7 @@ import { useIntl } from 'react-intl';
 import {
   Page,
   SizableText,
+  Stack,
   YStack,
   useInModalDialog,
   useMedia,
@@ -34,7 +35,12 @@ import {
   useSubsidySignIn,
 } from './subsidyCenterHooks';
 import { SubsidyFAQ } from './SubsidyFAQ';
-import { DesktopGuestLayout, GuestSignInCard } from './SubsidyGuest';
+import {
+  DesktopGuestGuideButton,
+  DesktopGuestLayout,
+  GuestSignInCard,
+  SignInButton,
+} from './SubsidyGuest';
 import {
   SubsidyRecentRecords,
   SubsidyRecordsPaged,
@@ -59,6 +65,12 @@ import {
 
 import type { ISubsidyPanel } from './DesktopSubsidyLayout';
 import type { RouteProp } from '@react-navigation/core';
+
+const guestScrollProps = { contentContainerStyle: { flexGrow: 1 } };
+
+function renderGuestGuide() {
+  return <DesktopGuestGuideButton />;
+}
 
 function SubsidyCenter() {
   const intl = useIntl();
@@ -212,14 +224,8 @@ function SubsidyCenter() {
     if (desktopGuest) {
       return (
         <DesktopGuestLayout
-          benefitsTitle={benefitsTitle}
-          benefitCards={
-            <>
-              {tronCard}
-              {multichainCard}
-            </>
-          }
-          onSignIn={showLogin}
+          tronCard={tronCard}
+          multichainCard={multichainCard}
         />
       );
     }
@@ -313,11 +319,15 @@ function SubsidyCenter() {
       backgroundColor={pageBackgroundColor}
       onMounted={handlePageMounted}
       safeAreaEnabled={wide}
+      scrollEnabled={desktopGuest}
+      scrollProps={desktopGuest ? guestScrollProps : undefined}
     >
       <Page.Header
         headerContainerBackgroundColor={headerBackgroundColor}
         headerStyle={headerStyle}
         title={intl.formatMessage({ id: ETranslations.subsidy_center__title })}
+        headerTitle={undefined}
+        headerRight={desktopGuest ? renderGuestGuide : undefined}
       />
       <Page.Body>
         {wide ? (
@@ -352,6 +362,13 @@ function SubsidyCenter() {
           />
         )}
       </Page.Body>
+      {desktopGuest ? (
+        <Page.Footer>
+          <Stack px="$5" pt="$2" pb="$5">
+            <SignInButton onSignIn={showLogin} />
+          </Stack>
+        </Page.Footer>
+      ) : null}
     </Page>
   );
 }

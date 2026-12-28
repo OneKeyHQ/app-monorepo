@@ -653,13 +653,17 @@ const ClosePositionForm = memo(
             formData.amount || (formData.percentage > 0 ? calculatedAmount : '')
           }
           onChange={handleAmountChange}
-          keypadShortcuts={getSizeKeypadShortcuts({
-            intl,
-            maxAmount: positionSize,
-            decimals: tokenInfo?.universe?.szDecimals,
-            onAmountChange: handleAmountChange,
-            onPercent: handlePercentageChange,
-          })}
+          keypadShortcuts={
+            tradingUiMode === 'simple'
+              ? undefined
+              : getSizeKeypadShortcuts({
+                  intl,
+                  maxAmount: positionSize,
+                  decimals: tokenInfo?.universe?.szDecimals,
+                  onAmountChange: handleAmountChange,
+                  onPercent: handlePercentageChange,
+                })
+          }
           suffix={tokenDisplayName}
           validator={(value: string) => {
             const processedValue = value.replace(/。/g, '.');
