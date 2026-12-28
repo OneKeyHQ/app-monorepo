@@ -21,6 +21,13 @@ const params = {
   intervalMs: 1,
   timeoutMs: 200,
 };
+const order = {
+  orderId,
+  networkId: params.networkId,
+  provider: params.provider,
+  action: 'unstake',
+  status: 'success',
+};
 
 const mockGetAccount = jest.fn(async () => ({ address: accountAddress }));
 jest.mock('../vaults/factory', () => ({
@@ -67,13 +74,14 @@ afterAll(() => {
 });
 
 describe('ServiceStaking.requestServerExecutedClaim', () => {
-  it('returns the accepted order and keeps polling options off the wire', async () => {
-    const { service, post } = createHarness();
+  it('waits for the accepted order and keeps polling options off the wire', async () => {
+    const { service, post, get } = createHarness();
     post.mockResolvedValueOnce({ data: { code: 0, data: accepted } });
+    get.mockResolvedValueOnce({ data: { code: 0, data: order } });
 
     await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
-      status: 'accepted',
-      orderId,
+      status: 'success',
+      order,
     });
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith('/earn/v2/claim', {
@@ -88,7 +96,8 @@ describe('ServiceStaking.requestServerExecutedClaim', () => {
   });
 
   it('retries only while the server has no claimable amount', async () => {
-    const { service, post } = createHarness();
+    const { service, post, get } = createHarness();
+    get.mockResolvedValueOnce({ data: { code: 0, data: order } });
     post
       .mockRejectedValueOnce(serverError(70_813))
       .mockRejectedValueOnce(
@@ -97,8 +106,8 @@ describe('ServiceStaking.requestServerExecutedClaim', () => {
       .mockResolvedValueOnce({ data: { code: 0, data: accepted } });
 
     await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
-      status: 'accepted',
-      orderId,
+      status: 'success',
+      order,
     });
     expect(post).toHaveBeenCalledTimes(3);
   });
@@ -117,11 +126,17 @@ describe('ServiceStaking.requestServerExecutedClaim', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks duplicate submissions only while the matching request is active', async () => {
-    const { service, post } = createHarness();
+  it('guards the same conversion through submission and polling, then releases it for retry', async () => {
+    const { service, post, get } = createHarness();
     const pending = Promise.withResolvers<{
       data: { data: typeof accepted };
     }>();
+    const polling = Promise.withResolvers<void>();
+    const detail = Promise.withResolvers<{ data: { data: typeof order } }>();
+    get.mockImplementationOnce(() => {
+      polling.resolve();
+      return detail.promise;
+    });
     post
       .mockReturnValueOnce(pending.promise)
       .mockRejectedValueOnce(serverError(70_903))
@@ -129,31 +144,50 @@ describe('ServiceStaking.requestServerExecutedClaim', () => {
     const first = service.requestServerExecutedClaim(params);
     const duplicate = service.requestServerExecutedClaim(params);
     pending.resolve({ data: { data: accepted } });
-    await expect(first).resolves.toEqual({ status: 'accepted', orderId });
     await expect(duplicate).resolves.toEqual({ status: 'unconfirmed' });
+    await polling.promise;
+    await expect(
+      service.requestServerExecutedClaim({
+        ...params,
+        provider: 'Unitas',
+      }),
+    ).resolves.toEqual({ status: 'unconfirmed' });
     expect(post).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    // An imported copy of the same address submits the same conversion.
+    await expect(
+      service.requestServerExecutedClaim({
+        ...params,
+        accountId: 'hd-2--evm--56',
+      }),
+    ).resolves.toEqual({ status: 'unconfirmed' });
+    const otherAddress = '0x2222222222222222222222222222222222222222';
+    mockGetAccount.mockResolvedValueOnce({ address: otherAddress });
+    await expect(
+      service.requestServerExecutedClaim({
+        ...params,
+        accountId: 'hd-3--evm--56',
+        expectedAccountAddress: otherAddress,
+      }),
+    ).resolves.toMatchObject({ status: 'rejected' });
+    detail.resolve({ data: { data: { ...order, status: 'failed' } } });
+    await expect(first).resolves.toMatchObject({ status: 'failed' });
     await expect(
       service.requestServerExecutedClaim(params),
     ).resolves.toMatchObject({ status: 'rejected' });
-    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenCalledTimes(3);
   });
 
   it('ignores unscoped and stale results before settling the original order', async () => {
     const { service, get } = createHarness();
-    const { networkId, accountId, provider, expectedAccountAddress } = params;
-    const order = {
-      orderId,
-      networkId,
-      provider,
-      status: 'failed',
-      action: 'unstake',
-    };
+    const { networkId, accountId, expectedAccountAddress } = params;
+    const failed = { ...order, status: 'failed' };
     for (const data of [
       { status: 'failed' },
-      { ...order, orderId: 'another-order' },
-      { ...order, networkId: 'evm--1' },
-      { ...order, provider: 'other' },
-      { ...order, status: 'success' },
+      { ...failed, orderId: 'another-order' },
+      { ...failed, networkId: 'evm--1' },
+      { ...failed, provider: 'other' },
+      order,
     ]) {
       get.mockResolvedValueOnce({ data: { code: 0, data } });
     }

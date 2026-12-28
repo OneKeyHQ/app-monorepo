@@ -26,6 +26,7 @@ type IAttemptResult =
   | { kind: 'failed'; message?: string }
   | { kind: 'unconfirmed' }
   | { kind: 'timeout' }
+  | { kind: 'accountChanged' }
   | { kind: 'dismissed' };
 
 export type IClaimConversionOutcome = IAttemptResult['kind'];
@@ -74,31 +75,23 @@ async function runAttempt({
   const wait = async (): Promise<IAttemptResult> => {
     // Right after a claim the server has nothing to convert until the claim
     // is mined; the request retries until then.
-    const accepted =
+    const settled =
       await backgroundApiProxy.serviceStaking.requestServerExecutedClaim(
         request,
       );
-    if (accepted.status === 'rejected') {
-      return { kind: 'failed', message: accepted.message };
+    if (settled.status === 'rejected') {
+      return { kind: 'failed', message: settled.message };
     }
-    if (accepted.status !== 'accepted') {
+    if (settled.status === 'unconfirmed') {
       return { kind: 'unconfirmed' };
     }
-    const settled =
-      await backgroundApiProxy.serviceStaking.waitForServerExecutedOrder({
-        networkId: request.networkId,
-        accountId: request.accountId,
-        expectedAccountAddress: request.expectedAccountAddress,
-        orderId: accepted.orderId,
-        refreshScope: { provider: request.provider, vault: request.vault },
-      });
     if (settled.status === 'success') {
       return { kind: 'success', amount: settled.order?.amount };
     }
     if (settled.status === 'failed') {
       return { kind: 'failed', message: settled.order?.errorMessage };
     }
-    if (settled.status === 'accountChanged') return { kind: 'dismissed' };
+    if (settled.status === 'accountChanged') return { kind: 'accountChanged' };
     // Only a confirmed in-flight order warrants the background progress copy.
     return settled.order?.status === 'created' ||
       settled.order?.status === 'pending'
@@ -170,6 +163,7 @@ export async function runClaimConversion({
     if (result.kind === 'dismissed' || !isCurrent()) {
       return 'dismissed';
     }
+    if (result.kind === 'accountChanged') return result.kind;
     if (result.kind === 'success') {
       await showResult({
         icon: 'CheckRadioSolid',

@@ -25,7 +25,6 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   default: {
     serviceStaking: {
       requestServerExecutedClaim: jest.fn(),
-      waitForServerExecutedOrder: jest.fn(),
     },
   },
 }));
@@ -36,17 +35,8 @@ it.each(['success', 'failed'] as const)(
     jest.clearAllMocks();
     const show = jest.mocked(Dialog.show);
     const service = jest.mocked(backgroundApiProxy.serviceStaking);
-    let settle!: (result: IEarnServerOrderWaitResult) => void;
-    const waiting = new Promise<IEarnServerOrderWaitResult>((resolve) => {
-      settle = resolve;
-    });
-    service.requestServerExecutedClaim.mockResolvedValue({
-      status: 'accepted',
-      orderId: 'order-a',
-    });
-    const waitForOrder = jest
-      .spyOn(service, 'waitForServerExecutedOrder')
-      .mockReturnValue(waiting);
+    const waiting = Promise.withResolvers<IEarnServerOrderWaitResult>();
+    service.requestServerExecutedClaim.mockReturnValue(waiting.promise);
     const close = jest.fn();
     show.mockReturnValue({
       close,
@@ -82,15 +72,11 @@ it.each(['success', 'failed'] as const)(
     expect(container.textContent).toBe('');
     await progress.onClose?.();
     await expect(outcome).resolves.toBe('dismissed');
-    expect(waitForOrder).toHaveBeenCalledWith({
-      accountId: 'account-a',
-      expectedAccountAddress: '0xaccount',
-      networkId: 'evm--56',
-      orderId: 'order-a',
-      refreshScope: { provider: 'unitas', vault: 'vault-a' },
-    });
-    settle({ status });
-    await waiting;
+    expect(service.requestServerExecutedClaim.mock.calls).toEqual([
+      [params.request],
+    ]);
+    waiting.resolve({ status });
+    await waiting.promise;
     await Promise.resolve();
     expect(show).toHaveBeenCalledTimes(1);
     expect(close).not.toHaveBeenCalled();

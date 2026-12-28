@@ -18,7 +18,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
-import type { ISelectItem } from '@onekeyhq/components';
+import type { ISelectItem, ITooltipRef } from '@onekeyhq/components';
 import { preloadImages } from '@onekeyhq/components/src/primitives/Image/preload';
 import { s } from '@onekeyhq/components/src/utils/scale';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -370,8 +370,10 @@ function PairIcons({ pair }: { pair: IEarnDesktopLoanPair }) {
 function MarketLogo({
   market,
   isHovered = false,
+  tooltipRef,
 }: {
   market: IBorrowMarketItem;
+  tooltipRef?: React.RefObject<ITooltipRef>;
   // The row under it: the ring around the network follows its color
   isHovered?: boolean;
 }) {
@@ -389,6 +391,8 @@ function MarketLogo({
     <EarnDesktopSurfaceProvider value={isHovered ? '$gray3' : '$bgApp'}>
       {market.network?.name ? (
         <Tooltip
+          ref={tooltipRef}
+          dismissOnBackPress={!!tooltipRef}
           placement="top"
           renderContent={market.network.name}
           renderTrigger={logo}
@@ -425,6 +429,13 @@ function BasicPairRow({
   const reduceMotion = useReducedMotion();
   const [isHovered, setIsHovered] = useState(false);
   const { collateral, borrow, market } = pair;
+  const networkHint = useRef<ITooltipRef>({
+    openTooltip: () => Promise.resolve(),
+    closeTooltip: () => Promise.resolve(),
+  });
+  // The row is the single keyboard stop. Keep pointer hover on the logo.
+  const showNetworkHint =
+    isWide && platformEnv.isRuntimeBrowser && market.network?.name;
   const onPress = () => onOpenPair(pair);
   const narrowChevron = hidesChevron ? null : (
     <Icon
@@ -449,6 +460,21 @@ function BasicPairRow({
       onHoverOut={() => setIsHovered(false)}
       {...(reduceMotion ? undefined : HOVER_MOTION)}
       {...buildKeyboardPressProps(onPress)}
+      {...(showNetworkHint
+        ? {
+            onFocus: (event) => {
+              if (
+                event.target === event.currentTarget &&
+                document.activeElement?.matches(':focus-visible')
+              ) {
+                void networkHint.current.openTooltip();
+              }
+            },
+            onBlur: () => {
+              void networkHint.current?.closeTooltip();
+            },
+          }
+        : undefined)}
     >
       {isWide ? (
         <>
@@ -465,7 +491,11 @@ function BasicPairRow({
             </SizableText>
           </XStack>
           <XStack {...COLUMNS.market} ai="center" gap="$3">
-            <MarketLogo market={market} isHovered={isHovered} />
+            <MarketLogo
+              market={market}
+              isHovered={isHovered}
+              tooltipRef={networkHint}
+            />
             <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
               {pair.marketLabel}
             </SizableText>

@@ -433,11 +433,16 @@ export type IEarnServerClaimRequest = IStakeClaimBaseParams & {
  * conversion may already have executed even though we have no order to poll.
  * Only a confirmed rejection allows another attempt.
  */
-export type IEarnServerClaimRequestResult =
+export type IEarnServerClaimSubmission =
   | { status: 'accepted'; orderId: string }
   | { status: 'unconfirmed' }
   | { status: 'timeout' }
   | { status: 'rejected'; message?: string };
+
+// An accepted conversion stays in the background until the order wait ends.
+export type IEarnServerClaimRequestResult =
+  | Exclude<IEarnServerClaimSubmission, { status: 'accepted' | 'timeout' }>
+  | IEarnServerOrderWaitResult;
 
 // Babylon
 export type IStakeTxBtcBabylon = {

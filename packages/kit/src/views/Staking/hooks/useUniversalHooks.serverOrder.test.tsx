@@ -63,6 +63,7 @@ const mockBuildInternal = jest.fn<Promise<unknown>, unknown[]>();
 const mockRiskAccepted = jest.fn(async () => true);
 const mockToastMessage = jest.fn<void, [unknown]>();
 const mockToastError = jest.fn<void, [unknown]>();
+const mockProgressDialog = jest.fn<void, [() => void]>();
 
 jest.mock('@onekeyhq/components', () => ({
   Dialog: {
@@ -74,7 +75,8 @@ jest.mock('@onekeyhq/components', () => ({
       onClose: () => void;
     }) => {
       // Acknowledge result notices. Leave the progress dialog open until settlement.
-      if (showFooter !== false) onClose();
+      if (showFooter === false) mockProgressDialog(onClose);
+      else onClose();
       return { close: onClose };
     },
   },
@@ -155,7 +157,7 @@ const expectedTracking = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockAssertApproval.mockResolvedValue(undefined);
-  mockConversion.mockResolvedValue({ status: 'accepted', orderId: 'order-a' });
+  mockConversion.mockResolvedValue({ status: 'timeout' });
   mockAccountAddress.mockResolvedValue('0xaccount');
   mockWaitForOrder.mockResolvedValue({ status: 'timeout' });
   mockShowOrder.mockResolvedValue({ status: 'success' });
@@ -422,11 +424,22 @@ const directConversion = {
   claimFollowUp: { identity: 'convert' },
 };
 
-it.each(['a lost reply', 'an unknown order'] as const)(
+it.each(['a lost reply', 'an unknown order', 'a pending order'] as const)(
   'keeps a direct conversion unconfirmed after acknowledging %s',
   async (reason) => {
     if (reason === 'a lost reply') {
       mockConversion.mockResolvedValueOnce({ status: 'unconfirmed' });
+    } else if (reason === 'a pending order') {
+      mockConversion.mockResolvedValueOnce({
+        status: 'timeout',
+        order: {
+          orderId: 'order-a',
+          networkId: account.networkId,
+          provider: stake.provider,
+          action: 'unstake',
+          status: 'pending',
+        },
+      });
     }
     const onSuccess = jest.fn();
     const onFail = jest.fn();
@@ -443,11 +456,80 @@ it.each(['a lost reply', 'an unknown order'] as const)(
     expect(onFail).not.toHaveBeenCalled();
     expect(onConversionUnconfirmed).toHaveBeenCalledTimes(1);
     expect(mockConversion).toHaveBeenCalledTimes(1);
-    expect(mockWaitForOrder).toHaveBeenCalledTimes(
-      reason === 'a lost reply' ? 0 : 1,
-    );
+    expect(mockWaitForOrder).not.toHaveBeenCalled();
   },
 );
+
+it('keeps a dismissed direct conversion unconfirmed even if a rejection arrives later', async () => {
+  const pending = deferred<IEarnServerClaimRequestResult>();
+  mockConversion.mockReturnValueOnce(pending.promise);
+  const onConversionUnconfirmed = jest.fn();
+  const onSuccess = jest.fn();
+  const { result } = renderHook(() => useUniversalClaim(account));
+  const operation = result.current({
+    ...directConversion,
+    onSuccess,
+    onConversionUnconfirmed,
+  });
+  await waitFor(() => expect(mockConversion).toHaveBeenCalledTimes(1));
+  mockProgressDialog.mock.calls[0][0]();
+  await expect(operation).resolves.toBe(false);
+  pending.resolve({ status: 'rejected' });
+  await pending.promise;
+  expect(onSuccess).not.toHaveBeenCalled();
+  expect(onConversionUnconfirmed).toHaveBeenCalledTimes(1);
+});
+
+it.each(['success', 'timeout'] as const)(
+  'ignores %s when the address changes before the result is acknowledged',
+  async (status) => {
+    mockConversion.mockImplementationOnce(async () => {
+      mockAccountAddress.mockResolvedValue('0xreplacement');
+      return { status };
+    });
+    const onConversionUnconfirmed = jest.fn();
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalClaim(account));
+    await expect(
+      result.current({
+        ...directConversion,
+        onSuccess,
+        onConversionUnconfirmed,
+      }),
+    ).resolves.toBe(false);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onConversionUnconfirmed).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps the submitted option disabled if address verification fails after a lost reply', async () => {
+  mockConversion.mockImplementationOnce(async () => {
+    mockAccountAddress.mockRejectedValueOnce(
+      new OneKeyLocalError('Account unavailable'),
+    );
+    return { status: 'unconfirmed' };
+  });
+  const onConversionUnconfirmed = jest.fn();
+  const onSuccess = jest.fn();
+  const { result } = renderHook(() => useUniversalClaim(account));
+  await expect(
+    result.current({ ...directConversion, onSuccess, onConversionUnconfirmed }),
+  ).resolves.toBe(false);
+  expect(onSuccess).not.toHaveBeenCalled();
+  expect(onConversionUnconfirmed).toHaveBeenCalledTimes(1);
+});
+
+it('does not touch the replacement address when the background detects an account change', async () => {
+  mockConversion.mockResolvedValueOnce({ status: 'accountChanged' });
+  const onConversionUnconfirmed = jest.fn();
+  const onSuccess = jest.fn();
+  const { result } = renderHook(() => useUniversalClaim(account));
+  await expect(
+    result.current({ ...directConversion, onSuccess, onConversionUnconfirmed }),
+  ).resolves.toBe(false);
+  expect(onSuccess).not.toHaveBeenCalled();
+  expect(onConversionUnconfirmed).not.toHaveBeenCalled();
+});
 
 it('ignores an unconfirmed conversion from the previous account', async () => {
   const pending = deferred<IEarnServerClaimRequestResult>();
@@ -472,7 +554,7 @@ it('ignores an unconfirmed conversion from the previous account', async () => {
 });
 
 it('runs a direct conversion without building a claim transaction', async () => {
-  mockWaitForOrder.mockResolvedValueOnce({ status: 'success' });
+  mockConversion.mockResolvedValueOnce({ status: 'success' });
   const onSuccess = jest.fn();
   const { result } = renderHook(() => useUniversalClaim(account));
   await act(async () => {
@@ -580,11 +662,10 @@ it('asks to try a Unitas claim again later when its approval has not landed', as
   }
 });
 
-it.each(['accepted', 'unconfirmed'] as const)(
+it.each(['success', 'unconfirmed'] as const)(
   'records a broadcast claim and refreshes after an %s conversion',
   async (status) => {
     const onConversionUnconfirmed = jest.fn();
-    mockWaitForOrder.mockResolvedValueOnce({ status: 'success' });
     const events: string[] = [];
     mockBuildClaim.mockResolvedValue({
       tx: { exitBroadcasted: true, validators: [] },
@@ -596,9 +677,7 @@ it.each(['accepted', 'unconfirmed'] as const)(
     });
     mockConversion.mockImplementationOnce(async () => {
       events.push('convert');
-      return status === 'accepted'
-        ? { status, orderId: 'order-a' }
-        : { status };
+      return { status };
     });
     const onSuccess = jest.fn(() => {
       events.push('refresh');

@@ -20,6 +20,10 @@ import {
   positionsScopeKey,
 } from '../../EarnPositions/mobile/earnPortfolioPositions.utils';
 import { buildHoldingView } from '../../EarnPositions/mobile/earnPositionModel';
+import {
+  captureEarlierPortfolioReads,
+  carryPortfolioReads,
+} from '../../EarnPositions/mobile/useEarnPortfolioPositions';
 
 import type { IEarnHoldingIdentity } from '../../EarnPositions/mobile/earnPortfolioPositions.utils';
 
@@ -67,10 +71,6 @@ export function useDetailHoldingPosition({
   const [cache, setCache] = useEarnPortfolioPositionsAtom();
   const bucket = earnAccountKey ? cache[earnAccountKey] : undefined;
   const current = bucket?.accountScope === accountScope ? bucket : undefined;
-  const latest = useRef(current);
-  useLayoutEffect(() => {
-    latest.current = current;
-  }, [current]);
   const [fresh, setFresh] = useState<
     | {
         accountScope: string;
@@ -93,25 +93,43 @@ export function useDetailHoldingPosition({
     earnAccount?.networkId === networkId
       ? positionsScopeKey({ networkId, provider, accountAddress, publicKey })
       : undefined;
-  // The account or the page can change while a read is in flight, and two
-  // reads of one scope can overlap: only the latest read may land.
-  const scopeKeyRef = useRef(scopeKey);
-  scopeKeyRef.current = scopeKey;
-  const readIdRef = useRef(0);
+  // Keep the committed scope and its read sequence together. A portfolio
+  // update can replace the bucket without invalidating unrelated reads.
+  const read = useRef({ scopeKey, bucket: current, cache, sequence: 0 });
+  useLayoutEffect(() => {
+    read.current.bucket = current;
+    read.current.cache = cache;
+    // Retire an overridden detail permanently, even if the list later
+    // restores an older snapshot (for example, on a failed refresh).
+    if (shared && fresh && current?.scopes[fresh.scopeKey] !== fresh.prior) {
+      setFresh(undefined);
+    }
+  }, [cache, current, fresh, shared]);
+  useLayoutEffect(() => {
+    const active = read.current;
+    active.scopeKey = scopeKey;
+    return () => {
+      active.scopeKey = undefined;
+      active.sequence += 1;
+    };
+  }, [scopeKey]);
 
   const refresh = useCallback(async () => {
     if (
       !scopeKey ||
       !accountId ||
       !accountAddress ||
-      scopeKeyRef.current !== scopeKey ||
+      read.current.scopeKey !== scopeKey ||
       accountScopeRef.current.generation !== accountGeneration
     ) {
       return;
     }
-    readIdRef.current += 1;
-    const readId = readIdRef.current;
-    const prior = latest.current?.scopes[scopeKey];
+    read.current.sequence += 1;
+    const readId = read.current.sequence;
+    const prior = read.current.bucket?.scopes[scopeKey];
+    const retireEarlierReads = shared
+      ? captureEarlierPortfolioReads(read.current.cache, accountScope, scopeKey)
+      : undefined;
     try {
       const response =
         await backgroundApiProxy.serviceStaking.getPortfolioPositions({
@@ -123,42 +141,41 @@ export function useDetailHoldingPosition({
         });
       if (
         accountScopeRef.current.generation !== accountGeneration ||
-        scopeKeyRef.current !== scopeKey ||
-        readId !== readIdRef.current ||
-        (shared && latest.current?.scopes[scopeKey] !== prior)
+        readId !== read.current.sequence ||
+        (shared && read.current.bucket?.scopes[scopeKey] !== prior)
       ) {
         return;
       }
-      // Use the shared bucket as the single source once Portfolio owns
-      // this scope. A direct detail entry can still load a scope of its own.
-      const publishToPortfolio =
-        shared &&
-        prior &&
-        !response.errors.length &&
-        latest.current?.requestedScopes?.some(({ key }) => key === scopeKey);
-      setFresh(
-        publishToPortfolio
-          ? undefined
-          : { accountScope, accountGeneration, scopeKey, response, prior },
-      );
-      if (shared && !publishToPortfolio) return;
+      // Portfolio can mark the scope failed in the same batch. Keep the
+      // detail until a shared update has actually superseded its snapshot.
+      setFresh({ accountScope, accountGeneration, scopeKey, response, prior });
+      if (shared && response.errors.length) return;
       if (earnAccountKey) {
         setCache((prev) => {
           if (accountScopeRef.current.generation !== accountGeneration)
             return prev;
           const cached = prev[earnAccountKey];
-          // A detail can update one existing position. It cannot discover
-          // scopes, remove a failure, or replace a more recent portfolio read.
-          if (
-            shared &&
-            (cached?.accountScope !== accountScope ||
-              cached.scopes[scopeKey] !== prior ||
-              !cached.requestedScopes?.some(({ key }) => key === scopeKey))
-          )
-            return prev;
           const existing =
             cached?.accountScope === accountScope ? cached : undefined;
-          return {
+          if (shared) {
+            if (!existing || existing.scopes[scopeKey] !== prior) return prev;
+            // A successful detail also supersedes an older retry. Leave the
+            // failure marker and read-only rows for Portfolio's next retry.
+            if (
+              existing.failures?.discovery ||
+              existing.failures?.scopes.includes(scopeKey)
+            ) {
+              retireEarlierReads?.();
+              return prev;
+            }
+            if (
+              !prior ||
+              !existing.requestedScopes?.some(({ key }) => key === scopeKey)
+            )
+              return prev;
+            retireEarlierReads?.();
+          }
+          const next = {
             ...prev,
             [earnAccountKey]: {
               ...existing,
@@ -169,6 +186,7 @@ export function useDetailHoldingPosition({
               },
             },
           };
+          return shared ? carryPortfolioReads(prev, next) : next;
         });
       }
     } catch {
@@ -197,8 +215,7 @@ export function useDetailHoldingPosition({
     // this scope's cache does, so an address the wallet moved away from (a
     // derive path change) never fills in for the one the page is on.
     const scopes = current?.scopes ?? {};
-    let responses: IEarnPortfolioPositionsResponse[];
-    if (
+    const local =
       fresh &&
       fresh.accountScope === accountScope &&
       fresh.accountGeneration === accountGeneration &&
@@ -206,18 +223,23 @@ export function useDetailHoldingPosition({
       // A newer shared response (including an empty withdrawal result)
       // takes precedence over this page's last successful read.
       (!shared || scopes[fresh.scopeKey] === fresh.prior)
-    ) {
-      responses = [fresh.response];
-    } else if (scopeKey) {
-      responses = scopes[scopeKey] ? [scopes[scopeKey]] : [];
-    } else {
-      responses = Object.values(scopes);
-    }
-    const sources = holdingPositionsOf(responses, identity);
-    const retained =
-      shared && current
-        ? getReadOnlyPortfolioPositions(scopes, current.failures)
+        ? fresh
         : undefined;
+    let selected = scopes;
+    if (local) {
+      selected = { [local.scopeKey]: local.response };
+    } else if (scopeKey) {
+      if (!scopes[scopeKey]) return undefined;
+      selected = { [scopeKey]: scopes[scopeKey] };
+    }
+    const sources = holdingPositionsOf(Object.values(selected), identity);
+    // The detail's own vault errors still apply to its fresh response.
+    const retained = shared
+      ? getReadOnlyPortfolioPositions(
+          selected,
+          local ? undefined : current?.failures,
+        )
+      : undefined;
     return buildHoldingView({
       sources: retained?.size
         ? sources.filter((position) => !retained.has(position))

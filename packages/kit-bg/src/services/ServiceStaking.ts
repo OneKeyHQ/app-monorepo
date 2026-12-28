@@ -129,6 +129,7 @@ import type {
   IEarnRewardsPortfolioStage,
   IEarnServerClaimRequest,
   IEarnServerClaimRequestResult,
+  IEarnServerClaimSubmission,
   IEarnServerOrderDetail,
   IEarnServerOrderWaitResult,
   IEarnSponsorAction,
@@ -4353,7 +4354,7 @@ class ServiceStaking extends ServiceBase {
 
   /**
    * Asks the server to run a claim step itself (OK-61790, Unitas: converting
-   * the claimed USDu back to USDT) and returns the order to poll. It is called
+   * the claimed USDu back to USDT) and waits for the order. It is called
    * right after the claim transaction is broadcast, and until that transaction
    * is mined the server has nothing to convert and answers "no claimable
    * amount". Only that response permits another POST while we wait. Losing
@@ -4368,10 +4369,12 @@ class ServiceStaking extends ServiceBase {
     intervalMs?: number;
     timeoutMs?: number;
   }): Promise<IEarnServerClaimRequestResult> {
-    // Closing the dialog leaves the 70813 wait alive. A second entry must
+    // Closing the dialog leaves submission and polling alive. A second entry must
     // neither submit in parallel nor inherit another attempt's success.
+    // Two local wallet IDs can point at the same on-chain account.
+    const { accountId, ...request } = params;
     const key = stringUtils.stableStringify({
-      ...params,
+      ...request,
       provider: params.provider.toLowerCase(),
       vault: normalizeEarnAddress(params.networkId, params.vault),
       expectedAccountAddress: normalizeEarnAddress(
@@ -4382,7 +4385,21 @@ class ServiceStaking extends ServiceBase {
     if (this.activeClaimConversions.has(key)) return { status: 'unconfirmed' };
     this.activeClaimConversions.add(key);
     try {
-      return await this.submitClaimConversion(params, intervalMs, timeoutMs);
+      const submission = await this.submitClaimConversion(
+        params,
+        intervalMs,
+        timeoutMs,
+      );
+      if (submission.status !== 'accepted') return submission;
+      // Keep the same submission guard through polling, even if the UI
+      // closes. A polling failure must never retry the POST.
+      return await this.waitForServerExecutedOrder({
+        networkId: params.networkId,
+        accountId,
+        expectedAccountAddress: params.expectedAccountAddress,
+        orderId: submission.orderId,
+        refreshScope: { provider: params.provider, vault: params.vault },
+      });
     } finally {
       this.activeClaimConversions.delete(key);
     }
@@ -4392,7 +4409,7 @@ class ServiceStaking extends ServiceBase {
     params: IEarnServerClaimRequest,
     intervalMs: number,
     timeoutMs: number,
-  ): Promise<IEarnServerClaimRequestResult> {
+  ): Promise<IEarnServerClaimSubmission> {
     const deadline = Date.now() + timeoutMs;
     do {
       try {

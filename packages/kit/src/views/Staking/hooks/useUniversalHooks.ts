@@ -4028,13 +4028,8 @@ export function useUniversalClaim({
         };
         if (!isCurrent()) return false;
         if (claimFollowUp && claimFollowUp.identity === identity) {
-          if (
-            !(await isTaskAccountCurrent({
-              accountId,
-              networkId,
-              accountAddress,
-            }))
-          )
+          const owner = { accountId, networkId, accountAddress };
+          if (!(await isTaskAccountCurrent(owner)) || !isResultCurrent())
             return false;
           const outcome = await runClaimConversion({
             intl,
@@ -4043,8 +4038,27 @@ export function useUniversalClaim({
             symbol,
             amount: normalizedAmount,
           });
-          if (!isResultCurrent() || outcome === 'failed') return false;
-          if (outcome === 'unconfirmed') {
+          if (
+            outcome === 'failed' ||
+            outcome === 'accountChanged' ||
+            !isResultCurrent()
+          )
+            return false;
+          // An imported account can change address without changing its ID
+          // while a result notice is open.
+          const sameAddress = await isTaskAccountCurrent(owner).catch(
+            (error: unknown) => {
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'verifyConversionOwner', networkId },
+                error,
+              );
+              return undefined;
+            },
+          );
+          if (!isResultCurrent() || sameAddress === false) return false;
+          // Dismissal ends the UI wait only. Keep the current option disabled
+          // until a fresh claim list establishes whether it can be retried.
+          if (!sameAddress || outcome !== 'success') {
             onConversionUnconfirmed?.();
             return false;
           }
