@@ -880,6 +880,61 @@ describe('main thread background runner', () => {
     ).toEqual(['firstAtom', 'secondAtom', 'thirdAtom']);
   });
 
+  it.each([
+    ['delivers', 'its own site', 'https://site.example', 1],
+    ['drops', 'another site', 'https://other.example', 0],
+    ['drops', 'a page that has not sent a message yet', '', 0],
+  ])(
+    '%s an event for one site when the bridge belongs to %s',
+    async (_result, _page, pageOrigin, deliveries) => {
+      const {
+        buildBackgroundThreadBridgeSendKey,
+        serializeBackgroundThreadBridgeSendPayload,
+      } = await import('./rpcProtocol');
+      await import('./setupMainThreadBackgroundRunner');
+      const transport = (
+        globalThis as typeof globalThis & {
+          __onekeyNativeBackgroundThreadTransport?: {
+            syncBridgeConnection: (
+              params: { channel: 'dapp'; bridge: unknown },
+              fallback: () => Promise<unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).__onekeyNativeBackgroundThreadTransport;
+      const requestSync = jest.fn();
+      const connect = (bridge: unknown) => {
+        void transport?.syncBridgeConnection(
+          { channel: 'dapp', bridge },
+          async () => undefined,
+        );
+      };
+      const event = {
+        scope: 'ethereum' as const,
+        data: { method: 'metamask_accountsChanged', params: [] },
+      };
+
+      connect({
+        globalOnMessageEnabled: true,
+        remoteInfo: { origin: pageOrigin },
+        requestSync,
+      });
+      mockInboundMessageHandler?.(
+        buildBackgroundThreadBridgeSendKey('1'),
+        serializeBackgroundThreadBridgeSendPayload({
+          ...event,
+          channel: 'dapp',
+          targetOrigin: 'https://site.example',
+        }),
+      );
+      connect(null);
+
+      expect(requestSync.mock.calls).toEqual(
+        Array.from({ length: deliveries }, () => [event]),
+      );
+    },
+  );
+
   async function createRecoveryHarness(sequence: number) {
     await import('./setupMainThreadBackgroundRunner');
     const { registerImageEmbedBridge } =
