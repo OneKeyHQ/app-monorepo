@@ -155,7 +155,7 @@ const usePerpDeposit = (
 
   const [perpDepositQuoteLoading, setPerpDepositQuoteLoading] = useState(false);
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
-  const quoteRequestIdRef = useRef(0);
+  const quoteRequestIdRef = useRef<symbol | undefined>(undefined);
   // Keep stale callbacks and repeated quote responses from reusing an order.
   // Quotes without an order ID can still be identified by the original object.
   const consumedQuotesRef = useRef(
@@ -323,16 +323,16 @@ const usePerpDeposit = (
   );
 
   const getNextQuoteRequestId = useCallback(() => {
-    quoteRequestIdRef.current += 1;
+    quoteRequestIdRef.current = Symbol('perpsDepositQuote');
     return quoteRequestIdRef.current;
   }, []);
 
-  const isActiveQuoteRequest = useCallback((requestId: number) => {
+  const isActiveQuoteRequest = useCallback((requestId: symbol) => {
     return quoteRequestIdRef.current === requestId;
   }, []);
 
   const resetPerpDepositQuote = useCallback(
-    (requestId?: number) => {
+    (requestId?: symbol) => {
       if (requestId !== undefined && !isActiveQuoteRequest(requestId)) {
         return;
       }
@@ -343,23 +343,22 @@ const usePerpDeposit = (
   );
 
   const invalidateDepositQuote = useCallback(() => {
-    resetPerpDepositQuote(getNextQuoteRequestId());
-  }, [getNextQuoteRequestId, resetPerpDepositQuote]);
+    quoteRequestIdRef.current = undefined;
+    resetPerpDepositQuote();
+  }, [resetPerpDepositQuote]);
 
   const perpDepositQuoteAction = useCallback(async () => {
-    const requestId = getNextQuoteRequestId();
-    const amountBN = new BigNumber(amount ?? '0');
-    if (
-      selectedAction !== 'deposit' ||
-      !token ||
-      isArbitrumUsdcToken ||
-      !checkFromTokenFiatValue ||
-      !hasValidDepositQuoteInput
-    ) {
-      await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
-      resetPerpDepositQuote(requestId);
+    if (!token || !hasValidDepositQuoteInput) {
+      // A successful send already invalidated this form's quote. The
+      // background controller may now belong to another extension window.
+      if (quoteRequestIdRef.current) {
+        invalidateDepositQuote();
+        await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
+      }
       return;
     }
+    const requestId = getNextQuoteRequestId();
+    const amountBN = new BigNumber(amount ?? '0');
     if (shouldWaitForDepositQuoteAccount) {
       await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
       if (isActiveQuoteRequest(requestId)) {
@@ -409,9 +408,7 @@ const usePerpDeposit = (
     amount,
     getNextQuoteRequestId,
     isActiveQuoteRequest,
-    selectedAction,
-    isArbitrumUsdcToken,
-    checkFromTokenFiatValue,
+    invalidateDepositQuote,
     hasValidDepositQuoteInput,
     resetPerpDepositQuote,
     result?.fromUserAddress,

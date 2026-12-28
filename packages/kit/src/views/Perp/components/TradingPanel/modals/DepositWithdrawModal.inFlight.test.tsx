@@ -5,13 +5,20 @@
 // background, the navigation and the look of the page are stand-ins.
 import type { ReactElement, ReactNode } from 'react';
 
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+} from '@testing-library/react';
 
 import type {
   IPerpsDepositSending,
   IPerpsDepositToken,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
+  OneKeyError,
   OneKeyLocalError,
   PasswordPromptDialogCancel,
   UserCancelFromOutside,
@@ -22,6 +29,7 @@ import {
   HYPERLIQUID_DEPOSIT_ADDRESS,
   USDC_TOKEN_INFO,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import { ESwapFetchCancelCause } from '@onekeyhq/shared/types/swap/types';
 
 type ITx = {
   uuid: string;
@@ -138,6 +146,7 @@ const quote = (orderId: string) => ({
   },
 });
 const mockFetchQuote = jest.fn(async () => quote('order-1'));
+const mockCancelQuote = jest.fn<Promise<void>, []>();
 const mockSaveHistory = jest.fn(async () => undefined);
 const sentOrderIds = () =>
   mockSend.mock.calls.map(
@@ -168,7 +177,10 @@ const mockBackground = mockWithFallback(
       getGlobalDeriveTypeOfNetwork: async () => 'default',
       getVaultSettings: async () => ({}),
     }),
-    serviceSwap: mockService({ fetchPerpDepositQuote: mockFetchQuote }),
+    serviceSwap: mockService({
+      fetchPerpDepositQuote: mockFetchQuote,
+      cancelFetchPerpDepositQuote: mockCancelQuote,
+    }),
     serviceWebviewPerp: mockService({
       fetchPerpsDepositTokensFromWalletTokenList: async () => ({ tokens: [] }),
     }),
@@ -362,6 +374,8 @@ jest.mock('./useUsdcWithdrawRouting', () => ({
   }),
 }));
 
+import usePerpDeposit from '../../../hooks/usePerpDeposit';
+
 import MobileDepositWithdrawModal, {
   showDepositWithdrawDialog,
 } from './DepositWithdrawModal';
@@ -397,6 +411,10 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
     if (deposit) fireEvent.click(deposit);
     await settle(0);
   };
+  const enterAmount = async (value: string) => {
+    fireEvent.change(form.getByTestId('amount'), { target: { value } });
+    await settle();
+  };
   return {
     text: () => button()?.textContent,
     amount: () => (form.getByTestId('amount') as HTMLInputElement).value,
@@ -406,11 +424,9 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
       mockIsFocused.mockReturnValue(false);
     },
     press,
+    enterAmount,
     deposit: async () => {
-      fireEvent.change(form.getByTestId('amount'), {
-        target: { value: '100' },
-      });
-      await settle();
+      await enterAmount('100');
       await press();
     },
     close: async () => {
@@ -436,6 +452,7 @@ beforeEach(() => {
   mockAccount.set(ACCOUNT_1);
   mockSending.set([]);
   mockIsFocused.mockReturnValue(true);
+  mockCancelQuote.mockReset().mockResolvedValue(undefined);
   mockPrepareTx.mockReset().mockImplementation(async (params) => ({
     uuid: 'tx',
     encodedTx: { value: '0x1', data: '0x' },
@@ -531,6 +548,96 @@ describe('a deposit through a swap', () => {
     form.openHistory();
     return { form, send };
   }
+
+  it('preserves the pending quote in another window when a deposit succeeds under History', async () => {
+    const { send } = await openHistoryDuringSend();
+    const pending = createDeferred<ReturnType<typeof quote>>();
+    mockFetchQuote.mockImplementationOnce(() => {
+      // ServiceSwap has one controller for the latest request across windows.
+      mockCancelQuote.mockImplementationOnce(async () => {
+        pending.reject(
+          new OneKeyError({
+            message: 'perp deposit quote cancel',
+            data: {
+              cause: ESwapFetchCancelCause.SWAP_PERP_DEPOSIT_QUOTE_CANCEL,
+            },
+          }),
+        );
+      });
+      return pending.promise;
+    });
+    const other = renderHook(() =>
+      usePerpDeposit(
+        '0.05',
+        'deposit',
+        ACCOUNT_2.indexedAccountId,
+        ACCOUNT_2.accountId,
+        ETH,
+        true,
+      ),
+    );
+    await settle();
+    expect(mockFetchQuote).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        receivingAddress: ACCOUNT_2.accountAddress,
+      }),
+    );
+    expect(other.result.current.perpDepositQuoteLoading).toBe(true);
+    mockCancelQuote.mockClear();
+
+    send.resolve({ txid: '0x1' });
+    await settle();
+    pending.resolve(quote('window-b'));
+    await settle();
+    expect(other.result.current).toMatchObject({
+      checkRefreshQuote: false,
+      perpDepositQuote: { orderId: 'window-b' },
+      perpDepositQuoteLoading: false,
+    });
+    expect(mockCancelQuote).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late refresh from before the History reset', async () => {
+    const { form, send } = await openHistoryDuringSend();
+    const late = createDeferred<ReturnType<typeof quote>>();
+    mockFetchQuote.mockReturnValueOnce(late.promise);
+    act(() => useToken({ ...ETH }));
+    await settle();
+    expect(mockFetchQuote).toHaveBeenCalledTimes(2);
+
+    send.resolve({ txid: '0x1' });
+    await settle();
+    mockIsFocused.mockReturnValue(true);
+    expect(form.amount()).toBe('');
+    await form.press();
+    expect(sentOrderIds()).toEqual(['order-1']);
+
+    mockFetchQuote.mockResolvedValueOnce(quote('new-order'));
+    await form.enterAmount('100');
+    late.resolve(quote('late-order'));
+    await settle();
+    await form.press();
+    expect(sentOrderIds()).toEqual(['order-1', 'new-order']);
+  });
+
+  it('still cancels a new request when the user clears the amount after History', async () => {
+    const { form, send } = await openHistoryDuringSend();
+    send.resolve({ txid: '0x1' });
+    await settle();
+    mockIsFocused.mockReturnValue(true);
+    const pending = createDeferred<ReturnType<typeof quote>>();
+    mockFetchQuote.mockReturnValueOnce(pending.promise);
+    await form.enterAmount('100');
+    expect(mockFetchQuote).toHaveBeenCalledTimes(2);
+    mockCancelQuote.mockClear();
+    await form.enterAmount('');
+    expect(mockCancelQuote).toHaveBeenCalledTimes(1);
+    pending.resolve(quote('cancelled-order'));
+    await settle();
+    mockFetchQuote.mockResolvedValueOnce(quote('order-2'));
+    await form.deposit();
+    expect(sentOrderIds()).toEqual(['order-1', 'order-2']);
+  });
 
   it.each([false, true])(
     'requires a new quote after a deposit succeeds under History (native: %s)',
