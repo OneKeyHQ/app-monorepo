@@ -304,8 +304,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const payer = fromAddressInfo.accountInfo?.account;
   const accountId = payer?.id;
   const userAddress = fromAddressInfo.address;
+  // Lock and signing overlays hide the page without ending the TWAP visit.
   const canSelectOrders =
-    visible &&
+    (visible || !!visit) &&
     selectedId === (payer?.indexedAccountId || accountId) &&
     (!selectedEvmDeriveType ||
       selectedEvmDeriveType === fromAddressInfo.deriveType);
@@ -642,19 +643,22 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
   );
 
-  const renderMobileOrders = (type: 'open' | 'history') => (
-    <YStack flexGrow={1} pt="$3">
-      <TwapOrderList
-        type={type}
-        loading={ordersLoading}
-        onRetry={retryTwapOrders}
-        orders={type === 'open' ? openOrders : historyOrders}
-        warningsByOrderId={type === 'open' ? warningsByOrderId : undefined}
-        onOrderPress={handleOpenOrderDetail}
-      />
-    </YStack>
-  );
   const hideMobileLists = !pane && hasPositiveAmount;
+  const renderMobileOrders = (type: 'open' | 'history') => {
+    if (hideMobileLists) return undefined;
+    return (
+      <YStack flexGrow={1} pt="$3">
+        <TwapOrderList
+          type={type}
+          loading={ordersLoading}
+          onRetry={retryTwapOrders}
+          orders={type === 'open' ? openOrders : historyOrders}
+          warningsByOrderId={type === 'open' ? warningsByOrderId : undefined}
+          onOrderPress={handleOpenOrderDetail}
+        />
+      </YStack>
+    );
+  };
   const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"

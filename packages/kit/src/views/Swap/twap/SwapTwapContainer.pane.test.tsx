@@ -466,6 +466,7 @@ function container(
   showThirdPartyNotice = false,
   quote?: ISwapTwapQuoteResult,
   entry?: {
+    visible?: boolean;
     routeSwapType?: ESwapTabSwitchType;
     entryRequestId?: string | number;
     tradeAgain?: boolean;
@@ -485,7 +486,7 @@ function container(
       selectedId={mockSelectedId}
       orders={mockOrders}
       visit={visit}
-      visible
+      visible={entry?.visible ?? true}
       pane={pane}
       amount={amount}
       protectionQuotePending={mockProtectionQuotePending}
@@ -788,6 +789,32 @@ describe('the TWAP orders on a tablet', () => {
     expect(mockRefreshOrders).toHaveBeenCalledWith({ createdOrder });
   });
 
+  it.each([
+    ['phone', false, undefined],
+    ['phone', true, undefined],
+    ['upright', false, UPRIGHT],
+    ['landscape', true, LANDSCAPE],
+  ] as const)(
+    'keeps the same review across a lock or signing overlay (%s, success while covered: %s)',
+    (_, whileCovered, pane) => {
+      const review = (visible: boolean) =>
+        container(pane, '1', false, protectionQuote('1'), { visible });
+      const view = render(container(pane));
+      fireEvent.click(screen.getByText('SwapOrderHistory'));
+      view.rerender(review(true));
+      const { onOrderCreated } = openReview();
+      view.rerender(review(false));
+      if (!whileCovered) view.rerender(review(true));
+      act(() => onOrderCreated(createdOrder));
+      view.rerender(container(pane));
+      expect(selected()).toBe('SwapProOpenOrders');
+      fireEvent.click(screen.getByText('Positions'));
+      act(() => onOrderCreated(createdOrder));
+      expect(selected()).toBe('Positions');
+      expect(mockRefreshOrders).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('keeps the last selection on cancel and ignores unrelated Limit events', () => {
     const view = render(container(undefined));
     fireEvent.click(screen.getByText('SwapOrderHistory'));
@@ -841,7 +868,14 @@ describe('the TWAP orders on a tablet', () => {
     }
     if (change === 'pending account') mockSelectedId = undefined;
     if (change === 'closing') act(() => onDismissStart?.());
-    if (change === 'visit') visit = createTwapVisit();
+    if (change === 'visit') {
+      view.rerender(
+        container(UPRIGHT, '1', false, protectionQuote('1'), {
+          visible: false,
+        }),
+      );
+      visit = createTwapVisit();
+    }
     if (change === 'draft') mockConsumeInput.mockReturnValueOnce(false);
     if (change === 'closed') act(() => onClose?.());
     if (change === 'new review') openReview();
