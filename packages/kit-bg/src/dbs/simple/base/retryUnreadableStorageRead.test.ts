@@ -21,6 +21,7 @@ describe('retryUnreadableStorageRead', () => {
 
     await expect(
       retryUnreadableStorageRead({
+        entityName: 'test-entity',
         read,
         shouldDelete: () => true,
         onDelete,
@@ -58,6 +59,7 @@ describe('retryUnreadableStorageRead', () => {
     let attempts = 0;
     const onDelete = jest.fn();
     const result = await retryUnreadableStorageRead({
+      entityName: 'test-entity',
       read: async () => {
         attempts += 1;
         if (attempts < 2) {
