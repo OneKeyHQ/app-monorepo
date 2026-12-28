@@ -841,6 +841,7 @@ it.each(['beforeSwap', 'beforeTransfer'] as const)(
   'defers the Morpho destination balance check until USDT arrives (%s)',
   async (stage) => {
     const form = await renderVaultFunding({}, stage === 'beforeTransfer');
+    expect(form).not.toHaveProperty('transferLimits.minimumDeposit');
     expect(await form?.[stage]?.('5.009604')).toBe(true);
     expect(mockEnsureRiskAccepted).toHaveBeenCalledTimes(1);
     expect(mockCheckAmount).toHaveBeenCalledWith(
@@ -946,6 +947,33 @@ const unitasDestination = {
   address: BinanceSmartChainUSDT,
   decimals: 18,
 };
+it.each([false, true])(
+  'shares the Unitas deposit limits only with desktop transfers (native=%s)',
+  async (native) => {
+    platformEnv.isNative = native;
+    const form = await renderVaultFunding(
+      {
+        provider: 'unitas',
+        vault: unitasVault,
+        protocolInputDecimals: 6,
+        remainingCap: '1.3',
+      },
+      true,
+      unitasDestination,
+    );
+    expect(form).toHaveProperty(
+      'transferLimits',
+      native
+        ? undefined
+        : {
+            minimumDeposit: '1',
+            precision: 6,
+            remainingCap: '1.3',
+          },
+    );
+  },
+);
+
 it('checks the Unitas vault before bridging to a wallet short of destination USDT', async () => {
   const form = await renderVaultFunding(
     { provider: 'unitas', vault: unitasVault },

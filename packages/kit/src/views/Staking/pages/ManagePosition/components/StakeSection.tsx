@@ -63,9 +63,9 @@ import {
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnPayWithPickerData';
 import {
   buildEarnSwapToken,
+  checkEarnVaultQuote,
   findOffer,
   findPayToken,
-  getEarnSwapDepositPreviewAmount,
   getPayTokenAddress,
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
@@ -2322,6 +2322,31 @@ const StakeSectionContent = ({
       providerName,
     ],
   );
+  const minimumDeposit =
+    isEarnDesktopDesignPlatform() &&
+    !isBorrowStake &&
+    networkId === getNetworkIdsMap().bsc &&
+    earnUtils.isUnitasProvider({ providerName }) &&
+    (stakeRequestSymbol || depositSymbol) === 'USDT' &&
+    depositSymbol === 'USDT'
+      ? '1'
+      : undefined;
+  const vaultLimits = useMemo(() => {
+    const decimals = payWithDepositToken?.decimals ?? 0;
+    return {
+      precision: Math.min(
+        decimals,
+        protocolInfo?.protocolInputDecimals ?? decimals,
+      ),
+      minimumDeposit,
+      remainingCap: protocolInfo?.remainingCap,
+    };
+  }, [
+    minimumDeposit,
+    payWithDepositToken?.decimals,
+    protocolInfo?.protocolInputDecimals,
+    protocolInfo?.remainingCap,
+  ]);
   const validateStakeAmount = useCallback(
     async (
       expectedAmount: string,
@@ -2340,12 +2365,7 @@ const StakeSectionContent = ({
         networkId === getNetworkIdsMap().eth &&
         earnUtils.isSparkProvider({ providerName });
       const isUnitasFunding =
-        standaloneTransfer &&
-        isVaultFunding &&
-        networkId === getNetworkIdsMap().bsc &&
-        earnUtils.isUnitasProvider({ providerName }) &&
-        (stakeRequestSymbol || depositSymbol) === 'USDT' &&
-        depositSymbol === 'USDT';
+        standaloneTransfer && isVaultFunding && !!vaultLimits.minimumDeposit;
       const checkVault = isMorphoFunding || isSparkFunding || isUnitasFunding;
       const decimals = payWithDepositToken?.decimals;
       // Preserve estimate-only quotes for existing routes. Unitas requires an
@@ -2355,34 +2375,20 @@ const StakeSectionContent = ({
           ? expectedAmount || quotedAmount || '0'
           : expectedAmount;
       if (checkVault) {
-        const precision =
-          decimals === undefined
-            ? 0
-            : Math.min(
-                decimals,
-                protocolInfo?.protocolInputDecimals ?? decimals,
-              );
-        const minimum = getEarnSwapDepositPreviewAmount(amount, precision);
-        amount = getEarnSwapDepositPreviewAmount(quotedAmount, precision);
-        const cap = protocolInfo?.remainingCap;
-        if (isUnitasFunding && minimum && new BigNumber(minimum).lt(1)) {
+        const checked = checkEarnVaultQuote(
+          { minToAmount: amount, toAmount: quotedAmount },
+          vaultLimits,
+        );
+        if (checked.error === 'belowMinimum') {
           Toast.error({
             title: intl.formatMessage(
               { id: ETranslations.swap_page_alert_minimum_amount },
-              { number: '1', symbol: depositSymbol },
+              { number: vaultLimits.minimumDeposit, symbol: depositSymbol },
             ),
           });
           return false;
         }
-        if (
-          !protocolInfo?.vault ||
-          decimals === undefined ||
-          !minimum ||
-          !amount ||
-          new BigNumber(amount).lt(minimum) ||
-          (cap !== undefined &&
-            (!new BigNumber(cap).isFinite() || new BigNumber(amount).gt(cap)))
-        ) {
+        if (!protocolInfo?.vault || decimals === undefined || checked.error) {
           Toast.error({
             title: intl.formatMessage({
               id: ETranslations.defi_action_unavailable__msg,
@@ -2390,6 +2396,7 @@ const StakeSectionContent = ({
           });
           return false;
         }
+        amount = checked.amount;
       }
       // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
       // and its provider checks the balance of each actual input after settlement.
@@ -2508,8 +2515,7 @@ const StakeSectionContent = ({
       networkId,
       payWithDepositToken,
       pendleSlippage,
-      protocolInfo?.protocolInputDecimals,
-      protocolInfo?.remainingCap,
+      vaultLimits,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
@@ -3078,6 +3084,7 @@ const StakeSectionContent = ({
         onRefreshBalance={handleRefreshPayBalance}
         beforeSwap={handleBeforeSwap}
         beforeTransfer={handleBeforeTransfer}
+        transferLimits={minimumDeposit ? vaultLimits : undefined}
         footerActionOverride={footerActionOverride}
         isInModalContext={isInModalContext}
         summaryRequest={paySummaryRequest}

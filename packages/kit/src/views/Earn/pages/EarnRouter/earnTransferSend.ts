@@ -27,6 +27,7 @@ import {
   persistEarnSwapHistory,
 } from './earnRouterSwapHistory';
 
+import type { IEarnVaultQuoteLimits } from './earnRouter.utils';
 import type { IEarnSwapAccount } from './earnRouterSwap';
 import type { IEarnSwapReviewDialogOptions } from './EarnSwapReviewDialog';
 
@@ -42,6 +43,7 @@ export async function sendEarnTransfer({
   navigateToConfirm,
   isCurrent,
   conflictScopes,
+  transferLimits,
   beforeSend,
   onQuote,
   onBroadcast,
@@ -61,6 +63,7 @@ export async function sendEarnTransfer({
   // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
   conflictScopes?: string[];
+  transferLimits?: IEarnVaultQuoteLimits;
   // An empty minimum means the quote makes no guarantee. Only the receiving
   // protocol can decide whether the estimate alone is enough.
   beforeSend?: (
@@ -125,6 +128,7 @@ export async function sendEarnTransfer({
     account,
     toAccount,
     standalone: true,
+    transferLimits,
   });
   if (!isCurrent()) return false;
   onQuote?.(quote);
