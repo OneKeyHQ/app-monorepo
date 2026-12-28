@@ -349,6 +349,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         precisionMap.set(universe.assetId, {
           szDecimals: universe.baseSzDecimals,
           type: 'spot',
+          coin: universe.name,
         });
       }
     }

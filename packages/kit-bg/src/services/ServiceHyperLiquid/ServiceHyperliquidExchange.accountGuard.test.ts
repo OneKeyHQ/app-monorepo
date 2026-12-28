@@ -386,6 +386,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
   beforeEach(async () => {
     globalThis.$onekeyIsInBackground = true;
     jest.clearAllMocks();
+    mockChartMids.mockReset();
     mockLoadingWrite.mockReset();
     mockStatusWrite.mockReset();
     mockUserSettings = {};
@@ -760,6 +761,40 @@ describe('ServiceHyperliquidExchange account guard', () => {
       },
     );
 
+    it.each(['@1', 'PURR/USDC'])(
+      'uses the spot pair %s for trigger amendments, never the base perp',
+      async (coin) => {
+        const pair = { assetId: 10_001, name: coin, baseSzDecimals: 3 };
+        getSymbolMeta.mockResolvedValue({
+          assetId: pair.assetId,
+          isSpot: true,
+          spotUniverse: pair,
+        });
+        const edit = () => {
+          backgroundApi.simpleDb.perp.getSpotMeta.mockResolvedValueOnce({
+            universes: [pair],
+          });
+          return service.amendOrderPriceByOid({
+            ...chaseParams,
+            coin,
+            isBuy: false,
+            amendKind: { kind: 'trigger', isMarket: true, tpsl: 'tp' },
+          });
+        };
+        mid.mockResolvedValueOnce(undefined).mockResolvedValueOnce('102');
+        await expect(edit()).rejects.toThrow(
+          ETranslations.wallet_price_unavailable,
+        );
+        await expect(edit()).rejects.toThrow(
+          ETranslations.target_market_data_changed__msg,
+        );
+        expect(modifyCalls()).toBe(0);
+        await edit();
+        expect(mid.mock.calls).toEqual([[coin], [coin], [coin]]);
+        expect(modifyCalls()).toBe(1);
+      },
+    );
+
     it('does not borrow another market when creating or dragging a position trigger', async () => {
       jotaiDefaultStore.set(mockAssetCtx, {
         coin: 'xyz:BTC',
@@ -777,6 +812,48 @@ describe('ServiceHyperliquidExchange account guard', () => {
       await service.amendOrderPriceByOid(chaseParams);
       expect(modifyCalls()).toBe(1);
     });
+
+    it.each([
+      ['1830', '1850'],
+      ['1850', '1830'],
+    ])(
+      'does not promote a chart-only mid of %s over an order quote of %s',
+      async (display, quote) => {
+        const chart = new ServiceHyperliquid({
+          backgroundApi: backgroundApi as unknown as IBackgroundApi,
+        });
+        const previous = hyperLiquidCache.allMids;
+        try {
+          hyperLiquidCache.allMids = undefined;
+          mockChartMids
+            .mockResolvedValueOnce({ BTC: display, ETH: '5000' })
+            .mockResolvedValueOnce({ BTC: quote });
+          const prices = await Promise.all(
+            ['BTC', 'ETH'].map((symbol) =>
+              chart.getTradingviewMidPrice(symbol),
+            ),
+          );
+          expect(prices).toEqual([display, '5000']);
+          mid.mockImplementationOnce((coin) =>
+            chart.getMarketOrderReferencePrice(coin),
+          );
+          const edit = amend(false, 'tp', '1840');
+          if (quote === '1850') {
+            await expect(edit).rejects.toThrow(
+              ETranslations.target_market_data_changed__msg,
+            );
+            expect(modifyCalls()).toBe(0);
+          } else {
+            await edit;
+            expect(modifyCalls()).toBe(1);
+          }
+          expect(mockChartMids).toHaveBeenCalledTimes(2);
+          expect(hyperLiquidCache.allMidsUpdatedAt).toBe(0);
+        } finally {
+          hyperLiquidCache.allMids = previous;
+        }
+      },
+    );
 
     it.each(['create', 'amend'])(
       'keeps a newer quote for %s when a chart request finishes late',

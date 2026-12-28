@@ -187,8 +187,13 @@ it('attaches a newly opened chart to the active recovery ahead of its older cold
   const pane = service.loadTradesHistory(account);
   recovery.resolve([dust(2)]);
   await renewed;
+  await service.appendTradesHistory([dust(3)], account);
   cold.resolve([dust(1)]);
-  await initial;
+  expect(await initial).toEqual([dust(3), dust(2)]);
+  expect((await perpsTradesHistoryDataAtom.get()).fills).toEqual([
+    dust(3),
+    dust(2),
+  ]);
   expect(await pane).toEqual([dust(2)]);
   expect(mockUserFills).toHaveBeenCalledTimes(2);
 });
@@ -418,7 +423,7 @@ it('starts a fresh recovery after another disconnect and ignores the late respon
     service.loadTradesHistory(account, { force: true }),
   ]);
   response.resolve([dust(1)]);
-  await pending;
+  expect(await pending).toEqual([dust(1)]);
   expect(mockUserFills).toHaveBeenCalledTimes(2);
   expect((await perpsTradesHistoryDataAtom.get()).fills).toEqual([dust(2)]);
 });

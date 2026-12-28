@@ -14,8 +14,11 @@ import type { IStockSimpleChartRangeChange } from './stockSimpleChartData';
 /** The range's move, beside the line it measures rather than in the title. */
 export function StockSimpleChartRangeChangeLabel({
   change,
+  isFlush = false,
 }: {
   change: IStockSimpleChartRangeChange;
+  // The chart already sits on the content's own edge instead of the screen's.
+  isFlush?: boolean;
 }) {
   const intl = useIntl();
   const media = useMedia();
@@ -29,7 +32,7 @@ export function StockSimpleChartRangeChangeLabel({
       testID="stock-simple-chart-range-change"
       position="absolute"
       top={0}
-      left={isCompact ? '$5' : 0}
+      left={isCompact && !isFlush ? '$5' : 0}
       zIndex={1}
       gap="$1.5"
       alignItems="center"

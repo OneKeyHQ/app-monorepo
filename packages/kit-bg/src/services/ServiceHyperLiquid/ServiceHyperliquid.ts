@@ -84,6 +84,7 @@ import perpsUtils, {
   isHyperLiquidAbstractionModeEnabled,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import timerUtils, {
   resolveBeforeTimeout,
 } from '@onekeyhq/shared/src/utils/timerUtils';
@@ -377,6 +378,7 @@ type ITradesHistoryRequest = {
   refresh: boolean;
   timeBucket: number;
   refreshHook: number;
+  superseded?: boolean;
   request?: Promise<IFill[]>;
 };
 
@@ -1933,6 +1935,7 @@ export default class ServiceHyperliquid extends ServiceBase {
       current &&
       Array.from(current.pending).findLast(
         (item) =>
+          !item.superseded &&
           (!refresh || item.refresh) &&
           item.timeBucket === timeBucket &&
           item.refreshHook === refreshHook,
@@ -2007,6 +2010,12 @@ export default class ServiceHyperliquid extends ServiceBase {
         }
         const sameAccount =
           latest.accountAddress?.toLowerCase() === normalizedAccountAddress;
+        // Chart callers consume the promise directly. If a newer load already
+        // won in this recovery, return its history including subsequent fills.
+        if (request.superseded) {
+          if (sameAccount && latest.isLoaded) storedFills = latest.fills;
+          return latest;
+        }
         // Keep WebSocket fills that arrived while the history request was running.
         const sorted = this._sortAndDedupeFills(
           sameAccount ? [...latest.fills, ...fills] : fills,
@@ -2017,7 +2026,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         if (activeRecovery.latest === request) activeRecovery.stale = false;
         for (const pending of activeRecovery.pending) {
           if (pending === request) break;
-          activeRecovery.pending.delete(pending);
+          pending.superseded = true;
         }
         return {
           fills: sorted,
@@ -4281,7 +4290,7 @@ export default class ServiceHyperliquid extends ServiceBase {
           );
         });
       return mode;
-    } catch {
+    } catch (lookupError) {
       // Fallback to SimpleDb cached value — need alignment checks around every await
       const preDbAccount = await perpsActiveAccountAtom.get();
       if (preDbAccount?.accountAddress?.toLowerCase() !== lowerUserAddress) {
@@ -4296,6 +4305,10 @@ export default class ServiceHyperliquid extends ServiceBase {
       if (postDbAccount?.accountAddress?.toLowerCase() !== lowerUserAddress) {
         return undefined;
       }
+      const { errorName, errorCode } = getSafeErrorIdentifiers(lookupError);
+      defaultLogger.app.error.log(
+        `Perps account mode lookup failed (${errorName ?? errorCode ?? 'unknown'}), fallback=${cached ? 'cache' : 'none'}`,
+      );
       if (cached) {
         await setPerpsAbstractionModeWithRiskInvalidation({
           accountAddress: lowerUserAddress,
@@ -6069,20 +6082,11 @@ export default class ServiceHyperliquid extends ServiceBase {
     try {
       if (!this.allMidsInflightRequest) {
         const { infoClient } = hyperLiquidApiClients;
-        const previous = hyperLiquidCache.allMids;
-        this.allMidsInflightRequest = infoClient
-          .allMids()
-          .then((mids) => {
-            // A chart lookup must not replace a newer stream quote or
-            // refresh its timestamp for order validation.
-            if (hyperLiquidCache.allMids === previous) {
-              hyperLiquidCache.allMids = { mids };
-            }
-            return mids;
-          })
-          .finally(() => {
-            this.allMidsInflightRequest = null;
-          });
+        // Only stream updates can advance the order reference clock. Chart
+        // REST snapshots are shared by concurrent display requests only.
+        this.allMidsInflightRequest = infoClient.allMids().finally(() => {
+          this.allMidsInflightRequest = null;
+        });
       }
       const allMids = await this.allMidsInflightRequest;
       const mid = hyperLiquidCache.allMids?.mids?.[symbol] ?? allMids[symbol];

@@ -1,3 +1,4 @@
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import type {
@@ -374,6 +375,21 @@ describe('liquidation risk snapshot lifecycle', () => {
       ).toEqual({ 0: '20' });
     },
   );
+
+  it('logs only the fallback and error class when a mode lookup fails', async () => {
+    const log = jest.spyOn(defaultLogger.app.error, 'log').mockImplementation();
+    const lookup = jest
+      .spyOn(service, 'fetchUserAbstractionRawWithCache')
+      .mockRejectedValueOnce(new TypeError(`offline for ${USER}`))
+      .mockResolvedValueOnce(UNIFIED);
+    await expect(service.fetchUserAbstraction(USER)).resolves.toBeUndefined();
+    expect(log.mock.calls).toEqual([
+      ['Perps account mode lookup failed (TypeError), fallback=cache'],
+    ]);
+    await expect(service.fetchUserAbstraction(USER)).resolves.toBe(UNIFIED);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
 
   it('retains risk on same-mode refreshes, including cache to live source changes', async () => {
     await perpsAbstractionModeAtom.set({
