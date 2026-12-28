@@ -50,7 +50,7 @@ describe('Swap TWAP server events', () => {
     } as const;
     const action = {
       action: 'warning',
-      reason: 'balance',
+      reason: 'insufficient balance',
       networkId: 'evm--1',
     } as const;
     const interaction = {

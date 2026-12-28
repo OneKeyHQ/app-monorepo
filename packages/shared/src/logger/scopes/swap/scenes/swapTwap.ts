@@ -38,7 +38,7 @@ export type ITwapOrderAction =
       tab: 'open' | 'history';
       orderStatus: ESwapTwapOrderStatus;
     }
-  | { action: 'warning'; reason: 'balance' | 'allowance' }
+  | { action: 'warning'; reason: 'insufficient balance' | 'allowance' }
   | {
       action:
         | 'cancelOpen'
