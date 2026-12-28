@@ -4337,7 +4337,11 @@ class ServiceAppUpdate extends ServiceBase {
                   AppUpdate.prepareQuitInstall?.(undefined, {
                     latestVersion: snapshot.latestVersion,
                     downloadUrl: receiptUrl,
-                  }).catch(() => undefined),
+                  }).catch((error: unknown) => {
+                    defaultLogger.app.appUpdate.log(
+                      `Manual install quit revocation failed: ${getUpdateError(error, 'cleanup').code}`,
+                    );
+                  }),
               },
             );
             await this.clearPendingForTarget(snapshot, true);

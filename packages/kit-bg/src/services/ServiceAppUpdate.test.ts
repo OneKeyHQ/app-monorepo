@@ -2749,6 +2749,40 @@ describe('ServiceAppUpdate state transitions', () => {
       }
     });
 
+    test('manual handoff records only a safe error code if quit revocation fails', async () => {
+      const { AppUpdate } = jest.requireMock<{
+        AppUpdate: { prepareQuitInstall: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const { defaultLogger } = jest.requireMock<{
+        defaultLogger: { app: { appUpdate: { log: jest.Mock } } };
+      }>('@onekeyhq/shared/src/logger/logger');
+      const prevDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const downloadUrl = 'https://data.onekey.so/installer.deb';
+        resetAtom({
+          status: EAppUpdateStatus.ready,
+          latestVersion: '2.0.0',
+          downloadedEvent: { downloadUrl, latestVersion: '2.0.0' },
+        });
+        AppUpdate.prepareQuitInstall.mockRejectedValueOnce(
+          buildUpdateError({
+            code: EUpdateErrorCode.installFailed,
+            step: 'install',
+          }),
+        );
+
+        await service.resetToManualInstall();
+
+        expect(defaultLogger.app.appUpdate.log).toHaveBeenCalledWith(
+          `Manual install quit revocation failed: ${EUpdateErrorCode.installFailed}`,
+        );
+        expect(atomValue.status).toBe(EAppUpdateStatus.manualInstall);
+      } finally {
+        platformEnv.isDesktop = prevDesktop;
+      }
+    });
+
     test('resetToInComplete sets updateIncomplete status and clears error', async () => {
       resetAtom({
         status: EAppUpdateStatus.downloadPackageFailed,
