@@ -1047,6 +1047,37 @@ test('a retry carries the displayed attempt even if the target is replaced', asy
   });
 });
 
+test('fallback details retain a manual installation action after a silent package handoff', async () => {
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.silent,
+    status: EAppUpdateStatus.ready,
+  };
+  const onManualInstall = jest.fn();
+  const props = {
+    detailsOnly: true,
+    showUpdate: true,
+    onWhatsNew: jest.fn(),
+    onManualInstall,
+  };
+  const view = render(<UpdateCapsule {...props} data={data} />);
+  await act(async () => {
+    fireEvent.click(view.getByTestId('update-details-restart'));
+  });
+  expect(mockInstallPackage).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <UpdateCapsule
+      {...props}
+      data={{ ...data, status: EAppUpdateStatus.manualInstall }}
+    />,
+  );
+  expect(view.queryByTestId('update-details-restart')).toBeNull();
+  fireEvent.click(view.getByTestId('update-details-manual'));
+  expect(onManualInstall).toHaveBeenCalledTimes(1);
+  expect(mockInstallPackage).toHaveBeenCalledTimes(1);
+});
+
 test('fallback details gain a working restart action when the update becomes ready', async () => {
   let finishInstall = () => {};
   mockInstallPackage.mockImplementationOnce(

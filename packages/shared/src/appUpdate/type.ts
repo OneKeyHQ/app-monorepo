@@ -127,6 +127,8 @@ export interface IPendingInstallTaskBase {
   runningStartedAt?: number;
   /** Builtin reset committed. Retry only the restart, never the original switch. */
   restartOnly?: boolean;
+  /** Retry targeted Electron revocation before any automatic handoff. */
+  quitRevocation?: 'manual' | 'withdraw';
   /** Native process that already consumed this task's manual startup attempt. */
   startupProcessStartAt?: number;
   nextRetryAt?: number;

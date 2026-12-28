@@ -12,6 +12,7 @@ import type {
 import {
   APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
   APP_UPDATE_FAILED_STATUSES,
+  APP_UPDATE_IN_FLIGHT_STATUSES,
   EAppUpdateStatus,
   EPendingInstallTaskAction,
   EPendingInstallTaskStatus,
@@ -34,7 +35,6 @@ import {
   createCommandHost,
   createOwner,
   runFromSnapshot,
-  runPhase,
   runSnapshotResult,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
@@ -47,6 +47,7 @@ import {
   sameUpdateArtifact,
   shouldDownloadRelease,
   stateName,
+  wireMode,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
   type EDesktopUpdateArch,
@@ -106,8 +107,12 @@ import {
   commandStorage,
   completionStore,
   launchStorage,
+  markQuitRevocation,
   readTask,
+  retireTransferCommandSessions,
+  retireUnapprovedTask,
   updateStore,
+  withQuitRevocation,
 } from './appUpdateStorage';
 import ServiceBase from './ServiceBase';
 import {
@@ -115,6 +120,7 @@ import {
   FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX,
   MAX_FULL_FLOW_RETRY,
   PLACEHOLDER_SIGNATURE,
+  getMatchingInstallerUrl,
   getPendingInstallTask,
   getTargetKey,
   pendingTaskMatches,
@@ -164,7 +170,55 @@ function matchesFailedPackageSnapshot(
   );
 }
 
+type IReleasePolicy = {
+  decision: ReturnType<typeof resolveUpdateDecision>;
+  releaseInfo: IResponseAppUpdateInfo;
+};
+
+// A zero bundle count says nothing about the installed shell. Route ordinary
+// refreshes through the regular release publisher unless an OTA actually exists.
+function hasWithdrawableBundle(
+  info: IAppUpdateInfo,
+  task?: IPendingInstallTask,
+) {
+  if (task) {
+    return (
+      task.type === EPendingInstallTaskType.jsBundleSwitch &&
+      task.targetAppVersion === platformEnv.version &&
+      task.targetBundleVersion !== '0' &&
+      !task.restartOnly
+    );
+  }
+  return (
+    info.latestVersion === platformEnv.version &&
+    !!info.jsBundleVersion &&
+    info.jsBundleVersion !== String(platformEnv.bundleVersion)
+  );
+}
+
+function forceRelaxationFacts(
+  current: IAppUpdateInfo,
+  { decision, releaseInfo }: IReleasePolicy,
+) {
+  return {
+    kind: decision.decision,
+    forced: current.updateStrategy === EUpdateStrategy.force,
+    known: releaseInfo.updateStrategy !== undefined,
+    nextForce: releaseInfo.updateStrategy === EUpdateStrategy.force,
+  };
+}
+
 function matchesExpectedUpdateSnapshot(
+  current: IAppUpdateInfo,
+  expected: IAppUpdateInfo,
+) {
+  return (
+    current.updateStrategy === expected.updateStrategy &&
+    matchesUpdateSnapshotExceptStrategy(current, expected)
+  );
+}
+
+function matchesUpdateSnapshotExceptStrategy(
   current: IAppUpdateInfo,
   expected: IAppUpdateInfo,
 ) {
@@ -177,7 +231,6 @@ function matchesExpectedUpdateSnapshot(
     current.jsBundle?.fileSize === expected.jsBundle?.fileSize &&
     current.jsBundle?.diffFileSize === expected.jsBundle?.diffFileSize &&
     current.storeUrl === expected.storeUrl &&
-    current.updateStrategy === expected.updateStrategy &&
     current.jsBundle?.diffDownloadUrl === expected.jsBundle?.diffDownloadUrl &&
     sameSha256(current.jsBundle?.diffSha256, expected.jsBundle?.diffSha256) &&
     current.jsBundle?.diffSignature === expected.jsBundle?.diffSignature &&
@@ -672,12 +725,16 @@ class ServiceAppUpdate extends ServiceBase {
   // path: resetToBuiltInBundle → checkpoint → restart.
   // Returns true if the task was scheduled, false if skipped.
   private async scheduleRollbackToBuiltinTask({
+    policy,
     existingTask,
+    withdraw,
     reason,
     requestSeq,
     appVersion,
   }: {
+    policy: IReleasePolicy;
     existingTask?: IPendingInstallTask;
+    withdraw: boolean;
     reason: string;
     requestSeq: number;
     appVersion: string;
@@ -685,9 +742,18 @@ class ServiceAppUpdate extends ServiceBase {
     defaultLogger.app.appUpdate.log(
       `fetchAppUpdateInfo: ${reason} — scheduling rollback to builtin for next cold start`,
     );
+    // A pending OTA can be claimed during the native probe. Retire that
+    // revision first, but keep an unqueued snapshot subject to the final CAS.
+    let expected = existingTask;
+    if (withdraw && existingTask) {
+      if (!(await this.withdrawBundleRelease(policy, existingTask)))
+        return false;
+      expected = undefined;
+    }
     const { nativeAppVersion, nativeBuildNumber, unavailable } =
       await readNativeBuildIdentity();
     if (unavailable) {
+      if (withdraw && !existingTask) await this.withdrawBundleRelease(policy);
       return false;
     }
     const now = Date.now();
@@ -711,26 +777,85 @@ class ServiceAppUpdate extends ServiceBase {
         signature: PLACEHOLDER_SIGNATURE,
       },
     };
-    let scheduled = false;
+    return withQuitRevocation(() =>
+      this.withdrawBundleRelease(policy, expected, rollback),
+    );
+  }
+
+  // Called under appShellTargetMutex. An empty OTA list only retires the
+  // current app's OTA unless a builtin rollback must take the install slot.
+  private async withdrawBundleRelease(
+    policy: IReleasePolicy,
+    task?: IPendingInstallTask,
+    rollback?: IPendingInstallTask,
+  ) {
+    const snapshot = await updateStore.get();
+    if (!pendingTaskMatches(task) || task?.restartOnly) return false;
+    const currentBundle = hasWithdrawableBundle(snapshot);
+    if (!rollback && !hasWithdrawableBundle(snapshot, task)) return false;
+    let expected = task;
+    if (
+      rollback &&
+      platformEnv.isDesktop &&
+      getUpdateFileType(snapshot) === EUpdateFileType.appShell &&
+      snapshot.downloadedEvent?.downloadUrl
+    ) {
+      if (task?.type === EPendingInstallTaskType.appInstall) {
+        if (task.status !== EPendingInstallTaskStatus.pending) return false;
+        expected = markQuitRevocation(task, 'withdraw');
+        if (!expected) return false;
+      }
+      await AppUpdate.prepareQuitInstall?.(undefined, {
+        latestVersion: snapshot.latestVersion,
+        downloadUrl: snapshot.downloadedEvent.downloadUrl,
+      });
+    }
+    let committed = false;
     await updateStore.set((prev) => {
-      if (!replacePendingTask(existingTask, rollback)) return prev;
-      scheduled = true;
-      clearTimeout(downloadTimeoutId);
-      clearTimeout(failedRecoveryTimerId);
+      if (!matchesExpectedUpdateSnapshot(prev, snapshot)) return prev;
+      if (!replacePendingTask(expected, rollback)) return prev;
+      committed = true;
+      const next = Machine.flow(
+        'RelaxForce',
+        forceRelaxationFacts(prev, policy),
+        {
+          false: () => prev,
+          true: () => ({
+            ...prev,
+            updateStrategy: policy.releaseInfo.updateStrategy,
+            updateAt: Date.now(),
+          }),
+        },
+      );
+      if (!rollback && !currentBundle) return next;
       return {
-        ...prev,
+        ...next,
         status: EAppUpdateStatus.done,
         jsBundleVersion: undefined,
         jsBundle: undefined,
         downloadedEvent: undefined,
+        currentUpdateAttemptId: undefined,
         readyAt: undefined,
+        installSource: undefined,
         isRollbackTarget: false,
         errorText: undefined,
         updateError: undefined,
         updateAt: Date.now(),
       };
     });
-    return scheduled;
+    if (committed && (rollback || currentBundle)) {
+      clearTimeout(downloadTimeoutId);
+      clearTimeout(failedRecoveryTimerId);
+      this.recoveryOffer = undefined;
+      if (
+        APP_UPDATE_IN_FLIGHT_STATUSES.has(snapshot.status) ||
+        snapshot.currentUpdateAttemptId
+      ) {
+        await retireTransferCommandSessions();
+        appEventBus.emit(EAppEventBusNames.CancelAppUpdateTransfer, undefined);
+      }
+    }
+    return committed;
   }
 
   private async nextRequestSeq() {
@@ -797,10 +922,11 @@ class ServiceAppUpdate extends ServiceBase {
       // For jsBundleUpgrade/jsBundleRollback, jsBundleVersion must be present
       // (resolveUpdateDecision requires remoteBundleVersion). Return null if
       // unexpectedly empty rather than using a mismatched fallback.
-      if (!targetBundleVersion) return null;
+      if (decision.decision !== 'appShellUpdate' && !targetBundleVersion)
+        return null;
       return getTargetKey({
         targetAppVersion: appInfo.latestVersion,
-        targetBundleVersion,
+        targetBundleVersion: targetBundleVersion ?? '',
       });
     }
     return null;
@@ -952,64 +1078,108 @@ class ServiceAppUpdate extends ServiceBase {
       { timer, status: info.status },
       {
         Recovery: recover,
-        RetryDownload: () =>
-          runPhase(
+        RetryDownload: async () => {
+          let step: IRecoveryStep | null = null;
+          await runFromSnapshot(
             PolicyState.RetryDownload,
             PolicyEvent.RetryDue,
-            async () => {
-              let current: IAppUpdateInfo;
-              try {
-                current = await updateStore.get();
-              } catch (error) {
-                defaultLogger.app.appUpdate.log(
-                  `Recovery ReadBudget failed: ${getUpdateError(error, 'download').code}`,
-                );
-                return PolicyEvent.ActionFailed as const;
-              }
-              if (!matchesRecoverySnapshot(current, info))
-                return PolicyEvent.Rejected as const;
-              const ignored = key ? current.ignoredTargets?.[key] : undefined;
-              const now = Date.now();
-              return PolicyEvent[
-                Machine.rules.RetryBudget({
-                  boot: this.bootFailed(current, key),
-                  blocked:
-                    !!key &&
-                    Machine.flow(
-                      'Control',
-                      {
-                        forced:
-                          current.updateStrategy === EUpdateStrategy.force,
-                        frozen: (current.freezeUntil ?? 0) > now,
-                        ignored: !!ignored && ignored.expiresAt > now,
-                        boot: ignored?.reason === 'BOOT_FAILED',
-                      },
-                      {
-                        Allow: () => false,
-                        Freeze: () => true,
-                        Ignore: () => true,
-                      },
-                    ),
-                  exhausted: facts.exhausted,
-                  retryable: facts.retryable,
-                })
-              ];
-            },
             {
-              [PolicyEvent.Available]: () =>
-                recoverySteps[PolicyState.RetryDownload],
-              [PolicyEvent.Exhausted]: recover,
-              [PolicyEvent.NotDue]: () => null,
-              [PolicyEvent.ActionFailed]: () => null,
-              [PolicyEvent.Rejected]: () => null,
-              [PolicyEvent.BootFailed]: () => {
+              onReadBudget: async () => {
+                let current: IAppUpdateInfo;
+                try {
+                  current = await updateStore.get();
+                } catch (error) {
+                  defaultLogger.app.appUpdate.log(
+                    `Recovery ReadBudget failed: ${getUpdateError(error, 'download').code}`,
+                  );
+                  return PolicyEvent.ActionFailed as const;
+                }
+                if (!matchesRecoverySnapshot(current, info))
+                  return PolicyEvent.Rejected as const;
+                const ignored = key ? current.ignoredTargets?.[key] : undefined;
+                const now = Date.now();
+                return PolicyEvent[
+                  Machine.rules.RetryBudget({
+                    boot: this.bootFailed(current, key),
+                    blocked:
+                      !!key &&
+                      Machine.flow(
+                        'Control',
+                        {
+                          forced:
+                            current.updateStrategy === EUpdateStrategy.force,
+                          frozen: (current.freezeUntil ?? 0) > now,
+                          ignored: !!ignored && ignored.expiresAt > now,
+                          boot: ignored?.reason === 'BOOT_FAILED',
+                        },
+                        {
+                          Allow: () => false,
+                          Freeze: () => true,
+                          Ignore: () => true,
+                        },
+                      ),
+                    exhausted: facts.exhausted,
+                    retryable: facts.retryable,
+                  })
+                ];
+              },
+              onRequestTransfer: async () => {
+                step = recoverySteps[PolicyState.RetryDownload];
+                return null;
+              },
+              onFreeze: () => this.freezeExhaustedTarget(info, key),
+              onQuarantine: async () => {
                 this.quarantineOffer(key);
                 return null;
               },
             },
-          ),
+          );
+          return step;
+        },
       },
     );
+  }
+
+  private frozenTarget(info: IAppUpdateInfo, key: string): IAppUpdateInfo {
+    if (this.bootFailed(info, key)) return info;
+    const now = Date.now();
+    return {
+      ...info,
+      downloadRetryExhausted: true,
+      freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
+      ignoredTargets: {
+        ...info.ignoredTargets,
+        [key]: {
+          reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+          createdAt: now,
+          expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
+        },
+      },
+    };
+  }
+
+  private async freezeExhaustedTarget(
+    info: IAppUpdateInfo,
+    key: string | null,
+  ) {
+    if (!key) return PolicyEvent.Superseded as const;
+    let frozen = false;
+    try {
+      await updateStore.set((p) => {
+        if (!matchesRecoverySnapshot(p, info)) return p;
+        const next = this.frozenTarget(p, key);
+        frozen = next !== p;
+        return next;
+      });
+    } catch (error) {
+      defaultLogger.app.appUpdate.log(
+        `Recovery onFreeze failed: ${getUpdateError(error, 'download').code}`,
+      );
+      return PolicyEvent.ActionFailed as const;
+    }
+    return frozen
+      ? (PolicyEvent.Frozen as const)
+      : (PolicyEvent.Superseded as const);
   }
 
   private async recoverReceipt(
@@ -1021,6 +1191,7 @@ class ServiceAppUpdate extends ServiceBase {
       retryable: boolean;
       exhausted: boolean;
     },
+    onFreeze = () => this.freezeExhaustedTarget(info, key),
   ): Promise<IRecoveryStep | null> {
     const state = await runFromSnapshot(
       PolicyState.Recovery,
@@ -1045,30 +1216,7 @@ class ServiceAppUpdate extends ServiceBase {
                 getUpdateFileType(info) === EUpdateFileType.jsBundle,
               )
             : PolicyEvent.Superseded,
-        onFreeze: async () => {
-          if (!key) return PolicyEvent.Superseded;
-          const now = Date.now();
-          let frozen = false;
-          await updateStore.set((p) => {
-            if (!matchesRecoverySnapshot(p, info) || this.bootFailed(p, key))
-              return p;
-            frozen = true;
-            return {
-              ...p,
-              downloadRetryExhausted: true,
-              freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
-              ignoredTargets: {
-                ...p.ignoredTargets,
-                [key]: {
-                  reason: 'DOWNLOAD_RETRY_EXHAUSTED',
-                  createdAt: now,
-                  expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
-                },
-              },
-            };
-          });
-          return frozen ? PolicyEvent.Frozen : PolicyEvent.Superseded;
-        },
+        onFreeze,
       },
       (error, method) => {
         defaultLogger.app.appUpdate.log(
@@ -1201,6 +1349,76 @@ class ServiceAppUpdate extends ServiceBase {
     },
   );
 
+  private foregroundControl(info: IAppUpdateInfo, now: number) {
+    const target = this.computeUpdateTargetKey(info);
+    const ignored = target ? info.ignoredTargets?.[target] : undefined;
+    return {
+      forced: info.updateStrategy === EUpdateStrategy.force,
+      ignored: !!ignored && ignored.expiresAt > now,
+      boot: ignored?.reason === 'BOOT_FAILED',
+      frozen: (info.freezeUntil ?? 0) > now,
+    };
+  }
+
+  private async resumePendingQuitInstall(
+    expected: IAppUpdateInfo,
+    task?: IPendingInstallTask | null,
+  ) {
+    if (
+      !platformEnv.isDesktop ||
+      task?.type !== EPendingInstallTaskType.appInstall ||
+      task.quitRevocation ||
+      task.status !== EPendingInstallTaskStatus.pending
+    )
+      return;
+    // Withdrawal revokes the Electron intent before clearing the persisted
+    // target. Re-read both under the same lock, after startup has settled.
+    await this.appShellTargetMutex.runExclusive(async () => {
+      const info = await updateStore.get();
+      if (
+        !pendingTaskMatches(task) ||
+        !matchesUpdateSnapshotExceptStrategy(info, expected)
+      )
+        return;
+      await Machine.flow('Control', this.foregroundControl(info, Date.now()), {
+        Freeze: () => undefined,
+        Ignore: () => undefined,
+        Allow: () =>
+          Machine.flow(
+            'ResumeDesktop',
+            {
+              desktop: !!platformEnv.isDesktop,
+              ready:
+                info.status === EAppUpdateStatus.ready &&
+                task.payload?.channel === 'direct' &&
+                isMatchingDownloadedRelease(info, false) &&
+                task.targetAppVersion === info.latestVersion &&
+                task.payload.latestVersion === info.latestVersion &&
+                !!getMatchingInstallerUrl(info, task.payload) &&
+                Machine.rules.QuitConsent({
+                  queued: wireMode(task.payload.updateStrategy),
+                  captured: wireMode(expected.updateStrategy),
+                  live: wireMode(info.updateStrategy),
+                }),
+              shell: getUpdateFileType(info) === EUpdateFileType.appShell,
+              forced: info.updateStrategy === EUpdateStrategy.force,
+              store: isStoreUpdateChannel(info),
+              installed: !!isFirstLaunchAfterUpdated(info),
+            },
+            {
+              false: () => undefined,
+              true: () =>
+                AppUpdate.prepareQuitInstall?.(info).catch((error: unknown) => {
+                  defaultLogger.app.appUpdate.log(
+                    `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
+                  );
+                }),
+            },
+          ),
+      });
+    });
+  }
+
   // This is called by a mounted foreground effect only. It must never gate
   // local entry selection or the native splash.
   @backgroundMethod()
@@ -1232,18 +1450,17 @@ class ServiceAppUpdate extends ServiceBase {
             ? candidate.type === EPendingInstallTaskType.jsBundleSwitch &&
               candidate.targetBundleVersion === info.jsBundleVersion
             : candidate.type === EPendingInstallTaskType.appInstall);
-        const target = this.computeUpdateTargetKey(info);
-        const ignored = target ? info.ignoredTargets?.[target] : undefined;
         const now = Date.now();
         const expiredManualWindow =
           !bundle &&
           info.updateStrategy === EUpdateStrategy.manual &&
           typeof this.startupTask?.expiresAt === 'number' &&
           this.startupTask.expiresAt <= now;
+        const installed = !!isFirstLaunchAfterUpdated(info);
         return Machine.flow(
           'ForegroundOwner',
           {
-            installed: !!isFirstLaunchAfterUpdated(info),
+            installed,
             ready: info.status === EAppUpdateStatus.ready,
             owned:
               matches(task) &&
@@ -1253,15 +1470,13 @@ class ServiceAppUpdate extends ServiceBase {
                   EPendingInstallTaskStatus.appliedWaitingVerify),
             retired: matches(this.startupTask) && !matches(task),
             manualExpired: expiredManualWindow,
-            control: Machine.rules.Control({
-              forced: info.updateStrategy === EUpdateStrategy.force,
-              ignored: !!ignored && ignored.expiresAt > now,
-              boot: ignored?.reason === 'BOOT_FAILED',
-              frozen: (info.freezeUntil ?? 0) > now,
-            }),
+            control: Machine.rules.Control(this.foregroundControl(info, now)),
           },
           {
-            Wait: () => undefined,
+            Wait: async () => {
+              await this.resumePendingQuitInstall(info, task);
+              return undefined;
+            },
             Inspect: async () => {
               await Machine.flow(
                 'DesktopHost',
@@ -1323,6 +1538,7 @@ class ServiceAppUpdate extends ServiceBase {
       ui: blocked,
       bg: activeTaskCalls > 0,
       busy:
+        !!task?.quitRevocation ||
         task?.status === EPendingInstallTaskStatus.running ||
         task?.status === EPendingInstallTaskStatus.appliedWaitingVerify,
     };
@@ -2463,10 +2679,9 @@ class ServiceAppUpdate extends ServiceBase {
           },
         );
       };
-      return runPhase(
-        PolicyState.CheckLater,
-        PolicyEvent.Accept,
-        () =>
+      let claimed: IRecoveryStep | null = null;
+      await runFromSnapshot(PolicyState.CheckLater, PolicyEvent.Accept, {
+        onReadReentry: () =>
           read().catch((error: unknown) => {
             if (error instanceof Machine.Error) throw error;
             defaultLogger.app.appUpdate.log(
@@ -2474,18 +2689,15 @@ class ServiceAppUpdate extends ServiceBase {
             );
             return PolicyEvent.ActionFailed as const;
           }),
-        {
-          [PolicyEvent.Ineligible]: () => null,
-          [PolicyEvent.Superseded]: () => null,
-          [PolicyEvent.ActionFailed]: () => null,
-          [PolicyEvent.Eligible]: async () => {
-            await charge?.();
-            this.recoveryOffer = undefined;
-            this.resumeStalledDownloadLastFiredAt = now;
-            return selected;
-          },
+        onClaimReentry: async () => {
+          await charge?.();
+          this.recoveryOffer = undefined;
+          this.resumeStalledDownloadLastFiredAt = now;
+          claimed = selected;
+          return null;
         },
-      );
+      });
+      return claimed;
     });
   }
 
@@ -2630,34 +2842,49 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
-  private async cancelTransfer(owns: (current: IAppUpdateInfo) => boolean) {
+  private async cancelTransferUnlocked(
+    owns: (current: IAppUpdateInfo) => boolean,
+    clearCurrentAttempt = false,
+  ) {
     let committed = false;
-    await this.appShellTargetMutex.runExclusive(async () => {
-      await updateStore.set((prev) => {
-        const commit = (downloadedEvent: IAppUpdateInfo['downloadedEvent']) => {
-          if (!owns(prev)) return prev;
-          committed = true;
-          clearTimeout(downloadTimeoutId);
-          return {
-            ...prev,
-            status: EAppUpdateStatus.notify,
-            errorText: undefined,
-            updateError: undefined,
-            downloadedEvent,
-          };
+    await updateStore.set((prev) => {
+      const commit = (downloadedEvent: IAppUpdateInfo['downloadedEvent']) => {
+        if (!owns(prev)) return prev;
+        committed = true;
+        clearTimeout(downloadTimeoutId);
+        return {
+          ...prev,
+          status: EAppUpdateStatus.notify,
+          errorText: undefined,
+          updateError: undefined,
+          downloadedEvent,
+          ...(clearCurrentAttempt
+            ? { currentUpdateAttemptId: undefined }
+            : undefined),
         };
-        return Machine.flow(
-          'Cancel',
-          { status: prev.status },
-          {
-            Ignore: () => prev,
-            Clear: () => commit(undefined),
-            Retain: () => commit(prev.downloadedEvent),
-          },
-        );
-      });
+      };
+      return Machine.flow(
+        'Cancel',
+        { status: prev.status },
+        {
+          Ignore: () =>
+            clearCurrentAttempt &&
+            owns(prev) &&
+            prev.currentUpdateAttemptId !== undefined
+              ? { ...prev, currentUpdateAttemptId: undefined }
+              : prev,
+          Clear: () => commit(undefined),
+          Retain: () => commit(prev.downloadedEvent),
+        },
+      );
     });
     return committed;
+  }
+
+  private async cancelTransfer(owns: (current: IAppUpdateInfo) => boolean) {
+    return this.appShellTargetMutex.runExclusive(() =>
+      this.cancelTransferUnlocked(owns),
+    );
   }
 
   @backgroundMethod()
@@ -2818,56 +3045,88 @@ class ServiceAppUpdate extends ServiceBase {
       const failed = await prepare(snapshot);
       const publish = async (downloading: boolean) => {
         let committed = false;
-        let shouldArmTimer = isRetryableUpdateError(safeError);
+        let shouldArmTimer = false;
         await this.appShellTargetMutex.runExclusive(async () => {
-          await updateStore.set((prev) => {
-            if (!matchesFailedPackageSnapshot(prev, failed)) return prev;
-            committed = true;
-            clearTimeout(downloadTimeoutId);
-            clearTimeout(failedRecoveryTimerId);
-            const targetKey = this.computeUpdateTargetKey(prev);
-            let nextFullFlow = prev.fullFlowRetryByTarget;
-            let nextFreezeUntil = prev.freezeUntil;
-            let nextIgnored = prev.ignoredTargets;
-            if (downloading && terminal && targetKey) {
-              const storageKey = `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${targetKey}`;
-              const nextCount =
-                this.getFailedRecoveryCount(prev, targetKey) + 1;
-              failedRecoveryRetryCount.set(targetKey, nextCount);
-              const now = Date.now();
-              nextFullFlow = {
-                ...prev.fullFlowRetryByTarget,
-                [storageKey]: { count: nextCount, updatedAt: now },
+          const current = await updateStore.get();
+          if (!matchesFailedPackageSnapshot(current, failed)) return;
+          const key =
+            downloading && terminal
+              ? this.computeUpdateTargetKey(current)
+              : null;
+          const count = key ? this.getFailedRecoveryCount(current, key) + 1 : 0;
+          const status =
+            EAppUpdateStatus[Machine.rules.WriteFailure({ stage })];
+          // Publish the failure, charge and any freeze together. A failed write
+          // must not advance the in-memory budget or stop the watchdog.
+          const commit = async (freeze: boolean) => {
+            let owned = false;
+            let frozen = false;
+            await updateStore.set((prev) => {
+              if (!matchesFailedPackageSnapshot(prev, current)) return prev;
+              owned = true;
+              const next: IAppUpdateInfo = {
+                ...prev,
+                status,
+                errorText:
+                  getUpdateErrorI18nKey(safeError) ??
+                  ETranslations.global_update_failed,
+                updateError: safeError,
+                ...(downloading && { downloadRetryExhausted: terminal }),
               };
-              if (
-                nextCount >= MAX_FAILED_RECOVERY_RETRY &&
-                !this.bootFailed(prev, targetKey)
-              ) {
-                shouldArmTimer = false;
-                nextFreezeUntil = now + FAILED_RECOVERY_FREEZE_MS;
-                nextIgnored = {
-                  ...prev.ignoredTargets,
-                  [targetKey]: {
-                    reason: 'DOWNLOAD_RETRY_EXHAUSTED',
-                    createdAt: now,
-                    expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
-                  },
-                };
-              }
+              if (!key) return next;
+              next.fullFlowRetryByTarget = {
+                ...prev.fullFlowRetryByTarget,
+                [`${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${key}`]: {
+                  count,
+                  updatedAt: Date.now(),
+                },
+              };
+              if (!freeze) return next;
+              const result = this.frozenTarget(next, key);
+              frozen = result !== next;
+              return result;
+            });
+            if (owned) {
+              committed = true;
+              if (key) failedRecoveryRetryCount.set(key, count);
+              clearTimeout(downloadTimeoutId);
+              clearTimeout(failedRecoveryTimerId);
             }
-            return {
-              ...prev,
-              status: EAppUpdateStatus[Machine.rules.WriteFailure({ stage })],
-              errorText:
-                getUpdateErrorI18nKey(safeError) ??
-                ETranslations.global_update_failed,
-              updateError: safeError,
-              fullFlowRetryByTarget: nextFullFlow,
-              freezeUntil: nextFreezeUntil,
-              ignoredTargets: nextIgnored,
-              ...(downloading && { downloadRetryExhausted: terminal }),
-            };
-          });
+            return frozen
+              ? (PolicyEvent.Frozen as const)
+              : (PolicyEvent.Superseded as const);
+          };
+          await Machine.flow(
+            'FailureTimer',
+            {
+              downloading,
+              terminal,
+              exhausted: count >= MAX_FAILED_RECOVERY_RETRY,
+              retryable: isRetryableUpdateError(safeError),
+            },
+            {
+              Freeze: async () => {
+                await this.recoverReceipt(
+                  current,
+                  key,
+                  {
+                    status,
+                    timer: true,
+                    retryable: true,
+                    exhausted: true,
+                  },
+                  () => commit(true),
+                );
+              },
+              Arm: async () => {
+                await commit(false);
+                shouldArmTimer = true;
+              },
+              Stop: async () => {
+                await commit(false);
+              },
+            },
+          );
         });
         if (!committed) return false;
         const fallbackCode =
@@ -2879,11 +3138,7 @@ class ServiceAppUpdate extends ServiceBase {
             : resolveVerifyErrorCode(error ?? safeError, fallbackCode),
           errorSample: buildOtaErrorSample(safeError),
         });
-        Machine.flow(
-          'FailureTimer',
-          { retryable: shouldArmTimer },
-          { Arm: () => this.startFailedRecoveryTimer(), Stop: () => undefined },
-        );
+        if (shouldArmTimer) this.startFailedRecoveryTimer();
         return true;
       };
       return Machine.flow(
@@ -4025,6 +4280,28 @@ class ServiceAppUpdate extends ServiceBase {
               }
               return 'Published' as const;
             };
+            const publishAndPrepareQuitInstall = async () => {
+              const result = await publishReady();
+              return Machine.flow(
+                'Prepared',
+                { result },
+                {
+                  Stop: () => result,
+                  Publish: async () => {
+                    // Electron can quit independently of the target mutex.
+                    // Authorize installation only after publication commits.
+                    // A lost IPC reply cannot undo the persisted Ready state.
+                    await AppUpdate.prepareQuitInstall?.(latest).catch(
+                      (error) =>
+                        defaultLogger.app.appUpdate.log(
+                          `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
+                        ),
+                    );
+                    return result;
+                  },
+                },
+              );
+            };
             return Machine.flow(
               'Prepare',
               {
@@ -4076,36 +4353,12 @@ class ServiceAppUpdate extends ServiceBase {
                           );
                         }
                         await AppUpdate.preflightMacInstall(latest);
-                        const result = await publishReady();
-                        return Machine.flow(
-                          'Prepared',
-                          { result },
-                          {
-                            Stop: () => result,
-                            Publish: async () => {
-                              // Arm only a revocable quit intent, under the same
-                              // target mutex as publication and withdrawal.
-                              // A lost quit-intent reply cannot undo Ready. The
-                              // published task still provides startup recovery.
-                              await AppUpdate.prepareQuitInstall?.(
-                                latest,
-                              ).catch((error) =>
-                                defaultLogger.app.appUpdate.log(
-                                  `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
-                                ),
-                              );
-                              return result;
-                            },
-                          },
-                        );
+                        return publishAndPrepareQuitInstall();
                       },
                     },
                   );
                 },
-                Quit: async () => {
-                  await AppUpdate.prepareQuitInstall?.(latest);
-                  return publishReady();
-                },
+                Quit: publishAndPrepareQuitInstall,
                 Skip: publishReady,
               },
             );
@@ -4185,22 +4438,64 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async resetToManualInstall(expected?: IAppUpdateInfo) {
     await this.appShellTargetMutex.runExclusive(async () => {
-      await updateStore.set((prev) =>
-        expected && !matchesExpectedUpdateSnapshot(prev, expected)
-          ? prev
-          : Machine.flow(
-              'MayCommit',
-              { previous: prev.status, next: EAppUpdateStatus.manualInstall },
+      const snapshot = await updateStore.get();
+      if (expected && !matchesExpectedUpdateSnapshot(snapshot, expected))
+        return;
+      await Machine.flow(
+        'MayCommit',
+        { previous: snapshot.status, next: EAppUpdateStatus.manualInstall },
+        {
+          false: async () => undefined,
+          true: async () => {
+            const receiptUrl =
+              snapshot.downloadedEvent?.downloadUrl ?? snapshot.downloadUrl;
+            await Machine.flow(
+              'RevokeQuit',
               {
-                false: () => prev,
-                true: () => ({
-                  ...prev,
-                  errorText: undefined,
-                  updateError: undefined,
-                  status: EAppUpdateStatus.manualInstall,
-                }),
+                desktop:
+                  !!platformEnv.isDesktop &&
+                  getUpdateFileType(snapshot) === EUpdateFileType.appShell,
+                clear: true,
+                url: !!receiptUrl,
+                revoked: false,
               },
-            ),
+              {
+                false: () => undefined,
+                true: () =>
+                  AppUpdate.prepareQuitInstall?.(undefined, {
+                    latestVersion: snapshot.latestVersion,
+                    downloadUrl: receiptUrl,
+                  }).catch((error: unknown) => {
+                    defaultLogger.app.appUpdate.log(
+                      `Manual install quit revocation failed: ${getUpdateError(error, 'cleanup').code}`,
+                    );
+                  }),
+              },
+            );
+            await this.clearPendingForTarget(snapshot, true);
+            await updateStore.set((prev) =>
+              expected && !matchesExpectedUpdateSnapshot(prev, expected)
+                ? prev
+                : Machine.flow(
+                    'MayCommit',
+                    {
+                      previous: prev.status,
+                      next: EAppUpdateStatus.manualInstall,
+                    },
+                    {
+                      false: () => prev,
+                      true: () => ({
+                        ...prev,
+                        errorText: undefined,
+                        updateError: undefined,
+                        installSource: undefined,
+                        status: EAppUpdateStatus.manualInstall,
+                      }),
+                    },
+                  ),
+            );
+          },
+        },
       );
     });
   }
@@ -4272,64 +4567,103 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async clearCache(): Promise<{ cleared: boolean }> {
-    return this.appShellTargetMutex.runExclusive(async () => {
-      const slot = await installerMutex.runExclusive(async () =>
-        this.installerSlot(!!(await readUiInstaller())),
-      );
-      return Machine.flow('InstallerSlot', slot, {
-        Wait: async () => ({ cleared: false }),
-        Acquire: async () => {
-          const snapshot = await updateStore.get();
-          await AppUpdate.prepareQuitInstall?.(undefined).catch(
-            () => undefined,
-          );
-          let staged = false;
-          try {
-            await AppUpdate.clearPackage();
-          } catch (error) {
-            staged =
-              !!platformEnv.isDesktop &&
-              getUpdateFileType(snapshot) === EUpdateFileType.appShell &&
-              getUpdateError(error, 'cleanup').code ===
-                EUpdateErrorCode.installFailed;
-            defaultLogger.app.appUpdate.log(
-              `clearCache: AppUpdate.clearPackage failed: ${
-                (error as Error)?.message ?? String(error)
-              }`,
-            );
-          }
-          return Machine.flow(
-            'ClearCache',
-            { staged },
-            {
-              Keep: async () => ({ cleared: false }),
-              Reset: async () => {
-                clearTimeout(downloadTimeoutId);
-                await this.resetDownloadAttemptBudget();
-                try {
-                  await BundleUpdate.clearDownload();
-                } catch (error) {
-                  defaultLogger.app.appUpdate.log(
-                    `clearCache: BundleUpdate.clearDownload failed: ${
-                      (error as Error)?.message ?? String(error)
-                    }`,
-                  );
-                }
-                await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
-                // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
-                // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
-                // release the user just asked us to clear straight back onto the atom.
-                this.cachedUpdateInfo = undefined;
-                this.updateAt = 0;
-                void this.fetchAppChangeLog.clear();
-                await this.resetUnlocked();
-                return { cleared: true };
+    return this.appShellTargetMutex.runExclusive(() =>
+      installerMutex.runExclusive(async () => {
+        const slot = this.installerSlot(!!(await readUiInstaller()));
+        return Machine.flow('InstallerSlot', slot, {
+          Wait: async () => ({ cleared: false }),
+          Acquire: async () => {
+            const snapshot = await updateStore.get();
+            let staged = false;
+            try {
+              await AppUpdate.prepareQuitInstall?.(undefined, undefined, {
+                forCacheClear: true,
+              });
+            } catch (error) {
+              // A failed host preflight must not retire a staged install.
+              staged = true;
+              defaultLogger.app.appUpdate.log(
+                `clearCache: preflight failed: ${getUpdateError(error, 'install').code}`,
+              );
+            }
+            return Machine.flow(
+              'ClearCache',
+              { staged },
+              {
+                Keep: async () => ({ cleared: false }),
+                Reset: async () => {
+                  const seed =
+                    PolicyState[
+                      Machine.rules.WithdrawSeed({
+                        pending: !!readTask(),
+                        status: snapshot.status,
+                      })
+                    ];
+                  await runFromSnapshot(seed, PolicyEvent.Withdraw, {
+                    onRetire: async () => {
+                      this.recoveryOffer = undefined;
+                      failedRecoveryRetryCount.clear();
+                      await retireTransferCommandSessions();
+                      await this.cancelTransferUnlocked(() => true, true);
+                      appEventBus.emit(
+                        EAppEventBusNames.CancelAppUpdateTransfer,
+                        undefined,
+                      );
+                      return null;
+                    },
+                  });
+                  clearTimeout(downloadTimeoutId);
+                  let cleanupError: IUpdateErrorDTO | undefined;
+                  try {
+                    await AppUpdate.clearPackage({ cancelIncoming: true });
+                  } catch (error) {
+                    cleanupError = getUpdateError(error, 'cleanup');
+                    const { code } = cleanupError;
+                    defaultLogger.app.appUpdate.log(
+                      `clearCache: AppUpdate.clearPackage failed: ${code}`,
+                    );
+                    // Older hosts only report staging at physical cleanup.
+                    if (
+                      platformEnv.isDesktop &&
+                      code === EUpdateErrorCode.installFailed
+                    )
+                      return { cleared: false };
+                  }
+                  await this.resetDownloadAttemptBudget();
+                  try {
+                    await BundleUpdate.clearDownload();
+                  } catch (error) {
+                    const failure = getUpdateError(error, 'cleanup');
+                    cleanupError ??= failure;
+                    defaultLogger.app.appUpdate.log(
+                      `clearCache: BundleUpdate.clearDownload failed: ${failure.code}`,
+                    );
+                  }
+                  await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
+                  // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
+                  // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
+                  // release the user just asked us to clear straight back onto the atom.
+                  this.cachedUpdateInfo = undefined;
+                  this.updateAt = 0;
+                  void this.fetchAppChangeLog.clear();
+                  await this.resetUnlocked();
+                  // Keep logical cancellation even when a file could not be
+                  // deleted. Only a busy installer should produce "skipped".
+                  if (cleanupError) {
+                    throw new OneKeyLocalError({
+                      key: ETranslations.global_failed,
+                      autoToast: true,
+                      data: { updateError: cleanupError },
+                    });
+                  }
+                  return { cleared: true };
+                },
               },
-            },
-          );
-        },
-      });
-    });
+            );
+          },
+        });
+      }),
+    );
   }
 
   fetchAppChangeLog = memoizee(
@@ -4449,6 +4783,820 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
+  private async logSyncSkippedPendingTask(
+    traceId: string,
+    requestSeq: number,
+    hasReleaseInfo: boolean | null = null,
+  ): Promise<IAppUpdateInfo> {
+    const latest = await updateStore.get();
+    defaultLogger.app.appUpdate.appUpdateFetchResult({
+      traceId,
+      requestSeq,
+      hasReleaseInfo,
+      httpStatus: null,
+      reason: 'skip_pending_task_not_executed',
+      finalStatus: latest.status,
+    });
+    return latest;
+  }
+
+  private async publishPostSyncSignal({
+    forceUpdate,
+    revalidation,
+    releaseInfo,
+    decision,
+    shell,
+    published,
+    blocked,
+  }: {
+    forceUpdate: boolean;
+    revalidation: boolean;
+    releaseInfo: IResponseAppUpdateInfo;
+    decision: ReturnType<typeof resolveUpdateDecision>;
+    shell: boolean;
+    published: IAppUpdateInfo | undefined;
+    blocked: () => Promise<boolean> | string | undefined;
+  }) {
+    // Discovery and cold startup use the same pinned strategy. Store
+    // handoffs never run the direct downloader, even on a bad response.
+    const autoDownloadEnabled =
+      decision.decision !== 'appShellUpdate' ||
+      !platformEnv.isDesktop ||
+      (await settingsPersistAtom.get()).enableAutoDownloadAppUpdate !== false;
+    const expected = published;
+    await Machine.flow(
+      'AutoPublish',
+      {
+        notify: expected?.status === EAppUpdateStatus.notify,
+        download: shouldDownloadRelease({
+          decision: decision.decision,
+          strategy: releaseInfo.updateStrategy,
+          store:
+            !!releaseInfo.storeUrl?.startsWith('https://') ||
+            !!platformEnv.isDesktopStore,
+          autoEnabled: autoDownloadEnabled,
+        }),
+        background: !forceUpdate && !revalidation,
+        forced: expected?.updateStrategy === EUpdateStrategy.force,
+      },
+      {
+        Ignore: () => undefined,
+        Force: () => {
+          if (!expected) return;
+          setTimeout(() => {
+            void (async () => {
+              const current = await updateStore.get();
+              if (!matchesExpectedUpdateSnapshot(current, expected)) return;
+              appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
+                decision: decision.decision,
+                intent: updateIntent(current),
+                promptForce: true,
+              });
+            })();
+          }, 0);
+        },
+        Download: async () => {
+          if (!expected) return;
+          Machine.flow(
+            'AutoConsent',
+            {
+              enabled: autoDownloadEnabled || !shell,
+              allowed: !(await blocked()),
+            },
+            {
+              Ignore: () => undefined,
+              Start: () => {
+                // Use setTimeout to avoid blocking the current fetch flow.
+                // Re-check status inside the callback: if the UI hook already
+                // called downloadPackage(), status will be 'downloadPackage'
+                // by now — skip to avoid duplicate concurrent downloads.
+                setTimeout(() => {
+                  void (async () => {
+                    const current = await updateStore.get();
+                    if (!matchesExpectedUpdateSnapshot(current, expected))
+                      return;
+                    defaultLogger.app.appUpdate.log(
+                      `fetchAppUpdateInfo: auto-starting silent download for ${decision.decision}`,
+                    );
+                    appEventBus.emit(
+                      EAppEventBusNames.StartAutoDownloadUpdate,
+                      {
+                        decision: decision.decision,
+                        intent: updateIntent(current),
+                      },
+                    );
+                  })();
+                }, 0);
+              },
+            },
+          );
+        },
+      },
+    );
+  }
+
+  private async commitReleaseRevision({
+    traceId,
+    requestSeq,
+    forceUpdate,
+    options,
+    revalidation,
+    pendingTask,
+    releaseInfo,
+    decision,
+    hasActiveCustomBundle,
+  }: {
+    traceId: string;
+    requestSeq: number;
+    forceUpdate: boolean;
+    options?: {
+      isManualCheck?: boolean;
+      allowInFlightDiffMetadataRefresh?: boolean;
+    };
+    revalidation?: {
+      generation: number;
+      release: IResponseAppUpdateInfo;
+      matchesTarget: (info: IAppUpdateInfo) => boolean;
+    };
+    pendingTask?: IPendingInstallTask;
+    releaseInfo: IResponseAppUpdateInfo;
+    decision: ReturnType<typeof resolveUpdateDecision>;
+    hasActiveCustomBundle: boolean;
+  }): Promise<IAppUpdateInfo> {
+    const store =
+      decision.decision === 'appShellUpdate' &&
+      (!!releaseInfo.storeUrl?.startsWith('https://') ||
+        !!platformEnv.isDesktopStore);
+    let isPendingTaskSameTarget = false;
+    if (pendingTask?.status === EPendingInstallTaskStatus.pending) {
+      isPendingTaskSameTarget = sameUpdateArtifact(
+        pendingTask.targetAppVersion === releaseInfo.version &&
+          (pendingTask.type === EPendingInstallTaskType.appInstall
+            ? decision.decision === 'appShellUpdate' &&
+              (pendingTask.payload.channel === 'store') === store
+            : pendingTask.targetBundleVersion ===
+              String(releaseInfo.jsBundleVersion || '')),
+        pendingTask.payload,
+        pendingTask.type === EPendingInstallTaskType.appInstall
+          ? { sha256: releaseInfo.sha256, sha512: releaseInfo.sha512 }
+          : releaseInfo.jsBundle,
+        (await updateStore.get()).downloadedEvent,
+      );
+    }
+    const ownsRelease = (prev: IAppUpdateInfo) =>
+      !!pendingTask &&
+      pendingTaskMatches(pendingTask) &&
+      prev.latestVersion === pendingTask.targetAppVersion &&
+      (pendingTask.type === EPendingInstallTaskType.appInstall ||
+        prev.jsBundleVersion === pendingTask.targetBundleVersion);
+
+    const publish = async () => {
+      const effectiveJsBundleVersion =
+        decision.decision === 'appShellUpdate'
+          ? undefined
+          : releaseInfo.jsBundleVersion || undefined;
+      const effectiveJsBundle =
+        decision.decision === 'appShellUpdate'
+          ? undefined
+          : releaseInfo.jsBundle || undefined;
+
+      const accepted = this.shouldUpdateFromReleaseInfo(
+        releaseInfo,
+        hasActiveCustomBundle,
+      );
+      const shell = decision.decision === 'appShellUpdate';
+      const bundle =
+        decision.decision === 'jsBundleUpgrade' ||
+        decision.decision === 'jsBundleRollback';
+      const version = shell
+        ? String(platformEnv.bundleVersion || '')
+        : effectiveJsBundleVersion;
+      const targetKey =
+        releaseInfo.version && (shell || (bundle && version))
+          ? getTargetKey({
+              targetAppVersion: releaseInfo.version,
+              targetBundleVersion: version ?? '',
+            })
+          : undefined;
+      // Check again before dispatch because publication can yield to another update.
+      const blocked = () =>
+        targetKey &&
+        this.shouldSkipTargetByControl(
+          targetKey,
+          traceId,
+          requestSeq,
+          false,
+          releaseInfo.updateStrategy === EUpdateStrategy.force
+            ? { isForceUpdate: true }
+            : undefined,
+        );
+      let blockedByControl = false;
+
+      let published: IAppUpdateInfo | undefined;
+      await this.appShellTargetMutex.runExclusive(async () => {
+        if (!pendingTaskMatches(pendingTask)) return;
+        if (targetKey) {
+          if (
+            bundle &&
+            releaseInfo.version &&
+            effectiveJsBundleVersion &&
+            !(await this.repairFailedDiff(
+              targetKey,
+              releaseInfo.version,
+              effectiveJsBundleVersion,
+              effectiveJsBundle,
+            ))
+          )
+            return;
+          blockedByControl = Boolean(await blocked());
+        }
+        let expectedTask = pendingTask;
+        let supersededQuitTarget:
+          | { latestVersion?: string; downloadUrl?: string }
+          | undefined;
+        let revokedQuitTarget: typeof supersededQuitTarget;
+        let withdrawal: IAppUpdateInfo | undefined;
+        const publishReleaseInfo = (prev: IAppUpdateInfo): IAppUpdateInfo => {
+          published = undefined;
+          if (!pendingTaskMatches(expectedTask)) return prev;
+          if (revalidation && !revalidation.matchesTarget(prev)) return prev;
+          const consider = (shouldUpdate: boolean) => {
+            const isUpdating = prev.status !== EAppUpdateStatus.done;
+            const isFailed = APP_UPDATE_FAILED_STATUSES.has(prev.status);
+            const isRollbackDecision = decision.decision === 'jsBundleRollback';
+            const prevTargetBundle = prev.jsBundleVersion || undefined;
+            const nextTargetBundle = effectiveJsBundleVersion;
+            const isDifferentTarget =
+              prev.latestVersion !== releaseInfo.version ||
+              prevTargetBundle !== nextTargetBundle ||
+              prev.jsBundle?.sha256?.toLowerCase() !==
+                effectiveJsBundle?.sha256?.toLowerCase() ||
+              prev.jsBundle?.signature !== effectiveJsBundle?.signature ||
+              (pendingTask?.status === EPendingInstallTaskStatus.pending &&
+                !!pendingTask.payload &&
+                !isPendingTaskSameTarget) ||
+              (shell &&
+                (isStoreUpdateChannel(prev) !== store ||
+                  prev.sha256?.toLowerCase() !==
+                    releaseInfo.sha256?.toLowerCase() ||
+                  prev.sha512 !== releaseInfo.sha512)) ||
+              Boolean(prev.isRollbackTarget) !== isRollbackDecision;
+
+            const isDiffIdentityChanged =
+              Boolean(prev.jsBundle?.diffDownloadUrl) !==
+                Boolean(effectiveJsBundle?.diffDownloadUrl) ||
+              (prev.jsBundle?.diffSha256 || undefined) !==
+                (effectiveJsBundle?.diffSha256 || undefined) ||
+              (prev.jsBundle?.diffSignature || undefined) !==
+                (effectiveJsBundle?.diffSignature || undefined);
+
+            const hold = Machine.rules.HoldRevision({
+              update: !!shouldUpdate,
+              active: isUpdating,
+              kind: decision.decision,
+              blocked: !!blockedByControl,
+              desktop: !!platformEnv.isDesktop,
+            });
+            const preserve = Machine.rules.PreserveTransfer({
+              active: Machine.rules.InFlight({ status: prev.status }),
+              update: !!shouldUpdate,
+              revalidate: !!revalidation,
+              changed: isDifferentTarget,
+              diff: isDiffIdentityChanged,
+              allowed: !!options?.allowInFlightDiffMetadataRefresh,
+            });
+            const keep = (updateStrategy: EUpdateStrategy) => {
+              defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
+                traceId,
+                requestSeq,
+                upsertAction: 'noop',
+                reason: 'status_kept',
+                decision: shouldUpdate ? 'should_update' : 'no_update',
+                prevStatus: prev.status,
+                nextStatus: prev.status,
+                prevLatestVersion: prev.latestVersion ?? null,
+                nextVersion: prev.latestVersion ?? null,
+                prevBundleVersion: prev.jsBundleVersion ?? null,
+                nextBundleVersion: prev.jsBundleVersion ?? null,
+              });
+              return { ...prev, updateStrategy, updateAt: Date.now() };
+            };
+            const publishRevision = () => {
+              const currentVersion = semver.valid(prev.latestVersion || '');
+              const incomingVersion = semver.valid(releaseInfo.version || '');
+              const repaired =
+                isFailed &&
+                ((!!currentVersion &&
+                  !!incomingVersion &&
+                  !semver.eq(currentVersion, incomingVersion)) ||
+                  prevTargetBundle !== nextTargetBundle ||
+                  (!!prev.jsBundle?.sha256 &&
+                    !!effectiveJsBundle?.sha256 &&
+                    !sameSha256(
+                      prev.jsBundle.sha256,
+                      effectiveJsBundle.sha256,
+                    )) ||
+                  hasJsBundleDiffRepair(prev, effectiveJsBundle) ||
+                  (!!prev.blockedDownloadUrl &&
+                    !!releaseInfo.downloadUrl &&
+                    (releaseInfo.downloadUrl !== prev.blockedDownloadUrl ||
+                      (releaseInfo.sha512 || undefined) !==
+                        (prev.sha512 || undefined) ||
+                      (releaseInfo.sha256 || undefined) !==
+                        (prev.sha256 || undefined))));
+              const write = (
+                shouldTransitionToNotify: boolean,
+                clearErrors: boolean,
+                shouldClearDownloadedEvent: boolean,
+              ) =>
+                Machine.flow(
+                  'RevokeQuit',
+                  {
+                    desktop: !!platformEnv.isDesktop,
+                    clear: shouldClearDownloadedEvent,
+                    url: !!prev.downloadedEvent?.downloadUrl,
+                    revoked:
+                      revokedQuitTarget?.latestVersion === prev.latestVersion &&
+                      revokedQuitTarget?.downloadUrl ===
+                        prev.downloadedEvent?.downloadUrl,
+                  },
+                  {
+                    true: () => {
+                      supersededQuitTarget = {
+                        latestVersion: prev.latestVersion,
+                        downloadUrl: prev.downloadedEvent?.downloadUrl,
+                      };
+                      return prev;
+                    },
+                    false: () => {
+                      let owned = true;
+                      Machine.flow(
+                        'DropPending',
+                        {
+                          pending:
+                            pendingTask?.status ===
+                            EPendingInstallTaskStatus.pending,
+                          same: isPendingTaskSameTarget,
+                          publish: shouldTransitionToNotify,
+                        },
+                        {
+                          false: () => undefined,
+                          true: () => {
+                            owned = replacePendingTask(expectedTask);
+                            if (owned)
+                              defaultLogger.app.appUpdate.pendingTaskCleared?.({
+                                traceId,
+                                requestSeq,
+                                reason: 'superseded_by_newer_target',
+                                ...this.buildTaskLogFields(pendingTask),
+                              });
+                          },
+                        },
+                      );
+                      if (!owned) return prev;
+                      const nextStatus = shouldTransitionToNotify
+                        ? EAppUpdateStatus.notify
+                        : prev.status;
+
+                      defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
+                        traceId,
+                        requestSeq,
+                        upsertAction: shouldTransitionToNotify
+                          ? 'update'
+                          : 'noop',
+                        reason: shouldTransitionToNotify
+                          ? 'status_transition_to_notify'
+                          : 'status_kept',
+                        decision: shouldUpdate ? 'should_update' : 'no_update',
+                        prevStatus: prev.status,
+                        nextStatus,
+                        prevLatestVersion: prev.latestVersion ?? null,
+                        nextVersion:
+                          releaseInfo.version || prev.latestVersion || null,
+                        prevBundleVersion: prev.jsBundleVersion ?? null,
+                        nextBundleVersion: effectiveJsBundleVersion ?? null,
+                      });
+
+                      published = {
+                        ...prev,
+                        ...releaseInfo,
+                        storeUrl: releaseInfo.storeUrl || undefined,
+                        downloadUrl: releaseInfo.downloadUrl || undefined,
+                        changeLog: releaseInfo.changeLog || undefined,
+                        fileSize: releaseInfo.fileSize,
+                        sha256: releaseInfo.sha256 || undefined,
+                        sha512: releaseInfo.sha512 || undefined,
+                        jsBundleVersion: effectiveJsBundleVersion,
+                        jsBundle: effectiveJsBundle,
+                        summary: releaseInfo?.summary || '',
+                        latestVersion:
+                          releaseInfo.version || prev.latestVersion,
+                        updateAt: Date.now(),
+                        errorText: clearErrors ? undefined : prev.errorText,
+                        updateError: clearErrors ? undefined : prev.updateError,
+                        downloadedEvent: shouldClearDownloadedEvent
+                          ? undefined
+                          : prev.downloadedEvent,
+                        readyAt: shouldTransitionToNotify
+                          ? undefined
+                          : prev.readyAt,
+                        installSource: shouldTransitionToNotify
+                          ? undefined
+                          : prev.installSource,
+                        blockedDownloadUrl:
+                          releaseInfo.downloadUrl === prev.blockedDownloadUrl &&
+                          releaseInfo.version === prev.latestVersion &&
+                          (releaseInfo.sha512 || undefined) ===
+                            (prev.sha512 || undefined) &&
+                          (releaseInfo.sha256 || undefined) ===
+                            (prev.sha256 || undefined)
+                            ? prev.blockedDownloadUrl
+                            : undefined,
+                        status: nextStatus,
+                        isRollbackTarget: isRollbackDecision,
+                        previousAppVersion: shouldTransitionToNotify
+                          ? platformEnv.version
+                          : prev.previousAppVersion,
+                      };
+                      return published;
+                    },
+                  },
+                );
+              return Machine.flow(
+                'Publication',
+                {
+                  status: prev.status,
+                  update: !!shouldUpdate,
+                  revalidate: !!revalidation,
+                  changed: isDifferentTarget,
+                  repaired,
+                },
+                {
+                  Replace: () => write(true, true, true),
+                  Reset: () => write(true, true, false),
+                  Publish: () => write(true, false, false),
+                  Keep: () => write(false, false, false),
+                },
+              );
+            };
+            return Machine.flow(
+              'RevisionPlan',
+              {
+                hold,
+                preserve,
+                relax: Machine.rules.RelaxForce(
+                  forceRelaxationFacts(prev, { decision, releaseInfo }),
+                ),
+              },
+              {
+                Keep: () => keep(prev.updateStrategy),
+                Relax: () => keep(releaseInfo.updateStrategy),
+                Publish: publishRevision,
+              },
+            );
+          };
+          return Machine.flow(
+            'ReleaseAdmission',
+            {
+              update: accepted,
+              blocked: blockedByControl,
+              revalidate: !!revalidation,
+            },
+            {
+              Update: () => consider(true),
+              Withdraw: () => {
+                withdrawal = prev;
+                return prev;
+              },
+              Keep: () => consider(false),
+            },
+          );
+        };
+        await withQuitRevocation(async () => {
+          for (;;) {
+            supersededQuitTarget = undefined;
+            await updateStore.set(publishReleaseInfo);
+            if (withdrawal) {
+              await this.withdrawDesktopHandoff(withdrawal, pendingTask);
+              return;
+            }
+            if (!supersededQuitTarget) break;
+            if (!pendingTaskMatches(expectedTask)) return;
+            if (expectedTask?.type === EPendingInstallTaskType.appInstall) {
+              if (expectedTask.status !== EPendingInstallTaskStatus.pending)
+                return;
+              expectedTask = markQuitRevocation(expectedTask, 'withdraw');
+              if (!expectedTask) return;
+            }
+            await AppUpdate.prepareQuitInstall?.(
+              undefined,
+              supersededQuitTarget,
+            );
+            revokedQuitTarget = supersededQuitTarget;
+          }
+        });
+      });
+
+      await this.publishPostSyncSignal({
+        forceUpdate,
+        revalidation: !!revalidation,
+        releaseInfo,
+        decision,
+        shell,
+        published,
+        blocked,
+      });
+      return updateStore.get();
+    };
+
+    return Machine.flow(
+      'RetainTask',
+      {
+        same: isPendingTaskSameTarget,
+        forced: releaseInfo.updateStrategy === EUpdateStrategy.force,
+        rollback: decision.decision === 'jsBundleRollback',
+        consent: Machine.rules.ConsentWithdrawn({
+          manual: releaseInfo.updateStrategy === EUpdateStrategy.manual,
+          bundle: pendingTask?.type === EPendingInstallTaskType.jsBundleSwitch,
+          wasManual:
+            pendingTask?.type === EPendingInstallTaskType.appInstall &&
+            pendingTask.payload.updateStrategy === EUpdateStrategy.manual,
+        }),
+      },
+      {
+        Review: publish,
+        Retain: async () => {
+          await updateStore.set((prev) =>
+            ownsRelease(prev) &&
+            releaseInfo.updateStrategy !== undefined &&
+            prev.updateStrategy !== releaseInfo.updateStrategy
+              ? {
+                  ...prev,
+                  updateStrategy: releaseInfo.updateStrategy,
+                  updateAt: Date.now(),
+                }
+              : prev,
+          );
+          return this.logSyncSkippedPendingTask(traceId, requestSeq);
+        },
+        Retire: async () => {
+          await runFromSnapshot(PolicyState.Pending, PolicyEvent.Withdraw, {
+            onRetire: async () => {
+              await this.appShellTargetMutex.runExclusive(async () => {
+                if (!pendingTask) return;
+                const snapshot = await updateStore.get();
+                // The atom and queue have separate storage keys. RetainTask
+                // already matched the artifact and excluded corrective rollback.
+                if (
+                  pendingTask.type === EPendingInstallTaskType.jsBundleSwitch &&
+                  !pendingTask.restartOnly &&
+                  snapshot.status === EAppUpdateStatus.done &&
+                  (!snapshot.latestVersion ||
+                    snapshot.latestVersion === '0.0.0')
+                ) {
+                  replacePendingTask(pendingTask);
+                  return;
+                }
+                if (!ownsRelease(snapshot)) return;
+                await retireUnapprovedTask(pendingTask, snapshot);
+              });
+              return null;
+            },
+          });
+          return this.logSyncSkippedPendingTask(traceId, requestSeq);
+        },
+      },
+    );
+  }
+
+  private async fetchAndEvaluateRelease({
+    traceId,
+    requestSeq,
+    forceUpdate,
+    options,
+    revalidation,
+    pendingTask,
+  }: {
+    traceId: string;
+    requestSeq: number;
+    forceUpdate: boolean;
+    options?: {
+      isManualCheck?: boolean;
+      allowInFlightDiffMetadataRefresh?: boolean;
+    };
+    revalidation?: {
+      generation: number;
+      release: IResponseAppUpdateInfo;
+      matchesTarget: (info: IAppUpdateInfo) => boolean;
+    };
+    pendingTask?: IPendingInstallTask;
+  }): Promise<IAppUpdateInfo> {
+    const isManualCheck = Boolean(options?.isManualCheck);
+    const due =
+      !revalidation &&
+      (await this.isNeedSyncAppUpdateInfo(forceUpdate || isManualCheck));
+    const skip = async () => {
+      defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(false);
+      const latest = await updateStore.get();
+      defaultLogger.app.appUpdate.appUpdateFetchResult({
+        traceId,
+        requestSeq,
+        hasReleaseInfo: null,
+        httpStatus: null,
+        reason: 'skip_sync',
+        finalStatus: latest.status,
+      });
+      return latest;
+    };
+    const evaluate = async (
+      releaseInfo: IResponseAppUpdateInfo | undefined,
+    ) => {
+      defaultLogger.app.appUpdate.fetchConfig(releaseInfo);
+      defaultLogger.app.appUpdate.appUpdateFetchResult(
+        {
+          traceId,
+          requestSeq,
+          hasReleaseInfo: !!releaseInfo,
+          httpStatus: null,
+        },
+        releaseInfo ? 'info' : 'warn',
+      );
+      const missing = async () => {
+        if (pendingTask?.status === EPendingInstallTaskStatus.pending) {
+          return this.logSyncSkippedPendingTask(
+            traceId,
+            requestSeq,
+            !!releaseInfo,
+          );
+        }
+        defaultLogger.app.appUpdate.appUpdateDecisionResolved(
+          {
+            traceId,
+            requestSeq,
+            decision: 'invalidRemote',
+            reason: 'missing_release_versions',
+            allowRollback: true,
+            currentAppVersion: platformEnv.version || '',
+            currentBundleVersion: String(platformEnv.bundleVersion || ''),
+            targetAppVersion: releaseInfo?.version ?? null,
+            targetBundleVersion: releaseInfo?.jsBundleVersion ?? null,
+            ...this.buildTaskLogFields(null),
+          },
+          'warn',
+        );
+        const latest = await updateStore.get();
+        defaultLogger.app.appUpdate.appUpdateFetchResult({
+          traceId,
+          requestSeq,
+          hasReleaseInfo: !!releaseInfo,
+          httpStatus: null,
+          finalStatus: latest.status,
+          latestVersion: latest.latestVersion ?? null,
+          latestBundleVersion: latest.jsBundleVersion ?? null,
+        });
+        return latest;
+      };
+      if (!releaseInfo) return missing();
+      // Only explicit emptiness can withdraw all custom bundles. A response
+      // without a bundle version may just mean that the installed one matched.
+      const empty = releaseInfo.jsBundleCount === 0;
+      const hasActiveCustomBundle = await Machine.flow(
+        'ProbeBuiltin',
+        { empty, bundle: !!releaseInfo.jsBundleVersion },
+        {
+          false: () => false,
+          true: async () => {
+            try {
+              return !!(await BundleUpdate.getJsBundlePath());
+            } catch (error) {
+              defaultLogger.app.appUpdate.appUpdateFetchResult(
+                {
+                  traceId,
+                  requestSeq,
+                  reason: 'builtin_probe_failed',
+                  errorCode: getUpdateError(error, 'download').code,
+                },
+                'warn',
+              );
+              return false;
+            }
+          },
+        },
+      );
+      const decision = resolveUpdateDecision({
+        currentAppVersion: platformEnv.version,
+        currentBundleVersion: platformEnv.bundleVersion,
+        remoteAppVersion: releaseInfo.version,
+        remoteBundleVersion: releaseInfo.jsBundleVersion,
+        allowRollback: true,
+        hasActiveCustomBundle,
+      });
+      defaultLogger.app.appUpdate.appUpdateDecisionResolved(
+        {
+          traceId,
+          requestSeq,
+          decision: decision.decision,
+          reason: decision.reason,
+          allowRollback: true,
+          currentAppVersion: platformEnv.version || '',
+          currentBundleVersion: String(platformEnv.bundleVersion || ''),
+          targetAppVersion: releaseInfo.version ?? null,
+          targetBundleVersion: releaseInfo.jsBundleVersion ?? null,
+          ...this.buildTaskLogFields(null),
+        },
+        decision.isValid ? 'info' : 'warn',
+      );
+      const withdraw =
+        empty &&
+        releaseInfo.version === platformEnv.version &&
+        !releaseInfo.jsBundleVersion &&
+        hasWithdrawableBundle(await updateStore.get(), pendingTask);
+      const schedule = async () => {
+        await this.appShellTargetMutex.runExclusive(() =>
+          queueBuiltin(
+            {
+              taskId: `jsbundle:${platformEnv.version || ''}:builtin`,
+              revision: requestSeq,
+            },
+            {
+              onQueueBuiltin: async () => {
+                const stored = await this.scheduleRollbackToBuiltinTask({
+                  policy: { decision, releaseInfo },
+                  existingTask: pendingTask,
+                  withdraw,
+                  reason: 'jsBundleCount_is_zero',
+                  requestSeq,
+                  appVersion: platformEnv.version || '',
+                });
+                return PolicyEvent[Machine.rules.QueueResult({ stored })];
+              },
+            },
+          ),
+        );
+        return updateStore.get();
+      };
+      return Machine.flow(
+        'Discovery',
+        {
+          empty,
+          custom: hasActiveCustomBundle,
+          revalidate: !!revalidation,
+          kind: decision.decision,
+          version: !!(releaseInfo.version || releaseInfo.jsBundleVersion),
+          withdraw,
+        },
+        {
+          Schedule: schedule,
+          Withdraw: async () => {
+            await this.appShellTargetMutex.runExclusive(() =>
+              this.withdrawBundleRelease(
+                { decision, releaseInfo },
+                pendingTask,
+              ),
+            );
+            return updateStore.get();
+          },
+          Review: () =>
+            this.commitReleaseRevision({
+              traceId,
+              requestSeq,
+              forceUpdate,
+              options,
+              revalidation,
+              pendingTask,
+              releaseInfo,
+              decision,
+              hasActiveCustomBundle,
+            }),
+          Missing: missing,
+        },
+      );
+    };
+    const fetch = async () => {
+      defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(true);
+      const generation =
+        revalidation?.generation ?? (await this.claimRelease());
+      const releaseInfo =
+        revalidation?.release ??
+        (await this.getAppLatestInfo(forceUpdate, options));
+      return this.releaseCommitMutex.runExclusive(() =>
+        Machine.flow(
+          'ReleaseOwner',
+          { current: generation === this.releaseGeneration },
+          {
+            Discard: () => updateStore.get(),
+            Commit: () => evaluate(releaseInfo),
+          },
+        ),
+      );
+    };
+    return Machine.flow(
+      'SyncRequest',
+      { due, revalidate: !!revalidation },
+      { Skip: skip, Fetch: fetch },
+    );
+  }
+
   private async syncAppUpdateInfo(
     forceUpdate: boolean,
     options?: {
@@ -4486,787 +5634,36 @@ class ServiceAppUpdate extends ServiceBase {
         );
         return await updateStore.get();
       }
-    } catch {
-      // ignore — proceed with normal flow
-    }
-
-    const wait = async () => {
-      const latest = await updateStore.get();
-      defaultLogger.app.appUpdate.appUpdateFetchResult({
-        traceId,
-        requestSeq,
-        hasReleaseInfo: null,
-        httpStatus: null,
-        reason: 'skip_pending_task_not_executed',
-        finalStatus: latest.status,
-      });
-      return latest;
-    };
-    const fetchRelease = async (
-      pendingTask?: IPendingInstallTask,
-    ): Promise<IAppUpdateInfo> => {
-      // NOTE: refreshUpdateStatus() was previously called here, but it resets
-      // ANY failed status to notify unconditionally — including same-version
-      // failures.  For rollback targets (which auto-download on notify) this
-      // created an infinite download → fail → reset → download loop.
-      //
-      // The failed → notify transition is now handled by:
-      //   1. startFailedRecoveryTimer  — 2 h fallback with per-target retry
-      //      limit; freezes the target after MAX_FAILED_RECOVERY_RETRY.
-      //   2. The atom-set logic below  — resets only when the server pushes a
-      //      *different* version (isDifferentFromAttempted).
-      //
-      // downloading app or ready to update via local package
-      const isManualCheck = Boolean(options?.isManualCheck);
-      const due =
-        !revalidation &&
-        (await this.isNeedSyncAppUpdateInfo(forceUpdate || isManualCheck));
-      const skip = async () => {
-        defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(false);
-        const latest = await updateStore.get();
-        defaultLogger.app.appUpdate.appUpdateFetchResult({
+    } catch (error) {
+      defaultLogger.app.appUpdate.appUpdateFetchResult(
+        {
           traceId,
           requestSeq,
-          hasReleaseInfo: null,
-          httpStatus: null,
-          reason: 'skip_sync',
-          finalStatus: latest.status,
-        });
-        return latest;
-      };
-      const commit = async (
-        releaseInfo: IResponseAppUpdateInfo | undefined,
-      ) => {
-        defaultLogger.app.appUpdate.fetchConfig(releaseInfo);
-        defaultLogger.app.appUpdate.appUpdateFetchResult(
-          {
-            traceId,
-            requestSeq,
-            hasReleaseInfo: !!releaseInfo,
-            httpStatus: null,
-          },
-          releaseInfo ? 'info' : 'warn',
-        );
-        const missing = async () => {
-          if (pendingTask?.status === EPendingInstallTaskStatus.pending) {
-            const latest = await updateStore.get();
-            defaultLogger.app.appUpdate.appUpdateFetchResult({
-              traceId,
-              requestSeq,
-              hasReleaseInfo: !!releaseInfo,
-              httpStatus: null,
-              reason: 'skip_pending_task_not_executed',
-              finalStatus: latest.status,
-            });
-            return latest;
-          }
-          defaultLogger.app.appUpdate.appUpdateDecisionResolved(
-            {
-              traceId,
-              requestSeq,
-              decision: 'invalidRemote',
-              reason: 'missing_release_versions',
-              allowRollback: true,
-              currentAppVersion: platformEnv.version || '',
-              currentBundleVersion: String(platformEnv.bundleVersion || ''),
-              targetAppVersion: releaseInfo?.version ?? null,
-              targetBundleVersion: releaseInfo?.jsBundleVersion ?? null,
-              ...this.buildTaskLogFields(null),
-            },
-            'warn',
-          );
-
-          const latest = await updateStore.get();
-          defaultLogger.app.appUpdate.appUpdateFetchResult({
-            traceId,
-            requestSeq,
-            hasReleaseInfo: !!releaseInfo,
-            httpStatus: null,
-            finalStatus: latest.status,
-            latestVersion: latest.latestVersion ?? null,
-            latestBundleVersion: latest.jsBundleVersion ?? null,
-          });
-          return latest;
-        };
-        if (!releaseInfo) return missing();
-        // Only explicit emptiness can withdraw all custom bundles. A response
-        // without a bundle version may just mean that the installed one matched.
-        const empty = releaseInfo.jsBundleCount === 0;
-        const hasActiveCustomBundle = await Machine.flow(
-          'ProbeBuiltin',
-          { empty, bundle: !!releaseInfo.jsBundleVersion },
-          {
-            false: () => false,
-            true: async () => {
-              try {
-                return !!(await BundleUpdate.getJsBundlePath());
-              } catch {
-                return false;
-              }
-            },
-          },
-        );
-        const decision = resolveUpdateDecision({
-          currentAppVersion: platformEnv.version,
-          currentBundleVersion: platformEnv.bundleVersion,
-          remoteAppVersion: releaseInfo.version,
-          remoteBundleVersion: releaseInfo.jsBundleVersion,
-          allowRollback: true,
-          hasActiveCustomBundle,
-        });
-        defaultLogger.app.appUpdate.appUpdateDecisionResolved(
-          {
-            traceId,
-            requestSeq,
-            decision: decision.decision,
-            reason: decision.reason,
-            allowRollback: true,
-            currentAppVersion: platformEnv.version || '',
-            currentBundleVersion: String(platformEnv.bundleVersion || ''),
-            targetAppVersion: releaseInfo.version ?? null,
-            targetBundleVersion: releaseInfo.jsBundleVersion ?? null,
-            ...this.buildTaskLogFields(null),
-          },
-          decision.isValid ? 'info' : 'warn',
-        );
-
-        const schedule = async () => {
-          await queueBuiltin(
-            {
-              taskId: `jsbundle:${platformEnv.version || ''}:builtin`,
-              revision: requestSeq,
-            },
-            {
-              onQueueBuiltin: async () => {
-                const stored = await this.scheduleRollbackToBuiltinTask({
-                  existingTask: pendingTask,
-                  reason: 'jsBundleCount_is_zero',
-                  requestSeq,
-                  appVersion: platformEnv.version || '',
-                });
-                return PolicyEvent[Machine.rules.QueueResult({ stored })];
-              },
-            },
-          );
-          return updateStore.get();
-        };
-        const review = async () => {
-          let isPendingTaskSameTarget = false;
-          if (pendingTask?.status === EPendingInstallTaskStatus.pending) {
-            isPendingTaskSameTarget = sameUpdateArtifact(
-              pendingTask.targetAppVersion === releaseInfo.version &&
-                (pendingTask.type === EPendingInstallTaskType.appInstall
-                  ? decision.decision === 'appShellUpdate'
-                  : pendingTask.targetBundleVersion ===
-                    String(releaseInfo.jsBundleVersion || '')),
-              pendingTask.payload,
-              pendingTask.type === EPendingInstallTaskType.appInstall
-                ? { sha256: releaseInfo.sha256, sha512: releaseInfo.sha512 }
-                : releaseInfo.jsBundle,
-              (await updateStore.get()).downloadedEvent,
-            );
-          }
-          const ownsRelease = (prev: IAppUpdateInfo) =>
-            !!pendingTask &&
-            pendingTaskMatches(pendingTask) &&
-            prev.latestVersion === pendingTask.targetAppVersion &&
-            (pendingTask.type === EPendingInstallTaskType.appInstall ||
-              prev.jsBundleVersion === pendingTask.targetBundleVersion);
-          const publish = async () => {
-            const effectiveJsBundleVersion =
-              decision.decision === 'appShellUpdate'
-                ? undefined
-                : releaseInfo.jsBundleVersion || undefined;
-            const effectiveJsBundle =
-              decision.decision === 'appShellUpdate'
-                ? undefined
-                : releaseInfo.jsBundle || undefined;
-
-            const accepted = this.shouldUpdateFromReleaseInfo(
-              releaseInfo,
-              hasActiveCustomBundle,
-            );
-            const shell = decision.decision === 'appShellUpdate';
-            const bundle =
-              decision.decision === 'jsBundleUpgrade' ||
-              decision.decision === 'jsBundleRollback';
-            const version = shell
-              ? String(platformEnv.bundleVersion || '')
-              : effectiveJsBundleVersion;
-            const targetKey =
-              releaseInfo.version && (shell || (bundle && version))
-                ? getTargetKey({
-                    targetAppVersion: releaseInfo.version,
-                    targetBundleVersion: version ?? '',
-                  })
-                : undefined;
-            // Check again before dispatch because publication can yield to another update.
-            const blocked = () =>
-              targetKey &&
-              this.shouldSkipTargetByControl(
-                targetKey,
-                traceId,
-                requestSeq,
-                false,
-                releaseInfo.updateStrategy === EUpdateStrategy.force
-                  ? { isForceUpdate: true }
-                  : undefined,
-              );
-            let blockedByControl = false;
-
-            let published: IAppUpdateInfo | undefined;
-            await this.appShellTargetMutex.runExclusive(async () => {
-              if (!pendingTaskMatches(pendingTask)) return;
-              if (targetKey) {
-                if (
-                  bundle &&
-                  releaseInfo.version &&
-                  effectiveJsBundleVersion &&
-                  !(await this.repairFailedDiff(
-                    targetKey,
-                    releaseInfo.version,
-                    effectiveJsBundleVersion,
-                    effectiveJsBundle,
-                  ))
-                )
-                  return;
-                blockedByControl = Boolean(await blocked());
-              }
-              let supersededQuitTarget:
-                | { latestVersion?: string; downloadUrl?: string }
-                | undefined;
-              let revokedQuitTarget: typeof supersededQuitTarget;
-              let withdrawal: IAppUpdateInfo | undefined;
-              const publishReleaseInfo = (
-                prev: IAppUpdateInfo,
-              ): IAppUpdateInfo => {
-                published = undefined;
-                if (!pendingTaskMatches(pendingTask)) return prev;
-                if (revalidation && !revalidation.matchesTarget(prev))
-                  return prev;
-                const consider = (shouldUpdate: boolean) => {
-                  const isUpdating = prev.status !== EAppUpdateStatus.done;
-                  const isFailed = APP_UPDATE_FAILED_STATUSES.has(prev.status);
-                  const isRollbackDecision =
-                    decision.decision === 'jsBundleRollback';
-                  const prevTargetBundle = prev.jsBundleVersion || undefined;
-                  const nextTargetBundle = effectiveJsBundleVersion;
-                  const isDifferentTarget =
-                    prev.latestVersion !== releaseInfo.version ||
-                    prevTargetBundle !== nextTargetBundle ||
-                    prev.jsBundle?.sha256?.toLowerCase() !==
-                      effectiveJsBundle?.sha256?.toLowerCase() ||
-                    prev.jsBundle?.signature !== effectiveJsBundle?.signature ||
-                    (pendingTask?.status ===
-                      EPendingInstallTaskStatus.pending &&
-                      !!pendingTask.payload &&
-                      !isPendingTaskSameTarget) ||
-                    (shell &&
-                      (prev.sha256?.toLowerCase() !==
-                        releaseInfo.sha256?.toLowerCase() ||
-                        prev.sha512 !== releaseInfo.sha512)) ||
-                    Boolean(prev.isRollbackTarget) !== isRollbackDecision;
-
-                  const isDiffIdentityChanged =
-                    Boolean(prev.jsBundle?.diffDownloadUrl) !==
-                      Boolean(effectiveJsBundle?.diffDownloadUrl) ||
-                    (prev.jsBundle?.diffSha256 || undefined) !==
-                      (effectiveJsBundle?.diffSha256 || undefined) ||
-                    (prev.jsBundle?.diffSignature || undefined) !==
-                      (effectiveJsBundle?.diffSignature || undefined);
-
-                  const hold = Machine.rules.HoldRevision({
-                    update: !!shouldUpdate,
-                    active: isUpdating,
-                    kind: decision.decision,
-                    blocked: !!blockedByControl,
-                    desktop: !!platformEnv.isDesktop,
-                  });
-                  const preserve = Machine.rules.PreserveTransfer({
-                    active: Machine.rules.InFlight({ status: prev.status }),
-                    update: !!shouldUpdate,
-                    revalidate: !!revalidation,
-                    changed: isDifferentTarget,
-                    diff: isDiffIdentityChanged,
-                    allowed: !!options?.allowInFlightDiffMetadataRefresh,
-                  });
-                  const keep = (updateStrategy: EUpdateStrategy) => {
-                    defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-                      traceId,
-                      requestSeq,
-                      upsertAction: 'noop',
-                      reason: 'status_kept',
-                      decision: shouldUpdate ? 'should_update' : 'no_update',
-                      prevStatus: prev.status,
-                      nextStatus: prev.status,
-                      prevLatestVersion: prev.latestVersion ?? null,
-                      nextVersion: prev.latestVersion ?? null,
-                      prevBundleVersion: prev.jsBundleVersion ?? null,
-                      nextBundleVersion: prev.jsBundleVersion ?? null,
-                    });
-                    return { ...prev, updateStrategy, updateAt: Date.now() };
-                  };
-                  const publishRevision = () => {
-                    const currentVersion = semver.valid(
-                      prev.latestVersion || '',
-                    );
-                    const incomingVersion = semver.valid(
-                      releaseInfo.version || '',
-                    );
-                    const repaired =
-                      isFailed &&
-                      ((!!currentVersion &&
-                        !!incomingVersion &&
-                        !semver.eq(currentVersion, incomingVersion)) ||
-                        prevTargetBundle !== nextTargetBundle ||
-                        (!!prev.jsBundle?.sha256 &&
-                          !!effectiveJsBundle?.sha256 &&
-                          !sameSha256(
-                            prev.jsBundle.sha256,
-                            effectiveJsBundle.sha256,
-                          )) ||
-                        hasJsBundleDiffRepair(prev, effectiveJsBundle) ||
-                        (!!prev.blockedDownloadUrl &&
-                          !!releaseInfo.downloadUrl &&
-                          (releaseInfo.downloadUrl !==
-                            prev.blockedDownloadUrl ||
-                            (releaseInfo.sha512 || undefined) !==
-                              (prev.sha512 || undefined) ||
-                            (releaseInfo.sha256 || undefined) !==
-                              (prev.sha256 || undefined))));
-                    const write = (
-                      shouldTransitionToNotify: boolean,
-                      clearErrors: boolean,
-                      shouldClearDownloadedEvent: boolean,
-                    ) => {
-                      return Machine.flow(
-                        'RevokeQuit',
-                        {
-                          desktop: !!platformEnv.isDesktop,
-                          clear: shouldClearDownloadedEvent,
-                          url: !!prev.downloadedEvent?.downloadUrl,
-                          revoked:
-                            revokedQuitTarget?.latestVersion ===
-                              prev.latestVersion &&
-                            revokedQuitTarget?.downloadUrl ===
-                              prev.downloadedEvent?.downloadUrl,
-                        },
-                        {
-                          true: () => {
-                            supersededQuitTarget = {
-                              latestVersion: prev.latestVersion,
-                              downloadUrl: prev.downloadedEvent?.downloadUrl,
-                            };
-                            return prev;
-                          },
-                          false: () => {
-                            let owned = true;
-                            Machine.flow(
-                              'DropPending',
-                              {
-                                pending:
-                                  pendingTask?.status ===
-                                  EPendingInstallTaskStatus.pending,
-                                same: isPendingTaskSameTarget,
-                                publish: shouldTransitionToNotify,
-                              },
-                              {
-                                false: () => undefined,
-                                true: () => {
-                                  owned = replacePendingTask(pendingTask);
-                                  if (owned)
-                                    defaultLogger.app.appUpdate.pendingTaskCleared?.(
-                                      {
-                                        traceId,
-                                        requestSeq,
-                                        reason: 'superseded_by_newer_target',
-                                        ...this.buildTaskLogFields(pendingTask),
-                                      },
-                                    );
-                                },
-                              },
-                            );
-                            if (!owned) return prev;
-                            const nextStatus = shouldTransitionToNotify
-                              ? EAppUpdateStatus.notify
-                              : prev.status;
-
-                            defaultLogger.app.appUpdate.pendingTaskUpsertDecision(
-                              {
-                                traceId,
-                                requestSeq,
-                                upsertAction: shouldTransitionToNotify
-                                  ? 'update'
-                                  : 'noop',
-                                reason: shouldTransitionToNotify
-                                  ? 'status_transition_to_notify'
-                                  : 'status_kept',
-                                decision: shouldUpdate
-                                  ? 'should_update'
-                                  : 'no_update',
-                                prevStatus: prev.status,
-                                nextStatus,
-                                prevLatestVersion: prev.latestVersion ?? null,
-                                nextVersion:
-                                  releaseInfo.version ||
-                                  prev.latestVersion ||
-                                  null,
-                                prevBundleVersion: prev.jsBundleVersion ?? null,
-                                nextBundleVersion:
-                                  effectiveJsBundleVersion ?? null,
-                              },
-                            );
-
-                            published = {
-                              ...prev,
-                              ...releaseInfo,
-                              // Explicitly clear stale URLs when server no longer returns them
-                              // (e.g. switch from App Store update to jsBundle update).
-                              storeUrl: releaseInfo.storeUrl || undefined,
-                              downloadUrl: releaseInfo.downloadUrl || undefined,
-                              changeLog: releaseInfo.changeLog || undefined,
-                              fileSize: releaseInfo.fileSize,
-                              sha256: releaseInfo.sha256 || undefined,
-                              sha512: releaseInfo.sha512 || undefined,
-                              jsBundleVersion: effectiveJsBundleVersion,
-                              jsBundle: effectiveJsBundle,
-                              summary: releaseInfo?.summary || '',
-                              latestVersion:
-                                releaseInfo.version || prev.latestVersion,
-                              updateAt: Date.now(),
-                              errorText: clearErrors
-                                ? undefined
-                                : prev.errorText,
-                              updateError: clearErrors
-                                ? undefined
-                                : prev.updateError,
-                              downloadedEvent: shouldClearDownloadedEvent
-                                ? undefined
-                                : prev.downloadedEvent,
-                              readyAt: shouldTransitionToNotify
-                                ? undefined
-                                : prev.readyAt,
-                              installSource: shouldTransitionToNotify
-                                ? undefined
-                                : prev.installSource,
-                              // A quarantine is bound to the target that failed, so reuse it only
-                              // while the download URL, target version, and expected checksums
-                              // are all unchanged.
-                              blockedDownloadUrl:
-                                releaseInfo.downloadUrl ===
-                                  prev.blockedDownloadUrl &&
-                                releaseInfo.version === prev.latestVersion &&
-                                (releaseInfo.sha512 || undefined) ===
-                                  (prev.sha512 || undefined) &&
-                                (releaseInfo.sha256 || undefined) ===
-                                  (prev.sha256 || undefined)
-                                  ? prev.blockedDownloadUrl
-                                  : undefined,
-                              status: nextStatus,
-                              // Always refresh based on current decision — a stale flag from a
-                              // previous rollback would break first-launch detection for upgrades.
-                              isRollbackTarget: isRollbackDecision,
-                              previousAppVersion: shouldTransitionToNotify
-                                ? platformEnv.version
-                                : prev.previousAppVersion,
-                            };
-                            return published;
-                          },
-                        },
-                      );
-                    };
-                    return Machine.flow(
-                      'Publication',
-                      {
-                        status: prev.status,
-                        update: !!shouldUpdate,
-                        revalidate: !!revalidation,
-                        changed: isDifferentTarget,
-                        repaired,
-                      },
-                      {
-                        Replace: () => write(true, true, true),
-                        Reset: () => write(true, true, false),
-                        Publish: () => write(true, false, false),
-                        Keep: () => write(false, false, false),
-                      },
-                    );
-                  };
-                  return Machine.flow(
-                    'RevisionPlan',
-                    {
-                      hold,
-                      preserve,
-                      relax: Machine.rules.RelaxForce({
-                        kind: decision.decision,
-                        forced: prev.updateStrategy === EUpdateStrategy.force,
-                        known: releaseInfo.updateStrategy !== undefined,
-                        nextForce:
-                          releaseInfo.updateStrategy === EUpdateStrategy.force,
-                      }),
-                    },
-                    {
-                      Keep: () => keep(prev.updateStrategy),
-                      Relax: () => keep(releaseInfo.updateStrategy),
-                      Publish: publishRevision,
-                    },
-                  );
-                };
-                return Machine.flow(
-                  'ReleaseAdmission',
-                  {
-                    update: accepted,
-                    blocked: blockedByControl,
-                    revalidate: !!revalidation,
-                  },
-                  {
-                    Update: () => consider(true),
-                    Withdraw: () => {
-                      withdrawal = prev;
-                      return prev;
-                    },
-                    Keep: () => consider(false),
-                  },
-                );
-              };
-              for (;;) {
-                supersededQuitTarget = undefined;
-                await updateStore.set(publishReleaseInfo);
-                if (withdrawal) {
-                  await this.withdrawDesktopHandoff(withdrawal, pendingTask);
-                  return;
-                }
-                if (!supersededQuitTarget) break;
-                if (!pendingTaskMatches(pendingTask)) return;
-                await AppUpdate.prepareQuitInstall?.(
-                  undefined,
-                  supersededQuitTarget,
-                );
-                revokedQuitTarget = supersededQuitTarget;
-              }
-            });
-            // Discovery and cold startup use the same pinned strategy. Store
-            // handoffs never run the direct downloader, even on a bad response.
-            const autoDownloadEnabled =
-              decision.decision !== 'appShellUpdate' ||
-              !platformEnv.isDesktop ||
-              (await settingsPersistAtom.get()).enableAutoDownloadAppUpdate !==
-                false;
-            const expected = published;
-            if (
-              !forceUpdate &&
-              !revalidation &&
-              expected?.status === EAppUpdateStatus.notify &&
-              expected.updateStrategy === EUpdateStrategy.force
-            ) {
-              setTimeout(() => {
-                void (async () => {
-                  const current = await updateStore.get();
-                  if (!matchesExpectedUpdateSnapshot(current, expected)) return;
-                  appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
-                    decision: decision.decision,
-                    intent: updateIntent(current),
-                    promptForce: true,
-                  });
-                })();
-              }, 0);
-            }
-            await Machine.flow(
-              'AutoPublish',
-              {
-                notify: expected?.status === EAppUpdateStatus.notify,
-                download: shouldDownloadRelease({
-                  decision: decision.decision,
-                  strategy: releaseInfo.updateStrategy,
-                  store:
-                    !!releaseInfo.storeUrl?.startsWith('https://') ||
-                    !!platformEnv.isDesktopStore,
-                  autoEnabled: autoDownloadEnabled,
-                }),
-              },
-              {
-                false: () => undefined,
-                true: async () => {
-                  if (!expected) return;
-                  Machine.flow(
-                    'AutoConsent',
-                    {
-                      enabled: autoDownloadEnabled || !shell,
-                      allowed: !(await blocked()),
-                    },
-                    {
-                      Ignore: () => undefined,
-                      Start: () => {
-                        // Use setTimeout to avoid blocking the current fetch flow.
-                        // Re-check status inside the callback: if the UI hook already
-                        // called downloadPackage(), status will be 'downloadPackage'
-                        // by now — skip to avoid duplicate concurrent downloads.
-                        setTimeout(() => {
-                          void (async () => {
-                            const current = await updateStore.get();
-                            if (
-                              !matchesExpectedUpdateSnapshot(current, expected)
-                            )
-                              return;
-                            defaultLogger.app.appUpdate.log(
-                              `fetchAppUpdateInfo: auto-starting silent download for ${decision.decision}`,
-                            );
-                            // Drive the real transfer via the foreground. The background
-                            // cannot pull bytes — the native transfer
-                            // (BundleUpdate.downloadBundle, with request headers and
-                            // retry/backoff) plus the persist-atom `downloadPackage` flip
-                            // both live in the foreground useDownloadPackage hook. Emit a
-                            // bg→foreground event so the mounted AppUpdateForeground kicks it
-                            // off immediately; the status stays at `notify` until the
-                            // foreground hook advances it. Without this, a mid-session
-                            // discovery would sit at `notify` until the next cold start —
-                            // "detected the server push but never started downloading".
-                            appEventBus.emit(
-                              EAppEventBusNames.StartAutoDownloadUpdate,
-                              {
-                                decision: decision.decision,
-                                intent: updateIntent(current),
-                              },
-                            );
-                          })();
-                        }, 0);
-                      },
-                    },
-                  );
-                },
-              },
-            );
-            return updateStore.get();
-          };
-          return Machine.flow(
-            'RetainTask',
-            {
-              same: isPendingTaskSameTarget,
-              forced: releaseInfo.updateStrategy === EUpdateStrategy.force,
-              rollback: decision.decision === 'jsBundleRollback',
-              empty: releaseInfo.jsBundleCount === 0,
-              consent: Machine.rules.ConsentWithdrawn({
-                manual: releaseInfo.updateStrategy === EUpdateStrategy.manual,
-                bundle:
-                  pendingTask?.type === EPendingInstallTaskType.jsBundleSwitch,
-                wasManual:
-                  pendingTask?.type === EPendingInstallTaskType.appInstall &&
-                  pendingTask.payload.updateStrategy === EUpdateStrategy.manual,
-              }),
-            },
-            {
-              Review: publish,
-              Retain: async () => {
-                await updateStore.set((prev) =>
-                  ownsRelease(prev) &&
-                  releaseInfo.updateStrategy !== undefined &&
-                  prev.updateStrategy !== releaseInfo.updateStrategy
-                    ? {
-                        ...prev,
-                        updateStrategy: releaseInfo.updateStrategy,
-                        updateAt: Date.now(),
-                      }
-                    : prev,
-                );
-                return wait();
-              },
-              Retire: async () => {
-                await runFromSnapshot(
-                  PolicyState.Pending,
-                  PolicyEvent.Withdraw,
-                  {
-                    onRetire: async () => {
-                      await this.appShellTargetMutex.runExclusive(async () => {
-                        if (!pendingTask) return wait();
-                        const snapshot = await updateStore.get();
-                        if (!ownsRelease(snapshot)) return wait();
-                        if (
-                          pendingTask.type ===
-                            EPendingInstallTaskType.appInstall &&
-                          snapshot.latestVersion ===
-                            pendingTask.targetAppVersion &&
-                          snapshot.downloadedEvent?.downloadUrl
-                        ) {
-                          await AppUpdate.prepareQuitInstall?.(undefined, {
-                            latestVersion: snapshot.latestVersion,
-                            downloadUrl: snapshot.downloadedEvent.downloadUrl,
-                          }).catch((e: unknown) =>
-                            defaultLogger.app.appUpdate.log(
-                              `Withdraw prepareQuitInstall cleanup failed: ${getUpdateError(e, 'cleanup').code}`,
-                            ),
-                          );
-                        }
-                        await updateStore.set((prev) => {
-                          if (
-                            updateIntent(prev) !== updateIntent(snapshot) ||
-                            prev.latestVersion !==
-                              pendingTask.targetAppVersion ||
-                            (pendingTask.type ===
-                              EPendingInstallTaskType.jsBundleSwitch &&
-                              prev.jsBundleVersion !==
-                                pendingTask.targetBundleVersion) ||
-                            !replacePendingTask(pendingTask)
-                          )
-                            return prev;
-                          return {
-                            ...prev,
-                            updateStrategy: releaseInfo.updateStrategy,
-                            status: EAppUpdateStatus.notify,
-                            readyAt: undefined,
-                            installSource: undefined,
-                            currentUpdateAttemptId: undefined,
-                            updateAt: Date.now(),
-                          };
-                        });
-                      });
-                      return null;
-                    },
-                  },
-                );
-                return wait();
-              },
-            },
-          );
-        };
-        return Machine.flow(
-          'Discovery',
-          {
-            empty,
-            custom: hasActiveCustomBundle,
-            revalidate: !!revalidation,
-            kind: decision.decision,
-            version: !!(releaseInfo.version || releaseInfo.jsBundleVersion),
-          },
-          { Schedule: schedule, Review: review, Missing: missing },
-        );
-      };
-      const fetch = async () => {
-        defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(true);
-        const generation =
-          revalidation?.generation ?? (await this.claimRelease());
-        const releaseInfo =
-          revalidation?.release ??
-          (await this.getAppLatestInfo(forceUpdate, options));
-        return this.releaseCommitMutex.runExclusive(() =>
-          Machine.flow(
-            'ReleaseOwner',
-            { current: generation === this.releaseGeneration },
-            {
-              Discard: () => updateStore.get(),
-              Commit: () => commit(releaseInfo),
-            },
-          ),
-        );
-      };
-      return Machine.flow(
-        'SyncRequest',
-        { due, revalidate: !!revalidation },
-        { Skip: skip, Fetch: fetch },
+          reason: 'dev_override_check_failed',
+          errorCode: getUpdateError(error, 'download').code,
+        },
+        'warn',
       );
-    };
-    const task = await this.releaseCommitMutex.runExclusive(() =>
-      getPendingInstallTask(),
-    );
+    }
+
+    const run = (pendingTask?: IPendingInstallTask) =>
+      this.fetchAndEvaluateRelease({
+        traceId,
+        requestSeq,
+        forceUpdate,
+        options,
+        revalidation,
+        pendingTask,
+      });
+    const task = await this.releaseCommitMutex.runExclusive(async () => {
+      const current = readTask();
+      if (!current?.quitRevocation) return current;
+      await this.appShellTargetMutex.runExclusive(async () =>
+        retireUnapprovedTask(current, await updateStore.get()),
+      );
+      return readTask();
+    });
+    if (task?.quitRevocation) return updateStore.get();
     return Machine.flow(
       'RefreshOwner',
       {
@@ -5275,9 +5672,9 @@ class ServiceAppUpdate extends ServiceBase {
           task?.status === EPendingInstallTaskStatus.appliedWaitingVerify,
       },
       {
-        Refresh: () => fetchRelease(task ?? undefined),
+        Refresh: () => run(task ?? undefined),
         InspectActivation: async () => {
-          if (!task) return wait();
+          if (!task) return this.logSyncSkippedPendingTask(traceId, requestSeq);
           await this.pendingInstallTaskService.inspectActivation(task);
           const next = await getPendingInstallTask();
           return Machine.flow(
@@ -5291,7 +5688,10 @@ class ServiceAppUpdate extends ServiceBase {
               applied:
                 next?.status === EPendingInstallTaskStatus.appliedWaitingVerify,
             },
-            { Wait: wait, Refresh: () => fetchRelease(next ?? undefined) },
+            {
+              Wait: () => this.logSyncSkippedPendingTask(traceId, requestSeq),
+              Refresh: () => run(next ?? undefined),
+            },
           );
         },
       },
