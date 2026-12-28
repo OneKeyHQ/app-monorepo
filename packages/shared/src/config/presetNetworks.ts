@@ -2667,5 +2667,6 @@ export const getNetworksSupportBulkRevokeApproval = memoFn(
     [base.id]: true,
     [hyperEvm.id]: true,
     [ROBINHOOD_NETWORK_ID]: true,
+    [tron.id]: true,
   }),
 );
