@@ -2,13 +2,8 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 
-import { MS } from '@onekeyhq/components/src/desktop/tokens';
-
 // It opens at once and goes 200ms after the pointer has left.
 const CLOSE_DELAY = 200;
-// The sidebar's own slides: how long hiding takes, and how long showing it for good does.
-const HIDE_MS = MS['sidebar-hide'];
-const SHOW_MS = MS['sidebar-show'];
 
 // What was opened from the sidebar keeps it there: a menu or panel.
 const HOLDS =
@@ -18,6 +13,19 @@ const HOLDS =
 const FLOAT = '.ws-sidebar, .ws-tools';
 
 const ATTR = 'data-ws-peek';
+
+// Once what is sliding has come to rest. By the slide itself, not by its length: it starts a frame or more after it is asked
+// for, and a sidebar that is moved before it has gone is seen coming back.
+function afterSlide(selector: string, then: () => void) {
+  let isOff = false;
+  const slides = document.querySelector(selector)?.getAnimations() ?? [];
+  void Promise.allSettled(slides.map((slide) => slide.finished)).then(() => {
+    if (!isOff) then();
+  });
+  return () => {
+    isOff = true;
+  };
+}
 
 export function usePeek(collapsed: boolean) {
   const [open, setOpen] = useState(false);
@@ -69,8 +77,7 @@ export function usePeek(collapsed: boolean) {
         rest();
         return undefined;
       }
-      const id = setTimeout(rest, HIDE_MS);
-      return () => clearTimeout(id);
+      return afterSlide('.ws-inner', rest);
     }
     setOpen(false);
     // Kept from the float: it is in place already, so it stays on top while the page moves out from under it.
@@ -78,8 +85,7 @@ export function usePeek(collapsed: boolean) {
       root.getAttribute(ATTR) === 'in' &&
       !root.hasAttribute('data-ws-instant')
     ) {
-      const id = setTimeout(() => root.removeAttribute(ATTR), SHOW_MS);
-      return () => clearTimeout(id);
+      return afterSlide('.ws-sidebar', () => root.removeAttribute(ATTR));
     }
     root.removeAttribute(ATTR);
     return undefined;
