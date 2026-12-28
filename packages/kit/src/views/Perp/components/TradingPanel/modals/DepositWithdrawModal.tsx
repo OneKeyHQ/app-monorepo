@@ -104,6 +104,10 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import usePerpDeposit from '../../../hooks/usePerpDeposit';
 import { usePerpsAmountKeypad } from '../../../hooks/usePerpsAmountKeypad';
+import {
+  notePerpsDepositPreparing,
+  usePerpsDepositInFlight,
+} from '../../../hooks/usePerpsDepositInFlight';
 import { PerpsAccountSelectorProviderMirror } from '../../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../../PerpsProviderMirror';
 import { getPerpDepositErrorCode } from '../../../utils/perpDepositAnalytics';
@@ -198,7 +202,8 @@ interface IDepositWithdrawParams extends IPerpsTradeAnalyticsContext {
 interface IDepositWithdrawContentProps {
   params: IDepositWithdrawParams;
   selectedAccount: IPerpsActiveAccountAtom;
-  onClose?: () => void;
+  // Calls `onStay` when the form stays open because another page covers it.
+  onClose?: (onStay?: () => void) => void;
   isMobile?: boolean;
   hideDesktopTitle?: boolean;
 }
@@ -329,7 +334,11 @@ function DepositWithdrawContent({
     'usd',
   );
   const submittingRef = useRef(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isOwnSubmitting, setIsSubmitting] = useState(false);
+  const isDepositInFlight =
+    usePerpsDepositInFlight(selectedAccount.accountAddress) &&
+    selectedAction === 'deposit';
+  const isSubmitting = isOwnSubmitting || isDepositInFlight;
   const [showMinAmountError, setShowMinAmountError] = useState(false);
   const [
     {
@@ -1158,7 +1167,8 @@ function DepositWithdrawContent({
     shouldResetApprove,
     checkRefreshQuote,
     perpDepositQuoteAction,
-    handlePerpDepositTxSuccess,
+    invalidateDepositQuote,
+    buildPerpsDepositInfo,
   } = usePerpDeposit(
     shouldEnableDepositQuote ? depositQuoteAmountDebounced : amount,
     selectedActionForDepositQuote,
@@ -1458,6 +1468,7 @@ function DepositWithdrawContent({
   const handleConfirm = useCallback(async () => {
     if (
       submittingRef.current ||
+      isDepositInFlight ||
       !isValidAmount ||
       !selectedAccount.accountAddress ||
       !checkAccountSupport ||
@@ -1503,7 +1514,18 @@ function DepositWithdrawContent({
     };
 
     submittingRef.current = true;
+    // The confirm page takes over from here for a direct deposit, so that
+    // leaving it unconfirmed leaves nothing behind.
+    const endPreparing =
+      selectedAction === 'deposit'
+        ? notePerpsDepositPreparing(selectedAccount.accountAddress)
+        : undefined;
     let withdrawalSubmitted = false;
+    let isDepositFormClosing = false;
+    const unlock = () => {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    };
     try {
       setIsSubmitting(true);
       // Bot Wallet deactivated warning
@@ -1540,15 +1562,6 @@ function DepositWithdrawContent({
           await normalizeTxConfirm({
             onSuccess: async (data: ISendTxOnSuccessData[]) => {
               if (data?.[0]) {
-                const fromTxId = data[0].signedTx.txid;
-                void handlePerpDepositTxSuccess({
-                  fromToken: directDepositToken,
-                  fromTxId,
-                  toAmount: tokenAmount,
-                  fromAmount: tokenAmount,
-                  isArbUSDCOrder: true,
-                  skipToast: true,
-                });
                 directDepositResultLogged = true;
                 defaultLogger.perp.deposit.perpDepositInitiate({
                   tradingUiMode,
@@ -1558,7 +1571,7 @@ function DepositWithdrawContent({
                   toAmount: tokenAmount,
                   depositRoute: 'directArbitrum',
                   status: ESwapTxHistoryStatus.SUCCESS,
-                  txId: fromTxId,
+                  txId: data[0].signedTx.txid,
                 });
               } else {
                 logDirectDepositFailure('broadcast', 'txidNotFound');
@@ -1575,6 +1588,13 @@ function DepositWithdrawContent({
                 tokenInfo: USDC_TOKEN_INFO,
               },
             ],
+            perpsDepositInfo: await buildPerpsDepositInfo({
+              receiverAddress: selectedAccount.accountAddress,
+              token: directDepositToken,
+              fromAmount: tokenAmount,
+              amount: tokenAmount,
+              isArbUSDCOrder: true,
+            }),
             gasAccountScenario: 'perps',
             onFail: (error) => {
               logDirectDepositFailure(
@@ -1588,9 +1608,22 @@ function DepositWithdrawContent({
           });
           directDepositErrorStage = 'sign';
         } else {
-          await buildPerpDepositTx();
+          const sent = await buildPerpDepositTx();
+          isDepositFormClosing = true;
           void backgroundApiProxy.serviceHyperliquidSubscription.enableLedgerUpdatesSubscription();
-          onClose?.();
+          onClose?.(() => {
+            // History can keep this form mounted after the send.
+            if (
+              sent &&
+              depositTokenRequestKeyRef.current === depositTokenRequestKey &&
+              previousDepositTokenIdentityRef.current ===
+                currentDepositTokenIdentity
+            ) {
+              invalidateDepositQuote();
+              setAmount('');
+            }
+            unlock();
+          });
         }
       } else {
         await withdraw({
@@ -1633,14 +1666,17 @@ function DepositWithdrawContent({
       console.error(`[DepositWithdrawModal.${selectedAction}] Failed:`, error);
       throw error;
     } finally {
-      // A successful withdrawal stays locked until the closing form unmounts.
-      if (!withdrawalSubmitted) {
-        submittingRef.current = false;
-        setIsSubmitting(false);
+      endPreparing?.();
+      // Here one press sends. So that pressing on does not send once more, a
+      // deposit or a successful withdrawal stays locked until the closing form
+      // unmounts.
+      if (!isDepositFormClosing && !withdrawalSubmitted) {
+        unlock();
       }
     }
   }, [
     tradingUiMode,
+    isDepositInFlight,
     isValidAmount,
     isWithdrawDestinationReady,
     checkAccountSupport,
@@ -1659,9 +1695,13 @@ function DepositWithdrawContent({
     withdrawDestinationId,
     withdrawRoute,
     tokenAmount,
-    handlePerpDepositTxSuccess,
+    buildPerpsDepositInfo,
     onClose,
     buildPerpDepositTx,
+    depositTokenRequestKey,
+    currentDepositTokenIdentity,
+    invalidateDepositQuote,
+    setAmount,
     withdraw,
     isDepositQuotePendingDebounce,
     shouldRefreshDepositQuote,
@@ -1808,6 +1848,15 @@ function DepositWithdrawContent({
     isDepositQuoteLoading,
     shouldRefreshDepositQuote,
   ]);
+
+  // Another form's deposit, or one whose confirm page was left: the button says
+  // what it waits for.
+  const submitButtonText =
+    isDepositInFlight && !isOwnSubmitting
+      ? intl.formatMessage({
+          id: ETranslations.perp_unifold_deposit_processing__title,
+        })
+      : buttonText;
 
   const shouldShowBuyButton = useMemo(
     () =>
@@ -2256,8 +2305,8 @@ function DepositWithdrawContent({
     if (shouldShowBuyButton) {
       return intl.formatMessage({ id: ETranslations.global_add_money });
     }
-    return buttonText;
-  }, [buttonText, intl, shouldShowBuyButton]);
+    return submitButtonText;
+  }, [submitButtonText, intl, shouldShowBuyButton]);
 
   const withdrawDestinationItems = useMemo<ISelectItem[]>(
     () =>
@@ -2870,7 +2919,7 @@ function DepositWithdrawContent({
                 loading={isSubmitting}
                 onPress={handleConfirm}
               >
-                {buttonText}
+                {submitButtonText}
               </Button>
             )}
           </YStack>
@@ -2878,7 +2927,8 @@ function DepositWithdrawContent({
 
         {shouldUseNativeAmountKeypad
           ? renderAmountKeypad({
-              showAction: shouldShowBuyButton || amountBN.gt(0),
+              showAction:
+                shouldShowBuyButton || isDepositInFlight || amountBN.gt(0),
               ctaDisabled: depositCtaDisabled,
               onCtaPress: shouldShowBuyButton ? handleBuyPress : handleConfirm,
               slotAction: depositSlotAction,
@@ -3349,14 +3399,23 @@ function MobileDepositWithdrawModal() {
   const actionType = route.params?.actionType ?? 'deposit';
   const [selectedAccount] = usePerpsActiveAccountAtom();
 
-  const handleClose = useCallback(() => {
-    setTimeout(
-      () => {
-        navigation.goBack();
-      },
-      platformEnv.isNative ? 350 : 0,
-    );
-  }, [navigation]);
+  const handleClose = useCallback(
+    (onStay?: () => void) => {
+      setTimeout(
+        () => {
+          // The form may be closed before its request ends. Another page would
+          // be closed in its place then.
+          if (navigation.isFocused()) {
+            navigation.goBack();
+          } else {
+            onStay?.();
+          }
+        },
+        platformEnv.isNative ? 350 : 0,
+      );
+    },
+    [navigation],
+  );
 
   const handleViewHistory = useCallback(() => {
     appNavigation.pushModal(EModalRoutes.PerpModal, {

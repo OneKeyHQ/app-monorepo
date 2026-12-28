@@ -17,6 +17,7 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
+import { DecryptApproval } from './DecryptApproval';
 import ProviderApiBase from './ProviderApiBase';
 
 import type { IProviderBaseBackgroundNotifyInfo } from './ProviderApiBase';
@@ -30,6 +31,11 @@ class ProviderApiNostr extends ProviderApiBase {
   public providerName = IInjectedProviderNames.nostr;
 
   private decryptMutex = new Semaphore(1);
+
+  private decryptApproval = new DecryptApproval(
+    this.backgroundApi,
+    this.decryptMutex,
+  );
 
   public override notifyDappAccountsChanged(
     info: IProviderBaseBackgroundNotifyInfo,
@@ -244,21 +250,7 @@ class ProviderApiNostr extends ProviderApiBase {
   @providerApiMethod()
   public async decrypt(request: IJsBridgeMessagePayload): Promise<string> {
     defaultLogger.discovery.dapp.dappRequest({ request });
-    const result = await this.decryptMutex.runExclusive(() =>
-      this.decryptRequest(request),
-    );
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('====>>>>>DECRYPT: ', result);
-    }
-    return result;
-  }
-
-  private async decryptRequest(
-    request: IJsBridgeMessagePayload,
-  ): Promise<string> {
-    const { accountInfo: { accountId, networkId, walletId } = {} } = (
-      await this._getAccountsInfo(request)
-    )[0];
+    await this._getAccountsInfo(request);
     const params = (request.data as IJsonRpcRequest)?.params as {
       pubkey: string;
       ciphertext: string;
@@ -267,41 +259,27 @@ class ProviderApiNostr extends ProviderApiBase {
       throw web3Errors.rpc.invalidInput();
     }
 
-    const cachedPassword =
-      await this.backgroundApi.servicePassword.getCachedPassword();
-    const isHwWallet = accountUtils.isHwWallet({ walletId: walletId ?? '' });
-    if (cachedPassword || isHwWallet) {
-      const decrypted = await this.backgroundApi.serviceNostr.decrypt({
-        walletId: walletId ?? '',
-        networkId: networkId ?? '',
-        accountId: accountId ?? '',
-        pubkey: params.pubkey,
-        ciphertext: params.ciphertext,
-      });
-      return decrypted.data;
-    }
-
-    try {
-      const decrypted = await this.backgroundApi.serviceDApp.openModal({
-        request,
-        screens: [
-          EModalRoutes.DAppConnectionModal,
-          EDAppConnectionModal.NostrSignEventModal,
-        ],
-        params: {
-          pubkey: params.pubkey,
-          ciphertext: params.ciphertext,
-          walletId: walletId ?? '',
-          accountId: accountId ?? '',
-          networkId: networkId ?? '',
-        },
-        fullScreen: true,
-      });
-      return decrypted as string;
-    } catch (e) {
-      console.error('====> decrypted error: ', e);
-      throw e;
-    }
+    const message = { pubkey: params.pubkey, ciphertext: params.ciphertext };
+    return this.decryptApproval.run({
+      request,
+      modal: EDAppConnectionModal.NostrSignEventModal,
+      params: message,
+      getAccount: async () => {
+        const { accountInfo } = (await this._getAccountsInfo(request))[0];
+        return {
+          walletId: accountInfo?.walletId ?? '',
+          accountId: accountInfo?.accountId ?? '',
+          networkId: accountInfo?.networkId ?? '',
+        };
+      },
+      action: async (account) => {
+        const decrypted = await this.backgroundApi.serviceNostr.decrypt({
+          ...account,
+          ...message,
+        });
+        return decrypted.data;
+      },
+    });
   }
 
   @providerApiMethod()

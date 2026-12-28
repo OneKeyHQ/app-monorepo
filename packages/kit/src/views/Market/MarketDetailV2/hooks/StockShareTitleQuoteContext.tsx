@@ -4,7 +4,10 @@ import type { PropsWithChildren } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUSMarketTradingHours } from '@onekeyhq/kit/src/hooks/useUSMarketTradingHours';
-import type { IMarketStockPublicChartPeriod } from '@onekeyhq/shared/types/marketV2';
+import type {
+  IMarketStockInfo,
+  IMarketStockPublicChartPeriod,
+} from '@onekeyhq/shared/types/marketV2';
 
 import { hasStockSimpleChartSessions } from '../components/StockSimpleChart/stockSimpleChartData';
 import {
@@ -84,13 +87,17 @@ function useStockChartPoints({
 }
 
 /**
- * A US share's title prices, read by the price header and the simple chart so
- * the newest trade is the same figure in both. Undefined for any other price.
+ * A US share's title prices. Undefined for any other price. The page passes in
+ * its selected token, so the stock detail page and the Trade stock panel show
+ * the same figures without reading each other's token.
  */
-export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
+export function useResolvedStockShareTitleQuote({
+  tokenStock,
+}: {
+  tokenStock?: IMarketStockInfo;
+}): IStockShareTitleQuote | undefined {
   const { stockDetail, stockId, priceSource, selectedTokenVariant } =
     useStockDetail();
-  const { tokenDetail } = useTokenDetail();
   const isUSStock =
     Boolean(stockId) && hasStockSimpleChartSessions(stockDetail);
   const isUSShare = isUSStock && priceSource.priceMode === 'share';
@@ -102,8 +109,7 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
   // The status chip's own sources, in its order.
   const isHalted =
     Boolean(
-      tokenDetail?.stock?.isPaused ??
-      selectedTokenVariant?.tradingHours?.isPaused,
+      tokenStock?.isPaused ?? selectedTokenVariant?.tradingHours?.isPaused,
     ) || tradingHours?.activeRow === 'halts';
   // Also loaded, once, under the token price: switching to the share price then
   // shows both prices at once instead of adding the second one a moment later.
@@ -128,7 +134,7 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
     session,
     pollingInterval: isUSShare ? dailyPollingInterval : undefined,
   });
-  const quote = useMemo(
+  return useMemo(
     () =>
       isUSShare && isKnown
         ? resolveStockShareTitleQuote({
@@ -159,6 +165,17 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
       tradingHours?.segments,
     ],
   );
+}
+
+/**
+ * Shares one title quote between the price header and the simple chart, so the
+ * newest trade is the same figure in both.
+ */
+export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
+  const { tokenDetail } = useTokenDetail();
+  const quote = useResolvedStockShareTitleQuote({
+    tokenStock: tokenDetail?.stock,
+  });
   return (
     <StockShareTitleQuoteContext.Provider value={quote}>
       {children}
