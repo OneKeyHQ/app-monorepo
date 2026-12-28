@@ -61,7 +61,8 @@ export async function sendEarnTransfer({
   // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
   conflictScopes?: string[];
-  // The provider's own check of the least that will arrive; false stops it
+  // An empty minimum means the quote makes no guarantee. Only the receiving
+  // protocol can decide whether the estimate alone is enough.
   beforeSend?: (
     expectedAmount: string,
     quotedAmount?: string,
@@ -128,11 +129,7 @@ export async function sendEarnTransfer({
   if (!isCurrent()) return false;
   onQuote?.(quote);
   const mayProceed =
-    !beforeSend ||
-    (await beforeSend(
-      quote.minToAmount || quote.toAmount || '0',
-      quote.toAmount,
-    ));
+    !beforeSend || (await beforeSend(quote.minToAmount || '', quote.toAmount));
   if (!mayProceed || !isCurrent()) return false;
   const prepared = await prepareEarnSwap({
     quote,
@@ -148,10 +145,10 @@ export async function sendEarnTransfer({
   // The builder can reduce the quoted minimum before the first review,
   // just as it can when the user edits slippage.
   const built = prepared.buildRes.result;
-  const minimum = built.minToAmount || built.toAmount || '0';
+  const minimum = built.minToAmount || '';
   if (
     beforeSend &&
-    (minimum !== (quote.minToAmount || quote.toAmount || '0') ||
+    (minimum !== (quote.minToAmount || '') ||
       built.toAmount !== quote.toAmount) &&
     (!(await beforeSend(minimum, built.toAmount)) || !isCurrent())
   ) {
@@ -197,10 +194,7 @@ export async function sendEarnTransfer({
               const mayUseRebuilt =
                 !beforeSend ||
                 (await beforeSend(
-                  rebuiltResult.minToAmount ||
-                    rebuiltResult.toAmount ||
-                    quote.toAmount ||
-                    '0',
+                  rebuiltResult.minToAmount || '',
                   rebuiltResult.toAmount || quote.toAmount,
                 ));
               if (!mayUseRebuilt) {

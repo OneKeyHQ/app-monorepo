@@ -4,7 +4,9 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EClaimType,
   EEarnLabels,
   EStakingActionType,
 } from '@onekeyhq/shared/types/staking';
@@ -144,7 +146,7 @@ jest.mock('./desktopHome/earnDesktopWarm', () => ({
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: false, isRuntimeBrowser: true },
+  default: { isNative: false, isDesktop: false, isRuntimeBrowser: true },
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
@@ -238,7 +240,7 @@ const reward = {
 const claimReward = {
   ...reward,
   button: {
-    type: EStakingActionType.Receive,
+    type: EClaimType.Claim,
     disabled: false,
     text: { text: 'Claim' },
   },
@@ -263,6 +265,7 @@ describe('portfolio action account resolution', () => {
     jest.clearAllMocks();
     // The desktop home's reward pills show at the desktop design's widths
     mockDesktopDesign = true;
+    platformEnv.isDesktop = false;
     mockAccountId = 'account';
     mockInitialAccountResolutionFailed = true;
     mockPendingOnRefresh = undefined;
@@ -297,6 +300,8 @@ describe('portfolio action account resolution', () => {
     fireEvent.keyDown(pending, { key: ' ' });
     expect(mockHandleAction).not.toHaveBeenCalled();
     expect(pending.getAttribute('aria-disabled')).toBe('true');
+    expect(pending.textContent).toContain('global.pending');
+    expect(available.textContent).toContain('Claim');
     fireEvent.click(available);
     expect(mockHandleAction).toHaveBeenCalledTimes(1);
 
@@ -305,6 +310,29 @@ describe('portfolio action account resolution', () => {
     expect(screen.queryByTestId('spinner')).toBeNull();
     fireEvent.click(screen.getByTestId('earn-desktop-reward-pill-ETH'));
     expect(mockHandleAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the history guard across a narrow Electron window without changing the phone claim', () => {
+    mockDesktopDesign = false;
+    mockInitialAccountResolutionFailed = false;
+    mockPendingResult = { filteredTxs: [], isPendingHistoryVerified: false };
+    const renderPills = () => (
+      <EarnDesktopRewardPills
+        rows={[makeRewardRow('KAT')]}
+        onOpenMore={jest.fn()}
+      />
+    );
+    platformEnv.isDesktop = true;
+    const view = render(renderPills());
+    const press = () =>
+      fireEvent.click(screen.getByTestId('earn-desktop-reward-pill-KAT'));
+    press();
+    expect(mockHandleAction).not.toHaveBeenCalled();
+    platformEnv.isDesktop = false;
+    view.unmount();
+    render(renderPills());
+    press();
+    expect(mockHandleAction).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the desktop reward account retry available when no claim is pending', () => {

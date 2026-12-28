@@ -3568,6 +3568,7 @@ function EarnLoanRouterPage() {
     hasLoan,
     conversion,
     hasApproval: false,
+    emptyFormBorrowLimit: isEarnDesktopDesign ? availableToBorrow : undefined,
   });
   const supplyWord = intl.formatMessage({ id: ETranslations.defi_supply });
   // The button names every step, the bridge's too: from another network the

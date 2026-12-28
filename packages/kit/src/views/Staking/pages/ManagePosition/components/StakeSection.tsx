@@ -157,6 +157,7 @@ import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
 import {
   canFundSparkVault,
+  canFundUnitasUsdtVault,
   getLastSignedTxid,
   resolveStakeInitialAllowanceTarget,
 } from './StakeSection.utils';
@@ -2326,6 +2327,7 @@ const StakeSectionContent = ({
       expectedAmount: string,
       usdAiInput?: IUSDaiStakeInput,
       quotedAmount = expectedAmount,
+      standaloneTransfer = false,
     ) => {
       // Only the destination balance is expected to be missing before funding.
       // Check the full quote against caps, even when slippage lowers the minimum.
@@ -2337,9 +2339,22 @@ const StakeSectionContent = ({
         isVaultFunding &&
         networkId === getNetworkIdsMap().eth &&
         earnUtils.isSparkProvider({ providerName });
+      const isUnitasFunding =
+        standaloneTransfer &&
+        isVaultFunding &&
+        networkId === getNetworkIdsMap().bsc &&
+        earnUtils.isUnitasProvider({ providerName }) &&
+        (stakeRequestSymbol || depositSymbol) === 'USDT' &&
+        depositSymbol === 'USDT';
+      const checkVault = isMorphoFunding || isSparkFunding || isUnitasFunding;
       const decimals = payWithDepositToken?.decimals;
-      let amount = expectedAmount;
-      if (isMorphoFunding || isSparkFunding) {
+      // Preserve estimate-only quotes for existing routes. Unitas requires an
+      // explicit lower bound at every review, including slippage changes.
+      let amount =
+        standaloneTransfer && !isUnitasFunding
+          ? expectedAmount || quotedAmount || '0'
+          : expectedAmount;
+      if (checkVault) {
         const precision =
           decimals === undefined
             ? 0
@@ -2347,12 +2362,18 @@ const StakeSectionContent = ({
                 decimals,
                 protocolInfo?.protocolInputDecimals ?? decimals,
               );
-        const minimum = getEarnSwapDepositPreviewAmount(
-          expectedAmount,
-          precision,
-        );
+        const minimum = getEarnSwapDepositPreviewAmount(amount, precision);
         amount = getEarnSwapDepositPreviewAmount(quotedAmount, precision);
         const cap = protocolInfo?.remainingCap;
+        if (isUnitasFunding && minimum && new BigNumber(minimum).lt(1)) {
+          Toast.error({
+            title: intl.formatMessage(
+              { id: ETranslations.swap_page_alert_minimum_amount },
+              { number: '1', symbol: depositSymbol },
+            ),
+          });
+          return false;
+        }
         if (
           !protocolInfo?.vault ||
           decimals === undefined ||
@@ -2389,7 +2410,7 @@ const StakeSectionContent = ({
               reserveAddress,
               accountId,
               action: 'supply',
-              amount: expectedAmount,
+              amount,
             });
           const success = isEarnSuccessCode(response.code);
           if (!success) {
@@ -2437,11 +2458,19 @@ const StakeSectionContent = ({
             failure = failureMessage(alerts[0]?.text?.text);
           } else if (!success) {
             // 70006 is checked again by UniversalStake after delivery.
-            if (
-              response.code !== 70_006 ||
-              !(isMorphoFunding || isSparkFunding)
-            ) {
+            if (response.code !== 70_006 || !checkVault) {
               failure = failureMessage(response.message);
+            } else if (
+              isUnitasFunding &&
+              !(await canFundUnitasUsdtVault({
+                readRpc: createEarnRpcReader(networkId),
+                vault: protocolInfo?.vault,
+                token: payWithDepositToken,
+              }))
+            ) {
+              failure = intl.formatMessage({
+                id: ETranslations.defi_action_unavailable__msg,
+              });
             } else if (
               isSparkFunding &&
               !(await canFundSparkVault({
@@ -2477,7 +2506,7 @@ const StakeSectionContent = ({
       isPendleProvider,
       stakeType,
       networkId,
-      payWithDepositToken?.decimals,
+      payWithDepositToken,
       pendleSlippage,
       protocolInfo?.protocolInputDecimals,
       protocolInfo?.remainingCap,
@@ -2498,7 +2527,7 @@ const StakeSectionContent = ({
     async (expectedAmount: string, quotedAmount?: string) =>
       !isUSDai &&
       (await handleBeforeFunding(false)) &&
-      validateStakeAmount(expectedAmount, undefined, quotedAmount),
+      validateStakeAmount(expectedAmount, undefined, quotedAmount, true),
     [isUSDai, handleBeforeFunding, validateStakeAmount],
   );
   // The balance the swap left, read on chain, until the page's own catches up

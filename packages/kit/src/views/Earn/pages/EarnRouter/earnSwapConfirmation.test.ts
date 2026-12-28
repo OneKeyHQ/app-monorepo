@@ -2098,6 +2098,7 @@ describe('standalone Pay with', () => {
   async function openTransfer(options?: {
     conflictScopes?: string[];
     minimum: string;
+    quotedMinimum?: string;
     beforeSend: (amount: string) => Promise<boolean>;
   }) {
     const prepared = prepareSwapFixture();
@@ -2105,7 +2106,7 @@ describe('standalone Pay with', () => {
       ...prepared.buildRes.result,
       fromAmount: '1',
       toAmount: '4',
-      minToAmount: '3.95',
+      minToAmount: options?.quotedMinimum ?? '3.95',
       allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
     };
     mockCheckAllowance.mockResolvedValue({ isApproved: true });
@@ -2179,6 +2180,15 @@ describe('standalone Pay with', () => {
     await expect(payment.result).rejects.toThrow();
     expect(payment.onBroadcast).not.toHaveBeenCalled();
     expect((await mockFunding.getFunding(legacy))?.status).toBe('unknown');
+  });
+
+  it('keeps a missing built minimum distinct from an unchanged estimate', async () => {
+    const beforeSend = jest.fn(async (minimum: string) => Boolean(minimum));
+    await expect(
+      openTransfer({ quotedMinimum: '4', minimum: '', beforeSend }),
+    ).rejects.toThrow('Transfer did not open');
+    expect(beforeSend).toHaveBeenLastCalledWith('', '4');
+    expect(persistEarnSwapHistory).not.toHaveBeenCalled();
   });
 
   it('stops before confirmation when the built minimum no longer backs the loan (OK-69814)', async () => {
