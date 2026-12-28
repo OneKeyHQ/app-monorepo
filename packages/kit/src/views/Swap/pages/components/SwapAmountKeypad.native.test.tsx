@@ -93,7 +93,7 @@ jest.mock('./SwapTwoPane', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AMOUNT_KEYPAD_MIN_ROW_HEIGHT: 40,
-  AMOUNT_KEYPAD_SLOT_ROOM: { compact: 64 },
+  AMOUNT_KEYPAD_SLOT_ROOM: { default: 74, compact: 64 },
   get AMOUNT_KEYPAD_BOTTOM_ROOM() {
     return mockPlatform.isNativeAndroid ? 12 : 0;
   },
@@ -370,11 +370,23 @@ describe('once the keypad is up', () => {
     expect(rowHeight()).toBe('48');
     act(() => jest.runAllTimers());
 
-    act(() => store.setState({ actionBottom: 490 }));
+    act(() => store.setState({ actionBottom: 478, slotWanted: true }));
     expect(rowHeight()).toBe('48');
-    act(() => store.setState({ actionBottom: 620, slotWanted: true }));
+    // Still in view above the keys, the button stays on the page
+    expect(screen.getByText('25%')).toBeTruthy();
+    expect(store.getState().slotActive).toBe(false);
+
+    // A row that comes with the quote pushes it under the keys
+    act(() => store.setState({ actionBottom: 530 }));
+    expect(screen.getByText('Review')).toBeTruthy();
+    expect(screen.queryByText('25%')).toBeNull();
+    expect(store.getState().slotActive).toBe(true);
     expect(rowHeight()).toBe('48');
     expect(slotIsCompact()).toBe('true');
+
+    act(() => store.setState({ actionBottom: 478 }));
+    expect(screen.getByText('25%')).toBeTruthy();
+    expect(store.getState().slotActive).toBe(false);
 
     // Kept on the way down, worked out again the next time
     setVisible(false);

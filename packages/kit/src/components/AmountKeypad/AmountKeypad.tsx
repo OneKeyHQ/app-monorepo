@@ -56,7 +56,11 @@ const PAGE_SETTLE_MS = 500;
 // the page scrolls if it has to.
 export function useAmountKeypadFit({
   minAmountRoom,
+  isKeypadShown = true,
 }: {
+  // Buy's review step has no keypad and isn't measured: the rows are settled
+  // again as the keypad comes back
+  isKeypadShown?: boolean;
   minAmountRoom: number;
 }) {
   const [rowHeight, setRowHeight] = useState<number>(
@@ -65,7 +69,7 @@ export function useAmountKeypadFit({
   const [isMeasured, setIsMeasured] = useState(false);
   const keptRowHeight = useKeypadFitOnceUp({
     fit: rowHeight,
-    isUp: isMeasured,
+    isUp: isMeasured && isKeypadShown,
     settleMs: PAGE_SETTLE_MS,
   });
   // The rows the measured layout was drawn with

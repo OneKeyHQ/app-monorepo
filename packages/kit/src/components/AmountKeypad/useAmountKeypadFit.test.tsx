@@ -68,3 +68,26 @@ it('fits the rows again when the window changes size', () => {
   act(() => result.current.onAmountAreaLayout(areaOf(100)));
   expect(result.current.keypadSize).toBe(48);
 });
+
+// Buy measures the amount only on its input step
+it('fits the rows to a window that changed size while the keypad was away', () => {
+  const { result, rerender } = renderHook(
+    ({ isKeypadShown }) =>
+      useAmountKeypadFit({ minAmountRoom: 220, isKeypadShown }),
+    { initialProps: { isKeypadShown: true } },
+  );
+  act(() => result.current.onAmountAreaLayout(areaOf(300)));
+  act(() => jest.runAllTimers());
+  expect(result.current.keypadSize).toBe(64);
+
+  rerender({ isKeypadShown: false });
+  mockWindow = { width: 402, height: 700 };
+  rerender({ isKeypadShown: false });
+  act(() => jest.runAllTimers());
+
+  rerender({ isKeypadShown: true });
+  act(() => result.current.onAmountAreaLayout(areaOf(180)));
+  expect(result.current.keypadSize).toBe(54);
+  act(() => jest.runAllTimers());
+  expect(result.current.keypadSize).toBe(54);
+});

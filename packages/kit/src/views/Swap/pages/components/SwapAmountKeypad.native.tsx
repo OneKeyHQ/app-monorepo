@@ -33,7 +33,10 @@ import {
   AmountKeypadShortcut,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { useKeypadFitOnceUp } from '@onekeyhq/kit/src/components/AmountKeypad/useKeypadFitOnceUp';
-import { fitSwapAmountKeypad } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountKeypadFit';
+import {
+  fitSwapAmountKeypad,
+  isSwapActionUnderKeypad,
+} from '@onekeyhq/kit/src/views/Swap/utils/swapAmountKeypadFit';
 import { getSwapDisplayDecimals } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -120,7 +123,8 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   maxDecimals?: number;
   tokenSymbol?: string;
   rowHeight: number;
-  coversAction: boolean;
+  // The slot over the keys is as tall as the page's button block
+  hasFullSlot: boolean;
   slotAction: ReactNode;
   onClose: () => void;
   pane?: { x: number; width: number };
@@ -139,7 +143,7 @@ function SwapAmountKeypadPanel({
   onSelectStage,
   tokenSymbol,
   rowHeight,
-  coversAction,
+  hasFullSlot,
   slotAction,
   onClose,
   pane,
@@ -218,7 +222,7 @@ function SwapAmountKeypadPanel({
                   would cover it. There the slot is as tall as that button from
                   the start, or the keypad's edge would jump as it comes in */}
               <AmountKeypadPanel
-                compact={!coversAction}
+                compact={!hasFullSlot}
                 showAction={Boolean(slotAction)}
                 action={
                   // Laid out like the page's own row, to end where the form does
@@ -276,8 +280,9 @@ function SwapAmountKeypadPanel({
 // keyboard does, and slid up while the amount holds the focus. Its rows are
 // 64pt while the page's button stays clear of them, shortened (down to 48pt,
 // or 40pt on a tablet) as they would cover it; where even that isn't enough (short phones), the
-// quick amounts give way to a copy of the button, as on the send page. All of
-// that is settled as the keypad comes up and kept until it's put away.
+// quick amounts give way to a copy of the button, as on the send page. The
+// height is settled as the keypad comes up and kept until it's put away; the
+// button also moves over the keys if the page pushes it under them later.
 // Rendered in the page itself is only a hidden overlay, whose native host
 // reports how far a native sheet around the page sits from the window's
 // origin: the page's measures leave that out, the keypad draws on the window.
@@ -318,13 +323,16 @@ export function SwapAmountKeypad({
     [],
   );
 
-  const { rowHeight, coversAction } = useKeypadFitOnceUp({
+  const actionPlace = {
+    windowHeight: height,
+    actionBottom: fit.actionBottom,
+    windowOffsetY: windowOffset.y,
+    bottomInset: WINDOW_BOTTOM_INSET + AMOUNT_KEYPAD_BOTTOM_ROOM,
+  };
+  const { rowHeight, coversAction: hasFullSlot } = useKeypadFitOnceUp({
     fit: fitSwapAmountKeypad({
-      windowHeight: height,
-      actionBottom: fit.actionBottom,
-      windowOffsetY: windowOffset.y,
+      ...actionPlace,
       slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
-      bottomInset: WINDOW_BOTTOM_INSET + AMOUNT_KEYPAD_BOTTOM_ROOM,
       // A tablet's keys span its wide window, so its rows may get shorter
       // before the page's button has to move over them
       minRowHeight: getIsTabletWindow(width)
@@ -333,6 +341,13 @@ export function SwapAmountKeypad({
     }),
     isUp: visible,
     settleMs: RISE_MS,
+  });
+  const coversAction = isSwapActionUnderKeypad({
+    ...actionPlace,
+    rowHeight,
+    slotRoom: hasFullSlot
+      ? AMOUNT_KEYPAD_SLOT_ROOM.default
+      : AMOUNT_KEYPAD_SLOT_ROOM.compact,
   });
   const giveWay = coversAction && fit.slotWanted && Boolean(fit.slotAction);
   const slotActive = visible && giveWay;
@@ -391,7 +406,7 @@ export function SwapAmountKeypad({
         onSelectStage={onSelectStage}
         tokenSymbol={tokenSymbol}
         rowHeight={rowHeight}
-        coversAction={coversAction}
+        hasFullSlot={hasFullSlot}
         slotAction={slotAction}
         onClose={dismiss}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
@@ -399,10 +414,10 @@ export function SwapAmountKeypad({
       />,
     );
   }, [
-    coversAction,
     disabled,
     dismiss,
     editor,
+    hasFullSlot,
     maxDecimals,
     onChange,
     onReject,
