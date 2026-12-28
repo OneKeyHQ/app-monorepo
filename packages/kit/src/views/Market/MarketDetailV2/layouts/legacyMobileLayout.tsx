@@ -362,6 +362,7 @@ function MobileMarketTradingView({
 export interface IMobileLayoutProps {
   isLayoutPending?: boolean;
   isInitialContentPending?: boolean;
+  isTokenDetailRequestPending?: boolean;
   disablePerpsBanner?: boolean;
   disableTrade?: boolean;
   isChartFullscreen: boolean;
@@ -378,6 +379,7 @@ export interface IMobileLayoutProps {
 export function MobileLayout({
   isLayoutPending,
   isInitialContentPending,
+  isTokenDetailRequestPending,
   disablePerpsBanner,
   disableTrade,
   isChartFullscreen,
@@ -888,7 +890,9 @@ export function MobileLayout({
                 stableLayout={platformEnv.isNative}
                 disabled={disablePerpsBanner}
               />
-              <InformationPanel />
+              <InformationPanel
+                isTokenDetailRequestPending={isTokenDetailRequestPending}
+              />
             </DelayedFreeze>
           </YStack>
         </HeaderScrollGestureWrapper>
@@ -1032,6 +1036,7 @@ export function MobileLayout({
     handleNativeSubIndicatorCountChange,
     isChartFullscreen,
     isStockDetailChart,
+    isTokenDetailRequestPending,
     isTradingViewScrollLocked,
     isTradingViewNative,
     layoutPageWidth,
