@@ -109,11 +109,13 @@ import {
 import { InputAccessoryDoneButton } from '../inputs/TradingFormInput';
 
 import {
+  MIN_DIRECT_DEPOSIT_USDC,
   arePerpsDepositSelectedTokenRefreshFieldsEqual,
   getPerpsDepositMinimumCheck,
   getPerpsDepositTokenDisplayList,
   getPerpsDepositTokensIdentityKey,
   getPerpsDepositTokensWithDefaultFallback,
+  meetsDirectDepositMinimum,
   mergePerpsDepositTokensPreservingOrder,
   shouldPreservePerpsDepositSelectedToken,
   shouldShowPerpsDepositTokenSkeleton,
@@ -398,7 +400,9 @@ function DepositWithdrawContent({
   const {
     amount,
     setAmount,
+    setMaxDepositAmount,
     source: amountSource,
+    tokenAmount,
     tokenAmountBN,
     convertedAmount,
   } = usePerpsAmountInput({
@@ -1029,19 +1033,6 @@ function DepositWithdrawContent({
   const isUsdInput = selectedAction === 'deposit' && depositInputUnit === 'usd';
   const shouldUseNativeAmountKeypad = platformEnv.isNative;
 
-  const tokenAmount = useMemo(
-    () =>
-      tokenAmountBN.isNaN() || tokenAmountBN.lte(0)
-        ? ''
-        : tokenAmountBN
-            .decimalPlaces(
-              currentPerpsDepositSelectedToken?.decimals ?? 6,
-              BigNumber.ROUND_DOWN,
-            )
-            .toFixed(),
-    [tokenAmountBN, currentPerpsDepositSelectedToken?.decimals],
-  );
-
   const convertedDisplayValue =
     selectedAction === 'deposit' && amountBN.gt(0) && tokenPriceBN.gt(0)
       ? convertedAmount
@@ -1066,18 +1057,16 @@ function DepositWithdrawContent({
     matchedWithdrawReserve?.reserve,
   ]);
 
-  const checkFromTokenFiatValue = useMemo(() => {
-    return getPerpsDepositMinimumCheck({
-      inputAmount: amountSource.amount,
-      isUsdInput: amountSource.unit === 'usd',
-      tokenPrice: currentPerpsDepositSelectedToken?.price,
-      tokenDecimals: currentPerpsDepositSelectedToken?.decimals,
-    });
-  }, [
-    amountSource,
-    currentPerpsDepositSelectedToken?.decimals,
-    currentPerpsDepositSelectedToken?.price,
-  ]);
+  const depositMinimum = useMemo(
+    () =>
+      getPerpsDepositMinimumCheck({
+        inputAmount: amountSource.amount,
+        isUsdInput: amountSource.unit === 'usd',
+        token: currentPerpsDepositSelectedToken,
+        tokenAmount,
+      }),
+    [amountSource, currentPerpsDepositSelectedToken, tokenAmount],
+  );
 
   const minimumWithdrawAmountBN = useMemo(() => {
     const configuredMinimum = new BigNumber(MIN_WITHDRAW_AMOUNT);
@@ -1096,9 +1085,7 @@ function DepositWithdrawContent({
 
     const hasActiveAmount = !!amount;
     const isBelowDepositMin =
-      selectedAction === 'deposit' &&
-      hasActiveAmount &&
-      !checkFromTokenFiatValue.value;
+      selectedAction === 'deposit' && hasActiveAmount && !depositMinimum.value;
     const isBelowWithdrawMin =
       selectedAction === 'withdraw' &&
       hasActiveAmount &&
@@ -1119,7 +1106,7 @@ function DepositWithdrawContent({
     tokenAmountBN,
     availableBalanceBN,
     selectedAction,
-    checkFromTokenFiatValue.value,
+    depositMinimum.value,
     maximumWithdrawAmountBN,
     minimumWithdrawAmountBN,
   ]);
@@ -1132,11 +1119,11 @@ function DepositWithdrawContent({
     }
 
     if (selectedAction === 'deposit') {
-      if (showMinAmountError && !checkFromTokenFiatValue.value) {
+      if (showMinAmountError && !depositMinimum.value) {
         return intl.formatMessage(
           { id: ETranslations.perp_mini_deposit },
           {
-            num: checkFromTokenFiatValue.minFromTokenAmount,
+            num: depositMinimum.minFromTokenAmount,
             token: currentPerpsDepositSelectedToken?.symbol ?? '-',
           },
         );
@@ -1158,8 +1145,8 @@ function DepositWithdrawContent({
     amountBN,
     selectedAction,
     showMinAmountError,
-    checkFromTokenFiatValue.value,
-    checkFromTokenFiatValue.minFromTokenAmount,
+    depositMinimum.value,
+    depositMinimum.minFromTokenAmount,
     intl,
     currentPerpsDepositSelectedToken?.symbol,
     minimumWithdrawAmountBN,
@@ -1192,7 +1179,7 @@ function DepositWithdrawContent({
     selectedAccount.indexedAccountId ?? '',
     selectedAccount.accountId ?? '',
     shouldEnableDepositQuote ? currentPerpsDepositSelectedToken : undefined,
-    shouldEnableDepositQuote && checkFromTokenFiatValue.value,
+    shouldEnableDepositQuote && depositMinimum.value,
   );
 
   const isDepositQuotePendingDebounce = useMemo(
@@ -1200,13 +1187,12 @@ function DepositWithdrawContent({
       shouldWaitForPerpsDepositQuoteDebounce({
         selectedAction: selectedActionForDepositQuote,
         isArbitrumUsdcToken,
-        canQuoteDepositAmount:
-          shouldEnableDepositQuote && checkFromTokenFiatValue.value,
+        canQuoteDepositAmount: shouldEnableDepositQuote && depositMinimum.value,
         tokenAmount,
         debouncedTokenAmount: depositQuoteAmountDebounced,
       }),
     [
-      checkFromTokenFiatValue.value,
+      depositMinimum.value,
       depositQuoteAmountDebounced,
       isArbitrumUsdcToken,
       selectedActionForDepositQuote,
@@ -1298,7 +1284,7 @@ function DepositWithdrawContent({
   ]);
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {
-      if (selectedAction === 'deposit' && !checkFromTokenFiatValue.value) {
+      if (selectedAction === 'deposit' && !depositMinimum.value) {
         setShowMinAmountError(true);
       } else if (
         selectedAction === 'withdraw' &&
@@ -1310,7 +1296,7 @@ function DepositWithdrawContent({
   }, [
     amount,
     amountBN,
-    checkFromTokenFiatValue.value,
+    depositMinimum.value,
     minimumWithdrawAmountBN,
     selectedAction,
   ]);
@@ -1368,53 +1354,28 @@ function DepositWithdrawContent({
   }, [canSwitchDepositInputUnit]);
 
   const handleMaxPress = useCallback(
-    (tokenParams?: {
-      networkId: string;
-      isNative: boolean;
-      amount: string;
-      symbol: string;
-      decimals: number;
-      price?: string;
-    }) => {
-      if (tokenParams && selectedAction === 'deposit') {
+    (token?: IPerpsDepositToken) => {
+      if (selectedAction === 'deposit') {
+        if (!token) return;
         const maxAmount = checkNativeTokenGasToast(
-          tokenParams.isNative,
-          tokenParams.networkId,
-          tokenParams.amount,
-          tokenParams.symbol,
-          tokenParams.decimals,
+          token.isNative,
+          token.networkId,
+          token.balanceParsed,
+          token.symbol,
+          token.decimals,
         );
-        const priceBN = tokenParams.price
-          ? new BigNumber(tokenParams.price)
-          : tokenPriceBN;
-        const maxTokenAmount = maxAmount.toFixed();
-        let nextAmount = maxTokenAmount;
-        if (depositInputUnit === 'usd' && priceBN.gt(0)) {
-          const usdVal = maxAmount
-            .multipliedBy(priceBN)
-            .decimalPlaces(2, BigNumber.ROUND_DOWN);
-          nextAmount = usdVal.toFixed();
-        }
-        setAmount(nextAmount);
+        setMaxDepositAmount(maxAmount, token);
         return;
       }
-      if (selectedAction === 'withdraw' && !isWithdrawDestinationReady) return;
-      if (availableBalance) {
-        const nextAmount =
-          selectedAction === 'withdraw'
-            ? maximumWithdrawAmountBN.toFixed()
-            : availableBalance.balance || '0';
-        setAmount(nextAmount);
-      }
+      if (!isWithdrawDestinationReady) return;
+      setAmount(maximumWithdrawAmountBN.toFixed());
     },
     [
-      availableBalance,
       checkNativeTokenGasToast,
       selectedAction,
-      depositInputUnit,
+      setMaxDepositAmount,
       maximumWithdrawAmountBN,
       isWithdrawDestinationReady,
-      tokenPriceBN,
       setAmount,
     ],
   );
@@ -1426,7 +1387,7 @@ function DepositWithdrawContent({
     }
 
     if (selectedAction === 'deposit') {
-      setShowMinAmountError(!checkFromTokenFiatValue.value);
+      setShowMinAmountError(!depositMinimum.value);
       return;
     }
 
@@ -1439,7 +1400,7 @@ function DepositWithdrawContent({
   }, [
     amount,
     amountBN,
-    checkFromTokenFiatValue.value,
+    depositMinimum.value,
     minimumWithdrawAmountBN,
     selectedAction,
   ]);
@@ -1467,12 +1428,12 @@ function DepositWithdrawContent({
       return false;
     }
 
-    if (selectedAction === 'deposit' && !checkFromTokenFiatValue.value) {
+    if (selectedAction === 'deposit' && !depositMinimum.value) {
       setShowMinAmountError(true);
       const message = intl.formatMessage(
         { id: ETranslations.perp_mini_deposit },
         {
-          num: checkFromTokenFiatValue.minFromTokenAmount,
+          num: depositMinimum.minFromTokenAmount,
           token: currentPerpsDepositSelectedToken?.symbol ?? '-',
         },
       );
@@ -1499,8 +1460,8 @@ function DepositWithdrawContent({
     amountBN,
     tokenAmountBN,
     availableBalanceBN,
-    checkFromTokenFiatValue.minFromTokenAmount,
-    checkFromTokenFiatValue.value,
+    depositMinimum.minFromTokenAmount,
+    depositMinimum.value,
     currentPerpsDepositSelectedToken?.symbol,
     intl,
     maximumWithdrawAmountBN,
@@ -1518,7 +1479,11 @@ function DepositWithdrawContent({
       >
         {intl.formatMessage(
           { id: ETranslations.perp_size_least },
-          { amount: `$${MIN_DEPOSIT_AMOUNT}` },
+          {
+            amount: isArbitrumUsdcToken
+              ? `${MIN_DIRECT_DEPOSIT_USDC} USDC`
+              : `$${MIN_DEPOSIT_AMOUNT}`,
+          },
         )}
       </SizableText>
     ) : (
@@ -1532,7 +1497,7 @@ function DepositWithdrawContent({
         )}
       </SizableText>
     );
-  }, [intl, minimumWithdrawAmountText, selectedAction]);
+  }, [intl, isArbitrumUsdcToken, minimumWithdrawAmountText, selectedAction]);
 
   const handleConfirm = useCallback(async () => {
     if (
@@ -1559,7 +1524,6 @@ function DepositWithdrawContent({
       }
     }
 
-    const directDepositAmount = tokenAmount || amount;
     const directDepositToken =
       currentPerpsDepositSelectedTokenRef.current ??
       ({
@@ -1584,8 +1548,8 @@ function DepositWithdrawContent({
       defaultLogger.perp.deposit.perpDepositInitiate({
         walletType: selectedAccount.walletType ?? 'unknown',
         token: directDepositToken,
-        amount: directDepositAmount,
-        toAmount: directDepositAmount,
+        amount: tokenAmount,
+        toAmount: tokenAmount,
         depositRoute: 'directArbitrum',
         status: ESwapTxHistoryStatus.FAILED,
         errorStage,
@@ -1610,6 +1574,10 @@ function DepositWithdrawContent({
       setIsSubmitting(true);
       if (selectedAction === 'deposit') {
         if (isArbitrumUsdcToken) {
+          if (!meetsDirectDepositMinimum(tokenAmount)) {
+            setShowMinAmountError(true);
+            return;
+          }
           await normalizeTxConfirm({
             onSuccess: async (data: ISendTxOnSuccessData[]) => {
               if (data?.[0]) {
@@ -1617,8 +1585,8 @@ function DepositWithdrawContent({
                 void handlePerpDepositTxSuccess({
                   fromToken: directDepositToken,
                   fromTxId,
-                  toAmount: directDepositAmount,
-                  fromAmount: directDepositAmount,
+                  toAmount: tokenAmount,
+                  fromAmount: tokenAmount,
                   isArbUSDCOrder: true,
                   skipToast: true,
                 });
@@ -1626,8 +1594,8 @@ function DepositWithdrawContent({
                 defaultLogger.perp.deposit.perpDepositInitiate({
                   walletType: selectedAccount.walletType ?? 'unknown',
                   token: directDepositToken,
-                  amount: directDepositAmount,
-                  toAmount: directDepositAmount,
+                  amount: tokenAmount,
+                  toAmount: tokenAmount,
                   depositRoute: 'directArbitrum',
                   status: ESwapTxHistoryStatus.SUCCESS,
                   txId: fromTxId,
@@ -1643,7 +1611,7 @@ function DepositWithdrawContent({
               {
                 from: selectedAccount.accountAddress,
                 to: HYPERLIQUID_DEPOSIT_ADDRESS,
-                amount: directDepositAmount,
+                amount: tokenAmount,
                 tokenInfo: USDC_TOKEN_INFO,
               },
             ],
@@ -2030,14 +1998,7 @@ function DepositWithdrawContent({
             ml="$1"
             disabled={!hasSourceBalance}
             onPress={() => {
-              handleMaxPress({
-                networkId: displayDepositToken?.networkId ?? '',
-                isNative: !!displayDepositToken?.isNative,
-                amount: displayDepositToken?.balanceParsed || '0',
-                symbol: displayDepositToken?.symbol ?? '',
-                decimals: displayDepositToken?.decimals ?? 6,
-                price: displayDepositToken?.price,
-              });
+              handleMaxPress(displayDepositToken);
             }}
           >
             {intl.formatMessage({ id: ETranslations.send_max })}

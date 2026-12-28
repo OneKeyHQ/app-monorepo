@@ -33,7 +33,6 @@ import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   IFeeAlgo,
   IFeeCkb,
@@ -46,7 +45,6 @@ import type {
   IGasEIP1559,
   IGasLegacy,
 } from '@onekeyhq/shared/types/fee';
-import { USDC_TOKEN_INFO } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 import {
   EProtocolOfExchange,
@@ -65,7 +63,10 @@ import backgroundApiProxy from '../../../background/instance/backgroundApiProxy'
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { getPerpDepositErrorCode } from '../utils/perpDepositAnalytics';
 
-import { shouldWaitForPerpsDepositQuoteAccount } from './usePerpDepositUtils';
+import {
+  isPerpsDirectDepositToken,
+  shouldWaitForPerpsDepositQuoteAccount,
+} from './usePerpDepositUtils';
 
 function hasPositivePerpsDepositTokenAmount(tokenAmount?: string) {
   if (!tokenAmount) {
@@ -252,15 +253,10 @@ const usePerpDeposit = (
       setPerpDepositOrder,
     ],
   );
-  const isArbitrumUsdcToken = useMemo(() => {
-    return equalTokenNoCaseSensitive({
-      token1: token,
-      token2: {
-        networkId: PERPS_NETWORK_ID,
-        contractAddress: USDC_TOKEN_INFO.address,
-      },
-    });
-  }, [token]);
+  const isArbitrumUsdcToken = useMemo(
+    () => isPerpsDirectDepositToken(token),
+    [token],
+  );
   const depositQuoteAccountScope = [
     indexedAccountId ?? '',
     selectedAccountId ?? '',
@@ -1269,13 +1265,7 @@ const usePerpDeposit = (
         // isArbUSDCToken=false makes the status polling stuck in pending forever.
         const isArbUSDCOrder =
           isArbitrumUsdcToken ||
-          equalTokenNoCaseSensitive({
-            token1: perpDepositQuote.result.fromTokenInfo,
-            token2: {
-              networkId: PERPS_NETWORK_ID,
-              contractAddress: USDC_TOKEN_INFO.address,
-            },
-          });
+          isPerpsDirectDepositToken(perpDepositQuote.result.fromTokenInfo);
         void handlePerpDepositTxSuccess({
           fromTxId: res.txid,
           orderId: perpDepositQuote.orderId,
