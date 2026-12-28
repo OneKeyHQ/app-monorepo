@@ -10,6 +10,10 @@
 //
 // yarn jest packages/kit/src/components/AppUpdate/updateDialogs.test.tsx
 
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
+  openStoreUrl: jest.fn(),
+}));
+
 jest.mock('@onekeyhq/components', () => {
   const { forwardRef, useImperativeHandle } = jest.requireActual('react');
   const dialogShow = jest.fn();
@@ -67,13 +71,21 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
   (globalThis as any).__mockUpdateLastDialogShownAt = updateLastDialogShownAt;
   return {
     __esModule: true,
-    default: { serviceAppUpdate: { updateLastDialogShownAt } },
+    default: {
+      serviceAppUpdate: {
+        updateLastDialogShownAt,
+        runUpdateStep:
+          require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions').createCommandHost(),
+      },
+    },
   };
 });
 
 jest.mock('react-intl', () => ({}));
 
 import { act, render } from '@testing-library/react';
+
+import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate';
 
 import {
   LottieViewIcon,
@@ -91,6 +103,7 @@ const intl = {
 } as any;
 
 const baseArgs = (overrides: { lastUpdateDialogShownAt?: number } = {}) => ({
+  owner: { intent: 'current-release', status: EAppUpdateStatus.notify },
   dialog: { show: dialogShow } as any,
   intl,
   themeVariant: 'light' as const,
@@ -143,7 +156,7 @@ describe('showUpdateDialogUI', () => {
   test('shows the dialog and checkpoints the timestamp when no prior dialog has been shown', () => {
     showUpdateDialogUI(baseArgs());
     expect(dialogShow).toHaveBeenCalledTimes(1);
-    expect(updateLastDialogShownAt).toHaveBeenCalledTimes(1);
+    expect(updateLastDialogShownAt).toHaveBeenCalledWith(baseArgs().owner);
   });
 
   test('suppresses the dialog when the previous one was shown <24h ago', () => {

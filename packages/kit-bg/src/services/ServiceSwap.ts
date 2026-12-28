@@ -99,6 +99,7 @@ import {
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
+  matchesEarnSwapDeposit,
   matchesPrivateSendHistorySource,
   shouldDeleteSwapHistoryItem,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
@@ -228,6 +229,7 @@ import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import { withWebEntityLock } from '../dbs/simple/base/SimpleDbEntityBase';
+import { matchesSwapHistoryDeposit } from '../dbs/simple/entity/SimpleDbEntitySwapHistory';
 import {
   dustSweepPreferencesAtom,
   filterSwapHistoryPendingList,
@@ -4271,9 +4273,22 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getSwapHistoryByTxId({ txId }: { txId: string }) {
+  async getSwapHistoryByTxId({
+    txId,
+    replacementNetworkId,
+  }: {
+    txId: string;
+    replacementNetworkId?: string;
+  }) {
+    if (!txId) return undefined;
     const histories = await this.repairSwapHistoryNetworkInfo();
-    return histories.find((item) => item.txInfo.txId === txId);
+    // Exact lookups keep their previous semantics. A form waiting on the
+    // original hash can opt into the replacement on its source network.
+    return histories.find((item) =>
+      replacementNetworkId
+        ? matchesEarnSwapDeposit(item, txId, replacementNetworkId)
+        : item.txInfo.txId === txId,
+    );
   }
 
   @backgroundMethod()
@@ -4390,9 +4405,10 @@ export default class ServiceSwap extends ServiceBase {
         !isEqual(current.swapRecovery, recovery)
       )
         return reject('fundingChanged');
-      const existing = histories.find((item) => item.txInfo.txId === txId);
+      const existing = histories.find((item) =>
+        matchesEarnSwapDeposit(item, txId, sender.networkId),
+      );
       if (existing) {
-        if (!current.sourceTxFailed) return true;
         if (
           existing.accountInfo.sender.accountId !== sender.accountId ||
           existing.accountInfo.sender.networkId !== sender.networkId ||
@@ -4416,7 +4432,14 @@ export default class ServiceSwap extends ServiceBase {
           normalized(sender.networkId, existing.txInfo.sender) !==
             normalized(sender.networkId, sender.address) ||
           normalized(receiver.networkId, existing.txInfo.receiver) !==
-            normalized(receiver.networkId, receiver.address) ||
+            normalized(receiver.networkId, receiver.address)
+        )
+          return reject('historyIdentityMismatch');
+        if (!current.sourceTxFailed) return true;
+        // A failure of the original wallet transaction cannot establish that
+        // a locally broadcast speed-up or cancellation also failed.
+        if (
+          (existing.txInfo.walletTxId ?? existing.txInfo.txId) !== txId ||
           ![
             ESwapTxHistoryStatus.PENDING,
             ESwapTxHistoryStatus.FAILED,
@@ -4446,7 +4469,10 @@ export default class ServiceSwap extends ServiceBase {
           ...previous,
           swapHistoryPendingList: filterSwapHistoryPendingList(
             previous.swapHistoryPendingList,
-          ).filter((item) => item.txInfo.txId !== txId),
+          ).filter(
+            (item) =>
+              !matchesSwapHistoryDeposit(item, updated, updated.txInfo.txId),
+          ),
         }));
         appEventBus.emit(EAppEventBusNames.RefreshSwapHistoryList, undefined);
         return true;
@@ -4477,7 +4503,7 @@ export default class ServiceSwap extends ServiceBase {
             return {
               ...previous,
               swapHistoryPendingList: pending.filter(
-                (item) => item.txInfo.txId !== txId,
+                (item) => !matchesSwapHistoryDeposit(item, history, txId),
               ),
             };
           }
@@ -4884,14 +4910,23 @@ export default class ServiceSwap extends ServiceBase {
                 txId: oldTxId,
               })
             : item.baseInfo.fromToken.networkId === networkId &&
-              item.txInfo.txId === oldTxId;
-        const oldHistoryItem = filterSwapHistoryPendingList(
+              (!accountId || item.accountInfo.sender.accountId === accountId) &&
+              (item.txInfo.walletTxId ?? item.txInfo.txId) === oldTxId;
+        // A replacement comes from the wallet. A provider settlement hash can
+        // be shared by multiple orders and must not select a different row.
+        const matches = filterSwapHistoryPendingList(
           swapHistoryPendingList,
-        ).find(matchesOldDeposit);
-        if (!oldHistoryItem) return false;
+        ).filter(matchesOldDeposit);
+        if (matches.length !== 1) return false;
+        const [oldHistoryItem] = matches;
+        const storedTxId = oldHistoryItem.txInfo.txId;
+        if (!storedTxId || !this.isSwapHistoryPendingStatus(oldHistoryItem))
+          return false;
         const liveActivitySnapshot = platformEnv.isNativeIOS
           ? buildSwapLiveActivitySnapshot(oldHistoryItem)
           : undefined;
+        // A provider settlement may be shared by other orders. Block the
+        // wallet deposit and this order only, never the shared settlement.
         if (liveActivitySnapshot && closeActivity) {
           markBlockedOrder(
             liveActivitySnapshot.order.orderKey,
@@ -4921,7 +4956,17 @@ export default class ServiceSwap extends ServiceBase {
         const newHistoryItem = await this.enrichSwapHistoryItemNetworkInfo({
           ...oldHistoryItem,
           date: { ...oldHistoryItem.date, updated },
-          txInfo: { ...oldHistoryItem.txInfo, txId: newTxId },
+          txInfo: {
+            ...oldHistoryItem.txInfo,
+            txId: newTxId,
+            ...(!isPrivateSendSwapHistoryItem(oldHistoryItem)
+              ? {
+                  replacedOriginalTxId:
+                    oldHistoryItem.txInfo.replacedOriginalTxId ?? oldTxId,
+                  walletTxId: undefined,
+                }
+              : undefined),
+          },
           swapInfo: {
             ...oldHistoryItem.swapInfo,
             ...(liveActivitySnapshot && remoteTrackingEnabled
@@ -4935,17 +4980,14 @@ export default class ServiceSwap extends ServiceBase {
         });
         const persisted = await this.persistSwapHistoryUpdate(
           newHistoryItem,
-          oldTxId,
+          storedTxId,
           undefined,
           undefined,
           true,
         );
         if (!persisted) return true;
-        if (liveActivitySnapshot) {
-          await this.cleanHistoryStateIntervals(
-            this.getSwapHistoryIntervalKey(oldHistoryItem),
-          );
-        }
+        const intervalKey = this.getSwapHistoryIntervalKey(oldHistoryItem);
+        if (intervalKey) await this.cleanHistoryStateIntervals(intervalKey);
         await inAppNotificationAtom.set((pre) => {
           const pending = filterSwapHistoryPendingList(
             pre.swapHistoryPendingList,
@@ -4990,10 +5032,7 @@ export default class ServiceSwap extends ServiceBase {
     const sourceTxId = options?.rejectReplacedLiveActivityDeposit;
     const matchFn = (i: ISwapTxHistory) =>
       sourceTxId
-        ? i.baseInfo.fromToken.networkId ===
-            item.baseInfo.fromToken.networkId &&
-          i.txInfo.txId === sourceTxId &&
-          (!item.txInfo.useOrderId || i.txInfo.orderId === item.txInfo.orderId)
+        ? matchesSwapHistoryDeposit(i, item, sourceTxId)
         : this.isSameSwapHistoryItem(i, item);
     let oldItem = filteredList.find(matchFn);
     const updated = Date.now();
@@ -5329,9 +5368,7 @@ export default class ServiceSwap extends ServiceBase {
       toTokenAddress: currentSwapTxHistory.baseInfo.toToken.contractAddress,
       receivedAddress: stateReceivedAddress,
       orderId: stateOrderId,
-      requireValidStatus:
-        (await liveActivityRemoteTracking.isReady()) &&
-        !!buildSwapLiveActivitySnapshot(currentSwapTxHistory),
+      requireValidStatus: true,
     });
   }
 
@@ -5484,6 +5521,14 @@ export default class ServiceSwap extends ServiceBase {
         return;
       }
       if (
+        txStatusRes.txId !== undefined &&
+        txStatusRes.txId !== null &&
+        (typeof txStatusRes.txId !== 'string' ||
+          txStatusRes.txId.trim() !== txStatusRes.txId)
+      ) {
+        throw new OneKeyLocalError('Invalid swap status transaction ID');
+      }
+      if (
         this.isReplacedLiveActivityDeposit(
           currentSwapTxHistory,
           remoteTrackingEnabled,
@@ -5510,13 +5555,35 @@ export default class ServiceSwap extends ServiceBase {
           txStatusRes,
         })
       ) {
+        // A provider can rename a deposit even without Live Activities.
+        // Commit against the polled row and keep the first hash for Earn.
+        const polledTxId = previousSwapTxHistory.txInfo.txId;
+        const depositChanged =
+          !isPrivateSendHistory &&
+          !!polledTxId &&
+          !!txStatusRes.txId &&
+          polledTxId !== txStatusRes.txId;
+        // A settlement can be shared by multiple orders. Even an unchanged
+        // response must still belong to the deposit polled for that order.
+        const guardDeposit =
+          sharedRequest ||
+          depositChanged ||
+          (!isPrivateSendHistory && previousSwapTxHistory.txInfo.useOrderId);
         const rawStatus = txStatusRes.state;
         const shouldPreserveExistingExtraStatus =
           fetchResult?.shouldPreserveExistingExtraStatus &&
           !isSwapHistoryTerminalStatus(rawStatus);
         currentSwapTxHistory = {
           ...currentSwapTxHistory,
-          status: rawStatus,
+          // A pending read for a replaced cancel transaction must
+          // not turn its eventual confirmation into a successful payment.
+          status:
+            (depositChanged ||
+              currentSwapTxHistory.txInfo.replacedOriginalTxId) &&
+            currentSwapTxHistory.status === ESwapTxHistoryStatus.CANCELING &&
+            !isSwapHistoryTerminalStatus(rawStatus)
+              ? ESwapTxHistoryStatus.CANCELING
+              : rawStatus,
           extraStatus: shouldPreserveExistingExtraStatus
             ? (txStatusRes.extraStatus ?? currentSwapTxHistory.extraStatus)
             : txStatusRes.extraStatus,
@@ -5539,7 +5606,16 @@ export default class ServiceSwap extends ServiceBase {
             currentSwapTxHistory?.crossChainStatus,
           txInfo: {
             ...currentSwapTxHistory.txInfo,
-            txId: txStatusRes.txId || currentSwapTxHistory.txInfo.txId,
+            txId: txStatusRes.txId || polledTxId,
+            ...(depositChanged
+              ? {
+                  replacedOriginalTxId:
+                    previousSwapTxHistory.txInfo.replacedOriginalTxId ??
+                    polledTxId,
+                  walletTxId:
+                    previousSwapTxHistory.txInfo.walletTxId ?? polledTxId,
+                }
+              : undefined),
             receiverTransactionId:
               txStatusRes.crossChainReceiveTxHash ||
               currentSwapTxHistory.txInfo.receiverTransactionId,
@@ -5569,8 +5645,8 @@ export default class ServiceSwap extends ServiceBase {
                     },
                   }
                 : undefined),
-              rejectReplacedLiveActivityDeposit: sharedRequest
-                ? swapTxHistory.txInfo.txId
+              rejectReplacedLiveActivityDeposit: guardDeposit
+                ? polledTxId
                 : undefined,
               shouldShowToast: shouldShowSwapHistoryStatusToast({
                 previousSwapTxHistory,
@@ -5612,7 +5688,7 @@ export default class ServiceSwap extends ServiceBase {
         const currentIntervalKey =
           this.getSwapHistoryIntervalKey(currentSwapTxHistory);
         if (
-          sharedRequest &&
+          (sharedRequest || depositChanged) &&
           previousIntervalKey &&
           currentIntervalKey &&
           previousIntervalKey !== currentIntervalKey &&

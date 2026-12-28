@@ -37,6 +37,17 @@ import type {
 } from '../LightweightChart/types';
 
 const PRICE_SCALE_MARGINS = { top: 0.12, bottom: 0.1 } as const;
+
+// Splits the height the line may not use evenly above and below it.
+function getPriceScaleMargins(height: number, maxLineHeight?: number) {
+  const { top, bottom } = PRICE_SCALE_MARGINS;
+  if (maxLineHeight === undefined || height <= 0) return PRICE_SCALE_MARGINS;
+  const extra = 1 - top - bottom - maxLineHeight / height;
+  return extra > 0
+    ? { top: top + extra / 2, bottom: bottom + extra / 2 }
+    : PRICE_SCALE_MARGINS;
+}
+
 // The widest sub-$1 form the title can print is 4 leading zeros + 4 significant
 // digits (`0.0000653`), i.e. 10 characters. Anything smaller makes the axis fall
 // back to `$0.0₄653` and read as a different price than the title.
@@ -317,6 +328,7 @@ export type IStockPriceLineChartHoverPoint = {
 export function StockPriceLineChart({
   data: sourceData,
   height,
+  maxLineHeight,
   lineColorToken,
   pulseLastPoint,
   previousClose,
@@ -351,6 +363,9 @@ export function StockPriceLineChart({
   // and the card has no session row.
   areaSegments?: IStockPriceLineChartAreaSegment[];
   height: number;
+  // Caps the height the line spans, so a tall chart does not steepen it. The
+  // price axis still runs over the whole chart.
+  maxLineHeight?: number;
   lineColorToken?: 'textSuccess' | 'green9' | 'bgAccent';
   // End (unix seconds) of a window that is still filling in. The time axis
   // runs on to it, leaving the part not reached yet empty on the right. Omit
@@ -406,6 +421,10 @@ export function StockPriceLineChart({
   const { formatDate } = useFormatDate();
   const [hoverData, setHoverData] = useState<IChartHoverData | null>(null);
   const useNativeScrub = platformEnv.isNative;
+  const priceScaleMargins = useMemo(
+    () => getPriceScaleMargins(height, maxLineHeight),
+    [height, maxLineHeight],
+  );
   const pointerTrackingRef = useRef(false);
   const handleScrubChange = useCallback(
     (active: boolean) => {
@@ -930,7 +949,7 @@ export function StockPriceLineChart({
         pulseLastPoint={pulseLastPoint}
         {...seriesColorOverrides}
         showTimeScale
-        priceScaleMargins={PRICE_SCALE_MARGINS}
+        priceScaleMargins={priceScaleMargins}
         priceScaleEntireTextOnly
         priceScaleMinimumWidth={priceScaleMinimumWidth}
         monospaceAxis={monospaceAxis}

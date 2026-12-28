@@ -73,7 +73,8 @@ import { getDeviceLabel } from '../deviceLabel';
 import {
   EBluetoothStatus,
   useDesktopBluetoothStatusPolling,
-} from '../hooks/useDeviceConnect';
+  useDesktopBluetoothUnavailableState,
+} from '../hooks/useDesktopBluetoothStatusPolling';
 import { OnboardingTestIDs } from '../testIDs';
 import {
   getForceTransportType,
@@ -889,35 +890,24 @@ function BluetoothConnectionIndicator({
   } = deviceConnection;
 
   const listingDevice = useCallback(async () => {
+    if (bluetoothStatus !== EBluetoothStatus.enabled) return;
     setConnectStatus(EConnectionStatus.listing);
     await scanDevice();
-  }, [scanDevice, setConnectStatus]);
+  }, [bluetoothStatus, scanDevice, setConnectStatus]);
 
-  const handleOpenPrivacySettings = useCallback(() => {
-    void globalThis.desktopApiProxy.bluetooth.openPrivacySettings();
-  }, []);
+  const { checkBluetoothStatus } = useDesktopBluetoothStatusPolling(
+    tabValue,
+    setBluetoothStatus,
+  );
+  const unavailableState = useDesktopBluetoothUnavailableState({
+    bluetoothStatus,
+    checkBluetoothStatus,
+  });
 
-  const { checkBluetoothStatus, setIsConnecting: setBluetoothConnecting } =
-    useDesktopBluetoothStatusPolling(tabValue, setBluetoothStatus);
-  const handleAppEnableDesktopBluetooth = useCallback(async () => {
-    try {
-      await backgroundApiProxy.serviceSetting.setEnableDesktopBluetooth(true);
-      // Re-check bluetooth status after enabling
-      void checkBluetoothStatus();
-    } catch (error) {
-      console.error('Failed to enable desktop bluetooth:', error);
-    }
-  }, [checkBluetoothStatus]);
-
-  const handleOpenBleSettings = useCallback(() => {
-    void globalThis.desktopApiProxy.bluetooth.openBluetoothSettings();
-  }, []);
-
-  // Start scanning when bluetooth is enabled and focused
   useEffect(() => {
     if (isFocused && bluetoothStatus === EBluetoothStatus.enabled) {
       void listingDevice();
-    } else if (!isFocused) {
+    } else {
       stopScan();
     }
   }, [bluetoothStatus, isFocused, listingDevice, stopScan]);
@@ -934,53 +924,14 @@ function BluetoothConnectionIndicator({
     return sortDevicesData(devicesData, deviceTypeItems);
   }, [deviceTypeItems, devicesData]);
 
-  // Pause bluetooth status polling while a connection attempt is in flight.
   const handleConnectFoundDevice = useCallback(
     async (device: IConnectYourDeviceItem) => {
-      if (!device.device) {
-        return;
-      }
-      setBluetoothConnecting(true);
-      try {
+      if (device.device && bluetoothStatus === EBluetoothStatus.enabled) {
         await handleDeviceSelect(device);
-      } finally {
-        setBluetoothConnecting(false);
       }
     },
-    [handleDeviceSelect, setBluetoothConnecting],
+    [bluetoothStatus, handleDeviceSelect],
   );
-
-  const unavailableStates: Partial<
-    Record<
-      EBluetoothStatus,
-      {
-        title: ETranslations;
-        description: ETranslations;
-        action: ETranslations;
-        onPress: () => unknown;
-      }
-    >
-  > = {
-    [EBluetoothStatus.disabledInApp]: {
-      title: ETranslations.bluetooth_disabled,
-      description: ETranslations.bluetooth_enable_in_app_settings,
-      action: ETranslations.onboarding_enable_bluetooth,
-      onPress: handleAppEnableDesktopBluetooth,
-    },
-    [EBluetoothStatus.noSystemPermission]: {
-      title: ETranslations.onboarding_bluetooth_permission_needed,
-      description: ETranslations.bluetooth_permission_prompt,
-      action: ETranslations.global_go_to_settings,
-      onPress: handleOpenPrivacySettings,
-    },
-    [EBluetoothStatus.disabledInSystem]: {
-      title: ETranslations.bluetooth_disabled,
-      description: ETranslations.bluetooth_enable_in_system_settings,
-      action: ETranslations.onboarding_enable_bluetooth,
-      onPress: handleOpenBleSettings,
-    },
-  };
-  const unavailableState = unavailableStates[bluetoothStatus];
 
   if (unavailableState) {
     return (

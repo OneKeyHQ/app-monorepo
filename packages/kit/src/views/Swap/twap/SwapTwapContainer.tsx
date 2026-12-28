@@ -234,6 +234,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     openOrders,
     historyOrders,
     loading: ordersLoading,
+    onRetry: retryTwapOrders,
     warningsByOrderId,
     getOrderFunding,
     refreshOrders,
@@ -581,6 +582,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 chart: rateChart,
               }}
               loading={ordersLoading}
+              onRetry={retryTwapOrders}
               openOrders={openOrders}
               historyOrders={historyOrders}
               warningsByOrderId={warningsByOrderId}
@@ -668,6 +670,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                   <TwapOrderList
                     type="open"
                     loading={ordersLoading}
+                    onRetry={retryTwapOrders}
                     orders={openOrders}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
@@ -679,6 +682,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                   <TwapOrderList
                     type="history"
                     loading={ordersLoading}
+                    onRetry={retryTwapOrders}
                     orders={historyOrders}
                     onOrderPress={handleOpenOrderDetail}
                   />

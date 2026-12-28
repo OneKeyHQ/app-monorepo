@@ -33,6 +33,7 @@ import type {
   ITradingViewNativePriceRange,
   ITradingViewNativeVisiblePointRange,
 } from '../utils/chartViewport';
+import type { ITradingViewNativeLiquidationMapPointer } from '../utils/liquidationMapScene';
 import type { ITradingViewNativeSubIndicatorRenderPane } from '../utils/subIndicatorRender';
 
 interface IDrawTradingViewNativeCanvasChartOptions {
@@ -61,7 +62,7 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   /** The price of the last trade, which liquidation maps measure from. */
   lastTradedPrice?: number;
   /** The pointer over the canvas, which liquidation maps follow. */
-  liquidationMapPointer?: { x: number; y: number } | null;
+  liquidationMapPointer?: ITradingViewNativeLiquidationMapPointer | null;
   /** A control over the chart's bottom left corner, which the map clears. */
   cornerControl?: { top: number; bottom: number; right: number };
   /** A control of the host over the chart's right edge, which the map clears. */

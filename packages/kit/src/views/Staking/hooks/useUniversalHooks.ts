@@ -4042,7 +4042,6 @@ export function useUniversalClaim({
               request: { ...claimRequest, identity: claimFollowUp.identity },
               symbol,
               amount: normalizedAmount,
-              withClaimStep: false,
             },
             isCurrent,
           );
@@ -4274,7 +4273,6 @@ export function useUniversalClaim({
                     request: { ...claimRequest, identity: followUpIdentity },
                     symbol,
                     amount: normalizedAmount,
-                    withClaimStep: true,
                   },
                   isResultCurrent,
                 );

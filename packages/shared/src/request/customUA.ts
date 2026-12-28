@@ -113,13 +113,9 @@ function hasUserAgent(headers: Record<string, string>): boolean {
 
 function logCallerConflict(url: string, existing: string): void {
   try {
-    // Strip query/fragment — swap/auth URLs carry addresses, amounts, tokens.
-    const parsed = uriUtils.safeParseURL(url);
-    const safeUrl = parsed
-      ? `${parsed.protocol}//${parsed.host}${parsed.pathname}`
-      : '<invalid>';
+    // Swap and auth URLs carry addresses, amounts and tokens.
     appGlobals.$defaultLogger?.app?.customUA?.callerConflict?.({
-      url: safeUrl,
+      url: uriUtils.sanitizeUrlForRequestLog(url),
       existing,
     });
   } catch {

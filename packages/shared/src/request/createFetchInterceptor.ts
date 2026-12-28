@@ -3,7 +3,6 @@ import { isNil, isString } from 'lodash';
 import { defaultLogger } from '../logger/logger';
 import { isEnableLogNetwork } from '../logger/scopes/app/scenes/networkFilter';
 import systemTimeUtils from '../utils/systemTimeUtils';
-import uriUtils from '../utils/uriUtils';
 
 import {
   createApiAvailabilityTiming,
@@ -51,14 +50,6 @@ function getUrlFromResource(resource: RequestInfo | URL | string) {
     return resource.href;
   }
   return resource.url;
-}
-
-// Users export the request log. A query or a fragment can hold user input and
-// account identifiers, and a URL can hold a login: a log line holds origin and
-// path only.
-function getRequestLogUrl(url: string) {
-  // Not a string when the caller passed neither a string, a URL nor a Request.
-  return isString(url) ? uriUtils.sanitizeUrlForRequestLog(url) : url;
 }
 
 // The names an engine gives the error of a failed request.
@@ -162,14 +153,17 @@ export function createFetchInterceptor(
       options.headers = Object.fromEntries(requestHeaders.entries());
     }
 
+    // The log scene cuts the URL. A label takes its place, and the URL does not
+    // reach the logger at all.
     const logLabel = options[FETCH_LOG_LABEL_OPTION];
-    const logPath = logLabel ?? getRequestLogUrl(url);
+    const logPath = logLabel === undefined ? url : '';
     if (isEnableLogNetwork(url)) {
       defaultLogger.app.network.start(
         'fetch',
         options.method,
         logPath,
         requestId,
+        logLabel,
       );
     }
 
@@ -199,6 +193,7 @@ export function createFetchInterceptor(
               requestType: 'fetch',
               method: options?.method as string,
               path: logPath,
+              label: logLabel,
               statusCode: res.status,
               requestId,
             });
@@ -230,6 +225,7 @@ export function createFetchInterceptor(
               requestType: 'fetch',
               method: options?.method as string,
               path: logPath,
+              label: logLabel,
               statusCode:
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
               // Fetch implementations can include the full request URL in the error.

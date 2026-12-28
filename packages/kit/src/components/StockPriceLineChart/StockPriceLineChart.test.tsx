@@ -23,6 +23,7 @@ type IMockChartProps = {
   priceFormatter: (value: number) => string;
   priceFormatBase: number;
   priceScaleMinimumWidth?: number;
+  priceScaleMargins: { top: number; bottom: number };
   onPlotWidthChange?: (width: number) => void;
   referenceLine?: { price: number };
   priceZone?: { price: number };
@@ -476,4 +477,21 @@ describe('buildStockPriceLineChartTimeExtension', () => {
       }),
     ).toHaveLength(1500);
   });
+});
+
+it('caps the height of the line only where the chart is taller', () => {
+  const lineHeight = (height: number, maxLineHeight?: number) => {
+    render(
+      <StockPriceLineChart
+        data={data}
+        height={height}
+        maxLineHeight={maxLineHeight}
+      />,
+    );
+    const { top, bottom } = mockChartProps.priceScaleMargins;
+    return height * (1 - top - bottom);
+  };
+  expect(lineHeight(500)).toBeCloseTo(390);
+  expect(lineHeight(500, 250)).toBeCloseTo(250);
+  expect(lineHeight(300, 250)).toBeCloseTo(234);
 });

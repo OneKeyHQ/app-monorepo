@@ -296,6 +296,7 @@ describe('the lead tip in the card under the form', () => {
     offer: IEarnDesktopHoldOffer,
     props: {
       isPhoneStrip?: boolean;
+      hideWithdrawalFact?: boolean;
       depositedFiatValue?: number;
       name?: string;
       onDetails?: () => void;
@@ -378,13 +379,18 @@ describe('the lead tip in the card under the form', () => {
       return null;
     }
     warmEarnOfferFacts({ offer, symbol: 'USDC' });
-    render(
+    const drawCatalog = (hideWithdrawalFact: boolean) => (
       <EarnOfferPreviewProvider>
         <Form />
-        {draw(offer)}
-      </EarnOfferPreviewProvider>,
+        {draw(offer, { hideWithdrawalFact })}
+      </EarnOfferPreviewProvider>
     );
+    const view = render(drawCatalog(true));
     await settle();
+    expect(strip().textContent).not.toContain('global.withdraw');
+    expect(strip().textContent).not.toContain('content__fast');
+    expect(toggle().textContent).toBe('About redemption');
+    view.rerender(drawCatalog(false));
     expect(getProtocolDetailsV2).not.toHaveBeenCalled();
     expect(strip().textContent).toContain('Up to 2 days');
     expect(toggle().textContent).toBe('About redemption');
@@ -570,7 +576,8 @@ describe('the lead tip in the card under the form', () => {
 
   // The strip's cell under its own title (D200, P410), not a bare value
   it("says the way out as the server words it for the vault where it sends the strip's fact, the tip under it", async () => {
-    await showFacts(vaultAt('0xfact'), {
+    const offer = vaultAt('0xfact');
+    const { view } = await showFacts(offer, {
       detail: {
         ...twoTips,
         facts: [
@@ -585,7 +592,15 @@ describe('the lead tip in the card under the form', () => {
     });
     expect(screen.getByText('Withdraw')).toBeTruthy();
     expect(screen.getByText('Instant, any amount')).toBeTruthy();
+    const onDetails = jest.fn();
+    view.rerender(
+      draw(offer, { isPhoneStrip: true, hideWithdrawalFact: true, onDetails }),
+    );
+    expect(screen.queryByText('Withdraw')).toBeNull();
+    expect(screen.queryByText('Instant, any amount')).toBeNull();
     expect(toggle().textContent).toBe('About redemption');
+    fireEvent.click(strip());
+    expect(onDetails).toHaveBeenCalledWith(offer);
   });
 
   it("reads a fixed rate's page for its tip alone: its row keeps its maturity and takes no figure from the page", async () => {
