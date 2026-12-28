@@ -1972,6 +1972,7 @@ describe('useSwapActions', () => {
         current.set(swapTwapPriceProtectionConfirmedAtom(), {
           orderKey: 'order',
           maxPercent: 40,
+          confirmedAtMs: 1_700_000_000_000,
         });
         current.set(swapTwapPriceProtectionEditedAtom(), !edited);
       });
