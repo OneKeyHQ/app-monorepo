@@ -69,7 +69,15 @@ function PendingFigures({
 }) {
   return (
     <Stack testID={testID}>
-      <Stack opacity={0}>{children}</Stack>
+      {/* Stand-in figures only measure the room, so nothing reads them out. */}
+      <Stack
+        opacity={0}
+        aria-hidden
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        {children}
+      </Stack>
       <Stack
         position="absolute"
         top={0}

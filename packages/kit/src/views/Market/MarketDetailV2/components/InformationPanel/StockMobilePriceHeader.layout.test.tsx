@@ -24,8 +24,13 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     minHeight,
-  }: PropsWithChildren<{ testID?: string; minHeight?: number }>) => (
-    <div data-testid={testID} style={{ minHeight }}>
+    'aria-hidden': ariaHidden,
+  }: PropsWithChildren<{
+    testID?: string;
+    minHeight?: number;
+    'aria-hidden'?: boolean;
+  }>) => (
+    <div data-testid={testID} aria-hidden={ariaHidden} style={{ minHeight }}>
       {children}
     </div>
   );
@@ -320,7 +325,12 @@ it('holds the room of the move and the time of a close while they load', () => {
     'stock-share-main-price-change-pending',
     'stock-share-closed-at-pending',
   ];
-  pendingIds.forEach((id) => expect(screen.getByTestId(id)).toBeTruthy());
+  pendingIds.forEach((id) => {
+    // Screen readers skip the stand-in figures.
+    const standIn = screen.getByTestId(id).firstElementChild;
+    expect(standIn?.textContent).toBeTruthy();
+    expect(standIn?.getAttribute('aria-hidden')).toBe('true');
+  });
   // The stand-ins are as long as the text that replaces them.
   const standInLength = screen.getByTestId(pendingIds[1]).textContent?.length;
   expect(screen.queryByTestId('stock-share-closed-at')).toBeNull();
