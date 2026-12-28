@@ -4077,7 +4077,10 @@ class ServiceHardware extends ServiceBase {
       isProtocolV2ProductType(device.deviceType) &&
       (device.vendor ?? EHardwareVendor.onekey) === EHardwareVendor.onekey;
     const supported =
-      isV2Product && (Boolean(sdkIconSize) || hasThemeGuidCapability(device));
+      isV2Product &&
+      (device.deviceType === EDeviceType.Pro2
+        ? getDeviceActiveThemeGuid(device) !== null
+        : Boolean(sdkIconSize) || hasThemeGuidCapability(device));
     const iconSize =
       sdkIconSize ??
       (isV2Product
@@ -4187,6 +4190,7 @@ class ServiceHardware extends ServiceBase {
 
   @backgroundMethod()
   async uploadPortfolioPackage({
+    expectedThemeGuid,
     connectId,
     desktopBleReuseConnectedOnly,
     hardwareTransportType,
@@ -4197,6 +4201,7 @@ class ServiceHardware extends ServiceBase {
     desktopBleReuseConnectedOnly?: boolean;
     hardwareTransportType?: EHardwareTransportType;
     packageBase64: string;
+    expectedThemeGuid?: string;
     uiMode?: 'silent' | 'progress';
   }) {
     const lease =
@@ -4234,7 +4239,12 @@ class ServiceHardware extends ServiceBase {
         this.convertHardwareResponse(
           () => {
             if (lease?.signal?.aborted) throw new UserCancelFromOutside();
+            if (expectedThemeGuid && !('deviceApplyThemeBundle' in hardwareSDK))
+              throw new OneKeyLocalError(
+                'Update the SDK to sync a themed Portfolio.',
+              );
             return hardwareSDK.uploadPortfolio(compatibleConnectId, {
+              ...(expectedThemeGuid !== undefined ? { expectedThemeGuid } : {}),
               packageBase64,
               ...(uiMode === 'progress' ? { uiMode } : {}),
             });

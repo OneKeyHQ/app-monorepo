@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Jest mock functions do not use this binding. */
+import { Buffer } from 'buffer';
+
 import { EDeviceType, HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { DeviceSessionPinType } from '@onekeyfe/hd-transport';
 
@@ -15,6 +17,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { buildPortfolioPayloadHash } from '@onekeyhq/shared/src/utils/portfolioPayload';
 import { EHardwareTransportType } from '@onekeyhq/shared/types';
 import {
   EHardwareCallContext,
@@ -35,6 +38,7 @@ import {
 import ServiceHardwarePortfolioSync, {
   validatePortfolioPackageBase64,
 } from './ServiceHardwarePortfolioSync';
+import { storeThemeSnapshot } from './themeBundle';
 
 import type { IPortfolioSyncSettledPayload } from './serviceHardwarePortfolioSyncUtils';
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
@@ -82,6 +86,7 @@ jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
   default: {
     isHwWallet: jest.fn(),
+    isHwHiddenWallet: jest.fn(() => false),
     isQrWallet: jest.fn(),
     isWalletDeprecatedOrMocked: jest.fn(
       (
@@ -97,6 +102,7 @@ jest.mock('../../../dbs/local/localDb', () => ({
   default: {
     getAccountSafe: jest.fn(),
     getDeviceSafe: jest.fn(),
+    getDevice: jest.fn(),
     getIndexedAccountSafe: jest.fn(),
     getWalletDeviceSafe: jest.fn(),
     getWalletSafe: jest.fn(),
@@ -1505,6 +1511,233 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     );
     expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
     portfolioSyncResultSpy.mockRestore();
+  });
+
+  const orange = {
+    guid: '550e8400-e29b-41d4-a716-446655440000',
+    name: 'Orange',
+    version: '1.0',
+    portfolio_gradient: false,
+    category: 'colors',
+    previews: [
+      { scene: 'home', url: 'https://cdn.example.com/a' },
+      { scene: 'portfolio', url: 'https://cdn.example.com/b' },
+    ],
+  };
+
+  function mockThemeDevice(guid: string | null) {
+    const device = {
+      id: 'db-device-1',
+      connectId: 'PRO2_CONNECT_ID',
+      deviceId: 'PRO2_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      deviceType: EDeviceType.Pro2,
+      connectProtocol: 'V2',
+      deviceStateInfo: {
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        versions: { firmware: '1.0.3' },
+        settings: { themeGuid: guid },
+      },
+    };
+    jest.mocked(localDb.getDeviceSafe).mockResolvedValue(device as never);
+    jest.mocked(localDb.getDevice).mockResolvedValue(device as never);
+    return device;
+  }
+
+  test('legacy null theme settings do not block normal sync', async () => {
+    const { serviceInternals, uploadPortfolioPackage } = prepareHardwareSync({
+      busyResults: [],
+    });
+    mockThemeDevice(null);
+    await serviceInternals.syncSettledPortfolio(buildHardwarePayload());
+    expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
+    expect(uploadPortfolioPackage.mock.calls[0][0]).not.toHaveProperty(
+      'expectedThemeGuid',
+    );
+  });
+
+  test.each(['no-snapshot', 'zero-balance', 'other-account', 'reset'])(
+    'applies the signed theme with the correct snapshot scope (%s)',
+    async (mode) => {
+      const {
+        service,
+        getTargetState,
+        updateTargetState,
+        uploadPortfolioPackage,
+      } = prepareHardwareSync({ busyResults: [] });
+      const reset = mode === 'reset';
+      const withPortfolio = reset || mode === 'zero-balance';
+      const { id: dbDeviceId } = mockThemeDevice(reset ? orange.guid : '');
+      const guid = reset ? '' : orange.guid;
+      const portfolio = {
+        v: 1 as const,
+        ts: 123,
+        account: { label: '1', addressMasked: '' },
+        totalFiat: '$0.00',
+        tokenCount: 0,
+        tokens: [],
+        otherTokens: { count: 0, fiat: '$0.00', portfolioPercentage: 0 },
+      };
+      const contentHash = buildPortfolioPayloadHash(portfolio);
+      const previousHash = '01'.repeat(64);
+      if (mode !== 'no-snapshot') {
+        getTargetState.mockResolvedValue({
+          lastWalletId: 'hw-1',
+          lastContentHash: contentHash,
+          portfolioPayloadHash: previousHash,
+        });
+        await storeThemeSnapshot(dbDeviceId, {
+          deviceId: dbDeviceId,
+          walletId: 'hw-1',
+          indexedAccountId:
+            mode === 'other-account' ? 'other' : 'indexed-account-1',
+          contentHash,
+          portfolio,
+        });
+      }
+      const bytes = Buffer.alloc(24_464);
+      bytes.write('OKPP');
+      bytes.fill(7, 512, 576);
+      const bundle = {
+        theme: reset ? null : { packageBase64: 'AQID' },
+        portfolio: withPortfolio
+          ? { packageBase64: bytes.toString('base64') }
+          : null,
+      };
+      const post = jest.fn().mockResolvedValue({
+        data: { data: reset ? bundle.portfolio : bundle },
+      });
+      Object.assign(service, {
+        getClient: async () => ({
+          get: async () => ({ data: { data: [orange] } }),
+          post,
+        }),
+      });
+      const apply = jest.fn().mockResolvedValue({
+        success: true,
+        payload: {
+          themeGuid: guid,
+          portfolioStatus: withPortfolio ? 'updated' : 'not-requested',
+        },
+      });
+      Object.assign(
+        (service as unknown as { backgroundApi: IBackgroundApi }).backgroundApi
+          .serviceHardware,
+        {
+          getCompatibleConnectId: jest
+            .fn()
+            .mockResolvedValue('PRO2_CONNECT_ID'),
+          getSDKInstance: async () => ({ deviceApplyThemeBundle: apply }),
+        },
+      );
+      try {
+        await service.applyHardwareTheme({
+          dbDeviceId,
+          guid,
+          ...(reset
+            ? {}
+            : { version: orange.version, portfolioGradient: false }),
+        });
+        expect(post).toHaveBeenCalledTimes(1);
+        expect((post.mock.calls[0] as unknown[]).slice(0, 2)).toStrictEqual([
+          reset
+            ? '/wallet/v1/hardware/portfolio/pack'
+            : '/wallet/v1/hardware/theme/pack',
+          reset
+            ? portfolio
+            : {
+                ...(withPortfolio ? portfolio : {}),
+                guid,
+                portfolio_gradient: false,
+              },
+        ]);
+        expect(apply).toHaveBeenCalledWith(
+          'PRO2_CONNECT_ID',
+          expect.objectContaining({
+            ...bundle,
+            guid,
+            expectedPortfolioHash: withPortfolio ? previousHash : undefined,
+          }),
+        );
+        expect(updateTargetState).toHaveBeenLastCalledWith(
+          dbDeviceId,
+          withPortfolio
+            ? {
+                pendingThemeGuid: null,
+                lastThemeGuid: guid,
+                portfolioPayloadHash: '07'.repeat(64),
+              }
+            : { pendingThemeGuid: guid },
+        );
+        expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+      } finally {
+        await storeThemeSnapshot(dbDeviceId);
+      }
+    },
+  );
+
+  test('normal sync uses the live theme and sends only the portfolio package to the device', async () => {
+    const {
+      service,
+      serviceInternals,
+      getDeviceState,
+      uploadPortfolioPackage,
+    } = prepareHardwareSync({ busyResults: [] });
+    const device = mockThemeDevice('');
+    getDeviceState.mockResolvedValue({
+      ...device.deviceStateInfo,
+      protocol: 'V2',
+      status: { unlocked: true },
+      settings: { themeGuid: orange.guid },
+    });
+    const post = jest.fn().mockResolvedValue({
+      data: {
+        data: {
+          theme: { packageBase64: 'AQID' },
+          portfolio: { packageBase64: 'BAUG' },
+        },
+      },
+    });
+    Object.assign(service, {
+      getClient: async () => ({
+        get: async () => ({ data: { data: [orange] } }),
+        post,
+      }),
+    });
+    Reflect.deleteProperty(serviceInternals, 'submitPortfolioJsonToServer');
+    await serviceInternals.syncSettledPortfolio(buildHardwarePayload());
+    expect(post).toHaveBeenCalledWith(
+      '/wallet/v1/hardware/theme/pack',
+      expect.objectContaining({
+        guid: orange.guid,
+        portfolio_gradient: false,
+        tokenCount: 1,
+      }),
+      expect.anything(),
+    );
+    expect(uploadPortfolioPackage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedThemeGuid: orange.guid,
+        packageBase64: 'BAUG',
+      }),
+    );
+  });
+
+  test('an unavailable active theme never falls back to default colors', async () => {
+    const {
+      service,
+      serviceInternals,
+      getDeviceState,
+      uploadPortfolioPackage,
+    } = prepareHardwareSync({ busyResults: [] });
+    const device = mockThemeDevice(orange.guid);
+    getDeviceState.mockResolvedValue(device.deviceStateInfo);
+    Object.assign(service, {
+      getClient: async () => ({ get: async () => ({ data: { data: [] } }) }),
+    });
+    await serviceInternals.syncSettledPortfolio(buildHardwarePayload());
+    expect(serviceInternals.submitPortfolioJsonToServer).not.toHaveBeenCalled();
+    expect(uploadPortfolioPackage).not.toHaveBeenCalled();
   });
 
   test('keeps Pro2 firmware 1.0.1 on the v1 payload', async () => {

@@ -15,7 +15,14 @@ import {
   OneKeyLocalError,
   UserCancelFromOutside,
 } from '@onekeyhq/shared/src/errors';
-import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import {
+  convertDeviceResponse,
+  isHardwareErrorByCode,
+} from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import {
+  getDeviceActiveThemeGuid,
+  hasThemeGuidCapability,
+} from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -23,6 +30,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import { isEnabledNetworksInAllNetworks } from '@onekeyhq/shared/src/utils/networkUtils';
 import { PORTFOLIO_ARCHIVE_MAX_BYTES } from '@onekeyhq/shared/src/utils/portfolioArchive';
+import { buildPortfolioPayloadHash } from '@onekeyhq/shared/src/utils/portfolioPayload';
 import type { IPortfolioCategoryFiat } from '@onekeyhq/shared/src/utils/portfolioPayload';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import {
@@ -52,6 +60,18 @@ import {
   getPortfolioSchemaVersion,
   getPortfolioSyncCooldownRemainingMs,
 } from './serviceHardwarePortfolioSyncUtils';
+import {
+  type IHardwareTheme,
+  type IThemeBundle,
+  type IThemeBundleSdk,
+  type IThemeSnapshot,
+  loadThemeSnapshot,
+  parseThemeBundle,
+  portfolioPayloadHash,
+  storeThemeSnapshot,
+  themeCatalog,
+  themePackRequest,
+} from './themeBundle';
 
 import type {
   IPortfolioSyncArtifacts,
@@ -2495,11 +2515,268 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     };
   }
 
+  async clearRemovedWalletThemeSnapshots(walletIds: string[]) {
+    const data = await this.portfolioSyncDb.getRawData();
+    await Promise.all(
+      Object.entries(data?.targets ?? {}).map(async ([id, state]) => {
+        if (!state.lastWalletId || !walletIds.includes(state.lastWalletId))
+          return;
+        await storeThemeSnapshot(id);
+        await this.portfolioSyncDb.updateTargetState(id, {
+          lastWalletId: undefined,
+          lastContentHash: undefined,
+          portfolioPayloadHash: undefined,
+          pendingThemeGuid: null,
+        });
+      }),
+    );
+  }
+
+  private readonly applyingThemes = new Set<string>();
+
+  private async fetchThemeCatalog(firmware: string) {
+    const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    const response = await client.get<{ data: unknown }>(
+      '/wallet/v1/hardware/themes',
+      { params: { model: 'pro2', firmware } },
+    );
+    return themeCatalog.parse(response.data.data);
+  }
+
+  @backgroundMethod()
+  async getHardwareThemes({ dbDeviceId }: { dbDeviceId: string }) {
+    const device = await localDb.getDevice(dbDeviceId);
+    if (
+      device.deviceType !== EDeviceType.Pro2 ||
+      !hasThemeGuidCapability(device)
+    ) {
+      throw new OneKeyLocalError('Device themes are unavailable.');
+    }
+    const items = await this.fetchThemeCatalog(
+      device.deviceStateInfo?.versions?.firmware ?? '',
+    );
+    const state = await this.portfolioSyncDb.getTargetState(dbDeviceId);
+    return { items, pendingGuid: state?.pendingThemeGuid ?? null };
+  }
+
+  private async requestThemeBundle(
+    item: IHardwareTheme,
+    portfolio?: IPortfolioSyncArtifacts['portfolio'],
+    signal?: AbortSignal,
+  ) {
+    const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    const response = await client.post<{ data: unknown }>(
+      '/wallet/v1/hardware/theme/pack',
+      themePackRequest(item, portfolio),
+      { signal },
+    );
+    return parseThemeBundle(response.data.data, Boolean(portfolio));
+  }
+
+  private async canReuseSnapshot(snapshot: IThemeSnapshot, deviceId: string) {
+    if (
+      snapshot.deviceId !== deviceId ||
+      !snapshot.walletId ||
+      !snapshot.indexedAccountId
+    )
+      return false;
+    const selected =
+      await this.backgroundApi.simpleDb.accountSelector.getSelectedAccount({
+        sceneName: EAccountSelectorSceneName.home,
+        num: 0,
+      });
+    if (
+      selected?.walletId !== snapshot.walletId ||
+      selected.indexedAccountId !== snapshot.indexedAccountId
+    )
+      return false;
+    const wallet = await localDb.getWalletSafe({ walletId: snapshot.walletId });
+    if (
+      !wallet ||
+      wallet.id !== snapshot.walletId ||
+      !accountUtils.isHwWallet({ walletId: wallet.id }) ||
+      accountUtils.isQrWallet({ walletId: wallet.id }) ||
+      accountUtils.isHwHiddenWallet({ wallet }) ||
+      accountUtils.isWalletDeprecatedOrMocked(wallet)
+    )
+      return false;
+    const bound = await localDb.getWalletDeviceSafe({
+      dbWallet: wallet,
+      walletId: wallet.id,
+    });
+    const account = await localDb.getIndexedAccountSafe({
+      id: snapshot.indexedAccountId,
+    });
+    return (
+      bound?.id === deviceId &&
+      (bound.vendor ?? bound.settings?.vendor) === EHardwareVendor.onekey &&
+      account?.walletId === wallet.id &&
+      buildPortfolioPayloadHash(snapshot.portfolio) === snapshot.contentHash
+    );
+  }
+
+  @backgroundMethod()
+  async applyHardwareTheme({
+    dbDeviceId,
+    guid,
+    version,
+    portfolioGradient,
+  }: {
+    dbDeviceId: string;
+    guid: string;
+    version?: string;
+    portfolioGradient?: boolean;
+  }) {
+    if (this.applyingThemes.has(dbDeviceId))
+      throw new OneKeyLocalError('Theme update in progress.');
+    this.applyingThemes.add(dbDeviceId);
+    try {
+      const device = await localDb.getDevice(dbDeviceId);
+      if (
+        device.deviceType !== EDeviceType.Pro2 ||
+        !hasThemeGuidCapability(device) ||
+        (device.vendor ?? device.settings?.vendor ?? EHardwareVendor.onekey) !==
+          EHardwareVendor.onekey
+      ) {
+        throw new OneKeyLocalError('Device themes are unavailable.');
+      }
+      const item =
+        guid === ''
+          ? undefined
+          : (
+              await this.fetchThemeCatalog(
+                device.deviceStateInfo?.versions?.firmware ?? '',
+              )
+            ).find((t) => t.guid === guid);
+      if (
+        guid !== '' &&
+        (!item ||
+          item.version !== version ||
+          item.portfolio_gradient !== portfolioGradient)
+      ) {
+        throw new OneKeyLocalError(
+          'Theme selection changed. Refresh the catalog.',
+        );
+      }
+      await this.activeUploadByTargetKey
+        .get(dbDeviceId)
+        ?.catch(() => undefined);
+      const state = await this.portfolioSyncDb.getTargetState(dbDeviceId);
+      const saved = state?.portfolioPayloadHash
+        ? await loadThemeSnapshot(dbDeviceId)
+        : undefined;
+      const snapshot =
+        saved &&
+        saved.walletId === state?.lastWalletId &&
+        saved.contentHash === state.lastContentHash &&
+        (await this.canReuseSnapshot(saved, dbDeviceId))
+          ? saved
+          : undefined;
+      let bundle: IThemeBundle = { theme: null, portfolio: null };
+      if (item) {
+        bundle = await this.requestThemeBundle(item, snapshot?.portfolio);
+      } else if (snapshot) {
+        const client = await this.getClient(EServiceEndpointEnum.Wallet);
+        const res = await client.post<{ data: { packageBase64: string } }>(
+          '/wallet/v1/hardware/portfolio/pack',
+          snapshot.portfolio,
+        );
+        bundle.portfolio = {
+          packageBase64: validatePortfolioPackageBase64(
+            res.data.data.packageBase64,
+          ).packageBase64,
+        };
+      }
+      const hardware = this.backgroundApi.serviceHardware;
+      return await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+        async (lease?: IOneKeyHardwareOperationLease) => {
+          const connectId = await hardware.getCompatibleConnectId({
+            connectId: device.connectId,
+            featuresDeviceId: device.deviceId,
+            hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+          });
+          const sdk = (await hardware.getSDKInstance({
+            connectId,
+          })) as IThemeBundleSdk;
+          const apply = sdk.deviceApplyThemeBundle;
+          if (typeof apply !== 'function')
+            throw new OneKeyLocalError(
+              'Update the hardware SDK to install signed themes.',
+            );
+          const current = await this.portfolioSyncDb.getTargetState(dbDeviceId);
+          if (
+            current?.portfolioPayloadHash !== state?.portfolioPayloadHash ||
+            (snapshot && !(await this.canReuseSnapshot(snapshot, dbDeviceId)))
+          ) {
+            throw new OneKeyLocalError(
+              'Portfolio changed. Retry the theme update.',
+            );
+          }
+          if (lease?.signal?.aborted) throw new UserCancelFromOutside();
+          await this.portfolioSyncDb.updateTargetState(dbDeviceId, {
+            pendingThemeGuid: guid,
+          });
+          const result = await convertDeviceResponse(() =>
+            apply.call(sdk, connectId, {
+              ...bundle,
+              guid,
+              version,
+              portfolioGradient,
+              expectedPortfolioHash: snapshot
+                ? state?.portfolioPayloadHash
+                : undefined,
+            }),
+          ).catch(async (error: unknown) => {
+            if (
+              isHardwareErrorByCode({
+                error: error as never,
+                code: HardwareErrorCode.ActionCancelled,
+              })
+            ) {
+              await this.portfolioSyncDb.updateTargetState(dbDeviceId, {
+                pendingThemeGuid: current?.pendingThemeGuid ?? null,
+              });
+            }
+            throw error;
+          });
+          if (
+            result.themeGuid !== guid ||
+            result.portfolioStatus === 'unconfirmed'
+          )
+            return result;
+          const updated =
+            result.portfolioStatus === 'updated' && bundle.portfolio;
+          await this.portfolioSyncDb.updateTargetState(dbDeviceId, {
+            pendingThemeGuid: updated ? null : guid,
+            ...(updated
+              ? {
+                  lastThemeGuid: guid,
+                  portfolioPayloadHash: portfolioPayloadHash(
+                    updated.packageBase64,
+                  ),
+                }
+              : {}),
+          });
+          return result;
+        },
+        {
+          deviceParams: { dbDevice: device },
+          debugMethodName: 'hardware.applyHardwareTheme',
+          skipPortfolioSync: true,
+        },
+      );
+    } finally {
+      this.applyingThemes.delete(dbDeviceId);
+    }
+  }
+
   private async submitPortfolioJsonToServer({
+    theme,
     artifacts,
     signal,
   }: {
     artifacts: IPortfolioSyncArtifacts;
+    theme?: IHardwareTheme;
     signal?: AbortSignal;
   }): Promise<{
     serverPackageBase64: string;
@@ -2518,12 +2795,19 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     // The App only submits portfolio.json. The server validates, normalizes,
     // resolves trusted token metadata such as iconName and color, packs and
     // signs the production portfolio package, and returns it as base64.
-    const client = await this.getClient(EServiceEndpointEnum.Wallet);
-    const resp = await client.post<{
-      data: { packageBase64: string };
-    }>('/wallet/v1/hardware/portfolio/pack', portfolio, { signal });
-
-    const packageBase64 = resp.data?.data?.packageBase64;
+    let packageBase64: string | undefined;
+    if (theme) {
+      const bundle = await this.requestThemeBundle(theme, portfolio, signal);
+      packageBase64 = bundle.portfolio?.packageBase64;
+    } else {
+      const client = await this.getClient(EServiceEndpointEnum.Wallet);
+      const resp = await client.post<{ data: { packageBase64: string } }>(
+        '/wallet/v1/hardware/portfolio/pack',
+        portfolio,
+        { signal },
+      );
+      packageBase64 = resp.data?.data?.packageBase64;
+    }
     if (!packageBase64) {
       throw new OneKeyLocalError(
         'Portfolio pack response missing packageBase64',
@@ -2550,6 +2834,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
   }
 
   private async uploadPreparedHardwarePortfolio({
+    expectedThemeGuid,
     artifacts,
     deferPostHardwareTask,
     desktopBleExecution,
@@ -2573,6 +2858,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     generation: number;
     hardwareTransportType?: EHardwareTransportType;
     oneKeyOperationLease?: IOneKeyHardwareOperationLease;
+    expectedThemeGuid?: string;
     serverPackageBase64: string;
     serverSubmit: IPortfolioServerSubmitResult;
     syncMode?: IPortfolioSyncMode;
@@ -2838,6 +3124,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
               }
             : {}),
           ...(hardwareTransportType ? { hardwareTransportType } : {}),
+          ...(expectedThemeGuid !== undefined ? { expectedThemeGuid } : {}),
           packageBase64: serverPackageBase64,
           ...(syncMode === 'interactive'
             ? { uiMode: 'progress' as const }
@@ -2941,6 +3228,33 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       }
       postUpload.persistMetadata = async () => {
         try {
+          if (
+            expectedThemeGuid !== undefined &&
+            eventPayload.indexedAccountId
+          ) {
+            const wallet = await localDb.getWalletSafe({ walletId });
+            const hash =
+              wallet && !accountUtils.isHwHiddenWallet({ wallet })
+                ? portfolioPayloadHash(serverPackageBase64)
+                : undefined;
+            await storeThemeSnapshot(
+              targetKey,
+              hash
+                ? {
+                    deviceId: targetKey,
+                    walletId,
+                    indexedAccountId: eventPayload.indexedAccountId,
+                    contentHash: artifacts.contentHash,
+                    portfolio: artifacts.portfolio,
+                  }
+                : undefined,
+            );
+            await this.portfolioSyncDb.updateTargetState(targetKey, {
+              lastThemeGuid: expectedThemeGuid,
+              portfolioPayloadHash: hash,
+              pendingThemeGuid: null,
+            });
+          }
           await this.commitProcessedArtifacts({
             artifacts,
             attemptAt: lastAttemptAt,
@@ -3224,6 +3538,38 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       if (!this.isCurrentSyncGeneration(targetKey, generation)) {
         return;
       }
+      const persistedTargetState =
+        await this.portfolioSyncDb.getTargetState(targetKey);
+      if (!this.isCurrentSyncGeneration(targetKey, generation)) return;
+      let expectedThemeGuid: string | undefined;
+      if (this.applyingThemes.has(targetKey)) return;
+      if (
+        device?.deviceType === EDeviceType.Pro2 &&
+        (getDeviceActiveThemeGuid(device) !== null ||
+          typeof persistedTargetState?.lastThemeGuid === 'string' ||
+          typeof persistedTargetState?.pendingThemeGuid === 'string')
+      ) {
+        const live = await this.backgroundApi.serviceHardware.getDeviceState({
+          connectId: deviceConnectId,
+          params: { scope: 'settings' },
+          hardwareCallContext:
+            syncMode === 'interactive'
+              ? EHardwareCallContext.USER_INTERACTION
+              : EHardwareCallContext.BACKGROUND_NON_INTERACTIVE,
+          silentMode: syncMode === 'silent',
+          ...(desktopBleExecution
+            ? { desktopBleReuseConnectedOnly: true }
+            : {}),
+          ...(pinnedHardwareTransportType
+            ? { hardwareTransportType: pinnedHardwareTransportType }
+            : {}),
+          ...(syncMode === 'silent' ? { persistTransportType: false } : {}),
+        });
+        const active = getDeviceActiveThemeGuid({ deviceStateInfo: live });
+        if (active === null)
+          throw new OneKeyLocalError('Cannot verify current device theme.');
+        expectedThemeGuid = active;
+      }
       const artifacts = buildPortfolioSyncArtifacts({
         currencyMap,
         displayCurrency,
@@ -3247,12 +3593,13 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       // invocations cannot both reserve the same snapshot.
       // The hardware path further down awaits isHardwareChannelBusy, which is
       // exactly why the reservation must be taken here, not after that await.
-      const persistedTargetState =
-        await this.portfolioSyncDb.getTargetState(targetKey);
       if (!this.isCurrentSyncGeneration(targetKey, generation)) {
         return;
       }
       const isPersistedDuplicate =
+        typeof persistedTargetState?.pendingThemeGuid !== 'string' &&
+        (persistedTargetState?.lastThemeGuid ?? '') ===
+          (expectedThemeGuid ?? '') &&
         eventPayload.walletId === persistedTargetState?.lastWalletId &&
         artifacts.contentHash === persistedTargetState?.lastContentHash;
       const isInFlightDuplicate =
@@ -3355,8 +3702,18 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       let serverPackageBase64: string;
       let serverSubmit: IPortfolioServerSubmitResult;
       try {
+        const theme = expectedThemeGuid
+          ? (
+              await this.fetchThemeCatalog(
+                device?.deviceStateInfo?.versions?.firmware ?? '',
+              )
+            ).find((t) => t.guid === expectedThemeGuid)
+          : undefined;
+        if (expectedThemeGuid && !theme)
+          throw new OneKeyLocalError('Current theme is unavailable.');
         ({ serverPackageBase64, serverSubmit } =
           await this.submitPortfolioJsonToServer({
+            theme,
             artifacts,
             signal: options?.oneKeyOperationLease?.signal,
           }));
@@ -3376,6 +3733,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       failureStage = 'device-sync';
       telemetry.failureStage = failureStage;
       return await this.uploadPreparedHardwarePortfolio({
+        expectedThemeGuid,
         artifacts,
         deferPostHardwareTask: options?.deferPostHardwareTask,
         desktopBleExecution,

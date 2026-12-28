@@ -14,6 +14,9 @@ export type IHardwarePortfolioSyncTargetState = {
   // Standard wallet whose snapshot was last applied. Missing legacy values
   // force one overwrite so unknown hidden-wallet remnants cannot survive.
   lastWalletId?: string;
+  lastThemeGuid?: string;
+  pendingThemeGuid?: string | null;
+  portfolioPayloadHash?: string;
   // Native BLE may be disabled by firmware while USB owns the device link.
   // Keep this durable across bg runtime restarts; only a successful explicit
   // mobile hardware operation is allowed to resume silent Portfolio uploads.

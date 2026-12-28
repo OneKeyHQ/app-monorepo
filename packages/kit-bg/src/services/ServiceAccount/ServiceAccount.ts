@@ -6055,6 +6055,15 @@ class ServiceAccount extends ServiceBase {
     const result = relatedWalletIds?.length
       ? await localDb.removeWallets({ walletIds, isRemoveToMocked })
       : await localDb.removeWallet({ walletId, isRemoveToMocked });
+    if (walletIds.some((id) => accountUtils.isHwWallet({ walletId: id }))) {
+      try {
+        await this.backgroundApi.serviceHardwarePortfolioSync.clearRemovedWalletThemeSnapshots(
+          walletIds,
+        );
+      } catch {
+        // Deletion already committed. Snapshot reuse also checks the wallet binding.
+      }
+    }
     if (isBotWallet) {
       await this.cleanupRemovedBotWalletCloudSyncState({
         walletId,

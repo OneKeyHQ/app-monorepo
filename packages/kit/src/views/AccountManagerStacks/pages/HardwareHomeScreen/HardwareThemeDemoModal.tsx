@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { EDeviceType } from '@onekeyfe/hd-shared';
 import { useIntl } from 'react-intl';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
@@ -26,6 +27,7 @@ import type {
   IAccountManagerStacksParamList,
 } from '@onekeyhq/shared/src/routes';
 
+import HardwareSignedTheme from './HardwareSignedTheme';
 import {
   themeOptions,
   useCurrentDemoTheme,
@@ -43,7 +45,22 @@ import { useThemeDemoBridge } from './themeDemoBridge';
 
 import type { IThemeDemoId } from './hardwareThemeDemo';
 
-export default function HardwareThemeDemoModal({
+export default function HardwareThemeDemoModal(
+  props: Partial<
+    IPageScreenProps<
+      IAccountManagerStacksParamList,
+      EAccountManagerStacksRoutes.HardwareThemeDemoModal
+    >
+  >,
+) {
+  const device = props.route?.params?.device;
+  if (device?.id && device.deviceType === EDeviceType.Pro2) {
+    return <HardwareSignedTheme key={device.id} device={device} />;
+  }
+  return <LocalThemeModal {...props} />;
+}
+
+function LocalThemeModal({
   route,
 }: Partial<
   IPageScreenProps<
