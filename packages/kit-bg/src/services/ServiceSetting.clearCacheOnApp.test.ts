@@ -1,4 +1,8 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IClearCacheOnAppState } from '@onekeyhq/shared/types/setting';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => {
@@ -85,9 +89,11 @@ describe('ServiceSetting.clearCacheOnApp', () => {
         simpleDb: {
           appStatus: {},
           localTokens: { clearRawData: jest.fn() },
+          aggregateToken: { clearRawData: jest.fn() },
           localNFTs: { clearRawData: jest.fn() },
           customTokens: { clearRawData: jest.fn() },
         },
+        serviceToken: { clearAccountTokensRuntimeCache: jest.fn() },
         servicePrivacyChain: { clearLocalWalletCaches },
       },
     });
@@ -106,6 +112,57 @@ describe('ServiceSetting.clearCacheOnApp', () => {
     });
     expect(clearLocalWalletCaches).toHaveBeenCalledTimes(1);
   });
+
+  it.each([true, false])(
+    'refreshes once after clearing selected token data (customToken=%s)',
+    async (customToken) => {
+      const order: string[] = [];
+      const record = (step: string) => async () => {
+        await Promise.resolve();
+        order.push(step);
+      };
+      const onRefresh = () => {
+        order.push('refresh');
+      };
+      const service = new ServiceSetting({
+        backgroundApi: {
+          simpleDb: {
+            appStatus: {},
+            localTokens: { clearRawData: record('localTokens') },
+            aggregateToken: { clearRawData: record('aggregateToken') },
+            localNFTs: { clearRawData: record('localNFTs') },
+            customTokens: { clearRawData: record('customTokens') },
+          },
+          serviceToken: {
+            clearAccountTokensRuntimeCache: record('runtimeCache'),
+          },
+          servicePrivacyChain: { clearLocalWalletCaches: record('privacy') },
+        },
+      });
+
+      appEventBus.on(EAppEventBusNames.RefreshTokenList, onRefresh);
+      try {
+        await service.clearCacheOnApp({
+          ...oneKeyIdOnlyValues,
+          oneKeyId: false,
+          tokenAndNFT: true,
+          customToken,
+        });
+        expect(order).toEqual([
+          'runtimeCache',
+          'localTokens',
+          'aggregateToken',
+          'localNFTs',
+          'privacy',
+          ...(customToken ? ['customTokens'] : []),
+          'runtimeCache',
+          'refresh',
+        ]);
+      } finally {
+        appEventBus.off(EAppEventBusNames.RefreshTokenList, onRefresh);
+      }
+    },
+  );
 
   it('marks OneKey ID logout failures for automatic toast and preserves the error', async () => {
     const error = new OneKeyLocalError('OneKey ID session read failed');
