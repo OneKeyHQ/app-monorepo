@@ -194,13 +194,13 @@ describe('SwapProTabListContainer', () => {
 
   it('returns to the mobile TWAP history tab on Done', () => {
     mockTab = ESwapTabSwitchType.TWAP;
-    const orderHistoryRef = createRef<() => void>();
+    const orderTabRef = createRef<(tab: 'open' | 'history') => void>();
     render(
       <SwapProTabListContainer
         onTokenPress={jest.fn()}
         supportNetworksList={[]}
         supportNetworksReady
-        orderHistoryRef={orderHistoryRef}
+        orderTabRef={orderTabRef}
         customOpenOrdersContent={<span>open</span>}
         customOrderHistoryContent={<span>history</span>}
       />,
@@ -208,7 +208,7 @@ describe('SwapProTabListContainer', () => {
     fireEvent.click(screen.getByText('SwapProOpenOrders'));
     expect(selectedTab()).toBe('SwapProOpenOrders');
     act(() => {
-      orderHistoryRef.current?.();
+      orderTabRef.current?.('history');
     });
     expect(selectedTab()).toBe('SwapOrderHistory');
   });

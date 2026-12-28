@@ -588,6 +588,7 @@ export function useSwapTwapOrders({
   const onRetry = retryOwner ?? (emptyOffline ? retryEmptyLoad : undefined);
 
   return {
+    selectedId,
     onRetry,
     openOrders,
     historyOrders,

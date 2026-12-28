@@ -113,7 +113,7 @@ interface ISwapTwapContainerProps {
   swapSource?: ESwapSource;
   captureReviewInput: (receivingAddress: string) => {
     isCurrent: () => boolean;
-    consumeInput: () => void;
+    consumeInput: () => boolean;
   };
   pageType?: EPageType;
   storeName: EJotaiContextStoreNames;
@@ -172,7 +172,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [rateChartOpen, setRateChartOpen] = useState(false);
-  const mobileHistoryRef = useRef<() => void>(null);
+  const mobileOrderTabRef = useRef<(tab: 'open' | 'history') => void>(null);
+  const mobileReviewRef = useRef<() => boolean>(null);
   const [desktopTab, setDesktopTab] = useState<ISwapRatePanelTab>('rate');
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -234,6 +235,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const {
     openOrders,
     historyOrders,
+    selectedId,
     loading: ordersLoading,
     onRetry: retryTwapOrders,
     warningsByOrderId,
@@ -287,7 +289,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           onTradeAgain: handleApplyTradeAgain,
           onViewHistory: () => {
             setDesktopTab('history');
-            mobileHistoryRef.current?.();
+            mobileOrderTabRef.current?.('history');
           },
         },
       });
@@ -295,8 +297,23 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     [getOrderFunding, handleApplyTradeAgain, navigation, storeName],
   );
 
+  const accountId = fromAddressInfo.accountInfo?.account?.id;
+  // Returning to the same payer or visit must not revive a previous review.
+  useLayoutEffect(
+    () => () => {
+      mobileReviewRef.current = null;
+    },
+    [
+      selectedId,
+      accountId,
+      fromAddressInfo.address,
+      visit,
+      entryRequestId,
+      visible,
+    ],
+  );
+
   const handleReviewPress = useCallback(() => {
-    const accountId = fromAddressInfo.accountInfo?.account?.id;
     const userAddress = fromAddressInfo.address;
     if (
       invalidProtection ||
@@ -313,7 +330,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     }
     const receivingAddress = toAddressInfo.address || userAddress;
     const { isCurrent, consumeInput } = captureReviewInput(receivingAddress);
+    let handled = false;
+    mobileReviewRef.current = isCurrent;
+    const releaseMobileReview = () => {
+      if (mobileReviewRef.current === isCurrent) mobileReviewRef.current = null;
+    };
     const closeReview = () => {
+      releaseMobileReview();
       if (isCurrent()) setReviewOpen(false);
     };
     dismissKeyboard();
@@ -341,14 +364,26 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         createFrom: pageType === EPageType.modal ? 'modal' : 'swapPage',
         quote,
       },
+      onDismissStart: releaseMobileReview,
       onClose: closeReview,
       onOrderCreated: (createdOrder) => {
+        if (handled) return;
+        handled = true;
+        const selectOpen =
+          mobileReviewRef.current === isCurrent &&
+          createdOrder.isBroadcasted &&
+          createdOrder.accountId === accountId &&
+          createdOrder.userAddress.toLowerCase() === userAddress.toLowerCase();
         closeReview();
-        consumeInput();
-        appEventBus.emit(
-          EAppEventBusNames.SwapLimitOrderBuildSuccess,
-          undefined,
-        );
+        const consumed = consumeInput();
+        if (!platformEnv.isNative) {
+          appEventBus.emit(
+            EAppEventBusNames.SwapLimitOrderBuildSuccess,
+            undefined,
+          );
+        } else if (selectOpen && consumed) {
+          mobileOrderTabRef.current?.('open');
+        }
         void refreshOrders({ createdOrder });
       },
     });
@@ -360,7 +395,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     priceProtectionConfirmedAtMs,
     protectionMode,
     pageType,
-    fromAddressInfo.accountInfo?.account?.id,
+    accountId,
     fromAddressInfo.address,
     fromAmount,
     fromToken,
@@ -603,6 +638,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
   );
 
+  const hideMobileLists = !pane && hasPositiveAmount;
   const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
@@ -659,10 +695,11 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         )}
 
         {/* A tablet keeps the lists below the form, as the swap form does. */}
-        {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
-          <YStack pt="$2">
+        {platformEnv.isNative ? (
+          <YStack pt="$2" display={hideMobileLists ? 'none' : 'flex'}>
             <SwapProTabListContainer
-              orderHistoryRef={mobileHistoryRef}
+              hidden={hideMobileLists}
+              orderTabRef={mobileOrderTabRef}
               onTokenPress={pane ? handlePositionPress : onTokenPress}
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}

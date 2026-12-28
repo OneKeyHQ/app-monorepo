@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -50,6 +50,20 @@ const mockHistoryOrders = [
 ];
 let mockOrders: ISwapTwapLocalOrder[] = [];
 let mockDesktop = false;
+let mockPayer = 'payer';
+let mockSelectedId = 'payer';
+let mockReview: Parameters<
+  typeof import('./dialogs/TwapReviewDialog').showTwapReviewDialog
+>[0];
+const mockRefreshOrders = jest.fn<
+  void,
+  [{ createdOrder: ISwapTwapLocalOrder }]
+>();
+const mockConsumeInput = jest.fn<boolean, []>();
+const captureReviewInput = () => ({
+  isCurrent: () => true,
+  consumeInput: mockConsumeInput,
+});
 let mockAmount = '';
 let mockProtectionQuotePending = false;
 let mockDisplayQuote: ISwapTwapQuoteResult | undefined;
@@ -177,6 +191,8 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 let mockResetProtectionDraft: () => void;
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapActions: () => ({ current: {} }),
+  useSwapNetworksAtom: () => [[]],
+  useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
   useSwapTwapSettledTokenKeysAtom: () => [mockSettledDetails],
   useSwapFromTokenAmountAtom: () => [{}, jest.fn()],
   useSwapToTokenAmountAtom: () => [{}, jest.fn()],
@@ -195,7 +211,10 @@ jest.mock('../components/SwapThirdPartyNotice', () => ({
   SwapThirdPartyNotice: () => <div data-testid="third-party-notice" />,
 }));
 jest.mock('../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => ({}),
+  useSwapAddressInfo: () => ({
+    address: 'sender',
+    accountInfo: { account: { id: mockPayer } },
+  }),
 }));
 jest.mock('../pages/components/SwapAmountKeypadContext', () => ({
   useSwapAmountKeypadPane: () => ({}),
@@ -208,35 +227,71 @@ jest.mock('../pages/components/SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryScrollToTop: () => undefined,
   useSwapHistoryTradeAgainHandler: () => ({ twapEntry: mockTwapEntry }),
 }));
-jest.mock('../pages/components/SwapProTabListContainer', () => {
+jest.mock('../hooks/useSwapPro', () => ({
+  useSwapProSupportNetworksTokenList: () => ({
+    positionTokenList: [mockFromToken],
+  }),
+}));
+jest.mock('../pages/components/LimitOrderList', () => () => null);
+jest.mock('../pages/components/SwapMarketHistoryList', () => () => null);
+jest.mock(
+  '../pages/components/SwapProPositionsList',
+  () =>
+    ({ onTokenPress }: { onTokenPress: (token: ISwapToken) => void }) => {
+      mockPressPosition = onTokenPress;
+      return null;
+    },
+);
+jest.mock('@onekeyhq/kit/src/components/MobileTradingTabBar', () => ({
+  useMobileTradingTabs: (initial: string) => {
+    const { useState } = jest.requireActual<typeof import('react')>('react');
+    const [activeTab, setActiveTab] = useState(initial);
+    return { activeTab, setActiveTab, pagerProps: {} };
+  },
+}));
+jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
-  function MockLists({
-    onTokenPress,
-    customOpenOrdersContent,
-    customOrderHistoryContent,
-  }: {
-    onTokenPress: (token: ISwapToken) => void;
-    customOpenOrdersContent: ReactNode;
-    customOrderHistoryContent: ReactNode;
-  }) {
-    mockPressPosition = onTokenPress;
+  function MockTabs({
+    tabs,
+    activeTab,
+    onTabChange,
+    children,
+  }: import('@onekeyhq/kit/src/components/MobileTradingTabBar').ITradingTabsProps<string>) {
     useEffect(() => {
       mockListMounts();
     }, []);
     return (
       <div data-testid="lists">
-        {customOpenOrdersContent}
-        {customOrderHistoryContent}
+        {tabs.map((tab) => (
+          <div key={tab}>
+            <button
+              type="button"
+              aria-pressed={activeTab === tab}
+              onClick={() => onTabChange(tab)}
+            >
+              {tab}
+            </button>
+            {children(tab, activeTab === tab)}
+          </div>
+        ))}
       </div>
     );
   }
-  return { __esModule: true, default: MockLists };
+  return { TradingTabs: MockTabs };
 });
 jest.mock('../pages/components/SwapQuoteInput', () => () => null);
 jest.mock('../pages/components/SwapTipsContainer', () => () => null);
 jest.mock('./components/TwapFormControls', () => ({
-  TwapActionSection: ({ formError }: { formError: ESwapTwapFormError }) => (
-    <span data-testid="form-error">{formError}</span>
+  TwapActionSection: ({
+    formError,
+    onReviewPress,
+  }: {
+    formError: ESwapTwapFormError;
+    onReviewPress: () => void;
+  }) => (
+    <button type="button" data-testid="form-error" onClick={onReviewPress}>
+      {formError}
+    </button>
   ),
   TwapPriceProtectionCard: ({
     input,
@@ -341,7 +396,11 @@ jest.mock('./components/TwapOrderListPanel', () => {
     ),
   };
 });
-jest.mock('./dialogs/TwapReviewDialog', () => ({}));
+jest.mock('./dialogs/TwapReviewDialog', () => ({
+  showTwapReviewDialog: (review: typeof mockReview) => {
+    mockReview = review;
+  },
+}));
 jest.mock(
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
   () => ({}),
@@ -352,8 +411,10 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
     './hooks/useSwapTwapOrders',
   ),
   useSwapTwapOrders: () => ({
+    selectedId: mockSelectedId,
     loading: false,
     getOrderFunding: jest.fn(),
+    refreshOrders: mockRefreshOrders,
     openOrders: mockOrders.filter((order) => mockOpenOrders.includes(order)),
     historyOrders: mockOrders.filter((order) =>
       mockHistoryOrders.includes(order),
@@ -363,6 +424,7 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
 jest.mock('./hooks/useSwapTwapQuote', () => ({
   useSwapTwapQuote: () => ({
     fromAmount: mockAmount,
+    refreshExpiredQuote: () => false,
     quote: mockQuote,
     referenceQuote: mockQuote,
     displayQuote: mockDisplayQuote ?? mockQuote,
@@ -410,6 +472,9 @@ function container(
   return (
     <Container
       {...entry}
+      captureReviewInput={captureReviewInput}
+      payer={mockPayer}
+      orders={mockOrders}
       visit={visit}
       visible
       pane={pane}
@@ -445,6 +510,9 @@ describe('the TWAP orders on a tablet', () => {
     mockTablet = false;
     jest.clearAllMocks();
     mockOrders = [];
+    mockPayer = 'payer';
+    mockSelectedId = 'payer';
+    mockConsumeInput.mockReset().mockReturnValue(true);
     mockPoints = mockDefaultPoints;
   });
 
@@ -669,6 +737,98 @@ describe('the TWAP orders on a tablet', () => {
     expect(notice.compareDocumentPosition(lists)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+  });
+
+  const selected = () =>
+    within(screen.getByTestId('lists')).getByRole('button', { pressed: true })
+      .textContent;
+  const createdOrder = {
+    ...mockOpenOrders[0],
+    userAddress: 'sender',
+    accountId: 'payer',
+    isBroadcasted: true,
+  };
+
+  it.each([
+    ['phone', undefined, 'Positions'],
+    ['phone', undefined, 'SwapOrderHistory'],
+    ['phone', undefined, 'SwapProOpenOrders'],
+    ['portrait tablet', UPRIGHT, 'SwapOrderHistory'],
+    ['landscape tablet', LANDSCAPE, 'Positions'],
+  ] as const)('opens orders once on a %s (%p) from %s', (_, pane, initial) => {
+    const view = render(container(pane));
+    fireEvent.click(screen.getByText(initial));
+    view.rerender(container(pane, '1', false, protectionQuote('1')));
+    fireEvent.click(screen.getByTestId('form-error'));
+    const { onOrderCreated } = mockReview;
+    act(() => onOrderCreated(createdOrder));
+    view.rerender(container(pane));
+    expect(selected()).toBe('SwapProOpenOrders');
+    fireEvent.click(screen.getByText('Positions'));
+    mockOrders = [mockOpenOrders[0]];
+    view.rerender(container(pane));
+    expect(screen.getByTestId('open').textContent).toBe('open ETH');
+    act(() => onOrderCreated(createdOrder));
+    expect(selected()).toBe('Positions');
+    expect(mockRefreshOrders).toHaveBeenCalledTimes(1);
+    expect(mockRefreshOrders).toHaveBeenCalledWith({ createdOrder });
+  });
+
+  it('keeps the last selection on cancel and ignores unrelated Limit events', () => {
+    const view = render(container(undefined));
+    fireEvent.click(screen.getByText('SwapOrderHistory'));
+    view.rerender(container(undefined, '1', false, protectionQuote('1')));
+    fireEvent.click(screen.getByTestId('form-error'));
+    act(() => mockReview.onClose?.());
+    view.rerender(container(undefined));
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
+    });
+    expect(selected()).toBe('SwapOrderHistory');
+    expect(mockConsumeInput).not.toHaveBeenCalled();
+    expect(mockRefreshOrders).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'payer',
+    'pending account',
+    'visit',
+    'draft',
+    'closing',
+    'closed',
+    'new review',
+  ])('ignores a late selection after a change to the %s', (change) => {
+    const review = () => container(UPRIGHT, '1', false, protectionQuote('1'));
+    const view = render(review());
+    fireEvent.click(screen.getByTestId('form-error'));
+    const { onOrderCreated } = mockReview;
+    if (change === 'payer') {
+      mockPayer = 'other';
+      view.rerender(review());
+      mockPayer = 'payer';
+    }
+    if (change === 'pending account') mockSelectedId = 'other';
+    if (change === 'closing') act(() => mockReview.onDismissStart?.());
+    if (change === 'visit') visit = createTwapVisit();
+    if (change === 'draft') mockConsumeInput.mockReturnValueOnce(false);
+    if (change === 'closed') act(() => mockReview.onClose?.());
+    if (change === 'new review')
+      fireEvent.click(screen.getByTestId('form-error'));
+    view.rerender(review());
+    fireEvent.click(screen.getByText('SwapOrderHistory'));
+    act(() => onOrderCreated(createdOrder));
+    expect(selected()).toBe('SwapOrderHistory');
+  });
+
+  it.each([
+    { isBroadcasted: false },
+    { accountId: 'other' },
+    { userAddress: 'another' },
+  ])('does not select a draft or another payer’s order (%p)', (overrides) => {
+    render(container(UPRIGHT, '1', false, protectionQuote('1')));
+    fireEvent.click(screen.getByTestId('form-error'));
+    act(() => mockReview.onOrderCreated({ ...createdOrder, ...overrides }));
+    expect(selected()).toBe('Positions');
   });
 
   it('does not mount a closed chart on phones and hides lists while typing', () => {
