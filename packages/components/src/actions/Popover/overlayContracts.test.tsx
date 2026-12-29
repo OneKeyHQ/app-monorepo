@@ -547,6 +547,34 @@ it('measures the new fit content when its renderer changes before the first size
   );
   expect(mockNativeMeasureCallbacks).toHaveLength(0);
 });
+it('keeps the native card frame stable across short and scrolling subpages', async () => {
+  mockNativeContentHeight = 240;
+  const view = render(
+    <NativePopover
+      title="Info"
+      open
+      renderTrigger={null}
+      renderContent={<div />}
+    />,
+  );
+  const frameHeight = () => screen.getByTestId('native-sheet').dataset.height;
+  await waitFor(() => expect(frameHeight()).toBe('278'));
+
+  for (const height of [100, 900]) {
+    mockNativeContentHeight = height;
+    view.rerender(
+      <NativePopover
+        title="Details"
+        open
+        nativeSheetPageHeight={240}
+        renderTrigger={null}
+        renderContent={<div>{height}</div>}
+      />,
+    );
+    expect(frameHeight()).toBe('278');
+  }
+});
+
 it('uses real content-size changes and ignores older measurements in the same generation', async () => {
   mockEmitContentSize = false;
   const StableContent = () => <div>Current</div>;
