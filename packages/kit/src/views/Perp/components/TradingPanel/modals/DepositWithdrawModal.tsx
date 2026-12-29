@@ -1234,6 +1234,15 @@ function DepositWithdrawContent({
     [isDepositQuotePendingDebounce, perpDepositQuoteLoading],
   );
 
+  // The quote effect starts after the debounce ends. Keep the button in its
+  // fetching state across that commit, before a retry is actually available.
+  const [wasDebouncingQuote, setWasDebouncingQuote] = useState(false);
+  useEffect(() => {
+    setWasDebouncingQuote(isDepositQuotePendingDebounce);
+  }, [isDepositQuotePendingDebounce]);
+  const isDepositButtonQuoting =
+    isDepositQuoteLoading || (wasDebouncingQuote && checkRefreshQuote);
+
   const shouldRefreshDepositQuote = useMemo(
     () =>
       shouldEnableDepositQuote &&
@@ -1859,7 +1868,7 @@ function DepositWithdrawContent({
         id: ETranslations.swap_page_button_refresh_quotes,
       });
     }
-    if (isDepositQuoteLoading) {
+    if (isDepositButtonQuoting) {
       depositActionText = intl.formatMessage({
         id: ETranslations.swap_page_button_fetching_quotes,
       });
@@ -1878,7 +1887,7 @@ function DepositWithdrawContent({
     accountTypeInfo.isHwWallet,
     accountTypeInfo.isExternalAccount,
     shouldResetApprove,
-    isDepositQuoteLoading,
+    isDepositButtonQuoting,
     shouldRefreshDepositQuote,
   ]);
 
@@ -2828,7 +2837,7 @@ function DepositWithdrawContent({
       isSubmitting ||
       balanceLoading ||
       !checkAccountSupport ||
-      isDepositQuoteLoading ||
+      isDepositButtonQuoting ||
       (!depositToAmount.canDeposit && !shouldRefreshDepositQuote);
 
   const depositFooterContent =
@@ -2941,14 +2950,7 @@ function DepositWithdrawContent({
                 testID="perp-btn"
                 variant="primary"
                 size={dialogButtonSize}
-                disabled={
-                  !isValidAmount ||
-                  isSubmitting ||
-                  balanceLoading ||
-                  !checkAccountSupport ||
-                  isDepositQuoteLoading ||
-                  (!depositToAmount.canDeposit && !shouldRefreshDepositQuote)
-                }
+                disabled={depositCtaDisabled}
                 loading={isSubmitting}
                 onPress={handleConfirm}
               >

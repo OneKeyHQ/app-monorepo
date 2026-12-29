@@ -36,7 +36,10 @@ async function getDesktopDirectContext() {
   };
 }
 
-export async function reportInstallAttribution(): Promise<void> {
+export async function reportInstallAttribution(
+  _utilityEndpoint?: string,
+  _installationId?: string,
+): Promise<void> {
   const ctx = await getDesktopDirectContext();
   if (ctx) {
     await ctx.directInstall.reportDirectInstallAttribution(ctx.source);
@@ -51,5 +54,12 @@ export async function retryPendingInstallAttribution(): Promise<void> {
 }
 
 export function prefetchInstallInviteCode(): Promise<void> {
+  return Promise.resolve();
+}
+
+export function retryAppleAdsInstallAttribution(
+  _utilityEndpoint: string,
+  _installationId: string,
+): Promise<void> {
   return Promise.resolve();
 }
