@@ -2,11 +2,15 @@
 // borrow actions do not increase the native background startup graph.
 import { Interface } from '@ethersproject/abi';
 import BigNumber from 'bignumber.js';
+import { z } from 'zod';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 import type {
   IBorrowCheckAmount,
   IBorrowEModeStatus,
@@ -62,6 +66,20 @@ async function resolveBorrowActionAccount(
   return accountAddress;
 }
 
+function isSuccessfulPreview(code: unknown) {
+  return code === 0 || code === '0';
+}
+
+function collateralPreviewError(
+  key = ETranslations.defi_action_unavailable__msg,
+) {
+  return new OneKeyLocalError({
+    key,
+    message: appLocale.intl.formatMessage({ id: key }),
+    autoToast: false,
+  });
+}
+
 export async function getBorrowTransactionConfirmation(
   service: IBorrowActionServiceContext,
   params: {
@@ -98,6 +116,7 @@ export async function getBorrowTransactionConfirmation(
   });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
+    code: unknown;
     data: IBorrowTransactionConfirmation;
   }>('/earn/v1/borrow/transaction-confirmation', {
     params: {
@@ -106,6 +125,16 @@ export async function getBorrowTransactionConfirmation(
       accountAddress,
     },
   });
+  // Other actions can omit blockRepay. Kamino's collateral repayment must
+  // explicitly report whether the projected position blocks repayment.
+  if (
+    params.action === 'repayWithCollateral' &&
+    params.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+    (!isSuccessfulPreview(response.data?.code) ||
+      typeof response.data.data?.blockRepay !== 'boolean')
+  ) {
+    throw collateralPreviewError();
+  }
   return response.data.data;
 }
 
@@ -546,6 +575,25 @@ export async function borrowBuildRepayTransaction(
   return response.data.data;
 }
 
+// Both the form and the post-setup refresh need a payable quote. Keep the
+// provider's exact decimal string, including exponent notation for small sums.
+const collateralQuoteSchema = z.object({
+  router: z.string(),
+  swapIn: z
+    .string()
+    .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
+    .refine((value) => {
+      const amount = new BigNumber(value);
+      return amount.isFinite() && amount.gt(0);
+    }),
+  swapInReserveAddress: z.string().min(1),
+  minimalExpectedSwapOut: z.string(),
+  minimalExpectedSwapOutSymbol: z.string(),
+  fillPrice: z.string(),
+  maxPriceImpact: z.string(),
+  routeKey: z.string().optional(),
+});
+
 export async function getBorrowRepayWithCollateralQuote(
   service: IBorrowActionServiceContext,
   params: {
@@ -571,14 +619,29 @@ export async function getBorrowRepayWithCollateralQuote(
     expectedAccountAddress,
   });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
-  const response = await client.post<{
-    data: IRepayWithCollateralQuote;
-  }>('/earn/v1/borrow/repay-with-collateral/quote', {
-    ...rest,
-    accountAddress,
-    amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
-  });
-  return response.data.data;
+  const response = await client.post<{ code: unknown; data: unknown }>(
+    '/earn/v1/borrow/repay-with-collateral/quote',
+    {
+      ...rest,
+      accountAddress,
+      amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
+    },
+  );
+  if (!isSuccessfulPreview(response.data?.code)) {
+    throw collateralPreviewError();
+  }
+  const result = collateralQuoteSchema.safeParse(response.data.data);
+  if (!result.success) {
+    throw collateralPreviewError(ETranslations.buy_error_no_quote__msg);
+  }
+  const quote: IRepayWithCollateralQuote = result.data;
+  const reserve = networkUtils.isEvmNetwork({ networkId: params.networkId })
+    ? quote.swapInReserveAddress.toLowerCase()
+    : quote.swapInReserveAddress;
+  if (reserve !== rest.collateralReserveAddress) {
+    throw collateralPreviewError();
+  }
+  return quote;
 }
 
 export async function borrowBuildRepayWithCollateralTransaction(

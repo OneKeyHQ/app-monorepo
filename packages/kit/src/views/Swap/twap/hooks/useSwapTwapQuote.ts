@@ -21,6 +21,7 @@ import {
   useSwapTwapProtectionRateAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
   ESwapTwapFormError,
   applySwapTwapTerms,
@@ -51,6 +52,7 @@ import {
 import {
   type ITwapQuoteMetrics,
   getTwapTradeFields,
+  logTwapInteraction,
   logTwapQuote,
 } from '../utils/twapAnalytics';
 import {
@@ -256,13 +258,24 @@ export function useSwapTwapQuote({
     priceProtectionPercent <= storedConfirmation.maxPercent;
   const setPriceProtectionConfirmed = useCallback(
     (confirmed: boolean) => {
+      const changedAtMs = Date.now();
       setConfirmation(
         confirmed
-          ? { orderKey, maxPercent: priceProtectionPercent }
+          ? {
+              orderKey,
+              maxPercent: priceProtectionPercent,
+              confirmedAtMs: changedAtMs,
+            }
           : undefined,
       );
+      logTwapInteraction(visitId, {
+        action: confirmed ? 'protectionConfirm' : 'protectionUncheck',
+        checked: confirmed,
+        changedAtMs,
+        protectionRange: priceProtectionPercent,
+      });
     },
-    [orderKey, priceProtectionPercent, setConfirmation],
+    [orderKey, priceProtectionPercent, setConfirmation, visitId],
   );
   // `quote` answers the form as it stands, so review never runs on numbers from
   // an earlier amount or schedule. `displayQuote` also covers the moment a
@@ -452,7 +465,14 @@ export function useSwapTwapQuote({
     toToken,
   ]);
 
-  const requestIdRef = useRef(0);
+  const requestIdRef = useRef<string | undefined>(undefined);
+  const cancelPendingQuote = useCallback(() => {
+    const requestId = requestIdRef.current;
+    if (requestId) {
+      requestIdRef.current = undefined;
+      void backgroundApiProxy.serviceSwap.cancelFetchTwapQuote(requestId);
+    }
+  }, []);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -514,8 +534,9 @@ export function useSwapTwapQuote({
       if (!form.canFetchQuote || !form.fromToken || !form.toToken) {
         return;
       }
-      requestIdRef.current += 1;
-      const requestId = requestIdRef.current;
+      cancelPendingQuote();
+      const requestId = generateUUID();
+      requestIdRef.current = requestId;
       const startedAt = Date.now();
       requestDueAtRef.current = startedAt;
       if (!silent) {
@@ -555,7 +576,10 @@ export function useSwapTwapQuote({
       };
 
       try {
-        const res = await backgroundApiProxy.serviceSwap.fetchTwapQuote(params);
+        const res = await backgroundApiProxy.serviceSwap.fetchTwapQuote(
+          params,
+          requestId,
+        );
         if (requestId !== requestIdRef.current) {
           return;
         }
@@ -590,6 +614,7 @@ export function useSwapTwapQuote({
         }
       } finally {
         if (requestId === requestIdRef.current) {
+          requestIdRef.current = undefined;
           requestDueAtRef.current = 0;
           setQuoteLoading(false);
           clearRetryTimer();
@@ -600,7 +625,7 @@ export function useSwapTwapQuote({
         }
       }
     },
-    [clearPollTimer, clearRetryTimer, setToTokenAmount],
+    [cancelPendingQuote, clearPollTimer, clearRetryTimer, setToTokenAmount],
   );
 
   // A quote only answers the form it was fetched for. Once the form moves on it
@@ -653,7 +678,7 @@ export function useSwapTwapQuote({
 
   useEffect(() => {
     if (!isTwapActive) {
-      requestIdRef.current += 1;
+      cancelPendingQuote();
       clearPollTimer();
       setQuoteLoading(false);
       return;
@@ -663,7 +688,7 @@ export function useSwapTwapQuote({
     prevContextKeyRef.current = contextKey;
 
     if (!canFetchQuote) {
-      requestIdRef.current += 1;
+      cancelPendingQuote();
       clearPollTimer();
       setQuoteState(undefined);
       setFetchError(undefined);
@@ -676,7 +701,7 @@ export function useSwapTwapQuote({
     }
 
     if (contextChanged) {
-      requestIdRef.current += 1;
+      cancelPendingQuote();
       setQuoteLoading(false);
       setFetchError(undefined);
       keepQuoteForDisplayOnly();
@@ -702,7 +727,7 @@ export function useSwapTwapQuote({
     }, TWAP_QUOTE_DEBOUNCE_MS);
 
     return () => {
-      requestIdRef.current += 1;
+      cancelPendingQuote();
       requestDueAtRef.current = 0;
       clearTimeout(debounceTimer);
       clearPollTimer();
@@ -710,6 +735,7 @@ export function useSwapTwapQuote({
     };
   }, [
     canFetchQuote,
+    cancelPendingQuote,
     clearPollTimer,
     clearRetryTimer,
     contextKey,
@@ -820,6 +846,9 @@ export function useSwapTwapQuote({
     priceProtectionPercent,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
+    priceProtectionConfirmedAtMs: priceProtectionConfirmed
+      ? storedConfirmation.confirmedAtMs
+      : undefined,
     setPriceProtectionConfirmed,
     quote,
     quoteExpired,

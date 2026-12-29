@@ -399,6 +399,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     serviceStaking: {
       getEarnFunding: async () => null,
+      fetchTokenAllowance: () => mockFetchAllowance(),
       assertEarnApproval: (params: unknown) => mockAssertEarnApproval(params),
       getStakingConfigs: jest.fn().mockResolvedValue({}),
       buildUnstakeTransaction: (params: unknown) => mockBuildUnstake(params),
@@ -3625,6 +3626,44 @@ describe('UniversalWithdraw share approval continuation', () => {
       }
     },
   );
+
+  it('recovers when the live Pendle read finds sufficient allowance after the initial lookup failed', async () => {
+    const hooks = jest.requireMock<typeof import('../../hooks/useUtilsHooks')>(
+      '../../hooks/useUtilsHooks',
+    );
+    const actual = jest.requireActual<
+      typeof import('../../hooks/useUtilsHooks')
+    >('../../hooks/useUtilsHooks');
+    const track = jest
+      .spyOn(hooks, 'useTrackTokenAllowance')
+      .mockImplementation(actual.useTrackTokenAllowance);
+    try {
+      mockFetchAllowance
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue({ allowanceParsed: '2' });
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          providerName="pendle"
+          withdrawalSafetyPolicy={undefined}
+        />,
+      );
+      const button = await screen.findByRole('button', {
+        name: 'global.approve',
+      });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      expect(mockFetchAllowance).toHaveBeenCalledTimes(1);
+      fireEvent.click(button);
+      await screen.findByRole('button', { name: 'global.swap' });
+      expect(mockFetchAllowance).toHaveBeenCalledTimes(3);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockConfirm).not.toHaveBeenCalled();
+    } finally {
+      track.mockRestore();
+    }
+  });
 
   it('continues a legacy Pendle approval without a transaction id after allowance is available', async () => {
     mockFetchAllowance

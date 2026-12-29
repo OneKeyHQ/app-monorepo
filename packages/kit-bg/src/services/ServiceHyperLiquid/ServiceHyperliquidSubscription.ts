@@ -3648,7 +3648,11 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
                 userAddress.toLowerCase() ||
               currentAbstraction?.source !== 'live'
             ) {
-              await setPerpsAbstractionModeWithRiskInvalidation({
+              const isCurrent = () =>
+                this.backgroundApi.serviceHyperliquid.isCurrentAccountBinding(
+                  activeAccount,
+                );
+              await setPerpsAbstractionModeWithRiskInvalidation(isCurrent, {
                 accountAddress: userAddress.toLowerCase() as IHex,
                 mode: wsAbstraction as EHyperLiquidAbstractionMode,
                 source: 'live',

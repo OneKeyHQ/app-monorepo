@@ -29,7 +29,6 @@ import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapOrderProgress,
-  isSwapTwapCancelling,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
@@ -60,18 +59,26 @@ import {
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
+// Use part of the divider gap below the row to contain the rotating spinner
+// and the explorer button's hit area without increasing the scroll height.
+const webStatusRowSpacing = { mt: '$-1.5', pb: '$1.5' } as const;
+
 export function TwapCancelDialog({
   order,
   accountId,
   onDone,
   canCancel,
-  onOrderUpdated,
+  isCancelPending,
+  onSubmitted,
+  onSubmitError,
 }: {
   order: ISwapTwapLocalOrder;
   accountId: string;
   onDone: () => void;
   canCancel: boolean;
-  onOrderUpdated: () => Promise<boolean>;
+  isCancelPending: boolean;
+  onSubmitted: () => void;
+  onSubmitError: () => Promise<boolean>;
 }) {
   const intl = useIntl();
   const [settings] = useSettingsPersistAtom();
@@ -87,7 +94,7 @@ export function TwapCancelDialog({
 
   const ended = isSwapTwapOrderEnded(effectiveState.status);
   const done = ended || order.manualCancel === true;
-  const pending = !done && isSwapTwapCancelling(order);
+  const pending = !done && isCancelPending;
   const [preparing, setPreparing] = useState(true);
   const [executing, setExecuting] = useState(false);
   const [preBuiltRemoveTx, setPreBuiltRemoveTx] = useState<
@@ -226,8 +233,22 @@ export function TwapCancelDialog({
       const removeTx =
         preBuiltRemoveTx ??
         (await backgroundApiProxy.serviceSwap.buildTwapRemoveTx(order));
-      const cancelRes = await sendTwapDirectTransaction({
-        twapCancelOrderId: order.id,
+      await sendTwapDirectTransaction({
+        cancelAttempt: {
+          orderId: order.id,
+          onSubmission: (txid) => {
+            logTwapOrderAction({
+              action: 'cancelResult',
+              networkId,
+              status: txid ? 'submitted' : 'unverified',
+            });
+            onSubmitted();
+            if (mountedRef.current) {
+              setStepStatus(ESwapStepStatus.READY);
+              setExecuting(false);
+            }
+          },
+        },
         networkId: order.networkId,
         accountId,
         userAddress: order.userAddress,
@@ -238,12 +259,6 @@ export function TwapCancelDialog({
           value: removeTx.value,
         },
       });
-      logTwapOrderAction({
-        action: 'cancelResult',
-        networkId,
-        status: cancelRes.txid ? 'submitted' : 'unverified',
-      });
-      if (mountedRef.current) setStepStatus(ESwapStepStatus.READY);
     } catch (err) {
       const cancelledByUser = isTwapUserCancelledError(err);
       logTwapOrderAction({
@@ -267,8 +282,8 @@ export function TwapCancelDialog({
           ),
         });
       }
-    } finally {
-      await onOrderUpdated();
+      // A send error can still leave a broadcast marker. Check before retry.
+      await onSubmitError();
       if (mountedRef.current) {
         setExecuting(false);
       }
@@ -277,7 +292,8 @@ export function TwapCancelDialog({
     accountId,
     executing,
     intl,
-    onOrderUpdated,
+    onSubmitError,
+    onSubmitted,
     canCancel,
     order,
     preBuiltRemoveTx,
@@ -362,7 +378,11 @@ export function TwapCancelDialog({
         ? '取消请求已确认，待 CoW Swap 更新最终状态'
         : 'Cancellation request confirmed. Waiting for the final order status from CoW Swap.';
       return (
-        <XStack alignItems="center" gap="$2">
+        <XStack
+          alignItems="center"
+          gap="$2"
+          $platform-web={webStatusRowSpacing}
+        >
           <Icon name="CheckRadioSolid" size="$4" color="$iconSuccess" />
           <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
             {ended
@@ -378,7 +398,11 @@ export function TwapCancelDialog({
     }
     if (pending)
       return (
-        <XStack alignItems="center" gap="$2">
+        <XStack
+          alignItems="center"
+          gap="$2"
+          $platform-web={webStatusRowSpacing}
+        >
           <Spinner size="small" />
           <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
             {intl.locale?.startsWith('zh')

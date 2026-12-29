@@ -243,6 +243,21 @@ describe('borrow reserves payload', () => {
     ).toBeUndefined();
   });
 
+  it('marks incomplete deposits without discarding other supplied assets', () => {
+    const raw = reserves();
+    const parsed = parseBorrowReservesPayload({
+      ...raw,
+      supplied: {
+        ...raw.supplied,
+        assets: [supplied('USDC'), { ...supplied('DAI'), suppliedAmount: {} }],
+      },
+    });
+    expect(parsed?.supplied).toMatchObject({
+      hasDroppedAssets: true,
+      assets: [supplied('USDC')],
+    });
+  });
+
   it('gives an amount without a description an empty one', () => {
     const title = omit(amount('1.5', '$1.50'), ['description']);
     const raw = {

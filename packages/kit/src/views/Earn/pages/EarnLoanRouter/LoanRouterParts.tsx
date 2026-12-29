@@ -156,11 +156,16 @@ export function getLoanBlockText({
       return earnCopy.loanLiquidity(
         formatCompactFiat(block.liquidity, currency),
       );
-    case 'maxLtv':
+    case 'maxLtv': {
+      const limit = formatLoanLtv(block.maxLtv);
+      const projected =
+        block.ltv === undefined ? undefined : formatLoanLtv(block.ltv);
+      // A real overage may round to the same displayed percentage.
       return earnCopy.loanMaxLtv(
-        formatLoanLtv(block.maxLtv),
-        block.ltv === undefined ? undefined : formatLoanLtv(block.ltv),
+        limit,
+        projected === limit ? undefined : projected,
       );
+    }
     default:
       return '';
   }

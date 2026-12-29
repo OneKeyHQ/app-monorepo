@@ -217,7 +217,6 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
         : preloadMarketDetailV2Page({
             includeBodyModules: !pendingMarketAssetId,
             includeHeavyModules: true,
-            isStockRoute: Boolean(stockId),
             layout: preloadLayout,
           });
       const shortCode = networkUtils.getNetworkShortCode({

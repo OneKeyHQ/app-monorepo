@@ -271,6 +271,7 @@ jest.mock(
 );
 
 const emptyDiscovery = {
+  hasSettledRead: true,
   hasIncompletePrincipal: false,
   failures: undefined,
   results: {},

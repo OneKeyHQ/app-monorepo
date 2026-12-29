@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import { Toast } from '@onekeyhq/components';
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { getEarnPlainText } from '@onekeyhq/kit/src/components/EarnAlertContent';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
@@ -38,7 +39,10 @@ import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { MORPHO_MARKET_PROVIDER } from '../../../Borrow/borrowMarketDisplayName';
-import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
+import {
+  isAaveBorrowProvider,
+  shouldUseAaveNativeGateway,
+} from '../../../Borrow/components/borrowNativeReserve.utils';
 import { resolveBorrowTokenApproveSpenderAddress } from '../../../Borrow/components/borrowReserve.utils';
 import {
   attachBorrowOrderId,
@@ -47,7 +51,10 @@ import {
 } from '../../../Borrow/hooks/useUniversalBorrowWithdrawRepayHooks';
 import { useEarnRiskWarningGate } from '../../../Staking/components/EarnRiskWarningDialog';
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
-import { buildBorrowTag } from '../../../Staking/utils/utils';
+import {
+  buildBorrowTag,
+  readEarnCheckAmountResponse,
+} from '../../../Staking/utils/utils';
 import { showEarnErrorToast } from '../../components/EarnWaysRow/earnErrorToast';
 import {
   EarnFundingUnavailableError,
@@ -77,7 +84,11 @@ import {
   toLoanTxOutcome,
 } from './loanRouter.utils';
 import { isValidLoanWrappedFundingToken } from './loanWrappedFunding';
-import { canSupplyForLoan, readLoanRoutePosition } from './useLoanRouterFacts';
+import {
+  canSupplyForLoan,
+  createLoanReads,
+  readLoanRoutePosition,
+} from './useLoanRouterFacts';
 
 import type {
   ILoanRoute,
@@ -258,23 +269,32 @@ async function assertLoanAccount(plan: ILoanExecutionPlan) {
 
 // Some loans are taken on the account's behalf, by a contract allowed to: ETH
 // on Aave by its gateway, any loan on Morpho by its router. The transaction
-// that allows it, or nothing when none is needed
-async function buildLoanDelegation(
-  plan: ILoanExecutionPlan,
+// that allows it, or nothing when none is needed. Aave's loan is checked
+// before its contract is allowed to take it
+async function buildLoanDelegation({
+  plan,
+  marketParams,
+  isNativeLoan,
+  checkLoanAmount,
+}: {
+  plan: ILoanExecutionPlan;
   marketParams: Parameters<
     typeof backgroundApiProxy.serviceStaking.borrowBuildApproveDelegationTransaction
-  >[0],
-  isNativeLoan: boolean,
-) {
+  >[0];
+  isNativeLoan: boolean;
+  checkLoanAmount: () => Promise<boolean>;
+}) {
   const { serviceStaking } = backgroundApiProxy;
   if (isNativeLoan) {
     const page = await serviceStaking.getBorrowManagePage({
       ...marketParams,
       type: 'borrow',
     });
-    return new BigNumber(page.borrowAllowance ?? 0).lt(plan.borrowAmount)
-      ? serviceStaking.borrowBuildApproveDelegationTransaction(marketParams)
-      : undefined;
+    if (new BigNumber(page.borrowAllowance ?? 0).gte(plan.borrowAmount)) {
+      return undefined;
+    }
+    if (!(await checkLoanAmount())) return 'rejected' as const;
+    return serviceStaking.borrowBuildApproveDelegationTransaction(marketParams);
   }
   return marketParams.provider === MORPHO_MARKET_PROVIDER
     ? serviceStaking.borrowBuildMorphoAuthorizationTransaction({
@@ -875,12 +895,52 @@ export function useLoanRouterRun({
       };
       await assertLoanAccount(plan);
       setPhase('borrowing');
+      // The preview includes the proposed collateral. Once the supply lands,
+      // only a fresh check of the exact loan can authorize the next step.
+      const checkLoanAmount = async () => {
+        if (signal.aborted || !plan.isCurrent()) throw LOAN_STOPPED;
+        assertLoanSendCurrent(plan);
+        const response =
+          await backgroundApiProxy.serviceStaking.getBorrowCheckAmount({
+            ...marketParams,
+            action: 'borrow',
+            amount: plan.borrowAmount,
+          });
+        await assertLoanAccount(plan);
+        if (signal.aborted) throw LOAN_STOPPED;
+        assertLoanSendCurrent(plan);
+        const verdict = readEarnCheckAmountResponse(response);
+        if (verdict.passed && response.data?.result === true) return true;
+
+        if (!verdict.passed || response.data?.result !== false) {
+          throw new OneKeyLocalError({
+            key: ETranslations.global_an_error_occurred,
+          });
+        }
+        const reason = verdict.alerts
+          .flatMap((alert) => [alert?.description, alert?.text, alert?.title])
+          .find((item) => typeof item?.text === 'string' && item.text.trim());
+        Toast.error({
+          title:
+            getEarnPlainText(reason)?.trim() ||
+            intl.formatMessage({
+              id: ETranslations.defi_action_invalid_amount__msg,
+            }),
+        });
+        return false;
+      };
       const isNativeLoan = shouldUseAaveNativeGateway({
         networkId: market.networkId,
         providerName: market.provider,
         reserveAddress: planRoute.borrow.reserveAddress,
       });
-      const allow = await buildLoanDelegation(plan, marketParams, isNativeLoan);
+      const allow = await buildLoanDelegation({
+        plan,
+        marketParams,
+        isNativeLoan,
+        checkLoanAmount,
+      });
+      if (allow === 'rejected') return allow;
       if (allow) {
         const allowTx = parseBorrowEncodedTx(allow.tx);
         const delegation = await reserveLoanStep(plan, 'delegation');
@@ -899,6 +959,15 @@ export function useLoanRouterRun({
       let resp;
       let encodedTx;
       try {
+        // Hold the borrow step during the check. An ETH delegation may
+        // have taken long enough for borrowing power to change again.
+        if (
+          isAaveBorrowProvider({ providerName: market.provider }) &&
+          !(await checkLoanAmount())
+        ) {
+          await reservation.release();
+          return 'rejected';
+        }
         resp =
           await backgroundApiProxy.serviceStaking.borrowBuildBorrowTransaction({
             ...marketParams,
@@ -932,7 +1001,7 @@ export function useLoanRouterRun({
       await reservation.markFunded(plan.borrowAmount);
       return 'done';
     },
-    [buildStakingInfo, confirm, waitForFinal],
+    [buildStakingInfo, confirm, intl, waitForFinal],
   );
 
   // The supply out and final, then the market's figures caught up with it
@@ -951,7 +1020,11 @@ export function useLoanRouterRun({
         );
       }
       if (existing) return 'rejected';
+      // One preflight must convert the position and oracle prices at the
+      // same exchange rate. The post-supply poll reads a fresh position.
+      const reads = createLoanReads();
       const before = await readLoanRoutePosition({
+        reads,
         route: planRoute,
         networkAccountId: plan.networkAccountId,
         expectedAccountAddress: plan.accountAddress,
@@ -961,6 +1034,7 @@ export function useLoanRouterRun({
       }
       if (new BigNumber(plan.borrowAmount).gt(0)) {
         const canSupply = await canSupplyForLoan({
+          reads,
           route: planRoute,
           accountId: plan.networkAccountId,
           expectedAccountAddress: plan.accountAddress,
@@ -1026,10 +1100,8 @@ export function useLoanRouterRun({
         }
         return outcome;
       }
-      // The chain ran the supply, so it is in. The loan's build reads the
-      // market's figures, which mostly catch up within seconds: the run gives
-      // them that long, then goes on. A build that still finds them behind
-      // fails like any other, and its Borrow is pressed again
+      // Give the position time to reflect the confirmed supply. sendLoan
+      // checks borrowing power independently even if these figures lag.
       for (let attempt = 0; attempt < POSITION_SETTLE_ATTEMPTS; attempt += 1) {
         const position = await readLoanRoutePosition({
           route: planRoute,

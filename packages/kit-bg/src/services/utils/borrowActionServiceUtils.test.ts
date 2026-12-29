@@ -30,6 +30,16 @@ import type { AxiosInstance } from 'axios';
 describe('borrowActionServiceUtils', () => {
   const accountAddress = '0xaccount';
   const transaction = { tx: '0xunsigned' };
+  const quote = {
+    router: 'Jupiter',
+    swapIn: '0.000000001',
+    swapInReserveAddress: '0xCollAteral',
+    minimalExpectedSwapOut: '0.025941',
+    minimalExpectedSwapOutSymbol: 'USDG',
+    fillPrice: '58.9568',
+    maxPriceImpact: '0.01',
+    routeKey: 'route-1',
+  };
   const getAccountAddressForApi = jest.fn();
   const getClient = jest.fn();
   const get = jest.fn();
@@ -245,7 +255,7 @@ describe('borrowActionServiceUtils', () => {
     'uses the verified local address without forwarding it as metadata for %s',
     async (_label, request) => {
       getAccountAddressForApi.mockResolvedValue('AddressA');
-      get.mockResolvedValue({ data: { data: {} } });
+      get.mockResolvedValue({ data: { code: 0, data: { blockRepay: false } } });
       const params = {
         accountId: 'account-1',
         networkId: 'sol--101',
@@ -415,12 +425,70 @@ describe('borrowActionServiceUtils', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  const kaminoRepay = {
+    networkId: 'sol--101',
+    provider: 'kamino',
+    marketAddress: 'market',
+    reserveAddress: 'debt',
+    collateralReserveAddress: 'Collateral',
+    accountId: 'account-1',
+    amount: '0.025941',
+  };
+  const solQuote = { ...quote, swapInReserveAddress: 'Collateral' };
+
+  it.each([null, {}, 'unavailable', { blockRepay: 'false' }])(
+    'requires a Kamino collateral repay decision for preview %#',
+    async (data) => {
+      get.mockResolvedValueOnce({ data: { code: 0, data } });
+      await expect(
+        getBorrowTransactionConfirmation(service, {
+          ...kaminoRepay,
+          action: 'repayWithCollateral',
+        }),
+      ).rejects.toMatchObject({ key: 'defi_action_unavailable__msg' });
+    },
+  );
+
+  it.each([
+    null,
+    {},
+    ...['0', '0.00', '-1', '', ' ', 'NaN', 'Infinity', '0x10', 1, null].map(
+      (swapIn) => ({ ...solQuote, swapIn }),
+    ),
+  ])(
+    'rejects unusable collateral quote %# before returning a route',
+    async (data) => {
+      post.mockResolvedValueOnce({ data: { code: 0, data } });
+      await expect(
+        getBorrowRepayWithCollateralQuote(service, kaminoRepay),
+      ).rejects.toMatchObject({
+        key: 'buy_error_no_quote__msg',
+      });
+    },
+  );
+
+  it('matches the Solana reserve case-sensitively and keeps exact small amounts', async () => {
+    const data = { ...solQuote, swapIn: '1e-9' };
+    post.mockResolvedValue({ data: { code: 0, data } });
+    await expect(
+      getBorrowRepayWithCollateralQuote(service, {
+        ...kaminoRepay,
+        collateralReserveAddress: 'collateral',
+      }),
+    ).rejects.toMatchObject({ key: 'defi_action_unavailable__msg' });
+    await expect(
+      getBorrowRepayWithCollateralQuote(service, kaminoRepay),
+    ).resolves.toEqual(data);
+  });
+
   it.each(['setup', 'quote', 'repay'] as const)(
     'accepts an equivalent EVM address without forwarding the expected owner for %s',
     async (action) => {
       getAccountAddressForApi.mockReset();
       getAccountAddressForApi.mockResolvedValueOnce('0xAbCd');
-      post.mockResolvedValue({ data: { data: transaction } });
+      post.mockResolvedValue({
+        data: { code: '0', data: action === 'quote' ? quote : transaction },
+      });
       const base = {
         networkId: 'evm--1',
         provider: 'aave',
@@ -1052,9 +1120,10 @@ describe('borrowActionServiceUtils', () => {
       path: '/earn/v1/borrow/build-repay-with-collateral-transaction',
     },
   ])('normalizes collateral repayment through $path', async (testCase) => {
-    post.mockResolvedValue({ data: { data: transaction } });
+    const payload = testCase.path.endsWith('/quote') ? quote : transaction;
+    post.mockResolvedValue({ data: { code: 0, data: payload } });
 
-    await expect(testCase.call()).resolves.toEqual(transaction);
+    await expect(testCase.call()).resolves.toEqual(payload);
     expect(post).toHaveBeenCalledWith(testCase.path, {
       networkId: 'evm--1',
       provider: 'aave',

@@ -226,6 +226,7 @@ function HeadlessBuyPage() {
   );
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
+    isKeypadShown: mode === 'input',
   });
 
   const amount = Number(amountText) || 0;

@@ -777,7 +777,7 @@ export function useSwapBuildTx({
           !input ||
           store.get(swapToAnotherAccountAddressAtom()) !== recipient
         ) {
-          return;
+          return false;
         }
         // Tab switches park the exact input object. Recheck it once the
         // restored network's payer is resolved, leaving the active tab alone.
@@ -788,7 +788,7 @@ export function useSwapBuildTx({
           !current.fromUserAddress
         ) {
           review.consumeOnReturn = consumeInput;
-          return;
+          return false;
         }
         const edit = store.get(swapTwapProtectionDraftAtom());
         if (
@@ -797,7 +797,7 @@ export function useSwapBuildTx({
           store.get(swapFromTokenAmountAtom()) !== input ||
           !isEqual(schedule, readSchedule())
         ) {
-          return;
+          return false;
         }
         clearAmounts();
         if (recipientEnabled && recipient?.address === receivingAddress) {
@@ -814,6 +814,7 @@ export function useSwapBuildTx({
           }
           store.set(swapToAnotherAccountAddressAtom(), cleared);
         }
+        return true;
       };
       return { isCurrent, consumeInput };
     },

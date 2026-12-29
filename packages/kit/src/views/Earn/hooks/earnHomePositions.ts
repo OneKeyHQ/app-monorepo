@@ -194,12 +194,14 @@ export function projectHomePositions(
 }
 
 export function homePositionReadState({
+  allowMissingVault = false,
   requests,
   failures,
   results,
   isLoading,
 }: Pick<IPositionsRead, 'failures' | 'results' | 'isLoading'> & {
   requests?: IEarnPortfolioReadScope[];
+  allowMissingVault?: boolean;
 }): NonNullable<IUseEarnPortfolioReturn['positionReadState']> {
   return (provider, networkId, symbol, vault) => {
     if (failures?.discovery) return 'failed';
@@ -211,6 +213,8 @@ export function homePositionReadState({
     if (!scopes?.length) return isLoading ? 'pending' : 'failed';
     const target = normalizeTaskAccountAddress(networkId, vault) ?? '';
     let value = new BigNumber(0);
+    let noVault = new BigNumber(0);
+    let hasNamedVault = false;
     for (const { key } of scopes) {
       if (failures?.scopes.includes(key)) return 'failed';
       const result = results[key];
@@ -231,18 +235,28 @@ export function homePositionReadState({
         if (
           manage.networkId === networkId &&
           manage.provider.toLowerCase() === provider.toLowerCase() &&
-          manage.symbol.toLowerCase() === symbol.toLowerCase() &&
-          (normalizeTaskAccountAddress(networkId, manage.vault) ?? '') ===
-            target
+          manage.symbol.toLowerCase() === symbol.toLowerCase()
         ) {
-          const principal = getPositionPrincipal(position);
+          const address =
+            normalizeTaskAccountAddress(networkId, manage.vault) ?? '';
+          if (address) hasNamedVault = true;
+          const matches =
+            address === target || (allowMissingVault && (!address || !target));
+          const principal = matches
+            ? getPositionPrincipal(position)
+            : undefined;
           if (principal && !principal.isWithdrawal) {
             if (principal.unpriced) return 'failed';
-            value = value.plus(principal.value);
+            if (target && !address) noVault = noVault.plus(principal.value);
+            else value = value.plus(principal.value);
           }
         }
       }
     }
+    // Match the phone offer list's missing-vault rule. Catalog references
+    // are exact, including when the reference names no vault.
+    if (allowMissingVault && target && !hasNamedVault)
+      return noVault.toNumber();
     return value.toNumber();
   };
 }
