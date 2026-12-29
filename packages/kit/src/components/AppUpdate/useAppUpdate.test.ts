@@ -5279,6 +5279,55 @@ describe('useAppUpdateInfo useEffect', () => {
       },
     );
 
+    test.each([
+      ['new digest', { sha256: 'b'.repeat(64) }, 1],
+      ['new store', { storeUrl: 'https://apps.apple.com/app/id123' }, 1],
+      ['withdrawn', { status: EAppUpdateStatus.done }, 0],
+      ['relaxed', { updateStrategy: EUpdateStrategy.manual }, 0],
+    ] as const)(
+      'locked startup revalidates a same-version mandatory refresh after unlock (%s)',
+      async (_change, patch, count) => {
+        mockPlatformEnv.isDesktop = true;
+        setAtom(cachedForce);
+        const fresh = { ...cachedForce, ...patch };
+        const refresh = Promise.withResolvers<typeof fresh>();
+        const unlock = Promise.withResolvers<void>();
+        svc.fetchAppUpdateInfo.mockReturnValueOnce(refresh.promise);
+        const hooks = requireFreshHooks();
+        mockWhenAppUnlocked.mockImplementationOnce(() => unlock.promise);
+        const { rerender } = renderHook(() =>
+          hooks.useAppUpdateInfo(false, true),
+        );
+        await act(async () => jest.runAllTimersAsync());
+        expect(mockWhenAppUnlocked).toHaveBeenCalled();
+        await act(async () => {
+          setAtom(fresh);
+          refresh.resolve(fresh);
+          rerender();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+        await act(async () => {
+          unlock.resolve();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(count);
+        if (count) {
+          expect(nav.pushFullModal).toHaveBeenCalledWith(
+            'AppUpdateModal',
+            expect.objectContaining({
+              screen: 'UpdatePreview',
+              params: expect.objectContaining({
+                latestVersion: fresh.latestVersion,
+                isForceUpdate: true,
+              }),
+            }),
+          );
+        }
+        expect(mockGuideBlockers.size).toBe(0);
+      },
+    );
+
     test.each(['observer', 'assessment', 'failed handoff'])(
       'desktop promotion presents one locked surface with featured notes (%s first)',
       async (first) => {
@@ -6820,52 +6869,60 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
     );
   });
 
-  test('failed retry handoff does not swallow a later assessment when the observer joins', async () => {
-    mockPlatformEnv.isDesktop = true;
-    const optional = { ...desktopPackageInfo, status: EAppUpdateStatus.notify };
-    const mandatory = { ...optional, updateStrategy: EUpdateStrategy.force };
-    setAtom(optional);
-    const refresh = Promise.withResolvers<typeof mandatory>();
-    const dismissal = Promise.withResolvers<void>();
-    svc.fetchAppUpdateInfo.mockReturnValueOnce(refresh.promise);
-    const {
-      useAppUpdateForegroundEffects,
-      __resetAppUpdateForegroundForTests,
-    } = jest.requireActual<typeof import('./AppUpdateForeground')>(
-      './AppUpdateForeground',
-    );
-    const { useDesktopForceUpdateHandoff } = jest.requireActual<
-      typeof import('./useDesktopUpdateHandoff')
-    >('./useDesktopUpdateHandoff');
-    const details = jest.requireMock<
-      typeof import('./openDesktopUpdateDetails')
-    >('./openDesktopUpdateDetails');
-    __resetAppUpdateForegroundForTests();
-    const { rerender, result } = renderHook(() => {
-      useAppUpdateForegroundEffects(true);
-      return useDesktopForceUpdateHandoff(nav.pushFullModal);
-    });
-    await act(async () => jest.runAllTimersAsync());
-    nav.pushFullModal.mockClear();
-    jest
-      .mocked(details.closeDesktopUpdateDetails)
-      .mockImplementationOnce(() => dismissal.promise);
-    setAtom(mandatory);
-    svc.getUpdateInfo.mockRejectedValueOnce(new Error('failed read'));
-    const retry = result.current(mandatory.latestVersion);
-    rerender();
-    await act(async () => {
-      dismissal.resolve();
-      await retry;
-      await jest.runAllTimersAsync();
-    });
-    expect(nav.pushFullModal).not.toHaveBeenCalled();
-    await act(async () => {
-      refresh.resolve(mandatory);
-      await jest.runAllTimersAsync();
-    });
-    expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
-  });
+  test.each([1, 2])(
+    'failed retry handoff allows the joining observer or later assessment to recover (%s failed reads)',
+    async (failures) => {
+      mockPlatformEnv.isDesktop = true;
+      const optional = {
+        ...desktopPackageInfo,
+        status: EAppUpdateStatus.notify,
+      };
+      const mandatory = { ...optional, updateStrategy: EUpdateStrategy.force };
+      setAtom(optional);
+      const refresh = Promise.withResolvers<typeof mandatory>();
+      const dismissal = Promise.withResolvers<void>();
+      svc.fetchAppUpdateInfo.mockReturnValueOnce(refresh.promise);
+      const {
+        useAppUpdateForegroundEffects,
+        __resetAppUpdateForegroundForTests,
+      } = jest.requireActual<typeof import('./AppUpdateForeground')>(
+        './AppUpdateForeground',
+      );
+      const { useDesktopForceUpdateHandoff } = jest.requireActual<
+        typeof import('./useDesktopUpdateHandoff')
+      >('./useDesktopUpdateHandoff');
+      const details = jest.requireMock<
+        typeof import('./openDesktopUpdateDetails')
+      >('./openDesktopUpdateDetails');
+      __resetAppUpdateForegroundForTests();
+      const { rerender, result } = renderHook(() => {
+        useAppUpdateForegroundEffects(true);
+        return useDesktopForceUpdateHandoff(nav.pushFullModal);
+      });
+      await act(async () => jest.runAllTimersAsync());
+      nav.pushFullModal.mockClear();
+      jest
+        .mocked(details.closeDesktopUpdateDetails)
+        .mockImplementationOnce(() => dismissal.promise);
+      setAtom(mandatory);
+      for (let i = 0; i < failures; i += 1) {
+        svc.getUpdateInfo.mockRejectedValueOnce(new Error('failed read'));
+      }
+      const retry = result.current(mandatory.latestVersion);
+      rerender();
+      await act(async () => {
+        dismissal.resolve();
+        await retry;
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(failures === 1 ? 1 : 0);
+      await act(async () => {
+        refresh.resolve(mandatory);
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test('desktop signature retry preserves the receipt and checks download eligibility', async () => {
     mockPlatformEnv.isDesktop = true;

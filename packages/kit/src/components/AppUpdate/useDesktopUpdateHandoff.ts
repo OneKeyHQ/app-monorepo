@@ -15,6 +15,7 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
 import {
   closeDesktopUpdateDetails,
+  isDesktopUpdateDetailsOpen,
   isDesktopUpdatePreviewBlocked,
   openDesktopUpdateDetails,
 } from './openDesktopUpdateDetails';
@@ -50,10 +51,7 @@ type IForceOwner = {
 };
 let foreground: IForceOwner | undefined;
 type IForceSource = 'menu' | 'automatic';
-const pending = new Map<
-  string,
-  { source: IForceSource; result: Promise<boolean> }
->();
+const pending = new Map<string, Promise<boolean>>();
 
 export function useDesktopForceOwner(
   enabled: boolean,
@@ -86,12 +84,14 @@ export async function presentDesktopForce(
   const active = pending.get(version);
   const owner = foreground;
   const run = async () => {
-    // A menu guard can decline while the independent foreground request is
-    // still valid. Serialize that takeover and share only a successful menu.
-    if (active && (await active.result.catch(() => false))) return true;
+    // Same-version requests can carry different artifact or menu guards.
+    // Serialize them, sharing only success so a declined guard cannot drop its successor.
+    if (active && (await active.catch(() => false))) return true;
     const release = acquireDeferredGuideBlocker();
     try {
-      await closeDesktopUpdateDetails();
+      if (!active || isDesktopUpdateDetailsOpen()) {
+        await closeDesktopUpdateDetails();
+      }
       if (owner && source === 'automatic') {
         await owner.waitForUnlock(owner.lifetime.signal);
         if (owner.lifetime.signal.aborted) return false;
@@ -107,13 +107,10 @@ export async function presentDesktopForce(
       release();
     }
   };
-  const request =
-    active && (source === 'menu' || active.source === 'automatic')
-      ? active
-      : { source, result: run() };
+  const request = run();
   pending.set(version, request);
   try {
-    return await request.result;
+    return await request;
   } catch (error) {
     if (source === 'menu') {
       // Avoid stacking the retry dialog above a successful foreground takeover.
@@ -121,7 +118,7 @@ export async function presentDesktopForce(
       if (
         takeover &&
         takeover !== request &&
-        (await takeover.result.catch(() => false))
+        (await takeover.catch(() => false))
       )
         return true;
       throw error;
