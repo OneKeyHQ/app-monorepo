@@ -26,3 +26,5 @@ export {
 } from './useAppUpdate';
 
 export { AppUpdateForeground } from './AppUpdateForeground';
+
+export { shouldShowToolboxDot } from './updateStrategy';

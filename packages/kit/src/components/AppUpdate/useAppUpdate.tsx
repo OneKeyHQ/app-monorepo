@@ -24,7 +24,7 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../hooks/usePromiseResult';
 import {
-  prepareFeaturedDialog,
+  prepareUpdatePreview,
   tryShowFeaturedDialog,
 } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
@@ -32,6 +32,10 @@ import { useAppUpdateForegroundEffects } from './AppUpdateForeground';
 import { openDesktopUpdateDetails } from './openDesktopUpdateDetails';
 import { openUpdateStore } from './updateDialogs';
 import { capsuleRouteFacts, isForceUpdateStrategy } from './updateStrategy';
+import {
+  getForceVersion,
+  presentDesktopForce,
+} from './useDesktopUpdateHandoff';
 import { useDownloadPackage } from './useDownloadPackage';
 
 export const useAppChangeLog = () => {
@@ -94,11 +98,18 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         : undefined;
       try {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        const showFeatured = await prepareFeaturedDialog(true);
-        const currentAppUpdateInfo =
+        const snapshot =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        if (canOpen && !(await canOpen(currentAppUpdateInfo))) return;
-        const effectiveStatus = params?.status ?? currentAppUpdateInfo.status;
+        const showFeatured = await prepareUpdatePreview(
+          snapshot,
+          !!params?.isForceUpdate,
+        );
+        const currentAppUpdateInfo =
+          showFeatured || canOpen
+            ? await backgroundApiProxy.serviceAppUpdate.getUpdateInfo()
+            : snapshot;
+        if (canOpen && !(await canOpen(currentAppUpdateInfo))) return false;
+        const effectiveStatus = currentAppUpdateInfo.status;
         await Machine.flow(
           'CapsuleRoute',
           capsuleRouteFacts(
@@ -134,6 +145,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
             },
           },
         );
+        return true;
       } finally {
         release?.();
       }
@@ -227,35 +239,45 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     ) => {
       const current = snapshot ?? appUpdateInfo;
       const force = isForceUpdateStrategy(current.updateStrategy);
-      return Machine.flow(
-        'OpenUpdate',
-        { status: current.status },
-        {
-          Preview: () => {
-            const full = isFullModal || (snapshot !== undefined && force);
-            const params = snapshot
-              ? {
-                  latestVersion: current.latestVersion,
-                  isForceUpdate: force,
-                  status: current.status,
-                }
-              : undefined;
-            if (canOpen) return openPreview(full, params, canOpen);
-            return toUpdatePreviewPage(full, params);
+      const dispatch = () =>
+        Machine.flow(
+          'OpenUpdate',
+          { status: current.status },
+          {
+            Preview: () => {
+              const full = isFullModal || (snapshot !== undefined && force);
+              const params = snapshot
+                ? {
+                    latestVersion: current.latestVersion,
+                    isForceUpdate: force,
+                    status: current.status,
+                  }
+                : undefined;
+              if (canOpen) return openPreview(full, params, canOpen);
+              return toUpdatePreviewPage(full, params);
+            },
+            Incomplete: () => {
+              showUpdateInCompleteDialog({ intent: updateIntent(current) });
+            },
+            Manual: () => {
+              navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                screen: EAppUpdateRoutes.ManualInstall,
+              });
+            },
+            Details: () => {
+              toDownloadAndVerifyPage(force, snapshot);
+            },
           },
-          Incomplete: () => {
-            showUpdateInCompleteDialog({ intent: updateIntent(current) });
-          },
-          Manual: () => {
-            navigation.pushModal(EModalRoutes.AppUpdateModal, {
-              screen: EAppUpdateRoutes.ManualInstall,
-            });
-          },
-          Details: () => {
-            toDownloadAndVerifyPage(force, snapshot);
-          },
-        },
-      );
+        );
+      const version =
+        platformEnv.isDesktop && canOpen && getForceVersion(current);
+      if (version && canOpen) {
+        return presentDesktopForce(version, async (live) => {
+          if (!(await canOpen(live))) return false;
+          return (await dispatch()) !== false;
+        }).then(() => undefined);
+      }
+      return dispatch()?.then(() => undefined);
     },
     [
       appUpdateInfo,

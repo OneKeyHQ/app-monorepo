@@ -50,7 +50,10 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { runAfterTokensDone } from '../../hooks/useRunAfterTokensDone';
 import { whenAppUnlocked } from '../../utils/passwordUtils';
-import { prepareFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
+import {
+  prepareFeaturedDialog,
+  prepareUpdatePreview,
+} from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { runFromSnapshot } from './commandClient';
 import {
@@ -72,6 +75,8 @@ import {
 } from './updateStrategy';
 import {
   getForceVersion,
+  presentDesktopForce,
+  useDesktopForceOwner,
   useDesktopForceUpdateHandoff,
 } from './useDesktopUpdateHandoff';
 import {
@@ -154,22 +159,21 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const [isAppLocked] = useAppIsLockedAtom();
   const handoffForce = useDesktopForceUpdateHandoff(navigation.pushFullModal);
-  // The atom observer and the release assessment can finish in either order.
-  // Reserve the same mandatory surface before dismissing any overlay.
-  const desktopForceVersion = useRef<string | undefined>(undefined);
+  useDesktopForceOwner(
+    enabled && !!platformEnv.isDesktop,
+    getForceVersion(appUpdateInfo),
+  );
   const previousUpdate = useRef(appUpdateInfo);
   useEffect(() => {
     if (!enabled || !platformEnv.isDesktop) return;
     const previous = previousUpdate.current;
     previousUpdate.current = appUpdateInfo;
     const forceVersion = getForceVersion(appUpdateInfo);
-    if (!forceVersion) desktopForceVersion.current = undefined;
     // A store redirect may never admit a download or notify its caller.
     Machine.flow(
       'CapsuleForce',
       {
         forced: !!forceVersion,
-        presented: desktopForceVersion.current === forceVersion,
         open: isDesktopUpdateDetailsOpen(),
         shell:
           getUpdateFileType(previous) === EUpdateFileType.appShell &&
@@ -179,14 +183,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       },
       {
         true: () => {
-          if (forceVersion) {
-            desktopForceVersion.current = forceVersion;
-            void handoffForce(forceVersion, () => {
-              if (desktopForceVersion.current === forceVersion) {
-                desktopForceVersion.current = undefined;
-              }
-            });
-          }
+          if (forceVersion) void handoffForce(forceVersion);
         },
         false: () => undefined,
       },
@@ -316,7 +313,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       scheduleUpdateUi(async () => {
         const snapshot =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        const showFeatured = await prepareFeaturedDialog(true, snapshot);
+        const showFeatured = await prepareUpdatePreview(
+          snapshot,
+          !!params?.isForceUpdate,
+        );
         const currentAppUpdateInfo =
           showFeatured || guard
             ? await backgroundApiProxy.serviceAppUpdate.getUpdateInfo()
@@ -330,7 +330,6 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           {
             same:
               mounted.current &&
-              (!desktopForce || desktopForceVersion.current !== desktopForce) &&
               (!guard || (guard(snapshot) && guard(currentAppUpdateInfo))),
           },
           {
@@ -355,30 +354,32 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                     )
                       onPresented?.();
                   },
-                  Standard: () => {
-                    if (desktopForce)
-                      desktopForceVersion.current = desktopForce;
-                    if (showFeatured?.()) {
-                      onPresented?.();
-                      return;
-                    }
-                    const pushModal = isFull
-                      ? navigation.pushFullModal
-                      : navigation.pushModal;
-                    pushModal(EModalRoutes.AppUpdateModal, {
-                      screen: EAppUpdateRoutes.UpdatePreview,
-                      params: {
-                        latestVersion:
-                          params?.latestVersion ??
-                          currentAppUpdateInfo.latestVersion,
-                        isForceUpdate:
-                          params?.isForceUpdate ??
-                          isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-                        autoClose: isFull,
-                        ...params,
-                      },
-                    });
-                    onPresented?.();
+                  Standard: async () => {
+                    const show = (live: IAppUpdateInfo) => {
+                      if (!mounted.current || (guard && !guard(live)))
+                        return false;
+                      if (showFeatured?.()) return true;
+                      const pushModal = isFull
+                        ? navigation.pushFullModal
+                        : navigation.pushModal;
+                      pushModal(EModalRoutes.AppUpdateModal, {
+                        screen: EAppUpdateRoutes.UpdatePreview,
+                        params: {
+                          latestVersion:
+                            params?.latestVersion ?? live.latestVersion,
+                          isForceUpdate:
+                            params?.isForceUpdate ??
+                            isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+                          autoClose: isFull,
+                          ...params,
+                        },
+                      });
+                      return true;
+                    };
+                    const shown = desktopForce
+                      ? await presentDesktopForce(desktopForce, show)
+                      : show(currentAppUpdateInfo);
+                    if (shown) onPresented?.();
                   },
                 },
               ),

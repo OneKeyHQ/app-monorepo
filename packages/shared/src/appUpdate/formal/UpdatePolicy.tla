@@ -781,8 +781,8 @@ MachineRules == [
   StartedUpdate |-> [f \in [status:Wire] |-> Started(f.status)],
   CapsuleRoute |-> [f \in [details:BOOLEAN,forced:BOOLEAN,preview:BOOLEAN,started:BOOLEAN] |->
     IF f.details /\ ~f.forced /\ (~f.preview \/ f.started) THEN "Capsule" ELSE "Standard"],
-  CapsuleForce |-> [f \in [forced:BOOLEAN,open:BOOLEAN,shell:BOOLEAN,active:BOOLEAN,wasForced:BOOLEAN,presented:BOOLEAN] |->
-    f.forced /\ ~f.presented /\ (f.open \/ (f.shell /\ f.active /\ ~f.wasForced))],
+  CapsuleForce |-> [f \in [forced:BOOLEAN,open:BOOLEAN,shell:BOOLEAN,active:BOOLEAN,wasForced:BOOLEAN] |->
+    f.forced /\ (f.open \/ (f.shell /\ f.active /\ ~f.wasForced))],
   CapsuleDialog |-> [f \in [locked:BOOLEAN,done:BOOLEAN,forced:BOOLEAN,manual:BOOLEAN,details:BOOLEAN] |->
     IF f.locked \/ f.done THEN "Close" ELSE IF f.forced THEN "Force"
     ELSE IF f.manual \/ f.details THEN "Display" ELSE "Close"],
@@ -795,9 +795,11 @@ MachineRules == [
     ELSE IF ~f.details THEN "Discard"
     ELSE IF ManualChoice(f.status) = "Ignore" THEN "Details"
     ELSE IF ~f.sameIntent THEN "Discard"
-    ELSE IF f.status = "downloadASCFailed" THEN "Fetch" ELSE "Download"],
-  CapsuleReplacement |-> [f \in [forced:BOOLEAN,changed:BOOLEAN,details:BOOLEAN,manual:BOOLEAN,notify:BOOLEAN] |->
-    IF f.forced THEN "Force" ELSE IF f.changed /\ f.details /\ f.manual /\ f.notify THEN "Preview" ELSE "Discard"],
+    ELSE "Download"],
+  CapsuleReplacement |-> [f \in [forced:BOOLEAN,changed:BOOLEAN,details:BOOLEAN,manual:BOOLEAN,notify:BOOLEAN,silent:BOOLEAN,autoDownload:BOOLEAN] |->
+    IF f.forced THEN "Force"
+    ELSE IF f.changed /\ f.details /\ f.notify /\ (f.manual \/ (f.silent /\ ~f.autoDownload)) THEN "Preview"
+    ELSE "Discard"],
   CapsuleProgress |-> [f \in [forced:BOOLEAN,same:BOOLEAN,details:BOOLEAN,started:BOOLEAN] |->
     IF f.forced THEN "Force" ELSE IF f.same /\ f.details /\ f.started THEN "Details" ELSE "Discard"],
 
@@ -1017,8 +1019,7 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.CapsuleRoute :
         MachineRules.CapsuleRoute[f] = "Capsule" => f.details /\ ~f.forced /\ (f.preview => f.started))
   /\ (\A f \in DOMAIN MachineRules.CapsuleForce :
-        /\ (f.forced /\ f.active /\ f.shell /\ ~f.wasForced /\ ~f.presented => MachineRules.CapsuleForce[f])
-        /\ (f.presented => ~MachineRules.CapsuleForce[f]))
+        f.forced /\ (f.open \/ (f.active /\ f.shell /\ ~f.wasForced)) => MachineRules.CapsuleForce[f])
   /\ (\A f \in DOMAIN MachineRules.ToolboxDot :
         f.firmware \/ f.xfpMissing => MachineRules.ToolboxDot[f])
   /\ (\A f \in DOMAIN MachineRules.CapsuleDialog :
@@ -1027,10 +1028,10 @@ PolicyChecks ==
         /\ (MachineRules.CapsuleConfirm[f] = "Details" => ~f.locked /\ f.sameRelease /\ f.details /\ f.started)
         /\ (MachineRules.CapsuleConfirm[f] = "Confirm" => ~f.locked /\ f.same))
   /\ (\A f \in DOMAIN MachineRules.CapsuleHandoff :
-        /\ (MachineRules.CapsuleHandoff[f] \in {"Fetch","Download"} => f.sameRelease /\ f.sameIntent /\ f.details /\ ~f.forced)
+        /\ (MachineRules.CapsuleHandoff[f] = "Download" => f.sameRelease /\ f.sameIntent /\ f.details /\ ~f.forced)
         /\ (f.forced => MachineRules.CapsuleHandoff[f] = "Reconcile"))
   /\ (\A f \in DOMAIN MachineRules.CapsuleReplacement :
-        MachineRules.CapsuleReplacement[f] = "Preview" => ~f.forced /\ f.changed /\ f.details /\ f.manual /\ f.notify)
+        MachineRules.CapsuleReplacement[f] = "Preview" => ~f.forced /\ f.changed /\ f.details /\ f.notify /\ (f.manual \/ (f.silent /\ ~f.autoDownload)))
   /\ (\A f \in DOMAIN MachineRules.DesktopArtifact :
         MachineRules.DesktopArtifact[f] = "Continue" => f.allowed /\ ~f.force /\ ~f.changed)
   /\ (\A f \in DOMAIN MachineRules.LaunchSlot :

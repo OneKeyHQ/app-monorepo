@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { acquireDeferredGuideBlocker } from '@onekeyhq/components/src/hooks/useDeferredGuideBlocker';
 import {
@@ -38,43 +38,78 @@ export function getForceVersion(info: IAppUpdateInfo): string | undefined {
 type INavigation = ReturnType<typeof useAppNavigation>;
 type IDownloadActions = Pick<
   ReturnType<typeof useDownloadPackage>,
-  'downloadPackage' | 'downloadASC'
+  'downloadPackage'
 >;
 
-// A live release refresh and the retry callback can request the same handoff
-// while the fallback dialog is still dismissing.
-const pendingForceVersions = new Set<string>();
+// All desktop entry points share the renderer. Only the mounted foreground
+// observer can retain a successful presentation across separate requests.
+let foreground: { shown?: string } | undefined;
+const pending = new Map<string, Promise<boolean>>();
+
+export function useDesktopForceOwner(enabled: boolean, version?: string) {
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const owner: { shown?: string } = {};
+    foreground = owner;
+    return () => {
+      if (foreground === owner) foreground = undefined;
+    };
+  }, [enabled]);
+  useEffect(() => {
+    if (enabled && foreground && foreground.shown !== version)
+      foreground.shown = undefined;
+  }, [enabled, version]);
+}
+
+export async function presentDesktopForce(
+  version: string,
+  present: (live: IAppUpdateInfo) => boolean | Promise<boolean>,
+) {
+  const active = pending.get(version);
+  if (active) return active;
+  const owner = foreground;
+  const run = async () => {
+    const release = acquireDeferredGuideBlocker();
+    try {
+      // Always dismiss fallback details, including when assessment beats
+      // the atom observer. The target can change during dismissal.
+      await closeDesktopUpdateDetails();
+      const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+      if (getForceVersion(live) !== version) return false;
+      if (owner?.shown === version) return true;
+      const shown = await present(live);
+      if (owner && shown) owner.shown = version;
+      return shown;
+    } catch {
+      defaultLogger.update.app.log(
+        'desktopUpdateHandoff force-presentation-failed',
+      );
+      return false;
+    } finally {
+      release();
+    }
+  };
+  const result = run();
+  pending.set(version, result);
+  try {
+    return await result;
+  } finally {
+    pending.delete(version);
+  }
+}
 
 export function useDesktopForceUpdateHandoff(
   pushFullModal: INavigation['pushFullModal'],
 ) {
   return useCallback(
-    async (latestVersion: string, onDiscard?: () => void) => {
-      if (pendingForceVersions.has(latestVersion)) return;
-      pendingForceVersions.add(latestVersion);
-      const release = acquireDeferredGuideBlocker();
-      try {
-        await closeDesktopUpdateDetails();
-        // The preflight published a new target. Recheck after closing so a
-        // newer target or an intervening unlock cannot be overwritten.
-        const current =
-          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        if (getForceVersion(current) === latestVersion) {
-          pushFullModal(EModalRoutes.AppUpdateModal, {
-            screen: EAppUpdateRoutes.UpdatePreview,
-            params: { latestVersion, isForceUpdate: true, autoClose: true },
-          });
-          return;
-        }
-      } catch {
-        defaultLogger.update.app.log(
-          'desktopUpdateHandoff force-presentation-failed',
-        );
-      } finally {
-        pendingForceVersions.delete(latestVersion);
-        release();
-      }
-      onDiscard?.();
+    async (latestVersion: string) => {
+      await presentDesktopForce(latestVersion, () => {
+        pushFullModal(EModalRoutes.AppUpdateModal, {
+          screen: EAppUpdateRoutes.UpdatePreview,
+          params: { latestVersion, isForceUpdate: true, autoClose: true },
+        });
+        return true;
+      });
     },
     [pushFullModal],
   );
@@ -82,7 +117,7 @@ export function useDesktopForceUpdateHandoff(
 
 export function useDesktopUpdateHandoff(
   pushFullModal: INavigation['pushFullModal'],
-  { downloadPackage, downloadASC }: IDownloadActions,
+  { downloadPackage }: IDownloadActions,
 ) {
   const inFlight = useRef(false);
   const onForceUpdate = useDesktopForceUpdateHandoff(pushFullModal);
@@ -149,11 +184,20 @@ export function useDesktopUpdateHandoff(
       };
       const presentReplacement = async (live: IAppUpdateInfo) => {
         const forced = getForceVersion(live);
+        const silent = live.updateStrategy === EUpdateStrategy.silent;
+        const changed = presentationIntent(live) !== releaseId;
+        const autoDownload =
+          !silent ||
+          !changed ||
+          (await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate()) !==
+            false;
         await Machine.flow(
           'CapsuleReplacement',
           {
             forced: !!forced,
-            changed: presentationIntent(live) !== releaseId,
+            changed,
+            silent,
+            autoDownload,
             details: canShowDesktopPackageDetails(live),
             notify: live.status === EAppUpdateStatus.notify,
             manual: live.updateStrategy === EUpdateStrategy.manual,
@@ -212,14 +256,6 @@ export function useDesktopUpdateHandoff(
             Discard: () => undefined,
             Reconcile: () => presentReplacement(current),
             Details: () => openDetails(current),
-            Fetch: () => {
-              void downloadASC(request).catch(() => {
-                defaultLogger.update.app.log(
-                  'desktopUpdateHandoff asc-resume-failed',
-                );
-              });
-              return openDetails(current);
-            },
             Download: async () => {
               let handled = false;
               await downloadPackage({
@@ -247,6 +283,6 @@ export function useDesktopUpdateHandoff(
         inFlight.current = false;
       }
     },
-    [downloadASC, downloadPackage, onForceUpdate, pushFullModal],
+    [downloadPackage, onForceUpdate, pushFullModal],
   );
 }

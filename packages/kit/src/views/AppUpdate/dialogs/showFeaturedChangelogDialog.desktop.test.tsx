@@ -23,6 +23,7 @@ const mockRelease = jest.fn();
 const mockPushModal = jest.fn();
 const mockPushFullModal = jest.fn();
 const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
+const mockRefresh = jest.fn<Promise<IAppUpdateInfo | undefined>, []>();
 const mockOpenSupport = jest.fn(async () => {});
 const mockDownloadPackage = jest.fn();
 const mockDownloadASC = jest.fn(async () => {});
@@ -40,7 +41,7 @@ const mockWaitForHandoff = jest.fn(
 );
 let mockNative = false;
 let mockDesktop = false;
-let mockLiveLocked = true;
+
 let mockFileType = 1;
 let mockContainerProps: IDialogContainerProps;
 let mockUpdateInfo: IAppUpdateInfo;
@@ -157,7 +158,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceAppUpdate: {
-      fetchAppUpdateInfo: jest.fn(),
+      fetchAppUpdateInfo: () => mockRefresh(),
       getUpdateInfo: () => mockGetUpdateInfo(),
     },
   },
@@ -201,14 +202,17 @@ jest.mock('../components/FeaturedFooter', () => ({
     </>
   ),
 }));
+jest.mock('../../../components/AppUpdate', () =>
+  jest.requireActual<
+    typeof import('../../../components/AppUpdate/updateStrategy')
+  >('../../../components/AppUpdate/updateStrategy'),
+);
 jest.mock('../hooks/useForceUpdateContactSupport', () => ({
+  ...jest.requireActual<typeof import('../hooks/useForceUpdateContactSupport')>(
+    '../hooks/useForceUpdateContactSupport',
+  ),
   markPendingContactSupportHandoff: jest.fn(),
   waitForContactSupportHandoff: () => mockWaitForHandoff(),
-  useForceUpdateContactSupport: () => ({
-    updateInfo: mockUpdateInfo,
-    isForceUpdate: mockLiveLocked,
-    handleContactSupport: mockOpenSupport,
-  }),
 }));
 
 describe.each([false, true])(
@@ -217,7 +221,7 @@ describe.each([false, true])(
     beforeEach(() => {
       mockNative = native;
       mockDesktop = false;
-      mockLiveLocked = true;
+
       mockFileType = 1;
       mockUpdateInfo = createUpdateInfo(
         '99.0.0',
@@ -281,7 +285,7 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
   beforeEach(() => {
     mockNative = false;
     mockDesktop = true;
-    mockLiveLocked = false;
+
     mockFileType = 1;
     mockUpdateInfo = createUpdateInfo(
       '6.9.0',
@@ -309,7 +313,9 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
     showFeaturedChangelogDialog({ isPreInstall: true });
     const props = jest.mocked(Dialog.show).mock.calls[0][0];
     const container = props.dialogContainer?.({ ref: { current: null } });
-    render(<>{container}</>);
+    const view = render(<>{container}</>);
+    return () =>
+      view.rerender(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
   }
 
   it('desktop + capsule-managed + notify starts download and closes dialog without opening DownloadVerify', async () => {
@@ -329,7 +335,7 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
     expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
   });
 
-  it('desktop + capsule-managed + downloadASCFailed calls downloadASC and closes without DownloadVerify', async () => {
+  it('desktop + capsule-managed + downloadASCFailed requests a manual receipt retry and closes without DownloadVerify', async () => {
     mockUpdateInfo.status = EAppUpdateStatus.downloadASCFailed;
     openAndRender();
     await act(async () => {
@@ -339,8 +345,14 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
       await jest.advanceTimersByTimeAsync(500);
     });
 
-    expect(mockDownloadASC).toHaveBeenCalledTimes(1);
-    expect(mockDownloadPackage).not.toHaveBeenCalled();
+    expect(mockDownloadASC).not.toHaveBeenCalled();
+    expect(mockDownloadPackage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedStatus: EAppUpdateStatus.downloadASCFailed,
+        userInitiated: true,
+        intent: expect.any(String),
+      }),
+    );
     expect(mockClose).toHaveBeenCalledTimes(1);
     expect(mockPushModal).not.toHaveBeenCalled();
   });
@@ -366,8 +378,9 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
   );
 
   it('desktop + capsule-managed + ready closes dialog and opens desktop details instead of silently disappearing', async () => {
-    mockUpdateInfo.status = EAppUpdateStatus.ready;
-    openAndRender();
+    const refresh = openAndRender();
+    mockUpdateInfo = { ...mockUpdateInfo, status: EAppUpdateStatus.ready };
+    refresh();
     await act(async () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Download and verify' }),
@@ -583,7 +596,6 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
   );
 
   it('desktop + force keeps closing dialog and pushing locked DownloadVerify', async () => {
-    mockLiveLocked = true;
     mockUpdateInfo.updateStrategy = EUpdateStrategy.force;
     openAndRender();
     await act(async () => {
@@ -606,10 +618,24 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
     expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
   });
 
-  it('desktop + force dynamically downgraded by whitelist uses capsule flow once unlocked', async () => {
-    mockLiveLocked = false;
-    mockUpdateInfo.updateStrategy = EUpdateStrategy.manual;
-    openAndRender();
+  it('unlocks a mounted force dialog after a whitelist refresh and hands off to the capsule', async () => {
+    mockUpdateInfo.updateStrategy = EUpdateStrategy.force;
+    const remote = Promise.withResolvers<IAppUpdateInfo>();
+    mockRefresh.mockReturnValueOnce(remote.promise);
+    const refresh = openAndRender();
+    const props = jest.mocked(Dialog.show).mock.calls[0][0];
+    expect(await props.onBeforeClose?.()).toBe(false);
+    expect(mockContainerProps.disableSystemClose).toBe(true);
+    mockUpdateInfo = {
+      ...mockUpdateInfo,
+      updateStrategy: EUpdateStrategy.manual,
+    };
+    await act(async () => {
+      refresh();
+      remote.resolve(mockUpdateInfo);
+    });
+    expect(await props.onBeforeClose?.()).toBe(true);
+    expect(mockContainerProps.disableSystemClose).toBe(false);
     await act(async () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Download and verify' }),
@@ -680,6 +706,7 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
 
 jest.mock('../../Intercom/client', () => ({
   opensSupportInPanel: () => false,
+  showIntercom: () => mockOpenSupport(),
 }));
 jest.mock('../../../components/AppUpdate/updateDialogs', () => ({
   openUpdateStore: (...args: unknown[]) => mockOpenUrlExternal(...args),

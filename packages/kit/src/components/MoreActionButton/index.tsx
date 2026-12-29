@@ -98,8 +98,7 @@ import { usePrimeToolNavigation } from '../../views/Prime/hooks/usePrimeToolNavi
 import useScanQrCodeLazy from '../../views/ScanQrCode/hooks/useScanQrCodeLazy';
 import { logSettingCategoryOpened } from '../../views/Setting/pages/Tab/settingsAnalytics';
 import { AccountSelectorProviderMirror } from '../AccountSelector/AccountSelectorProvider';
-import { useAppUpdateInfo } from '../AppUpdate';
-import { shouldShowToolboxDot } from '../AppUpdate/updateStrategy';
+import { shouldShowToolboxDot, useAppUpdateInfo } from '../AppUpdate';
 import { MultipleClickStack } from '../MultipleClickStack';
 import { OneKeyIdAvatar } from '../OneKeyIdAvatar';
 import { useReviewControl } from '../ReviewControl';
