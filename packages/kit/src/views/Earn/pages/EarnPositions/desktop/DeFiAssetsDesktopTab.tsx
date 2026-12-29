@@ -42,9 +42,10 @@ function EmptyDesktopPortfolio({
 }) {
   const intl = useIntl();
   return (
-    <YStack testID="earn-desktop-portfolio-empty" mt="$4">
+    // On the page's edges, as the split and the cards it stands for
+    <YStack testID="earn-desktop-portfolio-empty" mt="$4" mx="$5">
       <Stack h={22} jc="center" aria-hidden pointerEvents="none">
-        <Stack h={10} borderRadius="$full" bg="$bgStrong" />
+        <Stack h="$2" borderRadius="$full" bg="$bgStrong" />
       </Stack>
       <YStack
         testID="earn-desktop-portfolio-empty-cards"

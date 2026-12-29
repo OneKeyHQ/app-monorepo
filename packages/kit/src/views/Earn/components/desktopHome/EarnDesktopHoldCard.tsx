@@ -493,7 +493,11 @@ function HoldLabels() {
       <Stack {...COLUMNS.asset} />
       <Stack {...COLUMNS.network}>
         <HeaderLabel>
-          {intl.formatMessage({ id: ETranslations.global_network })}
+          {intl.formatMessage({
+            id: platformEnv.isNative
+              ? ETranslations.global_network
+              : ETranslations.network_found_assets_on_networks,
+          })}
         </HeaderLabel>
       </Stack>
       <Stack {...COLUMNS.balance}>

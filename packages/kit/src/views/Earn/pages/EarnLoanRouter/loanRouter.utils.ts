@@ -1645,15 +1645,19 @@ export function getLoanSteps({
   hasLoan,
   conversion,
   hasApproval,
+  emptyFormBorrowLimit,
 }: {
   hasCollateral: boolean;
   hasLoan: boolean;
+  // Only the idle button previews borrowing against existing collateral.
+  emptyFormBorrowLimit?: string;
   // What brings the collateral first: a swap, or a bridge from another
   // network; none where the wallet pays with the collateral itself
   conversion?: Exclude<ILoanPayPath, 'direct'>;
   hasApproval: boolean;
 }): ILoanStep[] {
   if (!hasCollateral && !hasLoan) {
+    if (toDecimal(emptyFormBorrowLimit).gt(0)) return ['borrow'];
     return conversion ? [conversion, 'supply', 'borrow'] : ['supply', 'borrow'];
   }
   const steps: ILoanStep[] = [];

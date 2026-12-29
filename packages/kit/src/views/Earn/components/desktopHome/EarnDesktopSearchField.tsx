@@ -3,6 +3,8 @@ import { useIntl } from 'react-intl';
 import { Icon, SearchBar, Stack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
+
 const CONTAINER_BASE = {
   borderRadius: '$full',
   bg: '$bgStrong',
@@ -10,6 +12,8 @@ const CONTAINER_BASE = {
   overflow: 'hidden',
 } as const;
 const WIDE_CONTAINER_PROPS = { ...CONTAINER_BASE, w: 220 } as const;
+// As tall as the pills and the network filter it shares a row with
+const DESKTOP_CONTAINER_PROPS = { ...WIDE_CONTAINER_PROPS, h: 32 } as const;
 const NARROW_CONTAINER_PROPS = { ...CONTAINER_BASE, w: '100%' } as const;
 // Room for the search icon drawn over the input's start
 const INPUT_STYLE = { pl: 32 } as const;
@@ -34,6 +38,10 @@ export function EarnDesktopSearchField({
   isWide?: boolean;
 }) {
   const intl = useIntl();
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  const wideContainerProps = isDesktopDesign
+    ? DESKTOP_CONTAINER_PROPS
+    : WIDE_CONTAINER_PROPS;
   return (
     <Stack
       position="relative"
@@ -50,7 +58,7 @@ export function EarnDesktopSearchField({
         })}
         onChangeText={onChangeText}
         autoFocus={autoFocus}
-        containerProps={isWide ? WIDE_CONTAINER_PROPS : NARROW_CONTAINER_PROPS}
+        containerProps={isWide ? wideContainerProps : NARROW_CONTAINER_PROPS}
         leftIconName={undefined}
         InputComponentStyle={INPUT_STYLE}
       />

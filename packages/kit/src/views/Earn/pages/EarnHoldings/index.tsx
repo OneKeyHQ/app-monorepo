@@ -25,8 +25,8 @@ import {
 import { useEarnPageAvailableAssets } from '../../components/desktopHome/useEarnPageAvailableAssets';
 import { EarnListEmptyState } from '../../components/EarnListEmptyState';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
+import { useEarnHoldingInvestments } from '../../hooks/useEarnHomePortfolio';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
-import { useEarnPortfolio } from '../../hooks/useEarnPortfolio';
 
 /**
  * Every row of Earns on your holding, which the phone home shows the first
@@ -39,11 +39,9 @@ function EarnHoldingsContent() {
   const tabBarHeight = useScrollContentTabBarOffset();
   const isActive = useRouteIsFocused();
   const desktopCatalog = useIsEarnDesktopDesign();
-  const portfolio = useEarnPortfolio({
-    isActive: isActive && !desktopCatalog,
-    syncOverview: !desktopCatalog,
-  });
-  const investments = useContentStable(portfolio.investments);
+  const investments = useContentStable(
+    useEarnHoldingInvestments(isActive, desktopCatalog),
+  );
   const {
     trendingAssets,
     fixedRateAssets,

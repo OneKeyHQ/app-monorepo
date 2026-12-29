@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import { Button, IconButton, XStack } from '@onekeyhq/components';
 import { Tooltip } from '@onekeyhq/components/src/actions/Tooltip';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useStakingPendingTxs } from '@onekeyhq/kit/src/views/Earn/hooks/useStakingPendingTxs';
 import { RefreshCooldownButton } from '@onekeyhq/kit/src/views/Staking/components/RefreshCooldownButton';
 import { PendingIndicator } from '@onekeyhq/kit/src/views/Staking/components/StakingActivityIndicator';
@@ -71,6 +72,8 @@ export function HeaderRightView({
   eagerHistoryTooltip = false,
 }: IHeaderRightViewProps) {
   const intl = useIntl();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const showsRefresh = Boolean(showQuoteRefresh && hasRefreshQuote);
   const historyLabel =
     historyText || intl.formatMessage({ id: ETranslations.global_history });
   const historyIcon = (
@@ -132,7 +135,11 @@ export function HeaderRightView({
         <Button
           testID="staking-has-content-btn"
           h="$8"
-          mr="unset"
+          // Last on the desktop line, its word ends at the content's edge: the
+          // tertiary button's own margin takes its padding back
+          {...(isEarnDesktopDesign && !showsRefresh
+            ? undefined
+            : { mr: 'unset' })}
           variant="tertiary"
           icon="ClockTimeHistoryOutline"
           size="small"
@@ -141,7 +148,7 @@ export function HeaderRightView({
           {historyText}
         </Button>
       ) : null}
-      {showQuoteRefresh && hasRefreshQuote ? (
+      {showsRefresh ? (
         <RefreshCooldownButton
           onPress={onRefreshQuote}
           loading={refreshLoading}

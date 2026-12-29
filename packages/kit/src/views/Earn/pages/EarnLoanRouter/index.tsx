@@ -2785,6 +2785,16 @@ function EarnLoanRouterPage() {
       {recoveredSupply}
     </YStack>
   );
+  // A retained swap can resume before its actual proceeds are loaded.
+  // A new quote for that pair cannot explain the retained loan's limit.
+  const hasSupplyEstimate =
+    !isSwapping ||
+    !hasCollateral ||
+    (!payWith.hasFundedSwap &&
+      payWith.canSwap &&
+      Boolean(payWith.estimatedSupply) &&
+      !payWith.isQuoting &&
+      !payWith.hasNoRoute);
   const borrowRestriction = (() => {
     if (!selectedRoute || needsAccount) return undefined;
     if (planBlock?.kind === 'borrowable') {
@@ -2797,11 +2807,11 @@ function EarnLoanRouterPage() {
     }
     if (
       isFormBusy ||
-      (isSwapping &&
-        hasCollateral &&
-        (payWith.isQuoting || !payWith.estimatedSupply))
-    )
+      (isHandoffAwaitingVerification && !isBorrowOnlyContinuation) ||
+      !hasSupplyEstimate
+    ) {
       return undefined;
+    }
     if (planMetrics?.supplyThreshold && availableToBorrow === '0') {
       const threshold = numberFormat(planMetrics.supplyThreshold, {
         formatter: 'value',
@@ -2809,10 +2819,11 @@ function EarnLoanRouterPage() {
       });
       return `${intl.formatMessage({ id: ETranslations.defi_supply })} > ${threshold} → ${intl.formatMessage({ id: ETranslations.global_borrow })}`;
     }
+    // The phone sheet already shows the market's reason under the inputs.
     if (
       !isPhoneSheet &&
-      planBlock?.kind === 'maxLtv' &&
-      selectedFacts?.borrowPower
+      hasLoan &&
+      (planBlock?.kind === 'liquidity' || planBlock?.kind === 'maxLtv')
     ) {
       return getLoanBlockText({
         block: planBlock,
@@ -2887,16 +2898,22 @@ function EarnLoanRouterPage() {
 
   // ---------- The market position: the LTV bar ----------
 
-  const selectedNewCollateralValue = selectedFacts?.collateralPrice
-    ? toBigNumber(supplyAmountOf(selectedRoute))
-        .times(selectedFacts.collateralPrice)
-        .toNumber()
-    : 0;
+  // A closed loan cannot change either side of the position. Clearing the
+  // loan restores the supply-only preview, even for a restricted asset.
+  const previewsSupply = hasCollateral && !isClosed;
+  const previewsLoan = hasLoan && !isClosed;
+  const selectedNewCollateralValue =
+    previewsSupply && selectedFacts?.collateralPrice
+      ? toBigNumber(supplyAmountOf(selectedRoute))
+          .times(selectedFacts.collateralPrice)
+          .toNumber()
+      : 0;
   // A supply into a market whose collateral switch is off adds no collateral
-  const addsCollateral = hasCollateral && !selectedFacts?.collateralOff;
-  const selectedLoanValue = selectedFacts?.borrowPrice
-    ? toBigNumber(borrowAmount).times(selectedFacts.borrowPrice).toNumber()
-    : 0;
+  const addsCollateral = previewsSupply && !selectedFacts?.collateralOff;
+  const selectedLoanValue =
+    previewsLoan && selectedFacts?.borrowPrice
+      ? toBigNumber(borrowAmount).times(selectedFacts.borrowPrice).toNumber()
+      : 0;
   const ltvBar =
     selectedRoute && selectedFacts
       ? getLoanLtvBar({
@@ -2932,7 +2949,7 @@ function EarnLoanRouterPage() {
     selectedFacts &&
     (selectedFacts.collateralValue > 0 || selectedFacts.debtValue > 0),
   );
-  const isChanging = hasLoan || hasCollateral;
+  const isChanging = previewsLoan || previewsSupply;
   // The market's LTV as it stands, where the account has collateral there
   const currentLtv =
     selectedFacts && selectedFacts.collateralValue > 0
@@ -2984,12 +3001,10 @@ function EarnLoanRouterPage() {
           ? (ltvBar.liquidation / ltvBar.value) * healthScale
           : undefined,
       );
-  const isLtvChanging = isChanging && !isClosed;
-
   // Before anything is typed the bar is the position as it stands, not a
   // loan on offer
   const ltvLabel =
-    hasPosition && !isLtvChanging ? earnCopy.loanCurrentLtv : earnCopy.loanLtv;
+    hasPosition && !isChanging ? earnCopy.loanCurrentLtv : earnCopy.loanLtv;
   const ltvBlock = needsAccount ? null : (
     <YStack testID="earn-loan-ltv" px={figurePadding} pt="$3" gap="$1">
       <XStack jc="space-between" ai="center">
@@ -3027,7 +3042,7 @@ function EarnLoanRouterPage() {
         <LtvValue
           before={currentLtv}
           after={isClosed ? undefined : ltvBar?.value}
-          isChanging={isLtvChanging}
+          isChanging={isChanging}
           isLoading={isFiguresLoading}
           // Past Max LTV the number is red with the bar (LOANS-20)
           color={
@@ -3053,7 +3068,7 @@ function EarnLoanRouterPage() {
         onSlideStart={handleSlideStart}
         onSlideEnd={handleSlideEnd}
         valueText={
-          ltvBar ? `${ltvLabel} ${formatLoanLtv(ltvBar.value)}` : undefined
+          barShown ? `${ltvLabel} ${formatLoanLtv(barShown.value)}` : undefined
         }
         capLabel={
           ltvBar?.cap !== undefined
@@ -3545,11 +3560,11 @@ function EarnLoanRouterPage() {
                   <PositionValue
                     assets={withAsset(
                       selectedFacts.debtAssets,
-                      hasLoan ? selectedRoute.borrow : undefined,
+                      previewsLoan ? selectedRoute.borrow : undefined,
                     )}
                     before={selectedFacts.debtValue}
                     after={selectedFacts.debtValue + selectedLoanValue}
-                    isChanging={hasLoan}
+                    isChanging={previewsLoan}
                     currency={currency}
                   />
                 }
@@ -3575,6 +3590,7 @@ function EarnLoanRouterPage() {
     hasLoan,
     conversion,
     hasApproval: false,
+    emptyFormBorrowLimit: isEarnDesktopDesign ? availableToBorrow : undefined,
   });
   const supplyWord = intl.formatMessage({ id: ETranslations.defi_supply });
   // The button names every step, the bridge's too: from another network the
@@ -3615,16 +3631,10 @@ function EarnLoanRouterPage() {
       id: ETranslations.earn_insufficient_balance,
     });
   }
-  // A new conversion needs its quote for exactly this amount.
   const isSwapReady =
-    !isSwapping ||
-    !hasCollateral ||
     payWith.hasFundedSwap ||
     Boolean(run.fundedSupplyAmount) ||
-    (payWith.canSwap &&
-      Boolean(payWith.estimatedSupply) &&
-      !payWith.isQuoting &&
-      !payWith.hasNoRoute);
+    hasSupplyEstimate;
   // Render from this result. Event handlers recheck the committed market after each await.
   const selectedMarketAvailable = Boolean(
     selectedRoute &&
