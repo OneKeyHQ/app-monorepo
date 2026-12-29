@@ -1273,13 +1273,18 @@ const PerpTokenSelectorRowPerps = memo(
     );
 
     useEffect(() => {
-      if (!isLoading && assetCtx?.markPrice && assetCtx.markPrice !== '0') {
+      if (
+        active !== false &&
+        !isLoading &&
+        assetCtx?.markPrice &&
+        assetCtx.markPrice !== '0'
+      ) {
         markPerpsColdStartPerfOnce('ui_token_selector_perp_row_ready', {
           tokenName,
           markPrice: assetCtx.markPrice,
         });
       }
-    }, [assetCtx?.markPrice, isLoading, tokenName]);
+    }, [active, assetCtx?.markPrice, isLoading, tokenName]);
 
     if (!tokenName) {
       return null;
