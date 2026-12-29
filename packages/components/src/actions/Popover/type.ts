@@ -51,6 +51,9 @@ export interface IPopoverProps {
   sheetProps?: ISheetOptions;
   /** Web percent sheet only. Measured body height before the header and bottom inset. */
   sheetContentHeight?: number;
+  /** Native fit card only. Keep the parent page's body height as the sheet
+   * frame and align a shorter page to the bottom during in-place navigation. */
+  nativeSheetPageHeight?: number;
   /** Disable when sheet content owns its bounded scrolling region. */
   sheetContentScrollable?: boolean;
   /**
