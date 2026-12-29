@@ -241,7 +241,7 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
       expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
       expect(mockDownloadPackage).toHaveBeenCalledWith(
         expect.objectContaining({
-          userInitiated: status === EAppUpdateStatus.notify ? undefined : true,
+          userInitiated: true,
         }),
       );
       expect(mockPushFullModal).toHaveBeenCalledTimes(1);
@@ -298,6 +298,56 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
       );
       expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
       expect(mockRelease).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(['new release', 'mandatory store', 'withdrawn', 'unchanged'])(
+    'reconciles preflight without a transfer (%s)',
+    async (outcome) => {
+      const forceStore = outcome === 'mandatory store';
+      if (forceStore)
+        mockUpdateData.status = EAppUpdateStatus.downloadPackageFailed;
+      const replacement = {
+        ...mockUpdateData,
+        latestVersion:
+          outcome === 'new release' ? '7.0.0' : mockUpdateData.latestVersion,
+        updateStrategy: forceStore
+          ? EUpdateStrategy.force
+          : EUpdateStrategy.manual,
+        storeUrl: forceStore ? 'https://store.example.com' : undefined,
+        status:
+          outcome === 'withdrawn'
+            ? EAppUpdateStatus.done
+            : mockUpdateData.status,
+      };
+      mockDownloadPackage.mockImplementationOnce(async () => {
+        mockGetUpdateInfo.mockResolvedValue(replacement);
+      });
+      render(
+        <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+      );
+      await act(async () => fireEvent.click(screen.getByRole('button')));
+      expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+      expect(mockDownloadPackage).toHaveBeenCalledWith(
+        expect.objectContaining({ userInitiated: true }),
+      );
+      expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
+      if (forceStore || outcome === 'new release') {
+        expect(mockPushFullModal).toHaveBeenCalledTimes(1);
+        expect(mockPushFullModal).toHaveBeenCalledWith(
+          EModalRoutes.AppUpdateModal,
+          {
+            screen: EAppUpdateRoutes.UpdatePreview,
+            params: {
+              latestVersion: replacement.latestVersion,
+              ...(forceStore && { isForceUpdate: true }),
+              autoClose: true,
+            },
+          },
+        );
+      } else {
+        expect(mockPushFullModal).not.toHaveBeenCalled();
+      }
     },
   );
 

@@ -1,7 +1,5 @@
 import { Suspense, lazy, useEffect } from 'react';
 
-import { overlayStore } from '@onekeyfe/react-native-native-overlay';
-
 import { Dialog, Spinner, Toast } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
@@ -30,7 +28,9 @@ import type { IOpenDesktopUpdateDetailsOptions } from './openDesktopUpdateDetail
 
 export type { IOpenDesktopUpdateDetailsOptions };
 
-const OVERLAY_EXIT_WAIT_MS = 160;
+// Navigation modals are absent from overlayStore and cover the header for
+// the 250 ms pop transition. Allow one final layout before retrying the host.
+const OVERLAY_EXIT_WAIT_MS = 300;
 
 const LazyDetails = lazy(async () => {
   const { UpdateCapsule } =
@@ -42,14 +42,12 @@ function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
   const { data, onViewReleaseInfo, onUpdateActionWithInfo } =
     useAppUpdateInfo();
   const [isLocked] = useAppIsLockedAtom();
-  const shouldClose =
-    isLocked ||
-    data.status === EAppUpdateStatus.done ||
-    data.updateStrategy === EUpdateStrategy.force;
+  const shouldClose = isLocked || data.status === EAppUpdateStatus.done;
   useEffect(() => {
     if (shouldClose) void close();
   }, [close, shouldClose]);
-  if (shouldClose) return null;
+  // The foreground observer owns dismissal and the locked replacement.
+  if (shouldClose || data.updateStrategy === EUpdateStrategy.force) return null;
   return (
     <Suspense fallback={<Spinner />}>
       <LazyDetails
@@ -85,42 +83,14 @@ function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
 }
 
 let activeDialog: { close: () => Promise<void> } | undefined;
-let opening = false;
-
-function waitForBlockingOverlayToClear(): Promise<boolean> {
-  if (!hasBlockingUpdateOverlay(false)) {
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve) => {
-    let settled = false;
-    let unsubscribe: (() => void) | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (cleared: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      unsubscribe?.();
-      resolve(cleared);
-    };
-    timer = setTimeout(() => finish(false), OVERLAY_EXIT_WAIT_MS);
-    if (typeof overlayStore.subscribe === 'function') {
-      unsubscribe = overlayStore.subscribe(() => {
-        if (!hasBlockingUpdateOverlay(false)) {
-          finish(true);
-        }
-      });
-    }
-  });
-}
+let opening: AbortController | undefined;
 
 export function isDesktopUpdateDetailsOpen(): boolean {
   return Boolean(activeDialog || opening);
 }
 
 export async function closeDesktopUpdateDetails(): Promise<void> {
+  opening?.abort();
   await activeDialog?.close();
 }
 
@@ -138,7 +108,8 @@ export async function openDesktopUpdateDetails(
     return false;
   }
 
-  opening = true;
+  const request = new AbortController();
+  opening = request;
   let stage = 'lock-check';
   const previousFocus =
     typeof document === 'undefined' ? null : document.activeElement;
@@ -158,30 +129,21 @@ export async function openDesktopUpdateDetails(
     return true;
   };
   try {
-    if (await appIsLocked.get()) {
-      log('locked');
-      return false;
-    }
-    if (options.canPresent && !(await options.canPresent())) return false;
-    if (blocked()) return false;
-    if (offerToHost()) {
-      log(options.onlyIfHostUnavailable ? 'host-available' : 'host-opened');
-      return true;
-    }
-    if (options.waitForOverlayExit && hasBlockingUpdateOverlay(false)) {
-      stage = 'overlay-wait';
-      log(
-        (await waitForBlockingOverlayToClear())
-          ? 'overlay-cleared'
-          : 'overlay-timeout',
-      );
-      stage = 'lock-check';
+    for (const retry of [false, true]) {
+      if (retry) {
+        if (!options.waitForOverlayExit) break;
+        stage = 'overlay-wait';
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, OVERLAY_EXIT_WAIT_MS),
+        );
+        stage = 'lock-check';
+      }
       if (await appIsLocked.get()) {
         log('locked');
         return false;
       }
       if (options.canPresent && !(await options.canPresent())) return false;
-      if (blocked()) return false;
+      if (request.signal.aborted || blocked()) return false;
       if (offerToHost()) {
         log(options.onlyIfHostUnavailable ? 'host-available' : 'host-opened');
         return true;
@@ -255,7 +217,7 @@ export async function openDesktopUpdateDetails(
     log(`${stage}-failed`);
     return false;
   } finally {
-    opening = false;
+    opening = undefined;
   }
 }
 

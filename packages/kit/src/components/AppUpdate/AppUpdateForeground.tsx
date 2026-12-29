@@ -53,7 +53,10 @@ import { whenAppUnlocked } from '../../utils/passwordUtils';
 import { prepareFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { runFromSnapshot } from './commandClient';
-import { openDesktopUpdateDetails } from './openDesktopUpdateDetails';
+import {
+  isDesktopUpdateDetailsOpen,
+  openDesktopUpdateDetails,
+} from './openDesktopUpdateDetails';
 import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
@@ -61,10 +64,15 @@ import { buildSoftwareUpdateParams } from './updateAnalytics';
 import { openUpdateStore, showUpdateDialogUI } from './updateDialogs';
 import { getInFlightDownloadPackage } from './updateMutex';
 import {
+  canShowDesktopPackageDetails,
   isAutoUpdateStrategy,
   isForceUpdateStrategy,
   shouldOpenStartedDesktopUpdateDetails,
 } from './updateStrategy';
+import {
+  getForceVersion,
+  useDesktopForceUpdateHandoff,
+} from './useDesktopUpdateHandoff';
 import {
   installReadyBundle,
   runWithInstallPackageLock,
@@ -144,6 +152,24 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   const dialog = Dialog;
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const [isAppLocked] = useAppIsLockedAtom();
+  const handoffForce = useDesktopForceUpdateHandoff(navigation.pushFullModal);
+  const previousUpdate = useRef(appUpdateInfo);
+  useEffect(() => {
+    if (!enabled || !platformEnv.isDesktop) return;
+    const previous = previousUpdate.current;
+    previousUpdate.current = appUpdateInfo;
+    const forceVersion = getForceVersion(appUpdateInfo);
+    // A mandatory store redirect never admits a download. Observe the switch
+    // here even if the optional preview has already unmounted.
+    if (
+      forceVersion &&
+      (isDesktopUpdateDetailsOpen() ||
+        (isStoreUpdateChannel(appUpdateInfo) &&
+          canShowDesktopPackageDetails(previous)))
+    ) {
+      void handoffForce(forceVersion);
+    }
+  }, [enabled, appUpdateInfo, handoffForce]);
   const lockedRef = useRef(isAppLocked);
   lockedRef.current = isAppLocked;
   useEffect(() => {

@@ -25,7 +25,7 @@ import type { IOpenDesktopUpdateDetailsOptions } from './openDesktopUpdateDetail
 import type { useDownloadPackage } from './useDownloadPackage';
 import type useAppNavigation from '../../hooks/useAppNavigation';
 
-function getForceVersion(info: IAppUpdateInfo): string | undefined {
+export function getForceVersion(info: IAppUpdateInfo): string | undefined {
   return info.status !== EAppUpdateStatus.done &&
     info.updateStrategy === EUpdateStrategy.force
     ? info.latestVersion
@@ -38,11 +38,17 @@ type IDownloadActions = Pick<
   'downloadPackage' | 'downloadASC'
 >;
 
+// A live release refresh and the retry callback can request the same handoff
+// while the fallback dialog is still dismissing.
+const pendingForceVersions = new Set<string>();
+
 export function useDesktopForceUpdateHandoff(
   pushFullModal: INavigation['pushFullModal'],
 ) {
   return useCallback(
     async (latestVersion: string) => {
+      if (pendingForceVersions.has(latestVersion)) return;
+      pendingForceVersions.add(latestVersion);
       const release = acquireDeferredGuideBlocker();
       try {
         await closeDesktopUpdateDetails();
@@ -61,6 +67,7 @@ export function useDesktopForceUpdateHandoff(
           'desktopUpdateHandoff force-presentation-failed',
         );
       } finally {
+        pendingForceVersions.delete(latestVersion);
         release();
       }
     },
@@ -127,17 +134,36 @@ export function useDesktopUpdateHandoff(
           release();
         }
       };
+      const presentReplacement = async (live: IAppUpdateInfo) => {
+        const forced = getForceVersion(live);
+        if (forced) {
+          await onForceUpdate(forced);
+        } else if (
+          live.latestVersion &&
+          live.latestVersion !== target.latestVersion &&
+          live.status === EAppUpdateStatus.notify &&
+          live.updateStrategy === EUpdateStrategy.manual &&
+          canShowDesktopPackageDetails(live)
+        ) {
+          // Consent was for the old installer. Let the user review the new one.
+          pushFullModal(EModalRoutes.AppUpdateModal, {
+            screen: EAppUpdateRoutes.UpdatePreview,
+            params: { latestVersion: live.latestVersion, autoClose: true },
+          });
+        }
+      };
       try {
         await close();
         const current = await getCurrent();
-        const forceVersion = getForceVersion(current);
-        if (forceVersion) {
-          await onForceUpdate(forceVersion);
+        if (
+          getForceVersion(current) ||
+          current.latestVersion !== target.latestVersion
+        ) {
+          await presentReplacement(current);
           return;
         }
         if (
           !canShowDesktopPackageDetails(current) ||
-          current.latestVersion !== target.latestVersion ||
           (current.status === EAppUpdateStatus.done &&
             target.status !== EAppUpdateStatus.done)
         ) {
@@ -161,16 +187,25 @@ export function useDesktopUpdateHandoff(
           case EAppUpdateStatus.updateIncomplete:
           case EAppUpdateStatus.downloadPackageFailed:
           case EAppUpdateStatus.verifyASCFailed:
-          case EAppUpdateStatus.verifyPackageFailed:
+          case EAppUpdateStatus.verifyPackageFailed: {
+            let handled = false;
             await downloadPackage({
               intent: updateIntent(current),
               expectedStatus: current.status,
-              userInitiated:
-                current.status === EAppUpdateStatus.notify ? undefined : true,
-              onDownloadStarted: openDetails,
-              onForceUpdate,
+              userInitiated: true,
+              onDownloadStarted: (accepted) => {
+                handled = true;
+                return openDetails(accepted);
+              },
+              onForceUpdate: (version) => {
+                handled = true;
+                return onForceUpdate(version);
+              },
             });
+            // A superseded preflight or a switch to the store admits no stage.
+            if (!handled) await presentReplacement(await getCurrent());
             break;
+          }
           default:
             await openDetails(current);
             break;
@@ -184,6 +219,6 @@ export function useDesktopUpdateHandoff(
         inFlight.current = false;
       }
     },
-    [downloadASC, downloadPackage, onForceUpdate],
+    [downloadASC, downloadPackage, onForceUpdate, pushFullModal],
   );
 }

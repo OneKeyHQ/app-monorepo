@@ -1188,6 +1188,14 @@ const useDownloadPackageImpl = () => {
             terminal?: boolean;
           }
         | undefined;
+      // A retry may start by verifying an existing installer. Publish just the
+      // first admitted stage, including to callers joining the same transfer.
+      let publishStart = options?.onDownloadStarted;
+      const publishAccepted = async (info: IAppUpdateInfo) => {
+        const publish = publishStart;
+        publishStart = undefined;
+        await publish?.(info);
+      };
       let resuming = entry !== 'download';
       const transferAbortController = new AbortController();
       const onCancelTransfer = () => {
@@ -1256,6 +1264,12 @@ const useDownloadPackageImpl = () => {
                 }
                 const skip = await getSkipGPGVerification(isJsBundle);
                 if (!(await admit(step))) return Outcome.Rejected;
+                if (isDesktopAppShell && publishStart) {
+                  await publishAccepted({
+                    ...observed,
+                    status: EAppUpdateStatus[step],
+                  });
+                }
                 if (step === 'verifyASC') {
                   log.startVerifyASC(receipt);
                   await verifySignature(
@@ -1473,7 +1487,7 @@ const useDownloadPackageImpl = () => {
             !!options?.automatic,
           );
           if (!canStart) return Outcome.Superseded;
-          await options?.onDownloadStarted?.({
+          await publishAccepted({
             ...params,
             status: EAppUpdateStatus.downloadPackage,
           });

@@ -317,6 +317,47 @@ test('Escape closes fallback dialog, consumes paired keyup, restores focus, and 
   }
 });
 
+test('closing during the navigation transition cancels the pending fallback', async () => {
+  jest.useFakeTimers();
+  try {
+    const opening = openDesktopUpdateDetails(mockInfo, {
+      formatMessage: mockFormatMessage,
+      waitForOverlayExit: true,
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    await closeDesktopUpdateDetails();
+    await jest.advanceTimersByTimeAsync(300);
+    await expect(opening).resolves.toBe(false);
+    expect(mockDialog).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('retries a header covered by a navigation modal outside overlayStore', async () => {
+  jest.useFakeTimers();
+  let covered = true;
+  const host = jest.fn(() => !covered);
+  const unregister = registerUpdateDetailsHost(host);
+  try {
+    const opening = openDesktopUpdateDetails(mockInfo, {
+      formatMessage: mockFormatMessage,
+      waitForOverlayExit: true,
+    });
+    await jest.advanceTimersByTimeAsync(250);
+    expect(host).toHaveBeenCalledTimes(1);
+    expect(mockDialog).not.toHaveBeenCalled();
+    covered = false;
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(opening).resolves.toBe(true);
+    expect(host).toHaveBeenCalledTimes(2);
+    expect(mockDialog).not.toHaveBeenCalled();
+  } finally {
+    unregister();
+    jest.useRealTimers();
+  }
+});
+
 test('waits briefly for a closing modal overlay when waitForOverlayExit is enabled so capsule wins over fallback', async () => {
   setOverlayEntries([{ level: 'modal', suspended: false, blocking: true }]);
   const host = jest.fn(() => mockEntries.length === 0);
@@ -376,7 +417,7 @@ test('falls back to dialog if modal overlay stays open (e.g. Settings) with wait
       waitForOverlayExit: true,
     });
     await Promise.resolve();
-    jest.advanceTimersByTime(200);
+    jest.advanceTimersByTime(350);
     await promise;
     expect(mockDialog).toHaveBeenCalledTimes(1);
   } finally {

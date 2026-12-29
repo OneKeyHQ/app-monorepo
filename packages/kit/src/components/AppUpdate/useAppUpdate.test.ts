@@ -563,6 +563,7 @@ function resetAllMocks() {
   mockPlatformEnv.isExtensionUiSidePanel = false;
   sidePanelUiState.hasReceivedPushedModal = false;
   dappSvc.hasPendingDappRequest.mockResolvedValue(false);
+  mockPlatformEnv.isDesktopStore = false;
   mockPlatformEnv.isDesktop = false;
   mockPlatformEnv.isDesktopMac = false;
   mockPlatformEnv.isNative = false;
@@ -1290,6 +1291,46 @@ describe('useDownloadPackage', () => {
       expect(appUpd.downloadPackage).not.toHaveBeenCalled();
       expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
     });
+
+    test.each([true, false])(
+      'publishes desktop verification-only progress after stage admission (accepted=%s)',
+      async (accepted) => {
+        mockPlatformEnv.isDesktop = true;
+        setAtom({
+          ...shellReceipt,
+          status: EAppUpdateStatus.verifyPackageFailed,
+          downloadedEvent: shellReceipt,
+          updateError: {
+            code: EUpdateErrorCode.networkError,
+            step: 'verifyPackage',
+          },
+        });
+        svc.getDownloadEvent.mockResolvedValue(shellReceipt);
+        svc.verifyPackage.mockResolvedValueOnce(accepted);
+        const onDownloadStarted = jest.fn(async () => {});
+        const { result } = renderHook(() => useDownloadPackage());
+        await act(async () => {
+          await result.current.downloadPackage({
+            userInitiated: true,
+            onDownloadStarted,
+          });
+        });
+        expect(svc.downloadPackage).not.toHaveBeenCalled();
+        expect(svc.verifyPackage).toHaveBeenCalledTimes(1);
+        expect(onDownloadStarted).toHaveBeenCalledTimes(accepted ? 1 : 0);
+        if (accepted) {
+          expect(onDownloadStarted).toHaveBeenCalledWith(
+            expect.objectContaining({
+              status: EAppUpdateStatus.verifyPackage,
+              latestVersion: shellReceipt.latestVersion,
+            }),
+          );
+          expect(svc.verifyPackage.mock.invocationCallOrder[0]).toBeLessThan(
+            onDownloadStarted.mock.invocationCallOrder[0],
+          );
+        }
+      },
+    );
 
     test('hands off progress with the accepted snapshot only after the download state transition', async () => {
       mockPlatformEnv.isDesktop = true;
@@ -6370,6 +6411,70 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
     downloadUrl: 'https://cdn.onekey.so/OneKey-6.9.0.dmg',
   };
 
+  test.each(['live', 'withdrawn', 'store'])(
+    'a mandatory refresh takes over once after dismissal (%s)',
+    async (outcome) => {
+      const { useAppUpdateForegroundEffects } = jest.requireActual<
+        typeof import('./AppUpdateForeground')
+      >('./AppUpdateForeground');
+      const { useDesktopForceUpdateHandoff } = jest.requireActual<
+        typeof import('./useDesktopUpdateHandoff')
+      >('./useDesktopUpdateHandoff');
+      const details = jest.requireMock<
+        typeof import('./openDesktopUpdateDetails')
+      >('./openDesktopUpdateDetails');
+      mockPlatformEnv.isDesktop = true;
+      setAtom(desktopPackageInfo);
+      const { result, rerender, unmount } = renderHook(() => {
+        useAppUpdateForegroundEffects(true);
+        return useDesktopForceUpdateHandoff(nav.pushFullModal);
+      });
+      await act(async () => jest.runAllTimersAsync());
+      nav.pushFullModal.mockClear();
+      jest
+        .mocked(details.isDesktopUpdateDetailsOpen)
+        .mockReturnValueOnce(outcome !== 'store');
+      let finish!: () => void;
+      jest.mocked(details.closeDesktopUpdateDetails).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      setAtom({
+        ...desktopPackageInfo,
+        updateStrategy: EUpdateStrategy.force,
+        ...(outcome === 'store' && {
+          storeUrl: 'https://store.example.com',
+          status: EAppUpdateStatus.downloadPackageFailed,
+        }),
+      });
+      rerender();
+      expect(details.closeDesktopUpdateDetails).toHaveBeenCalledTimes(1);
+      expect(nav.pushFullModal).not.toHaveBeenCalled();
+      await act(async () => {
+        const retry = result.current(desktopPackageInfo.latestVersion);
+        if (outcome === 'withdrawn') setAtom(desktopPackageInfo);
+        finish();
+        await retry;
+      });
+      expect(details.closeDesktopUpdateDetails).toHaveBeenCalledTimes(1);
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(
+        outcome === 'withdrawn' ? 0 : 1,
+      );
+      if (outcome !== 'withdrawn')
+        expect(nav.pushFullModal).toHaveBeenCalledWith('AppUpdateModal', {
+          screen: 'UpdatePreview',
+          params: {
+            latestVersion: desktopPackageInfo.latestVersion,
+            isForceUpdate: true,
+            autoClose: true,
+          },
+        });
+      unmount();
+    },
+  );
+
   describe('toUpdatePreviewPage (change #3)', () => {
     test.each([EAppUpdateStatus.notify, EAppUpdateStatus.done])(
       'desktop + capsule-managed + unstarted (%s) still opens featured/preview',
@@ -6837,6 +6942,18 @@ describe('canShowDesktopPackageDetails', () => {
         true,
       ),
     ).toBe(true);
+  });
+
+  test('store-distributed builds retain the toolbox reminder even with only a direct URL', () => {
+    mockPlatformEnv.isDesktopStore = true;
+    expect(canShowDesktopPackageDetails(desktopAppShellBase, true)).toBe(false);
+    expect(
+      isToolboxUpdateIndicatorRedundant({
+        isDesktop: true,
+        fileType: EUpdateFileType.appShell,
+        appUpdateInfo: desktopAppShellBase,
+      }),
+    ).toBe(false);
   });
 
   test('defaults isDesktop to platformEnv.isDesktop', () => {

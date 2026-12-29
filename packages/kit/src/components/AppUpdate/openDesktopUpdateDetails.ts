@@ -8,10 +8,8 @@ export type IOpenDesktopUpdateDetailsOptions = {
   onlyIfHostUnavailable?: boolean;
   canPresent?: () => Promise<boolean>;
   /**
-   * When triggered from a confirmation dialog's `onConfirm`, the closing dialog
-   * may still sit in `overlayStore` for one tick. Waiting briefly lets the
-   * header capsule claim the request instead of unnecessarily falling back to a
-   * centered details dialog.
+   * Retry a covered header once after the closing dialog or navigation modal
+   * has had time to leave the screen.
    */
   waitForOverlayExit?: boolean;
 };

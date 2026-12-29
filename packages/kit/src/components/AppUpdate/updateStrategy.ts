@@ -98,7 +98,7 @@ export const canShowDesktopPackageDetails = (
     forced: info.updateStrategy === EUpdateStrategy.force,
     seamless: info.updateStrategy === EUpdateStrategy.seamless,
     manual: info.status === EAppUpdateStatus.manualInstall,
-    store: !!info.storeUrl,
+    store: !!info.storeUrl || !!platformEnv.isDesktopStore,
     source: isUsableUpdateDownloadUrl(info.downloadUrl),
   });
 
