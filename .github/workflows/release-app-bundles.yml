@@ -3,6 +3,10 @@ name: release-app-bundles
 on:
   workflow_dispatch:
     inputs:
+      qa_archive:
+        description: 'Archive QA 2026122903 to isolated OCI layouts only'
+        type: boolean
+        default: false
       pr_number:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false
@@ -27,11 +31,137 @@ env:
   ONEKEY_REQUIRE_PRIVATE_FONTS: '1'
 
 jobs:
+  archive-qa-base:
+    if: ${{ inputs.qa_archive && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-pinned-31325251' && github.actor == 'huhuanming' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android, desktop]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d
+        with:
+          version: 1.3.1
+      - name: Install locked EAS CLI
+        if: matrix.platform != 'desktop'
+        working-directory: .github/tools/eas-cli
+        run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
+
+      # build:view loads Expo plugins in the app directory. Read only the
+      # project identity so the CLI can resolve it before app dependencies install.
+      - name: Prepare isolated Expo project for QA lookup
+        if: matrix.platform != 'desktop'
+        run: |
+          set -euo pipefail
+          mkdir .qa-eas-view
+          jq -e '.expo.extra.eas.projectId == "640c3c38-d160-48c3-b4a3-40d4fc8aeb08"' apps/mobile/app.json
+          jq '{expo: (.expo | {owner,slug,name,version,extra:{eas:{projectId:.extra.eas.projectId}}})}' apps/mobile/app.json > .qa-eas-view/app.json
+          echo '{"name":"qa-eas-view","private":true,"version":"1.0.0"}' > .qa-eas-view/package.json
+
+      - name: Download pinned QA build records
+        if: matrix.platform != 'desktop'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.platform == 'ios' && '52530654995' || '52530654982' }}
+          name: eas-build-records-${{ matrix.platform }}-6.9.0-2026122903-473d9fd698fa9a2b231505c4f797e9800f9b01d3
+          path: ${{ runner.temp }}/qa-source
+
+      - name: Download pinned QA daily with EAS CLI
+        if: matrix.platform != 'desktop'
+        working-directory: .qa-eas-view
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { createHash } = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const platform = process.env.PLATFORM;
+          const source = require('../.github/qa-ota-base/sources/v6.9.0-' + platform + '.json');
+          const {sourceCommit: commit, profile} = source;
+          const records = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'qa-source', 'eas-build-records-' + platform + '.json'), 'utf8'));
+          const matching = records.filter(r => r.platform === platform && r.sourceCommit === commit && r.appVersion === '6.9.0' && r.buildNumber === '2026122903' && r.profile === profile);
+          if (matching.length !== 1 || !/^[a-f0-9-]{36}$/.test(matching[0].buildId)) throw new Error('Invalid QA build record');
+          const id = matching[0].buildId;
+          if (id !== source.buildId) throw new Error('Build ID mismatch');
+            const raw = execFileSync(process.execPath, [
+              '../.github/tools/eas-cli/node_modules/eas-cli/bin/run', 'build:view', id, '--json',
+            ], { encoding: 'utf8', stdio: ['ignore','pipe','inherit'], maxBuffer: 8*1024*1024 });
+            const build = JSON.parse(raw.slice(raw.indexOf('{')));
+            if (build.id !== id || build.platform.toLowerCase() !== platform || build.buildProfile !== profile
+                || build.gitCommitHash !== commit || build.app?.id !== '640c3c38-d160-48c3-b4a3-40d4fc8aeb08') throw new Error('Unexpected QA daily provenance');
+          delete process.env.EXPO_TOKEN;
+          if (build.status !== 'FINISHED' || build.appVersion !== '6.9.0' || String(build.appBuildVersion) !== '2026122903') throw new Error('QA daily not ready or version mismatch');
+          const url = new URL(build.artifacts.buildUrl);
+          if (url.protocol !== 'https:' || !['expo.dev','expo.io','artifacts.eascdn.net'].includes(url.hostname)) {
+            throw new Error('Unexpected EAS archive host');
+          }
+          const dest = path.join(process.env.RUNNER_TEMP,'qa-shell');
+          try {
+            execFileSync('curl', ['--fail','--silent','--location','--proto','=https','--proto-redir','=https','--retry','2','--max-time','240','--output',dest,url.href]);
+          } catch {
+            throw new Error('Failed to download pinned daily from EAS');
+          }
+          const digest = createHash('sha256').update(fs.readFileSync(dest)).digest('hex');
+          fs.appendFileSync(process.env.GITHUB_ENV, 'QA_INSTALLER_SHA256=' + digest + '\n');
+          console.log('6.9.0 daily verified', platform, digest);
+          NODE
+
+      - name: Download daily renderer for QA
+        if: matrix.platform == 'desktop'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: '52530640586'
+          name: desktop-renderer-473d9fd698fa9a2b231505c4f797e9800f9b01d3
+          path: ${{ runner.temp }}/qa-shell
+
+      - name: Download daily renderer provenance
+        if: matrix.platform == 'desktop'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: '52530640586'
+          name: desktop-renderer-provenance-473d9fd698fa9a2b231505c4f797e9800f9b01d3
+          path: ${{ runner.temp }}/qa-source
+
+      - name: Archive and verify immutable QA base
+        run: node .github/scripts/qa-ota-pinned.cjs archive "${{ matrix.platform }}"
+      - name: Store isolated OCI layout
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qa-oci-31325251-${{ matrix.platform }}
+          path: ${{ runner.temp }}/qa-oci
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Store QA pin
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qa-pin-31325251-${{ matrix.platform }}
+          path: ${{ runner.temp }}/v6.9.0-${{ matrix.platform }}.json
+          if-no-files-found: error
+          retention-days: 7
+
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
     needs: prepare-params
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -162,7 +292,7 @@ jobs:
 
   prepare-params:
     needs: [validate-pr]
-    if: ${{ always() && (needs.validate-pr.result == 'success' || needs.validate-pr.result == 'skipped') }}
+    if: ${{ !inputs.qa_archive && always() && (needs.validate-pr.result == 'success' || needs.validate-pr.result == 'skipped') }}
     runs-on: ubuntu-24.04
     outputs:
       build_number: ${{ steps.params.outputs.build_number }}
@@ -246,7 +376,7 @@ jobs:
   # build.
   web-embed-build:
     needs: [prepare-params, private-fonts]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     env:
       YARN_ENABLE_GLOBAL_CACHE: true
@@ -477,7 +607,7 @@ jobs:
 
   desktop-bundle:
     needs: prepare-params
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/release-desktop-bundle.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -510,7 +640,7 @@ jobs:
   # parallel — a failure in one does not block the other.
   native-bundle-ios:
     needs: [prepare-params, web-embed-build]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
       platform: ios
@@ -544,7 +674,7 @@ jobs:
 
   native-bundle-android:
     needs: [prepare-params, web-embed-build]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
       platform: android
@@ -575,7 +705,7 @@ jobs:
 
   web-bundle:
     needs: prepare-params
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/release-web.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -604,7 +734,7 @@ jobs:
 
   verify-web-bundle-artifact:
     needs: [prepare-params, web-bundle]
-    if: ${{ !cancelled() && needs.web-bundle.result == 'success' }}
+    if: ${{ !inputs.qa_archive && !cancelled() && needs.web-bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout Source Code

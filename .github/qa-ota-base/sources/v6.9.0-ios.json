@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "channel": "qa",
+  "appVersion": "6.9.0",
+  "platform": "ios",
+  "sourceCommit": "473d9fd698fa9a2b231505c4f797e9800f9b01d3",
+  "buildNumber": "2026122903",
+  "bundleVersion": "31325251",
+  "buildId": "c6305373-1be0-4173-a701-bdb3790035b2",
+  "profile": "qa-internal-store",
+  "runId": "52530654995",
+  "project": "640c3c38-d160-48c3-b4a3-40d4fc8aeb08"
+}

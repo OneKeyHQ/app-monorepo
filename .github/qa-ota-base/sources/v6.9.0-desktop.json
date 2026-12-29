@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "channel": "qa",
+  "appVersion": "6.9.0",
+  "platform": "desktop",
+  "sourceCommit": "473d9fd698fa9a2b231505c4f797e9800f9b01d3",
+  "buildNumber": "2026122903",
+  "bundleVersion": "31325251",
+  "buildId": "gh-run-52530640586",
+  "profile": "qa-renderer",
+  "runId": "52530640586",
+  "rendererPackageSha256": "792822e40aa40d89fbfd6f14b26ed8c7378ad090b7d030afae42fd3f9add43fc"
+}

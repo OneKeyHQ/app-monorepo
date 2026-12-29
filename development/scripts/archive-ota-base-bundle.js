@@ -2560,6 +2560,7 @@ module.exports = {
   loadMobileReleaseApprovalRecord,
   mapAndroidAabEntryToMetadataKey,
   mapIosEntryToMetadataKey,
+  packWhitelistedBaseBundleTar,
   resolveApprovalTargets,
   resolveCodeownersForPath,
   validateDesktopReleaseApprovalRecord,
