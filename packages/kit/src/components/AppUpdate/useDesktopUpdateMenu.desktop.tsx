@@ -36,7 +36,10 @@ import {
 } from './openDesktopUpdateDetails.desktop';
 import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
 import { hasBlockingUpdateOverlay } from './updateDetailsHost';
-import { canShowDesktopPackageDetails } from './updateStrategy';
+import {
+  canShowDesktopPackageDetails,
+  isAppUpdateStarted,
+} from './updateStrategy';
 import { useAppUpdateInfo } from './useAppUpdate';
 import {
   getForceVersion,
@@ -85,11 +88,9 @@ export function useDesktopUpdateMenu() {
   }, [intl]);
 
   const canShowResult = useCallback(
-    async (target?: IAppUpdateInfo, current?: IAppUpdateInfo) => {
+    async (target?: IAppUpdateInfo) => {
       if (target) {
-        const live =
-          current ??
-          (await backgroundApiProxy.serviceAppUpdate.getUpdateInfo());
+        const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
         if (
           live.status !== target.status ||
           updateIntent(live) !== updateIntent(target)
@@ -192,8 +193,8 @@ export function useDesktopUpdateMenu() {
     };
     appEventBus.on(EAppEventBusNames.CancelAppUpdateTransfer, cancel);
     let checkedForce: string | undefined;
-    const current = async (target?: IAppUpdateInfo, live?: IAppUpdateInfo) => {
-      const allowed = await canShowResult(target, live);
+    const current = async (target?: IAppUpdateInfo) => {
+      const allowed = await canShowResult(target);
       if (
         !allowed &&
         checkedForce &&
@@ -206,8 +207,26 @@ export function useDesktopUpdateMenu() {
       return allowed && !cancelled;
     };
     const preview = async (target: IAppUpdateInfo) => {
-      if (await current(target))
-        await onUpdateActionWithInfo(target, (live) => current(target, live));
+      // Only a preview may follow progress. Downloads still require the exact checked intent.
+      const canOpen = async (live: IAppUpdateInfo) => {
+        return Machine.flow(
+          'CapsuleConfirm',
+          {
+            same:
+              live.status === target.status &&
+              updateIntent(live) === updateIntent(target),
+            locked: !(await current()),
+            notified: target.status === EAppUpdateStatus.notify,
+            sameRelease:
+              presentationIntent(live) === presentationIntent(target),
+            details: canShowDesktopPackageDetails(live, true),
+            started: isAppUpdateStarted(live.status),
+          },
+          { Confirm: () => true, Details: () => true, Discard: () => false },
+        );
+      };
+      const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+      if (await canOpen(live)) await onUpdateActionWithInfo(target, canOpen);
     };
     const retry = async () => {
       const allowed = await current().catch((error: unknown) => {

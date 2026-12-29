@@ -6790,6 +6790,53 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
     downloadUrl: 'https://cdn.onekey.so/OneKey-6.9.0.dmg',
   };
 
+  test.each([false, true])(
+    'a lock during the final mandatory read defers presentation and rechecks withdrawal (%s)',
+    async (withdrawn) => {
+      mockPlatformEnv.isDesktop = true;
+      const { useDesktopForceOwner, useDesktopForceUpdateHandoff } =
+        jest.requireActual<typeof import('./useDesktopUpdateHandoff')>(
+          './useDesktopUpdateHandoff',
+        );
+      const forced = {
+        ...desktopPackageInfo,
+        updateAt: 0,
+        updateStrategy: EUpdateStrategy.force,
+      };
+      const entered = Promise.withResolvers<void>();
+      const read = Promise.withResolvers<typeof forced>();
+      const unlock = Promise.withResolvers<void>();
+      let locked = false;
+      const wait = async () => {
+        if (locked) await unlock.promise;
+      };
+      svc.isAppLocked.mockImplementation(async () => locked);
+      svc.getUpdateInfo
+        .mockImplementationOnce(async () => {
+          entered.resolve();
+          return read.promise;
+        })
+        .mockResolvedValue(
+          withdrawn ? { ...forced, status: EAppUpdateStatus.done } : forced,
+        );
+      const { result } = renderHook(() => {
+        useDesktopForceOwner(true, forced.latestVersion, wait);
+        return useDesktopForceUpdateHandoff(nav.pushFullModal);
+      });
+      const pending = result.current(forced.latestVersion);
+      await entered.promise;
+      locked = true;
+      read.resolve(forced);
+      await act(async () => jest.runAllTimersAsync());
+      const beforeUnlock = nav.pushFullModal.mock.calls.length;
+      locked = false;
+      unlock.resolve();
+      await pending;
+      expect(beforeUnlock).toBe(0);
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
+    },
+  );
+
   test.each(['live', 'withdrawn', 'store', 'direct', 'seamless'])(
     'a mandatory refresh takes over once after dismissal (%s)',
     async (outcome) => {

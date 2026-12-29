@@ -96,11 +96,18 @@ export async function presentDesktopForce(
       if (!active || isDesktopUpdateDetailsOpen()) {
         await closeDesktopUpdateDetails();
       }
-      if (owner && source === 'automatic') {
-        await owner.waitForUnlock(owner.lifetime.signal);
-        if (owner.lifetime.signal.aborted) return false;
+      let live: IAppUpdateInfo;
+      const automatic = source === 'automatic' ? owner : undefined;
+      // Re-read the version after each unlock, including a lock during the RPC.
+      for (;;) {
+        if (automatic) {
+          await automatic.waitForUnlock(automatic.lifetime.signal);
+          if (automatic.lifetime.signal.aborted) return false;
+        }
+        live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (!automatic || !(await backgroundApiProxy.serviceApp.isAppLocked()))
+          break;
       }
-      const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       if (getForceVersion(live) !== version || owner?.lifetime.signal.aborted)
         return false;
       if (owner?.shown === version) return true;

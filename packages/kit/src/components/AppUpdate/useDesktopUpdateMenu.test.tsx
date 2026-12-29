@@ -30,7 +30,10 @@ jest.mock('../../hooks/useAppNavigation', () => ({
   default: () => ({ pushFullModal: jest.fn() }),
 }));
 const mockCheck = jest.fn();
-const mockAction = jest.fn();
+const mockAction = jest.fn<
+  void,
+  [IAppUpdateInfo, (live: IAppUpdateInfo) => Promise<boolean>]
+>();
 const mockDownload = jest.fn();
 const mockAutoDownload = jest.fn(async () => true);
 const mockLoadingClose = jest.fn();
@@ -285,6 +288,48 @@ test.each([EUpdateStrategy.manual, EUpdateStrategy.silent])(
     expect(mockAction).toHaveBeenCalledWith(response, expect.any(Function));
     expect(mockDownload).not.toHaveBeenCalled();
     expect(mockDialog).not.toHaveBeenCalled();
+  },
+);
+
+test.each([EUpdateStrategy.manual, EUpdateStrategy.silent])(
+  'a checked offer can follow the same package into details before or during preview (%s)',
+  async (strategy) => {
+    const response = {
+      ...mockInfo,
+      status: EAppUpdateStatus.notify,
+      updateStrategy: strategy,
+      sha256: 'a'.repeat(64),
+    };
+    const live = {
+      ...response,
+      status: EAppUpdateStatus.downloadPackage,
+      currentUpdateAttemptId: 'started',
+    };
+    mockCheck.mockResolvedValue({ isNeedUpdate: true, response });
+    mockAutoDownload.mockResolvedValue(false);
+    mockAfterReply = (reply) => {
+      if (
+        reply.kind === 'action' &&
+        (reply.method === 'onShowOffer' || reply.method === 'onShowOptIn')
+      )
+        mockLocalInfo.mockResolvedValue(live);
+    };
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => result.current());
+    expect(mockAction).toHaveBeenCalledWith(response, expect.any(Function));
+    const [, canOpen] = mockAction.mock.calls[0];
+    await expect(
+      canOpen({ ...live, status: EAppUpdateStatus.ready, readyAt: 123 }),
+    ).resolves.toBe(true);
+    await expect(canOpen({ ...live, sha256: 'b'.repeat(64) })).resolves.toBe(
+      false,
+    );
+    await expect(
+      canOpen({ ...live, updateStrategy: EUpdateStrategy.force }),
+    ).resolves.toBe(false);
+    mockLocked = true;
+    await expect(canOpen(live)).resolves.toBe(false);
+    expect(mockDownload).not.toHaveBeenCalled();
   },
 );
 

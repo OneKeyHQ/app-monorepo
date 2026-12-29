@@ -23,7 +23,10 @@ import {
   hasBlockingUpdateOverlay,
   tryOpenUpdateDetails,
 } from './updateDetailsHost';
-import { canShowDesktopPackageDetails } from './updateStrategy';
+import {
+  canShowDesktopPackageDetails,
+  capsuleRouteFacts,
+} from './updateStrategy';
 import { useAppUpdateInfo } from './useAppUpdate';
 
 import type { IOpenDesktopUpdateDetailsOptions } from './openDesktopUpdateDetails';
@@ -114,6 +117,29 @@ export async function closeDesktopUpdateDetails(): Promise<void> {
   await activeDialog?.close();
 }
 
+export async function openUpdatePreviewLink(
+  formatMessage: IOpenDesktopUpdateDetailsOptions['formatMessage'],
+  preview: () => void,
+): Promise<void> {
+  const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+  await Machine.flow(
+    'CapsuleRoute',
+    capsuleRouteFacts(live, false, live.status),
+    {
+      Capsule: async () => {
+        await openDesktopUpdateDetails(live, {
+          source: 'preview',
+          formatMessage,
+          waitForOverlayExit: true,
+        });
+      },
+      Standard: async () => {
+        if (!(await isDesktopUpdatePreviewBlocked())) preview();
+      },
+    },
+  );
+}
+
 export async function openDesktopUpdateDetails(
   target: IAppUpdateInfo,
   options: IOpenDesktopUpdateDetailsOptions,
@@ -162,7 +188,11 @@ export async function openDesktopUpdateDetails(
         log('locked');
         return false;
       }
-      if (options.canPresent && !(await options.canPresent())) return false;
+      if (options.canPresent) {
+        if (!(await options.canPresent())) return false;
+        // The release read can outlive an unlock session.
+        if (await appIsLocked.get()) return false;
+      }
       if (request.signal.aborted || blocked()) return false;
       if (offerToHost()) {
         log(options.onlyIfHostUnavailable ? 'host-available' : 'host-opened');

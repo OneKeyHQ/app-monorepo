@@ -22,8 +22,14 @@ import {
   isDesktopUpdateDetailsOpen,
   isDesktopUpdatePreviewBlocked,
   openDesktopUpdateDetails,
+  openUpdatePreviewLink,
 } from './openDesktopUpdateDetails.desktop';
 import { registerUpdateDetailsHost } from './updateDetailsHost';
+
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isDesktop: true },
+}));
 
 const mockMessage = jest.fn();
 const mockLog = jest.fn<void, [string]>();
@@ -157,6 +163,40 @@ test('non-desktop stub is a no-op', async () => {
   await expect(closeNonDesktopUpdateDetails()).resolves.toBeUndefined();
   expect(mockDialog).not.toHaveBeenCalled();
 });
+
+test.each([
+  [EAppUpdateStatus.downloadPackage, EUpdateStrategy.manual, true],
+  [EAppUpdateStatus.ready, EUpdateStrategy.silent, true],
+  [EAppUpdateStatus.notify, EUpdateStrategy.manual, false],
+  [EAppUpdateStatus.ready, EUpdateStrategy.force, false],
+  [EAppUpdateStatus.ready, EUpdateStrategy.seamless, false],
+] as const)(
+  'preview links route the live %s package with strategy %s',
+  async (status, updateStrategy, details) => {
+    const target = {
+      ...mockInfo,
+      latestVersion: '99.0.0',
+      status,
+      updateStrategy,
+    };
+    mockLive.mockResolvedValueOnce(target);
+    const preview = jest.fn();
+    const host = jest.fn(() => true);
+    const unregister = registerUpdateDetailsHost(host);
+    try {
+      await openUpdatePreviewLink(mockFormatMessage, preview);
+      if (details) {
+        expect(host).toHaveBeenCalledWith(target, true);
+        expect(preview).not.toHaveBeenCalled();
+      } else {
+        expect(host).not.toHaveBeenCalled();
+        expect(preview).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      unregister();
+    }
+  },
+);
 
 test('opens the visible capsule host without showing fallback dialog', async () => {
   const host = jest.fn(() => true);
@@ -395,7 +435,11 @@ test('waits briefly for a closing modal overlay when waitForOverlayExit is enabl
 
 test('revalidates the handoff after the overlay wait before offering details', async () => {
   setOverlayEntries([{ level: 'modal', suspended: false, blocking: true }]);
-  const host = jest.fn(() => false);
+  const offered = Promise.withResolvers<void>();
+  const host = jest.fn(() => {
+    offered.resolve();
+    return false;
+  });
   const unregister = registerUpdateDetailsHost(host);
   const canPresent = jest
     .fn()
@@ -407,8 +451,7 @@ test('revalidates the handoff after the overlay wait before offering details', a
       waitForOverlayExit: true,
       canPresent,
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    await offered.promise;
     expect(host).toHaveBeenCalledTimes(1);
     setOverlayEntries([]);
     await expect(promise).resolves.toBe(false);
@@ -419,6 +462,39 @@ test('revalidates the handoff after the overlay wait before offering details', a
     unregister();
   }
 });
+
+test.each([1, 2])(
+  'lock during the pending release check on pass %i cancels presentation',
+  async (lockOnPass) => {
+    jest.useFakeTimers();
+    const host = jest.fn(() => false);
+    const unregister = registerUpdateDetailsHost(host);
+    const check = Promise.withResolvers<boolean>();
+    let pass = 0;
+    try {
+      const pending = openDesktopUpdateDetails(mockInfo, {
+        formatMessage: mockFormatMessage,
+        waitForOverlayExit: true,
+        canPresent: async () => {
+          pass += 1;
+          return pass === lockOnPass ? check.promise : true;
+        },
+      });
+      await jest.advanceTimersByTimeAsync(350);
+      expect(pass).toBe(lockOnPass);
+      mockLocked = true;
+      check.resolve(true);
+      await jest.advanceTimersByTimeAsync(350);
+      await expect(pending).resolves.toBe(false);
+      expect(host).toHaveBeenCalledTimes(lockOnPass - 1);
+      expect(mockDialog).not.toHaveBeenCalled();
+      expect(isDesktopUpdateDetailsOpen()).toBe(false);
+    } finally {
+      unregister();
+      jest.useRealTimers();
+    }
+  },
+);
 
 test('falls back to dialog if modal overlay stays open (e.g. Settings) with waitForOverlayExit enabled', async () => {
   jest.useFakeTimers();

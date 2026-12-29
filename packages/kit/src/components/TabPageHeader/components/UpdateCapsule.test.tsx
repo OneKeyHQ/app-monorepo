@@ -263,8 +263,45 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test.each(['hidden', 'replaced'])(
+  'a %s silent package does not reopen the previous details',
+  (transition) => {
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.silent,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    const capsule = (info: IAppUpdateInfo) => (
+      <UpdateCapsule
+        data={info}
+        showUpdate={info.status !== EAppUpdateStatus.notify}
+        onWhatsNew={() => {}}
+      />
+    );
+    const view = render(capsule(data));
+    const isOpen = () =>
+      view.getByTestId('update-test-popover').getAttribute('data-open');
+    fireEvent.click(view.getByTestId('header-update-details'));
+    expect(isOpen()).toBe('true');
+    view.rerender(
+      capsule({ ...data, status: EAppUpdateStatus.ready, readyAt: 123 }),
+    );
+    expect(isOpen()).toBe('true');
+    if (transition === 'hidden') {
+      view.rerender(capsule({ ...data, status: EAppUpdateStatus.notify }));
+      expect(view.queryByTestId('header-update-details')).toBeNull();
+      view.rerender(capsule(data));
+    } else {
+      view.rerender(capsule({ ...data, latestVersion: '3.0.0' }));
+    }
+    expect(isOpen()).toBe('false');
+  },
+);
+
 test('silent auto-download exposes progress, exhausted retry and restart only after transfer starts', async () => {
   mockDownloadPackage.mockClear();
+  mockReducedMotion = false;
   const release = {
     latestVersion: '2.0.0',
     updateAt: 0,
@@ -289,6 +326,7 @@ test('silent auto-download exposes progress, exhausted retry and restart only af
   expect(advance(EAppUpdateStatus.downloadPackage)).toContain(
     ETranslations.update_downloading_package,
   );
+  expect(view.queryByTestId('header-update-notify-exit')).toBeNull();
   expect(
     view.getByTestId('update-test-popover').getAttribute('data-open'),
   ).toBe('false');

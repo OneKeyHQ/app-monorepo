@@ -60,6 +60,7 @@ import {
   hasBlockingUpdateOverlay,
   registerUpdateDetailsHost,
 } from '../../AppUpdate/updateDetailsHost';
+import { presentationIntent } from '../../AppUpdate/updateStrategy';
 import { useDesktopForceUpdateHandoff } from '../../AppUpdate/useDesktopUpdateHandoff';
 import { HEADER_WIDE_MEDIA_KEY } from '../headerLayout';
 
@@ -189,7 +190,14 @@ export function UpdateCapsule({
       enableAutoDownloadAppUpdate === false);
   const reducedMotion = useReducedMotion();
   const wide = useMedia()[HEADER_WIDE_MEDIA_KEY];
-  const [open, setOpen] = useState(false);
+  // Keep details open as one package progresses, never across a replacement.
+  const release = presentationIntent(data);
+  const [openFor, setOpenFor] = useState<string>();
+  const open = openFor === release;
+  const setOpen = useCallback(
+    (next: boolean) => setOpenFor(next ? release : undefined),
+    [release],
+  );
   const [busy, setBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -205,7 +213,7 @@ export function UpdateCapsule({
   const notifyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const previousStatus = useRef(data.status);
+  const previousOffer = useRef<string | undefined>(undefined);
   const keyboardStarting = useRef(false);
   const { downloadPackage, installPackage } = useDownloadPackage();
   const progressScope = useMemo(
@@ -333,23 +341,21 @@ export function UpdateCapsule({
     detailsOnly,
     isVisibleHost,
     open,
+    setOpen,
     showUpdate,
   ]);
 
   useEffect(() => {
-    if (!isRouteFocused) setOpen(false);
-  }, [isRouteFocused]);
+    if (!isRouteFocused || !showUpdate || offer || !open) setOpenFor(undefined);
+  }, [isRouteFocused, showUpdate, offer, open]);
 
+  const visibleOffer = showUpdate && offer && !detailsOnly && !visibleCompleted;
   useEffect(() => {
-    if (
-      previousStatus.current === EAppUpdateStatus.notify &&
-      data.status !== EAppUpdateStatus.notify
-    ) {
+    if (previousOffer.current === release && !offer && showUpdate) {
       setLeavingNotify(true);
       clearTimeout(notifyTimer.current);
       notifyTimer.current = setTimeout(() => setLeavingNotify(false), 100);
       if (keyboardStarting.current) {
-        keyboardStarting.current = false;
         requestAnimationFrame(() => {
           document
             .getElementById(anchorId)
@@ -360,8 +366,9 @@ export function UpdateCapsule({
         });
       }
     }
-    previousStatus.current = data.status;
-  }, [anchorId, data.status]);
+    if (!visibleOffer) keyboardStarting.current = false;
+    previousOffer.current = visibleOffer ? release : undefined;
+  }, [anchorId, offer, release, showUpdate, visibleOffer]);
 
   const showBusy = useCallback(() => {
     if (detailsOnly) {
@@ -376,7 +383,7 @@ export function UpdateCapsule({
     setBusy(true);
     clearTimeout(busyTimer.current);
     busyTimer.current = setTimeout(() => setBusy(false), 3000);
-  }, [detailsOnly, intl]);
+  }, [detailsOnly, intl, setOpen]);
 
   const withRestartGate = useCallback(
     (proceed: () => Promise<void>) =>
@@ -461,7 +468,7 @@ export function UpdateCapsule({
   const closeAndShowWhatsNew = useCallback(() => {
     setOpen(false);
     onWhatsNew();
-  }, [onWhatsNew]);
+  }, [onWhatsNew, setOpen]);
 
   const showCompletedWhatsNew = useCallback(() => {
     if (completedVersion) consumeDesktopUpdateBanner(completedVersion);

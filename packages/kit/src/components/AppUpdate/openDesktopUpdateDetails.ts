@@ -32,3 +32,11 @@ export function isDesktopUpdateDetailsOpen(): boolean {
 export function isDesktopUpdatePreviewBlocked(): Promise<boolean> {
   return Promise.resolve(true);
 }
+
+export function openUpdatePreviewLink(
+  _formatMessage: IOpenDesktopUpdateDetailsOptions['formatMessage'],
+  preview: () => void,
+): Promise<void> {
+  preview();
+  return Promise.resolve();
+}
