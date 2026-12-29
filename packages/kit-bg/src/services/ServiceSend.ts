@@ -1304,6 +1304,33 @@ class ServiceSend extends ServiceBase {
       : EEarlierBroadcastAttempt.None;
   }
 
+  // The txs of a list that an earlier attempt already put on the network, by
+  // uuid, read from the records on the device at no request. The send only
+  // replays these, so whoever prices or orders something for the txs still
+  // to be sent leaves them out.
+  @backgroundMethod()
+  async getUnsignedTxUuidsOnNetwork({
+    accountId,
+    networkId,
+    unsignedTxs,
+  }: ISendTxBaseParams & { unsignedTxs: IUnsignedTxPro[] }): Promise<string[]> {
+    const attempts = await Promise.all(
+      unsignedTxs.map((unsignedTx) =>
+        this.getEarlierBroadcastAttempt({
+          accountId,
+          networkId,
+          unsignedTx,
+          askChain: false,
+        }),
+      ),
+    );
+    return unsignedTxs.flatMap(({ uuid }, index) =>
+      uuid && attempts[index] === EEarlierBroadcastAttempt.OnNetwork
+        ? [uuid]
+        : [],
+    );
+  }
+
   @backgroundMethod()
   public async abortGasAccountSubmit(submitId: string): Promise<void> {
     this.gasAccountSubmitAborters.get(submitId)?.abort();

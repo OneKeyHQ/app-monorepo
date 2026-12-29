@@ -2,18 +2,25 @@ import BigNumber from 'bignumber.js';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ETronResourceRentalPayType } from '@onekeyhq/shared/types/fee';
 import type { IBatchResourceFee } from '@onekeyhq/shared/types/fee';
 
 import {
   getRevokeFillUpAmount,
+  getRevokeGroupAcceptedRental,
   getRevokeGroupFee,
   getRevokeGroupKey,
   getRevokeGroupShortfall,
+  isRevokeGroupToPrepare,
+  isRevokeOnNetwork,
   orderRevokeGroupRental,
   orderRevokeTxsByGroup,
   prepareRevokeGroup,
+  takeRevokeTxRental,
 } from './bulkRevokeUtils';
+
+import type { IRevokeGroupPlan } from './bulkRevokeUtils';
 
 type IEstimateFeeParams = {
   accountId: string;
@@ -29,6 +36,7 @@ const mockEstimateBatchResourceFee = jest.fn<
   [unknown]
 >();
 const mockPreActionsBeforeSending = jest.fn<Promise<unknown>, [unknown]>();
+const mockGetUuidsOnNetwork = jest.fn<Promise<string[]>, [unknown]>();
 
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -53,6 +61,10 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceSignatureConfirm: {
       preActionsBeforeSending: (params: unknown) =>
         mockPreActionsBeforeSending(params),
+    },
+    serviceSend: {
+      getUnsignedTxUuidsOnNetwork: (params: unknown) =>
+        mockGetUuidsOnNetwork(params),
     },
   },
 }));
@@ -120,6 +132,10 @@ const usdtRental = {
   payTokenBalance: '9',
 };
 
+let stepFailed: jest.SpyInstance;
+afterEach(() => {
+  jest.restoreAllMocks();
+});
 beforeEach(() => {
   jest.clearAllMocks();
   feeNativeByTx = {};
@@ -127,6 +143,10 @@ beforeEach(() => {
   mockEstimateBatchResourceFee.mockRejectedValue(
     new OneKeyLocalError('congested'),
   );
+  mockGetUuidsOnNetwork.mockResolvedValue([]);
+  stepFailed = jest
+    .spyOn(defaultLogger.approval.revoke, 'stepFailed')
+    .mockImplementation(() => ({}) as never);
   mockGetAccountAddressForApi.mockResolvedValue('TOwnerPlaceholder');
   mockEstimateFee.mockImplementation(async ({ encodedTx }) => ({
     common: { nativeSymbol: 'TRX', nativeTokenPrice: 1 },
@@ -223,9 +243,10 @@ const prepare = (
     unsignedTxs: group,
     nativeBalance: '10',
     nonceRequired: false,
-    isRentalEnabled: true,
+    acceptedRental: undefined,
     ...overrides,
   });
+const groupUuids = ['tx-1', 'tx-2', 'tx-3'];
 
 describe('getRevokeGroupFee', () => {
   it('is what the revokes burn when no rental is on offer', () => {
@@ -359,37 +380,181 @@ describe('getRevokeGroupShortfall', () => {
   });
 });
 
+describe('getRevokeGroupAcceptedRental', () => {
+  const accepted = (
+    rental?: IBatchResourceFee['rental'],
+    isRentalEnabled = true,
+  ) =>
+    getRevokeGroupAcceptedRental({
+      resourceFee: resourceFeeOf(rental),
+      isRentalEnabled,
+    });
+
+  it('is the rental on offer with what it takes from the native balance', () => {
+    // 5 TRX for the order and 0.2 TRX that still burns.
+    expect(accepted(trxRental)).toEqual({
+      paySymbol: 'TRX',
+      payAmount: '5',
+      nativeCost: '5.2',
+    });
+    // Paid with a token, only what still burns leaves the native balance.
+    expect(accepted(usdtRental)).toEqual({
+      paySymbol: 'USDT',
+      payAmount: '1.5',
+      nativeCost: '0.2',
+    });
+  });
+
+  it('is nothing without an offer, with the offer switched off, or before any estimate', () => {
+    expect(accepted()).toBeUndefined();
+    expect(accepted(trxRental, false)).toBeUndefined();
+    expect(
+      getRevokeGroupAcceptedRental({
+        resourceFee: undefined,
+        isRentalEnabled: true,
+      }),
+    ).toBeUndefined();
+  });
+});
+
+// What the user accepted by pressing start with `trxRental` on the page.
+const acceptedTrxRental = {
+  paySymbol: 'TRX',
+  payAmount: '5',
+  nativeCost: '5.2',
+};
+// What a group that rents is prepared with, before anything is ordered.
+const plannedTrxRental = (txCount = 3) => ({
+  rentalInfo,
+  paidFiat: '1.25',
+  // 0.2 TRX still burns, the same part of it for each revoke.
+  txFeeNative: new BigNumber('0.2').div(txCount).toFixed(),
+  txFeeFiat: new BigNumber('0.2').div(txCount).times(0.25).toFixed(),
+});
+
 describe("prepareRevokeGroup: a group that shares its account's resources", () => {
-  it('lets a group through with what it takes as a whole', async () => {
+  it('lets a group through with the rental it was started with, and orders nothing yet', async () => {
     const resourceFee = resourceFeeOf(trxRental);
     mockEstimateBatchResourceFee.mockResolvedValue(resourceFee);
 
-    await expect(prepare()).resolves.toEqual({ isReady: true, resourceFee });
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental }),
+    ).resolves.toEqual({
+      isReady: true,
+      plan: {
+        resourceFee,
+        pendingUuids: groupUuids,
+        rental: plannedTrxRental(),
+      },
+    });
     expect(mockEstimateBatchResourceFee).toHaveBeenCalledWith({
       accountId: TRON_ACCOUNT,
       networkId: TRON,
       unsignedTxs: group,
     });
-    // No revoke is estimated on its own.
+    // No revoke is estimated on its own, and the order waits for a revoke
+    // that goes ahead.
     expect(mockEstimateFee).not.toHaveBeenCalled();
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+  });
+
+  it('takes a rental that got cheaper since', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(
+      resourceFeeOf({ ...trxRental, payAmount: '4.5', feeAfterRental: '0' }),
+    );
+
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental }),
+    ).resolves.toMatchObject({
+      isReady: true,
+      plan: { rental: { paidFiat: '1.125', txFeeNative: '0' } },
+    });
+  });
+
+  it.each([
+    ['costs more', { ...trxRental, payAmount: '5.5' }],
+    ['is paid with another token', usdtRental],
+    ['leaves more to burn', { ...trxRental, feeAfterRental: '0.9' }],
+  ])(
+    'stops a group whose rental %s than what the user accepted',
+    async (_, rental) => {
+      const resourceFee = resourceFeeOf(rental);
+      mockEstimateBatchResourceFee.mockResolvedValue(resourceFee);
+
+      // The balance could pay for it: the terms are what stops the group,
+      // and what is on offer now is handed back to be shown.
+      await expect(
+        prepare({ acceptedRental: acceptedTrxRental, nativeBalance: '100' }),
+      ).resolves.toEqual({ isReady: false, isQuoteChanged: true, resourceFee });
+    },
+  );
+
+  it('stops a group started with a rental when it cannot be estimated as a whole', async () => {
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental, nativeBalance: '100' }),
+    ).resolves.toEqual({
+      isReady: false,
+      isQuoteChanged: true,
+      resourceFee: undefined,
+    });
+    // It does not fall back to revokes that burn for themselves.
+    expect(mockEstimateFee).not.toHaveBeenCalled();
+  });
+
+  it('stops a group started with a rental when none is on offer and the burn would cost more', async () => {
+    // 10 TRX to burn against the 5.2 TRX the rental was to take.
+    const resourceFee = resourceFeeOf();
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFee);
+
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental, nativeBalance: '100' }),
+    ).resolves.toEqual({ isReady: false, isQuoteChanged: true, resourceFee });
+  });
+
+  it('goes on without a rental when none is needed any more', async () => {
+    // Free energy arrived meanwhile: 0.3 TRX burns, under the 5.2 TRX the
+    // rental was to take.
+    const resourceFee = { ...resourceFeeOf(), selfPaidFee: '0.3' };
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFee);
+
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental }),
+    ).resolves.toEqual({
+      isReady: true,
+      plan: { resourceFee, pendingUuids: groupUuids, rental: undefined },
+    });
+  });
+
+  it('plans no rental for a group started without one, whatever is on offer now', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+
+    // The offer is not shown as taken either.
+    await expect(prepare()).resolves.toEqual({
+      isReady: true,
+      plan: {
+        resourceFee: resourceFeeOf(),
+        pendingUuids: groupUuids,
+        rental: undefined,
+      },
+    });
   });
 
   it('holds a group back that cannot pay for its rental', async () => {
     mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
 
-    await expect(prepare({ nativeBalance: '5' })).resolves.toEqual({
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental, nativeBalance: '5' }),
+    ).resolves.toEqual({
       isReady: false,
       fillUpAmount: '0.55',
       nativeSymbol: 'TRX',
     });
   });
 
-  it('holds a group back that cannot burn for itself with the rental switched off', async () => {
+  it('holds a group started without a rental back when it cannot burn for itself', async () => {
     mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
 
-    await expect(
-      prepare({ nativeBalance: '6', isRentalEnabled: false }),
-    ).resolves.toEqual({
+    await expect(prepare({ nativeBalance: '6' })).resolves.toEqual({
       isReady: false,
       fillUpAmount: '4',
       nativeSymbol: 'TRX',
@@ -401,7 +566,15 @@ describe("prepareRevokeGroup: a group that shares its account's resources", () =
       resourceFeeOf({ ...usdtRental, payTokenBalance: '1' }),
     );
 
-    await expect(prepare()).resolves.toEqual({
+    await expect(
+      prepare({
+        acceptedRental: {
+          paySymbol: 'USDT',
+          payAmount: '1.5',
+          nativeCost: '0.2',
+        },
+      }),
+    ).resolves.toEqual({
       isReady: false,
       fillUpAmount: '0.5',
       nativeSymbol: 'USDT',
@@ -409,27 +582,58 @@ describe("prepareRevokeGroup: a group that shares its account's resources", () =
   });
 
   it('estimates a single revoke as a whole too', async () => {
-    const resourceFee = resourceFeeOf(trxRental);
+    const resourceFee = resourceFeeOf();
     mockEstimateBatchResourceFee.mockResolvedValue(resourceFee);
 
     await expect(prepare({ unsignedTxs: [group[0]] })).resolves.toEqual({
       isReady: true,
-      resourceFee,
+      plan: { resourceFee, pendingUuids: ['tx-1'] },
     });
   });
 
-  it('lets a group through when its balance is not known', async () => {
-    const resourceFee = resourceFeeOf();
+  it('leaves out the revokes an earlier attempt already put on the network', async () => {
+    mockGetUuidsOnNetwork.mockResolvedValue(['tx-1']);
+    const resourceFee = resourceFeeOf(trxRental);
     mockEstimateBatchResourceFee.mockResolvedValue(resourceFee);
 
-    await expect(prepare({ nativeBalance: undefined })).resolves.toEqual({
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental }),
+    ).resolves.toEqual({
       isReady: true,
-      resourceFee,
+      plan: {
+        resourceFee,
+        pendingUuids: ['tx-2', 'tx-3'],
+        // What still burns is shared by the two revokes that are sent.
+        rental: plannedTrxRental(2),
+      },
+    });
+    // Asked of the records on the device, for the whole group.
+    expect(mockGetUuidsOnNetwork).toHaveBeenCalledWith({
+      accountId: TRON_ACCOUNT,
+      networkId: TRON,
+      unsignedTxs: group,
+    });
+    // Only the two that are still to be sent are priced.
+    expect(mockEstimateBatchResourceFee).toHaveBeenCalledWith({
+      accountId: TRON_ACCOUNT,
+      networkId: TRON,
+      unsignedTxs: [group[1], group[2]],
     });
   });
 
-  it('checks revoke by revoke when the network has nothing to say of the whole', async () => {
-    mockEstimateBatchResourceFee.mockResolvedValue(undefined);
+  it('estimates nothing when every revoke is already on the network', async () => {
+    mockGetUuidsOnNetwork.mockResolvedValue(groupUuids);
+
+    // Also for a group that was started with a rental: there is nothing
+    // left to rent for.
+    await expect(
+      prepare({ acceptedRental: acceptedTrxRental }),
+    ).resolves.toEqual({ isReady: true, plan: { pendingUuids: [] } });
+    expect(mockEstimateBatchResourceFee).not.toHaveBeenCalled();
+    expect(mockEstimateFee).not.toHaveBeenCalled();
+  });
+
+  it('checks revoke by revoke when a group without a rental cannot be estimated as a whole', async () => {
     feeNativeByTx = { 'tx-1': '4', 'tx-2': '4', 'tx-3': '4.5' };
 
     await expect(prepare()).resolves.toEqual({
@@ -437,16 +641,122 @@ describe("prepareRevokeGroup: a group that shares its account's resources", () =
       fillUpAmount: '2.5',
       nativeSymbol: 'TRX',
     });
+    // Which step failed is kept for diagnosis, with the error itself.
+    expect(stepFailed).toHaveBeenCalledWith({
+      step: 'groupEstimate',
+      networkId: TRON,
+      error: expect.objectContaining({ message: 'congested' }),
+    });
+  });
+
+  it('sums up only the revokes still to be sent when it checks revoke by revoke', async () => {
+    mockGetUuidsOnNetwork.mockResolvedValue(['tx-3']);
+    feeNativeByTx = { 'tx-1': '4', 'tx-2': '4', 'tx-3': '4.5' };
+
+    await expect(prepare()).resolves.toEqual({
+      isReady: true,
+      plan: { pendingUuids: ['tx-1', 'tx-2'] },
+    });
+    expect(mockEstimateFee).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('isRevokeGroupToPrepare', () => {
+  const toPrepare = (plan: IRevokeGroupPlan | undefined, uuid: string) =>
+    isRevokeGroupToPrepare({ plan, uuid });
+  const rental = plannedTrxRental();
+
+  it('prepares a group that was not prepared yet, and then leaves it alone', () => {
+    expect(toPrepare(undefined, 'tx-1')).toBe(true);
+    expect(toPrepare({}, 'tx-1')).toBe(false);
+    expect(toPrepare({ pendingUuids: groupUuids }, 'tx-2')).toBe(false);
+  });
+
+  it('keeps a rental that waits for the revoke it was planned for first', () => {
+    expect(toPrepare({ pendingUuids: groupUuids, rental }, 'tx-1')).toBe(false);
+  });
+
+  it('prepares again when that revoke was passed without an order', () => {
+    // tx-1 was skipped: a quote that still counts it would be paid for
+    // nothing.
+    expect(toPrepare({ pendingUuids: groupUuids, rental }, 'tx-2')).toBe(true);
+  });
+
+  it('leaves a planned rental alone at a revoke it is not for', () => {
+    expect(toPrepare({ pendingUuids: ['tx-2', 'tx-3'], rental }, 'tx-1')).toBe(
+      false,
+    );
+  });
+
+  it('leaves a rental alone once it is ordered', () => {
+    expect(
+      toPrepare(
+        { pendingUuids: groupUuids, rental: { ...rental, validUntil: 5 } },
+        'tx-2',
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('takeRevokeTxRental', () => {
+  const planWith = (validUntil?: number): IRevokeGroupPlan => ({
+    pendingUuids: ['tx-2', 'tx-3'],
+    rental: { ...plannedTrxRental(2), validUntil },
+  });
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  });
+
+  it('is the rental of the group for the revokes it was planned for', () => {
+    const plan = planWith(1_000_001);
+
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-2' })).toBe(plan.rental);
+    // One that is only replayed takes nothing of it.
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-1' })).toBeUndefined();
+    expect(isRevokeOnNetwork({ plan, uuid: 'tx-1' })).toBe(true);
+    expect(isRevokeOnNetwork({ plan, uuid: 'tx-2' })).toBe(false);
+  });
+
+  it('is the planned rental before it is ordered', () => {
+    const plan = planWith();
+
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-2' })).toBe(plan.rental);
+  });
+
+  it('drops a rental that has run out, and says so once', () => {
+    const plan = planWith(1_000_000);
+
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-2' })).toBe('expired');
+    expect(plan.rental).toBeUndefined();
+    // From then on the revokes pay for themselves.
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-2' })).toBeUndefined();
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-3' })).toBeUndefined();
+  });
+
+  it('is nothing for a group without a plan or a rental', () => {
+    expect(
+      takeRevokeTxRental({ plan: undefined, uuid: 'tx-1' }),
+    ).toBeUndefined();
+    expect(takeRevokeTxRental({ plan: {}, uuid: 'tx-1' })).toBeUndefined();
+    // On a network without shared resources no revoke is told apart.
+    expect(isRevokeOnNetwork({ plan: {}, uuid: 'tx-1' })).toBe(false);
+    expect(isRevokeOnNetwork({ plan: undefined, uuid: 'tx-1' })).toBe(false);
   });
 });
 
 describe('orderRevokeGroupRental', () => {
-  const order = (resourceFee: IBatchResourceFee) =>
+  const planOf = (pendingUuids = groupUuids): IRevokeGroupPlan => ({
+    pendingUuids,
+    rental: plannedTrxRental(pendingUuids.length),
+  });
+  const order = (plan: IRevokeGroupPlan, uuid = 'tx-1') =>
     orderRevokeGroupRental({
       accountId: TRON_ACCOUNT,
       networkId: TRON,
-      unsignedTxs: group,
-      resourceFee,
+      unsignedTxs: [tx('evm-1', EVM_ACCOUNT, ETH), ...group],
+      plan,
+      uuid,
     });
 
   beforeEach(() => {
@@ -455,74 +765,100 @@ describe('orderRevokeGroupRental', () => {
       preSendTx: { txid: 'payment', orderId: 'order-1' },
     });
   });
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
 
-  it('orders once for all the revokes of the group', async () => {
-    await expect(order(resourceFeeOf(trxRental))).resolves.toEqual({
-      rentalInfo,
-      paidFiat: '1.25',
-      // 0.2 TRX still burns, a third of it for each revoke.
-      txFeeNative: new BigNumber('0.2').div(3).toFixed(),
-      txFeeFiat: new BigNumber('0.2').div(3).times(0.25).toFixed(),
-      // Nine of the ten minutes that were rented.
-      validUntil: 1_000_000 + 9 * 60 * 1000,
-    });
-    expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
+  it('orders once for all the revokes of the group, and says what it cost', async () => {
+    const plan = planOf();
+
+    await expect(order(plan)).resolves.toBe('1.25');
+    // Nine of the ten minutes that were rented.
+    expect(plan.rental?.validUntil).toBe(1_000_000 + 9 * 60 * 1000);
     expect(mockPreActionsBeforeSending).toHaveBeenCalledWith({
       accountId: TRON_ACCOUNT,
       networkId: TRON,
       unsignedTxs: group,
       tronResourceRentalInfo: rentalInfo,
     });
+
+    // The next revoke of the group finds it ordered.
+    await expect(order(plan, 'tx-2')).resolves.toBeUndefined();
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
   });
 
-  it("counts an order paid with a token at that token's worth", async () => {
-    await expect(order(resourceFeeOf(usdtRental))).resolves.toMatchObject({
-      paidFiat: '1.5',
-    });
-  });
+  it('orders for the revokes still to be sent only', async () => {
+    const plan = planOf(['tx-2', 'tx-3']);
 
-  it('does not count on resources that were rented for a minute or less', async () => {
-    const rental = await order(
-      resourceFeeOf({
-        ...trxRental,
-        rentalInfo: { ...rentalInfo, resourcePrice: { price: 80, minutes: 1 } },
-      }),
+    // tx-1 is only replayed: nothing is ordered at its turn.
+    await expect(order(plan, 'tx-1')).resolves.toBeUndefined();
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+
+    await expect(order(plan, 'tx-2')).resolves.toBe('1.25');
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledWith(
+      expect.objectContaining({ unsignedTxs: [group[1], group[2]] }),
     );
-    expect(rental?.validUntil).toBe(1_000_000);
   });
 
-  it('orders nothing when no rental is on offer', async () => {
-    await expect(order(resourceFeeOf())).resolves.toBeUndefined();
+  // The revoke the order was made for is signed with it: paying for a rental
+  // and then burning for that revoke as well would cost the user twice.
+  it('counts on resources rented for a minute or less for the revoke signed right after the order only', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const plan = planOf();
+    plan.rental = {
+      ...plannedTrxRental(),
+      rentalInfo: { ...rentalInfo, resourcePrice: { price: 80, minutes: 1 } },
+    };
+
+    await order(plan);
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-1' })).toMatchObject({
+      rentalInfo: plan.rental.rentalInfo,
+    });
+
+    now.mockReturnValue(1_000_000 + 30 * 1000);
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-2' })).toBe('expired');
+  });
+
+  it('orders nothing for a group without a rental', async () => {
+    await expect(order({ pendingUuids: groupUuids })).resolves.toBeUndefined();
+    await expect(order({})).resolves.toBeUndefined();
     expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
   });
 
-  it('reports no rental when the revokes are settled by an earlier order', async () => {
+  it('counts on no rental when the revokes are settled by an earlier order', async () => {
     mockPreActionsBeforeSending.mockResolvedValue({
       preActionsOutcome: 'unknown',
     });
-    await expect(order(resourceFeeOf(trxRental))).resolves.toBeUndefined();
+    const plan = planOf();
+
+    // Nothing was paid now, and the revoke is checked again as one that
+    // pays for itself.
+    await expect(order(plan)).resolves.toBeUndefined();
+    expect(takeRevokeTxRental({ plan, uuid: 'tx-1' })).toBe('expired');
+    expect(plan.rental).toBeUndefined();
   });
 
   it('fails when the order cannot be made or paid', async () => {
     mockPreActionsBeforeSending.mockRejectedValue(
       new OneKeyLocalError('Order failed'),
     );
-    await expect(order(resourceFeeOf(trxRental))).rejects.toThrow(
-      'Order failed',
-    );
+    const plan = planOf();
+
+    await expect(order(plan)).rejects.toThrow('Order failed');
+    expect(plan.rental?.validUntil).toBeUndefined();
   });
 });
 
 // The whole group could not be estimated: each revoke is estimated on its
 // own and the sum is checked.
 describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
+  // Nothing is known of the group as a whole, and nothing is shown for it.
+  const readyWithoutEstimate = {
+    isReady: true,
+    plan: { pendingUuids: groupUuids },
+  };
+
   it('lets a group through when the balance covers the fees of all its txs', async () => {
     feeNativeByTx = { 'tx-1': '3', 'tx-2': '3', 'tx-3': '3' };
 
-    await expect(prepare()).resolves.toEqual({ isReady: true });
+    await expect(prepare()).resolves.toEqual(readyWithoutEstimate);
     expect(mockEstimateFee).toHaveBeenCalledTimes(3);
     expect(mockGetAccountAddressForApi).toHaveBeenCalledTimes(1);
     expect(mockGetAccountAddressForApi).toHaveBeenCalledWith({
@@ -541,7 +877,7 @@ describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
   it('lets a group through when the fees take the whole balance', async () => {
     feeNativeByTx = { 'tx-1': '3', 'tx-2': '3', 'tx-3': '4' };
 
-    await expect(prepare()).resolves.toEqual({ isReady: true });
+    await expect(prepare()).resolves.toEqual(readyWithoutEstimate);
   });
 
   it('holds a group back with what the balance is short of for all its txs', async () => {
@@ -582,7 +918,7 @@ describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
       };
     });
 
-    await expect(prepare({ unsignedTxs: many })).resolves.toEqual({
+    await expect(prepare({ unsignedTxs: many })).resolves.toMatchObject({
       isReady: true,
     });
     expect(mockEstimateFee).toHaveBeenCalledTimes(8);
@@ -598,10 +934,13 @@ describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
         networkId: ETH,
         nonceRequired: true,
       }),
-    ).resolves.toEqual({ isReady: true });
+    ).resolves.toEqual({ isReady: true, plan: {} });
     expect(mockEstimateFee).not.toHaveBeenCalled();
     expect(mockEstimateBatchResourceFee).not.toHaveBeenCalled();
     expect(mockGetAccountAddressForApi).not.toHaveBeenCalled();
+    // The records of earlier attempts are only read where a group is priced
+    // as a whole.
+    expect(mockGetUuidsOnNetwork).not.toHaveBeenCalled();
   });
 
   it('leaves a single tx to the check at its own turn', async () => {
@@ -609,6 +948,7 @@ describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
 
     await expect(prepare({ unsignedTxs: [group[0]] })).resolves.toEqual({
       isReady: true,
+      plan: { pendingUuids: ['tx-1'] },
     });
     expect(mockEstimateFee).not.toHaveBeenCalled();
   });
@@ -616,9 +956,9 @@ describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
   it('lets a group through when its balance is not known', async () => {
     feeNativeByTx = { 'tx-1': '40', 'tx-2': '40', 'tx-3': '40' };
 
-    await expect(prepare({ nativeBalance: undefined })).resolves.toEqual({
-      isReady: true,
-    });
+    await expect(prepare({ nativeBalance: undefined })).resolves.toEqual(
+      readyWithoutEstimate,
+    );
     expect(mockEstimateFee).not.toHaveBeenCalled();
   });
 
@@ -626,7 +966,7 @@ describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
     feeNativeByTx = { 'tx-1': '40', 'tx-2': '40', 'tx-3': '40' };
     mockEstimateFee.mockRejectedValueOnce(new OneKeyLocalError('network'));
 
-    await expect(prepare()).resolves.toEqual({ isReady: true });
+    await expect(prepare()).resolves.toEqual(readyWithoutEstimate);
   });
 
   it('lets a group through when the address of the account cannot be read', async () => {
@@ -635,7 +975,10 @@ describe('prepareRevokeGroup: a group estimated revoke by revoke', () => {
       new OneKeyLocalError('no account'),
     );
 
-    await expect(prepare()).resolves.toEqual({ isReady: true });
+    await expect(prepare()).resolves.toEqual(readyWithoutEstimate);
     expect(mockEstimateFee).not.toHaveBeenCalled();
+    expect(stepFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'groupFeeSum', networkId: TRON }),
+    );
   });
 });

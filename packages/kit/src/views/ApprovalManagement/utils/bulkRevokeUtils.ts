@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 import { isNil } from 'lodash';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledSlidingWindow } from '@onekeyhq/shared/src/utils/promiseAllSettledSlidingWindow';
@@ -238,102 +239,230 @@ export function getRevokeGroupShortfall({
   };
 }
 
-// The one rental that was ordered for the revokes of a group.
+// The rental terms a group is run with: what the page showed for it, with
+// its switch on, when the user pressed start or retry.
+export type IRevokeGroupAcceptedRental = {
+  paySymbol: string;
+  payAmount: string;
+  // What leaves the native balance with the rental: its payment when that is
+  // made in the native token, and what still burns.
+  nativeCost: string;
+};
+
+export function getRevokeGroupAcceptedRental({
+  resourceFee,
+  isRentalEnabled,
+}: {
+  resourceFee: IBatchResourceFee | undefined;
+  isRentalEnabled: boolean;
+}): IRevokeGroupAcceptedRental | undefined {
+  const rental =
+    resourceFee && getRevokeGroupRental({ resourceFee, isRentalEnabled });
+  if (!rental) {
+    return undefined;
+  }
+  return {
+    paySymbol: rental.paySymbol,
+    payAmount: rental.payAmount,
+    nativeCost: new BigNumber(rental.feeAfterRental)
+      .plus(
+        rental.paySymbol === resourceFee.nativeSymbol ? rental.payAmount : 0,
+      )
+      .toFixed(),
+  };
+}
+
+// Whether a group that was started with a rental goes on with what its fresh
+// estimate says. A rental is ordered on the accepted terms or better. With
+// none on offer any more, the revokes may burn on their own no more than the
+// rental was to take from the balance.
+function isWithinAcceptedRental({
+  resourceFee,
+  accepted,
+}: {
+  resourceFee: IBatchResourceFee;
+  accepted: IRevokeGroupAcceptedRental;
+}) {
+  const fresh = getRevokeGroupAcceptedRental({
+    resourceFee,
+    isRentalEnabled: true,
+  });
+  if (!fresh) {
+    return new BigNumber(resourceFee.selfPaidFee).lte(accepted.nativeCost);
+  }
+  return (
+    fresh.paySymbol === accepted.paySymbol &&
+    new BigNumber(fresh.payAmount).lte(accepted.payAmount) &&
+    new BigNumber(fresh.nativeCost).lte(accepted.nativeCost)
+  );
+}
+
+// The one rental for the revokes of a group.
 export type IRevokeGroupRental = {
   // Goes with every revoke it pays for.
   rentalInfo: ITronResourceRentalInfo;
-  // What the order cost.
+  // What the order costs.
   paidFiat: string;
   // Each revoke's part of what still burns with the rented resources.
   txFeeNative: string;
   txFeeFiat: string;
-  // The rented resources are counted on until then. A revoke that is signed
-  // later pays for itself again.
-  validUntil: number;
+  // Set once the rental is ordered and paid. The rented resources are
+  // counted on until then: a revoke that is signed later pays for itself.
+  validUntil?: number;
 };
 
-// Orders and pays, once, the resources the revokes of a group take together,
-// before the first of them is signed. Throws when the order can't be made or
-// paid: none of the group is signed then. Nothing when no order was needed.
+// What a run holds of a group from its preparation on.
+export type IRevokeGroupPlan = {
+  // What the group takes together, on a network whose revokes share their
+  // account's resources.
+  resourceFee?: IBatchResourceFee;
+  // On such a network, the revokes the estimate and the rental are for. One
+  // that an earlier attempt already put on the network is left out: the send
+  // only replays it, and nothing is paid for it again.
+  pendingUuids?: string[];
+  // The rental the group was started with. It is ordered right before the
+  // first of its revokes is signed.
+  rental?: IRevokeGroupRental;
+};
+
+// A group is prepared before its first revoke. It is prepared again, for the
+// revokes from this one on, when the rental it planned was not ordered at
+// the revoke it was planned for first: that one was not signed, and a quote
+// that still counts it would be paid for nothing.
+export function isRevokeGroupToPrepare({
+  plan,
+  uuid,
+}: {
+  plan: IRevokeGroupPlan | undefined;
+  uuid: string;
+}) {
+  if (!plan) {
+    return true;
+  }
+  const { rental, pendingUuids = [] } = plan;
+  return Boolean(
+    rental &&
+    isNil(rental.validUntil) &&
+    pendingUuids[0] !== uuid &&
+    pendingUuids.includes(uuid),
+  );
+}
+
+// The rental a revoke is signed with while it still counts. One that has run
+// out is dropped from its plan, and `expired` says so once.
+export function takeRevokeTxRental({
+  plan,
+  uuid,
+}: {
+  plan: IRevokeGroupPlan | undefined;
+  uuid: string;
+}): IRevokeGroupRental | 'expired' | undefined {
+  const { rental, pendingUuids = [] } = plan ?? {};
+  if (plan && !isNil(rental?.validUntil) && Date.now() >= rental.validUntil) {
+    plan.rental = undefined;
+    return 'expired';
+  }
+  return pendingUuids.includes(uuid) ? rental : undefined;
+}
+
+// A revoke an earlier attempt already put on the network: the send only
+// replays it, and it takes nothing from the balance again.
+export function isRevokeOnNetwork({
+  plan,
+  uuid,
+}: {
+  plan: IRevokeGroupPlan | undefined;
+  uuid: string;
+}) {
+  return Boolean(plan?.pendingUuids && !plan.pendingUuids.includes(uuid));
+}
+
+// Orders and pays the rental of a group, once, right before the first
+// revoke it is for is signed, and returns what it cost. Throws when the order
+// can't be made or paid: none of the group is signed then. Nothing when
+// there was nothing to order.
 export async function orderRevokeGroupRental({
   accountId,
   networkId,
   unsignedTxs,
-  resourceFee,
+  plan,
+  uuid,
 }: {
   accountId: string;
   networkId: string;
   unsignedTxs: IUnsignedTxPro[];
-  resourceFee: IBatchResourceFee;
-}): Promise<IRevokeGroupRental | undefined> {
-  const { rental } = resourceFee;
-  if (!rental) {
+  plan: IRevokeGroupPlan;
+  // The revoke that is signed next.
+  uuid: string;
+}): Promise<string | undefined> {
+  const { rental, pendingUuids = [] } = plan;
+  if (!rental || !isNil(rental.validUntil) || !pendingUuids.includes(uuid)) {
     return undefined;
   }
   const order =
     await backgroundApiProxy.serviceSignatureConfirm.preActionsBeforeSending({
       accountId,
       networkId,
-      unsignedTxs,
+      unsignedTxs: unsignedTxs.filter((unsignedTx) =>
+        pendingUuids.includes(unsignedTx.uuid ?? ''),
+      ),
       tronResourceRentalInfo: rental.rentalInfo,
     });
-  // Every revoke is settled by an order of an earlier attempt: nothing was
-  // paid now, and each pays for itself at its turn.
-  if (!order?.preSendTx) {
-    return undefined;
-  }
-  const txFeeNative = new BigNumber(rental.feeAfterRental).div(
-    unsignedTxs.length,
-  );
-  return {
-    rentalInfo: rental.rentalInfo,
-    paidFiat: new BigNumber(rental.payAmount).times(rental.payPrice).toFixed(),
-    txFeeNative: txFeeNative.toFixed(),
-    txFeeFiat: txFeeNative.times(resourceFee.nativeTokenPrice ?? 0).toFixed(),
-    validUntil:
-      Date.now() +
-      timerUtils.getTimeDurationMs({
-        // A minute short of what was rented, for the last revoke to land.
-        minute: Math.max(rental.rentalInfo.resourcePrice.minutes - 1, 0),
-      }),
-  };
+  // Without a payment every revoke is settled by an order of an earlier
+  // attempt: the rental counts for nothing from now, and each revoke pays
+  // for itself at its turn.
+  rental.validUntil =
+    Date.now() +
+    (order?.preSendTx
+      ? timerUtils.getTimeDurationMs({
+          // A minute short of what was rented, for the last revoke to land,
+          // and long enough for the revoke that is signed right now.
+          minute: Math.max(rental.rentalInfo.resourcePrice.minutes - 1, 0.5),
+        })
+      : 0);
+  return order?.preSendTx ? rental.paidFiat : undefined;
 }
 
 export type IRevokeGroupPrepareResult =
-  | {
-      isReady: true;
-      // What the group takes together, on a network whose revokes share
-      // their account's resources. The rental on it is ordered next, unless
-      // it is switched off.
-      resourceFee?: IBatchResourceFee;
-    }
+  | { isReady: true; plan: IRevokeGroupPlan }
   | {
       // The balance can't pay for the group: none of it is signed.
       isReady: false;
       fillUpAmount: string;
       nativeSymbol: string | undefined;
+    }
+  | {
+      // The group was started with a rental that is no longer to be had on
+      // those terms: none of it is signed. What is on offer now is shown, so
+      // that another start accepts it.
+      isReady: false;
+      isQuoteChanged: true;
+      resourceFee: IBatchResourceFee | undefined;
     };
 
-// Runs once, before the first revoke of a group is signed, and says whether
-// the group is signed at all. Whatever a group needs before signing, for all
-// of its revokes at once, belongs here.
+// Runs before the first revoke of a group is signed, and says whether the
+// group is signed at all. Whatever a group needs before signing, for all of
+// its revokes at once, belongs here.
 //
 // On a network whose revokes share their account's resources (TRON) the
-// group is estimated as a whole, and its balance has to cover that: the
-// rental on offer when it is switched on, or what all the revokes burn.
+// revokes still to be sent are estimated as a whole. A group started with a
+// rental only goes on within the terms the user accepted, and a group
+// started without one pays for itself whatever is on offer now. The balance
+// has to cover that: the rental, or what all the revokes burn.
 //
-// When that estimate fails, and on a network whose txs carry no nonce, the
-// balance has to cover the fees of the revokes estimated one by one. Shared
-// resources are then counted for each of them and the sum can come out too
-// low; the check of each revoke at its own turn stays the last word. A group
-// on any other network is signed as it always was.
+// When that estimate fails for a group without a rental, and on a network
+// whose txs carry no nonce, the balance has to cover the fees of the revokes
+// estimated one by one. Shared resources are then counted for each of them
+// and the sum can come out too low; the check of each revoke at its own turn
+// stays the last word. A group on any other network is signed as it always
+// was.
 export async function prepareRevokeGroup({
   accountId,
   networkId,
   unsignedTxs,
   nativeBalance,
   nonceRequired,
-  isRentalEnabled,
+  acceptedRental,
 }: {
   accountId: string;
   networkId: string;
@@ -341,16 +470,54 @@ export async function prepareRevokeGroup({
   unsignedTxs: IUnsignedTxPro[];
   nativeBalance: string | undefined;
   nonceRequired: boolean;
-  isRentalEnabled: boolean;
+  acceptedRental: IRevokeGroupAcceptedRental | undefined;
 }): Promise<IRevokeGroupPrepareResult> {
-  if (isRevokeGroupSharingResources({ networkId })) {
-    const resourceFee = await backgroundApiProxy.serviceGas
-      .estimateBatchResourceFee({ accountId, networkId, unsignedTxs })
-      .catch(() => undefined);
+  const isSharingResources = isRevokeGroupSharingResources({ networkId });
+  const sentUuids = isSharingResources
+    ? await backgroundApiProxy.serviceSend.getUnsignedTxUuidsOnNetwork({
+        accountId,
+        networkId,
+        unsignedTxs,
+      })
+    : [];
+  const pendingTxs = unsignedTxs.filter(
+    ({ uuid }) => !sentUuids.includes(uuid ?? ''),
+  );
+  const pendingUuids = isSharingResources
+    ? pendingTxs.map(({ uuid }) => uuid ?? '')
+    : undefined;
+  if (isSharingResources) {
+    const resourceFee = pendingTxs.length
+      ? await backgroundApiProxy.serviceGas
+          .estimateBatchResourceFee({
+            accountId,
+            networkId,
+            unsignedTxs: pendingTxs,
+          })
+          .catch((error: unknown) => {
+            defaultLogger.approval.revoke.stepFailed({
+              step: 'groupEstimate',
+              networkId,
+              error,
+            });
+            return undefined;
+          })
+      : undefined;
+    if (
+      acceptedRental &&
+      pendingTxs.length &&
+      !(
+        resourceFee &&
+        isWithinAcceptedRental({ resourceFee, accepted: acceptedRental })
+      )
+    ) {
+      return { isReady: false, isQuoteChanged: true, resourceFee };
+    }
     if (resourceFee) {
+      const rental = acceptedRental ? resourceFee.rental : undefined;
       const shortfall = getRevokeGroupShortfall({
         resourceFee,
-        isRentalEnabled,
+        isRentalEnabled: Boolean(rental),
         nativeBalance,
       });
       if (shortfall) {
@@ -360,13 +527,34 @@ export async function prepareRevokeGroup({
           nativeSymbol: shortfall.symbol,
         };
       }
-      return { isReady: true, resourceFee };
+      const txFeeNative = new BigNumber(rental?.feeAfterRental ?? 0).div(
+        pendingTxs.length,
+      );
+      return {
+        isReady: true,
+        plan: {
+          // A rental that is not taken is not shown as taken.
+          resourceFee: rental ? resourceFee : { ...resourceFee, rental },
+          pendingUuids,
+          rental: rental && {
+            rentalInfo: rental.rentalInfo,
+            paidFiat: new BigNumber(rental.payAmount)
+              .times(rental.payPrice)
+              .toFixed(),
+            txFeeNative: txFeeNative.toFixed(),
+            txFeeFiat: txFeeNative
+              .times(resourceFee.nativeTokenPrice ?? 0)
+              .toFixed(),
+          },
+        },
+      };
     }
   }
+  const plan: IRevokeGroupPlan = { pendingUuids };
 
   // A single revoke is checked against the balance at its own turn.
-  if (nonceRequired || unsignedTxs.length < 2 || isNil(nativeBalance)) {
-    return { isReady: true };
+  if (nonceRequired || pendingTxs.length < 2 || isNil(nativeBalance)) {
+    return { isReady: true, plan };
   }
 
   try {
@@ -376,7 +564,7 @@ export async function prepareRevokeGroup({
         networkId,
       });
     const fees = await promiseAllSettledSlidingWindow(
-      unsignedTxs.map(
+      pendingTxs.map(
         (unsignedTx) => () =>
           estimateRevokeTxFee({
             accountId,
@@ -399,7 +587,7 @@ export async function prepareRevokeGroup({
     });
 
     if (groupFeeNative.lte(nativeBalance)) {
-      return { isReady: true };
+      return { isReady: true, plan };
     }
     return {
       isReady: false,
@@ -409,9 +597,14 @@ export async function prepareRevokeGroup({
       }),
       nativeSymbol,
     };
-  } catch {
+  } catch (error) {
     // The fees could not be read for the group. Each revoke is still checked
     // against the balance at its own turn.
-    return { isReady: true };
+    defaultLogger.approval.revoke.stepFailed({
+      step: 'groupFeeSum',
+      networkId,
+      error,
+    });
+    return { isReady: true, plan };
   }
 }

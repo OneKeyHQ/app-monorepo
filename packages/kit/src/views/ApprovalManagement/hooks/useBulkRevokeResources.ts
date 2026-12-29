@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { Toast } from '@onekeyhq/components';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -15,9 +16,12 @@ import { useOneKeyAuth } from '../../../components/OneKeyAuth/useOneKeyAuth';
 import { showOneKeyIdLoginFailedToast } from '../../Prime/components/oneKeyIdLoginToastUtils';
 import { TRON_CLAIM_FAILED_MESSAGE } from '../../SignatureConfirm/components/TxFee/TxFeeSubsidyLoginNotice';
 import {
+  getRevokeGroupAcceptedRental,
   getRevokeGroupKey,
   isRevokeGroupSharingResources,
 } from '../utils/bulkRevokeUtils';
+
+import type { IRevokeGroupAcceptedRental } from '../utils/bulkRevokeUtils';
 
 type IResourceGroup = {
   key: string;
@@ -30,8 +34,10 @@ type IResourceGroupState = {
   // The first estimate has answered, with or without a fee.
   isLoaded?: boolean;
   resourceFee?: IBatchResourceFee;
-  // Free energy was delivered: what the group would have burnt without it.
+  // Free energy was delivered: what the group would have burnt without it,
+  // and the revokes that was read for.
   claimedOriginalFee?: string;
+  claimedFor?: string;
   // Free energy is there for the account once its owner signs in.
   isClaimableAfterSignIn?: boolean;
 };
@@ -125,7 +131,14 @@ export function useBulkRevokeResources({
             unsignedTxs: groupTxs,
             estimateAsBatch: true,
           })
-          .catch(() => undefined);
+          .catch((error: unknown) => {
+            defaultLogger.approval.revoke.stepFailed({
+              step: 'groupClaim',
+              networkId,
+              error,
+            });
+            return undefined;
+          });
         claimsRef.current.set(key, claiming);
       }
       const claim = await claiming;
@@ -135,7 +148,14 @@ export function useBulkRevokeResources({
           networkId,
           unsignedTxs: groupTxs,
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          defaultLogger.approval.revoke.stepFailed({
+            step: 'groupEstimateForDisplay',
+            networkId,
+            error,
+          });
+          return undefined;
+        });
       if (isLiveRef.current) {
         setStates((prev) => ({
           ...prev,
@@ -146,6 +166,7 @@ export function useBulkRevokeResources({
             claimedOriginalFee: claim?.isTronResourceAutoClaimed
               ? claim.txOriginalFee?.totalNative
               : undefined,
+            claimedFor: groupTxs.map(({ uuid }) => uuid).join(),
             isClaimableAfterSignIn: Boolean(claim?.tronResourceLoginTxUuid),
           },
         }));
@@ -183,28 +204,54 @@ export function useBulkRevokeResources({
     };
   }, [groups, isNotStarted, loadGroup]);
 
-  // The rental on offer is taken unless it is switched off. The signing loop
-  // reads the switch when a group's turn comes, so it is kept in a ref too.
+  // The rental on offer is taken unless it is switched off.
   const [rentalDisabled, setRentalDisabled] = useState<Record<string, boolean>>(
     {},
   );
-  const rentalDisabledRef = useRef(rentalDisabled);
-  const setRentalEnabled = useCallback((key: string, isEnabled: boolean) => {
-    rentalDisabledRef.current = {
-      ...rentalDisabledRef.current,
-      [key]: !isEnabled,
-    };
-    setRentalDisabled(rentalDisabledRef.current);
-  }, []);
-  const isRentalEnabled = useCallback(
-    (key: string) => !rentalDisabledRef.current[key],
+  const setRentalEnabled = useCallback(
+    (key: string, isEnabled: boolean) =>
+      setRentalDisabled((prev) => ({ ...prev, [key]: !isEnabled })),
+    [],
+  );
+  // What the user accepts by pressing start or retry: for each group the
+  // rental the page shows then, unless it is switched off. The signing loop
+  // asks for it when a group's turn comes, and orders nothing else.
+  const acceptedRentalsRef = useRef<
+    Record<string, IRevokeGroupAcceptedRental | undefined>
+  >({});
+  const acceptRentals = useCallback(() => {
+    acceptedRentalsRef.current = Object.fromEntries(
+      groups.map(({ key }) => [
+        key,
+        getRevokeGroupAcceptedRental({
+          resourceFee: states[key]?.resourceFee,
+          isRentalEnabled: !rentalDisabled[key],
+        }),
+      ]),
+    );
+  }, [groups, states, rentalDisabled]);
+  const getAcceptedRental = useCallback(
+    (key: string) => acceptedRentalsRef.current[key],
     [],
   );
 
-  // What a group was signed with: the estimate read when its turn came.
+  // What a group is signed with: the estimate read when its turn came, for
+  // the revokes still to be sent. Nothing takes a stale estimate off the
+  // page. What free energy saved is only shown next to an estimate for the
+  // revokes it was read for.
   const setResourceFee = useCallback(
-    (key: string, resourceFee: IBatchResourceFee) =>
-      setStates((prev) => ({ ...prev, [key]: { ...prev[key], resourceFee } })),
+    (key: string, resourceFee?: IBatchResourceFee, uuids?: string[]) =>
+      setStates((prev) => ({
+        ...prev,
+        [key]: {
+          ...prev[key],
+          resourceFee,
+          claimedOriginalFee:
+            uuids?.join() === prev[key]?.claimedFor
+              ? prev[key]?.claimedOriginalFee
+              : undefined,
+        },
+      })),
     [],
   );
 
@@ -273,10 +320,13 @@ export function useBulkRevokeResources({
         isRentalEnabled: !rentalDisabled[key],
       }),
     ),
-    // The free energy is still on its way, or the first estimate is: a start
-    // now could rent what is about to be delivered.
-    isLoading: groups.some((group) => !states[group.key]?.isLoaded),
-    isRentalEnabled,
+    // The free energy is still on its way, at first or after a sign-in, or
+    // the first estimate is: a start now could rent what is about to be
+    // delivered.
+    isLoading:
+      isSigningIn || groups.some((group) => !states[group.key]?.isLoaded),
+    acceptRentals,
+    getAcceptedRental,
     setRentalEnabled,
     setResourceFee,
     signIn: isSignInOffered ? signIn : undefined,

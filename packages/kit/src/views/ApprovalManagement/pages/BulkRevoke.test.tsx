@@ -75,6 +75,11 @@ const mockTronNetworkId = 'tron--0x2b6653dc';
 const mockPreActionsBeforeConfirm = jest.fn<Promise<unknown>, [unknown]>();
 const mockEstimateBatchResourceFee = jest.fn<Promise<unknown>, [unknown]>();
 const mockPreActionsBeforeSending = jest.fn<Promise<unknown>, [unknown]>();
+// The revokes an earlier attempt already put on the network, by uuid.
+const mockGetUuidsOnNetwork = jest.fn<Promise<string[]>, [unknown]>();
+const mockStepFailed = jest.fn<void, [unknown]>();
+// The fee safety check of a revoke: true holds the revoke back.
+const mockPreCheckIsFeeInfoOverflow = jest.fn<Promise<boolean>, [unknown]>();
 const mockFetchTokensDetails = jest.fn<Promise<unknown>, [unknown]>();
 const mockLoginOneKeyId = jest.fn<Promise<void>, [unknown]>();
 const mockToastSuccess = jest.fn<void, unknown[]>();
@@ -225,6 +230,9 @@ jest.mock('../components/BulkRevokeResources', () => ({
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     prime: { usage: { bulkRevokeSuccess: jest.fn() } },
+    approval: {
+      revoke: { stepFailed: (params: unknown) => mockStepFailed(params) },
+    },
   },
 }));
 
@@ -279,7 +287,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
         mockEstimateBatchResourceFee(params),
     },
     serviceSend: {
-      preCheckIsFeeInfoOverflow: jest.fn(async () => false),
+      preCheckIsFeeInfoOverflow: (params: unknown) =>
+        mockPreCheckIsFeeInfoOverflow(params),
       getNextNonce: (...args: unknown[]) => mockGetNextNonce(...args),
       updateUnsignedTx: (...args: Parameters<typeof mockUpdateUnsignedTx>) =>
         mockUpdateUnsignedTx(...args),
@@ -287,6 +296,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
         mockBatchSignAndSendTransaction(...args),
       refreshExpiringUnsignedTx: (params: IRefreshTxParams) =>
         mockRefreshExpiringUnsignedTx(params),
+      getUnsignedTxUuidsOnNetwork: (params: unknown) =>
+        mockGetUuidsOnNetwork(params),
     },
   },
 }));
@@ -542,6 +553,8 @@ beforeEach(() => {
   mockPreActionsBeforeSending.mockReset().mockResolvedValue({
     preSendTx: { txid: 'payment', orderId: 'order-1' },
   });
+  mockGetUuidsOnNetwork.mockReset().mockResolvedValue([]);
+  mockPreCheckIsFeeInfoOverflow.mockReset().mockResolvedValue(false);
   mockLoginOneKeyId.mockReset().mockResolvedValue(undefined);
   mockResourcesProps = undefined;
   mockNativeBalances = {};
@@ -1258,6 +1271,82 @@ describe('BulkRevoke: the revokes of one account on one network', () => {
   });
 });
 
+// A TRON tx the balance can't pay for burns what there is and revokes
+// nothing, so none is signed against a balance that is not known.
+describe('BulkRevoke: a balance that cannot be read', () => {
+  const tryAgain = ETranslations.global_connet_error_try_again;
+
+  it.each([
+    ['the read fails', () => Promise.reject(new Error('timeout'))],
+    ['the read has no balance', async () => [{ info: { symbol: 'TRX' } }]],
+  ])(
+    'signs nothing on TRON when %s, also for a single revoke, and reads it again on a retry',
+    async (_, read) => {
+      mockFetchTokensDetails.mockImplementationOnce(read);
+      mockFetchTokensDetails.mockImplementationOnce(read);
+      setFees({ 'tx-1': '4' });
+      signEveryTx();
+      mockRouteParams = {
+        unsignedTxs: [createTronTx('tx-1')],
+        contractMap: {},
+      };
+
+      await startAndWaitUntilFinished();
+
+      expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+      expect(mockEstimateFee).not.toHaveBeenCalled();
+      expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Failed);
+      expect(reasonOf('tx-1')).toBe(tryAgain);
+
+      // Still not there: the revoke stays failed and can be tried again.
+      fireEvent.click(getCancelRetryButton());
+      await waitFor(() =>
+        expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2),
+      );
+      await waitFor(() => expect(reasonOf('tx-1')).toBe(tryAgain));
+      expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+
+      // Read at last.
+      mockNativeBalances = { [TRON]: '20' };
+      fireEvent.click(getCancelRetryButton());
+      await waitFor(() =>
+        expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded),
+      );
+    },
+  );
+
+  it('stops each revoke of a TRON group until the balance is read', async () => {
+    mockFetchTokensDetails.mockRejectedValueOnce(new Error('timeout'));
+    mockNativeBalances = { [TRON]: '20' };
+    signEveryTx();
+    mockRouteParams = {
+      unsignedTxs: [createTronTx('tx-1'), createTronTx('tx-2')],
+      contractMap: {},
+    };
+
+    await startAndWaitUntilFinished();
+
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Failed);
+    expect(reasonOf('tx-1')).toBe(tryAgain);
+    // Read again for the next revoke, which goes ahead.
+    expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
+    expect(signedUnsignedTxs().map(({ uuid }) => uuid)).toEqual(['tx-2']);
+    expect(mockStepFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'nativeBalance', networkId: TRON }),
+    );
+  });
+
+  it('signs an EVM revoke as before', async () => {
+    mockFetchTokensDetails.mockRejectedValue(new Error('timeout'));
+    signEveryTx();
+    mockRouteParams = { unsignedTxs: [createTx('evm-1')], contractMap: {} };
+
+    await startAndWaitUntilFinished();
+
+    expect(statusOf('evm-1')).toBe(ERevokeTxStatus.Succeeded);
+  });
+});
+
 describe('BulkRevoke: the energy of a TRON group', () => {
   const rentalInfo = {
     payType: ETronResourceRentalPayType.Native,
@@ -1294,6 +1383,31 @@ describe('BulkRevoke: the energy of a TRON group', () => {
     );
   const pressRentalSwitch = () =>
     fireEvent.click(screen.getByTestId(`rental-switch-${TRON_ACCOUNT}`));
+  // What the page shows for the group now.
+  const shownGroup = () => mockResourcesProps?.groups[0];
+  const quoteExpired = ETranslations.buy_error_quote_expired__msg;
+  const retryAndWaitUntilFinished = async () => {
+    fireEvent.click(getCancelRetryButton());
+    await waitFor(() =>
+      expect(getConfirmButton().textContent).not.toBe(
+        ETranslations.global_finish,
+      ),
+    );
+    await waitFor(() =>
+      expect(getConfirmButton().textContent).toBe(ETranslations.global_finish),
+    );
+  };
+  // Moves the time the page reads on, as when a run is left waiting.
+  let clock: jest.SpyInstance<number, []> | undefined;
+  const passMinutes = (minutes: number) => {
+    const later = Date.now() + minutes * 60 * 1000;
+    clock?.mockRestore();
+    clock = jest.spyOn(Date, 'now').mockReturnValue(later);
+  };
+  afterEach(() => {
+    clock?.mockRestore();
+    clock = undefined;
+  });
   const topUpMessage = (amount: string) => [
     {
       id: ETranslations.msg__str_is_required_for_network_fees_top_up_str_to_make_tx,
@@ -1365,9 +1479,9 @@ describe('BulkRevoke: the energy of a TRON group', () => {
     mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
     // Covers the rental (5 + 0.3 + 0.35), not what the revokes would burn.
     mockNativeBalances = { [TRON]: '6' };
-    // What each revoke would burn by its own estimate, which may not see the
-    // rented energy yet.
-    setFees({ 'tx-1': '4', 'tx-2': '4', 'tx-3': '4' });
+    // What each revoke would burn by its own estimate, which does not see
+    // the energy that is about to be rented: more than the account holds.
+    setFees({ 'tx-1': '7', 'tx-2': '7', 'tx-3': '7' });
     signEveryTx();
     const unsignedTxs = tronGroup('tx-1', 'tx-2', 'tx-3');
     mockRouteParams = { unsignedTxs, contractMap: {} };
@@ -1575,18 +1689,14 @@ describe('BulkRevoke: the energy of a TRON group', () => {
   });
 
   it('lets the revokes that come after the rented time pay for themselves', async () => {
-    mockEstimateBatchResourceFee.mockResolvedValue(
-      resourceFeeOf({
-        ...trxRental,
-        // Not counted on beyond the first revoke.
-        rentalInfo: { ...rentalInfo, resourcePrice: { price: 80, minutes: 1 } },
-      }),
-    );
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
     mockNativeBalances = { [TRON]: '6' };
     setFees({ 'tx-1': '4', 'tx-2': '2', 'tx-3': '4' });
     mockBatchSignAndSendTransaction.mockImplementation(async (params) => {
-      // What the account is left with once the rental is paid.
+      // What the account is left with once the rental is paid, and the ten
+      // minutes it was rented for are over.
       mockNativeBalances = { [TRON]: '3' };
+      passMinutes(10);
       return signResultOf(
         (params as { unsignedTxs: IUnsignedTxPro[] }).unsignedTxs[0].uuid ?? '',
       );
@@ -1600,13 +1710,91 @@ describe('BulkRevoke: the energy of a TRON group', () => {
 
     // No second order in the run.
     expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
-    expect(rentalsSignedWith()).toEqual([expect.anything(), undefined]);
+    expect(rentalsSignedWith()).toEqual([rentalInfo, undefined]);
     // The balance is read again, and each revoke is checked against its own
     // fee: 3 covers the 2 of the second revoke, the 1 left not the third.
     expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2);
     expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
     expect(statusOf('tx-3')).toBe(ERevokeTxStatus.Failed);
     expect(mockFormatMessage).toHaveBeenCalledWith(...topUpMessage('3'));
+  });
+
+  // The payment of the rental is confirmed on a device, and the run can be
+  // paused meanwhile and left that way.
+  const pauseDuringRentalPaymentFor = async (minutes: number) => {
+    const payment = createDeferred<unknown>();
+    mockPreActionsBeforeSending.mockReturnValueOnce(payment.promise);
+    await renderPage();
+    fireEvent.click(getConfirmButton());
+    await waitFor(() =>
+      expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1),
+    );
+    // Pause.
+    fireEvent.click(getConfirmButton());
+    await act(async () => {
+      payment.resolve({ preSendTx: { txid: 'payment', orderId: 'order-1' } });
+    });
+    await flushAsyncWork();
+    expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+    passMinutes(minutes);
+    // Resume.
+    fireEvent.click(getConfirmButton());
+    await waitFor(
+      () =>
+        expect(getConfirmButton().textContent).toBe(
+          ETranslations.global_finish,
+        ),
+      { timeout: 3000 },
+    );
+  };
+
+  it('does not sign with a rental that ran out while the run was paused after its payment', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockNativeBalances = { [TRON]: '6' };
+    setFees({ 'tx-1': '4' });
+    signEveryTx();
+    mockRouteParams = { unsignedTxs: tronGroup('tx-1'), contractMap: {} };
+    mockFetchTokensDetails
+      .mockResolvedValueOnce([{ balanceParsed: '6', info: { symbol: 'TRX' } }])
+      // What the account is left with once the rental is paid.
+      .mockResolvedValueOnce([{ balanceParsed: '3', info: { symbol: 'TRX' } }]);
+
+    await pauseDuringRentalPaymentFor(10);
+
+    // Checked again as a revoke that burns for itself, against the balance
+    // as it is now: 3 does not cover its 4.
+    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2);
+    expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Failed);
+    expect(mockFormatMessage).toHaveBeenCalledWith(...topUpMessage('1'));
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs a revoke without the rental that ran out when the balance pays for it', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockNativeBalances = { [TRON]: '20' };
+    setFees({ 'tx-1': '4' });
+    signEveryTx();
+    mockRouteParams = { unsignedTxs: tronGroup('tx-1'), contractMap: {} };
+
+    await pauseDuringRentalPaymentFor(10);
+
+    expect(rentalsSignedWith()).toEqual([undefined]);
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded);
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs with the rental after a pause that it outlasts', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockNativeBalances = { [TRON]: '6' };
+    setFees({ 'tx-1': '7' });
+    signEveryTx();
+    mockRouteParams = { unsignedTxs: tronGroup('tx-1'), contractMap: {} };
+
+    await pauseDuringRentalPaymentFor(8);
+
+    expect(rentalsSignedWith()).toEqual([rentalInfo]);
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded);
   });
 
   it('lets each revoke pay for itself when an earlier order already settles them', async () => {
@@ -1659,9 +1847,9 @@ describe('BulkRevoke: the energy of a TRON group', () => {
     expect(screen.getByText('1.325')).toBeTruthy();
   });
 
-  it('shows what the group was signed with once it has started', async () => {
+  it('shows what the group is signed with once it has started, and takes a rental that got cheaper', async () => {
     const onOpening = resourceFeeOf(trxRental);
-    const atItsTurn = resourceFeeOf({ ...trxRental, payAmount: '5.5' });
+    const atItsTurn = resourceFeeOf({ ...trxRental, payAmount: '4.5' });
     mockEstimateBatchResourceFee
       .mockResolvedValueOnce(onOpening)
       .mockResolvedValueOnce(atItsTurn);
@@ -1691,8 +1879,327 @@ describe('BulkRevoke: the energy of a TRON group', () => {
       isEditable: false,
       groups: [{ resourceFee: atItsTurn }],
     });
-    // 5.5 TRX for the order and the 0.3 TRX that still burns.
-    expect(screen.getByText('1.45')).toBeTruthy();
+    // 4.5 TRX for the order and the 0.3 TRX that still burns.
+    expect(screen.getByText('1.2')).toBeTruthy();
+  });
+
+  // The quote is read again when the turn of the group comes, which can be
+  // minutes after the start in a long run.
+  it.each([
+    ['costs more', { ...trxRental, payAmount: '5.5' }],
+    [
+      'is paid with another token',
+      { ...trxRental, paySymbol: 'USDT', payAmount: '1.5', payPrice: '1' },
+    ],
+  ])(
+    'orders and signs nothing when the rental %s than at the start, and a retry accepts what is shown then',
+    async (_, rental) => {
+      const atItsTurn = resourceFeeOf(rental);
+      mockEstimateBatchResourceFee
+        .mockResolvedValueOnce(resourceFeeOf(trxRental))
+        .mockResolvedValue(atItsTurn);
+      mockNativeBalances = { [TRON]: '20' };
+      signEveryTx();
+      mockRouteParams = {
+        unsignedTxs: tronGroup('tx-1', 'tx-2'),
+        contractMap: {},
+      };
+
+      await startAndWaitUntilFinished();
+
+      expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+      expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+      expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Failed);
+      expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Skipped);
+      expect(reasonOf('tx-1')).toBe(quoteExpired);
+      expect(reasonOf('tx-2')).toBe(quoteExpired);
+      // What is on offer now is on the page for the user to accept.
+      expect(shownGroup()).toMatchObject({
+        resourceFee: atItsTurn,
+        isRentalEnabled: true,
+      });
+
+      await retryAndWaitUntilFinished();
+
+      expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
+      expect(mockPreActionsBeforeSending).toHaveBeenCalledWith(
+        expect.objectContaining({ tronResourceRentalInfo: rentalInfo }),
+      );
+      expect(rentalsSignedWith()).toEqual([rentalInfo, rentalInfo]);
+      expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded);
+      expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
+    },
+  );
+
+  it('orders nothing for a group that was shown no rental at the start, though one is on offer at its turn', async () => {
+    mockEstimateBatchResourceFee
+      .mockResolvedValueOnce(resourceFeeOf())
+      .mockResolvedValue(resourceFeeOf(trxRental));
+    mockNativeBalances = { [TRON]: '20' };
+    signEveryTx();
+    mockRouteParams = {
+      unsignedTxs: tronGroup('tx-1', 'tx-2'),
+      contractMap: {},
+    };
+
+    await startAndWaitUntilFinished();
+
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+    expect(rentalsSignedWith()).toEqual([undefined, undefined]);
+    expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
+    // The offer is not shown as taken: the page says what the revokes burn.
+    expect(shownGroup()?.resourceFee).toEqual(resourceFeeOf());
+  });
+
+  it('stops a group started with a rental when it cannot be estimated at its turn, and keeps the offer for a retry', async () => {
+    const onOpening = resourceFeeOf(trxRental);
+    mockEstimateBatchResourceFee
+      .mockResolvedValueOnce(onOpening)
+      .mockRejectedValueOnce(new Error('congested'))
+      .mockResolvedValue(onOpening);
+    mockNativeBalances = { [TRON]: '20' };
+    setFees({ 'tx-1': '4', 'tx-2': '4' });
+    signEveryTx();
+    mockRouteParams = {
+      unsignedTxs: tronGroup('tx-1', 'tx-2'),
+      contractMap: {},
+    };
+
+    await startAndWaitUntilFinished();
+
+    // It does not go on with revokes that burn for themselves, which would
+    // cost more than the rental the user accepted.
+    expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+    expect(mockEstimateFee).not.toHaveBeenCalled();
+    expect(reasonOf('tx-1')).toBe(quoteExpired);
+    expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Skipped);
+    expect(shownGroup()?.resourceFee).toEqual(onOpening);
+
+    await retryAndWaitUntilFinished();
+
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
+    expect(rentalsSignedWith()).toEqual([rentalInfo, rentalInfo]);
+  });
+
+  it('stops a group started with a rental when none is on offer at its turn and the burn would cost more', async () => {
+    const atItsTurn = resourceFeeOf();
+    mockEstimateBatchResourceFee
+      .mockResolvedValueOnce(resourceFeeOf(trxRental))
+      .mockResolvedValue(atItsTurn);
+    mockNativeBalances = { [TRON]: '20' };
+    signEveryTx();
+    mockRouteParams = { unsignedTxs: tronGroup('tx-1'), contractMap: {} };
+
+    await startAndWaitUntilFinished();
+
+    // 10 TRX to burn against the 5.3 TRX the rental was to take.
+    expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+    expect(reasonOf('tx-1')).toBe(quoteExpired);
+    expect(shownGroup()?.resourceFee).toEqual(atItsTurn);
+
+    // The page now shows the burn, and a retry goes on with that.
+    await retryAndWaitUntilFinished();
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+    expect(rentalsSignedWith()).toEqual([undefined]);
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded);
+  });
+
+  it('takes the stale estimate of a group without a rental off the page when it goes on revoke by revoke', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValueOnce(resourceFeeOf());
+    mockNativeBalances = { [TRON]: '20' };
+    setFees({ 'tx-1': '4', 'tx-2': '4' });
+    signEveryTx();
+    mockRouteParams = {
+      unsignedTxs: tronGroup('tx-1', 'tx-2'),
+      contractMap: {},
+    };
+
+    await renderPage();
+    expect(shownGroup()?.resourceFee).toEqual(resourceFeeOf());
+    fireEvent.click(getConfirmButton());
+    await waitFor(() =>
+      expect(getConfirmButton().textContent).toBe(ETranslations.global_finish),
+    );
+
+    expect(shownGroup()?.resourceFee).toBeUndefined();
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded);
+    expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
+    expect(mockStepFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'groupEstimate', networkId: TRON }),
+    );
+  });
+
+  // In a mixed run a TRON group can be a single revoke: a rental paid before
+  // that revoke is known to go ahead would be paid for nothing.
+  it('pays for no rental when the only revoke of its group is held back by the fee check', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockPreCheckIsFeeInfoOverflow.mockResolvedValue(true);
+    mockNativeBalances = { [TRON]: '20', [ETH]: '20' };
+    signEveryTx();
+    mockRouteParams = {
+      unsignedTxs: [createTx('evm-1'), createTronTx('tx-1')],
+      contractMap: {},
+    };
+
+    await startAndWaitUntilFinished();
+
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Skipped);
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+    expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rents for the revokes that go ahead only, once the first of them has passed its checks', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockPreCheckIsFeeInfoOverflow.mockResolvedValueOnce(true);
+    mockNativeBalances = { [TRON]: '6' };
+    signEveryTx();
+    const [first, second, third] = tronGroup('tx-1', 'tx-2', 'tx-3');
+    mockRouteParams = {
+      unsignedTxs: [first, second, third],
+      contractMap: {},
+    };
+
+    await startAndWaitUntilFinished();
+
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Skipped);
+    // The group is priced again without the revoke that was held back: on
+    // opening, at the first revoke and at the second.
+    expect(mockEstimateBatchResourceFee).toHaveBeenCalledTimes(3);
+    expect(mockEstimateBatchResourceFee).toHaveBeenLastCalledWith(
+      expect.objectContaining({ unsignedTxs: [second, third] }),
+    );
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledWith(
+      expect.objectContaining({ unsignedTxs: [second, third] }),
+    );
+    expect(rentalsSignedWith()).toEqual([rentalInfo, rentalInfo]);
+    // The order comes after the fee check of the revoke it is first for.
+    expect(
+      mockPreCheckIsFeeInfoOverflow.mock.invocationCallOrder[1],
+    ).toBeLessThan(mockPreActionsBeforeSending.mock.invocationCallOrder[0]);
+  });
+
+  // A revoke can reach the network and still fail on the page, at the
+  // response or when it is put into the history. A retry lists it again and
+  // the send only replays it.
+  it('leaves a revoke that is already on the network out of the quote and the order, and still replays it', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockGetUuidsOnNetwork.mockResolvedValue(['tx-1']);
+    mockNativeBalances = { [TRON]: '6' };
+    // Its own estimate does not hold it back: it pays nothing again.
+    setFees({ 'tx-1': '50', 'tx-2': '7' });
+    signEveryTx();
+    const [first, second] = tronGroup('tx-1', 'tx-2');
+    mockRouteParams = { unsignedTxs: [first, second], contractMap: {} };
+
+    await startAndWaitUntilFinished();
+
+    expect(mockEstimateBatchResourceFee).toHaveBeenLastCalledWith(
+      expect.objectContaining({ unsignedTxs: [second] }),
+    );
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledTimes(1);
+    expect(mockPreActionsBeforeSending).toHaveBeenCalledWith(
+      expect.objectContaining({ unsignedTxs: [second] }),
+    );
+    expect(signedUnsignedTxs().map(({ uuid }) => uuid)).toEqual([
+      'tx-1',
+      'tx-2',
+    ]);
+    expect(rentalsSignedWith()).toEqual([undefined, rentalInfo]);
+    // The rental is paid when the revoke it is for goes ahead, not before
+    // the one that is only replayed.
+    expect(
+      mockBatchSignAndSendTransaction.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockPreActionsBeforeSending.mock.invocationCallOrder[0]);
+    expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded);
+    expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
+  });
+
+  it('prices and orders nothing when every revoke of the group is already on the network', async () => {
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockGetUuidsOnNetwork.mockResolvedValue(['tx-1', 'tx-2']);
+    mockNativeBalances = { [TRON]: '6' };
+    signEveryTx();
+    mockRouteParams = {
+      unsignedTxs: tronGroup('tx-1', 'tx-2'),
+      contractMap: {},
+    };
+
+    await startAndWaitUntilFinished();
+
+    // On opening only.
+    expect(mockEstimateBatchResourceFee).toHaveBeenCalledTimes(1);
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+    expect(rentalsSignedWith()).toEqual([undefined, undefined]);
+    expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
+  });
+
+  it('stops showing what free energy saved once the group is priced for fewer revokes', async () => {
+    mockPreActionsBeforeConfirm.mockResolvedValue({
+      isTronResourceAutoClaimed: true,
+      txOriginalFee: { totalNative: '13.5', totalFiat: '3.375' },
+    });
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf());
+    mockNativeBalances = { [TRON]: '20' };
+    mockBatchSignAndSendTransaction
+      .mockResolvedValueOnce(signResultOf('tx-1'))
+      .mockRejectedValueOnce(cancelledError)
+      .mockResolvedValueOnce(signResultOf('tx-2'));
+    mockRouteParams = {
+      unsignedTxs: tronGroup('tx-1', 'tx-2'),
+      contractMap: {},
+    };
+
+    await startAndWaitUntilFinished();
+    // Priced at its turn for the revokes the claim was made for.
+    expect(shownGroup()?.claimedOriginalFee).toBe('13.5');
+
+    await retryAndWaitUntilFinished();
+
+    // The fee of the one revoke left is not set against what both would
+    // have burnt, and nothing is claimed again.
+    expect(shownGroup()?.claimedOriginalFee).toBeUndefined();
+    expect(mockPreActionsBeforeConfirm).toHaveBeenCalledTimes(1);
+    expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
+  });
+
+  it('holds the start back while the claim after a sign-in is on its way', async () => {
+    const claim = createDeferred<unknown>();
+    mockPreActionsBeforeConfirm
+      .mockResolvedValueOnce({ tronResourceLoginTxUuid: 'tx-1' })
+      .mockReturnValueOnce(claim.promise);
+    mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf(trxRental));
+    mockNativeBalances = { [TRON]: '20' };
+    signEveryTx();
+    mockRouteParams = { unsignedTxs: tronGroup('tx-1'), contractMap: {} };
+
+    await renderPage();
+    fireEvent.click(screen.getByTestId('resources-sign-in'));
+    await waitFor(() =>
+      expect(mockPreActionsBeforeConfirm).toHaveBeenCalledTimes(2),
+    );
+
+    // A start now would rent the energy that is being delivered.
+    fireEvent.click(getConfirmButton());
+    await flushAsyncWork();
+    expect(mockStartUsage).not.toHaveBeenCalled();
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
+
+    // Delivered: the revoke needs no rental any more.
+    mockEstimateBatchResourceFee.mockResolvedValue({
+      ...resourceFeeOf(),
+      selfPaidFee: '0.3',
+    });
+    await act(async () => {
+      claim.resolve({ isTronResourceAutoClaimed: true });
+    });
+    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
+    fireEvent.click(getConfirmButton());
+    await waitFor(() =>
+      expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Succeeded),
+    );
+    expect(mockPreActionsBeforeSending).not.toHaveBeenCalled();
   });
 
   it('offers a guest the sign-in for free energy, and claims again after it', async () => {

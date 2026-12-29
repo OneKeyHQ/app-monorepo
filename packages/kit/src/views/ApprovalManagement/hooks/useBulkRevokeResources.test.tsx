@@ -8,6 +8,7 @@ as a group, and how its estimate is kept fresh until the signing starts.
 */
 import { act, renderHook } from '@testing-library/react';
 
+import { Toast } from '@onekeyhq/components';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -15,6 +16,8 @@ import { useBulkRevokeResources } from './useBulkRevokeResources';
 
 const mockPreActionsBeforeConfirm = jest.fn<Promise<unknown>, [unknown]>();
 const mockEstimateBatchResourceFee = jest.fn<Promise<unknown>, [unknown]>();
+const mockLoginOneKeyId = jest.fn<Promise<unknown>, [unknown]>();
+const mockStepFailed = jest.fn<void, [unknown]>();
 let mockIsLoggedIn = false;
 
 jest.mock('react-intl', () => {
@@ -24,8 +27,16 @@ jest.mock('react-intl', () => {
 jest.mock('@onekeyhq/components', () => ({
   Toast: { success: jest.fn(), error: jest.fn() },
 }));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    approval: {
+      revoke: { stepFailed: (params: unknown) => mockStepFailed(params) },
+    },
+  },
+}));
 jest.mock('../../../components/OneKeyAuth/useOneKeyAuth', () => {
-  const loginOneKeyId = jest.fn();
+  // Stable, as the real hook's is.
+  const loginOneKeyId = (params: unknown) => mockLoginOneKeyId(params);
   return {
     useOneKeyAuth: () => ({ loginOneKeyId, isLoggedIn: mockIsLoggedIn }),
   };
@@ -59,6 +70,19 @@ const TRON = 'tron--0x2b6653dc';
 const tx = (uuid: string, accountId = 'hd-1--a', networkId = TRON) =>
   ({ uuid, accountId, networkId }) as unknown as IUnsignedTxPro;
 const feeOf = (selfPaidFee: string) => ({ nativeSymbol: 'TRX', selfPaidFee });
+// A group that is short of energy, with a rental on offer for it.
+const feeWithRental = (payAmount: string, paySymbol = 'TRX') => ({
+  ...feeOf('10'),
+  rental: {
+    rentalInfo: { isResourceRentalNeeded: true },
+    payAmount,
+    paySymbol,
+    payPrice: '0.25',
+    feeAfterRental: '0.3',
+    paymentReserve: '0.35',
+  },
+});
+const GROUP_A = 'hd-1--a__tron--0x2b6653dc';
 
 const flush = () => act(async () => jest.advanceTimersByTimeAsync(0));
 const afterSeconds = (seconds: number) =>
@@ -76,6 +100,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.useFakeTimers();
   mockIsLoggedIn = false;
+  mockLoginOneKeyId.mockResolvedValue(undefined);
   mockPreActionsBeforeConfirm.mockResolvedValue(undefined);
   mockEstimateBatchResourceFee.mockResolvedValue(feeOf('10'));
 });
@@ -178,32 +203,164 @@ describe('useBulkRevokeResources', () => {
     );
     await afterSeconds(6);
     rerender({ isNotStarted: false });
-    act(() =>
-      result.current.setResourceFee(
-        'hd-1--a__tron--0x2b6653dc',
-        feeOf('12') as never,
-      ),
-    );
+    act(() => result.current.setResourceFee(GROUP_A, feeOf('12') as never));
     await act(async () => answerLate(feeOf('99')));
 
     expect(result.current.groups[0].resourceFee).toEqual(feeOf('12'));
   });
 
-  it('takes the rental on offer unless the group switched it off', async () => {
+  it('shows the rental on offer as taken unless the group switched it off', async () => {
     const { result } = renderResources([tx('a-1'), tx('b-1', 'hd-1--b')]);
     await flush();
-    const [first, second] = result.current.groups;
-    expect(result.current.isRentalEnabled(first.key)).toBe(true);
+    const [first] = result.current.groups;
 
     act(() => result.current.setRentalEnabled(first.key, false));
-    expect(result.current.isRentalEnabled(first.key)).toBe(false);
-    expect(result.current.isRentalEnabled(second.key)).toBe(true);
     expect(result.current.groups.map((group) => group.isRentalEnabled)).toEqual(
       [false, true],
     );
 
     act(() => result.current.setRentalEnabled(first.key, true));
-    expect(result.current.isRentalEnabled(first.key)).toBe(true);
+    expect(result.current.groups.map((group) => group.isRentalEnabled)).toEqual(
+      [true, true],
+    );
+  });
+
+  // The signing loop runs long after the page drew itself: it orders on the
+  // terms that were on the page when start or retry was pressed.
+  describe('the rental a run is started with', () => {
+    it('is what the page shows for each group at that press, and nothing before it', async () => {
+      mockEstimateBatchResourceFee.mockImplementation(async (params) =>
+        (params as { accountId: string }).accountId === 'hd-1--a'
+          ? feeWithRental('5')
+          : feeWithRental('1.5', 'USDT'),
+      );
+      const { result } = renderResources([tx('a-1'), tx('b-1', 'hd-1--b')]);
+      await flush();
+      const [first, second] = result.current.groups;
+      expect(result.current.getAcceptedRental(first.key)).toBeUndefined();
+
+      act(() => result.current.acceptRentals());
+
+      // 5 TRX for the order and the 0.3 TRX that still burns; the order
+      // paid in another token leaves only the burn to the native balance.
+      expect(result.current.getAcceptedRental(first.key)).toEqual({
+        paySymbol: 'TRX',
+        payAmount: '5',
+        nativeCost: '5.3',
+      });
+      expect(result.current.getAcceptedRental(second.key)).toEqual({
+        paySymbol: 'USDT',
+        payAmount: '1.5',
+        nativeCost: '0.3',
+      });
+    });
+
+    it('is none for a group that switched it off or was shown no offer', async () => {
+      mockEstimateBatchResourceFee.mockImplementation(async (params) =>
+        (params as { accountId: string }).accountId === 'hd-1--a'
+          ? feeWithRental('5')
+          : feeOf('10'),
+      );
+      const { result } = renderResources([tx('a-1'), tx('b-1', 'hd-1--b')]);
+      await flush();
+      const [first, second] = result.current.groups;
+
+      act(() => result.current.setRentalEnabled(first.key, false));
+      act(() => result.current.acceptRentals());
+
+      expect(result.current.getAcceptedRental(first.key)).toBeUndefined();
+      expect(result.current.getAcceptedRental(second.key)).toBeUndefined();
+    });
+
+    it('stays as accepted when the page shows another quote later, until the next press', async () => {
+      mockEstimateBatchResourceFee.mockResolvedValue(feeWithRental('5'));
+      const { result, rerender } = renderResources([tx('a-1')]);
+      await flush();
+      act(() => result.current.acceptRentals());
+      rerender({ isNotStarted: false });
+
+      // What the loop found at the group's turn.
+      act(() =>
+        result.current.setResourceFee(GROUP_A, feeWithRental('5.5') as never),
+      );
+      expect(result.current.getAcceptedRental(GROUP_A)).toMatchObject({
+        payAmount: '5',
+      });
+
+      // Retry.
+      act(() => result.current.acceptRentals());
+      expect(result.current.getAcceptedRental(GROUP_A)).toMatchObject({
+        payAmount: '5.5',
+        nativeCost: '5.8',
+      });
+    });
+  });
+
+  describe('what the group is signed with', () => {
+    beforeEach(() => {
+      mockPreActionsBeforeConfirm.mockResolvedValue({
+        isTronResourceAutoClaimed: true,
+        txOriginalFee: { totalNative: '13.5', totalFiat: '3.375' },
+      });
+    });
+
+    it('keeps what free energy saved next to an estimate for the same revokes', async () => {
+      const { result } = renderResources([tx('a-1'), tx('a-2')]);
+      await flush();
+      expect(result.current.groups[0].claimedOriginalFee).toBe('13.5');
+
+      act(() =>
+        result.current.setResourceFee(GROUP_A, feeOf('3') as never, [
+          'a-1',
+          'a-2',
+        ]),
+      );
+
+      expect(result.current.groups[0]).toMatchObject({
+        resourceFee: feeOf('3'),
+        claimedOriginalFee: '13.5',
+      });
+    });
+
+    // The baseline was read for every revoke of the group: next to the fee
+    // of the ones left on a retry it would overstate what was saved.
+    it('drops what free energy saved once the estimate is for fewer revokes', async () => {
+      const { result } = renderResources([tx('a-1'), tx('a-2')]);
+      await flush();
+
+      act(() =>
+        result.current.setResourceFee(GROUP_A, feeOf('1.5') as never, ['a-2']),
+      );
+
+      expect(result.current.groups[0]).toMatchObject({
+        resourceFee: feeOf('1.5'),
+        claimedOriginalFee: undefined,
+      });
+    });
+
+    it('takes an estimate that no longer holds off the page', async () => {
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+      expect(result.current.groups[0].resourceFee).toEqual(feeOf('10'));
+
+      act(() => result.current.setResourceFee(GROUP_A, undefined, ['a-1']));
+
+      expect(result.current.groups[0].resourceFee).toBeUndefined();
+    });
+  });
+
+  it('keeps what failed when the claim or the estimate does not answer', async () => {
+    const offline = new Error('offline');
+    const congested = new Error('congested');
+    mockPreActionsBeforeConfirm.mockRejectedValue(offline);
+    mockEstimateBatchResourceFee.mockRejectedValue(congested);
+    renderResources([tx('a-1')]);
+    await flush();
+
+    expect(mockStepFailed.mock.calls).toEqual([
+      [{ step: 'groupClaim', networkId: TRON, error: offline }],
+      [{ step: 'groupEstimateForDisplay', networkId: TRON, error: congested }],
+    ]);
   });
 
   describe('the sign-in for free energy', () => {
@@ -246,6 +403,52 @@ describe('useBulkRevokeResources', () => {
       await flush();
       rerender({ isNotStarted: false });
       expect(result.current.signIn).toBeUndefined();
+    });
+
+    // The start is held back while the page is loading: started now, the
+    // group would rent the energy that is about to be delivered for free.
+    it('keeps the page loading until the claim made after it is answered', async () => {
+      let deliver: (claim: unknown) => void = () => {};
+      mockEstimateBatchResourceFee.mockResolvedValue(feeWithRental('5'));
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+      expect(result.current.isLoading).toBe(false);
+
+      mockPreActionsBeforeConfirm.mockReturnValue(
+        new Promise((resolve) => {
+          deliver = resolve;
+        }),
+      );
+      let signingIn: Promise<void> | undefined;
+      act(() => {
+        signingIn = result.current.signIn?.();
+      });
+      expect(result.current.isLoading).toBe(true);
+      await flush();
+      // Signed in, and the claim is on its way.
+      expect(mockPreActionsBeforeConfirm).toHaveBeenCalledTimes(2);
+      expect(result.current.isLoading).toBe(true);
+
+      mockEstimateBatchResourceFee.mockResolvedValue(feeOf('0.3'));
+      await act(async () => {
+        deliver({ isTronResourceAutoClaimed: true });
+        await signingIn;
+      });
+
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.groups[0].resourceFee).toEqual(feeOf('0.3'));
+      expect(Toast.success).toHaveBeenCalledTimes(1);
+    });
+
+    it('is done loading when the sign-in does not go through', async () => {
+      mockLoginOneKeyId.mockRejectedValue(new Error('cancelled'));
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+
+      await act(async () => result.current.signIn?.());
+
+      expect(result.current.isLoading).toBe(false);
+      expect(mockPreActionsBeforeConfirm).toHaveBeenCalledTimes(1);
     });
   });
 });
