@@ -36,7 +36,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
 import { HomeTestIDs } from '../../testIDs';
@@ -58,7 +58,10 @@ import { WalletActionCopy } from './WalletActionCopy';
 import { WalletActionExport } from './WalletActionExport';
 import { WalletActionPortfolioSync } from './WalletActionPortfolioSync';
 import { WalletActionRewardCenter } from './WalletActionRewardCenter';
-import { WalletActionSignAndVerify } from './WalletActionSignAndVerify';
+import {
+  WalletActionSignAndVerify,
+  resolveHasSignAccounts,
+} from './WalletActionSignAndVerify';
 import { WalletActionSwap } from './WalletActionSwap';
 import { WalletActionViewInExplorer } from './WalletActionViewInExplorer';
 import { WalletActionVote } from './WalletActionVote';
@@ -483,12 +486,15 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
   );
 
   // One answer per opening: rendering again while the menu is open must not
-  // add or drop the entry.
-  const dustSweepNetworkIdsRef = useRef<
-    ReturnType<typeof resolveDustSweepSupportedNetworkIds> | undefined
-  >(undefined);
+  // add or drop an entry.
+  const openingRef = useRef<{
+    dustSweepNetworkIds?: ReturnType<
+      typeof resolveDustSweepSupportedNetworkIds
+    >;
+    hasSignAccounts?: ReturnType<typeof resolveHasSignAccounts>;
+  }>({});
   const handleOpen = useCallback(() => {
-    dustSweepNetworkIdsRef.current = undefined;
+    openingRef.current = {};
     defaultLogger.wallet.walletMore.walletMoreOpened();
   }, []);
 
@@ -505,24 +511,26 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
               networkId: network.id,
             })
           : vaultSettings;
-        const signAccounts = settings?.enabledInternalSignAndVerify
-          ? await backgroundApiProxy.serviceInternalSignAndVerify
-              .getSignAccounts({
-                networkId: network?.id ?? '',
-                accountId: account?.id ?? '',
-                indexedAccountId: indexedAccount?.id ?? '',
-                isOthersWallet,
-              })
-              .catch(() => [])
-          : [];
-        return { settings, hasSignAccounts: signAccounts.length > 0 };
+        if (!settings?.enabledInternalSignAndVerify) {
+          return { settings, hasSignAccounts: false };
+        }
+        openingRef.current.hasSignAccounts ??= resolveHasSignAccounts({
+          networkId: network?.id ?? '',
+          accountId: account?.id ?? '',
+          indexedAccountId: indexedAccount?.id ?? '',
+          isOthersWallet,
+        });
+        return {
+          settings,
+          hasSignAccounts: await openingRef.current.hasSignAccounts,
+        };
       };
       const loadDustSweepNetworkIds = () => {
         // All Networks always has the entry.
         if (network?.isAllNetworks) return undefined;
-        dustSweepNetworkIdsRef.current ??=
+        openingRef.current.dustSweepNetworkIds ??=
           resolveDustSweepSupportedNetworkIds();
-        return dustSweepNetworkIdsRef.current;
+        return openingRef.current.dustSweepNetworkIds;
       };
       const [
         { settings: resolvedVaultSettings, hasSignAccounts },
@@ -537,10 +545,10 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
           : isBotWalletDeactivated,
         loadDustSweepNetworkIds(),
         // An entry that is slow or fails to load here loads when it renders.
-        Promise.race([
+        resolveBeforeTimeout(
           preloadLazyComponents(LAZY_ENTRIES).catch(() => undefined),
-          timerUtils.wait(PRELOAD_WAIT_MS),
-        ]),
+          PRELOAD_WAIT_MS,
+        ),
       ]);
 
       return renderItems({

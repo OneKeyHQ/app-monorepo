@@ -14,7 +14,7 @@ import { useIntl } from 'react-intl';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IDustSweepEntry,
   IDustSweepRouteParams,
@@ -74,10 +74,7 @@ export async function resolveDustSweepSupportedNetworkIds() {
     () => undefined,
   );
   if (known) return known;
-  return Promise.race([
-    loading,
-    timerUtils.wait(FIRST_LOAD_WAIT_MS).then(() => undefined),
-  ]);
+  return resolveBeforeTimeout(loading, FIRST_LOAD_WAIT_MS);
 }
 
 // Hands a menu item the networks its menu resolved; they stay the same while
