@@ -21,7 +21,7 @@ import {
 } from './swapAmountUtils';
 import { getSwapQuoteLimitError, isSwapQuoteAvailable } from './swapErrorUtils';
 
-function isPositiveDecimal(value?: string): value is string {
+export function isPositiveDecimal(value: unknown): value is string {
   // BigNumber also accepts non-decimal literals such as 0x10.
   if (
     typeof value !== 'string' ||
@@ -31,6 +31,52 @@ function isPositiveDecimal(value?: string): value is string {
   }
   const amount = new BigNumber(value);
   return amount.isFinite() && amount.gt(0);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Swap and TWAP share the /swap/v1/quote fee contract, but have different
+// ways of deciding whether a response still belongs to the current input.
+export function getQuoteFeeDisplay({
+  fee,
+  oneKeyFeeExtraInfo,
+}: {
+  fee?: unknown;
+  oneKeyFeeExtraInfo?: unknown;
+}) {
+  if (!isRecord(fee)) return undefined;
+  const { costSavings, percentageFee } = fee;
+  if (
+    typeof percentageFee !== 'number' ||
+    !Number.isFinite(percentageFee) ||
+    percentageFee < 0
+  ) {
+    return undefined;
+  }
+
+  const zeroOneKeyFee =
+    percentageFee === 0 &&
+    (oneKeyFeeExtraInfo === undefined ||
+      (isRecord(oneKeyFeeExtraInfo) &&
+        [
+          oneKeyFeeExtraInfo.oneKeyFeeAmount,
+          oneKeyFeeExtraInfo.oneKeyFeeUsd,
+        ].every(
+          (value) =>
+            value === undefined ||
+            (typeof value === 'string' && new BigNumber(value).isZero()),
+        )));
+  const savings = isPositiveDecimal(costSavings)
+    ? {
+        costSavings,
+        messageId: zeroOneKeyFee
+          ? ETranslations.swap_fee_save_zero_onekey__msg
+          : ETranslations.swap_fee_save,
+      }
+    : undefined;
+  return { zeroOneKeyFee, savings };
 }
 
 export function getSwapQuoteSavings({
@@ -62,14 +108,8 @@ export function getSwapQuoteSavings({
     event.interrupted ||
     !event.eventId ||
     quote?.eventId !== event.eventId ||
-    !isPositiveDecimal(quote.fee?.costSavings) ||
     !hasSwapCurrentEventProvider(quote, providerKeys)
   ) {
-    return undefined;
-  }
-
-  const { costSavings, percentageFee } = quote.fee;
-  if (!Number.isFinite(percentageFee) || percentageFee < 0) {
     return undefined;
   }
 
@@ -132,18 +172,5 @@ export function getSwapQuoteSavings({
     return undefined;
   }
 
-  // Only an explicit numeric zero on the quote establishes the OneKey rate.
-  // Do not claim a waiver if a separate OneKey amount contradicts it.
-  const zeroOneKeyFee =
-    percentageFee === 0 &&
-    [
-      quote.oneKeyFeeExtraInfo?.oneKeyFeeAmount,
-      quote.oneKeyFeeExtraInfo?.oneKeyFeeUsd,
-    ].every((value) => value === undefined || new BigNumber(value).isZero());
-  return {
-    costSavings,
-    messageId: zeroOneKeyFee
-      ? ETranslations.swap_fee_save_zero_onekey__msg
-      : ETranslations.swap_fee_save,
-  };
+  return getQuoteFeeDisplay(quote)?.savings;
 }

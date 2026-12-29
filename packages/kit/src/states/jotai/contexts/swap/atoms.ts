@@ -4,7 +4,10 @@ import BigNumber from 'bignumber.js';
 
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
-import { buildSwapRecipientAddressSettingsUpdate } from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
+import {
+  buildSwapIncognitoSettingsUpdate,
+  buildSwapRecipientAddressSettingsUpdate,
+} from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
 import {
   type ISwapLimitPriceInput,
   type ISwapMaxAmountSnapshot,
@@ -255,6 +258,12 @@ export const {
 });
 
 // swap account
+const EMPTY_RECIPIENT_ADDRESS = {
+  networkId: undefined,
+  address: undefined,
+  accountInfo: undefined,
+};
+
 export const {
   atom: swapToAnotherAccountAddressAtom,
   use: useSwapToAnotherAccountAddressAtom,
@@ -268,7 +277,7 @@ export const {
   networkId: string | undefined;
   address: string | undefined;
   accountInfo: IAccountSelectorActiveAccountInfo | undefined;
-}>({ networkId: undefined, address: undefined, accountInfo: undefined });
+}>(EMPTY_RECIPIENT_ADDRESS);
 
 export function useSwapToAnotherAccountSwitch() {
   const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
@@ -311,9 +320,7 @@ export function useSwapToAnotherAccountSwitch() {
     setRecipient((prev) => ({
       ...prev,
       ...(platformEnv.isExtensionUi && !isScoped ? { selectionId: null } : {}),
-      address: undefined,
-      networkId: undefined,
-      accountInfo: undefined,
+      ...EMPTY_RECIPIENT_ADDRESS,
     }));
   }, [isScoped, setEnabled, setRecipient]);
   return [enabled, setEnabled, resetRecipient] as const;
@@ -343,6 +350,50 @@ export function useSwapRecipientAddressSetting() {
     [isScoped, setRecipient, setSettings, swapIncognitoMode],
   );
   return [visible, setVisible] as const;
+}
+
+export function useSwapIncognitoModeSetting() {
+  const [{ swapIncognitoMode }, setSettings] = useSettingsAtom();
+  const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
+  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+  const [swapToAnotherAccountSwitchOn, , resetRecipient] =
+    useSwapToAnotherAccountSwitch();
+  // Funding owns its switch locally and extension windows share a selection
+  // through the background service. Only ordinary swaps own both settings.
+  const usesGlobalRecipientSwitch =
+    recipient.enabled === undefined && !platformEnv.isExtensionUi;
+  const setSwapIncognitoMode = useCallback(
+    (value: boolean) => {
+      // Native reads the old settings until the background replies. A second
+      // settings write from resetRecipient would restore the old privacy flag.
+      setSettings((prev) => {
+        if (prev.swapIncognitoMode === value) return prev;
+        return usesGlobalRecipientSwitch
+          ? buildSwapIncognitoSettingsUpdate(prev, value)
+          : { ...prev, swapIncognitoMode: value };
+      });
+      if (value || swapEnableRecipientAddress) return;
+      if (usesGlobalRecipientSwitch) {
+        setRecipient((prev) => ({ ...prev, ...EMPTY_RECIPIENT_ADDRESS }));
+      } else {
+        resetRecipient();
+      }
+    },
+    [
+      resetRecipient,
+      setRecipient,
+      setSettings,
+      usesGlobalRecipientSwitch,
+      swapEnableRecipientAddress,
+    ],
+  );
+  return {
+    swapIncognitoMode,
+    setSwapIncognitoMode,
+    swapEnableRecipientAddress,
+    swapToAnotherAccountSwitchOn,
+    recipientAddress: recipient.address,
+  };
 }
 
 // swap select token
