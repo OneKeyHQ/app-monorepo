@@ -23,7 +23,6 @@ import {
   Icon,
   IconButton,
   Page,
-  ScrollView,
   SizableText,
   Skeleton,
   Stack,
@@ -90,7 +89,6 @@ import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/Di
 import {
   EARN_FULL_WIDTH_BUTTONS,
   EARN_HALF_BUTTON,
-  EarnFormActionPlacementContext,
   EarnFormFooter,
 } from '../../../Staking/components/EarnFormFooter';
 import { useEarnRiskWarningGate } from '../../../Staking/components/EarnRiskWarningDialog';
@@ -154,6 +152,7 @@ import {
 import { useDeferredAssetSelect } from '../EarnAssetSelect/useDeferredAssetSelect';
 import { formatDoneAmount } from '../EarnRouter/EarnDepositDone';
 import { getEarnFunding } from '../EarnRouter/earnFundingRegistry';
+import { EarnOffersBesideLayout } from '../EarnRouter/EarnOffersBesideLayout';
 import {
   buildLoanSwapOutput,
   canVerifyEarnStandaloneSwapOutput,
@@ -170,6 +169,10 @@ import {
   EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH,
   isEarnDoneWindowFrame,
 } from '../EarnRouter/earnRouterModalSize';
+import {
+  EarnPositionSkeleton,
+  EarnWindowPlaceholder,
+} from '../EarnRouter/EarnWindowSkeleton';
 import { EarnPhoneContentWidthContext } from '../EarnRouter/phone/earnSheetPageContext';
 import { EARN_PHONE_MAX_CONTENT_WIDTH } from '../EarnRouter/phone/EarnSheetPhoneLayout';
 
@@ -1296,6 +1299,7 @@ function EarnLoanRouterPage() {
     byRoute,
     trackingByRoute,
     isLoaded: isFactsLoaded,
+    isRoutePending,
     hasFailedRoutes,
     factsRevision,
     nextFactsRevision,
@@ -2933,7 +2937,9 @@ function EarnLoanRouterPage() {
   // the position's. A preview rate shown meanwhile would turn into a dash
   // once the market turned out not to lend the token
   const isFiguresLoading =
-    !isMarketsLoaded || (Boolean(selectedRoute) && !selectedFacts);
+    !hasListError &&
+    (!isMarketsLoaded ||
+      (selectedRoute !== undefined && isRoutePending(selectedRoute.key)));
   // A position's health factor is the server's, the Borrow page's figure;
   // the window's own reading of it (from the reserves' prices, a hair off)
   // only scales what typed amounts do to it, so before and after agree with
@@ -5375,18 +5381,10 @@ function EarnLoanRouterPage() {
           {ltvBlock}
         </YStack>
         {isMarketsUnderBoxes ? routeList : null}
-        {/* In one column the markets come after what the amounts make, so
-          typing or dragging shows its result without a scroll. Beside them
-          the button comes after the result and the account's position, so
-          the Health Factor it leaves is read before the press (demo 10-29) */}
         {summary}
         {isBeside ? null : details}
         {isBeside ? notes : null}
         {isBeside ? action : null}
-        {/* Beside the markets, what is read after the press is decided
-          stands under the button, which keeps its place: the position's
-          own rows, then the picked market's pages */}
-        {isBeside ? details : null}
         {isBeside && selectedRoute && !isLocked ? (
           <LoanMarketLinks
             route={selectedRoute}
@@ -5424,24 +5422,31 @@ function EarnLoanRouterPage() {
   );
 
   if (!isSelectorStorageReady || (isExternalLoan && !ownerReady)) {
+    const waiting = isBeside ? (
+      <EarnWindowPlaceholder loan />
+    ) : (
+      <YStack p="$5">
+        <Skeleton h="$10" />
+      </YStack>
+    );
     return (
       <Page>
         <Page.Header
           title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
         />
         <Page.Body>
-          <YStack p="$5">
-            {owner.hasError ? (
+          {owner.hasError ? (
+            <YStack p="$5">
               <EarnAccountMarketsError
                 testID="earn-loan-owner-retry"
                 onRetry={async () => {
                   await owner.retry();
                 }}
               />
-            ) : (
-              <Skeleton h="$10" />
-            )}
-          </YStack>
+            </YStack>
+          ) : (
+            waiting
+          )}
         </Page.Body>
       </Page>
     );
@@ -5486,38 +5491,23 @@ function EarnLoanRouterPage() {
       <Page.Body>
         <YStack flex={isBeside || isDoneFrame ? 1 : undefined}>
           {isBeside && !done ? (
-            // The picks stand in the header, so both columns start right
-            // under it, the markets level with the Supply box. Each column
-            // scrolls by itself: the markets move under the pointer while
-            // the form and its button stay
-            <YStack flex={1}>
-              <XStack testID="earn-loan-router" flex={1} ai="stretch">
-                <ScrollView
-                  flex={1}
-                  minWidth={0}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <EarnFormActionPlacementContext.Provider value="inline">
-                    <YStack px="$5" pt={needsAccount ? '$2.5' : '$2'} pb="$5">
-                      {form}
-                    </YStack>
-                  </EarnFormActionPlacementContext.Provider>
-                </ScrollView>
-                <ScrollView
-                  testID="earn-loan-routes-column"
-                  w={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
-                  // Its own width whatever the form's content asks for, as
-                  // the Earn window's column: a scroll view grows otherwise
-                  flexGrow={0}
-                  flexShrink={0}
-                >
-                  <YStack pt={needsAccount ? '$2.5' : '$2'} pb="$5" pr="$5">
-                    {routeList}
-                  </YStack>
-                </ScrollView>
-              </XStack>
-            </YStack>
+            <EarnOffersBesideLayout
+              loan
+              top={needsAccount ? '$2.5' : '$2'}
+              form={
+                <YStack px="$5" pt={needsAccount ? '$2.5' : '$2'} pb="$5">
+                  {form}
+                </YStack>
+              }
+              facts={
+                isFiguresLoading && !needsAccount ? (
+                  <EarnPositionSkeleton />
+                ) : (
+                  details
+                )
+              }
+              column={routeList}
+            />
           ) : (
             formBody
           )}

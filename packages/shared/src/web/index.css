@@ -745,12 +745,34 @@ w3m-modal {
   color: transparent;
 }
 
+/* Short requests can finish before the default pulse is visible. */
+:is([data-testid='earn-modal-pending'], [data-testid='earn-window-columns']) {
+  --earn-skeleton-light: #d1d1d1;
+  --earn-skeleton-light-end: #bcbcbc;
+  --earn-skeleton-dark: #303030;
+  --earn-skeleton-dark-end: #464646;
+}
+
+/* A missing offer needs a new selection. No request is running. */
+[data-testid='earn-offer-waiting-choice']
+  :is(.ok-skeleton-light, .ok-skeleton-dark) {
+  animation-play-state: paused;
+}
+
+/* Keep the amount box, facts and action reachable when a long tip opens.
+   Only the expanded text scrolls inside the fixed-height desktop dialog. */
+[data-testid='earn-window-columns'] [data-testid='earn-expanded-tip-body'] {
+  max-height: max(40px, min(90vh, 700px) - 410px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 @keyframes ok-skeleton-light-loading {
   0% {
-    background-color: #fafafa;
+    background-color: var(--earn-skeleton-light, #fafafa);
   }
   100% {
-    background-color: #cdcdcd;
+    background-color: var(--earn-skeleton-light-end, #cdcdcd);
   }
 }
 
@@ -760,6 +782,11 @@ w3m-modal {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :is([data-testid='earn-modal-pending'], [data-testid='earn-window-columns'])
+    :is(.ok-skeleton-light, .ok-skeleton-dark) {
+    animation-play-state: paused;
+  }
+
   [data-testid='earn-desktop-detail-overview-loading'] .ok-skeleton-light {
     animation: none;
     background-color: #e4e4e4 !important;
@@ -773,9 +800,9 @@ w3m-modal {
 
 @keyframes ok-skeleton-dark-loading {
   0% {
-    background-color: #111111;
+    background-color: var(--earn-skeleton-dark, #111111);
   }
   100% {
-    background-color: #333333;
+    background-color: var(--earn-skeleton-dark-end, #333333);
   }
 }

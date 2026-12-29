@@ -39,6 +39,7 @@ function readProtocolDeposit(
     isLoading: !requestedScopes,
   });
   const value = readState(provider, networkId, symbol, vault);
+  if (value === 'pending' && requestedScopes?.length) return 'pending' as const;
   return typeof value === 'number' ? value : undefined;
 }
 
