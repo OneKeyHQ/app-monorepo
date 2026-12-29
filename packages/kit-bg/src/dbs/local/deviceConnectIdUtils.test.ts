@@ -1,7 +1,7 @@
 import {
   resolveOneKeyDeviceConnectIdFallback,
   resolveSafeDeviceConnectIdBackfill,
-} from './deviceConnectIdUtils';
+} from '@onekeyhq/shared/src/utils/deviceUtils';
 
 describe('resolveSafeDeviceConnectIdBackfill', () => {
   it('returns undefined when connectId is already populated', () => {

@@ -133,7 +133,9 @@ import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import perfUtils, {
   EPerformanceTimerLogNames,
 } from '@onekeyhq/shared/src/utils/debug/perfUtils';
-import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
+import deviceUtils, {
+  resolveSafeDeviceConnectIdBackfill,
+} from '@onekeyhq/shared/src/utils/deviceUtils';
 import type { IAvatarInfo } from '@onekeyhq/shared/src/utils/emojiUtils';
 import { randomAvatar } from '@onekeyhq/shared/src/utils/emojiUtils';
 import {
@@ -236,7 +238,6 @@ import {
 } from '../../utils/localSecretEnvelopeErrorUtils';
 
 import { EDBAccountType } from './consts';
-import { resolveSafeDeviceConnectIdBackfill } from './deviceConnectIdUtils';
 import {
   decryptHyperLiquidAgentCredentialWithSessionKey,
   deriveHyperLiquidAgentSecretKey,

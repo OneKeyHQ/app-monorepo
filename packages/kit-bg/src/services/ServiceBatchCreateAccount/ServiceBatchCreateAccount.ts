@@ -36,6 +36,7 @@ import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { resolveOneKeyDeviceConnectIdFallback } from '@onekeyhq/shared/src/utils/deviceUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -47,7 +48,6 @@ import {
   type IHardwareOperationContext,
 } from '@onekeyhq/shared/types/device';
 
-import { resolveOneKeyDeviceConnectIdFallback } from '../../dbs/local/deviceConnectIdUtils';
 import localDb from '../../dbs/local/localDb';
 import { primeTransferAtom } from '../../states/jotai/atoms/prime';
 import { pinKeystoneAccountKeys } from '../../vaults/base/keystoneAccountKeyUtils';

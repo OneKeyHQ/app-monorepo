@@ -138,7 +138,9 @@ import cloudSyncUtils from '@onekeyhq/shared/src/utils/cloudSyncUtils';
 import perfUtils, {
   EPerformanceTimerLogNames,
 } from '@onekeyhq/shared/src/utils/debug/perfUtils';
-import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
+import deviceUtils, {
+  resolveOneKeyDeviceConnectIdFallback,
+} from '@onekeyhq/shared/src/utils/deviceUtils';
 import type { IAvatarInfo } from '@onekeyhq/shared/src/utils/emojiUtils';
 import { randomAvatar } from '@onekeyhq/shared/src/utils/emojiUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
@@ -182,7 +184,6 @@ import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 
 import { EDBAccountType } from '../../dbs/local/consts';
-import { resolveOneKeyDeviceConnectIdFallback } from '../../dbs/local/deviceConnectIdUtils';
 import localDb from '../../dbs/local/localDb';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import {
