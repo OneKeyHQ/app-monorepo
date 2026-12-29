@@ -42,6 +42,7 @@ import {
 import { showTwapReviewDialog } from './TwapReviewDialog';
 
 let mockDismissReview: () => void;
+const mockDismissStart = jest.fn();
 let mockWindowHeight = 800;
 jest.mock('react-native', () => ({
   ...jest.requireActual<typeof import('react-native')>('react-native'),
@@ -65,9 +66,11 @@ jest.mock('@onekeyhq/components', () => {
       ),
       show: ({
         renderContent,
+        onCloseStart,
         onClose,
       }: {
         renderContent: ReactElement;
+        onCloseStart?: () => void;
         onClose: () => void;
       }) => {
         const { unmount } = render(
@@ -76,6 +79,7 @@ jest.mock('@onekeyhq/components', () => {
           </IntlProvider>,
         );
         mockDismissReview = () => {
+          onCloseStart?.();
           unmount();
           onClose();
         };
@@ -280,12 +284,16 @@ const built = {
 function openReview({
   native = false,
   accountId = 'hd-1--evm--1',
+  priceProtectionPercent = 5,
+  highProtectionConfirmedAtMs,
   receivingAddress,
   quoteShowTip,
   swapSource,
 }: {
   native?: boolean;
   accountId?: string;
+  priceProtectionPercent?: number;
+  highProtectionConfirmedAtMs?: number;
   receivingAddress?: string;
   quoteShowTip?: IQuoteTip;
   swapSource?: ESwapSource;
@@ -293,6 +301,7 @@ function openReview({
   showTwapReviewDialog({
     title: 'Review',
     onOrderCreated: mockCreated,
+    onDismissStart: mockDismissStart,
     snapshot: {
       swapSource,
       accountId,
@@ -304,7 +313,9 @@ function openReview({
       fromAmount: native ? '1' : '10',
       numberOfParts: 2,
       intervalSeconds: 300,
-      priceProtectionPercent: 5,
+      priceProtectionPercent,
+      protectionMode: 'percent',
+      highProtectionConfirmedAtMs,
       quote: {
         quoteShowTip,
         provider: SWAP_TWAP_PROVIDER,
@@ -326,6 +337,18 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockWindowHeight = 800;
 });
+
+it.each([0.01, 40, 50, 80, 99.99])(
+  'reports the exact protection percentage %s when review opens',
+  (priceProtectionPercent) => {
+    const open = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen');
+    mockPrepare.mockReturnValueOnce(
+      Promise.withResolvers<ISwapTwapPreparedPlan>().promise,
+    );
+    openReview({ priceProtectionPercent });
+    expect(open.mock.calls[0][0].protectionRange).toBe(priceProtectionPercent);
+  },
+);
 
 it('times the visible tip separately while preparing the review in parallel', async () => {
   jest.useFakeTimers();
@@ -396,6 +419,7 @@ it('suppresses a late build error from a closed review', async () => {
   mockPrepare.mockReturnValueOnce(stale.promise);
   openReview();
   mockDismissReview();
+  expect(mockDismissStart).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledWith(
     expect.objectContaining({ closeStage: 'loading', closeReason: 'user' }),
@@ -472,12 +496,19 @@ it('blocks creation after preparation fails and allows it after a successful reo
   expect(open).toHaveBeenCalledTimes(2);
   expect(open.mock.calls[1][0].isAddReceiveAddress).toBe(false);
   expect(open.mock.calls[1][0]).not.toHaveProperty('tipWaitMs');
-  expect(confirm.mock.calls[0][0].swapSource).toBe(ESwapSource.WALLET_HOME);
+  expect(confirm.mock.calls[0][0]).toMatchObject({
+    swapSource: ESwapSource.WALLET_HOME,
+    protectionRange: 5,
+    highProtectionConfirmed: false,
+  });
+  expect(confirm.mock.calls[0][0]).not.toHaveProperty(
+    'highProtectionConfirmedAtMs',
+  );
   expect(open.mock.calls[0][0]).toMatchObject({
     swapType: 'TWAP',
     numberOfParts: 2,
     intervalSeconds: 300,
-    protectionRange: '5to15',
+    protectionRange: 5,
   });
   expect(ready.mock.calls.map(([event]) => event.status)).toEqual([
     'error',
@@ -592,6 +623,23 @@ describe('native TWAP wrap', () => {
   });
 
   it('links retries to a single confirmation and records only the persisted submission', async () => {
+    cleanup();
+    const open = jest
+      .spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen')
+      .mockClear();
+    const protection = {
+      protectionMode: 'percent',
+      protectionRange: 50.25,
+      highProtectionConfirmed: true,
+      highProtectionConfirmedAtMs: Date.now() - 5000,
+    };
+    openReview({
+      native: true,
+      priceProtectionPercent: protection.protectionRange,
+      highProtectionConfirmedAtMs: protection.highProtectionConfirmedAtMs,
+    });
+    await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    expect(open.mock.calls[0][0]).toMatchObject(protection);
     const confirm = jest.spyOn(
       defaultLogger.swap.swapReview,
       'swapReviewConfirm',
@@ -604,9 +652,11 @@ describe('native TWAP wrap', () => {
     await submit();
     await finishPendingWrap();
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject(protection);
     const { reviewSessionId } = confirm.mock.calls[0][0];
     expect(report.mock.calls.map(([event]) => event)).toEqual([
       {
+        ...protection,
         reviewSessionId,
         attempt: 1,
         status: 'pending',
@@ -614,6 +664,7 @@ describe('native TWAP wrap', () => {
         durationMs: expect.any(Number),
       },
       {
+        ...protection,
         reviewSessionId,
         attempt: 2,
         status: 'recorded',
@@ -638,6 +689,7 @@ describe('native TWAP wrap', () => {
     await submit();
     expect(mockSend).not.toHaveBeenCalled();
     expect(mockCreated).toHaveBeenCalledWith({ createTxId });
+    expect(mockDismissStart).not.toHaveBeenCalled();
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({ stage: 'persist', status: 'recorded' }),

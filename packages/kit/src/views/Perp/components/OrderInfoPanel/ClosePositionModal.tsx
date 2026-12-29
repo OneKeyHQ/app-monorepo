@@ -21,9 +21,21 @@ import {
   useHyperliquidActions,
   usePerpsAllMidsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import { getPerpsActiveAccountChangedMessage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/config';
-import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  perpsActivePositionAtom,
+  usePerpsPositionSessionGuard,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  getPerpsActiveAccountChangedMessage,
+  getPerpsPositionOrAccountChangedMessage,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/config';
+import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
+import {
+  EJotaiContextStoreNames,
+  perpsActiveAccountAtom,
+  usePerpsActiveAccountAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -64,9 +76,8 @@ type ICloseType = 'market' | 'limit';
 
 interface IClosePositionFormData {
   type: ICloseType;
-  amount: string;
+  amount: string | { percentage: number; positionSize: BigNumber };
   limitPrice: string;
-  percentage: number;
 }
 
 interface IClosePositionParams extends IPerpsTradeAnalyticsContext {
@@ -81,7 +92,7 @@ interface IClosePositionFormProps extends IClosePositionParams {
 
 const ClosePositionForm = memo(
   ({
-    position,
+    position: openedPosition,
     type,
     onClose,
     tradingUiMode,
@@ -93,6 +104,22 @@ const ClosePositionForm = memo(
     const selectionResolved = useIsPerpsAccountSelectionResolved();
     const { accountAddress: positionsOwner, activePositions } =
       usePerpsAccountScopedPositionsState();
+    const currentPosition = activePositions.find(
+      (item) => item.position.coin === openedPosition.coin,
+    )?.position;
+    const openedDirection = getPositionDirection(openedPosition.szi);
+    const positionMatches =
+      isPositionSessionCurrent() &&
+      selectionResolved &&
+      activeAccount.accountAddress?.toLowerCase() ===
+        expectedAccountAddress.toLowerCase() &&
+      positionsOwner?.toLowerCase() === expectedAccountAddress.toLowerCase() &&
+      currentPosition &&
+      openedDirection !== null &&
+      getPositionDirection(currentPosition.szi) === openedDirection;
+    // Keep the opened side pinned. New edits use the live position without
+    // rewriting a quantity the user has already entered.
+    const position = positionMatches ? currentPosition : openedPosition;
     const dialogButtonSize = usePerpDialogButtonSize();
     const [allMids] = usePerpsAllMidsAtom();
     const hyperliquidActions = useHyperliquidActions();
@@ -118,21 +145,16 @@ const ClosePositionForm = memo(
       return size;
     }, [position.szi]);
 
-    const isLongPosition = useMemo(
-      () => new BigNumber(position.szi || '0').gte(0),
-      [position.szi],
-    );
+    const positionMatchesRef = useRef(positionMatches);
+    positionMatchesRef.current = positionMatches;
+
+    const isLongPosition = openedDirection === 'long';
 
     const [formData, setFormData] = useState<IClosePositionFormData>({
       type,
       amount: positionSize.toFixed(),
       limitPrice: '',
-      percentage: 100,
     });
-
-    const [sliderPercentage, setSliderPercentage] = useState(
-      formData.percentage,
-    );
 
     const [userSetPrice, setUserSetPrice] = useState(false);
     const initPriceRef = useRef(false);
@@ -164,10 +186,6 @@ const ClosePositionForm = memo(
     const priceUnavailableToastShownRef = useRef(false);
 
     useEffect(() => {
-      setSliderPercentage(formData.percentage);
-    }, [formData.percentage, setSliderPercentage]);
-
-    useEffect(() => {
       if (
         formData.type === 'market' &&
         isMarketPriceUnavailable &&
@@ -195,6 +213,7 @@ const ClosePositionForm = memo(
     }, [midPrice, userSetPrice]);
 
     useEffect(() => {
+      isMountedRef.current = true;
       return () => {
         isMountedRef.current = false;
       };
@@ -223,65 +242,76 @@ const ClosePositionForm = memo(
       ],
     );
 
-    const calculatedAmount = useMemo(() => {
-      const percentage = Number.isNaN(formData.percentage)
-        ? 0
-        : formData.percentage;
-      const amount = positionSize.multipliedBy(percentage).dividedBy(100);
-      // Floor-truncate to szDecimals to match HL lot-size rule (no over-rounding).
-      return formatHlSize(amount, szDecimals) || '0';
-    }, [positionSize, formData.percentage, szDecimals]);
+    const closeAmount = useMemo(() => {
+      const selected = formData.amount;
+      if (typeof selected === 'string') return selected;
+      // Apply lot precision to the position at selection, even if metadata
+      // arrives after a position update. Never round up a partial lot.
+      if (selected.percentage === 100) return selected.positionSize.toFixed();
+      const size = selected.positionSize
+        .multipliedBy(selected.percentage)
+        .dividedBy(100);
+      return formatHlSize(size, szDecimals) || '0';
+    }, [formData.amount, szDecimals]);
+    const amountBN = useMemo(
+      () => new BigNumber(closeAmount || 0),
+      [closeAmount],
+    );
+    // Manual input can predate the market's lot precision. Preserve the
+    // typed value, but never send it for rounding to a different size.
+    const isValidLot =
+      amountBN.isFinite() &&
+      amountBN.gt(0) &&
+      (tokenInfo?.universe?.szDecimals === undefined ||
+        (typeof formData.amount === 'string'
+          ? validateSizeInput(closeAmount, szDecimals)
+          : (amountBN.decimalPlaces() ?? 0) <= szDecimals));
+    const isAmountValid = isValidLot && amountBN.lte(positionSize);
+    const sliderPercentage = useMemo(() => {
+      // Keep the chosen tick only for this position snapshot. Going back
+      // to the same numeric size after a change must not revive the old tick.
+      // An oversized amount has no valid percentage. Leave 100% selectable.
+      const selected = formData.amount;
+      if (
+        typeof selected !== 'string' &&
+        positionSize === selected.positionSize
+      ) {
+        return selected.percentage;
+      }
+      return isAmountValid
+        ? amountBN.multipliedBy(100).dividedBy(positionSize).toNumber()
+        : 0;
+    }, [amountBN, formData.amount, isAmountValid, positionSize]);
 
     const handlePercentageChange = useCallback(
       (percentage: number) => {
-        // Compute size at full precision then floor-truncate via formatHlSize
-        // (avoid HALF_UP toFixed which can produce a size larger than the
-        // requested percentage of the position).
-        const amount = positionSize.multipliedBy(percentage).dividedBy(100);
         setFormData((prev) => ({
           ...prev,
-          percentage,
-          amount: formatHlSize(amount, szDecimals) || '0',
+          amount: { percentage, positionSize },
         }));
       },
-      [positionSize, szDecimals],
+      [positionSize],
     );
 
     const handleAmountChange = useCallback(
       (value: string) => {
         const processedValue = value.replace(/。/g, '.');
 
-        if (processedValue === '' || processedValue === '.') {
-          setFormData((prev) => ({
-            ...prev,
-            amount: processedValue,
-            percentage: processedValue === '' ? 0 : prev.percentage,
-          }));
-          return;
-        }
-
         const numericValue = new BigNumber(processedValue);
-        if (numericValue.isNaN()) {
+        if (
+          processedValue !== '' &&
+          processedValue !== '.' &&
+          !numericValue.isFinite()
+        ) {
           return;
         }
-
-        if (numericValue.gt(positionSize)) {
-          setFormData((prev) => ({
-            ...prev,
-            amount: formatHlSize(positionSize, szDecimals) || '0',
-            percentage: 100,
-          }));
-          return;
-        }
-
-        const percentage = positionSize.gt(0)
-          ? numericValue.dividedBy(positionSize).multipliedBy(100).toNumber()
-          : 0;
-
         setFormData((prev) => ({
           ...prev,
-          amount: processedValue,
-          percentage: Math.min(100, Math.max(0, percentage)),
+          amount:
+            numericValue.gt(positionSize) &&
+            validateSizeInput(processedValue, szDecimals)
+              ? positionSize.toFixed()
+              : processedValue,
         }));
       },
       [positionSize, szDecimals],
@@ -337,10 +367,7 @@ const ClosePositionForm = memo(
           setIsSubmitting(true);
         }
 
-        const closeAmount = formData.amount || calculatedAmount;
-        const closeAmountBN = new BigNumber(closeAmount);
-
-        if (!closeAmount || closeAmountBN.lte(0)) {
+        if (!isValidLot) {
           Toast.error({
             title: intl.formatMessage({
               id: ETranslations.perp_tp_sl_error_enter,
@@ -349,6 +376,32 @@ const ClosePositionForm = memo(
           return;
         }
 
+        const canCloseAmount = () => {
+          if (!isMountedRef.current || !isPositionSessionCurrent())
+            return false;
+          // Account and position stores can update separately before React
+          // rerenders, including while waiting for the market reference price.
+          const expected = expectedAccountAddress.toLowerCase();
+          const selected = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+          const latest = jotaiContextStore
+            .getStore({ storeName: EJotaiContextStoreNames.perps })
+            ?.get(perpsActivePositionAtom());
+          const size = latest?.activePositions.find(
+            (item) => item.position.coin === position.coin,
+          )?.position.szi;
+          if (
+            positionMatchesRef.current &&
+            selected.accountAddress?.toLowerCase() === expected &&
+            latest?.accountAddress?.toLowerCase() === expected &&
+            size &&
+            getPositionDirection(size) === openedDirection &&
+            new BigNumber(size).abs().gte(amountBN)
+          )
+            return true;
+          Toast.error({ title: getPerpsPositionOrAccountChangedMessage() });
+          return false;
+        };
+        if (!canCloseAmount()) return;
         const expectedSigner = hyperliquidActions.current.getOrderSigner();
         if (!expectedSigner) {
           Toast.error({ title: getPerpsActiveAccountChangedMessage() });
@@ -364,7 +417,7 @@ const ClosePositionForm = memo(
             await backgroundApiProxy.serviceHyperliquid.getMarketOrderReferencePrice(
               position.coin,
             );
-          if (!isPositionSessionCurrent()) return;
+          if (!canCloseAmount()) return;
           if (!latestMidPrice) {
             Toast.error({
               title: intl.formatMessage({
@@ -387,7 +440,7 @@ const ClosePositionForm = memo(
           );
         } else {
           const limitPriceBN = new BigNumber(formData.limitPrice || '0');
-          if (!formData.limitPrice || limitPriceBN.lte(0)) {
+          if (!limitPriceBN.isFinite() || limitPriceBN.lte(0)) {
             Toast.error({
               title: intl.formatMessage({
                 id: ETranslations.perp_simple_invalid_limit_price__msg,
@@ -429,12 +482,14 @@ const ClosePositionForm = memo(
       tradingUiMode,
       expectedAccountAddress,
       intl,
-      formData.amount,
+      closeAmount,
       formData.type,
       formData.limitPrice,
-      calculatedAmount,
+      isValidLot,
+      amountBN,
       assetId,
       position.coin,
+      openedDirection,
       isLongPosition,
       hyperliquidActions,
       onClose,
@@ -448,13 +503,12 @@ const ClosePositionForm = memo(
         formData.type === 'market' ? midPrice : formData.limitPrice;
       if (!exitPrice || !position.entryPx) return '$0.00';
 
-      const amount = formData.amount || positionSize.toFixed(szDecimals);
-      if (!amount) return '$0.00';
+      if (!closeAmount) return '$0.00';
 
       return calculateProfitLoss({
         entryPrice: position.entryPx,
         exitPrice,
-        amount,
+        amount: closeAmount,
         side: isLongPosition ? 'long' : 'short',
         formatOptions: {
           currency: '$',
@@ -465,23 +519,11 @@ const ClosePositionForm = memo(
     }, [
       formData.type,
       midPrice,
-      formData.amount,
+      closeAmount,
       formData.limitPrice,
       position.entryPx,
-      positionSize,
       isLongPosition,
-      szDecimals,
     ]);
-
-    const isAmountValid = useMemo(() => {
-      const amount = formData.amount || calculatedAmount;
-      if (!amount) return false;
-
-      const amountBN = new BigNumber(amount);
-      if (!amountBN.isFinite()) return false;
-
-      return amountBN.gt(0) && amountBN.lte(positionSize);
-    }, [formData.amount, calculatedAmount, positionSize]);
 
     const isPriceValid = useMemo(() => {
       if (formData.type === 'market') {
@@ -514,18 +556,6 @@ const ClosePositionForm = memo(
       return isAmountValid && isPriceValid;
     }, [isAmountValid, isPriceValid]);
 
-    const positionMatches =
-      isPositionSessionCurrent() &&
-      selectionResolved &&
-      activeAccount.accountAddress?.toLowerCase() ===
-        expectedAccountAddress.toLowerCase() &&
-      positionsOwner?.toLowerCase() === expectedAccountAddress.toLowerCase() &&
-      activePositions.some(
-        ({ position: current }) =>
-          current.coin === position.coin &&
-          getPositionDirection(current.szi) ===
-            (isLongPosition ? 'long' : 'short'),
-      );
     useEffect(() => {
       if (!positionMatches) onClose();
     }, [positionMatches, onClose]);
@@ -649,21 +679,30 @@ const ClosePositionForm = memo(
           label={intl.formatMessage({
             id: ETranslations.dexmarket_details_history_amount,
           })}
-          value={
-            formData.amount || (formData.percentage > 0 ? calculatedAmount : '')
-          }
+          value={closeAmount}
           onChange={handleAmountChange}
-          keypadShortcuts={getSizeKeypadShortcuts({
-            intl,
-            maxAmount: positionSize,
-            decimals: tokenInfo?.universe?.szDecimals,
-            onAmountChange: handleAmountChange,
-            onPercent: handlePercentageChange,
-          })}
+          keypadShortcuts={
+            tradingUiMode === 'simple'
+              ? undefined
+              : getSizeKeypadShortcuts({
+                  intl,
+                  maxAmount: positionSize,
+                  decimals: tokenInfo?.universe?.szDecimals,
+                  onAmountChange: handleAmountChange,
+                  onPercent: handlePercentageChange,
+                })
+          }
           suffix={tokenDisplayName}
           validator={(value: string) => {
             const processedValue = value.replace(/。/g, '.');
-            return validateSizeInput(processedValue, szDecimals);
+            // Late precision can invalidate several typed digits. Allow
+            // backspacing through them without accepting new invalid input.
+            return (
+              validateSizeInput(processedValue, szDecimals) ||
+              (processedValue.length < closeAmount.length &&
+                closeAmount.startsWith(processedValue) &&
+                !validateSizeInput(closeAmount, szDecimals))
+            );
           }}
           ifOnDialog
         />

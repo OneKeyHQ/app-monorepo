@@ -32,10 +32,8 @@ export const isShowToastError = (updateStrategy: EUpdateStrategy) => {
 };
 
 /**
- * Whether the update-in-progress UI surface should be visible. seamless
- * is always invisible; manual / force are always visible; silent only
- * surfaces once the package is ready to install so background retries and
- * self-healing remain imperceptible to the user.
+ * Keep automatic retries hidden. A verified package that needs a manual
+ * installation must stay accessible even when delivery was silent.
  */
 export const isShowAppUpdateUIWhenUpdating = ({
   updateStrategy,
@@ -48,6 +46,7 @@ export const isShowAppUpdateUIWhenUpdating = ({
     silent: updateStrategy === EUpdateStrategy.silent,
     seamless: updateStrategy === EUpdateStrategy.seamless,
     ready: updateStatus === EAppUpdateStatus.ready,
+    manualInstall: updateStatus === EAppUpdateStatus.manualInstall,
   });
 };
 

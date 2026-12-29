@@ -895,6 +895,15 @@ export type ILoanRouteFacts = {
   collateralOff?: boolean;
   // What the account can borrow of the loan's token now, in the currency
   borrowableNow: number;
+  // Absent on legacy responses. A missing field on a newer response is
+  // unknown, not proof that the account has no deficit or the buffer is zero.
+  borrowPower?: {
+    netFiat?: string;
+    bufferRatio?: string;
+    borrowFactor?: number;
+    availableTokens?: string;
+    maxLtv?: number | null;
+  };
   // What counts as collateral there, and what is borrowed
   collateralAssets: ILoanPositionAsset[];
   debtAssets: ILoanPositionAsset[];
@@ -942,8 +951,70 @@ export type ILoanRouteMetrics = {
   maxLtv?: number;
   // The most the market lends of the token after this supply, in its units
   maxBorrow?: number;
+  availableAmount?: string;
+  // Total additional supply needed to fill a deficit, in display currency.
+  supplyThreshold?: string;
   block?: ILoanRouteBlock;
 };
+
+function getLoanCapacity({
+  facts,
+  supply,
+  maxLtv,
+  borrowFactor,
+  borrowPrice,
+}: {
+  facts: ILoanRouteFacts;
+  supply: BigNumber;
+  maxLtv?: number;
+  borrowFactor: number;
+  borrowPrice: number;
+}) {
+  const power = facts.borrowPower;
+  const current =
+    power?.availableTokens === undefined
+      ? new BigNumber(facts.borrowableNow)
+      : new BigNumber(power.availableTokens).times(borrowPrice);
+  const backing = facts.collateralOff ? new BigNumber(0) : supply;
+  if (backing.gt(0) && (maxLtv === undefined || power?.maxLtv === null))
+    return undefined;
+  const added = backing.times(maxLtv ?? 0);
+  const net = new BigNumber(power?.netFiat ?? '');
+  const deficit = net.lt(0);
+  // Current per-asset capacity is already weighted and buffered. Only the
+  // incremental credit, after making up any deficit, needs those adjustments.
+  const incremental = deficit ? added.plus(net) : added;
+  const base = deficit ? new BigNumber(0) : current;
+  const missingTerms =
+    power &&
+    added.gt(0) &&
+    (!net.isFinite() ||
+      power.borrowFactor === undefined ||
+      (incremental.gt(0) && power.bufferRatio === undefined));
+  if (missingTerms) return undefined;
+  const multiplier = incremental.gt(0)
+    ? new BigNumber(1).minus(power?.bufferRatio ?? 0)
+    : new BigNumber(1);
+  const credit = base.plus(incremental.times(multiplier).div(borrowFactor));
+  // No deposit can unlock a loan while the market has nothing to lend.
+  const supplyThreshold =
+    deficit &&
+    credit.lte(0) &&
+    facts.liquidity !== 0 &&
+    !facts.collateralOff &&
+    maxLtv &&
+    maxLtv > 0
+      ? net.negated().div(maxLtv).toFixed(2, BigNumber.ROUND_CEIL)
+      : undefined;
+  // Liquidity caps the loan, not the risk limit of the position.
+  const limit = BigNumber.maximum(
+    0,
+    facts.liquidity === undefined
+      ? credit
+      : BigNumber.minimum(credit, facts.liquidity),
+  );
+  return { credit, limit, supplyThreshold };
+}
 
 export function getLoanRouteMetrics({
   route,
@@ -967,9 +1038,14 @@ export function getLoanRouteMetrics({
   const loanTokens = toDecimal(borrowAmount);
   const collateral = supplyTokens.toNumber();
   const loan = loanTokens.toNumber();
+  const wantsLoan = loan > 0 || (collateral > 0 && (ltvStage ?? 0) > 0);
   const { supplyApy } = route.collateral;
   const liquidationLtv = facts?.liquidationLtv;
-  const { borrowApy, borrowFactor } = route.borrow;
+  const { borrowApy } = route.borrow;
+  const borrowFactor =
+    facts?.borrowPower?.borrowFactor ?? route.borrow.borrowFactor;
+  const maxLtv =
+    facts?.maxLtv === 0 ? 0 : (facts?.borrowPower?.maxLtv ?? facts?.maxLtv);
   const collateralPrice = facts?.collateralPrice;
   const borrowPrice = facts?.borrowPrice;
   const hasPrices = (collateralPrice ?? 0) > 0 && (borrowPrice ?? 0) > 0;
@@ -980,8 +1056,15 @@ export function getLoanRouteMetrics({
   const backingValue = facts?.collateralOff ? 0 : collateralValue;
 
   const metrics: ILoanRouteMetrics = {};
+  const buffer = facts?.borrowPower ? facts.borrowPower.bufferRatio : '0';
   const pairMaxLtv =
-    facts?.maxLtv !== undefined ? facts.maxLtv / borrowFactor : undefined;
+    maxLtv !== undefined && buffer !== undefined
+      ? new BigNumber(maxLtv)
+          .times(new BigNumber(1).minus(buffer))
+          .div(borrowFactor)
+          .toNumber()
+      : undefined;
+  let exceedsCredit = false;
   // A position in the market: its Net APY now, and after the plan joins it
   const hasPositionYield =
     Boolean(facts) &&
@@ -1053,14 +1136,23 @@ export function getLoanRouteMetrics({
         metrics.liquidationPrice = price > 0 ? price : undefined;
       }
     }
-    // What the account can borrow now needs no Max LTV: only what a new
-    // supply adds to it does
-    const canWeighBacking = facts.maxLtv !== undefined || backingValue === 0;
-    const backingBorrowable =
-      (backingValue * (facts.maxLtv ?? 0)) / borrowFactor;
-    if (canWeighBacking && borrowPrice) {
-      metrics.maxBorrow =
-        (facts.borrowableNow + backingBorrowable) / borrowPrice;
+    const capacity = borrowPrice
+      ? getLoanCapacity({
+          facts,
+          supply: supplyTokens.times(collateralPrice ?? 0),
+          maxLtv,
+          borrowFactor,
+          borrowPrice,
+        })
+      : undefined;
+    if (capacity && borrowPrice) {
+      const maximum = capacity.limit.div(borrowPrice);
+      metrics.maxBorrow = maximum.toNumber();
+      metrics.availableAmount = maximum
+        .decimalPlaces(Math.min(route.borrow.decimals, 8), BigNumber.ROUND_DOWN)
+        .toFixed();
+      metrics.supplyThreshold = capacity.supplyThreshold;
+      exceedsCredit = loanTokens.times(borrowPrice).gt(capacity.credit);
     }
     // The market pools the account's collateral and debt: the new loan's
     // LTV is the whole position's. Its limit is what the account can borrow
@@ -1072,12 +1164,16 @@ export function getLoanRouteMetrics({
       }
       metrics.ltv =
         value > 0 ? (facts.debtValue + loanValue) / value : undefined;
-      if (canWeighBacking && value > 0) {
-        metrics.maxLtv =
-          (facts.debtValue + facts.borrowableNow + backingBorrowable) / value;
+      if (capacity && value > 0) {
+        metrics.maxLtv = BigNumber.maximum(
+          0,
+          capacity.credit.plus(facts.debtValue),
+        )
+          .div(value)
+          .toNumber();
       }
-    } else if (facts.maxLtv !== undefined) {
-      metrics.maxLtv = facts.maxLtv / borrowFactor;
+    } else if (capacity) {
+      metrics.maxLtv = pairMaxLtv;
     }
   }
 
@@ -1090,15 +1186,14 @@ export function getLoanRouteMetrics({
     facts?.collateralOff &&
     // A supply typed to back the loan wouldn't; a loan the rest of the
     // position covers doesn't need it
-    (collateral > 0 ||
-      (metrics.maxBorrow !== undefined &&
-        loan > metrics.maxBorrow * (1 + 1e-9)))
+    (collateral > 0 || exceedsCredit)
   ) {
     metrics.block = { kind: 'collateralOff' };
   } else if (
-    loan > 0 &&
+    wantsLoan &&
     (!facts ||
       !hasPrices ||
+      metrics.maxBorrow === undefined ||
       // A new supply backs the loan only at its known LTVs
       (collateral > 0 &&
         (facts.maxLtv === undefined || liquidationLtv === undefined)))
@@ -1107,19 +1202,21 @@ export function getLoanRouteMetrics({
     // what the account can borrow now, which needs the prices too
     metrics.block = { kind: 'dataUnavailable' };
   } else if (
-    loan > 0 &&
+    wantsLoan &&
     facts?.liquidity !== undefined &&
-    loanValue > facts.liquidity
+    (facts.liquidity === 0 ||
+      loanTokens.times(borrowPrice ?? 0).gt(facts.liquidity)) &&
+    !metrics.supplyThreshold
   ) {
     metrics.block = { kind: 'liquidity', liquidity: facts.liquidity };
   } else if (facts && loan > 0 && metrics.maxBorrow !== undefined) {
-    if (loan > metrics.maxBorrow * (1 + 1e-9)) {
-      const maxLtv = metrics.maxLtv ?? pairMaxLtv;
+    if (exceedsCredit) {
+      const limit = metrics.maxLtv ?? pairMaxLtv;
       // Over the limit with no Max LTV to name: the figures are missing
       metrics.block =
-        maxLtv === undefined
+        limit === undefined
           ? { kind: 'dataUnavailable' }
-          : { kind: 'maxLtv', maxLtv, ltv: metrics.ltv };
+          : { kind: 'maxLtv', maxLtv: limit, ltv: metrics.ltv };
     }
   } else if (
     facts &&
@@ -1322,6 +1419,7 @@ export function getLoanForPositionLtv({
   newCollateralValue,
   borrowPrice,
   decimals,
+  availableAmount,
 }: {
   ltv: number;
   // The position's, in the currency
@@ -1330,14 +1428,19 @@ export function getLoanForPositionLtv({
   newCollateralValue: number;
   borrowPrice?: number;
   decimals: number;
+  availableAmount?: string;
 }) {
   const allCollateral = collateralValue + newCollateralValue;
   const loanValue = ltv * allCollateral - debtValue;
   if (!borrowPrice || !Number.isFinite(loanValue) || loanValue <= 0) {
     return '';
   }
+  const amount = new BigNumber(loanValue).div(borrowPrice);
+  if (availableAmount !== undefined && amount.gte(availableAmount)) {
+    return availableAmount === '0' ? '' : availableAmount;
+  }
   return roundLoan(
-    new BigNumber(loanValue).div(borrowPrice),
+    amount,
     getLoanPlaces({ collateralValue: allCollateral, borrowPrice, decimals }),
   );
 }
@@ -1398,7 +1501,8 @@ export function getLoanLtvBar({
   const liquidationLtv = facts
     ? facts.liquidationLtv
     : route.collateral.liquidationLtv;
-  const { borrowFactor } = route.borrow;
+  const borrowFactor =
+    facts?.borrowPower?.borrowFactor ?? route.borrow.borrowFactor;
   // A supply backs nothing while the collateral's switch is off, as in
   // getLoanRouteMetrics
   const backingValue = facts?.collateralOff ? 0 : newCollateralValue;
@@ -1542,15 +1646,19 @@ export function getLoanSteps({
   hasLoan,
   conversion,
   hasApproval,
+  emptyFormBorrowLimit,
 }: {
   hasCollateral: boolean;
   hasLoan: boolean;
+  // Only the idle button previews borrowing against existing collateral.
+  emptyFormBorrowLimit?: string;
   // What brings the collateral first: a swap, or a bridge from another
   // network; none where the wallet pays with the collateral itself
   conversion?: Exclude<ILoanPayPath, 'direct'>;
   hasApproval: boolean;
 }): ILoanStep[] {
   if (!hasCollateral && !hasLoan) {
+    if (toDecimal(emptyFormBorrowLimit).gt(0)) return ['borrow'];
     return conversion ? [conversion, 'supply', 'borrow'] : ['supply', 'borrow'];
   }
   const steps: ILoanStep[] = [];

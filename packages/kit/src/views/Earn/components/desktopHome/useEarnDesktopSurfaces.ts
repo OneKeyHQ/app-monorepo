@@ -1,6 +1,11 @@
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 
-export type IEarnDesktopSurface = '$bgSubdued' | '$gray3' | '$gray4' | '$gray5';
+export type IEarnDesktopSurface =
+  | '$bgApp'
+  | '$bgSubdued'
+  | '$gray3'
+  | '$gray4'
+  | '$gray5';
 
 // Card colors for the home's tiles, market cards and the open table row. On a
 // white page bgSubdued (#f9f9f9) barely shows, so light mode starts one gray

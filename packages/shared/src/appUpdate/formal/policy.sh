@@ -23,21 +23,45 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ -z "${UPDATE_POLICY_BASELINE:-}" && -n "${UPDATE_POLICY_GIT_BASE:-}" ]]; then
+git_base="${UPDATE_POLICY_GIT_BASE:-}"
+if [[ -z "$git_base" ]]; then
+  if git -C "$root" rev-parse --verify origin/x >/dev/null 2>&1; then
+    git_base="$(git -C "$root" merge-base HEAD origin/x 2>/dev/null || true)"
+  elif git -C "$root" rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+    git_base="HEAD~1"
+  fi
+fi
+
+if [[ -z "${UPDATE_POLICY_BASELINE:-}" && -n "$git_base" ]]; then
   policy_rel="packages/shared/src/appUpdate/formal/UpdatePolicy.tla"
-  if git -C "$root" cat-file -e "${UPDATE_POLICY_GIT_BASE}:${policy_rel}" 2>/dev/null; then
+  if git -C "$root" cat-file -e "${git_base}:${policy_rel}" 2>/dev/null; then
     mkdir -p "$work/baseline"
-    git -C "$root" show "${UPDATE_POLICY_GIT_BASE}:${policy_rel}" > "$work/baseline/UpdatePolicy.tla"
+    git -C "$root" show "${git_base}:${policy_rel}" > "$work/baseline/UpdatePolicy.tla"
     export UPDATE_POLICY_BASELINE="$work/baseline/UpdatePolicy.tla"
   fi
 fi
 
+if [[ -z "${STARTUP_POLICY_BASELINE:-}" && -n "$git_base" ]]; then
+  startup_rel="packages/shared/src/appUpdate/formal/StartupPolicy.tla"
+  if git -C "$root" cat-file -e "${git_base}:${startup_rel}" 2>/dev/null; then
+    mkdir -p "$work/baseline"
+    git -C "$root" show "${git_base}:${startup_rel}" > "$work/baseline/StartupPolicy.tla"
+    export STARTUP_POLICY_BASELINE="$work/baseline/StartupPolicy.tla"
+  fi
+fi
+
 if [[ "$command" = inspect ]]; then
-  args=(--out "$report")
+  node "$here/extract-host-map.mjs" --policy StartupPolicy --out "$work/startup-host-map.json"
+  node "$here/extract-host-map.mjs" --policy UpdatePolicy --bindings "$report/bindings.jsonl" --out "$work/update-host-map.json"
+  startup_args=(--out "$report" --host-map "$work/startup-host-map.json")
+  if [[ -n "${STARTUP_POLICY_BASELINE:-}" ]]; then
+    startup_args+=(--baseline "$STARTUP_POLICY_BASELINE")
+  fi
+  args=(--out "$report" --host-map "$work/update-host-map.json")
   if [[ -n "${UPDATE_POLICY_BASELINE:-}" ]]; then
     args+=(--baseline "$UPDATE_POLICY_BASELINE")
   fi
-  node "$cli" inspect "$here/StartupPolicy.tla" --out "$report"
+  node "$cli" inspect "$here/StartupPolicy.tla" "${startup_args[@]}"
   node "$cli" inspect "$here/UpdatePolicy.tla" "${args[@]}"
   exit 0
 fi
@@ -54,7 +78,12 @@ for source in "$work"/*.ts; do
   cmp "$source" "$here/generated/${source##*/}"
 done
 if [[ "$command" = verify ]]; then
-  node "$cli" verify "${startup[@]}" --strict-commands --report "$report" --replay-native
+  node "$here/extract-host-map.mjs" --policy StartupPolicy --out "$work/startup-host-map.json"
+  startup_verify=("${startup[@]}" --strict-commands --report "$report" --replay-native --host-map "$work/startup-host-map.json")
+  if [[ -n "${STARTUP_POLICY_BASELINE:-}" ]]; then
+    startup_verify+=(--baseline "$STARTUP_POLICY_BASELINE")
+  fi
+  node "$cli" verify "${startup_verify[@]}"
   cd "$root"
   # Synthetic handlers exercise the runtime but cannot establish host coverage.
   yarn jest --runInBand --reporters=default --runTestsByPath \
@@ -65,7 +94,7 @@ if [[ "$command" = verify ]]; then
     apps/desktop/app/libs/{appQuitHandlers,rendererRecoveryHandlers}.test.ts \
     packages/kit/src/components/AppUpdate/updateDialogs.test.tsx \
     packages/shared/src/modules3rdParty/auto-update/error.test.ts \
-    packages/shared/src/appUpdate/{policy,machineDispatch,stateMachineContract}.test.ts \
+    packages/shared/src/appUpdate/{policy,machineDispatch,stateMachineContract,hostMap}.test.ts \
     packages/kit/src/components/AppUpdate/{transferMachine,updateMutex}.test.ts
   scratch="$(mktemp -d "$root/.update-bindings.XXXXXXXX")"
   node "$cli" instrument --owner "$work/UpdatePolicyDecisions.json" --out "$scratch/host"

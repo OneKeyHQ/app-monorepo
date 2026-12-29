@@ -22,6 +22,7 @@ import type { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { LegacyUniversalSearchInput } from '../../../components/TabPageHeader/LegacyUniversalSearchInput';
+import { isEarnDesktopDesignPlatform } from '../hooks/useEarnLayout';
 import { useHeaderHeightCacheKey } from '../hooks/useHeaderHeightCacheKey';
 import { useNativeStackHeaderHeightEstimate } from '../hooks/useNativeStackHeaderHeightEstimate';
 import { useSettledHeaderHeight } from '../hooks/useSettledHeaderHeight';
@@ -280,7 +281,13 @@ export function EarnPageContainer({
               gap="$5"
               ai="center"
             >
-              {showBreadcrumb ? <Breadcrumb {...breadcrumbProps} /> : null}
+              {showBreadcrumb ? (
+                // The first crumb's padding sits outside the page's edge, so
+                // its word starts where the content under it does
+                <XStack ml={isEarnDesktopDesignPlatform() ? '$-2' : undefined}>
+                  <Breadcrumb {...breadcrumbProps} />
+                </XStack>
+              ) : null}
               {showHeader ? header : null}
             </XStack>
           ) : null}

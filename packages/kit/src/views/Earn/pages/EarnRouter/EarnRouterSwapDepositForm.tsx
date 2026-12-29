@@ -177,6 +177,7 @@ import { sendEarnTransfer } from './earnTransferSend';
 import type {
   IEarnRouterPayToken,
   IEarnRouterSwapState,
+  IEarnVaultQuoteLimits,
 } from './earnRouter.utils';
 import type {
   IEarnSwapAccount,
@@ -641,6 +642,7 @@ export function EarnRouterSwapDepositForm({
   onSwapped,
   beforeSwap,
   beforeTransfer,
+  transferLimits,
   footerActionOverride,
   isInModalContext,
   protocolSwitch,
@@ -712,6 +714,7 @@ export function EarnRouterSwapDepositForm({
     expectedAmount: string,
     quotedAmount?: string,
   ) => Promise<boolean>;
+  transferLimits?: IEarnVaultQuoteLimits;
   /** The guide's preview: the press goes there and nothing is sent */
   footerActionOverride?: IManagePositionFooterAction;
   // In a modal the action goes in the page footer, as the deposit form's does
@@ -1103,6 +1106,7 @@ export function EarnRouterSwapDepositForm({
     quoteTokensKey,
     isBridgeStep,
     isSwappable,
+    transferLimits,
   ]);
   const quoteScopeGuard = useCommittedEarnScopeGuard(quoteScope);
   const quoteState =
@@ -1186,6 +1190,7 @@ export function EarnRouterSwapDepositForm({
         signal: controller.signal,
         distinguishQuoteErrors: true,
         standalone: isBridgeStep,
+        transferLimits: isBridgeStep ? transferLimits : undefined,
       })
         .then((quote) => {
           if (!isCurrent()) return;
@@ -1228,6 +1233,7 @@ export function EarnRouterSwapDepositForm({
     quoteScopeGuard,
     requiresExternalOwner,
     toAccount,
+    transferLimits,
   ]);
   // A quote moved off, taken back from the frame its amount is typed again
   const leftQuote = ownerReady
@@ -2158,6 +2164,7 @@ export function EarnRouterSwapDepositForm({
           navigateToConfirm: navigationToTxConfirm,
           isCurrent: isSendCurrent,
           beforeSend: beforeTransferRef.current,
+          transferLimits,
           // What the wallet is asked to confirm is what the form shows: the
           // fresh quote takes the place of the one on screen, which may be
           // a while old
@@ -2210,6 +2217,7 @@ export function EarnRouterSwapDepositForm({
       requiresExternalOwner,
       toAccount,
       toToken,
+      transferLimits,
       useGasAccountByDefault,
     ],
   );

@@ -2041,6 +2041,39 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
+  it('confirms the displayed Pro slider quantity for the selected side', async () => {
+    const { showOrderConfirmDialog: show } = jest.requireActual<
+      typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+    >('../components/TradingPanel/modals/OrderConfirmModal');
+    const hooks = mocks['../hooks'];
+    const context =
+      mocks['@onekeyhq/kit/src/states/jotai/contexts/hyperliquid'];
+    const confirmation = { isSubmitting: false, handleConfirm: jest.fn() };
+    const computedSizeForSide = new BigNumber(50);
+    jest.spyOn(hooks, 'useOrderConfirm').mockReturnValue(confirmation);
+    jest.spyOn(hooks, 'useTradingCalculationsForSide').mockReturnValue({
+      computedSizeForSide,
+      orderValue: computedSizeForSide.times(midPrice),
+    });
+    const form = {
+      type: 'market',
+      side: 'long',
+      sizeInputMode: 'slider',
+      sizePercent: 25,
+    };
+    jest.spyOn(context, 'useTradingFormAtom').mockReturnValue([form]);
+    show({
+      sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+      intl: createIntl({ locale: 'en', onError: () => {} }),
+      expectedAccountAddress: accountA,
+      overrideSide: 'short',
+    });
+    const dialog = render(<>{dialogContent}</>);
+    expect(dialog.getByText('50.00000 BTC')).toBeTruthy();
+    await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
+    expect(confirmation.handleConfirm).toHaveBeenCalledWith('short', '50');
+  });
+
   it.each([
     ['refresh', true],
     ['wallet', true],
@@ -2073,6 +2106,15 @@ describe('Easy orders at the exchange SDK', () => {
       });
       const dialog = render(<>{dialogContent}</>);
       const confirm = dialog.getByTestId('perp-btn');
+      if (change === 'wallet' && !synced) {
+        // A partially updated page must block locally. When both UI mirrors
+        // still agree on B, the original background signer check must hold.
+        expect(confirm.hasAttribute('disabled')).toBe(true);
+        await act(async () => fireEvent.click(confirm));
+        expect(orderOpen).not.toHaveBeenCalled();
+        act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
+        expect(confirm.hasAttribute('disabled')).toBe(false);
+      }
       // The background already uses wallet-a/main. Extension pages can
       // receive that update after the user presses Confirm.
       if (synced) {

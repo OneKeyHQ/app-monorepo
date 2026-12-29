@@ -4,8 +4,7 @@ import type { IPortfolioSlice } from './DeFiPortfolioStats';
 
 export type IStackedBarSegment = {
   key: string;
-  /** 0..100. Used as `flexBasis: ${flexBasis}%` by the renderer; also
-   * the source of truth for the tooltip's one-decimal percent string. */
+  /** Share of the width left after gaps, also used for the tooltip percent. */
   flexBasis: number;
   colorToken: string;
   /** Display label shared with the tooltip, e.g. "12.7%". */

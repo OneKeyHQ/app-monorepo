@@ -34,15 +34,17 @@ import {
   useActiveTradeInstrumentAtom,
   useConnectionStateAtom,
   useHyperliquidActions,
-  useOrderBookTickOptionsAtom,
   usePerpsL2BookColdCacheAtom,
-  usePerpsMidByCoin,
   useTradingFormAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import type {
   IActiveTradeInstrument,
   ITradingFormData,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import {
+  useEffectiveOrderBookTickOptionsAtom,
+  useOrderBookTickPriceAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { getPerpsL2BookReceiptSequence } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import {
   usePerpsCommonConfigPersistAtom,
@@ -113,6 +115,7 @@ import {
 } from './OrderBook';
 import { DefaultLoadingNode } from './OrderBook/DefaultLoadingNode';
 import { PerpDepthChart } from './OrderBook/PerpDepthChart';
+import { getOrderBookTickPriceBand } from './OrderBook/tickSizeUtils';
 import { useAggregatedBook } from './OrderBook/useAggregatedBook';
 import { useTickOptions } from './OrderBook/useTickOptions';
 import { PerpOrderBookMobileVerticalShell } from './PerpOrderBookMobileVerticalShell';
@@ -1124,9 +1127,9 @@ function PerpOrderBookLadder({
   >({});
   const renderStateSignatureRef = useRef<string | undefined>(undefined);
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
-  const tickReferencePrice = usePerpsMidByCoin(activeTradeInstrument.coin);
+  const [tickReferencePrice] = useOrderBookTickPriceAtom();
   const [formData] = useTradingFormAtom();
-  const [orderBookTickOptions] = useOrderBookTickOptionsAtom();
+  const [orderBookTickOptions] = useEffectiveOrderBookTickOptionsAtom();
   const [l2BookColdCache] = usePerpsL2BookColdCacheAtom();
   const [shouldShowEnableTradingButton] =
     usePerpsShouldShowEnableTradingButtonAtom();
@@ -1218,7 +1221,18 @@ function PerpOrderBookLadder({
     ? renderL2Book
     : null;
   const candidateL2Book = activeRenderL2Book ?? initialCachedL2Book;
-  const visibleL2Book = hasInitializedTickOption ? candidateL2Book : null;
+  // A previous snapshot can have the right subscription parameters but
+  // represent a different step at the prices it actually contains.
+  const matchesPriceBand =
+    !tickReferencePrice ||
+    tickReferencePrice ===
+      getOrderBookTickPriceBand(
+        tickReferencePrice,
+        candidateL2Book?.bids[0]?.px,
+        candidateL2Book?.asks[0]?.px,
+      );
+  const visibleL2Book =
+    hasInitializedTickOption && matchesPriceBand ? candidateL2Book : null;
   const hasRenderOrderBook = Boolean(visibleL2Book);
 
   const handleVisualBookChange = useCallback((book: IL2BookData | null) => {

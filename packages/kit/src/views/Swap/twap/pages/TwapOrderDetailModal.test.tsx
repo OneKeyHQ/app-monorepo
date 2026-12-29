@@ -27,7 +27,8 @@ import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
 import TwapOrderDetailModal from './TwapOrderDetailModal';
 
-const mockUserRejection = new Error('Rejected by user');
+const mockUserRejection = { code: 4001 };
+const mockCancelTxId = `0x${'a'.repeat(64)}`;
 const mockOrder: ISwapTwapLocalOrder = {
   id: 'order-1',
   networkId: 'evm--1',
@@ -396,16 +397,6 @@ jest.mock('../../utils/swapHistoryTradeAgain', () => ({}));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   isHwAccount: () => false,
 }));
-jest.mock('../utils/twapDirectSendTx', () => ({
-  sendTwapDirectTransaction: async (params: { twapCancelOrderId?: string }) => {
-    const signed = await mockSend(params);
-    if (params.twapCancelOrderId)
-      mockSnapshot = { ...mockSnapshot, cancelTxId: signed.txid };
-    return signed;
-  },
-  isTwapUserCancelledError: (error: unknown) => error === mockUserRejection,
-  getSafeTwapErrorToastTitle: () => 'Failed',
-}));
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   getLocalNetworkInfo: () => undefined,
 }));
@@ -433,7 +424,29 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     prepareTwapOrderApproval: (params: unknown) => mockPrepareApproval(params),
     buildTwapRemoveTx: () => mockBuildRemoveTx(),
   },
-  serviceSend: { prepareSendConfirmUnsignedTx: async () => ({}) },
+  serviceSend: {
+    prepareSendConfirmUnsignedTx: async ({
+      encodedTx,
+    }: {
+      encodedTx: unknown;
+    }) => ({ encodedTx }),
+    updateUnsignedTx: async ({ unsignedTx }: { unsignedTx: unknown }) =>
+      unsignedTx,
+    precheckUnsignedTxs: async () => {},
+    signAndSendTransaction: async (params: { twapCancelOrderId?: string }) => {
+      const signed = await mockSend(params);
+      if (params.twapCancelOrderId === mockSnapshot.id) {
+        mockSnapshot = {
+          ...mockSnapshot,
+          cancelTxId: signed.txid || 'unverified',
+        };
+      }
+      return signed;
+    },
+    buildDecodedTx: async () => ({}),
+  },
+  serviceHistory: { saveSendConfirmHistoryTxs: async () => {} },
+  serviceTransaction: { verifyTransaction: async () => {} },
   serviceGas: {
     buildEstimateFeeParams: async () => ({}),
     estimateFee: () => mockEstimate(),
@@ -523,7 +536,7 @@ describe('TWAP order details', () => {
       approveAmounted: '2.5',
       allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
     });
-    mockSend.mockResolvedValue({ txid: '0xcancel' });
+    mockSend.mockResolvedValue({ txid: mockCancelTxId });
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
@@ -1012,23 +1025,27 @@ describe('TWAP order details', () => {
     expect(cancel.getAttribute('aria-busy')).toBe('false');
     expect(mockPop).not.toHaveBeenCalled();
     await act(async () => {
-      submission.resolve({ txid: '0xcancel' });
+      submission.resolve({ txid: mockCancelTxId });
     });
     expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockSend).toHaveBeenCalledWith({
-      twapCancelOrderId: mockOrder.id,
-      networkId: mockOrder.networkId,
-      accountId: mockOrder.accountId,
-      userAddress: mockOrder.userAddress,
-      encodedTx: {
-        from: mockOrder.userAddress,
-        to: '0x02',
-        data: '0x01',
-        value: '0',
-      },
-    });
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        twapCancelOrderId: mockOrder.id,
+        networkId: mockOrder.networkId,
+        accountId: mockOrder.accountId,
+        signOnly: false,
+        unsignedTx: {
+          encodedTx: {
+            from: mockOrder.userAddress,
+            to: '0x02',
+            data: '0x01',
+            value: '0',
+          },
+        },
+      }),
+    );
     expect(screen.queryByTestId('swap-twap-cancel-confirm-btn')).toBeNull();
-    expect(mockSnapshot.cancelTxId).toBe('0xcancel');
+    expect(mockSnapshot.cancelTxId).toBe(mockCancelTxId);
     expect(mockPop).not.toHaveBeenCalled();
     expect(screen.queryByTestId('swap-twap-cancel-done')).toBeNull();
     mockSnapshot = {
@@ -1046,6 +1063,106 @@ describe('TWAP order details', () => {
     const list = mockSetListOrders.mock.calls.at(-1)?.[0]([mockOrder, sibling]);
     expect(list).toEqual([mockSnapshot, sibling]);
     expect(mockPop).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([mockCancelTxId, ''])(
+    'shows submission during the local order read with a returned hash of "%s"',
+    async (txid) => {
+      const { confirm, cancel } = await openCancel();
+      mockSend.mockResolvedValueOnce({ txid });
+      const local = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+      const read = jest
+        .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+        .mockReturnValueOnce(local.promise);
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(mockSnapshot.cancelTxId).toBe(txid || 'unverified');
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Submitting cancellation/)).toBeTruthy();
+      expect(screen.queryByTestId('swap-twap-cancel-confirm-btn')).toBeNull();
+      expect(screen.queryByTestId('swap-twap-cancel-done')).toBeNull();
+      expect(cancel.hasAttribute('disabled')).toBe(true);
+      await act(async () => {
+        local.resolve([mockSnapshot]);
+      });
+      expect(screen.getByText(/Submitting cancellation/)).toBeTruthy();
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('ignores an older open snapshot when a poll already confirmed cancellation', async () => {
+    const { confirm } = await openCancel();
+    const stale = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockReturnValueOnce(stale.promise);
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    mockSnapshot = { ...mockSnapshot, manualCancel: true };
+    await poll();
+    expect(screen.getByTestId('swap-twap-cancel-done')).toBeTruthy();
+    await act(async () => {
+      stale.resolve([mockOrder]);
+    });
+    expect(screen.getByTestId('swap-twap-cancel-done')).toBeTruthy();
+    expect(screen.queryByTestId('swap-twap-cancel-confirm-btn')).toBeNull();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows retry after a newer poll clears the cancellation while the first read is stuck', async () => {
+    const { confirm } = await openCancel();
+    const stale = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockReturnValueOnce(stale.promise);
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    const firstAttempt = mockSnapshot;
+    mockSnapshot = mockOrder;
+    await poll();
+    const retry = screen.getByTestId('swap-twap-cancel-confirm-btn');
+    expect(retry.hasAttribute('disabled')).toBe(false);
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
+    const signing = Promise.withResolvers<{ txid: string }>();
+    mockSend.mockReturnValueOnce(signing.promise);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    await act(async () => {
+      stale.resolve([firstAttempt]);
+    });
+    expect(retry.hasAttribute('disabled')).toBe(true);
+    expect(
+      screen.getByText(ETranslations.swap_process_sign_and_sent_tx),
+    ).toBeTruthy();
+    await act(async () => {
+      signing.resolve({ txid: `0x${'b'.repeat(64)}` });
+    });
+    expect(screen.getByText(/Submitting cancellation/)).toBeTruthy();
+    expect(mockSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a submitted cancellation busy across a failed read and dismissal until the next snapshot', async () => {
+    const { confirm, cancel } = await openCancel();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockRejectedValueOnce(new Error('read unavailable'));
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(screen.getByText(/Submitting cancellation/)).toBeTruthy();
+    await act(async () => {
+      await mockClose();
+    });
+    expect(cancel.hasAttribute('disabled')).toBe(true);
+    // A definitive failure can restore the same open order we started with.
+    mockSnapshot = mockOrder;
+    await poll();
+    expect(cancel.hasAttribute('disabled')).toBe(false);
+    expect(mockSend).toHaveBeenCalledTimes(1);
   });
 
   it('keeps unsold parts visible when the order settles while the dialog is still open', async () => {
@@ -1104,7 +1221,12 @@ describe('TWAP order details', () => {
     mockSnapshot = { ...mockSnapshot, cancelTxId: undefined };
     await poll();
     expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId('swap-twap-cancel-confirm-btn')).toBeTruthy();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('swap-twap-cancel-confirm-btn'));
+    });
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/Submitting cancellation/)).toBeTruthy();
   });
 
   it('returns to the step-free preview when the user rejects signing', async () => {
@@ -1141,7 +1263,7 @@ describe('TWAP order details', () => {
       fireEvent.click(confirm);
     });
     expect(mockSend).toHaveBeenCalledTimes(2);
-    expect(mockSnapshot.cancelTxId).toBe('0xcancel');
+    expect(mockSnapshot.cancelTxId).toBe(mockCancelTxId);
     expect(mockPop).not.toHaveBeenCalled();
     expect(
       event.mock.calls
@@ -1173,7 +1295,7 @@ describe('TWAP order details', () => {
     });
     mockFocused.mockReturnValue(false);
     await act(async () => {
-      submission.resolve({ txid: '0xcancel' });
+      submission.resolve({ txid: mockCancelTxId });
     });
     expect(mockClose).not.toHaveBeenCalled();
     expect(mockPop).not.toHaveBeenCalled();
@@ -1429,7 +1551,7 @@ describe('TWAP order details', () => {
       cowTwapHash: `0x${'e'.repeat(64)}`,
       lastState: confirmedSchedule(mockOrder),
     };
-    mockInitialOrder = { ...active, cancelTxId: '0xcancel' };
+    mockInitialOrder = { ...active, cancelTxId: mockCancelTxId };
     mockSnapshot = mockInitialOrder;
     const refresh = jest
       .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
@@ -1747,6 +1869,24 @@ describe('TWAP order details', () => {
     return { ...render(<TwapOrderDetailModal />), balance };
   }
 
+  it('reports insufficient balance only once across detail refreshes', async () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
+    openShortOrder();
+    await poll();
+
+    expect(
+      event.mock.calls.filter(([item]) => item.action === 'warning'),
+    ).toHaveLength(1);
+    expect(event).toHaveBeenCalledWith({
+      action: 'warning',
+      networkId: mockOrder.networkId,
+      reason: 'insufficient balance',
+    });
+  });
+
   it('allows a top-up only when both the active address and the funding selection belong to the owner', async () => {
     const { rerender } = openShortOrder();
     await act(async () => {});
@@ -1975,6 +2115,10 @@ describe('TWAP order details', () => {
   });
 
   it('keeps a list allowance warning display-only until the detail check settles', async () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
     mockInitialOrder = {
       ...mockOrder,
       lastState: confirmedSchedule(mockOrder),
@@ -1993,6 +2137,11 @@ describe('TWAP order details', () => {
     }>();
     mockAllowance.mockReturnValue(allowance.promise);
     render(<TwapOrderDetailModal />);
+    expect(event).toHaveBeenCalledWith({
+      action: 'warning',
+      networkId: mockOrder.networkId,
+      reason: 'allowance',
+    });
     expect(
       screen.getByText(
         ETranslations.swap_twap_insufficient_allowance_for_part__title,
@@ -2039,6 +2188,172 @@ describe('TWAP order details', () => {
       render(<TwapOrderDetailModal />);
     });
   }
+
+  async function submitCancellationAndDismiss(txid = mockCancelTxId) {
+    mockSend.mockResolvedValueOnce({ txid });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('swap-twap-detail-cancel-btn'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('swap-twap-cancel-confirm-btn'));
+    });
+    expect(screen.getByText(/Submitting cancellation/)).toBeTruthy();
+    await act(async () => {
+      await mockClose();
+    });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  }
+
+  it('keeps approval hidden after a read error until polling clears the cancellation', async () => {
+    await openUnapproved();
+    expect(screen.getByText(ETranslations.global_approve)).toBeTruthy();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockRejectedValueOnce(new Error('read unavailable'));
+    await submitCancellationAndDismiss();
+    expect(screen.queryByText(ETranslations.global_approve)).toBeNull();
+    expect(
+      screen.queryByText(ETranslations.Limit_order_status_open),
+    ).toBeNull();
+    expect(
+      screen.getAllByText(ETranslations.swap_history_status_cancelling),
+    ).toHaveLength(mockOrder.numberOfParts + 2);
+
+    mockSnapshot = { ...mockSnapshot, cancelTxId: undefined };
+    await poll();
+    expect(
+      screen.getByText(ETranslations.global_approve).hasAttribute('disabled'),
+    ).toBe(false);
+    expect(mockPrepareApproval).not.toHaveBeenCalled();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks top-up and its prefill during cancellation sync and restores both on failure', async () => {
+    openShortOrder();
+    await act(async () => {});
+    const prefill = topUpRequest();
+    expect(prefill).toBeDefined();
+    const read = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockReturnValueOnce(read.promise);
+    await submitCancellationAndDismiss();
+    expect(screen.queryByTestId('swap-twap-detail-top-up-btn')).toBeNull();
+    expect(mockDepositEntry.mock.lastCall?.[0]).toMatchObject({
+      enabled: false,
+    });
+    expect(topUpRequest()).toBeUndefined();
+    await act(async () => {
+      read.resolve([mockSnapshot]);
+    });
+    expect(topUpRequest()).toBeUndefined();
+    mockSnapshot = { ...mockSnapshot, cancelTxId: undefined };
+    await poll();
+    expect(
+      screen
+        .getByTestId('swap-twap-detail-top-up-btn')
+        .hasAttribute('disabled'),
+    ).toBe(false);
+    expect(topUpRequest()).toEqual(prefill);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('reflects cancellation before history is saved and keeps unverified orders locked', async () => {
+    openShortOrder();
+    await act(async () => {});
+    const history = Promise.withResolvers<void>();
+    const save = jest
+      .spyOn(backgroundApiProxy.serviceHistory, 'saveSendConfirmHistoryTxs')
+      .mockReturnValueOnce(history.promise);
+    await submitCancellationAndDismiss('');
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(mockSnapshot.cancelTxId).toBe('unverified');
+    expect(topUpRequest()).toBeUndefined();
+    await act(async () => {
+      history.resolve();
+    });
+    await poll();
+    expect(screen.queryByTestId('swap-twap-detail-top-up-btn')).toBeNull();
+    expect(
+      screen
+        .getByTestId('swap-twap-detail-cancel-btn')
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('restarts polling on submission even when an older funding check and the first read stall', async () => {
+    await openUnapproved();
+    const funding =
+      Promise.withResolvers<Awaited<ReturnType<typeof mockAllowance>>>();
+    mockAllowance.mockReturnValueOnce(funding.promise);
+    await poll();
+    const read = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockReturnValueOnce(read.promise);
+    await submitCancellationAndDismiss();
+    const submitted = mockSnapshot;
+    mockSnapshot = { ...submitted, cancelTxId: undefined };
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(screen.getByText(ETranslations.global_approve)).toBeTruthy();
+    await act(async () => {
+      read.resolve([submitted]);
+      funding.resolve({
+        approveAmounted: '10',
+        allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+      });
+    });
+    expect(screen.getByText(ETranslations.global_approve)).toBeTruthy();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps completed parts intact and suspends matching during cancellation sync', async () => {
+    const state = confirmedSchedule(mockOrder, Date.now() - 2 * 3_600_000);
+    state.parts[0].status = ESwapTwapPartStatus.FILLED;
+    state.parts[1].status = ESwapTwapPartStatus.SKIPPED;
+    mockSnapshot = {
+      ...mockOrder,
+      lastState: { ...state, filledParts: 1, executedSellAmount: '500000' },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(
+      screen.getByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeTruthy();
+    const read = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockReturnValueOnce(read.promise);
+    await submitCancellationAndDismiss();
+    expect(
+      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeNull();
+    expect(
+      screen.getByText(ETranslations.Limit_order_status_filled),
+    ).toBeTruthy();
+    expect(screen.getByText(ETranslations.label_skipped)).toBeTruthy();
+    // Four unfinished parts, the order badge and the footer.
+    expect(
+      screen.getAllByText(ETranslations.swap_history_status_cancelling),
+    ).toHaveLength(6);
+    const older = mockSnapshot;
+    mockSnapshot = {
+      ...mockSnapshot,
+      lastState: { ...state, status: ESwapTwapOrderStatus.CANCELLED },
+    };
+    await poll();
+    await act(async () => {
+      read.resolve([older]);
+    });
+    expect(
+      screen.queryAllByText(ETranslations.swap_history_status_cancelling),
+    ).toHaveLength(0);
+    expect(screen.queryByTestId('swap-twap-detail-cancel-btn')).toBeNull();
+  });
 
   it('gives a started part until its window closes, even offline', async () => {
     await openUnapproved();

@@ -1502,6 +1502,10 @@ export type IEarnDesktopLendingOffer = {
   key: string;
   market: IBorrowMarketItem;
   marketLabel: string;
+  /** Short table label. Keep marketLabel intact for transaction records. */
+  displayLabel?: string;
+  /** Under the label, the pair a Morpho market is for ("WETH / USDC 86%") */
+  marketPair?: string;
   reserveAddress: string;
   symbol: string;
   logoURI: string;

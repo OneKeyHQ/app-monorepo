@@ -1,3 +1,6 @@
+/** @jest-environment jsdom */
+
+import { act, renderHook } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
 
 import { getDisplayPriceScaleDecimals } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -5,9 +8,201 @@ import { getDisplayPriceScaleDecimals } from '@onekeyhq/shared/src/utils/perpsUt
 import {
   buildReferenceTickOptions,
   buildTickOptions,
+  getOrderBookTickPriceBand,
   getTickOptionsDataDuringTransition,
   shouldSeedOrderBookTickOption,
 } from './tickSizeUtils';
+import { useTickOptions } from './useTickOptions';
+
+const mockBookActions = {
+  current: {
+    ensureOrderBookTickOptionsLoaded: jest.fn(),
+    setOrderBookTickOption: jest.fn(),
+  },
+};
+const mockSavedTick = {
+  value: '100',
+  nSigFigs: 4,
+  mantissa: null as number | null,
+};
+
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
+  useHyperliquidActions: () => mockBookActions,
+  useOrderBookTickOptionsAtom: () => [{ BTC: mockSavedTick }],
+}));
+
+it.each([
+  { before: '101000', after: '99010', value: '100', expected: 3 },
+  { before: '99000', after: '101000', value: '10', expected: 5 },
+])(
+  'keeps the $value tick and remaps its precision from $before to $after',
+  async ({ before, after, value, expected }) => {
+    mockSavedTick.value = value;
+    const { result, rerender } = renderHook(
+      (px: string) =>
+        useTickOptions({
+          symbol: 'BTC',
+          bids: [{ px, sz: '1', n: 1 }],
+          asks: [],
+          referencePrice: px,
+          szDecimals: 5,
+          isSpot: false,
+        }),
+      { initialProps: before },
+    );
+    expect(result.current.selectedTickOption).toMatchObject({
+      value,
+      nSigFigs: 4,
+    });
+    await act(async () => rerender(after));
+    expect(result.current.selectedTickOption).toMatchObject({
+      label: value,
+      value,
+      nSigFigs: expected,
+    });
+    rerender(before);
+    expect(result.current.selectedTickOption).toMatchObject({
+      value,
+      nSigFigs: 4,
+    });
+    expect(
+      mockBookActions.current.setOrderBookTickOption,
+    ).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { saved: '100', n: 4, m: null, price: undefined, chosen: '10' },
+  { saved: '20', n: 5, m: 2, price: '99010', chosen: '1' },
+])(
+  'persists an explicit $chosen choice even while it is the fallback for $saved',
+  async ({ saved, n, m, price, chosen }) => {
+    const before = { ...mockSavedTick };
+    const write = mockBookActions.current.setOrderBookTickOption;
+    try {
+      Object.assign(mockSavedTick, { value: saved, nSigFigs: n, mantissa: m });
+      const { result } = renderHook(() =>
+        useTickOptions({
+          symbol: 'BTC',
+          bids: [{ px: '99010', sz: '1', n: 1 }],
+          asks: [],
+          referencePrice: price,
+          szDecimals: 5,
+          isSpot: false,
+        }),
+      );
+      await act(async () => {});
+      const option = result.current.selectedTickOption;
+      expect(option.value).toBe(chosen);
+      expect(result.current.tickOptions).toContainEqual(option);
+      expect(write).not.toHaveBeenCalled();
+      act(() => result.current.setSelectedTickOption(option));
+      expect(write).toHaveBeenCalledWith({
+        symbol: 'BTC',
+        option: { value: chosen, nSigFigs: option.nSigFigs, mantissa: null },
+      });
+    } finally {
+      Object.assign(mockSavedTick, before);
+      write.mockClear();
+    }
+  },
+);
+
+it.each([
+  { saved: '100', book: '99010', cached: '10', livePrecision: 3 },
+  { saved: '10', book: '101000', cached: '100', livePrecision: 5 },
+])(
+  'shows the subscribed step on a cached book at $book until a live price arrives',
+  async ({ saved, book, cached, livePrecision }) => {
+    mockSavedTick.value = saved;
+    const { result, rerender } = renderHook(
+      ({ referencePrice }: { referencePrice?: string }) =>
+        useTickOptions({
+          symbol: 'BTC',
+          bids: [{ px: book, sz: '1', n: 1 }],
+          asks: [],
+          referencePrice,
+          szDecimals: 5,
+          isSpot: false,
+        }),
+      { initialProps: {} },
+    );
+    expect(result.current.selectedTickOption).toMatchObject({
+      label: cached,
+      value: cached,
+      apiTick: Number(cached),
+      nSigFigs: 4,
+    });
+    await act(async () => rerender({ referencePrice: book }));
+    expect(result.current.selectedTickOption).toMatchObject({
+      label: saved,
+      value: saved,
+      nSigFigs: livePrecision,
+    });
+    expect(
+      mockBookActions.current.setOrderBookTickOption,
+    ).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  {
+    value: '100',
+    nSigFigs: 4,
+    mantissa: null,
+    step: '10',
+    szDecimals: undefined,
+  },
+  { value: '20', nSigFigs: 5, mantissa: 2, step: '2', szDecimals: 5 },
+  { value: '20', nSigFigs: 5, mantissa: 2, step: '2', szDecimals: undefined },
+])(
+  'labels the actual $step step while the market metadata or live price is absent',
+  async ({ value, nSigFigs, mantissa, step, szDecimals }) => {
+    Object.assign(mockSavedTick, { value, nSigFigs, mantissa });
+    const { result, rerender } = renderHook(
+      (ready: boolean) =>
+        useTickOptions({
+          symbol: 'BTC',
+          bids: [{ px: '99010', sz: '1', n: 1 }],
+          asks: [],
+          referencePrice:
+            ready || szDecimals === undefined ? '99010' : undefined,
+          szDecimals: ready ? 5 : szDecimals,
+          isSpot: false,
+        }),
+      { initialProps: false },
+    );
+    const selected = result.current.selectedTickOption;
+    expect(selected).toMatchObject({
+      label: step,
+      apiTick: Number(step),
+      nSigFigs,
+    });
+    expect(selected.mantissa ?? null).toBe(mantissa);
+    await act(async () => rerender(true));
+    expect(result.current.selectedTickOption.value).toBe(
+      value === '100' ? '100' : '1',
+    );
+    expect(
+      mockBookActions.current.setOrderBookTickOption,
+    ).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ['10000', '101000', '101100', '100000'],
+  ['100000', '99000', '99010', '10000'],
+  ['100000', '99990', '100000', '100000'],
+  ['10000', '99990', '100000', '10000'],
+  ['10000', undefined, '101000', '100000'],
+  ['10000', undefined, undefined, '10000'],
+  ['0', '0', '0', undefined],
+])(
+  'uses the band of the rows at reference %s, bid %s and ask %s',
+  (mid, bid, ask, band) => {
+    expect(getOrderBookTickPriceBand(mid, bid, ask)).toBe(band);
+  },
+);
 
 describe('getTickOptionsDataDuringTransition', () => {
   const cached = {

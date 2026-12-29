@@ -13,11 +13,12 @@ import {
   SizableText,
   Skeleton,
   Stack,
+  Tooltip,
   XStack,
   YStack,
   useMedia,
 } from '@onekeyhq/components';
-import type { ISelectItem } from '@onekeyhq/components';
+import type { ISelectItem, ITooltipRef } from '@onekeyhq/components';
 import { preloadImages } from '@onekeyhq/components/src/primitives/Image/preload';
 import { s } from '@onekeyhq/components/src/utils/scale';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -55,7 +56,11 @@ import {
   pickWalletLoanPairs,
 } from './earnDesktopLoans.utils';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
-import { buildKeyboardPressProps } from './earnDesktopPressable';
+import {
+  EarnDesktopSurfaceProvider,
+  SurfaceToken,
+  buildKeyboardPressProps,
+} from './earnDesktopPressable';
 import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
@@ -77,7 +82,6 @@ import type { IEarnDesktopYourLoansProps } from './EarnDesktopYourLoans';
 // The labels and rows share columns, with the Earn table's gap between them
 const ROW_GAP = '$3';
 const ROW_HEIGHT = 56;
-const DESKTOP_WIDE_ROW_HEIGHT = 60;
 const PAGE_SIZE = 20;
 const column = (
   flex: number,
@@ -362,6 +366,45 @@ function PairIcons({ pair }: { pair: IEarnDesktopLoanPair }) {
   );
 }
 
+// A market as the Earn table's options show theirs: a square logo with the
+// network on its corner, named where it is pointed at
+function MarketLogo({
+  market,
+  isHovered = false,
+  tooltipRef,
+}: {
+  market: IBorrowMarketItem;
+  tooltipRef?: React.RefObject<ITooltipRef>;
+  // The row under it: the ring around the network follows its color
+  isHovered?: boolean;
+}) {
+  const logo = (
+    <Stack role="img" aria-label={market.network?.name}>
+      <SurfaceToken
+        size="md"
+        borderRadius="$2"
+        tokenImageUri={market.logoURI}
+        networkId={market.networkId}
+      />
+    </Stack>
+  );
+  return (
+    <EarnDesktopSurfaceProvider value={isHovered ? '$gray3' : '$bgApp'}>
+      {market.network?.name ? (
+        <Tooltip
+          ref={tooltipRef}
+          dismissOnBackPress={!!tooltipRef}
+          placement="top"
+          renderContent={market.network.name}
+          renderTrigger={logo}
+        />
+      ) : (
+        logo
+      )}
+    </EarnDesktopSurfaceProvider>
+  );
+}
+
 // The Loans router's modal and the navigator it opens in, loaded as a row is
 // pointed at, so its first open doesn't wait for them. A failure is left to
 // the open, which loads them again
@@ -387,6 +430,13 @@ function BasicPairRow({
   const reduceMotion = useReducedMotion();
   const [isHovered, setIsHovered] = useState(false);
   const { collateral, borrow, market } = pair;
+  const networkHint = useRef<ITooltipRef>({
+    openTooltip: () => Promise.resolve(),
+    closeTooltip: () => Promise.resolve(),
+  });
+  // The row is the single keyboard stop. Keep pointer hover on the logo.
+  const showNetworkHint =
+    isWide && platformEnv.isRuntimeBrowser && market.network?.name;
   const onPress = () => onOpenPair(pair);
   const narrowChevron = hidesChevron ? null : (
     <Icon
@@ -400,7 +450,7 @@ function BasicPairRow({
     <ListItem
       testID={`earn-desktop-loan-${pair.key}`}
       role="button"
-      minHeight={isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT}
+      minHeight={ROW_HEIGHT}
       gap={ROW_GAP}
       userSelect="none"
       onPress={onPress}
@@ -411,6 +461,21 @@ function BasicPairRow({
       onHoverOut={() => setIsHovered(false)}
       {...(reduceMotion ? undefined : HOVER_MOTION)}
       {...buildKeyboardPressProps(onPress)}
+      {...(showNetworkHint
+        ? {
+            onFocus: (event) => {
+              if (
+                event.target === event.currentTarget &&
+                document.activeElement?.matches(':focus-visible')
+              ) {
+                void networkHint.current.openTooltip();
+              }
+            },
+            onBlur: () => {
+              void networkHint.current?.closeTooltip();
+            },
+          }
+        : undefined)}
     >
       {isWide ? (
         <>
@@ -427,28 +492,23 @@ function BasicPairRow({
             </SizableText>
           </XStack>
           <XStack {...COLUMNS.market} ai="center" gap="$3">
-            <Token size="md" tokenImageUri={market.logoURI} />
-            <YStack flex={1} minWidth={0}>
-              <SizableText size="$bodyMdMedium" numberOfLines={1}>
-                {pair.marketLabel}
-              </SizableText>
-              <SizableText
-                size="$bodySm"
-                color="$textSubdued"
-                numberOfLines={1}
-              >
-                {market.network?.name}
-              </SizableText>
-            </YStack>
+            <MarketLogo
+              market={market}
+              isHovered={isHovered}
+              tooltipRef={networkHint}
+            />
+            <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
+              {pair.marketLabel}
+            </SizableText>
           </XStack>
           {/* The parts of Net APY in the body's weight, the sum stands out */}
           <Stack {...COLUMNS.supply}>
-            <SizableText size="$bodyMd" numberOfLines={1}>
+            <SizableText size="$bodyLg" numberOfLines={1}>
               {formatRate(collateral.apy)}
             </SizableText>
           </Stack>
           <Stack {...COLUMNS.borrowApy}>
-            <SizableText size="$bodyMd" numberOfLines={1}>
+            <SizableText size="$bodyLg" numberOfLines={1}>
               {formatRate(borrow.apy)}
             </SizableText>
           </Stack>
@@ -581,12 +641,13 @@ function FailedMarketRow({
       ai="center"
       gap="$3"
     >
-      <Token size="md" tokenImageUri={market.logoURI} />
+      {isWide ? (
+        <MarketLogo market={market} />
+      ) : (
+        <Token size="md" tokenImageUri={market.logoURI} />
+      )}
       <YStack flex={1} minWidth={0}>
-        <SizableText
-          size={isWide ? '$bodyMdMedium' : '$bodyLgMedium'}
-          numberOfLines={1}
-        >
+        <SizableText size="$bodyLgMedium" numberOfLines={1}>
           {getBorrowMarketLabel(market)}
         </SizableText>
         <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
@@ -601,7 +662,7 @@ function FailedMarketRow({
   return (
     <ListItem
       testID={`earn-desktop-loans-failed-${buildBorrowMarketKey(market)}`}
-      minHeight={isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT}
+      minHeight={ROW_HEIGHT}
       gap={ROW_GAP}
     >
       {isWide ? (
@@ -1119,11 +1180,7 @@ function BorrowTable({
     );
   } else if (isLoading) {
     body = Array.from({ length: 6 }).map((_, index) => (
-      <ListItem
-        key={index}
-        minHeight={isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT}
-        gap={ROW_GAP}
-      >
+      <ListItem key={index} minHeight={ROW_HEIGHT} gap={ROW_GAP}>
         <XStack flex={1} ai="center" gap="$3">
           <Skeleton w="$8" h="$8" radius="round" />
           <Skeleton w={120} h={18} borderRadius="$2" />

@@ -8,6 +8,11 @@ import { renderHook } from '@testing-library/react';
 import { EWatchlistFrom } from '@onekeyhq/shared/src/logger/scopes/dex';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
+import {
+  MARKET_LIST_STAR_SLOT_TO_LOGO_GAP,
+  MARKET_LIST_STAR_SLOT_WIDTH,
+} from '../../../marketDesktopLayoutConstants';
+
 import { useMarketStockColumns } from './useMarketStockColumns';
 
 // Mirrors the en_US values of the keys this suite asserts on; every other key
@@ -334,5 +339,45 @@ describe('useMarketStockColumns', () => {
         '',
       ]);
     });
+  });
+
+  it('aligns the company column skeleton star-to-logo spacing with live rows', () => {
+    const { result: fullResult } = renderHook(() => useMarketStockColumns());
+    const fullSkeleton = fullResult.current[0]?.renderSkeleton?.();
+    expect(isValidElement(fullSkeleton)).toBe(true);
+    if (
+      !isValidElement<{ gap?: unknown; children?: ReactNode[] }>(fullSkeleton)
+    ) {
+      return;
+    }
+    expect(fullSkeleton.props.gap).toBe(MARKET_LIST_STAR_SLOT_TO_LOGO_GAP);
+    const [starSkeleton, logoGroup] = fullSkeleton.props.children ?? [];
+    expect(isValidElement(starSkeleton)).toBe(true);
+    if (isValidElement<{ width?: unknown }>(starSkeleton)) {
+      expect(starSkeleton.props.width).toBe(MARKET_LIST_STAR_SLOT_WIDTH);
+    }
+    expect(isValidElement(logoGroup)).toBe(true);
+    if (isValidElement<{ gap?: unknown }>(logoGroup)) {
+      expect(logoGroup.props.gap).toBe(14);
+    }
+
+    const { result: compactResult } = renderHook(() =>
+      useMarketStockColumns({ compact: true }),
+    );
+    const compactSkeleton = compactResult.current[0]?.renderSkeleton?.();
+    expect(isValidElement(compactSkeleton)).toBe(true);
+    if (
+      !isValidElement<{ gap?: unknown; children?: ReactNode[] }>(
+        compactSkeleton,
+      )
+    ) {
+      return;
+    }
+    expect(compactSkeleton.props.gap).toBe(MARKET_LIST_STAR_SLOT_TO_LOGO_GAP);
+    const [, compactLogoGroup] = compactSkeleton.props.children ?? [];
+    expect(isValidElement(compactLogoGroup)).toBe(true);
+    if (isValidElement<{ gap?: unknown }>(compactLogoGroup)) {
+      expect(compactLogoGroup.props.gap).toBe('$3');
+    }
   });
 });
