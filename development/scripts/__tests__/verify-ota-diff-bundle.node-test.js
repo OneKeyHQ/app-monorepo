@@ -154,8 +154,26 @@ function bundleJobs(type) {
   ).jobs;
 }
 
-for (const type of ['native', 'desktop']) {
-  test(`${type} requires successful diff generation and verification once a base is staged`, (t) => {
+test('OTA size confirmation is a manual dispatch input on all three entry points', () => {
+  for (const workflow of ['app-bundles', 'native-bundle', 'desktop-bundle']) {
+    const wf = YAML.parse(
+      fs.readFileSync(
+        path.join(
+          __dirname,
+          `../../../.github/workflows/release-${workflow}.yml`,
+        ),
+        'utf8',
+      ),
+    );
+    const input = wf.on.workflow_dispatch.inputs.confirm_large_diff;
+    assert.equal(input.type, 'string');
+    assert(!input.required && !input.default);
+  }
+});
+
+for (const platform of ['ios', 'android', 'electron']) {
+  test(`${platform} verifies each diff and gates uploads over 10 MiB`, (t) => {
+    const type = platform === 'electron' ? 'desktop' : 'native';
     const dir = tempDir(t);
     const steps = bundleJobs(type)[`release-${type}-bundle`].steps;
     const index = steps.findIndex((step) =>
@@ -164,18 +182,32 @@ for (const type of ['native', 'desktop']) {
     const step = steps[index];
     assert.ok(steps[index + 1].uses.startsWith('actions/upload-artifact@'));
     assert.ok(!step['continue-on-error']);
-    const run = (baseDir = '') =>
-      spawnSync('bash', ['-c', step.run], {
+    assert.equal(
+      step.env.CONFIRM_LARGE_DIFF,
+      `\${{ github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_large_diff || '' }}`,
+    );
+    assert.equal(
+      step.env.PLATFORM,
+      type === 'native' ? `\${{ matrix.platform }}` : 'electron',
+    );
+    const summary = path.join(dir, 'summary');
+    const run = (size, confirmation = '') => {
+      write(summary, '');
+      return spawnSync('bash', ['-c', step.run], {
         cwd: dir,
         env: {
           PATH: process.env.PATH,
-          PLATFORM: 'ios',
-          ONEKEY_OTA_BASE_DIR: baseDir,
+          PLATFORM: platform,
+          FIXTURE_BYTES: String(size),
+          CONFIRM_LARGE_DIFF: confirmation,
+          GITHUB_STEP_SUMMARY: summary,
+          ONEKEY_OTA_BASE_DIR: size ? dir : '',
           BUILD_APP_VERSION: '6.9.0',
           BUILD_NUMBER: '100',
           BUILD_BUNDLE_VERSION: '200',
         },
       }).status;
+    };
     assert.equal(run(), 0);
     const generator = path.join(
       dir,
@@ -189,13 +221,50 @@ for (const type of ['native', 'desktop']) {
     fs.mkdirSync(path.join(dir, 'base-bundle'));
     write(generator, 'process.exit(23)');
     write(verifier, 'process.exit(0)');
-    assert.equal(run(dir), 23);
-    write(generator, 'process.exit(0)');
-    assert.equal(run(dir), 0);
+    assert.equal(run(1), 23);
+    write(
+      generator,
+      `
+      const fs = require('node:fs');
+      const zip = process.argv[process.argv.indexOf('--output-zip-path') + 1];
+      fs.mkdirSync(require('node:path').dirname(zip), { recursive: true });
+      fs.writeFileSync(zip, '');
+      fs.truncateSync(zip, Number(process.env.FIXTURE_BYTES));
+    `,
+    );
+    const mib = 1024 * 1024;
+    assert.equal(run(1), 0);
+    assert.equal(run(10 * mib), 0);
+    assert.equal(fs.readFileSync(summary, 'utf8'), '');
+    const git = (...args) =>
+      execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      '-c',
+      'commit.gpgSign=false',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'fixture',
+    );
+    const commit = git('rev-parse', 'HEAD');
+    const token = `${platform}@${commit}:11MiB`;
+    assert.equal(run(10 * mib + 1), 1);
+    assert.ok(fs.readFileSync(summary, 'utf8').includes(token));
+    assert.equal(run(11 * mib, 'true'), 1);
+    assert.equal(run(11 * mib, token.replace(commit, 'b'.repeat(40))), 1);
+    assert.equal(run(11 * mib, token.replace(platform, 'other')), 1);
+    assert.equal(run(11 * mib, token), 0);
+    assert.equal(run(11 * mib, `other,${token}`), 0);
+    assert.equal(run(11 * mib + 1, token), 1);
     write(verifier, 'process.exit(24)');
-    assert.equal(run(dir), 24);
+    assert.equal(run(11 * mib, token), 24);
     fs.unlinkSync(verifier);
-    assert.notEqual(run(dir), 0);
+    assert.notEqual(run(1), 0);
   });
 }
 
