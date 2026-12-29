@@ -1,4 +1,5 @@
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
 type IMarketNameParts = Pick<IBorrowMarketItem, 'name'>;
@@ -21,7 +22,7 @@ export const getBorrowMarketLabel = (market: IMarketNameParts) => {
   return words.join(' ') || market.name;
 };
 
-export const MORPHO_MARKET_PROVIDER = 'morpho-market';
+export const MORPHO_MARKET_PROVIDER = EBorrowProviderEnum.MorphoMarket;
 
 /**
  * A market in a list of offers. Morpho names each market by its pair and LTV

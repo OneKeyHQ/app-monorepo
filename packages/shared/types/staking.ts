@@ -2026,6 +2026,7 @@ export enum EBorrowActionsEnum {
 export enum EBorrowProviderEnum {
   Kamino = 'kamino',
   Aave = 'aave',
+  MorphoMarket = 'morpho-market',
 }
 
 export type IStakeProtocolListItem = {
@@ -2968,18 +2969,20 @@ export interface IBorrowEstimateFee {
  */
 export type IBorrowCheckApproval =
   | { type: 'approve'; spender: string; token: string; amount: string }
-  | {
-      type: 'authorize';
-      spender: string;
-      typedData: { domain: { verifyingContract: string } };
-    };
+  | { type: 'authorize'; spender: string };
 
 export interface IBorrowCheckAmount {
   result: boolean;
   alerts: ICheckAmountAlert[];
   riskOfLiquidationAlert?: boolean;
   /** Morpho only */
-  quote?: { approvals?: IBorrowCheckApproval[] };
+  quote?: {
+    approvals?: IBorrowCheckApproval[];
+    /** With repayAll: the most the repayment may take, in the loan token */
+    maxRepayAssets?: string;
+    /** With repayAll: how long that holds, a time in seconds */
+    deadline?: number;
+  };
 }
 
 export interface IBorrowAlertButton {
@@ -3008,7 +3011,9 @@ export interface IBorrowReservePair {
   marketName: string;
   collateral: IBorrowReservePairToken;
   loan: IBorrowReservePairToken;
+  /** Whether Earn takes deposits of the loan token here */
   canSupply: boolean;
+  /** Whether it lends against the collateral */
   canBorrow: boolean;
   borrowApy: string;
   liquidationLtv: string;
@@ -3216,6 +3221,8 @@ export interface IBorrowReserveDetailRisk {
 }
 
 export interface IBorrowReserveDetail {
+  /** Morpho only: the market the reserve is in */
+  market?: Pick<IBorrowReservePair, 'canSupply'>;
   reserveSize: string;
   utilizationRatio: string;
   liquidity: string;

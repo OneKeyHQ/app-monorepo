@@ -1,6 +1,5 @@
 // Loaded only through ServiceStaking background-method calls so user-triggered
 // borrow actions do not increase the native background startup graph.
-import { Interface } from '@ethersproject/abi';
 import BigNumber from 'bignumber.js';
 import { z } from 'zod';
 
@@ -38,10 +37,6 @@ export type IBorrowActionServiceContext = {
   };
   getClient: (name: EServiceEndpointEnum) => Promise<AxiosInstance>;
 };
-
-const morphoCore = new Interface([
-  'function setAuthorization(address authorized, bool newIsAuthorized)',
-]);
 
 async function resolveBorrowActionAccount(
   service: IBorrowActionServiceContext,
@@ -419,22 +414,12 @@ export async function borrowBuildMorphoAuthorizationTransaction(
   },
 ): Promise<IBorrowUnsignedTransaction | undefined> {
   const { data } = await getBorrowCheckAmount(service, params);
-  const authorization = data?.quote?.approvals?.find(
-    (approval) => approval.type === 'authorize',
+  const isAllowed = !data?.quote?.approvals?.some(
+    ({ type }) => type === 'authorize',
   );
-  if (!authorization) return undefined;
-  const from = await resolveBorrowActionAccount(service, params);
-  return {
-    tx: JSON.stringify({
-      from,
-      to: authorization.typedData.domain.verifyingContract,
-      value: '0x0',
-      data: morphoCore.encodeFunctionData('setAuthorization', [
-        authorization.spender,
-        true,
-      ]),
-    }),
-  };
+  if (isAllowed) return undefined;
+  const { action: _action, amount: _amount, ...market } = params;
+  return borrowBuildApproveDelegationTransaction(service, market);
 }
 
 export async function getBorrowEstimateFee(
@@ -564,6 +549,13 @@ export async function borrowBuildRepayTransaction(
     accountId,
     expectedAccountAddress,
   });
+  // Morpho closes a loan on a quote just read: the most it may take, for the
+  // interest still to come, and until when
+  const quote =
+    repayAll && params.provider === EBorrowProviderEnum.MorphoMarket
+      ? (await getBorrowCheckAmount(service, { ...params, action: 'repay' }))
+          .data?.quote
+      : undefined;
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -571,6 +563,9 @@ export async function borrowBuildRepayTransaction(
     ...rest,
     accountAddress,
     ...(repayAll !== undefined ? { repayAll } : {}),
+    ...(quote
+      ? { maxRepayAssets: quote.maxRepayAssets, deadline: quote.deadline }
+      : {}),
   });
   return response.data.data;
 }

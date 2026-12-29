@@ -698,7 +698,6 @@ describe('borrowActionServiceUtils', () => {
 
   describe("the transaction that allows Morpho's router", () => {
     const router = '0x4d28d900e381ece4b351302f1abe588496793a2b';
-    const morpho = '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb';
     const params = {
       networkId: 'evm--8453',
       provider: 'morpho-market',
@@ -720,39 +719,28 @@ describe('borrowActionServiceUtils', () => {
         },
       });
 
-    it('names the router and the Morpho contract the amount check names', async () => {
-      answer([
-        {
-          type: 'authorize',
-          spender: router,
-          typedData: { domain: { chainId: 8453, verifyingContract: morpho } },
-          scope: 'allMarkets',
-        },
-      ]);
+    it('is the one the server builds, when the amount check asks for it', async () => {
+      answer([{ type: 'authorize', spender: router, scope: 'allMarkets' }]);
+      post.mockResolvedValue({ data: { data: transaction } });
 
-      const built = await borrowBuildMorphoAuthorizationTransaction(
-        service,
-        params,
-      );
+      await expect(
+        borrowBuildMorphoAuthorizationTransaction(service, params),
+      ).resolves.toEqual(transaction);
 
+      const request = {
+        networkId: 'evm--8453',
+        provider: 'morpho-market',
+        marketAddress: '0xmarket',
+        reserveAddress: '0xreserve',
+        accountAddress,
+      };
       expect(get).toHaveBeenCalledWith('/earn/v1/borrow/check-amount', {
-        params: {
-          networkId: 'evm--8453',
-          provider: 'morpho-market',
-          marketAddress: '0xmarket',
-          reserveAddress: '0xreserve',
-          action: 'borrow',
-          amount: '10',
-          accountAddress,
-        },
+        params: { ...request, action: 'borrow', amount: '10' },
       });
-      expect(JSON.parse(built?.tx ?? '{}')).toEqual({
-        from: accountAddress,
-        to: morpho,
-        value: '0x0',
-        // setAuthorization(router, true)
-        data: `0xeecea000${router.slice(2).padStart(64, '0')}${'1'.padStart(64, '0')}`,
-      });
+      expect(post).toHaveBeenCalledWith(
+        '/earn/v1/borrow/build-approve-delegation-transaction',
+        request,
+      );
     });
 
     it.each([
@@ -764,6 +752,7 @@ describe('borrowActionServiceUtils', () => {
       await expect(
         borrowBuildMorphoAuthorizationTransaction(service, params),
       ).resolves.toBeUndefined();
+      expect(post).not.toHaveBeenCalled();
     });
   });
 
@@ -919,6 +908,57 @@ describe('borrowActionServiceUtils', () => {
         repayAll: true,
       },
     });
+  });
+
+  it('repays a whole Morpho loan on a quote read just then', async () => {
+    const terms = { maxRepayAssets: '1544.720443', deadline: 1_798_538_123 };
+    get.mockResolvedValue({
+      data: {
+        data: {
+          result: true,
+          alerts: [],
+          quote: { amount: '1544.719362', approvals: [], ...terms },
+        },
+      },
+    });
+    post.mockResolvedValue({ data: { data: transaction } });
+    const params = {
+      networkId: 'evm--1',
+      provider: 'morpho-market',
+      marketAddress: '0xMARKET',
+      reserveAddress: '0xRESERVE',
+      accountId: 'account-1',
+      expectedAccountAddress: accountAddress,
+      amount: '1544.714563',
+    };
+    const request = {
+      networkId: 'evm--1',
+      provider: 'morpho-market',
+      marketAddress: '0xmarket',
+      reserveAddress: '0xreserve',
+      amount: '1544.714563',
+      accountAddress,
+    };
+
+    await expect(
+      borrowBuildRepayTransaction(service, { ...params, repayAll: true }),
+    ).resolves.toEqual(transaction);
+    expect(get).toHaveBeenCalledWith('/earn/v1/borrow/check-amount', {
+      params: { ...request, action: 'repay', repayAll: true },
+    });
+    expect(post).toHaveBeenCalledWith(
+      '/earn/v1/borrow/build-repay-transaction',
+      { ...request, repayAll: true, ...terms },
+    );
+
+    // Part of a loan needs no quote
+    get.mockClear();
+    await borrowBuildRepayTransaction(service, { ...params, repayAll: false });
+    expect(get).not.toHaveBeenCalled();
+    expect(post).toHaveBeenLastCalledWith(
+      '/earn/v1/borrow/build-repay-transaction',
+      { ...request, repayAll: false },
+    );
   });
 
   it('loads estimate fee with withdraw-all context', async () => {
