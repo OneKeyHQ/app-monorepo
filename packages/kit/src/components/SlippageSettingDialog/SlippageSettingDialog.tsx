@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useMemo, useState } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { debounce } from 'lodash';
@@ -24,14 +24,9 @@ import {
   swapSlippageWillFailMinValue,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
-import {
-  ESwapSlippageCustomStatus,
-  ESwapSlippageSegmentKey,
-} from '@onekeyhq/shared/types/swap/types';
+import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
 import { SlippageInput } from './SlippageInput';
-
-import type { TextInputInstance } from 'react-native';
 
 const SlippageSettingDialog = ({
   swapSlippage,
@@ -53,87 +48,62 @@ const SlippageSettingDialog = ({
   const compact = sheetLayout?.compact;
   // Short screens need the warning directly under the input, above Save.
   const stackPresets = sheetLayout && !compact;
-  // A fitted Android sheet can resize a frame after its content.
-  // Reuse the localized Auto description's space while the keyboard opens.
-  const [descriptionHeight, setDescriptionHeight] = useState(0);
   const intl = useIntl();
 
-  const [customValueState, setCustomValueState] = useState<{
-    status: ESwapSlippageCustomStatus;
-    message: string;
-  }>({ status: ESwapSlippageCustomStatus.NORMAL, message: '' });
-  const handleSlippageChange = useMemo(
-    () =>
-      debounce((value: string) => {
-        const valueBN = new BigNumber(value);
-        if (
-          valueBN.isNaN() ||
-          valueBN.isNegative() ||
-          valueBN.gt(swapSlippageMaxValue)
-        ) {
-          setCustomValueState({
-            status: ESwapSlippageCustomStatus.ERROR,
-            message: intl.formatMessage({
-              id: ETranslations.slippage_tolerance_error_message,
-            }),
-          });
-          return;
-        }
-        setSwapSlippageStatus({
-          key: ESwapSlippageSegmentKey.CUSTOM,
-          value: valueBN.toNumber(),
+  const [edit, setEdit] = useState<{
+    text: string;
+    invalid?: boolean;
+    message?: string;
+  }>();
+  const handleSlippageChange = useMemo(() => {
+    const update = (text: string) => {
+      const value = new BigNumber(text);
+      if (
+        value.isNaN() ||
+        value.isNegative() ||
+        value.gt(swapSlippageMaxValue)
+      ) {
+        setEdit({
+          text,
+          invalid: true,
+          message: intl.formatMessage({
+            id: ETranslations.slippage_tolerance_error_message,
+          }),
         });
-        if (valueBN.lte(swapSlippageWillFailMinValue)) {
-          setCustomValueState({
-            status: ESwapSlippageCustomStatus.WRONG,
-            message: intl.formatMessage(
-              {
-                id: ETranslations.slippage_tolerance_warning_message_2,
-              },
-              { number: swapSlippageWillFailMinValue },
-            ),
-          });
-          return;
-        }
-        if (valueBN.gte(swapSlippageWillAheadMinValue)) {
-          setCustomValueState({
-            status: ESwapSlippageCustomStatus.WRONG,
-            message: intl.formatMessage(
-              {
-                id: ETranslations.slippage_tolerance_warning_message_1,
-              },
-              { number: swapSlippageWillAheadMinValue },
-            ),
-          });
-          return;
-        }
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.NORMAL,
-          message: '',
-        });
-      }, 350),
-    [intl],
-  );
+        return;
+      }
+      setSwapSlippageStatus({
+        key: ESwapSlippageSegmentKey.CUSTOM,
+        value: value.toNumber(),
+      });
+      let message: string | undefined;
+      if (value.lte(swapSlippageWillFailMinValue)) {
+        message = intl.formatMessage(
+          { id: ETranslations.slippage_tolerance_warning_message_2 },
+          { number: swapSlippageWillFailMinValue },
+        );
+      } else if (value.gte(swapSlippageWillAheadMinValue)) {
+        message = intl.formatMessage(
+          { id: ETranslations.slippage_tolerance_warning_message_1 },
+          { number: swapSlippageWillAheadMinValue },
+        );
+      }
+      setEdit({ text, message });
+    };
+    // The sheet must save the visible edit even if Save is tapped immediately.
+    return sheetLayout ? update : debounce(update, 350);
+  }, [intl, sheetLayout]);
 
   const isCustom = swapSlippageStatus.key === ESwapSlippageSegmentKey.CUSTOM;
-  const inputRef = useRef<TextInputInstance>(null);
-  const focusAfterMount = !!sheetLayout && isCustom;
-  useEffect(() => {
-    if (!focusAfterMount) return;
-    // Mount the new editor before requesting the IME. Focusing during
-    // Android view attachment can restart its show animation mid-frame.
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [focusAfterMount]);
   const input = (
     <SlippageInput
       swapSlippage={swapSlippageStatus}
       onChangeText={handleSlippageChange}
+      props={sheetLayout && edit ? { value: edit.text } : undefined}
       testID="swap-slippage-custom-input"
-      props={focusAfterMount ? { autoFocus: false, ref: inputRef } : undefined}
     />
   );
-  const presets = isCustom ? (
+  const presets = (
     <XStack>
       {swapSlippageCustomDefaultList.map((item: number, index: number) => (
         <Fragment key={item}>
@@ -147,13 +117,8 @@ const SlippageSettingDialog = ({
             borderTopLeftRadius={index !== 0 ? 0 : '$2'}
             borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
             onPress={() => {
-              if (sheetLayout) {
-                handleSlippageChange.cancel();
-              }
-              setCustomValueState({
-                status: ESwapSlippageCustomStatus.NORMAL,
-                message: '',
-              });
+              // A preset can equal the previous number while the typed text differs.
+              setEdit({ text: String(item) });
               setSwapSlippageStatus({
                 key: ESwapSlippageSegmentKey.CUSTOM,
                 value: item,
@@ -168,20 +133,27 @@ const SlippageSettingDialog = ({
         </Fragment>
       ))}
     </XStack>
-  ) : null;
+  );
   const warning =
-    isCustom && customValueState.status !== ESwapSlippageCustomStatus.NORMAL ? (
+    isCustom && edit?.message ? (
       <SizableText
         size="$bodySmMedium"
-        color={
-          customValueState.status === ESwapSlippageCustomStatus.ERROR
-            ? '$textCritical'
-            : '$textCaution'
-        }
+        color={edit.invalid ? '$textCritical' : '$textCaution'}
       >
-        {customValueState.message}
+        {edit.message}
       </SizableText>
     ) : null;
+
+  const description = (
+    <SizableText
+      size={compact ? '$bodySm' : '$bodyMd'}
+      color="$textSubdued"
+      minHeight={stackPresets ? '$10' : undefined}
+    >
+      {intl.formatMessage({ id: ETranslations.slippage_tolerance_description })}
+    </SizableText>
+  );
+  const details = isCustom ? warning : description;
 
   return (
     <YStack gap={compact ? '$2' : '$4'}>
@@ -199,10 +171,11 @@ const SlippageSettingDialog = ({
         }))}
         onChange={(value) => {
           const keyValue = value as ESwapSlippageSegmentKey;
+          if (sheetLayout && keyValue === swapSlippageStatus.key) {
+            return;
+          }
           if (sheetLayout && keyValue === ESwapSlippageSegmentKey.AUTO) {
-            // Release the live input before unmounting it. A pending edit
-            // would otherwise switch the sheet back to Custom and refocus.
-            handleSlippageChange.cancel();
+            setEdit(undefined);
             Keyboard.dismiss();
           }
           setSwapSlippageStatus({
@@ -222,30 +195,29 @@ const SlippageSettingDialog = ({
       ) : (
         input
       )}
-      {isCustom && sheetLayout ? (
-        <YStack minHeight={descriptionHeight} gap="$1">
-          {warning}
-          {stackPresets ? presets : null}
-        </YStack>
+      {sheetLayout ? (
+        // Overlap both full-width cells so Yoga reserves the taller height,
+        // including when the sheet opens directly in Custom.
+        <XStack>
+          <YStack
+            w="100%"
+            flexShrink={0}
+            opacity={isCustom ? 0 : 1}
+            pointerEvents="none"
+            aria-hidden={isCustom}
+          >
+            {description}
+          </YStack>
+          {isCustom && (stackPresets || warning) ? (
+            <YStack w="100%" flexShrink={0} ml="-100%" gap="$1">
+              {stackPresets ? presets : null}
+              {warning}
+            </YStack>
+          ) : null}
+        </XStack>
       ) : (
-        warning
+        details
       )}
-      {!isCustom ? (
-        <SizableText
-          size={compact ? '$bodySm' : '$bodyMd'}
-          color="$textSubdued"
-          minHeight={stackPresets ? '$10' : undefined}
-          onLayout={
-            sheetLayout
-              ? (event) => setDescriptionHeight(event.nativeEvent.layout.height)
-              : undefined
-          }
-        >
-          {intl.formatMessage({
-            id: ETranslations.slippage_tolerance_description,
-          })}
-        </SizableText>
-      ) : null}
       {isMEV ? (
         <>
           <Divider mt={compact ? '$0' : '$2'} />
@@ -275,9 +247,7 @@ const SlippageSettingDialog = ({
         })}
         confirmButtonProps={{
           variant: 'primary',
-          disabled:
-            swapSlippageStatus.key === ESwapSlippageSegmentKey.CUSTOM &&
-            customValueState.status === ESwapSlippageCustomStatus.ERROR,
+          disabled: isCustom && !!edit?.invalid,
         }}
         onConfirm={({ close }) => {
           onSave(swapSlippageStatus, close);
