@@ -759,6 +759,40 @@ describe('the keypad under the amount', () => {
     );
   });
 
+  it('keeps failed swap recheck errors visible after receipt removal until a new user intent clears them', () => {
+    const clearError = jest.fn();
+    mockQuoteOverrides = {
+      activeRoute: 'route_a_direct_susdai',
+      activeSwapQuote: undefined,
+    };
+    mockExecutionOverrides = {
+      progress: { kind: 'new' },
+      errorMessage: 'Transaction failed onchain',
+      errorScope: {
+        group: 'g1',
+        mode: 'recovery',
+        fromRecheck: true,
+        txId: '0xfailedswap',
+        amount: '10',
+        route: 'route_c_pyusd_mint',
+      },
+      clearError,
+    };
+    const { rerender } = render(<USDaiUsdcDepositForm {...props} />);
+    expect(screen.queryByTestId('usdai-usdc-recovery-notice')).toBeNull();
+    expect(screen.getByTestId('usdai-usdc-execution-error').textContent).toBe(
+      'Transaction failed onchain',
+    );
+
+    // Entering a new deposit amount dismisses the terminal recheck error
+    fireEvent.change(amount(), { target: { value: '5' } });
+    expect(clearError).toHaveBeenCalledTimes(1);
+
+    // Parent resetting initialAmount also dismisses the terminal recheck error
+    rerender(<USDaiUsdcDepositForm {...props} initialAmount="12" />);
+    expect(clearError).toHaveBeenCalledTimes(2);
+  });
+
   it("is the in-app one on native, up from a tap on the amount until it's locked", () => {
     platformEnv.isNative = true;
     const { rerender } = render(<USDaiUsdcDepositForm {...props} />);

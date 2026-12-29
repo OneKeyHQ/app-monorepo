@@ -564,9 +564,14 @@ export function USDaiUsdcDepositForm({
     });
   }, [clearExecutionError, isLocked, quote.activeRoute]);
 
+  const prevInitialAmountRef = useRef(initialAmount);
   useEffect(() => {
-    if (initialAmount !== undefined) setTypedAmount(initialAmount);
-  }, [initialAmount]);
+    if (prevInitialAmountRef.current !== initialAmount) {
+      prevInitialAmountRef.current = initialAmount;
+      clearExecutionError?.();
+      if (initialAmount !== undefined) setTypedAmount(initialAmount);
+    }
+  }, [clearExecutionError, initialAmount]);
 
   const rewardValues = useMemo(
     () =>
@@ -634,10 +639,20 @@ export function USDaiUsdcDepositForm({
           recoveryInitial.isFinite() && recoveryInitial.gt(0)
             ? recoveryInitial.toFixed()
             : '';
+        const currentRecoveryTxId =
+          'row' in progress && 'txId' in progress.row.funding
+            ? progress.row.funding.txId
+            : undefined;
+        const matchesRecoveryTxId =
+          !execution.errorScope.txId ||
+          currentRecoveryTxId === execution.errorScope.txId;
         isExecutionErrorCurrent =
+          matchesRecoveryTxId &&
           progress.record.route === execution.errorScope.route &&
           (!execution.errorScope.amount ||
             normalizedRecoveryAmount === execution.errorScope.amount);
+      } else if (execution.errorScope.fromRecheck) {
+        isExecutionErrorCurrent = progress?.kind !== 'blocked';
       } else if (execution.errorScope.transitionedFromNew) {
         isExecutionErrorCurrent =
           hasAmount &&

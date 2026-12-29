@@ -119,10 +119,19 @@ export function waitForEarnTransactionConfirm({
     signal?.addEventListener('abort', onAbort, { once: true });
     void navigationToTxConfirm({
       ...params,
-      onBeforePreActions: async (...args) => {
+      onBeforePreActions: (...args) => {
         if (isStale()) throw closeStale();
         try {
-          return await params.onBeforePreActions?.(...args);
+          const result = params.onBeforePreActions?.(...args);
+          if (
+            result &&
+            typeof (result as Promise<unknown>).then === 'function'
+          ) {
+            return Promise.resolve(result).catch((error) => {
+              throw isStale() ? closeStale() : wrapAbortError(error);
+            });
+          }
+          return result;
         } catch (error) {
           throw isStale() ? closeStale() : wrapAbortError(error);
         }

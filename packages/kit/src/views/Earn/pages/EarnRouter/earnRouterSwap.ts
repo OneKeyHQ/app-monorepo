@@ -389,31 +389,48 @@ export function fetchEarnSwapQuote({
               quoteIssues.delete(routeKey);
               return;
             }
-            if (
-              transferLimits &&
-              quotes.has(key) &&
-              matchesEarnQuoteRequest(request)
-            ) {
+            const stored = quotes.get(key);
+            const evictSupersededRoute = () => {
+              if (stored && buildSwapQuoteProviderKey(stored) === routeKey) {
+                quotes.delete(key);
+              }
+            };
+            if (transferLimits && stored && matchesEarnQuoteRequest(request)) {
               // A withdrawal of this route supersedes its last usable quote.
               quotes.delete(key);
             }
-            if (!depositQuoteIntl || !matchesEarnQuoteDiagnostic(request)) {
+            if (!matchesEarnQuoteDiagnostic(request)) {
               return;
             }
-            quoteIssues.delete(routeKey);
-            const limit = readEarnSwapQuoteLimit({
-              limit: quote.limit,
-              amount,
-              decimals: fromToken.decimals,
-            });
+            let limit: ReturnType<typeof readEarnSwapQuoteLimit>;
+            if (typeof fromToken.decimals === 'number') {
+              limit = readEarnSwapQuoteLimit({
+                limit: quote.limit,
+                amount,
+                decimals: fromToken.decimals,
+              });
+            } else if (quote.limit !== undefined) {
+              limit = 'invalid';
+            }
             if (limit === 'invalid') {
-              quoteHadError = true;
+              evictSupersededRoute();
+              if (depositQuoteIntl) {
+                quoteIssues.delete(routeKey);
+                quoteHadError = true;
+              }
               return;
             }
             if (limit) {
-              quoteIssues.set(routeKey, limit);
+              evictSupersededRoute();
+              if (depositQuoteIntl) {
+                quoteIssues.set(routeKey, limit);
+              }
               return;
             }
+            if (!depositQuoteIntl) {
+              return;
+            }
+            quoteIssues.delete(routeKey);
             if (quote.limit === undefined && quote.errorMessage) {
               const minimum = readEarnProviderMinimum({
                 intl: depositQuoteIntl,
@@ -422,6 +439,7 @@ export function fetchEarnSwapQuote({
                 amount,
               });
               if (minimum) {
+                evictSupersededRoute();
                 quoteIssues.set(routeKey, minimum);
               }
               return;

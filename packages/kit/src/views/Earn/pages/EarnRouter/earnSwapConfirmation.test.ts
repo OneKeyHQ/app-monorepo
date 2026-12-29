@@ -1649,6 +1649,95 @@ describe('Earn deposit provider diagnostics', () => {
     });
     await expect(interrupted).rejects.toMatchObject({ reason: 'unknown' });
   });
+
+  it('evicts a superseded quote when the same route later reports a binding limit while preserving sibling named routes', async () => {
+    const onBest = jest.fn();
+    const intl = createIntl({
+      locale: 'en-US',
+      messages: await LOCALE_LOADERS['en-US'](),
+    });
+    const superseded = fetchEarnSwapQuote({
+      fromToken: usdt,
+      toToken: steth,
+      account: payer,
+      amount: '3',
+      distinguishQuoteErrors: true,
+      depositQuoteIntl: intl,
+      onBest,
+    });
+    send([
+      row('routeA', { fromAmount: '3', toAmount: '10' }),
+      row('routeB', { fromAmount: '3', toAmount: '9' }),
+    ]);
+    expect(onBest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        info: expect.objectContaining({ provider: 'routeA' }),
+        toAmount: '10',
+      }),
+    );
+    send([
+      row('routeA', {
+        fromAmount: '3',
+        toAmount: '8',
+        limit: { min: '5' },
+      }),
+    ]);
+    expect(onBest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        info: expect.objectContaining({ provider: 'routeB' }),
+        toAmount: '9',
+      }),
+    );
+    finish();
+    await expect(superseded).resolves.toMatchObject({
+      info: { provider: 'routeB' },
+      toAmount: '9',
+    });
+
+    // When the sole usable route withdraws via a binding limit, finish surfaces the limit issue
+    const { request: soleWithdrawn } = await setup('3', 'en-US');
+    send([row('routeA', { fromAmount: '3', toAmount: '10' })]);
+    send([
+      row('routeA', {
+        fromAmount: '3',
+        toAmount: '8',
+        limit: { min: '5' },
+      }),
+    ]);
+    finish();
+    await expect(soleWithdrawn).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        value: '5',
+      },
+    });
+
+    // Another named route under the same provider key survives a sibling route's limit
+    const { request: multiRoute } = await setup('3', 'en-US');
+    send([
+      {
+        ...row('agg', { fromAmount: '3', toAmount: '9.5' }),
+        info: { provider: 'agg', providerName: 'agg-fast' },
+      },
+    ]);
+    send([
+      {
+        ...row('agg', {
+          fromAmount: '3',
+          toAmount: '8',
+          limit: { min: '5' },
+        }),
+        info: { provider: 'agg', providerName: 'agg-deep' },
+      },
+    ]);
+    finish();
+    await expect(multiRoute).resolves.toMatchObject({
+      info: { provider: 'agg', providerName: 'agg-fast' },
+      toAmount: '9.5',
+    });
+  });
 });
 
 it('releases a setup failure without claiming a possible broadcast', async () => {

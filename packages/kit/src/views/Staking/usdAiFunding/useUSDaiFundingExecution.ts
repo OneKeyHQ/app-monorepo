@@ -924,6 +924,8 @@ export type IUSDaiExecutionErrorScope = {
   group: string;
   mode: 'new' | 'recovery';
   transitionedFromNew?: boolean;
+  fromRecheck?: boolean;
+  txId?: string;
   amount: string;
   route: TUSDaiFundingRoute;
 };
@@ -1079,6 +1081,10 @@ export function useUSDaiFundingExecution({
     setErrorCode(undefined);
     setErrorScope(undefined);
     let activeProgressKind = progress.kind;
+    let activeRecheckTxId =
+      progress.kind === 'recheck' && 'txId' in progress.row.funding
+        ? progress.row.funding.txId
+        : undefined;
     let settledContinuationSource = false;
     try {
       const fresh = getUSDaiProgress(
@@ -1086,6 +1092,10 @@ export function useUSDaiFundingExecution({
         await listEarnFundingGroup(group),
       );
       activeProgressKind = fresh.kind;
+      if (fresh.kind === 'recheck') {
+        activeRecheckTxId =
+          'txId' in fresh.row.funding ? fresh.row.funding.txId : undefined;
+      }
       check();
       if (
         fresh.kind === 'blocked' ||
@@ -1355,6 +1365,8 @@ export function useUSDaiFundingExecution({
           mode: movedToRecovery ? 'recovery' : 'new',
           transitionedFromNew:
             activeProgressKind === 'new' && settledContinuationSource,
+          fromRecheck: activeProgressKind === 'recheck',
+          txId: activeRecheckTxId,
           amount: normalizedErrorAmount,
           route,
         });
@@ -1389,14 +1401,15 @@ export function useUSDaiFundingExecution({
   }
   const persistedRecord =
     running ?? (progress && 'record' in progress ? progress.record : undefined);
+  const isCurrentGroupError = !errorScope || errorScope.group === group;
   return {
     persistedRecord,
     progress,
     resumeAmount,
     isRunning,
-    errorCode,
-    errorMessage,
-    errorScope,
+    errorCode: isCurrentGroupError ? errorCode : undefined,
+    errorMessage: isCurrentGroupError ? errorMessage : undefined,
+    errorScope: isCurrentGroupError ? errorScope : undefined,
     clearError,
     quoteRevision,
     execute,
