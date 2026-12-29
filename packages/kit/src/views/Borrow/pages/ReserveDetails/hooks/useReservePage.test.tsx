@@ -333,6 +333,25 @@ it("names a page of one of Morpho's markets after its network's entry", () => {
   );
 });
 
+it.each([
+  ["a market's collateral", { canSupply: false }, true, true],
+  ['the token it lends, in Earn', { canSupply: true }, false, true],
+  ['the token it lends, not in Earn', { canSupply: false }, false, false],
+  ["Aave's or Kamino's reserve", undefined, false, true],
+])(
+  'takes a supply of %s: %j, %s, %s',
+  (_name, market, canBeCollateral, expected) => {
+    mockUseBorrowReserveDetailData.mockReturnValue({
+      earnAccount: mockDetailEarnAccount,
+      details: { market, supply: { canBeCollateral }, borrow: {} },
+      isLoading: false,
+      refreshData: jest.fn(),
+    });
+    const { result } = renderHook(() => useReservePage());
+    expect(result.current.canSupply).toBe(expected);
+  },
+);
+
 it('opens the borrow form on native while the Loans phase is off', () => {
   mockPlatform.isNative = true;
   mockDevSettings = {

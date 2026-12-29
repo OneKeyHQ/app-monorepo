@@ -303,19 +303,17 @@ function getSelectAssets(
   if (!pair) {
     return getMarketAssets(market, directoryRouteKey, keepDirectorySides);
   }
+  if (!pair.canBorrow || toLtvFraction(pair.liquidationLtv) <= 0) {
+    return { collateral: [], borrow: [] };
+  }
   return {
-    collateral:
-      pair.canSupply && toLtvFraction(pair.liquidationLtv) > 0
-        ? [{ token: toListedToken(pair.collateral) }]
-        : [],
-    borrow: pair.canBorrow
-      ? [
-          {
-            token: toListedToken(pair.loan),
-            apyDetail: { apy: pair.borrowApy },
-          },
-        ]
-      : [],
+    collateral: [{ token: toListedToken(pair.collateral) }],
+    borrow: [
+      {
+        token: toListedToken(pair.loan),
+        apyDetail: { apy: pair.borrowApy },
+      },
+    ],
   };
 }
 

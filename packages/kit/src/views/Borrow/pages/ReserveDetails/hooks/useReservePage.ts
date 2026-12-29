@@ -336,6 +336,11 @@ export function useReservePage() {
     ],
   );
 
+  // Any market takes its collateral, but deposits of the token it lends only
+  // where Earn offers it
+  const canSupply =
+    details?.market?.canSupply !== false || details.supply.canBeCollateral;
+
   // The info tab the narrow page opens on (P290, P291), and the side its
   // foot holds, which follows the tab and stays on More (P293)
   const initialTab: IBorrowReserveSide = routeTab ?? 'supply';
@@ -509,6 +514,7 @@ export function useReservePage() {
     handleTabChange,
     footButtons,
     railSides,
+    canSupply,
     showsRail,
     showsFoot,
     handleAction,

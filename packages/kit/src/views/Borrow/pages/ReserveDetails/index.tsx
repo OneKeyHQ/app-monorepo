@@ -83,6 +83,7 @@ const ReserveDetailsPage = () => {
     health,
     totalEarned,
     railSides,
+    canSupply,
     showsRail,
     handleAction,
     handleOpenPortfolio,
@@ -294,7 +295,11 @@ const ReserveDetailsPage = () => {
             {showsRail ? (
               <YStack px="$5">
                 <ReserveSideRail
-                  sides={railSides}
+                  sides={
+                    canSupply
+                      ? railSides
+                      : railSides.filter(({ side }) => side !== 'supply')
+                  }
                   rates={rates}
                   userInfo={details?.userInfo}
                   symbol={symbol}

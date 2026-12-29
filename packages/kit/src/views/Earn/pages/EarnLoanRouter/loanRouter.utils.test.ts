@@ -736,7 +736,8 @@ describe("Morpho's markets, one per pair (OK-70493)", () => {
     marketName: `${collateral} / ${loan} · 86%`,
     collateral: pairToken(collateral),
     loan: pairToken(loan),
-    canSupply: true,
+    // Earn takes deposits in a few of the markets that lend
+    canSupply: false,
     canBorrow: true,
     borrowApy: '3.5',
     liquidationLtv: '86',
@@ -756,7 +757,7 @@ describe("Morpho's markets, one per pair (OK-70493)", () => {
   };
   const entry = morpho([
     pair('WBTC', 'USDC'),
-    pair('WETH', 'USDC', { canBorrow: false }),
+    pair('WETH', 'USDC', { canSupply: true, canBorrow: false }),
     pair('ARB', 'USDC', { liquidationLtv: '0' }),
   ]);
   const listed = listLoanMarkets([...MARKETS, entry]);
