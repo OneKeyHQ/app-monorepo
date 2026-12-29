@@ -24,16 +24,14 @@ import {
 import { useTabBarHeight } from '@onekeyhq/components/src/layouts/Page/hooks';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
+import { MOBILE_TRADING_TAB_BAR_PROPS } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { useTradingTabStyle } from '@onekeyhq/kit/src/components/useTradingTabStyle';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import {
-  MARKET_TAB_INSET,
-  MarketMobileTabs,
-} from '../../components/MarketMobileTabs';
+import { MARKET_TAB_INSET } from '../../components/MarketMobileTabs';
 import {
   MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT,
   MarketHighlightStrip,
@@ -199,17 +197,11 @@ function getMarketHomeTabBarLayout(
 
 interface IMarketHomeTabBarProps {
   layout: ReturnType<typeof getMarketHomeTabBarLayout>;
-  tabNames: string[];
-  onTabPress: (name: string) => void;
-  useNativeTabBar: boolean;
   useNativeCategorySubHeader: boolean;
 }
 
 function MarketHomeTabBar({
   layout,
-  tabNames,
-  onTabPress,
-  useNativeTabBar,
   useNativeCategorySubHeader,
 }: IMarketHomeTabBarProps) {
   const ctx = useContext(TabBarDynamicContext)!;
@@ -317,13 +309,10 @@ function MarketHomeTabBar({
 
   return (
     <YStack pointerEvents="box-none" bg="$bgApp">
-      <MarketMobileTabs
+      <YStack
+        {...MOBILE_TRADING_TAB_BAR_PROPS}
         height={MARKET_TAB_BAR_HEIGHT}
-        tabNames={tabNames}
-        selectedTab={ctx.activeTabName}
-        onTabPress={onTabPress}
-        testIDPrefix="market-native-tab"
-        nativeOverlay={useNativeTabBar}
+        flexShrink={0}
       />
       {secondaryHeaderHeight > 0 ? (
         <YStack
@@ -458,19 +447,16 @@ function MobileLayoutComponent({
       : activeTabName || tabNames[0] || '';
   const theme = useTheme();
   const tabStyle = useTradingTabStyle(MARKET_TAB_BAR_HEIGHT, MARKET_TAB_INSET);
-  const nativeTabBar = useMemo<CollapsiblePagerNativeTabBarConfig | undefined>(
-    () =>
-      platformEnv.isNative
-        ? {
-            items: tabNames.map((name, index) => ({
-              key: name,
-              title: name,
-              accessibilityLabel: name,
-              testID: `market-native-tab-${index}`,
-            })),
-            style: tabStyle,
-          }
-        : undefined,
+  const nativeTabBar = useMemo<CollapsiblePagerNativeTabBarConfig>(
+    () => ({
+      items: tabNames.map((name, index) => ({
+        key: name,
+        title: name,
+        accessibilityLabel: name,
+        testID: `market-native-tab-${index}`,
+      })),
+      style: tabStyle,
+    }),
     [tabNames, tabStyle],
   );
   const {
@@ -934,9 +920,6 @@ function MobileLayoutComponent({
             >
               <MarketHomeTabBar
                 layout={tabBarLayout}
-                tabNames={tabNames}
-                onTabPress={handleTabPress}
-                useNativeTabBar={Boolean(nativeTabBar)}
                 useNativeCategorySubHeader={Boolean(nativeSubHeader)}
               />
             </YStack>

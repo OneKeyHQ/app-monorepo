@@ -7,15 +7,11 @@ import { MarketDetailList } from './MarketDetailScroll.native';
 import { MarketDetailScrollView } from './MarketDetailScrollView.native';
 
 const mockNativeScroller = jest.fn();
+let mockPageKey = 'overview';
 
-jest.mock('@onekeyhq/components', () => ({
-  Tabs: {
-    FlatList: () => null,
-  },
-}));
 jest.mock('@onekeyhq/kit/src/components/AppPager/useAppPagerPage', () => ({
   useAppPagerPage: () => ({
-    key: 'overview',
+    key: mockPageKey,
     name: 'Overview',
     isFocused: true,
   }),
@@ -47,6 +43,7 @@ jest.mock('react-native-pager-view', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPageKey = 'overview';
 });
 
 it('throttles NativeScroller events when MarketDetailScrollView has no onScroll listener', () => {
@@ -88,25 +85,29 @@ it('preserves caller scrollEventThrottle and omits idle throttle when onScroll i
   );
 });
 
-it('applies a default scrollEventThrottle for MarketDetailList and respects caller overrides', () => {
-  render(<MarketDetailList data={[]} renderItem={() => null} />);
-  expect(mockNativeScroller).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      pagerScrollKey: 'overview',
-      scrollEventThrottle: 32,
-    }),
-  );
+it.each(['transactions', 'portfolio'])(
+  'binds %s to its native scroller and respects throttle overrides',
+  (pageKey) => {
+    mockPageKey = pageKey;
+    render(<MarketDetailList data={[]} renderItem={() => null} />);
+    expect(mockNativeScroller).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pagerScrollKey: pageKey,
+        scrollEventThrottle: 32,
+      }),
+    );
 
-  render(
-    <MarketDetailList
-      data={[]}
-      renderItem={() => null}
-      scrollEventThrottle={16}
-    />,
-  );
-  expect(mockNativeScroller).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      scrollEventThrottle: 16,
-    }),
-  );
-});
+    render(
+      <MarketDetailList
+        data={[]}
+        renderItem={() => null}
+        scrollEventThrottle={16}
+      />,
+    );
+    expect(mockNativeScroller).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scrollEventThrottle: 16,
+      }),
+    );
+  },
+);
