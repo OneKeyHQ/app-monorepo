@@ -403,6 +403,75 @@ describe('Perps professional order keypad', () => {
     }
   });
 
+  it('keeps the iOS TP/SL page keypad visible but inert between fields', () => {
+    jest.useFakeTimers();
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    const ios = jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+    try {
+      const change = jest.fn();
+      const view = render(
+        <PerpKeyboardAwareDialogContent inPage>
+          <TpslInput
+            ifOnDialog
+            price="100"
+            side="long"
+            szDecimals={2}
+            leverage={2}
+            tpsl={{ tpPrice: '', slPrice: '' }}
+            onChange={change}
+          />
+          <YStack testID="outside" />
+        </PerpKeyboardAwareDialogContent>,
+      );
+      const [price, percent] = view.getAllByTestId(
+        'perp-tpsl-input-with-done-input',
+      );
+      const outside = view.getByTestId('outside');
+      const keys = 'perp-trading-keypad';
+      const host = { currentTarget: { blur: jest.fn() } };
+      fireEvent(price, 'focus', host);
+      const oldKeys = view.getByTestId(keys);
+      const queuedKey = oldKeys.props.onKeyPress as (key: string) => void;
+      fireEvent(percent, 'touchStart', touch(1));
+      fireEvent(price, 'blur');
+      act(() => jest.advanceTimersByTime(67));
+      expect(view.getByTestId(keys, { includeHiddenElements: true })).toBe(
+        oldKeys,
+      );
+      expect(view.queryByTestId(keys)).toBeNull();
+      act(() => queuedKey('1'));
+      expect(change).not.toHaveBeenCalled();
+
+      fireEvent(percent, 'focus', host);
+      act(() => jest.advanceTimersByTime(100));
+      fireEvent(view.getByTestId(keys), 'keyPress', '5');
+      expect(change).toHaveBeenLastCalledWith({
+        tpPrice: '102.5',
+        slPrice: '',
+      });
+      fireEvent(percent, 'blur');
+      fireEvent(price, 'focus', host);
+      act(() => queuedKey('1'));
+      expect(change).toHaveBeenCalledTimes(1);
+
+      fireEvent(outside, 'touchStart', touch(2));
+      fireEvent(price, 'blur');
+      fireEvent(outside, 'touchEnd', touch(3));
+      expect(
+        view.queryByTestId(keys, { includeHiddenElements: true }),
+      ).toBeNull();
+      fireEvent(price, 'focus', host);
+      fireEvent(price, 'blur');
+      act(() => jest.advanceTimersByTime(100));
+      expect(
+        view.queryByTestId(keys, { includeHiddenElements: true }),
+      ).toBeNull();
+    } finally {
+      ios.restore();
+      native.restore();
+    }
+  });
+
   it('keeps the leverage keypad open through focus and scrolling until an outside tap ends', () => {
     const native = jest.replaceProperty(platformEnv, 'isNative', true);
     try {

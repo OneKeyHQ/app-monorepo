@@ -1200,20 +1200,24 @@ function getOrCreateCtxByCoinAtom(dexIndex: number, assetId: number) {
   return entry;
 }
 
-const pausedPerpsCtxByCoinAtom = contextAtomComputed<HL.IPerpsAssetCtx | null>(
-  () => null,
-);
-
 export function usePerpsCtxByCoin(
   dexIndex: number,
   assetId: number,
   active = true,
 ): HL.IPerpsAssetCtx | null {
-  const { use } = active
-    ? getOrCreateCtxByCoinAtom(dexIndex, assetId)
-    : pausedPerpsCtxByCoinAtom;
-  const [ctx] = use();
-  return ctx;
+  const { store } = useHyperliquidContextData();
+  const atom = getOrCreateCtxByCoinAtom(dexIndex, assetId).atom();
+  // A retained row can reappear or be recycled before the tab is active.
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      active && store ? store.sub(atom, notify) : () => {},
+    [active, atom, store],
+  );
+  const getSnapshot = useCallback(
+    () => store?.get(atom) ?? null,
+    [atom, store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useGetPerpsCtxByAssetId() {

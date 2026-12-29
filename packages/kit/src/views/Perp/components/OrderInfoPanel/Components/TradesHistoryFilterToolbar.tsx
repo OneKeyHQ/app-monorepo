@@ -16,6 +16,7 @@ import {
   FundingHistoryFilterToolbar,
   FundingHistoryFilterTrigger,
 } from './FundingHistoryFilterToolbar';
+import { withSelectedPerpMarket } from './tradeFillDisplay';
 
 import type { ITradeHistoryTypeFilter } from './tradeFillDisplay';
 import type { useTradeHistoryFilters } from '../../../hooks/useTradeHistoryFilters';
@@ -76,6 +77,7 @@ export function TradesHistoryFilterToolbar({
   const intl = useIntl();
   const [open, setOpen] = useState(false);
   const title = intl.formatMessage({ id: ETranslations.perp_open_orders_type });
+  const spotLabel = intl.formatMessage({ id: ETranslations.dexmarket_spot });
   const options: ITypeOption[] = [
     {
       value: 'all',
@@ -83,7 +85,7 @@ export function TradesHistoryFilterToolbar({
     },
     {
       value: 'spot',
-      label: intl.formatMessage({ id: ETranslations.dexmarket_spot }),
+      label: spotLabel,
     },
     {
       value: 'perp',
@@ -172,7 +174,7 @@ export function TradesHistoryFilterToolbar({
             coin: 'active',
             label: intl.formatMessage({ id: ETranslations.global_current }),
           },
-          ...marketOptions,
+          ...withSelectedPerpMarket(marketOptions, filters.market, spotLabel),
         ]}
         onSideFilterChange={(side) =>
           setFilters((current) => ({ ...current, side }))

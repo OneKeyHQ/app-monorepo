@@ -11,6 +11,7 @@ import {
   getSpotTokenDisplayName,
   getValidPriceDecimals,
   getValidSpotPriceDecimals,
+  isPredictionMarketInstrument,
   isSpotInstrument,
   isUsdcDenominatedFee,
   parseDexCoin,
@@ -23,6 +24,7 @@ import type {
 import { isPerpsAccountAddressMatched } from '../../../utils/accountScopedData';
 import { getFillDirectionDisplayInfo } from '../utils';
 
+import type { IFundingHistoryMarketOption } from '../fundingHistoryDisplay';
 import type { IntlShape } from 'react-intl';
 
 const usdFormatter: INumberFormatProps = {
@@ -240,6 +242,32 @@ function getTradeHistoryMarket(
     coin,
     label: dexLabel ? `${displayName} (${dexLabel})` : displayName,
   };
+}
+
+export function withSelectedPerpMarket(
+  options: IFundingHistoryMarketOption[],
+  market: string | undefined,
+  spotLabel: string,
+) {
+  // Simple market details can open history for a perp with no fills yet.
+  if (
+    !market ||
+    market === 'active' ||
+    market.startsWith('spot:') ||
+    isSpotInstrument(market) ||
+    isPredictionMarketInstrument(market) ||
+    options.some((option) => option.coin === market)
+  ) {
+    return options;
+  }
+  return [
+    getTradeHistoryMarket(market, {}),
+    ...options.map((option) =>
+      option.coin === `spot:${market}`
+        ? { ...option, label: `${market} (${spotLabel})` }
+        : option,
+    ),
+  ];
 }
 
 export function filterTradeHistory(
