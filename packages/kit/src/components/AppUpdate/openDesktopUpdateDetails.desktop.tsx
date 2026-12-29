@@ -8,7 +8,9 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import {
   EAppUpdateStatus,
+  EUpdateFileType,
   EUpdateStrategy,
+  getUpdateFileType,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
@@ -142,13 +144,24 @@ export async function openUpdatePreviewLink(
         }),
     },
   );
-  // A withdrawal has no installer. The foreground owns force promotions.
-  if (
-    !live ||
-    live.status === EAppUpdateStatus.done ||
-    live.updateStrategy === EUpdateStrategy.force
-  )
+  if (!live || live.status === EAppUpdateStatus.done) return;
+  if (live.updateStrategy === EUpdateStrategy.force) {
+    // Only an active optional shell reaches this refresh. A mandatory
+    // bundle still needs the standard preview unless details are open.
+    await Machine.flow(
+      'CapsuleForce',
+      {
+        forced: true,
+        open: isDesktopUpdateDetailsOpen(),
+        shell: getUpdateFileType(live) === EUpdateFileType.appShell,
+        active: true,
+        wasForced: false,
+        replacing: false,
+      },
+      { true: () => undefined, false: showPreview },
+    );
     return;
+  }
   await Machine.flow(
     'CapsuleRoute',
     capsuleRouteFacts(live, false, live.status),

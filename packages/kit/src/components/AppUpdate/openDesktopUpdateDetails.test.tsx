@@ -151,6 +151,7 @@ beforeEach(async () => {
   mockDialogInstances.length = 0;
   mockLocked = false;
   mockFetch.mockReset();
+  mockLive.mockReset();
   mockDetails = { ...mockInfo, status: EAppUpdateStatus.manualInstall };
   mockEntries = [];
   overlayListeners.clear();
@@ -254,6 +255,44 @@ test.each([
       unregister();
       mockLive.mockReset();
     }
+  },
+);
+
+test.each(['closed', 'details', 'locked', 'protected'])(
+  'a mandatory bundle replaces a cached installer on a preview link (%s)',
+  async (state) => {
+    const cached = {
+      ...mockInfo,
+      latestVersion: '98.0.0',
+      status: EAppUpdateStatus.ready,
+    };
+    if (state === 'details') {
+      await openDesktopUpdateDetails(cached, {
+        formatMessage: mockFormatMessage,
+      });
+      expect(isDesktopUpdateDetailsOpen()).toBe(true);
+    }
+    mockLive.mockResolvedValueOnce(cached);
+    mockFetch.mockImplementationOnce(async () => {
+      if (state === 'locked') mockLocked = true;
+      if (state === 'protected') {
+        setOverlayEntries([
+          { level: 'secure', suspended: false, blocking: true },
+        ]);
+      }
+      return {
+        ...mockInfo,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '42',
+        updateStrategy: EUpdateStrategy.force,
+        status: EAppUpdateStatus.notify,
+      };
+    });
+    const preview = jest.fn();
+    await openUpdatePreviewLink(mockFormatMessage, preview);
+    expect(mockFetch).toHaveBeenCalledWith(true);
+    expect(preview).toHaveBeenCalledTimes(state === 'closed' ? 1 : 0);
+    expect(mockDialog).toHaveBeenCalledTimes(state === 'details' ? 1 : 0);
   },
 );
 
