@@ -210,10 +210,10 @@ export function withDownloadMutex(
   options?: IWithDownloadMutexOptions,
 ): Promise<void> {
   if (inFlightDownloadPackage) {
+    let joined = inFlightDownloadPackage;
     if (!options?.isDeferredRecovery && inFlightDeferredOutcome) {
       const deferred = inFlightDeferredOutcome;
-      const currentSlot = inFlightDownloadPackage;
-      return currentSlot
+      joined = inFlightDownloadPackage
         .then(
           () => deferred,
           () => deferred,
@@ -230,13 +230,13 @@ export function withDownloadMutex(
       const presentation = acceptedTarget.then(async (target) => {
         if (target) await present(target);
       });
-      return Promise.all([inFlightDownloadPackage, presentation])
+      return Promise.all([joined, presentation])
         .then(() => undefined)
         .finally(async () => {
           await Promise.allSettled([presentation]);
         });
     }
-    return inFlightDownloadPackage;
+    return joined;
   }
   let settleStarted!: (target?: IAppUpdateInfo) => void;
   acceptedTarget = new Promise((resolve) => {

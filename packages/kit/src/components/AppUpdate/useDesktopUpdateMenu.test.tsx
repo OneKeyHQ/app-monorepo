@@ -17,11 +17,18 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { __resetDesktopUpdateDetailsForTests } from './openDesktopUpdateDetails.desktop';
+import {
+  __resetDesktopUpdateDetailsForTests,
+  isDesktopUpdateDetailsOpen,
+} from './openDesktopUpdateDetails.desktop';
 import { registerUpdateDetailsHost } from './updateDetailsHost';
 import { useDesktopUpdateMenu as useNonDesktopUpdateMenu } from './useDesktopUpdateMenu';
 import { useDesktopUpdateMenu } from './useDesktopUpdateMenu.desktop';
 
+jest.mock('../../hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ pushFullModal: jest.fn() }),
+}));
 const mockCheck = jest.fn();
 const mockAction = jest.fn();
 const mockDownload = jest.fn();
@@ -430,6 +437,15 @@ test('a lock appearing during the first request prevents presenting its result',
   expect(mockLoadingClose).toHaveBeenCalledTimes(1);
 });
 
+test('the fallback outlives its initiating menu', async () => {
+  mockCheck.mockResolvedValue({ isNeedUpdate: true, response: mockInfo });
+  const { result, unmount } = renderHook(useDesktopUpdateMenu);
+  await act(async () => result.current());
+  expect(mockDialog).toHaveBeenCalledTimes(1);
+  unmount();
+  expect(isDesktopUpdateDetailsOpen()).toBe(true);
+});
+
 test('closing modal fallback with Escape restores its underlying input and preserves the draft', async () => {
   // The shared Jest setup replaces addEventListener with a no-op.
   const previousAddListener = globalThis.addEventListener;
@@ -530,6 +546,9 @@ test('seamless updates retain the existing background path', async () => {
     await result.current();
   });
   expect(mockDownload).toHaveBeenCalledTimes(1);
+  expect(mockDownload).toHaveBeenCalledWith(
+    expect.objectContaining({ onForceUpdate: expect.any(Function) }),
+  );
   expect(mockDialog).not.toHaveBeenCalled();
   expect(mockAction).not.toHaveBeenCalled();
 });

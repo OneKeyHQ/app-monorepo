@@ -158,3 +158,32 @@ export const isToolboxUpdateIndicatorRedundant = ({
       : false,
   });
 };
+
+export function shouldShowToolboxDot({
+  isDesktop,
+  appUpdateInfo,
+  needUpdate,
+  firmware,
+  xfpMissing,
+}: {
+  isDesktop: boolean;
+  appUpdateInfo: IAppUpdateInfo;
+  needUpdate: boolean;
+  firmware: boolean;
+  xfpMissing: boolean;
+}) {
+  return Machine.rules.ToolboxDot({
+    firmware,
+    xfpMissing,
+    needUpdate,
+    visible: isShowAppUpdateUIWhenUpdating({
+      updateStrategy: appUpdateInfo.updateStrategy,
+      updateStatus: appUpdateInfo.status,
+    }),
+    redundant: isToolboxUpdateIndicatorRedundant({
+      isDesktop,
+      appUpdateInfo,
+      fileType: getUpdateFileType(appUpdateInfo),
+    }),
+  });
+}

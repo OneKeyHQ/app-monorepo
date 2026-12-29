@@ -26,6 +26,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
+import useAppNavigation from '../../hooks/useAppNavigation';
 
 import { registerDesktopUpdateDialogEscape } from './desktopUpdateDialogEscape.desktop';
 import {
@@ -37,8 +38,11 @@ import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
 import { hasBlockingUpdateOverlay } from './updateDetailsHost';
 import { canShowDesktopPackageDetails } from './updateStrategy';
 import { useAppUpdateInfo } from './useAppUpdate';
+import { useDesktopForceUpdateHandoff } from './useDesktopUpdateHandoff';
 
 export function useDesktopUpdateMenu() {
+  const navigation = useAppNavigation();
+  const onForceUpdate = useDesktopForceUpdateHandoff(navigation.pushFullModal);
   const intl = useIntl();
   const { checkForUpdates, downloadPackage, onUpdateActionWithInfo } =
     useAppUpdateInfo();
@@ -271,6 +275,7 @@ export function useDesktopUpdateMenu() {
         onRequestTransfer: async (target) => {
           if (!(await current(target))) return;
           void downloadPackage?.({
+            onForceUpdate,
             intent: updateIntent(target),
             expectedStatus: target.status,
           });
@@ -293,6 +298,7 @@ export function useDesktopUpdateMenu() {
     canShowResult,
     checkForUpdates,
     downloadPackage,
+    onForceUpdate,
     intl,
     onUpdateActionWithInfo,
     openDetails,

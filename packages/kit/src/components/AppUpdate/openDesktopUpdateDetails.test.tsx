@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import type { ReactNode } from 'react';
+import { type ReactNode, cloneElement, isValidElement } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -124,9 +124,10 @@ jest.mock('../TabPageHeader/components/UpdateCapsule.desktop', () => ({
     <button onClick={onManualInstall}>Install</button>
   ),
 }));
+let mockDetails: IAppUpdateInfo;
 jest.mock('./useAppUpdate', () => ({
   useAppUpdateInfo: () => ({
-    data: { ...mockInfo, status: EAppUpdateStatus.manualInstall },
+    data: mockDetails,
     onUpdateActionWithInfo: mockManual,
     onViewReleaseInfo: jest.fn(),
   }),
@@ -137,6 +138,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockDialogInstances.length = 0;
   mockLocked = false;
+  mockDetails = { ...mockInfo, status: EAppUpdateStatus.manualInstall };
   mockEntries = [];
   overlayListeners.clear();
 });
@@ -539,5 +541,26 @@ test.each(['current', 'replaced', 'finished', 'locked'])(
     expect(mockLive).toHaveBeenCalledTimes(1);
     if (phase === 'current') expect(mockManual).toHaveBeenCalledWith(live);
     else expect(mockManual).not.toHaveBeenCalled();
+  },
+);
+
+test.each(['locked', 'store', 'force'])(
+  'fallback relinquishes its action on %s',
+  async (change) => {
+    mockDetails = mockInfo;
+    await openDesktopUpdateDetails(mockInfo, {
+      formatMessage: mockFormatMessage,
+    });
+    const content = mockDialog.mock.calls[0][0].renderContent;
+    const { rerender } = render(<>{content}</>);
+    await screen.findByRole('button');
+    mockLocked = change === 'locked';
+    if (change === 'store')
+      mockDetails = { ...mockInfo, storeUrl: 'https://example.com/store' };
+    if (change === 'force')
+      mockDetails = { ...mockInfo, updateStrategy: EUpdateStrategy.force };
+    rerender(<>{isValidElement(content) && cloneElement(content)}</>);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(mockDialogInstances[0].isExist()).toBe(change === 'force');
   },
 );

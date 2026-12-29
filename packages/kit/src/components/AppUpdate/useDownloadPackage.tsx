@@ -1927,7 +1927,9 @@ const useDownloadPackageImpl = () => {
     async (
       entry: 'download' | ICheckStep,
       options?: ITransferOptions,
-      claim?: () => Promise<'executed' | 'skipped'>,
+      claim?: (
+        publishStarted?: ITransferOptions['onDownloadStarted'],
+      ) => Promise<'executed' | 'skipped'>,
     ) => {
       defaultLogger.app.appUpdate.log(
         `${entry}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts`,
@@ -1937,10 +1939,12 @@ const useDownloadPackageImpl = () => {
       const defer = async (next: 'download' | 'verifyASC') => {
         const target = await readPendingSignatureTarget(options);
         if (!target) return;
-        const resume = async () =>
+        const resume = async (onDownloadStarted = options?.onDownloadStarted) =>
           claim
-            ? claim()
-            : runTransfer(next, options).then(() => 'executed' as const);
+            ? claim(onDownloadStarted)
+            : runTransfer(next, { ...options, onDownloadStarted }).then(
+                () => 'executed' as const,
+              );
         await Machine.flow(
           'Defer',
           { pending: hasPendingNativeOperation() },
@@ -1961,10 +1965,10 @@ const useDownloadPackageImpl = () => {
                     Skip: () => undefined,
                     Continue: () =>
                       withDownloadMutex(
-                        async () =>
+                        async (publishStarted) =>
                           Machine.flow('DeferredTarget', await current(), {
                             Skip: () => 'skipped' as const,
-                            Continue: resume,
+                            Continue: () => resume(publishStarted),
                           }),
                         { isDeferredRecovery: true },
                       ),
@@ -2021,7 +2025,9 @@ const useDownloadPackageImpl = () => {
         request?: { step?: IRecoveryStep; recoveryId?: string },
         cancelled?: () => boolean,
       ) => {
-        const claim = async () => {
+        const claim = async (
+          onDownloadStarted?: ITransferOptions['onDownloadStarted'],
+        ) => {
           const service = backgroundApiProxy.serviceAppUpdate;
           const expected = await service.getUpdateInfo();
           const cancelledBeforeClaim = !!cancelled?.();
@@ -2040,7 +2046,7 @@ const useDownloadPackageImpl = () => {
                 if (!step) return 'skipped' as const;
                 await runTransfer(
                   Machine.rules.ResumeAction({ entry: step }),
-                  { onForceUpdate, automatic: true },
+                  { onForceUpdate, automatic: true, onDownloadStarted },
                   expected,
                 );
                 return 'executed' as const;

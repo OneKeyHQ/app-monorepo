@@ -49,7 +49,7 @@ export function useDesktopForceUpdateHandoff(
   pushFullModal: INavigation['pushFullModal'],
 ) {
   return useCallback(
-    async (latestVersion: string) => {
+    async (latestVersion: string, onDiscard?: () => void) => {
       if (pendingForceVersions.has(latestVersion)) return;
       pendingForceVersions.add(latestVersion);
       const release = acquireDeferredGuideBlocker();
@@ -64,6 +64,7 @@ export function useDesktopForceUpdateHandoff(
             screen: EAppUpdateRoutes.UpdatePreview,
             params: { latestVersion, isForceUpdate: true, autoClose: true },
           });
+          return;
         }
       } catch {
         defaultLogger.update.app.log(
@@ -73,6 +74,7 @@ export function useDesktopForceUpdateHandoff(
         pendingForceVersions.delete(latestVersion);
         release();
       }
+      onDiscard?.();
     },
     [pushFullModal],
   );

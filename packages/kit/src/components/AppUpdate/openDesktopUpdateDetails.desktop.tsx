@@ -12,6 +12,7 @@ import {
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
@@ -22,6 +23,7 @@ import {
   hasBlockingUpdateOverlay,
   tryOpenUpdateDetails,
 } from './updateDetailsHost';
+import { canShowDesktopPackageDetails } from './updateStrategy';
 import { useAppUpdateInfo } from './useAppUpdate';
 
 import type { IOpenDesktopUpdateDetailsOptions } from './openDesktopUpdateDetails';
@@ -42,12 +44,26 @@ function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
   const { data, onViewReleaseInfo, onUpdateActionWithInfo } =
     useAppUpdateInfo();
   const [isLocked] = useAppIsLockedAtom();
-  const shouldClose = isLocked || data.status === EAppUpdateStatus.done;
+  const { shouldClose, visible } = Machine.flow(
+    'CapsuleDialog',
+    {
+      locked: isLocked,
+      done: data.status === EAppUpdateStatus.done,
+      forced: data.updateStrategy === EUpdateStrategy.force,
+      manual: data.status === EAppUpdateStatus.manualInstall,
+      details: canShowDesktopPackageDetails(data, true),
+    },
+    {
+      Close: () => ({ shouldClose: true, visible: false }),
+      Force: () => ({ shouldClose: false, visible: false }),
+      Display: () => ({ shouldClose: false, visible: true }),
+    },
+  );
   useEffect(() => {
     if (shouldClose) void close();
   }, [close, shouldClose]);
   // The foreground observer owns dismissal and the locked replacement.
-  if (shouldClose || data.updateStrategy === EUpdateStrategy.force) return null;
+  if (!visible) return null;
   return (
     <Suspense fallback={<Spinner />}>
       <LazyDetails

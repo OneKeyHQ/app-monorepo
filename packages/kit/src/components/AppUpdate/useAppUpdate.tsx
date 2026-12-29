@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
+import { acquireDeferredGuideBlocker } from '@onekeyhq/components/src/hooks/useDeferredGuideBlocker';
 import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppUpdateStatus,
@@ -88,47 +89,54 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       },
       canOpen?: (live: IAppUpdateInfo) => Promise<boolean>,
     ) => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      const showFeatured = await prepareFeaturedDialog(true);
-      const currentAppUpdateInfo =
-        await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-      if (canOpen && !(await canOpen(currentAppUpdateInfo))) return;
-      const effectiveStatus = params?.status ?? currentAppUpdateInfo.status;
-      return Machine.flow(
-        'CapsuleRoute',
-        capsuleRouteFacts(
-          currentAppUpdateInfo,
-          !!params?.isForceUpdate,
-          effectiveStatus,
-        ),
-        {
-          Capsule: async () => {
-            await openDesktopUpdateDetails(currentAppUpdateInfo, {
-              source: 'preview',
-              formatMessage: (descriptor) => intl.formatMessage(descriptor),
-              waitForOverlayExit: true,
-            });
+      const release = platformEnv.isDesktop
+        ? acquireDeferredGuideBlocker()
+        : undefined;
+      try {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        const showFeatured = await prepareFeaturedDialog(true);
+        const currentAppUpdateInfo =
+          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (canOpen && !(await canOpen(currentAppUpdateInfo))) return;
+        const effectiveStatus = params?.status ?? currentAppUpdateInfo.status;
+        await Machine.flow(
+          'CapsuleRoute',
+          capsuleRouteFacts(
+            currentAppUpdateInfo,
+            !!params?.isForceUpdate,
+            effectiveStatus,
+          ),
+          {
+            Capsule: async () => {
+              await openDesktopUpdateDetails(currentAppUpdateInfo, {
+                source: 'preview',
+                formatMessage: (descriptor) => intl.formatMessage(descriptor),
+                waitForOverlayExit: true,
+              });
+            },
+            Standard: () => {
+              if (showFeatured?.()) return;
+              const pushModal = isFull
+                ? navigation.pushFullModal
+                : navigation.pushModal;
+              pushModal(EModalRoutes.AppUpdateModal, {
+                screen: EAppUpdateRoutes.UpdatePreview,
+                params: {
+                  latestVersion:
+                    params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
+                  isForceUpdate:
+                    params?.isForceUpdate ??
+                    isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+                  autoClose: isFull,
+                  ...params,
+                },
+              });
+            },
           },
-          Standard: () => {
-            if (showFeatured?.()) return;
-            const pushModal = isFull
-              ? navigation.pushFullModal
-              : navigation.pushModal;
-            pushModal(EModalRoutes.AppUpdateModal, {
-              screen: EAppUpdateRoutes.UpdatePreview,
-              params: {
-                latestVersion:
-                  params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
-                isForceUpdate:
-                  params?.isForceUpdate ??
-                  isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-                autoClose: isFull,
-                ...params,
-              },
-            });
-          },
-        },
-      );
+        );
+      } finally {
+        release?.();
+      }
     },
     [
       appUpdateInfo.updateStrategy,

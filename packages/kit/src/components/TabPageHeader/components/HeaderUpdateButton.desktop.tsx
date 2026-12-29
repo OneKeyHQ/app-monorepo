@@ -94,8 +94,6 @@ export function HeaderUpdateButton() {
       done: data.status === EAppUpdateStatus.done,
       manualInstall: data.status === EAppUpdateStatus.manualInstall,
       store: isStoreUpdateChannel(data),
-      // A real HTTPS URL and the known desktop placeholder are the only usable
-      // download sources (desktop resolves app-shell installers via the feed).
       source: isUsableUpdateDownloadUrl(data.downloadUrl),
       autoDownload: enableAutoDownloadAppUpdate !== false,
     },

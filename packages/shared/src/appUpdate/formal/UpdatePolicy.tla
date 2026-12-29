@@ -776,10 +776,20 @@ MachineRules == [
     ELSE IF f.status = "notify" /\ ~f.auto /\ f.host THEN "Offer" ELSE "Ignore"],
   Reminder |-> [f \in [ready:BOOLEAN,bundle:BOOLEAN] |-> f.ready /\ f.bundle],
   HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN,details:BOOLEAN] |-> f.desktop /\ (f.bundle \/ f.details)],
+  ToolboxDot |-> [f \in [needUpdate:BOOLEAN,visible:BOOLEAN,redundant:BOOLEAN,firmware:BOOLEAN,xfpMissing:BOOLEAN] |->
+    f.firmware \/ f.xfpMissing \/ (f.needUpdate /\ f.visible /\ ~f.redundant)],
   StartedUpdate |-> [f \in [status:Wire] |-> Started(f.status)],
   CapsuleRoute |-> [f \in [details:BOOLEAN,forced:BOOLEAN,preview:BOOLEAN,started:BOOLEAN] |->
     IF f.details /\ ~f.forced /\ (~f.preview \/ f.started) THEN "Capsule" ELSE "Standard"],
-  CapsuleForce |-> [f \in [forced:BOOLEAN,open:BOOLEAN,owned:BOOLEAN] |-> f.forced /\ (f.open \/ f.owned)],
+  CapsuleForce |-> [f \in [forced:BOOLEAN,open:BOOLEAN,shell:BOOLEAN,active:BOOLEAN,wasForced:BOOLEAN,presented:BOOLEAN] |->
+    f.forced /\ ~f.presented /\ (f.open \/ (f.shell /\ f.active /\ ~f.wasForced))],
+  CapsuleDialog |-> [f \in [locked:BOOLEAN,done:BOOLEAN,forced:BOOLEAN,manual:BOOLEAN,details:BOOLEAN] |->
+    IF f.locked \/ f.done THEN "Close" ELSE IF f.forced THEN "Force"
+    ELSE IF f.manual \/ f.details THEN "Display" ELSE "Close"],
+  CapsuleConfirm |-> [f \in [same:BOOLEAN,locked:BOOLEAN,notified:BOOLEAN,sameRelease:BOOLEAN,details:BOOLEAN,started:BOOLEAN] |->
+    IF f.locked THEN "Discard"
+    ELSE IF f.details /\ f.started /\ f.sameRelease /\ (f.notified \/ f.same) THEN "Details"
+    ELSE IF f.same THEN "Confirm" ELSE "Discard"],
   CapsuleHandoff |-> [f \in [status:Wire,details:BOOLEAN,sameRelease:BOOLEAN,sameIntent:BOOLEAN,forced:BOOLEAN] |->
     IF f.forced \/ ~f.sameRelease THEN "Reconcile"
     ELSE IF ~f.details THEN "Discard"
@@ -1006,6 +1016,16 @@ MachineRules == [
 PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.CapsuleRoute :
         MachineRules.CapsuleRoute[f] = "Capsule" => f.details /\ ~f.forced /\ (f.preview => f.started))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleForce :
+        /\ (f.forced /\ f.active /\ f.shell /\ ~f.wasForced /\ ~f.presented => MachineRules.CapsuleForce[f])
+        /\ (f.presented => ~MachineRules.CapsuleForce[f]))
+  /\ (\A f \in DOMAIN MachineRules.ToolboxDot :
+        f.firmware \/ f.xfpMissing => MachineRules.ToolboxDot[f])
+  /\ (\A f \in DOMAIN MachineRules.CapsuleDialog :
+        MachineRules.CapsuleDialog[f] = "Display" => ~f.locked /\ ~f.done /\ ~f.forced /\ (f.manual \/ f.details))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleConfirm :
+        /\ (MachineRules.CapsuleConfirm[f] = "Details" => ~f.locked /\ f.sameRelease /\ f.details /\ f.started)
+        /\ (MachineRules.CapsuleConfirm[f] = "Confirm" => ~f.locked /\ f.same))
   /\ (\A f \in DOMAIN MachineRules.CapsuleHandoff :
         /\ (MachineRules.CapsuleHandoff[f] \in {"Fetch","Download"} => f.sameRelease /\ f.sameIntent /\ f.details /\ ~f.forced)
         /\ (f.forced => MachineRules.CapsuleHandoff[f] = "Reconcile"))
