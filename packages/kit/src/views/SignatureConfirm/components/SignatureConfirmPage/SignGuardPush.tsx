@@ -333,9 +333,12 @@ export function SignGuardNextRequest({
   if (!leaving && lastDrawn.position >= 0 && position > lastDrawn.position) {
     setLeaving(lastDrawn);
   }
+  // What the page holds now, drawn yet or not.
+  const latestRef = useRef(lastDrawnRef.current);
   useLayoutEffect(() => {
+    latestRef.current = { position, node: children };
     if (!leaving) {
-      lastDrawnRef.current = { position, node: children };
+      lastDrawnRef.current = latestRef.current;
     }
   });
   const opacity = useSharedValue(1);
@@ -353,7 +356,12 @@ export function SignGuardNextRequest({
         ? { duration, easing: SIGN_GUARD_EASE_OUT }
         : SIGN_GUARD_FADE_OUT,
     );
-    const timer = setTimeout(() => setLeaving(null), duration);
+    const timer = setTimeout(() => {
+      // The one before is gone, so what the page holds now is what is drawn. Left as it was, the check above takes the
+      // one before for leaving again on the very next render, and the next request is never drawn.
+      lastDrawnRef.current = latestRef.current;
+      setLeaving(null);
+    }, duration);
     return () => clearTimeout(timer);
   }, [leaving, opacity, reduceMotion]);
   const enteredPositionRef = useRef(position);
