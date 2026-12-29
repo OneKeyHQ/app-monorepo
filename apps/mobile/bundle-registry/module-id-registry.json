@@ -29325,6 +29325,7 @@
     "packages/shared/src/logger/scopes/app/scenes/webAuth.ts": 19092,
     "packages/shared/src/logger/scopes/app/scenes/webembed.ts": 21164,
     "packages/shared/src/logger/scopes/approval/index.ts": 12914,
+    "packages/shared/src/logger/scopes/approval/scenes/revoke.ts": 19650,
     "packages/shared/src/logger/scopes/approval/scenes/revokeSuggestion.ts": 9567,
     "packages/shared/src/logger/scopes/cloudBackup/index.ts": 18966,
     "packages/shared/src/logger/scopes/cloudBackup/scenes/getDataForBackupScene.ts": 9674,
