@@ -5,6 +5,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import { runWithPendingNativeLock } from '../utils/passwordUtils';
 
 export const useOnLock = () => {
   const [passwordSetting] = usePasswordPersistAtom();
@@ -16,10 +17,14 @@ export const useOnLock = () => {
       return;
     }
     if (passwordSetting.isPasswordSet) {
-      await backgroundApiProxy.servicePassword.lockApp({ manual: true });
+      await runWithPendingNativeLock(() =>
+        backgroundApiProxy.servicePassword.lockApp({ manual: true }),
+      );
     } else {
       await backgroundApiProxy.servicePassword.promptPasswordVerify();
-      await backgroundApiProxy.servicePassword.lockApp();
+      await runWithPendingNativeLock(() =>
+        backgroundApiProxy.servicePassword.lockApp(),
+      );
     }
     defaultLogger.setting.page.lockNow();
   }, [passwordSetting.isPasswordSet]);

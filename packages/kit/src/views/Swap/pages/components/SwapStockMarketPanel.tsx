@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 // cspell:words tokenholder
 import type { ReactNode } from 'react';
 
@@ -21,11 +28,13 @@ import {
   TradingViewNative,
   getTradingViewNativeSourceKey,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { useUSMarketTradingHours } from '@onekeyhq/kit/src/hooks/useUSMarketTradingHours';
 import { BaseMarketTokenPrice } from '@onekeyhq/kit/src/views/Market/components/MarketTokenPrice';
 import { MarketTooltipLabel } from '@onekeyhq/kit/src/views/Market/components/MarketTooltipLabel';
 import { StockMarketStatusBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import type { IStockTokenTradingStatus } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
+import { StockShareTitleDesktop } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockShareTitle/StockShareTitle';
 import type { IStockSimpleChartRange } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/StockSimpleChart';
 import { StockSimpleChartContent } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/StockSimpleChart';
 import {
@@ -43,6 +52,7 @@ import {
   getMarketSimpleChartRangePriceChange,
 } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/MarketSimpleChartRangeChangeContext';
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
+import { useResolvedStockShareTitleQuote } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockShareTitleQuoteContext';
 import { useSelectedStockTokenTrading } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useSelectedStockTokenTrading';
 import { MarketDesktopChartContainer } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/components/MarketDesktopChartContainer';
 import {
@@ -55,6 +65,7 @@ import { StockChartModeControl } from '@onekeyhq/kit/src/views/Market/MarketDeta
 import { getMarketStockChartPreviousClose } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketStockPreviousClose';
 import { formatPriceChangeDisplay } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/statValue';
 import { buildStockInfoFromPublicDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/stockPublicDataUtils';
+import type { IStockShareTitleQuote } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/stockShareTitleQuote';
 import { useToMarketStockDetailPage } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/hooks/useToMarketStockDetailPage';
 import { useMarketDetailChartDisplayModePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -142,6 +153,65 @@ function useSwapStockPrice(
   return { price, percent, change, status };
 }
 
+// Same dashed hover explanation as the Market stock header: the share quote
+// tracks the listed security, the token quote is on-chain.
+function StockPriceTooltip({
+  priceMode,
+  children,
+}: {
+  priceMode: 'share' | 'token';
+  children: ReactNode;
+}) {
+  const intl = useIntl();
+  return (
+    <MarketTooltipLabel
+      testID="swap-stock-price-tooltip-trigger"
+      hovering
+      placement="bottom"
+      alignSelf="baseline"
+      tooltip={intl.formatMessage({
+        id:
+          priceMode === 'share'
+            ? ETranslations.market_stock_price_underlying_tooltip
+            : ETranslations.market_token_price_onchain_tooltip,
+      })}
+    >
+      {children}
+    </MarketTooltipLabel>
+  );
+}
+
+// Matches the title it stands in for: the line heights hold its room, and the
+// bars are as tall as the figures instead of filling the lines.
+function StockTitleSkeleton({ isTwoPrice }: { isTwoPrice: boolean }) {
+  return (
+    <XStack
+      testID="swap-stock-title-loading"
+      // Like the title, takes the row's width without asking for any.
+      width={0}
+      minWidth="100%"
+      gap={40}
+    >
+      {(isTwoPrice ? ['close', 'latest'] : ['price']).map((key) => (
+        <YStack
+          key={key}
+          testID={`swap-stock-title-loading-${key}`}
+          width={160}
+          flexShrink={1}
+          gap={isTwoPrice ? '$1.5' : '$2'}
+        >
+          <Stack height={isTwoPrice ? 36 : 40} justifyContent="center">
+            <Skeleton width="100%" height={20} />
+          </Stack>
+          <Stack height={20} justifyContent="center">
+            <Skeleton width="75%" height={12} />
+          </Stack>
+        </YStack>
+      ))}
+    </XStack>
+  );
+}
+
 function StockPrice({
   chartPrice,
   isPriceSourceReady,
@@ -202,22 +272,7 @@ function StockPrice({
         {mobile ? (
           quote
         ) : (
-          // Same dashed hover explanation as the Market stock header: the
-          // share quote tracks the listed security, the token quote is on-chain.
-          <MarketTooltipLabel
-            testID="swap-stock-price-tooltip-trigger"
-            hovering
-            placement="bottom"
-            alignSelf="baseline"
-            tooltip={intl.formatMessage({
-              id:
-                priceMode === 'share'
-                  ? ETranslations.market_stock_price_underlying_tooltip
-                  : ETranslations.market_token_price_onchain_tooltip,
-            })}
-          >
-            {quote}
-          </MarketTooltipLabel>
+          <StockPriceTooltip priceMode={priceMode}>{quote}</StockPriceTooltip>
         )}
         <XStack gap="$1.5" alignItems="baseline" flexShrink={0}>
           {change ? (
@@ -537,6 +592,17 @@ const SWAP_STOCK_CHART_PANE_PANEL_PROPS = {
   py: '$0',
 } as const;
 
+// Bounds the wait for the title's own requests, so a failed or stalled one
+// cannot keep the prices already loaded behind the skeleton.
+const SWAP_STOCK_REVEAL_TIMEOUT_MS = 3000;
+
+// Only the newest trade is worth the wait. The daily closes load apart, and the
+// title holds the room of what they add; without a confirmed close, the trade
+// waits for them too.
+function isTradePending(quote: IStockShareTitleQuote) {
+  return quote.isLatestPending && quote.isCloseConfirmed;
+}
+
 export function SwapStockMarketPanel({
   chartPane,
 }: {
@@ -546,7 +612,6 @@ export function SwapStockMarketPanel({
   chartPane?: boolean;
 }) {
   const intl = useIntl();
-  const retainOnRemount = platformEnv.isDesktop || platformEnv.isWeb;
   // Shared with the Market stock detail chart, so the choice follows the user
   // between the two surfaces.
   const [{ mode: chartMode }, setChartDisplayMode] =
@@ -625,6 +690,47 @@ export function SwapStockMarketPanel({
     selection?.stockSelectionPending || !hasCurrentStockDetail,
   );
   const { isStatusError, retryStatus } = useSwapStockStatusRetry();
+  const resolvedShareTitleQuote = useResolvedStockShareTitleQuote({
+    tokenStock: tokenDetail?.stock,
+  });
+  // The title names the market's session, so like the status it waits for the
+  // listing's own current detail. The chart reads the same value to stay on
+  // the title's figures.
+  const shareTitleQuote =
+    isPriceSourceReady && !isStatusLoading
+      ? resolvedShareTitleQuote
+      : undefined;
+  const isChartPending =
+    Boolean(selection?.stockSelectionPending) || !isPriceSourceReady;
+  // The newest trade loads after the stock detail. Hold the first reveal until
+  // it is in, so the title and the chart share one skeleton. A stock already on screen is
+  // never covered again, e.g. when the closing bell starts a new request.
+  const [revealedStockId, setRevealedStockId] = useState<string>();
+  const isRevealPending =
+    !isChartPending &&
+    revealedStockId !== stockId &&
+    resolvedShareTitleQuote !== undefined &&
+    ((isStatusLoading && !isStatusError) ||
+      isTradePending(resolvedShareTitleQuote));
+  if (!isChartPending && !isRevealPending && revealedStockId !== stockId) {
+    setRevealedStockId(stockId);
+  }
+  useEffect(() => {
+    if (!isRevealPending) return undefined;
+    const timer = setTimeout(
+      () => setRevealedStockId(stockId),
+      SWAP_STOCK_REVEAL_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isRevealPending, stockId]);
+  // Before the quote is known, the market's session tells how many prices the
+  // title is about to show.
+  const { tradingHours: marketHours } = useUSMarketTradingHours();
+  const marketSession = marketHours?.currentSessionKey;
+  const isTwoPriceTitle = isRevealPending
+    ? !resolvedShareTitleQuote.isRegular && !resolvedShareTitleQuote.isClosed
+    : marketSession !== undefined && marketSession !== 'regular';
+  const isTitlePending = (isChartPending || isRevealPending) && !isStatusError;
   const toMarket = useToMarketStockDetailPage();
   const rangeSelectorWidth =
     chartRanges.length * MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH +
@@ -643,8 +749,6 @@ export function SwapStockMarketPanel({
   const isSimpleChart = chartMode === 'simple' || !proChartSource;
   // The two quotes offer different ranges, so wait until one is settled.
   const showChartRanges = isSimpleChart && isPriceSourceReady;
-  const isChartPending =
-    Boolean(selection?.stockSelectionPending) || !isPriceSourceReady;
   // Each committed chart scope owns its price. An old chart callback cannot
   // replace the quote after a token, source, or chart-mode switch.
   const chartPriceScope = useMemo(
@@ -861,67 +965,140 @@ export function SwapStockMarketPanel({
   );
 
   const chartBody = (
-    <YStack flex={1} minHeight={0} minWidth={0}>
-      {isChartPending ? <Skeleton width="100%" height="100%" /> : null}
-      {!isChartPending && isSimpleChart ? (
-        <StockSimpleChartContent
-          retainOnRemount={retainOnRemount}
-          retainPreviousRange
-          priceMode={priceMode}
-          priceScaleFormat="full"
-          onPriceUpdate={handleChartPriceUpdate}
-          onRangeChange={handleChartRangeChange}
-          {...(priceMode === 'token'
-            ? {
-                allowAutoFallback: !hasExplicitSelection,
-                onRangeFallback: selectAutoFallbackRange,
-              }
-            : undefined)}
-          range={range}
-          session={session}
-          tradingHours={tradingHours}
-          stockId={stockId}
-          stockDetail={stockDetail}
-          tokenDetail={tokenDetail}
-          networkId={currentStockToken?.networkId ?? ''}
-          tokenAddress={currentStockToken?.contractAddress ?? ''}
-          isNative={!!currentStockToken?.isNative}
-          requestError={Boolean(
-            selection?.identityResolutionError ||
-            (isStockDetailError && !stockId),
-          )}
-          onRequestRetry={() => {
-            if (selection?.identityResolutionError) {
-              selection.retryIdentityResolution();
-            } else {
-              void retryStockDetail();
-            }
-          }}
-          coinGeckoId={
-            typeof tokenDetail?.coingeckoId === 'string'
-              ? tokenDetail.coingeckoId
-              : undefined
-          }
-        />
-      ) : null}
-      {!isChartPending && !isSimpleChart ? (
-        <Stack flex={1} minWidth={0} overflow="hidden">
-          <TradingViewNative
-            key={getTradingViewNativeSourceKey(proChartSource)}
-            testID="swap-stock-pro-chart"
-            source={proChartSource}
-            onPriceUpdate={handleProChartPriceUpdate}
-            enablePreviousClose
-            previousClose={previousClose}
-            forcedChartType="candlestick"
-            enableNativeChartSettings
-            nativeControlsLayoutMode="desktop"
-            nativeControlsFlushHorizontalInset
-          />
+    <YStack flex={1} minHeight={0} minWidth={0} position="relative">
+      {isChartPending || isRevealPending ? (
+        <Stack
+          testID="swap-stock-chart-loading"
+          position="absolute"
+          top={0}
+          right={0}
+          bottom={0}
+          left={0}
+        >
+          <Skeleton width="100%" height="100%" />
         </Stack>
       ) : null}
+      {/* Mounted under the skeleton, so its request does not wait as well. */}
+      <YStack
+        testID="swap-stock-chart-content"
+        flex={1}
+        minHeight={0}
+        minWidth={0}
+        opacity={isRevealPending ? 0 : 1}
+        pointerEvents={isRevealPending ? 'none' : 'auto'}
+        // Kept unflattened, so the toggle can't reshape the Android view tree
+        // mid-transition.
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      >
+        {!isChartPending && isSimpleChart ? (
+          <StockSimpleChartContent
+            retainOnRemount={!platformEnv.isExtension}
+            retainPreviousRange
+            priceMode={priceMode}
+            priceScaleFormat="full"
+            onPriceUpdate={handleChartPriceUpdate}
+            onRangeChange={handleChartRangeChange}
+            {...(priceMode === 'token'
+              ? {
+                  allowAutoFallback: !hasExplicitSelection,
+                  onRangeFallback: selectAutoFallbackRange,
+                }
+              : undefined)}
+            range={range}
+            session={session}
+            tradingHours={tradingHours}
+            stockId={stockId}
+            stockDetail={stockDetail}
+            shareTitleQuote={shareTitleQuote}
+            isRangeChangeFlush
+            tokenDetail={tokenDetail}
+            networkId={currentStockToken?.networkId ?? ''}
+            tokenAddress={currentStockToken?.contractAddress ?? ''}
+            isNative={!!currentStockToken?.isNative}
+            requestError={Boolean(
+              selection?.identityResolutionError ||
+              (isStockDetailError && !stockId),
+            )}
+            onRequestRetry={() => {
+              if (selection?.identityResolutionError) {
+                selection.retryIdentityResolution();
+              } else {
+                void retryStockDetail();
+              }
+            }}
+          />
+        ) : null}
+        {!isChartPending && !isSimpleChart ? (
+          <Stack flex={1} minWidth={0} overflow="hidden">
+            <TradingViewNative
+              key={getTradingViewNativeSourceKey(proChartSource)}
+              testID="swap-stock-pro-chart"
+              source={proChartSource}
+              onPriceUpdate={handleProChartPriceUpdate}
+              enablePreviousClose
+              previousClose={previousClose}
+              forcedChartType="candlestick"
+              enableNativeChartSettings
+              nativeControlsLayoutMode="desktop"
+              nativeControlsFlushHorizontalInset
+            />
+          </Stack>
+        ) : null}
+      </YStack>
     </YStack>
   );
+
+  let titleContent: ReactNode;
+  if (isTitlePending) {
+    titleContent = <StockTitleSkeleton isTwoPrice={isTwoPriceTitle} />;
+  } else if (shareTitleQuote) {
+    titleContent = (
+      // Names its own session, so the status below is not repeated.
+      <StockShareTitleDesktop
+        quote={shareTitleQuote}
+        stock={status}
+        renderMainPrice={(price) => (
+          <StockPriceTooltip priceMode="share">{price}</StockPriceTooltip>
+        )}
+      />
+    );
+  } else {
+    titleContent = (
+      <>
+        <StockPrice
+          priceMode={priceMode}
+          isPriceSourceReady={isPriceSourceReady}
+          rangeChange={
+            chartRangeChange?.scope.chartPriceScope === chartPriceScope
+              ? chartRangeChange.change
+              : undefined
+          }
+          chartPrice={
+            chartPrice?.scope === chartPriceScope ? chartPrice.price : undefined
+          }
+        />
+        {chartPane ? null : (
+          <Stack
+            minHeight={20}
+            testID={
+              isStatusLoading && !isStatusError
+                ? 'swap-stock-status-loading'
+                : undefined
+            }
+          >
+            <SwapStockMarketStatus
+              isLoading={isStatusLoading}
+              isError={isStatusError}
+              onRetry={retryStatus}
+              status={status}
+              showLastUpdate={priceMode === 'share'}
+              tokenTrading={tokenTrading}
+            />
+          </Stack>
+        )}
+      </>
+    );
+  }
 
   return (
     <YStack
@@ -956,39 +1133,7 @@ export function SwapStockMarketPanel({
             minWidth={platformEnv.isNative ? 0 : 'min-content'}
             gap="$2"
           >
-            <StockPrice
-              priceMode={priceMode}
-              isPriceSourceReady={isPriceSourceReady}
-              rangeChange={
-                chartRangeChange?.scope.chartPriceScope === chartPriceScope
-                  ? chartRangeChange.change
-                  : undefined
-              }
-              chartPrice={
-                chartPrice?.scope === chartPriceScope
-                  ? chartPrice.price
-                  : undefined
-              }
-            />
-            {chartPane ? null : (
-              <Stack
-                minHeight={20}
-                testID={
-                  isStatusLoading && !isStatusError
-                    ? 'swap-stock-status-loading'
-                    : undefined
-                }
-              >
-                <SwapStockMarketStatus
-                  isLoading={isStatusLoading}
-                  isError={isStatusError}
-                  onRetry={retryStatus}
-                  status={status}
-                  showLastUpdate={priceMode === 'share'}
-                  tokenTrading={tokenTrading}
-                />
-              </Stack>
-            )}
+            {titleContent}
           </YStack>
           {sharePriceAvailable ? (
             <XStack py="$1" gap="$0.5">

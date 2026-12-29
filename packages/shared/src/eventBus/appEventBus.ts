@@ -773,6 +773,7 @@ export interface IAppEventBusPayload {
     recoveryId?: string;
     promptForce?: boolean;
   };
+  [EAppEventBusNames.CancelAppUpdateTransfer]: undefined;
   [EAppEventBusNames.OpenAppUpdateDetails]: undefined;
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };
   [EAppEventBusNames.ShowAppUpdateIncompleteDialog]: { intent: string };

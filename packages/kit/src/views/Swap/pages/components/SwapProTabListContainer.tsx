@@ -121,6 +121,8 @@ function SwapProTabLists({
   const [swapNetworks] = useSwapNetworksAtom();
   const [shouldRenderLists, setShouldRenderLists] = useState(false);
   const {
+    failedNetworkIds,
+    positionRetryMode,
     positionLoadError,
     positionLoading,
     positionTokenList,
@@ -168,11 +170,41 @@ function SwapProTabLists({
   const shouldRenderListContent = shouldRenderLists;
   const shouldRenderPositionsContent =
     shouldRenderListContent || positionTokenList.length > 0;
+  // Limit shares Market's holdings. Scope only the displayed rows and errors.
+  const isMobileLimit =
+    !!platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+  const limitNetworkIds = useMemo(() => {
+    if (!isMobileLimit) return undefined;
+    const ids = new Set<string>();
+    for (const { networkId, supportLimit } of swapNetworks) {
+      if (supportLimit) ids.add(networkId);
+    }
+    return ids;
+  }, [isMobileLimit, swapNetworks]);
+  const displayTokens = useMemo(
+    () =>
+      limitNetworkIds
+        ? listedPositionTokens.filter((token) =>
+            limitNetworkIds.has(token.networkId),
+          )
+        : listedPositionTokens,
+    [limitNetworkIds, listedPositionTokens],
+  );
+  const hasLoadError =
+    positionLoadError &&
+    (!limitNetworkIds ||
+      !failedNetworkIds?.length ||
+      failedNetworkIds.some((id) => limitNetworkIds.has(id)));
   const retryPositions = useCallback(() => {
     void swapProLoadSupportNetworksTokenListRun(supportNetworksList, {
       forceRefresh: true,
+      retryMode: isMobileLimit ? ESwapTabSwitchType.LIMIT : undefined,
     });
-  }, [supportNetworksList, swapProLoadSupportNetworksTokenListRun]);
+  }, [
+    isMobileLimit,
+    supportNetworksList,
+    swapProLoadSupportNetworksTokenListRun,
+  ]);
 
   const handleTabPress = useCallback(
     (tab: ETabName) => {
@@ -283,9 +315,13 @@ function SwapProTabLists({
             <SwapProPositionsList
               onTokenPress={onTokenPress}
               onSearchClick={onSearchClick}
-              positionTokenList={listedPositionTokens}
-              positionLoadError={positionLoadError}
-              positionLoading={positionLoading}
+              positionTokenList={displayTokens}
+              positionLoadError={hasLoadError}
+              positionLoading={
+                positionLoading ||
+                (isMobileLimit &&
+                  positionRetryMode === ESwapTabSwitchType.LIMIT)
+              }
               onRetry={retryPositions}
             />
           ) : (

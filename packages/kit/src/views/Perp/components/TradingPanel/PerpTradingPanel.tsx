@@ -1,7 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { useOverlayPageScope } from '@onekeyfe/react-native-native-overlay';
-import { BigNumber } from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -14,30 +12,17 @@ import {
 import type { IInputRef } from '@onekeyhq/components';
 import {
   useActiveTradeInstrumentAtom,
-  useTradingFormAtom,
-  useTradingFormComputedSize,
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   useHyperLiquidAgentPasswordStatusAtom,
-  usePerpsAccountLoadingInfoAtom,
-  usePerpsActiveAccountAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
-  usePerpsActiveAssetDataAtom,
-  usePerpsComputedAccountValueAtom,
-  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { markPerpsColdStartPerfOnce } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { useOrderConfirm } from '../../hooks';
-import { useGetAggressiveLimitPriceWarning } from '../../hooks/useAggressiveLimitPriceWarning';
-import { useOrderPrice } from '../../hooks/useOrderPrice';
 import { usePerpsAccountDisplayState } from '../../hooks/usePerpsAccountDisplayState';
-import { shouldShowOrderConfirm } from '../../utils/aggressiveLimitPrice';
-import { getPerpsFormLeverage } from '../../utils/leverageDisplay';
-import { isBelowMinimumOrderValue } from '../../utils/minimumOrderGuard';
 import {
   type IPerpsMobileLayoutTraceRect,
   getPerpsMobileLayoutTraceRect,
@@ -55,159 +40,12 @@ import {
   type ITradingKeypad,
   TradingKeypadContext,
 } from './inputs/tradingKeypad';
-import { showOrderConfirmDialog } from './modals/OrderConfirmModal';
 import { PerpTradingForm } from './panels/PerpTradingForm';
 import { PerpTradingButton } from './PerpTradingButton';
 import { TradingButtonGroup } from './TradingButtonGroup';
 
 import type { ISizeInputMinimumOrderAction } from './inputs/SizeInput';
 import type { LayoutChangeEvent } from 'react-native';
-
-function PerpTradingDisabledPlaceOrderButton({
-  isMobile = false,
-}: {
-  isMobile?: boolean;
-}) {
-  const intl = useIntl();
-  const sourcePage = useOverlayPageScope();
-  const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
-  const [perpsAccount] = usePerpsActiveAccountAtom();
-  const [computedValue] = usePerpsComputedAccountValueAtom();
-  const [activeAssetData] = usePerpsActiveAssetDataAtom();
-  const [formData] = useTradingFormAtom();
-  const computedSizeBN = useTradingFormComputedSize();
-  const { isSubmitting, handleConfirm } = useOrderConfirm();
-  const { price: effectivePriceBN } = useOrderPrice(formData.side);
-  const getAggressiveLimitPriceWarning = useGetAggressiveLimitPriceWarning();
-
-  const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
-  const [activeTradeInstrumentForMode] = useActiveTradeInstrumentAtom();
-  const tradingMode = activeTradeInstrumentForMode.mode;
-
-  const disabledForAccountLoading = useMemo(() => {
-    return perpsAccountLoading?.selectAccountLoading;
-  }, [perpsAccountLoading?.selectAccountLoading]);
-
-  const leverage = useMemo(() => {
-    return (
-      getPerpsFormLeverage({
-        isSpot: tradingMode === 'spot',
-        liveLeverage: formData.leverage ?? activeAssetData?.leverage?.value,
-      }) ?? 1
-    );
-  }, [activeAssetData?.leverage?.value, formData.leverage, tradingMode]);
-
-  const maxTradeSz = useMemo(() => {
-    const maxTradeSzs = activeAssetData?.maxTradeSzs || [0, 0];
-    return Number(maxTradeSzs[formData.side === 'long' ? 0 : 1]);
-  }, [activeAssetData?.maxTradeSzs, formData.side]);
-
-  const isMinimumOrderNotMet = useMemo(() => {
-    if (!computedSizeBN.isFinite()) return false;
-    if (computedSizeBN.lte(0)) return false;
-
-    const priceBN = effectivePriceBN;
-    if (!priceBN.isFinite() || priceBN.lte(0)) return false;
-
-    const orderValue = computedSizeBN.multipliedBy(priceBN);
-    return isBelowMinimumOrderValue(orderValue);
-  }, [computedSizeBN, effectivePriceBN]);
-
-  const isNoEnoughMargin = useMemo(() => {
-    if (
-      (formData.orderMode === 'scale' && formData.scaleReduceOnly) ||
-      (formData.orderMode === 'twap' && formData.twapReduceOnly)
-    ) {
-      return false;
-    }
-    if (!computedSizeBN.isFinite()) return false;
-    if (computedSizeBN.lte(0)) return false;
-
-    if (formData.type === 'limit') {
-      if (!effectivePriceBN.isFinite() || effectivePriceBN.lte(0)) {
-        return false;
-      }
-      const leverageBN = new BigNumber(leverage || 1);
-      const safeLeverage =
-        leverageBN.isFinite() && leverageBN.gt(0)
-          ? leverageBN
-          : new BigNumber(1);
-      const withdrawableBN = new BigNumber(computedValue?.withdrawable || 0);
-      const requiredMargin = computedSizeBN
-        .multipliedBy(effectivePriceBN)
-        .dividedBy(safeLeverage);
-      if (!requiredMargin.isFinite()) return false;
-      return requiredMargin.gt(withdrawableBN);
-    }
-    return computedSizeBN.gt(maxTradeSz);
-  }, [
-    computedValue?.withdrawable,
-    computedSizeBN,
-    maxTradeSz,
-    formData.type,
-    formData.orderMode,
-    formData.scaleReduceOnly,
-    formData.twapReduceOnly,
-    effectivePriceBN,
-    leverage,
-  ]);
-
-  const handleShowConfirm = useCallback(() => {
-    if (!activeAssetData) {
-      console.error(
-        '[PerpTradingPanel.handleShowConfirm] No token info available',
-      );
-      return;
-    }
-    const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
-      formData,
-      side: formData.side,
-      price: effectivePriceBN.toFixed(),
-    });
-    if (
-      shouldShowOrderConfirm({
-        skipOrderConfirm: perpsCustomSettings.skipOrderConfirm,
-        aggressiveLimitPriceWarning,
-      })
-    ) {
-      showOrderConfirmDialog({
-        sourcePage,
-        intl,
-        expectedAccountAddress: perpsAccount?.accountAddress ?? undefined,
-        aggressiveLimitPriceWarning,
-      });
-    } else {
-      void handleConfirm();
-    }
-  }, [
-    activeAssetData,
-    effectivePriceBN,
-    formData,
-    getAggressiveLimitPriceWarning,
-    perpsAccount?.accountAddress,
-    perpsCustomSettings.skipOrderConfirm,
-    handleConfirm,
-    intl,
-    sourcePage,
-  ]);
-
-  return (
-    <PerpTradingButton
-      isMobile={isMobile}
-      disabledForAccountLoading={disabledForAccountLoading}
-      handleShowConfirm={handleShowConfirm}
-      formData={formData}
-      computedSize={computedSizeBN}
-      isMinimumOrderNotMet={isMinimumOrderNotMet}
-      isSubmitting={isSubmitting}
-      isNoEnoughMargin={isNoEnoughMargin}
-    />
-  );
-}
-
-const PerpTradingDisabledPlaceOrderButtonMemo = memo(
-  PerpTradingDisabledPlaceOrderButton,
-);
 
 function PerpConnectWalletPromptCard() {
   const intl = useIntl();
@@ -259,7 +97,9 @@ function PerpTradingPanel({
   const {
     displayReady,
     displaySnapshot,
+    isAccountSelectionResolved,
     isLiveStatusPending,
+    perpsActiveAccount,
     perpsAccountLoading,
     perpsAccountStatus,
     selectedWalletAccount,
@@ -353,6 +193,8 @@ function PerpTradingPanel({
   );
 
   const canShowTradingButtons = useMemo(() => {
+    if (perpsActiveAccount.accountAddress && !isAccountSelectionResolved)
+      return false;
     return shouldShowPerpsOrderPanelTradingButtons({
       canShowCachedTradingButtons,
       statusReady: displayReady.statusReady,
@@ -363,6 +205,8 @@ function PerpTradingPanel({
   }, [
     canShowCachedTradingButtons,
     displayReady.statusReady,
+    isAccountSelectionResolved,
+    perpsActiveAccount.accountAddress,
     orderPanelEnableTradingMode,
     perpsAccountLoading.selectAccountLoading,
     perpsAccountStatus,
@@ -425,9 +269,7 @@ function PerpTradingPanel({
     requestAnimationFrame(() => sizeInputRef.current?.focus());
   }, []);
 
-  let tradingActionContent = (
-    <PerpTradingDisabledPlaceOrderButtonMemo isMobile={isMobile} />
-  );
+  let tradingActionContent = <PerpTradingButton isMobile={isMobile} />;
   if (canShowTradingButtons) {
     tradingActionContent = (
       <TradingButtonGroup
@@ -442,7 +284,7 @@ function PerpTradingPanel({
     tradingActionContent = (
       <YStack gap="$3">
         <PerpConnectWalletPromptCard />
-        <PerpTradingDisabledPlaceOrderButtonMemo isMobile={isMobile} />
+        <PerpTradingButton isMobile={isMobile} />
       </YStack>
     );
   }

@@ -336,7 +336,6 @@ function OrderConfirmContent({
   }, [isDialogClosedRef, onClose]);
   const selectionResolved = useIsPerpsAccountSelectionResolved();
   const accountMatchesSnapshot =
-    (tradingUiMode !== 'simple' || selectionResolved) &&
     !!openingSigner &&
     perpsAccount.accountId === openingSigner.accountId &&
     details?.signingMode === openingSigner.mode &&
@@ -344,8 +343,13 @@ function OrderConfirmContent({
     perpsAccount.accountAddress?.toLowerCase() ===
       expectedAccountAddress.toLowerCase();
   useLayoutEffect(() => {
-    if (!accountMatchesSnapshot) closeDialog();
-  }, [accountMatchesSnapshot, closeDialog]);
+    if (
+      !accountMatchesSnapshot ||
+      (tradingUiMode === 'simple' && !selectionResolved)
+    ) {
+      closeDialog();
+    }
+  }, [accountMatchesSnapshot, closeDialog, selectionResolved, tradingUiMode]);
   const closeBeforeDeposit = useCallback(() => {
     closeDialog();
     beforeDeposit?.();
@@ -685,6 +689,8 @@ function OrderConfirmContent({
   );
 
   const isConfirmLoading = isSubmitting || isPreparingEnableTrading;
+  const isConfirmDisabled =
+    isConfirmLoading || !selectionResolved || !accountMatchesSnapshot;
 
   const submitReviewedOrder = useCallback(async () => {
     if (
@@ -763,11 +769,7 @@ function OrderConfirmContent({
   ]);
 
   const handleConfirm = useCallback(async () => {
-    if (
-      isConfirmLoading ||
-      isDialogClosedRef.current ||
-      !accountMatchesSnapshot
-    ) {
+    if (isConfirmDisabled || isDialogClosedRef.current) {
       return;
     }
 
@@ -809,15 +811,15 @@ function OrderConfirmContent({
     }
 
     closeDialog();
-    void confirmOrder(overrideSide);
+    void confirmOrder(overrideSide, computedSizeForSide.toFixed());
   }, [
-    accountMatchesSnapshot,
     closeDialog,
     confirmOrder,
+    computedSizeForSide,
     enableTradingBeforeConfirm,
     formDataOverride,
     isDialogClosedRef,
-    isConfirmLoading,
+    isConfirmDisabled,
     overrideSide,
     shouldIgnoreEnableTradingResult,
     submitReviewedOrder,
@@ -1222,6 +1224,7 @@ function OrderConfirmContent({
 
         <TradingGuardWrapper
           bypassEnableTradingGuard={Boolean(enableTradingBeforeConfirm)}
+          disabled={isConfirmDisabled}
           buttonSize={dialogButtonSize}
           beforeDeposit={closeBeforeDeposit}
         >
@@ -1229,7 +1232,7 @@ function OrderConfirmContent({
             testID="perp-btn"
             variant="primary"
             size={dialogButtonSize}
-            disabled={isConfirmLoading || !accountMatchesSnapshot}
+            disabled={isConfirmDisabled}
             loading={isConfirmLoading}
             onPress={handleConfirm}
             {...buttonStyleProps}

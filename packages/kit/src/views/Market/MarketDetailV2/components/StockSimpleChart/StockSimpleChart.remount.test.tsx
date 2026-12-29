@@ -8,6 +8,7 @@ import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 
 import { StockSimpleChart, StockSimpleChartContent } from './StockSimpleChart';
 import { fetchStockSimpleChartPoints } from './stockSimpleChartData';
+import { stockSimpleChartSeriesCache } from './stockSimpleChartSeriesCache';
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -359,21 +360,28 @@ it('keeps the native canvas mounted while first data loads and replaces the skel
   expect(canvas.textContent).toBe(JSON.stringify(points));
 });
 
-it('reuses the native Market adapter curve on re-entry without waiting for another request', async () => {
-  jest.replaceProperty(platformEnv, 'isNative', true);
-  mockFetchPoints.mockResolvedValueOnce(points);
-  const first = render(<StockSimpleChart range="1D" priceMode="share" />);
-  await waitFor(() =>
-    expect(screen.queryByTestId('stock-simple-chart-loading')).toBeNull(),
-  );
-  first.unmount();
-  render(<StockSimpleChart range="1D" priceMode="share" />);
-  expect(screen.queryByTestId('stock-simple-chart-loading')).toBeNull();
-  expect(screen.getByTestId('drawn-series').textContent).toBe(
-    JSON.stringify(points),
-  );
-  expect(mockFetchPoints).toHaveBeenCalledTimes(1);
-});
+it.each([
+  ['native', true],
+  ['desktop and web', false],
+])(
+  'reuses the Market adapter curve on re-entry on %s without waiting for another request',
+  async (_platform, isNative) => {
+    jest.replaceProperty(platformEnv, 'isNative', isNative);
+    stockSimpleChartSeriesCache.clear();
+    mockFetchPoints.mockResolvedValueOnce(points);
+    const first = render(<StockSimpleChart range="1D" priceMode="share" />);
+    await waitFor(() =>
+      expect(screen.queryByTestId('stock-simple-chart-loading')).toBeNull(),
+    );
+    first.unmount();
+    render(<StockSimpleChart range="1D" priceMode="share" />);
+    expect(screen.queryByTestId('stock-simple-chart-loading')).toBeNull();
+    expect(screen.getByTestId('drawn-series').textContent).toBe(
+      JSON.stringify(points),
+    );
+    expect(mockFetchPoints).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('replays the matching price-mode cache as soon as the mode resolves on a mounted chart', async () => {
   mockFetchPoints.mockResolvedValueOnce(points);
