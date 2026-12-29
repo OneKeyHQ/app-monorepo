@@ -47,8 +47,14 @@ import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
-import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
-import type { IMarketTokenListItem } from '@onekeyhq/shared/types/marketV2';
+import type {
+  IMarketListingWatchlistQuote,
+  IMarketWatchListItemV2,
+} from '@onekeyhq/shared/types/market';
+import type {
+  IMarketPerpsTokenFromServer,
+  IMarketTokenListItem,
+} from '@onekeyhq/shared/types/marketV2';
 
 import {
   useMarketBasicConfig,
@@ -99,6 +105,89 @@ import {
 
 import type { IFavoriteTokenDisplay } from './types';
 import type { IMarketCategoryItem } from '../../../Market/MarketHomeV2/types';
+
+const HOME_FAVORITE_MAX_BACKFILL_PASSES = 5;
+
+async function fetchHomeAssetListingQuotes(
+  assetTargets: IMarketWatchListItemV2[],
+): Promise<Map<string, IMarketListingWatchlistQuote>> {
+  const assetQuoteMap = new Map<string, IMarketListingWatchlistQuote>();
+  if (assetTargets.length === 0) return assetQuoteMap;
+  const quotes =
+    typeof backgroundApiProxy.serviceMarketV2
+      .fetchMarketListingWatchlistQuotes === 'function'
+      ? await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuotes(
+          assetTargets,
+        )
+      : await Promise.all(
+          assetTargets.map(async (item) => {
+            try {
+              return await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
+                item,
+              );
+            } catch {
+              return undefined;
+            }
+          }),
+        );
+  assetTargets.forEach((item, index) => {
+    const quote = quotes[index];
+    if (quote) {
+      assetQuoteMap.set(getMarketWatchlistKey(item), quote);
+    }
+  });
+  return assetQuoteMap;
+}
+
+async function fetchHomeStockListingQuotes(
+  stockTargets: IMarketWatchListItemV2[],
+): Promise<Map<string, IMarketListingWatchlistQuote>> {
+  const stockQuoteMap = new Map<string, IMarketListingWatchlistQuote>();
+  if (stockTargets.length === 0) return stockQuoteMap;
+  if (
+    typeof backgroundApiProxy.serviceMarketV2.fetchMarketStockBatch ===
+    'function'
+  ) {
+    const stockIds = Array.from(
+      new Set(
+        stockTargets.map((item) => item.stockId?.trim() ?? '').filter(Boolean),
+      ),
+    );
+    if (stockIds.length === 0) return stockQuoteMap;
+    const stocks =
+      await backgroundApiProxy.serviceMarketV2.fetchMarketStockBatch({
+        stockIds,
+      });
+    stocks.forEach((stock) => {
+      stockQuoteMap.set(stock.stockId.toUpperCase(), stock);
+    });
+    return stockQuoteMap;
+  }
+  const quotes =
+    typeof backgroundApiProxy.serviceMarketV2
+      .fetchMarketListingWatchlistQuotes === 'function'
+      ? await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuotes(
+          stockTargets,
+        )
+      : await Promise.all(
+          stockTargets.map(async (item) => {
+            try {
+              return await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
+                item,
+              );
+            } catch {
+              return undefined;
+            }
+          }),
+        );
+  stockTargets.forEach((item, index) => {
+    const quote = quotes[index];
+    if (quote && item.stockId) {
+      stockQuoteMap.set(item.stockId.toUpperCase(), quote);
+    }
+  });
+  return stockQuoteMap;
+}
 
 function toHomeListingDisplayToken(
   token: {
@@ -428,7 +517,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
   );
   const [hasUserFavorites, setHasUserFavorites] = useState(false);
   const [showRecommendCards, setShowRecommendCards] = useState(false);
-  const [totalFavoritesCount, setTotalFavoritesCount] = useState(0);
+  const [hasMoreFavorites, setHasMoreFavorites] = useState(false);
   const [selectedTokens, setSelectedTokens] = useState<IFavoriteTokenDisplay[]>(
     [],
   );
@@ -755,17 +844,28 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
     // Only membership changes may replace the current view with cached rows.
     // Quote polling must preserve recommendation choices when no quote is available.
     if (membershipChanged && visibleWatchlistItems.length > 0) {
-      const cachedTokens = visibleWatchlistItems
-        .slice(0, HOME_MARKET_CATEGORY_REQUEST_LIMIT)
-        .map((item) =>
-          displayTokenCacheRef.current.get(getMarketWatchlistKey(item)),
-        )
-        .filter((item): item is IFavoriteTokenDisplay => Boolean(item));
+      const cachedTokens: IFavoriteTokenDisplay[] = [];
+      let lastCachedIndex = -1;
+      for (let i = 0; i < visibleWatchlistItems.length; i += 1) {
+        const cached = displayTokenCacheRef.current.get(
+          getMarketWatchlistKey(visibleWatchlistItems[i]),
+        );
+        if (cached) {
+          cachedTokens.push(cached);
+          lastCachedIndex = i;
+          if (cachedTokens.length >= HOME_MARKET_CATEGORY_REQUEST_LIMIT) {
+            break;
+          }
+        }
+      }
       if (cachedTokens.length > 0) {
         setFavoriteTokens(cachedTokens);
         setHasUserFavorites(true);
         setShowRecommendCards(false);
-        setTotalFavoritesCount(visibleWatchlistItems.length);
+        setHasMoreFavorites(
+          cachedTokens.length >= HOME_MARKET_CATEGORY_REQUEST_LIMIT &&
+            lastCachedIndex + 1 < visibleWatchlistItems.length,
+        );
         initializedRef.current = true;
       }
     }
@@ -782,23 +882,62 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
     }) => {
       // Check if user has any favorites
       const userHasFavorites = visibleWatchlistItems.length > 0;
+      let nextHasMoreFavorites = false;
 
       if (userHasFavorites) {
-        // Use user's favorites (up to 3 for display)
-        const userDisplayCount = 3;
-        const targetItems = visibleWatchlistItems.slice(0, userDisplayCount);
+        // Resolve up to 3 valid favorites for Home display, backfilling past
+        // delisted/unlisted items without fetching the entire watchlist upfront.
+        const userDisplayCount = HOME_MARKET_CATEGORY_REQUEST_LIMIT;
+        const displayTokens: IFavoriteTokenDisplay[] = [];
+        let cursor = 0;
+        let passes = 0;
+        let perpsTokenMap: Map<string, IMarketPerpsTokenFromServer> | undefined;
+        let perpsAliases:
+          | NonNullable<
+              Awaited<
+                ReturnType<
+                  typeof backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases
+                >
+              >
+            >
+          | undefined;
+        let perpsFetched = false;
+        let perpsFailed = false;
 
-        // Split into spot and perps items
-        const spotTargets = targetItems.filter(
-          (item) =>
-            !item.perpsCoin && !item.assetId && !item.stockId && item.chainId,
-        );
-        const perpsTargets = targetItems.filter((item) => !!item.perpsCoin);
+        while (
+          displayTokens.length < userDisplayCount &&
+          cursor < visibleWatchlistItems.length &&
+          passes < HOME_FAVORITE_MAX_BACKFILL_PASSES
+        ) {
+          const needed = userDisplayCount - displayTokens.length;
+          const targetItems = visibleWatchlistItems.slice(
+            cursor,
+            cursor + needed,
+          );
+          cursor += targetItems.length;
+          passes += 1;
 
-        // Fetch spot and perps data in parallel, isolated so one failure doesn't block the other.
-        // Perps localized subtitles (e.g. "美光科技") live in a separate aliases map.
-        const [spotResult, perpsResult, perpsAliasesResult, listingResult] =
-          await Promise.allSettled([
+          // Split into spot, perps, asset listing, and stock listing items
+          const spotTargets = targetItems.filter(
+            (item) =>
+              !item.perpsCoin && !item.assetId && !item.stockId && item.chainId,
+          );
+          const perpsTargets = targetItems.filter((item) => !!item.perpsCoin);
+          const assetTargets = targetItems.filter((item) => !!item.assetId);
+          const stockTargets = targetItems.filter(
+            (item) => !item.assetId && !!item.stockId,
+          );
+          const shouldFetchPerps = perpsTargets.length > 0 && !perpsFetched;
+
+          // Fetch sources in parallel, isolated so one failure doesn't block the others.
+          // Perps localized subtitles (e.g. "美光科技") live in a separate aliases map.
+          const [
+            spotResult,
+            perpsResult,
+            perpsAliasesResult,
+            assetResult,
+            stockResult,
+          ] = await Promise.allSettled([
             spotTargets.length > 0
               ? backgroundApiProxy.serviceMarketV2.fetchMarketTokenListBatch({
                   tokenAddressList: spotTargets.map((item) => ({
@@ -808,154 +947,152 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                   })),
                 })
               : { list: [] as IMarketTokenListItem[] },
-            perpsTargets.length > 0
+            shouldFetchPerps
               ? backgroundApiProxy.serviceMarketV2.fetchMarketPerpsTokenList({
                   category: 'all',
                 })
               : null,
-            perpsTargets.length > 0
+            shouldFetchPerps
               ? backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases()
               : null,
-            (async () => {
-              const listingTargets = targetItems.filter(
-                (item) => item.assetId || item.stockId,
-              );
-              if (listingTargets.length === 0) {
-                return [];
-              }
-              if (
-                typeof backgroundApiProxy.serviceMarketV2
-                  .fetchMarketListingWatchlistQuotes === 'function'
-              ) {
-                const quotes = await backgroundApiProxy.serviceMarketV2
-                  .fetchMarketListingWatchlistQuotes(listingTargets)
-                  .catch(() => []);
-                return listingTargets.map((item, index) => ({
-                  key: getMarketWatchlistKey(item),
-                  quote: quotes[index],
-                }));
-              }
-              return Promise.all(
-                listingTargets.map(async (item) => {
-                  try {
-                    return {
-                      key: getMarketWatchlistKey(item),
-                      quote:
-                        await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
-                          item,
-                        ),
-                    };
-                  } catch {
-                    return {
-                      key: getMarketWatchlistKey(item),
-                      quote: undefined,
-                    };
-                  }
-                }),
-              );
-            })(),
+            fetchHomeAssetListingQuotes(assetTargets),
+            fetchHomeStockListingQuotes(stockTargets),
           ]);
-        if (refreshId !== favoriteRefreshIdRef.current) return;
-        const spotResponse =
-          spotResult.status === 'fulfilled'
-            ? spotResult.value
-            : { list: [] as IMarketTokenListItem[] };
-        const perpsResponse =
-          perpsResult.status === 'fulfilled' ? perpsResult.value : null;
-        const perpsAliases =
-          perpsAliasesResult.status === 'fulfilled'
-            ? (perpsAliasesResult.value ?? undefined)
-            : undefined;
+          if (refreshId !== favoriteRefreshIdRef.current) return;
 
-        // Build spot token lookup map
-        const spotTokenMap = new Map<string, IMarketTokenListItem>();
-        spotResponse.list.forEach((item: IMarketTokenListItem) => {
-          const networkId = item.networkId ?? item.chainId ?? '';
-          const { normalizedAddress } = getNativeTokenInfo(
-            item.isNative,
-            item.address,
-          );
-          const key = `${networkId}:${normalizedAddress}`;
-          spotTokenMap.set(key, item);
-        });
+          const spotFailed =
+            spotTargets.length > 0 && spotResult.status === 'rejected';
+          const assetFailed =
+            assetTargets.length > 0 && assetResult.status === 'rejected';
+          const stockFailed =
+            stockTargets.length > 0 && stockResult.status === 'rejected';
 
-        // Build perps token lookup map
-        const perpsTokenMap = new Map<
-          string,
-          NonNullable<typeof perpsResponse>['tokens'][number]
-        >();
-        if (perpsResponse?.tokens) {
-          for (const t of perpsResponse.tokens) {
-            perpsTokenMap.set(t.name, t);
+          const spotResponse =
+            spotResult.status === 'fulfilled'
+              ? spotResult.value
+              : { list: [] as IMarketTokenListItem[] };
+          if (shouldFetchPerps) {
+            perpsFetched = true;
+            perpsFailed = perpsResult.status === 'rejected';
+            perpsTokenMap = new Map<string, IMarketPerpsTokenFromServer>();
+            if (
+              perpsResult.status === 'fulfilled' &&
+              perpsResult.value?.tokens
+            ) {
+              for (const t of perpsResult.value.tokens) {
+                perpsTokenMap.set(t.name, t);
+              }
+            }
+            perpsAliases =
+              perpsAliasesResult.status === 'fulfilled'
+                ? (perpsAliasesResult.value ?? undefined)
+                : undefined;
+          }
+
+          const assetQuoteMap =
+            assetResult.status === 'fulfilled'
+              ? assetResult.value
+              : new Map<string, IMarketListingWatchlistQuote>();
+          const stockQuoteMap =
+            stockResult.status === 'fulfilled'
+              ? stockResult.value
+              : new Map<string, IMarketListingWatchlistQuote>();
+
+          // Build spot token lookup map
+          const spotTokenMap = new Map<string, IMarketTokenListItem>();
+          spotResponse.list.forEach((item: IMarketTokenListItem) => {
+            const networkId = item.networkId ?? item.chainId ?? '';
+            const { normalizedAddress } = getNativeTokenInfo(
+              item.isNative,
+              item.address,
+            );
+            const key = `${networkId}:${normalizedAddress}`;
+            spotTokenMap.set(key, item);
+          });
+
+          // Merge in original watchlist order, omitting delisted items without quotes
+          for (const targetItem of targetItems) {
+            const watchlistKey = getMarketWatchlistKey(targetItem);
+            if (targetItem.assetId || targetItem.stockId) {
+              const quote = targetItem.assetId
+                ? assetQuoteMap.get(watchlistKey)
+                : stockQuoteMap.get((targetItem.stockId ?? '').toUpperCase());
+              if (quote) {
+                displayTokens.push({
+                  assetId: targetItem.assetId,
+                  stockId: targetItem.stockId,
+                  chainId: '',
+                  contractAddress: '',
+                  isNative: false,
+                  symbol:
+                    quote.symbol ??
+                    targetItem.assetId ??
+                    targetItem.stockId ??
+                    '',
+                  name:
+                    quote.name ??
+                    targetItem.assetId ??
+                    targetItem.stockId ??
+                    '',
+                  logoUrl: quote.logoUrl ?? '',
+                  price: Number(quote.price ?? NaN),
+                  priceChange24h: Number(quote.priceChange24hPercent ?? NaN),
+                  marketCap: Number(quote.marketCap ?? NaN),
+                  volume24h: Number(quote.volume24h ?? NaN),
+                });
+              } else if (!(targetItem.assetId ? assetFailed : stockFailed)) {
+                displayTokenCacheRef.current.delete(watchlistKey);
+              }
+            } else if (targetItem.perpsCoin) {
+              const perpsToken = perpsTokenMap?.get(targetItem.perpsCoin);
+              if (perpsToken) {
+                displayTokens.push(
+                  mapMarketPerpsTokenToDisplay({
+                    token: perpsToken,
+                    subtitle: getTokenSubtitle(perpsToken.name, perpsAliases),
+                  }),
+                );
+              } else if (!perpsFailed) {
+                displayTokenCacheRef.current.delete(watchlistKey);
+              }
+            } else {
+              // Spot item
+              const { normalizedAddress } = getNativeTokenInfo(
+                targetItem.isNative,
+                targetItem.contractAddress,
+              );
+              const key = `${targetItem.chainId}:${normalizedAddress}`;
+              const item = spotTokenMap.get(key);
+              if (item) {
+                displayTokens.push({
+                  chainId: targetItem.chainId,
+                  contractAddress: targetItem.contractAddress,
+                  isNative: targetItem.isNative ?? false,
+                  symbol: item.symbol,
+                  name: item.name,
+                  logoUrl: item.logoUrl ?? '',
+                  logoUrls: item.logoUrls,
+                  price: getMarketTokenDisplayPrice(item),
+                  priceChange24h: getMarketTokenDisplayPriceChange24h(item),
+                  marketCap: getMarketTokenDisplayMarketCap(item),
+                  volume24h: getMarketTokenDisplayVolume24h(item),
+                  communityRecognized: item.communityRecognized,
+                  stock: item.stock,
+                });
+              } else if (!spotFailed) {
+                displayTokenCacheRef.current.delete(watchlistKey);
+              }
+            }
+          }
+
+          if (spotFailed || perpsFailed || assetFailed || stockFailed) {
+            break;
           }
         }
 
-        // Merge in original watchlist order
-        const displayTokens = targetItems
-          .map((targetItem): IFavoriteTokenDisplay | null => {
-            if (targetItem.assetId || targetItem.stockId) {
-              const quote =
-                listingResult.status === 'fulfilled'
-                  ? listingResult.value.find(
-                      (item) => item.key === getMarketWatchlistKey(targetItem),
-                    )?.quote
-                  : undefined;
-              return {
-                assetId: targetItem.assetId,
-                stockId: targetItem.stockId,
-                chainId: '',
-                contractAddress: '',
-                isNative: false,
-                symbol:
-                  quote?.symbol ??
-                  targetItem.assetId ??
-                  targetItem.stockId ??
-                  '',
-                name:
-                  quote?.name ?? targetItem.assetId ?? targetItem.stockId ?? '',
-                logoUrl: quote?.logoUrl ?? '',
-                price: Number(quote?.price ?? NaN),
-                priceChange24h: Number(quote?.priceChange24hPercent ?? NaN),
-                marketCap: Number(quote?.marketCap ?? NaN),
-                volume24h: Number(quote?.volume24h ?? NaN),
-              };
-            }
-            if (targetItem.perpsCoin) {
-              // Perps item
-              const perpsToken = perpsTokenMap.get(targetItem.perpsCoin);
-              if (!perpsToken) return null;
-              return mapMarketPerpsTokenToDisplay({
-                token: perpsToken,
-                subtitle: getTokenSubtitle(perpsToken.name, perpsAliases),
-              });
-            }
-
-            // Spot item
-            const { normalizedAddress } = getNativeTokenInfo(
-              targetItem.isNative,
-              targetItem.contractAddress,
-            );
-            const key = `${targetItem.chainId}:${normalizedAddress}`;
-            const item = spotTokenMap.get(key);
-            if (!item) return null;
-
-            return {
-              chainId: targetItem.chainId,
-              contractAddress: targetItem.contractAddress,
-              isNative: targetItem.isNative ?? false,
-              symbol: item.symbol,
-              name: item.name,
-              logoUrl: item.logoUrl ?? '',
-              logoUrls: item.logoUrls,
-              price: getMarketTokenDisplayPrice(item),
-              priceChange24h: getMarketTokenDisplayPriceChange24h(item),
-              marketCap: getMarketTokenDisplayMarketCap(item),
-              volume24h: getMarketTokenDisplayVolume24h(item),
-              communityRecognized: item.communityRecognized,
-              stock: item.stock,
-            };
-          })
-          .filter((item): item is IFavoriteTokenDisplay => item !== null);
+        nextHasMoreFavorites =
+          displayTokens.length >= userDisplayCount &&
+          cursor < visibleWatchlistItems.length;
 
         const recommendInstead = shouldShowHomeRecommendCards({
           hasStoredFavorites: true,
@@ -979,7 +1116,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
       // Commit the display mode with its rows so refreshes never expose an
       // empty state while the replacement recommendations are still loading.
       setHasUserFavorites(userHasFavorites);
-      setTotalFavoritesCount(visibleWatchlistItems.length);
+      setHasMoreFavorites(nextHasMoreFavorites);
       initializedRef.current = true;
     },
     [loadRecommendations, recommendedDisplayTokens],
@@ -1487,8 +1624,8 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
 
   // Render table/list layout for user favorites
   const renderUserFavoritesList = useCallback(() => {
-    // Only show "View more" button when there are more than 3 favorites
-    const showViewMoreButton = totalFavoritesCount > 3;
+    // Only show "View more" button when there are more favorites beyond the 3 displayed
+    const showViewMoreButton = hasMoreFavorites;
 
     return (
       <YStack>
@@ -1534,7 +1671,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
     md,
     renderFavoriteStarButton,
     shouldUseTableLayout,
-    totalFavoritesCount,
+    hasMoreFavorites,
   ]);
 
   const addTokensButton = useMemo(

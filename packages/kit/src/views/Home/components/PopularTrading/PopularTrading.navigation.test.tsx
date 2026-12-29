@@ -8,7 +8,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketListingWatchlistQuote } from '@onekeyhq/shared/types/market';
-import type { IMarketBasicConfigResponse } from '@onekeyhq/shared/types/marketV2';
+import type {
+  IMarketBasicConfigResponse,
+  IMarketStockPublicItem,
+} from '@onekeyhq/shared/types/marketV2';
 
 import { PopularTrading } from './PopularTrading';
 
@@ -133,6 +136,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getMarketWatchListV2: jest.fn(),
       fetchMarketBasicConfig: jest.fn(),
       fetchMarketListingWatchlistQuote: jest.fn(),
+      fetchMarketStockBatch: jest.fn(),
       addMarketWatchListV2: jest.fn(),
       removeMarketWatchListV2: jest.fn(),
     },
@@ -225,7 +229,8 @@ jest.mock('./utils', () => ({
     mockShowFavorites
       ? [favoritesCategory]
       : [{ id: 'top_coins', name: 'Top Coins' }],
-  getTokenKey: (token: IFavoriteTokenDisplay) => token.assetId,
+  getTokenKey: (token: IFavoriteTokenDisplay) =>
+    token.assetId ?? token.stockId ?? token.symbol,
   buildHomeRecommendAddSortIndexes: () => [1000, 1001, 1002, 1003],
   shouldShowHomeRecommendCards: ({
     visibleFavoriteCount,
@@ -244,7 +249,9 @@ jest.mock('./MarketCategoryTokenList', () => ({
     <div data-testid="favorite-list">
       {tokens.map((token) => token.symbol).join(', ')}
       {tokens.map((token) => (
-        <span key={token.assetId}>{renderStarButton(token)}</span>
+        <span key={token.assetId ?? token.stockId ?? token.symbol}>
+          {renderStarButton(token)}
+        </span>
       ))}
     </div>
   ),
@@ -289,6 +296,10 @@ const fetchListingQuote = jest.spyOn(
   backgroundApiProxy.serviceMarketV2,
   'fetchMarketListingWatchlistQuote',
 );
+const fetchStockBatch = jest.spyOn(
+  backgroundApiProxy.serviceMarketV2,
+  'fetchMarketStockBatch',
+);
 const addWatchList = jest.spyOn(
   backgroundApiProxy.serviceMarketV2,
   'addMarketWatchListV2',
@@ -316,6 +327,7 @@ beforeEach(() => {
   getWatchList.mockReset().mockResolvedValue({ data: [] });
   fetchRecommendations.mockReset();
   fetchListingQuote.mockReset();
+  fetchStockBatch.mockReset().mockResolvedValue([]);
   addWatchList.mockReset().mockResolvedValue(undefined);
   removeWatchList.mockReset().mockResolvedValue(undefined);
   openDetail.mockReset().mockResolvedValue(undefined);
@@ -428,6 +440,12 @@ it('keeps Android category height unchanged when favorites become nonempty or em
         contractAddress: '',
       })),
     });
+    fetchListingQuote.mockImplementation(async ({ assetId }) => ({
+      symbol: assetId ?? '',
+      name: assetId ?? '',
+      logoUrl: '',
+      price: '1',
+    }));
     await act(mockRefreshFavorites);
     expect(screen.getByText('Open token')).toBeTruthy();
     expect(screen.getByTestId('home-market-content')).toBe(content);
@@ -455,6 +473,12 @@ it.each(
         contractAddress: '',
       })),
     });
+    fetchListingQuote.mockImplementation(async ({ assetId }) => ({
+      symbol: assetId ?? '',
+      name: assetId ?? '',
+      logoUrl: '',
+      price: '1',
+    }));
     render(<PopularTrading tableLayout={tableLayout} />);
     await act(async () => mockRefreshFavorites());
 
@@ -983,5 +1007,121 @@ it('preserves recommendation deselections while polling an unchanged cached favo
   expect(addWatchList).toHaveBeenCalledWith({
     callerName: 'PopularTrading',
     watchList: [expect.objectContaining({ assetId: 'solana' })],
+  });
+});
+
+describe('delisted listing favorites (OK-64243)', () => {
+  const stockQuote = (stockId: string): IMarketStockPublicItem => ({
+    stockId,
+    symbol: stockId,
+    name: stockId,
+    logoUrl: `https://cdn.example/${stockId}.png`,
+    assetType: 'stock',
+    currency: 'USD',
+    price: '100',
+    priceChange24hPercent: '1.5',
+    volume24h: '1000000',
+  });
+
+  it('omits delisted stock favorites from Home favorites without rendering placeholder rows', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch.mockResolvedValue([stockQuote('AAPL'), stockQuote('NVDA')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL, NVDA');
+    expect(screen.queryByTestId('home-show-view-more-button-btn')).toBeNull();
+    expect(fetchStockBatch).toHaveBeenCalledWith({
+      stockIds: ['ICBC', 'AAPL', 'NVDA'],
+    });
+  });
+
+  it('backfills valid favorites past delisted stocks and updates View more accurately', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL'), stockQuote('NVDA')])
+      .mockResolvedValueOnce([stockQuote('TSLA')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'AAPL, NVDA, TSLA',
+    );
+    expect(screen.queryByTestId('home-show-view-more-button-btn')).toBeNull();
+    expect(fetchStockBatch).toHaveBeenNthCalledWith(1, {
+      stockIds: ['ICBC', 'AAPL', 'NVDA'],
+    });
+    expect(fetchStockBatch).toHaveBeenNthCalledWith(2, {
+      stockIds: ['TSLA'],
+    });
+
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+        { stockId: 'MSFT', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL'), stockQuote('NVDA')])
+      .mockResolvedValueOnce([stockQuote('TSLA')]);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'AAPL, NVDA, TSLA',
+    );
+    expect(screen.getByTestId('home-show-view-more-button-btn')).toBeTruthy();
+  });
+
+  it('falls back to recommendation cards when every stored stock favorite is delisted', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [
+      { ...mockRecord, assetId: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
+    ];
+    getWatchList.mockResolvedValue({
+      data: [{ stockId: 'ICBC', chainId: '', contractAddress: '' }],
+    });
+    fetchStockBatch.mockResolvedValue([]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
+    expect(screen.getByText('Ethereum')).toBeTruthy();
+  });
+
+  it('stops backfilling when the stock batch request fails', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [mockRecord];
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+        { stockId: 'MSFT', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch.mockRejectedValue(new Error('offline'));
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(fetchStockBatch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
   });
 });

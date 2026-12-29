@@ -113,6 +113,7 @@ export interface IUseMarketWatchlistTokenListParams {
 export interface IMarketWatchlistListingQuoteEntry {
   key: string;
   quote: IMarketListingWatchlistQuote | undefined;
+  failed?: boolean;
 }
 
 export interface IMarketWatchlistDataCache {
@@ -216,7 +217,7 @@ function watchlistMountCacheCoversSources(
       .filter(isWatchlistListingItem)
       .every((item) =>
         cache.listing?.some(
-          (entry) => entry.key === getMarketWatchlistKey(item),
+          (entry) => entry.key === getMarketWatchlistKey(item) && !entry.failed,
         ),
       )
   ) {
@@ -320,11 +321,12 @@ export function useMarketWatchlistTokenList({
         (item) => !item.assetId && item.stockId,
       );
       const limit = pLimit(4);
-      // Unavailable listings get no quote but stay removable from the watchlist.
-      const [assetQuotes, stockQuoteById] = await Promise.all([
+      // Delisted or unavailable listings resolve to no quote and are omitted
+      // from rendered rows, matching spot and perps watchlist behavior.
+      const [assetQuotes, stockResult] = await Promise.all([
         typeof backgroundApiProxy.serviceMarketV2
           .fetchMarketListingWatchlistQuotes === 'function'
-          ? (async () => {
+          ? (async (): Promise<IMarketWatchlistListingQuoteEntry[]> => {
               if (assetItems.length === 0) return [];
               try {
                 const quotes =
@@ -339,12 +341,13 @@ export function useMarketWatchlistTokenList({
                 return assetItems.map((item) => ({
                   key: getMarketWatchlistKey(item),
                   quote: undefined,
+                  failed: true,
                 }));
               }
             })()
           : Promise.all(
               assetItems.map((item) =>
-                limit(async () => {
+                limit(async (): Promise<IMarketWatchlistListingQuoteEntry> => {
                   try {
                     const quote =
                       await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
@@ -364,7 +367,9 @@ export function useMarketWatchlistTokenList({
         // variants the stock row reveals on hover; the detail API does not.
         (async () => {
           const quoteById = new Map<string, IMarketListingWatchlistQuote>();
-          if (stockItems.length === 0) return quoteById;
+          if (stockItems.length === 0) {
+            return { quoteById, failed: false };
+          }
           try {
             const stocks =
               await backgroundApiProxy.serviceMarketV2.fetchMarketStockBatch({
@@ -373,16 +378,19 @@ export function useMarketWatchlistTokenList({
             stocks.forEach((stock) => {
               quoteById.set(stock.stockId.toUpperCase(), stock);
             });
+            return { quoteById, failed: false };
           } catch {
-            // Fall through with no stock quotes.
+            return { quoteById, failed: true };
           }
-          return quoteById;
         })(),
       ]);
-      const stockQuotes = stockItems.map((item) => ({
-        key: getMarketWatchlistKey(item),
-        quote: stockQuoteById.get((item.stockId ?? '').toUpperCase()),
-      }));
+      const stockQuotes: IMarketWatchlistListingQuoteEntry[] = stockItems.map(
+        (item) => ({
+          key: getMarketWatchlistKey(item),
+          quote: stockResult.quoteById.get((item.stockId ?? '').toUpperCase()),
+          ...(stockResult.failed ? { failed: true } : undefined),
+        }),
+      );
       return [...assetQuotes, ...stockQuotes];
     },
     [isWatchlistReady, listingRequestKey],
@@ -400,26 +408,51 @@ export function useMarketWatchlistTokenList({
     },
   );
 
-  // Listing rows are synthesized from the local watchlist record, so unlike
-  // spot rows they can render before any quote exists. Reusing the previous
-  // batch keeps a selector reopen from falling back to that quote-less state.
+  // Keep the last successful listing quotes so a selector reopen or failed
+  // refresh does not blank rows that already resolved. Confirmed omissions
+  // (`!entry.failed && !entry.quote`) replace stale cache entries so delisted
+  // favorites disappear promptly.
   const lastListingQuotesRef = useRef<
     IMarketWatchlistListingQuoteEntry[] | undefined
   >(dataCacheRef?.current?.listing);
+  const listingResult = useMemo(() => {
+    if (!listingQuotes) return lastListingQuotesRef.current;
+    const cachedByKey = new Map(
+      (lastListingQuotesRef.current ?? [])
+        .filter((entry) => !entry.failed)
+        .map((entry) => [entry.key, entry]),
+    );
+    return listingQuotes.map((entry) => {
+      if (!entry.failed) return entry;
+      const cached = cachedByKey.get(entry.key);
+      return cached ? { ...cached, failed: true } : entry;
+    });
+  }, [listingQuotes]);
   useEffect(() => {
     if (!listingQuotes) return;
-    lastListingQuotesRef.current = listingQuotes;
+    const cachedByKey = new Map(
+      (lastListingQuotesRef.current ?? [])
+        .filter((entry) => !entry.failed)
+        .map((entry) => [entry.key, entry]),
+    );
+    const nextCached =
+      listingQuotes.length === 0
+        ? []
+        : listingQuotes.flatMap((entry) => {
+            if (!entry.failed) {
+              return [{ key: entry.key, quote: entry.quote }];
+            }
+            const cached = cachedByKey.get(entry.key);
+            return cached ? [cached] : [];
+          });
+    lastListingQuotesRef.current = nextCached;
     if (dataCacheRef) {
       dataCacheRef.current = {
         ...dataCacheRef.current,
-        listing: listingQuotes,
+        listing: nextCached,
       };
     }
   }, [dataCacheRef, listingQuotes]);
-  // usePromiseResult keeps the resolved batch on screen while a refetch is in
-  // flight, so either source can predate the current watchlist. Coverage is
-  // therefore checked per row below rather than trusting the batch as a whole.
-  const listingResult = listingQuotes ?? lastListingQuotesRef.current;
 
   // Identifies the spot items a result was fetched for. A failed request
   // keeps the previous result in `usePromiseResult`, so a result counts as
@@ -604,11 +637,13 @@ export function useMarketWatchlistTokenList({
         spotResult.requestKey === spotRequestKey,
       )) &&
     // The previous batch stays in place while a newer one is in flight, so
-    // each current listing needs its own entry, not just any batch.
+    // each current listing needs its own successful entry, not just any batch.
     (listingItems.length === 0 ||
       listingItems.every((item) => {
         const key = getMarketWatchlistKey(item);
-        return Boolean(listingResult?.some((entry) => entry.key === key));
+        return Boolean(
+          listingQuotes?.some((entry) => entry.key === key && !entry.failed),
+        );
       })) &&
     (perpsItems.length === 0 ||
       Boolean(perpsApiResult?.tokenListData && !perpsApiResult.failed));
@@ -624,7 +659,33 @@ export function useMarketWatchlistTokenList({
         (perpsItems.length > 0 && perpsLoading !== false && !perpsResult)));
   const isSpotError = spotItems.length > 0 && Boolean(spotResult?.failed);
   const isPerpsError = perpsItems.length > 0 && Boolean(perpsResult?.failed);
-  const isError = isSpotError || isPerpsError;
+  const isAssetListingError =
+    Boolean(platformEnv.isNative) &&
+    listingItems.some(
+      (item) =>
+        Boolean(item.assetId) &&
+        Boolean(
+          listingQuotes?.some(
+            (entry) =>
+              entry.key === getMarketWatchlistKey(item) && entry.failed,
+          ),
+        ),
+    );
+  const isStockListingError =
+    Boolean(platformEnv.isNative) &&
+    listingItems.some(
+      (item) =>
+        !item.assetId &&
+        Boolean(item.stockId) &&
+        Boolean(
+          listingQuotes?.some(
+            (entry) =>
+              entry.key === getMarketWatchlistKey(item) && entry.failed,
+          ),
+        ),
+    );
+  const isListingError = isAssetListingError || isStockListingError;
+  const isError = isSpotError || isPerpsError || isListingError;
   // `alwaysSetState` lets a caller refresh while its page sits under a modal,
   // where the focus gate would otherwise skip the fetch.
   const refetch = useCallback(
@@ -686,27 +747,25 @@ export function useMarketWatchlistTokenList({
         if (watchlistItem.assetId || watchlistItem.stockId) {
           const key = getMarketWatchlistKey(watchlistItem);
           const entry = listingResult?.find((item) => item.key === key);
-          // A batch that predates this favorite carries no entry for it, and a
-          // row built from the watchlist record alone would render every metric
-          // as NaN while spot rows are still missing entirely, so hold it back.
-          // An entry that resolved to no quote still renders, which keeps
-          // delisted favorites removable.
-          if (!entry) return undefined;
+          // Skip pending or delisted listings that resolved to no quote so
+          // the watchlist never renders fallback "--" rows, matching spot and
+          // perps items.
+          if (!entry?.quote) return undefined;
           const { quote } = entry;
           const priceChangeValue = normalizeStockMetadataValue(
-            quote?.priceChange24hPercent,
+            quote.priceChange24hPercent,
           );
           return {
             id: key,
             assetId: watchlistItem.assetId,
             stockId: watchlistItem.stockId,
             name:
-              quote?.name ??
+              quote.name ??
               watchlistItem.assetId ??
               watchlistItem.stockId ??
               '',
             symbol:
-              quote?.symbol ??
+              quote.symbol ??
               watchlistItem.assetId ??
               watchlistItem.stockId ??
               '',
@@ -714,18 +773,18 @@ export function useMarketWatchlistTokenList({
             networkId: '',
             chainId: '',
             decimals: 0,
-            price: Number(quote?.price ?? NaN),
+            price: Number(quote.price ?? NaN),
             change24h: Number(priceChangeValue ?? NaN),
             priceChangeRaw: priceChangeValue ?? '-',
-            marketCap: Number(quote?.marketCap ?? NaN),
-            turnover: Number(quote?.volume24h ?? NaN),
+            marketCap: Number(quote.marketCap ?? NaN),
+            turnover: Number(quote.volume24h ?? NaN),
             liquidity: 0,
             transactions: 0,
             uniqueTraders: 0,
             holders: 0,
-            tokenImageUri: quote?.logoUrl ?? '',
-            stockTags: quote?.tags,
-            stockVariants: quote?.variants,
+            tokenImageUri: quote.logoUrl ?? '',
+            stockTags: quote.tags,
+            stockVariants: quote.variants,
             networkLogoUri: '',
             sortIndex: watchlistItem.sortIndex ?? 0,
           };
@@ -980,6 +1039,9 @@ export function useMarketWatchlistTokenList({
     isError,
     isSpotError,
     isPerpsError,
+    isListingError,
+    isAssetListingError,
+    isStockListingError,
     hasUnresolvedSpotFavorites,
     hasSettledAllSources,
     // Rows held back for the first paint have not loaded yet, whatever the
