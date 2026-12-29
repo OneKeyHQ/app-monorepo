@@ -11,11 +11,8 @@ export type IAppUpdatePagesParamList = {
     latestVersion?: string;
     isForceUpdate?: boolean;
     autoClose?: boolean;
-    supportHandoffId?: string;
   };
-  [EAppUpdateRoutes.DownloadVerify]:
-    | { isForceUpdate?: boolean; downloadHandoffId?: string }
-    | undefined;
+  [EAppUpdateRoutes.DownloadVerify]: undefined;
   [EAppUpdateRoutes.WhatsNew]: { bundle: boolean } | undefined;
   [EAppUpdateRoutes.ManualInstall]: undefined;
   [EAppUpdateRoutes.FeaturedChangelogPreview]: {

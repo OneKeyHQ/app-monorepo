@@ -50,7 +50,6 @@ function UpdatePreview({
     isForceUpdate: isForceUpdateParam,
     autoClose = false,
     latestVersion,
-    supportHandoffId,
   } = route.params || {};
 
   const handleInitialRemoteResponse = useCallback(
@@ -67,9 +66,8 @@ function UpdatePreview({
 
   const { updateInfo, isForceUpdate, handleContactSupport } =
     useForceUpdateContactSupport({
-      initialForceUpdate: isForceUpdateParam,
       routeKey: route.key,
-      supportHandoffId,
+      initialForceUpdate: isForceUpdateParam,
       onInitialRemoteResponse: handleInitialRemoteResponse,
     });
 

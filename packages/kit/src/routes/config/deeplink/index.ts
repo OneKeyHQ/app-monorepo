@@ -41,7 +41,6 @@ import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { parseMarketWidgetLinkUrl } from '@onekeyhq/shared/src/utils/marketWidgetUtils';
-import type { INotificationPresentation } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import { dismissNativeInAppBrowser } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { buildSwapTabNavigationParams } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -927,10 +926,7 @@ export function isSupportedColdStartDeepLinkUrl(url: string): boolean {
   return false;
 }
 
-export const handleDeepLinkUrl = (
-  data: IDesktopOpenUrlEventData,
-  notificationPresentation?: INotificationPresentation,
-) => {
+export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
   // Prefer the validated `data.url` from the main process; only fall back to
   // `data.argv` if `data.url` is absent, and deduplicate to avoid double execution.
   const candidates = data.url ? [data.url] : (data.argv ?? []);
@@ -953,19 +949,6 @@ export const handleDeepLinkUrl = (
     }
     latestDeepLinkRequest += 1;
     const request = latestDeepLinkRequest;
-    if (notificationPresentation) {
-      if (!notificationPresentation.canPresent()) return;
-      // Notification callers reach this branch only for validated referral URLs.
-      dismissNativeInAppBrowser();
-      captureAndReportLoggerUtmParamsFromUrl(url);
-      void handleReferralLandingUrl({
-        url,
-        presentation: notificationPresentation,
-      }).catch(() => {
-        defaultLogger.app.error.log('Notification referral link failed');
-      });
-      return;
-    }
     if (platformEnv.isNative) {
       const widgetLink = parseMarketWidgetLinkUrl(url);
       if (widgetLink.matches) {

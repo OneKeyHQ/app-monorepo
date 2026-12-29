@@ -15,25 +15,6 @@
 //
 // yarn jest packages/kit/src/views/AppUpdate/pages/UpdatePreview.test.tsx
 
-import { act, render, renderHook } from '@testing-library/react';
-
-import type { rootNavigationRef } from '@onekeyhq/components';
-import {
-  EAppUpdateRoutes,
-  EModalRoutes,
-  ERootRoutes,
-} from '@onekeyhq/shared/src/routes';
-
-import { isForceUpdateUiActive } from '../hooks/forceUpdateSurfaces';
-import {
-  CONTACT_SUPPORT_HANDOFF_WAIT_MS,
-  useForceUpdateContactSupport,
-  waitForContactSupportHandoff,
-  waitForFeaturedDownloadPage,
-} from '../hooks/useForceUpdateContactSupport';
-
-import UpdatePreview from './UpdatePreview';
-
 type IRootState = ReturnType<
   NonNullable<typeof rootNavigationRef.current>['getRootState']
 >;
@@ -145,6 +126,25 @@ jest.mock('../components/ViewUpdateHistory', () => ({
   ViewUpdateHistory: () => null,
 }));
 
+import { act, render, renderHook } from '@testing-library/react';
+
+import type { rootNavigationRef } from '@onekeyhq/components';
+import {
+  EAppUpdateRoutes,
+  EModalRoutes,
+  ERootRoutes,
+} from '@onekeyhq/shared/src/routes';
+
+import { isForceUpdateUiActive } from '../hooks/forceUpdateSurfaces';
+import {
+  CONTACT_SUPPORT_HANDOFF_WAIT_MS,
+  markPendingContactSupportHandoff,
+  useForceUpdateContactSupport,
+  waitForContactSupportHandoff,
+} from '../hooks/useForceUpdateContactSupport';
+
+import UpdatePreview from './UpdatePreview';
+
 const g = globalThis as any;
 const usePreventRemove = g.__usePreventRemove as jest.Mock;
 const atomHolder = g.__atomHolder as { value: any };
@@ -190,6 +190,64 @@ describe('UpdatePreview first-frame force lock', () => {
 
     expect(usePreventRemove).toHaveBeenCalled();
     expect(usePreventRemove.mock.calls[0][0]).toBe(false);
+    expect(isForceUpdateUiActive()).toBe(false);
+  });
+
+  test('recognizes a dispatched mandatory preview until its mounted whitelist decision takes over', async () => {
+    const params = { isForceUpdate: true };
+    const rootRoute = {
+      key: 'update-modal',
+      name: ERootRoutes.iOSFullScreen,
+      params: {
+        screen: EModalRoutes.AppUpdateModal,
+        params: { screen: EAppUpdateRoutes.UpdatePreview, params },
+      },
+    };
+    mockGetRootState.mockReturnValue({
+      routes: [rootRoute],
+    } as IRootState);
+    expect(isForceUpdateUiActive()).toBe(true);
+
+    const pageKey = 'update-preview';
+    mockGetRootState.mockReturnValue({
+      routes: [
+        {
+          ...rootRoute,
+          state: {
+            routes: [
+              {
+                name: EModalRoutes.AppUpdateModal,
+                state: {
+                  routes: [
+                    {
+                      key: pageKey,
+                      name: EAppUpdateRoutes.UpdatePreview,
+                      params,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    } as IRootState);
+    expect(isForceUpdateUiActive()).toBe(true);
+
+    fetchAppUpdateInfo.mockResolvedValue({
+      status: 'notify',
+      updateStrategy: 2,
+    });
+    const preview = renderPreview(params, pageKey);
+    expect(isForceUpdateUiActive()).toBe(true);
+    await act(async () => {});
+    expect(isForceUpdateUiActive()).toBe(false);
+
+    mockGetRootState.mockReturnValue({
+      routes: [{ name: ERootRoutes.Main }],
+    } as IRootState);
+    preview.unmount();
+    expect(isForceUpdateUiActive()).toBe(false);
   });
 
   test('unlocks a force-opened preview when remote response downgrades strategy to non-force (forceUpdateWhitelist)', async () => {
@@ -402,64 +460,42 @@ describe('UpdatePreview first-frame force lock', () => {
     expect(usePreventRemove.mock.calls.at(-1)?.[0]).toBe(false);
   });
 
-  test('recognizes a dispatched mandatory preview until its mounted whitelist decision takes over', async () => {
-    const params = { isForceUpdate: true };
-    const rootRoute = {
-      key: 'update-modal',
-      name: ERootRoutes.iOSFullScreen,
-      params: {
-        screen: EModalRoutes.AppUpdateModal,
-        params: { screen: EAppUpdateRoutes.UpdatePreview, params },
-      },
-    };
-    mockGetRootState.mockReturnValue({
-      routes: [rootRoute],
-    } as IRootState);
-    expect(isForceUpdateUiActive()).toBe(true);
+  test('continues polling after FeaturedChangelogDialog handoff via markPendingContactSupportHandoff', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchAppUpdateInfo
+        .mockResolvedValueOnce({
+          status: 'notify',
+          updateStrategy: 1,
+          latestVersion: '2.0.0',
+        })
+        .mockResolvedValueOnce({
+          status: 'notify',
+          updateStrategy: 2,
+          latestVersion: '2.0.0',
+        });
 
-    const pageKey = 'update-preview';
-    mockGetRootState.mockReturnValue({
-      routes: [
-        {
-          ...rootRoute,
-          state: {
-            routes: [
-              {
-                name: EModalRoutes.AppUpdateModal,
-                state: {
-                  routes: [
-                    {
-                      key: pageKey,
-                      name: EAppUpdateRoutes.UpdatePreview,
-                      params,
-                    },
-                  ],
-                },
-              },
-            ],
-          },
-        },
-      ],
-    } as IRootState);
-    expect(isForceUpdateUiActive()).toBe(true);
+      markPendingContactSupportHandoff();
+      renderPreview({ isForceUpdate: true, latestVersion: '2.0.0' });
 
-    fetchAppUpdateInfo.mockResolvedValue({
-      status: 'notify',
-      updateStrategy: 2,
-    });
-    const preview = renderPreview(params, pageKey);
-    expect(isForceUpdateUiActive()).toBe(true);
-    await act(async () => {});
-    expect(isForceUpdateUiActive()).toBe(false);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(usePreventRemove.mock.calls.at(-1)?.[0]).toBe(true);
 
-    mockGetRootState.mockReturnValue({
-      routes: [{ name: ERootRoutes.Main }],
-    } as IRootState);
-    preview.unmount();
-    expect(isForceUpdateUiActive()).toBe(false);
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+        await Promise.resolve();
+      });
+
+      expect(fetchAppUpdateInfo).toHaveBeenCalledTimes(2);
+      expect(usePreventRemove.mock.calls.at(-1)?.[0]).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
-  test('continues polling on the mounted preview after Featured initiates support', async () => {
+  test('resolves the support handoff only after UpdatePreview mounts and takes over the lock', async () => {
     jest.useFakeTimers();
     try {
       fetchAppUpdateInfo.mockResolvedValue({
@@ -467,60 +503,93 @@ describe('UpdatePreview first-frame force lock', () => {
         updateStrategy: 1,
         latestVersion: '2.0.0',
       });
-      const supportHandoffId = 'featured-support';
-      const featured = renderHook(() =>
-        useForceUpdateContactSupport({ initialForceUpdate: true }),
-      );
-      renderPreview({ isForceUpdate: true, supportHandoffId });
-      await act(async () => {});
-      await expect(
-        waitForContactSupportHandoff(supportHandoffId),
-      ).resolves.toBe(true);
-
-      featured.unmount();
+      markPendingContactSupportHandoff();
+      const accepted = jest.fn();
+      void waitForContactSupportHandoff().then(accepted);
       await act(async () => {
-        await featured.result.current.handleContactSupport();
+        await Promise.resolve();
       });
-      expect(showIntercom).toHaveBeenCalledTimes(1);
+      expect(accepted).not.toHaveBeenCalled();
 
-      fetchAppUpdateInfo.mockResolvedValueOnce({
-        status: 'notify',
-        updateStrategy: 2,
+      const preview = renderPreview({
+        isForceUpdate: true,
         latestVersion: '2.0.0',
       });
       await act(async () => {
-        await jest.advanceTimersByTimeAsync(10_000);
+        await Promise.resolve();
       });
-      expect(usePreventRemove.mock.calls.at(-1)?.[0]).toBe(false);
+      expect(accepted).toHaveBeenCalledWith(true);
+      // A later waiter for the same handoff does not wait again.
+      await expect(waitForContactSupportHandoff()).resolves.toBe(true);
+      // Unmount under the fake clock so its recheck timers stay in this test.
+      preview.unmount();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  test('retries a timed-out support handoff against the same late preview only', async () => {
+  test('releases a superseded handoff and never lets an older acceptance satisfy a newer one', async () => {
     jest.useFakeTimers();
     try {
-      fetchAppUpdateInfo.mockResolvedValue(undefined);
-      const handoffId = 'featured-support';
-      renderPreview({ isForceUpdate: true, supportHandoffId: 'other-preview' });
-
-      const first = waitForContactSupportHandoff(handoffId);
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(CONTACT_SUPPORT_HANDOFF_WAIT_MS);
+      fetchAppUpdateInfo.mockResolvedValue({
+        status: 'notify',
+        updateStrategy: 1,
+        latestVersion: '2.0.0',
       });
-      await expect(first).resolves.toBe(false);
-
-      const preview = renderPreview({
+      markPendingContactSupportHandoff();
+      const first = renderPreview({
         isForceUpdate: true,
-        supportHandoffId: handoffId,
+        latestVersion: '2.0.0',
       });
-      await expect(waitForContactSupportHandoff(handoffId)).resolves.toBe(true);
-      preview.unmount();
-      const afterUnmount = waitForContactSupportHandoff(handoffId);
       await act(async () => {
-        await jest.advanceTimersByTimeAsync(CONTACT_SUPPORT_HANDOFF_WAIT_MS);
+        await Promise.resolve();
       });
-      await expect(afterUnmount).resolves.toBe(false);
+      await expect(waitForContactSupportHandoff()).resolves.toBe(true);
+
+      markPendingContactSupportHandoff();
+      const superseded = jest.fn();
+      void waitForContactSupportHandoff().then(superseded);
+      markPendingContactSupportHandoff();
+      await Promise.resolve();
+      expect(superseded).toHaveBeenCalledWith(false);
+
+      // The first page's acceptance belongs to an older handoff.
+      const latest = jest.fn();
+      void waitForContactSupportHandoff().then(latest);
+      await Promise.resolve();
+      expect(latest).not.toHaveBeenCalled();
+      const second = renderPreview({
+        isForceUpdate: true,
+        latestVersion: '2.0.0',
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(latest).toHaveBeenCalledWith(true);
+      first.unmount();
+      second.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('falls back when no page takes over the support handoff', async () => {
+    jest.useFakeTimers();
+    try {
+      markPendingContactSupportHandoff();
+      const timersBefore = jest.getTimerCount();
+      const accepted = jest.fn();
+      void waitForContactSupportHandoff().then(accepted);
+      expect(jest.getTimerCount()).toBe(timersBefore + 1);
+      // Nothing renders here; plain timers keep React's act() scheduling out
+      // of the timer count.
+      jest.advanceTimersByTime(CONTACT_SUPPORT_HANDOFF_WAIT_MS - 1);
+      await Promise.resolve();
+      expect(accepted).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      await Promise.resolve();
+      expect(accepted).toHaveBeenCalledWith(false);
+      expect(jest.getTimerCount()).toBe(timersBefore);
     } finally {
       jest.useRealTimers();
     }
@@ -552,44 +621,6 @@ describe('UpdatePreview first-frame force lock', () => {
 
     expect(sibling.result.current.isForceUpdate).toBe(false);
     expect(usePreventRemove.mock.calls.at(-1)?.[0]).toBe(false);
-    expect(isForceUpdateUiActive()).toBe(false);
     sibling.unmount();
-  });
-  test('keeps notification protection continuous when the download surface mounts before the featured dialog closes', async () => {
-    jest.useFakeTimers();
-    fetchAppUpdateInfo.mockResolvedValue(undefined);
-    const featured = renderHook(() =>
-      useForceUpdateContactSupport({ initialForceUpdate: true }),
-    );
-    try {
-      expect(isForceUpdateUiActive()).toBe(true);
-      let accepted: boolean | undefined;
-      const handoff = waitForFeaturedDownloadPage('featured-download').then(
-        (mounted) => {
-          accepted = mounted;
-        },
-      );
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(350);
-      });
-      expect(accepted).toBeUndefined();
-      const download = renderHook(() =>
-        useForceUpdateContactSupport({
-          initialForceUpdate: true,
-          downloadHandoffId: 'featured-download',
-        }),
-      );
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(50);
-        await handoff;
-      });
-      expect(accepted).toBe(true);
-      featured.unmount();
-      expect(isForceUpdateUiActive()).toBe(true);
-      download.unmount();
-      expect(isForceUpdateUiActive()).toBe(false);
-    } finally {
-      jest.useRealTimers();
-    }
   });
 });

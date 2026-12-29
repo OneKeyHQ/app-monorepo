@@ -1,6 +1,5 @@
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { ackNotificationRead } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import { ENotificationCommand } from '@onekeyhq/shared/types/notification';
 
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
@@ -8,14 +7,10 @@ import { whenAppUnlocked } from '../../../utils/passwordUtils';
 import { executeNotificationCommand } from './commandRegistry';
 
 const mockTakePending = jest.fn<
-  Promise<{ conversationId?: string; readNotificationId?: string } | undefined>,
-  [number?]
+  Promise<{ conversationId?: string } | undefined>,
+  []
 >();
 const mockPlatformEnv = { isExtension: false, isExtensionUiExpandTab: false };
-
-jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => ({
-  ackNotificationRead: jest.fn(),
-}));
 
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
   showIntercom: jest.fn(),
@@ -35,8 +30,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceNotification: {
-      takePendingSupportConversation: (...args: [number?]) =>
-        mockTakePending(...args),
+      takePendingSupportConversation: () => mockTakePending(),
     },
   },
 }));
@@ -168,49 +162,9 @@ describe('support conversation notification command', () => {
     });
   });
 
-  it.each([true, false])(
-    'settles a blocked support tap without opening or acknowledging it (blocked before unlock: %s)',
-    async (initiallyBlocked) => {
-      let canPresent = !initiallyBlocked;
-      let unlock: () => void = () => {};
-      if (!initiallyBlocked) {
-        jest.mocked(whenAppUnlocked).mockImplementationOnce(
-          () =>
-            new Promise<void>((resolve) => {
-              unlock = resolve;
-            }),
-        );
-      }
-      mockTakePending.mockResolvedValueOnce({
-        conversationId: 'conversation-123',
-        readNotificationId: 'unread',
-      });
-      const result = executeNotificationCommand(
-        ENotificationCommand.openSupportConversation,
-        {
-          ...context,
-          presentation: {
-            canPresent: () => canPresent,
-            onPresented: jest.fn(),
-          },
-        },
-        { intentId: 12 },
-      );
-      canPresent = false;
-      unlock();
-      await result;
-
-      expect(mockTakePending).toHaveBeenCalledWith(12);
-      expect(showIntercom).not.toHaveBeenCalled();
-      expect(ackNotificationRead).not.toHaveBeenCalled();
-      if (initiallyBlocked) expect(whenAppUnlocked).not.toHaveBeenCalled();
-    },
-  );
-
-  it('claims the default support entry without sending an undefined RPC argument', async () => {
+  it('opens the default support entry when the claim has no id', async () => {
     mockTakePending.mockResolvedValueOnce({});
     await expect(openSupport()).resolves.toBe('handled');
-    expect(mockTakePending).toHaveBeenCalledWith();
     expect(whenAppUnlocked).toHaveBeenCalledTimes(1);
     expect(showIntercom).toHaveBeenCalledWith({ conversationId: undefined });
   });

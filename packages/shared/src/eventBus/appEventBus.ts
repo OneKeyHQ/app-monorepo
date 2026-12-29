@@ -783,19 +783,15 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.PendingInstallTaskProcessFinished]: undefined;
   [EAppEventBusNames.ShowNotificationViewDialog]: {
     payload: INotificationViewDialogPayload;
-    readNotificationId?: string;
   };
   [EAppEventBusNames.PendingNotificationClick]: undefined;
-  [EAppEventBusNames.ShowNotificationPageNavigation]: (
-    | {
-        payload: { screen: string; params: Record<string, any> };
-        navigationAction?: 'push';
-        browserUrl?: never;
-      }
-    | { browserUrl: string; payload?: never; navigationAction?: never }
-  ) & {
+  [EAppEventBusNames.ShowNotificationPageNavigation]: {
+    payload: {
+      screen: string;
+      params: Record<string, any>;
+    };
+    navigationAction?: 'push';
     isNativeBackgroundNavigation?: true;
-    readNotificationId?: string;
     extras?: {
       params?: {
         coin?: string;
@@ -805,14 +801,8 @@ export interface IAppEventBusPayload {
       [key: string]: any;
     };
   };
-  [EAppEventBusNames.ShowNotificationInDappPage]: {
-    url: string;
-    readNotificationId?: string;
-  };
-  [EAppEventBusNames.ShowNotificationInWebViewOverlay]: {
-    params: IWebViewPageParams;
-    readNotificationId?: string;
-  };
+  [EAppEventBusNames.ShowNotificationInDappPage]: string;
+  [EAppEventBusNames.ShowNotificationInWebViewOverlay]: IWebViewPageParams;
   [EAppEventBusNames.UpdateNotificationBadge]: undefined;
   [EAppEventBusNames.BtcFreshAddressUpdated]: undefined;
   [EAppEventBusNames.BtcFreshAddressConnectDappRejected]: undefined;
@@ -881,7 +871,6 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ExecuteNotificationCommand]: {
     action: string;
-    readNotificationId?: string;
     data?: Record<string, unknown>;
   };
   [EAppEventBusNames.ShowRookieShare]: {

@@ -21,17 +21,17 @@ export type IOpenWebViewParams = IWebViewPageParams;
  * to avoid popup-blocker rejection.
  *
  * Security: see `isAllowedWebViewUrl` for the full policy. Disallowed URLs
- * are silently rejected.
+ * are silently rejected — the caller gets no signal, by design.
  */
 export function openWebView(params: IOpenWebViewParams) {
   const { url } = params;
   if (!isAllowedWebViewUrl(url)) {
-    return false;
+    return;
   }
 
   if (platformEnv.isWeb || platformEnv.isExtension) {
     globalThis.open(url, '_blank', 'noopener,noreferrer');
-    return true;
+    return;
   }
 
   // Three-level nesting required by RootModalNavigator + ModalFlowNavigator:
@@ -61,14 +61,12 @@ export function openWebView(params: IOpenWebViewParams) {
     const hasStackedOverlay = (rootState?.routes?.length ?? 0) > 1;
     if (hasStackedOverlay) {
       resetToRoute(ERootRoutes.WebView, webViewNavigatePayload);
-      return true;
+      return;
     }
   }
 
-  if (!appGlobals.$rootAppNavigation) return false;
-  appGlobals.$rootAppNavigation.navigate(
+  appGlobals.$rootAppNavigation?.navigate(
     ERootRoutes.WebView,
     webViewNavigatePayload,
   );
-  return true;
 }

@@ -77,17 +77,12 @@ function ContactUsButton({ onPress }: { onPress?: () => void }) {
 
 function DownloadVerify({
   route,
-}: IPageScreenProps<
-  IAppUpdatePagesParamList,
-  EAppUpdateRoutes.DownloadVerify
->) {
+}: IPageScreenProps<IAppUpdatePagesParamList, EAppUpdateRoutes.UpdatePreview>) {
   const intl = useIntl();
-  const { isForceUpdate: isForceUpdateParam, downloadHandoffId } =
-    route.params || {};
+  const { isForceUpdate: isForceUpdateParam } = route.params || {};
   const { isForceUpdate, handleContactSupport } = useForceUpdateContactSupport({
-    initialForceUpdate: isForceUpdateParam,
     routeKey: route.key,
-    downloadHandoffId,
+    initialForceUpdate: isForceUpdateParam,
   });
   usePreventRemove(!!isForceUpdate, () => {});
   const { data } = useAppUpdateInfo();
@@ -302,7 +297,7 @@ function DownloadVerify({
   return (
     <Page scrollEnabled>
       <Page.Header {...headerParams} />
-      <Page.Body px="$5" py="$2.5" testID={AppUpdateTestIDs.downloadVerifyPage}>
+      <Page.Body px="$5" py="$2.5">
         <Stepper stepIndex={stepIndex} hasError={hasError}>
           <Stepper.Item
             title={intl.formatMessage({

@@ -3,8 +3,7 @@ import {
   forwardRef,
   useCallback,
   useContext,
-  useId,
-  useLayoutEffect,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -63,9 +62,9 @@ import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
 import { FeaturedFooter } from '../components/FeaturedFooter';
 import {
+  markPendingContactSupportHandoff,
   useForceUpdateContactSupport,
   waitForContactSupportHandoff,
-  waitForFeaturedDownloadPage,
 } from '../hooks/useForceUpdateContactSupport';
 
 import type { IFeaturedCarouselRef } from '../components/FeaturedCarousel';
@@ -142,7 +141,6 @@ function useFeaturedCta({
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const downloadHandoffId = useId();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const { requestTransfer } = useDownloadPackage();
@@ -250,17 +248,6 @@ function useFeaturedCta({
         },
         Transfer: async () => {
           void requestTransfer(status, updateIntent(appUpdateInfo));
-          if (isLocked) {
-            navigation.pushModal(EModalRoutes.AppUpdateModal, {
-              screen: EAppUpdateRoutes.DownloadVerify,
-              params: { isForceUpdate: true, downloadHandoffId },
-            });
-            // Keep the lock if the push is deduplicated or the lazy page fails.
-            if (await waitForFeaturedDownloadPage(downloadHandoffId)) {
-              await closeDialog();
-            }
-            return;
-          }
           const release = acquireDeferredGuideBlocker();
           try {
             await closeDialog();
@@ -295,7 +282,6 @@ function useFeaturedCta({
     appUpdateInfo,
     requestTransfer,
     helpLink,
-    downloadHandoffId,
     navigation,
     closeDialog,
     activeFeature,
@@ -350,7 +336,7 @@ function FeaturedChangelogContent({
     enabled: isPreInstall && !isPreview,
   });
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     onLockChange?.(isLiveLocked);
   }, [isLiveLocked, onLockChange]);
 
@@ -372,8 +358,6 @@ function FeaturedChangelogContent({
     closeDialog,
   });
 
-  const supportHandoffId = useId();
-  const supportHandoffInFlight = useRef(false);
   const handleContactSupportPress = useCallback(async () => {
     // The support panel is beside this dialog, which keeps the update lock and
     // the whitelist polling.
@@ -381,34 +365,31 @@ function FeaturedChangelogContent({
       await handleContactSupport();
       return;
     }
-    if (supportHandoffInFlight.current) return;
-    supportHandoffInFlight.current = true;
     // Global dialogs cover the RN support route. Transfer
     // the update lock and whitelist polling before opening support above it.
+    markPendingContactSupportHandoff();
     const release = acquireDeferredGuideBlocker();
     try {
+      await closeDialog();
       navigation.pushModal(EModalRoutes.AppUpdateModal, {
         screen: EAppUpdateRoutes.UpdatePreview,
         params: {
           latestVersion: updateInfo?.latestVersion,
           isForceUpdate: isLiveLocked,
-          supportHandoffId,
         },
       });
-      if (await waitForContactSupportHandoff(supportHandoffId)) {
-        await closeDialog();
-        await handleContactSupport();
-      }
     } finally {
-      supportHandoffInFlight.current = false;
       release();
     }
+    // Open support only after UpdatePreview has mounted and taken over the
+    // lock, instead of guessing how long the modal stack takes to commit.
+    await waitForContactSupportHandoff();
+    await handleContactSupport();
   }, [
     closeDialog,
     handleContactSupport,
     isLiveLocked,
     navigation,
-    supportHandoffId,
     updateInfo?.latestVersion,
   ]);
 

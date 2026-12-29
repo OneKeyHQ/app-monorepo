@@ -5,18 +5,19 @@ import { appIsLocked } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
-  type IAppEventBusPayload,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  ETabRoutes,
+  type IWebViewPageParams,
+} from '@onekeyhq/shared/src/routes';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { getCurrentVisibilityState } from '@onekeyhq/shared/src/utils/appVisibility';
 import {
   type INotificationPageNavigationEvent,
-  ackNotificationRead,
   navigateToNotificationDetailByLocalParams,
   registerNotificationPageNavigationProcessor,
 } from '@onekeyhq/shared/src/utils/notificationsUtils';
@@ -26,6 +27,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
   ENotificationCommand,
   ENotificationViewDialogActionType,
+  type INotificationViewDialogPayload,
 } from '@onekeyhq/shared/types/notification';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
@@ -74,18 +76,21 @@ function BaseNotificationHandlerContainer() {
     [],
   );
 
-  const handleShowNotificationDappNavigation =
-    useNotificationDappNavigation(navigation);
+  const openDapp = useNotificationDappNavigation(navigation);
 
   useEffect(() => {
+    const handleShowNotificationDappNavigation = (
+      url: string,
+      isForegroundDelivery?: boolean,
+    ) => {
+      if (!canPresentNotification()) return false;
+      return openDapp(url, isForegroundDelivery);
+    };
     const handleShowFallbackUpdateDialog = ({
       version,
     }: {
       version: string | null | undefined;
     }) => {
-      if (isForceUpdateUiActive()) {
-        return;
-      }
       showFallbackUpdateDialog(version);
     };
     appEventBus.on(
@@ -93,20 +98,14 @@ function BaseNotificationHandlerContainer() {
       handleShowFallbackUpdateDialog,
     );
     const handleShowNotificationPageNavigation = async (
-      event: INotificationPageNavigationEvent,
+      {
+        payload: payloadObj,
+        extras,
+        navigationAction,
+      }: INotificationPageNavigationEvent,
       isForegroundDelivery = false,
     ) => {
       if (!canPresentNotification()) return false;
-      const { readNotificationId } = event;
-      if (event.browserUrl !== undefined) {
-        openUrlExternal(event.browserUrl, {
-          useSystemBrowser: true,
-          onNativeSystemBrowserOpened: () =>
-            ackNotificationRead(readNotificationId),
-        });
-        return true;
-      }
-      const { payload: payloadObj, extras, navigationAction } = event;
       try {
         const isPerpNavigation =
           payloadObj.screen === 'main' &&
@@ -143,7 +142,7 @@ function BaseNotificationHandlerContainer() {
             void appIsLocked
               .get()
               .then((locked) =>
-                locked || !canPresentNotification()
+                locked
                   ? undefined
                   : backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions(),
               )
@@ -155,22 +154,20 @@ function BaseNotificationHandlerContainer() {
                 });
               });
           }
-          const navigated = await navigateToPerpsAsync(token, {
+          await navigateToPerpsAsync(token, {
             dismissOverlays: true,
             shouldContinue: canPresentNotification,
           });
-          if (!navigated) return false;
         } else {
-          const navigated = await navigateToNotificationDetailByLocalParams({
+          const result = await navigateToNotificationDetailByLocalParams({
             payload: payloadObj,
             navigationAction,
             localParams: getLocalParams(),
             getEarnAccount: (props) =>
               backgroundApiProxy.serviceStaking.getEarnAccount(props),
           });
-          if (!navigated) return false;
+          if (result === false) return false;
         }
-        ackNotificationRead(readNotificationId);
         await timerUtils.wait(0);
         if (isPerpNavigation) {
           await recoverPerpsSubscriptionsAfterNavigation({
@@ -189,15 +186,14 @@ function BaseNotificationHandlerContainer() {
           throw error;
         }
         console.error(error);
-        if (canPresentNotification()) showFallbackUpdateDialog(null);
-        return false;
+        showFallbackUpdateDialog(null);
       }
-      return true;
     };
     const handleShowNotificationViewDialog = ({
       payload: payloadObj,
-      readNotificationId,
-    }: IAppEventBusPayload[EAppEventBusNames.ShowNotificationViewDialog]) => {
+    }: {
+      payload: INotificationViewDialogPayload;
+    }) => {
       if (!canPresentNotification()) return false;
       const { onConfirm, ...rest } = payloadObj;
       Dialog.show({
@@ -242,34 +238,20 @@ function BaseNotificationHandlerContainer() {
           }
         },
       });
-      ackNotificationRead(readNotificationId);
     };
     appEventBus.on(
       EAppEventBusNames.ShowNotificationViewDialog,
       handleShowNotificationViewDialog,
     );
-    const handleShowNotificationInWebViewOverlay = ({
-      params,
-      readNotificationId,
-    }: IAppEventBusPayload[EAppEventBusNames.ShowNotificationInWebViewOverlay]) => {
-      if (!canPresentNotification() || !openWebView(params)) return false;
-      ackNotificationRead(readNotificationId);
-      return true;
+    const handleShowNotificationInWebViewOverlay = (
+      params: IWebViewPageParams,
+    ) => {
+      if (!canPresentNotification()) return false;
+      openWebView(params);
     };
-    const handleShowNotificationInDappPage = (
-      {
-        url,
-        readNotificationId,
-      }: IAppEventBusPayload[EAppEventBusNames.ShowNotificationInDappPage],
-      isForegroundDelivery = false,
-    ) =>
-      handleShowNotificationDappNavigation(url, isForegroundDelivery, {
-        canPresent: canPresentNotification,
-        onPresented: () => ackNotificationRead(readNotificationId),
-      });
     appEventBus.on(
       EAppEventBusNames.ShowNotificationInDappPage,
-      handleShowNotificationInDappPage,
+      handleShowNotificationDappNavigation,
     );
     appEventBus.on(
       EAppEventBusNames.ShowNotificationInWebViewOverlay,
@@ -277,32 +259,17 @@ function BaseNotificationHandlerContainer() {
     );
 
     const processCommand = async (
-      {
-        action,
-        data,
-        readNotificationId,
-      }: IAppEventBusPayload[EAppEventBusNames.ExecuteNotificationCommand],
+      { action, data }: { action: string; data?: Record<string, unknown> },
       isForegroundDelivery?: boolean,
     ) => {
-      if (
-        !canPresentNotification() &&
-        action !== ENotificationCommand.openSupportConversation
-      )
-        return false;
+      if (!canPresentNotification()) return false;
       const result = await executeNotificationCommand(
         action,
-        {
-          toInviteRewardPage,
-          openHardwareSalesOrderDetail,
-          presentation: {
-            canPresent: canPresentNotification,
-            onPresented: () => ackNotificationRead(readNotificationId),
-          },
-        },
+        { toInviteRewardPage, openHardwareSalesOrderDetail },
         data,
         isForegroundDelivery,
       );
-      if (result === 'unsupported' && canPresentNotification()) {
+      if (result === 'unsupported') {
         try {
           showFallbackUpdateDialog(null);
         } catch (error) {
@@ -322,7 +289,7 @@ function BaseNotificationHandlerContainer() {
       try {
         await processCommand(command);
       } catch (error) {
-        if (canPresentNotification()) errorToastUtils.showToastOfError(error);
+        errorToastUtils.showToastOfError(error);
       }
     };
     // Pull the BG-owned legacy intent after registration because main can
@@ -343,8 +310,8 @@ function BaseNotificationHandlerContainer() {
             handleShowNotificationViewDialog,
           [EAppEventBusNames.ShowNotificationInWebViewOverlay]:
             handleShowNotificationInWebViewOverlay,
-          [EAppEventBusNames.ShowNotificationInDappPage]: (event) =>
-            handleShowNotificationInDappPage(event, true),
+          [EAppEventBusNames.ShowNotificationInDappPage]: (url) =>
+            handleShowNotificationDappNavigation(url, true),
           [EAppEventBusNames.ExecuteNotificationCommand]: (command) =>
             processCommand(command, true),
         },
@@ -370,7 +337,7 @@ function BaseNotificationHandlerContainer() {
       unregisterPageNavigationProcessor();
       appEventBus.off(
         EAppEventBusNames.ShowNotificationInDappPage,
-        handleShowNotificationInDappPage,
+        handleShowNotificationDappNavigation,
       );
       appEventBus.off(
         EAppEventBusNames.ShowNotificationInWebViewOverlay,
@@ -384,7 +351,7 @@ function BaseNotificationHandlerContainer() {
   }, [
     getLocalParams,
     navigateToPerpsAsync,
-    handleShowNotificationDappNavigation,
+    openDapp,
     showFallbackUpdateDialog,
     toInviteRewardPage,
     openHardwareSalesOrderDetail,

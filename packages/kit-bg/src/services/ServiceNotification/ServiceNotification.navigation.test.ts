@@ -97,7 +97,6 @@ describe('ServiceNotification legacy navigation intent', () => {
         },
       },
       navigationAction: 'push',
-      isNativeBackgroundNavigation: true,
     });
     await expect(
       service.consumePendingLegacyNavigation(),
@@ -292,51 +291,6 @@ describe('iOS notification click delivery', () => {
       }
     },
   );
-
-  it('leaves the read receipt to the UI for deferred DApp referrals', async () => {
-    const { service, ack, remove } = initService();
-    const referral = structuredClone(click);
-    const extras = referral.params?.remotePushMessageInfo?.extras;
-    if (!extras) throw new OneKeyLocalError('Expected push extras');
-    extras.mode = ENotificationPushMessageMode.openInDapp;
-    extras.payload = 'https://onekey.so/r/R7EKUT';
-    await service.handleColdStartByNotification(referral);
-    const pending = await service.getPendingNotificationClick();
-    if (!pending) throw new OneKeyLocalError('Expected a pending click');
-    await service.confirmNotificationClick({
-      deliveryId: pending.deliveryId,
-      handled: true,
-    });
-    expect(ack.mock.calls.map(([params]) => params.action)).toEqual([
-      ENotificationPushMessageAckAction.clicked,
-    ]);
-    expect(remove).toHaveBeenCalledTimes(1);
-  });
-
-  it('cleans up a force-update-blocked click once without marking it read', async () => {
-    const { service, showAndFocusApp, ack, remove } = initService();
-    await service.handleColdStartByNotification(click);
-    const pending = await service.getPendingNotificationClick();
-    if (!pending) throw new OneKeyLocalError('Expected a pending click');
-    const confirmation = {
-      deliveryId: pending.deliveryId,
-      handled: false,
-      blockedByForceUpdate: true,
-    };
-    await service.confirmNotificationClick(confirmation);
-    await service.confirmNotificationClick(confirmation);
-    expect(showAndFocusApp).toHaveBeenCalledTimes(1);
-    expect(ack).toHaveBeenCalledTimes(1);
-    expect(ack).toHaveBeenCalledWith({
-      msgId: click.notificationId,
-      action: ENotificationPushMessageAckAction.clicked,
-    });
-    expect(remove).toHaveBeenCalledTimes(1);
-    expect(service.isColdStartByNotificationDone).toBe(true);
-    await expect(
-      service.getPendingNotificationClick(),
-    ).resolves.toBeUndefined();
-  });
 
   it('coalesces a focus failure, then keeps different clicks queued across confirmation', async () => {
     const { service, showAndFocusApp, ack, remove } = initService();

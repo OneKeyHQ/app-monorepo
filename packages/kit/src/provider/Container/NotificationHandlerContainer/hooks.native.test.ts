@@ -29,7 +29,6 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import {
   type INavigateToNotificationDetailParams,
-  type INotificationPresentation,
   registerNotificationPageNavigationProcessor,
 } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import {
@@ -48,14 +47,7 @@ const mockGetPending = jest.fn<
 >();
 const mockConfirm = jest.fn<
   Promise<void>,
-  [
-    {
-      deliveryId: string;
-      handled: boolean;
-      failed?: true;
-      blockedByForceUpdate?: true;
-    },
-  ]
+  [{ deliveryId: string; handled: boolean; failed?: true }]
 >();
 type INotificationRouter =
   typeof import('@onekeyhq/shared/src/utils/notificationsUtils');
@@ -78,11 +70,11 @@ const mockShowFallbackUpdateDialog = jest.fn<void, [string | null]>();
 const mockOpenDapp = jest.fn();
 const mockToInviteRewardPage = jest.fn<
   Promise<boolean | void>,
-  [IInviteRewardRouteParams?, boolean?, INotificationPresentation?]
+  [IInviteRewardRouteParams?, boolean?]
 >();
 const mockOpenHardwareSalesOrderDetail = jest.fn<
   Promise<void>,
-  [string, boolean?, INotificationPresentation?]
+  [string, boolean?]
 >();
 const mockLocalNotification = {
   title: 'Wallet',
@@ -164,9 +156,8 @@ jest.mock('./hooks', () =>
   jest.requireActual<typeof import('./hooks.native')>('./hooks.native'),
 );
 jest.mock('../../../hooks/useVersionCompatible', () => ({
-  isVersionCompatible: (version: string | null | undefined) =>
-    mockIsVersionCompatible(version),
   useVersionCompatible: () => ({
+    isVersionCompatible: mockIsVersionCompatible,
     showFallbackUpdateDialog: mockShowFallbackUpdateDialog,
   }),
 }));
@@ -236,6 +227,7 @@ const advance = (ms: number) =>
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockIsForceUpdateUiActive.mockReturnValue(false);
   jest.useFakeTimers();
   jest.replaceProperty(platformEnv, 'isNativeIOS', true);
   mockColdStartByNotification.initialNotificationTask = undefined;
@@ -329,27 +321,19 @@ it('passes mode, payload and account through for launch options without an ID', 
   );
 });
 
-it.each([false, true])(
-  'rejects an incompatible launch and respects force-update visibility (%s)',
-  async (forceUpdateActive) => {
-    const feedback = observeNotificationFeedback();
-    mockIsVersionCompatible.mockReturnValue(false);
-    mockIsForceUpdateUiActive.mockReturnValue(forceUpdateActive);
-    mockGetLaunchOptions.mockResolvedValue({
-      remoteNotification: {
-        userInfo: { extras: { miniBundlerVersion: '100.0.0' } },
-      },
-    });
-    renderHook(useInitialNotification);
-    await advance(350);
-    expect(mockIsVersionCompatible).toHaveBeenCalledWith('100.0.0');
-    expect(mockWhenAppUnlocked).not.toHaveBeenCalled();
-    expect(mockNavigate).not.toHaveBeenCalled();
-    expect(feedback.updatePrompts()).toEqual(
-      forceUpdateActive ? [] : [{ version: '100.0.0' }],
-    );
-  },
-);
+it('rejects an incompatible launch payload before waiting for unlock', async () => {
+  mockIsVersionCompatible.mockReturnValue(false);
+  mockGetLaunchOptions.mockResolvedValue({
+    remoteNotification: {
+      userInfo: { extras: { miniBundlerVersion: '100.0.0' } },
+    },
+  });
+  renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockIsVersionCompatible).toHaveBeenCalledWith('100.0.0');
+  expect(mockWhenAppUnlocked).not.toHaveBeenCalled();
+  expect(mockNavigate).not.toHaveBeenCalled();
+});
 
 it('checks travel mode again after waiting to open an ID-less launch', async () => {
   const unlock = Promise.withResolvers<void>();
@@ -538,36 +522,6 @@ it('pulls after mounting and retries a routing failure then a lost confirmation 
     deliveryId: click.deliveryId,
     handled: true,
   });
-});
-
-it('settles a queued click when a force update appears during unlock', async () => {
-  const unlock = Promise.withResolvers<void>();
-  mockWhenAppUnlocked.mockReturnValue(unlock.promise);
-  const click = {
-    deliveryId: 'force-update-during-unlock',
-    notificationId: 'test-id',
-    message: undefined,
-  };
-  mockGetPending.mockResolvedValueOnce(click);
-  renderHook(useInitialNotification);
-  await advance(350);
-  expect(mockWhenAppUnlocked).toHaveBeenCalled();
-  expect(mockConfirm).not.toHaveBeenCalled();
-
-  mockIsForceUpdateUiActive.mockReturnValue(true);
-  try {
-    await act(async () => unlock.resolve());
-    expect(mockNavigate).not.toHaveBeenCalled();
-    expect(mockConfirm).toHaveBeenCalledWith({
-      deliveryId: click.deliveryId,
-      handled: false,
-      blockedByForceUpdate: true,
-    });
-  } finally {
-    mockIsForceUpdateUiActive.mockReturnValue(false);
-  }
-  await advance(4250);
-  expect(mockNavigate).not.toHaveBeenCalled();
 });
 
 it('defers a pending click if travel mode starts while waiting for unlock', async () => {
@@ -869,7 +823,6 @@ it('leaves incompatible support notifications to the version guard', async () =>
   expect(mockConfirm.mock.calls).toEqual([
     [{ deliveryId: click.deliveryId, handled: false }],
   ]);
-  expect(feedback.updatePrompts()).toEqual([{ version: '99.0.0' }]);
   expect(feedback.toasts()).toEqual([]);
 });
 
@@ -987,6 +940,47 @@ it('discards an invalid URL payload without retrying and releases an exhausted r
   }
 });
 
+it('blocks a queued click if force update appears during unlock', async () => {
+  useRealNotificationRouter();
+  const unlock = Promise.withResolvers<void>();
+  mockWhenAppUnlocked.mockReturnValue(unlock.promise);
+  const click = supportClick('support', '42');
+  queueClicks(click);
+  render(createElement(NotificationHandlerContainer));
+  await advance(350);
+  expect(mockGetPending).toHaveBeenCalled();
+  expect(mockConfirm).not.toHaveBeenCalled();
+  mockIsForceUpdateUiActive.mockReturnValue(true);
+  await act(async () => unlock.resolve());
+  expect(mockOpenSupportConversation).not.toHaveBeenCalled();
+  expect(mockConfirm).toHaveBeenCalledWith({
+    deliveryId: click.deliveryId,
+    handled: false,
+  });
+});
+
+it('blocks legacy notification events only while the force update is active', async () => {
+  render(createElement(NotificationHandlerContainer));
+  const deliver = async () =>
+    act(async () => {
+      appEventBus.emit(
+        EAppEventBusNames.ShowNotificationInDappPage,
+        'https://onekey.so',
+      );
+      appEventBus.emit(EAppEventBusNames.ExecuteNotificationCommand, {
+        action: ENotificationCommand.openRewardDistributionHistoryModal,
+      });
+    });
+  mockIsForceUpdateUiActive.mockReturnValue(true);
+  await deliver();
+  expect(mockOpenDapp).not.toHaveBeenCalled();
+  expect(mockToInviteRewardPage).not.toHaveBeenCalled();
+  mockIsForceUpdateUiActive.mockReturnValue(false);
+  await deliver();
+  expect(mockOpenDapp).toHaveBeenCalledTimes(1);
+  expect(mockToInviteRewardPage).toHaveBeenCalledTimes(1);
+});
+
 it('discards cancelled reward navigation and continues to the next click without retrying or prompting for an update', async () => {
   useRealNotificationRouter();
   const payload = JSON.stringify({
@@ -1014,7 +1008,6 @@ it('discards cancelled reward navigation and continues to the next click without
   expect(mockToInviteRewardPage).toHaveBeenCalledWith(
     { tab: 'invite', showRewardDistributionHistory: true },
     true,
-    expect.objectContaining({ canPresent: expect.any(Function) }),
   );
   expect(mockConfirm).not.toHaveBeenCalled();
 
@@ -1041,7 +1034,6 @@ it('silently ignores cancelled reward navigation from the legacy event', async (
   expect(mockToInviteRewardPage).toHaveBeenCalledWith(
     { tab: 'invite', showRewardDistributionHistory: true },
     undefined,
-    expect.objectContaining({ canPresent: expect.any(Function) }),
   );
   expect(mockShowFallbackUpdateDialog).not.toHaveBeenCalled();
 });
@@ -1129,11 +1121,7 @@ it.each([
     await advance(350);
     expect(processor).toHaveBeenCalledTimes(1);
     if (!isDialog) {
-      expect(processor).toHaveBeenCalledWith(
-        'fixture-order',
-        true,
-        expect.objectContaining({ canPresent: expect.any(Function) }),
-      );
+      expect(processor).toHaveBeenCalledWith('fixture-order', true);
       expect(mockConfirm).not.toHaveBeenCalled();
       await act(async () => failedOrder.reject(failure));
     }

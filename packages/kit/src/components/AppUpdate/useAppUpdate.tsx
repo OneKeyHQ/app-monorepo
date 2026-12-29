@@ -81,7 +81,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         latestVersion?: string;
         isForceUpdate?: boolean;
       },
-      canOpen?: (live: IAppUpdateInfo) => boolean | Promise<boolean>,
+      canOpen?: (live: IAppUpdateInfo) => Promise<boolean>,
     ) => {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       const showFeatured = await prepareFeaturedDialog(true);
@@ -116,9 +116,8 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     (
       isFull = false,
       params?: { latestVersion?: string; isForceUpdate?: boolean },
-      canNavigate?: () => boolean,
     ) => {
-      void openPreview(isFull, params, canNavigate).catch((error) =>
+      void openPreview(isFull, params).catch((error) =>
         defaultLogger.app.appUpdate.log(getUpdateError(error, 'download').code),
       );
     },

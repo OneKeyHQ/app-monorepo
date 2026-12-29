@@ -20,7 +20,6 @@ import {
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { getInstanceId } from '@onekeyhq/shared/src/utils/getInstanceId';
-import type { INotificationPresentation } from '@onekeyhq/shared/src/utils/notificationsUtils';
 
 import {
   assertIntercomIdentity,
@@ -619,7 +618,6 @@ export async function syncIntercomLockState() {
 async function openIntercom(
   params?: IShowIntercomParams,
   source: 'interactive' | 'notification' = 'interactive',
-  presentation?: INotificationPresentation,
 ) {
   const isMasked = () =>
     source === 'notification' && travelModeManager.isMaskingDataSync();
@@ -636,13 +634,7 @@ async function openIntercom(
     params,
     async (canPresent) => {
       const currentUserId = await getCurrentIntercomUserId();
-      if (
-        isLocked() ||
-        !canPresent() ||
-        userId !== currentUserId ||
-        isMasked() ||
-        presentation?.canPresent() === false
-      )
+      if (isLocked() || !canPresent() || userId !== currentUserId || isMasked())
         return false;
       if (
         !presentIntercomSupportUi(
@@ -655,39 +647,24 @@ async function openIntercom(
         )
       )
         throw new OneKeyLocalError('Support navigation is not ready');
-      presentation?.onPresented();
       return true;
     },
     source === 'interactive',
   );
 }
 
-export async function showIntercom(
-  params?: IShowIntercomParams,
-  presentation?: INotificationPresentation,
-) {
+export async function showIntercom(params?: IShowIntercomParams) {
   try {
-    await openIntercom(
-      params,
-      presentation ? 'notification' : 'interactive',
-      presentation,
-    );
+    await openIntercom(params);
   } catch (error) {
-    if (presentation?.canPresent() !== false) notifyIntercomOpenFailed(error);
+    notifyIntercomOpenFailed(error);
   }
 }
 
 export async function openIntercomFromNotification(
   conversationId: string | undefined,
-  canPresent?: () => boolean,
 ) {
-  const opened = await openIntercom(
-    { conversationId },
-    'notification',
-    canPresent && { canPresent, onPresented: () => undefined },
-  );
-  if (canPresent?.() === false) return false;
-  if (!opened) {
+  if (!(await openIntercom({ conversationId }, 'notification'))) {
     throw new OneKeyLocalError('Support navigation is not ready');
   }
   return true;

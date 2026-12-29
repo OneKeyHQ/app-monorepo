@@ -10,10 +10,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { useAppUpdateInfo } from '../components/AppUpdate';
 import { isForceUpdateUiActive } from '../views/AppUpdate/hooks/forceUpdateSurfaces';
 
-export function isVersionCompatible(version: string | null | undefined) {
-  return !version || semver.gte(platformEnv.version ?? '0.0.0', version);
-}
-
 export const useVersionCompatible = () => {
   const intl = useIntl();
   const appUpdateInfo = useAppUpdateInfo();
@@ -40,11 +36,7 @@ export const useVersionCompatible = () => {
           id: ETranslations.update_update_now,
         }),
         onConfirm: () => {
-          appUpdateInfo.toUpdatePreviewPage(
-            false,
-            undefined,
-            () => !isForceUpdateUiActive(),
-          );
+          if (!isForceUpdateUiActive()) appUpdateInfo.toUpdatePreviewPage();
         },
         onCancelText: intl.formatMessage({
           id: ETranslations.global_cancel,
@@ -54,8 +46,25 @@ export const useVersionCompatible = () => {
     [appUpdateInfo, intl],
   );
 
-  return useMemo(
-    () => ({ showFallbackUpdateDialog }),
+  const isVersionCompatible = useCallback(
+    (version: string | null | undefined) => {
+      if (!version) {
+        return true;
+      }
+      if (semver.gte(platformEnv.version ?? '0.0.0', version)) {
+        return true;
+      }
+
+      setTimeout(() => {
+        showFallbackUpdateDialog(version);
+      }, 100);
+      return false;
+    },
     [showFallbackUpdateDialog],
+  );
+
+  return useMemo(
+    () => ({ isVersionCompatible, showFallbackUpdateDialog }),
+    [isVersionCompatible, showFallbackUpdateDialog],
   );
 };

@@ -22,7 +22,6 @@ import { EModalNotificationsRoutes } from '../routes/notifications';
 import extUtils from './extUtils';
 import notificationsUtils, {
   type INotificationPageNavigationEvent,
-  ackNotificationRead,
   getSupportConversationFromNotification,
   navigateToNotificationDetailByLocalParams,
   parseNotificationPayload,
@@ -321,50 +320,8 @@ describe('native notification navigation across isolated main/bg runtimes', () =
       try {
         await flushDrain();
         expect(process).toHaveBeenCalledTimes(1);
-        expect(process.mock.calls[0][0].payload?.screen).toBe(
+        expect(process.mock.calls[0][0].payload.screen).toBe(
           second === 'modern' ? ERootRoutes.WebView : ERootRoutes.Modal,
-        );
-      } finally {
-        unregister();
-      }
-    },
-  );
-
-  it.each([true, false])(
-    'keeps system browser taps across cold foreground startup (BG: %s)',
-    async (isBackground) => {
-      const main = await createNativeNavigationRuntime(false);
-      const origin = isBackground
-        ? await createNativeNavigationRuntime(true)
-        : main;
-      const browserUrl = 'https://onekey.so/news';
-      expect(
-        origin.utils.parseNotificationPayload(
-          ENotificationPushMessageMode.openInBrowser,
-          browserUrl,
-          jest.fn(),
-          undefined,
-          'browser-unread',
-        ),
-      ).toBe(true);
-      if (!isBackground) {
-        relayNativeNavigationWake(main, main);
-      }
-      const process = jest.fn<void, [INotificationPageNavigationEvent]>();
-      const unregister = main.utils.registerNotificationPageNavigationProcessor(
-        process,
-        isBackground
-          ? connectNativeNavigationConsumer(origin, main)
-          : undefined,
-      );
-      try {
-        await flushDrain();
-        expect(process).toHaveBeenCalledTimes(1);
-        expect(process).toHaveBeenCalledWith(
-          expect.objectContaining({
-            browserUrl,
-            readNotificationId: 'browser-unread',
-          }),
         );
       } finally {
         unregister();
@@ -384,9 +341,7 @@ describe('native notification navigation across isolated main/bg runtimes', () =
     try {
       await flushDrain();
       expect(process).toHaveBeenCalledTimes(1);
-      expect(process.mock.calls[0][0].payload?.screen).toBe(
-        ERootRoutes.WebView,
-      );
+      expect(process.mock.calls[0][0].payload.screen).toBe(ERootRoutes.WebView);
     } finally {
       unregister();
     }
@@ -426,7 +381,7 @@ describe('native notification navigation across isolated main/bg runtimes', () =
         finishFirst();
         await flushDrain();
         expect(
-          process.mock.calls.map(([event]) => event.payload?.screen),
+          process.mock.calls.map(([event]) => event.payload.screen),
         ).toEqual(
           [first, second].map((kind) =>
             kind === 'modern' ? ERootRoutes.WebView : ERootRoutes.Modal,
@@ -468,9 +423,9 @@ describe('native notification navigation across isolated main/bg runtimes', () =
       relayNativeNavigationWake(background, main);
       releaseResponse();
       await flushDrain();
-      expect(
-        process.mock.calls.map(([event]) => event.payload?.screen),
-      ).toEqual([ERootRoutes.Modal, ERootRoutes.WebView]);
+      expect(process.mock.calls.map(([event]) => event.payload.screen)).toEqual(
+        [ERootRoutes.Modal, ERootRoutes.WebView],
+      );
       expect(delayedConsume).toHaveBeenCalledTimes(2);
     } finally {
       releaseResponse();
@@ -510,6 +465,50 @@ describe('legacy notification clicks from native background', () => {
     platformEnv.isDesktop = originalIsDesktop;
     platformEnv.isWeb = originalIsWeb;
   });
+
+  it.each(['account lookup', 'tab transition'])(
+    'stops a notification when a force update appears during %s',
+    async (stage) => {
+      const dispatch = jest.fn();
+      const navigate = jest.fn();
+      const routes = [{ name: ERootRoutes.Main }, { name: ERootRoutes.Modal }];
+      appGlobals.$navigationRef = {
+        current: { dispatch, navigate, getRootState: () => ({ routes }) },
+      } as never;
+      let blocked = false;
+      const unregister = registerNotificationPageNavigationProcessor(
+        jest.fn(),
+        undefined,
+        undefined,
+        () => !blocked,
+      );
+      try {
+        const pending = navigateToNotificationDetailByLocalParams({
+          payload: {
+            screen: ERootRoutes.Main,
+            params: {
+              screen: ETabRoutes.Market,
+              networkId: 'selected-network',
+            },
+          },
+          localParams: {},
+          getEarnAccount: async () => {
+            blocked = stage === 'account lookup';
+            return null;
+          },
+        });
+        await Promise.resolve();
+        blocked = true;
+        await expect(pending).resolves.toBe(false);
+        expect(dispatch).toHaveBeenCalledTimes(
+          stage === 'account lookup' ? 0 : 1,
+        );
+        expect(navigate).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   it('logs the clicked notification mode and payload presence before routing', async () => {
     platformEnv.isNative = false;
@@ -708,36 +707,6 @@ describe('legacy notification clicks from native background', () => {
     },
   );
 
-  it('passes an unread foreground DApp click to the presentation callback', async () => {
-    platformEnv.isNativeBackgroundThread = false;
-    appGlobals.$navigationRef = {
-      current: { isReady: () => true, getState: () => undefined },
-    } as never;
-    const process = jest.fn();
-    const unregister = registerNotificationPageNavigationProcessor(
-      jest.fn(),
-      undefined,
-      { [EAppEventBusNames.ShowNotificationInDappPage]: process },
-    );
-    const url = 'https://onekey.so/r/R7EKUT';
-    try {
-      await notificationsUtils.navigateToNotificationDetail({
-        notificationId: 'referral',
-        isFromNotificationClick: true,
-        isForegroundDelivery: true,
-        message: undefined,
-        mode: ENotificationPushMessageMode.openInDapp,
-        payload: url,
-      });
-      expect(process).toHaveBeenCalledWith({
-        url,
-        readNotificationId: 'referral',
-      });
-    } finally {
-      unregister();
-    }
-  });
-
   it('keeps foreground legacy clicks on the explicit pushModal path', async () => {
     const pushModal = jest.fn();
     const dispatch = jest.fn();
@@ -877,11 +846,11 @@ describe('legacy notification clicks from native background', () => {
         current: { dispatch, getState: jest.fn(() => ({ routes: [] })) },
       } as never;
       platformEnv.isNativeBackgroundThread = false;
-      let processing: Promise<boolean> | undefined;
+      let processing:
+        | ReturnType<typeof navigateToNotificationDetailByLocalParams>
+        | undefined;
       const unregister = registerNotificationPageNavigationProcessor(
         ({ payload, navigationAction }) => {
-          if (!payload)
-            throw new OneKeyLocalError('Expected a page navigation payload');
           processing = navigateToNotificationDetailByLocalParams({
             payload,
             navigationAction,
@@ -908,11 +877,11 @@ describe('legacy notification clicks from native background', () => {
           payload: relayedEvent.payload,
         });
         expect(relayedEvent.navigationAction).toBe('push');
-        expect(relayedEvent.payload?.screen).toBe(ERootRoutes.Modal);
-        expect(relayedEvent.payload?.params.screen).toBe(expectedModal);
-        expect(relayedEvent.payload?.params.params.screen).toBe(expectedLeaf);
+        expect(relayedEvent.payload.screen).toBe(ERootRoutes.Modal);
+        expect(relayedEvent.payload.params.screen).toBe(expectedModal);
+        expect(relayedEvent.payload.params.params.screen).toBe(expectedLeaf);
         if (message) {
-          expect(relayedEvent.payload?.params.params.params).toEqual({
+          expect(relayedEvent.payload.params.params.params).toEqual({
             accountId: 'test-account',
             networkId: 'test-network',
             accountAddress: 'test-address',
@@ -923,7 +892,7 @@ describe('legacy notification clicks from native background', () => {
             allowClickAccountNameSwitch: true,
           });
         } else {
-          expect(relayedEvent.payload?.params.params.params).toEqual({});
+          expect(relayedEvent.payload.params.params.params).toEqual({});
         }
         expect(getEarnAccount).not.toHaveBeenCalled();
       } finally {
@@ -944,78 +913,6 @@ describe('foreground notification page intent', () => {
     appGlobals.$navigationRef = originalNavigationRef;
   });
 
-  it('acks a page notification only after the foreground actually navigates', async () => {
-    const originalProxy = appGlobals.$backgroundApiProxy;
-    const ack = jest
-      .fn<Promise<void>, [{ msgId: string }]>()
-      .mockResolvedValue(undefined);
-    appGlobals.$backgroundApiProxy = {
-      serviceNotification: { ackNotificationMessage: ack },
-    } as unknown as typeof originalProxy;
-    const navigate = jest.fn();
-    appGlobals.$navigationRef = {
-      current: { getRootState: jest.fn(), navigate },
-    } as unknown as typeof originalNavigationRef;
-    let canNavigate = true;
-    let resolveAccount: () => void = () => {};
-    const accountLookup = new Promise<null>((resolve) => {
-      resolveAccount = () => resolve(null);
-    });
-    let processing: Promise<void> | undefined;
-    const unregister = registerNotificationPageNavigationProcessor(
-      ({ payload, readNotificationId }) => {
-        if (!payload)
-          throw new OneKeyLocalError('Expected a page navigation payload');
-        processing = (async () => {
-          const didNavigate = await navigateToNotificationDetailByLocalParams({
-            payload,
-            localParams: {},
-            getEarnAccount: () => accountLookup,
-          });
-          if (didNavigate) ackNotificationRead(readNotificationId);
-        })();
-        return processing;
-      },
-      undefined,
-      undefined,
-      () => canNavigate,
-    );
-    const click = async () => {
-      await notificationsUtils.navigateToNotificationDetail({
-        notificationId: 'unread-page',
-        message: undefined,
-        mode: ENotificationPushMessageMode.page,
-        payload: JSON.stringify({
-          screen: ERootRoutes.Modal,
-          params: { networkId: 'evm--1' },
-        }),
-      });
-    };
-    try {
-      await click();
-      expect(ack).not.toHaveBeenCalled();
-      const event = mockAppEventBus.emit.mock.calls.at(-1)?.[1];
-      expect(event).toMatchObject({ readNotificationId: 'unread-page' });
-      foregroundPageListener?.(event);
-      expect(ack).not.toHaveBeenCalled();
-      canNavigate = false;
-      resolveAccount();
-      await processing;
-      expect(navigate).not.toHaveBeenCalled();
-      expect(ack).not.toHaveBeenCalled();
-
-      canNavigate = true;
-      foregroundPageListener?.(event);
-      await processing;
-      expect(navigate).toHaveBeenCalledTimes(1);
-      expect(ack).toHaveBeenCalledTimes(1);
-      expect(ack.mock.calls[0][0]).toMatchObject({ msgId: 'unread-page' });
-    } finally {
-      unregister();
-      appGlobals.$backgroundApiProxy = originalProxy;
-    }
-  });
-
   it('pulls a legacy intent after registration even when its wake was lost before the foreground listener existed', async () => {
     const event: INotificationPageNavigationEvent = {
       payload: {
@@ -1023,7 +920,6 @@ describe('foreground notification page intent', () => {
         params: { screen: EModalRoutes.NotificationsModal },
       },
       navigationAction: 'push',
-      isNativeBackgroundNavigation: true,
     };
     const process = jest.fn(async () => undefined);
     const consume = jest
@@ -1053,7 +949,6 @@ describe('foreground notification page intent', () => {
         params: { screen: EModalRoutes.NotificationsModal },
       },
       navigationAction: 'push',
-      isNativeBackgroundNavigation: true,
     };
     const process = jest.fn(async () => undefined);
     const consume = jest
@@ -1079,12 +974,10 @@ describe('foreground notification page intent', () => {
     const first: INotificationPageNavigationEvent = {
       payload: { screen: ERootRoutes.Modal, params: { screen: 'first' } },
       navigationAction: 'push',
-      isNativeBackgroundNavigation: true,
     };
     const second: INotificationPageNavigationEvent = {
       payload: { screen: ERootRoutes.Modal, params: { screen: 'second' } },
       navigationAction: 'push',
-      isNativeBackgroundNavigation: true,
     };
     let finishFirst: (() => void) | undefined;
     const firstDone = new Promise<void>((resolve) => {
@@ -1127,7 +1020,6 @@ describe('foreground notification page intent', () => {
         params: { screen: EModalRoutes.NotificationsModal },
       },
       navigationAction: 'push',
-      isNativeBackgroundNavigation: true,
     };
     let finishConsume:
       | ((value: INotificationPageNavigationEvent) => void)
@@ -1168,7 +1060,6 @@ describe('foreground notification page intent', () => {
         params: { screen: EModalRoutes.NotificationsModal },
       },
       navigationAction: 'push',
-      isNativeBackgroundNavigation: true,
     };
     const consume = jest
       .fn<Promise<INotificationPageNavigationEvent | undefined>, []>()
@@ -1512,7 +1403,6 @@ describe('foreground notification consume retries', () => {
       params: { screen: EModalRoutes.NotificationsModal },
     },
     navigationAction: 'push',
-    isNativeBackgroundNavigation: true,
   };
   const consumeError = new OneKeyLocalError('Temporary consume RPC failure');
 
@@ -2013,7 +1903,7 @@ describe('notification DApp URL rejection', () => {
         jest.fn(),
       ),
     ).toBe(true);
-    expect(mockAppEventBus.emit).toHaveBeenCalledWith('show-dapp', { url });
+    expect(mockAppEventBus.emit).toHaveBeenCalledWith('show-dapp', url);
     expect(mockLog).not.toHaveBeenCalled();
   });
 });
