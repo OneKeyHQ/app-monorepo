@@ -336,6 +336,7 @@ function isAndroidEntrySplitSafe(physicalPath, density, isAab, logicalPath) {
 function extractAndroidStaticAssetIndex({
   archivePath,
   aapt2DumpText = '',
+  stageAssetDir,
   execFileSyncImpl = execFileSync,
 }) {
   if (!fs.existsSync(archivePath) || !fs.statSync(archivePath).isFile()) {
@@ -356,7 +357,7 @@ function extractAndroidStaticAssetIndex({
   const exactByLogicalPath = new Map();
   const normalizedByLogicalPath = new Map();
 
-  for (const entryName of entries) {
+  const indexEntry = (entryName) => {
     let physicalPath = entryName;
     if (isAab) {
       physicalPath = entryName.startsWith('base/')
@@ -367,11 +368,6 @@ function extractAndroidStaticAssetIndex({
       physicalPath &&
       (physicalPath.startsWith('res/') || physicalPath.startsWith('assets/'))
     ) {
-      const bytes = execFileSyncImpl('unzip', ['-p', archivePath, entryName], {
-        maxBuffer: 256 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      const sha256 = sha256Buffer(bytes);
       const { density, logicalPath, normalizedLogicalPath } =
         classifyAndroidPhysicalEntry(physicalPath, aapt2Map.get(physicalPath));
       const splitSafe = isAndroidEntrySplitSafe(
@@ -380,6 +376,30 @@ function extractAndroidStaticAssetIndex({
         isAab,
         normalizedLogicalPath || logicalPath,
       );
+      // Official archives must carry the exact bytes for every reusable
+      // resource, including AAPT-renamed media with no logical path. Leave
+      // other entries out of both indexes so they ship in full when needed.
+      if (stageAssetDir) {
+        if (
+          !splitSafe ||
+          !/\.(?:png|jpe?g|gif|webp|svg|mp4|ttf|otf|woff2?)$/i.test(
+            physicalPath,
+          )
+        ) {
+          return;
+        }
+        assertSafeSourceHintPath(physicalPath, 'Android resource');
+      }
+      const bytes = execFileSyncImpl('unzip', ['-p', archivePath, entryName], {
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const sha256 = sha256Buffer(bytes);
+      if (stageAssetDir) {
+        const dest = resolveContainedPath(stageAssetDir, physicalPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, bytes, { flag: 'wx' });
+      }
       const record = {
         physicalPath,
         archiveEntry: entryName,
@@ -405,7 +425,8 @@ function extractAndroidStaticAssetIndex({
         normalizedByLogicalPath.get(normalizedLogicalPath).push(recordWithSha);
       }
     }
-  }
+  };
+  for (const entry of entries) indexEntry(entry);
 
   // Exact match wins; normalized (leading-underscore stripped Metro path) is used
   // ONLY when there is no exact match and the normalized match is unambiguous (length === 1).
