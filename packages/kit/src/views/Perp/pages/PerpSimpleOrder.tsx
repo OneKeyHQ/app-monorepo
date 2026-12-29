@@ -746,6 +746,7 @@ function SimpleOrderContent() {
                 setPerpsSettings((previous) => ({
                   ...previous,
                   mobileTradingMode: 'pro',
+                  mobileTradingModeSource: 'orderSettings',
                 }));
               }}
             >
@@ -966,7 +967,28 @@ function SimpleOrderContent() {
     if (!canSubmit || confirmDialogRef.current || directSubmitLock.current) {
       return;
     }
-    if (!getCurrentPerpsMarketDataFreshness().isReady) {
+    const { isReady } = getCurrentPerpsMarketDataFreshness();
+    // TradingGuardWrapper only renders this action for an enabled account.
+    // Count the intent once, before the direct and confirmation paths diverge.
+    defaultLogger.perp.common.perpTradeButtonClick({
+      tradingUiMode: 'simple',
+      side,
+      symbol: route.params.coin,
+      orderType,
+      priceMode: orderType === 'market' ? 'market' : 'manualLimit',
+      buttonState: 'readyToTrade',
+      isTradingEnabled: true,
+      validationState: isReady ? 'valid' : 'invalid',
+      localInvalidReason: isReady ? undefined : 'marketDataUnavailable',
+      leverage,
+      orderValue:
+        preview.value.isFinite() && preview.value.gt(0)
+          ? preview.value.toNumber()
+          : undefined,
+      hasTpsl: formData.hasTpsl,
+      reduceOnly: false,
+    });
+    if (!isReady) {
       Toast.error({
         title: intl.formatMessage({ id: ETranslations.perp_offline }),
         message: intl.formatMessage({ id: ETranslations.perps_offline_moblie }),

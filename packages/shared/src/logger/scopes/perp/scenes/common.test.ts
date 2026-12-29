@@ -1,3 +1,5 @@
+import { EPerpPageEnterSource } from '../type';
+
 import { CommonScene } from './common';
 
 describe('Perps resync diagnostics', () => {
@@ -37,4 +39,25 @@ describe('Perps resync diagnostics', () => {
       [expect.objectContaining({ type: 'local', level: 'warn' })],
     );
   });
+});
+
+it('sends the Perps page mode and its origin without unrelated settings', () => {
+  const scene = new CommonScene();
+  const emitLog = jest
+    .spyOn(scene, '_emitLog')
+    .mockImplementation(() => undefined);
+  const fields = {
+    source: EPerpPageEnterSource.TabBar,
+    walletType: 'hd',
+    tradingUiMode: 'simple',
+    tradingUiModeOrigin: 'upgradeDefault',
+    tradingUiModeSource: 'modeSelector',
+  } as const;
+  const params = { ...fields, skipOrderConfirm: true };
+  scene.perpPageView(params);
+  expect(emitLog).toHaveBeenCalledWith(
+    'perpPageView',
+    [{ ...fields, pageName: 'Perp' }],
+    expect.arrayContaining([expect.objectContaining({ type: 'server' })]),
+  );
 });

@@ -167,6 +167,10 @@ const pressHandlers = new WeakMap<HTMLElement, () => void>();
 const disabledPressHandlers = new WeakMap<HTMLElement, () => void>();
 const Box = ({
   children,
+  gap,
+  size,
+  iconSize,
+  iconProps,
   color,
   bg,
   testID,
@@ -179,6 +183,10 @@ const Box = ({
   accessibilityLabel,
   accessibilityElementsHidden,
 }: PropsWithChildren<{
+  gap?: string;
+  size?: string;
+  iconSize?: string;
+  iconProps?: { size?: string; scale?: number };
   color?: string;
   bg?: string;
   testID?: string;
@@ -197,6 +205,9 @@ const Box = ({
       disabled={disabled}
       data-testid={testID}
       data-justify={justifyContent}
+      data-size={size}
+      data-icon-size={iconSize ?? iconProps?.size}
+      data-icon-scale={iconProps?.scale}
       data-hover-opacity={hoverStyle?.opacity}
       data-press-opacity={pressStyle?.opacity}
       onClick={onPress}
@@ -217,6 +228,7 @@ const Box = ({
       aria-label={accessibilityLabel}
       data-color={color}
       data-bg={bg}
+      data-gap={gap}
       hidden={display === 'none' || accessibilityElementsHidden}
     >
       {children}
@@ -265,6 +277,7 @@ const mocks = {
   },
   '@onekeyhq/components': {
     HeaderIconButton: Box,
+    useInGlassHeader: jest.fn(() => false),
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
     switchTabAsync,
@@ -656,9 +669,6 @@ const mocks = {
       <div data-testid="book-summary">{summaryMode}</div>
     ),
   },
-  '../components/TokenSelector/PerpTokenSelectorRow': {
-    FavoriteButton: Empty,
-  },
   '../components/Simple/SimpleMarketChart': {
     SimpleMarketChart: renderChart,
   },
@@ -895,6 +905,31 @@ it('centers the visible token group only on iPad without reserving hidden quote 
     phone.getByTestId('perps-simple-market-token-selector').dataset.justify,
   ).toBeUndefined();
 });
+
+it.each([true, false])(
+  'matches the simple home header buttons in glass and preserves plain headers (glass=%s)',
+  (glass) => {
+    const useGlass = mocks['@onekeyhq/components'].useInGlassHeader;
+    useGlass.mockReturnValue(glass);
+    try {
+      const view = render(<PerpSimpleMarket />);
+      const header = within(view.getByRole('banner'));
+      const history = header.getByTestId('perps-simple-history');
+      const favorite = header.getByTestId('perp-already-favorite-icon-btn');
+      expect(history.parentElement).toBe(favorite.parentElement);
+      expect(history.parentElement?.dataset.gap).toBe(glass ? '$2.5' : '$5');
+      for (const button of [history, favorite]) {
+        expect(button.dataset.size).toBe(glass ? 'medium' : 'small');
+        expect(button.dataset.iconSize).toBe('$6');
+      }
+      expect(favorite.dataset.iconScale).toBe(
+        glass ? String(20 / 24) : undefined,
+      );
+    } finally {
+      useGlass.mockReturnValue(false);
+    }
+  },
+);
 
 it('opens trade history for the displayed market from the header even before the instrument switches', () => {
   const view = render(<PerpSimpleMarket />);

@@ -3,6 +3,8 @@ import type { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperli
 import type {
   IPerpsTradeAnalyticsContext,
   IPerpsTradingUiMode,
+  IPerpsTradingUiModeOrigin,
+  IPerpsTradingUiModeSwitchSource,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 import type { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
@@ -70,7 +72,16 @@ export type TPerpTradePriceMode =
   | 'bboCounterparty'
   | 'bboQueue';
 
+export interface IPerpTradingModeAnalytics {
+  tradingUiMode: IPerpsTradingUiMode;
+  tradingUiModeOrigin: IPerpsTradingUiModeOrigin | 'saved' | 'platformDefault';
+  tradingUiModeSource:
+    | IPerpTradingModeAnalytics['tradingUiModeOrigin']
+    | IPerpsTradingUiModeSwitchSource;
+}
+
 export interface IPerpTradeButtonClickParams {
+  tradingUiMode: IPerpsTradingUiMode;
   side: 'long' | 'short';
   isTradingEnabled: boolean;
   buttonState: TPerpTradeButtonState;
@@ -89,7 +100,8 @@ export interface IPerpTradeButtonClickParams {
 export interface IPerpTradingModeSwitchParams {
   fromMode: IPerpsTradingUiMode;
   toMode: IPerpsTradingUiMode;
-  source: 'modeSelector' | 'orderSettings' | 'twapOrders' | 'spotEntry';
+  source: IPerpsTradingUiModeSwitchSource;
+  selectorId?: string;
 }
 
 export type TPerpAccountSnapshotStatus = 'ready' | 'notCreated' | 'unsupported';

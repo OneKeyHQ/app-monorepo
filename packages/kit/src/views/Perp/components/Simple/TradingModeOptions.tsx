@@ -17,7 +17,9 @@ const TRADING_MODES = ['simple', 'pro'] as const;
 
 export function TradingModeOptions({
   onSelect,
+  selectorId,
 }: {
+  selectorId: string;
   onSelect: (mode: 'simple' | 'pro') => void;
 }) {
   const intl = useIntl();
@@ -79,6 +81,11 @@ export function TradingModeOptions({
               onPress={() => {
                 if (submitting || closing.current) return;
                 setSelectedMode(mode);
+                defaultLogger.perp.common.perpTradingModeOptionClick({
+                  selectorId,
+                  tradingUiMode: settings.mobileTradingMode ?? 'pro',
+                  selectedMode: mode,
+                });
                 defaultLogger.ui.button.click({
                   trackId: `perps-mode-dialog-${mode}`,
                 });

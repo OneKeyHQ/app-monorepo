@@ -3,14 +3,15 @@ import type { ReactNode } from 'react';
 
 import { useIsFocused, useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
+import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import {
   Page,
   SizableText,
-  Stack,
   YStack,
   useInModalDialog,
   useMedia,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector/AccountSelectorProvider';
@@ -21,7 +22,10 @@ import { TronRewardCenterContent } from '@onekeyhq/kit/src/views/RewardCenter/pa
 import { useSettingsPageStyle } from '@onekeyhq/kit/src/views/Setting/pages/Tab/useSettingsPageStyle';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IModalRewardCenterParamList } from '@onekeyhq/shared/src/routes';
+import type {
+  IModalRewardCenterParamList,
+  ISubsidyBenefit,
+} from '@onekeyhq/shared/src/routes';
 import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
@@ -39,7 +43,8 @@ import {
   DesktopGuestGuideButton,
   DesktopGuestLayout,
   GuestSignInCard,
-  SignInButton,
+  GuestSignInFooter,
+  TronGuestDetails,
 } from './SubsidyGuest';
 import {
   SubsidyRecentRecords,
@@ -123,6 +128,14 @@ function SubsidyCenter() {
     activeAccount: { account, network, wallet },
   } = useActiveAccount({ num: 0 });
   const dialog = useInModalDialog();
+  // The dialog already clears the home indicator, including its native
+  // fallback when a modal reports zero. Only reduce the extra footer padding.
+  const { bottom } = useSafeAreaInsets();
+  const bottomInset =
+    bottom ||
+    (subsidyDialogProps.useInitialSafeAreaBottomInsetFallback
+      ? initialWindowMetrics?.insets.bottom
+      : 0);
   // A claim or redemption adds a record and can change the totals: the
   // summary, the recent records and an open record list of the member it was
   // issued to reload. The request can outlive this page and the session, so
@@ -156,25 +169,35 @@ function SubsidyCenter() {
   const isSelected = (panel: ISubsidyPanel) =>
     wide && signedIn ? activePanel === panel : undefined;
 
-  const showMultichainDetails = () => {
+  const handleBenefitPress = (benefit: ISubsidyBenefit) => {
+    const isTron = benefit === 'tron';
+    if (isTron && signedIn) {
+      openTron();
+      return;
+    }
     if (wide) {
-      setPanel('multichain');
+      setPanel(benefit);
       return;
     }
     const detailsDialog = dialog.show({
-      title: multichainTitle,
+      title: isTron
+        ? intl.formatMessage({ id: ETranslations.subsidy_tron_energy__title })
+        : multichainTitle,
       ...subsidyDialogProps,
-      onConfirmText: signedIn
-        ? intl.formatMessage({ id: ETranslations.global_got_it })
-        : intl.formatMessage({ id: ETranslations.sign_in_to_onekey_id__title }),
+      footerProps: bottomInset ? { pb: '$2' } : undefined,
+      onConfirmText: intl.formatMessage({
+        id: signedIn
+          ? ETranslations.global_got_it
+          : ETranslations.sign_in_to_onekey_id__title,
+      }),
       onConfirm: async ({ preventClose }) => {
         if (!signedIn) {
           preventClose();
           await detailsDialog.close();
-          await showLogin();
+          await showLogin(isTron ? openTron : undefined);
         }
       },
-      renderContent: multichainDetails,
+      renderContent: isTron ? <TronGuestDetails /> : multichainDetails,
     });
   };
   const multichainCard = (
@@ -182,7 +205,7 @@ function SubsidyCenter() {
       wide={wide}
       signedIn={signedIn}
       selected={isSelected('multichain')}
-      onPress={desktopGuest ? () => showLogin() : showMultichainDetails}
+      onPress={() => handleBenefitPress('multichain')}
     />
   );
 
@@ -193,6 +216,9 @@ function SubsidyCenter() {
     exhausted = false,
     claimDetails: rewardClaimDetails,
   }: Partial<ITronRewardCardState> = {}) => {
+    if (desktopGuest) {
+      return <DesktopGuestLayout onSignedIn={setPanel} />;
+    }
     // An entry that fixes the account (transaction confirmation) hides the
     // selector, so the claim view names the account in plain text instead.
     const claimDetails = rewardClaimDetails && {
@@ -212,23 +238,9 @@ function SubsidyCenter() {
         claimed={claimed}
         validUntil={validUntil}
         exhausted={exhausted}
-        onPress={async () => {
-          if (!signedIn) {
-            await showLogin(openTron);
-            return;
-          }
-          openTron();
-        }}
+        onPress={() => handleBenefitPress('tron')}
       />
     );
-    if (desktopGuest) {
-      return (
-        <DesktopGuestLayout
-          tronCard={tronCard}
-          multichainCard={multichainCard}
-        />
-      );
-    }
     if (wide) {
       let detail: ReactNode;
       let detailTitle: string | undefined;
@@ -362,13 +374,7 @@ function SubsidyCenter() {
           />
         )}
       </Page.Body>
-      {desktopGuest ? (
-        <Page.Footer>
-          <Stack px="$5" pt="$2" pb="$5">
-            <SignInButton onSignIn={showLogin} />
-          </Stack>
-        </Page.Footer>
-      ) : null}
+      {desktopGuest ? <GuestSignInFooter onSignIn={showLogin} /> : null}
     </Page>
   );
 }
