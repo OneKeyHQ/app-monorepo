@@ -29,11 +29,35 @@ describe('getPerpsOrderPanelActivationReview', () => {
     szDecimals: 5,
     twapTriggerReferencePriceBN: new BigNumber(50_000),
     computedSizeForSide: new BigNumber('0.002'),
+    orderValue: new BigNumber(100),
     midPriceBN: new BigNumber(50_000),
   };
 
+  it.each([0, Number.NaN, Number.POSITIVE_INFINITY])(
+    'uses the first valid quote when the press had no order value (%s)',
+    (value) => {
+      const unavailable = {
+        ...before,
+        formData: {
+          ...before.formData,
+          orderMode: 'standard' as const,
+          type: 'limit' as const,
+        },
+        orderValue: new BigNumber(value),
+      };
+      const ready = {
+        ...unavailable,
+        computedSizeForSide: new BigNumber('0.001'),
+        orderValue: new BigNumber(100),
+      };
+      expect(
+        getPerpsOrderPanelActivationReview(unavailable, ready, false),
+      ).toEqual({});
+    },
+  );
+
   it.each(['0.004', '0.00099'])(
-    'keeps the pressed quantity for a fresh capacity check instead of %s',
+    'keeps the pressed quantity when the slider recalculates to %s',
     (size) => {
       const after = {
         ...before,
@@ -99,21 +123,26 @@ describe('getPerpsOrderPanelActivationReview', () => {
     );
   });
 
-  it('stops a capacity drop before the form is cleared and accepts the exact cap', () => {
-    expect(
-      getPerpsOrderPanelActivationReview(
-        before,
-        { ...before, maxPositionSize: 0.001_99 },
-        false,
-      ),
-    ).toEqual({ blocked: true });
-    expect(
-      getPerpsOrderPanelActivationReview(
-        before,
-        { ...before, maxPositionSize: 0.002 },
-        false,
-      ),
-    ).toEqual({ reviewedSize: '0.002' });
+  it('keeps the activation capacity check for TWAP', () => {
+    const order = {
+      ...before,
+      formData: { ...before.formData, orderMode: 'twap' as const },
+    };
+    const after = { ...order, maxPositionSize: 0.001_99 };
+    expect(getPerpsOrderPanelActivationReview(order, after, false)).toEqual({
+      blocked: true,
+    });
+  });
+
+  it('keeps the pressed quantity when the recalculated maximum falls below it', () => {
+    const after = {
+      ...before,
+      maxPositionSize: 0.001_99,
+      computedSizeForSide: new BigNumber('0.00099'),
+    };
+    expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+      reviewedSize: '0.002',
+    });
   });
 
   it('still checks edits and known trigger direction before a size is available', () => {
