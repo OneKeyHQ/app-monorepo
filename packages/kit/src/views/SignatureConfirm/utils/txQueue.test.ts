@@ -1,8 +1,14 @@
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 
 import { LinkedDeck } from '../../../hooks/useLinkedList';
 
-import { showNextQueuedTx } from './txQueue';
+import {
+  getQueuedTxTransferPayload,
+  refreshExpiringTx,
+  showCurrentQueuedTx,
+  showNextQueuedTx,
+} from './txQueue';
 
 import type { IHasId } from '../../../hooks/useLinkedList';
 
@@ -16,6 +22,14 @@ const mockRefreshExpiringUnsignedTx = jest.fn<
   [IRefreshParams]
 >();
 
+const mockStepFailed = jest.fn<void, [unknown]>();
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    approval: {
+      revoke: { stepFailed: (params: unknown) => mockStepFailed(params) },
+    },
+  },
+}));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -68,6 +82,7 @@ function setup(txs: (IUnsignedTxPro & IHasId)[]) {
 }
 
 beforeEach(() => {
+  mockStepFailed.mockReset();
   mockRefreshExpiringUnsignedTx.mockReset();
   mockRefreshExpiringUnsignedTx.mockImplementation(
     async ({ unsignedTx }) => unsignedTx,
@@ -178,5 +193,150 @@ describe('showNextQueuedTx', () => {
     expect(unsignedTxQueue.size).toBe(0);
     expect(page).toEqual([]);
     expect(mockRefreshExpiringUnsignedTx).not.toHaveBeenCalled();
+  });
+});
+
+describe('refreshExpiringTx', () => {
+  it('is the tx as the network built it again', async () => {
+    const queued = tx('tx-1');
+    const rebuilt = rebuiltFrom(queued);
+    mockRefreshExpiringUnsignedTx.mockResolvedValue(rebuilt);
+
+    await expect(refreshExpiringTx(queued)).resolves.toBe(rebuilt);
+    expect(mockStepFailed).not.toHaveBeenCalled();
+  });
+
+  it('is the tx as it was built when it cannot be refreshed, and keeps what failed', async () => {
+    const error = new Error('network');
+    mockRefreshExpiringUnsignedTx.mockRejectedValue(error);
+    const queued = tx('tx-1');
+
+    await expect(refreshExpiringTx(queued)).resolves.toBe(queued);
+    expect(mockStepFailed).toHaveBeenCalledWith({
+      step: 'refreshTx',
+      networkId: TRON,
+      error,
+    });
+  });
+
+  it('asks nothing for a tx without an account or a network', async () => {
+    const queued = { uuid: 'tx-1' } as unknown as IUnsignedTxPro;
+
+    await expect(refreshExpiringTx(queued)).resolves.toBe(queued);
+    expect(mockRefreshExpiringUnsignedTx).not.toHaveBeenCalled();
+  });
+});
+
+// The arrows of the queue move to a request without leaving one.
+describe('showCurrentQueuedTx', () => {
+  it('shows the request the arrows moved to as it was built again, and keeps the whole queue', async () => {
+    const first = tx('tx-1');
+    const second = tx('tx-2');
+    const { params, page, unsignedTxQueue } = setup([first, second]);
+    mockRefreshExpiringUnsignedTx.mockImplementation(async ({ unsignedTx }) =>
+      rebuiltFrom(unsignedTx),
+    );
+
+    unsignedTxQueue.next();
+    await showCurrentQueuedTx(params);
+    unsignedTxQueue.prev();
+    await showCurrentQueuedTx(params);
+
+    // The button is held back each time before the request changes, and a
+    // request that is come back to is refreshed again.
+    expect(page).toEqual([
+      'decodedTxsInit:false',
+      [rebuiltFrom(second)],
+      'decodedTxsInit:false',
+      [rebuiltFrom(first)],
+    ]);
+    expect(unsignedTxQueue.size).toBe(2);
+  });
+
+  it('shows only the request the queue stands at when the arrows are pressed twice', async () => {
+    const pending = new Map<string, (value: IUnsignedTxPro) => void>();
+    mockRefreshExpiringUnsignedTx.mockImplementation(
+      ({ unsignedTx }) =>
+        new Promise((resolve) => {
+          pending.set(unsignedTx.uuid ?? '', resolve);
+        }),
+    );
+    const second = tx('tx-2');
+    const third = tx('tx-3');
+    const { params, updateUnsignedTxs, unsignedTxQueue } = setup([
+      tx('tx-1'),
+      second,
+      third,
+    ]);
+
+    unsignedTxQueue.next();
+    const showingSecond = showCurrentQueuedTx(params);
+    unsignedTxQueue.next();
+    const showingThird = showCurrentQueuedTx(params);
+    pending.get('tx-2')?.(rebuiltFrom(second));
+    pending.get('tx-3')?.(rebuiltFrom(third));
+    await Promise.all([showingSecond, showingThird]);
+
+    expect(updateUnsignedTxs.mock.calls).toEqual([[[rebuiltFrom(third)]]]);
+  });
+});
+
+describe('getQueuedTxTransferPayload', () => {
+  // What a revoke is opened with: the answer of the claim, and whatever
+  // else the page was handed.
+  const claimed = {
+    isTronResourceAutoClaimed: true,
+    txOriginalFee: { totalNative: '13.5', totalFiat: '4.2' },
+    memo: 'kept',
+  } as unknown as ITransferPayload;
+  const payloadFor = (
+    currentTxUuid: string | undefined,
+    transferPayload: ITransferPayload = claimed,
+    isQueueMode = true,
+  ) =>
+    getQueuedTxTransferPayload({
+      transferPayload,
+      isQueueMode,
+      firstTxUuid: 'tx-1',
+      currentTxUuid,
+    });
+
+  it('keeps what the claim saved for the request it was made for', () => {
+    expect(payloadFor('tx-1')).toBe(claimed);
+  });
+
+  it('shows a later request of the queue without it, and with the rest', () => {
+    expect(payloadFor('tx-2')).toEqual({
+      isTronResourceAutoClaimed: undefined,
+      txOriginalFee: undefined,
+      memo: 'kept',
+    });
+    // Back at the first request it is shown again.
+    expect(payloadFor('tx-1')).toBe(claimed);
+  });
+
+  it('leaves a payload without a claim, and a page without a queue, as they are', () => {
+    const offered = {
+      tronResourceLoginTxUuid: 'tx-1',
+    } as unknown as ITransferPayload;
+    expect(payloadFor('tx-2', offered)).toBe(offered);
+    expect(
+      getQueuedTxTransferPayload({
+        transferPayload: undefined,
+        isQueueMode: true,
+        firstTxUuid: 'tx-1',
+        currentTxUuid: 'tx-2',
+      }),
+    ).toBeUndefined();
+    // A single request may be built again under another uuid.
+    expect(payloadFor('tx-1-rebuilt', claimed, false)).toBe(claimed);
+    expect(
+      getQueuedTxTransferPayload({
+        transferPayload: claimed,
+        isQueueMode: undefined,
+        firstTxUuid: 'tx-1',
+        currentTxUuid: 'tx-1-rebuilt',
+      }),
+    ).toBe(claimed);
   });
 });

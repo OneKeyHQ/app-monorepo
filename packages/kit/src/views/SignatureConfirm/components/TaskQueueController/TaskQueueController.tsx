@@ -12,13 +12,16 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { showCurrentQueuedTx } from '../../utils/txQueue';
+
 type IProps<T> = {
   taskQueue: LinkedDeck<T & IHasId> | undefined;
 };
 function TaskQueueController<T>(props: IProps<T>) {
   const { taskQueue } = props;
   const intl = useIntl();
-  const { updateUnsignedTxs } = useSignatureConfirmActions().current;
+  const { updateUnsignedTxs, updateDecodedTxsInit } =
+    useSignatureConfirmActions().current;
 
   const [sendTxStatus] = useSendTxStatusAtom();
 
@@ -34,11 +37,17 @@ function TaskQueueController<T>(props: IProps<T>) {
         taskQueue.next();
       }
 
-      if (taskQueue.current) {
-        updateUnsignedTxs([taskQueue.current as unknown as IUnsignedTxPro]);
-      }
+      // As when a request is left: the one the queue stands at now is
+      // refreshed before it is shown, and the button waits for it.
+      void showCurrentQueuedTx({
+        unsignedTxQueue: taskQueue as unknown as LinkedDeck<
+          IUnsignedTxPro & IHasId
+        >,
+        updateDecodedTxsInit,
+        updateUnsignedTxs,
+      });
     },
-    [taskQueue, updateUnsignedTxs],
+    [taskQueue, updateDecodedTxsInit, updateUnsignedTxs],
   );
 
   if (!taskQueue) {

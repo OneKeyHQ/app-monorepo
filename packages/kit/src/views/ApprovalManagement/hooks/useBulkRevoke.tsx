@@ -45,6 +45,7 @@ import {
 } from '../../../hooks/useSignatureConfirm';
 import { usePrimeAvailable } from '../../Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../Prime/hooks/usePrimeFeatureAccess';
+import { refreshExpiringTx } from '../../SignatureConfirm/utils/txQueue';
 import { getRevokeConfirmTransferPayload } from '../utils/revokeConfirmUtils';
 
 import type { IHasId } from '../../../hooks/useLinkedList';
@@ -140,9 +141,17 @@ function useBulkRevoke() {
       // The revoke button keeps its loading state until the page opens.
       setIsBuildingRevokeTxs(true);
       let transferPayload: ITransferPayload | undefined;
+      // The txs were built when the choice of how to revoke was offered. The
+      // one the page opens with is refreshed first, as the ones after it are
+      // at their turn.
+      let txs = unsignedTxs;
       try {
+        txs = [
+          await refreshExpiringTx(unsignedTxs[0]),
+          ...unsignedTxs.slice(1),
+        ];
         transferPayload = await getRevokeConfirmTransferPayload({
-          unsignedTxs,
+          unsignedTxs: txs,
         });
       } finally {
         isOpeningOneByOneRevokeRef.current = false;
@@ -154,13 +163,13 @@ function useBulkRevoke() {
         return;
       }
       const confirmParams = {
-        accountId: unsignedTxs[0].accountId as string,
-        networkId: unsignedTxs[0].networkId as string,
-        unsignedTxs: [unsignedTxs[0]],
-        isQueueMode: unsignedTxs.length > 1,
+        accountId: txs[0].accountId as string,
+        networkId: txs[0].networkId as string,
+        unsignedTxs: [txs[0]],
+        isQueueMode: txs.length > 1,
         unsignedTxQueue:
-          unsignedTxs.length > 1
-            ? new LinkedDeck<IUnsignedTxPro & IHasId>(unsignedTxs)
+          txs.length > 1
+            ? new LinkedDeck<IUnsignedTxPro & IHasId>(txs)
             : undefined,
         ...(transferPayload ? { transferPayload } : {}),
       };

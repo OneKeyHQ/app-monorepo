@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -15,6 +15,16 @@ import type { IHasId, LinkedDeck } from '../../../hooks/useLinkedList';
 const mockPush = jest.fn<void, unknown[]>();
 const mockPushOwnConfirmSheet = jest.fn<void, unknown[]>();
 const mockPreActionsBeforeConfirm = jest.fn<Promise<unknown>, unknown[]>();
+type IRefreshTxParams = {
+  accountId: string;
+  networkId: string;
+  unsignedTx: IUnsignedTxPro;
+};
+const mockRefreshExpiringUnsignedTx = jest.fn<
+  Promise<IUnsignedTxPro>,
+  [IRefreshTxParams]
+>();
+const mockStepFailed = jest.fn<void, [unknown]>();
 type IPrepareTxParams = {
   accountId: string;
   networkId: string;
@@ -50,7 +60,11 @@ jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
   }),
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: {},
+  defaultLogger: {
+    approval: {
+      revoke: { stepFailed: (params: unknown) => mockStepFailed(params) },
+    },
+  },
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -66,6 +80,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceSend: {
       prepareSendConfirmUnsignedTx: (params: IPrepareTxParams) =>
         mockPrepareSendConfirmUnsignedTx(params),
+      refreshExpiringUnsignedTx: (params: IRefreshTxParams) =>
+        mockRefreshExpiringUnsignedTx(params),
     },
   },
 }));
@@ -112,12 +128,21 @@ function confirmParams() {
   return sheet.params.params;
 }
 
+// The first tx is refreshed before the claim is asked for.
+const claimAskedFor = () =>
+  waitFor(() => expect(mockPreActionsBeforeConfirm).toHaveBeenCalled());
+
 beforeEach(() => {
   mockPush.mockReset();
   mockPushOwnConfirmSheet.mockReset();
   mockPreActionsBeforeConfirm.mockReset();
   mockPreActionsBeforeConfirm.mockResolvedValue(undefined);
   mockPrepareSendConfirmUnsignedTx.mockReset();
+  // As most networks answer: the tx as it is.
+  mockRefreshExpiringUnsignedTx
+    .mockReset()
+    .mockImplementation(async ({ unsignedTx }) => unsignedTx);
+  mockStepFailed.mockReset();
   mockIsConfirmSheetEnabled = false;
 });
 
@@ -240,6 +265,61 @@ describe('useBulkRevoke: revoking one by one', () => {
     );
   });
 
+  // The txs were built when the choice of how to revoke was offered, and that
+  // dialog can stay open past what a TRON tx lives.
+  it('opens with the first tx built again, claims for that one, and queues it', async () => {
+    const first = tx('tx-1', TRON_ACCOUNT, TRON);
+    const second = tx('tx-2', TRON_ACCOUNT, TRON);
+    const rebuilt = {
+      ...first,
+      encodedTx: { txID: 'fresh' },
+    } as unknown as IUnsignedTxPro & IHasId;
+    mockRefreshExpiringUnsignedTx.mockResolvedValue(rebuilt);
+    mockPreActionsBeforeConfirm.mockResolvedValue({
+      isTronResourceAutoClaimed: true,
+    });
+    const { result } = renderHook(() => useBulkRevoke());
+
+    await act(async () => {
+      await result.current.navigationToOneByOneRevoke({
+        unsignedTxs: [first, second],
+      });
+    });
+
+    // Only the tx the page opens with: the next ones are refreshed at their
+    // turn.
+    expect(mockRefreshExpiringUnsignedTx.mock.calls).toEqual([
+      [{ accountId: TRON_ACCOUNT, networkId: TRON, unsignedTx: first }],
+    ]);
+    expect(mockPreActionsBeforeConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ unsignedTxs: [rebuilt] }),
+    );
+    const params = confirmParams() as {
+      unsignedTxs: IUnsignedTxPro[];
+      unsignedTxQueue: LinkedDeck<IUnsignedTxPro & IHasId>;
+    };
+    expect(params.unsignedTxs).toEqual([rebuilt]);
+    expect(params.unsignedTxQueue.toArray()).toEqual([rebuilt, second]);
+  });
+
+  it('opens with the first tx as it was built when it cannot be refreshed', async () => {
+    const error = new OneKeyLocalError('network');
+    mockRefreshExpiringUnsignedTx.mockRejectedValue(error);
+    const first = tx('tx-1', TRON_ACCOUNT, TRON);
+    const { result } = renderHook(() => useBulkRevoke());
+
+    await act(async () => {
+      await result.current.navigationToOneByOneRevoke({ unsignedTxs: [first] });
+    });
+
+    expect(confirmParams()).toMatchObject({ unsignedTxs: [first] });
+    expect(mockStepFailed).toHaveBeenCalledWith({
+      step: 'refreshTx',
+      networkId: TRON,
+      error,
+    });
+  });
+
   it('opens a queue across networks without the step of the first network', async () => {
     const { result } = renderHook(() => useBulkRevoke());
 
@@ -275,6 +355,7 @@ describe('useBulkRevoke: revoking one by one', () => {
     expect(result.current.isBuildingRevokeTxs).toBe(true);
     expect(mockPush).not.toHaveBeenCalled();
 
+    await claimAskedFor();
     await act(async () => {
       finishClaim(undefined);
       await opening;
@@ -294,13 +375,17 @@ describe('useBulkRevoke: revoking one by one', () => {
     const { result } = renderHook(() => useBulkRevoke());
     const unsignedTxs = [tx('tx-1', TRON_ACCOUNT, TRON)];
 
+    let taps: Promise<void>[] = [];
+    act(() => {
+      taps = [
+        result.current.navigationToOneByOneRevoke({ unsignedTxs }),
+        result.current.navigationToOneByOneRevoke({ unsignedTxs }),
+      ];
+    });
+    await claimAskedFor();
     await act(async () => {
-      const first = result.current.navigationToOneByOneRevoke({ unsignedTxs });
-      const second = result.current.navigationToOneByOneRevoke({
-        unsignedTxs,
-      });
       finishClaim(undefined);
-      await Promise.all([first, second]);
+      await Promise.all(taps);
     });
 
     expect(mockPreActionsBeforeConfirm).toHaveBeenCalledTimes(1);
@@ -323,6 +408,7 @@ describe('useBulkRevoke: revoking one by one', () => {
         unsignedTxs: [tx('tx-1', TRON_ACCOUNT, TRON)],
       });
     });
+    await claimAskedFor();
     unmount();
     await act(async () => {
       finishClaim({ isTronResourceAutoClaimed: true });

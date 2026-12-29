@@ -1,52 +1,99 @@
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
 import type { IHasId, LinkedDeck } from '../../../hooks/useLinkedList';
 
-// Leaves the request the page shows and brings the next one of the queue.
-//
-// The queued requests were built together before the first one was shown, and
-// a network may refuse a tx that was built too long ago (TRON, ten minutes).
-// The next request is refreshed before it is shown; most networks return it
-// as it is.
-export async function showNextQueuedTx({
-  unsignedTxQueue,
-  updateDecodedTxsInit,
-  updateUnsignedTxs,
-}: {
+// A network may refuse a tx that was built too long ago (TRON, ten minutes),
+// and requests that are signed one after another are built together, ahead of
+// time. So a request is refreshed right before it is shown or signed, under
+// the same uuid; most networks return it as it is. One that can't be
+// refreshed goes on as it was built: the node has the last word.
+export async function refreshExpiringTx<T extends IUnsignedTxPro>(
+  unsignedTx: T,
+): Promise<T> {
+  const { accountId, networkId } = unsignedTx;
+  if (!accountId || !networkId) {
+    return unsignedTx;
+  }
+  try {
+    return (await backgroundApiProxy.serviceSend.refreshExpiringUnsignedTx({
+      accountId,
+      networkId,
+      unsignedTx,
+    })) as T;
+  } catch (error) {
+    defaultLogger.approval.revoke.stepFailed({
+      step: 'refreshTx',
+      networkId,
+      error,
+    });
+    return unsignedTx;
+  }
+}
+
+type IShowQueuedTxParams = {
   unsignedTxQueue: LinkedDeck<IUnsignedTxPro & IHasId>;
   updateDecodedTxsInit: (init: boolean) => void;
   updateUnsignedTxs: (unsignedTxs: IUnsignedTxPro[]) => void;
-}) {
-  unsignedTxQueue.removeCurrent();
-  const nextTx = unsignedTxQueue.current;
-  if (!nextTx) {
+};
+
+// Shows the request the queue stands at now, refreshed, whichever way the
+// queue got there.
+export async function showCurrentQueuedTx({
+  unsignedTxQueue,
+  updateDecodedTxsInit,
+  updateUnsignedTxs,
+}: IShowQueuedTxParams) {
+  const queuedTx = unsignedTxQueue.current;
+  if (!queuedTx) {
     return;
   }
-  // The next request is unread from the same render, so the button can't send it before it is read.
+  // The request is unread from the same render, so the button can't send it before it is read.
   updateDecodedTxsInit(false);
 
-  let txToShow: IUnsignedTxPro = nextTx;
-  const { accountId, networkId } = nextTx;
-  if (accountId && networkId) {
-    try {
-      txToShow = await backgroundApiProxy.serviceSend.refreshExpiringUnsignedTx(
-        {
-          accountId,
-          networkId,
-          unsignedTx: nextTx,
-        },
-      );
-    } catch {
-      // The tx as built before is shown; the node has the last word.
-    }
-  }
+  const txToShow = await refreshExpiringTx<IUnsignedTxPro>(queuedTx);
 
-  // Skipped while it was refreshed: the call that skipped it shows what is
-  // current now.
-  if (unsignedTxQueue.current?.uuid !== nextTx.uuid) {
+  // Left while it was refreshed: the call that left it shows what is current
+  // now.
+  if (unsignedTxQueue.current?.uuid !== queuedTx.uuid) {
     return;
   }
   updateUnsignedTxs([txToShow]);
+}
+
+// Leaves the request the page shows and brings the next one of the queue.
+export async function showNextQueuedTx(params: IShowQueuedTxParams) {
+  params.unsignedTxQueue.removeCurrent();
+  await showCurrentQueuedTx(params);
+}
+
+// What the page was handed for the request it opened with, as it holds for
+// the request it shows now. Free energy was claimed for the first request of
+// a queue: what that saved is not shown next to the fee of a later one.
+export function getQueuedTxTransferPayload({
+  transferPayload,
+  isQueueMode,
+  firstTxUuid,
+  currentTxUuid,
+}: {
+  transferPayload: ITransferPayload | undefined;
+  isQueueMode: boolean | undefined;
+  firstTxUuid: string | undefined;
+  currentTxUuid: string | undefined;
+}) {
+  if (
+    !isQueueMode ||
+    !transferPayload?.isTronResourceAutoClaimed ||
+    firstTxUuid === currentTxUuid
+  ) {
+    return transferPayload;
+  }
+  return {
+    ...transferPayload,
+    isTronResourceAutoClaimed: undefined,
+    txOriginalFee: undefined,
+  };
 }

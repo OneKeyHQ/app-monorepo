@@ -2,6 +2,7 @@ import { isEmpty } from 'lodash';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
@@ -38,8 +39,13 @@ export async function getRevokeConfirmTransferPayload({
         unsignedTxs: [firstTx],
       });
     return isEmpty(result) ? undefined : (result as ITransferPayload);
-  } catch {
+  } catch (error) {
     // The revoke goes on without the step, as a send does.
+    defaultLogger.approval.revoke.stepFailed({
+      step: 'preConfirm',
+      networkId,
+      error,
+    });
     return undefined;
   }
 }
