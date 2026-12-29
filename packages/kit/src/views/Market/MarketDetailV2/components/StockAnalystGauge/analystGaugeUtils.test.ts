@@ -1,6 +1,10 @@
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
 import {
+  STOCK_ANALYST_GAUGE_ZONE_LABEL_IDS,
   describeStockAnalystGaugeArc,
   getStockAnalystGaugeAngle,
+  getStockAnalystGaugeReading,
   getStockAnalystGaugeScore,
   getStockAnalystGaugeZoneIndex,
   hasStockAnalystRatingsData,
@@ -29,7 +33,7 @@ describe('analystGaugeUtils', () => {
     expect(parseStockAnalystRatingCounts().total).toBe(0);
   });
 
-  it('scores the dial from the five rating buckets', () => {
+  it('scores the mean rating with Buy as the top of the scale', () => {
     const counts = parseStockAnalystRatingCounts({
       analystRatingsStrongBuy: '1',
       analystRatingsBuy: '1',
@@ -38,14 +42,26 @@ describe('analystGaugeUtils', () => {
       analystRatingsStrongSell: '1',
     });
     // Evenly spread ratings average out to the middle of the dial.
-    expect(getStockAnalystGaugeScore({ counts })).toBe(2);
+    expect(getStockAnalystGaugeScore({ counts })).toBe(1);
+    // A plain Buy already reaches the top: the provider leaves the strong
+    // buckets almost empty, so they count with their plain neighbors.
+    expect(
+      getStockAnalystGaugeScore({
+        counts: parseStockAnalystRatingCounts({ analystRatingsBuy: '4' }),
+      }),
+    ).toBe(2);
     expect(
       getStockAnalystGaugeScore({
         counts: parseStockAnalystRatingCounts({
           analystRatingsStrongBuy: '4',
         }),
       }),
-    ).toBe(4);
+    ).toBe(2);
+    expect(
+      getStockAnalystGaugeScore({
+        counts: parseStockAnalystRatingCounts({ analystRatingsSell: '3' }),
+      }),
+    ).toBe(0);
     expect(
       getStockAnalystGaugeScore({
         counts: parseStockAnalystRatingCounts({
@@ -61,13 +77,13 @@ describe('analystGaugeUtils', () => {
         counts: parseStockAnalystRatingCounts(),
         ratings: { buy: 70, hold: 20, sell: 10 },
       }),
-    ).toBeCloseTo(2.6, 5);
+    ).toBeCloseTo(1.6, 5);
     // Percentages that do not add up to 100 are normalized by their own sum.
     expect(
       getStockAnalystGaugeScore({
         ratings: { buy: 1, hold: 1, sell: 0 },
       }),
-    ).toBeCloseTo(2.5, 5);
+    ).toBeCloseTo(1.5, 5);
   });
 
   it('has no score when neither counts nor percentages carry data', () => {
@@ -78,30 +94,114 @@ describe('analystGaugeUtils', () => {
         ratings: { buy: 0, hold: 0, sell: 0 },
       }),
     ).toBeUndefined();
+    expect(getStockAnalystGaugeReading({})).toBeUndefined();
+  });
+
+  it('resolves the zone to the nearest half step of the scale', () => {
+    expect(getStockAnalystGaugeZoneIndex(0)).toBe(0);
+    expect(getStockAnalystGaugeZoneIndex(0.5)).toBe(1);
+    expect(getStockAnalystGaugeZoneIndex(1)).toBe(2);
+    expect(getStockAnalystGaugeZoneIndex(1.5)).toBe(3);
+    expect(getStockAnalystGaugeZoneIndex(2)).toBe(4);
+    // A score exactly on a boundary stays in the zone nearer Neutral.
+    expect(getStockAnalystGaugeZoneIndex(0.24)).toBe(0);
+    expect(getStockAnalystGaugeZoneIndex(0.25)).toBe(1);
+    expect(getStockAnalystGaugeZoneIndex(0.74)).toBe(1);
+    expect(getStockAnalystGaugeZoneIndex(0.75)).toBe(2);
+    expect(getStockAnalystGaugeZoneIndex(1.25)).toBe(2);
+    expect(getStockAnalystGaugeZoneIndex(1.26)).toBe(3);
+    expect(getStockAnalystGaugeZoneIndex(1.75)).toBe(3);
+    expect(getStockAnalystGaugeZoneIndex(1.76)).toBe(4);
+    // Out of range scores clamp to the dial ends.
+    expect(getStockAnalystGaugeZoneIndex(-1)).toBe(0);
+    expect(getStockAnalystGaugeZoneIndex(9)).toBe(4);
+    expect(getStockAnalystGaugeZoneIndex(Number.NaN)).toBe(0);
   });
 
   it('maps the score onto the half circle', () => {
     expect(getStockAnalystGaugeAngle(0)).toBe(180);
-    expect(getStockAnalystGaugeAngle(2)).toBe(90);
-    expect(getStockAnalystGaugeAngle(4)).toBe(0);
-    expect(getStockAnalystGaugeAngle(3)).toBe(45);
+    expect(getStockAnalystGaugeAngle(1)).toBe(90);
+    expect(getStockAnalystGaugeAngle(2)).toBe(0);
+    // Zone centres land on the centre of their 36deg band.
+    expect(getStockAnalystGaugeAngle(0.5)).toBeCloseTo(126, 5);
+    expect(getStockAnalystGaugeAngle(1.5)).toBeCloseTo(54, 5);
     // Out of range scores clamp to the dial ends.
     expect(getStockAnalystGaugeAngle(-1)).toBe(180);
     expect(getStockAnalystGaugeAngle(9)).toBe(0);
     expect(getStockAnalystGaugeAngle(Number.NaN)).toBe(180);
   });
 
-  it('resolves the zone the needle points at', () => {
-    expect(getStockAnalystGaugeZoneIndex(0)).toBe(0);
-    expect(getStockAnalystGaugeZoneIndex(1)).toBe(1);
-    expect(getStockAnalystGaugeZoneIndex(2)).toBe(2);
-    expect(getStockAnalystGaugeZoneIndex(3)).toBe(3);
-    expect(getStockAnalystGaugeZoneIndex(4)).toBe(4);
-    // Zone boundaries sit every 0.8 score points, mirroring the 36deg bands.
-    expect(getStockAnalystGaugeZoneIndex(0.79)).toBe(0);
-    expect(getStockAnalystGaugeZoneIndex(0.8)).toBe(1);
-    expect(getStockAnalystGaugeZoneIndex(3.19)).toBe(3);
-    expect(getStockAnalystGaugeZoneIndex(3.2)).toBe(4);
+  it('keeps the needle inside the 36deg band of its zone', () => {
+    for (let step = 0; step <= 200; step += 1) {
+      const score = step / 100;
+      const zoneIndex = getStockAnalystGaugeZoneIndex(score);
+      const angle = getStockAnalystGaugeAngle(score);
+      expect(angle).toBeLessThanOrEqual(180 - zoneIndex * 36 + 1e-9);
+      expect(angle).toBeGreaterThanOrEqual(180 - (zoneIndex + 1) * 36 - 1e-9);
+    }
+  });
+
+  it('moves the needle towards Strong buy as the score rises', () => {
+    let previous = getStockAnalystGaugeAngle(0);
+    for (let step = 1; step <= 200; step += 1) {
+      const angle = getStockAnalystGaugeAngle(step / 100);
+      expect(angle).toBeLessThan(previous);
+      previous = angle;
+    }
+  });
+
+  // Bucket counts the test environment returned on 2026-12-29, in the order
+  // strongBuy / buy / hold / sell / strongSell.
+  it.each([
+    ['GOOGL', [2, 69, 11, 1, 0], ETranslations.market_stock_rating_strong_buy],
+    ['MSFT', [0, 68, 15, 0, 0], ETranslations.market_stock_rating_strong_buy],
+    ['AAPL', [1, 70, 32, 9, 0], ETranslations.market_stock_rating_buy__title],
+    // The old 0-4 scale left the needle in Neutral for these two.
+    ['TSLA', [0, 38, 32, 14, 0], ETranslations.market_stock_rating_buy__title],
+    ['INTC', [0, 32, 49, 6, 0], ETranslations.market_stock_rating_buy__title],
+    ['HIMS', [0, 5, 15, 0, 0], ETranslations.market_stock_rating_hold],
+  ])('reads %s from its rating buckets', (_symbol, buckets, labelId) => {
+    const [strongBuy, buy, hold, sell, strongSell] = buckets;
+    const reading = getStockAnalystGaugeReading({
+      counts: parseStockAnalystRatingCounts({
+        analystRatingsStrongBuy: String(strongBuy),
+        analystRatingsBuy: String(buy),
+        analystRatingsHold: String(hold),
+        analystRatingsSell: String(sell),
+        analystRatingsStrongSell: String(strongSell),
+      }),
+    });
+    expect(reading?.labelId).toBe(labelId);
+  });
+
+  it('derives the wording, zone, needle and tone from one score', () => {
+    const cases = [
+      { sell: 100, zoneIndex: 0, tone: 'negative' },
+      { sell: 50, hold: 50, zoneIndex: 1, tone: 'negative' },
+      { hold: 100, zoneIndex: 2, tone: 'neutral' },
+      { hold: 50, buy: 50, zoneIndex: 3, tone: 'positive' },
+      { buy: 100, zoneIndex: 4, tone: 'positive' },
+    ];
+    for (const { zoneIndex, tone, ...ratings } of cases) {
+      const reading = getStockAnalystGaugeReading({
+        ratings: { buy: 0, hold: 0, sell: 0, ...ratings },
+      });
+      expect(reading?.zoneIndex).toBe(zoneIndex);
+      expect(reading?.labelId).toBe(
+        STOCK_ANALYST_GAUGE_ZONE_LABEL_IDS[zoneIndex],
+      );
+      expect(reading?.tone).toBe(tone);
+      expect(reading?.angle).toBe(
+        getStockAnalystGaugeAngle(reading?.score ?? Number.NaN),
+      );
+    }
+  });
+
+  it('ignores the provider consensus string', () => {
+    const reading = getStockAnalystGaugeReading({
+      ratings: { buy: 100, hold: 0, sell: 0, consensus: 'Sell' },
+    });
+    expect(reading?.labelId).toBe(ETranslations.market_stock_rating_strong_buy);
   });
 
   it('places dial points with the screen y axis pointing down', () => {

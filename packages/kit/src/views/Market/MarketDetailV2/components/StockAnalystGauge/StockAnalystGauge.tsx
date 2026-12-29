@@ -13,36 +13,31 @@ import Svg, {
 import { SizableText, Stack, YStack, useTheme } from '@onekeyhq/components';
 import type { IMarketStockAnalystRatings } from '@onekeyhq/shared/types/marketV2';
 
-import { formatStockAnalystConsensus } from '../../utils/stockPublicDataUtils';
-
 import {
   STOCK_ANALYST_GAUGE_END_ANGLE,
   STOCK_ANALYST_GAUGE_START_ANGLE,
   STOCK_ANALYST_GAUGE_ZONE_LABEL_IDS,
   describeStockAnalystGaugeArc,
-  getStockAnalystGaugeAngle,
-  getStockAnalystGaugeScore,
-  getStockAnalystGaugeZoneIndex,
+  getStockAnalystGaugeReading,
   polarToCartesian,
 } from './analystGaugeUtils';
 
-import type { IStockAnalystRatingCounts } from './analystGaugeUtils';
+import type {
+  IStockAnalystGaugeTone,
+  IStockAnalystRatingCounts,
+} from './analystGaugeUtils';
 
 // Geometry transcribed from the Figma reference (node 26190:22905): a 1100x558
 // capture of the analyst dial placed at 380px wide, so every measured pixel is
 // scaled by 380 / 1100.
 export const STOCK_ANALYST_GAUGE_WIDTH = 380;
 const STOCK_ANALYST_GAUGE_DIAL_HEIGHT = 156;
-// The consensus block sits under the dial: a single $headingMd (16/24) line,
-// with the 4px the reference leaves under the arc. The rating total moved to
-// the section footer, so no second line is reserved here.
-const STOCK_ANALYST_GAUGE_CONSENSUS_TOP_GAP = 4;
-export const STOCK_ANALYST_GAUGE_HEIGHT =
-  STOCK_ANALYST_GAUGE_DIAL_HEIGHT + STOCK_ANALYST_GAUGE_CONSENSUS_TOP_GAP + 24;
+// The dial is the whole component: the highlighted zone label already names the
+// consensus, so no separate verdict line sits under it.
+export const STOCK_ANALYST_GAUGE_HEIGHT = STOCK_ANALYST_GAUGE_DIAL_HEIGHT;
 
-// Snapped to the box center (380 / 2) so the consensus heading, which centers
-// on the container, lines up with the needle pivot; the TradingView reference
-// screenshot had the dial 2.2px left of its own frame.
+// Snapped to the box center (380 / 2); the TradingView reference screenshot
+// had the dial 2.2px left of its own frame.
 const DIAL_CENTER_X = 190;
 const DIAL_CENTER_Y = 149.1;
 const DIAL_OUTER_RADIUS = 109.3;
@@ -71,12 +66,17 @@ function gaugeAngleToGradientOffset(angle: number): number {
 
 // Strong sell end of the dial (180deg) -> offset 0.
 const GRADIENT_CRITICAL_OFFSET = gaugeAngleToGradientOffset(180);
-// Sell / Neutral boundary (108deg) -> offset ~0.345, where the band passes
+// Sell / Hold boundary (108deg) -> offset ~0.345, where the band passes
 // through the same tone as the unreached track.
 const GRADIENT_TRACK_OFFSET = gaugeAngleToGradientOffset(108);
-// Inside the Buy zone, ahead of the Strong buy boundary at 36deg (45deg) ->
-// offset ~0.854; the band is fully green from there on.
-const GRADIENT_SUCCESS_OFFSET = gaugeAngleToGradientOffset(45);
+// Just past the Sell / Hold boundary (96deg) -> offset ~0.448. The band holds
+// the track tone this far, so a Hold that leans towards Sell shows no green.
+const GRADIENT_TRACK_END_OFFSET = gaugeAngleToGradientOffset(96);
+// A third of the way into the Buy zone (60deg) -> offset 0.75. Green fades in
+// across the whole Hold-to-Buy stretch instead of switching on at the boundary:
+// the band is already mostly green where the Buy zone starts (72deg) and fully
+// green from here on.
+const GRADIENT_SUCCESS_OFFSET = gaugeAngleToGradientOffset(60);
 // Strong buy end of the dial (0deg) -> offset 1.
 const GRADIENT_END_OFFSET = gaugeAngleToGradientOffset(0);
 
@@ -163,20 +163,20 @@ export function StockAnalystGauge({
   // references cannot resolve.
   const gradientId = `stockAnalystGaugeBand${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
 
-  const score = useMemo(
-    () => getStockAnalystGaugeScore({ counts: ratingCounts, ratings }),
+  // The needle and the highlighted zone both come from this one reading, so
+  // they cannot point at different ratings.
+  const reading = useMemo(
+    () => getStockAnalystGaugeReading({ counts: ratingCounts, ratings }),
     [ratingCounts, ratings],
   );
 
-  const hasScore = score !== undefined;
+  const hasScore = reading !== undefined;
   // With no usable data the needle rests in the middle and the whole dial stays
   // on the neutral track color.
-  const needleAngle = hasScore
-    ? getStockAnalystGaugeAngle(score)
+  const needleAngle = reading
+    ? reading.angle
     : (STOCK_ANALYST_GAUGE_START_ANGLE + STOCK_ANALYST_GAUGE_END_ANGLE) / 2;
-  const activeZoneIndex = hasScore
-    ? getStockAnalystGaugeZoneIndex(score)
-    : undefined;
+  const activeZoneIndex = reading?.zoneIndex;
 
   const trackPath = describeStockAnalystGaugeArc({
     cx: DIAL_CENTER_X,
@@ -209,15 +209,6 @@ export function StockAnalystGauge({
     radius: NEEDLE_LENGTH,
     angle: needleAngle,
   });
-
-  const consensus = ratings?.consensus;
-  let consensusColor: '$textSuccess' | '$textCritical' | '$textSubdued' =
-    '$textSubdued';
-  if (consensus === 'Buy') {
-    consensusColor = '$textSuccess';
-  } else if (consensus === 'Sell') {
-    consensusColor = '$textCritical';
-  }
 
   return (
     <YStack
@@ -254,6 +245,10 @@ export function StockAnalystGauge({
                 />
                 <Stop
                   offset={GRADIENT_TRACK_OFFSET}
+                  stopColor={theme.neutral5.val}
+                />
+                <Stop
+                  offset={GRADIENT_TRACK_END_OFFSET}
                   stopColor={theme.neutral5.val}
                 />
                 <Stop
@@ -330,21 +325,83 @@ export function StockAnalystGauge({
             );
           })}
         </Stack>
-        <YStack
-          pt={STOCK_ANALYST_GAUGE_CONSENSUS_TOP_GAP}
-          alignItems="center"
-          gap="$0"
-        >
-          <SizableText
-            testID="stock-analyst-consensus"
-            size="$headingMd"
-            color={consensusColor}
-            textAlign="center"
-          >
-            {formatStockAnalystConsensus({ intl, analystRatings: ratings })}
-          </SizableText>
-        </YStack>
       </YStack>
     </YStack>
+  );
+}
+
+// The compact tile has no room for the dial, so it carries a small drawing of
+// it: the same half circle, with the needle at the angle the dial would show.
+// The geometry below is laid out on a 20 unit grid and scaled to the icon size.
+const GAUGE_ICON_SIZE = 24;
+const GAUGE_ICON_VIEW_BOX_SIZE = 20;
+const GAUGE_ICON_CENTER_X = 10;
+const GAUGE_ICON_CENTER_Y = 14;
+const GAUGE_ICON_RADIUS = 8;
+const GAUGE_ICON_STROKE_WIDTH = 1.6;
+const GAUGE_ICON_NEEDLE_LENGTH = 5.5;
+const GAUGE_ICON_PIVOT_RADIUS = 1.5;
+
+export interface IStockAnalystGaugeIconProps {
+  /** Needle angle from the gauge reading; rests in the middle when absent. */
+  angle?: number;
+  tone?: IStockAnalystGaugeTone;
+}
+
+export function StockAnalystGaugeIcon({
+  angle,
+  tone,
+}: IStockAnalystGaugeIconProps) {
+  const theme = useTheme();
+  let color = theme.iconSubdued.val;
+  if (tone === 'positive') {
+    color = theme.iconSuccess.val;
+  } else if (tone === 'negative') {
+    color = theme.iconCritical.val;
+  }
+  const needleTip = polarToCartesian({
+    cx: GAUGE_ICON_CENTER_X,
+    cy: GAUGE_ICON_CENTER_Y,
+    radius: GAUGE_ICON_NEEDLE_LENGTH,
+    angle:
+      angle ??
+      (STOCK_ANALYST_GAUGE_START_ANGLE + STOCK_ANALYST_GAUGE_END_ANGLE) / 2,
+  });
+  return (
+    <Svg
+      testID="stock-analyst-gauge-icon"
+      width={GAUGE_ICON_SIZE}
+      height={GAUGE_ICON_SIZE}
+      viewBox={`0 0 ${GAUGE_ICON_VIEW_BOX_SIZE} ${GAUGE_ICON_VIEW_BOX_SIZE}`}
+    >
+      <Path
+        d={describeStockAnalystGaugeArc({
+          cx: GAUGE_ICON_CENTER_X,
+          cy: GAUGE_ICON_CENTER_Y,
+          radius: GAUGE_ICON_RADIUS,
+          startAngle: STOCK_ANALYST_GAUGE_START_ANGLE,
+          endAngle: STOCK_ANALYST_GAUGE_END_ANGLE,
+        })}
+        fill="none"
+        stroke={color}
+        strokeWidth={GAUGE_ICON_STROKE_WIDTH}
+        strokeLinecap="round"
+      />
+      <Line
+        x1={GAUGE_ICON_CENTER_X}
+        y1={GAUGE_ICON_CENTER_Y}
+        x2={needleTip.x}
+        y2={needleTip.y}
+        stroke={color}
+        strokeWidth={GAUGE_ICON_STROKE_WIDTH}
+        strokeLinecap="round"
+      />
+      <Circle
+        cx={GAUGE_ICON_CENTER_X}
+        cy={GAUGE_ICON_CENTER_Y}
+        r={GAUGE_ICON_PIVOT_RADIUS}
+        fill={color}
+      />
+    </Svg>
   );
 }

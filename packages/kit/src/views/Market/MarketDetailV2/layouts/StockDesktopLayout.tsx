@@ -50,6 +50,8 @@ import {
   STOCK_ANALYST_GAUGE_HEIGHT,
   STOCK_ANALYST_GAUGE_WIDTH,
   StockAnalystGauge,
+  StockAnalystGaugeIcon,
+  getStockAnalystGaugeReading,
   hasStockAnalystRatingsData,
   parseStockAnalystRatingCounts,
 } from '../components/StockAnalystGauge';
@@ -85,10 +87,7 @@ import {
   formatPriceChangeDisplay,
   formatRatioValue,
 } from '../utils/statValue';
-import {
-  formatDirectPercentValue,
-  formatStockAnalystConsensus,
-} from '../utils/stockPublicDataUtils';
+import { formatDirectPercentValue } from '../utils/stockPublicDataUtils';
 import { getStockTokenVariantActionIdentity } from '../utils/stockTokenVariant';
 
 import { MarketDesktopChartContainer } from './components/MarketDesktopChartContainer';
@@ -110,6 +109,7 @@ import {
   STOCK_DETAIL_HORIZONTAL_GUTTER,
 } from './stockDesktopLayoutConstants';
 
+import type { IStockAnalystGaugeTone } from '../components/StockAnalystGauge';
 import type { IMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 
 type IStockDetailTab = 'overview' | 'position';
@@ -1019,17 +1019,14 @@ const STOCK_ANALYST_DISTRIBUTION_MIN_WIDTH = 240;
 const STOCK_ANALYST_COMPACT_BAR_ROW_HEIGHT = 28;
 const STOCK_ANALYST_COMPACT_SUMMARY_SIZE = 56;
 
-// The provider sends a free-form string (see `formatStockAnalystConsensus`),
-// so match it the same way the label does.
-function getStockAnalystConsensusTone(consensus?: string) {
-  const normalized = consensus?.trim().toLowerCase();
-  if (normalized === 'buy' || normalized === 'strong buy') {
-    return { bg: '$bgSuccessSubdued', icon: '$iconSuccess' } as const;
+function getStockAnalystConsensusTone(tone?: IStockAnalystGaugeTone) {
+  if (tone === 'positive') {
+    return { bg: '$bgSuccessSubdued' } as const;
   }
-  if (normalized === 'sell' || normalized === 'strong sell') {
-    return { bg: '$bgCriticalSubdued', icon: '$iconCritical' } as const;
+  if (tone === 'negative') {
+    return { bg: '$bgCriticalSubdued' } as const;
   }
-  return { bg: '$bgSubdued', icon: '$iconSubdued' } as const;
+  return { bg: '$bgSubdued' } as const;
 }
 
 export function StockAnalystRatings({
@@ -1052,6 +1049,12 @@ export function StockAnalystRatings({
   const ratingCounts = useMemo(
     () => parseStockAnalystRatingCounts(stockDetail?.underlyingMeta),
     [stockDetail?.underlyingMeta],
+  );
+  // The compact tile has no dial, but its verdict is the one the dial would
+  // show, so both variants read the same consensus.
+  const consensusReading = useMemo(
+    () => getStockAnalystGaugeReading({ counts: ratingCounts, ratings }),
+    [ratingCounts, ratings],
   );
   const lastUpdatedText = ratings?.updatedAt
     ? formatDate(ratings.updatedAt, { hideTimeForever: true })
@@ -1085,7 +1088,9 @@ export function StockAnalystRatings({
   const distributionRows = [
     {
       key: 'buy',
-      label: intl.formatMessage({ id: ETranslations.global_buy }),
+      label: intl.formatMessage({
+        id: ETranslations.market_stock_rating_buy__title,
+      }),
       value: ratings?.buy,
       barColor: '$bgSuccessStrong',
     },
@@ -1099,7 +1104,9 @@ export function StockAnalystRatings({
     },
     {
       key: 'sell',
-      label: intl.formatMessage({ id: ETranslations.global_sell }),
+      label: intl.formatMessage({
+        id: ETranslations.market_stock_rating_sell__title,
+      }),
       value: ratings?.sell,
       barColor: '$bgCriticalStrong',
     },
@@ -1145,7 +1152,7 @@ export function StockAnalystRatings({
 
   let content: ReactNode;
   if (isCompact) {
-    const consensusTone = getStockAnalystConsensusTone(ratings?.consensus);
+    const consensusTone = getStockAnalystConsensusTone(consensusReading?.tone);
     content = isLoading ? (
       <XStack
         testID="stock-detail-analyst-ratings-skeleton"
@@ -1179,15 +1186,21 @@ export function StockAnalystRatings({
           bg={consensusTone.bg}
           alignItems="center"
           justifyContent="center"
+          gap="$0.5"
         >
-          <Icon name="SpeedOutline" size="$5" color={consensusTone.icon} />
+          <StockAnalystGaugeIcon
+            angle={consensusReading?.angle}
+            tone={consensusReading?.tone}
+          />
           <SizableText
             testID="stock-analyst-consensus"
             size="$headingSm"
             textAlign="center"
             numberOfLines={1}
           >
-            {formatStockAnalystConsensus({ intl, analystRatings: ratings })}
+            {consensusReading
+              ? intl.formatMessage({ id: consensusReading.labelId })
+              : STAT_FALLBACK_VALUE}
           </SizableText>
         </YStack>
         <YStack flex={1} justifyContent="center">
