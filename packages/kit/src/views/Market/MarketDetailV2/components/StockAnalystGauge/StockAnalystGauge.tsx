@@ -213,6 +213,13 @@ export function StockAnalystGauge({
   return (
     <YStack
       testID="stock-analyst-gauge"
+      // The highlighted zone is a color change only, so the dial is exposed as
+      // one image named after the verdict; without a reading the five scale
+      // labels stay readable as plain text.
+      role={reading ? 'img' : undefined}
+      aria-label={
+        reading ? intl.formatMessage({ id: reading.labelId }) : undefined
+      }
       width={width}
       height={STOCK_ANALYST_GAUGE_HEIGHT * scale}
       flexShrink={0}

@@ -35,8 +35,17 @@ const STOCK_ANALYST_GAUGE_ZONE_SWEEP =
   (STOCK_ANALYST_GAUGE_START_ANGLE - STOCK_ANALYST_GAUGE_END_ANGLE) /
   STOCK_ANALYST_GAUGE_ZONE_LABEL_IDS.length;
 
+// Decimal percentages rarely sum exactly in binary floating point: 27.63 / 69.74
+// / 2.63 averages to 1.2500000000000002 where the equivalent 21 / 53 / 2 counts
+// give 1.25. Rounding far below any real difference between two scores keeps
+// such a mean on its boundary, so both inputs resolve to the same zone.
+const STOCK_ANALYST_GAUGE_SCORE_PRECISION = 1e9;
+
 function clampStockAnalystGaugeScore(score: number): number {
-  return Math.min(Math.max(score, 0), STOCK_ANALYST_GAUGE_MAX_SCORE);
+  const snapped =
+    Math.round(score * STOCK_ANALYST_GAUGE_SCORE_PRECISION) /
+    STOCK_ANALYST_GAUGE_SCORE_PRECISION;
+  return Math.min(Math.max(snapped, 0), STOCK_ANALYST_GAUGE_MAX_SCORE);
 }
 
 /**

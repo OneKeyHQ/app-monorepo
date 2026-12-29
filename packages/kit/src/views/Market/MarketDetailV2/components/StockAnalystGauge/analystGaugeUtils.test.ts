@@ -197,6 +197,26 @@ describe('analystGaugeUtils', () => {
     }
   });
 
+  it('keeps a boundary mean on its boundary despite floating point error', () => {
+    // These percentages average to 1.2500000000000002, while the counts they
+    // come from (21 / 53 / 2) average to exactly 1.25: both are a Hold.
+    const fromPercentages = getStockAnalystGaugeReading({
+      ratings: { buy: 27.63, hold: 69.74, sell: 2.63 },
+    });
+    const fromCounts = getStockAnalystGaugeReading({
+      counts: parseStockAnalystRatingCounts({
+        analystRatingsBuy: '21',
+        analystRatingsHold: '53',
+        analystRatingsSell: '2',
+      }),
+    });
+    expect(fromPercentages?.score).not.toBe(1.25);
+    expect(fromCounts?.score).toBe(1.25);
+    expect(fromPercentages?.zoneIndex).toBe(2);
+    expect(fromPercentages?.labelId).toBe(fromCounts?.labelId);
+    expect(fromPercentages?.angle).toBe(fromCounts?.angle);
+  });
+
   it('ignores the provider consensus string', () => {
     const reading = getStockAnalystGaugeReading({
       ratings: { buy: 100, hold: 0, sell: 0, consensus: 'Sell' },
