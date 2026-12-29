@@ -110,22 +110,14 @@ function ResourceRentalLearnMoreButton({
   );
 }
 
-function ResourceRental({ isRowLayout }: { isRowLayout?: boolean }) {
+// The rental switch, wherever it is drawn: the first time it is switched off,
+// a dialog says what that means and asks before it is.
+export function useResourceRentalToggle(
+  setResourceRentalEnabled: (isEnabled: boolean) => void,
+) {
   const intl = useIntl();
-  const [resourceRentalInfo] = useTronResourceRentalInfoAtom();
-  const { gtMd } = useMedia();
-  const { updateTronResourceRentalInfo } = useSignatureConfirmActions().current;
-  const {
-    isResourceRentalEnabled,
-    isResourceRentalNeeded,
-    isSwapTrxEnabled,
-    payType,
-    payTokenInfo,
-    resourcePrice,
-  } = resourceRentalInfo;
   const [{ preventDisableTronRental }] = useSettingsTronRentalPersistAtom();
-
-  const handleResourceRentalToggle = useCallback(
+  return useCallback(
     (value: boolean) => {
       if (!preventDisableTronRental && !value) {
         void settingsTronRentalPersistAtom.set({
@@ -148,7 +140,7 @@ function ResourceRental({ isRowLayout }: { isRowLayout?: boolean }) {
             id: ETranslations.global_disable_button,
           }),
           onCancel: (close) => {
-            updateTronResourceRentalInfo({ isResourceRentalEnabled: value });
+            setResourceRentalEnabled(value);
             void close();
           },
           onConfirmText: intl.formatMessage({
@@ -162,9 +154,32 @@ function ResourceRental({ isRowLayout }: { isRowLayout?: boolean }) {
         return;
       }
 
-      updateTronResourceRentalInfo({ isResourceRentalEnabled: value });
+      setResourceRentalEnabled(value);
     },
-    [intl, preventDisableTronRental, updateTronResourceRentalInfo],
+    [intl, preventDisableTronRental, setResourceRentalEnabled],
+  );
+}
+
+function ResourceRental({ isRowLayout }: { isRowLayout?: boolean }) {
+  const intl = useIntl();
+  const [resourceRentalInfo] = useTronResourceRentalInfoAtom();
+  const { gtMd } = useMedia();
+  const { updateTronResourceRentalInfo } = useSignatureConfirmActions().current;
+  const {
+    isResourceRentalEnabled,
+    isResourceRentalNeeded,
+    isSwapTrxEnabled,
+    payType,
+    payTokenInfo,
+    resourcePrice,
+  } = resourceRentalInfo;
+
+  const handleResourceRentalToggle = useResourceRentalToggle(
+    useCallback(
+      (isEnabled: boolean) =>
+        updateTronResourceRentalInfo({ isResourceRentalEnabled: isEnabled }),
+      [updateTronResourceRentalInfo],
+    ),
   );
 
   const handleSwapTrxToggle = useCallback(
