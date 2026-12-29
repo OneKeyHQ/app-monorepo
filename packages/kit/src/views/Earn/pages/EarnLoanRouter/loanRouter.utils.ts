@@ -995,8 +995,14 @@ function getLoanCapacity({
     ? new BigNumber(1).minus(power?.bufferRatio ?? 0)
     : new BigNumber(1);
   const credit = base.plus(incremental.times(multiplier).div(borrowFactor));
+  // No deposit can unlock a loan while the market has nothing to lend.
   const supplyThreshold =
-    deficit && credit.lte(0) && !facts.collateralOff && maxLtv && maxLtv > 0
+    deficit &&
+    credit.lte(0) &&
+    facts.liquidity !== 0 &&
+    !facts.collateralOff &&
+    maxLtv &&
+    maxLtv > 0
       ? net.negated().div(maxLtv).toFixed(2, BigNumber.ROUND_CEIL)
       : undefined;
   // Liquidity caps the loan, not the risk limit of the position.

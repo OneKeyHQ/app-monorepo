@@ -41,7 +41,7 @@ import {
   toLtvFraction,
 } from '../../components/desktopHome/earnDesktopHome.utils';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
-import { parseFormattedLiquidityValue } from '../../utils/availableAssetsUtils';
+import { parseReserveLiquidity } from '../../utils/availableAssetsUtils';
 
 import {
   getLoanRouteMetrics,
@@ -582,7 +582,6 @@ async function readLoanRisk({
     const usd = readRiskDecimal(detail.oraclePriceUsd);
     return rate && usd?.gt(0) ? usd.times(rate).toNumber() : undefined;
   };
-  const liquidity = parseFormattedLiquidityValue(borrowed?.liquidity);
   return {
     collateralPrice: price(collateral),
     borrowPrice: price(borrowed),
@@ -594,10 +593,7 @@ async function readLoanRisk({
       supply?.canBeCollateral === false
         ? 0
         : readRiskFraction(supply?.liquidationLtv?.text?.text),
-    liquidity:
-      liquidity > 0 || parseLoanFigure(borrowed?.liquidity) === 0
-        ? liquidity
-        : undefined,
+    liquidity: parseReserveLiquidity(borrowed?.liquidity),
   };
 }
 

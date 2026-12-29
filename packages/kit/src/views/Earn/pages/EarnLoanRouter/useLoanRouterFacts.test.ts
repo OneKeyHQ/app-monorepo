@@ -664,6 +664,80 @@ describe('additional collateral against account borrowing power', () => {
     await expect(canSupply('8.91')).resolves.toBe(true);
   });
 
+  it.each([
+    { liquidity: '0.00M', amount: '0', allowed: false },
+    { liquidity: '$0.00', amount: '0', allowed: false },
+    { liquidity: '0.00', amount: '0', allowed: false },
+    { liquidity: '0e0', amount: '0', allowed: false },
+    { liquidity: '-0', amount: '0', allowed: false },
+    { liquidity: '0%', amount: '0', allowed: false },
+    { liquidity: '-', amount: '8.91', allowed: true },
+    { liquidity: '$1.25K', amount: '8.91', allowed: true },
+    { liquidity: '$0.25', amount: '0.25', allowed: false },
+    { liquidity: '1e-2', amount: '0.01', allowed: false },
+  ])(
+    'applies liquidity "$liquidity" to both the form and the pre-supply check',
+    async ({ liquidity, amount, allowed }) => {
+      prepare({ liquidity });
+      const reads = createLoanReads();
+      const position = await readLoanRoutePosition({
+        reads,
+        route,
+        networkAccountId: 'account',
+      });
+      if (!position) throw new OneKeyLocalError('Missing test position');
+      const plan = { route, collateralAmount: '20', borrowAmount: '1' };
+      const canSupply = await canSupplyForLoan({
+        ...plan,
+        reads,
+        accountId: 'account',
+        expectedAccountAddress: '0xowner',
+        position,
+      });
+      const metrics = getLoanRouteMetrics({ ...plan, facts: await read() });
+      expect({ canSupply, amount: metrics.availableAmount }).toEqual({
+        canSupply: allowed,
+        amount,
+      });
+    },
+  );
+
+  it.each(['-', 'not available', 'bad 0.00M', '1.25M left', '1,2.00', '-1'])(
+    'keeps unrecognized reserve liquidity "%s" unknown',
+    async (liquidity) => {
+      prepare({ liquidity });
+      const facts = await read();
+      expect(facts).toBeDefined();
+      expect(facts?.liquidity).toBeUndefined();
+    },
+  );
+
+  it('never suggests adding collateral to an empty market', async () => {
+    prepare({ liquidity: '0.00' });
+    const facts = await read();
+    const plan = { route, facts, collateralAmount: '5' };
+    const typed = getLoanRouteMetrics({ ...plan, borrowAmount: '1' });
+    expect(typed.supplyThreshold).toBeUndefined();
+    expect(typed.block).toEqual({ kind: 'liquidity', liquidity: 0 });
+    const slider = getLoanRouteMetrics({
+      ...plan,
+      borrowAmount: '',
+      ltvStage: 0.5,
+    });
+    expect(slider.block).toEqual({ kind: 'liquidity', liquidity: 0 });
+    const supplyOnly = getLoanRouteMetrics({ ...plan, borrowAmount: '' });
+    expect(supplyOnly.supplyThreshold).toBeUndefined();
+    expect(supplyOnly.block).toBeUndefined();
+    const empty = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '',
+      borrowAmount: '',
+    });
+    expect(empty.supplyThreshold).toBeUndefined();
+    expect(empty.block).toBeUndefined();
+  });
+
   it('keeps the pre-supply deficit and oracle prices on one exchange rate', async () => {
     prepare({ currency: 'cny', price: '7', oraclePriceUsd: '1' });
     const reads = createLoanReads();
