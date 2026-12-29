@@ -14,6 +14,7 @@ const {
   archiveMobileBase,
   checkApprovalStillCurrent,
   computeDesktopRendererPackageSha256,
+  fetchEasBuildRecord,
   resolveApprovalTargets,
   resolveCodeownersForPath,
   validateDesktopReleaseApprovalRecord,
@@ -45,6 +46,49 @@ function createZipFromFiles(rootDir, zipPath, files) {
   execFileSync('zip', ['-r', '-q', zipPath, '.'], { cwd: stageDir });
   return zipPath;
 }
+
+test('locked build:view uses only static Expo identity and cleans up on errors', () => {
+  const { expo } = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, 'apps/mobile/app.json'), 'utf8'),
+  );
+  for (const success of [true, false]) {
+    let dir;
+    const run = () =>
+      fetchEasBuildRecord({
+        buildId: 'store-build',
+        easCliPath: __filename,
+        execFileSyncImpl(cmd, args, { cwd }) {
+          dir = cwd;
+          assert.equal(cmd, process.execPath);
+          assert.deepEqual(args, [
+            __filename,
+            'build:view',
+            'store-build',
+            '--json',
+          ]);
+          assert.equal(path.dirname(cwd), REPO_ROOT);
+          assert.deepEqual(fs.readdirSync(cwd).toSorted(), [
+            'app.json',
+            'package.json',
+          ]);
+          const config = JSON.parse(
+            fs.readFileSync(path.join(cwd, 'app.json'), 'utf8'),
+          );
+          assert.deepEqual(config.expo, {
+            name: expo.name,
+            owner: expo.owner,
+            slug: expo.slug,
+            version: expo.version,
+            extra: { eas: { projectId: expo.extra.eas.projectId } },
+          });
+          return success ? '{"id":"store-build"}' : 'no build';
+        },
+      });
+    if (success) assert.equal(run().id, 'store-build');
+    else assert.throws(run, /no JSON object/);
+    assert.equal(fs.existsSync(dir), false);
+  }
+});
 
 const VALID_COMMIT = 'a'.repeat(40);
 
@@ -196,6 +240,10 @@ test('archiveMobileBase extracts iOS IPA and Android AAB safely while excluding 
       'base/assets/assets/raw/animation.gif': 'gif-bytes',
       'base/assets/assets/drawable-xhdpi/icon.png': 'png-bytes',
       'base/res/VT.gif': 'aapt-shortened-ignored',
+      'base/res/raw/demo.mp4': 'demo',
+      'base/res/drawable-xhdpi/split.png': 'split',
+      'base/assets/fonts/test.ttf': 'font',
+      'base/assets/private.txt': 'private',
     });
 
     const aabSha256 = crypto
@@ -244,6 +292,19 @@ test('archiveMobileBase extracts iOS IPA and Android AAB safely while excluding 
           err.stderr = 'manifest unknown';
           throw err;
         }
+        const archive = path.join(opts.cwd, 'base-bundle.tar.gz');
+        const listing = execFileSync('tar', ['-tzf', archive], {
+          encoding: 'utf8',
+        });
+        assert.match(listing, /\.android-res\/res\/raw\/demo\.mp4/);
+        assert.match(listing, /\.android-res\/assets\/fonts\/test\.ttf/);
+        assert.doesNotMatch(listing, /private\.txt|split\.png|VT\.gif/);
+        const index = fs.readFileSync(
+          path.join(opts.cwd, 'base-asset-index.json'),
+          'utf8',
+        );
+        assert.match(index, /demo\.mp4/);
+        assert.doesNotMatch(index, /private\.txt|split\.png|VT\.gif/);
         pushedMetadata = JSON.parse(
           fs.readFileSync(path.join(opts.cwd, 'base-metadata.json'), 'utf8'),
         );
@@ -391,7 +452,7 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
     (s) => s.name === 'Pull Official OTA Base Bundle',
   );
   const desktopPullStep = desktopWf.jobs['release-desktop-bundle'].steps.find(
-    (s) => s.name === 'Pull Base Manifest and Generate Diff Bundle',
+    (s) => s.name === 'Pull Official OTA Base Bundle',
   );
   assert.ok(nativePullStep && desktopPullStep);
   for (const [label, step] of [
@@ -415,6 +476,7 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
       `${label} must run pull-pinned from the fetched trusted resolver`,
     );
     assert.match(script, /--trusted-ref x/);
+    assert.ok(script.includes('ONEKEY_OTA_BASE_DIR=$BASE_DIR'));
     assert.doesNotMatch(script, /base_manifest_digest/i);
     const syntax = spawnSync('bash', ['-n'], {
       input: script,
@@ -574,6 +636,32 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
     String(pinPrAppStep.with['private-key']),
     /^\$\{\{ secrets\.OTA_BASE_PIN_PR_APP_PRIVATE_KEY \}\}$/,
   );
+  const check = YAML.parse(
+    fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/check-ota-pin-app.yml'),
+      'utf8',
+    ),
+  );
+  const preflight = check.jobs['check-pin-app'];
+  assert.deepEqual(Object.keys(check.on), ['workflow_dispatch']);
+  assert.deepEqual(check.permissions, {});
+  assert.match(
+    preflight.if,
+    /github\.ref_protected && github\.ref == 'refs\/heads\/x'/,
+  );
+  assert.equal(
+    preflight.environment,
+    archiveWf.jobs['archive-base'].environment,
+  );
+  assert.equal(preflight.steps.length, 2);
+  assert.equal(preflight.steps[1].uses, pinPrAppStep.uses);
+  assert.deepEqual(preflight.steps[1].with, pinPrAppStep.with);
+  for (const enabled of ['true', 'false']) {
+    const result = spawnSync('bash', ['-c', preflight.steps[0].run], {
+      env: { HAS_CLIENT_ID: 'true', HAS_PRIVATE_KEY: enabled },
+    });
+    assert.equal(result.status, enabled === 'true' ? 0 : 1);
+  }
   const liveArchiveYaml = YAML.stringify(archiveWf.jobs['archive-base']);
   assert.match(
     liveArchiveYaml,
@@ -648,7 +736,7 @@ test('hot-update base pull steps ignore stale checkout_ref resolver and fall bac
       (s) => s.name === 'Pull Official OTA Base Bundle',
     );
     const desktopPullStep = desktopWf.jobs['release-desktop-bundle'].steps.find(
-      (s) => s.name === 'Pull Base Manifest and Generate Diff Bundle',
+      (s) => s.name === 'Pull Official OTA Base Bundle',
     );
     assert.ok(nativePullStep && desktopPullStep);
 
