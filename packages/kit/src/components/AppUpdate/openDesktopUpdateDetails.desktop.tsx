@@ -121,20 +121,45 @@ export async function openUpdatePreviewLink(
   formatMessage: IOpenDesktopUpdateDetailsOptions['formatMessage'],
   preview: () => void,
 ): Promise<void> {
-  const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+  const service = backgroundApiProxy.serviceAppUpdate;
+  const cached = await service.getUpdateInfo();
+  const showPreview = async () => {
+    if (!(await isDesktopUpdatePreviewBlocked())) preview();
+  };
+  // The standard preview refreshes on mount. A link that skips it must
+  // perform the same release check before selecting an installer.
+  const live = await Machine.flow(
+    'CapsuleRoute',
+    capsuleRouteFacts(cached, false, cached.status),
+    {
+      Standard: showPreview,
+      Capsule: () =>
+        service.fetchAppUpdateInfo(true).catch(() => {
+          defaultLogger.update.app.log(
+            'desktopUpdateDetails link-refresh-failed',
+          );
+          return service.getUpdateInfo();
+        }),
+    },
+  );
+  // A withdrawal has no installer. The foreground owns force promotions.
+  if (
+    !live ||
+    live.status === EAppUpdateStatus.done ||
+    live.updateStrategy === EUpdateStrategy.force
+  )
+    return;
   await Machine.flow(
     'CapsuleRoute',
     capsuleRouteFacts(live, false, live.status),
     {
+      Standard: showPreview,
       Capsule: async () => {
         await openDesktopUpdateDetails(live, {
           source: 'preview',
           formatMessage,
           waitForOverlayExit: true,
         });
-      },
-      Standard: async () => {
-        if (!(await isDesktopUpdatePreviewBlocked())) preview();
       },
     },
   );

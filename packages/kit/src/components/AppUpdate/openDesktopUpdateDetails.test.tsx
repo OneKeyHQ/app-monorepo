@@ -120,10 +120,16 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
 }));
 
 const mockLive = jest.fn<Promise<IAppUpdateInfo>, []>();
+const mockFetch = jest.fn<Promise<IAppUpdateInfo>, [boolean]>();
 const mockManual = jest.fn<void, [IAppUpdateInfo]>();
 jest.mock('../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: { serviceAppUpdate: { getUpdateInfo: () => mockLive() } },
+  default: {
+    serviceAppUpdate: {
+      getUpdateInfo: () => mockLive(),
+      fetchAppUpdateInfo: (force: boolean) => mockFetch(force),
+    },
+  },
 }));
 jest.mock('../TabPageHeader/components/UpdateCapsule.desktop', () => ({
   UpdateCapsule: ({ onManualInstall }: { onManualInstall: () => void }) => (
@@ -144,6 +150,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockDialogInstances.length = 0;
   mockLocked = false;
+  mockFetch.mockReset();
   mockDetails = { ...mockInfo, status: EAppUpdateStatus.manualInstall };
   mockEntries = [];
   overlayListeners.clear();
@@ -180,11 +187,13 @@ test.each([
       updateStrategy,
     };
     mockLive.mockResolvedValueOnce(target);
+    mockFetch.mockResolvedValueOnce(target);
     const preview = jest.fn();
     const host = jest.fn(() => true);
     const unregister = registerUpdateDetailsHost(host);
     try {
       await openUpdatePreviewLink(mockFormatMessage, preview);
+      expect(mockFetch).toHaveBeenCalledTimes(details ? 1 : 0);
       if (details) {
         expect(host).toHaveBeenCalledWith(target, true);
         expect(preview).not.toHaveBeenCalled();
@@ -194,6 +203,56 @@ test.each([
       }
     } finally {
       unregister();
+    }
+  },
+);
+
+test.each([
+  'ready',
+  'offer',
+  'withdrawn',
+  'mandatory',
+  'offline',
+  'locked',
+] as const)(
+  'a preview link refreshes a cached installer before routing (%s)',
+  async (change) => {
+    const cached = {
+      ...mockInfo,
+      latestVersion: '98.0.0',
+      status: EAppUpdateStatus.ready,
+    };
+    const current = {
+      ...cached,
+      latestVersion: '99.0.0',
+      updateStrategy:
+        change === 'mandatory' ? EUpdateStrategy.force : EUpdateStrategy.manual,
+    };
+    if (change === 'offer') current.status = EAppUpdateStatus.notify;
+    if (change === 'withdrawn') current.status = EAppUpdateStatus.done;
+    mockLive.mockResolvedValueOnce(cached).mockResolvedValueOnce(current);
+    mockFetch.mockImplementationOnce(async () => {
+      if (change === 'offline') throw new OneKeyLocalError('offline');
+      if (change === 'locked') mockLocked = true;
+      return current;
+    });
+    const preview = jest.fn();
+    const host = jest.fn(() => true);
+    const unregister = registerUpdateDetailsHost(host);
+    try {
+      await openUpdatePreviewLink(mockFormatMessage, preview);
+      expect(mockFetch).toHaveBeenCalledWith(true);
+      expect(preview).toHaveBeenCalledTimes(change === 'offer' ? 1 : 0);
+      if (change === 'ready' || change === 'offline') {
+        expect(host).toHaveBeenCalledTimes(1);
+        expect(host).toHaveBeenCalledWith(current, true);
+      } else {
+        expect(host).not.toHaveBeenCalled();
+      }
+      expect(mockDialog).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+      mockLive.mockReset();
     }
   },
 );
