@@ -166,6 +166,8 @@ const ALL_MIDS_SWITCH_STALE_MS = 30_000;
 // The global feed can push about 30s apart. Allow one additional 10s
 // health window only for idle checks after the subscription delivered data.
 const ASSET_CONTEXTS_IDLE_TIMEOUT_MS = 40_000;
+const CRITICAL_HEALTH_CHECK_MS =
+  HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000;
 
 const isOrderBookSpec = (spec: ISubscriptionSpec<ESubscriptionType>) =>
   spec.type === ESubscriptionType.L2 || spec.type === ESubscriptionType.L2_BOOK;
@@ -1234,11 +1236,13 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     );
   }
 
-  private _hasRecentAssetContexts(): boolean {
-    return (
-      this._assetContextsReceivedAt !== undefined &&
-      Date.now() - this._assetContextsReceivedAt <
-        ASSET_CONTEXTS_IDLE_TIMEOUT_MS
+  private _getAssetContextsIdleDelayMs(): number {
+    if (this._assetContextsReceivedAt === undefined) return 0;
+    return Math.max(
+      0,
+      this._assetContextsReceivedAt +
+        ASSET_CONTEXTS_IDLE_TIMEOUT_MS -
+        Date.now(),
     );
   }
 
@@ -1292,7 +1296,10 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     );
   }
 
-  private _scheduleCriticalSubscriptionHealthCheck(reason: string): void {
+  private _scheduleCriticalSubscriptionHealthCheck(
+    reason: string,
+    delayMs = CRITICAL_HEALTH_CHECK_MS,
+  ): void {
     if (!platformEnv.isNative && !platformEnv.isNativeBackgroundThread) {
       return;
     }
@@ -1374,14 +1381,22 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         if (renewPosition && this._positionStream) {
           this._positionStream.session = undefined;
         }
+        const idleDelayMs = this._getAssetContextsIdleDelayMs();
         if (
           renewPosition ||
           this._hasMissingNativeAccountSnapshot(requiredSubInfo) ||
-          (renewContexts && !this._hasRecentAssetContexts())
+          (renewContexts && idleDelayMs === 0)
         ) {
           await this._enqueueSubscriptionReconcile();
-        } else if (renewContexts) {
-          this._scheduleCriticalSubscriptionHealthCheck(reason);
+        } else if (idleDelayMs > 0) {
+          // A fresh feed still needs an idle check. Keep the existing shorter
+          // book check while waiting for a quiet feed to recover.
+          this._scheduleCriticalSubscriptionHealthCheck(
+            reason,
+            renewContexts
+              ? Math.min(idleDelayMs, CRITICAL_HEALTH_CHECK_MS)
+              : idleDelayMs,
+          );
         }
         return;
       }
@@ -1398,7 +1413,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       await this._cleanupAllSubscriptions();
       await timerUtils.wait(50);
       await this.updateSubscriptions();
-    }, HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000);
+    }, delayMs);
   }
 
   private _clearCriticalSubscriptionHealthCheck(): void {
@@ -1420,18 +1435,21 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       });
       return;
     }
+    const disabledCount = this.subscriptionsHandlerDisabledCount;
     if (this._resumeRecoveryPromise) {
       await this._resumeRecoveryPromise;
       // A new pause can invalidate snapshots while the first resume is waiting
       // for ACKs. Only a subsequent foreground request should renew them.
       if (this._needsResumeSnapshots && !this.subscriptionsHandlerDisabled) {
         await this._reconcileOpenSocketSubscriptionsOnResume(params);
+      } else {
+        // Focus recovery may have installed the previous session before native resume.
+        await this._reconcilePositionSession(disabledCount);
       }
       return;
     }
 
     this._resumeRecoveryPromise = (async () => {
-      const disabledCount = this.subscriptionsHandlerDisabledCount;
       if (this._needsResumeSnapshots) {
         this._needsResumeSnapshots = false;
         this._hasInitialSubscription = false;
@@ -1690,12 +1708,20 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   @backgroundMethod()
   async requestPositionSnapshot(session: IPerpsPositionSession): Promise<void> {
     if (!this._setPositionSession(session)) return;
+    await this._reconcilePositionSession(
+      this.subscriptionsHandlerDisabledCount,
+    );
+  }
+
+  private async _reconcilePositionSession(
+    disabledCount: number,
+  ): Promise<void> {
     // A paused route or disconnected socket will reconcile on its normal path.
     if (
-      !this.subscriptionsHandlerDisabled &&
+      this._isSubscriptionHandlerCurrent(disabledCount) &&
       this._client?.transport.socket.readyState === WebSocket.OPEN &&
-      Object.values(this.pendingSubSpecsMap).some(
-        (spec) => spec.type === ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE,
+      Object.values(this.pendingSubSpecsMap).some((spec) =>
+        this._needsNewPositionStream(spec),
       )
     ) {
       await this._enqueueSubscriptionReconcile();
@@ -1887,7 +1913,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     delete otherStreams[target.key];
     return this._hasHealthyOpenSocketDataFlow(
       otherStreams,
-      this._hasRecentAssetContexts(),
+      this._getAssetContextsIdleDelayMs() > 0,
     );
   }
 

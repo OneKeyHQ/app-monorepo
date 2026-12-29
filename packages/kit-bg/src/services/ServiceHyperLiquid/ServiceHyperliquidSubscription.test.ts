@@ -572,7 +572,7 @@ it('renews foreground position, balance and order snapshots while public quotes 
     await service.requestPositionSnapshot(foreground);
     client.unsubscribe.mockClear();
     client.subscribe.mockClear();
-    const spotAck = Promise.withResolvers<void>();
+    let spotAck = Promise.withResolvers<void>();
     client.unsubscribe.mockImplementation(async (type) => {
       if (type === spot) await spotAck.promise;
     });
@@ -604,6 +604,25 @@ it('renews foreground position, balance and order snapshots while public quotes 
     expect(
       client.subscribe.mock.calls.filter(([type]) => type === account),
     ).toHaveLength(2);
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
+    // Focus can start recovery before the native active event, with no second pause.
+    spotAck = Promise.withResolvers<void>();
+    await service.disableSubscriptionsHandler();
+    const focus = service.resumeSubscriptions();
+    await jest.advanceTimersByTimeAsync(0);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: latest });
+    const active = { ...latest, revision: 4 };
+    const joined = service.resumeSubscriptions({ positionSession: active });
+    await service.requestPositionSnapshot(active);
+    await jest.advanceTimersByTimeAsync(0);
+    spotAck.resolve();
+    await Promise.all([focus, joined]);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: active });
     await service.acknowledgePositionSnapshot(
       (lastFrame() as { positionConfirmation: string }).positionConfirmation,
     );
@@ -1121,7 +1140,11 @@ describe('ServiceHyperliquidSubscription native coin switches', () => {
 
   function setupBook() {
     jest.useFakeTimers();
-    const service = createService();
+    const service = new ServiceHyperliquidSubscription({
+      backgroundApi: {
+        serviceHyperliquidCache: { cacheAllDexsAssetCtxsSnapshot: jest.fn() },
+      } as unknown as IBackgroundApi,
+    });
     const client = {
       transport: { socket: { readyState: WebSocket.OPEN } },
       subscribe: jest.fn().mockResolvedValue(undefined),
@@ -1153,32 +1176,61 @@ describe('ServiceHyperliquidSubscription native coin switches', () => {
     return { service, client, internals, required };
   }
 
+  function setupLiveMarket() {
+    const book = setupBook();
+    // Other quotes keep the socket live when one feed goes quiet.
+    setInterval(() => {
+      book.internals._lastMessageAt = Date.now();
+    }, 1000);
+    const push = () =>
+      book.internals._handleSubscriptionData(
+        ESubscriptionType.ALL_DEXS_ASSET_CTXS,
+        {
+          detail: { ctxs: [] },
+        } as CustomEvent,
+      );
+    return { ...book, push };
+  }
+
+  it('still detects a stalled order book while waiting for market updates', async () => {
+    const { service, internals, required, push } = setupLiveMarket();
+    required.mockResolvedValue(plan('BTC', 'l2Book'));
+    const cleanup = jest
+      .spyOn(internals, '_cleanupAllSubscriptions')
+      .mockResolvedValue(undefined);
+    await service.updateSubscriptions();
+    await push();
+    await jest.advanceTimersByTimeAsync(9000);
+    for (const sub of internals._activeSubscriptions.values()) {
+      if (sub.type === ESubscriptionType.L2_BOOK) sub.lastActivity = Date.now();
+    }
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(cleanup).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(11_000);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
   it('waits for slow market pushes after a snapshot but retries a missing first frame', async () => {
-    const { service, client, internals, required } = setupBook();
+    const { service, client, required, push } = setupLiveMarket();
     const params = { currentUser: null, currentSymbol: '', isConnected: true };
     required.mockResolvedValue({
       params,
       requiredSubSpecsMap: calculateRequiredSubscriptionsMap(params),
     });
     await service.updateSubscriptions();
-    internals._emitAllDexsAssetCtxs({ ctxs: [] }, Date.now());
-    // Other feeds keep the socket live while global asset contexts are quiet.
-    setInterval(() => {
-      internals._lastMessageAt = Date.now();
-    }, 1000);
-    const check = () =>
-      jest.advanceTimersByTimeAsync(
-        HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
-      );
-    await check();
+    await jest.advanceTimersByTimeAsync(5000);
+    await push();
+    await jest.advanceTimersByTimeAsync(30_000);
+    await push();
+    await jest.advanceTimersByTimeAsync(39_999);
     expect(client.unsubscribe).not.toHaveBeenCalled();
-    await check();
-    await check();
-    await check();
+    await jest.advanceTimersByTimeAsync(1);
     expect(client.unsubscribe.mock.calls).toEqual([
       [ESubscriptionType.ALL_DEXS_ASSET_CTXS, {}],
     ]);
-    await check();
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
     expect(client.unsubscribe).toHaveBeenCalledTimes(2);
   });
 
