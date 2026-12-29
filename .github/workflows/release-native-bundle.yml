@@ -355,7 +355,7 @@ jobs:
             ], { encoding: 'utf8', stdio: ['ignore','pipe','inherit'], maxBuffer: 8*1024*1024 });
             build = JSON.parse(raw.slice(raw.indexOf('{')));
             if (build.id !== id || build.platform.toLowerCase() !== platform || build.buildProfile !== profile
-                || build.gitCommitHash !== commit || build.project?.id !== '640c3c38-d160-48c3-b4a3-40d4fc8aeb08') throw new Error('Unexpected QA daily provenance');
+                || build.gitCommitHash !== commit || build.app?.id !== '640c3c38-d160-48c3-b4a3-40d4fc8aeb08') throw new Error('Unexpected QA daily provenance');
             if (build.status === 'FINISHED') break;
             if (['CANCELED','ERRORED','FINISHED_WITH_ERRORS'].includes(build.status)) throw new Error('EAS daily failed');
             console.log('Waiting for EAS', id, build.status);
