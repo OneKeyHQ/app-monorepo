@@ -7,6 +7,7 @@ import { act, render, screen } from '@testing-library/react';
 
 import {
   SwapAmountKeypadContext,
+  SwapKeypadFormContext,
   createSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
 
@@ -17,6 +18,10 @@ let mockShowInOverlay: ((node: ReactNode) => void) | undefined;
 type IRowLayout = (event: {
   nativeEvent: { layout: { height: number } };
 }) => void;
+let mockBodyLayout: IRowLayout | undefined;
+let mockBodyStyle: (() => { transform?: { translateY: number }[] }) | undefined;
+type IReportOffset = (offset: { x: number; y: number }) => void;
+let mockReportOffset: IReportOffset | undefined;
 let mockRowLayout: IRowLayout | undefined;
 let mockRowStyle: (() => { marginTop?: number }) | undefined;
 let mockPanelStyle: (() => { opacity?: number }) | undefined;
@@ -56,9 +61,16 @@ jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: ({ children }: PropsWithChildren) => <div>{children}</div> },
   Easing: { bezier: () => undefined },
-  useAnimatedStyle: (style: () => { opacity?: number; marginTop?: number }) => {
+  useAnimatedStyle: (
+    style: () => {
+      opacity?: number;
+      marginTop?: number;
+      transform?: { translateY: number }[];
+    },
+  ) => {
     if ('marginTop' in style()) mockRowStyle = style;
-    else mockPanelStyle = style;
+    else if ('opacity' in style()) mockPanelStyle = style;
+    else mockBodyStyle = style;
     return {};
   },
   useReducedMotion: () => true,
@@ -68,7 +80,16 @@ jest.mock('react-native-reanimated', () => ({
   withTiming: (value: unknown) => value,
 }));
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
-  OverlayView: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  OverlayView: ({
+    children,
+    onWindowOffset,
+  }: PropsWithChildren<{ onWindowOffset?: IReportOffset }>) => {
+    if (onWindowOffset) {
+      mockReportOffset = onWindowOffset;
+      return <div data-testid="window-probe" />;
+    }
+    return <div>{children}</div>;
+  },
 }));
 // Jest maps every path under the package to this one mock
 jest.mock('@onekeyhq/components', () => ({
@@ -81,11 +102,24 @@ jest.mock('@onekeyhq/components', () => ({
   YStack: ({
     children,
     pb,
+    gap,
+    ref,
     onLayout,
-  }: PropsWithChildren<{ pb?: number; onLayout?: IRowLayout }>) => {
-    if (onLayout) mockRowLayout = onLayout;
+  }: PropsWithChildren<{
+    pb?: string | number;
+    gap?: string;
+    ref?: {
+      current?: {
+        measureInWindow: (callback: (x: number, y: number) => void) => void;
+      };
+    };
+    onLayout?: IRowLayout;
+  }>) => {
+    if (ref) ref.current = { measureInWindow: (callback) => callback(0, 100) };
+    if (pb === '$5') mockRowLayout = onLayout;
+    if (gap) mockBodyLayout = onLayout;
     return (
-      <div data-testid="keypad-panel" data-pb={pb}>
+      <div data-testid="keypad-panel" data-pb={pb} data-form-gap={gap}>
         {children}
       </div>
     );
@@ -143,7 +177,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
     <button type="button">{children}</button>
   ),
 }));
-const { SwapAmountKeypad, SwapKeypadOrderRow } = jest.requireActual<
+const { SwapAmountKeypad, SwapKeypadForm } = jest.requireActual<
   typeof import('./SwapAmountKeypad.native')
 >('./SwapAmountKeypad.native');
 
@@ -278,7 +312,229 @@ test('leaves the page button clear of the taller Android keypad', () => {
   expect(screen.getByTestId('keys').dataset.rowHeight).toBe('43');
 });
 
-// Stocks on any phone, Swap on a short one: the keys cover the page's button,
+test('shares the keypad motion with the order row and restores it on blur', () => {
+  const store = createSwapAmountKeypadStore();
+  const page = (visible: boolean) => (
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapKeypadForm orderType="Market">Controls</SwapKeypadForm>
+        <SwapAmountKeypad
+          visible={visible}
+          value="10"
+          onChange={jest.fn()}
+          onReject={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>
+    </>
+  );
+  const { rerender, unmount } = render(page(true));
+  mockRowLayout?.({ nativeEvent: { layout: { height: 44 } } });
+  expect(mockRowStyle?.().marginTop).toBe(-44);
+  const motion = store.getState().motion;
+  expect(motion).toBeDefined();
+  if (motion) motion.progress.value = 0.5;
+  expect(mockRowStyle?.().marginTop).toBe(-22);
+  rerender(page(false));
+  expect(mockRowStyle?.().marginTop).toBeCloseTo(0);
+  mockRowLayout?.({ nativeEvent: { layout: { height: 54 } } });
+  rerender(page(true));
+  expect(mockRowStyle?.().marginTop).toBe(-54);
+  expect(store.getState().motion?.visible).toBe(true);
+  unmount();
+  expect(store.getState().motion).toBeUndefined();
+});
+
+function mockFormButton(
+  store: ReturnType<typeof createSwapAmountKeypadStore>,
+  bottom: number,
+) {
+  const position = { bottom };
+  store.formButtonRef.current = Object.assign(
+    document.createElement('button'),
+    {
+      measure: jest.fn(),
+      measureInWindow: jest.fn(),
+      measureLayout: (
+        _parent: unknown,
+        report: (x: number, y: number, width: number, height: number) => void,
+      ) => report(0, position.bottom - 50, 350, 50),
+    },
+  );
+  return position;
+}
+
+test('lifts the single-column form above short keys without replacing percentages', () => {
+  const store = createSwapAmountKeypadStore();
+  const page = (visible: boolean) => (
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapKeypadForm orderType={null}>
+          <div>Review</div>
+          <div>Estimated savings</div>
+          <SwapAmountKeypad
+            visible={visible}
+            value="10"
+            onChange={jest.fn()}
+            onReject={jest.fn()}
+          />
+        </SwapKeypadForm>
+      </SwapAmountKeypadContext.Provider>
+    </>
+  );
+  const { rerender } = render(page(true));
+  const motion = store.getState().motion;
+  expect(motion).toBeDefined();
+  act(() => {
+    store.measureAction();
+    store.setState({ panelHeight: 300 });
+  });
+  const lift = () => mockBodyStyle?.().transform?.[0].translateY;
+  const layout = (height: number) =>
+    act(() => {
+      mockBodyLayout?.({ nativeEvent: { layout: { height } } });
+    });
+  // The keypad starts at 456. Reserve one savings line and 8pt of clearance.
+  const button = mockFormButton(store, 320);
+  layout(348);
+  expect(lift()).toBeCloseTo(0);
+  button.bottom = 402;
+  layout(430);
+  // Use the tighter gaps and card padding before moving the form.
+  // The input must stay inside the scroll view even if the fee line clips.
+  expect(lift()).toBe(-8);
+  expect(store.getState().actionBottom).toBe(530);
+  button.bottom -= 46;
+  layout(384);
+  expect(lift()).toBe(-8);
+  layout(400);
+  expect(lift()).toBe(-8);
+  expect(store.getState().actionBottom).toBe(530);
+  expect(screen.getByTestId('keypad-slot').dataset.compact).toBe('true');
+  expect(store.getState().slotActive).toBe(false);
+  for (const label of [
+    '25%',
+    '50%',
+    '75%',
+    '100%',
+    'Review',
+    'Estimated savings',
+  ]) {
+    expect(screen.getByText(label)).toBeTruthy();
+  }
+  act(() => store.setState({ windowOffsetY: 22 }));
+  expect(lift()).toBe(-8);
+  rerender(page(false));
+  expect(lift()).toBeCloseTo(0);
+});
+
+test('keeps the action and all shortcuts above the keys when the form cannot fit', () => {
+  const store = createSwapAmountKeypadStore();
+  store.setState({ slotAction: <button type="button">Review</button> });
+  const page = (enabled: boolean) => (
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapKeypadForm orderType={null} enabled={enabled}>
+          <input data-testid="amount" />
+          <SwapAmountKeypad
+            visible
+            value=""
+            onChange={jest.fn()}
+            onReject={jest.fn()}
+          />
+        </SwapKeypadForm>
+      </SwapAmountKeypadContext.Provider>
+    </>
+  );
+  const { rerender } = render(page(true));
+  const input = screen.getByTestId('amount');
+  input.focus();
+  const button = mockFormButton(store, 530);
+  const layout = () =>
+    act(() =>
+      mockBodyLayout?.({ nativeEvent: { layout: { height: button.bottom } } }),
+    );
+  layout();
+  expect(store.getState().slotActive).toBe(true);
+  expect(screen.getByText('Review')).toBeTruthy();
+  for (const label of ['25%', '50%', '75%', '100%']) {
+    expect(screen.getByText(label)).toBeTruthy();
+  }
+  button.bottom = 320;
+  layout();
+  expect(store.getState().slotActive).toBe(false);
+  expect(screen.queryByText('Review')).toBeNull();
+  rerender(page(false));
+  expect(document.activeElement).toBe(input);
+  rerender(page(true));
+  expect(document.activeElement).toBe(input);
+});
+
+test('keeps the form and keys still as savings appear, wrap and disappear', () => {
+  const store = createSwapAmountKeypadStore();
+  const page = (visible: boolean) => (
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapKeypadForm orderType={null}>
+          <SwapKeypadFormContext.Consumer>
+            {(spacing) => <div data-testid="spacing">{spacing}</div>}
+          </SwapKeypadFormContext.Consumer>
+          <SwapAmountKeypad
+            visible={visible}
+            value=""
+            onChange={jest.fn()}
+            onReject={jest.fn()}
+          />
+        </SwapKeypadForm>
+      </SwapAmountKeypadContext.Provider>
+    </>
+  );
+  const { rerender } = render(page(false));
+  const spacing = () => screen.getByTestId('spacing').textContent;
+  const layout = (height: number) =>
+    act(() => {
+      mockBodyLayout?.({ nativeEvent: { layout: { height } } });
+    });
+  act(() => store.setState({ panelHeight: 291 }));
+  // 365pt between the form and keypad: enough for one line but not two.
+  const button = mockFormButton(store, 326);
+  layout(326);
+  expect(spacing()).toBe('normal');
+  rerender(page(true));
+  const rowHeight = () => screen.getByTestId('keys').dataset.rowHeight;
+  const original = rowHeight();
+  // The body moves while the order type collapses. A probe inside it
+  // would count that movement as a sheet offset.
+  expect(
+    screen.getByTestId('window-probe').closest('[data-form-gap]'),
+  ).toBeNull();
+  expect(spacing()).toBe('normal');
+  for (const savingsHeight of [28, 44, 60, 44, 28, 0]) {
+    layout(326 + savingsHeight);
+    expect(spacing()).toBe('normal');
+    expect(mockBodyStyle?.().transform?.[0].translateY).toBeCloseTo(0);
+    expect(rowHeight()).toBe(original);
+  }
+  // A shorter window can still require tighter spacing, even without savings.
+  act(() => mockReportOffset?.({ x: 0, y: 12 }));
+  expect(Number(rowHeight())).toBeLessThan(Number(original));
+  expect(spacing()).toBe('compact');
+  button.bottom -= 16;
+  layout(button.bottom + 44);
+  expect(spacing()).toBe('compact');
+  act(() => store.setState({ windowOffsetY: 65 }));
+  expect(spacing()).toBe('short');
+  button.bottom = 326 - 46;
+  layout(326 + 44 - 46);
+  expect(spacing()).toBe('short');
+  rerender(page(false));
+  expect(spacing()).toBe('normal');
+});
+
+// On pages such as Stocks the keys can cover the page's button,
 // which takes the quick amounts' place with the first digit. The line on the
 // keypad's top edge shows any change of height in that moment.
 test('keeps the height of a covered page button from the start', () => {
@@ -313,68 +569,4 @@ test('keeps the height of a covered page button from the start', () => {
   act(() => store.setState({ slotWanted: true }));
   expect(screen.getByText('Review')).toBeTruthy();
   expect(slot()).toBe('false');
-});
-
-test('shares the keypad motion with the order row and restores it on blur', () => {
-  const store = createSwapAmountKeypadStore();
-  const page = (visible: boolean) => (
-    <>
-      <OverlayHost />
-      <SwapAmountKeypadContext.Provider value={store}>
-        <SwapKeypadOrderRow>Market</SwapKeypadOrderRow>
-        <SwapAmountKeypad
-          visible={visible}
-          value="10"
-          onChange={jest.fn()}
-          onReject={jest.fn()}
-        />
-      </SwapAmountKeypadContext.Provider>
-    </>
-  );
-  const { rerender, unmount } = render(page(true));
-  mockRowLayout?.({ nativeEvent: { layout: { height: 44 } } });
-  expect(mockRowStyle?.().marginTop).toBe(-44);
-  const motion = store.getState().motion;
-  expect(motion).toBeDefined();
-  if (motion) motion.progress.value = 0.5;
-  expect(mockRowStyle?.().marginTop).toBe(-22);
-  rerender(page(false));
-  expect(mockRowStyle?.().marginTop).toBeCloseTo(0);
-  mockRowLayout?.({ nativeEvent: { layout: { height: 54 } } });
-  rerender(page(true));
-  expect(mockRowStyle?.().marginTop).toBe(-54);
-  expect(store.getState().motion?.visible).toBe(true);
-  unmount();
-  expect(store.getState().motion).toBeUndefined();
-});
-
-test('keeps savings with the action when the last line would be covered', () => {
-  const store = createSwapAmountKeypadStore();
-  store.setState({
-    actionBottom: 490,
-    slotWanted: true,
-    slotAction: <div>Review</div>,
-    slotSavings: <div>Estimated savings</div>,
-  });
-  render(
-    <>
-      <OverlayHost />
-      <SwapAmountKeypadContext.Provider value={store}>
-        <SwapAmountKeypad
-          visible
-          value="10"
-          onChange={jest.fn()}
-          onReject={jest.fn()}
-        />
-      </SwapAmountKeypadContext.Provider>
-    </>,
-  );
-  expect(screen.queryByText('Estimated savings')).toBeNull();
-  act(() => store.setState({ actionBottom: 530 }));
-  expect(screen.getByText('Review')).toBeTruthy();
-  expect(screen.getByText('Estimated savings')).toBeTruthy();
-  act(() => store.setState({ slotSavings: null }));
-  expect(screen.queryByText('Estimated savings')).toBeNull();
-  act(() => store.setState({ actionBottom: 490 }));
-  expect(screen.getByText('25%')).toBeTruthy();
 });

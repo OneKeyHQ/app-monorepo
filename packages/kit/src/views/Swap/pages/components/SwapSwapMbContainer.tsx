@@ -6,6 +6,7 @@ import {
   Keyboard,
   XStack,
   YStack,
+  isNativeTablet,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
@@ -35,7 +36,7 @@ import { useSwapLimitOrdersVisibilityRefresh } from '../../hooks/useSwapLimitOrd
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
-import { SwapKeypadOrderRow } from './SwapAmountKeypad';
+import { SwapKeypadForm } from './SwapAmountKeypad';
 import { useSwapAmountKeypadPane } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
@@ -178,19 +179,15 @@ const SwapSwapMbContainer = ({
       maxWidth={pane?.maxPageWidth}
     />
   );
-  // A folded phone still owns a pane, but it wraps below the form.
-  const fitKeypadSavings =
-    Boolean(keypadStore) && !isLimitMode && !pane?.isEven && !showPane;
-  const orderType = fitKeypadSavings ? (
-    <SwapKeypadOrderRow>
-      <SwapOrderTypeSelect pageType={pageType} />
-    </SwapKeypadOrderRow>
-  ) : (
+  // Keep the same parent across folds and tab switches so the focused
+  // amount and recipient draft stay mounted. Tablet modals
+  // and embedded pages have no pane to identify them.
+  const phoneForm = keypadStore && (pane ? !pane.isEven : !isNativeTablet());
+  const orderType = hideOrderTypeSelect ? null : (
     <SwapOrderTypeSelect pageType={pageType} />
   );
-  const formContent = (
+  const inputsAndActions = (
     <>
-      {hideOrderTypeSelect ? null : orderType}
       <SwapQuoteInput
         fromAmount={fromTokenAmountValue}
         autoFocusFromInput={autoFocusFromInput}
@@ -201,13 +198,29 @@ const SwapSwapMbContainer = ({
       />
       {isLimitMode && !isWrapped ? <LimitInfoContainer /> : null}
       <SwapActionsState
-        fitKeypadSavings={fitKeypadSavings}
         onPreSwap={onPreSwap}
         privacyRegion={privacyRegion}
         xmrPaymentStatus={xmrPaymentStatus}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
+    </>
+  );
+  const formContent = (
+    <>
+      {phoneForm ? (
+        <SwapKeypadForm
+          enabled={!isLimitMode && !showPane}
+          orderType={orderType}
+        >
+          {inputsAndActions}
+        </SwapKeypadForm>
+      ) : (
+        <>
+          {orderType}
+          {inputsAndActions}
+        </>
+      )}
       <SwapQuoteResult
         hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}

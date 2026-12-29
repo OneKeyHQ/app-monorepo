@@ -1,5 +1,6 @@
 import {
   createContext,
+  createRef,
   useCallback,
   useContext,
   useEffect,
@@ -23,9 +24,14 @@ import type { SharedValue } from 'react-native-reanimated';
 // that button for the keypad's slot, and the page's column on screen.
 export type ISwapAmountKeypadState = {
   actionBottom?: number;
-  // Shared by the native overlay and the order type row on the page.
-  motion?: { progress: SharedValue<number>; visible: boolean };
-  slotSavings?: ReactNode;
+  // Measured in the overlay window, shared with the single-column form.
+  motion?: {
+    progress: SharedValue<number>;
+    visible: boolean;
+  };
+  panelHeight?: number;
+  windowOffsetX?: number;
+  windowOffsetY?: number;
   // The page's column on screen, which the keypad spans
   paneX?: number;
   paneWidth?: number;
@@ -55,9 +61,9 @@ export function createSwapAmountKeypadStore() {
   const dismissKeyboard = () => Keyboard.dismiss();
   let dismiss = dismissKeyboard;
   let payCardTouchStamp: number | undefined;
-  let orderRowHeight = 0;
   let actionMeasurer: (() => void) | undefined;
   return {
+    formButtonRef: createRef<IElement>(),
     getState: () => state,
     setState: (patch: Partial<ISwapAmountKeypadState>) => {
       const changed = (
@@ -110,19 +116,27 @@ export function createSwapAmountKeypadStore() {
       };
     },
     measureAction: () => actionMeasurer?.(),
-    // Project the button to its resting position above the raised keypad.
-    // The selector still occupies space at focus and during the slide. Using
-    // that transient bottom can flash the slot button for just a few frames.
-    setOrderRowHeight: (height: number) => {
-      orderRowHeight = height;
-    },
-    raisedActionBottom: (bottom: number) => bottom - orderRowHeight,
   };
 }
 
 export type ISwapAmountKeypadStore = ReturnType<
   typeof createSwapAmountKeypadStore
 >;
+
+// The single-column Swap form keeps its button above the shortcuts.
+// Outside it (e.g. Stocks) the keypad can host the page button.
+export const SWAP_KEYPAD_SPACING = {
+  normal: { formGap: '$5', actionGap: '$4', saved: 0 },
+  compact: { formGap: '$3', actionGap: '$2', saved: 16 },
+  // In addition to the two gaps, the cards give back 8 + 4 + 6pt.
+  short: { formGap: '$1', actionGap: '$1', saved: 28 + 18 },
+} as const;
+
+export type ISwapKeypadSpacing = keyof typeof SWAP_KEYPAD_SPACING;
+
+export const SwapKeypadFormContext = createContext<
+  ISwapKeypadSpacing | undefined
+>(undefined);
 
 // Provided by the page on phones and tablets only
 export const SwapAmountKeypadContext = createContext<

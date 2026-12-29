@@ -43,6 +43,18 @@ describe('fitSwapAmountKeypad', () => {
     ).toEqual({ rowHeight: 48, coversAction: true });
   });
 
+  test('only moves the action after the phone has used its available form room', () => {
+    const fit = (actionBottom: number) =>
+      fitSwapAmountKeypad({
+        ...PHONE,
+        actionBottom,
+        windowOffsetY: 0,
+        compressibleRoom: 82,
+      });
+    expect(fit(658)).toEqual({ rowHeight: 48, coversAction: false });
+    expect(fit(659)).toEqual({ rowHeight: 48, coversAction: true });
+  });
+
   // iPad mini in landscape: a 756pt window with its 20pt home indicator. The
   // keys span the window, so shorter rows still leave wide keys, and the
   // button stays in the form.

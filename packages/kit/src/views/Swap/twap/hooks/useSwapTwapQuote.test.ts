@@ -1173,6 +1173,7 @@ describe('useSwapTwapQuote', () => {
     mockRecipient = '0x99f0000000000000000000000000000000000002';
     rerender();
 
+    expect(result.current.quoteFeeStatus).toBe('ready');
     // Ready for review in the same render, in both copies of the schedule.
     const terms = { timeBetweenParts: 14_400, minPartLimit: minPartLimitAt(8) };
     expect(result.current.quote?.quoteResultCtx?.cowTwap).toMatchObject(terms);
@@ -1282,6 +1283,21 @@ describe('useSwapTwapQuote', () => {
     await flushQuoteDebounce();
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
   });
+
+  it.each([{ numberOfParts: 3 }, { timeBetweenParts: 7200 }])(
+    'hides the fee when the returned schedule differs from the request (%j)',
+    async (schedule) => {
+      mockFetchTwapQuote.mockImplementation(async (params) =>
+        buildScheduledQuote({ ...params, ...schedule }),
+      );
+      const { result } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      expect(result.current.quote?.quoteResultCtx?.cowTwap).toMatchObject(
+        schedule,
+      );
+      expect(result.current.quoteFeeStatus).toBeUndefined();
+    },
+  );
 
   it.each(['Network error', ''])(
     'hides old fees during a silent poll and after a failure (%s)',

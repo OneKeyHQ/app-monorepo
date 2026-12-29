@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
@@ -20,6 +20,7 @@ import Animated, {
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { XStack, YStack, getIsTabletWindow } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
@@ -38,6 +39,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { SwapTestIDs } from '../../testIDs';
 
 import {
+  SWAP_KEYPAD_SPACING,
+  SwapKeypadFormContext,
   useSwapAmountKeypadSelector,
   useSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
@@ -47,8 +50,12 @@ import {
   SwapTwoPaneSide,
 } from './SwapTwoPane';
 
-import type { ISwapAmountKeypadProps } from './SwapAmountKeypad';
+import type {
+  ISwapAmountKeypadProps,
+  ISwapKeypadFormProps,
+} from './SwapAmountKeypad';
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
+import type { ViewInstance } from 'react-native';
 
 const dismissKeyboard = () => Keyboard.dismiss();
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
@@ -62,7 +69,6 @@ const QUICK_STAGES = [25, 50, 75, 100] as const;
 // amount turns iPadOS's shortcut bar off, but with a hardware keyboard iPadOS
 // can still report the height of one left over from another field.
 const WINDOW_BOTTOM_INSET = initialWindowMetrics?.insets.bottom ?? 0;
-const NO_WINDOW_OFFSET = { x: 0, y: 0 };
 // Android mounts the overlay outside the app's root view, where no gesture
 // handler root reaches: the keys' tap gestures (react-native-gesture-handler)
 // then never fire, so the panel brings its own root there (as the native
@@ -78,42 +84,138 @@ const styles = StyleSheet.create({
   },
 });
 
-// Clip the selector from the top as the From card rises. Measure its natural
-// height including the form gap so larger text does not leave part of it visible.
-export function SwapKeypadOrderRow({ children }: { children: ReactNode }) {
+// Reserve one savings line even when the quote is loading or wraps.
+const SAVINGS_ROW_ROOM = 28;
+const KEYPAD_CLEARANCE = 8;
+// Leave the pay amount inside the scroll view's 10pt top padding.
+const MAX_FORM_LIFT = 8;
+
+// Native and JS measure the sheet origin in separate frames. Keep this
+// outside the moving form so collapsing the order type cannot skew the offset.
+function SwapKeypadWindowProbe({ visible }: { visible: boolean }) {
   const store = useSwapAmountKeypadStore();
+  const paneX = useSwapAmountKeypadSelector(store, (state) => state.paneX);
+  const paneWidth = useSwapAmountKeypadSelector(
+    store,
+    (state) => state.paneWidth,
+  );
+  const [windowOffsetRequest, setWindowOffsetRequest] = useState(0);
+  useEffect(() => {
+    if (visible) setWindowOffsetRequest((request) => request + 1);
+  }, [paneWidth, paneX, visible]);
+  const handleWindowOffset = useCallback(
+    ({ x, y }: { x: number; y: number }) =>
+      store?.setState({ windowOffsetX: x, windowOffsetY: y }),
+    [store],
+  );
+  return (
+    <OverlayView
+      visible={false}
+      keepContentMounted
+      presentation="fullscreen"
+      windowOffsetRequest={windowOffsetRequest}
+      onWindowOffset={handleWindowOffset}
+    />
+  );
+}
+
+export function SwapKeypadForm({
+  enabled = true,
+  orderType,
+  children,
+}: ISwapKeypadFormProps) {
+  const keypadStore = useSwapAmountKeypadStore();
+  const store = enabled ? keypadStore : undefined;
   const motion = useSwapAmountKeypadSelector(store, (state) => state.motion);
+  const panelHeight = useSwapAmountKeypadSelector(
+    store,
+    (state) => state.panelHeight,
+  );
+  const windowOffsetY = useSwapAmountKeypadSelector(
+    store,
+    (state) => state.windowOffsetY ?? 0,
+  );
+  const { height } = useWindowDimensions();
+  const anchor = useRef<IElement | null>(null);
+  const body = useRef<ViewInstance>(null);
+  const [formTop, setFormTop] = useState<number>();
+  const [naturalHeight, setNaturalHeight] = useState(0);
+  const selectorHeight = useSharedValue(0);
+  const overflow =
+    motion?.visible && formTop !== undefined && panelHeight
+      ? formTop +
+        naturalHeight +
+        KEYPAD_CLEARANCE +
+        windowOffsetY +
+        panelHeight -
+        height
+      : 0;
+  let layout: keyof typeof SWAP_KEYPAD_SPACING = 'normal';
+  if (overflow > 0) {
+    layout =
+      overflow <= SWAP_KEYPAD_SPACING.compact.saved ? 'compact' : 'short';
+  }
+  const { formGap, saved } = SWAP_KEYPAD_SPACING[layout];
+  const lift = Math.min(MAX_FORM_LIFT, Math.max(0, overflow - saved));
+  const measure = useCallback(() => {
+    if (!store) return;
+    anchor.current?.measureInWindow((_x, y) => setFormTop(y));
+    if (!body.current) return;
+    // Exclude the animated fee text and restore the compressed form height.
+    store.formButtonRef.current?.measureLayout(
+      body.current,
+      (_x, y, _width, buttonHeight) => {
+        setNaturalHeight(y + buttonHeight + saved + SAVINGS_ROW_ROOM);
+      },
+    );
+  }, [saved, store]);
+  useEffect(() => store?.registerActionMeasurer(measure), [measure, store]);
+  // A fold can change the measurement owner without resizing the form.
+  // Spacing changes must wait for the corresponding native layout instead.
+  useEffect(() => store?.measureAction(), [store]);
+  useEffect(() => {
+    if (store && formTop !== undefined && naturalHeight) {
+      store.setState({ actionBottom: Math.ceil(formTop + naturalHeight) });
+    }
+  }, [formTop, naturalHeight, store]);
   const progress = motion?.progress;
-  const rowHeight = useSharedValue(0);
-  useEffect(() => () => store?.setOrderRowHeight(0), [store]);
-  const style = useAnimatedStyle(() => ({
-    // Changing the wrapper's height also constrains the measured child
-    // under Yoga, so it would never regain its natural height on blur.
-    marginTop: -rowHeight.value * (progress?.value ?? 0),
+  const selectorStyle = useAnimatedStyle(() => ({
+    marginTop: -selectorHeight.value * (progress?.value ?? 0),
+  }));
+  const bodyStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -lift * (progress?.value ?? 0) }],
   }));
   return (
-    <YStack
-      overflow="hidden"
-      mb="$-5"
-      onLayout={(event) =>
-        store?.setOrderRowHeight(event.nativeEvent.layout.height)
-      }
-      collapsable={platformEnv.isNativeAndroid ? false : undefined}
-      pointerEvents={motion?.visible ? 'none' : 'auto'}
-      accessibilityElementsHidden={motion?.visible}
-      importantForAccessibility={
-        motion?.visible ? 'no-hide-descendants' : 'auto'
-      }
-    >
-      <Animated.View style={style}>
+    <YStack>
+      {enabled ? <SwapKeypadWindowProbe visible={!!motion?.visible} /> : null}
+      <YStack ref={anchor} collapsable={false} onLayout={measure} />
+      {orderType ? (
         <YStack
-          flexShrink={0}
-          pb="$5"
-          onLayout={(event) => {
-            rowHeight.value = event.nativeEvent.layout.height;
-          }}
+          overflow="hidden"
+          pointerEvents={motion?.visible ? 'none' : 'auto'}
+          accessibilityElementsHidden={motion?.visible}
+          importantForAccessibility={
+            motion?.visible ? 'no-hide-descendants' : 'auto'
+          }
         >
-          {children}
+          <Animated.View style={selectorStyle}>
+            <YStack
+              flexShrink={0}
+              pb="$5"
+              onLayout={(event) => {
+                selectorHeight.value = event.nativeEvent.layout.height;
+              }}
+            >
+              {orderType}
+            </YStack>
+          </Animated.View>
+        </YStack>
+      ) : null}
+      <Animated.View style={bodyStyle}>
+        <YStack ref={body} collapsable={false} gap={formGap} onLayout={measure}>
+          <SwapKeypadFormContext.Provider value={enabled ? layout : undefined}>
+            {children}
+          </SwapKeypadFormContext.Provider>
         </YStack>
       </Animated.View>
     </YStack>
@@ -130,18 +232,19 @@ function KeypadGestureRoot({ children }: { children: ReactNode }) {
 }
 
 type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
+  store: ReturnType<typeof useSwapAmountKeypadStore>;
   maxDecimals?: number;
   tokenSymbol?: string;
   rowHeight: number;
   coversAction: boolean;
+  keepShortcuts: boolean;
   slotAction: ReactNode;
-  slotSavings?: ReactNode;
-  store: ReturnType<typeof useSwapAmountKeypadStore>;
   pane?: { x: number; width: number };
   slotPane?: ISwapFormPane;
 };
 
 function SwapAmountKeypadPanel({
+  store,
   visible,
   value,
   editor,
@@ -154,9 +257,8 @@ function SwapAmountKeypadPanel({
   tokenSymbol,
   rowHeight,
   coversAction,
+  keepShortcuts,
   slotAction,
-  slotSavings,
-  store,
   pane,
   slotPane,
 }: ISwapAmountKeypadPanelProps) {
@@ -170,8 +272,11 @@ function SwapAmountKeypadPanel({
   }, [progress, reduceMotion, visible]);
   useEffect(() => {
     store?.setState({ motion: { progress, visible } });
-    return () => store?.setState({ motion: undefined });
   }, [progress, store, visible]);
+  useEffect(
+    () => () => store?.setState({ motion: undefined, panelHeight: undefined }),
+    [store],
+  );
   // Keep the panel off screen until measured.
   // Lowered, it isn't drawn either: it sits right past the window's edge, and
   // an iPad turning moves that edge a frame before the panel
@@ -213,6 +318,7 @@ function SwapAmountKeypadPanel({
           collapsable={platformEnv.isNativeAndroid ? false : undefined}
           onLayout={(event) => {
             panelHeight.value = event.nativeEvent.layout.height;
+            store?.setState({ panelHeight: event.nativeEvent.layout.height });
           }}
           style={[
             pane
@@ -232,13 +338,15 @@ function SwapAmountKeypadPanel({
               {...AMOUNT_KEYPAD_RAISED_EDGE}
               pb={WINDOW_BOTTOM_INSET}
             >
-              {/* The quick amounts stay while the page's button is in view
-                  above the keys, and give way to a copy of it where the keys
-                  would cover it. There the slot is as tall as that button from
-                  the start, or the keypad's edge would jump as it comes in */}
+              {/* On very short screens the button and shortcuts need separate rows. */}
+              {keepShortcuts && slotAction ? (
+                <YStack px="$5" pt="$2">
+                  {slotAction}
+                </YStack>
+              ) : null}
               <AmountKeypadPanel
-                compact={!coversAction}
-                showAction={Boolean(slotAction)}
+                compact={keepShortcuts || !coversAction}
+                showAction={!keepShortcuts && Boolean(slotAction)}
                 action={
                   // Laid out like the page's own row, to end where the form does
                   <XStack px="$5" columnGap={SWAP_TWO_PANE_GAP}>
@@ -250,6 +358,7 @@ function SwapAmountKeypadPanel({
                   <AmountKeypadShortcut
                     key={stage}
                     compact
+                    px="$2"
                     testID={SwapTestIDs.amountShortcut(stage)}
                     disabled={stagesDisabled}
                     onPress={() => onSelectStage?.(stage)}
@@ -258,10 +367,6 @@ function SwapAmountKeypadPanel({
                   </AmountKeypadShortcut>
                 ))}
               >
-                {slotAction && slotSavings ? (
-                  // The reveal offsets its parent's 8pt gap when collapsed.
-                  <YStack pt="$2">{slotSavings}</YStack>
-                ) : null}
                 <AmountKeypad
                   testID={SwapTestIDs.amountKeypad}
                   size={rowHeight}
@@ -288,11 +393,8 @@ function SwapAmountKeypadPanel({
 // the app's root overlay host, so it covers the tab bar as the system
 // keyboard does, and slid up while the amount holds the focus. Its rows are
 // 64pt while the page's button stays clear of them, shortened (down to 48pt,
-// or 40pt on a tablet) as they would cover it; where even that isn't enough (short phones), the
-// quick amounts give way to a copy of the button, as on the send page.
-// Rendered in the page itself is only a hidden overlay, whose native host
-// reports how far a native sheet around the page sits from the window's
-// origin: the page's measures leave that out, the keypad draws on the window.
+// or 40pt on a tablet) as they would cover it. The single-column Swap form
+// makes room for the shortcuts. Other pages can move their button into the slot.
 export function SwapAmountKeypad({
   visible,
   token,
@@ -310,6 +412,7 @@ export function SwapAmountKeypad({
   );
   const { width, height } = useWindowDimensions();
   const fit = useSwapAmountKeypadSelector(store, (state) => state);
+  const keepShortcuts = useContext(SwapKeypadFormContext) !== undefined;
 
   useEffect(() => {
     const handle = mountImperativeOverlay({ target: 'global', node: null });
@@ -320,20 +423,14 @@ export function SwapAmountKeypad({
     };
   }, []);
 
-  const [windowOffset, setWindowOffset] = useState(NO_WINDOW_OFFSET);
-  const [windowOffsetRequest, setWindowOffsetRequest] = useState(0);
-  const handleWindowOffset = useCallback(
-    (offset: { x: number; y: number }) =>
-      setWindowOffset((previous) =>
-        previous.x === offset.x && previous.y === offset.y ? previous : offset,
-      ),
-    [],
-  );
-
   const { rowHeight, coversAction } = fitSwapAmountKeypad({
     windowHeight: height,
     actionBottom: fit.actionBottom,
-    windowOffsetY: windowOffset.y,
+    // Let the fee line clip before moving the button above the shortcuts.
+    compressibleRoom: keepShortcuts
+      ? SWAP_KEYPAD_SPACING.short.saved + SAVINGS_ROW_ROOM + MAX_FORM_LIFT
+      : 0,
+    windowOffsetY: fit.windowOffsetY ?? 0,
     slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
     bottomInset: WINDOW_BOTTOM_INSET + AMOUNT_KEYPAD_BOTTOM_ROOM,
     // A tablet's keys span its wide window, so its rows may get shorter
@@ -342,7 +439,10 @@ export function SwapAmountKeypad({
       ? AMOUNT_KEYPAD_MIN_ROW_HEIGHT
       : undefined,
   });
-  const giveWay = coversAction && fit.slotWanted && Boolean(fit.slotAction);
+  const giveWay =
+    coversAction &&
+    (keepShortcuts || fit.slotWanted) &&
+    Boolean(fit.slotAction);
   const slotActive = visible && giveWay;
   useEffect(() => {
     store?.setState({ slotActive });
@@ -378,16 +478,12 @@ export function SwapAmountKeypad({
     getSwapDisplayDecimals(token?.decimals, token?.balanceMultiplier) ?? 6;
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
-  const { paneX, paneWidth, slotPane, slotSavings } = fit;
-  // Asked again as the keypad rises and as the page's column moves (an iPad
-  // turning), so the offset matches the sheet as it is now
-  useEffect(() => {
-    if (visible) setWindowOffsetRequest((request) => request + 1);
-  }, [paneWidth, paneX, visible]);
-  const paneWindowX = (paneX ?? 0) + windowOffset.x;
+  const { paneX, paneWidth, slotPane } = fit;
+  const paneWindowX = (paneX ?? 0) + (fit.windowOffsetX ?? 0);
   useEffect(() => {
     handleRef.current?.update(
       <SwapAmountKeypadPanel
+        store={store}
         visible={visible}
         value={value}
         editor={editor}
@@ -400,15 +496,15 @@ export function SwapAmountKeypad({
         tokenSymbol={tokenSymbol}
         rowHeight={rowHeight}
         coversAction={coversAction}
+        keepShortcuts={keepShortcuts}
         slotAction={slotAction}
-        slotSavings={slotSavings}
-        store={store}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
         slotPane={slotPane}
       />,
     );
   }, [
     coversAction,
+    keepShortcuts,
     disabled,
     editor,
     maxDecimals,
@@ -420,7 +516,6 @@ export function SwapAmountKeypad({
     rowHeight,
     slotAction,
     slotPane,
-    slotSavings,
     store,
     stagesDisabled,
     tokenSymbol,
@@ -428,15 +523,5 @@ export function SwapAmountKeypad({
     visible,
   ]);
 
-  // Never shown; kept mounted so its probe answers while hidden, as
-  // Spotlight measures before it shows its guide
-  return (
-    <OverlayView
-      visible={false}
-      keepContentMounted
-      presentation="fullscreen"
-      windowOffsetRequest={windowOffsetRequest}
-      onWindowOffset={handleWindowOffset}
-    />
-  );
+  return keepShortcuts ? null : <SwapKeypadWindowProbe visible={visible} />;
 }

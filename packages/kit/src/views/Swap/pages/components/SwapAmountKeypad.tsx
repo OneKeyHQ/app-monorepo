@@ -22,6 +22,17 @@ export function SwapAmountKeypad(_props: ISwapAmountKeypadProps) {
   return null;
 }
 
-export function SwapKeypadOrderRow({ children }: { children: ReactNode }) {
-  return children;
+export type ISwapKeypadFormProps = {
+  enabled?: boolean;
+  orderType: ReactNode;
+  children: ReactNode;
+};
+
+export function SwapKeypadForm({ orderType, children }: ISwapKeypadFormProps) {
+  return (
+    <>
+      {orderType}
+      {children}
+    </>
+  );
 }

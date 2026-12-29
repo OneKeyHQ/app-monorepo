@@ -10,6 +10,7 @@ import SwapSwapMbContainer from './SwapSwapMbContainer';
 
 let mockRowLayout: ((event: unknown) => void) | undefined;
 let mockTab = 'swap';
+let mockTablet = false;
 let mockOpenProviderList: (() => void) | undefined;
 let mockListsLimitOrders: boolean | undefined;
 let mockRefreshesLimitOrders: boolean | undefined;
@@ -30,6 +31,7 @@ function mockView(testID?: string) {
 
 jest.mock('@onekeyhq/components', () => ({
   EPageType: { modal: 'modal' },
+  isNativeTablet: () => mockTablet,
   Keyboard: { AwareScrollView: mockView() },
   XStack: mockView('row'),
   YStack: mockView(),
@@ -72,14 +74,15 @@ jest.mock('../../components/SwapThirdPartyNotice', () => ({
 }));
 jest.mock('./LimitInfoContainer', () => () => null);
 jest.mock('./SwapAmountKeypad', () => ({
-  SwapKeypadOrderRow: mockView('moving-order-row'),
+  SwapKeypadForm: ({
+    enabled = true,
+    children,
+  }: {
+    enabled?: boolean;
+    children: ReactNode;
+  }) => <div data-testid={enabled ? 'keypad-form' : undefined}>{children}</div>,
 }));
-jest.mock(
-  './SwapActionsState',
-  () =>
-    ({ fitKeypadSavings }: { fitKeypadSavings?: boolean }) =>
-      fitKeypadSavings ? <div data-testid="fit-savings" /> : null,
-);
+jest.mock('./SwapActionsState', () => () => null);
 jest.mock('./SwapAlertContainer', () => () => null);
 jest.mock('./SwapProTabListContainer', () => ({
   __esModule: true,
@@ -92,7 +95,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: true },
 }));
-jest.mock('./SwapQuoteInput', () => () => null);
+jest.mock('./SwapQuoteInput', () => () => <input data-testid="pay" />);
 jest.mock('./SwapQuoteStockMarketStatusAlert', () => ({
   SwapQuoteStockMarketStatusAlert: () => null,
 }));
@@ -105,7 +108,7 @@ const UPRIGHT_TABLET_PANE = { isHidden: true, isEven: true, topInset: 0 };
 
 function renderContainer(
   tab: ESwapTabSwitchType,
-  pane: Record<string, unknown> | undefined = TABLET_PANE,
+  pane: Record<string, unknown> | null = TABLET_PANE,
 ) {
   mockTab = tab;
   const Container = SwapSwapMbContainer as unknown as (
@@ -115,7 +118,7 @@ function renderContainer(
     <Container
       alerts={{ states: [] }}
       onOpenProviderList={openProviderList}
-      pane={pane}
+      pane={pane ?? undefined}
     />,
   );
   act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 1200 } } }));
@@ -191,21 +194,32 @@ it('lifts only the single-column phone form, including a folded phone', () => {
     isHidden: false,
     topInset: 0,
   });
-  expect(view.queryByTestId('moving-order-row')).toBeNull();
-  expect(view.queryByTestId('fit-savings')).toBeNull();
+  expect(view.queryByTestId('keypad-form')).toBeNull();
+  const input = view.getByTestId('pay');
+  input.focus();
   act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 360 } } }));
-  expect(view.getByTestId('moving-order-row')).toBeTruthy();
-  expect(view.getByTestId('fit-savings')).toBeTruthy();
+  expect(view.getByTestId('pay')).toBe(input);
+  expect(view.getByTestId('keypad-form')).toBeTruthy();
   act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 1200 } } }));
-  expect(view.queryByTestId('moving-order-row')).toBeNull();
-  expect(view.queryByTestId('fit-savings')).toBeNull();
+  expect(view.queryByTestId('keypad-form')).toBeNull();
+  expect(view.getByTestId('pay')).toBe(input);
+  expect(document.activeElement).toBe(input);
+});
+
+it('keeps tablet modals without a pane on the tablet keypad', () => {
+  mockTablet = true;
+  try {
+    const view = renderContainer(ESwapTabSwitchType.SWAP, null);
+    expect(view.queryByTestId('keypad-form')).toBeNull();
+  } finally {
+    mockTablet = false;
+  }
 });
 
 it.each([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.LIMIT])(
   'leaves a tablet in %s alone even without a side panel',
   (tab) => {
     const view = renderContainer(tab, UPRIGHT_TABLET_PANE);
-    expect(view.queryByTestId('moving-order-row')).toBeNull();
-    expect(view.queryByTestId('fit-savings')).toBeNull();
+    expect(view.queryByTestId('keypad-form')).toBeNull();
   },
 );

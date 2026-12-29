@@ -91,6 +91,7 @@ interface ITwapQuoteAnswer {
   pairKey: string;
   contextKey: string;
   termsKey: string;
+  intervalSeconds: number;
   fromAmount: string;
   priceProtectionPercent: number;
   receivedAt: number;
@@ -809,9 +810,14 @@ export function useSwapTwapQuote({
 
   // Silent polls keep the last review quote. Its fee must disappear even
   // when the failed request or the previous quote has an empty error string.
+  // Local changes can rewrite the interval in the effective quote. Check
+  // the original response against the interval requested from the provider.
+  const schedule = referenceQuote?.quoteResultCtx?.cowTwap;
   let quoteFeeStatus: 'ready' | 'refreshing' | undefined;
   if (
     quote &&
+    schedule?.numberOfParts === numberOfParts &&
+    schedule.timeBetweenParts === quoteState?.intervalSeconds &&
     !quoteExpired &&
     canFetchQuote &&
     isFocused &&

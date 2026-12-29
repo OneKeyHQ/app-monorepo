@@ -840,6 +840,9 @@ export const TwapActionSection = memo(function TwapActionSection({
       quoteError ||
       quoteExpired ||
       quoteFeeStatus !== 'ready' ||
+      formError === ESwapTwapFormError.PROTECTION_INVALID ||
+      formError === ESwapTwapFormError.PARTS_INVALID ||
+      formError === ESwapTwapFormError.INTERVAL_INVALID ||
       quoteLoading ||
       isMinSellSizeError ||
       !isPositiveDecimal(quote.fromAmount) ||
@@ -870,6 +873,7 @@ export const TwapActionSection = memo(function TwapActionSection({
     return intl.formatMessage({ id: savings.messageId }, { fee });
   }, [
     currencyInfo.symbol,
+    formError,
     fromAmount,
     fromToken,
     intl,
