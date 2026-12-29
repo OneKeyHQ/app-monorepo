@@ -42,6 +42,31 @@ export type IModalNavigationOptions = IStackNavigationOptions & {
    * animation instead of scale.
    */
   disableEnterScaleAnimation?: boolean;
+  /**
+   * Web-only, wide windows. The modal and its backdrop show and hide at
+   * once, with no fade or scale, for a screen with its own transition.
+   * Narrow windows keep the slide. Hoisted to the whole inner stack, like
+   * `disableEnterScaleAnimation`.
+   */
+  disableEnterExitAnimation?: boolean;
+  /**
+   * Web-only, wide windows. Opened over another modal, this one opens and
+   * closes as a modal over a page does: at its own size, with the usual
+   * fade and scale. The modal under it keeps its shape and position.
+   * A separate backdrop dims it, while a shared backdrop leaves it at
+   * full brightness. Hoisted to the whole inner stack, like
+   * `disableEnterScaleAnimation`.
+   */
+  stackBackdrop?: 'shared' | 'separate';
+  /**
+   * Web-only, wide windows. Whatever modal opens over this one opens as a
+   * modal over a page does and dims it, as `stackBackdrop: 'separate'` asks
+   * for itself. Said once by the window under, so a modal that may open over
+   * it (a picker, a confirmation, another feature's window) needs no flag of
+   * its own; a modal that sets its own `stackBackdrop` keeps it. Hoisted to
+   * the whole inner stack, like `disableEnterScaleAnimation`.
+   */
+  dimsWhenCovered?: boolean;
 };
 
 export type IModalNavigationEventMap = {

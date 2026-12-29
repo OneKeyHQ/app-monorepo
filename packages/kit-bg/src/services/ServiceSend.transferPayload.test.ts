@@ -264,6 +264,10 @@ function privacySendFixture(networkId: string) {
         password: 'synthetic-test-password',
       })),
     },
+    // Not a Binance deposit: the signing step asks and is let through.
+    serviceBinanceDeposit: {
+      assertSigningPayload: jest.fn(async () => undefined),
+    },
     serviceHardwareUI: {
       withHardwareProcessing: jest.fn((callback: () => Promise<ISignedTxPro>) =>
         callback(),
@@ -485,4 +489,53 @@ describe('privacy fee checks stay local', () => {
       expect(service._estimateFeeController).toBeNull();
     },
   );
+});
+
+describe('signing after a Binance deposit check', () => {
+  it('hands the deposit service the payload as it goes to the signer', async () => {
+    const { service, vault, backgroundApi, accountId, networkId } =
+      privacySendFixture('zec--0');
+    const unsignedTx = await service.buildUnsignedTx({ accountId, networkId });
+    const refreshed = { ...unsignedTx, uuid: 'refreshed-payload' };
+    vault.refreshUnsignedTxBeforeSign.mockResolvedValueOnce(refreshed);
+
+    await service.signTransaction({
+      accountId,
+      networkId,
+      unsignedTx,
+      signOnly: false,
+    });
+
+    const { assertSigningPayload } = backgroundApi.serviceBinanceDeposit;
+    // After the last step that may rewrite the transaction, before the
+    // signer sees it.
+    expect(assertSigningPayload).toHaveBeenCalledWith({
+      networkId,
+      accountId,
+      unsignedTx: expect.objectContaining({ uuid: 'refreshed-payload' }),
+    });
+    expect(assertSigningPayload.mock.invocationCallOrder[0]).toBeLessThan(
+      vault.signTransaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('does not sign a payload the deposit service refuses', async () => {
+    const { service, vault, backgroundApi, accountId, networkId } =
+      privacySendFixture('zec--0');
+    const unsignedTx = await service.buildUnsignedTx({ accountId, networkId });
+    backgroundApi.serviceBinanceDeposit.assertSigningPayload.mockRejectedValueOnce(
+      new Error('not the transfer that was checked'),
+    );
+
+    await expect(
+      service.signTransaction({
+        accountId,
+        networkId,
+        unsignedTx,
+        signOnly: false,
+      }),
+    ).rejects.toThrow('not the transfer that was checked');
+
+    expect(vault.signTransaction).not.toHaveBeenCalled();
+  });
 });

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -20,9 +20,14 @@ import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/acco
 import { useAccountSelectorLazyAction } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actionsLazy';
 import type {
   IDBAccount,
+  IDBExternalAccount,
   IDBIndexedAccount,
 } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes, EOnboardingPages } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -49,7 +54,7 @@ export function WebAccountPanelAccountList({
 
   // Mirror the data the "Connected wallet" account-selector modal renders, so
   // the user can switch connected accounts inline (no separate modal needed).
-  const { result, isLoading } = usePromiseResult(
+  const { result, isLoading, run } = usePromiseResult(
     async () => {
       if (!focusedWallet || !deriveType) {
         return undefined;
@@ -71,6 +76,44 @@ export function WebAccountPanelAccountList({
     [focusedWallet, networkId, deriveType],
     { watchLoading: true },
   );
+
+  useEffect(() => {
+    const refresh = () => {
+      void run();
+    };
+    appEventBus.on(EAppEventBusNames.AccountUpdate, refresh);
+    appEventBus.on(EAppEventBusNames.AccountRemove, refresh);
+    appEventBus.on(EAppEventBusNames.WalletUpdate, refresh);
+    return () => {
+      appEventBus.off(EAppEventBusNames.AccountUpdate, refresh);
+      appEventBus.off(EAppEventBusNames.AccountRemove, refresh);
+      appEventBus.off(EAppEventBusNames.WalletUpdate, refresh);
+    };
+  }, [run]);
+
+  useEffect(() => {
+    const sectionData = result?.sectionData;
+    if (!sectionData?.length) {
+      return;
+    }
+    for (const section of sectionData) {
+      const isOthers =
+        section.walletId === OTHERS_WALLET_ID ||
+        accountUtils.isOthersWallet({ walletId: section.walletId });
+      if (isOthers) {
+        for (const item of section.data) {
+          if (accountUtils.isExternalAccount({ accountId: item.id })) {
+            const connectionInfo = (item as IDBExternalAccount).connectionInfo;
+            if (connectionInfo) {
+              void backgroundApiProxy.serviceDappSide
+                ?.activateConnector?.({ connectionInfo })
+                .catch(() => undefined);
+            }
+          }
+        }
+      }
+    }
+  }, [result?.sectionData]);
 
   const handleSelect = useCallback(
     async (item: IDBAccount | IDBIndexedAccount, isOthers: boolean) => {

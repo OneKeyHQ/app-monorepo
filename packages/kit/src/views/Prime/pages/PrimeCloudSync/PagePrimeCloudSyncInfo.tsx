@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Icon,
+  Notice,
   Page,
   SegmentControl,
   SizableText,
@@ -275,10 +275,9 @@ function SecurityContent() {
         </SizableText>
       </YStack>
 
-      <Alert
+      <Notice
         type={isKeylessMode ? 'info' : 'warning'}
-        icon="MessageExclamationOutline"
-        description={intl.formatMessage({
+        title={intl.formatMessage({
           id: keyWarningId,
         })}
       />

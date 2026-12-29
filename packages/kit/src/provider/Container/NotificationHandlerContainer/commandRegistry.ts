@@ -3,20 +3,30 @@ import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IInviteRewardRouteParams } from '@onekeyhq/shared/src/routes';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { ENotificationCommand } from '@onekeyhq/shared/types/notification';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
 
 type ICommandContext = {
-  toInviteRewardPage: (params?: IInviteRewardRouteParams) => Promise<void>;
-  openHardwareSalesOrderDetail: (orderId: string) => Promise<void>;
+  toInviteRewardPage: (
+    params?: IInviteRewardRouteParams,
+    isForegroundDelivery?: boolean,
+  ) => Promise<boolean | void>;
+  openHardwareSalesOrderDetail: (
+    orderId: string,
+    isForegroundDelivery?: boolean,
+  ) => Promise<void>;
 };
+
+type INotificationCommandResult = 'handled' | 'skipped' | 'unsupported';
 
 type ICommandHandler = (params: {
   context: ICommandContext;
   data?: Record<string, unknown>;
-}) => void | Promise<void>;
+  isForegroundDelivery?: boolean;
+}) => Promise<INotificationCommandResult>;
 
 const notificationCommandRegistry: Record<string, ICommandHandler> = {
   // The validated conversation id waits in bg until a foreground claims it.
@@ -30,11 +40,17 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
           ? targetNodeId !== appEventBus.nodeId
           : !platformEnv.isExtensionUiExpandTab
       ) {
-        return;
+        return 'handled';
       }
+    }
+    if (travelModeManager.isMaskingDataSync()) {
+      return 'handled';
     }
     // Claim only after unlock so a foreground closed while locked keeps it.
     await whenAppUnlocked();
+    if (travelModeManager.isMaskingDataSync()) {
+      return 'handled';
+    }
     const pending =
       await backgroundApiProxy.serviceNotification.takePendingSupportConversation();
     defaultLogger.notification.support.supportReplyClaimed({
@@ -42,23 +58,38 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
       hasPending: !!pending,
     });
     if (!pending) {
-      return;
+      return 'handled';
     }
     await showIntercom({ conversationId: pending.conversationId });
+    return 'handled';
   },
-  [ENotificationCommand.openRewardDistributionHistoryModal]: ({ context }) => {
+  [ENotificationCommand.openRewardDistributionHistoryModal]: async ({
+    context,
+    isForegroundDelivery,
+  }) => {
     // Payout history belongs to the invite tab, so open it under that tab
     // rather than the one the user last left.
-    void context.toInviteRewardPage({
+    const params: IInviteRewardRouteParams = {
       tab: 'invite',
       showRewardDistributionHistory: true,
-    });
+    };
+    const result = await context.toInviteRewardPage(
+      params,
+      isForegroundDelivery,
+    );
+    return result === false ? 'skipped' : 'handled';
   },
-  [ENotificationCommand.openHardwareSalesOrder]: ({ context, data }) => {
-    const orderId = data?.orderId as string;
-    if (orderId) {
-      void context.openHardwareSalesOrderDetail(orderId);
+  [ENotificationCommand.openHardwareSalesOrder]: async ({
+    context,
+    data,
+    isForegroundDelivery,
+  }) => {
+    const orderId = data?.orderId;
+    if (typeof orderId !== 'string' || !orderId.trim()) {
+      return 'unsupported';
     }
+    await context.openHardwareSalesOrderDetail(orderId, isForegroundDelivery);
+    return 'handled';
   },
 };
 
@@ -66,12 +97,14 @@ export async function executeNotificationCommand(
   action: string,
   context: ICommandContext,
   data?: Record<string, unknown>,
-): Promise<boolean> {
-  const handler = notificationCommandRegistry[action];
-  if (!handler) {
-    console.warn(`[Notification] Unknown action: ${action}`);
-    return false;
+  isForegroundDelivery?: boolean,
+): Promise<INotificationCommandResult> {
+  if (!Object.hasOwn(notificationCommandRegistry, action)) {
+    return 'unsupported';
   }
-  await handler({ context, data });
-  return true;
+  return notificationCommandRegistry[action]({
+    context,
+    data,
+    isForegroundDelivery,
+  });
 }

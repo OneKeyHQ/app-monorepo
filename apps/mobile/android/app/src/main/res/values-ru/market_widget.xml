@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">Закрыт</string>
     <string name="market_widget_stock_chart">Диаграмма</string>
     <string name="market_widget_asset">Актив</string>
+    <string name="market_widget_refresh">Обновить</string>
 </resources>

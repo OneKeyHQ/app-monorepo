@@ -1,3 +1,4 @@
+import { claimPerpsInviteForWalletSetup } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog/acceptedPerpsInvite';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type { ICheckWalletBindStatusResponse } from '@onekeyhq/shared/src/referralCode/type';
 import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -29,6 +30,9 @@ export function registerOnboardingCompletion(
 ) {
   const entry = { context, pending: false };
   completions.set(routeKey, entry);
+  // A Perps invite held after "Create Wallet" belongs to the first setup that
+  // gets here, also when its page is left without entering the wallet.
+  claimPerpsInviteForWalletSetup(routeKey);
   return () => {
     if (completions.get(routeKey) === entry) completions.delete(routeKey);
   };
@@ -84,7 +88,11 @@ export async function enterWalletAfterOnboarding(
           showInviteDialog
         ) {
           waitingForInvite = true;
-          showInviteDialog({ wallet: createdWallet, onDone: proceedToWallet });
+          showInviteDialog({
+            wallet: createdWallet,
+            onDone: proceedToWallet,
+            perpsInviteCode: claimPerpsInviteForWalletSetup(routeKey),
+          });
           return true;
         }
       } catch {

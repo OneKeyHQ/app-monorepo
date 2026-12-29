@@ -24,7 +24,6 @@ type IGlobalWithOneKeyBootstrapData = typeof globalThis & {
 
 // Web HTML injects this generic bootstrap payload before app bundles so Market
 // can paint the first token list without an extra cold-start seed request.
-const ONEKEY_BOOTSTRAP_DATA_GLOBAL = '__ONEKEY_BOOTSTRAP_DATA__';
 const MARKET_HOME_TOKEN_LIST_SEED_MAX_AGE_MS = 30 * 1000;
 const marketHomeTokenListSeedModuleLoadedAt = Date.now();
 
@@ -43,9 +42,8 @@ let marketHomeTokenListSeedSnapshot:
   | undefined;
 
 function clearMarketHomeTokenListSeed({ consume }: { consume: boolean }) {
-  const bootstrapData = (globalThis as IGlobalWithOneKeyBootstrapData)[
-    ONEKEY_BOOTSTRAP_DATA_GLOBAL
-  ];
+  const bootstrapData = (globalThis as IGlobalWithOneKeyBootstrapData)
+    .__ONEKEY_BOOTSTRAP_DATA__;
   delete bootstrapData?.marketHomeTokenListSeed;
 
   if (consume) {
@@ -74,9 +72,8 @@ function getFreshMarketHomeTokenListSeedSnapshot():
 function readMarketHomeTokenListBootstrapSeed():
   | IMarketTokenListResponseWithSource
   | undefined {
-  const bootstrapData = (globalThis as IGlobalWithOneKeyBootstrapData)[
-    ONEKEY_BOOTSTRAP_DATA_GLOBAL
-  ];
+  const bootstrapData = (globalThis as IGlobalWithOneKeyBootstrapData)
+    .__ONEKEY_BOOTSTRAP_DATA__;
   if (!bootstrapData) {
     return undefined;
   }

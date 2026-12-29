@@ -5,6 +5,7 @@ import {
   buildStockMarketRow,
   buildTokenMarketRow,
   buildTopCoinMarketRow,
+  buildWatchlistContextMenu,
 } from './marketNativeListRows';
 
 import type { IMarketNativeListPresentation } from './marketNativeListRows';
@@ -131,10 +132,10 @@ describe('market native list rows', () => {
       }),
     );
     expect(rows.map((row) => row.key)).toEqual([
-      'asset:bitcoin',
-      'asset:ethereum',
-      'stock:AAPL',
-      'stock:MSFT',
+      's:asset:bitcoin',
+      's:asset:ethereum',
+      's:stock:AAPL',
+      's:stock:MSFT',
     ]);
   });
 
@@ -200,7 +201,7 @@ describe('market native list rows', () => {
   });
 
   it.each(['#000000', '#ffffff'])(
-    'keeps the legacy white change text when inverse text is %s',
+    'pairs only the positive badge with inverse text %s',
     (inverseText) => {
       const themedPresentation = {
         ...presentation,
@@ -255,7 +256,9 @@ describe('market native list rows', () => {
           }),
         ];
         for (const row of rows) {
-          expect(row.change.textColor).toBe('#ffffff');
+          expect(row.change.textColor).toBe(
+            change !== undefined && change > 0 ? inverseText : '#ffffff',
+          );
         }
       }
     },
@@ -268,7 +271,7 @@ describe('market native list rows', () => {
       watchlist: true,
     });
 
-    expect(row.key).toBe('evm--1:0x1234:0');
+    expect(row.key).toBe('s:evm--1:0x1234:0');
     expect(row.leading.kind).toBe('token');
     expect(row.priceSegments?.some((part) => part.style === 'subscript')).toBe(
       true,
@@ -284,6 +287,37 @@ describe('market native list rows', () => {
     );
     expect(row.longPressActionKey).toBe('watchlist-menu');
     expect(row.pressInActionKey).toBe('prewarm-detail');
+  });
+
+  it('builds the native menus from their entries in order', () => {
+    const titles = { moveToTop: 'Move to top', add: 'Add', remove: 'Remove' };
+    expect(buildWatchlistContextMenu(['moveToTop', 'remove'], titles)).toEqual({
+      actions: [
+        {
+          actionKey: 'watchlist-move-to-top',
+          title: 'Move to top',
+          iosSystemImage: 'arrow.up.to.line',
+          icon: 'AlignTopOutline',
+        },
+        {
+          actionKey: 'watchlist-remove',
+          title: 'Remove',
+          iosSystemImage: 'star.slash',
+          icon: 'DeleteOutline',
+          destructive: true,
+        },
+      ],
+    });
+    expect(buildWatchlistContextMenu(['add'], titles)).toEqual({
+      actions: [
+        {
+          actionKey: 'watchlist-add',
+          title: 'Add',
+          iosSystemImage: 'star',
+          icon: 'StarOutline',
+        },
+      ],
+    });
   });
 
   it('opens the favorite menu on long press outside the watchlist', () => {
@@ -345,6 +379,50 @@ describe('market native list rows', () => {
     ]);
   });
 
+  it('preserves the identity and field readiness of a native Easy quote', () => {
+    const makeRow = (item: Parameters<typeof buildPerpsMarketRow>[0]['item']) =>
+      buildPerpsMarketRow({
+        item,
+        presentation,
+        responsive: true,
+        pendingQuoteText: 'Loading…',
+      });
+    const empty = makeRow({
+      ...perp,
+      markPrice: undefined,
+      volume24h: undefined,
+      change24hPercent: undefined,
+    });
+    expect(empty).toMatchObject({
+      key: perp.name,
+      title: perp.displayName,
+      price: 'Loading…',
+      subtitle: 'Loading…',
+      change: { text: 'Loading…', tone: 'neutral' },
+    });
+    const partial = makeRow({
+      ...perp,
+      volume24h: undefined,
+      change24hPercent: null,
+    });
+    expect(partial.price).toBe(
+      buildPerpsMarketRow({ item: perp, presentation }).price,
+    );
+    expect(partial.metrics?.map((metric) => metric.key)).toEqual([
+      'price',
+      'volume',
+      'change',
+    ]);
+    expect(partial.metrics?.map((metric) => metric.text)).toEqual([
+      partial.price,
+      'Loading…',
+      '--',
+    ]);
+    const zero = makeRow({ ...perp, volume24h: '0', change24hPercent: 0 });
+    expect(zero.subtitle).toBe('$0');
+    expect(zero.change.text).toContain('0');
+  });
+
   it('preserves zero perpetual volume and independently truncates the localized name', () => {
     const standalone = buildPerpsMarketRow({
       item: { ...perp, volume24h: '0' },
@@ -377,7 +455,49 @@ describe('market native list rows', () => {
     expect(withoutName.subtitlePrefix).toBeUndefined();
   });
 
-  it('names a favorited stock listing by its company alone, without a volume', () => {
+  it('labels a volume subtitle when the list asks for it', () => {
+    const labeled: IMarketNativeListPresentation = {
+      ...presentation,
+      volumeSubtitleLabel: (volume) => `Vol ${volume}`,
+    };
+    expect(
+      buildTokenMarketRow({ item: token, presentation: labeled }),
+    ).toMatchObject({
+      subtitle: 'Vol $123.46K',
+      subtitlePrefix: { text: 'Tiny Corp' },
+    });
+    // The Perps tab leads with the asset name and leaves its volume bare.
+    expect(
+      buildPerpsMarketRow({ item: perp, presentation: labeled }).subtitle,
+    ).toBe('$123.46M');
+    const listing: IMarketToken = {
+      ...token,
+      id: 'stock:AAPL',
+      stockId: 'AAPL',
+      name: 'Apple',
+      address: '',
+      networkId: '',
+      stock: undefined,
+    };
+    // A favorited stock listing shows its ticker under the company name, not
+    // a volume.
+    expect(
+      buildTokenMarketRow({
+        item: listing,
+        presentation: labeled,
+        watchlist: true,
+      }),
+    ).toMatchObject({ title: 'Apple', subtitle: listing.symbol });
+    // No volume, no label.
+    expect(
+      buildTokenMarketRow({
+        item: { ...token, turnover: 0 },
+        presentation: labeled,
+      }).subtitle,
+    ).toBeUndefined();
+  });
+
+  it('leads a favorited stock listing with its company, the ticker under it and no volume', () => {
     const listing: IMarketToken = {
       ...token,
       id: 'stock:AAPL',
@@ -394,8 +514,16 @@ describe('market native list rows', () => {
       presentation,
       watchlist: true,
     });
-    expect(stockRow.subtitle).toBe('Apple');
+    expect(stockRow.title).toBe('Apple');
+    expect(stockRow.subtitle).toBe('AAPL');
     expect(stockRow.subtitlePrefix).toBeUndefined();
+    const namelessRow = buildTokenMarketRow({
+      item: { ...listing, name: ' ' },
+      presentation,
+      watchlist: true,
+    });
+    expect(namelessRow.title).toBe('AAPL');
+    expect(namelessRow.subtitle).toBeUndefined();
     const assetRow = buildTokenMarketRow({
       item: {
         ...listing,
@@ -461,10 +589,10 @@ describe('market native list rows', () => {
         verticalPadding: 12,
         leadingGap: 14,
         lineGap: 4,
+        contentTrailingGap: 8,
         trailingGap: 8,
         subtitle: { fontSize: 12, lineHeight: 16 },
       });
-      expect(row.style?.contentTrailingGap).toBeUndefined();
       expect(row.style?.subtitleTrailingPadding).toBeUndefined();
     }
     // The Perps list keeps its compact badges.
@@ -506,6 +634,27 @@ describe('market native list rows', () => {
     ]);
   });
 
+  it('keeps the ticker as the title of a stock without a name', () => {
+    const stock = buildStockMarketRow({
+      item: {
+        stockId: 'SPY',
+        symbol: 'SPY',
+        name: '  ',
+        logoUrl: 'https://example.com/spy.png',
+        assetType: 'etf',
+        currency: 'USD',
+        price: '762',
+        priceChange24hPercent: '-0.24',
+        volume24h: '45000000000',
+      },
+      presentation,
+    });
+
+    expect(stock.title).toBe('SPY');
+    expect(stock.subtitlePrefix).toBeUndefined();
+    expect(stock.subtitle).toBeUndefined();
+  });
+
   it('gives stock rows the token row frame', () => {
     const stock = buildStockMarketRow({
       item: {
@@ -520,18 +669,26 @@ describe('market native list rows', () => {
         volume24h: '45000000000',
       },
       presentation,
+      responsive: true,
     });
     const tokenRow = buildTokenMarketRow({ item: token, presentation });
 
-    // The second line is the watchlist stock row's: the capped name, then the
+    // The company name leads and the ticker sits under it. Compact rows show
+    // no volume: it is the shares' own trading, not the tokenized variants.
+    expect(stock.title).toBe('SPDR S&P 500 ETF Trust');
+    expect(stock.subtitle).toBe('SPY');
+    expect(stock.subtitlePrefix).toBeUndefined();
+    // Wide rows, under a Name / Volume header, keep the capped ticker and the
     // volume.
-    expect(stock.subtitlePrefix).toEqual({
-      text: 'SPDR S&P 500 ETF Trust',
-      gap: 6,
-      maxWidth: 66,
-      style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+    expect(stock.wideSubtitle).toEqual({
+      subtitle: '$45B',
+      subtitlePrefix: {
+        text: 'SPY',
+        gap: 6,
+        maxWidth: 66,
+        style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+      },
     });
-    expect(stock.subtitle).toBe('$45B');
 
     expect(stock.leading).toMatchObject({
       kind: 'token',
@@ -876,6 +1033,39 @@ describe('market native list rows', () => {
     ]);
   });
 
+  it('patches a Perps volume tick on the existing snapshot', () => {
+    const snapshot = (volume24h: string) =>
+      buildMarketNativeSnapshot({
+        rows: [
+          buildPerpsMarketRow({
+            presentation,
+            responsive: true,
+            item: {
+              name: 'BTC',
+              displayName: 'BTC',
+              tokenImageUrl: '',
+              maxLeverage: 40,
+              volume24h,
+            },
+          }),
+        ],
+        generation: 1,
+        presentation,
+        loading: false,
+        noDataMessage: 'No data',
+        retryMessage: 'Retry',
+        contentPaddingBottom: 20,
+      });
+    const next = snapshot('2300000');
+    expect(buildMarketNativeRowPatches(snapshot('1200000'), next)).toEqual([
+      {
+        type: 'market',
+        key: 'BTC',
+        changes: { subtitle: expect.any(String), metrics: expect.any(Array) },
+      },
+    ]);
+  });
+
   it('patches quote metrics but uses a full snapshot when visible columns change', () => {
     const row = buildTokenMarketRow({
       item: token,
@@ -892,13 +1082,12 @@ describe('market native list rows', () => {
         retryMessage: 'Retry',
         contentPaddingBottom: 20,
       });
-    const two = snapshot(row.metrics?.slice(0, 2));
+    const twoMetrics = row.metrics?.filter((metric) => metric.key !== 'volume');
+    const two = snapshot(twoMetrics);
     const quoteTick = snapshot(
-      row.metrics
-        ?.slice(0, 2)
-        .map((metric) =>
-          metric.key === 'price' ? { ...metric, text: '$2' } : metric,
-        ),
+      twoMetrics?.map((metric) =>
+        metric.key === 'price' ? { ...metric, text: '$2' } : metric,
+      ),
     );
     expect(buildMarketNativeRowPatches(two, quoteTick)).toEqual([
       expect.objectContaining({
@@ -927,5 +1116,130 @@ describe('market native list rows', () => {
         responsive: true,
       }).volumeSubtitle,
     ).toBe(false);
+  });
+
+  it('reconfigures quote-only patches with the unchanged title', () => {
+    const row = buildPerpsMarketRow({ item: perp, presentation });
+    const previous = buildMarketNativeSnapshot({
+      rows: [row],
+      generation: 1,
+      presentation,
+      loading: false,
+      showEnd: false,
+      noDataMessage: 'No data',
+      retryMessage: 'Retry',
+      contentPaddingBottom: 20,
+    });
+    const accessibilityLabel = 'Updated quote label';
+    const next = { ...previous, rows: [{ ...row, accessibilityLabel }] };
+    const changes = { accessibilityLabel, title: row.title };
+    expect(
+      buildMarketNativeRowPatches(previous, next, { reconfigureQuotes: true }),
+    ).toStrictEqual([{ type: 'market', key: row.key, changes }]);
+
+    const price = '$3.00';
+    const subtitle = 'Updated subtitle';
+    const nextWithSubtitle = {
+      ...previous,
+      rows: [{ ...row, price, subtitle }],
+    };
+    expect(
+      buildMarketNativeRowPatches(previous, nextWithSubtitle, {
+        reconfigureQuotes: true,
+      }),
+    ).toStrictEqual([
+      { type: 'market', key: row.key, changes: { price, subtitle } },
+    ]);
+  });
+
+  describe('24/7 badge', () => {
+    const stockItem = {
+      stockId: 'SOXL',
+      symbol: 'SOXL',
+      name: 'Direxion Daily Semiconductor Bull 3X Shares',
+      logoUrl: 'https://example.com/soxl.png',
+      assetType: 'etf' as const,
+      currency: 'USD' as const,
+      price: '32.63',
+      priceChange24hPercent: '-6.5',
+    };
+    const alwaysOpenBadge = {
+      key: 's:SOXL:always-open',
+      iconName: 'Clock247Outline',
+      iconSize: 16,
+      tintColor: '#22aa22',
+      style: { height: 16 },
+      accessibilityLabel: '24/7',
+    };
+
+    it('follows the name of a stock with a 24/7 issuer token', () => {
+      const row = buildStockMarketRow({
+        item: {
+          ...stockItem,
+          variants: [
+            { tokenId: 'ondo', issuer: 'ondo' },
+            { tokenId: 'xstocks', issuer: 'xstocks' },
+          ],
+        },
+        presentation: { ...presentation, successIconColor: '#22aa22' },
+      });
+
+      expect(row.title).toBe(stockItem.name);
+      expect(row.badges).toEqual([alwaysOpenBadge]);
+    });
+
+    it('falls back to the positive tone without a success icon color', () => {
+      const row = buildStockMarketRow({
+        item: { ...stockItem, variants: [{ tokenId: 'x', issuer: 'xstocks' }] },
+        presentation,
+      });
+
+      expect(row.badges?.[0]?.tintColor).toBe(presentation.theme.positive);
+    });
+
+    it('is absent for Ondo-only or token-less stocks', () => {
+      for (const variants of [
+        [{ tokenId: 'ondo', issuer: 'Ondo' }],
+        [],
+        undefined,
+      ]) {
+        expect(
+          buildStockMarketRow({
+            item: { ...stockItem, variants },
+            presentation,
+          }).badges,
+        ).toBeUndefined();
+      }
+    });
+
+    it('marks watchlist stock rows and leaves token rows alone', () => {
+      const watchlistStock: IMarketToken = {
+        ...token,
+        networkId: '',
+        communityRecognized: false,
+        stock: undefined,
+        stockId: 'SOXL',
+        stockVariants: [{ tokenId: 'x', issuer: 'xstocks' }],
+      };
+      const stockRow = buildTokenMarketRow({
+        item: watchlistStock,
+        presentation: { ...presentation, successIconColor: '#22aa22' },
+        watchlist: true,
+      });
+      const tokenRow = buildTokenMarketRow({
+        item: { ...token, stockVariants: watchlistStock.stockVariants },
+        presentation,
+      });
+
+      expect(stockRow.badges).toEqual([
+        expect.objectContaining({
+          iconName: 'Clock247Outline',
+          tintColor: '#22aa22',
+        }),
+      ]);
+      expect(
+        tokenRow.badges?.map((badge) => badge.iconName ?? badge.key),
+      ).not.toContainEqual('Clock247Outline');
+    });
   });
 });

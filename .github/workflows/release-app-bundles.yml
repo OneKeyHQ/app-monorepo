@@ -11,17 +11,13 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  # Required by the reusable workflow `release-native-bundle.yml`, which
-  # declares its own `permissions:` block. When a reusable workflow requests
-  # a permission the caller did not grant, GitHub blocks the call with
-  # "Invalid workflow file ... is requesting 'X: read', but is only allowed
-  # 'X: none'" before any job starts. Mirror its scopes here so the iOS /
-  # Android slots actually launch:
-  #   - packages: read  → yarn install from npm.pkg.github.com inside the
-  #     reusable workflow.
-  #   - actions: read   → the reusable workflow reads
-  #     github.event.workflow_run metadata even when invoked via workflow_call
-  #     so it can format build summaries consistently.
+  # Required by the reusable workflows `release-desktop-bundle.yml` and
+  # `release-native-bundle.yml`, which declare their own `permissions:` blocks.
+  # When a reusable workflow requests a permission the caller did not grant,
+  # GitHub blocks the call with "Invalid workflow file ... is requesting
+  # 'X: read', but is only allowed 'X: none'" before any job starts.
+  #   - packages: read → yarn install + read-only GHCR OTA base manifest pull.
+  #   - actions: read  → reading github.event.workflow_run metadata.
   packages: read
   actions: read
 
@@ -54,7 +50,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ inputs.pr_number }}
           TRUSTED_PR_AUTHORS: ${{ vars.TRUSTED_PR_AUTHORS }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          DISPATCH_REF: ${{ github.ref }}
         run: |
+          if [[ "$REF_PROTECTED" != true || "$DISPATCH_REF" != refs/heads/* ]]; then
+            echo "::error::Dispatch PR bundle builds from a protected branch and select the PR by number."
+            exit 1
+          fi
+          if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Expected a numeric PR number."
+            exit 1
+          fi
           PR_DATA=$(gh api "repos/${{ github.repository }}/pulls/$PR_NUMBER" \
             --jq '{head_repo: .head.repo.full_name, base_repo: .base.repo.full_name, author: .user.login, head_sha: .head.sha, head_ref: .head.ref, base_ref: .base.ref}')
 
@@ -261,7 +267,7 @@ jobs:
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
+      # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
         if: needs.private-fonts.outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -492,9 +498,6 @@ jobs:
       SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
       SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
       SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
-      APPLEID: ${{ secrets.APPLEID }}
-      APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-      ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
       QA_JS_BUNDLE_SERVER_URL: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
       QA_JS_BUNDLE_UPLOAD_SECRET: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
       SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
@@ -531,9 +534,6 @@ jobs:
       SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
       SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
       SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
-      APPLEID: ${{ secrets.APPLEID }}
-      APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-      ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
       QA_JS_BUNDLE_SERVER_URL: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
       QA_JS_BUNDLE_UPLOAD_SECRET: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
       SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
@@ -568,9 +568,6 @@ jobs:
       SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
       SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
       SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
-      APPLEID: ${{ secrets.APPLEID }}
-      APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-      ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
       QA_JS_BUNDLE_SERVER_URL: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
       QA_JS_BUNDLE_UPLOAD_SECRET: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
       SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}

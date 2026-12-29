@@ -104,6 +104,15 @@ jest.mock('../components/HomeHistoryListView', () => {
     },
   };
 });
+jest.mock('../components/HistoryFilter', () => ({
+  HistoryFilterAppliedRow: () => null,
+  useHistoryFilteredList: (data: unknown, identityKey: string) => ({
+    data,
+    identityKey,
+    ListEmptyComponent: undefined,
+    ListFooterComponent: undefined,
+  }),
+}));
 jest.mock('../components/HomeTokenListProvider', () => ({
   HomeTokenListProviderMirrorWrapper: ({ children }: { children: ReactNode }) =>
     children,

@@ -26,8 +26,9 @@ export {
 } from './coordinates';
 export {
   getTradingViewNativeSubIndicatorLegendHitRegions,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint,
   getTradingViewNativeSubIndicatorLegendLayouts,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from './legend';
 export {
   getTradingViewNativeSubIndicatorPaneHeights,

@@ -1,11 +1,15 @@
 import { act, renderHook } from '@testing-library/react-native';
 
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+import {
+  EProtocolOfExchange,
+  ESwapTxHistoryStatus,
+} from '@onekeyhq/shared/types/swap/types';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 import {
   FUNDING_INTENT_APPEARANCE_TIMEOUT_MS,
   type IEModeFundingIntent,
+  getFundingTxKey,
   matchesFundingIntent,
   resolveEModeFundingState,
   shouldDisarmFundingIntentOnFocus,
@@ -70,8 +74,63 @@ describe('matchesFundingIntent', () => {
     expect(match(buildHistory())).toBe(true);
   });
 
-  it('ignores address casing, which differs across swap providers', () => {
+  it('only follows the signed payment across local and provider replacements (OK-69814)', () => {
+    const history = buildHistory();
+    history.baseInfo.fromToken = {
+      ...history.baseInfo.toToken,
+      contractAddress: '0xpay',
+    };
+    history.txInfo = {
+      txId: 'shared-settlement',
+      walletTxId: 'speed-up',
+      replacedOriginalTxId: 'original',
+      sender: 'sender',
+      receiver: 'receiver',
+    };
+    const follows = (txId: string) =>
+      matchesFundingIntent({
+        history,
+        intent: { ...intent, sourceNetworkId: NETWORK_ID, txId },
+        networkId: NETWORK_ID,
+        accountId: ACCOUNT_ID,
+      });
+    expect(follows('shared-settlement')).toBe(false);
+    expect(follows('speed-up')).toBe(true);
+    expect(follows('original')).toBe(true);
+    history.protocol = EProtocolOfExchange.PRIVATE_SEND;
+    expect(follows('original')).toBe(false);
+    expect(match(history)).toBe(false);
+  });
+
+  it('ignores address casing on EVM, while preserving case on Base58 chains like Solana', () => {
     expect(match(buildHistory({ contractAddress: USDT }))).toBe(true);
+    const solUsdg = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH';
+    const solIntent: IEModeFundingIntent = {
+      ...intent,
+      tokenAddress: solUsdg,
+    };
+    expect(
+      matchesFundingIntent({
+        history: buildHistory({
+          networkId: 'sol--101',
+          contractAddress: solUsdg,
+        }),
+        intent: solIntent,
+        networkId: 'sol--101',
+        accountId: ACCOUNT_ID,
+      }),
+    ).toBe(true);
+    expect(
+      matchesFundingIntent({
+        history: buildHistory({
+          networkId: 'sol--101',
+          contractAddress: solUsdg.toLowerCase(),
+        }),
+        intent: solIntent,
+        networkId: 'sol--101',
+        accountId: ACCOUNT_ID,
+      }),
+    ).toBe(false);
   });
 
   it('rejects a swap delivering a different token', () => {
@@ -316,6 +375,30 @@ describe('useEModeFundingTx', () => {
     expect(result.current.fundingResolved).toBe(false);
   });
 
+  it("returns the armed top-up's own row from the pending list", () => {
+    const { result, rerender } = renderFundingHook();
+    const other = {
+      ...buildHistory({
+        created: 10_000,
+        contractAddress: '0x0000000000000000000000000000000000000001',
+      }),
+      status: ESwapTxHistoryStatus.PENDING,
+      txInfo: { txId: '0xother' },
+    } as unknown as ISwapTxHistory;
+    const topUp = buildPending(ESwapTxHistoryStatus.PENDING);
+    mockPendingList = [other, topUp];
+    rerender({});
+    // Nothing armed: no row is the top-up's
+    expect(result.current.fundingHistory).toBeNull();
+
+    act(() => result.current.armFunding());
+    expect(result.current.fundingHistory).toBe(topUp);
+    expect(getFundingTxKey(topUp)).toBe(result.current.fundingTxKey);
+
+    act(() => result.current.disarmFunding());
+    expect(result.current.fundingHistory).toBeNull();
+  });
+
   it('resolves when a seen top-up is evicted before its terminal status is read', () => {
     const { result, rerender } = renderFundingHook();
 
@@ -405,5 +488,31 @@ describe('useEModeFundingTx', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('getFundingTxKey', () => {
+  const withIds = (ids: {
+    txId?: string;
+    orderId?: string;
+    swapOrderId?: string;
+  }) =>
+    ({
+      ...buildHistory({ created: 4242 }),
+      txInfo: { txId: ids.txId, orderId: ids.orderId },
+      swapInfo: { orderId: ids.swapOrderId },
+    }) as unknown as ISwapTxHistory;
+
+  it('keys a top-up by its transaction, then its order, then its creation', () => {
+    expect(
+      getFundingTxKey(
+        withIds({ txId: '0xtx', orderId: 'order', swapOrderId: 'swap' }),
+      ),
+    ).toBe('0xtx');
+    expect(
+      getFundingTxKey(withIds({ orderId: 'order', swapOrderId: 'swap' })),
+    ).toBe('order');
+    expect(getFundingTxKey(withIds({ swapOrderId: 'swap' }))).toBe('swap');
+    expect(getFundingTxKey(withIds({}))).toBe('created:4242');
   });
 });

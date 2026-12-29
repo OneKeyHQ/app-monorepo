@@ -17,6 +17,49 @@ type ICacheEntry<TValue> = {
   expiresAt: number | undefined;
 };
 
+export type ISharedAsyncRead<T> = {
+  result: Promise<T>;
+  startedAt: number;
+  expiresAt: number;
+  consumers: number;
+};
+
+export function shareAsyncRead<T>(
+  reads: Map<string, ISharedAsyncRead<T>>,
+  key: string,
+  load: () => Promise<T>,
+  getReuseMs?: (result: T) => number,
+) {
+  const now = Date.now();
+  for (const [readKey, read] of reads) {
+    if (read.expiresAt <= now) reads.delete(readKey);
+  }
+  const existing = reads.get(key);
+  if (existing) {
+    existing.consumers += 1;
+    return existing.result;
+  }
+
+  const startedAt = performance.now();
+  const result = load();
+  const entry = {
+    result,
+    startedAt,
+    expiresAt: Number.POSITIVE_INFINITY,
+    consumers: 1,
+  };
+  reads.set(key, entry);
+  const clear = () => {
+    if (reads.get(key) === entry) reads.delete(key);
+  };
+  void result.then((value) => {
+    const reuseMs = getReuseMs?.(value) ?? 0;
+    if (reuseMs > 0) entry.expiresAt = Date.now() + reuseMs;
+    else clear();
+  }, clear);
+  return result;
+}
+
 export class LRUCache<TKey, TValue> {
   constructor(private readonly options: ICacheOptions<TKey, TValue> = {}) {}
 

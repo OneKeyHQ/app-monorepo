@@ -66,6 +66,7 @@ export function IconButton(props: IIconButtonProps) {
     hotKey = false,
     titlePlacement = 'top',
     tooltipProps,
+    onPressDebounce,
     ...rest
   } = props;
 
@@ -77,15 +78,28 @@ export function IconButton(props: IIconButtonProps) {
     disabled: visualDisabled,
     loading,
     variant,
+    // A caller's own icon or fill color can't take the disabled colors, so
+    // that button still fades. A caller that sets the opacity decides how its
+    // disabled button looks.
+    disabledColors:
+      iconProps?.color === undefined &&
+      rest.bg === undefined &&
+      rest.backgroundColor === undefined &&
+      rest.opacity === undefined,
   });
 
-  const { onPress, onLongPress } = useSharedPress(rest);
+  const { onPress, onLongPress } = useSharedPress({ ...rest, onPressDebounce });
 
   const inGlassHeader = useInGlassHeader();
   const resolvedIconColor = iconProps?.color ?? iconColor;
 
+  // Enter and Space don't press it (unless hotKey); every other key keeps
+  // its default, so Tab still moves focus on
   const onKeyDown = useCallback((event: GestureResponderEvent) => {
-    event.preventDefault();
+    const { key } = event as GestureResponderEvent & { key?: string };
+    if (key === 'Enter' || key === ' ' || key === 'Spacebar') {
+      event.preventDefault();
+    }
   }, []);
 
   const iconButtonElement = useMemo(

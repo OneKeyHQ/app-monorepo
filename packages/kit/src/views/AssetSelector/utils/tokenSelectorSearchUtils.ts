@@ -1,4 +1,8 @@
-import type { IAccountToken } from '@onekeyhq/shared/types/token';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import type {
+  IAccountToken,
+  ISearchTokensParams,
+} from '@onekeyhq/shared/types/token';
 
 export type ITokenSelectorSearchTokenList<TContext extends string = string> = {
   tokens: IAccountToken[];
@@ -43,4 +47,30 @@ export function shouldApplySearchResponse({
   liveSearchKey: string;
 }): boolean {
   return requestContext === latestRequestContext && keywords === liveSearchKey;
+}
+
+// The backend request of one search run. A stripped network name scopes it to
+// that network in either mode. Otherwise single-network cross mode widens to
+// onekeyall, while all-networks mode keeps its own networkId (already
+// onekeyall).
+// The text as typed goes along for the background's credential check:
+// stripping a network name can leave most of a recovery phrase.
+export function buildTokenSelectorSearchParams({
+  keywords,
+  networkId,
+  crossNetworkSearchEnabled,
+  crossNetworkQuery,
+}: {
+  keywords: string;
+  networkId: string;
+  crossNetworkSearchEnabled: boolean;
+  crossNetworkQuery: { networkId?: string; keywords: string } | undefined;
+}): Pick<ISearchTokensParams, 'networkId' | 'keywords' | 'typedKeywords'> {
+  return {
+    networkId:
+      crossNetworkQuery?.networkId ??
+      (crossNetworkSearchEnabled ? getNetworkIdsMap().onekeyall : networkId),
+    keywords: crossNetworkQuery?.keywords ?? keywords,
+    typedKeywords: keywords,
+  };
 }

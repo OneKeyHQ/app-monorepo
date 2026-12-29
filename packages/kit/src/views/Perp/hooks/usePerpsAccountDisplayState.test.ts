@@ -19,7 +19,7 @@ let mockPerpsAccountStatus = {
 };
 let mockSelectedWalletAccount = {
   ready: true,
-  account: { id: 'account-1' } as { id: string } | undefined,
+  account: { id: 'account-1' } as { id: string; address?: string } | undefined,
   indexedAccount: undefined as { id: string } | undefined,
   deriveType: 'default',
 };
@@ -94,6 +94,27 @@ describe('usePerpsAccountDisplayState', () => {
     expect(result.current.snapshotEntry).toBe(snapshotEntry);
     expect(result.current.isLiveStatusPending).toBe(true);
     expect(result.current.shouldShowConnectWalletPrompt).toBe(false);
+  });
+
+  it('uses the connected wallet address while Perps still has the old address for the same id', () => {
+    const id = 'external--60--injected--wallet';
+    mockSelectedWalletAccount.account = { id, address: '0xdef' };
+    mockPerpsActiveAccount.accountId = id;
+    mockPerpsActiveAccount.accountAddress = '0xabc';
+    mockGetPerpsAccountDisplaySnapshotEntry.mockReturnValue(undefined);
+
+    const { result, rerender } = renderHook(() =>
+      usePerpsAccountDisplayState(),
+    );
+
+    expect(mockGetPerpsAccountDisplaySnapshotEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: id, accountAddress: '0xdef' }),
+    );
+    expect(result.current.isActiveAccountForSelection).toBe(false);
+
+    mockPerpsActiveAccount.accountAddress = '0xDEF';
+    rerender({});
+    expect(result.current.isActiveAccountForSelection).toBe(true);
   });
 
   it('shows the connect-wallet prompt only after account selection resolves', () => {

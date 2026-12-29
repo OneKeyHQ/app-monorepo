@@ -25,6 +25,7 @@ import {
   appendUniqueMarketStocks,
   buildMarketStockListQueryKey,
 } from '../../../MarketHomeV2/components/MarketStockList/utils';
+import { uniqueImageUris } from '../../utils/marketDetailPreview';
 
 const MARKET_STOCK_SELECTOR_PAGE_SIZE = 20;
 const MARKET_STOCK_SELECTOR_CACHE_FRESH_MS = 5 * 60 * 1000;
@@ -69,13 +70,10 @@ const EMPTY_STOCK_SELECTOR_RESULT: IMarketStockSelectorListResult = {
 };
 
 function getStockSelectorImageUris(items: IMarketStockPublicItem[]) {
-  return [
-    ...new Set(
-      items
-        .map((item) => item.logoUrl)
-        .filter((uri): uri is string => Boolean(uri)),
-    ),
-  ].slice(0, MARKET_STOCK_SELECTOR_IMAGE_PREWARM_LIMIT);
+  return uniqueImageUris(items.map((item) => item.logoUrl)).slice(
+    0,
+    MARKET_STOCK_SELECTOR_IMAGE_PREWARM_LIMIT,
+  );
 }
 
 function getStockSelectorImageCacheKey(uri: string) {

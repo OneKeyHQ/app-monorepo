@@ -353,6 +353,118 @@ it.each([0, 690])(
   },
 );
 
+it.each([
+  {
+    label: 'Retina subpixel width drift from untransformedHeight()',
+    rectWidth: 1439.5,
+    offsetWidth: 1440,
+    headerHeight: 284,
+    stickyHeight: 164,
+    headerInset: `${284 / (1439.5 / 1440)}px`,
+    stickyInset: `${164 / (1439.5 / 1440)}px`,
+  },
+  {
+    label: 'exact integer insets with subpixel width layout',
+    rectWidth: 1439.5,
+    offsetWidth: 1440,
+    headerHeight: 284,
+    stickyHeight: 164,
+    headerInset: '284px',
+    stickyInset: '164px',
+  },
+  {
+    label: 'ancestor CSS transform scale with untransformed pager insets',
+    rectWidth: 1296,
+    offsetWidth: 1440,
+    headerHeight: 255.6,
+    stickyHeight: 147.6,
+    headerInset: '284px',
+    stickyInset: '164px',
+  },
+])(
+  'reveals the desktop pager when insets match under $label',
+  async ({
+    rectWidth,
+    offsetWidth,
+    headerHeight,
+    stickyHeight,
+    headerInset,
+    stickyInset,
+  }) => {
+    platformEnv.isNative = false;
+    mockIsSmallScreen = false;
+    mockState = populated();
+    const stackMethods = {
+      measure: jest.fn(),
+      measureInWindow: jest.fn(),
+      measureLayout: jest.fn(),
+    };
+    const header = Object.assign(document.createElement('div'), stackMethods);
+    const stickyHeader = Object.assign(
+      document.createElement('div'),
+      stackMethods,
+    );
+    Object.defineProperty(header, 'offsetWidth', { value: offsetWidth });
+    Object.defineProperty(stickyHeader, 'offsetWidth', { value: offsetWidth });
+    jest.spyOn(header, 'getBoundingClientRect').mockReturnValue({
+      x: 72.5,
+      y: 52.5,
+      top: 52.5,
+      left: 72.5,
+      right: 72.5 + rectWidth,
+      bottom: 52.5 + headerHeight,
+      width: rectWidth,
+      height: headerHeight,
+      toJSON: jest.fn(),
+    });
+    jest.spyOn(stickyHeader, 'getBoundingClientRect').mockReturnValue({
+      x: 72.5,
+      y: 52.5 + headerHeight,
+      top: 52.5 + headerHeight,
+      left: 72.5,
+      right: 72.5 + rectWidth,
+      bottom: 52.5 + headerHeight + stickyHeight,
+      width: rectWidth,
+      height: stickyHeight,
+      toJSON: jest.fn(),
+    });
+    render(
+      <MarketBannerProvider>
+        <MarketBannerLayout
+          headerRef={{ current: header }}
+          stickyHeaderRef={{ current: stickyHeader }}
+          active
+        >
+          <div data-testid="pager" data-collapsible-pager-active="true">
+            Table
+          </div>
+        </MarketBannerLayout>
+      </MarketBannerProvider>,
+    );
+    const pager = screen.getByTestId('pager');
+    expect(pager.closest('[aria-hidden="true"]')).toBeTruthy();
+
+    // Still hidden when insets are stale/mismatched.
+    await act(async () => {
+      pager.style.setProperty('--ok-collapsible-pager-header-inset', '200px');
+      pager.style.setProperty('--ok-collapsible-pager-sticky-inset', '0px');
+    });
+    expect(pager.closest('[aria-hidden="true"]')).toBeTruthy();
+
+    await act(async () => {
+      pager.style.setProperty(
+        '--ok-collapsible-pager-header-inset',
+        headerInset,
+      );
+      pager.style.setProperty(
+        '--ok-collapsible-pager-sticky-inset',
+        stickyInset,
+      );
+    });
+    expect(pager.closest('[aria-hidden="true"]')).toBeNull();
+  },
+);
+
 it('does not insert a banner after the native page has started without one', () => {
   mockState = {
     bannerList: [],

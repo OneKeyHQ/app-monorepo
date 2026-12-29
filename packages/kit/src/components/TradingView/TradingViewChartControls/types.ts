@@ -6,6 +6,15 @@ export interface ITradingViewIntervalOption {
   disabled?: boolean;
 }
 
+export interface ITradingViewIntervalSegmentsProps {
+  options: ITradingViewIntervalOption[];
+  activeInterval: string;
+  moreLabel?: string;
+  moreActive: boolean;
+  onMorePress: () => void;
+  onSelect: (value: string) => void;
+}
+
 export interface ITradingViewIntervalConfigData {
   intervals: ITradingViewIntervalOption[];
   activeInterval: string;
@@ -16,6 +25,11 @@ export interface ITradingViewIndicatorOption {
   label: string;
   value: string;
   active?: boolean;
+  /**
+   * Panes an active sub-indicator takes when the chart shows it more than
+   * once. Without it the indicator counts as one pane.
+   */
+  paneCount?: number;
 }
 
 export interface ITradingViewNativeIndicatorSelection {

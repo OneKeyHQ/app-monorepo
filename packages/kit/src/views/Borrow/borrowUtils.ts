@@ -8,12 +8,15 @@ import {
   EModalRoutes,
   EModalStakingRoutes,
   ETabEarnRoutes,
-  ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
-import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
+import type {
+  IBorrowReserveSide,
+  IModalStakingParamList,
+} from '@onekeyhq/shared/src/routes';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
-import { EarnNavigation, safePushToEarnRoute } from '../Earn/earnUtils';
+import { safePushToEarnRoute } from '../Earn/earnUtils';
+import { isEarnDesktopDesignPlatform } from '../Earn/hooks/useEarnLayout';
 
 import type { IAppNavigation } from '../../hooks/useAppNavigation';
 import type { EManagePositionType } from '../Staking/pages/ManagePosition/hooks/useManagePage';
@@ -21,25 +24,23 @@ import type { EManagePositionType } from '../Staking/pages/ManagePosition/hooks/
 export { getBorrowTxTitle } from './borrowTxTitle';
 
 export const BorrowNavigation = {
-  pushToBorrowHome(navigation: IAppNavigation) {
-    if (platformEnv.isNative) {
-      void safePushToEarnRoute(navigation, ETabEarnRoutes.BorrowHome);
-      return;
-    }
-
-    navigation.navigate(ETabRoutes.Earn, {
-      screen: ETabEarnRoutes.EarnHome,
-      params: { mode: 'borrow' },
-    });
-  },
-
-  popToBorrowHome(navigation: IAppNavigation) {
-    if (platformEnv.isNative) {
-      void safePushToEarnRoute(navigation, ETabEarnRoutes.BorrowHome);
-      return;
-    }
-
-    void EarnNavigation.popToEarnHome(navigation, { mode: 'borrow' });
+  // Borrow is its own page on every platform; `market` opens that market
+  // instead of the remembered one.
+  pushToBorrowHome(
+    navigation: IAppNavigation,
+    market?: { provider: string; networkId: string; marketAddress: string },
+  ) {
+    void safePushToEarnRoute(
+      navigation,
+      ETabEarnRoutes.BorrowHome,
+      market
+        ? {
+            provider: market.provider,
+            networkId: market.networkId,
+            marketAddress: market.marketAddress,
+          }
+        : undefined,
+    );
   },
 
   // Navigate from deep link (when user clicks a borrow share link)
@@ -76,6 +77,13 @@ export const BorrowNavigation = {
       isModal?: boolean;
       accountId?: string;
       indexedAccountId?: string;
+      // The side the page opens on (12-04)
+      tab?: IBorrowReserveSide;
+      /**
+       * @deprecated Ignored: the reserve page holds no form (12-04), so no
+       * amount is carried to it (G4.5)
+       */
+      amount?: string;
     },
   ) {
     const routeParams = {
@@ -87,6 +95,7 @@ export const BorrowNavigation = {
       logoURI: params.logoURI,
       accountId: params.accountId,
       indexedAccountId: params.indexedAccountId,
+      tab: params.tab,
     };
 
     if (params.isModal) {
@@ -121,7 +130,10 @@ export const BorrowNavigation = {
       type: params.type,
     };
 
-    if (params.isModal) {
+    // A window's History opens over it, as its pickers and the confirmation
+    // do: pushed in the window's own stack it took the window's place and
+    // resized it (QA 072). A phone's sheet takes it as its next page
+    if (params.isModal && !isEarnDesktopDesignPlatform()) {
       navigation.push(EModalStakingRoutes.BorrowHistoryList, historyParams);
     } else {
       navigation.pushModal(EModalRoutes.StakingModal, {
@@ -152,7 +164,8 @@ export const BorrowNavigation = {
       protocolVault: params.protocolVault,
     };
 
-    if (params.isModal) {
+    // Over the window, as above (QA 072)
+    if (params.isModal && !isEarnDesktopDesignPlatform()) {
       navigation.navigate(EModalStakingRoutes.HistoryList, historyParams);
     } else {
       navigation.pushModal(EModalRoutes.StakingModal, {
@@ -176,6 +189,8 @@ export const BorrowNavigation = {
       providerDisplayName?: string;
       providerLogoURI?: string;
       type: EManagePositionType;
+      withdrawOnly?: boolean;
+      depositOnly?: boolean;
     },
   ) {
     navigation.pushModal(EModalRoutes.StakingModal, {
@@ -192,6 +207,8 @@ export const BorrowNavigation = {
         providerDisplayName: params.providerDisplayName,
         providerLogoURI: params.providerLogoURI,
         type: params.type,
+        withdrawOnly: params.withdrawOnly,
+        depositOnly: params.depositOnly,
       },
     });
   },

@@ -613,13 +613,16 @@ index 8e0da36..b8d0ada 100644
  }
  
 diff --git a/node_modules/react-native-ble-plx/src/BleManager.js b/node_modules/react-native-ble-plx/src/BleManager.js
-index 933dcdd..5aa4d2c 100644
+index 933dcdd..bae48b5 100644
 --- a/node_modules/react-native-ble-plx/src/BleManager.js
 +++ b/node_modules/react-native-ble-plx/src/BleManager.js
-@@ -942,6 +942,54 @@ export class BleManager {
+@@ -942,6 +942,79 @@ export class BleManager {
      return new Characteristic(nativeCharacteristic, this)
    }
  
++  // OneKey patch: distinguish a reused frame transaction ID from teardown.
++  _activeFrameWrites: Map<TransactionId, { replaced: boolean }> = new Map()
++
 +  /**
 +   * Checks whether the native module can write a whole frame without response in a single call.
 +   * The check looks at the native module because a newer JS bundle can run on an older native binary.
@@ -665,7 +668,29 @@ index 933dcdd..5aa4d2c 100644
 +        this._errorCodesToMessagesMapping
 +      )
 +    }
-+    await this._callPromise(writeFrame.call(BleModule, characteristicIdentifier, base64Frame, packetSize, transactionId))
++    const previousWrite = this._activeFrameWrites.get(transactionId)
++    if (previousWrite) previousWrite.replaced = true
++    const frameWrite = { replaced: false }
++    this._activeFrameWrites.set(transactionId, frameWrite)
++    try {
++      await this._callPromise(
++        writeFrame.call(BleModule, characteristicIdentifier, base64Frame, packetSize, transactionId)
++      )
++    } catch (error) {
++      if (
++        frameWrite.replaced &&
++        error instanceof BleError &&
++        error.errorCode === BleErrorCode.OperationCancelled &&
++        error.reason == null
++      ) {
++        error.reason = 'BLE frame write transaction replaced'
++      }
++      throw error
++    } finally {
++      if (this._activeFrameWrites.get(transactionId) === frameWrite) {
++        this._activeFrameWrites.delete(transactionId)
++      }
++    }
 +  }
 +
    /**

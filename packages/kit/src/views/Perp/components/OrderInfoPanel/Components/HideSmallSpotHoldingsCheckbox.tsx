@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Checkbox } from '@onekeyhq/components';
+import { MOBILE_TRADING_FILTER_CHECKBOX_PROPS } from '@onekeyhq/kit/src/components/mobileTradingFilter';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -35,15 +36,19 @@ function HideSmallSpotHoldingsCheckbox({
         },
         { amount: `$${MIN_VISIBLE_SPOT_HOLDING_VALUE_USD}` },
       )}
-      labelProps={{ fontSize: isMobile ? '$bodyXs' : '$bodySm' }}
-      containerProps={{
-        p: '$0',
-        alignItems: 'center',
-        cursor: isMobile ? undefined : 'pointer',
-      }}
-      width="$3.5"
-      height="$3.5"
-      borderWidth={1.5}
+      {...(isMobile
+        ? MOBILE_TRADING_FILTER_CHECKBOX_PROPS
+        : {
+            labelProps: { fontSize: '$bodySm' },
+            containerProps: {
+              p: '$0',
+              alignItems: 'center',
+              cursor: 'pointer',
+            },
+            width: '$3.5',
+            height: '$3.5',
+            borderWidth: 1.5,
+          })}
       value={perpsCustomSettings.hideSmallSpotHoldings ?? false}
       onChange={handleChange}
     />

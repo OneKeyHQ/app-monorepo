@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Badge,
+  Button,
   Icon,
   NATIVE_HIT_SLOP,
   NumberSizeableText,
@@ -17,8 +18,16 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
+import { isMarketStockAlwaysOpen } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import { getTokenAgeLabel } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
+import {
+  getMarketWatchlistRowKind,
+  getStockListingLines,
+} from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/utils/marketWatchlistRowKind';
 import { MarketTestIDs } from '@onekeyhq/kit/src/views/Market/testIDs';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -37,6 +46,7 @@ import {
   TOKEN_SELECTOR_NAME_GAP,
   TOKEN_SELECTOR_ROW_HEIGHT,
   TOKEN_SELECTOR_STAR_COLUMN_WIDTH,
+  TOKEN_SELECTOR_TRADE_COLUMN_WIDTH,
 } from './constants';
 import { SelectorTokenStar } from './selectorStar';
 import { SelectorPriceChangeCell } from './selectorTable';
@@ -67,6 +77,8 @@ interface IMarketTokenSelectorRowProps {
   subtitleVariant?: IMarketTokenSelectorSubtitleVariant;
   columns: IMarketTokenSelectorColumns;
   nameColumnWidth?: number;
+  /** Ends the row with a trade button, left out without liquidity. */
+  showTradeButton?: boolean;
 }
 
 const PRICE_LARGE_THRESHOLD = 1_000_000;
@@ -89,6 +101,7 @@ const MarketTokenSelectorRow = memo(
     subtitleVariant = 'name',
     columns,
     nameColumnWidth = TOKEN_SELECTOR_NAME_COLUMN_WIDTH,
+    showTradeButton,
   }: IMarketTokenSelectorRowProps) => {
     const { copyText } = useClipboard();
 
@@ -136,9 +149,10 @@ const MarketTokenSelectorRow = memo(
     });
 
     const intl = useIntl();
-    const shortenedAddress = item.address
+    const copyableAddress = getCopyableMarketTokenAddress(item);
+    const shortenedAddress = copyableAddress
       ? accountUtils.shortenAddress({
-          address: item.address,
+          address: copyableAddress,
           leadingLength: 6,
           trailingLength: 4,
         })
@@ -230,7 +244,7 @@ const MarketTokenSelectorRow = memo(
           pressStyle={{ opacity: 0.5 }}
           onPress={(e: GestureResponderEvent) => {
             e.stopPropagation();
-            copyText(item.address);
+            copyText(copyableAddress);
           }}
         >
           <Icon name="Copy3Outline" size="$3.5" color="$iconSubdued" />
@@ -238,6 +252,8 @@ const MarketTokenSelectorRow = memo(
       </XStack>
     ) : null;
 
+    // Stock listings lead with the company name, like the Stocks list.
+    const stockLines = getStockListingLines(item);
     let subtitle: ReactNode = null;
     if (subtitleVariant === 'nameAddress') {
       const displayName = item.name.trim();
@@ -281,12 +297,12 @@ const MarketTokenSelectorRow = memo(
           </XStack>
         ) : null;
     } else {
-      // A favorited perp reads by its alias (none when it has no alias).
-      const displayName = (
-        item.perpsCoin
-          ? (item.perpsSubtitle ?? '')
-          : (item.selectorSubtitle ?? item.name)
-      ).trim();
+      // A favorited perp reads by its alias (none when it has no alias); a
+      // stock listing puts its ticker here, under the company name.
+      let displayName = item.selectorSubtitle ?? item.name;
+      if (item.perpsCoin) displayName = item.perpsSubtitle ?? '';
+      else if (stockLines) displayName = stockLines.subtitle ?? '';
+      displayName = displayName.trim();
       const stockTags = item.stockTags?.filter(Boolean) ?? [];
       subtitle =
         displayName || stockTags.length > 0 ? (
@@ -364,13 +380,14 @@ const MarketTokenSelectorRow = memo(
             <Token
               size="md"
               tokenImageUri={item.tokenImageUri}
+              symbol={item.symbol}
               tokenImageUris={item.tokenImageUris}
               networkImageUri={networkLogoUri}
             />
             <YStack flex={1} minWidth={0} gap="$1" justifyContent="center">
               <XStack alignItems="center" gap="$1">
                 <SizableText size="$headingSm" numberOfLines={1} flexShrink={1}>
-                  {item.symbol}
+                  {stockLines?.title ?? item.symbol}
                 </SizableText>
                 {item.maxLeverage ? (
                   <LeverageBadge leverage={item.maxLeverage} />
@@ -383,6 +400,10 @@ const MarketTokenSelectorRow = memo(
                   }
                 />
                 {item.communityRecognized ? <CommunityRecognizedBadge /> : null}
+                {getMarketWatchlistRowKind(item) === 'stock' &&
+                isMarketStockAlwaysOpen({ variants: item.stockVariants }) ? (
+                  <MarketStockAlwaysOpenIcon />
+                ) : null}
                 <StockSourceLogo stock={item.stock} />
               </XStack>
               {subtitle}
@@ -403,6 +424,24 @@ const MarketTokenSelectorRow = memo(
             {renderMetric(metric)}
           </XStack>
         ))}
+        {showTradeButton ? (
+          <XStack
+            width={TOKEN_SELECTOR_TRADE_COLUMN_WIDTH}
+            flexShrink={0}
+            px={TOKEN_SELECTOR_COLUMN_PADDING}
+            justifyContent="flex-end"
+          >
+            {item.liquidity ? (
+              <Button
+                testID={MarketTestIDs.tokenRowTradeBtn(item.symbol)}
+                size="small"
+                onPress={handlePress}
+              >
+                {intl.formatMessage({ id: ETranslations.global_trade })}
+              </Button>
+            ) : null}
+          </XStack>
+        ) : null}
       </XStack>
     );
   },

@@ -1,7 +1,12 @@
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import { useIntl } from 'react-intl';
 
-import { Empty, Stack, YStack } from '@onekeyhq/components';
+import {
+  Empty,
+  Stack,
+  YStack,
+  useScrollContentTabBarOffset,
+} from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { NEO_DEVICE_TYPE } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import type { IOneKeyDeviceType } from '@onekeyhq/shared/types/device';
@@ -16,6 +21,8 @@ export function HomeSupportedWallet({
   watchingAccountEnabled?: boolean;
 }) {
   const intl = useIntl();
+  // Center above the native tab bar where it overlays the scene.
+  const tabBarHeight = useScrollContentTabBarOffset();
   const wallets: IWalletType[] = [];
   if (supportedDeviceTypes) {
     wallets.push(...supportedDeviceTypes);
@@ -40,7 +47,7 @@ export function HomeSupportedWallet({
   const items = (wallets || []).map((d) => labels[d]).filter((d) => d);
   return (
     <YStack height="100%">
-      <Stack flex={1} justifyContent="center">
+      <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
         <Empty
           icon="GlobusOutline"
           title={intl.formatMessage(

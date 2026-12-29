@@ -5,7 +5,6 @@ import {
 
 const baseParams = {
   serverPayer: 'user' as const,
-  megafuelSponsorable: false,
   gasAccountQuoteEligible: false,
   isCustomRpcEnabled: false,
   sponsorDisabledForBatch: false,
@@ -60,30 +59,10 @@ describe('isGasAccountQuoteEligible', () => {
     ).toBe(false);
   });
 
-  it('never wires the gas account submit path on an id-less quote', () => {
-    // End-to-end invariant: an id-less quote must never wire the submit path
-    // (selectedPayer) to gasAccount; megafuel display stays intact since it
-    // does not depend on the quote.
-    expect(
-      resolveSponsorPayerState({
-        ...baseParams,
-        serverPayer: 'megafuel',
-        megafuelSponsorable: true,
-        gasAccountQuoteEligible: isGasAccountQuoteEligible({
-          gasAccountEligible: true,
-          gasAccountQuote: { ...quote, quoteId: '' },
-        }),
-      }),
-    ).toEqual({
-      effectiveFeePayer: 'megafuel',
-      selectedPayer: 'user',
-    });
-  });
-
   it('resolves to user/user when the server prefers gasAccount but the quoteId is empty', () => {
-    // Same invariant on the direct serverPayer === 'gasAccount' path: with no
-    // suppression flags set, only quote eligibility stands between an id-less
-    // quote and the sponsored display state.
+    // End-to-end invariant: with no suppression flags set, only quote
+    // eligibility stands between an id-less quote and the sponsored display
+    // state or the gas account submit path.
     expect(
       resolveSponsorPayerState({
         ...baseParams,
@@ -122,44 +101,15 @@ describe('resolveSponsorPayerState', () => {
       });
     });
 
-    it('keeps user submit when megafuel sponsors even if a gas account quote exists', () => {
+    it('keeps user payer when a quote is eligible but the server payer is user', () => {
       expect(
         resolveSponsorPayerState({
           ...baseParams,
-          serverPayer: 'megafuel',
-          megafuelSponsorable: true,
+          serverPayer: 'user',
           gasAccountQuoteEligible: true,
         }),
       ).toEqual({
-        effectiveFeePayer: 'megafuel',
-        selectedPayer: 'user',
-      });
-    });
-
-    it('lets megafuel win submit wiring when sponsorable alongside a gasAccount payer', () => {
-      expect(
-        resolveSponsorPayerState({
-          ...baseParams,
-          serverPayer: 'gasAccount',
-          megafuelSponsorable: true,
-          gasAccountQuoteEligible: true,
-        }),
-      ).toEqual({
-        effectiveFeePayer: 'gasAccount',
-        selectedPayer: 'user',
-      });
-    });
-
-    it('surfaces megafuel without an eligible gas account quote', () => {
-      expect(
-        resolveSponsorPayerState({
-          ...baseParams,
-          serverPayer: 'megafuel',
-          megafuelSponsorable: true,
-          gasAccountQuoteEligible: false,
-        }),
-      ).toEqual({
-        effectiveFeePayer: 'megafuel',
+        effectiveFeePayer: 'user',
         selectedPayer: 'user',
       });
     });
@@ -200,8 +150,7 @@ describe('resolveSponsorPayerState', () => {
       expect(
         resolveSponsorPayerState({
           ...baseParams,
-          serverPayer: 'megafuel',
-          megafuelSponsorable: true,
+          serverPayer: 'gasAccount',
           gasAccountQuoteEligible: true,
           sponsorDisabledForBatch: true,
         }),
@@ -212,21 +161,6 @@ describe('resolveSponsorPayerState', () => {
     });
 
     it('forces user for both payers for external-wallet accounts (OK-61254)', () => {
-      expect(
-        resolveSponsorPayerState({
-          ...baseParams,
-          serverPayer: 'megafuel',
-          megafuelSponsorable: true,
-          gasAccountQuoteEligible: true,
-          sponsorDisabledForExternalAccount: true,
-        }),
-      ).toEqual({
-        effectiveFeePayer: 'user',
-        selectedPayer: 'user',
-      });
-    });
-
-    it('forces user for external-wallet accounts when the server prefers gasAccount', () => {
       expect(
         resolveSponsorPayerState({
           ...baseParams,
@@ -261,51 +195,6 @@ describe('resolveSponsorPayerState', () => {
           serverPayer: 'gasAccount',
           gasAccountQuoteEligible: true,
           gasAccountDisabledByScenario: true,
-        }),
-      ).toEqual({
-        effectiveFeePayer: 'user',
-        selectedPayer: 'user',
-      });
-    });
-
-    it('still surfaces megafuel display when only the gas account path is scenario-disabled', () => {
-      expect(
-        resolveSponsorPayerState({
-          ...baseParams,
-          serverPayer: 'megafuel',
-          megafuelSponsorable: true,
-          gasAccountQuoteEligible: true,
-          gasAccountDisabledByScenario: true,
-        }),
-      ).toEqual({
-        effectiveFeePayer: 'megafuel',
-        selectedPayer: 'user',
-      });
-    });
-
-    it('still surfaces megafuel while gas account is temporarily disabled', () => {
-      expect(
-        resolveSponsorPayerState({
-          ...baseParams,
-          serverPayer: 'megafuel',
-          megafuelSponsorable: true,
-          gasAccountQuoteEligible: true,
-          gasAccountTemporarilyDisabled: true,
-        }),
-      ).toEqual({
-        effectiveFeePayer: 'megafuel',
-        selectedPayer: 'user',
-      });
-    });
-
-    it('forces user for megafuel when a custom RPC is enabled', () => {
-      expect(
-        resolveSponsorPayerState({
-          ...baseParams,
-          serverPayer: 'megafuel',
-          megafuelSponsorable: true,
-          gasAccountQuoteEligible: true,
-          isCustomRpcEnabled: true,
         }),
       ).toEqual({
         effectiveFeePayer: 'user',

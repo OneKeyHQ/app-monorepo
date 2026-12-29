@@ -39,6 +39,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   type ECopyFrom,
   EEnterWay,
+  EMarketEntryCategory,
   type EWatchlistFrom,
 } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { ESortWay } from '@onekeyhq/shared/src/logger/scopes/dex/types';
@@ -55,6 +56,7 @@ import { useMarketDesktopResponsiveColumns } from '../useMarketDesktopResponsive
 import {
   MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
   applyMarketTokenListLiveOverrides,
+  getLimitedMarketHomeSubscriptionRange,
   useMarketHomeTokenListWebSocket,
 } from './hooks/useMarketHomeTokenListWebSocket';
 import { useMarketTokenColumns } from './hooks/useMarketTokenColumns';
@@ -68,7 +70,10 @@ import {
   sortMarketTokenListData,
 } from './utils/tokenListHelpers';
 
-import type { IMarketTokenListLiveOverride } from './hooks/useMarketHomeTokenListWebSocket';
+import type {
+  IMarketHomeSubscriptionRange,
+  IMarketTokenListLiveOverride,
+} from './hooks/useMarketHomeTokenListWebSocket';
 import type { IMarketTimeRangeValue } from '../../types';
 import type {
   IMarketSortOrder,
@@ -133,11 +138,6 @@ const STOCK_METADATA_COLUMN_DATA_INDEXES = new Set([
   'turnover',
 ]);
 
-type IMarketHomeSubscriptionRange = {
-  start: number;
-  end: number;
-};
-
 function isSameSubscriptionRange(
   a: IMarketHomeSubscriptionRange,
   b: IMarketHomeSubscriptionRange,
@@ -148,49 +148,6 @@ function isSameSubscriptionRange(
 function getMarketHomeScrollContainer(element: HTMLElement | null) {
   return (element?.closest?.('[data-collapsible-pager-scroll]') ??
     element?.closest?.('.onekey-tabs-container')) as HTMLElement | null;
-}
-
-function getLimitedSubscriptionRange({
-  tokenCount,
-  visibleStartIndex,
-  visibleEndIndex,
-}: {
-  tokenCount: number;
-  visibleStartIndex: number;
-  visibleEndIndex: number;
-}): IMarketHomeSubscriptionRange {
-  if (tokenCount <= 0) {
-    return { start: 0, end: 0 };
-  }
-
-  const normalizedVisibleStart = Math.min(
-    Math.max(0, visibleStartIndex),
-    tokenCount - 1,
-  );
-  const normalizedVisibleEnd = Math.min(
-    Math.max(normalizedVisibleStart + 1, visibleEndIndex),
-    tokenCount,
-  );
-  const visibleCount = normalizedVisibleEnd - normalizedVisibleStart;
-  const maxCount = Math.min(MARKET_HOME_WS_MAX_SUBSCRIPTIONS, tokenCount);
-
-  let start = Math.max(
-    0,
-    normalizedVisibleStart - MARKET_HOME_WS_OVERSCAN_ROWS,
-  );
-  let end = Math.min(
-    tokenCount,
-    normalizedVisibleEnd + MARKET_HOME_WS_OVERSCAN_ROWS,
-  );
-
-  if (end - start > maxCount) {
-    const beforeCount = Math.max(0, Math.floor((maxCount - visibleCount) / 2));
-    start = Math.max(0, normalizedVisibleStart - beforeCount);
-    end = Math.min(tokenCount, start + maxCount);
-    start = Math.max(0, end - maxCount);
-  }
-
-  return { start, end };
 }
 
 function getMarketHomeVisibleSubscriptionRange({
@@ -206,10 +163,12 @@ function getMarketHomeVisibleSubscriptionRange({
     return { start: 0, end: 0 };
   }
 
-  const fallbackRange = getLimitedSubscriptionRange({
+  const fallbackRange = getLimitedMarketHomeSubscriptionRange({
     tokenCount,
     visibleStartIndex: 0,
     visibleEndIndex: MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    maxSubscriptions: MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    overscanRows: MARKET_HOME_WS_OVERSCAN_ROWS,
   });
 
   if (platformEnv.isNative || !rootElement) {
@@ -234,10 +193,12 @@ function getMarketHomeVisibleSubscriptionRange({
   const visibleTop = scrollTop - rootTopInScrollContent;
   const visibleBottom = visibleTop + viewportHeight;
 
-  return getLimitedSubscriptionRange({
+  return getLimitedMarketHomeSubscriptionRange({
     tokenCount,
     visibleStartIndex: Math.floor(visibleTop / rowHeight),
     visibleEndIndex: Math.ceil(visibleBottom / rowHeight),
+    maxSubscriptions: MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    overscanRows: MARKET_HOME_WS_OVERSCAN_ROWS,
   });
 }
 
@@ -341,6 +302,7 @@ function MarketTokenListBase({
   const toMarketDetailPage = useToDetailPage({
     marketTokenCategory,
     from: EEnterWay.MarketList,
+    entryCategory: isWatchlistMode ? EMarketEntryCategory.Watchlist : undefined,
   });
   const { navigateToPerps } = usePerpsNavigation();
   const { md } = useMedia();
@@ -964,19 +926,10 @@ function MarketTokenListBase({
     centerDesktopPortalContent,
   ]);
 
-  let integratedContentPaddingBottom = tabBarHeight;
-  if (platformEnv.isNativeAndroid) {
-    integratedContentPaddingBottom =
-      listContainerProps?.paddingBottom ?? SPINNER_HEIGHT * 2;
-  } else if (webTabIntegrated) {
-    integratedContentPaddingBottom =
-      listContainerProps?.paddingBottom ?? tabBarHeight;
-  }
-
-  const tableContentContainerStyle = tabIntegrated
+  const tableContentContainerStyle = webTabIntegrated
     ? {
-        paddingTop: platformEnv.isNative ? 195 : 0,
-        paddingBottom: integratedContentPaddingBottom,
+        paddingTop: 0,
+        paddingBottom: listContainerProps?.paddingBottom ?? tabBarHeight,
       }
     : {
         paddingBottom: platformEnv.isNativeAndroid
@@ -1036,7 +989,7 @@ function MarketTokenListBase({
           footer={TableFooterComponent}
           empty={TableEmptyComponent}
           networkId={networkId}
-          contentPaddingBottom={integratedContentPaddingBottom}
+          contentPaddingBottom={tableContentContainerStyle.paddingBottom}
           watchlistFrom={watchlistFrom}
           copyFrom={copyFrom}
           watchlistMode={useWatchlistDesktopColumns}
@@ -1052,9 +1005,7 @@ function MarketTokenListBase({
         stickyHeader
         showHeader={showTableHeader ? !useDesktopPortal : false}
         scrollEnabled={!webTabIntegrated}
-        draggable={draggable}
         tabIntegrated={tabIntegrated}
-        onDragEnd={onDragEnd}
         columns={marketTokenColumns}
         headerRowProps={md ? undefined : { height: 36 }}
         onEndReached={webTabIntegrated ? undefined : handleEndReached}

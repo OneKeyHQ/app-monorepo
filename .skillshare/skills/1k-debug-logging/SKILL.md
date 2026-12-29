@@ -1,6 +1,7 @@
 ---
 name: 1k-debug-logging
-description: Add or clean temporary OneKey debug console logs with consistent prefixes and safe stringify. Excludes analytics and permanent server logs.
+description: Add or clean temporary OneKey debug console logs with prefixes and safe stringify. Excludes analytics/server logs.
+disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Bash
 ---
 

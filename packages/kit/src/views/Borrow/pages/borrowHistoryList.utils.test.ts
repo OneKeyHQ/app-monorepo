@@ -1,9 +1,12 @@
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import {
   buildBorrowHistoryListItemKey,
   getBorrowHistoryActionForLocalTx,
+  getBorrowHistoryActionLabelId,
+  getBorrowHistoryFilterItems,
 } from './borrowHistoryList.utils';
 
 function createLocalTx(
@@ -139,5 +142,54 @@ describe('borrowHistoryList utils', () => {
         marketAddress: '0xmarket',
       }),
     ).toBe('setCollateral');
+  });
+});
+
+describe('borrow history filter (LOANS-22)', () => {
+  const label = (id: ETranslations) => `t:${id}`;
+
+  it('orders the known actions as the History page does, unknown ones last', () => {
+    const items = getBorrowHistoryFilterItems(
+      {
+        repay: '偿还',
+        claim: 'Claim rewards',
+        borrow: '借币',
+        all: 'All',
+        withdraw: '赎回',
+        supply: '存入',
+      },
+      label,
+    );
+    expect(items.map((item) => item.value)).toEqual([
+      'all',
+      'supply',
+      'withdraw',
+      'borrow',
+      'repay',
+      'claim',
+    ]);
+  });
+
+  it('words the known actions in the app language and keeps the server label for the rest', () => {
+    const items = getBorrowHistoryFilterItems(
+      { Supply: '存入', claim: 'Claim rewards', all: 'All' },
+      label,
+    );
+    expect(items).toEqual([
+      { value: 'all', label: `t:${ETranslations.global_all}` },
+      { value: 'Supply', label: `t:${ETranslations.defi_supply}` },
+      { value: 'claim', label: 'Claim rewards' },
+    ]);
+  });
+
+  it('names a row by its action, else leaves it to the server title', () => {
+    expect(getBorrowHistoryActionLabelId('repay')).toBe(
+      ETranslations.defi_repay,
+    );
+    expect(getBorrowHistoryActionLabelId('Withdraw')).toBe(
+      ETranslations.global_withdraw,
+    );
+    expect(getBorrowHistoryActionLabelId('setCollateral')).toBeUndefined();
+    expect(getBorrowHistoryActionLabelId(undefined)).toBeUndefined();
   });
 });

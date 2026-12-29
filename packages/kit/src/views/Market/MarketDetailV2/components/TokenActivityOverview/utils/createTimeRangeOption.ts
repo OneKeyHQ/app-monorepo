@@ -3,6 +3,8 @@ import BigNumber from 'bignumber.js';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
 
+import type { ITimeRangeOption } from '../types';
+
 // From here the cell drops its decimals: four of these share one row, and
 // `+17,146.27%` no longer fits on a phone while the cents add nothing.
 const WHOLE_PERCENT_THRESHOLD = 1000;
@@ -59,4 +61,40 @@ export function createTimeRangeOption(
     };
   }
   return null;
+}
+
+const TIME_RANGE_CELLS: Array<{
+  priceChangeKey: IPriceChangeKey;
+  label: string;
+  value: string;
+}> = [
+  { priceChangeKey: 'priceChange1hPercent', label: '1H', value: '1h' },
+  { priceChangeKey: 'priceChange4hPercent', label: '4H', value: '4h' },
+  { priceChangeKey: 'priceChange8hPercent', label: '8H', value: '8h' },
+  { priceChangeKey: 'priceChange24hPercent', label: '24H', value: '24h' },
+];
+
+/**
+ * The cells of the time range row. With no change figure at all (the detail
+ * has not arrived, or its request failed) the four cells stay and show a
+ * dash in the neutral color: `0.00%` there reads as a real flat price.
+ */
+export function createTimeRangeOptions(
+  tokenDetail: IMarketTokenDetail | undefined,
+): ITimeRangeOption[] {
+  const availableOptions = TIME_RANGE_CELLS.flatMap(
+    ({ priceChangeKey, label, value }) =>
+      createTimeRangeOption(tokenDetail, priceChangeKey, label, value) ?? [],
+  );
+  if (availableOptions.length > 0) {
+    return availableOptions;
+  }
+
+  return TIME_RANGE_CELLS.map(({ label, value }) => ({
+    label,
+    value,
+    percentageChange: '--',
+    isPositive: false,
+    isZero: true,
+  }));
 }

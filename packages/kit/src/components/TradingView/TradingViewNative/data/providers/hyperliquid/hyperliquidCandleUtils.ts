@@ -86,6 +86,10 @@ export function aggregateHyperliquidCalendarCandles(
 }
 
 function toFiniteNumber(value: string) {
+  // A history page has up to 25,000 decimal fields, all rendered as numbers.
+  if (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value)) {
+    return Number(value);
+  }
   const number = new BigNumber(value);
   return number.isFinite() ? number.toNumber() : Number.NaN;
 }

@@ -212,7 +212,7 @@ jest.mock('@onekeyhq/components', () => {
   );
   return {
     Accordion: Box,
-    Alert: ({ title }: { title?: string }) => <div>{title}</div>,
+    Notice: ({ title }: { title?: string }) => <div>{title}</div>,
     Button: ({
       children,
       onPress,

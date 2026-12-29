@@ -4,6 +4,7 @@ import {
   buildEarnPortfolioBatchGroups,
   createEarnPortfolioRequestKey,
   matchEarnPortfolioBatchRequest,
+  runEarnPortfolioReads,
   shouldUseEarnPortfolioBatchFetch,
 } from './earnPortfolioBatch';
 
@@ -19,6 +20,34 @@ const buildRequest = (
 });
 
 describe('earnPortfolioBatch', () => {
+  it('normalizes EtherFi provider casing while retaining the symbol without a vault', () => {
+    const base = buildRequest({ provider: 'EtherFi', symbol: 'USDC' });
+    expect(createEarnPortfolioRequestKey(base)).toBe(
+      createEarnPortfolioRequestKey({
+        ...base,
+        provider: 'ETHERFI',
+        vault: '',
+      }),
+    );
+    expect(createEarnPortfolioRequestKey(base)).not.toBe(
+      createEarnPortfolioRequestKey({ ...base, symbol: 'USDT' }),
+    );
+  });
+
+  it('retains other providers and symbols when no EtherFi vault identity applies', () => {
+    const base = buildRequest({
+      provider: 'Morpho',
+      symbol: 'USDC',
+      vault: 'Vault',
+    });
+    expect(createEarnPortfolioRequestKey(base)).not.toBe(
+      createEarnPortfolioRequestKey({ ...base, provider: 'morpho' }),
+    );
+    expect(createEarnPortfolioRequestKey(base)).not.toBe(
+      createEarnPortfolioRequestKey({ ...base, symbol: 'USDT' }),
+    );
+  });
+
   it('groups all EtherFi vault entries into one account batch and matches input symbols', () => {
     const requests = [
       { symbol: 'eETH', vault: 'liquid-eth-vault' },
@@ -328,4 +357,31 @@ describe('earnPortfolioBatch', () => {
       }),
     ).toEqual(request);
   });
+});
+
+it('preserves the non-desktop single-first order and the six-read limit', async () => {
+  const firstWave = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<void>();
+  const starts: string[] = [];
+  const running = runEarnPortfolioReads({
+    balanceSources: false,
+    singleReads: Array.from({ length: 8 }, (_, i) => async () => {
+      starts.push(`single-${i}`);
+      if (starts.length === 6) firstWave.resolve();
+      await slow.promise;
+    }),
+    batchReads: [
+      async () => {
+        starts.push('batch');
+      },
+    ],
+  });
+  await firstWave.promise;
+  try {
+    expect(starts).toEqual(Array.from({ length: 6 }, (_, i) => `single-${i}`));
+  } finally {
+    slow.resolve();
+    await running;
+  }
+  expect(starts.slice(6)).toEqual(['single-6', 'single-7', 'batch']);
 });

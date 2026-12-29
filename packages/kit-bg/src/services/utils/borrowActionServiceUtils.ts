@@ -1,9 +1,15 @@
 // Loaded only through ServiceStaking background-method calls so user-triggered
 // borrow actions do not increase the native background startup graph.
 import BigNumber from 'bignumber.js';
+import { z } from 'zod';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 import type {
   IBorrowCheckAmount,
   IBorrowEModeStatus,
@@ -32,6 +38,43 @@ export type IBorrowActionServiceContext = {
   getClient: (name: EServiceEndpointEnum) => Promise<AxiosInstance>;
 };
 
+async function resolveBorrowActionAccount(
+  service: IBorrowActionServiceContext,
+  {
+    networkId,
+    accountId,
+    expectedAccountAddress,
+  }: { networkId: string; accountId: string; expectedAccountAddress?: string },
+) {
+  const accountAddress =
+    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
+      networkId,
+      accountId,
+    });
+  if (expectedAccountAddress !== undefined) {
+    const matches = networkUtils.isEvmNetwork({ networkId })
+      ? accountAddress.toLowerCase() === expectedAccountAddress.toLowerCase()
+      : accountAddress === expectedAccountAddress;
+    if (!expectedAccountAddress || !matches)
+      throw new OneKeyLocalError('Borrow account changed');
+  }
+  return accountAddress;
+}
+
+function isSuccessfulPreview(code: unknown) {
+  return code === 0 || code === '0';
+}
+
+function collateralPreviewError(
+  key = ETranslations.defi_action_unavailable__msg,
+) {
+  return new OneKeyLocalError({
+    key,
+    message: appLocale.intl.formatMessage({ id: key }),
+    autoToast: false,
+  });
+}
+
 export async function getBorrowTransactionConfirmation(
   service: IBorrowActionServiceContext,
   params: {
@@ -40,6 +83,7 @@ export async function getBorrowTransactionConfirmation(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     action:
       | 'supply'
       | 'withdraw'
@@ -56,16 +100,18 @@ export async function getBorrowTransactionConfirmation(
     slippageBps?: number;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, amount, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
+    earnUtils.normalizeBorrowAddressParams(request);
   const amountNumber = BigNumber(amount || 0);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
+    code: unknown;
     data: IBorrowTransactionConfirmation;
   }>('/earn/v1/borrow/transaction-confirmation', {
     params: {
@@ -74,6 +120,16 @@ export async function getBorrowTransactionConfirmation(
       accountAddress,
     },
   });
+  // Other actions can omit blockRepay. Kamino's collateral repayment must
+  // explicitly report whether the projected position blocks repayment.
+  if (
+    params.action === 'repayWithCollateral' &&
+    params.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+    (!isSuccessfulPreview(response.data?.code) ||
+      typeof response.data.data?.blockRepay !== 'boolean')
+  ) {
+    throw collateralPreviewError();
+  }
   return response.data.data;
 }
 
@@ -85,18 +141,20 @@ export async function borrowBuildWithdrawTransaction(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     amount: string;
     withdrawAll?: boolean;
     unwrap?: boolean;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, withdrawAll, unwrap, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -117,17 +175,19 @@ export async function borrowBuildBorrowTransaction(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     amount: string;
     unwrap?: boolean;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, unwrap, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -147,14 +207,17 @@ export async function borrowBuildApproveDelegationTransaction(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -172,19 +235,28 @@ export async function getBorrowEModeStatus(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{ data: IBorrowEModeStatus }>(
     '/earn/v1/borrow/e-mode/status',
     { params: { ...rest, accountAddress } },
   );
+  if (expectedAccountAddress !== undefined)
+    await resolveBorrowActionAccount(service, {
+      networkId: params.networkId,
+      accountId,
+      expectedAccountAddress,
+    });
   return response.data.data;
 }
 
@@ -195,17 +267,19 @@ export async function borrowSwitchCheckEMode(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     targetEModeId: number;
     autoHandleError?: boolean;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, autoHandleError, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const requestConfig:
     | (Parameters<typeof client.post>[2] & {
@@ -232,15 +306,18 @@ export async function borrowBuildSetEModeTransaction(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     eModeId: number;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{ data: IBorrowUnsignedTransaction }>(
     '/earn/v1/borrow/build-set-emode-transaction',
@@ -256,17 +333,20 @@ export async function borrowBuildSetCollateralTransaction(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     reserveAddress: string;
     useAsCollateral: boolean;
     eModeId?: number;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{ data: IBorrowUnsignedTransaction }>(
     '/earn/v1/borrow/build-set-collateral-transaction',
@@ -283,20 +363,22 @@ export async function getBorrowCheckAmount(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     action: 'supply' | 'withdraw' | 'borrow' | 'repay' | 'repayWithCollateral';
     amount: string;
     repayAll?: boolean;
     collateralReserveAddress?: string;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, amount, repayAll, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
+    earnUtils.normalizeBorrowAddressParams(request);
   const amountNumber = BigNumber(amount || 0);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
     code: number;
@@ -349,7 +431,8 @@ export async function getBorrowEstimateFee(
       accountAddress,
     },
   });
-  return response.data.data;
+  const fee = response.data.data;
+  return fee ? { ...fee, feePayerAddress: accountAddress } : undefined;
 }
 
 export async function getBorrowReserveDetails(
@@ -360,15 +443,22 @@ export async function getBorrowReserveDetails(
     marketAddress: string;
     reserveAddress: string;
     accountId?: string;
+    expectedAccountAddress?: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
   const accountAddress = accountId
-    ? await service.backgroundApi.serviceAccount.getAccountAddressForApi({
+    ? await resolveBorrowActionAccount(service, {
         networkId: params.networkId,
         accountId,
+        expectedAccountAddress,
       })
     : undefined;
+  if (!accountId && expectedAccountAddress !== undefined) {
+    throw new OneKeyLocalError('Borrow account changed');
+  }
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
     data: IBorrowReserveDetail;
@@ -389,15 +479,18 @@ export async function borrowBuildSupplyTransaction(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     amount: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -416,17 +509,19 @@ export async function borrowBuildRepayTransaction(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     amount: string;
     repayAll?: boolean;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, repayAll, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -437,6 +532,25 @@ export async function borrowBuildRepayTransaction(
   });
   return response.data.data;
 }
+
+// Both the form and the post-setup refresh need a payable quote. Keep the
+// provider's exact decimal string, including exponent notation for small sums.
+const collateralQuoteSchema = z.object({
+  router: z.string(),
+  swapIn: z
+    .string()
+    .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
+    .refine((value) => {
+      const amount = new BigNumber(value);
+      return amount.isFinite() && amount.gt(0);
+    }),
+  swapInReserveAddress: z.string().min(1),
+  minimalExpectedSwapOut: z.string(),
+  minimalExpectedSwapOutSymbol: z.string(),
+  fillPrice: z.string(),
+  maxPriceImpact: z.string(),
+  routeKey: z.string().optional(),
+});
 
 export async function getBorrowRepayWithCollateralQuote(
   service: IBorrowActionServiceContext,
@@ -450,25 +564,42 @@ export async function getBorrowRepayWithCollateralQuote(
     amount: string;
     repayAll?: boolean;
     slippageBps?: number;
+    expectedAccountAddress?: string;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, amount, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
+    earnUtils.normalizeBorrowAddressParams(request);
   const amountNumber = BigNumber(amount || 0);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
-  const client = await service.getClient(EServiceEndpointEnum.Earn);
-  const response = await client.post<{
-    data: IRepayWithCollateralQuote;
-  }>('/earn/v1/borrow/repay-with-collateral/quote', {
-    ...rest,
-    accountAddress,
-    amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
   });
-  return response.data.data;
+  const client = await service.getClient(EServiceEndpointEnum.Earn);
+  const response = await client.post<{ code: unknown; data: unknown }>(
+    '/earn/v1/borrow/repay-with-collateral/quote',
+    {
+      ...rest,
+      accountAddress,
+      amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
+    },
+  );
+  if (!isSuccessfulPreview(response.data?.code)) {
+    throw collateralPreviewError();
+  }
+  const result = collateralQuoteSchema.safeParse(response.data.data);
+  if (!result.success) {
+    throw collateralPreviewError(ETranslations.buy_error_no_quote__msg);
+  }
+  const quote: IRepayWithCollateralQuote = result.data;
+  const reserve = networkUtils.isEvmNetwork({ networkId: params.networkId })
+    ? quote.swapInReserveAddress.toLowerCase()
+    : quote.swapInReserveAddress;
+  if (reserve !== rest.collateralReserveAddress) {
+    throw collateralPreviewError();
+  }
+  return quote;
 }
 
 export async function borrowBuildRepayWithCollateralTransaction(
@@ -484,16 +615,18 @@ export async function borrowBuildRepayWithCollateralTransaction(
     repayAll?: boolean;
     slippageBps?: number;
     routeKey?: string;
+    expectedAccountAddress?: string;
   },
 ) {
+  const { expectedAccountAddress, ...request } = params;
   const { accountId, amount, ...rest } =
-    earnUtils.normalizeBorrowAddressParams(params);
+    earnUtils.normalizeBorrowAddressParams(request);
   const amountNumber = BigNumber(amount || 0);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -514,14 +647,17 @@ export async function borrowBuildSetupLutTransaction(
     reserveAddress: string;
     collateralReserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -539,15 +675,18 @@ export async function borrowBuildClaimTransaction(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     ids: string[];
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -555,6 +694,12 @@ export async function borrowBuildClaimTransaction(
     ...rest,
     accountAddress,
   });
+  if (expectedAccountAddress !== undefined)
+    await resolveBorrowActionAccount(service, {
+      networkId: params.networkId,
+      accountId,
+      expectedAccountAddress,
+    });
   return response.data.data;
 }
 
@@ -566,15 +711,18 @@ export async function getBorrowManagePage(
     marketAddress: string;
     reserveAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
     type: 'supply' | 'withdraw' | 'borrow' | 'repay';
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
     data: IBorrowManagePage;
@@ -584,6 +732,12 @@ export async function getBorrowManagePage(
       accountAddress,
     },
   });
+  if (expectedAccountAddress !== undefined)
+    await resolveBorrowActionAccount(service, {
+      networkId: params.networkId,
+      accountId,
+      expectedAccountAddress,
+    });
   return response.data.data;
 }
 
@@ -594,14 +748,17 @@ export async function getBorrowHealthFactor(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
     data: IBorrowHealthFactor;
@@ -621,14 +778,17 @@ export async function getBorrowRewards(
     provider: string;
     marketAddress: string;
     accountId: string;
+    expectedAccountAddress?: string;
   },
 ) {
-  const { accountId, ...rest } = earnUtils.normalizeBorrowAddressParams(params);
-  const accountAddress =
-    await service.backgroundApi.serviceAccount.getAccountAddressForApi({
-      networkId: params.networkId,
-      accountId,
-    });
+  const { expectedAccountAddress, ...request } = params;
+  const { accountId, ...rest } =
+    earnUtils.normalizeBorrowAddressParams(request);
+  const accountAddress = await resolveBorrowActionAccount(service, {
+    networkId: params.networkId,
+    accountId,
+    expectedAccountAddress,
+  });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
     data: IBorrowRewards;
@@ -638,5 +798,11 @@ export async function getBorrowRewards(
       accountAddress,
     },
   });
+  if (expectedAccountAddress !== undefined)
+    await resolveBorrowActionAccount(service, {
+      networkId: params.networkId,
+      accountId,
+      expectedAccountAddress,
+    });
   return response.data.data;
 }

@@ -4,35 +4,29 @@ import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
-import {
-  ESplitViewType,
-  Toast,
-  rootNavigationRef,
-  useMedia,
-  useSplitViewType,
-} from '@onekeyhq/components';
+import { Toast, rootNavigationRef, useMedia } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { useOpenMarketDetailChart } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useOpenMarketDetailChart';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketTokenDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
+import { useMarketSideListOptions } from '@onekeyhq/kit/src/views/Market/MarketTabLayout/MarketTwoColumnContext';
 import {
   buildReplacedMarketDetailParams,
   canReuseMarketDetailRoute,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
+  resolveMarketDetailTab,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ERootRoutes,
   ETabMarketRoutes,
-  ETabRoutes,
   type ITabMarketParamList,
 } from '@onekeyhq/shared/src/routes';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -40,6 +34,8 @@ import { closeExtensionPopupAfterExpandTabOpen } from '@onekeyhq/shared/src/util
 import { requireMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAssetVariant';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
+
+import { getMarketToken24hQuote } from '../utils/tokenListHelpers';
 
 import type { IMarketToken as IMarketHomeToken } from '../MarketTokenData';
 
@@ -54,13 +50,15 @@ interface IMarketToken extends Partial<IMarketHomeToken> {
   disableTrade?: boolean;
   showFavoriteButton?: boolean;
   tokenDetailPreview?: IMarketTokenDetailPreview;
+  // Symbol a stock route keeps for its preview and analytics.
+  stockPreviewSymbol?: string;
 }
 
 interface IUseToDetailPageOptions {
   /**
-   * Switch to Market tab first before navigating to detail page.
-   * - On mobile (native): switches to Discovery tab first, then pushes detail
-   * - On desktop/web: switches to Market tab first, then pushes detail
+   * For a caller outside the stack of a tab, such as the search modal.
+   * - On a phone: pushes the detail on the tab the user is on
+   * - Elsewhere: switches to the Market tab and pushes the detail there
    */
   switchToMarketTabFirst?: boolean;
   /**
@@ -77,6 +75,12 @@ interface IUseToDetailPageOptions {
    */
   marketTokenCategory?: string;
   /**
+   * Analytics-only list context (for example the watchlist) for rows that
+   * carry no `marketTokenCategory`. Stock rows fall back to
+   * `marketTokenCategory`, which their route does not keep.
+   */
+  entryCategory?: string;
+  /**
    * Avoid stacking another detail page when switching assets from Market detail.
    * A different detail route is replaced, while the same route is updated in place.
    */
@@ -87,13 +91,15 @@ interface IUseToDetailPageOptions {
 // supersede pending navigation started by a different hook instance.
 const navigationGenerationRef = { current: 0 };
 
-export function useToDetailPage(options?: IUseToDetailPageOptions) {
+export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
+  const options: IUseToDetailPageOptions | undefined =
+    useMarketSideListOptions(hookOptions);
   const intl = useIntl();
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const { name: currentRouteName } = useRoute();
   const tokenDetailActions = useTokenDetailActions();
-  const splitViewType = useSplitViewType();
+  const openMarketDetailChart = useOpenMarketDetailChart();
   const media = useMedia();
   const preloadLayout =
     media.gtLg && !platformEnv.isNative ? 'desktop' : 'mobile';
@@ -113,19 +119,25 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
       return undefined;
     }
 
+    const homeItem = item as IMarketHomeToken;
     const tokenDetailPreview = buildMarketTokenDetailPreview({
-      ...(item as IMarketHomeToken),
+      ...homeItem,
       address: previewAddress,
       networkId: item.networkId,
       symbol: item.symbol,
       isNative: item.isNative,
+      ...getMarketToken24hQuote(homeItem),
     });
 
     return tokenDetailPreview;
   }, []);
 
   const toMarketDetailPage = useCallback(
-    async (selectedItem: IMarketToken) => {
+    async (
+      selectedItem: IMarketToken,
+      // Given when the navigation waited after the tap.
+      { tappedAt = Date.now() }: { tappedAt?: number } = {},
+    ) => {
       if (
         travelModeManager.getRuntimeEnvironmentSync().profile.kind ===
         'travel-mode'
@@ -194,12 +206,19 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
       const marketTokenCategory = item.assetId
         ? MARKET_TOP_COINS_CATEGORY_ID
         : options?.marketTokenCategory;
-      const marketDetailShellPreloadPromise = preloadMarketDetailV2Page({
-        includeBodyModules: !pendingMarketAssetId,
-        includeHeavyModules: true,
-        isStockRoute: Boolean(stockId),
-        layout: preloadLayout,
-      });
+      const shouldSkipListDetailPreload =
+        platformEnv.isNative &&
+        !platformEnv.isNativeIOSPad &&
+        options?.from === EEnterWay.MarketList &&
+        !options?.replaceCurrentDetail &&
+        !options?.switchToMarketTabFirst;
+      const marketDetailShellPreloadPromise = shouldSkipListDetailPreload
+        ? undefined
+        : preloadMarketDetailV2Page({
+            includeBodyModules: !pendingMarketAssetId,
+            includeHeavyModules: true,
+            layout: preloadLayout,
+          });
       const shortCode = networkUtils.getNetworkShortCode({
         networkId: resolvedItem.networkId,
       });
@@ -229,8 +248,8 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
                 price:
                   resolvedItem.price ?? resolvedItem.tokenDetailPreview?.price,
                 change24h:
-                  resolvedItem.change24h ??
-                  resolvedItem.tokenDetailPreview?.change24h,
+                  getMarketToken24hQuote(resolvedItem as IMarketHomeToken)
+                    .change24h ?? resolvedItem.tokenDetailPreview?.change24h,
               },
             }
           : undefined),
@@ -244,10 +263,15 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
           ? { disableTrade: resolvedItem.disableTrade }
           : undefined),
         ...(marketTokenCategory ? { marketTokenCategory } : undefined),
+        ...(options?.entryCategory
+          ? { entryCategory: options.entryCategory }
+          : undefined),
         ...(typeof showFavoriteButton === 'boolean'
           ? { showFavoriteButton }
           : undefined),
       };
+      const stockEntryCategory =
+        options?.entryCategory ?? options?.marketTokenCategory;
       const stockParams = stockId
         ? {
             stockId,
@@ -255,6 +279,12 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
             network: tokenParams.network,
             isNative: tokenParams.isNative,
             from: options?.from,
+            ...(resolvedItem.stockPreviewSymbol
+              ? { stockPreviewSymbol: resolvedItem.stockPreviewSymbol }
+              : undefined),
+            ...(stockEntryCategory
+              ? { entryCategory: stockEntryCategory }
+              : undefined),
             ...(typeof tokenParams.disableTrade === 'boolean'
               ? { disableTrade: tokenParams.disableTrade }
               : undefined),
@@ -293,6 +323,23 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
       const shouldReplaceCurrentDetail = Boolean(
         options?.replaceCurrentDetail && !shouldUpdateCurrentDetail,
       );
+      // Assets and stocks chart their own data, not the token's.
+      if (!stockId && !marketTokenId) {
+        openMarketDetailChart({
+          isNative: Boolean(resolvedItem.isNative),
+          isPageReused:
+            shouldUpdateCurrentDetail ||
+            Boolean(
+              options?.switchToMarketTabFirst &&
+              resolveMarketDetailTab(detailRouteName).isPageReused,
+            ),
+          marketTokenCategory,
+          networkId: resolvedItem.networkId,
+          openedAt: tappedAt,
+          symbol: resolvedItem.symbol,
+          tokenAddress: navigationPreview?.address ?? resolvedItem.tokenAddress,
+        });
+      }
 
       // Check if in extension popup/side panel
       if (
@@ -312,12 +359,18 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
         if (stockId) {
           await backgroundApiProxy.serviceApp.openExtensionMarketStockDetail({
             stockId,
+            ...(resolvedItem.stockPreviewSymbol
+              ? { stockPreviewSymbol: resolvedItem.stockPreviewSymbol }
+              : undefined),
             tokenAddress: tokenParams.tokenAddress,
             network: tokenParams.network,
             isNative: tokenParams.isNative,
             disableTrade: tokenParams.disableTrade,
             showFavoriteButton: tokenParams.showFavoriteButton,
             from: tokenParams.from || enterSource,
+            ...(stockEntryCategory
+              ? { entryCategory: stockEntryCategory }
+              : undefined),
           });
         } else {
           try {
@@ -358,9 +411,7 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
           }
         }
 
-        const targetTab = ETabRoutes.Market;
-
-        if (!pendingMarketAssetId) {
+        if (marketDetailShellPreloadPromise && !pendingMarketAssetId) {
           await marketDetailShellPreloadPromise;
           if (navigationGenerationRef.current !== navigationGeneration) {
             return;
@@ -369,7 +420,7 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
         // Select the tab and detail together. Desktop preview state is initialized
         // by the destination route, never by the still-visible previous detail.
         rootNavigationRef.current?.navigate(ERootRoutes.Main, {
-          screen: targetTab,
+          screen: resolveMarketDetailTab(detailRouteName).tab,
           params: {
             screen: detailRouteName,
             params,
@@ -393,19 +444,11 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
           }
         }
 
-        // Clean existing token detail pages in tablet split view mode before pushing new one
         if (
-          splitViewType !== ESplitViewType.UNKNOWN &&
-          !options?.replaceCurrentDetail
+          platformEnv.isNative &&
+          marketDetailShellPreloadPromise &&
+          !pendingMarketAssetId
         ) {
-          navigation.switchTab(ETabRoutes.Market);
-          appEventBus.emit(
-            EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-            undefined,
-          );
-        }
-
-        if (platformEnv.isNative && !pendingMarketAssetId) {
           await marketDetailShellPreloadPromise;
           if (navigationGenerationRef.current !== navigationGeneration) {
             return;
@@ -446,13 +489,14 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
       intl,
       navigation,
       buildPreviewTokenDetail,
+      openMarketDetailChart,
       options?.switchToMarketTabFirst,
       options?.from,
       options?.marketTokenCategory,
+      options?.entryCategory,
       options?.replaceCurrentDetail,
       options?.showFavoriteButton,
       preloadLayout,
-      splitViewType,
       tokenDetailActions,
     ],
   );

@@ -1,12 +1,13 @@
 import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import type { IMarketPerpsColumnMode } from '@onekeyhq/kit/src/components/MarketPerpsTokenListItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { MarketTestIDs } from '../testIDs';
 
 export type IBannerDetailSortType = 'asc' | 'desc';
-export type IBannerDetailColumnMode = 'compact' | 'two' | 'three';
+export type IBannerDetailColumnMode = IMarketPerpsColumnMode;
 
 export function resolveBannerDetailColumnMode(
   width: number,
@@ -17,6 +18,7 @@ export function resolveBannerDetailColumnMode(
   return 'compact';
 }
 
+const ICON_COLUMN_WIDTH = 46;
 const BANNER_SORT_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 } as const;
 
 function getBannerSortIconName(sortType?: IBannerDetailSortType) {
@@ -35,22 +37,33 @@ export function BannerDetailListColumnHeader({
   change24hColumnTitle,
   onChangeSortPress,
   columnMode = 'compact',
+  isAboveNativeRows,
 }: {
   primaryColumnTitle: string;
   changeSortType?: IBannerDetailSortType;
   change24hColumnTitle: string;
   onChangeSortPress: () => void;
   columnMode?: IBannerDetailColumnMode;
+  // Native rows share out the width beside the token's icon, React rows count
+  // the icon into the name column.
+  isAboveNativeRows?: boolean;
 }) {
   const intl = useIntl();
   const changeSortIconName = getBannerSortIconName(changeSortType);
 
   if (columnMode !== 'compact') {
     return (
-      <XStack key="table" px="$5" py="$2" gap="$2" ai="center">
+      <XStack
+        key="table"
+        pl={isAboveNativeRows ? 20 + ICON_COLUMN_WIDTH : '$5'}
+        pr="$5"
+        py="$2"
+        gap="$2"
+        ai="center"
+      >
         <XStack flex={2} minWidth={0}>
           <SizableText
-            pl={46}
+            pl={isAboveNativeRows ? 0 : ICON_COLUMN_WIDTH}
             color="$textSubdued"
             size="$bodySmMedium"
             numberOfLines={1}
@@ -68,6 +81,18 @@ export function BannerDetailListColumnHeader({
         >
           {intl.formatMessage({ id: ETranslations.global_price })}
         </SizableText>
+        {columnMode === 'three' ? (
+          <SizableText
+            flex={1}
+            textAlign="right"
+            color="$textSubdued"
+            size="$bodySmMedium"
+          >
+            {intl.formatMessage({
+              id: ETranslations.market_stock_volume__title,
+            })}
+          </SizableText>
+        ) : null}
         <XStack
           flex={1}
           jc="flex-end"
@@ -90,18 +115,6 @@ export function BannerDetailListColumnHeader({
           </SizableText>
           <Icon name={changeSortIconName} color="$iconSubdued" size="$4" />
         </XStack>
-        {columnMode === 'three' ? (
-          <SizableText
-            flex={1}
-            textAlign="right"
-            color="$textSubdued"
-            size="$bodySmMedium"
-          >
-            {intl.formatMessage({
-              id: ETranslations.market_stock_volume__title,
-            })}
-          </SizableText>
-        ) : null}
       </XStack>
     );
   }

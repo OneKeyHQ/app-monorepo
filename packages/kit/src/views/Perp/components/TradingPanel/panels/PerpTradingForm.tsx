@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MutableRefObject, Ref } from 'react';
+import type { MutableRefObject, ReactNode, Ref } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -23,7 +23,6 @@ import {
 import type { ICheckedState, IInputRef } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
   useActiveTradeInstrumentAtom,
   useHyperliquidActions,
@@ -38,15 +37,10 @@ import type {
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   type IPerpsLastAdvancedOrderType,
-  getPerpsAccountDisplaySnapshotEntry,
   usePerpsAbstractionModeAtom,
-  usePerpsAccountDisplayReadyAtom,
-  usePerpsAccountDisplaySnapshotAtom,
-  usePerpsAccountLoadingInfoAtom,
-  usePerpsActiveAccountAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
-  usePerpsActiveAccountStatusAtom,
   usePerpsActiveAssetAtom,
+  usePerpsActiveAssetAvailableToTradeAtom,
   usePerpsActiveAssetCtxReadyAtom,
   usePerpsActiveAssetDataAtom,
   usePerpsCommonConfigPersistAtom,
@@ -63,7 +57,6 @@ import {
   SCALE_ORDER_MAX_COUNT,
   SCALE_ORDER_MIN_COUNT,
   buildScaleOrderLegs,
-  getScaleOrderReferencePrice,
   getScaleOrderSizeSkew,
   validateScaleOrderLegs,
 } from '@onekeyhq/shared/src/utils/hyperliquidScaleOrderUtils';
@@ -77,12 +70,10 @@ import {
   isValidTwapDuration,
 } from '@onekeyhq/shared/src/utils/hyperliquidTwapUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import {
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
   getSpotTokenDisplayName,
-  getTriggerEffectivePrice,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid';
@@ -94,12 +85,10 @@ import {
 
 import { useActiveTradeDisplay } from '../../../hooks/useActiveTradeDisplay';
 import { useEnableTradingWithDepositFallback } from '../../../hooks/useEnableTradingWithDepositFallback';
-import { useOrderPrice } from '../../../hooks/useOrderPrice';
+import { usePerpsAccountDisplayState } from '../../../hooks/usePerpsAccountDisplayState';
 import { usePerpsAccountScopedActivePositions } from '../../../hooks/usePerpsAccountScopedActivePositions';
 import { useShowDepositWithdrawModal } from '../../../hooks/useShowDepositWithdrawModal';
 import { useSpotMetaMaps } from '../../../hooks/useSpotMetaMaps';
-import { useTradingPrice } from '../../../hooks/useTradingPrice';
-import { useTwapReferencePrice } from '../../../hooks/useTwapReferencePrice';
 import { PerpTestIDs } from '../../../testIDs';
 import { isHyperLiquidUnifiedAccountMode } from '../../../utils/accountMode';
 import { getPerpsFormLeverage } from '../../../utils/leverageDisplay';
@@ -109,7 +98,6 @@ import {
   getTradingSideTextColor,
 } from '../../../utils/styleUtils';
 import { buildDefaultTpSlPercent } from '../../../utils/tpslSeed';
-import { resolveStandardReferencePriceBN } from '../../../utils/tradingReferencePrice';
 import { PerpsSlider } from '../../PerpsSlider';
 import { PerpIpRestrictionNotice } from '../components/PerpIpRestrictionNotice';
 import { PerpsAccountNumberValue } from '../components/PerpsAccountNumberValue';
@@ -128,12 +116,18 @@ import { MobileOrderTypeSelector } from '../selectors/MobileOrderTypeSelector';
 import { TimeInForceSelector } from '../selectors/TimeInForceSelector';
 import { TradeSideToggle } from '../selectors/TradeSideToggle';
 
+import { OrderTypeInfoButton } from './OrderTypeInfoButton';
+import {
+  shouldUseLiveTradingFormPrice,
+  useTradingFormReferencePrice,
+} from './useTradingFormReferencePrice';
 import {
   clampTwapDurationMinutes,
   splitTwapDurationMinutes,
   useTwapDurationInputs,
 } from './useTwapDurationInputs';
 
+import type { ITradingFormReferencePriceFormData } from './useTradingFormReferencePrice';
 import type { ITwapDurationInputField } from './useTwapDurationInputs';
 
 interface IPerpTradingFormProps {
@@ -207,15 +201,6 @@ const TWAP_DURATION_PRESET_OPTIONS = [
   { label: '24h', minutes: 1440 },
   { label: '7d', minutes: 10_080 },
 ] as const;
-
-function hasTradingFormOrderSizeInput(
-  formData: Pick<ITradingFormData, 'sizeInputMode' | 'size' | 'sizePercent'>,
-) {
-  if (formData.sizeInputMode === EPerpsSizeInputMode.SLIDER) {
-    return (formData.sizePercent ?? 0) > 0;
-  }
-  return Boolean(formData.size?.trim());
-}
 
 function SpotAvailableActionIcon({
   icon,
@@ -376,88 +361,179 @@ function SpotAvailableActionPopover({
   );
 }
 
-function OrderTypeInfoContent({
-  description,
-  helpUrl,
+export { OrderTypeInfoButton };
+
+// Re-renders on every mid price tick, so it wraps just the inputs that need
+// the reference price instead of the whole form.
+function TradingFormReferencePrice({
+  formData,
+  isSpot,
+  sizeSzDecimals,
+  children,
 }: {
-  description: string;
-  helpUrl?: string;
+  formData: ITradingFormReferencePriceFormData;
+  isSpot: boolean;
+  sizeSzDecimals: number;
+  children: (prices: {
+    referencePriceString: string;
+    twapReferencePrice: string;
+  }) => ReactNode;
 }) {
-  const intl = useIntl();
-  const handleOpenHelp = useCallback(() => {
-    if (helpUrl) {
-      openUrlExternal(helpUrl);
+  const { referencePriceString, twapReferencePriceBN } =
+    useTradingFormReferencePrice({ formData, isSpot, sizeSzDecimals });
+  return (
+    <>
+      {children({
+        referencePriceString,
+        twapReferencePrice: twapReferencePriceBN.toFixed(),
+      })}
+    </>
+  );
+}
+
+interface IPerpTradingFormEnvSyncProps {
+  shouldSync: boolean;
+  isSpot: boolean;
+  formData: ITradingFormReferencePriceFormData;
+  midPriceRef: MutableRefObject<string | undefined>;
+  sizeSzDecimals: number;
+  spotAvailableBaseBN: BigNumber;
+  spotAvailableQuoteBN: BigNumber;
+  spotMaxTradeSzs: [string, string] | undefined;
+  perpMaxLeverage: number | undefined;
+  perpSzDecimals: number | undefined;
+  formLeverage: number | undefined;
+  updateForm: (updates: Partial<ITradingFormData>) => void;
+}
+
+// Owns the activeAssetData and mid price subscriptions that feed the trading
+// form env (maxTradeSzs, markPx and mid move with every price push), so those
+// pushes re-render this empty leaf instead of the whole form.
+function PerpTradingFormEnvSync({
+  shouldSync,
+  isSpot,
+  formData,
+  midPriceRef,
+  sizeSzDecimals,
+  spotAvailableBaseBN,
+  spotAvailableQuoteBN,
+  spotMaxTradeSzs,
+  perpMaxLeverage,
+  perpSzDecimals,
+  formLeverage,
+  updateForm,
+}: IPerpTradingFormEnvSyncProps) {
+  const [, setTradingFormEnv] = useTradingFormEnvAtom();
+  const [activeAssetData] = usePerpsActiveAssetDataAtom();
+  const { midPrice } = useTradingFormReferencePrice({
+    formData,
+    isSpot,
+    sizeSzDecimals,
+  });
+
+  useEffect(() => {
+    midPriceRef.current = midPrice;
+  }, [midPrice, midPriceRef]);
+
+  useEffect(() => {
+    if (!shouldSync) {
+      setTradingFormEnv((prev) => {
+        const prevAvailable = prev.availableToTrade ?? [];
+        const prevMaxTradeSzs = prev.maxTradeSzs ?? [];
+        if (
+          prev.markPrice === undefined &&
+          prev.leverageValue === undefined &&
+          prev.fallbackLeverage === undefined &&
+          prev.szDecimals === undefined &&
+          prevAvailable.length === 0 &&
+          prevMaxTradeSzs.length === 0
+        ) {
+          return prev;
+        }
+        return {};
+      });
+      return;
     }
-  }, [helpUrl]);
 
-  return (
-    <YStack maxWidth={260}>
-      <SizableText size="$bodySm" color="$textSubdued">
-        {description}
-        {helpUrl ? ' ' : null}
-        {helpUrl ? (
-          <SizableText
-            size="$bodySm"
-            color="$textSuccess"
-            textDecorationLine="underline"
-            cursor="pointer"
-            onPress={handleOpenHelp}
-          >
-            {intl.formatMessage({ id: ETranslations.global_learn_more })}
-          </SizableText>
-        ) : null}
-      </SizableText>
-    </YStack>
-  );
+    const nextEnv = isSpot
+      ? {
+          markPrice: midPrice,
+          availableToTrade: [
+            spotAvailableQuoteBN.toFixed(),
+            spotAvailableBaseBN.toFixed(),
+          ],
+          maxTradeSzs: spotMaxTradeSzs,
+          leverageValue: 1,
+          fallbackLeverage: 1,
+          szDecimals: sizeSzDecimals,
+        }
+      : (() => {
+          const rawAvailable = activeAssetData?.availableToTrade;
+          const maxAvailable = rawAvailable
+            ? Math.max(
+                Number(rawAvailable[0] ?? 0),
+                Number(rawAvailable[1] ?? 0),
+              )
+            : 0;
+          return {
+            markPrice: midPrice,
+            availableToTrade: [maxAvailable, maxAvailable],
+            maxTradeSzs: activeAssetData?.maxTradeSzs,
+            leverageValue: getPerpsFormLeverage({
+              isSpot: false,
+              liveLeverage: activeAssetData?.leverage?.value,
+            }),
+            fallbackLeverage: perpMaxLeverage,
+            szDecimals: perpSzDecimals,
+          };
+        })();
+    setTradingFormEnv((prev) => {
+      const prevAvailable = prev.availableToTrade ?? [];
+      const nextAvailable = nextEnv.availableToTrade ?? [];
+      const prevMaxTradeSzs = prev.maxTradeSzs ?? [];
+      const nextMaxTradeSzs = nextEnv.maxTradeSzs ?? [];
+      if (
+        prev.markPrice === nextEnv.markPrice &&
+        prev.leverageValue === nextEnv.leverageValue &&
+        prev.fallbackLeverage === nextEnv.fallbackLeverage &&
+        prev.szDecimals === nextEnv.szDecimals &&
+        prevAvailable[0] === nextAvailable[0] &&
+        prevAvailable[1] === nextAvailable[1] &&
+        prevMaxTradeSzs[0] === nextMaxTradeSzs[0] &&
+        prevMaxTradeSzs[1] === nextMaxTradeSzs[1]
+      ) {
+        return prev;
+      }
+      return nextEnv;
+    });
+    if (formLeverage !== nextEnv.leverageValue) {
+      updateForm({
+        leverage: nextEnv.leverageValue,
+      });
+    }
+  }, [
+    midPrice,
+    isSpot,
+    sizeSzDecimals,
+    spotAvailableBaseBN,
+    spotAvailableQuoteBN,
+    spotMaxTradeSzs,
+    activeAssetData,
+    activeAssetData?.availableToTrade,
+    activeAssetData?.maxTradeSzs,
+    activeAssetData?.leverage?.value,
+    perpMaxLeverage,
+    perpSzDecimals,
+    shouldSync,
+    setTradingFormEnv,
+    formLeverage,
+    updateForm,
+  ]);
+
+  return null;
 }
 
-export function OrderTypeInfoButton({
-  description,
-  helpUrl,
-  isMobile,
-}: {
-  description: string;
-  helpUrl?: string;
-  isMobile: boolean;
-}) {
-  const trigger = (
-    <IconButton
-      testID={PerpTestIDs.OrderTypeInfoButton}
-      variant="tertiary"
-      size="small"
-      icon="InfoCircleOutline"
-      iconSize="$4"
-      iconProps={{ color: '$iconSubdued' }}
-      cursor="pointer"
-    />
-  );
-  const content = (
-    <OrderTypeInfoContent description={description} helpUrl={helpUrl} />
-  );
-
-  if (isMobile) {
-    return (
-      <Popover
-        title=""
-        showHeader={false}
-        placement="bottom-end"
-        floatingPanelProps={{ width: 360 }}
-        renderTrigger={trigger}
-        renderContent={<YStack p="$4">{content}</YStack>}
-      />
-    );
-  }
-
-  return (
-    <Tooltip
-      hovering
-      placement="bottom-end"
-      renderTrigger={trigger}
-      renderContent={<YStack p="$1">{content}</YStack>}
-      contentProps={{ maxWidth: 280 }}
-    />
-  );
-}
+const PerpTradingFormEnvSyncMemo = memo(PerpTradingFormEnvSync);
 
 function PerpTradingForm({
   isSubmitting = false,
@@ -466,32 +542,30 @@ function PerpTradingForm({
   sizeInputRef,
   minimumOrderActionRef,
 }: IPerpTradingFormProps) {
-  const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
-  const [perpsActiveAccount] = usePerpsActiveAccountAtom();
   const [enableTradingMode] = usePerpsActiveAccountEnableTradingModeAtom();
-  const [perpsAccountStatus] = usePerpsActiveAccountStatusAtom();
   const [perpsAbstractionMode] = usePerpsAbstractionModeAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
-  const [displayReady] = usePerpsAccountDisplayReadyAtom();
-  const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
-  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
+  const {
+    displayReady,
+    isActiveAccountForSelection,
+    isAccountSelectionResolved,
+    perpsAccountLoading,
+    perpsAccountStatus,
+    perpsActiveAccount,
+    snapshotEntry,
+  } = usePerpsAccountDisplayState();
 
   const [formData] = useTradingFormAtom();
   const isScaleMode = formData.orderMode === 'scale';
   const isTwapMode = formData.orderMode === 'twap';
-  const [, setTradingFormEnv] = useTradingFormEnvAtom();
   const tradingComputed = useTradingFormSizeInputComputed();
   const advancedComputedSizeBN = useTradingFormComputedSize();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const isSpot = activeTradeInstrument.mode === 'spot';
-  const shouldUseLiveTradingPrice = Boolean(
-    isSpot ||
-    formData.bboPriceMode ||
-    formData.orderMode !== 'standard' ||
-    hasTradingFormOrderSizeInput(formData),
-  );
-  const shouldSyncTradingFormEnv = shouldUseLiveTradingPrice;
-  const tradingPriceSource = shouldUseLiveTradingPrice ? 'live' : 'display';
+  const shouldSyncTradingFormEnv = shouldUseLiveTradingFormPrice({
+    formData,
+    isSpot,
+  });
   const intl = useIntl();
   const actions = useHyperliquidActions();
   const [activeAsset] = usePerpsActiveAssetAtom();
@@ -500,20 +574,9 @@ function PerpTradingForm({
   const [isSpotActiveAssetCtxReady] = useSpotActiveAssetCtxReadyAtom();
   const [{ balances: spotBalances }] = useSpotBalancesAtom();
   const { baseName: activeBaseName } = useActiveTradeDisplay();
-  const { midPrice, midPriceBN } = useTradingPrice({
-    source: tradingPriceSource,
-    allowSpotMarkPriceFallback: !isTwapMode,
-  });
-  const { sizePriceBN: twapReferencePriceBN, markPriceBN: twapMarkPriceBN } =
-    useTwapReferencePrice({
-      midPriceBN,
-      enabled: formData.orderMode === 'twap',
-    });
-  const { price: orderPriceBN } = useOrderPrice(formData.side, {
-    priceSource: tradingPriceSource,
-  });
-  const { showDepositWithdrawModal, isDepositDisabled } =
+  const { showDepositWithdrawModal, isDepositDisabled: depositDisabled } =
     useShowDepositWithdrawModal('tradingPanel');
+  const isDepositDisabled = !isAccountSelectionResolved || depositDisabled;
   const enableTrading = useEnableTradingWithDepositFallback();
   const { universeByBaseName } = useSpotMetaMaps();
   const perpsPositions = usePerpsAccountScopedActivePositions();
@@ -523,38 +586,10 @@ function PerpTradingForm({
     () => parseDexCoin(perpsSelectedSymbol.coin).displayName,
     [perpsSelectedSymbol.coin],
   );
-  const [activeAssetData] = usePerpsActiveAssetDataAtom();
-  const snapshotLookupIndexedAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.indexedAccount?.id
-    : perpsActiveAccount?.indexedAccountId;
-  const snapshotLookupAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.account?.id
-    : perpsActiveAccount?.accountId;
-  const snapshotLookupAccountAddress =
-    !selectedWalletAccount.ready ||
-    snapshotLookupIndexedAccountId ||
-    snapshotLookupAccountId
-      ? perpsActiveAccount?.accountAddress
-      : undefined;
-  const snapshotEntry = useMemo(
-    () =>
-      getPerpsAccountDisplaySnapshotEntry({
-        snapshot: displaySnapshot,
-        accountAddress: snapshotLookupAccountAddress,
-        indexedAccountId: snapshotLookupIndexedAccountId,
-        accountId: snapshotLookupAccountId,
-        deriveType:
-          selectedWalletAccount.deriveType ?? perpsActiveAccount.deriveType,
-      }),
-    [
-      displaySnapshot,
-      perpsActiveAccount?.deriveType,
-      selectedWalletAccount.deriveType,
-      snapshotLookupAccountAddress,
-      snapshotLookupAccountId,
-      snapshotLookupIndexedAccountId,
-    ],
-  );
+  const [liveAvailableToTrade] = usePerpsActiveAssetAvailableToTradeAtom();
+  const activeAssetAvailableToTrade = isActiveAccountForSelection
+    ? liveAvailableToTrade
+    : undefined;
   const [perpsCustomSettings, setPerpsCustomSettings] =
     usePerpsCustomSettingsAtom();
 
@@ -562,6 +597,15 @@ function PerpTradingForm({
   const sizeSzDecimals = isSpot
     ? (spotUniverse?.baseSzDecimals ?? 2)
     : (activeAsset?.universe?.szDecimals ?? 2);
+  // Only spot and TWAP show amounts derived from the market price in the form
+  // itself; the inputs that need the reference price subscribe in leaves.
+  const { midPriceBN, orderPriceBN, twapMarkPriceBN } =
+    useTradingFormReferencePrice({
+      formData,
+      isSpot,
+      sizeSzDecimals,
+      enabled: isSpot || isTwapMode,
+    });
   const selectedTradeAsset = useMemo(
     () =>
       isSpot
@@ -715,14 +759,11 @@ function PerpTradingForm({
     },
     [actions],
   );
-  const midPriceRef = useRef(midPrice);
+  // Kept current by PerpTradingFormEnvSync, which subscribes to the price.
+  const midPriceRef = useRef<string | undefined>(undefined);
   const latestFormDataRef = useRef(formData);
 
   latestFormDataRef.current = formData;
-
-  useEffect(() => {
-    midPriceRef.current = midPrice;
-  }, [midPrice]);
 
   const getFormattedMidPrice = useCallback(async () => {
     const latestMidPrice =
@@ -773,101 +814,6 @@ function PerpTradingForm({
   }, [formData.type, getFormattedMidPrice, updateForm]);
 
   useEffect(() => {
-    if (!shouldSyncTradingFormEnv) {
-      setTradingFormEnv((prev) => {
-        const prevAvailable = prev.availableToTrade ?? [];
-        const prevMaxTradeSzs = prev.maxTradeSzs ?? [];
-        if (
-          prev.markPrice === undefined &&
-          prev.leverageValue === undefined &&
-          prev.fallbackLeverage === undefined &&
-          prev.szDecimals === undefined &&
-          prevAvailable.length === 0 &&
-          prevMaxTradeSzs.length === 0
-        ) {
-          return prev;
-        }
-        return {};
-      });
-      return;
-    }
-
-    const nextEnv = isSpot
-      ? {
-          markPrice: midPrice,
-          availableToTrade: [
-            spotAvailableQuoteBN.toFixed(),
-            spotAvailableBaseBN.toFixed(),
-          ],
-          maxTradeSzs: spotMaxTradeSzs,
-          leverageValue: 1,
-          fallbackLeverage: 1,
-          szDecimals: sizeSzDecimals,
-        }
-      : (() => {
-          const rawAvailable = activeAssetData?.availableToTrade;
-          const maxAvailable = rawAvailable
-            ? Math.max(
-                Number(rawAvailable[0] ?? 0),
-                Number(rawAvailable[1] ?? 0),
-              )
-            : 0;
-          return {
-            markPrice: midPrice,
-            availableToTrade: [maxAvailable, maxAvailable],
-            maxTradeSzs: activeAssetData?.maxTradeSzs,
-            leverageValue: getPerpsFormLeverage({
-              isSpot: false,
-              liveLeverage: activeAssetData?.leverage?.value,
-            }),
-            fallbackLeverage: activeAsset?.universe?.maxLeverage,
-            szDecimals: activeAsset?.universe?.szDecimals,
-          };
-        })();
-    setTradingFormEnv((prev) => {
-      const prevAvailable = prev.availableToTrade ?? [];
-      const nextAvailable = nextEnv.availableToTrade ?? [];
-      const prevMaxTradeSzs = prev.maxTradeSzs ?? [];
-      const nextMaxTradeSzs = nextEnv.maxTradeSzs ?? [];
-      if (
-        prev.markPrice === nextEnv.markPrice &&
-        prev.leverageValue === nextEnv.leverageValue &&
-        prev.fallbackLeverage === nextEnv.fallbackLeverage &&
-        prev.szDecimals === nextEnv.szDecimals &&
-        prevAvailable[0] === nextAvailable[0] &&
-        prevAvailable[1] === nextAvailable[1] &&
-        prevMaxTradeSzs[0] === nextMaxTradeSzs[0] &&
-        prevMaxTradeSzs[1] === nextMaxTradeSzs[1]
-      ) {
-        return prev;
-      }
-      return nextEnv;
-    });
-    if (formData.leverage !== nextEnv.leverageValue) {
-      updateForm({
-        leverage: nextEnv.leverageValue,
-      });
-    }
-  }, [
-    midPrice,
-    isSpot,
-    sizeSzDecimals,
-    spotAvailableBaseBN,
-    spotAvailableQuoteBN,
-    spotMaxTradeSzs,
-    activeAssetData,
-    activeAssetData?.availableToTrade,
-    activeAssetData?.maxTradeSzs,
-    activeAssetData?.leverage?.value,
-    activeAsset?.universe?.maxLeverage,
-    activeAsset?.universe?.szDecimals,
-    shouldSyncTradingFormEnv,
-    setTradingFormEnv,
-    formData.leverage,
-    updateForm,
-  ]);
-
-  useEffect(() => {
     if (!isSpot || formData.orderMode !== 'trigger') {
       return;
     }
@@ -880,58 +826,6 @@ function PerpTradingForm({
       executionPrice: '',
     });
   }, [formData.orderMode, isSpot, updateForm]);
-
-  // Reference Price: Get the effective trading price (limit price, market price, or trigger effective price)
-  const [, referencePriceString] = useMemo(() => {
-    let price = new BigNumber(0);
-    if (formData.orderMode === 'twap') {
-      price = twapReferencePriceBN;
-    } else if (formData.orderMode === 'trigger' && formData.triggerOrderType) {
-      price = getTriggerEffectivePrice({
-        triggerOrderType: formData.triggerOrderType,
-        triggerPrice: formData.triggerPrice,
-        executionPrice: formData.executionPrice,
-        midPrice:
-          midPriceBN.isFinite() && midPriceBN.gt(0)
-            ? midPriceBN.toFixed()
-            : undefined,
-      });
-    } else if (formData.orderMode === 'scale') {
-      price = getScaleOrderReferencePrice({
-        lowerPrice: formData.scaleLowerPrice,
-        upperPrice: formData.scaleUpperPrice,
-      });
-    } else {
-      price = resolveStandardReferencePriceBN({
-        type: formData.type,
-        bboPriceMode: formData.bboPriceMode,
-        orderPriceBN,
-        formPrice: formData.price,
-        midPriceBN,
-      });
-    }
-    return [
-      price,
-      isSpot
-        ? formatSpotPriceToValid(price.toFixed(), sizeSzDecimals)
-        : formatPriceToSignificantDigits(price, sizeSzDecimals),
-    ];
-  }, [
-    formData.type,
-    formData.price,
-    formData.bboPriceMode,
-    formData.orderMode,
-    formData.triggerOrderType,
-    formData.triggerPrice,
-    formData.executionPrice,
-    formData.scaleLowerPrice,
-    formData.scaleUpperPrice,
-    twapReferencePriceBN,
-    isSpot,
-    midPriceBN,
-    orderPriceBN,
-    sizeSzDecimals,
-  ]);
 
   const scaleOrderInputMessage = useMemo(() => {
     if (!isScaleMode) {
@@ -1122,7 +1016,7 @@ function PerpTradingForm({
             );
       return availableValue.toFixed(2, BigNumber.ROUND_DOWN);
     }
-    const available = activeAssetData?.availableToTrade;
+    const available = activeAssetAvailableToTrade;
     if (!available) {
       const cachedAvailable = snapshotEntry?.availableToTrade;
       if (cachedAvailable?.coin === activeAsset?.coin) {
@@ -1137,7 +1031,7 @@ function PerpTradingForm({
       BigNumber.ROUND_DOWN,
     );
   }, [
-    activeAssetData?.availableToTrade,
+    activeAssetAvailableToTrade,
     activeAsset?.coin,
     formData.side,
     isSpot,
@@ -1148,13 +1042,12 @@ function PerpTradingForm({
   ]);
   const isUsingCachedAvailableToTrade = Boolean(
     !isSpot &&
-    !activeAssetData?.availableToTrade &&
+    !activeAssetAvailableToTrade &&
     snapshotEntry?.availableToTrade?.coin === activeAsset?.coin,
   );
   const shouldDisplayAvailableToTradeDuringLoading =
     !isSpot &&
-    (Boolean(activeAssetData?.availableToTrade) ||
-      isUsingCachedAvailableToTrade);
+    (Boolean(activeAssetAvailableToTrade) || isUsingCachedAvailableToTrade);
 
   // Spot: display raw token balance with symbol
   const spotAvailableDisplay = useMemo(() => {
@@ -1227,13 +1120,7 @@ function PerpTradingForm({
     })();
   }, [actions, spotAvailableTradeUniverse]);
 
-  const handleSpotAvailableDepositPress = useCallback(() => {
-    if (isDepositDisabled) {
-      return;
-    }
-    void showDepositWithdrawModal('deposit');
-  }, [isDepositDisabled, showDepositWithdrawModal]);
-  const handleSpotEnableTradingPress = useCallback(() => {
+  const handleEnableTradingPress = useCallback(() => {
     if (perpsAccountLoading.enableTradingLoading) {
       return;
     }
@@ -1255,25 +1142,32 @@ function PerpTradingForm({
     [perpsAbstractionMode, perpsActiveAccount.accountAddress],
   );
 
-  const shouldShowEnableTradingLink = useMemo(
-    () =>
-      !isUnifiedAccountMode &&
-      displayReady.statusReady &&
-      !perpsAccountStatus.canTrade &&
-      !perpsAccountStatus.accountNotSupport &&
-      !perpsAccountStatus.canCreateAddress &&
-      !perpConfigCommon?.ipDisablePerp &&
-      enableTradingMode.requiresExplicitEnableTrading,
-    [
-      displayReady.statusReady,
-      enableTradingMode.requiresExplicitEnableTrading,
-      isUnifiedAccountMode,
-      perpsAccountStatus.accountNotSupport,
-      perpsAccountStatus.canCreateAddress,
-      perpsAccountStatus.canTrade,
-      perpConfigCommon?.ipDisablePerp,
-    ],
-  );
+  const shouldShowEnableTradingLink =
+    isAccountSelectionResolved &&
+    !isUnifiedAccountMode &&
+    displayReady.statusReady &&
+    !perpsAccountStatus.canTrade &&
+    !perpsAccountStatus.accountNotSupport &&
+    !perpsAccountStatus.canCreateAddress &&
+    !perpConfigCommon?.ipDisablePerp &&
+    enableTradingMode.requiresExplicitEnableTrading;
+  const enableTradingLink = shouldShowEnableTradingLink ? (
+    <XStack
+      cursor="pointer"
+      onPress={handleEnableTradingPress}
+      alignItems="center"
+    >
+      <SizableText
+        size="$bodySmMedium"
+        color={getTradingSideTextColor('long')}
+        textDecorationLine="underline"
+      >
+        {intl.formatMessage({
+          id: ETranslations.perp_trade_button_enable_trading,
+        })}
+      </SizableText>
+    </XStack>
+  ) : null;
   const shouldShowIpRestrictionNotice = useMemo(
     () => perpConfigCommon?.ipDisablePerp === true,
     [perpConfigCommon?.ipDisablePerp],
@@ -2725,34 +2619,44 @@ function PerpTradingForm({
 
         {!shouldHideMobileTpsl && formData.hasTpsl ? (
           <YStack gap="$2">
-            <TpSlFormInput
-              type="tp"
-              label={intl.formatMessage({
-                id: tpLabelKey,
-              })}
-              value={formData.tpValue || ''}
-              inputType={formData.tpType || 'price'}
-              referencePrice={referencePriceString}
-              szDecimals={sizeSzDecimals}
-              onChange={handleTpValueChange}
-              onTypeChange={handleTpTypeChange}
-              disabled={isSubmitting}
-              isMobile={isMobile}
-            />
-            <TpSlFormInput
-              type="sl"
-              label={intl.formatMessage({
-                id: slLabelKey,
-              })}
-              value={formData.slValue || ''}
-              inputType={formData.slType || 'price'}
-              referencePrice={referencePriceString}
-              szDecimals={sizeSzDecimals}
-              onChange={handleSlValueChange}
-              onTypeChange={handleSlTypeChange}
-              disabled={isSubmitting}
-              isMobile={isMobile}
-            />
+            <TradingFormReferencePrice
+              formData={formData}
+              isSpot={isSpot}
+              sizeSzDecimals={sizeSzDecimals}
+            >
+              {({ referencePriceString }) => (
+                <>
+                  <TpSlFormInput
+                    type="tp"
+                    label={intl.formatMessage({
+                      id: tpLabelKey,
+                    })}
+                    value={formData.tpValue || ''}
+                    inputType={formData.tpType || 'price'}
+                    referencePrice={referencePriceString}
+                    szDecimals={sizeSzDecimals}
+                    onChange={handleTpValueChange}
+                    onTypeChange={handleTpTypeChange}
+                    disabled={isSubmitting}
+                    isMobile={isMobile}
+                  />
+                  <TpSlFormInput
+                    type="sl"
+                    label={intl.formatMessage({
+                      id: slLabelKey,
+                    })}
+                    value={formData.slValue || ''}
+                    inputType={formData.slType || 'price'}
+                    referencePrice={referencePriceString}
+                    szDecimals={sizeSzDecimals}
+                    onChange={handleSlValueChange}
+                    onTypeChange={handleSlTypeChange}
+                    disabled={isSubmitting}
+                    isMobile={isMobile}
+                  />
+                </>
+              )}
+            </TradingFormReferencePrice>
           </YStack>
         ) : null}
       </YStack>
@@ -2802,41 +2706,29 @@ function PerpTradingForm({
           {intl.formatMessage({ id: ETranslations.global_available })}
         </SizableText>
         <XStack alignItems="center" gap="$1">
-          {shouldShowEnableTradingLink ? (
-            <XStack
-              cursor="pointer"
-              onPress={handleSpotEnableTradingPress}
-              alignItems="center"
-            >
-              <SizableText
-                size="$bodySmMedium"
-                color={getTradingSideTextColor('long')}
-                textDecorationLine="underline"
-              >
-                {intl.formatMessage({
-                  id: ETranslations.perp_trade_button_enable_trading,
-                })}
-              </SizableText>
-            </XStack>
-          ) : (
-            <>
-              <SizableText size="$bodySmMedium">
-                {spotAvailableDisplay}
-              </SizableText>
-              {spotAvailableToken === USDC_TOKEN_SYMBOL ? (
-                <MobileDepositButton
-                  onPress={handleSpotAvailableDepositPress}
-                />
-              ) : (
-                <SpotAvailableActionPopover
-                  onDeposit={handleSpotAvailableDepositPress}
-                  onTrade={handleSpotAvailableTradePress}
-                  tradeLabel={spotAvailableTradeLabel}
-                  tradeToken={spotAvailableTradeToken}
-                />
-              )}
-            </>
-          )}
+          {enableTradingLink ??
+            (!isAccountSelectionResolved ? (
+              <Skeleton width={60} height={16} />
+            ) : (
+              <>
+                <SizableText size="$bodySmMedium">
+                  {spotAvailableDisplay}
+                </SizableText>
+                {spotAvailableToken === USDC_TOKEN_SYMBOL ? (
+                  <MobileDepositButton
+                    onPress={handleDepositPress}
+                    disabled={isDepositDisabled}
+                  />
+                ) : (
+                  <SpotAvailableActionPopover
+                    onDeposit={handleDepositPress}
+                    onTrade={handleSpotAvailableTradePress}
+                    tradeLabel={spotAvailableTradeLabel}
+                    tradeToken={spotAvailableTradeToken}
+                  />
+                )}
+              </>
+            ))}
         </XStack>
       </XStack>
 
@@ -2852,7 +2744,11 @@ function PerpTradingForm({
         >
           {spotMaxTradeLabel}
         </DashText>
-        <SizableText size="$bodySmMedium">{spotMaxTradeDisplay}</SizableText>
+        {isAccountSelectionResolved ? (
+          <SizableText size="$bodySmMedium">{spotMaxTradeDisplay}</SizableText>
+        ) : (
+          <Skeleton width={60} height={16} />
+        )}
       </XStack>
     </>
   );
@@ -2868,6 +2764,20 @@ function PerpTradingForm({
       pt={isMobile || isSpot ? '$0' : '$2.5'}
       flex={shouldShowMobileTradeSummary ? 1 : undefined}
     >
+      <PerpTradingFormEnvSyncMemo
+        shouldSync={shouldSyncTradingFormEnv && isAccountSelectionResolved}
+        isSpot={isSpot}
+        formData={formData}
+        midPriceRef={midPriceRef}
+        sizeSzDecimals={sizeSzDecimals}
+        spotAvailableBaseBN={spotAvailableBaseBN}
+        spotAvailableQuoteBN={spotAvailableQuoteBN}
+        spotMaxTradeSzs={spotMaxTradeSzs}
+        perpMaxLeverage={activeAsset?.universe?.maxLeverage}
+        perpSzDecimals={activeAsset?.universe?.szDecimals}
+        formLeverage={formData.leverage}
+        updateForm={updateForm}
+      />
       {shouldShowIpRestrictionNotice ? (
         <PerpIpRestrictionNotice isMobile={isMobile} isSpot={isSpot} />
       ) : null}
@@ -3096,23 +3006,7 @@ function PerpTradingForm({
                   })}
                 </SizableText>
                 <XStack alignItems="center" gap="$1">
-                  {shouldShowEnableTradingLink ? (
-                    <XStack
-                      cursor="pointer"
-                      onPress={handleSpotEnableTradingPress}
-                      alignItems="center"
-                    >
-                      <SizableText
-                        size="$bodySmMedium"
-                        color={getTradingSideTextColor('long')}
-                        textDecorationLine="underline"
-                      >
-                        {intl.formatMessage({
-                          id: ETranslations.perp_trade_button_enable_trading,
-                        })}
-                      </SizableText>
-                    </XStack>
-                  ) : (
+                  {enableTradingLink ?? (
                     <>
                       <PerpsAccountNumberValue
                         value={availableToTrade}
@@ -3159,30 +3053,47 @@ function PerpTradingForm({
 
       {isTwapMode ? null : renderPriceInputSection()}
 
-      <SizeInput
-        inputRef={sizeInputRef}
-        minimumOrderActionRef={minimumOrderActionRef}
-        minimumOrderNotional={isTwapMode ? TWAP_MIN_ORDER_NOTIONAL : undefined}
-        referencePrice={
-          isTwapMode ? twapReferencePriceBN.toFixed() : referencePriceString
-        }
-        side={formData.side}
-        activeAsset={selectedTradeAsset}
-        isAssetCtxReady={isSelectedTradeAssetCtxReady}
-        symbol={activeBaseName || perpsSelectedDisplayName}
-        value={formData.size}
-        onChange={handleManualSizeChange}
-        sizeInputMode={tradingComputed.sizeInputMode}
-        sliderPercent={tradingComputed.sizePercent}
-        onRequestManualMode={switchToManual}
-        isMobile={isMobile}
-        allowMarginInput={!isSpot}
-        // Spot has no leverage concept — bypass formData.leverage (perps state)
-        // to avoid stale perps leverage affecting spot size calculations.
-        leverage={isSpot ? 1 : (formData.leverage ?? 1)}
-      />
+      <TradingFormReferencePrice
+        formData={formData}
+        isSpot={isSpot}
+        sizeSzDecimals={sizeSzDecimals}
+      >
+        {({ referencePriceString, twapReferencePrice }) => (
+          <SizeInput
+            inputRef={sizeInputRef}
+            minimumOrderActionRef={minimumOrderActionRef}
+            minimumOrderNotional={
+              isTwapMode ? TWAP_MIN_ORDER_NOTIONAL : undefined
+            }
+            referencePrice={
+              isTwapMode ? twapReferencePrice : referencePriceString
+            }
+            side={formData.side}
+            activeAsset={selectedTradeAsset}
+            isAssetCtxReady={isSelectedTradeAssetCtxReady}
+            symbol={activeBaseName || perpsSelectedDisplayName}
+            value={formData.size}
+            onChange={handleManualSizeChange}
+            sizeInputMode={tradingComputed.sizeInputMode}
+            sliderPercent={tradingComputed.sizePercent}
+            onSliderPercentChange={
+              isMobile && platformEnv.isNative && !isSpot
+                ? handleSliderPercentChange
+                : undefined
+            }
+            sliderDisabled={sliderDisabled}
+            onRequestManualMode={switchToManual}
+            isMobile={isMobile}
+            allowMarginInput={!isSpot}
+            // Spot has no leverage concept — bypass formData.leverage (perps state)
+            // to avoid stale perps leverage affecting spot size calculations.
+            leverage={isSpot ? 1 : (formData.leverage ?? 1)}
+          />
+        )}
+      </TradingFormReferencePrice>
 
-      <YStack>
+      {/* Native endpoints reserve 12pt for an 8pt thumb radius and its active halo. */}
+      <YStack mx={isMobile && platformEnv.isNative ? -4 : undefined}>
         <PerpsSlider
           min={0}
           max={100}

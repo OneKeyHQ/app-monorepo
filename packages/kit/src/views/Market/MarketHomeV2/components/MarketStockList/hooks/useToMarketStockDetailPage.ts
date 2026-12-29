@@ -4,28 +4,24 @@ import { type RouteProp, useRoute } from '@react-navigation/native';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  ESplitViewType,
   rootNavigationRef,
   switchTabAsync,
   useIsModalPage,
   useMedia,
-  useSplitViewType,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketStockDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
+import { useMarketSideListOptions } from '@onekeyhq/kit/src/views/Market/MarketTabLayout/MarketTwoColumnContext';
 import {
   buildReplacedMarketDetailParams,
   getCurrentMarketStockDetailRoute,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
+  resolveMarketDetailTab,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -47,6 +43,8 @@ interface IUseToMarketStockDetailPageOptions {
   replaceCurrentDetail?: boolean;
   // Entry reported by detail analytics when the target does not set its own.
   from?: EEnterWay;
+  // Analytics-only list context reported with the detail entry.
+  entryCategory?: string;
 }
 
 export type IMarketStockDetailNavigationTarget = IMarketStockDetailPreview &
@@ -119,8 +117,10 @@ export function shouldRetainCurrentStockTokenDetail({
 }
 
 export function useToMarketStockDetailPage(
-  options?: IUseToMarketStockDetailPageOptions,
+  hookOptions?: IUseToMarketStockDetailPageOptions,
 ) {
+  const options: IUseToMarketStockDetailPageOptions | undefined =
+    useMarketSideListOptions(hookOptions);
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const currentRoute = useRoute<RouteProp<ITabMarketParamList>>();
@@ -130,7 +130,6 @@ export function useToMarketStockDetailPage(
       ? currentRoute.params.stockId
       : undefined;
   const tokenDetailActions = useTokenDetailActions();
-  const splitViewType = useSplitViewType();
   const isModalPage = useIsModalPage();
   const media = useMedia();
   const preloadLayout =
@@ -186,14 +185,21 @@ export function useToMarketStockDetailPage(
           nextStockId: stockId,
           replaceCurrentDetail: options?.replaceCurrentDetail,
         });
-      const preloadPromise = preloadMarketDetailV2Page({
-        includeBodyModules: true,
-        includeHeavyModules: true,
-        isStockRoute: true,
-        layout: preloadLayout,
-      });
-      if (platformEnv.isNative) {
-        await preloadPromise;
+      const entryFrom = stockPreview?.from ?? options?.from;
+      const shouldSkipListDetailPreload =
+        platformEnv.isNative &&
+        !platformEnv.isNativeIOSPad &&
+        entryFrom === EEnterWay.MarketList &&
+        !options?.replaceCurrentDetail;
+      if (!shouldSkipListDetailPreload) {
+        const preloadPromise = preloadMarketDetailV2Page({
+          includeBodyModules: true,
+          includeHeavyModules: true,
+          layout: preloadLayout,
+        });
+        if (platformEnv.isNative) {
+          await preloadPromise;
+        }
       }
 
       if (!isCurrentRequest()) return false;
@@ -206,7 +212,9 @@ export function useToMarketStockDetailPage(
         // Dismiss the root overlay before updating its child stack, so its
         // captured navigation state cannot restore the previous detail route.
         request?.onNavigationStart?.();
-        await switchTabAsync(ETabRoutes.Market);
+        await switchTabAsync(
+          resolveMarketDetailTab(ETabMarketRoutes.MarketStockDetail).tab,
+        );
         if (!isCurrentRequest()) return false;
       }
 
@@ -216,16 +224,6 @@ export function useToMarketStockDetailPage(
           networkId: stockPreview?.networkId ?? '',
           isNative: stockTokenParams?.isNative,
         });
-      }
-
-      if (
-        splitViewType !== ESplitViewType.UNKNOWN &&
-        !options?.replaceCurrentDetail
-      ) {
-        appEventBus.emit(
-          EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-          undefined,
-        );
       }
 
       if (
@@ -247,18 +245,24 @@ export function useToMarketStockDetailPage(
           from: platformEnv.isExtensionUiPopup
             ? EEnterWay.ExtensionPopup
             : EEnterWay.ExtensionSidePanel,
+          ...(options?.entryCategory
+            ? { entryCategory: options.entryCategory }
+            : undefined),
         });
         closeExtensionPopupAfterExpandTabOpen();
         return true;
       }
 
-      const entryFrom = stockPreview?.from ?? options?.from;
+      const entryCategoryParams = options?.entryCategory
+        ? { entryCategory: options.entryCategory }
+        : undefined;
 
       if (options?.replaceCurrentDetail) {
         const stockDetailParams = {
           stockId,
           ...stockTokenParams,
           ...(entryFrom ? { from: entryFrom } : undefined),
+          ...entryCategoryParams,
           ...(stockPreview
             ? {
                 stockPreviewSymbol: stockPreview.symbol,
@@ -349,6 +353,7 @@ export function useToMarketStockDetailPage(
               ? { initialSection: stockPreview.initialSection }
               : undefined),
             ...(entryFrom ? { from: entryFrom } : undefined),
+            ...entryCategoryParams,
           },
         },
       });
@@ -363,8 +368,8 @@ export function useToMarketStockDetailPage(
       isModalPage,
       options?.replaceCurrentDetail,
       options?.from,
+      options?.entryCategory,
       preloadLayout,
-      splitViewType,
       tokenDetailActions,
     ],
   );

@@ -8,6 +8,7 @@ import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusSta
 import { useShortcutsOnRouteFocused } from '@onekeyhq/kit/src/hooks/useShortcutsOnRouteFocused';
 import { usePrimeAvailable } from '@onekeyhq/kit/src/views/Prime/hooks/usePrimeAvailable';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
@@ -16,6 +17,7 @@ import { TranslatePopoverContent } from '../../hooks/usePageTranslation';
 import { useSearchModalData } from '../../hooks/useSearchModalData';
 import { useSearchPopover } from '../../hooks/useSearchPopover';
 import { useSearchPopoverShortcutsFeatureFlag } from '../../hooks/useSearchPopoverFeatureFlag';
+import { useWebSiteHandler } from '../../hooks/useWebSiteHandler';
 import { SearchPopover } from '../../pages/Dashboard/Welcome/SearchPopover';
 import { formatHiddenHttpsUrl } from '../../utils/explorerUtils';
 import { DappInfoPopoverContent } from '../DappInfoPopoverContent';
@@ -79,6 +81,7 @@ function HeaderLeftToolBarInput({
   const { hiddenHttpsUrl } = formatHiddenHttpsUrl(url);
   const searchPopoverShortcutsFeatureFlag =
     useSearchPopoverShortcutsFeatureFlag();
+  const handleWebSite = useWebSiteHandler();
 
   const resetInputToUrl = useCallback(() => {
     if (hiddenHttpsUrl) {
@@ -113,6 +116,7 @@ function HeaderLeftToolBarInput({
     handleCompositionStart,
     handleCompositionEnd,
     handleInputBlur,
+    isPopoverOpen,
     isPopoverVisible,
     setIsPopoverOpen,
   } = useSearchPopover({
@@ -125,6 +129,21 @@ function HeaderLeftToolBarInput({
     onEnterPress: () => {
       if (searchResultRef.current) {
         searchResultRef.current.openSelectedItem();
+        setIsPopoverOpen(false);
+      } else if (isPopoverOpen && searchValue) {
+        // Nothing is listed: the web search row is withheld for a wallet
+        // credential, or still is while new text is checked, and nothing
+        // else matches. Enter submits the text with the same check.
+        handleWebSite({
+          webSite: {
+            url: searchValue,
+            title: searchValue,
+            logo: undefined,
+            sortIndex: undefined,
+          },
+          useCurrentWindow: !isPinned,
+          enterMethod: EEnterMethod.search,
+        });
         setIsPopoverOpen(false);
       }
 

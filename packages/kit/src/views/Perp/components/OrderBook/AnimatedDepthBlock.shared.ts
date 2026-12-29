@@ -44,6 +44,12 @@ export type IDepthBarProps = {
 
 export type IDepthBarColumnProps = {
   animated?: boolean;
+  /** Desktop ladder only. Prices include both sides before visible-row clipping. */
+  flash?: {
+    bookPrices: ReadonlySet<string>;
+    levels: readonly { price: string }[];
+    color: string;
+  };
   /** Depth percentage per row, 0..100. Length === number of rows on this side. */
   percents: number[];
   /** Row height in points (matches the sibling RN text row height). */

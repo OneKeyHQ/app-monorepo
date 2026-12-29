@@ -1,7 +1,9 @@
 import {
   TRADING_VIEW_NATIVE_KLINE_INTERVALS,
   TRADING_VIEW_NATIVE_STOCK_KLINE_INTERVALS,
+  buildTradingViewNativeCalendarInitialTimeRange,
   buildTradingViewNativeGoToDateTimeRange,
+  getTradingViewNativeEmptyIntervalFallbacks,
   getTradingViewNativeKLineIntervalForTimeRange,
 } from './tradingViewNativeIntervals';
 
@@ -33,6 +35,43 @@ describe('TradingViewNative go-to-date time range', () => {
       from: timestamp - visibleRangeSpan / 2,
       to: timestamp + visibleRangeSpan / 2,
     });
+  });
+});
+
+describe('TradingViewNative calendar initial time range', () => {
+  it('spans the open times of the first and last candle in view', () => {
+    const from = 1_751_328_000;
+
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: '1D',
+        visibleRange: { from, to: from + 30 * DAY_SECONDS },
+      }),
+    ).toEqual({ from, to: from + 29 * DAY_SECONDS });
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: '60',
+        visibleRange: { from, to: from + 60 * 60 },
+      }),
+    ).toEqual({ from, to: from });
+  });
+
+  it('offers no range without candles in view', () => {
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({ interval: '1D' }),
+    ).toBeUndefined();
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: 'unknown',
+        visibleRange: { from: 100, to: 200 },
+      }),
+    ).toBeUndefined();
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: '1D',
+        visibleRange: { from: 100, to: Number.NaN },
+      }),
+    ).toBeUndefined();
   });
 });
 
@@ -140,4 +179,37 @@ describe('stock chart intervals', () => {
       ).toBe('1D');
     },
   );
+});
+
+describe('TradingViewNative empty-interval fallback order', () => {
+  it('steps rightward up to 1D for sub-daily intervals', () => {
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['5', '15', '30', '60', '240', '1D']);
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '60' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['240', '1D']);
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1D' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual([]);
+  });
+
+  it('steps leftward when the initial interval is coarser than 1D', () => {
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1W' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['1D', '240', '60', '30', '15', '5', '1']);
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1M' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['1W', '1D', '240', '60', '30', '15', '5', '1']);
+  });
 });

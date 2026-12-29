@@ -68,6 +68,30 @@ function OpenBleSettingDialogContainer(
 
 export const OpenBleSettingsDialog = forwardRef(OpenBleSettingDialogContainer);
 
+export const buildEnableAppBluetoothDialogProps = (
+  intl: IntlShape,
+): IDialogShowProps =>
+  ({
+    icon: 'BluetoothOutline',
+    title: intl.formatMessage({
+      id: ETranslations.bluetooth_disabled,
+    }),
+    description: intl.formatMessage({
+      id: ETranslations.bluetooth_enable_in_app_settings,
+    }),
+    onConfirmText: intl.formatMessage({
+      id: ETranslations.onboarding_enable_bluetooth,
+    }),
+    confirmButtonProps: {
+      testID: 'hardware-ui-enable-app-ble-confirm-btn',
+    },
+    onConfirm: async ({ close }) => {
+      await close?.();
+      await backgroundApiProxy.serviceSetting.setEnableDesktopBluetooth(true);
+    },
+    showCancelButton: false,
+  }) as const;
+
 export const buildBleNotifyChangeError = (intl: IntlShape): IDialogShowProps =>
   ({
     icon: 'BluetoothOutline',

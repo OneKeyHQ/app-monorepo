@@ -7,6 +7,7 @@ export const createLedgerConnector = async (): Promise<IConnector> => {
   const [{ createBridgedConnector }, { getOffscreenHardwareBridgeClient }] =
     await Promise.all([
       import('@onekeyfe/hwk-adapter-core'),
+      // oxlint-disable-next-line no-restricted-imports -- MV3 service worker bridge tunnels hardware calls to offscreen.
       import('@onekeyhq/kit-bg/src/services/ServiceHardware/adapters/offscreenHardwareBridgeClient'),
     ]);
   return createBridgedConnector(

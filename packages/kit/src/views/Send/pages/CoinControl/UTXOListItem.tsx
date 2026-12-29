@@ -11,6 +11,7 @@ import {
 } from '@onekeyhq/components';
 import type { IUtxoInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
@@ -145,7 +146,19 @@ const UTXOListItemInner = ({
               <Badge.Text>{changeLabel}</Badge.Text>
             </Badge>
           ) : null}
-          <SizableText size="$bodyMd" color="$text">
+          <SizableText
+            size="$bodyMd"
+            color="$text"
+            {...(platformEnv.isNativeIOS && !readOnly
+              ? {
+                  flexShrink: 1,
+                  numberOfLines: 1,
+                  adjustsFontSizeToFit: true,
+                  minimumFontScale: 0.8,
+                  ellipsizeMode: 'middle',
+                }
+              : {})}
+          >
             {shortenedAddress}
           </SizableText>
           {/* gtMd: claimed badge sits to the right of the address */}

@@ -1,14 +1,17 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type {
   IAddressValidateStatus,
   IQueryCheckAddressArgs,
 } from '@onekeyhq/shared/types/address';
 
 import type { IAddressQueryResult } from '.';
+import type { IAddressLookalikeCheck } from './types';
 
 export function getAddressValidateTranslationId(
   status?: Exclude<IAddressValidateStatus, 'valid'>,
+  networkId?: string,
 ) {
   if (!status) {
     return undefined;
@@ -20,11 +23,29 @@ export function getAddressValidateTranslationId(
   > = {
     unknown: ETranslations.send_check_request_error,
     'prohibit-send-to-self': ETranslations.send_cannot_send_to_self,
-    invalid: ETranslations.send_address_invalid,
+    invalid: networkUtils.isLightningNetworkByNetworkId(networkId)
+      ? ETranslations.send_invalid_lightning_payment_request
+      : ETranslations.send_address_invalid,
     'address-not-allowlist': ETranslations.send_address_not_allowlist_error,
   };
 
   return message[status];
+}
+
+// Saved contacts skip the similarity checks, so an address that looks like
+// another one is never one tap away from the address book: not under a
+// similar-address warning, nor when it looks like an address the page lists.
+// `address` is the resolved one, as getAddressQueryResolvedAddress gives it.
+export function looksLikeAnotherAddress({
+  similarAddress,
+  address,
+  isLookalikeAddress,
+}: {
+  similarAddress?: string;
+  address?: string;
+  isLookalikeAddress?: IAddressLookalikeCheck;
+}): boolean {
+  return !!similarAddress || (!!address && !!isLookalikeAddress?.(address));
 }
 
 export function getAddressQueryResolvedAddress(

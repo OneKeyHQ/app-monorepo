@@ -6,7 +6,7 @@ import {
   Page,
   XStack,
   useIsOverlayPage,
-  useSafeAreaInsets,
+  useSettledSafeAreaInsets,
 } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -19,7 +19,7 @@ export function TabPageHeaderContainer({
   children,
   hideNavigationHeader = true,
 }: ITabPageHeaderContainerProps) {
-  const { top } = useSafeAreaInsets();
+  const { top } = useSettledSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const isOverlayPage = useIsOverlayPage();
 

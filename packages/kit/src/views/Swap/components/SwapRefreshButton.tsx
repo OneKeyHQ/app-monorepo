@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 
 import { debounce } from 'lodash';
 import { Animated } from 'react-native';
@@ -65,43 +65,43 @@ function BasicSwapRefreshButton({
     manualRefreshRequired,
     refreshActionRequired: isRefreshQuote,
   });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const onRefresh = useCallback(
-    debounce(
-      () => {
-        if (
-          !isFocusedRef.current ||
-          disabledRef.current ||
-          isRefreshQuoteRef.current ||
-          refreshLockedRef.current
-        ) {
-          return;
-        }
-        refreshLockedRef.current = true;
-        loadingAnimRef.current.setValue(0);
-        Animated.timing(loadingAnimRef.current, {
-          toValue: -1,
-          duration: 500,
-          useNativeDriver: true,
-        }).start((finished) => {
-          if (finished) {
-            refreshActionRef.current();
-            setTimeout(() => {
-              if (!isRefreshQuoteRef.current) {
-                refreshLockedRef.current = false;
-              }
-            }, 100);
-          } else {
-            refreshLockedRef.current = false;
+  const onRefresh = useMemo(
+    () =>
+      debounce(
+        () => {
+          if (
+            !isFocusedRef.current ||
+            disabledRef.current ||
+            isRefreshQuoteRef.current ||
+            refreshLockedRef.current
+          ) {
+            return;
           }
-        });
-      },
-      10,
-      {
-        leading: true,
-        trailing: false,
-      },
-    ),
+          refreshLockedRef.current = true;
+          loadingAnimRef.current.setValue(0);
+          Animated.timing(loadingAnimRef.current, {
+            toValue: -1,
+            duration: 500,
+            useNativeDriver: true,
+          }).start((finished) => {
+            if (finished) {
+              refreshActionRef.current();
+              setTimeout(() => {
+                if (!isRefreshQuoteRef.current) {
+                  refreshLockedRef.current = false;
+                }
+              }, 100);
+            } else {
+              refreshLockedRef.current = false;
+            }
+          });
+        },
+        10,
+        {
+          leading: true,
+          trailing: false,
+        },
+      ),
     [],
   );
 

@@ -18,7 +18,9 @@ import {
   buildReferenceTickOptions,
   buildTickOptions,
   getDefaultTickOption,
+  getOrderBookSubscriptionTickLabel,
   getTickOptionsDataDuringTransition,
+  selectTickOption,
   shouldSeedOrderBookTickOption,
 } from './tickSizeUtils';
 
@@ -90,25 +92,14 @@ export function useTickOptions({
     };
   }, [actions]);
 
-  const topBidPrice = bids[0]?.px;
-  const topAskPrice = asks[0]?.px;
-  const referenceTickOptionsData = useMemo(
-    () =>
-      symbol
-        ? buildReferenceTickOptions({
-            symbol,
-            price: referencePrice,
-            szDecimals,
-            isSpot,
-          })
-        : null,
-    [isSpot, referencePrice, symbol, szDecimals],
-  );
-
+  const marketPrice =
+    (szDecimals !== undefined && referencePrice) ||
+    bids[0]?.px ||
+    asks[0]?.px ||
+    '0';
   const tickOptionsData = useMemo(() => {
     if (!symbol) return null;
 
-    const marketPrice = topBidPrice || topAskPrice || '0';
     const cached =
       tickOptionsCache.current?.symbol === symbol
         ? tickOptionsCache.current
@@ -118,7 +109,6 @@ export function useTickOptions({
         symbol,
         hasMarketData: false,
         cached,
-        reference: referenceTickOptionsData,
       });
     }
 
@@ -129,13 +119,6 @@ export function useTickOptions({
       isSpot,
     });
     if (marketTickOptionsData) {
-      if (
-        cached &&
-        !cached.isFallback &&
-        marketTickOptionsData.priceDecimals <= cached.priceDecimals
-      ) {
-        return cached;
-      }
       tickOptionsCache.current = marketTickOptionsData;
       return marketTickOptionsData;
     }
@@ -176,14 +159,7 @@ export function useTickOptions({
     tickOptionsCache.current = result;
 
     return result;
-  }, [
-    isSpot,
-    referenceTickOptionsData,
-    symbol,
-    szDecimals,
-    topAskPrice,
-    topBidPrice,
-  ]);
+  }, [isSpot, marketPrice, symbol, szDecimals]);
 
   const sizeDecimals = useMemo(() => {
     return resolveOrderBookSizeDecimals({
@@ -206,30 +182,51 @@ export function useTickOptions({
     return tickOptionsData;
   }, [tickOptionsData]);
   const selectedTickOption = useMemo(() => {
-    const { tickOptions, defaultTickOption } = baseTickOptionsData;
-
-    if (!symbol) return defaultTickOption;
-
-    const saved = persistedTickOptionsForRender[symbol];
-    if (saved) {
-      const byValue = tickOptions.find(
-        (option) => option.value === saved.value,
-      );
-      if (byValue) return byValue;
-
-      const byParams = tickOptions.find(
-        (option) =>
-          option.nSigFigs === saved.nSigFigs &&
-          (option.nSigFigs === 5 ? option.mantissa === saved.mantissa : true),
-      );
-
-      if (byParams) {
-        return byParams;
+    const saved = symbol ? persistedTickOptionsForRender[symbol] : undefined;
+    // Until a live price can remap the subscription, cached rows still use
+    // the saved precision, even if the old label belongs to another price band.
+    if (saved && (!referencePrice || szDecimals === undefined)) {
+      const value = getOrderBookSubscriptionTickLabel({
+        price: marketPrice,
+        szDecimals,
+        isSpot,
+        options: saved,
+      });
+      if (value) {
+        const selected = selectTickOption(baseTickOptionsData, {
+          ...saved,
+          value,
+        });
+        // A cached mantissa can produce a step absent from the current menu.
+        // Label those rows with their actual step without adding a preference.
+        if (
+          selected.value === value &&
+          selected.nSigFigs === saved.nSigFigs &&
+          (selected.mantissa ?? null) === (saved.mantissa ?? null)
+        )
+          return selected;
+        return {
+          ...selected,
+          label: value,
+          value,
+          nSigFigs: saved.nSigFigs ?? null,
+          mantissa: saved.mantissa ?? undefined,
+          targetTick: Number(value),
+          apiTick: Number(value),
+          exact: true,
+        };
       }
     }
-
-    return defaultTickOption;
-  }, [baseTickOptionsData, persistedTickOptionsForRender, symbol]);
+    return selectTickOption(baseTickOptionsData, saved);
+  }, [
+    baseTickOptionsData,
+    persistedTickOptionsForRender,
+    symbol,
+    referencePrice,
+    marketPrice,
+    szDecimals,
+    isSpot,
+  ]);
 
   useEffect(() => {
     if (!symbol) return;
@@ -273,10 +270,11 @@ export function useTickOptions({
   const handleSelectTickOption = useCallback(
     (option: ITickParam) => {
       if (!symbol) return;
+      const saved = persistedTickOptionsForRender[symbol];
       if (
-        option.value === selectedTickOption.value &&
-        option.nSigFigs === selectedTickOption.nSigFigs &&
-        option.mantissa === selectedTickOption.mantissa
+        option.value === saved?.value &&
+        option.nSigFigs === saved.nSigFigs &&
+        (option.mantissa ?? null) === (saved.mantissa ?? null)
       ) {
         return;
       }
@@ -290,7 +288,7 @@ export function useTickOptions({
         },
       });
     },
-    [actions, selectedTickOption, symbol],
+    [actions, persistedTickOptionsForRender, symbol],
   );
 
   return useMemo(() => {

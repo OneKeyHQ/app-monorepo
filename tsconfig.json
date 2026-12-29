@@ -12,6 +12,7 @@
       ]
     },
     "allowImportingTsExtensions": true,
+    "allowArbitraryExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
@@ -40,5 +41,5 @@
     "apps/desktop/native-modules/**/.build",
     "local"
   ],
-  "extends": "expo/tsconfig.base"
+  "extends": "expo/tsconfig.base.json"
 }

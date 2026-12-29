@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList, Badge } from '@onekeyhq/components';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -18,6 +17,8 @@ import { useBulkSendModeDialog } from '../../../BulkSend/hooks/useBulkSendModeDi
 import { useNavigateToBulkSend } from '../../../BulkSend/hooks/useNavigateToBulkSend';
 import { usePrimeAvailable } from '../../../Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../../Prime/hooks/usePrimeFeatureAccess';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionBulkSend({ onClose }: { onClose: () => void }) {
   const intl = useIntl();
@@ -46,7 +47,7 @@ export function WalletActionBulkSend({ onClose }: { onClose: () => void }) {
     if (!hasBulkSendAccess) {
       defaultLogger.prime.subscription.primeEntryClick({
         featureName: EPrimeFeatures.BulkSend,
-        entryPoint: 'moreActions',
+        entryPoint: 'walletMore',
         isPrimeActive,
       });
       // The bulk send pages open in the extension expand tab, which runs
@@ -103,25 +104,18 @@ export function WalletActionBulkSend({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-action-bulk-send"
-      icon="ChevronDoubleUpOutline"
+      testID="wallet-action-bulk-send"
+      // The chevrons fill half the icon box and look undersized.
+      icon="BulkSendOneToManyOutline"
       label={intl.formatMessage({
         id: ETranslations.wallet_bulk_send_title,
       })}
+      isPrimeFeature={!platformEnv.isE2E}
+      hasPrimeAccess={hasBulkSendAccess}
       onClose={() => {}}
       onPress={handleBulkSend}
-      extra={
-        hasBulkSendAccess ? null : (
-          <Badge badgeSize="sm" badgeType="default">
-            <Badge.Text size="$bodySmMedium">
-              {intl.formatMessage({
-                id: ETranslations.prime_status_prime,
-              })}
-            </Badge.Text>
-          </Badge>
-        )
-      }
     />
   );
 }

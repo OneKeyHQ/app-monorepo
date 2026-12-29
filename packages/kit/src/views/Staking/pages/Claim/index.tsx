@@ -1,12 +1,20 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Page } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -42,6 +50,7 @@ const ClaimPage = () => {
   const actionTag = protocolInfo?.stakeTag || '';
   const vault = protocolInfo?.vault || '';
   const appNavigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const handleClaim = useUniversalClaim({ accountId, networkId });
   const onConfirm = useCallback(
     async (amount: string) => {
@@ -54,6 +63,11 @@ const ClaimPage = () => {
         symbol,
         provider,
         protocolVault: vault,
+        taskAccountAddress:
+          protocolInfo?.earnAccount?.accountId === accountId &&
+          protocolInfo.earnAccount.networkId === networkId
+            ? protocolInfo.earnAccount.accountAddress
+            : undefined,
         stakingInfo: {
           label: EEarnLabels.Claim,
           protocol: earnUtils.getEarnProviderName({
@@ -68,6 +82,7 @@ const ClaimPage = () => {
           defaultLogger.staking.page.unstaking({
             token: info,
             stakingProtocol: provider,
+            layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
           });
           onSuccess?.();
         },
@@ -80,10 +95,14 @@ const ClaimPage = () => {
       symbol,
       provider,
       protocolInfo?.providerDetail.logoURI,
+      protocolInfo?.earnAccount,
+      accountId,
+      networkId,
       info,
       actionTag,
       appNavigation,
       onSuccess,
+      isEarnDesktopDesign,
     ],
   );
 
@@ -107,8 +126,20 @@ const ClaimPage = () => {
     return resp;
   }, [accountId, networkId, provider, symbol, vault, identity]);
 
+  // The keypad covers the button (OK-70031): a touch anywhere off the amount
+  // or a drag of the page puts it away, as on Stake's page
+  const { pageTouchTarget, pageTouchProps } = useEarnFormPageTouch();
+  const scrollProps = useMemo(
+    () => ({
+      // The page's own default, kept beside the touch handlers
+      showsVerticalScrollIndicator: false,
+      ...pageTouchProps,
+    }),
+    [pageTouchProps],
+  );
+
   return (
-    <Page>
+    <Page scrollEnabled scrollProps={scrollProps}>
       <Page.Header
         title={intl.formatMessage(
           { id: ETranslations.earn_claim_token },
@@ -116,21 +147,23 @@ const ClaimPage = () => {
         )}
       />
       <Page.Body>
-        <UniversalClaim
-          accountId={accountId}
-          networkId={networkId}
-          price={price}
-          decimals={protocolInfo?.protocolInputDecimals ?? info?.decimals}
-          initialAmount={initialAmount}
-          balance={protocolInfo?.claimable ?? '0'}
-          tokenSymbol={symbol}
-          tokenImageUri={info?.logoURI}
-          providerLogo={protocolInfo?.providerDetail.logoURI}
-          providerName={provider}
-          providerLabel={providerLabel}
-          onConfirm={onConfirm}
-          estimateFeeResp={estimateFeeResp}
-        />
+        <EarnFormPageTouchContext.Provider value={pageTouchTarget}>
+          <UniversalClaim
+            accountId={accountId}
+            networkId={networkId}
+            price={price}
+            decimals={protocolInfo?.protocolInputDecimals ?? info?.decimals}
+            initialAmount={initialAmount}
+            balance={protocolInfo?.claimable ?? '0'}
+            tokenSymbol={symbol}
+            tokenImageUri={info?.logoURI}
+            providerLogo={protocolInfo?.providerDetail.logoURI}
+            providerName={provider}
+            providerLabel={providerLabel}
+            onConfirm={onConfirm}
+            estimateFeeResp={estimateFeeResp}
+          />
+        </EarnFormPageTouchContext.Provider>
       </Page.Body>
     </Page>
   );

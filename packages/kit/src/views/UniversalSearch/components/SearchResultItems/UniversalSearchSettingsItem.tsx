@@ -12,8 +12,12 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
   ESettingsTabNames,
   IModalSettingParamList,
+  ISettingsTabPage,
 } from '@onekeyhq/shared/src/routes';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalAddressBookRoutes,
+  EModalRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalSettingRoutes } from '@onekeyhq/shared/src/routes/setting';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
@@ -66,11 +70,14 @@ export function UniversalSearchSettingsItem({
     navigation.pop();
     await timerUtils.wait(300);
 
-    const openSettingsTab = (tabName: ESettingsTabNames) => {
-      if (!tryNavigateToSettingsTabInModal(tabName)) {
+    const openSettingsTab = (
+      tabName: ESettingsTabNames,
+      page?: ISettingsTabPage,
+    ) => {
+      if (!tryNavigateToSettingsTabInModal(tabName, page)) {
         navigation.pushModal(EModalRoutes.SettingModal, {
           screen: EModalSettingRoutes.SettingListModal,
-          params: { screen: tabName },
+          params: { screen: tabName, ...(page ? { params: page } : null) },
         });
       }
     };
@@ -79,6 +86,23 @@ export function UniversalSearchSettingsItem({
       // pushModal deduplicates an already-open SettingListModal before it sees
       // the deeper tab parameter, so switch the mounted navigator directly.
       openSettingsTab(settingsTab);
+    } else if (settingRoute === EModalAddressBookRoutes.ListItemModal) {
+      // The address book is a page inside Settings, opened the way Settings
+      // opens it: in its category tab on tab layouts, over the Settings list
+      // on phones. `initial: false` keeps the Settings page under it. No `pop`:
+      // it would close a contact being edited and lose what was typed.
+      if (isTabNavigator && sectionName) {
+        openSettingsTab(sectionName, {
+          screen: settingRoute,
+          initial: false,
+        });
+      } else {
+        navigation.pushModal(EModalRoutes.SettingModal, {
+          screen: settingRoute,
+          initial: false,
+        });
+      }
+      defaultLogger.setting.page.enterAddressBook();
     } else if (settingRoute) {
       navigation.pushModal(EModalRoutes.SettingModal, {
         screen: settingRoute as keyof IModalSettingParamList,

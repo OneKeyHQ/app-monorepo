@@ -8,6 +8,7 @@ import type {
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IFetchAccountDetailsResp } from '@onekeyhq/shared/types/address';
 import {
@@ -18,7 +19,7 @@ import {
   type IIntervalSettings,
   type ITransferInfoErrors,
 } from '@onekeyhq/shared/types/bulkSend';
-import type { IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
+import type { IFeeInfoUnit, IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
 import type { IToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import type { IntlShape } from 'react-intl';
@@ -116,6 +117,124 @@ export function calculateTotalAmounts({
   return {
     totalTokenAmount: total.isZero() ? '0' : total.toFixed(),
     totalFiatAmount: fiat,
+  };
+}
+
+// A tx that an earlier attempt broadcast and that stays listed only so that
+// the next attempt finishes its record. A retry does not pay it again: its
+// transfers, its fee and its token account rent are no part of what the
+// review shows.
+export function isBulkSendReplayOnlyTx({
+  unsignedTx,
+  replayOnlyTxUuids,
+}: {
+  unsignedTx: Pick<IUnsignedTxPro, 'uuid'>;
+  replayOnlyTxUuids: string[] | undefined;
+}): boolean {
+  return Boolean(
+    unsignedTx.uuid && replayOnlyTxUuids?.includes(unsignedTx.uuid),
+  );
+}
+
+// Fee entries are matched to the tx list by index, and a retry estimates
+// only the txs it still sends. This spreads the entries of those txs
+// (`payableEntries`, in tx order) back over the whole list; a tx the retry
+// only records gets the entry `getReplayOnlyEntry` gives it.
+export function alignBulkSendFeeEntries<T>({
+  unsignedTxs,
+  replayOnlyTxUuids,
+  payableEntries,
+  getReplayOnlyEntry,
+}: {
+  unsignedTxs: IUnsignedTxPro[];
+  replayOnlyTxUuids: string[] | undefined;
+  payableEntries: T[];
+  getReplayOnlyEntry: (unsignedTx: IUnsignedTxPro) => T;
+}): T[] {
+  let payableIndex = 0;
+  return unsignedTxs.map((unsignedTx) => {
+    if (isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })) {
+      return getReplayOnlyEntry(unsignedTx);
+    }
+    const entry = payableEntries[payableIndex];
+    payableIndex += 1;
+    return entry;
+  });
+}
+
+// Transfers a retry still has to pay. A partial send drops the txs that went
+// out from the tx list, and a tx that was broadcast but is not recorded yet
+// stays in it only so that the next attempt finishes its record
+// (`sentTxUuids`): neither is paid again. The summary (amount, sender,
+// recipients) follows the rest.
+// Returns `transfersInfo` itself while the txs to pay cover all of it, or
+// when a tx does not say which transfers it carries.
+export function getBulkSendRemainingTransfers({
+  transfersInfo,
+  unsignedTxs,
+  sentTxUuids,
+}: {
+  transfersInfo: ITransferInfo[];
+  unsignedTxs: IUnsignedTxPro[];
+  sentTxUuids?: string[];
+}): ITransferInfo[] {
+  const transferTxs = unsignedTxs.filter((tx) => !tx.approveInfo);
+  if (
+    transferTxs.length === 0 ||
+    transferTxs.some((tx) => !tx.transfersInfo?.length)
+  ) {
+    return transfersInfo;
+  }
+  const remaining = transferTxs
+    .filter(
+      (unsignedTx) =>
+        !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids: sentTxUuids }),
+    )
+    .flatMap((tx) => tx.transfersInfo ?? []);
+  return remaining.length < transfersInfo.length ? remaining : transfersInfo;
+}
+
+// Totals of the transfers left after a partial send. The fiat total keeps
+// the price the page was opened with: it shrinks by the share of the token
+// amount that is left.
+export function getBulkSendRemainingTotals({
+  transfersInfo,
+  remainingTransfersInfo,
+  totalTokenAmount,
+  totalFiatAmount,
+}: {
+  transfersInfo: ITransferInfo[];
+  remainingTransfersInfo: ITransferInfo[];
+  totalTokenAmount: string;
+  totalFiatAmount: string;
+}): { totalTokenAmount: string; totalFiatAmount: string } {
+  if (remainingTransfersInfo === transfersInfo) {
+    return { totalTokenAmount, totalFiatAmount };
+  }
+  let remaining = new BigNumber(0);
+  for (const transfer of remainingTransfersInfo) {
+    // A submitted transfer of a scaled-UI token carries the raw amount and
+    // its multiplier; the totals are on the display basis.
+    const amount = new BigNumber(
+      tokenRebaseUtils.applyBalanceMultiplier({
+        amount: transfer.amount,
+        balanceMultiplier: tokenRebaseUtils.pickBalanceMultiplier(
+          transfer.tokenInfo,
+        ),
+      }) || '0',
+    );
+    if (amount.isFinite()) {
+      remaining = remaining.plus(amount);
+    }
+  }
+  const total = new BigNumber(totalTokenAmount);
+  const fiat = new BigNumber(totalFiatAmount);
+  return {
+    totalTokenAmount: remaining.toFixed(),
+    totalFiatAmount:
+      total.isFinite() && total.gt(0) && fiat.isFinite()
+        ? fiat.times(remaining).div(total).toFixed()
+        : totalFiatAmount,
   };
 }
 
@@ -743,6 +862,49 @@ export function normalizeGasEIP1559Presets(
   return presets.length > 3 ? presets.slice(0, 3) : presets;
 }
 
+// What a fee estimate says about one tx of a split bulk send. An EVM tx
+// has its own gas limit under prices shared by the list; the estimate of a
+// TRON tx is its own as a whole (its fee is common.baseFee).
+export type IBulkSendPerTxFeeInfo = {
+  gas?: IFeesInfoUnit['gas'];
+  gasEIP1559?: IFeesInfoUnit['gasEIP1559'];
+  common?: IFeesInfoUnit['common'];
+  feeTron?: IFeesInfoUnit['feeTron'];
+};
+
+export function getBulkSendPerTxFeeInfo(
+  fee: IFeesInfoUnit,
+): IBulkSendPerTxFeeInfo {
+  return fee.feeTron
+    ? { common: fee.common, feeTron: fee.feeTron }
+    : { gas: fee.gas, gasEIP1559: fee.gasEIP1559 };
+}
+
+// The fee info of one tx: the selected preset with what was estimated for
+// this tx in place of what was estimated for the first one.
+export function applyBulkSendPerTxFeeInfo({
+  feeInfo,
+  perTxFee,
+  presetIndex,
+}: {
+  feeInfo: IFeeInfoUnit;
+  perTxFee: IBulkSendPerTxFeeInfo;
+  presetIndex: number;
+}): IFeeInfoUnit {
+  if (perTxFee.feeTron) {
+    return {
+      ...feeInfo,
+      common: perTxFee.common ?? feeInfo.common,
+      feeTron: perTxFee.feeTron[presetIndex],
+    };
+  }
+  return {
+    ...feeInfo,
+    gas: perTxFee.gas?.[presetIndex],
+    gasEIP1559: perTxFee.gasEIP1559?.[presetIndex],
+  };
+}
+
 // Solana rents at the pre-SIMD-0437 rate (6960 lamports/byte): a token account
 // and a bare system account. Rent is read from the chain; these only cover a
 // failed lookup, where the old, higher rate errs on the safe side. The size of
@@ -759,23 +921,47 @@ function isPositiveAmount(value: string | undefined): value is string {
 // Total rent for the token accounts a Solana bulk send creates. Each transaction
 // carries the rent read from the chain when it was built; if any of them could
 // not be read, the whole batch is priced at the legacy rent per new account.
+// `replayOnlyTxUuids`: txs a retry only finishes recording. They create no
+// account, so their rent is left out, and nothing is charged once no other
+// tx is left.
 export function getBulkSendSolanaAtaRent({
   unsignedTxs,
   ataCount,
+  replayOnlyTxUuids,
 }: {
-  unsignedTxs: Pick<IUnsignedTxPro, 'solanaCreateTokenAccountRent'>[];
+  unsignedTxs: Pick<
+    IUnsignedTxPro,
+    'solanaCreateTokenAccountRent' | 'uuid' | 'transfersInfo'
+  >[];
   ataCount?: number;
+  replayOnlyTxUuids?: string[];
 }): string | undefined {
   if (!ataCount || ataCount <= 0) return undefined;
 
-  const rents = unsignedTxs.map(
+  const payableTxs = unsignedTxs.filter(
+    (unsignedTx) => !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids }),
+  );
+  const isPartial = payableTxs.length < unsignedTxs.length;
+  if (isPartial && payableTxs.length === 0) return undefined;
+
+  const rents = payableTxs.map(
     (tx) => new BigNumber(tx.solanaCreateTokenAccountRent ?? ''),
   );
   if (rents.length && rents.every((rent) => rent.isFinite() && rent.gte(0))) {
     return BigNumber.sum(...rents).toFixed();
   }
+  // Without the rent of each tx, the txs left create at most one account
+  // per recipient they still pay.
+  const payableRecipientCount = payableTxs.reduce(
+    (count, tx) => count + (tx.transfersInfo?.length ?? 0),
+    0,
+  );
+  const fallbackAtaCount =
+    isPartial && payableRecipientCount > 0
+      ? Math.min(ataCount, payableRecipientCount)
+      : ataCount;
   return new BigNumber(SOL_FALLBACK_TOKEN_ACCOUNT_RENT)
-    .times(ataCount)
+    .times(fallbackAtaCount)
     .toFixed();
 }
 

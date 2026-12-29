@@ -176,7 +176,19 @@ jest.mock('@onekeyhq/components', () => {
     DashText: ({ children }: { children?: ReactNode }) => (
       <span>{children}</span>
     ),
-    Icon: () => <span data-testid="icon" />,
+    Icon: ({
+      name,
+      accessibilityLabel,
+    }: {
+      name?: string;
+      accessibilityLabel?: string;
+    }) => (
+      <span
+        data-testid="icon"
+        data-icon-name={name}
+        aria-label={accessibilityLabel}
+      />
+    ),
     NumberSizeableText: ({ children }: { children?: ReactNode }) => (
       <span>{children}</span>
     ),
@@ -292,16 +304,16 @@ describe('StockTokenVariantSelector', () => {
     expect(screen.getByText('Token/Balance')).toBeTruthy();
     expect(screen.getByText('Issuer')).toBeTruthy();
     expect(screen.getByText('Quote price')).toBeTruthy();
-    // The selected bStocks token is always open: tagged in its row and in
-    // the trigger that shows it after picking.
-    expect(
-      within(screen.getByTestId('stock-token-variant-row-0')).getByText('24/7'),
-    ).toBeTruthy();
-    expect(
-      within(
-        screen.getByTestId('stock-token-variant-selector-trigger-0'),
-      ).getByText('24/7'),
-    ).toBeTruthy();
+    // The selected bStocks token is always open: marked with the 24/7 icon
+    // in its row and in the trigger that shows it after picking.
+    for (const testID of [
+      'stock-token-variant-row-0',
+      'stock-token-variant-selector-trigger-0',
+    ]) {
+      const icon = within(screen.getByTestId(testID)).getByLabelText('24/7');
+      expect(icon.getAttribute('data-icon-name')).toBe('Clock247Outline');
+      expect(within(screen.getByTestId(testID)).queryByText('24/7')).toBeNull();
+    }
     expect(screen.getByText('0.001')).toBeTruthy();
     expect(screen.getByText('bStocks')).toBeTruthy();
     expect(screen.getAllByText('Ondo')).toHaveLength(2);

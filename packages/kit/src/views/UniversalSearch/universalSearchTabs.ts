@@ -16,6 +16,8 @@ export function getUniversalSearchTabIndex(
     [EUniversalSearchType.Dapp]: isWebDappMode ? 5 : 6,
     [EUniversalSearchType.Settings]: isWebDappMode ? 6 : 7,
     [EUniversalSearchType.HelpCenter]: isWebDappMode ? 7 : 8,
+    // All only: support has no tab of its own.
+    [EUniversalSearchType.CustomerSupport]: 0,
   };
 
   return tabMapping[searchType];

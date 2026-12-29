@@ -11,18 +11,22 @@ import { HandleRebuildBrowserData } from '@onekeyhq/kit/src/views/Discovery/comp
 import type {
   IBrowserBookmark,
   IBrowserHistory,
+  IOnWebviewNavigationFnParams,
   IWebTab,
 } from '@onekeyhq/kit/src/views/Discovery/types';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import { isWalletSecretSearchInput } from '@onekeyhq/kit-bg/src/utils/walletSecretSearchUtils';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EValidateUrlEnum } from '@onekeyhq/shared/types/dappConnection';
 
 import {
+  lastNavigationFlags,
   useBrowserAction,
   useBrowserHistoryAction,
   useBrowserTabActions,
@@ -45,6 +49,9 @@ const mockGetBrowserTabsRawData = jest.fn(
   async (): Promise<{ tabs: IWebTab[] }> => ({ tabs: [] }),
 );
 const mockSetBrowserTabsRawData = jest.fn();
+const mockGetBrowserBookmarksRawData = jest.fn(
+  async (): Promise<{ data: IBrowserBookmark[] }> => ({ data: [] }),
+);
 const mockAddBrowserHistoryEntries = jest.fn(
   async (_entries: IBrowserHistory[]) => true,
 );
@@ -62,6 +69,14 @@ const mockGetDiscoveryBookmarkData = jest.fn(
   async (_options?: unknown): Promise<IBrowserBookmark[]> => [],
 );
 const mockSwrCacheSet = jest.fn<void, [string, unknown]>();
+// The background check, run in place. The fixtures are public test vectors:
+// the BIP39 phrase of all-zero entropy, and private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `${'0'.repeat(63)}1`;
+const mockIsWalletSecretSearchInput = jest.fn(async (input: string) =>
+  isWalletSecretSearchInput(input),
+);
 
 jest.mock('@onekeyhq/components', () => ({
   Toast: {
@@ -73,6 +88,7 @@ jest.mock('@onekeyhq/components', () => ({
     },
   },
   switchTabAsync: jest.fn(async () => undefined),
+  isNativeTablet: () => false,
 }));
 
 const mockSwitchTabAsync = switchTabAsync as jest.MockedFunction<
@@ -162,7 +178,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         },
       },
       browserBookmarks: {
-        getRawData: jest.fn(async () => ({ data: [] })),
+        getRawData: () => mockGetBrowserBookmarksRawData(),
       },
       browserClosedTabs: {
         setRawData: (payload: unknown) => {
@@ -175,7 +191,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       fetchDiscoveryHomePageData: () => mockFetchDiscoveryHomePageData(),
       getBookmarkData: (options: unknown) =>
         mockGetDiscoveryBookmarkData(options),
+      isWalletSecretSearchInput: (input: string) =>
+        mockIsWalletSecretSearchInput(input),
     },
+    serviceSetting: { setSelectedBrowserTab: jest.fn(async () => undefined) },
   },
 }));
 
@@ -1073,6 +1092,211 @@ describe('useBrowserTabActions', () => {
     );
   });
 
+  // Android reports a page once the web view has opened it. Loading it again
+  // adds it to the history twice, so that one back stays on the same page.
+  describe('when the web view reports a page it has opened by itself', () => {
+    const renderTab = ({ isHomeShown = false } = {}) => {
+      const { result } = renderHook(
+        () => {
+          const [webTabs] = useWebTabsAtom();
+          return {
+            actions: useBrowserAction().current,
+            tabActions: useBrowserTabActions().current,
+            tab: webTabs.tabs.find(({ id }) => id === 'tab-1'),
+            isHomeShown: useDisplayHomePageAtom()[0],
+          };
+        },
+        { wrapper: createWrapper({ displayHomePage: isHomeShown }) },
+      );
+      const report = async (
+        urls: string | string[],
+        params: Partial<IOnWebviewNavigationFnParams> = {},
+      ) => {
+        await act(async () => {
+          for (const url of [urls].flat()) {
+            result.current.actions.onNavigation({
+              id: 'tab-1',
+              url,
+              title: 'dApp',
+              loading: true,
+              canGoBack: true,
+              canGoForward: false,
+              ...params,
+            });
+          }
+          await flushMicrotasks(20);
+        });
+      };
+      return { result, report };
+    };
+
+    beforeEach(() => {
+      Object.assign(platformEnv, { isNativeAndroid: true });
+      delete lastNavigationFlags['tab-1'];
+    });
+
+    it.each([
+      ['https://dapp.example/docs/', 'https://dapp.example/docs'],
+      [
+        'https://dapp.example/login?to=app',
+        'https://dapp.example/login?to=app',
+      ],
+      // The app would turn these three into a web search.
+      ['https://my_dapp.example/docs', 'https://my_dapp.example/docs'],
+      ['blob:https://dapp.example/1', 'https://previous.example'],
+      ['about:blank', 'https://previous.example'],
+    ])('does not load %s again on Android', async (url, tabUrl) => {
+      const { result, report } = renderTab();
+      await report(url);
+
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(result.current.tab).toEqual(
+        expect.objectContaining({
+          url: tabUrl,
+          displayUrl: url,
+          canGoBack: true,
+        }),
+      );
+    });
+
+    it('does not show the page again after the user has left it', async () => {
+      const { result, report } = renderTab({ isHomeShown: true });
+      await report('https://dapp.example/slow');
+
+      expect(result.current.isHomeShown).toBe(true);
+    });
+
+    it('knows after two quick backs that there is no page left', async () => {
+      const { result, report } = renderTab();
+      await report('https://dapp.example/second');
+      await report('https://dapp.example/first', { canGoBack: false });
+
+      expect(result.current.tab).toEqual(
+        expect.objectContaining({
+          url: 'https://dapp.example/first',
+          canGoBack: false,
+        }),
+      );
+    });
+
+    it('stays with the page after a link and a quick back', async () => {
+      const { result, report } = renderTab();
+      await report(['https://dapp.example/docs', 'https://previous.example/']);
+
+      expect(result.current.tab?.url).toBe('https://previous.example');
+    });
+
+    it('drops a search that is in the short check before it opens', async () => {
+      const { result, report } = renderTab();
+      let answerCheck: (isWithheld: boolean) => void = () => {};
+      mockIsWalletSecretSearchInput.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            answerCheck = resolve;
+          }),
+      );
+      const text = 'how to stake eth';
+      const searched = result.current.actions.gotoSite({
+        id: 'tab-1',
+        url: text,
+        title: text,
+      });
+      await report('https://dapp.example/first');
+      await act(async () => answerCheck(false));
+
+      expect(await searched).toBe(false);
+      expect(result.current.tab?.url).toBe('https://dapp.example/first');
+    });
+
+    it('keeps the address, title and icon for the tab and the recent pages', async () => {
+      const page = {
+        url: 'https://dapp.example/docs',
+        title: 'Docs',
+        favicon: 'https://dapp.example/icon.png',
+      };
+      const bookmark = { ...page, logo: undefined, sortIndex: undefined };
+      mockGetBrowserBookmarksRawData.mockResolvedValueOnce({
+        data: [bookmark],
+      });
+      const { result, report } = renderTab();
+      await report(page.url, page);
+
+      expect(result.current.tab).toEqual(
+        expect.objectContaining({ ...page, isBookmark: true }),
+      );
+      await act(async () => {
+        result.current.tabActions.closeWebTab({
+          tabId: 'tab-1',
+          entry: 'Menu',
+        });
+        await flushMicrotasks(20);
+      });
+      expect(mockAddBrowserHistoryEntries).toHaveBeenCalledWith([
+        expect.objectContaining({
+          url: page.url,
+          title: page.title,
+          logo: page.favicon,
+        }),
+      ]);
+    });
+
+    it.each(['http://dapp.example/docs', 'https://192.168.1.1/admin'])(
+      'still blocks %s',
+      async (url) => {
+        const handlePhishingUrl = jest.fn();
+        const { result, report } = renderTab();
+        await report(url, { handlePhishingUrl });
+
+        expect(handlePhishingUrl).toHaveBeenCalledWith(url);
+        expect(result.current.tab).toEqual(tabsFixture[0]);
+      },
+    );
+
+    it.each([
+      'wc://example?uri=wc%3A1',
+      'onekey-wallet://url_account?address=1',
+      'https://app.onekey.so/r/ABC123/app/perp',
+    ])('still leaves the browser with %s', async (url) => {
+      const { result, report } = renderTab();
+      await report(url);
+
+      expect(mockHandleDeepLinkUrl).toHaveBeenCalledWith({ url });
+      expect(result.current.tab).toEqual(tabsFixture[0]);
+    });
+
+    // The page is not open yet when these two report it. Desktop reports it as
+    // "in place", because its web view opens the page by itself.
+    it.each([
+      {
+        platform: 'iOS',
+        env: { isNativeIOS: true },
+        tabUrl: 'https://dapp.example/docs',
+        isLoadedAndShown: true,
+      },
+      {
+        platform: 'desktop',
+        env: { isNative: false, isDesktop: true },
+        tabUrl: 'https://dapp.example/docs/',
+        isInPlace: true,
+        isLoadedAndShown: false,
+      },
+    ])(
+      'handles one page in 500 ms on $platform as before',
+      async ({ env, tabUrl, isInPlace, isLoadedAndShown }) => {
+        Object.assign(platformEnv, { isNativeAndroid: false, ...env });
+        const { result, report } = renderTab({ isHomeShown: true });
+        await report('https://dapp.example/docs/', { isInPlace });
+        await report('https://dapp.example/next/', { isInPlace });
+
+        expect(result.current.tab?.url).toBe(tabUrl);
+        expect(result.current.isHomeShown).toBe(!isLoadedAndShown);
+        expect(mockCrossWebviewLoadUrl.mock.calls).toEqual(
+          isLoadedAndShown ? [[{ url: tabUrl, tabId: 'tab-1' }]] : [],
+        );
+      },
+    );
+  });
+
   it('does not reload desktop navigation when load validation keeps the current URL', async () => {
     Object.assign(platformEnv, {
       isDesktop: true,
@@ -1192,14 +1416,16 @@ describe('useBrowserTabActions', () => {
     });
 
     act(() => {
-      result.current.handleOpenWebSite({
-        webSite: {
-          title: 'Referral',
-          url: referralUrl,
-          logo: undefined,
-          sortIndex: undefined,
-        },
-      });
+      expect(
+        result.current.handleOpenWebSite({
+          webSite: {
+            title: 'Referral',
+            url: referralUrl,
+            logo: undefined,
+            sortIndex: undefined,
+          },
+        }),
+      ).toBeUndefined();
     });
 
     expect(mockHandleDeepLinkUrl).toHaveBeenCalledWith({ url: referralUrl });
@@ -1239,6 +1465,325 @@ describe('useBrowserTabActions', () => {
     expect(
       result.current.tabs.some((tab) => tab.url.includes('google.com/search')),
     ).toBe(false);
+  });
+
+  it('opens no web search for text that is a wallet credential', async () => {
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+
+        return {
+          actions,
+          tabs: webTabs.tabs,
+        };
+      },
+      {
+        wrapper: createWrapper(),
+      },
+    );
+    const tabsBefore = result.current.tabs;
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.actions.gotoSite({
+        id: 'tab-1',
+        url: TEST_MNEMONIC,
+        title: TEST_MNEMONIC,
+      });
+    });
+
+    expect(opened).toBe(false);
+    expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(TEST_MNEMONIC);
+    expect(result.current.tabs).toEqual(tabsBefore);
+    expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+  });
+
+  it('still opens a web search for ordinary text', async () => {
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+
+        return {
+          actions,
+          tabs: webTabs.tabs,
+        };
+      },
+      {
+        wrapper: createWrapper(),
+      },
+    );
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.actions.gotoSite({
+        id: 'tab-1',
+        url: 'how to stake eth',
+        title: 'how to stake eth',
+      });
+    });
+
+    expect(opened).toBe(true);
+    expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(
+      'how to stake eth',
+    );
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledWith({
+      url: 'https://www.google.com/search?q=how%20to%20stake%20eth',
+      tabId: 'tab-1',
+    });
+  });
+
+  it('drops a web search whose check answers after the tab opened something else', async () => {
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    let answerCheck: (isWalletSecret: boolean) => void = () => {};
+    mockIsWalletSecretSearchInput.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerCheck = resolve;
+        }),
+    );
+    const url = 'https://example.com/page';
+
+    let searched!: Promise<boolean | void>;
+    await act(async () => {
+      searched = result.current.gotoSite({
+        id: 'tab-1',
+        url: 'how to stake eth',
+        title: 'how to stake eth',
+      });
+      await result.current.gotoSite({ id: 'tab-1', url, title: 'Example' });
+    });
+    let opened!: boolean | void;
+    await act(async () => {
+      answerCheck(false);
+      opened = await searched;
+    });
+
+    expect(opened).toBe(false);
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledTimes(1);
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledWith({
+      url,
+      tabId: 'tab-1',
+    });
+  });
+
+  it.each([
+    `localhost: ${TEST_MNEMONIC}`,
+    `http://localhost/${TEST_HEX_KEY}`,
+    `localhost:3000/tx/0x${TEST_HEX_KEY}`,
+  ])(
+    'opens nothing for localhost input that holds a wallet credential: %s',
+    async (url) => {
+      const { result } = renderHook(
+        () => {
+          const actions = useBrowserAction().current;
+          const [webTabs] = useWebTabsAtom();
+
+          return {
+            actions,
+            tabs: webTabs.tabs,
+          };
+        },
+        {
+          wrapper: createWrapper(),
+        },
+      );
+      const tabsBefore = result.current.tabs;
+
+      let opened!: boolean | void;
+      await act(async () => {
+        opened = await result.current.actions.gotoSite({
+          id: 'tab-1',
+          url,
+          title: url,
+        });
+      });
+
+      expect(opened).toBe(false);
+      expect(result.current.tabs).toEqual(tabsBefore);
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(mockSetBrowserTabsRawData).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['localhost:3000', 'http://localhost:3000'],
+    ['localhost: how to stake eth', 'http://localhost: how to stake eth'],
+  ])(
+    'still opens localhost input without a credential as before: %s',
+    async (url, tabUrl) => {
+      const { result } = renderHook(
+        () => {
+          const actions = useBrowserAction().current;
+          const [webTabs] = useWebTabsAtom();
+
+          return {
+            actions,
+            tabs: webTabs.tabs,
+          };
+        },
+        {
+          wrapper: createWrapper(),
+        },
+      );
+
+      let opened!: boolean | void;
+      await act(async () => {
+        opened = await result.current.actions.gotoSite({
+          id: 'tab-1',
+          url,
+          title: url,
+        });
+      });
+
+      // Blocked, as the developer setting is off: the tab shows the block
+      // page.
+      expect(opened).toBe(true);
+      expect(result.current.tabs.some((tab) => tab.url === tabUrl)).toBe(true);
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(
+        result.current.tabs.some((tab) =>
+          tab.url.includes('google.com/search'),
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it('lets the tab follow a localhost navigation the page reports', async () => {
+    // Local pages load only with the developer setting on.
+    (jotaiDefaultStore.get as jest.Mock).mockReturnValue({
+      enabled: true,
+      settings: {
+        allowLocalhostUrlInDAppBrowser: true,
+      },
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+
+        return {
+          actions,
+          tabs: webTabs.tabs,
+        };
+      },
+      {
+        wrapper: createWrapper({
+          tabs: [
+            {
+              id: 'local-tab',
+              url: 'http://localhost:3000/',
+              title: 'Local',
+              isActive: true,
+              timestamp: 1,
+            },
+          ],
+          activeTabId: 'local-tab',
+          displayHomePage: false,
+        }),
+      },
+    );
+    // A public transaction hash in the query has the shape of a private key.
+    const url = `http://localhost:3000/tx?hash=0x${TEST_HEX_KEY}`;
+
+    await act(async () => {
+      result.current.actions.onNavigation({
+        id: 'local-tab',
+        url,
+        title: 'Local',
+        loading: true,
+        canGoBack: true,
+        canGoForward: false,
+      });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+    expect(result.current.tabs.find((tab) => tab.id === 'local-tab')).toEqual(
+      expect.objectContaining({ url }),
+    );
+  });
+
+  // A bookmark, a history entry or a page's new-tab request opens with the
+  // link flag, typed or submitted text without it.
+  it.each([
+    ['opens a localhost link with a transaction hash as before', true],
+    ['opens nothing for the same text typed', undefined],
+  ])('%s', async (_, isLinkOpen) => {
+    // Local pages load only with the developer setting on.
+    (jotaiDefaultStore.get as jest.Mock).mockReturnValue({
+      enabled: true,
+      settings: {
+        allowLocalhostUrlInDAppBrowser: true,
+      },
+    });
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Discovery }] },
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+        return { actions, tabs: webTabs.tabs };
+      },
+      { wrapper: createWrapper() },
+    );
+    const url = `http://localhost:3000/tx/0x${TEST_HEX_KEY}`;
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.actions.handleOpenWebSiteAndWait({
+        webSite: { url, title: url, logo: undefined, sortIndex: undefined },
+        isLinkOpen,
+      });
+    });
+
+    if (isLinkOpen) {
+      expect(opened).toBe(true);
+      expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+      expect(result.current.tabs.filter((tab) => tab.url === url)).toHaveLength(
+        1,
+      );
+    } else {
+      expect(opened).toBe(false);
+      expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(url);
+      expect(result.current.tabs.some((tab) => tab.url === url)).toBe(false);
+    }
+  });
+
+  it('opens a URL without asking whether it is a wallet credential', async () => {
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    // A transaction hash in a URL has the shape of a private key.
+    const url = `https://example.com/tx?hash=0x${'0'.repeat(63)}1`;
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.gotoSite({
+        id: 'tab-1',
+        url,
+        title: 'Example',
+      });
+    });
+
+    expect(opened).toBe(true);
+    expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledWith({
+      url,
+      tabId: 'tab-1',
+    });
   });
 
   it('hydrates browser tab data before opening a desktop search result from cold start', async () => {
@@ -1795,6 +2340,83 @@ describe('useBrowserTabActions', () => {
         isActive: true,
       }),
     );
+  });
+
+  it('reports a failed notification DApp tab switch and opens the DApp once on retry', async () => {
+    const failure = new Error('Synthetic tab switch failure');
+    mockSwitchTabAsync.mockRejectedValueOnce(failure);
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+        return { actions, tabs: webTabs.tabs };
+      },
+      { wrapper: createWrapper() },
+    );
+    const open = () =>
+      result.current.actions.handleOpenWebSiteAndWait({
+        webSite: {
+          url: 'https://example.com',
+          title: 'Example',
+          logo: undefined,
+          sortIndex: undefined,
+        },
+      });
+    const opened = () =>
+      result.current.tabs.filter((tab) => tab.url === 'https://example.com');
+
+    await act(async () => {
+      await expect(open()).rejects.toBe(failure);
+    });
+    expect(opened()).toHaveLength(0);
+    await act(async () => {
+      await expect(open()).resolves.toBe(true);
+    });
+    expect(opened()).toHaveLength(1);
+  });
+
+  it('logs legacy website navigation failures while keeping the caller synchronous', async () => {
+    mockSwitchTabAsync.mockRejectedValueOnce(new Error('Synthetic failure'));
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    const logError = jest.spyOn(defaultLogger.app.error, 'log');
+
+    try {
+      await act(async () => {
+        expect(
+          result.current.handleOpenWebSite({
+            webSite: {
+              url: 'https://example.com',
+              title: 'Example',
+              logo: undefined,
+              sortIndex: undefined,
+            },
+          }),
+        ).toBeUndefined();
+      });
+      expect(logError).toHaveBeenCalledWith('Failed to open website');
+    } finally {
+      logError.mockRestore();
+    }
   });
 
   it('opens a native search result when stored browser tabs fail to hydrate', async () => {

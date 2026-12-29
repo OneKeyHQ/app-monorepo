@@ -8,8 +8,10 @@ import {
   dismissNativeInAppBrowser,
   getOneKeyStoreHandoffUrl,
   handleOneKeyStoreLink,
+  openStoreUrl,
   openUrlExternal,
   openUrlInApp,
+  openUrlInSystemBrowser,
   setForceSystemBrowserForDebug,
 } from './openUrlUtils';
 
@@ -50,6 +52,7 @@ const mockEnv = platformEnv as unknown as {
   isNativeIOS: boolean;
   isNativeBackgroundThread: boolean;
   isDesktopMac: boolean;
+  isDesktop: boolean;
   isExtension: boolean;
 };
 const mockOpenURL = openURL as jest.Mock;
@@ -63,6 +66,35 @@ const flushPromises = () =>
   new Promise((resolve) => {
     setImmediate(resolve);
   });
+
+describe('store handoff', () => {
+  const url = 'https://apps.apple.com/onekey';
+  test('does not infer launch failure from Electron denying a new renderer', async () => {
+    const open = jest.fn(() => null);
+    const previous = globalThis.window;
+    Object.assign(globalThis, { window: { open } });
+    mockEnv.isNative = false;
+    try {
+      mockEnv.isDesktop = true;
+      await expect(openStoreUrl(url)).resolves.toBeUndefined();
+      mockEnv.isDesktop = false;
+      await expect(openStoreUrl(url)).resolves.toBe(false);
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      mockEnv.isNative = true;
+      mockEnv.isDesktop = false;
+      Object.assign(globalThis, { window: previous });
+    }
+  });
+  test('awaits native handoff, preserves rejection and declines non-HTTPS', async () => {
+    mockOpenURL.mockRejectedValueOnce(new Error('Unavailable'));
+    await expect(openStoreUrl('http://apps.apple.com/onekey')).resolves.toBe(
+      false,
+    );
+    await expect(openStoreUrl(url)).rejects.toThrow('Unavailable');
+    await expect(openStoreUrl(url)).resolves.toBe(true);
+  });
+});
 
 describe('openUrlExternal (native)', () => {
   beforeEach(() => {
@@ -82,6 +114,21 @@ describe('openUrlExternal (native)', () => {
       IN_APP_BROWSER_OPTIONS,
     );
     expect(mockOpenURL).not.toHaveBeenCalled();
+  });
+
+  test('awaits the OS handoff and distinguishes invalid links from execution failures', async () => {
+    const failure = new Error('Synthetic browser launch failure');
+    mockOpenURL.mockRejectedValueOnce(failure);
+    await expect(openUrlInSystemBrowser('https://')).resolves.toBe(false);
+    expect(mockOpenURL).not.toHaveBeenCalled();
+    await expect(openUrlInSystemBrowser('https://example.com')).rejects.toBe(
+      failure,
+    );
+    await expect(openUrlInSystemBrowser('https://example.com')).resolves.toBe(
+      true,
+    );
+    expect(mockOpenURL).toHaveBeenCalledTimes(2);
+    expect(mockOpenBrowserAsync).not.toHaveBeenCalled();
   });
 
   test('opens http URLs in the in-app browser', async () => {

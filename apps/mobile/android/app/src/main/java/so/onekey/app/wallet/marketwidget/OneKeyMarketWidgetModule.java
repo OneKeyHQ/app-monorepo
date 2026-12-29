@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 
 import androidx.annotation.NonNull;
 
+import com.facebook.react.bridge.LifecycleEventListener;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
@@ -21,7 +22,7 @@ import com.facebook.react.bridge.ReactMethod;
 import com.facebook.react.module.annotations.ReactModule;
 
 @ReactModule(name = OneKeyMarketWidgetModule.NAME)
-public final class OneKeyMarketWidgetModule extends ReactContextBaseJavaModule {
+public final class OneKeyMarketWidgetModule extends ReactContextBaseJavaModule implements LifecycleEventListener {
     static final String NAME = "OneKeyMarketWidget";
     private final ExecutorService editorExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService searchExecutor = Executors.newFixedThreadPool(2);
@@ -29,7 +30,21 @@ public final class OneKeyMarketWidgetModule extends ReactContextBaseJavaModule {
 
     OneKeyMarketWidgetModule(ReactApplicationContext context) {
         super(context);
+        context.addLifecycleEventListener(this);
     }
+
+    @Override
+    public void onHostResume() { }
+
+    @Override
+    public void onHostPause() {
+        if (MarketWidgetStore.canDisplay(getReactApplicationContext())) {
+            MarketWidgetRefreshService.schedule(getReactApplicationContext());
+        }
+    }
+
+    @Override
+    public void onHostDestroy() { }
 
     @NonNull
     @Override
@@ -82,6 +97,8 @@ public final class OneKeyMarketWidgetModule extends ReactContextBaseJavaModule {
             if (changed) {
                 MarketWidgetProvider.renderAll(getReactApplicationContext());
                 MarketWidgetRefreshService.configurationChanged(getReactApplicationContext());
+            } else if (MarketWidgetStore.canDisplay(getReactApplicationContext())) {
+                MarketWidgetRefreshService.schedule(getReactApplicationContext());
             }
             promise.resolve(null);
         } catch (Exception error) {
@@ -245,6 +262,7 @@ public final class OneKeyMarketWidgetModule extends ReactContextBaseJavaModule {
     }
 
     @Override public void invalidate() {
+        getReactApplicationContext().removeLifecycleEventListener(this);
         MarketWidgetLog.event("module.invalidated");
         editorExecutor.shutdownNow();
         searchExecutor.shutdownNow();

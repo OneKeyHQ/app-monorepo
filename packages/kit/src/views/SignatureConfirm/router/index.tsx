@@ -71,21 +71,6 @@ const MessageConfirm = LazyLoadPage(
     import('@onekeyhq/kit/src/views/SignatureConfirm/pages/MessageConfirm/MessageConfirm'),
 );
 
-const LnurlPayRequestModal = LazyLoadPage(
-  () =>
-    import('@onekeyhq/kit/src/views/LightningNetwork/pages/Send/LnurlPayRequestModal'),
-);
-
-const LnurlWithdrawModal = LazyLoadPage(
-  () =>
-    import('@onekeyhq/kit/src/views/LightningNetwork/pages/Send/LnurlWithdrawModal'),
-);
-
-const LnurlAuthModal = LazyLoadPage(
-  () =>
-    import('@onekeyhq/kit/src/views/LightningNetwork/pages/Send/LnurlAuthModal'),
-);
-
 const WeblnSendPaymentModal = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/LightningNetwork/pages/Webln/WeblnSendPaymentModal'),
@@ -154,22 +139,7 @@ export const ModalSignatureConfirmStack: IModalFlowNavigatorConfig<
   },
 
   {
-    name: EModalSignatureConfirmRoutes.LnurlPayRequest,
-    component: LnurlPayRequestModal,
-  },
-
-  {
-    name: EModalSignatureConfirmRoutes.LnurlWithdraw,
-    component: LnurlWithdrawModal,
-  },
-
-  {
     name: EModalSignatureConfirmRoutes.WeblnSendPayment,
     component: WeblnSendPaymentModal,
-  },
-
-  {
-    name: EModalSignatureConfirmRoutes.LnurlAuth,
-    component: LnurlAuthModal,
   },
 ];

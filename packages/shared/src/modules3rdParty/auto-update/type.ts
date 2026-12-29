@@ -9,7 +9,12 @@ export interface IDownloadPackageParams {
   bundleVersion?: string;
   fileSize?: number;
   sha256?: string;
+  sha512?: string;
   signature?: string;
+  diffDownloadUrl?: string;
+  diffFileSize?: number;
+  diffSha256?: string;
+  diffSignature?: string;
   headers?: Record<string, string>;
   targetVersion?: string;
   /** Desktop only: effective only when ONEKEY_ALLOW_SKIP_GPG_VERIFICATION is enabled */
@@ -19,7 +24,17 @@ export interface IDownloadPackageParams {
 export type IUpdateDownloadedEvent =
   | Pick<
       IDownloadPackageParams,
-      'latestVersion' | 'downloadUrl' | 'bundleVersion' | 'sha256' | 'signature'
+      | 'latestVersion'
+      | 'downloadUrl'
+      | 'bundleVersion'
+      | 'fileSize'
+      | 'sha256'
+      | 'sha512'
+      | 'signature'
+      | 'diffDownloadUrl'
+      | 'diffFileSize'
+      | 'diffSha256'
+      | 'diffSignature'
     >
   | undefined;
 
@@ -27,12 +42,14 @@ export type IDownloadPackage = (
   params: IDownloadPackageParams,
 ) => Promise<IUpdateDownloadedEvent | null>;
 
+export type IInstallPackageResult = boolean | 'ManualRequired';
+
 export type IInstallPackage = (
   params: IAppUpdateInfo & {
     userInitiated?: boolean;
     installSource?: 'capsule' | 'quit' | 'startup' | 'legacy';
   },
-) => Promise<boolean>;
+) => Promise<IInstallPackageResult>;
 
 export enum EAppUpdatePackageAvailabilityStatus {
   available = 'available',
@@ -97,7 +114,9 @@ export interface IUpdateProgressUpdate extends IDownloadProgressScope {
 
 export type IUseDownloadProgress = (scope?: IDownloadProgressScope) => number;
 
-export type IClearPackage = () => Promise<void>;
+export type IClearPackage = (options?: {
+  cancelIncoming?: boolean;
+}) => Promise<void>;
 
 export type IManualInstallPackage = (
   params: IUpdateDownloadedEvent & { buildNumber: string },
@@ -110,13 +129,14 @@ export interface IAppUpdate {
   downloadASC: IDownloadASC;
   checkPackageAvailability: ICheckPackageAvailability;
   installPackage: IInstallPackage;
-  prepareMacInstall?: (params: IAppUpdateInfo) => Promise<void>;
+  preflightMacInstall?: (params: IAppUpdateInfo) => Promise<void>;
   prepareQuitInstall?: (
     params?: IAppUpdateInfo,
     expectedTarget?: Pick<
       IDownloadPackageParams,
       'latestVersion' | 'downloadUrl'
     >,
+    options?: { forCacheClear?: boolean },
   ) => Promise<void>;
   manualInstallPackage: IManualInstallPackage;
   clearPackage: IClearPackage;
@@ -138,9 +158,6 @@ export type IElectronUpdateListeners = {
   ) => IDesktopEventUnSubscribe | undefined;
   onUpdateError?: (
     callback: (params: { message: string }) => void,
-  ) => IDesktopEventUnSubscribe | undefined;
-  onDownloadedFileEvent?: (
-    callback: (fileUrl: string) => void,
   ) => IDesktopEventUnSubscribe | undefined;
 };
 
@@ -222,6 +239,7 @@ export interface IBundleUpdate {
   verifyExtractedBundle: (
     appVersion: string,
     bundleVersion: string,
+    signature?: string,
   ) => Promise<void>;
   listLocalBundles: () => Promise<
     { appVersion: string; bundleVersion: string }[]

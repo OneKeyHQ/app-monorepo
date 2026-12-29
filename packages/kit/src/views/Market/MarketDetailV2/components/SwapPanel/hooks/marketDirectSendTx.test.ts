@@ -102,8 +102,6 @@ const {
 } = require('./marketDirectSendTx') as typeof import('./marketDirectSendTx');
 const { createSwapReviewAnalytics } =
   require('@onekeyhq/kit/src/views/Swap/utils/swapReviewAnalytics') as typeof import('@onekeyhq/kit/src/views/Swap/utils/swapReviewAnalytics');
-const { isSwapGasSponsored } =
-  require('@onekeyhq/kit/src/views/Swap/utils/swapGasUtils') as typeof import('@onekeyhq/kit/src/views/Swap/utils/swapGasUtils');
 
 function createUnsignedTx(
   overrides: Partial<IUnsignedTxPro> = {},
@@ -304,35 +302,6 @@ describe('marketDirectSendTx', () => {
       }),
     );
   });
-
-  it.each([true, false])(
-    'preserves MegaFuel eligibility without a payer field (sponsorable=%s)',
-    async (sponsorable) => {
-      const unsignedTx = createUnsignedTx();
-      const megafuelEligible = { sponsorable, sponsorName: 'MegaFuel' };
-      mockPrepareSendConfirmUnsignedTx.mockResolvedValue(unsignedTx);
-      mockEstimateFee.mockResolvedValue({
-        ...createEstimateFeeResult(),
-        megafuelEligible,
-      });
-
-      const { gasInfos } = await estimateMarketDirectGasInfos({
-        accountId: 'account',
-        accountAddress: '0xuser',
-        networkId: 'evm--56',
-        buildUnsignedParams: {
-          accountId: 'account',
-          networkId: 'evm--56',
-          encodedTx: unsignedTx.encodedTx,
-        },
-      });
-
-      expect(gasInfos).toHaveLength(1);
-      expect(gasInfos[0].gasInfo.megafuelEligible).toEqual(megafuelEligible);
-      expect(gasInfos[0].gasInfo.payer).toBeUndefined();
-      expect(isSwapGasSponsored(gasInfos[0].gasInfo)).toBe(sponsorable);
-    },
-  );
 
   it.each(['evm--1', 'tron--0x2b6653dc'])(
     'stops a swap without approval metadata when the send-time estimate rejects (%s)',

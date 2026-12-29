@@ -6,18 +6,14 @@ import {
   useState,
 } from 'react';
 
-import { useWindowDimensions } from 'react-native';
-
 import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import {
   isDualScreenDevice,
   useDualScreenWidth,
-  useIsSplitViewLayoutDisabled,
 } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { isNativeTablet } from '../../hooks/useIsTablet';
-import { useIsSplitView } from '../../hooks/useOrientation';
+import { useTabSceneWindow } from '../../hooks/useTabSceneWindow';
 import { useIsIpadModalPage } from '../../layouts/Page/hooks';
 import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import {
@@ -89,21 +85,12 @@ const useNativeTabContainerWidth = isDualScreenDevice()
       return dualScreenWidth;
     }
   : () => {
-      const isTablet = isNativeTablet();
-      const isLandscape = useIsSplitView();
-      const isSplitViewLayoutDisabled = useIsSplitViewLayoutDisabled();
-      const { width } = useWindowDimensions();
+      const { width } = useTabSceneWindow();
       const isIpadModalPage = useIsIpadModalPage();
       const ipadModalPageWidth = useIPadModalPageWidth();
       if (isIpadModalPage) {
         return ipadModalPageWidth || 640;
       }
-      if (isTablet && isLandscape && !isSplitViewLayoutDisabled) {
-        // In landscape split view, use half of the screen width
-        return width / 2;
-      }
-      // In portrait, non-tablet, or when the user opted out of split view,
-      // use full screen width.
       return width;
     };
 
@@ -117,11 +104,12 @@ export const useTabContainerWidth = platformEnv.isNative
           return `calc(100vw)`;
         }
 
-        // Large screen: subtract sidebar width (always collapsed)
+        // Large screen: subtract sidebar width (always collapsed) and the
+        // page's left border; its right border sits past the window's edge.
         return `calc(100vw - ${
           MIN_SIDEBAR_WIDTH +
           DESKTOP_MODE_UI_PAGE_MARGIN +
-          DESKTOP_MODE_UI_PAGE_BORDER_WIDTH * 2
+          DESKTOP_MODE_UI_PAGE_BORDER_WIDTH
         }px)`;
       }, [md]);
     };

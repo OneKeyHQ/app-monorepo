@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import type { IGasAccountQuote } from '@onekeyhq/shared/types/fee';
 import type {
   IFetchBuildTxResponse,
   IFetchQuoteResult,
@@ -10,23 +11,86 @@ import type {
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
-export function isSwapMegafuelSponsored(gasInfo?: ISwapGasInfo) {
-  return Boolean(
-    gasInfo?.megafuelEligible?.sponsorable || gasInfo?.payer === 'megafuel',
-  );
+// The batch owner handles a definitive first-leg rejection. Retrying a
+// single transaction without its quote could silently charge the user.
+export class SwapSequenceReviewRequired extends Error {
+  constructor(readonly refreshSponsor: boolean) {
+    super('Review the updated swap network fee');
+  }
 }
 
-export function isSwapGasAccountSponsored(gasInfo?: ISwapGasInfo) {
+type ISwapGasAccountDecision = Pick<
+  ISwapGasInfo,
+  'payer' | 'gasAccountEligible' | 'gasAccountQuote'
+>;
+
+export function isSwapGasAccountSponsored(gasInfo?: ISwapGasAccountDecision) {
   return Boolean(
-    gasInfo?.gasAccountEligible &&
+    gasInfo?.gasAccountEligible === true &&
     gasInfo.payer === 'gasAccount' &&
     gasInfo.gasAccountQuote?.quoteId,
   );
 }
 
-export function isSwapGasSponsored(gasInfo?: ISwapGasInfo) {
+export function getSwapGasAccountSequenceQuote(
+  fees: ISwapGasAccountDecision[],
+) {
+  const [approve] = fees;
+  if (
+    fees.length === 2 &&
+    isSwapGasAccountSponsored(approve) &&
+    approve.gasAccountQuote?.sequenceLegCount === 2
+  ) {
+    return approve.gasAccountQuote;
+  }
+  return undefined;
+}
+
+export function getSwapGasAccountDeadline(quote: IGasAccountQuote) {
+  const timestamp = Number(quote.expiresAt);
+  if (Number.isFinite(timestamp)) {
+    return timestamp > 1e12 ? timestamp : timestamp * 1000;
+  }
+  return Date.parse(quote.expiresAt);
+}
+
+// Only the approve can carry a quote. Remove incomplete decisions before
+// either the fee badge, the balance check or the signer can consume them.
+export function markSwapGasAccountSequenceFunding<T extends ISwapGasInfo>(
+  gasInfos: T[],
+  requested = true,
+): T[] {
+  const quote = requested && getSwapGasAccountSequenceQuote(gasInfos);
+  if (
+    !gasInfos.some(
+      (fee) =>
+        fee.gasAccountQuote ||
+        fee.gasAccountEligible ||
+        fee.payer === 'gasAccount' ||
+        fee.gasAccountSequenceFunded,
+    )
+  ) {
+    return gasInfos;
+  }
+  return gasInfos.map((fee, index) => {
+    if (quote && index === 0) return fee;
+    return {
+      ...fee,
+      payer: fee.payer === 'gasAccount' ? 'user' : fee.payer,
+      gasAccountEligible: undefined,
+      gasAccountQuote: undefined,
+      gasAccountSequenceFunded: quote ? true : undefined,
+    };
+  });
+}
+
+/**
+ * Whether the user does not have to cover this tx's network fee: it is
+ * sponsored itself, or it is a later leg of a sponsored sequence.
+ */
+export function isSwapGasCoveredBySponsor(gasInfo?: ISwapGasInfo) {
   return Boolean(
-    isSwapGasAccountSponsored(gasInfo) || isSwapMegafuelSponsored(gasInfo),
+    isSwapGasAccountSponsored(gasInfo) || gasInfo?.gasAccountSequenceFunded,
   );
 }
 
@@ -57,7 +121,7 @@ export function applyEvmThorSwapGasLimit<T extends ISwapGasInfo>({
   networkId,
   buildTx,
   gasInfo,
-  isSponsored = isSwapGasSponsored(gasInfo),
+  isSponsored = isSwapGasAccountSponsored(gasInfo),
 }: {
   networkId: string;
   buildTx?: IFetchBuildTxResponse;
@@ -108,6 +172,7 @@ export function canReuseSwapReviewGasInfo({
     cachedGasInfo &&
     !needFetchGas &&
     !isGasAccountEnabled &&
+    !cachedGasInfo.gasAccountSequenceFunded &&
     !isSwapGasAccountSponsored(cachedGasInfo),
   );
 }
@@ -115,23 +180,30 @@ export function canReuseSwapReviewGasInfo({
 /**
  * Whether this swap may ask estimate-fee for Gas Account sponsorship
  * (OK-62562). The backend `gasAccountEnabled` flag on quote / build-tx is only
- * a provider-level pre-check; sponsorship is limited to a single swap tx
- * without approval, so any approve step in the same review (bundled approve
- * txs, or a quote whose allowance is still insufficient) opts out. The wallet
- * backend still decides the real eligibility from the estimate-fee call.
+ * a provider-level pre-check; the wallet backend still decides the real
+ * eligibility from the estimate-fee call. Two shapes qualify:
+ * - a single swap tx whose allowance already covers the input;
+ * - with `allowApproveSequence`, exactly one approve followed by the swap
+ *   (OK-68612), estimated as one batch. A reset-approve adds a third tx, which
+ *   the backend does not sponsor.
  */
 export function isSwapGasAccountCandidate({
   swapInfo,
   quoteResult,
-  hasApproveTx,
+  approveTxCount = 0,
+  allowApproveSequence,
 }: {
   swapInfo?: ISwapTxInfo;
   quoteResult?: IFetchQuoteResult;
-  hasApproveTx?: boolean;
+  approveTxCount?: number;
+  allowApproveSequence?: boolean;
 }) {
   const buildResult = swapInfo?.swapBuildResData?.result;
-  if (!buildResult?.gasAccountEnabled || hasApproveTx) {
+  if (!buildResult?.gasAccountEnabled) {
     return false;
+  }
+  if (approveTxCount > 0) {
+    return Boolean(allowApproveSequence) && approveTxCount === 1;
   }
   return !quoteResult?.allowanceResult && !buildResult.allowanceResult;
 }
@@ -147,16 +219,11 @@ export function isSwapGasAccountCandidate({
  */
 export async function shouldRequestSwapGasAccount({
   networkId,
-  swapInfo,
-  quoteResult,
-  hasApproveTx,
+  ...candidate
 }: {
   networkId: string;
-  swapInfo?: ISwapTxInfo;
-  quoteResult?: IFetchQuoteResult;
-  hasApproveTx?: boolean;
-}) {
-  if (!isSwapGasAccountCandidate({ swapInfo, quoteResult, hasApproveTx })) {
+} & Parameters<typeof isSwapGasAccountCandidate>[0]) {
+  if (!isSwapGasAccountCandidate(candidate)) {
     return false;
   }
   try {

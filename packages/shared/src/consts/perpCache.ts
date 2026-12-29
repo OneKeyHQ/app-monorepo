@@ -55,6 +55,13 @@ export const PERPS_ACCOUNT_DISPLAY_CACHE_WRITE_INTERVAL_MS =
     seconds: 5,
   });
 
+// An unchanged account display section is rewritten at most this often, so
+// its updatedAt stays recent without rewriting the perp entity every interval.
+export const PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS =
+  timerUtils.getTimeDurationMs({
+    minute: 10,
+  });
+
 export const PERPS_ACCOUNT_DISPLAY_CACHE_MAX_ENTRIES = 16;
 
 export const PERPS_ACCOUNT_DISPLAY_SNAPSHOT_MAX_ENTRIES = 8;

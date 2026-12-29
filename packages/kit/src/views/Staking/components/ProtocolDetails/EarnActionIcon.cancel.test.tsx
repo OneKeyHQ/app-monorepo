@@ -4,12 +4,19 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import {
+  EClaimType,
   EStakingActionType,
   type IEarnCancelWithdrawalActionIcon,
+  type IEarnPortfolioActionIcon,
+  type IEarnTokenInfo,
   type IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
+
+import { EarnSheetPageContext } from '../../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
+import { useHandleClaim } from '../../pages/ProtocolDetails/useHandleClaim';
 
 import { EarnActionIcon } from './EarnActionIcon';
 
@@ -24,6 +31,7 @@ const mockUseUniversalWithdraw = jest.fn<
   Parameters<typeof useUniversalWithdraw>
 >();
 const mockPushModal = jest.fn();
+const mockPush = jest.fn();
 
 jest.mock('../../hooks/useUniversalHooks', () => ({
   useUniversalWithdraw: (params: Parameters<typeof useUniversalWithdraw>[0]) =>
@@ -53,7 +61,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ pushModal: mockPushModal }),
+  default: () => ({ pushModal: mockPushModal, push: mockPush }),
 }));
 jest.mock('./showKYCDialog', () => ({ showClaimWithKycDialog: jest.fn() }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
@@ -249,4 +257,169 @@ describe('EarnActionIcon cancel withdrawal', () => {
     expect(mockWithdraw).not.toHaveBeenCalled();
     expect(onActionSuccess).not.toHaveBeenCalled();
   });
+
+  // P490: on the vault page the Earn panel pushes, the picker goes on the
+  // panel's own stack rather than in a second modal over the panel
+  it("pushes the request picker on the panel's stack inside the Earn panel's sheet", () => {
+    const onActionSuccess = jest.fn();
+    const screen = render(
+      <EarnSheetPageContext.Provider value>
+        <EarnActionIcon
+          actionIcon={cancelAction}
+          protocolInfo={protocolInfo}
+          onActionSuccess={onActionSuccess}
+        />
+      </EarnSheetPageContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalStakingRoutes.WithdrawOptions,
+      expect.objectContaining({
+        accountId: 'account-1',
+        provider: 'etherfi',
+        withdrawType: 'cancel',
+        onSuccess: onActionSuccess,
+      }),
+    );
+  });
+});
+
+// Babylon's stakes: the vault page on the Earn tab is outside the staking
+// modal, where a push would land nowhere
+describe('EarnActionIcon portfolio details', () => {
+  const portfolioAction: IEarnPortfolioActionIcon = {
+    type: 'portfolio',
+    disabled: false,
+    text: { text: 'Portfolio' },
+  };
+  const expectedParams = {
+    accountId: 'account-1',
+    networkId,
+    symbol: 'eETH',
+    provider: 'etherfi',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('opens the staking modal from a page outside it', () => {
+    const screen = render(
+      <EarnActionIcon
+        actionIcon={portfolioAction}
+        protocolInfo={protocolInfo}
+        tokenInfo={{ networkId } as IEarnTokenInfo}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Portfolio' }));
+
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.StakingModal, {
+      screen: EModalStakingRoutes.PortfolioDetails,
+      params: expectedParams,
+    });
+  });
+
+  it("pushes on the panel's stack inside the Earn panel's sheet", () => {
+    const screen = render(
+      <EarnSheetPageContext.Provider value>
+        <EarnActionIcon
+          actionIcon={portfolioAction}
+          protocolInfo={protocolInfo}
+          tokenInfo={{ networkId } as IEarnTokenInfo}
+        />
+      </EarnSheetPageContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Portfolio' }));
+
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalStakingRoutes.PortfolioDetails,
+      expectedParams,
+    );
+  });
+});
+
+it('releases claim loading after ten seconds while preparation is pending', async () => {
+  jest.useFakeTimers();
+  try {
+    let finish: () => void = () => undefined;
+    const claim = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    jest.mocked(useHandleClaim).mockReturnValue(claim);
+    const screen = render(
+      <EarnActionIcon
+        actionIcon={{
+          type: EClaimType.Claim,
+          text: { text: 'Claim' },
+          disabled: false,
+        }}
+        protocolInfo={protocolInfo}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Claim' });
+    fireEvent.click(button);
+    act(() => {
+      jest.advanceTimersByTime(11_000);
+    });
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(claim).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finish();
+    });
+    expect(button.hasAttribute('disabled')).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('keeps the new account claim locked when an old account request finishes', async () => {
+  const finish: Array<() => void> = [];
+  const claim = jest.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish.push(resolve);
+      }),
+  );
+  jest.mocked(useHandleClaim).mockReturnValue(claim);
+  const earnAccount = protocolInfo.earnAccount;
+  if (!earnAccount) throw new OneKeyLocalError('Test account is missing');
+  const action = {
+    type: EClaimType.Claim,
+    text: { text: 'Claim' },
+    disabled: false,
+  };
+  const screen = render(
+    <EarnActionIcon actionIcon={action} protocolInfo={protocolInfo} />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
+  screen.rerender(
+    <EarnActionIcon
+      actionIcon={action}
+      protocolInfo={{
+        ...protocolInfo,
+        earnAccount: { ...earnAccount, accountId: 'account-2' },
+      }}
+    />,
+  );
+  const button = screen.getByRole('button', { name: 'Claim' });
+  expect(button.hasAttribute('disabled')).toBe(false);
+  fireEvent.click(button);
+  await act(async () => {
+    finish[0]?.();
+  });
+  expect(button.hasAttribute('disabled')).toBe(true);
+  await act(async () => {
+    finish[1]?.();
+  });
+  expect(button.hasAttribute('disabled')).toBe(false);
 });

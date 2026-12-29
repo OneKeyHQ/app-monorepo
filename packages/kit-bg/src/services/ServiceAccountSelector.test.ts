@@ -1,9 +1,12 @@
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
+  WALLET_TYPE_EXTERNAL,
   WALLET_TYPE_HD,
   WALLET_TYPE_IMPORTED,
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 
@@ -104,9 +107,11 @@ const allNetworksMockAccount = {
 function buildAllNetworksService({
   accounts,
   walletOverrides,
+  removed = false,
 }: {
   accounts: IDBAccount[];
   walletOverrides?: Partial<IDBWallet>;
+  removed?: boolean;
 }) {
   const allNetworkId = getNetworkIdsMap().onekeyall;
   const getAccountsInSameIndexedAccountId = jest.fn(async () => ({
@@ -141,7 +146,7 @@ function buildAllNetworksService({
         getNetworkAccount,
         getMockedAllNetworkAccount,
         getAccountsInSameIndexedAccountId,
-        isTempWalletRemoved: jest.fn(async () => false),
+        isTempWalletRemoved: jest.fn(async () => removed),
       },
       serviceNetwork: {
         getNetwork: jest.fn(async () => ({
@@ -206,6 +211,63 @@ function buildService({
 }
 
 describe('ServiceAccountSelector', () => {
+  it('distinguishes a connected wallet with no account on the linked network from an empty wallet list', async () => {
+    const connectedAccount = { ...evmDbAccount, id: 'external--60--0x1234' };
+    const getSingletonAccountsOfWallet = jest
+      .fn()
+      .mockResolvedValueOnce({ accounts: [connectedAccount] })
+      .mockResolvedValueOnce({ accounts: [] });
+    const service = new ServiceAccountSelector({
+      backgroundApi: {
+        serviceAccount: {
+          getWallet: jest.fn(async () => ({ id: WALLET_TYPE_EXTERNAL })),
+          getSingletonAccountsOfWallet,
+        },
+        serviceNetwork: {
+          getNetworkSafe: jest.fn(async () => ({ name: 'TRON' })),
+        },
+      },
+    });
+    const readSections = () =>
+      service.getAccountSelectorAccountsListSectionData({
+        focusedWallet: WALLET_TYPE_EXTERNAL,
+        linkedNetworkId: getNetworkIdsMap().trx,
+        deriveType: 'default',
+      });
+    const formatMessage = jest
+      .spyOn(appLocale.intl, 'formatMessage')
+      .mockImplementation(({ id }) => String(id));
+    try {
+      expect((await readSections())[0]).toMatchObject({
+        data: [],
+        emptyText: ETranslations.no_network_account__msg,
+      });
+      expect(formatMessage).toHaveBeenCalledWith(
+        { id: ETranslations.no_network_account__msg },
+        { network: 'TRON' },
+      );
+      expect((await readSections())[0]).toMatchObject({
+        data: [],
+        emptyText: ETranslations.no_external_wallet_message,
+      });
+    } finally {
+      formatMessage.mockRestore();
+    }
+  });
+
+  it('reports an intentionally removed wallet separately from a failed read', async () => {
+    const { service, selectedAccount } = buildAllNetworksService({
+      accounts: [],
+      removed: true,
+    });
+    const result = await service.buildActiveAccountInfoFromSelectedAccount({
+      selectedAccount,
+    });
+    expect(result.isTempWalletRemoved).toBe(true);
+    expect(result.activeAccount.indexedAccount).toBeUndefined();
+    expect(result.activeAccount.wallet).toBeUndefined();
+  });
+
   it('does not expose an all-networks mock account when the indexed account has no chain addresses', async () => {
     const {
       service,

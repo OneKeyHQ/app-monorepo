@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 
-import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
+import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
 
 export function useTabIsRefreshingFocused() {
-  const { isFocused } = useAppPagerPage();
+  const { isFocused } = useContext(AppPagerPageContext);
   const [isHeaderRefreshing, setIsHeaderRefreshing] = useState(false);
   const [isFooterRefreshing, setIsFooterRefreshing] = useState(false);
   return {

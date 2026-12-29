@@ -10,7 +10,6 @@ import {
 } from '@onekeyhq/components';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 
@@ -95,7 +94,6 @@ const BasicTokenListItem: FC<ITokenListItemProps> = ({
     void preloadMarketDetailV2Page({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: Boolean(resolveMarketStockId(item)),
       layout: preloadLayout,
     });
     prewarmMarketTokenImages(item);
@@ -220,10 +218,10 @@ const BasicTokenListItem: FC<ITokenListItemProps> = ({
       ) : (
         <>
           {widePriceColumn}
+          {bannerColumnMode === 'three' ? volumeColumn : null}
           <XStack flex={1} jc="flex-end" minWidth={0}>
             <PriceChangeBadge change={priceChange} />
           </XStack>
-          {bannerColumnMode === 'three' ? volumeColumn : null}
         </>
       )}
     </XStack>

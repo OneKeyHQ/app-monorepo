@@ -84,3 +84,5 @@ export function downsampleStockSparkline(
     (_, index) => values[Math.round(index * step)],
   );
 }
+
+export { isMarketStockAlwaysOpen } from '@onekeyhq/kit/src/utils/marketStockTradingHours';

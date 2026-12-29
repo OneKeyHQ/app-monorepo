@@ -14,8 +14,6 @@ import { createLazySdkLoader } from '@onekeyhq/shared/src/utils/lazySdkLoader';
 
 import {
   CHART_HEIGHT,
-  INTEREST_RATE_CHART_COLORS,
-  InterestRateModelHeader,
   InterestRateModelLegend,
   InterestRateModelTooltip,
   calculatePopoverPosition,
@@ -24,6 +22,7 @@ import {
   normalizeApyToPercent,
   normalizeUtilization,
   parseUtilizationRatio,
+  useInterestRateChartColors,
   useInterestRateModelLabels,
 } from './InterestRateModelChartShared';
 
@@ -60,6 +59,8 @@ export function InterestRateModelChart({
   const supplySeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
   const borrowSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
   const theme = useTheme();
+  const { supply: supplyColors, borrow: borrowColors } =
+    useInterestRateChartColors();
 
   const [hoverData, setHoverData] = useState<IHoverData | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(0);
@@ -136,23 +137,13 @@ export function InterestRateModelChart({
   );
 
   const supplyTheme = useMemo(
-    () =>
-      createTheme(
-        INTEREST_RATE_CHART_COLORS.supply.line,
-        INTEREST_RATE_CHART_COLORS.supply.top,
-        INTEREST_RATE_CHART_COLORS.supply.bottom,
-      ),
-    [createTheme],
+    () => createTheme(supplyColors.line, supplyColors.top, supplyColors.bottom),
+    [createTheme, supplyColors],
   );
 
   const borrowTheme = useMemo(
-    () =>
-      createTheme(
-        INTEREST_RATE_CHART_COLORS.borrow.line,
-        INTEREST_RATE_CHART_COLORS.borrow.top,
-        INTEREST_RATE_CHART_COLORS.borrow.bottom,
-      ),
-    [createTheme],
+    () => createTheme(borrowColors.line, borrowColors.top, borrowColors.bottom),
+    [createTheme, borrowColors],
   );
 
   // Convert curve data to LightweightChart format
@@ -336,15 +327,9 @@ export function InterestRateModelChart({
     handleCrosshairMove,
   ]);
 
-  const utilizationPercentage =
-    normalizedUtilizationRatio !== null
-      ? `${(normalizedUtilizationRatio * 100).toFixed(2)}%`
-      : '0.00%';
-
   if (isLoading) {
     return (
       <YStack gap="$6">
-        <Skeleton width={180} height={24} borderRadius="$2" />
         <XStack gap="$3" ai="center">
           <Skeleton width={80} height={16} borderRadius="$2" />
           <Skeleton width={80} height={16} borderRadius="$2" />
@@ -363,11 +348,6 @@ export function InterestRateModelChart({
 
   return (
     <YStack gap="$6">
-      <InterestRateModelHeader
-        utilizationPercentage={utilizationPercentage}
-        utilizationRatioLabel={utilizationRatioLabel}
-      />
-
       <InterestRateModelLegend
         borrowApyLabel={borrowApyLabel}
         supplyApyLabel={supplyApyLabel}

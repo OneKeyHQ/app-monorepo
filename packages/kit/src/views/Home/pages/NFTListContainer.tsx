@@ -46,9 +46,11 @@ function NFTListContainer() {
     useTabIsRefreshingFocused();
   const { updateAllNetworksState } = useAccountOverviewActions().current;
   const { updateSearchKey } = useNFTListActions().current;
+  // Loading until the local read or the fetch answers: the empty state is
+  // only for a list known to be empty, not one not read yet.
   const [nftListState, setNftListState] = useState({
     initialized: false,
-    isRefreshing: false,
+    isRefreshing: true,
   });
   const [nftList, setNftList] = useState<IAccountNFT[]>([]);
 

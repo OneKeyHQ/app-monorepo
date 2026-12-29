@@ -119,6 +119,7 @@ import {
   EDecodedTxDirection,
 } from '@onekeyhq/shared/types/tx';
 
+import { isWalletSecretSearchInput } from '../../utils/walletSecretSearchUtils';
 import { ESignedTxBroadcastStatus } from '../types';
 
 import { VaultContext } from './VaultContext';
@@ -146,6 +147,7 @@ import type {
   IGetPrivateKeyFromImportedResult,
   INativeAmountInfo,
   IPreActionsBeforeSendingParams,
+  ISendConfirmationPreparation,
   ISignTransactionParams,
   ITransferInfo,
   ITransferPayload,
@@ -332,6 +334,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
 
     result.isValid = Boolean(isValid);
 
+    if (privateKeyResult?.isValid) {
+      const { accountDeriveInfo, accountDeriveMode } =
+        await this.getVaultSettings();
+      if (accountDeriveMode === 'walletContract') {
+        result.deriveInfoItems = Object.values(accountDeriveInfo);
+      }
+    }
+
     return { result, inputDecoded: input };
   }
 
@@ -398,6 +408,9 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByApi(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    if (isWalletSecretSearchInput(params.keywords)) {
+      return { data: { data: [] } };
+    }
     const client = await this.backgroundApi.serviceToken.getClient(
       EServiceEndpointEnum.Wallet,
     );
@@ -427,6 +440,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByRpc(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    throw new NotImplemented();
+  }
+
+  // What the account holds of the token an approval sets an allowance for, read from the token's own contract on chain, in
+  // the units the allowance is written in. Chains without that read have none.
+  async getTokenApproveBalanceOnChain(params: {
+    encodedTx: IEncodedTx;
+  }): Promise<string | undefined> {
     throw new NotImplemented();
   }
 
@@ -509,12 +530,36 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     params: IUpdateUnsignedTxParams,
   ): Promise<IUnsignedTxPro>;
 
+  async prepareSendConfirmation(
+    unsignedTxs: IUnsignedTxPro[],
+    _confirmPrerequisites: boolean,
+  ): Promise<ISendConfirmationPreparation> {
+    return {
+      unsignedTxs,
+    };
+  }
+
+  async getSendPrerequisiteProgress(_txid: string): Promise<{
+    status?: EOnChainHistoryTxStatus;
+  }> {
+    return {};
+  }
+
   // Override in chain vaults that need to refresh transaction data (e.g. blockhash)
   // before signing each transaction in a batch send sequence.
   async refreshUnsignedTxBeforeBatchSign(
     unsignedTx: IUnsignedTxPro,
   ): Promise<IUnsignedTxPro> {
     return unsignedTx;
+  }
+
+  // Override in chain vaults whose signer signs a digest the transaction
+  // carries instead of one it derives from the fields: tells whether that
+  // digest covers the fields `buildDecodedTx` reads. A check that relies on
+  // the decode asks this first, as the two can differ in a transaction a
+  // remote service built.
+  async verifyUnsignedTxDigest(_unsignedTx: IUnsignedTxPro): Promise<boolean> {
+    return true;
   }
 
   // Override in chain vaults whose tx carries a short-lived field (e.g. the
@@ -607,6 +652,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       : ESignedTxBroadcastStatus.Unknown;
   }
 
+  // Max recipients per OneToMany bulk send tx for this account. The vault
+  // setting is the chain-wide limit; a vault lowers it for what the signer
+  // of this account can take.
+  async getBulkSendMaxTransfersPerTx(_params: {
+    isNativeToken: boolean;
+    isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { bulkSendMaxTransfersPerTx } = await this.getVaultSettings();
+    return bulkSendMaxTransfersPerTx;
+  }
+
   async buildBulkSendEncodedTxs(_params: {
     transfersInfo: ITransferInfo[];
   }): Promise<{
@@ -671,6 +727,10 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   /**
    * Extension point for vault implementations to perform preparatory actions
    * before sending transactions, such as resource rental for Tron.
+   * Return an explicit outcome if an external effect occurred or a previous
+   * attempt may already have sent the transaction. Otherwise a successful
+   * result without preSendTx means no durable external effect was observed.
+   * A thrown error may have an unknown outcome.
    */
   async preActionsBeforeSending(
     params: IPreActionsBeforeSendingParams,
@@ -681,6 +741,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           orderId?: string;
         };
         reviewQuoteExpiredBeforeSubmit?: boolean;
+        preActionsOutcome?: 'sideEffect' | 'unknown';
       }
     | undefined
   > {
@@ -982,7 +1043,14 @@ export abstract class VaultBase extends VaultBaseChainOnly {
 
         totalFeeFiatValue: onChainHistoryTx.gasFeeFiatValue,
 
+        ...(onChainHistoryTx.protocolFeeInNative !== undefined
+          ? { protocolFeeInNative: onChainHistoryTx.protocolFeeInNative }
+          : {}),
+
         nativeAmount: vaultSettings.isUtxo ? historyValue : undefined,
+        utxoNetAmount: vaultSettings.isUtxo
+          ? onChainHistoryTx.value
+          : undefined,
 
         extraInfo: await this.buildOnChainHistoryTxExtraInfo({
           onChainHistoryTx,
@@ -1123,7 +1191,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     tokens: Record<string, IOnChainHistoryTxToken>;
     nfts: Record<string, IOnChainHistoryTxNFT>;
   }) {
-    const { icon, symbol, name, isNFT, isNative, price } =
+    const { icon, symbol, name, isNFT, isNative, price, balanceMultiplier } =
       getOnChainHistoryTxAssetInfo({
         key: transfer.key,
         tokenAddress: transfer.token,
@@ -1135,7 +1203,12 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from: transfer.from,
       to: transfer.to,
       tokenIdOnNetwork: transfer.token,
-      amount: transfer.amount,
+      rawAmount: transfer.amount,
+      amount: tokenRebaseUtils.applyBalanceMultiplier({
+        amount: transfer.amount,
+        balanceMultiplier,
+      }),
+      balanceMultiplier: balanceMultiplier ?? '1',
       label: transfer.label,
       isOwn: transfer.isOwn,
       icon,
@@ -1188,6 +1261,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     from: string;
     to: string;
     transfers: IDecodedTxTransferInfo[];
+    directionAccountAddress?: string;
     data?: string;
     application?: {
       name: string;
@@ -1203,6 +1277,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from,
       to,
       transfers,
+      directionAccountAddress,
       data,
       application,
       isInternalSwap,
@@ -1215,6 +1290,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       this.getAccountAddress(),
       this.getNetwork(),
     ]);
+    const effectiveDirectionAddress = directionAccountAddress ?? accountAddress;
 
     let sendNativeTokenAmountBN = new BigNumber(0);
 
@@ -1236,7 +1312,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
         buildTxActionDirection({
           from: transfer.from,
           to: transfer.to,
-          accountAddress,
+          accountAddress: effectiveDirectionAddress,
         }) === EDecodedTxDirection.OUT
       ) {
         assetTransfer.sends.push(transfer);
@@ -1672,6 +1748,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   ): Promise<IFetchServerAccountDetailsResponse> {
     throw new NotImplemented();
   }
+
+  /**
+   * Optional non-persistent overlay hook called by `ServiceToken` AFTER public
+   * token data has been persisted to `simpleDb.localTokens`. Used by privacy
+   * chains (e.g. Starknet STRK20) so decrypted private balances only enter the
+   * session-scoped display response and never hit unencrypted disk caches.
+   */
+  overlaySessionTokenListResponse?(
+    response: IFetchServerTokenListResponse,
+    params: IFetchServerTokenListParams,
+  ): Promise<void>;
 
   async fetchTokenList(
     params: IFetchServerTokenListParams,

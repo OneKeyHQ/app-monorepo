@@ -1,8 +1,13 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IIntercomVisitor } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerClient';
+import type {
+  IIntercomHome,
+  IIntercomInbox,
+} from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 
 let mockUserId: string | null = null;
 let mockLocked = false;
+let mockLanguage = 'en';
 let mockPolicy: { validFromMs: number; lockAtMs: number } | undefined;
 jest.mock('./lockState', () => ({
   markIntercomLockReady: () => {},
@@ -50,7 +55,7 @@ jest.mock('./identity', () => ({
   },
   getIntercomCredentials: (user: string) => mockCredentials(user),
   getInstanceId: async () => 'test-install',
-  getIntercomLanguageOverride: async () => 'en',
+  getIntercomLanguageOverride: () => mockLanguage,
 }));
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage',
@@ -93,7 +98,9 @@ jest.mock(
     },
   }),
 );
+let mockInPanel = false;
 jest.mock('./supportUi', () => ({
+  opensSupportInPanel: () => mockInPanel,
   presentIntercomSupportUi: (route: unknown, options?: unknown) => {
     mockPresentOptions(options);
     return mockPresent(route);
@@ -131,6 +138,8 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockUserId = null;
   mockLocked = false;
+  mockLanguage = 'en';
+  mockInPanel = false;
   mockPolicy = undefined;
   mockVisitor = null;
   mockStorageEpoch = 0;
@@ -209,7 +218,10 @@ describe('support message notifications', () => {
     expect(mockPresent).toHaveBeenLastCalledWith(
       expect.objectContaining({ userId: 'A', conversationId: undefined }),
     );
-    expect(mockPresentOptions).toHaveBeenLastCalledWith({ hasUnread: true });
+    expect(mockPresentOptions).toHaveBeenLastCalledWith({
+      hasUnread: true,
+      inPanel: false,
+    });
   });
 
   it('shows an authenticated admin preview once per reply and opens the matching conversation', async () => {
@@ -356,6 +368,20 @@ it('opens the shared RN route without booting a remote SDK or sending a request'
   });
   expect(mockFetch).not.toHaveBeenCalled();
 });
+it.each([true, false])(
+  'opens in the form of the press (panel: %s) when the window has changed meanwhile',
+  async (inPanel) => {
+    mockInPanel = inPanel;
+    const opening = subject.showIntercom();
+    mockInPanel = !inPanel;
+    await opening;
+    expect(mockPresent).toHaveBeenCalledTimes(1);
+    expect(mockPresentOptions).toHaveBeenCalledWith({
+      hasUnread: false,
+      inPanel,
+    });
+  },
+);
 it('persists only the anonymous visitor and restores it on reload', async () => {
   await subject.createIntercomMessengerSession(null);
   expect(JSON.parse(mockVisitor || '{}')).toEqual({
@@ -453,6 +479,20 @@ it('aborts in-flight requests on lock and rejects late responses', async () => {
   await expect(pending).rejects.toThrow('Support session changed');
   expect(subject.getIntercomUnreadCount()).toBe(0);
 });
+it('lets a notification retry after support navigation becomes ready', async () => {
+  mockPresent.mockReturnValueOnce(false);
+  await expect(subject.openIntercomFromNotification('42')).rejects.toThrow(
+    'Support navigation is not ready',
+  );
+  expect(mockNotify).not.toHaveBeenCalled();
+
+  await expect(subject.openIntercomFromNotification('42')).resolves.toBe(true);
+  expect(mockPresent).toHaveBeenCalledTimes(2);
+  expect(mockPresent).toHaveBeenLastCalledWith(
+    expect.objectContaining({ conversationId: '42' }),
+  );
+});
+
 it('does not present while locked and reports a navigator that is not ready', async () => {
   await setLock(true);
   await subject.showIntercom();
@@ -576,6 +616,131 @@ it('revokes an in-memory visitor after the shared storage reference is reset', a
   expect(body.has('anonymous_session')).toBe(false);
 });
 
+it('keys an anonymous unread count by the visitor it belongs to', async () => {
+  const old = await subject.createIntercomMessengerSession(null);
+  expect(subject.getIntercomUnreadOwner()).toBe('visitor:test-visitor');
+  mockStorageEpoch += 1;
+  mockVisitor = null;
+  await expect(old.listConversations()).rejects.toThrow();
+  expect(subject.getIntercomUnreadOwner()).toBeUndefined();
+  mockFetch.mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          ...boot,
+          user: { id: 'test-user', anonymous_id: 'next-visitor' },
+          conversations: [],
+        }),
+        { status: 200 },
+      ),
+  );
+  await subject.createIntercomMessengerSession(null);
+  expect(subject.getIntercomUnreadOwner()).toBe('visitor:next-visitor');
+});
+
+function recordKnownCounts() {
+  const counts: [string | undefined, number][] = [];
+  subject.subscribeToIntercomUnreadCount(() => {
+    if (subject.isIntercomUnreadCountKnown())
+      counts.push([
+        subject.getIntercomUnreadOwner(),
+        subject.getIntercomUnreadCount(),
+      ]);
+  });
+  return counts;
+}
+
+it('publishes an anonymous boot count together with its visitor', async () => {
+  const counts = recordKnownCounts();
+  await subject.createIntercomMessengerSession(null);
+  expect(counts).toEqual([['visitor:test-visitor', 1]]);
+});
+
+it('drops the old count when an expired visitor is replaced without one', async () => {
+  jest.useFakeTimers();
+  const respond = (body: Record<string, unknown>) =>
+    new Response(JSON.stringify({ ...body, conversations: [] }), {
+      status: 200,
+    });
+  mockFetch.mockImplementation(async () =>
+    respond({ ...boot, session_expiry: Math.floor(Date.now() / 1000) + 600 }),
+  );
+  const session = await subject.createIntercomMessengerSession(null);
+  await jest.advanceTimersByTimeAsync(11 * 60_000);
+  const counts = recordKnownCounts();
+  mockFetch.mockImplementation(async (url) => {
+    if (url.endsWith('/ping')) {
+      const { unread_conversation_ids: _unread, ...next } = boot;
+      return respond({
+        ...next,
+        user: { id: 'test-user', anonymous_id: 'next-visitor' },
+      });
+    }
+    return respond({ unread_conversation_ids: ['7', '8'] });
+  });
+  // Booting another visitor retires the client, so the old count goes with it.
+  await expect(session.refreshUnread()).rejects.toThrow(
+    'Support session changed',
+  );
+  // The next session counts for the visitor saved above.
+  const next = await subject.createIntercomMessengerSession(null);
+  await next.refreshUnread();
+  expect(counts).toEqual([['visitor:next-visitor', 2]]);
+});
+
+it('ignores unread results sent for a visitor that has since been replaced', async () => {
+  jest.useFakeTimers();
+  const respond = (body: Record<string, unknown>) =>
+    new Response(JSON.stringify({ ...body, conversations: [] }), {
+      status: 200,
+    });
+  // Close enough to expiry that the next request boots a replacement.
+  mockFetch.mockImplementation(async () =>
+    respond({ ...boot, session_expiry: Math.floor(Date.now() / 1000) + 61 }),
+  );
+  const session = await subject.createIntercomMessengerSession(null);
+  const held: Array<(response: Response) => void> = [];
+  const hold = () =>
+    new Promise<Response>((resolve) => {
+      held.push(resolve);
+    });
+  mockFetch.mockImplementation(hold);
+  const duringBoot = session.refreshUnread();
+  const afterBoot = session.refreshUnread();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(held).toHaveLength(2);
+  await jest.advanceTimersByTimeAsync(2000);
+  const counts = recordKnownCounts();
+  mockFetch.mockImplementation(async (url) => {
+    if (url.endsWith('/ping')) return hold();
+    return respond({ unread_conversation_ids: [] });
+  });
+  const replacement = session.refreshUnread();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(held).toHaveLength(3);
+  // The old visitor's reply lands while the replacement is booting.
+  held[0](respond({ unread_conversation_ids: ['7', '8'] }));
+  await duringBoot;
+  const { unread_conversation_ids: _unread, ...next } = boot;
+  const nextPing = {
+    ...next,
+    user: { id: 'test-user', anonymous_id: 'next-visitor' },
+  };
+  held[2](respond(nextPing));
+  // Booting another visitor retires the client.
+  await expect(replacement).rejects.toThrow('Support session changed');
+  // And another lands after the replacement is saved.
+  held[1](respond({ unread_conversation_ids: ['7', '8'] }));
+  await expect(afterBoot).rejects.toThrow('Support session changed');
+  // The next session counts for the visitor saved above.
+  mockFetch.mockImplementation(async (url) =>
+    respond(url.endsWith('/ping') ? nextPing : { unread_conversation_ids: [] }),
+  );
+  const nextSession = await subject.createIntercomMessengerSession(null);
+  await nextSession.refreshUnread();
+  expect(counts).toEqual([['visitor:next-visitor', 0]]);
+});
+
 it('binds a new anonymous client only after the previous identity storage removal completes', async () => {
   mockUserId = 'A';
   await subject.createIntercomMessengerSession('A');
@@ -667,8 +832,278 @@ it('allows an explicit support open before passive polling starts', async () => 
   expect(mockPresent).toHaveBeenCalledWith(
     expect.objectContaining({ userId: 'A' }),
   );
-  expect(mockPresentOptions).toHaveBeenLastCalledWith({ hasUnread: false });
+  expect(mockPresentOptions).toHaveBeenLastCalledWith({
+    hasUnread: false,
+    inPanel: false,
+  });
   await subject.createIntercomMessengerSession('A');
   expect(mockCredentials).toHaveBeenCalledTimes(1);
   expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
+describe('cached support answers', () => {
+  const home: IIntercomHome = {
+    homeLabel: 'Home',
+    messagesLabel: 'Messages',
+    newConversationLabel: 'Contact us',
+    recentConversationLimit: 2,
+    articles: [],
+    links: [],
+  };
+
+  it('reuses only the live session of the same unlocked identity', async () => {
+    expect(subject.peekIntercomMessengerSession(null)).toBeUndefined();
+    const session = await subject.createIntercomMessengerSession(null);
+    expect(subject.peekIntercomMessengerSession(null)).toBe(session);
+    expect(subject.peekIntercomMessengerSession('A')).toBeUndefined();
+    await setLock(true);
+    expect(subject.peekIntercomMessengerSession(null)).toBeUndefined();
+  });
+
+  it('drops the answers of a session retired by a lock, including late ones', async () => {
+    const session = await subject.createIntercomMessengerSession(null);
+    subject.getIntercomResponseCache(session, 'home')?.save(home);
+    expect(subject.getIntercomResponseCache(session, 'home')?.read()).toBe(
+      home,
+    );
+    expect(
+      subject.getIntercomResponseCache(session, 'inbox')?.read(),
+    ).toBeUndefined();
+    await setLock(true);
+    expect(
+      subject.getIntercomResponseCache(session, 'home')?.read(),
+    ).toBeUndefined();
+    await setLock(false);
+    const next = await subject.createIntercomMessengerSession(null);
+    expect(next).not.toBe(session);
+    subject.getIntercomResponseCache(session, 'home')?.save(home);
+    expect(
+      subject.getIntercomResponseCache(next, 'home')?.read(),
+    ).toBeUndefined();
+  });
+
+  it('drops cached answers when the account changes', async () => {
+    const session = await subject.createIntercomMessengerSession(null);
+    const cache = subject.getIntercomResponseCache(session, 'home');
+    cache?.save(home);
+    mockUserId = 'A';
+    await subject.initIntercom();
+    expect(cache?.read()).toBeUndefined();
+    expect(subject.peekIntercomMessengerSession(null)).toBeUndefined();
+    const next = await subject.createIntercomMessengerSession('A');
+    expect(subject.peekIntercomMessengerSession('A')).toBe(next);
+    expect(
+      subject.getIntercomResponseCache(next, 'home')?.read(),
+    ).toBeUndefined();
+  });
+
+  it.each([null, 'A'])(
+    'renews the session of %s in a new language without losing it or its unread replies',
+    async (userId) => {
+      mockUserId = userId;
+      const unread: number[] = [];
+      const retired = jest.fn();
+      const stops = [
+        subject.subscribeToIntercomUnreadCount(() =>
+          unread.push(subject.getIntercomUnreadCount()),
+        ),
+        subject.subscribeToIntercomSessionGeneration(retired),
+      ];
+      const session = await subject.createIntercomMessengerSession(userId);
+      const cached = (value: typeof session) =>
+        subject.getIntercomResponseCache(value, 'home');
+      cached(session)?.save(home);
+      const owner = subject.getIntercomUnreadOwner();
+      const visitor = mockVisitor;
+      mockRemove.mockClear();
+      retired.mockClear();
+      unread.length = 0;
+
+      mockLanguage = 'zh-CN';
+      // Nothing of the old language is offered, not even before the renewal.
+      expect(subject.peekIntercomMessengerSession(userId)).toBeUndefined();
+      expect(cached(session)?.read()).toBeUndefined();
+      const next = await subject.createIntercomMessengerSession(userId);
+      expect(next).not.toBe(session);
+      expect(subject.peekIntercomMessengerSession(userId)).toBe(next);
+      // An answer the old session was still waiting for is not kept either.
+      cached(session)?.save(home);
+      expect(cached(next)?.read()).toBeUndefined();
+      const chinese = { ...home, homeLabel: '主页' };
+      cached(next)?.save(chinese);
+      expect(cached(next)?.read()).toBe(chinese);
+
+      mockLanguage = 'en';
+      const back = await subject.createIntercomMessengerSession(userId);
+      expect(cached(back)?.read()).toBeUndefined();
+
+      expect(mockRemove).not.toHaveBeenCalled();
+      expect(mockVisitor).toBe(visitor);
+      expect(subject.getIntercomUnreadOwner()).toBe(owner);
+      expect(retired).not.toHaveBeenCalled();
+      expect(unread.every((count) => count === 1)).toBe(true);
+      expect(subject.getIntercomUnreadCount()).toBe(1);
+      stops.forEach((stop) => stop());
+    },
+  );
+
+  it('keeps cached answers and boots once while the language stays', async () => {
+    const session = await subject.createIntercomMessengerSession(null);
+    subject.getIntercomResponseCache(session, 'home')?.save(home);
+    expect(await subject.createIntercomMessengerSession(null)).toBe(session);
+    expect(subject.getIntercomResponseCache(session, 'home')?.read()).toBe(
+      home,
+    );
+    expect(
+      mockFetch.mock.calls.filter(([url]) => url.endsWith('/ping')),
+    ).toHaveLength(1);
+  });
+
+  it('retires the client when boot replaces an expired visitor, before a pending reply is posted', async () => {
+    const inbox: IIntercomInbox = { conversations: [], hasMore: false };
+    const start = Date.now();
+    const expiry = Math.floor(start / 1000) + 3600;
+    mockFetch.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ...boot, session_expiry: expiry })),
+    );
+    const session = await subject.createIntercomMessengerSession(null);
+    subject.getIntercomResponseCache(session, 'inbox')?.save(inbox);
+    expect(subject.peekIntercomMessengerSession(null)).toBe(session);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(expiry * 1000 + 1);
+    try {
+      expect(subject.peekIntercomMessengerSession(null)).toBeUndefined();
+      expect(
+        subject.getIntercomResponseCache(session, 'inbox')?.read(),
+      ).toBeUndefined();
+      const generation = subject.getIntercomSessionGeneration();
+      const retired = jest.fn();
+      const unsubscribe = subject.subscribeToIntercomSessionGeneration(retired);
+      let releaseInbox!: (response: Response) => void;
+      mockFetch.mockClear();
+      mockFetch.mockImplementation(async (url) =>
+        url.endsWith('/conversations')
+          ? new Promise<Response>((done) => {
+              releaseInbox = done;
+            })
+          : new Response(
+              JSON.stringify({
+                ...boot,
+                user: { id: 'next-user', anonymous_id: 'next-visitor' },
+                anonymous_session: 'next-session',
+                session_expiry: expiry + 3600,
+              }),
+            ),
+      );
+      // A reply composed for the expired visitor boots another one, which
+      // retires the client before the reply could be posted as the new visitor.
+      await expect(
+        session.reply('42', {
+          clientId: 'reply-1',
+          blocks: [{ type: 'paragraph', text: 'Hello support' }],
+        }),
+      ).rejects.toThrow('Support session changed');
+      expect(
+        mockFetch.mock.calls.map(([url]) => url.split('/messenger/web/')[1]),
+      ).toEqual(['ping']);
+      expect(subject.getIntercomSessionGeneration()).toBe(generation + 1);
+      expect(retired).toHaveBeenCalledTimes(1);
+      expect(subject.peekIntercomMessengerSession(null)).toBeUndefined();
+      // The next session boots the saved visitor on a new client.
+      const next = await subject.createIntercomMessengerSession(null);
+      expect(next).not.toBe(session);
+      const ping = new URLSearchParams(
+        String(mockFetch.mock.calls.at(-1)?.[1]?.body),
+      );
+      expect(JSON.parse(ping.get('user_data') ?? '{}')).toMatchObject({
+        anonymous_id: 'next-visitor',
+      });
+      const pending = next.listConversations();
+      await new Promise<void>((done) => setImmediate(done));
+      expect(subject.peekIntercomMessengerSession(null)).toBe(next);
+      expect(
+        subject.getIntercomResponseCache(next, 'inbox')?.read(),
+      ).toBeUndefined();
+      expect(
+        subject.getIntercomResponseCache(session, 'inbox')?.read(),
+      ).toBeUndefined();
+      releaseInbox(new Response(JSON.stringify({ conversations: [] })));
+      await pending;
+      expect(retired).toHaveBeenCalledTimes(1);
+      unsubscribe();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('retires support screens and answers when the shared visitor is revoked', async () => {
+    const session = await subject.createIntercomMessengerSession(null);
+    subject.getIntercomResponseCache(session, 'home')?.save(home);
+    const retired = jest.fn();
+    const unsubscribe = subject.subscribeToIntercomSessionGeneration(retired);
+    mockStorageEpoch += 1;
+    await expect(subject.createIntercomMessengerSession(null)).rejects.toThrow(
+      'Support visitor installation changed',
+    );
+    expect(retired).toHaveBeenCalledTimes(1);
+    expect(subject.peekIntercomMessengerSession(null)).toBeUndefined();
+    expect(
+      subject.getIntercomResponseCache(session, 'home')?.read(),
+    ).toBeUndefined();
+    unsubscribe();
+  });
+
+  it('retires a session once, not on every later invalidation', async () => {
+    await subject.createIntercomMessengerSession(null);
+    const retired = jest.fn();
+    const unsubscribe = subject.subscribeToIntercomSessionGeneration(retired);
+    await setLock(true);
+    await setLock(true);
+    expect(retired).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+});
+
+it('keeps the unread badge in the same poll when another window replaced the visitor', async () => {
+  jest.useFakeTimers();
+  await subject.createIntercomMessengerSession(null);
+  await subject.startIntercomBackgroundPolling();
+  subject.setIntercomInAppMessageVisibility(true);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(subject.getIntercomUnreadCount()).toBe(1);
+  // Another window saved a replacement visitor; the next boot here finds it.
+  mockVisitor = JSON.stringify({
+    anonymousId: 'next-visitor',
+    anonymousSession: 'next-session',
+    expiresAt: 9_999_999_999_000,
+  } satisfies IIntercomVisitor);
+  mockFetch.mockImplementation(
+    async (url) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith('/ping')
+            ? {
+                ...boot,
+                user: { id: 'next-user', anonymous_id: 'next-visitor' },
+                anonymous_session: 'next-session',
+              }
+            : { unread_conversation_ids: ['42'] },
+        ),
+      ),
+  );
+  const generation = subject.getIntercomSessionGeneration();
+  mockFetch.mockClear();
+  // The poll after five minutes boots again and meets the replacement.
+  await jest.advanceTimersByTimeAsync(5 * 60_000 + 1000);
+  expect(subject.getIntercomSessionGeneration()).toBe(generation + 1);
+  expect(subject.getIntercomUnreadCount()).toBe(1);
+  const unread = mockFetch.mock.calls.filter(([url]) =>
+    url.endsWith('/conversations/unread'),
+  );
+  expect(
+    JSON.parse(
+      new URLSearchParams(String(unread.at(-1)?.[1]?.body)).get('user_data') ||
+        '{}',
+    ),
+  ).toMatchObject({ anonymous_id: 'next-visitor' });
 });

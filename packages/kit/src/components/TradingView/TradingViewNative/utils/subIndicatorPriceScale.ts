@@ -77,10 +77,12 @@ export function getTradingViewNativeScaledSubIndicatorAxisLabel(
 export function getTradingViewNativeSubIndicatorPriceAxisLayouts({
   height,
   panes,
+  timeAxisAboveIndicators,
   timeAxisHeight,
 }: {
   height: number;
   panes: readonly ITradingViewNativeSubIndicatorRenderPane[];
+  timeAxisAboveIndicators?: boolean;
   timeAxisHeight: number;
 }) {
   'worklet';
@@ -89,6 +91,7 @@ export function getTradingViewNativeSubIndicatorPriceAxisLayouts({
     height,
     paneCount: panes.length,
     panes,
+    timeAxisAboveIndicators,
     timeAxisHeight,
   });
   return getTradingViewNativeSubIndicatorPaneLayouts({

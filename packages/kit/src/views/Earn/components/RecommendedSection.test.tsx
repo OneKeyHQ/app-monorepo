@@ -2,8 +2,9 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IRecommendAsset } from '@onekeyhq/shared/types/staking';
 
 import { RecommendedSection } from './RecommendedSection';
@@ -114,17 +115,30 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { staking: { page: { selectAsset: jest.fn() } } },
 }));
 
+let mockIsEarnDesktopDesign = false;
+// The components stub has no layout hook: the design comes from here
+jest.mock('../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../hooks/useEarnLayout')>(
+    '../hooks/useEarnLayout',
+  ),
+  useIsEarnDesktopDesign: () => mockIsEarnDesktopDesign,
+}));
+
 jest.mock('../../../components/ListItem', () => {
   const MockListItem = ({
     children,
     renderAvatar,
     testID,
+    onPress,
   }: {
     children?: ReactNode;
     renderAvatar?: ReactNode;
     testID?: string;
+    onPress?: () => void;
   }) => (
-    <div data-testid={testID}>
+    // The stub forwards the row's press as the real ListItem does.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+    <div data-testid={testID} onClick={onPress}>
       {renderAvatar}
       {children}
     </div>
@@ -156,6 +170,8 @@ jest.mock('../../../hooks/useAppNavigation', () => ({
 jest.mock('./AprText', () => ({
   AprText: () => null,
 }));
+
+const selectAssetSpy = jest.spyOn(defaultLogger.staking.page, 'selectAsset');
 
 function buildToken(overrides: Partial<IRecommendAsset>): IRecommendAsset {
   return {
@@ -241,4 +257,29 @@ describe('RecommendedSection mobile list row on native', () => {
       expect(badge.getAttribute('data-flex-shrink')).toBe('1');
     });
   });
+});
+
+describe('RecommendedSection asset analytics', () => {
+  afterEach(() => {
+    mockIsEarnDesktopDesign = false;
+    selectAssetSpy.mockClear();
+  });
+
+  it.each([
+    [false, 'P'],
+    [true, 'D'],
+  ] as const)(
+    'names the design a pick happened in (desktop design %s)',
+    (isDesktopDesign, layout) => {
+      mockIsEarnDesktopDesign = isDesktopDesign;
+      render(
+        <RecommendedSection withHeader={false} tokens={[buildToken({})]} />,
+      );
+      fireEvent.click(screen.getByTestId('earn-recommended-USDC'));
+      expect(selectAssetSpy).toHaveBeenCalledWith({
+        tokenSymbol: 'USDC',
+        layout,
+      });
+    },
+  );
 });

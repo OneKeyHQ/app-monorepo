@@ -4,6 +4,7 @@ export const DeviceManagementTestIDs = {
   deviceStatusConnected: 'device-mgmt-device-status-connected',
   deviceStatusDisconnected: 'device-mgmt-device-status-disconnected',
   addNewDeviceBtn: 'device-mgmt-add-new-device-btn',
+  addDeviceHeaderBtn: 'device-mgmt-add-device-header-btn',
 
   // --- Device Details ---
   detailsContent: 'device-mgmt-details-content',
@@ -11,6 +12,7 @@ export const DeviceManagementTestIDs = {
   // --- Support Section ---
   aboutDeviceItem: 'device-mgmt-about-device-item',
   authRequestItem: 'device-mgmt-auth-request-item',
+  aboutWarrantyVerifyLink: 'device-mgmt-about-warranty-verify-link',
   checkForUpdatesItem: 'device-mgmt-check-for-updates-item',
   troubleshootingItem: 'device-mgmt-troubleshooting-item',
   firmwareUpdateLink: 'device-mgmt-firmware-update-link',

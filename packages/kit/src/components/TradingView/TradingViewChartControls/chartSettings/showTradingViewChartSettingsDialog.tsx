@@ -11,13 +11,17 @@ import type { ITradingViewSettingsDialogRef } from './TradingViewSettingsDialog'
 const TRADING_VIEW_WEBVIEW_HIDDEN_OPTION_IDS = [
   'previousClose',
   'navigationButtons',
+  'vibration',
 ] as const satisfies NonNullable<
   ITradingViewChartSettingsProps['hiddenOptionIds']
 >;
 
 export function showTradingViewChartSettingsDialog({
+  hostDocument,
   renderContent,
 }: {
+  /** The chart's document when that is not the app's own. */
+  hostDocument?: Document;
   renderContent?: (
     closeDialog: () => void,
     dialogRef: ITradingViewSettingsDialogRef,
@@ -33,6 +37,7 @@ export function showTradingViewChartSettingsDialog({
   };
 
   const dialogInstance = Dialog.show({
+    hostDocument,
     dialogContainer: ({ ref }) =>
       renderContent ? (
         <>{renderContent(closeDialog, ref)}</>

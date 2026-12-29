@@ -375,6 +375,7 @@ function SingleLineReceiverInput() {
               await backgroundApiProxy.serviceAddressBook.findItem({
                 networkId: isEvmNetwork ? undefined : selectedNetworkId,
                 address: trimmedAddress,
+                strictAddressMatch: true,
               });
             isAllowed = !!addressBookItem;
           } catch {

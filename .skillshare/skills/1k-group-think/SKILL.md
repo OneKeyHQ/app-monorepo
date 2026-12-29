@@ -1,6 +1,6 @@
 ---
 name: 1k-group-think
-description: Spawns a team of 3 AI agents with different analytical perspectives to collaboratively analyze a problem, propose solutions, and debate trade-offs. Use when facing bugs, design decisions, architecture choices, or any task that benefits from multiple viewpoints. Agents discuss with each other, then present a comparison table for the user to decide. Triggers on "group think", "multi-agent", "team analysis", "3 agents", "collaborative analysis", "debate solutions".
+description: Spawn 3 agents with distinct viewpoints to analyze bugs, designs, or architecture and compare trade-offs.
 ---
 
 # Multi-Agent Collaborative Analysis

@@ -223,6 +223,12 @@ function NativeAggregateRowMirror({
         horizontalPadding: 12,
         verticalPadding: 8,
         leadingGap: 12,
+        // Native stacks these accessories by default, and the two-line
+        // balance already fills the row height, so the spinner landed on
+        // the fiat line (OK-68429).
+        ...(showSpinner
+          ? { trailingDirection: 'horizontal' as const }
+          : undefined),
         image: { width: 40, height: 40, shape: 'circle' },
         title: { token: '$bodyLg', fontWeight: 'medium' },
         subtitle: { token: '$bodyMd', color: theme.secondaryText },

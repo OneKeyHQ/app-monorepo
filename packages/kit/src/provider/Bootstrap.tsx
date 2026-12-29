@@ -2,7 +2,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
 
-import { CommonActions, StackActions } from '@react-navigation/native';
 import { debounce, isEqual, noop } from 'lodash';
 import pRetry from 'p-retry';
 import { useIntl } from 'react-intl';
@@ -12,19 +11,20 @@ import {
   Image,
   SizableText,
   YStack,
-  getDialogInstances,
   getFormInstances,
+  isAnyDialogOpen,
   rootNavigationRef,
   useShortcuts,
-  useSplitSubView,
   willTabFocusTransition,
 } from '@onekeyhq/components';
+import { getLastBrowserRoute } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/lastBrowserRoute';
 import { ipcMessageKeys } from '@onekeyhq/desktop/app/config';
 import {
   initIntercom,
   startIntercomBackgroundPolling,
 } from '@onekeyhq/kit/src/views/Intercom/client';
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
+import { appUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/appUpdate';
 import {
   getDevSettingsNetworkThrottleEnabled,
   useDevSettingsPersistAtom,
@@ -32,11 +32,9 @@ import {
 import { useOnboardingConnectWalletLoadingAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/onboarding';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { usePrimePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
-import {
-  EAppUpdateStatus,
-  EUpdateFileType,
-  getUpdateFileType,
-} from '@onekeyhq/shared/src/appUpdate';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import { Machine as StartupPolicy } from '@onekeyhq/shared/src/appUpdate/formal/generated/StartupPolicySync';
+import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate/type';
 import {
   PERPS_CONFIG_FETCH_MAX_RETRIES,
   PERPS_CONFIG_FETCH_RETRY_INTERVAL_MS,
@@ -58,7 +56,6 @@ import {
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
 import nativeNetworkThrottle from '@onekeyhq/shared/src/modules/NetworkThrottle';
-import { electronUpdateListeners } from '@onekeyhq/shared/src/modules3rdParty/auto-update/electronUpdateListeners';
 import performance from '@onekeyhq/shared/src/performance';
 import {
   createDistinctChangeCounter,
@@ -77,7 +74,6 @@ import {
   EOnboardingV2Routes,
   ETabDeveloperRoutes,
   ETabEarnRoutes,
-  ETabMarketRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -95,9 +91,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../components/AccountSelector/AccountSelectorProvider';
-import { AppUpdateForeground } from '../components/AppUpdate';
 import { useDesktopUpdateMenu } from '../components/AppUpdate/useDesktopUpdateMenu';
-import { SplitViewPrompt } from '../components/SplitViewPrompt';
 import useAppNavigation from '../hooks/useAppNavigation';
 import { useHandleAppStateActive } from '../hooks/useHandleAppStateActive';
 import { useOnLock } from '../hooks/useOnLock';
@@ -143,10 +137,28 @@ const LazyExtPrimeSubscriptionHandoffOnMount =
       })
     : null;
 
-const useDesktopEvents = platformEnv.isDesktop
+// The Perps tab the sidebar shows for the current config, read when the
+// shortcut acts; undefined when Perps is disabled. Same rule as
+// usePerpTabConfig and the Perps app link.
+async function getPerpTabRoute() {
+  // Loaded on demand: a static import would move the Perps atoms into
+  // Bootstrap's startup path on every platform.
+  const { perpsCommonConfigPersistAtom } =
+    await import('@onekeyhq/kit-bg/src/states/jotai/atoms/perps');
+  const { perpConfigCommon, perpConfigLoaded } =
+    await perpsCommonConfigPersistAtom.get();
+  // Same rule as usePerpTabConfig: the sidebar shows the web Perps tab only
+  // when Perps is enabled and set to web. Otherwise keep the original target.
+  const isPerpDisabled =
+    (perpConfigLoaded ?? false) && perpConfigCommon?.disablePerp;
+  return !isPerpDisabled && perpConfigCommon?.usePerpWeb
+    ? ETabRoutes.WebviewPerpTrade
+    : ETabRoutes.Perp;
+}
+
+export const useDesktopEvents = platformEnv.isDesktop
   ? () => {
       const formInstances = getFormInstances();
-      const dialogInstances = getDialogInstances();
       const intl = useIntl();
       const navigation = useAppNavigation();
       const onLock = useOnLockCallback();
@@ -241,7 +253,7 @@ const useDesktopEvents = platformEnv.isDesktop
 
           const allModalRoutes = getAllModalRoutes();
 
-          if (!allModalRoutes || dialogInstances.length !== 0) {
+          if (!allModalRoutes || isAnyDialogOpen()) {
             return;
           }
 
@@ -277,7 +289,7 @@ const useDesktopEvents = platformEnv.isDesktop
             navigateAction?.();
           }, 100);
         },
-        [intl, formInstances, dialogInstances],
+        [intl, formInstances],
       );
 
       useEffect(() => {
@@ -343,8 +355,16 @@ const useDesktopEvents = platformEnv.isDesktop
           }
           case EShortcutEvents.TabPerps:
             ensureModalClosedAndNavigate(() => {
-              setPerpPageEnterSource(EPerpPageEnterSource.Shortcut);
-              navigation.switchTab(ETabRoutes.Perp);
+              // Resolved after the modals closed: the Perps tab the sidebar
+              // shows for the current config.
+              void getPerpTabRoute().then((perpTabRoute) => {
+                // Only an actual entry may record the source, or a later
+                // visit would consume it.
+                if (willTabFocusTransition(perpTabRoute)) {
+                  setPerpPageEnterSource(EPerpPageEnterSource.Shortcut);
+                }
+                navigation.switchTab(perpTabRoute);
+              });
             });
             break;
           case EShortcutEvents.TabReferAFriend:
@@ -359,7 +379,8 @@ const useDesktopEvents = platformEnv.isDesktop
             break;
           case EShortcutEvents.TabBrowser:
             ensureModalClosedAndNavigate(() => {
-              navigation.switchTab(ETabRoutes.Discovery);
+              // Back to the browser page the sidebar icon would restore.
+              navigation.switchTab(getLastBrowserRoute());
             });
             break;
           case EShortcutEvents.TabDeveloper:
@@ -373,6 +394,9 @@ const useDesktopEvents = platformEnv.isDesktop
             });
             break;
           case EShortcutEvents.NewTab2:
+            if (isAnyDialogOpen()) {
+              break;
+            }
             if (platformEnv.isDesktop) {
               navigation.switchTab(ETabRoutes.MultiTabBrowser);
               void timerUtils.wait(50).then(() => {
@@ -580,6 +604,13 @@ function IntercomSessionSync() {
   return null;
 }
 
+const AppUpdateForeground = platformEnv.isWeb
+  ? () => null
+  : lazy(async () => ({
+      default: (await import('../components/AppUpdate/AppUpdateForeground'))
+        .AppUpdateForeground,
+    }));
+
 export const useLaunchEvents = (): void => {
   const intl = useIntl();
   const [isLocked] = useAppIsLockedAtom();
@@ -589,23 +620,28 @@ export const useLaunchEvents = (): void => {
       return undefined;
     }
     const runLaunchEvents = () => {
-      void backgroundApiProxy.serviceAppUpdate
-        .getUpdateStatus()
-        .then((updateStatus: EAppUpdateStatus) => {
-          if (updateStatus === EAppUpdateStatus.ready) {
-            return;
-          }
-          hasLaunchEventsExecutedRef.current = true;
-          setTimeout(async () => {
-            await backgroundApiProxy.serviceApp.updateLaunchTimes();
-            if (
-              platformEnv.isExtensionUiPopup ||
-              platformEnv.isExtensionUiSidePanel
-            ) {
-              await launchFloatingIconEvent(intl);
-            }
-          }, 250);
-        });
+      // Sample the main heap at dispatch time, including after the Web delay.
+      // Subscribing here would rerender Bootstrap on every download change.
+      const { status } = jotaiDefaultStore.get(appUpdatePersistAtom.atom());
+      StartupPolicy.flow(
+        'LaunchEvents',
+        { ready: status === EAppUpdateStatus.ready },
+        {
+          Wait: () => undefined,
+          Launch: () => {
+            hasLaunchEventsExecutedRef.current = true;
+            setTimeout(async () => {
+              await backgroundApiProxy.serviceApp.updateLaunchTimes();
+              if (
+                platformEnv.isExtensionUiPopup ||
+                platformEnv.isExtensionUiSidePanel
+              ) {
+                await launchFloatingIconEvent(intl);
+              }
+            }, 250);
+          },
+        },
+      );
     };
     if (platformEnv.isWeb) {
       const timer = setTimeout(runLaunchEvents, 6000);
@@ -616,70 +652,6 @@ export const useLaunchEvents = (): void => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLocked]);
 };
-
-const getBuilderNumber = (builderNumber?: string) => {
-  return builderNumber ? Number(builderNumber.split('-')[0]) : -1;
-};
-export const useCheckUpdateOnDesktop =
-  platformEnv.isDesktop && !platformEnv.isDesktopStore
-    ? () => {
-        useEffect(() => {
-          const subscription = electronUpdateListeners.onDownloadedFileEvent?.(
-            (downloadUrl) => {
-              void backgroundApiProxy.serviceAppUpdate.updateDownloadUrl(
-                downloadUrl,
-              );
-            },
-          );
-          setTimeout(async () => {
-            const updateInfo =
-              await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-            const fileType = getUpdateFileType(updateInfo);
-            if (
-              updateInfo.status === EAppUpdateStatus.done ||
-              fileType === EUpdateFileType.appShell
-            ) {
-              return;
-            }
-            const previousBuildNumber =
-              await globalThis.desktopApiProxy.appUpdate.getPreviousUpdateBuildNumber();
-            defaultLogger.app.appUpdate.isInstallFailed(
-              previousBuildNumber,
-              platformEnv.buildNumber || '',
-            );
-            if (
-              previousBuildNumber &&
-              getBuilderNumber(previousBuildNumber) >=
-                getBuilderNumber(platformEnv.buildNumber)
-            ) {
-              void backgroundApiProxy.serviceAppUpdate.resetToManualInstall();
-            }
-          }, 0);
-          return () => {
-            subscription?.();
-          };
-        }, []);
-      }
-    : noop;
-
-export const useClearStorageOnExtension = platformEnv.isExtension
-  ? () => {
-      useEffect(() => {
-        appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, () => {
-          try {
-            globalThis.localStorage.clear();
-          } catch {
-            console.error('window.localStorage.clear() error');
-          }
-          try {
-            globalThis.sessionStorage.clear();
-          } catch {
-            console.error('window.sessionStorage.clear() error');
-          }
-        });
-      }, []);
-    }
-  : noop;
 
 export const useRemindDevelopmentBuildExtension =
   platformEnv.isExtensionDevelopmentBuild
@@ -709,85 +681,6 @@ export const useRemindDevelopmentBuildExtension =
         }, []);
       }
     : noop;
-
-export const useTabletDetailView = () => {
-  const isTabletDetailView = useSplitSubView();
-  const appNavigation = useAppNavigation();
-  useEffect(() => {
-    if (isTabletDetailView) {
-      const onSwitchTabBar = (event: { route: ETabRoutes }) => {
-        appNavigation.switchTab(event.route);
-      };
-      const onPushPageInTabletDetailView = (event: any) => {
-        setTimeout(() => {
-          appNavigation.push(...event);
-        }, 10);
-      };
-      const onPushModalPageInTabletDetailView = (event: {
-        route: EModalRoutes;
-        params: any;
-      }) => {
-        setTimeout(() => {
-          appNavigation.pushModal(event.route, event.params);
-        }, 10);
-      };
-      const onCleanTokenDetailInTabletDetailView = () => {
-        appNavigation.dispatch((state) => {
-          // Filter out only token detail pages, keep others (like banner list)
-          const filteredRoutes = state.routes.filter(
-            (route) =>
-              route.name !== ETabMarketRoutes.MarketDetailV2 &&
-              route.name !== ETabMarketRoutes.MarketNativeDetail,
-          );
-
-          // If no token detail routes were removed, do nothing
-          if (filteredRoutes.length === state.routes.length) {
-            return StackActions.pop(0);
-          }
-
-          // If all routes would be removed, clear all
-          if (filteredRoutes.length === 0) {
-            return StackActions.pop(state.routes.length);
-          }
-
-          return CommonActions.reset({
-            ...state,
-            routes: filteredRoutes,
-            index: filteredRoutes.length - 1,
-          });
-        });
-      };
-      appEventBus.on(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
-      appEventBus.on(
-        EAppEventBusNames.PushPageInTabletDetailView,
-        onPushPageInTabletDetailView,
-      );
-      appEventBus.on(
-        EAppEventBusNames.PushModalPageInTabletDetailView,
-        onPushModalPageInTabletDetailView,
-      );
-      appEventBus.on(
-        EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-        onCleanTokenDetailInTabletDetailView,
-      );
-      return () => {
-        appEventBus.off(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
-        appEventBus.off(
-          EAppEventBusNames.PushPageInTabletDetailView,
-          onPushPageInTabletDetailView,
-        );
-        appEventBus.off(
-          EAppEventBusNames.PushModalPageInTabletDetailView,
-          onPushModalPageInTabletDetailView,
-        );
-        appEventBus.off(
-          EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-          onCleanTokenDetailInTabletDetailView,
-        );
-      };
-    }
-  }, [appNavigation, isTabletDetailView]);
-};
 
 function TrayDataProviderInner() {
   useTrayDataProvider();
@@ -1093,7 +986,6 @@ export function Bootstrap() {
   useDesktopEvents();
   useIPadMainMenu();
   useLaunchEvents();
-  useCheckUpdateOnDesktop();
   useEffect(() => {
     const isolate = () => resetUtils.startResetting();
     appEventBus.on(EAppEventBusNames.AppResetIsolating, isolate);
@@ -1101,19 +993,18 @@ export function Bootstrap() {
       appEventBus.off(EAppEventBusNames.AppResetIsolating, isolate);
     };
   }, []);
-  useClearStorageOnExtension();
   useRemindDevelopmentBuildExtension();
-  useTabletDetailView();
   return (
     <>
       {/* Mount-once container for app-update side effects (first-launch
           dispatch + AppState 'active' resume listener). Replaces the
           per-mount useEffect that previously lived in
           UpdateReminder/hooks.tsx#useAppUpdateInfo. */}
-      <AppUpdateForeground />
+      <Suspense fallback={null}>
+        <AppUpdateForeground />
+      </Suspense>
       <PrivacyChainForeground />
       <IntercomSessionSync />
-      <SplitViewPrompt />
       {LazyExtensionMarketTokenDetailHashNavigation ? (
         <Suspense fallback={null}>
           <LazyExtensionMarketTokenDetailHashNavigation />

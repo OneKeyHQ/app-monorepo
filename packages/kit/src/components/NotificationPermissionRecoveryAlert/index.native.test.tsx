@@ -28,7 +28,7 @@ jest.mock('react-intl', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => {
-  function Alert(props: IMockAlertProps) {
+  function Notice(props: IMockAlertProps) {
     mockAlertProps = props;
     return null;
   }
@@ -37,7 +37,7 @@ jest.mock('@onekeyhq/components', () => {
     return <>{children}</>;
   }
 
-  return { Alert, Stack };
+  return { Notice, Stack };
 });
 
 jest.mock('@onekeyhq/shared/src/locale', () => ({

@@ -16,6 +16,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isSameServiceBaseURL } from '@onekeyhq/shared/src/request/helpers/serviceRequestUrl';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -51,6 +52,7 @@ import {
   clearLocalWalletBalances,
   forgetLocalWalletDisplayReads,
   listLastLocalWalletBalanceAccountIds,
+  notifyLocalWalletBalanceChanged,
   readLocalWalletForDisplay,
   removeLastLocalWalletBalances,
   removeLastLocalWalletChainTips,
@@ -604,12 +606,9 @@ class ServicePrivacyChain extends ServiceBase {
       // eslint-disable-next-line no-await-in-loop
       const accounts = await this.listScannableAccounts(capability);
       const accountIds = accounts.map(({ accountId }) => accountId);
-      if (
-        accountIds.length &&
+      if (accountIds.length) {
         // eslint-disable-next-line no-await-in-loop
-        (await this.doLocalWalletPasswordWork({ networkId, accountIds }))
-      ) {
-        appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
+        await this.doLocalWalletPasswordWork({ networkId, accountIds });
       }
     }
   }
@@ -658,13 +657,10 @@ class ServicePrivacyChain extends ServiceBase {
     try {
       const state = await this.getLocalWalletAccountState(params);
       if (!state.enabled) return;
-      const changed = await this.doLocalWalletPasswordWork({
+      await this.doLocalWalletPasswordWork({
         networkId: params.networkId,
         accountIds: [params.accountId],
       });
-      if (changed) {
-        appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
-      }
     } catch (e) {
       console.error('[privacy-chain] send verification skipped', {
         networkId: params.networkId,
@@ -689,11 +685,18 @@ class ServicePrivacyChain extends ServiceBase {
           hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
         });
       if (!deviceParams) return;
-      await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
-        () => vault.localWalletDoDeviceWork({ deviceParams }),
-        { deviceParams, debugMethodName: 'privacyChain.syncKeyImages' },
-      );
-      appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
+      const changed =
+        await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+          () => vault.localWalletDoDeviceWork({ deviceParams }),
+          { deviceParams, debugMethodName: 'privacyChain.syncKeyImages' },
+        );
+      if (changed) {
+        notifyLocalWalletBalanceChanged({
+          backgroundApi: this.backgroundApi,
+          networkId,
+          accountId,
+        });
+      }
       return;
     }
     if (!(await vault.localWalletHasPasswordWork())) {
@@ -704,8 +707,13 @@ class ServicePrivacyChain extends ServiceBase {
         accountId,
         reason: EReasonForNeedPassword.CreateTransaction,
       });
-    await vault.localWalletDoPasswordWork({ password });
-    appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
+    if (await vault.localWalletDoPasswordWork({ password })) {
+      notifyLocalWalletBalanceChanged({
+        backgroundApi: this.backgroundApi,
+        networkId,
+        accountId,
+      });
+    }
   }
 
   // Finishes password-gated work with a cached password only; never prompts. A failure is logged,
@@ -747,6 +755,11 @@ class ServicePrivacyChain extends ServiceBase {
         // eslint-disable-next-line no-await-in-loop
         if (await vault.localWalletDoPasswordWork({ password })) {
           changed = true;
+          notifyLocalWalletBalanceChanged({
+            backgroundApi: this.backgroundApi,
+            networkId: candidate.networkId,
+            accountId,
+          });
         }
       }
     } catch (e) {
@@ -2636,12 +2649,7 @@ class ServicePrivacyChain extends ServiceBase {
           );
           if (result.synced) {
             await this.runLocalWalletOrphanCleanupIfDue(candidate);
-          }
-          if (
-            result.synced &&
-            (await this.doLocalWalletPasswordWork(candidate))
-          ) {
-            anyStateChanged = true;
+            await this.doLocalWalletPasswordWork(candidate);
           }
           // Derive the pace from the pass's published state, so the boost tracks sync distance, not
           // the open screen.
@@ -4371,15 +4379,20 @@ class ServicePrivacyChain extends ServiceBase {
         : undefined,
       capability.getSyncEndpoint?.().catch(() => undefined),
     ]);
-    const defaultUrl =
-      await this.backgroundApi.serviceCustomRpc.resolveDefaultRpcUrl({
-        networkId,
-      });
+    const rpc = this.backgroundApi.serviceCustomRpc;
+    const [defaultUrl, custom] = await Promise.all([
+      rpc.resolveDefaultRpcUrl({ networkId }),
+      rpc.getCustomRpcForNetwork(networkId),
+    ]);
     return {
       storageBytes: storage?.bytes,
       endpointUrl: endpoint?.url,
       endpointDefaultUrl: defaultUrl,
-      endpointIsCustom: !!endpoint && endpoint.url !== defaultUrl,
+      endpointIsCustom:
+        !!endpoint &&
+        !!custom?.enabled &&
+        !!custom.rpc &&
+        isSameServiceBaseURL(endpoint.url, custom.rpc),
       // Only meaningful while it describes the node now in use: after a switch
       // the last sample still belongs to the previous one.
       endpointHealth:
@@ -4583,6 +4596,40 @@ class ServicePrivacyChain extends ServiceBase {
   }): Promise<ILocalWalletAccountBalance | null> {
     const capability = await this.requireAccountCapability(networkId);
     return capability.getAccountBalance({ accountId });
+  }
+
+  @backgroundMethod()
+  async getLocalWalletAccountTotalForDisplay({
+    networkId,
+    accountId,
+  }: {
+    networkId: string;
+    accountId: string;
+  }): Promise<string> {
+    const capability = await this.requireAccountCapability(networkId);
+    if (!capability.getAccountTotalForDisplay) {
+      throw new OneKeyLocalError(
+        `privacyChain: local-wallet display total unavailable for ${networkId}`,
+      );
+    }
+    return capability.getAccountTotalForDisplay({ accountId });
+  }
+
+  @backgroundMethod()
+  async getLocalWalletHasPendingSend({
+    networkId,
+    accountId,
+  }: {
+    networkId: string;
+    accountId: string;
+  }): Promise<boolean> {
+    const capability = await this.requireAccountCapability(networkId);
+    if (!capability.hasPendingSend) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.global_not_available),
+      );
+    }
+    return capability.hasPendingSend({ accountId });
   }
 
   // Persist the stopped intent before handing cleanup to the background.

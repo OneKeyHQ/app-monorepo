@@ -1,0 +1,1 @@
+{"name":"sol_unknown","about":"T2.6 SignOnly · a program the server can’t read","request":{"path":"parse-transaction","networkId":"sol--101","accountAddress":"DemoAccount11111111111111111111111111111111"},"reply":{"code":0,"message":"Success","data":{}}}

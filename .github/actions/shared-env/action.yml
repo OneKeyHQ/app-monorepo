@@ -10,6 +10,18 @@ inputs:
     required: false
     default: ''
     description: "Source ref name to use for release metadata when checkout uses a temporary CI ref."
+  source_sha:
+    required: false
+    default: ''
+    description: "Pinned source commit SHA to use for release metadata when checkout uses an upstream commit."
+  build_number:
+    required: false
+    default: ''
+    description: "Build number from upstream CI (e.g. daily-build). Overrides default 1 when provided."
+  build_bundle_version:
+    required: false
+    default: ''
+    description: "Bundle version from upstream CI (e.g. daily-build). Overrides generated timestamp when provided."
   additional_env:
     required: false
     description: "Additional environment variables to inject"
@@ -53,24 +65,39 @@ runs:
   using: "composite"
   steps:
     - name: Download workflow parameters
-      if: ${{ github.event.workflow_run }}
-      uses: dawidd6/action-download-artifact@268677152d06ba59fcec7a7f0b5d961b6ccd7e1e # v2.28.0
-      continue-on-error: true
-      with:
-        workflow: daily-build-dev
-        name: workflow-params
-        run_id: ${{ github.event.workflow_run.id }}
-        path: ${{ runner.temp }}/workflow-params
+      if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+      run: |
+        set -euo pipefail
+
+        artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
+          --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
+        if [[ -z "$artifact_id" ]]; then
+          echo "::error::Missing active workflow-params artifact from upstream workflow_run ${UPSTREAM_RUN_ID}"
+          exit 1
+        fi
+
+        params_zip="${RUNNER_TEMP}/workflow-params.zip"
+        params_dir="${RUNNER_TEMP}/workflow-params"
+        rm -rf "$params_zip" "$params_dir"
+        mkdir -p "$params_dir"
+        gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$params_zip"
+        unzip -qo "$params_zip" -d "$params_dir"
+        rm -f "$params_zip"
 
     - name: Load workflow parameters
-      if: ${{ github.event.workflow_run }}
+      if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
       shell: bash
       run: |
         set -euo pipefail
 
         PARAMS_FILE="${{ runner.temp }}/workflow-params/params.env"
         if [ ! -f "$PARAMS_FILE" ]; then
-          exit 0
+          echo "::error::Missing workflow-params artifact from upstream workflow_run ${{ github.event.workflow_run.id }}"
+          exit 1
         fi
 
         while IFS='=' read -r key value || [ -n "${key:-}" ]; do
@@ -141,7 +168,11 @@ runs:
       shell: bash
       env:
         SOURCE_REF_NAME: ${{ inputs.source_ref_name }}
+        SOURCE_SHA: ${{ inputs.source_sha }}
+        INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
       run: |
+        set -euo pipefail
+
         # Generate app version ------- start
         app_version=${{ steps.dotenv.outputs.version }}
         echo '$app_version='$app_version
@@ -150,7 +181,13 @@ runs:
 
         # Generate app bundle version ------- start
         # Seconds since 2026-01-01T00:00:00Z epoch
-        if [ ! -z "${WORKFLOW_BUNDLE_VERSION:-}" ]; then
+        if [ -n "${INPUT_BUILD_BUNDLE_VERSION:-}" ]; then
+          if [[ ! "$INPUT_BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_bundle_version input: $INPUT_BUILD_BUNDLE_VERSION"
+            exit 1
+          fi
+          app_bundle_version="$INPUT_BUILD_BUNDLE_VERSION"
+        elif [ -n "${WORKFLOW_BUNDLE_VERSION:-}" ]; then
           app_bundle_version="$WORKFLOW_BUNDLE_VERSION"
         else
           app_bundle_version=$(( $(date -u +%s) - $(date -u -d '2026-01-01T00:00:00' +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' '2026-01-01T00:00:00' +%s) ))
@@ -161,10 +198,17 @@ runs:
 
         # Generate github sha ------- start
         github_sha="${GITHUB_SHA:-${{ github.sha }}}"
-        if [ ! -z "${WORKFLOW_GITHUB_SHA:-}" ]; then
+        if [ -n "${SOURCE_SHA:-}" ]; then
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid source_sha input: $SOURCE_SHA"
+            exit 1
+          fi
+          github_sha="$SOURCE_SHA"
+        elif [ -n "${WORKFLOW_GITHUB_SHA:-}" ]; then
           github_sha="$WORKFLOW_GITHUB_SHA"
         fi
         echo '$github_sha='$github_sha
+        echo "WORKFLOW_GITHUB_SHA=$github_sha" >> $GITHUB_ENV
         echo "GITHUB_SHA=$github_sha" >> $GITHUB_ENV
         # Generate github sha ------- end
 
@@ -188,9 +232,20 @@ runs:
     - name: Setup ENV BUILD_NUMBER to 1
       if: ${{ !github.event.workflow_run }}
       shell: bash
+      env:
+        INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
       run: |
+        set -euo pipefail
         # Generate build number ------- start
-        echo "BUILD_NUMBER=1" >> $GITHUB_ENV
+        if [ -n "${INPUT_BUILD_NUMBER:-}" ]; then
+          if [[ ! "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_number input: $INPUT_BUILD_NUMBER"
+            exit 1
+          fi
+          echo "BUILD_NUMBER=$INPUT_BUILD_NUMBER" >> $GITHUB_ENV
+        else
+          echo "BUILD_NUMBER=1" >> $GITHUB_ENV
+        fi
         # Generate build number ------- end
 
 
@@ -281,32 +336,36 @@ runs:
         SENTRY_DSN_WINMS: ${{ inputs.sentry_dsn_winms }}
         SENTRY_DSN_REACT_NATIVE: ${{ inputs.sentry_dsn_react_native }}
         SENTRY_DSN_WEB: ${{ inputs.sentry_dsn_web }}
+        ADDITIONAL_ENV: ${{ inputs.additional_env }}
 
       run: |
-        echo "GITHUB_SHA=${{ env.GITHUB_SHA }}" >> ${TARGET_ENV_FILE}
-        echo "GITHUB_TAG=${{ env.GITHUB_TAG }}" >> ${TARGET_ENV_FILE}
-        echo "CI_BUILD_APP_VERSION=${{ env.BUILD_APP_VERSION }}" >> ${TARGET_ENV_FILE}
-        echo "CI_BUILD_NUMBER=${{ env.BUILD_NUMBER }}" >> ${TARGET_ENV_FILE}
-        echo "BUNDLE_VERSION=${{ env.BUILD_BUNDLE_VERSION }}" >> ${TARGET_ENV_FILE}
-        # Disable bundle analyzer in CI environment to improve build performance
-        # echo "ENABLE_ANALYZER=1" >> ${TARGET_ENV_FILE}
-        # echo "ENABLE_ANALYZER_HTML_REPORT=1" >> ${TARGET_ENV_FILE}
-        echo "COVALENT_KEY=${{ env.COVALENT_KEY }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_AUTH_TOKEN=${{ env.SENTRY_TOKEN }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_TOKEN=${{ env.SENTRY_TOKEN }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_PROJECT=${{ env.SENTRY_PROJECT }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_RELEASE_NAME=${{ env.GITHUB_TAG }}-${{ env.BUILD_NUMBER }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_DSN_EXT=${{ env.SENTRY_DSN_EXT }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_DSN_DESKTOP=${{ env.SENTRY_DSN_DESKTOP }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_DSN_MAS=${{ env.SENTRY_DSN_MAS }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_DSN_SNAP=${{ env.SENTRY_DSN_SNAP }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_DSN_WINMS=${{ env.SENTRY_DSN_WINMS }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_DSN_REACT_NATIVE=${{ env.SENTRY_DSN_REACT_NATIVE }}" >> ${TARGET_ENV_FILE}
-        echo "SENTRY_DSN_WEB=${{ env.SENTRY_DSN_WEB }}" >> ${TARGET_ENV_FILE}
-        echo "ONEKEY_ALLOW_SKIP_GPG_VERIFICATION=${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION }}" >> ${TARGET_ENV_FILE}
-        if [[ ! -z "${{ inputs.additional_env }}" ]]; then
-          echo "${{ inputs.additional_env }}" >> ${TARGET_ENV_FILE}
-        fi
+        set -euo pipefail
+        {
+          printf 'GITHUB_SHA=%s\n' "${WORKFLOW_GITHUB_SHA:-${GITHUB_SHA:-}}"
+          printf 'GITHUB_TAG=%s\n' "${GITHUB_TAG:-}"
+          printf 'CI_BUILD_APP_VERSION=%s\n' "${BUILD_APP_VERSION:-}"
+          printf 'CI_BUILD_NUMBER=%s\n' "${BUILD_NUMBER:-}"
+          printf 'BUNDLE_VERSION=%s\n' "${BUILD_BUNDLE_VERSION:-}"
+          # Disable bundle analyzer in CI environment to improve build performance
+          # printf 'ENABLE_ANALYZER=1\n'
+          # printf 'ENABLE_ANALYZER_HTML_REPORT=1\n'
+          printf 'COVALENT_KEY=%s\n' "${COVALENT_KEY:-}"
+          printf 'SENTRY_AUTH_TOKEN=%s\n' "${SENTRY_TOKEN:-}"
+          printf 'SENTRY_TOKEN=%s\n' "${SENTRY_TOKEN:-}"
+          printf 'SENTRY_PROJECT=%s\n' "${SENTRY_PROJECT:-}"
+          printf 'SENTRY_RELEASE_NAME=%s-%s\n' "${GITHUB_TAG:-}" "${BUILD_NUMBER:-}"
+          printf 'SENTRY_DSN_EXT=%s\n' "${SENTRY_DSN_EXT:-}"
+          printf 'SENTRY_DSN_DESKTOP=%s\n' "${SENTRY_DSN_DESKTOP:-}"
+          printf 'SENTRY_DSN_MAS=%s\n' "${SENTRY_DSN_MAS:-}"
+          printf 'SENTRY_DSN_SNAP=%s\n' "${SENTRY_DSN_SNAP:-}"
+          printf 'SENTRY_DSN_WINMS=%s\n' "${SENTRY_DSN_WINMS:-}"
+          printf 'SENTRY_DSN_REACT_NATIVE=%s\n' "${SENTRY_DSN_REACT_NATIVE:-}"
+          printf 'SENTRY_DSN_WEB=%s\n' "${SENTRY_DSN_WEB:-}"
+          printf 'ONEKEY_ALLOW_SKIP_GPG_VERIFICATION=%s\n' "${ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:-}"
+          if [[ -n "${ADDITIONAL_ENV:-}" ]]; then
+            printf '%s\n' "${ADDITIONAL_ENV}"
+          fi
+        } >> "${TARGET_ENV_FILE}"
 
     - name: Print ENV file content
       shell: bash

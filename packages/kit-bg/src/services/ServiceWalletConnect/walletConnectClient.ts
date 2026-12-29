@@ -20,9 +20,11 @@ import {
   walletConnectDiagnostics,
 } from './WalletConnectDiagnostics';
 import { WalletConnectRelayController } from './WalletConnectRelayController';
+import { walletConnectStorageResetFence } from './walletConnectStorageReset';
 
 import type { WalletConnectDiagnostics } from './WalletConnectDiagnostics';
 import type { Core } from '@walletconnect/core';
+import type { IKeyValueStorage } from '@walletconnect/keyvaluestorage';
 import type { CoreTypes } from '@walletconnect/types';
 import type { getSdkError as IGetSdkErrorFn } from '@walletconnect/utils';
 
@@ -40,21 +42,48 @@ const WALLET_STORAGE_PREFIX = '1k-wc-wallet-kit';
 const WC_SESSION_STORAGE_CONTEXT = 'session';
 const cores = new Map<string, InstanceType<typeof Core>>();
 
-// TODO remove walletConnectStorage, use sharedStorage instead
-let sharedStorage: KeyValueStorage | undefined;
-function getSharedStorage(): KeyValueStorage {
-  if (!sharedStorage) {
-    sharedStorage = new KeyValueStorage();
-  }
-  return sharedStorage;
+// The storage constructor may migrate entries. Initialize it inside the
+// fence as part of the first read or write, not before that operation.
+let persistentStorage: KeyValueStorage | undefined;
+function getPersistentStorage() {
+  persistentStorage ??= new KeyValueStorage();
+  return persistentStorage;
 }
+
+const sharedStorage: IKeyValueStorage = {
+  getKeys: () =>
+    walletConnectStorageResetFence.run(
+      () => getPersistentStorage().getKeys(),
+      [],
+    ),
+  getEntries: <T>() =>
+    walletConnectStorageResetFence.run(
+      () => getPersistentStorage().getEntries<T>(),
+      [],
+    ),
+  getItem: <T>(key: string) =>
+    walletConnectStorageResetFence.run(
+      () => getPersistentStorage().getItem<T>(key),
+      undefined,
+    ),
+  setItem: <T>(key: string, value: T) =>
+    walletConnectStorageResetFence.run(
+      () => getPersistentStorage().setItem(key, value),
+      undefined,
+    ),
+  removeItem: (key) =>
+    walletConnectStorageResetFence.run(
+      () => getPersistentStorage().removeItem(key),
+      undefined,
+    ),
+};
 
 async function coreInit({
   storage,
   customStoragePrefix,
   diagnostics,
 }: {
-  storage: KeyValueStorage;
+  storage: IKeyValueStorage;
   customStoragePrefix: string;
   diagnostics: WalletConnectDiagnostics;
 }) {
@@ -103,7 +132,7 @@ async function getDappSideClient(): Promise<IWalletConnectSignClient> {
   if (!initializingSignClient) {
     initializingSignClient = (async () => {
       const core = await coreInit({
-        storage: getSharedStorage(),
+        storage: sharedStorage,
         customStoragePrefix: DAPP_STORAGE_PREFIX,
         diagnostics: dappSideWalletConnectDiagnostics,
       });
@@ -113,7 +142,7 @@ async function getDappSideClient(): Promise<IWalletConnectSignClient> {
         ...sharedOptions,
         core,
         metadata: WALLET_CONNECT_CLIENT_META,
-        storage: getSharedStorage(),
+        storage: sharedStorage,
         customStoragePrefix: DAPP_STORAGE_PREFIX,
       });
       return signClient;
@@ -132,7 +161,7 @@ async function getWalletSideClient(): Promise<IWalletConnectWeb3Wallet> {
     initializingWallet = (async () => {
       walletConnectDiagnostics.record('connection', 'core_initializing');
       const core = await coreInit({
-        storage: getSharedStorage(),
+        storage: sharedStorage,
         customStoragePrefix: WALLET_STORAGE_PREFIX,
         diagnostics: walletConnectDiagnostics,
       });
@@ -169,8 +198,7 @@ async function getStorageSessions({
 }: {
   storagePrefix: string;
 }): Promise<IWalletConnectSession[]> {
-  const storage = getSharedStorage();
-  const keys = await storage.getKeys();
+  const keys = await sharedStorage.getKeys();
   const endWith1 = `${storagePrefix}:${WC_SESSION_STORAGE_CONTEXT}`; // web saved key
   const endWith2 = `${storagePrefix}//${WC_SESSION_STORAGE_CONTEXT}`; // native saved key
   // console.log('getStorageSessionsKeys======', endWith1, endWith2, keys);
@@ -180,7 +208,7 @@ async function getStorageSessions({
   if (!sessionKey) {
     return [];
   }
-  const sessionString = await storage.getItem(sessionKey);
+  const sessionString = await sharedStorage.getItem(sessionKey);
   if (isString(sessionString)) {
     try {
       const session = JSON.parse(sessionString) as IWalletConnectSession[];

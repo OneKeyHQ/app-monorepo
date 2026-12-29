@@ -4,11 +4,11 @@
   "projectInstructionFiles": ["CLAUDE.md", "AGENTS.md"],
   "budgets": {
     "maxDiscoverableSkills": 40,
-    "maxImplicitSkills": 22,
-    "maxTotalDescriptionCharacters": 7200,
-    "maxImplicitDescriptionCharacters": 3000,
-    "maxImplicitDescriptionCharactersPerSkill": 220,
-    "maxExplicitDescriptionCharactersPerSkill": 700,
+    "maxImplicitSkills": 15,
+    "maxTotalDescriptionCharacters": 4500,
+    "maxImplicitDescriptionCharacters": 1600,
+    "maxImplicitDescriptionCharactersPerSkill": 120,
+    "maxExplicitDescriptionCharactersPerSkill": 160,
     "maxSkillBodyLines": 500,
     "maxProjectInstructionBytes": 5000
   }

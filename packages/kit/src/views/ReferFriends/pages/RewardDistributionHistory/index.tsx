@@ -16,6 +16,7 @@ import {
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { openTransactionDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { useRedirectWhenNotLoggedIn } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useRedirectWhenNotLoggedIn';
 import { PayoutHistorySkeleton } from '@onekeyhq/kit/src/views/ReferFriends/pages/RewardDistributionHistory/components/PayoutHistorySkeleton';
@@ -26,6 +27,10 @@ import type {
   IInvitePaidHistory,
   IInvitePaidItem,
 } from '@onekeyhq/shared/src/referralCode/type';
+import type {
+  EModalReferFriendsRoutes,
+  IModalReferFriendsParamList,
+} from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
@@ -74,6 +79,10 @@ const formatSections = (items: IInvitePaidHistory['items']) => {
 function RewardDistributionHistoryPageWrapper() {
   // Redirect to ReferAFriend page if user is not logged in
   useRedirectWhenNotLoggedIn();
+  const route = useAppRoute<
+    IModalReferFriendsParamList,
+    EModalReferFriendsRoutes.RewardDistributionHistory
+  >();
 
   const {
     items,
@@ -82,7 +91,7 @@ function RewardDistributionHistoryPageWrapper() {
     listHeader,
     isListReady,
     listScrollProps,
-  } = usePayoutHistoryData();
+  } = usePayoutHistoryData(route.params?.summaryInfo);
   const sections = useMemo(
     () => (items ? formatSections(items) : undefined),
     [items],
@@ -115,7 +124,11 @@ function RewardDistributionHistoryPageWrapper() {
         <YStack px="$5" py="$2.5">
           <XStack jc="space-between" ai="center" gap="$4">
             <XStack gap="$3" flexShrink={1}>
-              <Token size="lg" tokenImageUri={item.token.logoURI} />
+              <Token
+                size="lg"
+                tokenImageUri={item.token.logoURI}
+                symbol={item.token.symbol}
+              />
               <YStack flexShrink={1}>
                 <XStack flexShrink={1}>
                   <SizableText size="$bodyLgMedium" flexShrink={1}>

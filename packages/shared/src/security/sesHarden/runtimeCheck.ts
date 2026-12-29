@@ -1,4 +1,4 @@
-// cspell:ignore lockdown evalTaming tamper IndexedDB XHR randomBytes isNormalized oneKey Agentation
+// cspell:ignore lockdown evalTaming tamper IndexedDB XHR randomBytes isNormalized oneKey
 import appGlobals from '../../appGlobals';
 import { OneKeyLocalError } from '../../errors';
 
@@ -255,7 +255,7 @@ export const SES_RUNTIME_CHECK_COVERAGE: readonly ISesRuntimeCheckCoverageItem[]
       functionality:
         '验证 eval 别名与动态 Function 是否按当前 runtime 策略执行或拒绝。',
       hardening:
-        '扩展 no-eval 必须拒绝动态求值；移动端 L1 保留 SDK protobuf 所需的动态编译；Web 保留其 L1/L2 的表达式兼容性。',
+        'Native/扩展 no-eval 必须拒绝动态求值；Web 保留其 L1/L2 的表达式兼容性。',
     },
     {
       name: 'Function global escape',
@@ -264,7 +264,7 @@ export const SES_RUNTIME_CHECK_COVERAGE: readonly ISesRuntimeCheckCoverageItem[]
       functionality:
         "执行 Function('return this')()，检查动态函数是否还能拿到 globalThis。",
       hardening:
-        'L1 允许原生动态执行，所以应保持 native；L2 开启 safe-eval 后应阻止这种 globalThis 逃逸；扩展 runtime 强制 no-eval，任何等级下动态函数都应被阻止。',
+        'web/desktop L1 允许原生动态执行，所以应保持 native；L2 开启 safe-eval 后应阻止这种 globalThis 逃逸；扩展 runtime 强制 no-eval，任何等级下动态函数都应被阻止。',
     },
     {
       name: 'JSON roundtrip',
@@ -747,16 +747,20 @@ function buildDimensionSummary(
   return summary;
 }
 
-// Exported so evaluation policy can be tested without a full lockdown.
+// Exported for the SES self-check test suite so the native/ext no-eval policy can
+// be asserted directly without standing up a full lockdown.
 export function runFunctionGlobalEscapeCheck(
   level: ISesHardenLevel,
   runtime?: ISesHardenRuntime,
 ): ISesRuntimeCheckItem {
-  // Extensions forbid dynamic evaluation. L1 retains native eval for library
-  // compatibility, including mobile SDK protobuf codecs; L2 uses safe-eval.
-  const evalBlockedByDesign = isExtensionRuntime(runtime);
+  // Extensions and protected native runtimes forbid dynamic evaluation. A
+  // blocked constructor is expected there; native L0 retains the rollback path.
+  // Web/desktop L1 keeps native eval, while L2 must prevent the global escape.
+  const evalBlockedByDesign =
+    isExtensionRuntime(runtime) ||
+    (runtime?.startsWith('mobile-') === true && level !== 'L0');
   const purpose =
-    '验证 L1 原生动态求值，以及 L2 safe-eval 或扩展 no-eval 后动态函数不能逃逸拿到 globalThis。';
+    '验证 L2 safe-eval 或 native/扩展 no-eval 后动态函数不能逃逸拿到 globalThis。';
   const expectsBlocked = evalBlockedByDesign || level === 'L2';
 
   try {
@@ -805,7 +809,8 @@ function runDynamicEvaluationPolicyCheck(
       purpose,
       'L0 does not restrict dynamic evaluation',
     );
-  const noEval = isExtensionRuntime(runtime);
+  const noEval =
+    isExtensionRuntime(runtime) || runtime?.startsWith('mobile-') === true;
   const attempts: { name: string; blocked: boolean; run: () => unknown }[] = [
     {
       name: 'indirect eval',
@@ -1009,7 +1014,6 @@ function getTimerInterceptorState(
   marker: unknown;
   markerMatches: boolean;
   sourceLooksOneKeyIntercepted: boolean;
-  sourceLooksAgentationWrapped: boolean;
   installed: boolean;
   sourceSnippet: string | null;
 } {
@@ -1022,21 +1026,13 @@ function getTimerInterceptorState(
     sourceSnippet?.includes(expectedMarker) === true ||
     sourceSnippet?.includes('interceptTimeout ERROR') === true ||
     sourceSnippet?.includes('oneKeyTimerInterceptor') === true;
-  const sourceLooksAgentationWrapped =
-    sourceSnippet?.includes('frozenTimeoutQueue') === true ||
-    sourceSnippet?.includes('_s.origSetTimeout') === true ||
-    sourceSnippet?.includes('_s.origSetInterval') === true;
   const markerMatches = marker === expectedMarker;
 
   return {
     marker,
     markerMatches,
     sourceLooksOneKeyIntercepted,
-    sourceLooksAgentationWrapped,
-    installed:
-      markerMatches ||
-      sourceLooksOneKeyIntercepted ||
-      sourceLooksAgentationWrapped,
+    installed: markerMatches || sourceLooksOneKeyIntercepted,
     sourceSnippet,
   };
 }
@@ -1158,7 +1154,7 @@ async function runTimerBehaviorProbe({
 
 async function runTimerInterceptorCheck(): Promise<ISesRuntimeCheckItem> {
   const purpose =
-    '验证 setTimeout/setInterval 已安装 OneKey timer wrapper 或项目预期外层 wrapper，并且禁用 flag 仍能拦截回调。';
+    '验证 setTimeout/setInterval 已安装 OneKey timer wrapper，并且禁用 flag 仍能拦截回调。';
   const setTimeoutState = getTimerInterceptorState(
     globalThis.setTimeout,
     '$$onekeyDisabledSetTimeout',
@@ -1206,8 +1202,6 @@ async function runTimerInterceptorCheck(): Promise<ISesRuntimeCheckItem> {
         markerMatches: setTimeoutState.markerMatches,
         sourceLooksOneKeyIntercepted:
           setTimeoutState.sourceLooksOneKeyIntercepted,
-        sourceLooksAgentationWrapped:
-          setTimeoutState.sourceLooksAgentationWrapped,
         installed: setTimeoutState.installed,
         behavior: setTimeoutBehavior,
         sourceSnippet: setTimeoutState.sourceSnippet,
@@ -1221,8 +1215,6 @@ async function runTimerInterceptorCheck(): Promise<ISesRuntimeCheckItem> {
         markerMatches: setIntervalState.markerMatches,
         sourceLooksOneKeyIntercepted:
           setIntervalState.sourceLooksOneKeyIntercepted,
-        sourceLooksAgentationWrapped:
-          setIntervalState.sourceLooksAgentationWrapped,
         installed: setIntervalState.installed,
         behavior: setIntervalBehavior,
         sourceSnippet: setIntervalState.sourceSnippet,

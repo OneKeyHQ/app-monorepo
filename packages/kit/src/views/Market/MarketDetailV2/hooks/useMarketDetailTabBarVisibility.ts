@@ -11,14 +11,19 @@ import {
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
+
 export function useMarketDetailTabBarVisibility(
   enabled: boolean,
   onRequestHide?: () => void,
 ) {
   const navigation = useNavigation();
+  // The list beside the detail belongs to the tab's home, so the tab bar stays.
+  const { isListShown } = useMarketTwoColumn();
+  const isHiding = enabled && !isListShown;
 
   useEffect(() => {
-    if (!enabled) {
+    if (!isHiding) {
       return;
     }
     const ownerId = createHideTabBarOwnerId('market-detail');
@@ -60,5 +65,5 @@ export function useMarketDetailTabBarVisibility(
       removeState?.();
       releaseHideTabBar(ownerId);
     };
-  }, [enabled, navigation, onRequestHide]);
+  }, [isHiding, navigation, onRequestHide]);
 }

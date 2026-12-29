@@ -15,9 +15,9 @@
 #   neither flavor selects Amazon billing, and its global -dontoptimize rule
 #   would disable optimization for the entire app. RevenueCat core's Amazon
 #   adapters may remain; the optional store module and Appstore SDK must not.
-# - Location is excluded only from Google. Billing brings it in without any
-#   identified app/runtime references; JPush FCM's broad GMS keep rule otherwise
-#   retains its unused classes. Prod can remove those classes through R8.
+# - Location is excluded from both flavors. Billing brings it in without any
+#   identified app/runtime references; excluding it keeps Google and Prod
+#   dependency graphs aligned instead of relying on R8 to strip unused classes.
 # - Ads Identifier stays: current Mixpanel/PostHog ID setters do not collect
 #   advertising IDs, but RevenueCat's collection API lacks missing-class recovery.
 # - Blockstore stays: RevenueCat calls it during login, purchase, and restore.

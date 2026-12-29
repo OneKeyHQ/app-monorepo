@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { MarketTokenSelectorRow } from './MarketTokenSelectorRow';
 
@@ -21,7 +21,26 @@ jest.mock('@onekeyhq/components', () => {
 
   return {
     Badge: Object.assign(StackComponent, { Text: StackComponent }),
-    Icon: () => null,
+    Button: ({
+      children,
+      testID,
+      onPress,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+      onPress?: () => void;
+    }) => (
+      <button type="button" data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ),
+    Icon: ({
+      name,
+      accessibilityLabel,
+    }: {
+      name?: string;
+      accessibilityLabel?: string;
+    }) => <span data-icon-name={name} aria-label={accessibilityLabel} />,
     IconButton: () => <button aria-label="favorite" type="button" />,
     NATIVE_HIT_SLOP: {},
     NumberSizeableText: ({ children }: { children?: ReactNode }) => (
@@ -58,6 +77,7 @@ jest.mock('@onekeyhq/kit/src/views/Market/testIDs', () => ({
   MarketTestIDs: {
     tokenSelectorRowStarBtn: 'token-selector-star',
     tokenRow: (symbol: string) => `token-row-${symbol}`,
+    tokenRowTradeBtn: () => 'trade-btn',
   },
 }));
 
@@ -145,6 +165,62 @@ const columns = {
 };
 
 describe('MarketTokenSelectorRow', () => {
+  it.each([
+    ['shows', [{ tokenId: 'bstock', issuer: 'bstock' }], 'stock-1'],
+    ['hides', [{ tokenId: 'ondo', issuer: 'Ondo' }], 'stock-1'],
+    ['hides', [{ tokenId: 'bstock', issuer: 'bstock' }], undefined],
+  ] as const)(
+    '%s the 24/7 icon for a favorited stock listing (case %#)',
+    (expected, stockVariants, stockId) => {
+      render(
+        <MarketTokenSelectorRow
+          item={{
+            ...baseItem,
+            symbol: 'AAPL',
+            networkId: '',
+            stockId,
+            assetId: stockId ? undefined : 'apple',
+            stockVariants: [...stockVariants],
+          }}
+          columns={{ ...columns, metrics: [...columns.metrics] }}
+          onPress={jest.fn()}
+        />,
+      );
+      const icon = screen.queryByLabelText('24/7');
+      if (expected === 'shows') {
+        expect(icon?.getAttribute('data-icon-name')).toBe('Clock247Outline');
+      } else {
+        expect(icon).toBeNull();
+      }
+    },
+  );
+
+  it.each([
+    ['a token with liquidity', 100, true, true],
+    ['a token without liquidity', 0, true, false],
+    ['a list that does not ask for it', 100, undefined, false],
+  ] as const)(
+    'offers trading in the row for %s',
+    (_name, liquidity, showTradeButton, shown) => {
+      const onPress = jest.fn();
+      const item = { ...baseItem, liquidity };
+      render(
+        <MarketTokenSelectorRow
+          item={item}
+          columns={{ ...columns, metrics: [...columns.metrics] }}
+          onPress={onPress}
+          showTradeButton={showTradeButton}
+        />,
+      );
+      const button = screen.queryByTestId('trade-btn');
+      expect(Boolean(button)).toBe(shown);
+      if (button) {
+        fireEvent.click(button);
+        expect(onPress).toHaveBeenCalledWith(item);
+      }
+    },
+  );
+
   it('uses the asset identity instead of an empty token address for Top Coins', () => {
     render(
       <MarketTokenSelectorRow

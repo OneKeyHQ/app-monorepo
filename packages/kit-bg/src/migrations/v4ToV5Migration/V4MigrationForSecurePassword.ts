@@ -2,6 +2,7 @@ import { encodeSensitiveTextAsync } from '@onekeyhq/core/src/secret';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
 import { biologyAuthUtils } from '../../services/ServicePassword/biologyAuthUtils';
+import { settingsPersistAtom } from '../../states/jotai/atoms/settings';
 
 import { V4MigrationManagerBase } from './V4MigrationManagerBase';
 
@@ -25,9 +26,9 @@ export class V4MigrationForSecurePassword extends V4MigrationManagerBase {
   }
 
   async writeSecurePasswordToV5() {
-    const isBiologyAuthSwitchOn =
-      await this.backgroundApi.serviceSetting.getBiologyAuthSwitchOn();
-    if (isBiologyAuthSwitchOn) {
+    const { isBiologyAuthSwitchOn, isBiologyAuthConfigured } =
+      await settingsPersistAtom.get();
+    if (isBiologyAuthSwitchOn && !isBiologyAuthConfigured) {
       const password =
         await this.backgroundApi.servicePassword.getCachedPassword();
       if (password) {

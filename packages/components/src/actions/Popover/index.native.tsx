@@ -18,6 +18,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { GlassButtonCapsule } from '../../content/GlassButtonCapsule';
 import { Keyboard } from '../../content/Keyboard';
+import { SheetGrabber } from '../../content/SheetGrabber';
 import { NativeSheetPresentation } from '../../hocs/NativeSheetPresentation';
 import {
   ModalNavigatorContext,
@@ -146,6 +147,77 @@ const useDismissKeyboard = platformEnv.isNative
     }
   : () => {};
 
+function useNativePopoverClose({
+  open,
+  closePopover,
+  shouldWaitForExit,
+}: {
+  open: boolean;
+  closePopover?: () => void;
+  shouldWaitForExit?: () => boolean;
+}) {
+  const pendingCloseRef = useRef<
+    | {
+        promise: Promise<void>;
+        resolve: () => void;
+        reject: (error: Error) => void;
+        timer: ReturnType<typeof setTimeout>;
+        sawClosed: boolean;
+      }
+    | undefined
+  >(undefined);
+  const flushPendingClose = useCallback((cancelled = false) => {
+    const pending = pendingCloseRef.current;
+    if (!pending) return;
+    pendingCloseRef.current = undefined;
+    clearTimeout(pending.timer);
+    if (cancelled) {
+      pending.reject(
+        new OverlayCloseCancelledError('Popover close canceled by reopening'),
+      );
+    } else {
+      pending.resolve();
+    }
+  }, []);
+  useEffect(() => () => flushPendingClose(), [flushPendingClose]);
+  useIsomorphicLayoutEffect(() => {
+    if (pendingCloseRef.current) {
+      if (!open) {
+        pendingCloseRef.current.sawClosed = true;
+      } else if (pendingCloseRef.current.sawClosed) {
+        flushPendingClose(true);
+      }
+    }
+  }, [flushPendingClose, open]);
+  const handleClosePopover = useCallback(() => {
+    if (pendingCloseRef.current) {
+      return pendingCloseRef.current.promise;
+    }
+    if (!(shouldWaitForExit?.() ?? open)) {
+      closePopover?.();
+      return Promise.resolve();
+    }
+    let resolve: () => void = () => undefined;
+    let reject: (error: Error) => void = () => undefined;
+    const promise = new Promise<void>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    void promise.catch(() => undefined);
+    const timer = setTimeout(flushPendingClose, POPOVER_CLOSE_FALLBACK_MS);
+    pendingCloseRef.current = {
+      promise,
+      resolve,
+      reject,
+      timer,
+      sawClosed: false,
+    };
+    closePopover?.();
+    return promise;
+  }, [closePopover, flushPendingClose, open, shouldWaitForExit]);
+  return { handleClosePopover, flushPendingClose };
+}
+
 function RawPopover({
   title,
   description,
@@ -156,6 +228,8 @@ function RawPopover({
   floatingPanelProps,
   sheetProps,
   sheetContentScrollable = true,
+  nativeSheetPageHeight,
+  nativeSheetVariant = 'card',
   onOpenChange,
   openPopover,
   closePopover,
@@ -277,6 +351,7 @@ function RawPopover({
   const sheetScrollViewBottomMargin = isFitSheet
     ? nativeSheetDetentBottomSpacing
     : nativeSheetBottomSpacing;
+  const isEdgeSheet = nativeSheetVariant === 'edge';
   const resolvedSheetHeaderHeight = showHeader ? sheetHeaderHeight : 0;
   const sheetScrollViewMaxHeight =
     resolvedSheetHeaderHeight !== undefined
@@ -288,15 +363,36 @@ function RawPopover({
             (showHeader ? SHEET_HEADER_CONTENT_OVERLAP : 0),
         )
       : undefined;
+  // Android's BottomSheetBehavior leaves touches on a nested-scrolling view to
+  // that view, and a ScrollView whose content fits ignores drags. With no
+  // header to drag, such a sheet could not be pulled down at all; without the
+  // flag the sheet takes the drag itself. The last result is kept while new
+  // content is measured: the behavior only rereads the flag on layout, so a
+  // brief flip could stick.
+  const sheetContentFitsRef = useRef(false);
+  if (
+    sheetScrollContentHeight !== undefined &&
+    sheetScrollViewMaxHeight !== undefined
+  ) {
+    sheetContentFitsRef.current =
+      sheetScrollContentHeight <= sheetScrollViewMaxHeight;
+  }
+  const isSheetDraggedByContent =
+    isEdgeSheet && !showHeader && sheetContentFitsRef.current;
+  // Resizing a native detent trails the React layout. Keep the frame stable
+  // for nested pages and let only the visible card shrink from the top.
+  const pageHeight =
+    isFitSheet && !isEdgeSheet ? nativeSheetPageHeight : undefined;
+  const fitContentHeight = pageHeight ?? sheetScrollContentHeight;
   const nativeFitSheetHeight =
     isFitSheet &&
     resolvedSheetHeaderHeight !== undefined &&
-    sheetScrollContentHeight !== undefined &&
+    fitContentHeight !== undefined &&
     sheetScrollViewMaxHeight !== undefined
       ? Math.min(
           nativeSheetDetentMaxHeight,
           resolvedSheetHeaderHeight +
-            Math.min(sheetScrollContentHeight, sheetScrollViewMaxHeight) +
+            Math.min(fitContentHeight, sheetScrollViewMaxHeight) +
             nativeSheetDetentBottomSpacing -
             (showHeader ? SHEET_HEADER_CONTENT_OVERLAP : 0),
         )
@@ -325,67 +421,15 @@ function RawPopover({
       hasOpenedNativeSheetRef.current = true;
     }
   }, [isOpen, nativeSheetOpen]);
-  // `closePopover()` resolves on the sheet's exit callback. The timer also
-  // covers a missing callback after the SDK's close watchdog.
-  const pendingCloseRef = useRef<
-    | {
-        promise: Promise<void>;
-        resolve: () => void;
-        reject: (error: Error) => void;
-        timer: ReturnType<typeof setTimeout>;
-        sawClosed: boolean;
-      }
-    | undefined
-  >(undefined);
-  const flushPendingClose = useCallback((cancelled = false) => {
-    const pending = pendingCloseRef.current;
-    if (!pending) return;
-    pendingCloseRef.current = undefined;
-    clearTimeout(pending.timer);
-    if (cancelled) {
-      pending.reject(
-        new OverlayCloseCancelledError('Popover close canceled by reopening'),
-      );
-    } else {
-      pending.resolve();
-    }
-  }, []);
-  useEffect(() => () => flushPendingClose(), [flushPendingClose]);
-  useIsomorphicLayoutEffect(() => {
-    if (pendingCloseRef.current) {
-      if (!logicalOpen) {
-        pendingCloseRef.current.sawClosed = true;
-      } else if (pendingCloseRef.current.sawClosed) {
-        flushPendingClose(true);
-      }
-    }
-  }, [flushPendingClose, logicalOpen]);
-  const handleClosePopover = useCallback(() => {
-    if (pendingCloseRef.current) {
-      return pendingCloseRef.current.promise;
-    }
-    if (!nativeSheetOpen && !hasRequestedNativeSheetRef.current) {
-      closePopover?.();
-      return Promise.resolve();
-    }
-    let resolve: () => void = () => undefined;
-    let reject: (error: Error) => void = () => undefined;
-    const promise = new Promise<void>((done, fail) => {
-      resolve = done;
-      reject = fail;
-    });
-    void promise.catch(() => undefined);
-    const timer = setTimeout(flushPendingClose, POPOVER_CLOSE_FALLBACK_MS);
-    pendingCloseRef.current = {
-      promise,
-      resolve,
-      reject,
-      timer,
-      sawClosed: false,
-    };
-    closePopover?.();
-    return promise;
-  }, [closePopover, flushPendingClose, nativeSheetOpen]);
+  const shouldWaitForExit = useCallback(
+    () => nativeSheetOpen || hasRequestedNativeSheetRef.current,
+    [nativeSheetOpen],
+  );
+  const { handleClosePopover, flushPendingClose } = useNativePopoverClose({
+    open: Boolean(logicalOpen),
+    closePopover,
+    shouldWaitForExit,
+  });
   const onSheetAnimationComplete = sheetProps?.onAnimationComplete;
   const hasOpenAttemptRef = useRef(false);
   const handleSheetAnimationComplete = useCallback(
@@ -460,12 +504,31 @@ function RawPopover({
       disableDrag={sheetProps?.disableDrag}
       showHandle={false}
       cornerRadius={24}
-      backgroundColor="transparent"
+      // An edge sheet paints the whole sheet, including the system bottom
+      // inset; a card sheet stays transparent around its inset card.
+      backgroundColor={isEdgeSheet ? undefined : 'transparent'}
       maxHeight={nativeSheetDetentMaxHeight}
       onAnimationComplete={handleSheetAnimationComplete}
     >
       {/* The overlay caps the sheet width (OVERLAY_SHEET_MAX_WIDTH). */}
-      <YStack height={percentSheetHeight}>
+      <YStack
+        height={
+          pageHeight === undefined ? percentSheetHeight : nativeFitSheetHeight
+        }
+      >
+        {pageHeight !== undefined ? (
+          <YStack
+            flexGrow={1}
+            accessible={false}
+            onPress={
+              sheetProps?.dismissOnOverlayPress === false
+                ? undefined
+                : closePopover
+            }
+          />
+        ) : null}
+        {/* The Dialog's grabber: follows the app theme, unlike the native one. */}
+        {isEdgeSheet ? <SheetGrabber /> : null}
         {/* header */}
         {showHeader ? (
           <XStack
@@ -473,10 +536,10 @@ function RawPopover({
             borderTopLeftRadius="$6"
             borderTopRightRadius="$6"
             backgroundColor="$bg"
-            mx="$5"
+            mx={isEdgeSheet ? 0 : '$5'}
             p="$5"
             justifyContent="space-between"
-            alignItems="flex-start"
+            alignItems={isEdgeSheet && !description ? 'center' : 'flex-start'}
             borderCurve="continuous"
             gap="$2"
           >
@@ -510,12 +573,14 @@ function RawPopover({
           </XStack>
         ) : null}
         <ScrollView
+          key={pageHeight === undefined ? 'content' : 'page'}
           flex={isFitSheet ? undefined : 1}
+          flexGrow={pageHeight === undefined ? undefined : 0}
           scrollEnabled={sheetContentScrollable}
           contentContainerStyle={
             sheetContentScrollable ? undefined : FIXED_SHEET_CONTENT_STYLE
           }
-          nestedScrollEnabled
+          nestedScrollEnabled={!isSheetDraggedByContent}
           keyboardShouldPersistTaps="handled"
           flexShrink={1}
           minHeight={0}
@@ -526,7 +591,7 @@ function RawPopover({
           borderBottomRightRadius="$6"
           backgroundColor="$bg"
           showsVerticalScrollIndicator={false}
-          mx="$5"
+          mx={isEdgeSheet ? 0 : '$5'}
           mb={sheetScrollViewBottomMargin}
           maxHeight={sheetScrollViewMaxHeight}
           onContentSizeChange={handleSheetContentSizeChange}
@@ -660,34 +725,19 @@ function AnchoredPopover({
       y: anchor.y + windowOffset.y,
     };
   }, [anchor, anchorIsModalRelative, windowOffset]);
-  const closeResolversRef = useRef<Array<() => void>>([]);
-  const flushCloseResolvers = useCallback(() => {
-    const resolvers = closeResolversRef.current;
-    closeResolversRef.current = [];
-    resolvers.forEach((resolve) => resolve());
-  }, []);
-  useEffect(() => flushCloseResolvers, [flushCloseResolvers]);
+  const { handleClosePopover, flushPendingClose } = useNativePopoverClose({
+    open: isOpen,
+    closePopover: isOpen ? closePopover : undefined,
+  });
   const handlePresented = useCallback(
     () => onAnimationComplete?.({ open: true }),
     [onAnimationComplete],
   );
   const handleClosed = useCallback(() => {
-    flushCloseResolvers();
+    if (openCycle !== openCycleRef.current || isOpen) return;
+    flushPendingClose();
     onAnimationComplete?.({ open: false });
-  }, [flushCloseResolvers, onAnimationComplete]);
-  const handleClosePopover = useCallback(
-    () =>
-      new Promise<void>((resolve) => {
-        if (!isOpen) {
-          resolve();
-          return;
-        }
-        closeResolversRef.current.push(resolve);
-        setTimeout(resolve, POPOVER_CLOSE_FALLBACK_MS);
-        closePopover();
-      }),
-    [closePopover, isOpen],
-  );
+  }, [flushPendingClose, isOpen, onAnimationComplete, openCycle]);
   const popoverContextValue = useMemo(
     () => ({ open: isOpen, closePopover: handleClosePopover }),
     [handleClosePopover, isOpen],

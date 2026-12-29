@@ -9,7 +9,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import { noop } from 'lodash';
+import { noop, sortBy } from 'lodash';
 import { useIntl } from 'react-intl';
 import { useSharedValue } from 'react-native-reanimated';
 import { useDebouncedCallback } from 'use-debounce';
@@ -25,6 +25,7 @@ import {
   SizableText,
   Skeleton,
   Stack,
+  Toast,
   View,
   XStack,
   YStack,
@@ -65,7 +66,12 @@ import {
   isDetailSearchChainToken,
 } from '@onekeyhq/kit/src/views/Market/utils/marketSearchList';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { isGoogleSearchItem } from '@onekeyhq/shared/src/consts/discovery';
+import {
+  GOOGLE_LOGO_URL,
+  SEARCH_ITEM_ID,
+  isGoogleSearchItem,
+} from '@onekeyhq/shared/src/consts/discovery';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { getSearchTypeTrackingName } from '@onekeyhq/shared/src/logger/scopes/universalSearch/types';
@@ -77,7 +83,9 @@ import type {
 } from '@onekeyhq/shared/src/routes/universalSearch';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSearchStock';
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import type {
@@ -93,6 +101,7 @@ import {
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { ListItem } from '../../../components/ListItem';
+import { useIsMounted } from '../../../hooks/useIsMounted';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
@@ -100,10 +109,12 @@ import { useHomeTokenListSnapshot } from '../../../states/jotai/contexts/tokenLi
 import { HomeTokenListProviderMirrorWrapper } from '../../Home/components/HomeTokenListProvider';
 import { MarketWatchListProviderMirror } from '../../Market/MarketWatchListProviderMirror';
 import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
+import { SETTINGS_CONTACT_US_ITEM_ID } from '../../Setting/pages/Tab/settingsSearchUtils';
 import { MarketTableHeader } from '../components/MarketTableHeader';
 import {
   UniversalSearchAccountAssetItem,
   UniversalSearchAddressItem,
+  UniversalSearchCustomerSupportItem,
   UniversalSearchDappItem,
   UniversalSearchHelpCenterItem,
   UniversalSearchPerpItem,
@@ -111,11 +122,21 @@ import {
   UniversalSearchV2MarketTokenItem,
 } from '../components/SearchResultItems';
 import {
+  UniversalSearchAddressLookup,
+  UniversalSearchNotSearchedLine,
+} from '../components/UniversalSearchAddressLookup';
+import {
   UniversalSearchStockTab,
   UniversalSearchTokenTab,
   toUniversalSearchStockItem,
   useUniversalSearchSelectorTokens,
 } from '../components/UniversalSearchMarketResults';
+import { UniversalSearchTokenCard } from '../components/UniversalSearchTokenCard';
+import {
+  findContractAddressToken,
+  matchContractAddress,
+} from '../contractAddressToken';
+import { isCustomerSupportSearchQuery } from '../customerSupportSearch';
 import { useSettingsSearch } from '../hooks/useSettingsSearch';
 import { useUniversalSearchMarketPress } from '../hooks/useUniversalSearchMarketPress';
 import { UniversalSearchTestIDs } from '../testIDs';
@@ -182,12 +203,13 @@ const isBackgroundSearchType = (type: EUniversalSearchType) =>
   type !== EUniversalSearchType.MarketStock;
 
 // Default scope for the global universal search: every bg-searchable category
-// plus Settings, which is injected client-side rather than via the bg search
-// types. A caller can pass a narrower `filterTypes` (e.g. the browser tab uses
-// `[Dapp]`) to restrict which categories appear.
+// plus Settings and customer support, which are injected client-side rather
+// than via the bg search types. A caller can pass a narrower `filterTypes`
+// (e.g. the browser tab uses `[Dapp]`) to restrict which categories appear.
 const getDefaultFilterTypes = (): EUniversalSearchType[] => [
   ...getSearchTypes(),
   EUniversalSearchType.Settings,
+  EUniversalSearchType.CustomerSupport,
 ];
 
 const DEFAULT_SLICE_LIMIT = 5;
@@ -311,6 +333,38 @@ export function UniversalSearch({
   const shouldIncludeMarketTrending =
     !isTravelMode &&
     allowedSearchTypeSet.has(EUniversalSearchType.V2MarketToken);
+  // Travel mode turns every support entry off, so search offers none either.
+  const shouldIncludeCustomerSupport =
+    !isTravelMode &&
+    allowedSearchTypeSet.has(EUniversalSearchType.CustomerSupport);
+  const customerSupportTitle = intl.formatMessage({
+    id: ETranslations.global_contact_us,
+  });
+  const isCustomerSupportQuery = useCallback(
+    (query: string) =>
+      shouldIncludeCustomerSupport &&
+      isCustomerSupportSearchQuery(query, customerSupportTitle),
+    [customerSupportTitle, shouldIncludeCustomerSupport],
+  );
+  // Answered from the query alone, never by a background round, so a support
+  // query shows it at once. It leads All and never joins a type tab.
+  const customerSupportSection = useMemo<IUniversalSection>(
+    () => ({
+      tabIndex: getUniversalSearchTabIndex(
+        EUniversalSearchType.CustomerSupport,
+      ),
+      type: EUniversalSearchType.CustomerSupport,
+      title: intl.formatMessage({ id: ETranslations.settings_support_hub }),
+      data: [
+        {
+          type: EUniversalSearchType.CustomerSupport,
+          payload: { title: customerSupportTitle },
+        },
+      ],
+    }),
+    [customerSupportTitle, intl],
+  );
+  const showsCustomerSupport = isCustomerSupportQuery(searchValue);
 
   const tabTitles = useMemo(() => {
     return [
@@ -417,6 +471,36 @@ export function UniversalSearch({
     [displaySections],
   );
   const selectorTokens = useUniversalSearchSelectorTokens(tokenSectionItems);
+  // A searched contract address: All leads with its token, as the first row of
+  // a table or, where the list is too narrow for one, as a card.
+  const addressToken = useMemo(
+    () => findContractAddressToken(tokenSectionItems, searchValue),
+    [searchValue, tokenSectionItems],
+  );
+  const cardToken = tableLayout ? undefined : addressToken;
+  // Holds without a token to lead with too, when every match is a blank record.
+  const isAddressMatched = useMemo(
+    () => matchContractAddress(tokenSectionItems, searchValue).length > 0,
+    [searchValue, tokenSectionItems],
+  );
+  // The rows leave out the card's token, and the records without a symbol the
+  // search adds for other chains it has no token data on.
+  const isListedInAll = useCallback(
+    (item: IUniversalSearchResultItem) =>
+      !isAddressMatched ||
+      item.type !== EUniversalSearchType.V2MarketToken ||
+      (item !== cardToken && Boolean(item.payload.symbol?.trim())),
+    [cardToken, isAddressMatched],
+  );
+  const allTabTokens = useMemo(() => {
+    const listed = selectorTokens.entries.filter(({ raw }) =>
+      isListedInAll(raw),
+    );
+    const entries = addressToken
+      ? sortBy(listed, ({ raw }) => raw !== addressToken)
+      : listed;
+    return { entries, tokens: entries.map(({ token }) => token) };
+  }, [addressToken, isListedInAll, selectorTokens]);
 
   // Tabs without results stay hidden.
   const visibleTabTitles = useMemo(() => {
@@ -755,8 +839,14 @@ export function UniversalSearch({
 
       if (includeSettings) {
         const settingsResults = platformEnv.isWeb ? [] : searchSettings(input);
-        if (settingsResults.length > 0) {
-          const data = settingsResults as IUniversalSearchResultItem[];
+        // Support already leads the results of a support search, so its
+        // settings entry would only repeat it.
+        const data: IUniversalSearchResultItem[] = isCustomerSupportQuery(input)
+          ? settingsResults.filter(
+              (item) => item.payload.id !== SETTINGS_CONTACT_US_ITEM_ID,
+            )
+          : settingsResults;
+        if (data.length > 0) {
           searchResultSections.push({
             tabIndex: getUniversalSearchTabIndex(EUniversalSearchType.Settings),
             type: EUniversalSearchType.Settings,
@@ -770,7 +860,13 @@ export function UniversalSearch({
 
       return searchResultSections.toSorted((a, b) => a.tabIndex - b.tabIndex);
     },
-    [buildDappSectionData, buildSectionData, intl, searchSettings],
+    [
+      buildDappSectionData,
+      buildSectionData,
+      intl,
+      isCustomerSupportQuery,
+      searchSettings,
+    ],
   );
 
   const mergeSearchResultSections = useCallback(
@@ -868,7 +964,6 @@ export function UniversalSearch({
   ]);
 
   const handleTextChange = useDebouncedCallback(async (val: string) => {
-    console.log('[universalSearch] handleTextChange: ', val);
     const input = val?.trim?.() || '';
     searchRunRef.current += 1;
     const run = searchRunRef.current;
@@ -1005,9 +1100,12 @@ export function UniversalSearch({
       setSections(paintedSections);
       setSearchStatus(ESearchStatus.done);
 
+      const shownSections = isCustomerSupportQuery(input)
+        ? [customerSupportSection, ...paintedSections]
+        : paintedSections;
       // A failed search with nothing to show is not logged as a query.
-      if (!searchFailed || paintedSections.length > 0) {
-        setPendingAnalytics({ input, run, sections: paintedSections });
+      if (!searchFailed || shownSections.length > 0) {
+        setPendingAnalytics({ input, run, sections: shownSections });
       }
     } else {
       setSections([]);
@@ -1041,26 +1139,112 @@ export function UniversalSearch({
     [handleTextChange],
   );
 
+  // The run whose "Look up by address" row was pressed, and whether its
+  // address check has answered, with or without accounts.
+  const [addressLookup, setAddressLookup] = useState<{
+    run: number;
+    isAnswered?: boolean;
+  }>();
+  const isMountedRef = useIsMounted();
+  // Only a press on the row runs this. The text was withheld as a possible
+  // private key, so nothing here logs it or saves it to recent searches.
+  const handleAddressLookUp = useCallback(async () => {
+    const input = searchInputRef.current;
+    const run = searchRunRef.current;
+    // An answer for text that changed after the press, or for a search that
+    // was closed, is dropped.
+    const isStale = () =>
+      !isMountedRef.current ||
+      run !== searchRunRef.current ||
+      input !== searchInputRef.current;
+    setAddressLookup({ run });
+    try {
+      const result =
+        await backgroundApiProxy.serviceUniversalSearch.searchUrlAccount({
+          input,
+          networkId: activeAccount?.network?.id,
+          isHex64AddressLookup: true,
+        });
+      if (isStale()) return;
+      setSections(
+        buildSearchResultSections({
+          result: { [EUniversalSearchType.Address]: result },
+          input,
+        }),
+      );
+      setAddressLookup({ run, isAnswered: true });
+    } catch (error) {
+      // The failure is shown here, once, and not for a stale answer. The check
+      // runs on the device, so the toast names no network request.
+      errorToastUtils.toastIfErrorDisable(error);
+      if (isStale()) return;
+      setAddressLookup(undefined);
+      Toast.error({
+        title: intl.formatMessage({
+          id: ETranslations.token_selector_search_failed__title,
+        }),
+      });
+    }
+  }, [
+    activeAccount?.network?.id,
+    buildSearchResultSections,
+    intl,
+    isMountedRef,
+  ]);
+
   const filterSections = useMemo(() => {
     if (isInAllTab) {
-      const sectionsWithSliceData = displaySections.map((i) => ({
-        ...i,
-        data: i.sliceData ?? i.data,
-      }));
+      const sectionsWithSliceData = displaySections.flatMap((i) => {
+        if (isAddressMatched && isMarketSection(i.tabIndex)) {
+          // Previewed after filtering, so rows left out take no slot.
+          const rows = i.data.filter(isListedInAll);
+          if (!rows.length && !cardToken) {
+            return [];
+          }
+          return [
+            {
+              ...i,
+              data: rows.slice(0, MARKET_PREVIEW_LIMIT),
+              showMore: rows.length > MARKET_PREVIEW_LIMIT,
+            },
+          ];
+        }
+        return [{ ...i, data: i.sliceData ?? i.data }];
+      });
 
       // When focused in Market tab, prioritize Stocks, then Tokens, then Perps.
-      if (isFocusInMarketTab) {
-        return prioritizeMarketFocusedSections(sectionsWithSliceData, {
-          stocks: STOCK_TAB_INDEX,
-          market: MARKET_TAB_INDEX,
-          perp: PRIORITIZED_SECONDARY_TAB_INDEX,
-        });
+      let resultSections = isFocusInMarketTab
+        ? prioritizeMarketFocusedSections(sectionsWithSliceData, {
+            stocks: STOCK_TAB_INDEX,
+            market: MARKET_TAB_INDEX,
+            perp: PRIORITIZED_SECONDARY_TAB_INDEX,
+          })
+        : sectionsWithSliceData;
+      if (addressToken) {
+        // Tokens arrive in the first search round, so with them on top the
+        // later rounds only add below them.
+        resultSections = sortBy(
+          resultSections,
+          (section) => !isMarketSection(section.tabIndex),
+        );
       }
-
-      return sectionsWithSliceData;
+      return showsCustomerSupport
+        ? [customerSupportSection, ...resultSections]
+        : resultSections;
     }
     return displaySections.filter((i) => i.title === activeTab);
-  }, [activeTab, displaySections, isFocusInMarketTab, isInAllTab]);
+  }, [
+    activeTab,
+    addressToken,
+    cardToken,
+    customerSupportSection,
+    displaySections,
+    isAddressMatched,
+    isFocusInMarketTab,
+    isInAllTab,
+    isListedInAll,
+    showsCustomerSupport,
+  ]);
 
   // Searches that cover stocks or tokens follow the Market detail selector on
   // both desktop and mobile: its skeleton under a tab bar that already shows
@@ -1251,6 +1435,14 @@ export function UniversalSearch({
               source={source}
             />
           );
+        case EUniversalSearchType.CustomerSupport:
+          return (
+            <UniversalSearchCustomerSupportItem
+              item={item}
+              getSearchInput={getSearchInput}
+              source={source}
+            />
+          );
         default:
           return null;
       }
@@ -1294,6 +1486,8 @@ export function UniversalSearch({
           return `${type}-${payload.title}-${index}`;
         case EUniversalSearchType.HelpCenter:
           return `${type}-${payload.id}`;
+        case EUniversalSearchType.CustomerSupport:
+          return type;
         default:
           return String(index);
       }
@@ -1314,6 +1508,9 @@ export function UniversalSearch({
     ? MobileMarketSearchShowMoreButton
     : MarketSearchShowMoreButton;
   const renderMarketAll = useCallback(() => {
+    const tokenCard = cardToken ? (
+      <UniversalSearchTokenCard item={cardToken} onPress={pressMarketItem} />
+    ) : null;
     const stockLoadMore = isLoneStockSection
       ? {
           isLoadingMore: isLoadingMoreStocks,
@@ -1362,11 +1559,12 @@ export function UniversalSearch({
             } else if (isMarketSection(section.tabIndex)) {
               body = (
                 <MobileMarketSearchTokenRows
-                  entries={selectorTokens.entries.slice(0, section.data.length)}
+                  entries={allTabTokens.entries.slice(0, section.data.length)}
                   showMore={Boolean(section.showMore)}
                   onShowMore={() => handleTabPress(section.title)}
                   onPress={pressMarketItem}
                   tableLayout={tableLayout}
+                  showTradeButton={Boolean(addressToken)}
                 />
               );
             } else {
@@ -1375,23 +1573,31 @@ export function UniversalSearch({
             return {
               key: String(section.tabIndex),
               title: section.title,
-              header:
-                tableLayout &&
-                (isStockSection(section.tabIndex) ||
-                  isMarketSection(section.tabIndex)) ? (
-                  <MarketTableHeader
-                    tableLayout
-                    showRank={false}
-                    metric={
-                      isStockSection(section.tabIndex)
-                        ? 'marketCap'
-                        : 'liquidity'
-                    }
-                    changeTitle={
-                      isStockSection(section.tabIndex) ? 'change' : '24h'
-                    }
-                  />
-                ) : undefined,
+              header: (
+                <>
+                  {isMarketSection(section.tabIndex) ? tokenCard : null}
+                  {tableLayout &&
+                  (isStockSection(section.tabIndex) ||
+                    isMarketSection(section.tabIndex)) ? (
+                    <MarketTableHeader
+                      tableLayout
+                      showRank={false}
+                      metric={
+                        isStockSection(section.tabIndex)
+                          ? 'marketCap'
+                          : 'liquidity'
+                      }
+                      changeTitle={
+                        isStockSection(section.tabIndex) ? 'change' : '24h'
+                      }
+                      showTradeButton={
+                        isMarketSection(section.tabIndex) &&
+                        Boolean(addressToken)
+                      }
+                    />
+                  ) : null}
+                </>
+              ),
               body,
             };
           })}
@@ -1422,7 +1628,8 @@ export function UniversalSearch({
           } else if (isMarketSection(section.tabIndex)) {
             content = (
               <MarketSearchTokenSection
-                items={selectorTokens.tokens.slice(0, section.data.length)}
+                showTradeButton={Boolean(addressToken)}
+                items={allTabTokens.tokens.slice(0, section.data.length)}
                 showMore={Boolean(section.showMore)}
                 onShowMore={() => handleTabPress(section.title)}
                 onPress={handleTokenRowPress}
@@ -1466,8 +1673,9 @@ export function UniversalSearch({
     refreshStocks,
     renderItem,
     ShowMoreButton,
-    selectorTokens.entries,
-    selectorTokens.tokens,
+    addressToken,
+    allTabTokens,
+    cardToken,
     stockResult.items,
   ]);
 
@@ -1511,7 +1719,36 @@ export function UniversalSearch({
           />
         );
 
-      case ESearchStatus.loading:
+      case ESearchStatus.loading: {
+        // Support does not wait for the background rounds: when the search
+        // lands on All, a support query shows it above the skeleton, where
+        // the finished list puts it.
+        let loadingSupport: ReactNode = null;
+        if (showsCustomerSupport && initialTabName === tabTitles[0]) {
+          const section = customerSupportSection;
+          let sectionTitle: ReactNode;
+          if (!isMarketSearch) {
+            sectionTitle = renderSectionHeader({ section });
+          } else if (useMobileListOwner) {
+            sectionTitle = (
+              <MobileMarketSearchSectionTitle title={section.title} />
+            );
+          } else {
+            sectionTitle = (
+              <MarketSearchSectionTitle title={section.title} bg="$bgApp" />
+            );
+          }
+          loadingSupport = (
+            <YStack pt={isMarketSearch ? '$2.5' : undefined}>
+              {sectionTitle}
+              {section.data.map((item, index) => (
+                <Fragment key={keyExtractor(item, index)}>
+                  {renderItem({ item })}
+                </Fragment>
+              ))}
+            </YStack>
+          );
+        }
         if (isMarketSearch) {
           return (
             <>
@@ -1522,6 +1759,7 @@ export function UniversalSearch({
                 onTabPress={noop}
                 focusedTab={loadingFocusedTab}
               />
+              {loadingSupport}
               {useMobileListOwner ? (
                 <MobileSelectorSearchSkeleton tableLayout={tableLayout} />
               ) : (
@@ -1531,14 +1769,62 @@ export function UniversalSearch({
           );
         }
         return (
-          <YStack px="$5" pt="$5">
-            <SkeletonItem />
-            <SkeletonItem />
-            <SkeletonItem />
-          </YStack>
+          <>
+            {loadingSupport}
+            <YStack px="$5" pt="$5">
+              <SkeletonItem />
+              <SkeletonItem />
+              <SkeletonItem />
+            </YStack>
+          </>
         );
+      }
 
       case ESearchStatus.done: {
+        // Bare 32-byte hex that matched nothing on the device offers a lookup
+        // by address in place of the empty state, until that has answered.
+        const lookupAddress = searchValue.trim();
+        const isAddressLookupRun = addressLookup?.run === searchRun;
+        const isLookupAnswered = Boolean(
+          isAddressLookupRun && addressLookup?.isAnswered,
+        );
+        const emptyComponent =
+          !isTravelMode &&
+          effectiveDeferredTypes.includes(EUniversalSearchType.Address) &&
+          isHex64KeyFormat(lookupAddress) &&
+          !isLookupAnswered ? (
+            <UniversalSearchAddressLookup
+              address={lookupAddress}
+              isLookingUp={isAddressLookupRun}
+              onLookUp={handleAddressLookUp}
+            >
+              {/* The text may be a transaction hash, which the app cannot look
+                  up: a press on this row asks, and then searches the web. */}
+              {effectiveDeferredTypes.includes(EUniversalSearchType.Dapp) ? (
+                <UniversalSearchDappItem
+                  item={{
+                    type: EUniversalSearchType.Dapp,
+                    payload: {
+                      dappId: SEARCH_ITEM_ID,
+                      name: `${intl.formatMessage({
+                        id: ETranslations.explore_search_placeholder,
+                      })} "${lookupAddress}"`,
+                      url: uriUtils.buildGoogleSearchUrl(lookupAddress),
+                      logo: GOOGLE_LOGO_URL,
+                      description: '',
+                      networkIds: [],
+                      tags: [],
+                    },
+                  }}
+                  getSearchInput={getSearchInput}
+                  source={source}
+                  hex64WebSearchText={lookupAddress}
+                />
+              ) : null}
+            </UniversalSearchAddressLookup>
+          ) : (
+            noResultsComponent
+          );
         let content: ReactNode;
         if (isMarketSearch && isInStocksTab && stockResult.items.length > 0) {
           content = !useMobileListOwner ? (
@@ -1611,13 +1897,21 @@ export function UniversalSearch({
               sections={filterSections}
               renderSectionHeader={renderSectionHeader}
               renderSectionFooter={renderSectionFooter}
-              ListEmptyComponent={noResultsComponent}
+              ListEmptyComponent={emptyComponent}
               renderItem={renderItem}
               keyExtractor={keyExtractor}
               estimatedItemSize="$16"
               ListFooterComponent={<Stack h="$16" />}
               keyboardShouldPersistTaps="handled"
             />
+          );
+        }
+        if (isLookupAnswered && filterSections.length > 0) {
+          content = (
+            <>
+              <UniversalSearchNotSearchedLine />
+              {content}
+            </>
           );
         }
         return (
@@ -1681,6 +1975,17 @@ export function UniversalSearch({
     tokensTabTitle,
     renderMarketAll,
     handleStockRowPress,
+    showsCustomerSupport,
+    initialTabName,
+    tabTitles,
+    customerSupportSection,
+    searchValue,
+    addressLookup,
+    searchRun,
+    effectiveDeferredTypes,
+    handleAddressLookUp,
+    getSearchInput,
+    source,
   ]);
 
   return (

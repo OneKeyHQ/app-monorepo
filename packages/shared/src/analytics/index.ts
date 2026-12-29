@@ -9,7 +9,6 @@ import appGlobals from '../appGlobals';
 import { OneKeyLocalError } from '../errors';
 import platformEnv from '../platformEnv';
 import { headerPlatform } from '../request/InterceptorConsts';
-import { PRIME_REDEEM_LANDING_PATH } from '../routes/tabHome';
 
 import { getDeviceInfo } from './deviceInfo';
 import { type TAnalyticsTier, getAnalyticsTier } from './tier';
@@ -25,6 +24,18 @@ const TRACK_ATTRIBUTES_PATH = `${ANALYTICS_EVENT_PATH}/attributes`;
 type IAnalyticsDeviceInfo = Record<string, unknown> & {
   tier: TAnalyticsTier;
 };
+
+// Names the page by its route alone: no query, no fragment that is not a route,
+// no account address, and for a file only its name. The web app has its routes
+// in the path, never in the fragment.
+function getPageRoute({ protocol, host, pathname, hash }: Location) {
+  const path = pathname.replace(/^.*(\/[^/]+\.html)$/, '$1');
+  const route = platformEnv.isWeb ? '' : (/^#\/[^?#]*/.exec(hash)?.[0] ?? '');
+  return `${protocol}//${host}${path}${route}`.replace(
+    /(\/url-account\/[^/]+)\/.*$/,
+    '$1',
+  );
+}
 
 export class Analytics {
   private instanceId = '';
@@ -123,7 +134,9 @@ export class Analytics {
           },
         });
       } else {
-        void this.requestEvent(eventName, eventProps);
+        void this.requestEvent(eventName, eventProps).catch(() => {
+          // Best-effort fire-and-forget analytics must not surface unhandled rejections.
+        });
       }
     } else {
       this.cacheEvents.push([eventName, eventProps]);
@@ -228,13 +241,7 @@ export class Analytics {
       // eslint-disable-next-line unicorn/prefer-global-this
       'location' in window
     ) {
-      const { href, origin, pathname } = globalThis.location;
-      const isWebRedemption =
-        platformEnv.isWeb &&
-        (pathname === PRIME_REDEEM_LANDING_PATH ||
-          pathname === `${PRIME_REDEEM_LANDING_PATH}/`);
-      // Emailed redemption links contain a code that must not reach analytics.
-      event.currentUrl = isWebRedemption ? `${origin}${pathname}` : href;
+      event.currentUrl = getPageRoute(globalThis.location);
     }
     const axios = await this.lazyAxios();
     await axios.post(TRACK_EVENT_PATH, {
@@ -275,7 +282,9 @@ export class Analytics {
 
   public updateUserProfile(attributes: IAnalyticsUserProfile) {
     if (this.instanceId && this.baseURL) {
-      void this.requestUserProfile(attributes);
+      void this.requestUserProfile(attributes).catch(() => {
+        // Best-effort fire-and-forget analytics must not surface unhandled rejections.
+      });
     } else {
       this.cacheUserProfile.push(attributes);
     }

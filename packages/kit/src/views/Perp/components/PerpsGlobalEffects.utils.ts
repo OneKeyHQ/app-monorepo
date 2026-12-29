@@ -1,5 +1,58 @@
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
+const ASSET_CTXS_RESYNC_RETRY_MS = 5000;
+
+type IAssetCtxsSnapshotRequestFailure = {
+  stage: 'mount' | 'patchMismatch';
+  errorName: 'AbortError' | 'TimeoutError' | 'TypeError' | 'Error' | 'Unknown';
+};
+
+export async function requestPerpsAssetCtxsSnapshot({
+  state,
+  stage,
+  request,
+  reportFailure,
+}: {
+  state: { requestedAt: number; loggedAt?: number };
+  stage: IAssetCtxsSnapshotRequestFailure['stage'];
+  request: () => Promise<void>;
+  reportFailure: (params: IAssetCtxsSnapshotRequestFailure) => unknown;
+}) {
+  const now = Date.now();
+  if (
+    stage === 'patchMismatch' &&
+    now - state.requestedAt < ASSET_CTXS_RESYNC_RETRY_MS
+  ) {
+    return;
+  }
+  state.requestedAt = now;
+  try {
+    await request();
+  } catch (error) {
+    const failedAt = Date.now();
+    if (
+      state.loggedAt !== undefined &&
+      failedAt - state.loggedAt < ASSET_CTXS_RESYNC_RETRY_MS
+    ) {
+      return;
+    }
+    state.loggedAt = failedAt;
+    try {
+      const name = error instanceof Error ? error.name : undefined;
+      const errorName =
+        name === 'AbortError' ||
+        name === 'TimeoutError' ||
+        name === 'TypeError' ||
+        name === 'Error'
+          ? name
+          : 'Unknown';
+      await reportFailure({ stage, errorName });
+    } catch {
+      // A logging failure must not escape the fire-and-forget request.
+    }
+  }
+}
+
 type IShouldCheckPerpsAccountStatusOnFocusParams = {
   isFocused: boolean;
   hasSelectedAccountParams: boolean;

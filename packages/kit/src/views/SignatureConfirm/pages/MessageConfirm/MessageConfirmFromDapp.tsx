@@ -8,12 +8,17 @@ import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import useDappQuery from '@onekeyhq/kit/src/hooks/useDappQuery';
 import {
+  getDevSettingsNewConfirmLayout,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
 
+import { SignatureConfirmOpeningPage } from '../../components/SignatureConfirmPage/SignatureConfirmOpeningPage';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import type {
@@ -135,11 +140,25 @@ function MessageConfirmFromDapp() {
     _$t,
   ]);
 
+  const [devSettings] = useDevSettingsPersistAtom();
+  if (getDevSettingsNewConfirmLayout(devSettings)) {
+    return (
+      <SignatureConfirmOpeningPage
+        kind="message"
+        accountId={accountId}
+        networkId={networkId}
+        onClose={handlePageClose}
+        testID={SignatureConfirmTestIDs.MessageConfirmFromDappPage}
+      />
+    );
+  }
+
   return (
     <Page
       onClose={handlePageClose}
       testID={SignatureConfirmTestIDs.MessageConfirmFromDappPage}
     >
+      <Page.Header />
       <Page.Body bg="$bgApp">
         <Stack
           h="100%"

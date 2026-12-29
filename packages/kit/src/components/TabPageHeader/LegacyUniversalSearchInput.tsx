@@ -22,6 +22,9 @@ import type { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { getUniversalSearchSource } from '../../views/UniversalSearch/universalSearchSource';
+import { HOME_HEADER_PILL_SIZE } from '../AccountSelector/AccountSelectorTrigger/AccountSelectorTriggerBase';
+
+import type { IHomeHeaderPill } from '../AccountSelector/AccountSelectorTrigger/AccountSelectorTriggerBase';
 
 // Fully-rounded pill matching SearchBar's own borderRadius="$full"; the bar's
 // fill is made transparent (below) so this Liquid Glass material shows through.
@@ -38,6 +41,7 @@ export function LegacyUniversalSearchInput({
   glass = false,
   tabRoute,
   allowInTravelMode = false,
+  homeHeaderPill,
 }: {
   containerProps?: IStackStyle;
   size?: 'large' | 'medium' | 'small';
@@ -46,6 +50,8 @@ export function LegacyUniversalSearchInput({
   glass?: boolean;
   tabRoute: ETabRoutes;
   allowInTravelMode?: boolean;
+  // Small only: be the phone home header's pill, so the whole pill presses.
+  homeHeaderPill?: IHomeHeaderPill;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -79,13 +85,23 @@ export function LegacyUniversalSearchInput({
   const searchBarHeight = glassActive ? 44 : baseSearchBarHeight;
 
   if (size === 'small') {
+    const searchLabel = intl.formatMessage({ id: ETranslations.global_search });
     return (
       <IconButton
-        variant="tertiary"
-        icon="SearchOutline"
-        title={intl.formatMessage({
-          id: ETranslations.global_search,
+        // Plain draws the gray pill; in glass the button is bare and the
+        // capsule draws it.
+        variant={homeHeaderPill === 'plain' ? 'secondary' : 'tertiary'}
+        {...(homeHeaderPill && {
+          w: HOME_HEADER_PILL_SIZE[homeHeaderPill],
+          h: HOME_HEADER_PILL_SIZE[homeHeaderPill],
         })}
+        icon="SearchOutline"
+        title={searchLabel}
+        // The tooltip only shows on hover; screen readers need the name.
+        aria-label={searchLabel}
+        // Without it IconButton swallows every key on web, Tab included,
+        // and keyboard focus stops here.
+        hotKey
         onPress={toUniversalSearchPage}
         testID="home-header-search-btn"
       />

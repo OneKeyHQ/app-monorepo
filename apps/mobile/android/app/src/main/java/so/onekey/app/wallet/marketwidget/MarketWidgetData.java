@@ -228,6 +228,18 @@ final class MarketWidgetData {
             this.fetchedAt = fetchedAt;
         }
 
+        History withLivePrice(Quote quote) {
+            if (quote == null || quote.price == null || quote.price.signum() <= 0 || times.isEmpty()) return this;
+            long liveTime = quote.fetchedAt / 1000;
+            long lastClosedEnd = times.get(times.size() - 1) + MarketWidgetClient.HISTORY_BUCKET_SECONDS;
+            if (liveTime < lastClosedEnd) return this;
+            List<BigDecimal> nextPrices = new ArrayList<>(prices);
+            List<Long> nextTimes = new ArrayList<>(times);
+            nextPrices.add(quote.price);
+            nextTimes.add(liveTime);
+            return new History(nextPrices, nextTimes, fetchedAt);
+        }
+
         JSONObject json() throws JSONException {
             JSONArray points = new JSONArray();
             for (int index = 0; index < prices.size(); index++) {

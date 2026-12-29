@@ -370,7 +370,7 @@ describe('getSwapHistoryTransactionIdRows', () => {
     ]);
   });
 
-  it('does not change private-send transaction rendering', () => {
+  it('shows the tracked Private Send payment instead of a stale provider hash', () => {
     expect(
       getSwapHistoryTransactionIdRows(
         createHistory({
@@ -379,6 +379,7 @@ describe('getSwapHistoryTransactionIdRows', () => {
           fromNetworkId: 'evm--56',
           toNetworkId: 'evm--1',
           receiverTransactionId: '0xtarget',
+          swapOrderHash: { fromTxHash: '0xreplaced' },
         }),
       ),
     ).toEqual([

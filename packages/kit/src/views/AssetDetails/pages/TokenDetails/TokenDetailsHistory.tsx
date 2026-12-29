@@ -16,6 +16,8 @@ import { withBrowserProvider } from '@onekeyhq/kit/src/views/Discovery/pages/Bro
 import { NativeHistoryList } from '@onekeyhq/kit/src/views/Home/components/HomeHistoryListView/NativeHistoryList';
 import { useFrozenTopHistoryData } from '@onekeyhq/kit/src/views/Home/pages/hooks/useFrozenTopHistoryData';
 import { useHistoryListLoadMore } from '@onekeyhq/kit/src/views/Home/pages/hooks/useHistoryListLoadMore';
+import { StarknetPrivateHistory } from '@onekeyhq/kit/src/views/StarknetPrivacy/components/StarknetPrivateHistory';
+import { isStarknetPublicHistoryVisible } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import { maybeOpenPrivateSendHistoryDetail } from '@onekeyhq/kit/src/views/Swap/utils/privateSendHistory';
 import {
   useCurrencyPersistAtom,
@@ -41,6 +43,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { useTokenDetailsContext } from './TokenDetailsContext';
 import { TokenDetailsPaginationObserver } from './TokenDetailsPager';
 
 import type { IProps } from '.';
@@ -70,6 +73,7 @@ function TokenDetailsHistoryContent({
     isTabView,
     inTabList,
     privacyHistoryPoolId,
+    starknetPrivacyMode,
   } = props;
 
   const isRouteFocused = useRouteIsFocused();
@@ -78,6 +82,7 @@ function TokenDetailsHistoryContent({
   const [settings] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const { updateAddressesInfo } = useHistoryListActions().current;
+  const { requestBalanceRefresh } = useTokenDetailsContext();
   const historyCacheKey = useMemo(
     () =>
       [
@@ -102,11 +107,8 @@ function TokenDetailsHistoryContent({
     [historyCacheKey],
   );
 
-  const [historyInit, setHistoryInit] = useState(cachedHistory !== undefined);
-
-  useEffect(() => {
-    setHistoryInit(cachedHistory !== undefined);
-  }, [cachedHistory]);
+  const [completedHistoryCacheKey, setCompletedHistoryCacheKey] =
+    useState<string>();
 
   /**
    * since some tokens are slow to load history,
@@ -169,6 +171,20 @@ function TokenDetailsHistoryContent({
           sourceCurrency: settings.currencyInfo.id,
           currencyMap,
         });
+        // New or settled transactions move this account's balance. The
+        // background has folded them into local history by now, and no later
+        // response repeats them, here or on the wallet home: pass them on even
+        // when a newer fetch superseded this one, and to the home even after
+        // this list is gone.
+        if (r.accountsWithChangedTxs.length > 0) {
+          appEventBus.emit(EAppEventBusNames.RefreshTokenList, {
+            accounts: [{ accountId, networkId }],
+          });
+          // The header reads its balance once.
+          if (activeRef.current) {
+            requestBalanceRefresh({ accountId, networkId });
+          }
+        }
         // Skip side effects if a newer fetch superseded this one.
         if (!isCurrentRequest()) {
           return r.txs ?? [];
@@ -188,7 +204,7 @@ function TokenDetailsHistoryContent({
         return r.txs ?? [];
       } finally {
         if (isCurrentRequest()) {
-          setHistoryInit(true);
+          setCompletedHistoryCacheKey(historyCacheKey);
         }
       }
     },
@@ -203,6 +219,7 @@ function TokenDetailsHistoryContent({
       updateAddressesInfo,
       historyCacheKey,
       onFirstPageResponse,
+      requestBalanceRefresh,
     ],
     historyPromiseOptions,
   );
@@ -219,6 +236,11 @@ function TokenDetailsHistoryContent({
     const mergedHistory = appendedTxs.length
       ? unionBy([...firstPageHistory, ...appendedTxs], (tx) => tx.id)
       : firstPageHistory;
+    if (starknetPrivacyMode === 'public') {
+      return mergedHistory.filter((tx) =>
+        isStarknetPublicHistoryVisible(tx.decodedTx.extraInfo),
+      );
+    }
     if (privacyHistoryPoolId === undefined) {
       return mergedHistory;
     }
@@ -236,7 +258,13 @@ function TokenDetailsHistoryContent({
           selectedPoolId: privacyHistoryPoolId,
         }),
       );
-  }, [tokenHistory, cachedHistory, appendedTxs, privacyHistoryPoolId]);
+  }, [
+    tokenHistory,
+    cachedHistory,
+    appendedTxs,
+    privacyHistoryPoolId,
+    starknetPrivacyMode,
+  ]);
 
   // OK-57070: same native top-insertion jitter fix as the wallet history tab.
   // Only engages inside the collapsible tab (where the scroll position is
@@ -248,9 +276,8 @@ function TokenDetailsHistoryContent({
   // filters / currency), which must drop the frozen baseline.
   const { displayedHistoryData: displayedHistory, onAwayFromTopChange } =
     useFrozenTopHistoryData(resolvedHistory, frozenTopEnabled, historyCacheKey);
-  // Derive initialized synchronously to avoid one-frame flash of empty history
-  // when historyCacheKey changes and cachedHistory becomes undefined
-  const effectiveInit = historyInit || cachedHistory !== undefined;
+  const effectiveInit =
+    completedHistoryCacheKey === historyCacheKey || cachedHistory !== undefined;
   const historyKeyRef = useRef(historyCacheKey);
   historyKeyRef.current = historyCacheKey;
   const actionFocusRef = useRef({ focusParam, isRouteFocused });
@@ -298,7 +325,6 @@ function TokenDetailsHistoryContent({
       const openedPrivateSendHistory = await maybeOpenPrivateSendHistoryDetail({
         historyTx: tx,
         navigation: guardedNavigation,
-        accountId,
         accountAddress,
         network: { id: networkId },
         tokenInfo,
@@ -408,6 +434,8 @@ function TokenDetailsHistoryWithTabFocus(props: IProps) {
 }
 
 function TokenDetailsHistory(props: IProps) {
+  if (props.starknetPrivacyMode === 'private')
+    return <StarknetPrivateHistory {...props} />;
   if (props.isTabView) {
     return <TokenDetailsHistoryWithTabFocus {...props} />;
   }

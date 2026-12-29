@@ -13,6 +13,7 @@ import {
   clampTradingViewNativeZoomScale,
   getTradingViewNativeAppendedPointCount,
   getTradingViewNativeCandleX,
+  getTradingViewNativeCenterPointIndex,
   getTradingViewNativeDataUpdateMetadata,
   getTradingViewNativeGestureStartOffsetAfterDataUpdate,
   getTradingViewNativeMaxPanOffset,
@@ -596,6 +597,87 @@ describe('TradingViewNative chart viewport', () => {
         zoomScale: 1,
       }),
     ).toEqual({ endIndex: 5, startIndex: 1 });
+  });
+
+  it('finds the point at the middle of the plot', () => {
+    const viewport = {
+      chartWidth: 21,
+      offset: 0,
+      pointCount: 5,
+      zoomScale: 1,
+    };
+
+    // The right padding puts the middle of the plot right of the middle of
+    // the points in view, which is point 2.
+    expect(getTradingViewNativeVisiblePointRange(viewport)).toEqual({
+      endIndex: 5,
+      startIndex: 1,
+    });
+    expect(getTradingViewNativeCenterPointIndex(viewport)).toBe(3);
+    expect(
+      getTradingViewNativeCenterPointIndex({ ...viewport, offset: 12 }),
+    ).toBe(1);
+  });
+
+  it('takes the nearest point while the middle of the plot is empty', () => {
+    expect(
+      getTradingViewNativeCenterPointIndex({
+        chartWidth: 21,
+        offset: -12,
+        pointCount: 5,
+        zoomScale: 1,
+      }),
+    ).toBe(4);
+    expect(
+      getTradingViewNativeCenterPointIndex({
+        chartWidth: 21,
+        offset: 30,
+        pointCount: 5,
+        zoomScale: 1,
+      }),
+    ).toBe(0);
+    expect(
+      getTradingViewNativeCenterPointIndex({
+        chartWidth: 0,
+        offset: 0,
+        pointCount: 5,
+        zoomScale: 1,
+      }),
+    ).toBe(0);
+  });
+
+  it('centers a requested range on the middle of the plot beside the newest candle', () => {
+    const chartWidth = 600;
+    const pointCount = 100;
+    const viewport = getTradingViewNativeViewportForPointRange({
+      chartWidth,
+      currentZoomScale: 1,
+      firstIndex: 95,
+      fitRange: true,
+      lastIndex: 97,
+      pointCount,
+    });
+    if (!viewport) {
+      throw new OneKeyLocalError('The range has no viewport');
+    }
+
+    const visibleRange = getTradingViewNativeVisiblePointRange({
+      chartWidth,
+      pointCount,
+      ...viewport,
+    });
+    // Half the plot is empty, so the points in view are centered left of it.
+    expect(visibleRange.endIndex).toBe(pointCount);
+    expect(
+      Math.floor((visibleRange.startIndex + visibleRange.endIndex - 1) / 2),
+    ).toBeLessThan(95);
+    expect(
+      getTradingViewNativeCenterPointIndex({
+        chartWidth,
+        pointCount,
+        ...viewport,
+      }),
+    ).toBe(96);
   });
 
   it('updates the visible candle range after panning', () => {

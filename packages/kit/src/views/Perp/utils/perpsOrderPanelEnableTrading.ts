@@ -1,10 +1,21 @@
+import { isEqual } from 'lodash';
+
+import type { ITradingFormData } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import type {
   IPerpsAbstractionModeSource,
   IPerpsActiveAccountStatusAtom,
+  IPerpsSigningMode,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import {
+  formatTwapPriceForOrder,
+  getTwapTriggerAbove,
+} from '@onekeyhq/shared/src/utils/hyperliquidTwapUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
+import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
+
+import type BigNumber from 'bignumber.js';
 
 export type IPerpsOrderPanelEnableTradingStepKey =
   | 'deposit'
@@ -134,9 +145,11 @@ export function shouldReservePerpsMobileEnableTradingLayout({
 export function getPerpsOrderPanelEnableTradingSteps(
   status: IPerpsActiveAccountStatusAtom,
   {
+    signingMode = status.details?.signingMode,
     abstractionMode,
     passwordStatus,
   }: {
+    signingMode?: IPerpsSigningMode;
     abstractionMode?: IPerpsEnableTradingAbstractionMode;
     passwordStatus?: {
       isPasswordSet: boolean;
@@ -157,7 +170,8 @@ export function getPerpsOrderPanelEnableTradingSteps(
   }
 
   const steps: IPerpsOrderPanelEnableTradingStep[] = [];
-  if (passwordStatus?.requiresPasswordSetupOrVerify) {
+  const useAgent = signingMode !== 'main';
+  if (useAgent && passwordStatus?.requiresPasswordSetupOrVerify) {
     steps.push({
       key: 'password',
       labelId: passwordStatus.isPasswordSet
@@ -173,11 +187,7 @@ export function getPerpsOrderPanelEnableTradingSteps(
       requiresSignature: true,
     });
   }
-  const shouldSetupAgent =
-    !details ||
-    details.agentOk !== true ||
-    details.internalRebateBoundOk !== true;
-  if (shouldSetupAgent) {
+  if (useAgent && !details?.agentOk) {
     if (details?.requiresAgentRemovalSignature) {
       steps.push({
         key: 'agentRemoval',
@@ -291,6 +301,65 @@ export function shouldSkipPerpsOrderPanelComputedSizeValidation({
   hasBboPriceError: boolean;
 }) {
   return !shouldValidateBboPriceError && hasBboPriceError;
+}
+
+type IActivationOrder = {
+  isSpot?: boolean;
+  formData: Partial<ITradingFormData>;
+  szDecimals: number;
+  twapTriggerReferencePriceBN: BigNumber;
+  computedSizeForSide: BigNumber;
+  maxPositionSize?: number;
+  midPriceBN: BigNumber;
+};
+
+// Without a second confirmation the button press is the last review.
+export function getPerpsOrderPanelActivationReview(
+  before: IActivationOrder,
+  after: IActivationOrder,
+  reduceOnly: boolean,
+): { blocked?: boolean; reviewedSize?: string } {
+  const { formData, computedSizeForSide: size, midPriceBN: mid } = before;
+  if (!isEqual(formData, after.formData)) return { blocked: true };
+  if (
+    before.isSpot &&
+    (formData.orderMode !== 'standard' || formData.type !== 'limit')
+  )
+    return {};
+
+  const twap =
+    formData.orderMode === 'twap' && formData.twapTriggerPrice?.trim();
+  if (formData.orderMode === 'trigger' || twap) {
+    const triggerPrice = twap
+      ? formatTwapPriceForOrder({
+          price: twap,
+          szDecimals: before.szDecimals,
+          assetType: 'perp',
+        })
+      : formData.triggerPrice;
+    const direction = getTwapTriggerAbove({
+      triggerPrice: triggerPrice ?? '',
+      markPrice: twap ? before.twapTriggerReferencePriceBN : mid,
+    });
+    if (
+      direction === undefined ||
+      direction !==
+        getTwapTriggerAbove({
+          triggerPrice: triggerPrice ?? '',
+          markPrice: twap
+            ? after.twapTriggerReferencePriceBN
+            : after.midPriceBN,
+        })
+    )
+      return { blocked: true };
+  }
+  if (!size.isFinite() || !size.gt(0)) return {};
+  if (reduceOnly || formData.sizeInputMode !== EPerpsSizeInputMode.SLIDER)
+    return {};
+  if (after.maxPositionSize !== undefined && !size.lte(after.maxPositionSize)) {
+    return { blocked: true };
+  }
+  return { reviewedSize: size.toFixed() };
 }
 
 export function getPerpsOrderPanelPostEnableTradingResult({

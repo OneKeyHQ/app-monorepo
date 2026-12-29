@@ -1,25 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { Dialog } from '@onekeyhq/components';
-import {
-  appIsLocked,
-  tradingModeAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { appIsLocked } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import {
-  EPerpPageEnterSource,
-  setPerpPageEnterSource,
-} from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
+import { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ETabRoutes,
   type IWebViewPageParams,
 } from '@onekeyhq/shared/src/routes';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { getCurrentVisibilityState } from '@onekeyhq/shared/src/utils/appVisibility';
 import {
   type INotificationPageNavigationEvent,
@@ -41,6 +36,7 @@ import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useReferFriends } from '../../../hooks/useReferFriends';
 import { useVersionCompatible } from '../../../hooks/useVersionCompatible';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector/atoms';
+import { usePerpsNavigation } from '../../../views/Market/hooks/usePerpsNavigation';
 import { openWebView } from '../../../views/WebView/utils/webViewNavigation';
 
 import { executeNotificationCommand } from './commandRegistry';
@@ -54,6 +50,9 @@ import { recoverPerpsSubscriptionsAfterNavigation } from './perpsSubscriptionRec
 function BaseNotificationHandlerContainer() {
   const { showFallbackUpdateDialog } = useVersionCompatible();
   const navigation = useAppNavigation();
+  const { navigateToPerpsAsync } = usePerpsNavigation(
+    EPerpPageEnterSource.Notification,
+  );
   const { toInviteRewardPage, openHardwareSalesOrderDetail } =
     useReferFriends();
 
@@ -89,30 +88,126 @@ function BaseNotificationHandlerContainer() {
       EAppEventBusNames.ShowFallbackUpdateDialog,
       handleShowFallbackUpdateDialog,
     );
+    const handleShowNotificationPageNavigation = async (
+      {
+        payload: payloadObj,
+        extras,
+        navigationAction,
+      }: INotificationPageNavigationEvent,
+      isForegroundDelivery = false,
+    ) => {
+      try {
+        const isPerpNavigation =
+          payloadObj.screen === 'main' &&
+          payloadObj.params?.screen === ETabRoutes.Perp;
+
+        const target = payloadObj.params?.params as
+          | { screen?: string; token?: string; params?: { token?: string } }
+          | undefined;
+        if (
+          isPerpNavigation &&
+          (!target?.screen || target.screen === ETabRoutes.Perp)
+        ) {
+          const tokenCandidates: unknown[] = [
+            target?.token,
+            target?.params?.token,
+            extras?.params?.coin,
+          ];
+          let token: string | undefined;
+          for (const candidate of tokenCandidates) {
+            if (candidate !== null && candidate !== undefined) {
+              if (typeof candidate !== 'string') {
+                showFallbackUpdateDialog(null);
+                return false;
+              }
+              token = candidate.trim() || undefined;
+              if (token) {
+                break;
+              }
+            }
+          }
+          // The shared entry prepares the cold target before mounting the tab.
+          // Warm subscriptions only when unlocked, concurrently with navigation.
+          if (token) {
+            void appIsLocked
+              .get()
+              .then((locked) =>
+                locked
+                  ? undefined
+                  : backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions(),
+              )
+              .catch((error) => {
+                defaultLogger.perp.hyperliquid.coldStartInitializationError({
+                  type: 'prewarm_subscriptions',
+                  coin: token,
+                  error,
+                });
+              });
+          }
+          await navigateToPerpsAsync(token, { dismissOverlays: true });
+        } else {
+          await navigateToNotificationDetailByLocalParams({
+            payload: payloadObj,
+            navigationAction,
+            localParams: getLocalParams(),
+            getEarnAccount: (props) =>
+              backgroundApiProxy.serviceStaking.getEarnAccount(props),
+          });
+        }
+        await timerUtils.wait(0);
+        if (isPerpNavigation) {
+          await recoverPerpsSubscriptionsAfterNavigation({
+            isAppVisible: getCurrentVisibilityState,
+            isAppLocked: () => appIsLocked.get(),
+            readDisabledCount: () =>
+              backgroundApiProxy.serviceHyperliquidSubscription.getSubscriptionsHandlerDisabledCount(),
+            recover: (disabledCount) =>
+              backgroundApiProxy.serviceHyperliquidSubscription.recoverSubscriptionsAfterLivenessProof(
+                { disabledCount },
+              ),
+          });
+        }
+      } catch (error) {
+        if (isForegroundDelivery) {
+          throw error;
+        }
+        console.error(error);
+        showFallbackUpdateDialog(null);
+      }
+    };
     const handleShowNotificationViewDialog = ({
       payload: payloadObj,
     }: {
       payload: INotificationViewDialogPayload;
     }) => {
-      const localParams = getLocalParams();
       const { onConfirm, ...rest } = payloadObj;
       Dialog.show({
         ...rest,
         onConfirm: async () => {
+          if (!onConfirm) {
+            return;
+          }
           const { actionType, payload } = onConfirm;
           switch (actionType) {
-            case ENotificationViewDialogActionType.navigate:
-              try {
-                await navigateToNotificationDetailByLocalParams({
-                  payload: payload as any,
-                  localParams,
-                  getEarnAccount: (props) =>
-                    backgroundApiProxy.serviceStaking.getEarnAccount(props),
-                });
-              } catch (_error) {
+            case ENotificationViewDialogActionType.navigate: {
+              const target = typeof payload === 'object' ? payload : undefined;
+              const screen: unknown = target?.screen;
+              const { params = {} } = target ?? {};
+              if (
+                typeof screen !== 'string' ||
+                !screen.trim() ||
+                !params ||
+                typeof params !== 'object' ||
+                Array.isArray(params)
+              ) {
                 showFallbackUpdateDialog(null);
+                break;
               }
+              await handleShowNotificationPageNavigation({
+                payload: { screen, params },
+              });
               break;
+            }
             case ENotificationViewDialogActionType.openInApp:
               openWebView({ url: payload as string, source: 'notification' });
               break;
@@ -133,118 +228,11 @@ function BaseNotificationHandlerContainer() {
       EAppEventBusNames.ShowNotificationViewDialog,
       handleShowNotificationViewDialog,
     );
-    const handleShowNotificationPageNavigation = async ({
-      payload: payloadObj,
-      extras,
-      navigationAction,
-    }: INotificationPageNavigationEvent) => {
-      const localParams = getLocalParams();
-
-      const isPerpNavigation =
-        payloadObj.screen === 'main' &&
-        payloadObj.params?.screen === ETabRoutes.Perp;
-
-      if (isPerpNavigation) {
-        setPerpPageEnterSource(EPerpPageEnterSource.Notification);
-      }
-
-      const perpToken = isPerpNavigation
-        ? (payloadObj.params?.params as { token?: string } | undefined)
-            ?.token || extras?.params?.coin
-        : null;
-
-      if (perpToken) {
-        try {
-          // Recorded before the atom write so no cold start can observe the
-          // coin without it: on that path the Perp page restores its persisted
-          // instrument, which predates this tap and would win. Isolated because
-          // losing it only costs that restore — it must not skip the writes and
-          // the event below.
-          await backgroundApiProxy.serviceHyperliquid.setPendingInitialTradeInstrument(
-            { coin: perpToken, mode: 'perp' },
-          );
-        } catch {
-          // ignore
-        }
-        try {
-          await backgroundApiProxy.serviceHyperliquid.changeActiveAsset({
-            coin: perpToken,
-          });
-          // changeActiveAsset only writes perpsActiveAssetAtom, so a leftover
-          // spot mode would make the resync read spotActiveAssetAtom and drop
-          // this coin.
-          await tradingModeAtom.set('perp');
-          // Notify an already-mounted Perp page (via PerpsGlobalEffects) to
-          // switch its active instrument; without this the coin switch is a
-          // no-op when the Perp page was already opened (banner deep-link case).
-          appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, {
-            mode: 'perp',
-            coin: perpToken,
-          });
-          // Start the reconnect now so it overlaps the ~350ms of
-          // popToMainRoute + wait, rather than waiting for route focus.
-          // Never while locked: resumeSubscriptions enables the handler
-          // unconditionally, and the user has to unlock before anything
-          // renders anyway — unlock recovery resumes on its own.
-          const isAppLocked = await appIsLocked.get();
-          if (!isAppLocked) {
-            void backgroundApiProxy.serviceHyperliquidSubscription
-              .resumeSubscriptions()
-              .catch((error) => {
-                defaultLogger.perp.hyperliquid.coldStartInitializationError({
-                  type: 'prewarm_subscriptions',
-                  coin: perpToken,
-                  error,
-                });
-              });
-          }
-        } catch (error) {
-          console.error('Failed to change perps active asset:', error);
-        }
-      }
-
-      try {
-        await navigateToNotificationDetailByLocalParams({
-          payload: payloadObj,
-          navigationAction,
-          localParams,
-          getEarnAccount: (props) =>
-            backgroundApiProxy.serviceStaking.getEarnAccount(props),
-        });
-        await timerUtils.wait(0);
-        if (isPerpNavigation) {
-          await recoverPerpsSubscriptionsAfterNavigation({
-            isAppVisible: getCurrentVisibilityState,
-            isAppLocked: () => appIsLocked.get(),
-            readDisabledCount: () =>
-              backgroundApiProxy.serviceHyperliquidSubscription.getSubscriptionsHandlerDisabledCount(),
-            recover: (disabledCount) =>
-              backgroundApiProxy.serviceHyperliquidSubscription.recoverSubscriptionsAfterLivenessProof(
-                { disabledCount },
-              ),
-          });
-        }
-      } catch (error) {
-        console.error(error);
-        showFallbackUpdateDialog(null);
-      }
-    };
     const handleShowNotificationInWebViewOverlay = (
       params: IWebViewPageParams,
     ) => {
       openWebView(params);
     };
-    // Pull the BG-owned legacy intent after the UI processor registers. The
-    // event wake may have arrived before main installed its SharedRPC observer.
-    const unregisterPageNavigationProcessor =
-      registerNotificationPageNavigationProcessor(
-        handleShowNotificationPageNavigation,
-        platformEnv.isNativeMainThread &&
-          platformEnv.enableNativeBackgroundThread
-          ? () =>
-              backgroundApiProxy.serviceNotification.consumePendingLegacyNavigation()
-          : undefined,
-      );
     appEventBus.on(
       EAppEventBusNames.ShowNotificationInDappPage,
       handleShowNotificationDappNavigation,
@@ -254,29 +242,63 @@ function BaseNotificationHandlerContainer() {
       handleShowNotificationInWebViewOverlay,
     );
 
-    const handleExecuteCommand = async ({
-      action,
-      data,
-    }: {
-      action: string;
-      data?: Record<string, unknown>;
-    }) => {
-      try {
-        const success = await executeNotificationCommand(
-          action,
-          {
-            toInviteRewardPage,
-            openHardwareSalesOrderDetail,
-          },
-          data,
-        );
-        if (!success) {
+    const processCommand = async (
+      { action, data }: { action: string; data?: Record<string, unknown> },
+      isForegroundDelivery?: boolean,
+    ) => {
+      const result = await executeNotificationCommand(
+        action,
+        { toInviteRewardPage, openHardwareSalesOrderDetail },
+        data,
+        isForegroundDelivery,
+      );
+      if (result === 'unsupported') {
+        try {
           showFallbackUpdateDialog(null);
+        } catch (error) {
+          if (!isForegroundDelivery) {
+            throw error;
+          }
+          defaultLogger.app.error.log(
+            'Failed to show notification update dialog',
+          );
         }
+      }
+      return result === 'handled';
+    };
+    const handleExecuteCommand = async (
+      command: Parameters<typeof processCommand>[0],
+    ) => {
+      try {
+        await processCommand(command);
       } catch (error) {
         errorToastUtils.showToastOfError(error);
       }
     };
+    // Pull the BG-owned legacy intent after registration because main can
+    // miss its wake. Confirmed iOS delivery calls these processors directly.
+    const unregisterPageNavigationProcessor =
+      registerNotificationPageNavigationProcessor(
+        handleShowNotificationPageNavigation,
+        platformEnv.isNativeMainThread &&
+          platformEnv.enableNativeBackgroundThread
+          ? async () => {
+              if (!travelModeManager.isMaskingDataSync()) {
+                return backgroundApiProxy.serviceNotification.consumePendingLegacyNavigation();
+              }
+            }
+          : undefined,
+        {
+          [EAppEventBusNames.ShowNotificationViewDialog]:
+            handleShowNotificationViewDialog,
+          [EAppEventBusNames.ShowNotificationInWebViewOverlay]:
+            handleShowNotificationInWebViewOverlay,
+          [EAppEventBusNames.ShowNotificationInDappPage]: (url) =>
+            handleShowNotificationDappNavigation(url, true),
+          [EAppEventBusNames.ExecuteNotificationCommand]: (command) =>
+            processCommand(command, true),
+        },
+      );
     appEventBus.on(
       EAppEventBusNames.ExecuteNotificationCommand,
       handleExecuteCommand,
@@ -310,6 +332,7 @@ function BaseNotificationHandlerContainer() {
     };
   }, [
     getLocalParams,
+    navigateToPerpsAsync,
     handleShowNotificationDappNavigation,
     showFallbackUpdateDialog,
     toInviteRewardPage,

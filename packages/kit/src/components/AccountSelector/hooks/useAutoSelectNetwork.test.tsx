@@ -2,6 +2,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { useAutoSelectNetwork } from './useAutoSelectNetwork';
@@ -13,6 +14,7 @@ const mockAccountSelectorActions = {
   },
 };
 let mockNetworkId: string | undefined;
+let mockAvailableNetworkIds: string[];
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useAccountSelectorSceneInfo: () => ({
@@ -35,7 +37,7 @@ jest.mock(
 
 jest.mock('./useAccountSelectorAvailableNetworks', () => ({
   useAccountSelectorAvailableNetworks: () => ({
-    networkIds: ['onekeyall--0', 'evm--1'],
+    networkIds: mockAvailableNetworkIds,
     defaultNetworkId: undefined,
   }),
 }));
@@ -49,6 +51,7 @@ describe('useAutoSelectNetwork', () => {
     jest.clearAllMocks();
     jest.useFakeTimers();
     mockNetworkId = undefined;
+    mockAvailableNetworkIds = ['onekeyall--0', 'evm--1'];
   });
 
   afterEach(() => {
@@ -84,6 +87,20 @@ describe('useAutoSelectNetwork', () => {
     });
 
     unmount();
+  });
+
+  it('switches away from Manta Atlantic when an upgrade restores it as the selected network', () => {
+    mockNetworkId = 'dot--manta';
+    mockAvailableNetworkIds = getPresetNetworks().map((network) => network.id);
+    mockUpdateSelectedAccountNetwork.mockResolvedValue(undefined);
+
+    renderHook(() => useAutoSelectNetwork({ num: 0 }));
+
+    expect(mockUpdateSelectedAccountNetwork).toHaveBeenCalledWith({
+      num: 0,
+      networkId: 'onekeyall--0',
+      reason: 'autoSelectNetwork',
+    });
   });
 
   it('does not retry once the network is selected', async () => {

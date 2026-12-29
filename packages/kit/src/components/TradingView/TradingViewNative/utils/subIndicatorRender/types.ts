@@ -3,6 +3,14 @@ import type {
   ITradingViewNativeIndicatorValues,
   ITradingViewNativeSubIndicator,
 } from '../chartIndicators';
+import type { ITradingViewNativeVisiblePointRange } from '../chartViewport';
+
+/** The indicator of a pane that shows a compared symbol, not an indicator. */
+export const TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR = 'COMPARE';
+
+export type ITradingViewNativeSubIndicatorPaneIndicator =
+  | ITradingViewNativeSubIndicator
+  | typeof TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR;
 
 export type ITradingViewNativeSubIndicatorInputValue =
   | boolean
@@ -211,6 +219,11 @@ export interface ITradingViewNativeSubIndicatorRenderSeries {
   palette?: ITradingViewNativeSubIndicatorRenderPalette;
   style: ITradingViewNativeSubIndicatorPlotStyle;
   title: string;
+  /**
+   * Bars a compared symbol has not loaded yet: a line breaks there even when
+   * it joins points.
+   */
+  unloadedBars?: readonly ITradingViewNativeVisiblePointRange[];
   values: ITradingViewNativeIndicatorValues;
   zOrder: number;
 }
@@ -238,9 +251,12 @@ export interface ITradingViewNativeSubIndicatorRenderPane {
   priceScaleMode?: ITradingViewNativePriceScaleMode;
   preferredHeight?: number;
   bands: ITradingViewNativeSubIndicatorRenderBand[];
+  /** Set on the pane of a symbol compared in a pane of its own. */
+  compareKey?: string;
+  legendLabels?: readonly string[];
   fills: ITradingViewNativeSubIndicatorRenderFill[];
   format: ITradingViewNativeSubIndicatorFormat;
-  indicator: ITradingViewNativeSubIndicator;
+  indicator: ITradingViewNativeSubIndicatorPaneIndicator;
   inputValues: Record<string, ITradingViewNativeSubIndicatorInputValue>;
   instanceId: string;
   isVisible: boolean;

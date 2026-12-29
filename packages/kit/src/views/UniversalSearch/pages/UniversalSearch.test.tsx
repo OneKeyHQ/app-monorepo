@@ -1,9 +1,17 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import { act } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -12,9 +20,12 @@ import {
   EUniversalSearchType,
 } from '@onekeyhq/shared/types/search';
 import type {
+  IUniversalSearchAddress,
   IUniversalSearchBatchResult,
+  IUniversalSearchDapp,
   IUniversalSearchPerp,
   IUniversalSearchResultItem,
+  IUniversalSearchSettings,
   IUniversalSearchV2MarketToken,
 } from '@onekeyhq/shared/types/search';
 
@@ -23,25 +34,22 @@ import { UniversalSearch } from './UniversalSearch';
 let mockWatchlistItems: IMarketWatchListItemV2[] = [];
 let mockResults: IUniversalSearchBatchResult = {};
 let mockStocks: IMarketStockPublicItem[] = [];
+let mockSettingsResults: IUniversalSearchSettings[] = [];
 const mockSearch = jest.fn(async () => mockResults);
 const mockUniversalSearchQuery = jest.fn<void, unknown[]>();
 const mockHelpCenterSearch = jest.fn<
   Promise<{ items: IUniversalSearchResultItem[] }>,
   []
 >(async () => ({ items: [] }));
+const mockLookUp = jest.fn<Promise<unknown>, [unknown]>();
+const mockToastError = jest.fn<void, [unknown]>();
 const mockFetchAssetDetail = jest.fn<
   Promise<unknown>,
   [{ assetId: string; autoHandleError: boolean }]
 >();
 let mockGtMd = true;
-let mockIsNative = false;
 let mockBodyWidth = 0;
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
-const mockEmptyTokens = {
-  tokens: [],
-  entries: [],
-  itemByTokenId: new Map<string, IUniversalSearchV2MarketToken>(),
-};
 const mockStockResult = {
   total: 0,
   isLoading: false,
@@ -98,6 +106,7 @@ jest.mock('@onekeyhq/components', () => {
     Skeleton: () => null,
     Icon: () => null,
     Spinner: () => <div data-testid="spinner" />,
+    Toast: { error: (props: unknown) => mockToastError(props) },
     Button: ({
       children,
       onPress,
@@ -183,6 +192,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   default: {
     serviceUniversalSearch: {
       universalSearch: () => mockSearch(),
+      searchUrlAccount: (params: unknown) => mockLookUp(params),
       universalSearchOfHelpCenter: () => mockHelpCenterSearch(),
       universalSearchRecommend: async () => ({}),
     },
@@ -258,7 +268,7 @@ jest.mock('../components/MarketTableHeader', () => ({
   ),
 }));
 jest.mock('../hooks/useSettingsSearch', () => ({
-  useSettingsSearch: () => () => [],
+  useSettingsSearch: () => () => mockSettingsResults,
 }));
 jest.mock('../hooks/useUniversalSearchMarketPress', () => ({
   useUniversalSearchMarketPress: () => jest.fn(),
@@ -289,10 +299,61 @@ jest.mock('../components/SearchResultItems', () => {
     UniversalSearchDappItem: Row,
     UniversalSearchSettingsItem: Row,
     UniversalSearchHelpCenterItem: Row,
+    UniversalSearchCustomerSupportItem: Row,
   };
 });
+jest.mock('../components/UniversalSearchTokenCard', () => ({
+  UniversalSearchTokenCard: ({
+    item,
+  }: {
+    item: IUniversalSearchV2MarketToken;
+  }) => <span data-testid="token-card">{item.payload.network}</span>,
+}));
+jest.mock('../components/UniversalSearchAddressLookup', () => ({
+  UniversalSearchAddressLookup: (props: {
+    address: string;
+    isLookingUp: boolean;
+    onLookUp: () => void;
+    // The web search row, shown here by its title and the text it searches.
+    children?: {
+      props: { item: IUniversalSearchDapp; hex64WebSearchText?: string };
+    } | null;
+  }) => (
+    <>
+      <button
+        type="button"
+        disabled={props.isLookingUp}
+        onClick={props.onLookUp}
+      >
+        {`look up ${props.address}`}
+      </button>
+      {props.children ? (
+        <i
+          data-testid="web-search-row"
+          data-text={props.children.props.hex64WebSearchText}
+        >
+          {props.children.props.item.payload.name}
+        </i>
+      ) : null}
+    </>
+  ),
+  UniversalSearchNotSearchedLine: () => <p>may be a private key</p>,
+}));
 jest.mock('../components/UniversalSearchMarketResults', () => ({
-  useUniversalSearchSelectorTokens: () => mockEmptyTokens,
+  useUniversalSearchSelectorTokens: (items: IUniversalSearchV2MarketToken[]) =>
+    jest.requireActual<typeof import('react')>('react').useMemo(() => {
+      const entries = items.map((raw) => ({
+        raw,
+        token: { id: `${raw.payload.network}_${raw.payload.address}` },
+      }));
+      return {
+        entries,
+        tokens: entries.map(({ token }) => token),
+        itemByTokenId: new Map(
+          entries.map(({ raw, token }) => [token.id, raw]),
+        ),
+      };
+    }, [items]),
   toUniversalSearchStockItem: (stock: IMarketStockPublicItem) => ({
     type: EUniversalSearchType.MarketStock,
     payload: { ...stock, network: '', address: '' },
@@ -304,7 +365,24 @@ jest.mock(
     MarketSearchSectionTitle: () => null,
     MarketSearchShowMoreButton: () => null,
     MarketSearchStockSection: () => null,
-    MarketSearchTokenSection: () => null,
+    MarketSearchTokenSection: ({
+      items,
+      showMore,
+      showTradeButton,
+    }: {
+      items: { id: string }[];
+      showMore: boolean;
+      showTradeButton?: boolean;
+    }) => (
+      <>
+        <div
+          data-testid="token-section"
+          data-trade={String(Boolean(showTradeButton))}
+          data-token-ids={items.map(({ id }) => id).join()}
+        />
+        {showMore ? <span>show more tokens</span> : null}
+      </>
+    ),
     SearchResultsSkeleton: () => null,
   }),
 );
@@ -340,14 +418,25 @@ jest.mock(
       />
     ),
     MobileMarketSearchTokenRows: ({
+      entries,
+      showMore,
       tableLayout,
+      showTradeButton,
     }: {
+      entries: { token: { id: string } }[];
+      showMore: boolean;
       tableLayout?: boolean;
+      showTradeButton?: boolean;
     }) => (
-      <div
-        data-testid="mobile-token-rows"
-        data-table-layout={String(tableLayout)}
-      />
+      <>
+        <div
+          data-testid="mobile-token-rows"
+          data-token-ids={entries.map(({ token }) => token.id).join()}
+          data-table-layout={String(tableLayout)}
+          data-trade={String(showTradeButton)}
+        />
+        {showMore ? <span>show more tokens</span> : null}
+      </>
     ),
     MobileMarketSearchSectionTitle: () => null,
     MobileMarketSearchShowMoreButton: () => null,
@@ -385,18 +474,40 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {
+    // Read while modules load, before any `let` here is initialized; tests
+    // change them through `setIsWeb` and `setIsNative`.
     isWeb: true,
     isWebDappMode: false,
-    get isNative() {
-      return mockIsNative;
-    },
+    isNative: false,
   },
 }));
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
   travelModeManager: {
-    getRuntimeEnvironmentSync: () => ({ profile: { kind: 'normal' } }),
+    getRuntimeEnvironmentSync: jest.fn(() => ({ profile: { kind: 'normal' } })),
   },
 }));
+
+function setIsWeb(isWeb: boolean) {
+  jest.requireMock<{ default: { isWeb: boolean } }>(
+    '@onekeyhq/shared/src/platformEnv',
+  ).default.isWeb = isWeb;
+}
+
+function setIsNative(isNative: boolean) {
+  jest.requireMock<{ default: { isNative: boolean } }>(
+    '@onekeyhq/shared/src/platformEnv',
+  ).default.isNative = isNative;
+}
+
+function setTravelMode(isTravelMode: boolean) {
+  jest
+    .requireMock<{
+      travelModeManager: { getRuntimeEnvironmentSync: jest.Mock };
+    }>('@onekeyhq/shared/src/travelMode')
+    .travelModeManager.getRuntimeEnvironmentSync.mockReturnValue({
+      profile: { kind: isTravelMode ? 'travel-mode' : 'normal' },
+    });
+}
 
 async function search(filterTypes?: EUniversalSearchType[]) {
   const view = render(
@@ -421,11 +532,14 @@ async function search(filterTypes?: EUniversalSearchType[]) {
 
 beforeEach(() => {
   mockGtMd = true;
-  mockIsNative = false;
+  setIsNative(false);
   mockBodyWidth = 0;
   mockWatchlistItems = [];
   mockStocks = [];
   mockResults = {};
+  mockSettingsResults = [];
+  setIsWeb(true);
+  setTravelMode(false);
   mockSearch.mockClear();
   mockSearch.mockImplementation(async () => mockResults);
   mockHelpCenterSearch.mockReset();
@@ -442,7 +556,7 @@ beforeEach(() => {
 });
 
 it('uses native search body width for mobile list columns without changing the list owner', async () => {
-  mockIsNative = true;
+  setIsNative(true);
   mockGtMd = true;
   mockStocks = [
     {
@@ -668,4 +782,530 @@ it('keeps Watchlist hidden for DApp-only searches', async () => {
   expect(
     screen.queryByRole('button', { name: ETranslations.global_watchlist }),
   ).toBeNull();
+});
+
+const supportTitle = ETranslations.global_contact_us;
+
+async function searchFor(
+  query: string,
+  props: Pick<
+    ComponentProps<typeof UniversalSearch>,
+    'filterTypes' | 'initialTab'
+  > = {},
+) {
+  render(
+    <UniversalSearch source={EUniversalSearchSource.Unknown} {...props} />,
+  );
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+    target: { value: query },
+  });
+  // A search logs once, after its last round has painted.
+  await waitFor(() =>
+    expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(1),
+  );
+}
+
+// Result rows, the token card and token sections in screen order.
+function getResultOrder() {
+  return Array.from(
+    document.querySelectorAll(
+      '[data-testid="result-row"], [data-testid="token-card"], [data-testid="token-section"], [data-testid="mobile-token-rows"]',
+    ),
+  ).map((node) => {
+    switch (node.getAttribute('data-testid')) {
+      case 'result-row':
+        return node.textContent;
+      case 'token-card':
+        return `card ${node.textContent}`;
+      default:
+        return 'tokens';
+    }
+  });
+}
+
+function settingsResult(id: string, title: string): IUniversalSearchSettings {
+  return {
+    type: EUniversalSearchType.Settings,
+    payload: { id, title, icon: '', sectionTitle: '', sectionIcon: '' },
+  };
+}
+
+describe.each([
+  ['desktop', true],
+  ['mobile', false],
+] as const)('customer support search on %s', (_layout, gtMd) => {
+  beforeEach(() => {
+    mockGtMd = gtMd;
+  });
+
+  it.each([undefined, 'market'] as const)(
+    'leads every other result (initialTab=%s)',
+    async (initialTab) => {
+      mockResults = {
+        [EUniversalSearchType.V2MarketToken]: {
+          items: [
+            {
+              type: EUniversalSearchType.V2MarketToken,
+              payload: { network: 'evm--1', address: '', symbol: 'ETH' },
+            } as IUniversalSearchV2MarketToken,
+          ],
+        },
+        [EUniversalSearchType.Perp]: {
+          items: [
+            {
+              type: EUniversalSearchType.Perp,
+              payload: { assetType: 'perps', name: 'ETH' },
+            } as IUniversalSearchPerp,
+          ],
+        },
+      };
+      mockHelpCenterSearch.mockImplementation(async () => ({
+        items: [helpCenterArticle],
+      }));
+
+      await searchFor('客服', { initialTab });
+
+      expect(getResultOrder()).toEqual([
+        supportTitle,
+        'tokens',
+        'ETH',
+        'Backup article',
+      ]);
+      // Support has no tab of its own.
+      expect(
+        screen.queryByRole('button', {
+          name: ETranslations.settings_support_hub,
+        }),
+      ).toBeNull();
+      expect(mockUniversalSearchQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultCount: 4,
+          exposedTypes: expect.stringMatching(/^customerSupport:1,/),
+        }),
+      );
+    },
+  );
+
+  // No query here is the support label: labels render as message ids.
+  it.each(['客服', 'support', 'サポート'])(
+    'is the only result when nothing else matches (%s)',
+    async (query) => {
+      await searchFor(query);
+      expect(getResultOrder()).toEqual([supportTitle]);
+      expect(screen.queryByText(ETranslations.global_no_results)).toBeNull();
+    },
+  );
+
+  it('stays when the background search fails', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    mockSearch.mockImplementation(async () => {
+      throw new OneKeyLocalError('offline');
+    });
+    await searchFor('客服');
+    expect(getResultOrder()).toEqual([supportTitle]);
+    consoleError.mockRestore();
+  });
+
+  it('is left out of other queries', async () => {
+    mockResults = {
+      [EUniversalSearchType.Perp]: {
+        items: [
+          {
+            type: EUniversalSearchType.Perp,
+            payload: { assetType: 'perps', name: 'ETH' },
+          } as IUniversalSearchPerp,
+        ],
+      },
+    };
+    await searchFor('客服小何');
+    expect(getResultOrder()).toEqual(['ETH']);
+  });
+
+  it.each([
+    [undefined, [supportTitle]],
+    // A DApps preset lands on DApps, which never lists support.
+    ['dapp', []],
+  ] as const)(
+    'shows while the market search is still pending (initialTab=%s)',
+    async (initialTab, expectedOrder) => {
+      mockSearch.mockImplementation(() => new Promise(() => undefined));
+      render(
+        <UniversalSearch
+          source={EUniversalSearchSource.Unknown}
+          initialTab={initialTab}
+        />,
+      );
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+        target: { value: '客服' },
+      });
+      await waitFor(() => expect(mockSearch).toHaveBeenCalled());
+      expect(getResultOrder()).toEqual(expectedOrder);
+      expect(mockUniversalSearchQuery).not.toHaveBeenCalled();
+    },
+  );
+
+  it('is left out in travel mode, where support is off', async () => {
+    setTravelMode(true);
+    await searchFor('客服');
+    expect(getResultOrder()).toEqual([]);
+  });
+
+  it('is left out of a search scoped to market assets', async () => {
+    await searchFor('客服', {
+      filterTypes: [
+        EUniversalSearchType.MarketStock,
+        EUniversalSearchType.V2MarketToken,
+        EUniversalSearchType.Perp,
+      ],
+    });
+    expect(getResultOrder()).toEqual([]);
+  });
+});
+
+describe('when the support header reads like a type tab', () => {
+  // Hindi translates Support hub and Help center alike.
+  let formatMessage: jest.SpyInstance;
+  beforeEach(() => {
+    formatMessage = jest
+      .spyOn(mockIntl, 'formatMessage')
+      .mockImplementation(({ id }) =>
+        id === ETranslations.settings_support_hub
+          ? ETranslations.settings_help_center
+          : id,
+      );
+  });
+  afterEach(() => {
+    formatMessage.mockRestore();
+  });
+
+  it('does not show that tab for support alone', async () => {
+    await searchFor('客服');
+    expect(getResultOrder()).toEqual([supportTitle]);
+    expect(
+      screen.queryByRole('button', {
+        name: ETranslations.settings_help_center,
+      }),
+    ).toBeNull();
+  });
+
+  it('keeps support out of that tab', async () => {
+    mockHelpCenterSearch.mockImplementation(async () => ({
+      items: [helpCenterArticle],
+    }));
+    await searchFor('客服');
+    fireEvent.click(
+      screen.getByRole('button', { name: ETranslations.settings_help_center }),
+    );
+    expect(getResultOrder()).toEqual(['Backup article']);
+  });
+});
+
+it.each([
+  ['客服', [supportTitle, 'Clear cache']],
+  ['match', ['Settings support', 'Clear cache']],
+])(
+  'leaves the settings support entry out only for a support search (%s)',
+  async (query, expectedOrder) => {
+    // Web leaves settings out of search.
+    setIsWeb(false);
+    mockSettingsResults = [
+      settingsResult('contact-us', 'Settings support'),
+      settingsResult('clear-cache', 'Clear cache'),
+    ];
+    await searchFor(query);
+    expect(getResultOrder()).toEqual(expectedOrder);
+  },
+);
+
+describe.each([
+  ['desktop', true],
+  ['mobile', false],
+] as const)('contract address search on %s', (_layout, gtMd) => {
+  const address = '0x6982508145454Ce325dDbE47a25d4ec3d2311933';
+  const tokenOn = (network: string, liquidity: string, symbol = 'PEPE') =>
+    ({
+      type: EUniversalSearchType.V2MarketToken,
+      payload: { network, address, symbol, liquidity },
+    }) as IUniversalSearchV2MarketToken;
+  const getListedTokens = () =>
+    screen
+      .getByTestId(gtMd ? 'token-section' : 'mobile-token-rows')
+      .getAttribute('data-token-ids');
+
+  beforeEach(() => {
+    mockGtMd = gtMd;
+    mockStocks = [
+      {
+        stockId: 'PEPE',
+        symbol: 'PEPE',
+        name: 'Pepe',
+        logoUrl: '',
+        assetType: 'stock',
+        currency: 'USD',
+      },
+    ];
+    mockResults = {
+      [EUniversalSearchType.Address]: {
+        items: [
+          {
+            type: EUniversalSearchType.Address,
+            payload: { name: 'Wallet result' },
+          } as unknown as IUniversalSearchAddress,
+        ],
+      },
+      [EUniversalSearchType.V2MarketToken]: {
+        items: [
+          tokenOn('evm--1', '10'),
+          tokenOn('evm--8453', '500'),
+          tokenOn('evm--56', '--', ''),
+        ],
+      },
+    };
+  });
+
+  it.each([undefined, 'market'] as const)(
+    'leads with the most liquid token, then the other named ones (initialTab=%s)',
+    async (initialTab) => {
+      await searchFor(address.toLowerCase(), { initialTab });
+      // A card on mobile, the first row of the table on desktop.
+      expect(getResultOrder()).toEqual([
+        ...(gtMd ? [] : ['card evm--8453']),
+        'tokens',
+        'Wallet result',
+      ]);
+      expect(getListedTokens()).toBe(
+        [...(gtMd ? [`evm--8453_${address}`] : []), `evm--1_${address}`].join(),
+      );
+      if (gtMd) {
+        expect(screen.getByTestId('token-section').dataset.trade).toBe('true');
+      }
+      // Neither changes the logged results.
+      expect(mockUniversalSearchQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          exposedTypes: expect.stringContaining('market:3'),
+        }),
+      );
+    },
+  );
+
+  it('gives no preview row to blank records or to the card', async () => {
+    const blanks = ['1', '2', '3', '4', '5'].map((id) =>
+      tokenOn(`evm--${id}`, '--', ''),
+    );
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [...blanks, tokenOn('evm--10', '3'), tokenOn('evm--8453', '500')],
+    };
+    await searchFor(address);
+    expect(getListedTokens()).toBe(
+      [...(gtMd ? [`evm--8453_${address}`] : []), `evm--10_${address}`].join(),
+    );
+    expect(screen.queryByText('show more tokens')).toBeNull();
+  });
+
+  it('leaves the tokens out when every match is a blank record', async () => {
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [tokenOn('evm--1', '--', ''), tokenOn('evm--56', '--', '')],
+    };
+    await searchFor(address);
+    expect(getResultOrder()).toEqual(['Wallet result']);
+  });
+
+  it('keeps the usual order and rows for a name search', async () => {
+    await searchFor('PEPE');
+    expect(getResultOrder()).toEqual(['Wallet result', 'tokens']);
+    expect(getListedTokens()).toBe(
+      `evm--1_${address},evm--8453_${address},evm--56_${address}`,
+    );
+    if (gtMd) {
+      expect(screen.getByTestId('token-section').dataset.trade).toBe('false');
+    }
+  });
+
+  it('turns the card into the first table row on a wide native list', async () => {
+    setIsNative(true);
+    await searchFor(address);
+    const layout = screen.getByTestId('search-body-layout');
+    for (const width of [767, 768, 767]) {
+      mockBodyWidth = width;
+      fireEvent.click(layout);
+      const isWide = width >= 768;
+      expect(screen.queryByTestId('token-card') !== null).toBe(!isWide);
+      const rows = screen.getByTestId('mobile-token-rows').dataset;
+      expect(rows.tableLayout).toBe(String(isWide));
+      expect(rows.trade).toBe('true');
+      expect(rows.tokenIds).toBe(
+        [
+          ...(isWide ? [`evm--8453_${address}`] : []),
+          `evm--1_${address}`,
+        ].join(),
+      );
+    }
+  });
+
+  it('shows no card in a DApp-only search', async () => {
+    mockResults = {};
+    await searchFor(address, { filterTypes: [EUniversalSearchType.Dapp] });
+    expect(getResultOrder()).toEqual([]);
+  });
+});
+
+describe('look up by address', () => {
+  // secp256k1 private key 1: public, and the shape of an Aptos address.
+  const HEX = `0x${'0'.repeat(63)}1`;
+  const found = {
+    type: EUniversalSearchType.Address,
+    payload: { name: 'Found' },
+  } as unknown as IUniversalSearchAddress;
+  const row = () =>
+    screen.queryByRole<HTMLButtonElement>('button', { name: /^look up / });
+  const press = async () => {
+    await searchFor(HEX);
+    fireEvent.click(row()!);
+  };
+  beforeEach(() => {
+    mockLookUp.mockReset();
+    mockToastError.mockReset();
+  });
+
+  it.each([HEX, HEX.slice(2), ` 0X${'A'.repeat(64)} `])(
+    'offers the row for %s and sends nothing before a press',
+    async (text) => {
+      await searchFor(text);
+      expect(row()?.textContent).toBe(`look up ${text.trim()}`);
+      expect(mockLookUp).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([`${HEX} note`, `key=${HEX}`, HEX.slice(0, -1)])(
+    'offers no row for %s',
+    async (text) => {
+      await searchFor(text);
+      expect(row()).toBeNull();
+      expect(screen.queryByText(ETranslations.global_no_results)).toBeTruthy();
+    },
+  );
+
+  it.each([HEX, HEX.slice(2)])(
+    'offers the web search of %s below the lookup row, with that text',
+    async (text) => {
+      await searchFor(text);
+      const webSearch = screen.getByTestId('web-search-row');
+      expect(webSearch.textContent).toBe(
+        `${ETranslations.explore_search_placeholder} "${text}"`,
+      );
+      expect(webSearch.dataset.text).toBe(text);
+      expect(row()?.compareDocumentPosition(webSearch)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    },
+  );
+
+  it('offers no web search when the search leaves dApps out', async () => {
+    await searchFor(HEX, { filterTypes: [EUniversalSearchType.Address] });
+    expect(row()).toBeTruthy();
+    expect(screen.queryByTestId('web-search-row')).toBeNull();
+  });
+
+  it('offers no row when an account on the device has the address', async () => {
+    mockResults = { [EUniversalSearchType.Address]: { items: [found] } };
+    await searchFor(HEX);
+    expect(getResultOrder()).toEqual(['Found']);
+    expect(row()).toBeNull();
+  });
+
+  it('shows what the check of a press finds', async () => {
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    expect(mockLookUp.mock.calls).toEqual([
+      [{ input: HEX, networkId: undefined, isHex64AddressLookup: true }],
+    ]);
+    expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the line about a private key above the accounts of a press, and only there', async () => {
+    const line = () => screen.queryByText('may be a private key');
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    expect(
+      line()?.compareDocumentPosition(screen.getByTestId('result-row')),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // The rows of a search for other text come without the line.
+    mockResults = { [EUniversalSearchType.Address]: { items: [found] } };
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+      target: { value: `${HEX.slice(0, -1)}2` },
+    });
+    await waitFor(() =>
+      expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(2),
+    );
+    expect(getResultOrder()).toEqual(['Found']);
+    expect(line()).toBeNull();
+  });
+
+  it('prints nothing with the text while it is typed and after a press', async () => {
+    const written: unknown[][] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+      (method) =>
+        jest.spyOn(console, method).mockImplementation((...args) => {
+          written.push(args);
+        }),
+    );
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    spies.forEach((spy) => spy.mockRestore());
+    // Objects are read in full, and errors by their message.
+    expect(
+      [JSON.stringify(written), ...written.flat().map(String)].join('\n'),
+    ).not.toContain(HEX.slice(2));
+  });
+
+  it('shows the empty state when a press finds nothing', async () => {
+    mockLookUp.mockResolvedValue({ items: [] });
+    await press();
+    await screen.findByText(ETranslations.global_no_results);
+    expect(row()).toBeNull();
+  });
+
+  it('shows one error and the row again when the check fails', async () => {
+    // An error the shared layer would show a toast of its own for.
+    const error = Object.assign(new Error('chunk'), { autoToast: true });
+    mockLookUp.mockRejectedValue(error);
+    await press();
+    expect(row()?.disabled).toBe(true);
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+    // The check runs on the device: the toast names no network request.
+    expect(mockToastError).toHaveBeenCalledWith({
+      title: ETranslations.token_selector_search_failed__title,
+    });
+    expect(row()?.disabled).toBe(false);
+    expect(error.autoToast).toBe(false);
+  });
+
+  it('shows no error for a check that fails after the search is closed', async () => {
+    let fail = (_: Error) => {};
+    mockLookUp.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await press();
+    cleanup();
+    await act(async () => fail(new Error('chunk')));
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  it('drops a late answer and starts changed text without a lookup', async () => {
+    let answer = (_: unknown) => {};
+    mockLookUp.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await press();
+    const changed = `${HEX.slice(0, -1)}2`;
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+      target: { value: changed },
+    });
+    await waitFor(() => expect(row()?.disabled).toBe(false));
+    await act(async () => answer({ items: [found] }));
+    expect(row()?.textContent).toBe(`look up ${changed}`);
+    expect(getResultOrder()).toEqual([]);
+  });
 });

@@ -58,6 +58,13 @@ import {
   isPerpsMobileLayoutTraceRectChanged,
   tracePerpsMobileLayout,
 } from '../../../utils/mobileLayoutTrace';
+import { BatchedPerpRows } from '../../BatchedPerpRows';
+import { TradingFormKeypad } from '../../TradingPanel/inputs/TradingFormKeypad';
+import { TradingIntegerInput } from '../../TradingPanel/inputs/TradingIntegerInput';
+import {
+  TradingKeypadContext,
+  createTradingKeypad,
+} from '../../TradingPanel/inputs/tradingKeypad';
 import { PerpDesktopEmptyState } from '../Components/PerpDesktopEmptyState';
 import { calcCellAlign, getColumnStyle } from '../utils';
 import {
@@ -218,6 +225,8 @@ const PaginationDoneOnKeyboard = ({
   ) : null;
 };
 
+const PageInput = platformEnv.isNative ? TradingIntegerInput : Input;
+
 type IInputWithAccessoryDoneViewProps = IInputProps & {
   xStackProps?: IXStackProps;
   totalPages?: number;
@@ -287,6 +296,7 @@ const PaginationFooter = ({
 }) => {
   const intl = useIntl();
   const { md } = useMedia();
+  const usePageDialog = isMobile || platformEnv.isNative;
   const shouldFocusAfterSheetOpen = platformEnv.isNative && md;
   const [inputValue, setInputValue] = useState(currentPage.toString());
 
@@ -312,6 +322,9 @@ const PaginationFooter = ({
   };
 
   const handleMobilePagePress = () => {
+    const keypad = platformEnv.isNative
+      ? createTradingKeypad({ current: null })
+      : undefined;
     let pageInput: IInputRef | null = null;
     let isSheetOpen = false;
     let isClosing = false;
@@ -343,59 +356,70 @@ const PaginationFooter = ({
           }
         : undefined,
       renderContent: (
-        <Dialog.Form
-          formProps={{ defaultValues: { page: String(currentPage) } }}
-        >
-          <Dialog.FormField
-            name="page"
-            rules={{
-              validate: (value: string) => {
-                const page = Number(value);
-                return (
-                  (Number.isInteger(page) && page >= 1 && page <= totalPages) ||
-                  intl.formatMessage({
-                    id: ETranslations.global_bulk_accounts_page_number_error,
-                  })
-                );
-              },
-            }}
+        <TradingKeypadContext.Provider value={keypad}>
+          <Dialog.Form
+            formProps={{ defaultValues: { page: String(currentPage) } }}
           >
-            <Input
-              ref={(instance) => {
-                pageInput = instance;
-                focusPageInputWhenReady();
+            <Dialog.FormField
+              name="page"
+              rules={{
+                validate: (value: string) => {
+                  const page = Number(value);
+                  return (
+                    (Number.isInteger(page) &&
+                      page >= 1 &&
+                      page <= totalPages) ||
+                    intl.formatMessage({
+                      id: ETranslations.global_bulk_accounts_page_number_error,
+                    })
+                  );
+                },
               }}
-              testID="perp-pagination-page-input"
-              autoFocus={!shouldFocusAfterSheetOpen}
-              autoScrollToTop={false}
-              onFocus={() => {
-                if (!platformEnv.isNativeAndroid || hasPositionedPageInput) {
-                  return;
-                }
-                hasPositionedPageInput = true;
-                // Wait for the initial value to reach the native input.
-                requestAnimationFrame(() => {
-                  if (!isClosing) {
-                    const end = String(currentPage).length;
-                    pageInput?.setSelection?.(end, end);
+            >
+              <PageInput
+                ref={(instance) => {
+                  pageInput = instance;
+                  focusPageInputWhenReady();
+                }}
+                testID="perp-pagination-page-input"
+                autoFocus={!shouldFocusAfterSheetOpen}
+                autoScrollToTop={false}
+                onFocus={() => {
+                  if (!platformEnv.isNativeAndroid || hasPositionedPageInput) {
+                    return;
                   }
-                });
-              }}
-              keyboardType="number-pad"
-              size="large"
-              maxLength={totalPages.toString().length}
-              placeholder={`1–${totalPages}`}
-            />
-          </Dialog.FormField>
-        </Dialog.Form>
+                  hasPositionedPageInput = true;
+                  // Wait for the initial value to reach the native input.
+                  requestAnimationFrame(() => {
+                    if (!isClosing) {
+                      const end = String(currentPage).length;
+                      pageInput?.setSelection?.(end, end);
+                    }
+                  });
+                }}
+                keyboardType="number-pad"
+                size="large"
+                maxLength={totalPages.toString().length}
+                placeholder={`1–${totalPages}`}
+              />
+            </Dialog.FormField>
+          </Dialog.Form>
+          <Dialog.Footer
+            onConfirm={async ({ getForm, close }) => {
+              const values = getForm()?.getValues() as
+                | { page: string }
+                | undefined;
+              if (values) {
+                onPageChange(Number(values.page));
+                await close();
+              }
+            }}
+            extraContent={
+              keypad ? <TradingFormKeypad keypad={keypad} inline /> : null
+            }
+          />
+        </TradingKeypadContext.Provider>
       ),
-      onConfirm: async ({ getForm, close }) => {
-        const values = getForm()?.getValues() as { page: string } | undefined;
-        if (values) {
-          onPageChange(Number(values.page));
-          await close();
-        }
-      },
     });
   };
 
@@ -414,7 +438,7 @@ const PaginationFooter = ({
       borderTopWidth="$px"
       borderTopColor={borderColor}
     >
-      {totalPages > 1 && isMobile ? (
+      {totalPages > 1 && usePageDialog ? (
         <Stack borderRadius="$2" overflow="hidden">
           <ButtonGroup>
             <ButtonGroup.Item
@@ -457,7 +481,7 @@ const PaginationFooter = ({
           </ButtonGroup>
         </Stack>
       ) : null}
-      {totalPages > 1 && !isMobile ? (
+      {totalPages > 1 && !usePageDialog ? (
         <>
           <IconButton
             testID="perp-handle-input-blur-icon-btn"
@@ -566,6 +590,7 @@ export interface ICommonTableListViewProps<T = unknown> {
   ListEmptyComponent?: ReactElement | null;
   desktopEmptyStateTopInset?: number;
   minTableWidth?: number;
+  singleLineHeaders?: boolean;
   headerBgColor?: string;
   headerTextColor?: string;
   borderColor?: string;
@@ -577,6 +602,7 @@ export interface ICommonTableListViewProps<T = unknown> {
   currentListPage?: number;
   setCurrentListPage?: (page: number) => void;
   disableListScroll?: boolean;
+  inlineBatch?: { key: string | null | undefined; rowHeight: number };
   listLoading?: boolean;
   paginationToBottom?: boolean;
   listViewDebugRenderTrackerProps?: IDebugRenderTrackerProps;
@@ -590,6 +616,7 @@ export function CommonTableListView<T>({
   columns,
   data,
   disableListScroll,
+  inlineBatch,
   renderRow,
   keyExtractor,
   currentListPage,
@@ -602,6 +629,7 @@ export function CommonTableListView<T>({
   ListEmptyComponent,
   desktopEmptyStateTopInset = 0,
   minTableWidth: _minTableWidth,
+  singleLineHeaders,
   headerBgColor = '$bgApp',
   headerTextColor = '$textSubdued',
   borderColor = '$borderSubdued',
@@ -923,10 +951,13 @@ export function CommonTableListView<T>({
     // ScrollView (PerpMobileLayout) cannot extend its virtualization window via
     // the parent scroll, so on iOS it intermittently renders only the first rows
     // with a large blank gap and becomes unscrollable until a re-measure (e.g. a
-    // tab switch). These embedded lists are short and defer scrolling to the
-    // parent, so render their rows inline (non-virtualized). Lists that own their
-    // scroll (e.g. the trades-history modal, scrollEnabled=true) keep FlashList.
+    // tab switch). Render embedded rows inline so the parent owns scrolling.
+    // Lists that own their scroll (e.g. trades history) keep FlashList.
     const renderRowsInline = Boolean(disableListScroll);
+    const listBottomPadding =
+      paginatedData.length === 0 || (enablePagination && totalPages > 1)
+        ? 0
+        : 16;
 
     let ListContent: ReactElement;
     if (renderRowsInline) {
@@ -936,18 +967,29 @@ export function CommonTableListView<T>({
           ? (mobileLoadingComponent ?? <MobileCardLoadingSkeleton />)
           : emptyComponent;
       } else {
-        inlineRows = paginatedData.map((item, index) => (
+        const rows = paginatedData.map((item, index) => (
           <Fragment key={keyExtractor?.(item, index) ?? String(index)}>
             {renderRow(item, index, 'full')}
           </Fragment>
         ));
+        inlineRows =
+          platformEnv.isNative && inlineBatch ? (
+            <BatchedPerpRows
+              key={inlineBatch.key}
+              placeholderHeight={inlineBatch.rowHeight}
+            >
+              {rows}
+            </BatchedPerpRows>
+          ) : (
+            rows
+          );
       }
       ListContent = (
         <DebugRenderTracker {...listViewDebugRenderTrackerProps}>
           <YStack
             onLayout={(event) => handleMobileTraceLayout('list', event)}
             flexGrow={paginatedData.length === 0 ? 1 : undefined}
-            paddingBottom={enablePagination && totalPages > 1 ? 0 : 16}
+            paddingBottom={listBottomPadding}
           >
             {ListHeaderComponent}
             {inlineRows}
@@ -977,7 +1019,7 @@ export function CommonTableListView<T>({
             }
             contentContainerStyle={{
               flexGrow: paginatedData.length === 0 ? 1 : undefined,
-              paddingBottom: enablePagination && totalPages > 1 ? 0 : 16,
+              paddingBottom: listBottomPadding,
             }}
           />
         </DebugRenderTracker>
@@ -1038,6 +1080,7 @@ export function CommonTableListView<T>({
           renderTrigger={
             <SizableText
               size="$bodySmMedium"
+              numberOfLines={singleLineHeaders ? 1 : undefined}
               mr={column.headerRightPadding}
               hoverStyle={column.headerHoverStyle}
               borderBottomWidth="$px"
@@ -1058,6 +1101,7 @@ export function CommonTableListView<T>({
       ) : (
         <SizableText
           size="$bodySmMedium"
+          numberOfLines={singleLineHeaders ? 1 : undefined}
           mr={column.headerRightPadding}
           hoverStyle={column.headerHoverStyle}
           borderBottomWidth="$px"

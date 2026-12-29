@@ -211,42 +211,31 @@ describe('ServiceStaking 份额赎回参数', () => {
     expect(post.mock.calls[0][1]).not.toHaveProperty('protocolVault');
   });
 
-  it('binds transaction and request list to the displayed account without sending the guard field', async () => {
-    const { service, get, post } = createServiceHarness();
-    const base = {
-      ...requestParams,
-      accountId,
-      protocolVault,
-      withdrawAll: false,
-    };
-    await expect(
-      service.buildUnstakeTransaction({
-        ...base,
-        expectedAccountAddress: '0xother',
-      }),
-    ).rejects.toThrow('Task account address changed');
-    expect(post).not.toHaveBeenCalled();
-    await service.buildUnstakeTransaction({
-      ...base,
-      expectedAccountAddress: accountAddress.toUpperCase(),
-    });
-    expect(post.mock.calls[0][1]).not.toHaveProperty('expectedAccountAddress');
-    await expect(
-      service.getWithdrawList({
-        accountId,
-        networkId: 'evm--1',
-        symbol: 'eETH',
-        provider: 'etherfi',
-        expectedAccountAddress: '0xother',
-      }),
-    ).rejects.toThrow('Task account address changed');
-    expect(get).not.toHaveBeenCalled();
-    await service.getWithdrawList({
+  it('binds the withdrawal list to the displayed account without sending the guard field', async () => {
+    const { service, get } = createServiceHarness();
+    const params = {
       accountId,
       networkId: 'evm--1',
       symbol: 'eETH',
       provider: 'etherfi',
-      expectedAccountAddress: accountAddress,
+    };
+    await expect(
+      service.getWithdrawList({ ...params, expectedAccountAddress: '0xother' }),
+    ).rejects.toThrow('Task account address changed');
+    expect(get).not.toHaveBeenCalled();
+
+    await service.getWithdrawList({
+      ...params,
+      expectedAccountAddress: accountAddress.toUpperCase(),
+    });
+    expect(get).toHaveBeenCalledWith('/earn/v1/withdraw/list', {
+      params: {
+        networkId: params.networkId,
+        symbol: params.symbol,
+        provider: params.provider,
+        accountAddress,
+        publicKey: undefined,
+      },
     });
     expect(get.mock.calls[0][1].params).not.toHaveProperty(
       'expectedAccountAddress',

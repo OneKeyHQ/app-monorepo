@@ -6,6 +6,7 @@ import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
   ESwapDirectionType,
   ESwapTabSwitchType,
+  type ISwapInitParams,
 } from '@onekeyhq/shared/types/swap/types';
 
 import type { IAccountSelectorActiveAccountInfo } from '../../../states/jotai/contexts/accountSelector';
@@ -145,12 +146,28 @@ type IGetSwapRecipientActionStateParams = {
   providerSupportReceiveAddress?: boolean;
 };
 
+export function matchesTwapFundingAccount(
+  account: INetworkAccount | undefined,
+  target: NonNullable<
+    NonNullable<ISwapInitParams['stockFunding']>['twapTarget']
+  >,
+) {
+  return (
+    !!target.address &&
+    account?.id === target.accountId &&
+    account.addressDetail?.networkId === target.networkId &&
+    equalsIgnoreCase(account.addressDetail.address, target.address)
+  );
+}
+
 export async function resolveSwapTargetNetworkAccount<TAccount>({
   getDeriveType,
   getNetworkAccount,
+  isMissingAccount,
 }: {
   getDeriveType: () => Promise<IAccountDeriveTypes>;
   getNetworkAccount: (deriveType: IAccountDeriveTypes) => Promise<TAccount>;
+  isMissingAccount?: (error: unknown) => boolean;
 }) {
   let deriveType: IAccountDeriveTypes;
   try {
@@ -164,7 +181,8 @@ export async function resolveSwapTargetNetworkAccount<TAccount>({
       account: await getNetworkAccount(deriveType),
       deriveType,
     };
-  } catch {
+  } catch (error) {
+    if (isMissingAccount && !isMissingAccount(error)) throw error;
     return {
       account: undefined,
       deriveType,
@@ -172,26 +190,21 @@ export async function resolveSwapTargetNetworkAccount<TAccount>({
   }
 }
 
-type ISwapTargetNetworkAccountResult<TAccount> = {
-  account: TAccount | undefined;
-  deriveType: IAccountDeriveTypes;
-};
-
 const inFlightSwapTargetNetworkAccounts = new Map<string, Promise<unknown>>();
 
 // A swap screen mounts a dozen useSwapAddressInfo instances, and a token or
 // account change makes every one of them resolve the same target account in
 // the same tick. They share the lookup while it is in flight. Nothing is kept
 // once it settles, so a later change never reads a stale account.
-export function resolveSwapTargetNetworkAccountOnce<TAccount>({
+export function resolveSwapTargetNetworkAccountOnce<TResult>({
   key,
   resolve,
 }: {
   key: string;
-  resolve: () => Promise<ISwapTargetNetworkAccountResult<TAccount>>;
-}): Promise<ISwapTargetNetworkAccountResult<TAccount>> {
+  resolve: () => Promise<TResult>;
+}): Promise<TResult> {
   const inFlight = inFlightSwapTargetNetworkAccounts.get(key) as
-    | Promise<ISwapTargetNetworkAccountResult<TAccount>>
+    | Promise<TResult>
     | undefined;
   if (inFlight) {
     return inFlight;
@@ -201,6 +214,36 @@ export function resolveSwapTargetNetworkAccountOnce<TAccount>({
   });
   inFlightSwapTargetNetworkAccounts.set(key, pending);
   return pending;
+}
+
+// Whether accounts just added to a wallet include the selected account's
+// address on the traded network. Accounts share one address per chain family,
+// so the family (impl) is what has to match.
+export function isSwapTargetNetworkAccountAdded({
+  event,
+  walletId,
+  indexedAccountId,
+  networkId,
+}: {
+  event: {
+    walletId: string;
+    accounts: { impl: string; indexedAccountId?: string }[];
+  };
+  walletId: string | undefined;
+  indexedAccountId: string | undefined;
+  networkId: string | undefined;
+}): boolean {
+  if (!walletId || !indexedAccountId || !networkId) {
+    return false;
+  }
+  if (event.walletId !== walletId) {
+    return false;
+  }
+  const impl = networkUtils.getNetworkImpl({ networkId });
+  return event.accounts.some(
+    (account) =>
+      account.impl === impl && account.indexedAccountId === indexedAccountId,
+  );
 }
 
 export function getSwapRecipientActionState({

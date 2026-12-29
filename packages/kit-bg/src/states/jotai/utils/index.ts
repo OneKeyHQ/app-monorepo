@@ -17,6 +17,7 @@ import {
   parseColdStartSnapshotRaw,
   prepareColdStartSnapshotForWrite,
 } from '@onekeyhq/shared/src/utils/coldStartCacheSnapshotUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { swrCacheUtils } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
@@ -363,10 +364,36 @@ function getScopedColdStartSnapshotValue({
     coldStartScopeKey,
     coldStartCacheKey,
   });
-  if (scopedKey in snapshot) {
-    return snapshot[scopedKey];
+  const value = snapshot[scopedKey];
+  // The two tokens must come from the same scoped snapshot when applying XMR units.
+  if (
+    coldStartCacheKey ===
+      CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom &&
+    value &&
+    typeof value === 'object' &&
+    'isNative' in value &&
+    value.isNative === true &&
+    'balanceMultiplier' in value &&
+    value.balanceMultiplier !== undefined
+  ) {
+    const fromToken =
+      snapshot[
+        buildColdStartScopedKey({
+          coldStartScopeKey,
+          coldStartCacheKey:
+            CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom,
+        })
+      ];
+    if (
+      fromToken &&
+      typeof fromToken === 'object' &&
+      'networkId' in fromToken &&
+      isXmrSwapNetwork(fromToken.networkId)
+    ) {
+      return { ...value, balanceMultiplier: undefined };
+    }
   }
-  return undefined;
+  return value;
 }
 
 // Track scoped context atom values for debounced MMKV snapshot writes.

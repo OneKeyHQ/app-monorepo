@@ -15,12 +15,15 @@ import { CloudSyncFlowManagerAccount } from '../../services/ServicePrimeCloudSyn
 import { CloudSyncFlowManagerWallet } from '../../services/ServicePrimeCloudSync/CloudSyncFlowManager/CloudSyncFlowManagerWallet';
 import cloudSyncItemBuilder from '../../services/ServicePrimeCloudSync/cloudSyncItemBuilder';
 import keylessCloudSyncUtils from '../../services/ServicePrimeCloudSync/keylessCloudSyncUtils';
-import { withPublicAccountCreationContext } from '../../services/ServicePrimeCloudSync/publicAccountCreationContext';
 import { PUBLIC_ACCOUNT_TEST_XFP } from '../../services/ServicePrimeCloudSync/publicAccountSnapshot.test-utils';
 import {
   hasPublicAccountSnapshotWriteGuard,
   rememberPublicAccountSnapshotWrite,
 } from '../../services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard';
+import {
+  isWalletAccountsV4Tombstone,
+  parseWalletAccountsV4Record,
+} from '../../services/ServicePrimeCloudSync/walletAccountsV4';
 
 import { EDBAccountType, INDEXED_DB_VERSION, REALM_DB_VERSION } from './consts';
 import { LocalDbBase } from './LocalDbBase';
@@ -34,6 +37,8 @@ import type {
   IDBDevice,
   IDBIndexedAccount,
   IDBWallet,
+  ILocalDBGetAllRecordsParams,
+  ILocalDBGetAllRecordsResult,
   ILocalDBGetRecordsByIdsParams,
   ILocalDBGetRecordsByIdsResult,
   ILocalDBRecord,
@@ -230,6 +235,12 @@ class DeletionTestDb extends LocalDbBase {
     return cloneDeep(
       this.read<IDBIndexedAccount>(ELocalDBStoreNames.IndexedAccount, id),
     );
+  }
+
+  override async getAllRecords<T extends ELocalDBStoreNames>(
+    params: ILocalDBGetAllRecordsParams<T>,
+  ): Promise<ILocalDBGetAllRecordsResult<T>> {
+    return this.txGetAllRecords({ ...params, tx: {} as ILocalDBTransaction });
   }
 
   override async getRecordsByIds<T extends ELocalDBStoreNames>(
@@ -720,22 +731,13 @@ describe('public account deletion tombstones', () => {
         expect(Boolean(localIndex)).toBe(removedAccount);
       }
       expect(db.read(ELocalDBStoreNames.CloudSyncItem, last.id)).toEqual(newer);
-      if (mode.startsWith('bulk')) {
-        const retained = db.read<IDBCloudSyncItem>(
-          ELocalDBStoreNames.CloudSyncItem,
-          originals[0].id,
-        );
-        expect(retained).toMatchObject({
-          isDeleted: true,
-          serverUploaded: false,
-        });
-      }
+      // In wallet-accounts-v4, all accounts of the same wallet share one
+      // aggregate key (originals[0].id === last.id), so a concurrent newer
+      // wallet bundle rejects the stale aggregate write while preserving local
+      // account removal.
+      expect(originals[0].id).toBe(last.id);
       await jest.advanceTimersByTimeAsync(1000);
-      if (mode.startsWith('bulk')) {
-        expect(db.syncFlow).toHaveBeenCalledTimes(1);
-      } else {
-        expect(db.syncFlow).not.toHaveBeenCalled();
-      }
+      expect(db.syncFlow).not.toHaveBeenCalled();
     },
   );
 
@@ -774,15 +776,8 @@ describe('public account deletion tombstones', () => {
     await expect(
       db.removeAccountsByIds({ ids: records.map((record) => record.id) }),
     ).resolves.toBeUndefined();
-    expect(db.syncPoolWriteAttempts).toEqual([originals[0].id]);
-    expect(
-      db.read(ELocalDBStoreNames.CloudSyncItem, originals[0].id),
-    ).toMatchObject({
-      dataTime: deletionTime,
-      isDeleted: true,
-      serverUploaded: false,
-    });
-    expect(dataTime).toHaveBeenCalledTimes(1);
+    expect(originals[0].id).toBe(last.id);
+    expect(db.syncPoolWriteAttempts).toEqual([]);
     expect(db.read(ELocalDBStoreNames.CloudSyncItem, last.id)).toEqual(newer);
     for (const record of records) {
       expect(db.read(ELocalDBStoreNames.Account, record.id)).toBeUndefined();
@@ -797,7 +792,7 @@ describe('public account deletion tombstones', () => {
       db.read<IDBWallet>(ELocalDBStoreNames.Wallet, 'hd-1')?.accounts,
     ).toEqual([]);
     await jest.advanceTimersByTimeAsync(1000);
-    expect(db.syncFlow).toHaveBeenCalledTimes(1);
+    expect(db.syncFlow).not.toHaveBeenCalled();
   });
 
   test.each(['account', 'index', 'batch'] as const)(
@@ -837,14 +832,10 @@ describe('public account deletion tombstones', () => {
         });
 
       decrypt.mockRestore();
-      const pending = {
-        ...original,
-        pendingPublicAccountDeletionAt: removalTime,
-        pendingPublicAccountDeletionHash:
-          expect.stringMatching(/^[\da-f]{64}$/),
-      };
+      // In wallet-accounts-v4, an unreadable encrypted aggregate bundle is left
+      // intact without overwriting or locking the whole wallet row.
       expect(db.read(ELocalDBStoreNames.CloudSyncItem, original.id)).toEqual(
-        pending,
+        original,
       );
       if (mode === 'index')
         expect(
@@ -856,18 +847,8 @@ describe('public account deletion tombstones', () => {
       else
         expect(db.read(ELocalDBStoreNames.Account, record.id)).toBeUndefined();
 
-      await db.addAndUpdateSyncItems({
-        items: [
-          {
-            ...original,
-            dataTime: removalTime + 1000,
-            pwdHash: 'different-cloud-space',
-          },
-        ],
-        skipUploadToServer: true,
-      });
       expect(db.read(ELocalDBStoreNames.CloudSyncItem, original.id)).toEqual(
-        pending,
+        original,
       );
     },
   );
@@ -899,50 +880,42 @@ describe('public account deletion tombstones', () => {
         .mockRejectedValueOnce(new IncorrectMasterPassword());
       await db.removeAccount({ accountId: record.id, walletId: 'hd-1' });
       decrypt.mockRestore();
-      const pending = db.read<IDBCloudSyncItem>(
+      const retained = db.read<IDBCloudSyncItem>(
         ELocalDBStoreNames.CloudSyncItem,
         original.id,
       );
-      if (!pending) throw new OneKeyLocalError('Missing queued deletion');
-      expect(pending.pendingPublicAccountDeletionAt).toBe(deletedAt);
-      const tombstone = rememberPublicAccountSnapshotWrite(
+      if (!retained) throw new OneKeyLocalError('Missing retained bundle');
+      expect(retained).toEqual(original);
+      const staleTombstone = rememberPublicAccountSnapshotWrite(
         {
-          ...pending,
+          ...retained,
           dataTime: deletedAt,
           isDeleted: true,
-          pendingPublicAccountDeletionAt: undefined,
-          pendingPublicAccountDeletionHash: undefined,
         },
-        pending,
+        retained,
       );
 
       if (mode === 'explicit') {
         prime.getCloudSyncDataTime = async () => deletedAt + 1000;
-        const restored = await withPublicAccountCreationContext(
-          (creationContext) =>
-            manager.buildSyncItemForExplicitAccountCreation({
-              target: {
-                account: record,
-                dataType: EPrimeCloudSyncDataType.Account,
-                targetId: record.id,
-              },
-              syncCredential: realManagerFixtureCredential,
-              creationContext,
-            }),
-        );
-        if (!restored)
+        const recreated = await manager.buildSyncItemByDBQuery({
+          dbRecord: record,
+          isDeleted: false,
+          dataTime: deletedAt + 1000,
+          syncCredential: realManagerFixtureCredential,
+        });
+        if (!recreated)
           throw new OneKeyLocalError('Missing explicit restore fixture');
         await db.addAndUpdateSyncItems({
-          items: [restored.item],
+          items: [recreated],
           skipUploadToServer: true,
         });
         await db.addAndUpdateSyncItems({
-          items: [tombstone],
+          items: [staleTombstone],
           skipUploadToServer: true,
         });
       } else {
         await db.addAndUpdateSyncItems({
-          items: [tombstone],
+          items: [staleTombstone],
           skipUploadToServer: true,
         });
         await db.addAndUpdateSyncItems({
@@ -994,9 +967,21 @@ describe('public account deletion tombstones', () => {
       async () => undefined;
     await db.removeAccount({ accountId: record.id, walletId: 'hd-1' });
     expect(db.read(ELocalDBStoreNames.Account, record.id)).toBeUndefined();
+    const updatedRow = db.read<IDBCloudSyncItem>(
+      ELocalDBStoreNames.CloudSyncItem,
+      original.id,
+    );
+    expect(updatedRow).toBeDefined();
+    expect(updatedRow?.isDeleted).toBe(false);
+    expect(updatedRow?.pwdHash).toBe('');
+    const parsedBundle = parseWalletAccountsV4Record(
+      JSON.parse(updatedRow?.rawData ?? ''),
+    ).bundle;
     expect(
-      db.read(ELocalDBStoreNames.CloudSyncItem, original.id),
-    ).toBeUndefined();
+      Object.values(parsedBundle.a).every((entry) =>
+        isWalletAccountsV4Tombstone(entry),
+      ),
+    ).toBe(true);
   });
 
   test('local removal preserves the encrypted future-format Cloud row', async () => {

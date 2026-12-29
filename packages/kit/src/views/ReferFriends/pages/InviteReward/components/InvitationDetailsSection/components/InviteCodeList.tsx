@@ -108,13 +108,9 @@ function InviteCodeRow({
       {item.note}
     </SizableText>
   ) : null;
-  const createdAt = (
-    <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-      {intl.formatMessage(
-        { id: ETranslations.referral_code_created__desc },
-        { date: formatDate(item.createdAt, { hideTimeForever: true }) },
-      )}
-    </SizableText>
+  const createdAtText = intl.formatMessage(
+    { id: ETranslations.referral_code_created__desc },
+    { date: formatDate(item.createdAt, { hideTimeForever: true }) },
   );
   // What the code brought in, as equal columns of a label over its figure,
   // so codes compare at a glance down the list.
@@ -175,7 +171,18 @@ function InviteCodeRow({
         </YStack>
         {stats}
         <XStack ai="center" jc="space-between" gap="$3">
-          {createdAt}
+          {/* OK-63233: on narrow phones a long translation of the date
+              and the button do not fit one line. The date wraps; the
+              button keeps its size instead of being pushed out of the
+              card. */}
+          <SizableText
+            size="$bodySm"
+            color="$textSubdued"
+            flexShrink={1}
+            minWidth={0}
+          >
+            {createdAtText}
+          </SizableText>
           {copyLinkButton}
         </XStack>
       </YStack>
@@ -197,7 +204,9 @@ function InviteCodeRow({
       <YStack flex={1} flexBasis={0} minWidth={0} gap="$1">
         {header}
         {note}
-        {createdAt}
+        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+          {createdAtText}
+        </SizableText>
       </YStack>
       <YStack flex={1.4} flexBasis={0} minWidth={0}>
         {stats}

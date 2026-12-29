@@ -15,6 +15,8 @@ import {
 } from '../drawings/labelLayout';
 import { isFreehandTool } from '../drawings/model';
 
+import { drawChartText, layoutChartTabularText } from './chartSkiaText';
+
 import type { IDrawingProjection } from '../drawings/model';
 import type { IDrawingRenderState } from '../drawings/useChartDrawings';
 import type { SkCanvas, SkFont } from '@shopify/react-native-skia';
@@ -25,6 +27,7 @@ export function drawNativeChartDrawings(
   projection: IDrawingProjection,
   font: SkFont,
   background: string,
+  tabularFigures = false,
 ) {
   'worklet';
   canvas.save();
@@ -91,7 +94,10 @@ export function drawNativeChartDrawings(
       const layout = getDrawingLabelLayout(label, projection, (text, size) => {
         'worklet';
         font.setSize(size);
-        return font.measureText(text).width;
+        return (
+          layoutChartTabularText(text, font, tabularFigures)?.width ??
+          font.measureText(text).width
+        );
       });
       paint.setPathEffect(null);
       paint.setAlphaf(label.opacity ?? 1);
@@ -123,11 +129,16 @@ export function drawNativeChartDrawings(
         Skia.Color(label.color ?? drawing.textColor ?? drawing.color),
       );
       layout.lines.forEach((line, index) => {
+        const lineLayout = layoutChartTabularText(line, font, tabularFigures);
         const x =
           label.align === 'center'
-            ? layout.x + (layout.width - font.measureText(line).width) / 2
+            ? layout.x +
+              (layout.width -
+                (lineLayout?.width ?? font.measureText(line).width)) /
+                2
             : layout.x + layout.padding;
-        canvas.drawText(
+        drawChartText(
+          canvas,
           line,
           x,
           layout.y +
@@ -136,6 +147,7 @@ export function drawNativeChartDrawings(
             index * layout.lineHeight,
           paint,
           font,
+          lineLayout,
         );
       });
       // The chart axes share this font instance with drawing labels.
@@ -186,7 +198,15 @@ export function drawNativeChartDrawings(
     paint.setAlphaf(1);
     paint.setColor(Skia.Color('#FFFFFF'));
     for (const label of axes.labels)
-      canvas.drawText(label.text, label.x, label.y, paint, font);
+      drawChartText(
+        canvas,
+        label.text,
+        label.x,
+        label.y,
+        paint,
+        font,
+        layoutChartTabularText(label.text, font, tabularFigures),
+      );
     font.setSize(originalSize);
   }
   paint.dispose();

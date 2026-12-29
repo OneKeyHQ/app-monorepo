@@ -3,7 +3,6 @@ import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
@@ -26,6 +25,8 @@ import {
 } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { EHeadlessBuyEntry } from '@onekeyhq/shared/types/fiatCrypto';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionBuy({
   onClose,
@@ -177,7 +178,7 @@ export function WalletActionBuy({
               onPress: () => {},
             })
           ) : (
-            <ActionList.Item
+            <WalletMoreItem
               trackID="wallet-buy"
               icon="CurrencyDollarOutline"
               label={intl.formatMessage({ id: ETranslations.buy_and_sell })}
@@ -236,7 +237,7 @@ export function WalletActionBuy({
   }
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-buy"
       icon="CurrencyDollarOutline"
       label={intl.formatMessage({ id: ETranslations.buy_and_sell })}

@@ -6,11 +6,11 @@ import {
   useState,
 } from 'react';
 
-export function otpCooldownDeadline(seconds: number) {
-  return (
-    globalThis.performance.now() +
-    Math.min(seconds * 1000, Number.MAX_SAFE_INTEGER)
-  );
+export function otpCooldownDeadline(
+  seconds: number,
+  now = globalThis.performance.now(),
+) {
+  return now + Math.min(seconds * 1000, Number.MAX_SAFE_INTEGER);
 }
 
 export function useCountdown(deadline: number) {

@@ -1,4 +1,4 @@
-import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
 
 // A quiet line at the end of each tab pointing to the other one, so the two
 // read as the two sides of referrals rather than two versions of one page.
@@ -14,7 +14,7 @@ export function ReferralTabCrossLink({
   onPress: () => void;
   testID: string;
   // Space above the line; the default separates it from a tab's content.
-  pt?: '$8' | '$3';
+  pt?: '$8' | '$3' | '$0';
 }) {
   return (
     <XStack
@@ -50,5 +50,19 @@ export function ReferralTabCrossLink({
         <Icon name="ArrowRightOutline" size="$4" color="$textInteractive" />
       </XStack>
     </XStack>
+  );
+}
+
+// OK-66044: where the tab switch folds into the page title (compact layouts),
+// the title alone is easy to miss, so the line is pinned under the page like
+// the invite tab's footer button instead of waiting at the end of the scroll.
+// Goes inside Page.Footer (or a direct footer), which adds the safe area.
+export function ReferralTabCrossLinkFooter(
+  props: Omit<Parameters<typeof ReferralTabCrossLink>[0], 'pt'>,
+) {
+  return (
+    <YStack bg="$bgApp" pt="$3" pb="$3">
+      <ReferralTabCrossLink {...props} pt="$0" />
+    </YStack>
   );
 }

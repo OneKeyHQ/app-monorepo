@@ -13,11 +13,7 @@ import type {
 export function isGasSponsoredAnalyticsContext(
   context: IGasAccountAnalyticsContext | undefined,
 ): context is IGasAccountAnalyticsContext {
-  return Boolean(
-    context &&
-    (context.selectedPayer === 'gasAccount' ||
-      context.effectiveFeePayer === 'megafuel'),
-  );
+  return context?.selectedPayer === 'gasAccount';
 }
 
 function toNonNegativeBigNumber(value: string | number | undefined) {

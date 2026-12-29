@@ -34,6 +34,7 @@ import {
   DRAWING_TOOLBAR_GROUP_LABEL_IDS,
   DRAWING_TOOLS,
   getDrawingToolbarGroup,
+  getSelectionLineStyle,
   isFreehandTool,
   isPathTool,
   isTextDrawingTool,
@@ -179,7 +180,14 @@ export function NativeDrawingToolbar({
   const style = selected ?? state.style;
   const activeTool = selected?.tool ?? state.tool;
   const hasText = isTextDrawingTool(activeTool);
-  const hasLine = activeTool !== 'text' && activeTool !== 'priceLabel';
+  const lineStyle = getSelectionLineStyle(
+    state.history.present,
+    state.selectedIds,
+    activeTool,
+    style,
+  );
+  // The palette sets the text color of a text tool, else the line color.
+  const hasColor = hasText || lineStyle.use.color;
   const disabled =
     !state.ready || Boolean(selected && (selected.locked || state.locked));
   const groups = DRAWING_TOOLBAR_GROUPS;
@@ -705,54 +713,60 @@ export function NativeDrawingToolbar({
                     }
                   />
                 ) : null}
-                <SizableText size="$bodySmMedium">
-                  {intl.formatMessage({
-                    id: hasText
-                      ? ETranslations.market_drawing_text_color__title
-                      : ETranslations.market_drawing_color__title,
-                  })}
-                </SizableText>
-                <XStack flexWrap="wrap" gap="$2">
-                  {[
-                    '#2962FF',
-                    '#F23645',
-                    '#089981',
-                    '#FF9800',
-                    '#9C27B0',
-                    '#787B86',
-                    '#000000',
-                    '#FFFFFF',
-                  ].map((color) => (
-                    <Stack
-                      key={color}
-                      testID={`native-drawing-color-${color.slice(1)}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={color}
-                      width={32}
-                      height={32}
-                      borderRadius="$2"
-                      bg={color}
-                      borderWidth={
-                        (hasText
-                          ? (style.textColor ??
-                            (activeTool === 'text' ? style.color : '#FFFFFF'))
-                          : style.color) === color
-                          ? 3
-                          : 1
-                      }
-                      borderColor="$borderStrong"
-                      opacity={disabled ? 0.3 : 1}
-                      onPress={
-                        disabled
-                          ? undefined
-                          : () =>
-                              controller.changeStyle(
-                                hasText ? { textColor: color } : { color },
-                              )
-                      }
-                    />
-                  ))}
-                </XStack>
+                {hasColor ? (
+                  <>
+                    <SizableText size="$bodySmMedium">
+                      {intl.formatMessage({
+                        id: hasText
+                          ? ETranslations.market_drawing_text_color__title
+                          : ETranslations.market_drawing_color__title,
+                      })}
+                    </SizableText>
+                    <XStack flexWrap="wrap" gap="$2">
+                      {[
+                        '#2962FF',
+                        '#F23645',
+                        '#089981',
+                        '#FF9800',
+                        '#9C27B0',
+                        '#787B86',
+                        '#000000',
+                        '#FFFFFF',
+                      ].map((color) => (
+                        <Stack
+                          key={color}
+                          testID={`native-drawing-color-${color.slice(1)}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={color}
+                          width={32}
+                          height={32}
+                          borderRadius="$2"
+                          bg={color}
+                          borderWidth={
+                            (hasText
+                              ? (style.textColor ??
+                                (activeTool === 'text'
+                                  ? style.color
+                                  : '#FFFFFF'))
+                              : lineStyle.value.color) === color
+                              ? 3
+                              : 1
+                          }
+                          borderColor="$borderStrong"
+                          opacity={disabled ? 0.3 : 1}
+                          onPress={
+                            disabled
+                              ? undefined
+                              : () =>
+                                  controller.changeStyle(
+                                    hasText ? { textColor: color } : { color },
+                                  )
+                          }
+                        />
+                      ))}
+                    </XStack>
+                  </>
+                ) : null}
                 {hasText ? (
                   <>
                     <SizableText size="$bodySmMedium">
@@ -793,7 +807,7 @@ export function NativeDrawingToolbar({
                     </XStack>
                   </>
                 ) : null}
-                {hasLine ? (
+                {lineStyle.use.width ? (
                   <>
                     <SizableText size="$bodySmMedium">
                       {intl.formatMessage({
@@ -810,7 +824,9 @@ export function NativeDrawingToolbar({
                           flex={1}
                           size="small"
                           variant={
-                            style.width === width ? 'primary' : 'secondary'
+                            lineStyle.value.width === width
+                              ? 'primary'
+                              : 'secondary'
                           }
                           disabled={disabled}
                           onPress={() => controller.changeStyle({ width })}
@@ -819,26 +835,30 @@ export function NativeDrawingToolbar({
                         </Button>
                       ))}
                     </XStack>
-                    <XStack gap="$2">
-                      {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
-                        <Button
-                          key={dash}
-                          testID={`native-drawing-style-${dash}`}
-                          flex={1}
-                          size="small"
-                          variant={
-                            style.dash === dash ? 'primary' : 'secondary'
-                          }
-                          disabled={disabled}
-                          onPress={() => controller.changeStyle({ dash })}
-                        >
-                          {intl.formatMessage({
-                            id: DRAWING_DASH_LABEL_IDS[dash],
-                          })}
-                        </Button>
-                      ))}
-                    </XStack>
                   </>
+                ) : null}
+                {lineStyle.use.dash ? (
+                  <XStack gap="$2">
+                    {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
+                      <Button
+                        key={dash}
+                        testID={`native-drawing-style-${dash}`}
+                        flex={1}
+                        size="small"
+                        variant={
+                          lineStyle.value.dash === dash
+                            ? 'primary'
+                            : 'secondary'
+                        }
+                        disabled={disabled}
+                        onPress={() => controller.changeStyle({ dash })}
+                      >
+                        {intl.formatMessage({
+                          id: DRAWING_DASH_LABEL_IDS[dash],
+                        })}
+                      </Button>
+                    ))}
+                  </XStack>
                 ) : null}
                 <DrawingStyleOptions
                   tool={activeTool}

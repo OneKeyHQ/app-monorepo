@@ -90,6 +90,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 
 const hwAccountId = "hw-local--m/44'/81297820149147'/0'";
+const otherHwAccountId = "hw-local--m/44'/81297820149147'/1'";
 const hdAccountId = "hd-local--m/44'/81297820149147'/0'/0/0";
 const networkId = 'lightning--0';
 
@@ -116,24 +117,25 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test.each([hwAccountId, hdAccountId])(
-  'automatic authentication checks for %s never exchange tokens',
-  async (accountId) => {
-    renderAccount(accountId);
-    await screen.findByRole('button');
-    expect(mockCheckAuth).toHaveBeenCalledTimes(1);
-    expect(mockCheckAuth).toHaveBeenCalledWith({ accountId, networkId });
-    expect(mockExchangeToken).not.toHaveBeenCalled();
-    expect(mockToastError).not.toHaveBeenCalled();
-    expect(screen.queryByText('Authorized wallet content')).toBeNull();
-    expect(screen.queryByRole('status')).toBeNull();
-  },
-);
+test('automatic authentication checks for a hardware account never exchange tokens', async () => {
+  renderAccount(hwAccountId);
+  await screen.findByRole('button');
+  expect(mockCheckAuth).toHaveBeenCalledTimes(1);
+  expect(mockCheckAuth).toHaveBeenCalledWith({
+    accountId: hwAccountId,
+    networkId,
+  });
+  expect(mockExchangeToken).not.toHaveBeenCalled();
+  expect(mockToastError).not.toHaveBeenCalled();
+  expect(screen.queryByText('Authorized wallet content')).toBeNull();
+  expect(screen.queryByRole('status')).toBeNull();
+});
 
-test('a software account offers explicit continuation without hardware instructions', async () => {
+test('a software account opens wallet content without an authorization page', () => {
   renderAccount(hdAccountId);
-  await screen.findByRole('button', { name: 'Continue' });
-  expect(screen.queryByText(/hardware wallet/i)).toBeNull();
+  expect(screen.getByText('Authorized wallet content')).not.toBeNull();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(mockCheckAuth).not.toHaveBeenCalled();
   expect(mockExchangeToken).not.toHaveBeenCalled();
 });
 
@@ -145,23 +147,25 @@ test('a hardware account retains the existing explicit hardware authorization co
 
 test('an explicit false auth result cannot expose wallet content', async () => {
   mockCheckAuth.mockResolvedValue(false);
-  renderAccount(hdAccountId);
-  await screen.findByRole('button', { name: 'Continue' });
+  renderAccount(hwAccountId);
+  await screen.findByRole('button', { name: 'Connect hardware wallet' });
   expect(screen.queryByText('Authorized wallet content')).toBeNull();
   expect(mockExchangeToken).not.toHaveBeenCalled();
 });
 
 test('successful explicit authorization rechecks before showing wallet content', async () => {
   jest.useFakeTimers();
-  renderAccount(hdAccountId);
-  const button = await screen.findByRole('button', { name: 'Continue' });
+  renderAccount(hwAccountId);
+  const button = await screen.findByRole('button', {
+    name: 'Connect hardware wallet',
+  });
   mockCheckAuth.mockResolvedValue(true);
   await act(async () => {
     fireEvent.click(button);
   });
   expect(mockExchangeToken).toHaveBeenCalledTimes(1);
   expect(mockExchangeToken).toHaveBeenCalledWith({
-    accountId: hdAccountId,
+    accountId: hwAccountId,
     networkId,
   });
   expect(screen.queryByText('Authorized wallet content')).toBeNull();
@@ -183,8 +187,10 @@ test('cancelling explicit authorization restores the button without retry or a s
         cancelAuthorization = reject;
       }),
   );
-  renderAccount(hdAccountId);
-  const button = await screen.findByRole('button', { name: 'Continue' });
+  renderAccount(hwAccountId);
+  const button = await screen.findByRole('button', {
+    name: 'Connect hardware wallet',
+  });
   await act(async () => {
     fireEvent.click(button);
   });
@@ -249,7 +255,7 @@ test('switching accounts cannot retain the previous account authorization while 
   );
   rerender(
     <IntlProvider locale="en-US" messages={messages}>
-      <WalletContentWithAuth accountId={hdAccountId} networkId={networkId}>
+      <WalletContentWithAuth accountId={otherHwAccountId} networkId={networkId}>
         <div>Authorized wallet content</div>
       </WalletContentWithAuth>
     </IntlProvider>,
@@ -262,7 +268,7 @@ test('switching accounts cannot retain the previous account authorization while 
       rejectNewCheck(new OneKeyLocalError('Synthetic auth required')),
     );
   }
-  await screen.findByRole('button', { name: 'Continue' });
+  await screen.findByRole('button', { name: 'Connect hardware wallet' });
   expect(mockExchangeToken).not.toHaveBeenCalled();
 });
 
@@ -289,12 +295,12 @@ test('a late cancelled authorization cannot show errors or retry in a newly sele
   });
   rerender(
     <IntlProvider locale="en-US" messages={messages}>
-      <WalletContentWithAuth accountId={hdAccountId} networkId={networkId}>
+      <WalletContentWithAuth accountId={otherHwAccountId} networkId={networkId}>
         <div>Authorized wallet content</div>
       </WalletContentWithAuth>
     </IntlProvider>,
   );
-  await screen.findByRole('button', { name: 'Continue' });
+  await screen.findByRole('button', { name: 'Connect hardware wallet' });
   await act(async () =>
     cancelOldAuthorization(
       new OneKeyLocalError('Synthetic stale cancellation'),
@@ -308,7 +314,9 @@ test('a late cancelled authorization cannot show errors or retry in a newly sele
   expect(mockCheckAuth).toHaveBeenCalledTimes(2);
   expect(screen.queryByText('Authorized wallet content')).toBeNull();
   expect(
-    screen.getByRole('button', { name: 'Continue' }).getAttribute('aria-busy'),
+    screen
+      .getByRole('button', { name: 'Connect hardware wallet' })
+      .getAttribute('aria-busy'),
   ).toBe('false');
 });
 
@@ -330,19 +338,19 @@ test('a late successful authorization cannot schedule another check after leavin
   });
   rerender(
     <IntlProvider locale="en-US" messages={messages}>
-      <WalletContentWithAuth accountId={hdAccountId} networkId={networkId}>
+      <WalletContentWithAuth accountId={otherHwAccountId} networkId={networkId}>
         <div>Authorized wallet content</div>
       </WalletContentWithAuth>
     </IntlProvider>,
   );
-  await screen.findByRole('button', { name: 'Continue' });
+  await screen.findByRole('button', { name: 'Connect hardware wallet' });
   await act(async () => finishOldAuthorization());
   await act(async () => {
     jest.advanceTimersByTime(1000);
   });
   expect(mockCheckAuth).toHaveBeenCalledTimes(2);
   expect(mockCheckAuth).toHaveBeenLastCalledWith({
-    accountId: hdAccountId,
+    accountId: otherHwAccountId,
     networkId,
   });
   expect(mockExchangeToken).toHaveBeenCalledTimes(1);

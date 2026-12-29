@@ -70,21 +70,6 @@ review_diff | rg -n -i -o 'mnemonic|seed|private.?key|secret|password|token|apiK
 review_diff | grep -B5 -A10 "file\." | grep -v "size"
 ```
 
-## Import Hierarchy
-
-```bash
-# Read changed files from the reviewed source, including staged-only imports
-review_diff --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' |
-  while IFS= read -r f; do
-    case "$f" in
-      packages/kit-bg/*)
-        review_file "$f" | rg -n 'from.*@onekeyhq/(components|kit)(/|["\x27])' ;;
-      packages/shared/*)
-        review_file "$f" | rg -n 'from.*@onekeyhq/' | rg -v '@onekeyhq/shared' ;;
-    esac
-  done
-```
-
 ## React Hooks
 
 ```bash
@@ -102,6 +87,8 @@ review_diff | grep -B3 -A3 "useEffect" | grep -E "fetch|load" | grep -v "set.*\[
 ```
 
 ## Performance
+
+- [Account Selector benchmark](../../../../apps/web/e2e/render-baseline-compare.e2e.js) and [regression criteria](../../../../apps/web/e2e/render-baseline-protocol.js)
 
 ```bash
 # Loops with await inside (sequential API calls)

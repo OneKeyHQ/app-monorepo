@@ -107,6 +107,12 @@ export async function navigateToMarketTokenDetail(
     });
   } else if (pendingMarketAssetId) {
     opts.tokenDetailActions.current.clearTokenDetail();
+  } else if (platformEnv.isNative) {
+    // The page sends its own request. One from here could be answered before
+    // the page opens and would take this preview away from it.
+    opts.tokenDetailActions.current.prepareTokenDetailPreview(
+      opts.tokenDetailPreview,
+    );
   } else {
     void opts.tokenDetailActions.current.changeActiveToken({
       tokenAddress: token.address,

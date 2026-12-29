@@ -58,6 +58,7 @@ import { useMedia } from '../../hooks/useStyle';
 import { Stack } from '../../primitives';
 import { ImperativeOverlayMountBody } from '../../shared/imperativeOverlayMount';
 import { usableWindowBottom } from '../../utils/usableWindowBottom';
+import { hardwareWindow } from '../Dialog/dialogInstances';
 
 import { dynamicIslandRect } from './dynamicIsland';
 
@@ -658,6 +659,7 @@ function PanelSeat({
   // assistive tech on both platforms.
   return (
     <Animated.View
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       style={style}
       aria-hidden={!active}
       {...(platformEnv.isNative ? null : { inert: !active })}
@@ -1074,6 +1076,12 @@ export function MorphOverlay<T>({
   }, [dragAllowed, dragEnabled]);
   const blocking = modal || scrim;
   const ownsFocus = !platformEnv.isNative && blocking && pose !== 'hidden';
+  // The wall below is not in the overlay store, where open dialogs are found.
+  useLayoutEffect(
+    () =>
+      platformEnv.isDesktop && ownsFocus ? hardwareWindow.acquire() : undefined,
+    [ownsFocus],
+  );
   // The capsule's close button rides outside the measured row, so the
   // box simply widens by the button when the grant arrives — no
   // re-measure, and the row's words never rebuild for it.
@@ -1624,6 +1632,7 @@ export function MorphOverlay<T>({
             grant. Over the seats, so the button stays tappable
             above whatever column is lit. */}
         <Animated.View
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           style={toolbarStyle}
           {...(platformEnv.isNative ? null : { inert: pose !== 'card' })}
           pointerEvents={pose === 'card' ? 'box-none' : 'none'}
@@ -1650,6 +1659,7 @@ export function MorphOverlay<T>({
           ) : null}
         </Animated.View>
         <Animated.View
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           style={pillStyle}
           {...(platformEnv.isNative ? null : { inert: pose !== 'capsule' })}
           pointerEvents={pose === 'capsule' ? 'box-none' : 'none'}

@@ -75,6 +75,16 @@ export const ModalReceiveStack: IModalFlowNavigatorConfig<
   {
     name: EModalReceiveRoutes.ReceiveToken,
     component: ReceiveToken,
+    // Opened from Earn, it dims the Earn window under it as a window over a
+    // page does
+    options: ({ route }) =>
+      (
+        route.params as
+          | IModalReceiveParamList[EModalReceiveRoutes.ReceiveToken]
+          | undefined
+      )?.source === 'earn'
+        ? { stackBackdrop: 'separate' }
+        : {},
   },
   {
     name: EModalReceiveRoutes.CreateInvoice,

@@ -5,6 +5,7 @@ import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/compo
 import { isMarketTokenDecimalsReady } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketTokenIdentity';
 import type { IMarketToken } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenData';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
+import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -149,8 +150,6 @@ export function isStockTradeReadyForQuote({
   );
 }
 
-const STOCK_DEFAULT_PAY_SYMBOLS = new Set(['USDC', 'USDT']);
-
 function buildUsdPriceFields(price?: number | string) {
   if (price === undefined || price === null || price === '') {
     return {};
@@ -171,17 +170,46 @@ export function getTokenIdentityKey(token?: Partial<ISwapTokenBase>) {
 }
 
 // Stock token keys this app run has already settled against the default
-// issuer rule: checked once, picked by the user, or brought in by an explicit
+// variant rule: checked once, picked by the user, or brought in by an explicit
 // entry such as Market's Buy/Sell. In memory only, so a cold start checks a
 // restored token again while tab switches keep the user's own picks.
-const settledSwapStockTokenKeys = new Set<string>();
+//
+// A buy default depends on where the account can pay, so a key is settled for
+// the funding account it was decided with and another account decides again.
+// An explicit entry settles without an account: that exact token was asked
+// for, whoever pays.
+const settledSwapStockTokenKeys = new Map<string, string | undefined>();
 
-export function settleSwapStockTokenKey(key: string) {
-  if (key) settledSwapStockTokenKeys.add(key);
+export function settleSwapStockTokenKey(key: string, accountKey?: string) {
+  if (!key) return;
+  // An explicit entry stays settled for every account: a later settlement
+  // for one account must not narrow it.
+  if (
+    settledSwapStockTokenKeys.has(key) &&
+    settledSwapStockTokenKeys.get(key) === undefined
+  ) {
+    return;
+  }
+  settledSwapStockTokenKeys.set(key, accountKey);
 }
 
-export function isSwapStockTokenKeySettled(key: string) {
-  return settledSwapStockTokenKeys.has(key);
+// Takes back a settlement recorded for a decision that never landed, so that
+// account decides again. An explicit entry stays.
+export function unsettleSwapStockTokenKey(key: string, accountKey: string) {
+  if (settledSwapStockTokenKeys.get(key) === accountKey) {
+    settledSwapStockTokenKeys.delete(key);
+  }
+}
+
+// Without `accountKey` the question is whether any account settled the key.
+export function isSwapStockTokenKeySettled(key: string, accountKey?: string) {
+  if (!settledSwapStockTokenKeys.has(key)) return false;
+  const settledFor = settledSwapStockTokenKeys.get(key);
+  return (
+    accountKey === undefined ||
+    settledFor === undefined ||
+    settledFor === accountKey
+  );
 }
 
 export function resolveDisplayedStockToken({
@@ -570,7 +598,7 @@ export function filterStockPayTokenCandidates<
   T extends Partial<ISwapTokenBase>,
 >(candidates: T[]) {
   return candidates.filter((candidate) =>
-    STOCK_DEFAULT_PAY_SYMBOLS.has(candidate.symbol?.toUpperCase() ?? ''),
+    isStockPayTokenSymbol(candidate.symbol),
   );
 }
 

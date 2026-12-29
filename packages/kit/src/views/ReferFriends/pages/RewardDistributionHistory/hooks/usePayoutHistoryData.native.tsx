@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type {
@@ -6,7 +6,7 @@ import type {
   IInviteSummary,
 } from '@onekeyhq/shared/src/referralCode/type';
 
-import { InviteWithdrawAddressRow } from '../components/InviteWithdrawAddressRow';
+import { usePayoutAddressRow } from './usePayoutAddressRow';
 
 import type { IPayoutHistoryData } from './usePayoutHistoryData';
 
@@ -19,33 +19,24 @@ const listScrollProps: Record<string, unknown> = {
   },
 };
 
-// The list and the address settle in one commit and the list mounts once with
-// its final header and rows. Mounting it empty and growing it under the
-// automatic modal inset pushed the address row under the header and froze the
-// list on the first open (OK-64624).
-export function usePayoutHistoryData(): IPayoutHistoryData {
+// The list mounts once, with its final header and rows: only after both the
+// list and the address row have settled. Mounting it empty and growing it
+// under the automatic modal inset pushed the address row under the header and
+// froze the list on the first open (OK-64624).
+export function usePayoutHistoryData(
+  initialSummaryInfo?: IInviteSummary,
+): IPayoutHistoryData {
   const originalData = useRef<IInvitePaidHistory['items']>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [items, setItems] = useState<IInvitePaidHistory['items']>();
-  const [summaryInfo, setSummaryInfo] = useState<IInviteSummary>();
+  const { addressRow, reloadAddress, isAddressSettled } =
+    usePayoutAddressRow(initialSummaryInfo);
 
-  // Fetched again after the address is edited; a failure keeps it as is.
-  const fetchSummaryInfo = useCallback(async () => {
-    try {
-      setSummaryInfo(
-        await backgroundApiProxy.serviceReferralCode.getSummaryInfo(),
-      );
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const onRefresh = useCallback(() => {
+  const loadList = useCallback(() => {
     setIsLoading(true);
     void Promise.allSettled([
       backgroundApiProxy.serviceReferralCode.getInvitePaidList(),
-      backgroundApiProxy.serviceReferralCode.getSummaryInfo(),
-    ]).then(([list, summary]) => {
+    ]).then(([list]) => {
       if (list.status === 'fulfilled') {
         setItems(list.value.items);
         originalData.current.push(...list.value.items);
@@ -53,36 +44,26 @@ export function usePayoutHistoryData(): IPayoutHistoryData {
         // Leave the skeleton for the empty state if the first load fails.
         setItems((prev) => prev ?? []);
       }
-      // A failed summary only drops the address row.
-      if (summary.status === 'fulfilled') {
-        setSummaryInfo(summary.value);
-      }
 
       setIsLoading(false);
     });
   }, []);
 
   useEffect(() => {
-    onRefresh();
-  }, [onRefresh]);
+    loadList();
+  }, [loadList]);
 
-  const listHeader = useMemo(
-    () =>
-      summaryInfo ? (
-        <InviteWithdrawAddressRow
-          summaryInfo={summaryInfo}
-          fetchSummaryInfo={fetchSummaryInfo}
-        />
-      ) : null,
-    [fetchSummaryInfo, summaryInfo],
-  );
+  const onRefresh = useCallback(() => {
+    loadList();
+    void reloadAddress();
+  }, [loadList, reloadAddress]);
 
   return {
     items,
     isLoading,
     onRefresh,
-    listHeader,
-    isListReady: items !== undefined,
+    listHeader: addressRow,
+    isListReady: items !== undefined && isAddressSettled,
     listScrollProps,
   };
 }

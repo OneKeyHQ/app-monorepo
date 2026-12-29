@@ -1,4 +1,32 @@
-import sortUtils from './sortUtils';
+import sortUtils, { moveItemByKey } from './sortUtils';
+
+describe('moveItemByKey', () => {
+  const items = [{ key: 'a' }, { key: 'b' }, { key: 'c' }];
+  const getKey = (item: (typeof items)[number]) => item.key;
+
+  test('uses the key and the applied destination to find the new neighbors', () => {
+    expect(moveItemByKey(items, 'a', 8, getKey)).toEqual({
+      items: [items[1], items[2], items[0]],
+      item: items[0],
+      from: 0,
+      to: 2,
+      prevItem: items[2],
+      nextItem: undefined,
+    });
+    expect(moveItemByKey(items, 'c', -1, getKey)).toMatchObject({
+      items: [items[2], items[0], items[1]],
+      to: 0,
+      nextItem: items[0],
+    });
+    expect(items.map(getKey)).toEqual(['a', 'b', 'c']);
+  });
+
+  test('ignores a missing key, invalid destination, or unchanged order', () => {
+    expect(moveItemByKey(items, 'missing', 0, getKey)).toBeUndefined();
+    expect(moveItemByKey(items, 'a', Number.NaN, getKey)).toBeUndefined();
+    expect(moveItemByKey(items, 'c', 2, getKey)).toBeUndefined();
+  });
+});
 
 describe('sortUtils.buildTopSortIndexes', () => {
   test('places new items above the lowest existing index, later entries higher', () => {

@@ -7,6 +7,7 @@ import {
 } from '../../TradingViewV2/components/TradingViewV2ChartControls';
 
 import type { IWebViewRef } from '../../../WebView/types';
+import type { ITradingViewNativeIntervalStorageNamespace } from '../../TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type {
   ITradingViewIntervalConfigData,
   ITradingViewNativeChartControlsConfigData,
@@ -16,9 +17,12 @@ import type {
 
 export function usePerpsNativeChartControls({
   enabled,
+  intervalStorageNamespace = 'perps',
   webRef,
 }: {
   enabled: boolean;
+  /** Where the chart keeps its interval: the page's charts share one. */
+  intervalStorageNamespace?: ITradingViewNativeIntervalStorageNamespace;
   webRef: React.RefObject<IWebViewRef | null>;
 }) {
   const [intervalConfig, setIntervalConfig] =
@@ -53,7 +57,7 @@ export function usePerpsNativeChartControls({
     reset: resetIntervalSync,
     saveInterval,
   } = useTradingViewIntervalSync({
-    namespace: enabled ? 'perps' : undefined,
+    namespace: enabled ? intervalStorageNamespace : undefined,
     intervalConfig,
     isReady:
       enabled &&

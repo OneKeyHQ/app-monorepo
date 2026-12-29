@@ -1,3 +1,5 @@
+import type { IReferralBindMessageMismatch } from '@onekeyhq/shared/src/referralCode/bindMessageUtils';
+
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
@@ -33,7 +35,9 @@ export type IReferralBindSource =
   | 'settings'
   | 'invite_home'
   // The empty Perks breakdown, not the invite home.
-  | 'perks_empty';
+  | 'perks_empty'
+  // The accept-invite dialog opened from an invite link.
+  | 'invite_link';
 
 export type IReferralBindErrorType =
   | 'invalid_format'
@@ -119,12 +123,6 @@ export class PageScene extends BaseScene {
     return params;
   }
 
-  @LogToServer()
-  @LogToLocal({ level: 'info' })
-  public toggleReceivingAddressVisibility(isVisible: boolean) {
-    return { isVisible };
-  }
-
   /**
    * The user changed whether invite links may show their nickname and avatar.
    * Fires only after the server accepts the new value.
@@ -174,7 +172,6 @@ export class PageScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public referralBindingCompleted(params: {
     referralCode: string;
-    address: string;
     networkId: string;
     source?: IReferralBindSource;
   }) {
@@ -248,6 +245,16 @@ export class PageScene extends BaseScene {
     source?: IReferralBindSource;
     errorType: IReferralBindErrorType;
     serverMessageId?: string;
+  }) {
+    return params;
+  }
+
+  // The bind message is not the expected text, so the user is asked to confirm
+  // it. The reason is all this may carry: no message, address or code.
+  @LogToServer()
+  @LogToLocal({ level: 'info' })
+  public referralBindMessageMismatch(params: {
+    reason: IReferralBindMessageMismatch;
   }) {
     return params;
   }

@@ -30,10 +30,11 @@ const PickItemPage = () => {
       >
     >();
   const { onPick, networkId } = route.params;
-  const { isLoading, result, run } = useAddressBookItems(
+  const { isLoading, result, run } = useAddressBookItems({
     networkId,
-    !(networkUtils.getNetworkImpl({ networkId: networkId ?? '' }) === IMPL_EVM),
-  );
+    exact:
+      networkUtils.getNetworkImpl({ networkId: networkId ?? '' }) !== IMPL_EVM,
+  });
   const navigation = useAppNavigation();
   const isTravelMode =
     travelModeManager.getRuntimeEnvironmentSync().profile.kind ===

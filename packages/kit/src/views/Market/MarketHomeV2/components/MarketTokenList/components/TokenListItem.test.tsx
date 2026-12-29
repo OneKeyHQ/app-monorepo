@@ -37,7 +37,9 @@ jest.mock(
 );
 
 jest.mock('../../PriceChangeBadge', () => ({
-  PriceChangeBadge: () => null,
+  PriceChangeBadge: ({ change }: { change: number | string }) => (
+    <span data-testid="price-change-badge">{String(change)}</span>
+  ),
 }));
 
 const mockIdentityProps = jest.fn<
@@ -98,10 +100,16 @@ describe('TokenListItem', () => {
     );
   });
 
-  test('shows a separate volume metric only in three-column banner mode', () => {
+  test('shows a separate volume metric before the change badge in three-column banner mode', () => {
     const { rerender } = render(
       <TokenListItem
-        item={{ ...listing, turnover: 123 }}
+        item={{
+          ...listing,
+          price: 42,
+          change24h: -5.2,
+          priceChangeRaw: undefined,
+          turnover: 123,
+        }}
         onPress={jest.fn()}
         bannerColumnMode="two"
       />,
@@ -111,7 +119,13 @@ describe('TokenListItem', () => {
     expect(mockIdentityProps.mock.lastCall?.[0].volume).toBe(123);
     rerender(
       <TokenListItem
-        item={{ ...listing, turnover: 123 }}
+        item={{
+          ...listing,
+          price: 42,
+          change24h: -5.2,
+          priceChangeRaw: undefined,
+          turnover: 123,
+        }}
         onPress={jest.fn()}
         bannerColumnMode="three"
       />,
@@ -119,6 +133,11 @@ describe('TokenListItem', () => {
     expect(screen.getByText('123')).toBeTruthy();
     expect(mockIdentityProps.mock.lastCall?.[0].showVolume).toBe(true);
     expect(mockIdentityProps.mock.lastCall?.[0].volume).toBeUndefined();
+
+    const rowColumns = Array.from(
+      screen.getByTestId('market-token-item-AAPL').children,
+    ).map((child) => child.textContent);
+    expect(rowColumns).toEqual(['', '42', '123', '-5.2']);
   });
 
   test.each<[string, IMarketToken]>([

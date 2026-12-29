@@ -3,6 +3,7 @@ import { createIntl, createIntlCache } from 'react-intl';
 import { getTxActionTransferInfo } from '@onekeyhq/kit/src/components/TxAction/TxActionTransfer';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import enCatalog from '@onekeyhq/shared/src/locale/json/en_US.json';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   buildLocalWalletHistoryAddressGate,
@@ -244,6 +245,53 @@ describe('Home native history financial display parity', () => {
       expect.stringContaining('-2'),
     ]);
   });
+  it('sizes a token letter fallback to each history circle on web', () => {
+    const isNative = platformEnv.isNative;
+    platformEnv.isNative = false;
+    try {
+      const build = (tx: IAccountHistoryTx, tableLayout: boolean) =>
+        buildHistoryActivityRow({
+          history: tx,
+          intl,
+          tableLayout,
+          isUTXO: false,
+          hideValue: false,
+          currency: '$',
+          tokenFallbackTheme: {
+            inverseBackground: '#000',
+            inverseText: '#fff',
+          },
+        }).row;
+      const send = history([transfer('2')], []);
+      expect(build(send, false).leading).toMatchObject({
+        fallbackText: 'B',
+        fallbackTextSize: 22,
+        fallbackTextColor: '#fff',
+        fallbackTextBackgroundColor: '#000',
+      });
+      expect(build(send, true).amounts[0].leading).toMatchObject({
+        fallbackText: 'B',
+        fallbackTextSize: 11,
+      });
+      const pair = build(
+        history(
+          [transfer('2')],
+          [{ ...transfer('1'), tokenIdOnNetwork: 'eth', symbol: 'ETH' }],
+        ),
+        false,
+      );
+      expect(pair.leading).toMatchObject({
+        fallbackText: 'B',
+        fallbackTextSize: 13,
+      });
+      expect(pair.secondaryLeading).toMatchObject({
+        fallbackText: 'E',
+        fallbackTextSize: 13,
+      });
+    } finally {
+      platformEnv.isNative = isNative;
+    }
+  });
   it('adds a fetched network badge without changing the history row key', () => {
     const tx = history([transfer('2')], []);
     const params = {
@@ -293,6 +341,139 @@ describe('Home native history financial display parity', () => {
       '****',
     ]);
   });
+  it.each([false, true])(
+    'translates cached generic contract titles in the current locale (table: %s)',
+    (tableLayout) => {
+      const tx = history([], []);
+      tx.isLocalCreated = false;
+      const label = '合约交互';
+      tx.decodedTx.payload = {
+        type: '' as EOnChainHistoryTxType,
+        value: '0',
+        label,
+      };
+      tx.decodedTx.actions = [
+        {
+          type: EDecodedTxActionType.UNKNOWN,
+          unknownAction: { from: 'a', to: 'b', label },
+        },
+      ];
+      const english = createIntl({ locale: 'en-US', messages: enCatalog });
+      const result = buildHistoryActivityRow({
+        history: tx,
+        tableLayout,
+        isUTXO: false,
+        hideValue: false,
+        currency: '$',
+        intl: english,
+      });
+      expect(result.row.title).toBe('Contract interaction');
+      tx.isLocalCreated = true;
+      expect(row(tx, tableLayout).title).toBe(label);
+    },
+  );
+
+  it.each([
+    [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+    [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    ['', '接收', ETranslations.global_receive],
+    ['Transfer', '接收', ETranslations.global_receive],
+    ['BatchTransfer', 'Batch transfer', 'Batch transfer'],
+  ])(
+    'localizes indexed transfers and preserves business labels (%s)',
+    (type, label, expected) => {
+      const receive = expected === ETranslations.global_receive;
+      const tx = receive
+        ? history([], [transfer('1')])
+        : history([transfer('1')], []);
+      tx.isLocalCreated = false;
+      tx.decodedTx.payload = {
+        type: type as EOnChainHistoryTxType,
+        label,
+        value: '1',
+      };
+      tx.decodedTx.actions[0].assetTransfer!.label = label;
+      expect(row(tx).title).toBe(expected);
+    },
+  );
+
+  it.each([
+    ['', '合约交互', ETranslations.transaction__contract_interaction],
+    ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
+    [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+    ['Deposit', 'Deposit', 'Deposit'],
+  ])(
+    'resolves cached mixed-direction titles without changing the amounts (%s)',
+    (type, label, expected) => {
+      const tx = history([transfer('1')], [transfer('2')]);
+      tx.isLocalCreated = false;
+      tx.decodedTx.payload = {
+        type: type as EOnChainHistoryTxType,
+        label,
+        value: '0',
+      };
+      tx.decodedTx.actions[0].assetTransfer!.label = label;
+      const result = row(tx, true, false);
+      expect(result.title).toBe(expected);
+      expect(result.amounts).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+    [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
+    ['Deposit', 'Deposit', 'Deposit'],
+  ])(
+    'localizes indexed calls without transfers (%s)',
+    (type, label, expected) => {
+      const tx = history([], []);
+      tx.isLocalCreated = false;
+      tx.decodedTx.payload = {
+        type: type as EOnChainHistoryTxType,
+        label,
+        value: '0',
+      };
+      const functionCall = {
+        from: 'a',
+        to: 'b',
+        functionName: label,
+        args: [],
+      };
+      tx.decodedTx.actions = [
+        { type: EDecodedTxActionType.FUNCTION_CALL, functionCall },
+      ];
+      expect(row(tx, false).title).toBe(expected);
+      functionCall.functionName = 'claimRewards';
+      expect(row(tx, false).title).toBe('claimRewards');
+    },
+  );
+
+  it('uses the current approval title for a cached authorization', () => {
+    const tx = history([], []);
+    tx.isLocalCreated = false;
+    const label = '授权';
+    tx.decodedTx.payload = {
+      type: EOnChainHistoryTxType.Approve,
+      value: '0',
+      label,
+    };
+    tx.decodedTx.actions = [
+      {
+        type: EDecodedTxActionType.TOKEN_APPROVE,
+        tokenApprove: {
+          amount: '1',
+          symbol: 'ABC',
+          name: 'ABC',
+          spender: 'b',
+          label,
+        },
+      },
+    ] as typeof tx.decodedTx.actions;
+    expect(row(tx).title).toBe(ETranslations.global_approve);
+  });
+
   it('retains the document fallback for unknown transaction actions', () => {
     const tx = history([], []);
     tx.decodedTx.actions = [
@@ -391,10 +572,82 @@ describe('Home native history financial display parity', () => {
     expect(result.row.amounts).toHaveLength(2);
     expect(result.row.amounts[1].text).toContain('0.01');
   });
+  it.each([
+    { tableLayout: true, utxoNetAmount: '1.10000568' },
+    { tableLayout: false, utxoNetAmount: '1.10000568' },
+    { tableLayout: true, utxoNetAmount: undefined },
+    { tableLayout: false, utxoNetAmount: undefined },
+  ])(
+    'shows the BTC private-send payment after change and fee ($tableLayout, $utxoNetAmount)',
+    ({ tableLayout, utxoNetAmount }) => {
+      const tx = history(
+        [{ ...transfer('303.70841663'), isOwn: true }],
+        [{ ...transfer('302.60841095'), isOwn: true }],
+      );
+      tx.isLocalCreated = false;
+      tx.decodedTx.isFinal = true;
+      tx.decodedTx.nativeAmount = '1.10000568';
+      tx.decodedTx.utxoNetAmount = utxoNetAmount;
+      tx.decodedTx.totalFeeInNative = '0.00000568';
+      if (tx.decodedTx.payload) {
+        tx.decodedTx.payload.type = EOnChainHistoryTxType.PrivateSend;
+      }
+
+      const { amounts } = row(tx, tableLayout);
+      expect(amounts[0].text).toBe('-1.1 BTC');
+      expect(amounts[0].secondaryText ?? amounts[1]?.text).toBe('$2.20');
+    },
+  );
   it('isolates malformed transaction rows instead of crashing the entire native list', () => {
     const tx = history([], []);
     tx.decodedTx.actions = [];
     expect(row(tx).disabled).toBe(true);
+  });
+});
+
+describe('Home history stacked amounts', () => {
+  const stackedRow = (tx: IAccountHistoryTx, isNative: boolean) => {
+    const wasNative = platformEnv.isNative;
+    platformEnv.isNative = isNative;
+    try {
+      return row(tx, false, false);
+    } finally {
+      platformEnv.isNative = wasNative;
+    }
+  };
+  const stackedAmounts = (tx: IAccountHistoryTx, isNative: boolean) =>
+    stackedRow(tx, isNative).amounts;
+  it('gives native amount lines the explicit heights of the text beside them', () => {
+    const tx = history([], [transfer('1')]);
+    expect(stackedRow(tx, true).style).toMatchObject({
+      primaryAmount: { lineHeight: 24 },
+      secondaryAmount: { lineHeight: 20 },
+    });
+    expect(stackedRow(tx, false).style).not.toHaveProperty('primaryAmount');
+    expect(stackedRow(tx, false).style).not.toHaveProperty('secondaryAmount');
+  });
+  it.each([
+    ['a receive and its fiat value', history([], [transfer('1')])],
+    [
+      'both sides of a swap',
+      history(
+        [transfer('2')],
+        [{ ...transfer('1'), tokenIdOnNetwork: 'eth', symbol: 'ETH' }],
+      ),
+    ],
+  ])('keeps %s on one native amount entry', (_, tx) => {
+    const web = stackedAmounts(tx, false);
+    expect(web).toEqual([
+      expect.objectContaining({ key: 'primary' }),
+      expect.objectContaining({ key: 'secondary', tone: 'secondary' }),
+    ]);
+    expect(stackedAmounts(tx, true)).toEqual([
+      {
+        ...web[0],
+        secondaryText: web[1].text,
+        secondaryTextSegments: web[1].textSegments,
+      },
+    ]);
   });
 });
 

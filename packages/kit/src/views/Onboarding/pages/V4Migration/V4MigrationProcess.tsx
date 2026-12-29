@@ -5,7 +5,7 @@ import { useIntl } from 'react-intl';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
-  Alert,
+  Notice,
   Page,
   Progress,
   SizableText,
@@ -126,7 +126,7 @@ export function V4MigrationProcess({
         justifyContent="center"
       >
         <V4MigrationLogCopy alignSelf="stretch">
-          <Alert
+          <Notice
             type="warning"
             title={intl.formatMessage({
               id: ETranslations.v4_migration_update_in_progress_alert_title,

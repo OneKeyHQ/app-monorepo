@@ -8,6 +8,7 @@
 
 import { omit } from 'lodash';
 
+import { OneKeyInternalError } from '@onekeyhq/shared/src/errors';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import numberUtils from '@onekeyhq/shared/src/utils/numberUtils';
 
@@ -80,6 +81,11 @@ export function buildHardwareEvmTransaction(
   hwTransaction: IHardwareEvmTransaction | IHardwareEvmTransactionEIP1559;
   unsignedTx: UnsignedTransaction;
 } {
+  if (encodedTx.txType === 4 || encodedTx.authorizationList) {
+    throw new OneKeyInternalError(
+      'EIP-7702 requires an authorization-aware signer',
+    );
+  }
   const nonce = numberUtils.numberToHex(checkIsDefined(encodedTx.nonce), {
     prefix0x: true,
   });

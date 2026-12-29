@@ -5,6 +5,7 @@ import type {
   OneKeyError,
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
@@ -103,12 +104,22 @@ class ClientLightning {
         accountId,
         networkId,
       }));
-    const credential =
-      await this.backgroundApi.simpleDb.lightning.getCredential({
+    let credential = await this.backgroundApi.simpleDb.lightning.getCredential({
+      address: usedAddress,
+    });
+    // Software wallets only need the local password to sign, so they authorize
+    // on demand. Account discovery, history and status reads must never ask a
+    // hardware wallet to sign; only explicit authorization or mutation retries
+    // may do so.
+    if (!credential && accountUtils.isHdAccount({ accountId })) {
+      await this.backgroundApi.serviceLightning.exchangeToken({
+        accountId,
+        networkId,
+      });
+      credential = await this.backgroundApi.simpleDb.lightning.getCredential({
         address: usedAddress,
       });
-    // Account discovery, history and status reads must never prompt a restored
-    // wallet to sign. Only explicit authorization or mutation retries may do so.
+    }
     if (!credential) {
       throw new LightningAuthorizationRequiredError();
     }

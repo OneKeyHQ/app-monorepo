@@ -2,6 +2,7 @@ import { EDeviceType } from '@onekeyfe/hd-shared';
 import {
   DEVICE,
   EConnectorInteraction,
+  HardwareErrorCode,
   UI_REQUEST,
   UI_RESPONSE,
 } from '@onekeyfe/hwk-adapter-core';
@@ -1224,5 +1225,141 @@ describe('TrezorAdapter connectDevice zombie-link teardown', () => {
     await adapter.connectDevice('BLE-4');
 
     expect(bleBridge.disconnect).not.toHaveBeenCalled();
+  });
+});
+describe('TrezorAdapter USB DeviceNotFound retry and unlock prompt recovery', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('retries silently twice before prompting when a replugged Trezor enumerates late', async () => {
+    const evmGetAddress = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: false,
+        payload: { code: HardwareErrorCode.DeviceNotFound, error: 'not found' },
+      })
+      .mockResolvedValueOnce({
+        success: false,
+        payload: { code: HardwareErrorCode.DeviceNotFound, error: 'not found' },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        payload: { address: '0xrecovered' },
+      });
+    const hw = {
+      on: jest.fn(),
+      uiResponse: jest.fn(),
+      cancel: jest.fn(),
+      evmGetAddress,
+    };
+    const adapter = new TrezorAdapter(hw as never);
+
+    const promise = adapter.hw.evmGetAddress('usb-1', 'trezor-dev-1', {
+      path: "m/44'/60'/0'/0/0",
+    });
+
+    await jest.advanceTimersByTimeAsync(1600);
+    await expect(promise).resolves.toEqual({
+      success: true,
+      payload: { address: '0xrecovered' },
+    });
+    expect(evmGetAddress).toHaveBeenCalledTimes(3);
+    expect(mockedThirdPartyHardwareUiStateAtom.set).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: EThirdPartyHardwareUiAction.requestDeviceNotFound,
+      }),
+    );
+  });
+
+  it('prompts connect-and-unlock after scan retries and succeeds once user unlocks and confirms', async () => {
+    const deviceNotFound = {
+      success: false,
+      payload: { code: HardwareErrorCode.DeviceNotFound, error: 'not found' },
+    };
+    const evmGetAddress = jest
+      .fn()
+      .mockResolvedValueOnce(deviceNotFound)
+      .mockResolvedValueOnce(deviceNotFound)
+      .mockResolvedValueOnce(deviceNotFound)
+      .mockResolvedValueOnce({
+        success: true,
+        payload: { address: '0xunlocked' },
+      });
+    const hw = {
+      on: jest.fn(),
+      uiResponse: jest.fn(),
+      cancel: jest.fn(),
+      evmGetAddress,
+    };
+    const adapter = new TrezorAdapter(hw as never);
+
+    const promise = adapter.hw.evmGetAddress('usb-1', 'trezor-dev-1', {
+      path: "m/44'/60'/0'/0/0",
+    });
+
+    await jest.advanceTimersByTimeAsync(1600);
+    expect(evmGetAddress).toHaveBeenCalledTimes(3);
+    expect(mockedThirdPartyHardwareUiStateAtom.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: EThirdPartyHardwareUiAction.requestDeviceNotFound,
+        vendor: 'trezor',
+        payload: expect.objectContaining({ reason: 'device-not-found' }),
+      }),
+    );
+
+    adapter.uiResponse({
+      type: UI_RESPONSE.RECEIVE_DEVICE_CONNECT,
+      payload: { confirmed: true },
+    });
+    await expect(promise).resolves.toEqual({
+      success: true,
+      payload: { address: '0xunlocked' },
+    });
+    expect(evmGetAddress).toHaveBeenCalledTimes(4);
+    expect(hw.uiResponse).not.toHaveBeenCalled();
+  });
+
+  it('returns UserAborted when the user dismisses the unlock prompt or cancels during retry', async () => {
+    const deviceNotFound = {
+      success: false,
+      payload: { code: HardwareErrorCode.DeviceNotFound, error: 'not found' },
+    };
+    const evmGetAddress = jest.fn().mockResolvedValue(deviceNotFound);
+    const hw = {
+      on: jest.fn(),
+      uiResponse: jest.fn(),
+      cancel: jest.fn(),
+      evmGetAddress,
+    };
+    const adapter = new TrezorAdapter(hw as never);
+
+    const promptPromise = adapter.hw.evmGetAddress('usb-1', 'trezor-dev-1', {
+      path: "m/44'/60'/0'/0/0",
+    });
+    await jest.advanceTimersByTimeAsync(1600);
+    adapter.uiResponse({
+      type: UI_RESPONSE.RECEIVE_DEVICE_CONNECT,
+      payload: { confirmed: false },
+    });
+    await expect(promptPromise).resolves.toMatchObject({
+      success: false,
+      payload: { code: HardwareErrorCode.UserAborted },
+    });
+
+    const delayPromise = adapter.hw.evmGetAddress('usb-1', 'trezor-dev-1', {
+      path: "m/44'/60'/0'/0/0",
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    adapter.cancel();
+    await expect(delayPromise).resolves.toMatchObject({
+      success: false,
+      payload: { code: HardwareErrorCode.UserAborted },
+    });
   });
 });

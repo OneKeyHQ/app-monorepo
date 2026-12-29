@@ -4,7 +4,11 @@ import type { IIntercomVisitor } from '@onekeyhq/shared/src/modules3rdParty/inte
 import { intercomRecord } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerModels';
 import type {
   IIntercomConversation,
+  IIntercomHome,
+  IIntercomInbox,
+  IIntercomMessengerSession,
   IIntercomNotification,
+  IIntercomOpen,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import { notifyIntercomOpenFailed } from '@onekeyhq/shared/src/modules3rdParty/intercom/openFailure';
 import {
@@ -14,6 +18,7 @@ import {
   withVisitorSessionLock,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { getInstanceId } from '@onekeyhq/shared/src/utils/getInstanceId';
 
 import {
@@ -28,18 +33,22 @@ import {
 } from './lockState';
 import { createIntercomOpenGuard } from './openGuard';
 import { createSupportPollingTask } from './polling';
-import { presentIntercomSupportUi } from './supportUi';
+import { opensSupportInPanel, presentIntercomSupportUi } from './supportUi';
 
 import type { IShowIntercomParams } from './openGuard';
 
 const appId = process.env.INTERCOM_APP_ID || 'vbbj4ssb';
 let owner: string | null | undefined;
+// The anonymous visitor support validated, so each visitor counts apart.
+let visitorId: string | undefined;
 let client: ReturnType<typeof createMessengerClient> | undefined;
 let revision = 0;
 let visible = false;
 let visibilityRevision = 0;
 let backgroundPollingReady = false;
 let unreadIds = new Set<string>();
+// False until this session's first sync: until then 0 means "not loaded yet".
+let unreadKnown = false;
 let unreadPolling: ReturnType<typeof createSupportPollingTask> | undefined;
 let storageQueue: Promise<unknown> = Promise.resolve();
 let identityTransition: Promise<void> | undefined;
@@ -49,12 +58,44 @@ const notificationListeners = new Set<() => void>();
 let notification: IIntercomNotification | undefined;
 let pushedConversationId: string | undefined;
 const openGuard = createIntercomOpenGuard(notifyIntercomOpenFailed);
+type IIntercomResponses = {
+  inbox: IIntercomInbox;
+  open: IIntercomOpen;
+  home: IIntercomHome;
+};
+// The live client's last answers to the support screens' reads, memory only.
+// A client talks as one identity: a OneKey user or one anonymous visitor.
+// Retiring it drops the answers and, through the session generation, remounts
+// every support screen, so nothing rendered for the previous identity survives.
+let responses: Partial<IIntercomResponses> = {};
+// The session that gave them. The client starts another one, for the same
+// identity, when the app's language changes.
+let respondedSession: IIntercomMessengerSession | undefined;
+let sessionGeneration = 0;
+const sessionListeners = new Set<() => void>();
+// The anonymous visitor the live client booted; undefined for a JWT session.
+let liveVisitor: IIntercomVisitor | undefined;
+let visitorReplacements = 0;
 
 function setUnread(ids: string[]) {
   unreadIds = new Set(ids);
   if (notification && !unreadIds.has(notification.conversationId))
     setNotification(undefined);
   listeners.forEach((listener) => listener());
+}
+// A validated visitor and the unread result its boot returned go out in one
+// notification. A new visitor without a result has no known count yet.
+function publishVisitor(id: string, ids: string[] | undefined) {
+  const changed = visitorId !== id;
+  visitorId = id;
+  if (changed) setNotification(undefined);
+  if (ids) {
+    unreadKnown = true;
+    setUnread(ids);
+  } else if (changed) {
+    unreadKnown = false;
+    setUnread([]);
+  }
 }
 function storageOperation<T>(operation: () => Promise<T>): Promise<T> {
   const next = storageQueue.catch(() => undefined).then(operation);
@@ -81,15 +122,56 @@ function setNotification(value: IIntercomNotification | undefined) {
   notificationListeners.forEach((listener) => listener());
 }
 
+// An anonymous session may serve answers only while its visitor stays valid.
+// Boot renews a visitor within a minute of expiry and replaces an expired one.
+function hasLiveVisitor(userId: string | null | undefined) {
+  return (
+    userId !== null ||
+    (!!liveVisitor && liveVisitor.expiresAt > Date.now() + 60_000)
+  );
+}
+
+// After a language change the live session's answers are in the old language.
+// The next boot renews it in the new one; identity and unread replies stay.
+function isLanguageCurrent() {
+  return client?.getLanguage() === getIntercomLanguageOverride();
+}
+
 function invalidate() {
   revision += 1;
+  const retired = !!client;
   client?.dispose();
   client = undefined;
+  visitorId = undefined;
+  unreadKnown = false;
+  liveVisitor = undefined;
   setUnread([]);
   setNotification(undefined);
   pushedConversationId = undefined;
+  // Only a live client has answers or screens to retire. Skipping repeats keeps
+  // a failing identity sync from remounting support screens on every retry.
+  if (retired) {
+    sessionGeneration += 1;
+    responses = {};
+    respondedSession = undefined;
+    sessionListeners.forEach((listener) => listener());
+  }
 }
+export const getIntercomSessionGeneration = () => sessionGeneration;
+export const subscribeToIntercomSessionGeneration = (listener: () => void) => {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+};
 export const getIntercomUnreadCount = () => unreadIds.size;
+export const isIntercomUnreadCountKnown = () => unreadKnown;
+// The identity the count belongs to: the signed-in user, or the anonymous
+// visitor once support has validated it; undefined while neither is known.
+export const getIntercomUnreadOwner = () => {
+  if (owner !== null) return owner;
+  return visitorId === undefined ? undefined : `visitor:${visitorId}`;
+};
 export const subscribeToIntercomUnreadCount = (listener: () => void) => {
   listeners.add(listener);
   return () => {
@@ -300,6 +382,9 @@ export async function createIntercomMessengerSession(
     throw new OneKeyLocalError('Support session changed');
   if (!client) {
     const generation = revision;
+    // An anonymous boot's unread result waits for the visitor it belongs to.
+    let visitorBooting = false;
+    let visitorBootUnread: string[] | undefined;
     let visitorBinding: ReturnType<typeof bindVisitorStorage> | undefined;
     const assertCurrent = async () => {
       const userId = await getCurrentIntercomUserId();
@@ -332,27 +417,44 @@ export async function createIntercomMessengerSession(
         });
       },
       getIdentity: async () => {
-        const [credentials, language] = await Promise.all([
-          expectedUserId ? getIntercomCredentials(expectedUserId) : undefined,
-          getIntercomLanguageOverride(),
-        ]);
+        const credentials = expectedUserId
+          ? await getIntercomCredentials(expectedUserId)
+          : undefined;
         await assertCurrent();
         if (expectedUserId && !credentials)
           throw new OneKeyLocalError('Support identity is unavailable');
-        return { token: credentials?.token, language };
+        return { token: credentials?.token };
       },
+      getLanguage: getIntercomLanguageOverride,
       loadVisitor: () =>
         storageOperation(async () => {
           await assertCurrent();
           const raw = visitorBinding
             ? await (await visitorBinding).get()
             : null;
+          visitorBooting = true;
+          visitorBootUnread = undefined;
           return parseVisitor(raw);
         }),
       saveVisitor: (visitor) =>
         storageOperation(async () => {
           await assertCurrent();
           await (await visitorBinding)?.set(JSON.stringify(visitor));
+          const ids = visitorBootUnread;
+          visitorBooting = false;
+          visitorBootUnread = undefined;
+          if (generation !== revision) return;
+          // A boot that replaced an expired or foreign visitor talks as another
+          // identity. Retire the client like any identity change, so the call
+          // that triggered the boot fails before it is posted as the new
+          // visitor. The next session boots the visitor saved above.
+          if (liveVisitor && liveVisitor.anonymousId !== visitor.anonymousId) {
+            visitorReplacements += 1;
+            invalidate();
+            throw new OneKeyLocalError('Support session changed');
+          }
+          liveVisitor = visitor;
+          if (!isLocked()) publishVisitor(visitor.anonymousId, ids);
         }),
       onRead: (id) => {
         if (generation !== revision || isLocked()) return;
@@ -360,8 +462,17 @@ export async function createIntercomMessengerSession(
           setUnread([...unreadIds].filter((value) => value !== id));
         if (notification?.conversationId === id) setNotification(undefined);
       },
-      onUnread: (ids) => {
-        if (generation === revision && !isLocked()) setUnread(ids);
+      onUnread: (ids, source) => {
+        if (generation !== revision || isLocked()) return;
+        if (visitorBooting) {
+          // Only the boot's own ping describes the visitor it validates.
+          if (source.boot) visitorBootUnread = ids;
+          return;
+        }
+        // A reply to a request sent for a visitor since replaced is stale.
+        if (expectedUserId === null && source.visitorId !== visitorId) return;
+        unreadKnown = true;
+        setUnread(ids);
       },
     });
   }
@@ -380,6 +491,62 @@ export async function createIntercomMessengerSession(
   return active.api;
 }
 
+// The live session of this identity without revalidating it. A support screen
+// that opens again renders the session's cached answers at once and sends its
+// reads only after createIntercomMessengerSession confirms the session. An
+// expired anonymous visitor is never reused; its next boot creates another one.
+export function peekIntercomMessengerSession(expectedUserId: string | null) {
+  if (
+    !client ||
+    owner !== expectedUserId ||
+    identityTransition ||
+    identitySyncRequired ||
+    isLocked() ||
+    !isLanguageCurrent() ||
+    !hasLiveVisitor(expectedUserId)
+  )
+    return undefined;
+  return client.api;
+}
+
+export function getIntercomResponseCache<K extends keyof IIntercomResponses>(
+  session: IIntercomMessengerSession | undefined,
+  key: K,
+) {
+  if (!session) return undefined;
+  // A retired client or a session in another language never shows answers nor
+  // keeps a late one; an anonymous one serves them only while its visitor
+  // stays valid.
+  const live = () =>
+    session === client?.api &&
+    !isLocked() &&
+    isLanguageCurrent() &&
+    hasLiveVisitor(owner);
+  return {
+    read: () =>
+      live() && respondedSession === session ? responses[key] : undefined,
+    save: (data: IIntercomResponses[K]) => {
+      if (!live()) return;
+      if (respondedSession !== session) responses = {};
+      respondedSession = session;
+      responses[key] = data;
+    },
+  };
+}
+
+// A boot that replaced the visitor retires the client and fails, although the
+// visitor it saved is current. A read-only poll opens the session once more on
+// a new client instead of waiting for its failure backoff.
+async function createPollingSession(userId: string | null) {
+  const replacements = visitorReplacements;
+  try {
+    return await createIntercomMessengerSession(userId);
+  } catch (error) {
+    if (visitorReplacements === replacements) throw error;
+    return createIntercomMessengerSession(userId);
+  }
+}
+
 async function pollUnread() {
   if (!visible || isLocked()) {
     stopUnreadPolling();
@@ -395,7 +562,7 @@ async function pollUnread() {
     !parseVisitor(await storageOperation(() => visitorStorage.get(storageKey)))
   )
     return;
-  const session = await createIntercomMessengerSession(userId);
+  const session = await createPollingSession(userId);
   await session.refreshUnread();
   if (visible && !isLocked() && notificationListeners.size) {
     let conversations: IIntercomConversation[] = [];
@@ -448,16 +615,26 @@ export async function syncIntercomLockState() {
     openGuard.reset();
   } else ensureUnreadPolling();
 }
-export async function showIntercom(params?: IShowIntercomParams) {
-  try {
-    await initIntercom();
-    const userId = await getCurrentIntercomUserId();
-    await openGuard.run(userId, params, async (canPresent) => {
-      if (
-        isLocked() ||
-        !canPresent() ||
-        userId !== (await getCurrentIntercomUserId())
-      )
+async function openIntercom(
+  params?: IShowIntercomParams,
+  source: 'interactive' | 'notification' = 'interactive',
+) {
+  const isMasked = () =>
+    source === 'notification' && travelModeManager.isMaskingDataSync();
+  if (isMasked()) {
+    return false;
+  }
+  // A dialog that leads here has just closed for a page or stayed for the
+  // panel. That holds, whatever happens to the window until support is ready.
+  const inPanel = opensSupportInPanel();
+  await initIntercom();
+  const userId = await getCurrentIntercomUserId();
+  return openGuard.run(
+    userId,
+    params,
+    async (canPresent) => {
+      const currentUserId = await getCurrentIntercomUserId();
+      if (isLocked() || !canPresent() || userId !== currentUserId || isMasked())
         return false;
       if (
         !presentIntercomSupportUi(
@@ -466,13 +643,29 @@ export async function showIntercom(params?: IShowIntercomParams) {
             requestId: params?.requestId,
             conversationId: params?.conversationId,
           },
-          { hasUnread: unreadIds.size > 0 },
+          { hasUnread: unreadIds.size > 0, inPanel },
         )
       )
         throw new OneKeyLocalError('Support navigation is not ready');
       return true;
-    });
+    },
+    source === 'interactive',
+  );
+}
+
+export async function showIntercom(params?: IShowIntercomParams) {
+  try {
+    await openIntercom(params);
   } catch (error) {
     notifyIntercomOpenFailed(error);
   }
+}
+
+export async function openIntercomFromNotification(
+  conversationId: string | undefined,
+) {
+  if (!(await openIntercom({ conversationId }, 'notification'))) {
+    throw new OneKeyLocalError('Support navigation is not ready');
+  }
+  return true;
 }

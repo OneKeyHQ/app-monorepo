@@ -1,8 +1,13 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/unbound-method */
 
 import axios from 'axios';
+import { ethers } from 'ethers';
 
+import { hashMessage } from '@onekeyhq/core/src/chains/evm/message';
+import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { buildLegacyWalletCreatedAtFallback } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import {
@@ -11,6 +16,7 @@ import {
   EExportTimeRange,
 } from '@onekeyhq/shared/src/referralCode/type';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { IPrimeUserInfo } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import { SimpleDbEntityReferralCode } from '../dbs/simple/entity/SimpleDbEntityReferralCode';
@@ -76,6 +82,11 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     prime: {
       subscription: {},
+    },
+    referral: {
+      page: {
+        referralBindMessageMismatch: jest.fn(),
+      },
     },
     app: {
       error: {
@@ -541,6 +552,64 @@ describe('ServiceReferralCode Swap rebate API', () => {
     expect(getClientSpy).toHaveBeenCalledWith(EServiceEndpointEnum.Rebate);
     expect(getOneKeyIdClientSpy).not.toHaveBeenCalled();
     expect(get).toHaveBeenCalledWith('/rebate/v1/invite/reward-scopes');
+  });
+
+  test('recognizes the configured endpoint through the development proxy', async () => {
+    const { service } = createService();
+    const { endpoint } = await service.getClientEndpointInfo(
+      EServiceEndpointEnum.Rebate,
+    );
+    const client = axios.create({
+      baseURL: '/',
+      headers: { 'X-OneKey-Dev-Proxy': endpoint },
+    });
+    const rewardScopes = [{ subject: 'Swap', description: 'Swap providers' }];
+    jest.spyOn(service, 'getClient').mockResolvedValue(client);
+    jest
+      .spyOn(client, 'get')
+      .mockResolvedValue({ data: { data: { rewardScopes } } });
+    await expect(service.getInviteRewardScopes()).resolves.toBe(rewardScopes);
+  });
+
+  test('loads reward scopes at the new address and rejects an old response', async () => {
+    const { service } = createService();
+    let endpoint = 'https://rebate-old.example.invalid';
+    jest
+      .spyOn(service, 'getClientEndpointInfo')
+      .mockImplementation(async (name) => ({ name, endpoint }));
+    const oldClient = axios.create({ baseURL: endpoint });
+    const newEndpoint = 'https://rebate-new.example.invalid/gateway';
+    const newClient = axios.create({ baseURL: newEndpoint });
+    const started = Promise.withResolvers<void>();
+    const oldResponse = Promise.withResolvers<{
+      data: { data: { rewardScopes: unknown[] } };
+    }>();
+    const oldGet = jest.spyOn(oldClient, 'get').mockImplementation(async () => {
+      started.resolve();
+      return oldResponse.promise;
+    });
+    const rewardScopes = [{ subject: 'Swap', description: 'Current scope' }];
+    const newGet = jest
+      .spyOn(newClient, 'get')
+      .mockResolvedValue({ data: { data: { rewardScopes } } });
+    jest
+      .spyOn(service, 'getClient')
+      .mockImplementation(async () =>
+        endpoint === newEndpoint ? newClient : oldClient,
+      );
+    const old = service
+      .getInviteRewardScopes()
+      .catch((error: unknown) => error);
+    await started.promise;
+    endpoint = newEndpoint;
+    await expect(service.getInviteRewardScopes()).resolves.toBe(rewardScopes);
+    oldResponse.resolve({ data: { data: { rewardScopes: [] } } });
+    await expect(old).resolves.toMatchObject({
+      message: 'Rebate endpoint changed during reward scopes request',
+    });
+    await expect(service.getInviteRewardScopes()).resolves.toBe(rewardScopes);
+    expect(oldGet).toHaveBeenCalledTimes(1);
+    expect(newGet).toHaveBeenCalledTimes(1);
   });
 
   test('caches reward scopes separately for each request locale', async () => {
@@ -1380,6 +1449,140 @@ describe('ServiceReferralCode.getBoundEvmReferralCodeWalletInfo', () => {
   });
 });
 
+describe('ServiceReferralCode.getBoundReferralCodeUnsignedMessage', () => {
+  async function fetchMessage(message: unknown) {
+    const { service } = createService();
+    const post = jest.fn(async () => ({ data: { data: { message } } }));
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+    return service.getBoundReferralCodeUnsignedMessage({
+      address: '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf',
+      networkId: 'evm--1',
+      inviteCode: 'VIP999',
+    });
+  }
+
+  it('returns the message of the service', async () => {
+    await expect(fetchMessage('0a4f6e65')).resolves.toBe('0a4f6e65');
+  });
+
+  it.each([
+    ['a list', ['0a4f6e65']],
+    ['an object', { text: '0a4f6e65' }],
+    ['a number', 5],
+    ['a boolean', true],
+    ['null', null],
+    ['nothing', undefined],
+  ])('rejects %s instead of a message', async (_name, message) => {
+    await expect(fetchMessage(message)).rejects.toThrow(
+      'Invalid referral bind message',
+    );
+  });
+});
+
+describe('ServiceReferralCode.autoSignBoundReferralCodeMessageByHDWallet', () => {
+  const accountId = "hd-1--m/44'/60'/0'/0/0";
+  const code = 'R7EKUT';
+  const text = `
+Onekey wants you to sign in with your account:
+0x7e5f4552091a69125d5dfcb7b8c2659029395bdf
+
+Bind current wallet to invite code: ${code}
+
+Nonce: 49d2e008900e33585c255346de1ee9e4
+Issued At: 2026-12-23T02:28:52.731Z
+`;
+  const logMismatch = jest.mocked(
+    defaultLogger.referral.page.referralBindMessageMismatch,
+  );
+
+  beforeEach(() => {
+    logMismatch.mockClear();
+  });
+
+  async function autoSign({
+    message = text as string | string[],
+    type = EMessageTypesEth.PERSONAL_SIGN,
+    networkId = 'evm--1',
+    cachedPassword = 'cached',
+  } = {}) {
+    const { service, backgroundApi } = createService();
+    const getAccount = jest.fn(async () => ({
+      address: '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf',
+    }));
+    const signMessage = jest.fn(async () => '0xsigned');
+    backgroundApi.serviceAccount.getAccount = getAccount;
+    backgroundApi.servicePassword = {
+      getCachedPassword: async () => cachedPassword,
+    };
+    backgroundApi.serviceSend = { signMessage };
+    const unsignedMessage = {
+      type,
+      message:
+        typeof message === 'string'
+          ? `0x${Buffer.from(message).toString('hex')}`
+          : message,
+    } as IUnsignedMessage;
+    const result = await service.autoSignBoundReferralCodeMessageByHDWallet({
+      unsignedMessage,
+      networkId,
+      accountId,
+      referralCode: code,
+    });
+    return { result, unsignedMessage, getAccount, signMessage };
+  }
+
+  it('signs the text that binds the account to the code', async () => {
+    const { result, unsignedMessage, getAccount, signMessage } =
+      await autoSign();
+
+    expect(result).toBe('0xsigned');
+    expect(getAccount).toHaveBeenCalledWith({ accountId, networkId: 'evm--1' });
+    expect(signMessage).toHaveBeenCalledWith({
+      unsignedMessage,
+      networkId: 'evm--1',
+      accountId,
+    });
+    // What the signer hashes is the text that was checked.
+    expect(
+      hashMessage({
+        messageType: EMessageTypesEth.PERSONAL_SIGN,
+        message: unsignedMessage.message,
+      }),
+    ).toBe(ethers.utils.hashMessage(text));
+    expect(logMismatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an extra line', { message: `${text}Hello` }, 'format'],
+    [
+      'another address',
+      { message: text.replace('0x7e5f', '0x7e5e') },
+      'address',
+    ],
+    ['another code', { message: text.replace(code, 'VIP999') }, 'code'],
+    ['a list with the text in it', { message: [text] }, 'format'],
+    ['another type', { type: EMessageTypesEth.ETH_SIGN }, 'format'],
+    ['another network', { networkId: 'evm--137' }, 'format'],
+  ])(
+    'leaves %s to the confirmation page and logs only the reason',
+    async (_name, params, reason) => {
+      const { result, signMessage } = await autoSign(params);
+
+      expect(result).toBeNull();
+      expect(signMessage).not.toHaveBeenCalled();
+      expect(logMismatch.mock.calls).toEqual([[{ reason }]]);
+    },
+  );
+
+  it('leaves every message to the confirmation page without a cached password', async () => {
+    const { result, signMessage } = await autoSign({ cachedPassword: '' });
+
+    expect(result).toBeNull();
+    expect(signMessage).not.toHaveBeenCalled();
+    expect(logMismatch).not.toHaveBeenCalled();
+  });
+});
+
 describe('ServiceReferralCode Perps recall progress', () => {
   function mockRecallClient(get: ReturnType<typeof axios.create>['get']) {
     const client = axios.create();
@@ -1687,5 +1890,255 @@ describe('ServiceReferralCode Perps recall progress', () => {
     await oldRequest;
     expect(snapshot.instanceId).toBe('another-instance');
     expect(snapshot.progress).toBeNull();
+  });
+});
+
+describe('ServiceReferralCode.lookupInviteCode', () => {
+  const profile = {
+    nickname: 'Y**i',
+    avatar: 'https://example.com/a.png',
+    code: 'VIP999',
+  };
+
+  function mockGet(
+    handlers: Record<string, () => Promise<unknown>>,
+  ): jest.Mock {
+    return jest.fn((url: string) => handlers[url]());
+  }
+
+  test('reads validity and profile with a bounded wait', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => ({
+        data: { data: { valid: true, code: 'VIP999' } },
+      }),
+      '/rebate/v1/invite-codes/profile': async () => ({
+        data: { data: { profile } },
+      }),
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'VIP999' })).resolves.toEqual(
+      { validity: 'valid', profile },
+    );
+    expect(get).toHaveBeenCalledWith('/rebate/v1/invite-codes/validate', {
+      params: { code: 'VIP999' },
+      timeout: 3000,
+    });
+    expect(get).toHaveBeenCalledWith('/rebate/v1/invite-codes/profile', {
+      params: { code: 'VIP999' },
+      timeout: 3000,
+    });
+  });
+
+  test('reports an unknown code as invalid without a profile', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => ({
+        data: { data: { valid: false } },
+      }),
+      '/rebate/v1/invite-codes/profile': async () => ({
+        data: { data: { profile: null } },
+      }),
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'NOPE99' })).resolves.toEqual(
+      { validity: 'invalid', profile: null },
+    );
+  });
+
+  test('treats a body without a validity answer as unknown', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => ({ data: { data: {} } }),
+      '/rebate/v1/invite-codes/profile': async () => ({
+        data: { data: { profile: null } },
+      }),
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'VIP999' })).resolves.toEqual(
+      { validity: 'unknown', profile: null },
+    );
+  });
+
+  test('never fails: a failed check is unknown and a failed profile is null', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => {
+        throw new OneKeyLocalError('timeout');
+      },
+      '/rebate/v1/invite-codes/profile': async () => {
+        throw new OneKeyLocalError('rate limited');
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'VIP999' })).resolves.toEqual(
+      { validity: 'unknown', profile: null },
+    );
+  });
+});
+
+// OK-68798: the accept-invite dialog reads the rate from the server, bounded
+// and without a toast when the read fails.
+describe('ServiceReferralCode.fetchLatestPostConfigQuietly', () => {
+  test('reads the server config with the invite read timeout', async () => {
+    const { service } = createService();
+    const postConfig = { inviteeDiscount: { amount: 10, unit: '%' } };
+    const fetchPostConfig = jest
+      .spyOn(service, 'fetchPostConfig')
+      .mockResolvedValue(postConfig as any);
+
+    await expect(service.fetchLatestPostConfigQuietly()).resolves.toBe(
+      postConfig,
+    );
+    expect(fetchPostConfig).toHaveBeenCalledWith({ timeout: 3000 });
+  });
+
+  test('takes a longer timeout for a read that may answer slowly', async () => {
+    const { service } = createService();
+    const fetchPostConfig = jest
+      .spyOn(service, 'fetchPostConfig')
+      .mockResolvedValue({} as any);
+
+    await service.fetchLatestPostConfigQuietly({ timeout: 30_000 });
+    expect(fetchPostConfig).toHaveBeenCalledWith({ timeout: 30_000 });
+  });
+
+  test('resolves undefined instead of rejecting when the read fails', async () => {
+    const { service } = createService();
+    jest
+      .spyOn(service, 'fetchPostConfig')
+      .mockRejectedValue(new Error('server failed'));
+
+    await expect(
+      service.fetchLatestPostConfigQuietly(),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe('ServiceReferralCode prize claim API', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const submitParams = {
+    code: 'OKG-TEST0-TEST0',
+    configVersion: 9,
+    answers: { recipientName: 'Test User', phone: '+8613800001111' },
+    idempotencyKey: 'key-1',
+  };
+
+  test('sends the idempotency key as a header, not in the body', async () => {
+    const { service } = createService();
+    const data = {
+      claimId: 'claim-1',
+      status: 'submitted',
+      submittedAt: '2026-12-18T00:00:00.000Z',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ data: { code: 0, message: 'ok', data } });
+    const getClientSpy = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: true,
+      data,
+    });
+
+    expect(getClientSpy).toHaveBeenCalledWith(EServiceEndpointEnum.Rebate);
+    expect(post).toHaveBeenCalledWith(
+      '/rebate/v1/prize/claim/submit',
+      {
+        code: 'OKG-TEST0-TEST0',
+        configVersion: 9,
+        answers: { recipientName: 'Test User', phone: '+8613800001111' },
+      },
+      { autoHandleError: false, headers: { 'Idempotency-Key': 'key-1' } },
+    );
+  });
+
+  test('returns a business error code as a result', async () => {
+    const { service } = createService();
+    const post = jest.fn().mockResolvedValue({
+      data: { code: 100_703, message: 'Code used', data: null },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: false,
+      error: { code: 100_703, message: 'Code used' },
+    });
+  });
+
+  test('keeps a business error carried by an HTTP error response', async () => {
+    const { service } = createService();
+    const post = jest.fn().mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 400'), {
+        response: { data: { code: 100_707, message: 'Config changed' } },
+      }),
+    );
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: false,
+      error: { code: 100_707, message: 'Config changed' },
+    });
+  });
+
+  test('turns a transport failure into an Unknown error result', async () => {
+    const { service } = createService();
+    const post = jest.fn().mockRejectedValue(new Error('Network Error'));
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: false,
+      error: { code: -1, message: 'Network Error' },
+    });
+  });
+
+  test('resolves codes and lists claims through the rebate client', async () => {
+    const { service } = createService();
+    const resolveData = { type: 'unsupported', message: 'Not supported' };
+    const post = jest.fn().mockResolvedValue({
+      data: { code: 0, message: 'ok', data: resolveData },
+    });
+    const get = jest
+      .fn()
+      .mockResolvedValue({ data: { code: 0, message: 'ok', data: [] } });
+    const getClientSpy = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue({ post, get } as any);
+
+    await expect(
+      service.resolveRedemptionCode({ code: 'OKX-ABCDE-FGHJK' }),
+    ).resolves.toEqual({ success: true, data: resolveData });
+    await expect(service.getPrizeClaims()).resolves.toEqual({
+      success: true,
+      data: [],
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      '/rebate/v1/redemption-center/code/resolve',
+      { code: 'OKX-ABCDE-FGHJK' },
+      { autoHandleError: false, headers: undefined },
+    );
+    expect(getClientSpy).toHaveBeenNthCalledWith(
+      1,
+      EServiceEndpointEnum.Rebate,
+    );
+    expect(getClientSpy).toHaveBeenNthCalledWith(
+      2,
+      EServiceEndpointEnum.Rebate,
+    );
+    expect(get).toHaveBeenCalledWith('/rebate/v1/prize/claims', {
+      autoHandleError: false,
+      headers: undefined,
+      params: undefined,
+    });
   });
 });

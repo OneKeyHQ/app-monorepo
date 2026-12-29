@@ -1,4 +1,4 @@
-import { StackActions } from '@react-navigation/native';
+import { CommonActions, StackActions } from '@react-navigation/native';
 
 import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
@@ -23,10 +23,14 @@ import type { IMarketWidgetLinkTarget } from '@onekeyhq/shared/src/utils/marketW
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
-import { EModalMarketRoutes } from '../../../views/Market/router/types';
+import { preloadMarketDetailV2Page } from '../../../views/Market/MarketDetailV2/utils/marketDetailPagePreload';
+import {
+  EModalMarketRoutes,
+  type IModalMarketParamList,
+} from '../../../views/Market/router/types';
 import { prepareMarketDetailTabBarTransition } from '../../../views/Market/utils/marketDetailNavigation';
+import { markMarketHomeDeeplinkEntry } from '../../../views/Market/utils/marketHomeEntryNavigation';
 
 import { createMarketWidgetLinkHandler } from './marketWidgetLinkUtils';
 
@@ -40,6 +44,43 @@ type IWidgetDestination =
   | { kind: 'detail'; detail: IWidgetDetail }
   | { kind: 'stock'; stockId: string }
   | { kind: 'home' };
+
+type IWidgetEditorParams =
+  IModalMarketParamList[EModalMarketRoutes.MarketWidgetEditor];
+
+function updateFocusedWidgetEditor(params: IWidgetEditorParams) {
+  const root = rootNavigationRef.current;
+  const rootState = root?.getRootState();
+  const modal = rootState?.routes[rootState.index];
+  if (!root || modal?.name !== ERootRoutes.Modal) return false;
+
+  const modalStack = modal.state;
+  const market = modalStack?.routes[modalStack.index ?? 0];
+  const editorStack = market?.state;
+  const editor = editorStack?.routes[editorStack.index ?? 0];
+  if (
+    market?.name !== EModalRoutes.MarketModal ||
+    !editorStack?.key ||
+    !editor?.key ||
+    editor.name !== EModalMarketRoutes.MarketWidgetEditor
+  ) {
+    return false;
+  }
+
+  const current = editor.params as IWidgetEditorParams | undefined;
+  if (
+    current?.profileId !== params.profileId ||
+    current?.kind !== params.kind
+  ) {
+    // The editor form is keyed by its widget binding, so this starts a fresh session.
+    root.dispatch({
+      ...CommonActions.replaceParams(params),
+      source: editor.key,
+      target: editorStack.key,
+    });
+  }
+  return true;
+}
 
 function dismissAndroidMoreMenu() {
   if (!platformEnv.isNativeAndroid) return;
@@ -74,11 +115,18 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
       appGlobals.$rootAppNavigation &&
       appGlobals.$navigationRef?.current?.isReady(),
     ),
-  wait: () => timerUtils.wait(100),
+  wait: () => timerUtils.wait(20),
   isAllowed: () => !travelModeManager.isMaskingDataSync(),
   async resolve(target) {
     if (target.kind === 'home') return target;
-    if (target.kind === 'stock') return target;
+    if (target.kind === 'stock') {
+      void preloadMarketDetailV2Page({
+        includeBodyModules: true,
+        includeHeavyModules: true,
+        layout: 'mobile',
+      });
+      return target;
+    }
     if (target.kind === 'editor') {
       logMarketWidgetEvent('link.resolve_editor', {}, target.editorSession);
       if (
@@ -94,48 +142,59 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
         await marketWidget.getEditorState(target.editorSession);
       return target;
     }
-    let token: {
-      chainId: string;
-      contractAddress: string;
-      isNative: boolean;
-      marketTokenId?: string;
-      marketVariantId?: string;
-    };
     if (target.kind === 'asset') {
-      const { selectedVariant } =
-        await backgroundApiProxy.serviceMarket.fetchMarketAssetDetail({
-          assetId: target.assetId,
-          currency: 'usd',
-          autoHandleError: false,
-        });
-      if (!selectedVariant) return { kind: 'home' };
-      token = {
-        chainId: selectedVariant.networkId,
-        contractAddress: selectedVariant.tokenAddress,
-        isNative: selectedVariant.isNative,
-        marketTokenId: target.assetId,
-        marketVariantId: selectedVariant.variantId,
+      void preloadMarketDetailV2Page({
+        includeBodyModules: false,
+        includeHeavyModules: true,
+        layout: 'mobile',
+      });
+      // Navigate immediately and let MarketDetailV2's usePendingMarketAsset
+      // resolve the selected variant in-place instead of blocking cold start on
+      // bg boot and the asset detail network roundtrip.
+      return {
+        kind: 'detail',
+        detail: {
+          screen: ETabMarketRoutes.MarketDetailV2,
+          params: {
+            network: '',
+            tokenAddress: '',
+            marketTokenId: target.assetId,
+            marketTokenCategory: MARKET_TOP_COINS_CATEGORY_ID,
+            pendingMarketAsset: {
+              symbol: '',
+            },
+            showFavoriteButton: true,
+          },
+        },
       };
-    } else {
-      token = target;
     }
+    void preloadMarketDetailV2Page({
+      includeBodyModules: true,
+      includeHeavyModules: true,
+      layout: 'mobile',
+    });
+    const token = target;
     return {
       kind: 'detail',
       detail: {
-        screen:
-          token.isNative && !token.contractAddress
-            ? ETabMarketRoutes.MarketNativeDetail
-            : ETabMarketRoutes.MarketDetailV2,
+        screen: ETabMarketRoutes.MarketDetailV2,
         params: {
           network:
             networkUtils.getNetworkShortCode({ networkId: token.chainId }) ||
             token.chainId,
           tokenAddress: token.contractAddress,
           isNative: token.isNative,
-          marketTokenId: token.marketTokenId,
-          marketVariantId: token.marketVariantId,
-          ...(token.marketTokenId
-            ? { marketTokenCategory: MARKET_TOP_COINS_CATEGORY_ID }
+          ...(platformEnv.isNativeIOS && token.isNative
+            ? {
+                marketWidgetToken: {
+                  networkId: token.chainId,
+                  tokenAddress: token.contractAddress,
+                  isNative: true,
+                },
+              }
+            : {}),
+          ...(platformEnv.isNativeIOS && !token.isNative
+            ? { preserveTokenQuote: true }
             : {}),
           showFavoriteButton: true,
         },
@@ -144,6 +203,9 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
   },
   navigate(destination) {
     const navigation = appGlobals.$rootAppNavigation;
+    // Check focus before More is dismissed: dismissing it can reveal the
+    // Market home, which would then look focused already.
+    if (destination.kind === 'home') markMarketHomeDeeplinkEntry();
     if (destination.kind !== 'editor') dismissAndroidMoreMenu();
     if (destination.kind === 'editor') {
       logMarketWidgetEvent('link.open_editor', {}, destination.editorSession);
@@ -152,13 +214,16 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
         destination.widgetKind ||
         destination.editorSession
       ) {
+        const params: IWidgetEditorParams = {
+          profileId: destination.profileId,
+          kind: destination.widgetKind,
+          editorSession: destination.editorSession,
+        };
+        if (platformEnv.isNativeIOS && updateFocusedWidgetEditor(params))
+          return;
         navigation?.pushModal(EModalRoutes.MarketModal, {
           screen: EModalMarketRoutes.MarketWidgetEditor,
-          params: {
-            profileId: destination.profileId,
-            kind: destination.widgetKind,
-            editorSession: destination.editorSession,
-          },
+          params,
         });
       } else {
         navigation?.pushModal(EModalRoutes.MarketModal, {

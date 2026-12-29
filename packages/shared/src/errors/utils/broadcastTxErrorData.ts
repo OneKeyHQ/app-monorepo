@@ -3,6 +3,8 @@ export const BROADCAST_TX_CONTEXT_DATA_FIELD = '$$broadcastTxContext';
 export type IBroadcastTxContext = {
   networkId: string;
   txId: string;
+  // A hint to retry these exact bytes only. Never permits signing a new tx.
+  replayTwapWrap?: true;
 };
 
 export function getBroadcastTxContextFromData(
@@ -25,5 +27,9 @@ export function getBroadcastTxContextFromData(
     !/^0x[\da-f]{64}$/i.test(candidate.txId)
   )
     return undefined;
-  return { networkId: candidate.networkId, txId: candidate.txId };
+  return {
+    networkId: candidate.networkId,
+    txId: candidate.txId,
+    ...(candidate.replayTwapWrap === true && { replayTwapWrap: true as const }),
+  };
 }

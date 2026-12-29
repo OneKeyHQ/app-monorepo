@@ -42,16 +42,22 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
-  isShowAppUpdateUIWhenUpdating,
+  renderSettingsVersionItem,
+  renderVersionNotice,
   useAppUpdateInfo,
 } from '@onekeyhq/kit/src/components/AppUpdate';
 import { UniversalContainerWithSuspense } from '@onekeyhq/kit/src/components/BiologyAuthComponent/container/UniversalContainer';
 import { useKeylessWallet } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { createPasswordUpdateCloseGuard } from '@onekeyhq/kit/src/components/Password/container/passwordUpdateCloseGuard';
 import PasswordUpdateContainer from '@onekeyhq/kit/src/components/Password/container/PasswordUpdateContainer';
 import { SupportUnreadDot } from '@onekeyhq/kit/src/components/SupportUnreadDot';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
+import {
+  setSidebarShowLabels,
+  useSidebarShowLabels,
+} from '@onekeyhq/kit/src/hooks/useSidebarShowLabels';
 import { TabFreezeOnBlurContext } from '@onekeyhq/kit/src/provider/Container/TabFreezeOnBlurContainer';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { openTravelModeSettingsWithAdmission } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
@@ -65,6 +71,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import {
+  EAppUpdateStatus,
   displayAppUpdateVersion,
   displayFullVersion,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -212,6 +219,7 @@ export function LanguageListItem({
       onOpenChange={handleOpenChange}
       placement="bottom-end"
       searchable
+      fitSearchableSheet={platformEnv.isExtensionUiSidePanel}
       floatingPanelProps={{ maxHeight: SELECT_SEARCHABLE_PANEL_HEIGHT }}
       sheetProps={{
         snapPoints: [80],
@@ -547,48 +555,49 @@ export function ListVersionItem(props: ICustomElementProps) {
   const { iconProps, titleProps, logItemClick } = props;
   const { isMobileLayout } = useSettingsLayout();
   const appUpdateInfo = useAppUpdateInfo();
-  const handleToUpdatePreviewPage = useCallback(() => {
+  const handleUpdate = useCallback(() => {
     logItemClick?.();
+    if (appUpdateInfo.data.status === EAppUpdateStatus.manualInstall) {
+      appUpdateInfo.onUpdateActionDirect();
+      return;
+    }
     appUpdateInfo.toUpdatePreviewPage();
   }, [appUpdateInfo, logItemClick]);
   const handleViewReleaseInfo = useCallback(() => {
     logItemClick?.();
     appUpdateInfo.onViewReleaseInfo();
   }, [appUpdateInfo, logItemClick]);
-  const isShowAppUpdateUI = useMemo(() => {
-    return isShowAppUpdateUIWhenUpdating({
-      updateStrategy: appUpdateInfo.data.updateStrategy,
-      updateStatus: appUpdateInfo.data.status,
-    });
-  }, [appUpdateInfo.data.updateStrategy, appUpdateInfo.data.status]);
-  return isShowAppUpdateUI && appUpdateInfo.isNeedUpdate ? (
-    <TabSettingsListItem
-      {...props}
-      onPress={handleToUpdatePreviewPage}
-      iconProps={{ ...iconProps, color: '$textSuccess' }}
-      titleProps={{ ...titleProps, color: '$textSuccess' }}
-      drillIn
-    >
-      <ListItem.Text
-        primary={
-          <Badge badgeType="success" badgeSize="lg">
-            {displayAppUpdateVersion(appUpdateInfo.data)}
-          </Badge>
-        }
-        align="right"
-      />
-    </TabSettingsListItem>
-  ) : (
-    <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
-      {isMobileLayout ? null : (
+  return renderSettingsVersionItem(appUpdateInfo, {
+    Upgrade: () => (
+      <TabSettingsListItem
+        {...props}
+        onPress={handleUpdate}
+        iconProps={{ ...iconProps, color: '$textSuccess' }}
+        titleProps={{ ...titleProps, color: '$textSuccess' }}
+        drillIn
+      >
         <ListItem.Text
-          primaryTextProps={props?.valueTextProps ?? props?.titleProps}
-          primary={platformEnv.version}
+          primary={
+            <Badge badgeType="success" badgeSize="lg">
+              {displayAppUpdateVersion(appUpdateInfo.data)}
+            </Badge>
+          }
           align="right"
         />
-      )}
-    </TabSettingsListItem>
-  );
+      </TabSettingsListItem>
+    ),
+    Current: () => (
+      <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
+        {isMobileLayout ? null : (
+          <ListItem.Text
+            primaryTextProps={props?.valueTextProps ?? props?.titleProps}
+            primary={platformEnv.version}
+            align="right"
+          />
+        )}
+      </TabSettingsListItem>
+    ),
+  });
 }
 
 export function AutoLockListItem({
@@ -658,15 +667,22 @@ export function ChangeOrSetPasswordListItem({
         await backgroundApiProxy.servicePassword.promptPasswordVerify({
           reason: EReasonForNeedPassword.Security,
         });
+      const closeGuard = platformEnv.isNativeIOS
+        ? createPasswordUpdateCloseGuard()
+        : undefined;
       const dialog = Dialog.show({
+        onBeforeClose: closeGuard?.canClose,
         title: intl.formatMessage({
           id: ETranslations.global_change_passcode,
         }),
         renderContent: (
           <PasswordUpdateContainer
             oldEncodedPassword={oldEncodedPassword.password}
+            closeGuard={closeGuard}
             onUpdateRes={async (data) => {
               if (data) {
+                // The update is committed; the successful programmatic close is allowed.
+                closeGuard?.finish();
                 await dialog.close();
               }
             }}
@@ -824,18 +840,21 @@ function useAppVersionDetails() {
     );
   }, [copyText, versionString]);
   const formattedVersion = upperFirst(versionString);
-  const isUpToDate = useMemo(() => {
-    if (!appUpdateInfo.latestVersion) {
-      return true;
-    }
-    if (appUpdateInfo.jsBundleVersion) {
-      return (
-        appUpdateInfo.latestVersion === platformEnv.version &&
-        appUpdateInfo.jsBundleVersion === platformEnv.bundleVersion
-      );
-    }
-    return appUpdateInfo.latestVersion === platformEnv.version;
-  }, [appUpdateInfo.jsBundleVersion, appUpdateInfo.latestVersion]);
+  const { latestVersion, jsBundleVersion } = appUpdateInfo;
+  const renderUpToDateNotice = useCallback(
+    (render: () => ReactNode, hidden = false) =>
+      renderVersionNotice(
+        {
+          hidden,
+          missing: !latestVersion,
+          sameApp: latestVersion === platformEnv.version,
+          sameBundle:
+            !jsBundleVersion || jsBundleVersion === platformEnv.bundleVersion,
+        },
+        render,
+      ),
+    [latestVersion, jsBundleVersion],
+  );
 
   return {
     copyVersionAccessibilityLabel: `${intl.formatMessage({
@@ -844,7 +863,7 @@ function useAppVersionDetails() {
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   };
 }
 
@@ -863,7 +882,7 @@ export function MobileSettingsVersionFooter() {
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   } = useAppVersionDetails();
 
   return (
@@ -891,7 +910,7 @@ export function MobileSettingsVersionFooter() {
         </SizableText>
       </YStack>
       {isSkipGpgVerificationAllowed ? <SkipGpgBadges mt="$1" /> : null}
-      {isUpToDate ? (
+      {renderUpToDateNotice(() => (
         <SizableText
           color="$textDisabled"
           mt="$1"
@@ -900,7 +919,7 @@ export function MobileSettingsVersionFooter() {
         >
           {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
         </SizableText>
-      ) : null}
+      ))}
     </YStack>
   );
 }
@@ -916,7 +935,7 @@ export function SocialButtonGroup({
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   } = useAppVersionDetails();
   const isTabNavigator = useIsTabNavigator();
 
@@ -966,17 +985,20 @@ export function SocialButtonGroup({
           {formattedVersion}
         </SizableText>
         {isSkipGpgVerificationAllowed ? <SkipGpgBadges mt="$2" /> : null}
-        {!isTabNavigator && isUpToDate ? (
-          <SizableText
-            color="$textDisabled"
-            mt="$1"
-            size={textSize}
-            ai="center"
-            textAlign="center"
-          >
-            {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
-          </SizableText>
-        ) : null}
+        {renderUpToDateNotice(
+          () => (
+            <SizableText
+              color="$textDisabled"
+              mt="$1"
+              size={textSize}
+              ai="center"
+              textAlign="center"
+            >
+              {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
+            </SizableText>
+          ),
+          isTabNavigator,
+        )}
       </YStack>
     </YStack>
   );
@@ -1125,6 +1147,34 @@ export function HapticFeedbackListItem({
   );
 }
 
+export function SidebarLabelsListItem({
+  logItemClick,
+  analyticsSource,
+  ...props
+}: ICustomElementProps) {
+  const showLabels = useSidebarShowLabels();
+  const toggleSidebarLabels = useCallback(
+    (value: boolean) => {
+      maybeLogSettingsSearchResultClick({
+        source: analyticsSource,
+        logItemClick,
+      });
+      void setSidebarShowLabels(value, 'settingsPage');
+    },
+    [analyticsSource, logItemClick],
+  );
+  return (
+    <TabSettingsListItem {...props} userSelect="none">
+      <Switch
+        testID={SettingTestIDs.tabSidebarLabelsSwitch}
+        size={ESwitchSize.small}
+        value={showLabels}
+        onChange={toggleSidebarLabels}
+      />
+    </TabSettingsListItem>
+  );
+}
+
 export function BTCFreshAddressListItem({
   logItemClick,
   analyticsSource,
@@ -1191,48 +1241,6 @@ export function UseGasAccountByDefaultListItem({
           size={ESwitchSize.small}
           value={useGasAccountByDefault ?? true}
           onChange={toggleUseGasAccountByDefault}
-        />
-      </YStack>
-    </TabSettingsListItem>
-  );
-}
-
-export function SplitViewListItem({
-  logItemClick,
-  analyticsSource,
-  ...props
-}: ICustomElementProps) {
-  const [{ enableSplitView }] = useSettingsPersistAtom();
-  const checked = enableSplitView !== false;
-  const toggleSplitView = useCallback(
-    async (value: boolean) => {
-      if (value === checked) return;
-      maybeLogSettingsSearchResultClick({
-        source: analyticsSource,
-        logItemClick,
-      });
-      logSettingValueChanged({
-        itemId: 'split-view',
-        from: String(checked),
-        to: String(value),
-      });
-      await backgroundApiProxy.serviceSetting.setEnableSplitView(value);
-      // Layout swap requires a fresh app boot; small delay lets the Switch
-      // animate before the native restart kicks in.
-      setTimeout(() => {
-        void backgroundApiProxy.serviceApp.restartApp();
-      }, 200);
-    },
-    [analyticsSource, checked, logItemClick],
-  );
-  return (
-    <TabSettingsListItem {...props} userSelect="none">
-      <YStack alignSelf="stretch" justifyContent="center">
-        <Switch
-          testID={SettingTestIDs.tabSplitViewSwitch}
-          size={ESwitchSize.small}
-          value={checked}
-          onChange={toggleSplitView}
         />
       </YStack>
     </TabSettingsListItem>

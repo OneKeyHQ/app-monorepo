@@ -284,9 +284,8 @@ it.each([
 });
 
 it.each(['hw', 'qr'] as const)(
-  'retains the removed %s proxy and checks its pending name using its existing upload eligibility',
+  'retains the removed %s proxy without authorizing pending name uploads',
   async (type) => {
-    const isQr = type === 'qr';
     const db = new LocalDbIndexed();
     const id = `fixture-name-upload-removed-proxy-${type}`;
     const wallet: IDBWallet = {
@@ -398,15 +397,15 @@ it.each(['hw', 'qr'] as const)(
         ...uploadCandidate,
         onReadFailure,
       }),
-    ).resolves.toBe(isQr);
+    ).resolves.toBe(false);
     await expect(
       manager.canUploadPendingWalletName({
         ...uploadCandidate,
         onVerifiedWallet,
       }),
-    ).resolves.toBe(isQr);
+    ).resolves.toBe(false);
     expect(onReadFailure).not.toHaveBeenCalled();
-    expect(onVerifiedWallet).toHaveBeenCalledTimes(isQr ? 2 : 1);
+    expect(onVerifiedWallet).toHaveBeenCalledTimes(1);
     expect(await db.getSyncItem({ id: item.id })).toMatchObject({
       data: item.data,
       dataTime: item.dataTime,

@@ -1,7 +1,13 @@
 import { createContext, useContext } from 'react';
 
+import type {
+  EModalSwapRoutes,
+  IModalSwapParamList,
+} from '@onekeyhq/shared/src/routes';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
+
+import type { ISwapEntryNetworks } from '../../hooks/useSwapEntryNetworks';
 
 export interface ITokenListViewContextValue {
   allAggregateTokenMap?: Record<
@@ -75,3 +81,34 @@ export const TokenListViewContext = createContext<ITokenListViewContextValue>({
 });
 
 export const useTokenListViewContext = () => useContext(TokenListViewContext);
+
+export type IHomeAggregateSwapMember = {
+  token: IAccountToken;
+  balanceParsed?: string;
+  fiatValue?: string;
+};
+
+export const HomeAggregateSwapContext = createContext<{
+  readMembers: (aggregateKey: string) => IHomeAggregateSwapMember[];
+  beginSelection: () => () => boolean;
+} | null>(null);
+
+// Swap's network capabilities for a row's Swap button, in every Home network
+// mode; provided whenever the aggregate context is.
+export const HomeSwapNetworksContext = createContext<ISwapEntryNetworks | null>(
+  null,
+);
+
+export type ITokenSwapHandoffParams =
+  IModalSwapParamList[EModalSwapRoutes.SwapMainLand];
+
+// Home rows share one selection across breakpoints. Only a visible trade
+// column handles the result itself; otherwise the row opens the usual modal.
+export const TokenSwapHandoffContext = createContext<
+  | {
+      // Start on press, before resolving a network or an aggregate member.
+      beginSelection: () => AbortSignal;
+      onSwap?: (params: ITokenSwapHandoffParams) => void;
+    }
+  | undefined
+>(undefined);

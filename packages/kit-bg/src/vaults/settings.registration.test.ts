@@ -8,6 +8,9 @@ import { getVaultSettings, getVaultSettingsImpls } from './settings';
 const IMPLS_WITHOUT_A_NETWORK = new Set([
   // Aggregation pseudo-impl, not a selectable chain.
   'aggregate',
+  // Dynex is delisted. Its vault stays so existing accounts still resolve
+  // through getRetiredPresetNetwork.
+  'dynex',
 ]);
 
 // A chain in `presetNetworksMap` but missing from `getPresetNetworks()` still

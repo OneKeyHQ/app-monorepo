@@ -37,6 +37,7 @@ type IHeaderProps = {
 };
 type IWebViewProps = {
   disableBridge?: boolean;
+  pullToRefreshEnabled?: boolean;
   onMessage?: (event: { nativeEvent: { data: string; url: string } }) => void;
   onNavigationStateChange: (event: { title: string; url: string }) => void;
   onDidStartNavigation: (event: { url: string; isMainFrame: boolean }) => void;
@@ -596,5 +597,24 @@ describe('WebViewModal menu', () => {
       });
     });
     expect(lastHeader()?.headerRight).toBeDefined();
+  });
+
+  test('leaves pull-to-refresh at the WebView default unless the route sets it', () => {
+    Object.assign(platformEnv, { isNative: true });
+    mockParams.url = 'https://onekey.so';
+    render(<WebViewModal />);
+    expect(mockWebViewProps.pullToRefreshEnabled).toBeUndefined();
+  });
+
+  test('turns pull-to-refresh off for a single-use link', () => {
+    Object.assign(platformEnv, { isNative: true });
+    mockParams = {
+      title: '',
+      url: 'https://buy.onramper.com',
+      hideHeaderRight: true,
+      pullToRefreshEnabled: false,
+    };
+    render(<WebViewModal />);
+    expect(mockWebViewProps.pullToRefreshEnabled).toBe(false);
   });
 });

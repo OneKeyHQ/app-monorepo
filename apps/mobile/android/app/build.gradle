@@ -1,6 +1,7 @@
 plugins {
     id "com.android.application"
     id "so.onekey.plugin.security"
+    id "so.onekey.plugin.text-decoration"
 }
 apply plugin: "com.facebook.react"
 
@@ -331,11 +332,9 @@ android {
         // Neither flavor uses Amazon billing; its store module disables R8 optimization globally.
         variant.compileConfiguration.exclude group: 'com.revenuecat.purchases', module: 'purchases-store-amazon'
         variant.runtimeConfiguration.exclude group: 'com.revenuecat.purchases', module: 'purchases-store-amazon'
-        if (variant.flavorName == "google") {
-            // Billing brings Location transitively; neither the app nor its runtime dependencies use it.
-            variant.compileConfiguration.exclude group: 'com.google.android.gms', module: 'play-services-location'
-            variant.runtimeConfiguration.exclude group: 'com.google.android.gms', module: 'play-services-location'
-        }
+        // Billing brings Location transitively; neither flavor nor its runtime dependencies use it.
+        variant.compileConfiguration.exclude group: 'com.google.android.gms', module: 'play-services-location'
+        variant.runtimeConfiguration.exclude group: 'com.google.android.gms', module: 'play-services-location'
         if (variant.flavorName != "prod") {
             variant.compileConfiguration.resolutionStrategy.dependencySubstitution {
                 substitute project(':onekeyfe_react-native-app-update') using project(':app-update-noop')
@@ -429,6 +428,31 @@ static def capitalizeVariantName(String variantName) {
     return variantName.substring(0, 1).toUpperCase() + variantName.substring(1)
 }
 
+def syncWebEmbedAssets(appProjectRootDir, destinations) {
+    def source = file("${appProjectRootDir}/android/app/src/main/assets/web-embed")
+    def hasCandidateEnv = [
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT',
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST',
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
+    ].any { key -> System.getenv(key) != null }
+    if (hasCandidateEnv) {
+        project.services.get(org.gradle.process.ExecOperations).exec {
+            workingDir appProjectRootDir
+            commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
+        }
+    }
+    destinations.each { destination ->
+        def target = file("${destination}/web-embed")
+        delete target
+        if (source.exists()) {
+            copy {
+                from source
+                into target
+            }
+        }
+    }
+}
+
 def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
     if (!variant.buildType?.name?.equalsIgnoreCase("release")) {
         return
@@ -496,6 +520,18 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
         dependsOn(tasks.named(mergeAssetsTaskName))
 
         doLast {
+            // Gradle's intermediate asset directories survive incremental builds.
+            // Refresh the generated background paths and protected WebEmbed so
+            // an older candidate cannot remain in the packaged APK.
+            def clearBackgroundOutputs = { destination ->
+                ['background.bundle', 'segments', 'segments-background'].each {
+                    relative -> delete file("${destination}/${relative}")
+                }
+            }
+
+            clearBackgroundOutputs(mergedAssetsDir)
+            clearBackgroundOutputs(sentryInjectedAssetsDir)
+
             copy {
                 from(backgroundBundleOutputFile)
                 into(mergedAssetsDir)
@@ -530,11 +566,17 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
                     into(file("${sentryInjectedAssetsDir}/segments-background"))
                 }
             }
+            syncWebEmbedAssets(appProjectRootDir, [mergedAssetsDir, sentryInjectedAssetsDir])
         }
     }
 
     tasks.matching { it.name == injectSentryAssetsTaskName }.configureEach {
         dependsOn(syncBackgroundBundleTask)
+        doFirst {
+            // The Sentry task copies merged assets into an incremental output
+            // directory without removing files from an older candidate.
+            delete sentryInjectedAssetsDir
+        }
     }
     tasks.named(compressAssetsTaskName).configure {
         dependsOn(syncBackgroundBundleTask)
@@ -619,6 +661,26 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
         dependsOn(tasks.named(mergeAssetsTaskName))
 
         doLast {
+            // Gradle's intermediate asset directories survive incremental builds.
+            // Remove union-owned paths before copying so a previous candidate
+            // cannot leave stale bundles, segments, or WebEmbed files in the APK.
+            def clearUnionOutputs = { destination ->
+                [
+                    'common.bundle',
+                    'index.android.bundle',
+                    'background.bundle',
+                    'module-id-map.json',
+                    'segments',
+                    'segments-background',
+                ].each { relative ->
+                    delete file("${destination}/${relative}")
+                }
+            }
+
+            clearUnionOutputs(mainBundleAssetsDir)
+            clearUnionOutputs(mergedAssetsDir)
+            clearUnionOutputs(sentryInjectedAssetsDir)
+
             // Copy union build output into Gradle's generated assets dir
             // (overwriting what the standard bundle task produced)
 
@@ -700,12 +762,18 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
                     copy { from moduleIdMap; into destDir }
                 }
             }
+            syncWebEmbedAssets(appProjectRootDir, [mergedAssetsDir, sentryInjectedAssetsDir, mainBundleAssetsDir])
         }
     }
 
     // Wire the union build into the Gradle lifecycle
     tasks.matching { it.name == injectSentryAssetsTaskName }.configureEach {
         dependsOn(syncUnionBuildTask)
+        doFirst {
+            // The Sentry task copies merged assets into an incremental output
+            // directory without removing files from an older candidate.
+            delete sentryInjectedAssetsDir
+        }
     }
     tasks.named(compressAssetsTaskName).configure {
         dependsOn(syncUnionBuildTask)
@@ -735,6 +803,8 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    // Search the installed ABI first when loading ARM64 libraries on x86_64 hosts.
+    implementation("com.facebook.soloader:soloader:0.13.0")
 
     // Used only by the bg-gated native migration module for durable barriers.
     implementation project(":mmkv")
@@ -805,8 +875,8 @@ dependencies {
     androidTestImplementation('androidx.test:rules:1.5.0')
     androidTestImplementation('androidx.test.ext:junit:1.1.5')
 
-    // JPush
-    googleImplementation project(':onekey-jpush-fcm')
+    // JPush checks Google Play services availability at runtime in both flavors.
+    implementation project(':onekey-jpush-fcm')
 }
 
 // apply from: new File(["node", "--print", "require.resolve('@react-native-community/cli-platform-android/package.json')"].execute(null, rootDir).text.trim(), "../native_modules.gradle");

@@ -10,7 +10,6 @@ import {
   useSwapProTradeTypeAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 
 import {
@@ -21,6 +20,7 @@ import {
   SWAP_PRO_SLIDER_MAX_PERCENT,
   calcSwapProSliderAmount,
   calcSwapProSliderAvailableBalance,
+  calcSwapProSliderDisplayAmount,
   calcSwapProSliderPercent,
 } from '../utils/swapProAmountSliderUtils';
 
@@ -125,6 +125,9 @@ export function useSwapProAmountSlider({
   // in the paint-to-effect gap and defeat the tokenKey guard below.
   const commitContext = {
     availableBalance,
+    // The balance row shows the full balance, so its precision is the grid
+    // even when the native gas reserve makes the spendable balance smaller.
+    shownBalance: new BigNumber(inputToken?.balanceParsed ?? ''),
     decimals: inputToken?.decimals,
     balanceMultiplier: inputToken?.balanceMultiplier,
     onAmountChange,
@@ -149,25 +152,38 @@ export function useSwapProAmountSlider({
             ctx.onAmountChange('');
             return;
           }
-          const amount = calcSwapProSliderAmount({
-            percent,
-            availableBalance: ctx.availableBalance,
-            decimals: ctx.decimals,
-          });
-          if (amount !== undefined) {
-            if (
-              percent === SWAP_PRO_SLIDER_MAX_PERCENT &&
-              ctx.onMaxAmountChange
-            ) {
+          if (percent >= SWAP_PRO_SLIDER_MAX_PERCENT) {
+            // 100% fills the exact raw balance, so it is not rounded on the
+            // shown balance like the steps below it.
+            const amount = calcSwapProSliderAmount({
+              percent,
+              availableBalance: ctx.availableBalance,
+              decimals: ctx.decimals,
+            });
+            if (amount === undefined) {
+              return;
+            }
+            if (ctx.onMaxAmountChange) {
               ctx.onMaxAmountChange(amount);
               return;
             }
-            const displayAmount = getSwapDisplayAmount(
+            const maxDisplayAmount = getSwapDisplayAmount(
               amount,
               ctx.balanceMultiplier,
             );
-            if (displayAmount !== undefined) ctx.onAmountChange(displayAmount);
+            if (maxDisplayAmount !== undefined) {
+              ctx.onAmountChange(maxDisplayAmount);
+            }
+            return;
           }
+          const displayAmount = calcSwapProSliderDisplayAmount({
+            percent,
+            availableBalance: ctx.availableBalance,
+            precisionBalance: ctx.shownBalance,
+            decimals: ctx.decimals,
+            balanceMultiplier: ctx.balanceMultiplier,
+          });
+          if (displayAmount !== undefined) ctx.onAmountChange(displayAmount);
         },
         SLIDER_COMMIT_THROTTLE_MS,
         { leading: true, trailing: true },
@@ -211,8 +227,9 @@ export function useSwapProAmountSlider({
     isDraggingRef.current = true;
   }, []);
 
-  // Toast once on release at 100% instead of during the drag, mirroring the
-  // native-token reserve tips shown by the balance max press.
+  // Warn once on release at 100% instead of during the drag. Like the balance
+  // max press, a configured reserve is deducted silently: the filled amount
+  // already shows it.
   const onSlideComplete = useCallback(() => {
     const completedPercent = lastDragPercentRef.current;
     isDraggingRef.current = false;
@@ -239,18 +256,6 @@ export function useSwapProAmountSlider({
     }
     const reserveGasBN = new BigNumber(reserveGas ?? '');
     if (reserveGasBN.isFinite() && reserveGasBN.gt(0)) {
-      const reserveGasFormatted = numberFormat(reserveGasBN.toFixed(), {
-        formatter: 'balance',
-        formatterOptions: {
-          tokenSymbol: inputToken?.symbol,
-        },
-      });
-      Toast.message({
-        title: intl.formatMessage(
-          { id: ETranslations.swap_native_token_max_tip_already },
-          { num_token: reserveGasFormatted },
-        ),
-      });
       return;
     }
     // Native token without a configured reserve: 100% drains the gas budget,
@@ -266,7 +271,6 @@ export function useSwapProAmountSlider({
     availableBalance,
     reserveGas,
     shouldReserveInputGas,
-    inputToken?.symbol,
     intl,
   ]);
 

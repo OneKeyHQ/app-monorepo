@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">마감</string>
     <string name="market_widget_stock_chart">차트</string>
     <string name="market_widget_asset">자산</string>
+    <string name="market_widget_refresh">새로 고침</string>
 </resources>

@@ -32,14 +32,27 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => {
       deriveType: 'default',
     },
   };
+  const activeIndexedAccount: {
+    current: { id: string } | undefined;
+  } = {
+    current: undefined,
+  };
   (
     globalThis as unknown as {
       __earnSelectedAccountMock: typeof selectedAccount;
+      __earnActiveIndexedAccountMock: typeof activeIndexedAccount;
     }
   ).__earnSelectedAccountMock = selectedAccount;
+  (
+    globalThis as unknown as {
+      __earnActiveIndexedAccountMock: typeof activeIndexedAccount;
+    }
+  ).__earnActiveIndexedAccountMock = activeIndexedAccount;
 
   return {
-    useActiveAccount: () => ({ activeAccount: { indexedAccount: undefined } }),
+    useActiveAccount: () => ({
+      activeAccount: { indexedAccount: activeIndexedAccount.current },
+    }),
     useSelectedAccount: () => ({ selectedAccount: selectedAccount.current }),
   };
 });
@@ -127,6 +140,13 @@ const selectedAccountMock = (
     };
   }
 ).__earnSelectedAccountMock;
+const activeIndexedAccountMock = (
+  globalThis as unknown as {
+    __earnActiveIndexedAccountMock: {
+      current: { id: string } | undefined;
+    };
+  }
+).__earnActiveIndexedAccountMock;
 const promiseResultMock = (
   globalThis as unknown as {
     __earnAccountPromiseResultMock: {
@@ -171,6 +191,7 @@ describe('useEarnAccount cache identity', () => {
     selectedAccountMock.current.indexedAccountId = 'wallet-1--1';
     selectedAccountMock.current.othersWalletAccountId = undefined;
     selectedAccountMock.current.deriveType = 'default';
+    activeIndexedAccountMock.current = undefined;
     promiseResultMock.deriveResult = undefined;
     promiseResultMock.deriveMethod = undefined;
     promiseResultMock.deriveDeps = undefined;
@@ -418,6 +439,39 @@ describe('useEarnAccount cache identity', () => {
     expect(result.current.earnAccount?.accountAddress).toBe('new-address');
   });
 
+  it('invalidates an external wallet account after AccountUpdate and rejects a late old resolution', async () => {
+    selectedAccountMock.current.indexedAccountId = '';
+    selectedAccountMock.current.othersWalletAccountId =
+      'external--wc--session--0';
+    let resolveOld: (value: { accountAddress: string }) => void = () => {};
+    earnAccountServiceMock
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ accountAddress: 'new-address' });
+    const { result, rerender } = renderHook(() =>
+      useEarnAccount({ networkId: 'evm--1' }),
+    );
+    const oldRead = promiseResultMock.accountMethod?.();
+    const originalKey = promiseResultMock.accountOptions?.swrKey;
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
+    });
+    expect(result.current.earnAccount).toBeUndefined();
+    expect(promiseResultMock.accountOptions?.swrKey).toBe(originalKey);
+    const newRead = await promiseResultMock.accountMethod?.();
+    promiseResultMock.accountResult = newRead;
+    rerender(undefined);
+    expect(result.current.earnAccount?.accountAddress).toBe('new-address');
+    resolveOld({ accountAddress: 'old-address' });
+    const oldResult = await oldRead;
+    promiseResultMock.accountResult = oldResult;
+    rerender(undefined);
+    expect(result.current.earnAccount).toBeUndefined();
+  });
+
   it('exposes a failed network derive request and retries that stage', async () => {
     networkDeriveTypeServiceMock.mockRejectedValueOnce(new Error('offline'));
     const { result, rerender } = renderHook(() =>
@@ -480,5 +534,31 @@ describe('useEarnAccount cache identity', () => {
     expect(result.current.earnAccount).toBeNull();
     expect(result.current.isError).toBe(false);
     expect(result.current.isLoading).toBe(false);
+  });
+
+  it('does not pollute an others wallet swrKey with a stale activeAccount.indexedAccount during wallet switch (OK-70212)', async () => {
+    activeIndexedAccountMock.current = { id: 'wallet-1--1' };
+    selectedAccountMock.current.indexedAccountId = '';
+    selectedAccountMock.current.othersWalletAccountId = 'watching--60--0xWatch';
+
+    renderHook(() =>
+      useEarnAccount({
+        networkId: 'evm--1',
+        accountId: 'watching--60--0xWatch',
+        indexedAccountId: undefined,
+      }),
+    );
+
+    expect(promiseResultMock.accountOptions?.swrKey).toBe(
+      'earnAccount:v3:evm--1:watching--60--0xWatch:::1',
+    );
+
+    await promiseResultMock.accountMethod?.();
+    expect(earnAccountServiceMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: 'watching--60--0xWatch',
+        indexedAccountId: undefined,
+      }),
+    );
   });
 });

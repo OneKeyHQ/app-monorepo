@@ -2,18 +2,20 @@ import type { ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react-native';
 
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { createReferralLandingRequestId } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingRequestGuard';
-import type { ISimpleDbPerpData } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityPerp';
+import { safePushToEarnRoute } from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { ETabEarnRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-import { openReferralInvitedByFriendModalWithGuard } from './referralLandingModalGuard';
+import { openReferralAcceptInviteWithGuard } from './referralLandingModalGuard';
 import { ReferralLandingPage } from './ReferralLandingPage';
 
 import type { IReferralWebLandingProps } from './components';
 
+// Every Perps SimpleDB method the page calls, by name.
+const mockPerpSimpleDbCalls: string[] = [];
 const mockNavigation = {
   switchTab: jest.fn(),
   pushModal: jest.fn(),
@@ -68,9 +70,16 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getPostConfig: jest.fn(),
     },
     simpleDb: {
-      perp: {
-        setPerpData: jest.fn(),
-      },
+      perp: new Proxy(
+        {},
+        {
+          get:
+            (_target, name) =>
+            async (..._args: unknown[]) => {
+              mockPerpSimpleDbCalls.push(String(name));
+            },
+        },
+      ),
     },
   },
 }));
@@ -191,12 +200,13 @@ jest.mock('./components', () => ({
 }));
 
 jest.mock('./referralLandingModalGuard', () => ({
-  openReferralInvitedByFriendModalWithGuard: jest.fn(),
+  openReferralAcceptInviteWithGuard: jest.fn(),
+  prefetchReferralAcceptInvite: jest.fn(),
 }));
 
-const mockedOpenReferralInvitedByFriendModalWithGuard =
-  openReferralInvitedByFriendModalWithGuard as jest.MockedFunction<
-    typeof openReferralInvitedByFriendModalWithGuard
+const mockedOpenReferralAcceptInviteWithGuard =
+  openReferralAcceptInviteWithGuard as jest.MockedFunction<
+    typeof openReferralAcceptInviteWithGuard
   >;
 const mockedPlatformEnv = platformEnv as {
   isWeb: boolean;
@@ -209,15 +219,9 @@ const mockedReferralLogger = defaultLogger.referral.page as unknown as {
   enterFromReferralLink: jest.Mock;
   clickReferralLandingButton: jest.Mock;
 };
-const mockedPerpSimpleDb = backgroundApiProxy.simpleDb.perp as unknown as {
-  setPerpData: jest.MockedFunction<
-    (
-      setFn: (
-        prevConfig: ISimpleDbPerpData | null | undefined,
-      ) => ISimpleDbPerpData,
-    ) => Promise<void>
-  >;
-};
+const mockedSleepUntil = timerUtils.sleepUntil as jest.MockedFunction<
+  typeof timerUtils.sleepUntil
+>;
 
 async function flushAsyncTasks() {
   await act(async () => {
@@ -231,6 +235,7 @@ describe('ReferralLandingPage', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockPerpSimpleDbCalls.length = 0;
     mockReferralWebLandingProps = undefined;
     mockIsOneKeyInstalled = false;
     mockedPlatformEnv.isWeb = false;
@@ -352,9 +357,7 @@ describe('ReferralLandingPage', () => {
       jest.advanceTimersByTime(1500);
     });
 
-    expect(
-      mockedOpenReferralInvitedByFriendModalWithGuard,
-    ).not.toHaveBeenCalled();
+    expect(mockedOpenReferralAcceptInviteWithGuard).not.toHaveBeenCalled();
   });
 
   it('routes a native Swap referral landing to the Swap tab', async () => {
@@ -370,6 +373,29 @@ describe('ReferralLandingPage', () => {
 
     expect(mockNavigation.switchTab).toHaveBeenCalledWith(ETabRoutes.Swap);
   });
+
+  // safePushToEarnRoute hands the home to the expand tab where the
+  // extension shows no tab bar; the page keeps no check of its own
+  it.each(['earn', 'defi'])(
+    'opens the Earn home through the Earn router for a %s referral landing',
+    async (page) => {
+      mockRouteParams = {
+        code: 'R7EKUT',
+        page,
+        fromDeepLink: true,
+        referralRequestId: createReferralLandingRequestId(),
+      };
+
+      render(<ReferralLandingPage />);
+      await flushAsyncTasks();
+
+      expect(safePushToEarnRoute).toHaveBeenCalledWith(
+        mockNavigation,
+        ETabEarnRoutes.EarnHome,
+      );
+      expect(mockNavigation.switchTab).not.toHaveBeenCalled();
+    },
+  );
 
   it('reprocesses when a reused route receives a newer referral request id', async () => {
     const firstReferralRequestId = createReferralLandingRequestId();
@@ -400,61 +426,57 @@ describe('ReferralLandingPage', () => {
       jest.advanceTimersByTime(1500);
     });
 
-    expect(
-      mockedOpenReferralInvitedByFriendModalWithGuard,
-    ).toHaveBeenCalledWith(
+    expect(mockedOpenReferralAcceptInviteWithGuard).toHaveBeenCalledWith(
       expect.objectContaining({
         code: 'R7EKUT',
-        page: 'perps',
         navigation: mockNavigation,
       }),
     );
   });
 
-  it('does not save a stale perps referral code from the DB updater', async () => {
-    const referralRequestId = createReferralLandingRequestId();
-    const previousPerpData = { referralCode: 'EXISTING' };
+  it.each([
+    ['perps', ETabRoutes.Perp, true],
+    ['market', ETabRoutes.Market, false],
+  ])(
+    'writes no Perps data for a %s referral link and tells the dialog whether it is a Perps invite',
+    async (page, targetTab, isPerpsInvite) => {
+      mockRouteParams = {
+        code: 'R7EKUT',
+        page,
+        fromDeepLink: true,
+        referralRequestId: createReferralLandingRequestId(),
+      };
+
+      render(<ReferralLandingPage />);
+      await flushAsyncTasks();
+      act(() => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      // The Perps account check signs the stored code without asking, so a
+      // link must not store one before the user accepts the invite.
+      expect(mockPerpSimpleDbCalls).toEqual([]);
+      expect(mockNavigation.switchTab).toHaveBeenCalledWith(targetTab);
+      expect(mockedOpenReferralAcceptInviteWithGuard).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'R7EKUT', isPerpsInvite }),
+      );
+    },
+  );
+
+  it('stops a referral request that a newer one replaces while navigation gets ready', async () => {
     mockRouteParams = {
       code: 'OLD',
       page: 'perps',
       fromDeepLink: true,
-      referralRequestId,
+      referralRequestId: createReferralLandingRequestId(),
     };
-    mockedPerpSimpleDb.setPerpData.mockImplementationOnce(async (setFn) => {
+    mockedSleepUntil.mockImplementationOnce(async () => {
       createReferralLandingRequestId();
-      expect(setFn(previousPerpData)).toBe(previousPerpData);
     });
 
     render(<ReferralLandingPage />);
-
     await flushAsyncTasks();
 
     expect(mockNavigation.switchTab).not.toHaveBeenCalled();
-  });
-
-  it('clears existing perps referral code when the latest referral targets another page', async () => {
-    const referralRequestId = createReferralLandingRequestId();
-    mockRouteParams = {
-      code: 'NEW',
-      page: 'market',
-      fromDeepLink: true,
-      referralRequestId,
-    };
-    mockedPerpSimpleDb.setPerpData.mockImplementationOnce(async (setFn) => {
-      expect(
-        setFn({
-          agentTTL: 3000,
-          referralCode: 'OLD',
-        }),
-      ).toEqual({
-        agentTTL: 3000,
-      });
-    });
-
-    render(<ReferralLandingPage />);
-
-    await flushAsyncTasks();
-
-    expect(mockNavigation.switchTab).toHaveBeenCalledWith(ETabRoutes.Market);
   });
 });

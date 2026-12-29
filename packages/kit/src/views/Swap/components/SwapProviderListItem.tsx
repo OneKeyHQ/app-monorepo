@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from 'react';
 import { memo, useLayoutEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -37,13 +38,14 @@ import type { IRouteRows } from './SwapRoutePaths';
 import type { IListItemProps } from '../../../components/ListItem';
 
 export type ISwapProviderListItemProps = {
+  ref?: Ref<ComponentRef<typeof Stack>>;
   providerResult: IFetchQuoteResult;
   currencySymbol: string;
   fromTokenAmount?: string;
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
   selected?: boolean;
-  disabled?: boolean;
+  isUnavailable: boolean;
   autoOpenRoute?: boolean;
   autoOpenRouteTrigger?: unknown;
   routeCollapseTrigger?: unknown;
@@ -55,7 +57,7 @@ const SwapProviderListItem = ({
   fromTokenAmount,
   toToken,
   selected,
-  disabled,
+  isUnavailable,
   autoOpenRoute,
   autoOpenRouteTrigger,
   routeCollapseTrigger,
@@ -139,7 +141,7 @@ const SwapProviderListItem = ({
       fromTokenBalanceMultiplier: fromToken?.balanceMultiplier,
     });
     if (limitMessage) return limitMessage;
-    if (disabled) {
+    if (isUnavailable) {
       return (
         providerResult?.errorMessage ||
         intl.formatMessage({
@@ -160,7 +162,7 @@ const SwapProviderListItem = ({
     }
     return '';
   }, [
-    disabled,
+    isUnavailable,
     fromToken,
     fromTokenAmount,
     intl,
@@ -258,7 +260,7 @@ const SwapProviderListItem = ({
       my="$2"
       overflow="hidden"
       borderCurve="continuous"
-      opacity={disabled ? 0.5 : 1}
+      opacity={isUnavailable ? 0.5 : 1}
       borderWidth={StyleSheet.hairlineWidth}
       borderColor={selected ? '$borderActive' : '$borderSubdued'}
       userSelect="none"

@@ -1,4 +1,4 @@
-import JPush from 'jpush-react-native';
+import JPush, { JCore } from 'jpush-react-native';
 import { isString } from 'lodash';
 
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -29,6 +29,33 @@ export class PushProviderJPush extends PushProviderBase {
   constructor(props: IPushProviderBaseProps) {
     super(props);
     this.initJPush();
+    if (platformEnv.isNativeAndroid) {
+      void this.refreshCountryCodeOverride();
+    }
+  }
+
+  private async refreshCountryCodeOverride() {
+    // Older binaries accept a persistent country but ignore attempts to clear it.
+    try {
+      if (!JCore?.supportsCountryCodeReset?.()) {
+        return;
+      }
+      // JCore owns the saved override. Refresh for the next login without
+      // delaying startup or forcing a reconnect on an active session.
+      const value =
+        await this.backgroundApi.serviceSetting.fetchJPushCountryCodeOverride();
+      if (value !== undefined && typeof value !== 'string') {
+        return;
+      }
+      const code = value?.trim() ?? '';
+      if (!code || /^[a-zA-Z]{2}$/.test(code)) {
+        JCore.setCountryCode({ code: code.toLowerCase() });
+      }
+    } catch {
+      defaultLogger.notification.jpush.consoleError(
+        'Failed to refresh JPush country override',
+      );
+    }
   }
 
   private initJPush() {
@@ -66,12 +93,9 @@ export class PushProviderJPush extends PushProviderBase {
           payload,
         );
       });
-      // @ts-ignore
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-      JPush.addCustomMessageListener((payload: any) => {
+      JPush.addCustomMessageListener(() => {
         defaultLogger.notification.jpush.consoleLog(
-          'JPush 收到自定义消息:',
-          payload,
+          'JPush custom notification arrived',
         );
       });
     } catch (error) {
@@ -217,6 +241,7 @@ export class PushProviderJPush extends PushProviderBase {
     if (notificationEventType === 'notificationOpened') {
       this.eventEmitter.emit(EPushProviderEventNames.notification_clicked, {
         notificationId: msgId,
+        nativeSource: 'jpush',
         params: {
           notificationId: msgId,
           title: payload.title,
@@ -231,20 +256,22 @@ export class PushProviderJPush extends PushProviderBase {
   private handleNotification = (
     notification: IJPushNotificationRemoteEvent,
   ) => {
-    defaultLogger.notification.jpush.consoleLog(
-      'JPush 收到远程推送:',
-      notification,
-    );
+    if (notification.notificationEventType !== 'notificationOpened') {
+      defaultLogger.notification.jpush.consoleLog(
+        'JPush remote notification arrived',
+      );
+    }
     this.baseHandleNotification({ notification });
   };
 
   private handleLocalNotification = (
     notification: IJPushNotificationLocalEvent,
   ) => {
-    defaultLogger.notification.jpush.consoleLog(
-      'JPush 收到本地推送:',
-      notification,
-    );
+    if (notification.notificationEventType !== 'notificationOpened') {
+      defaultLogger.notification.jpush.consoleLog(
+        'JPush local notification arrived',
+      );
+    }
     this.baseHandleNotification({
       notification,
       ignoreNotificationArrived: true, // websocket will handle received notification

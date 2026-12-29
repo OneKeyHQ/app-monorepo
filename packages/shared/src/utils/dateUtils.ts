@@ -447,10 +447,25 @@ export function formatRelativeTimeAbbr(date: Date | number) {
     timestamp = date * 1000;
   }
 
-  const distance = formatDistanceToNowStrict(timestamp, {
-    addSuffix: false,
-    roundingMethod: 'floor',
-  });
+  const localeSymbol = appLocale.getLocale();
+  const resolvedLocale =
+    localeSymbol === 'system' ? getDefaultLocale() : localeSymbol;
+
+  // The unit abbreviations below are English. Other languages keep date-fns'
+  // localized units so words like "secondes" are never partially rewritten.
+  if (!resolvedLocale.startsWith('en')) {
+    return formatDistanceToNowStrict(timestamp, {
+      addSuffix: false,
+      roundingMethod: 'floor',
+    });
+  }
+
+  const distance =
+    fnsFormatDistanceToNowStrict(timestamp, {
+      addSuffix: false,
+      roundingMethod: 'floor',
+      locale: parseToDateFnsLocale('en-US'),
+    }) ?? '';
 
   return distance
     .replace(/\d+\s*seconds?/g, (match) => `${match.match(/\d+/)?.[0] || ''}s`)

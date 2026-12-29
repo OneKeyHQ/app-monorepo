@@ -5,6 +5,7 @@ import {
   ensureSensitiveTextEncoded,
   sha512Pro,
 } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   backgroundMethod,
   toastIfError,
@@ -175,6 +176,7 @@ class ServiceMasterPassword extends ServiceBase {
       allowRawPassword: true,
       sharedScene:
         EAppCryptoSharedEncryptScene.primeMasterPasswordServerPayload,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     return `${ENCRYPTED_SECURITY_PASSWORD_R1_FOR_SERVER_PREFIX}${r}`;
   }
@@ -216,6 +218,7 @@ class ServiceMasterPassword extends ServiceBase {
         dataEncoding: 'hex',
         resultEncoding: 'utf-8',
         allowRawPassword: true,
+        ...getPbkdf2KdfParamsForNonDbTx(),
       });
     } catch (error) {
       if (
@@ -269,6 +272,7 @@ class ServiceMasterPassword extends ServiceBase {
       allowRawPassword: true,
       format: 'legacy',
       sharedScene: EAppCryptoSharedEncryptScene.primeMasterPasswordLocalCache,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     return `${ENCRYPTED_SECURITY_PASSWORD_R1_PREFIX}${r}`;
   }
@@ -312,6 +316,7 @@ class ServiceMasterPassword extends ServiceBase {
       dataEncoding: 'hex',
       resultEncoding: 'utf-8',
       allowRawPassword: true,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
   }
 

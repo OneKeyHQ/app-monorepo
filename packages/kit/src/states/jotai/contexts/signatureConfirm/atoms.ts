@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import type {
   IFeeInfoUnit,
@@ -19,12 +21,14 @@ import { createJotaiContext } from '../../utils/createJotaiContext';
 const {
   Provider: ProviderJotaiContextSignatureConfirm,
   withProvider: withSignatureConfirmProvider,
+  useContextData: useSignatureConfirmContextData,
   contextAtom,
   contextAtomMethod,
 } = createJotaiContext();
 export {
   ProviderJotaiContextSignatureConfirm,
   withSignatureConfirmProvider,
+  useSignatureConfirmContextData,
   contextAtomMethod,
 };
 
@@ -71,8 +75,6 @@ export const {
       totalFiat: string;
       totalNativeForDisplay: string;
       totalFiatForDisplay: string;
-      originalTotalNative?: string;
-      originalTotalFiat?: string;
     }
   | undefined
 >(undefined);
@@ -112,11 +114,16 @@ export const { atom: nativeTokenInfoAtom, use: useNativeTokenInfoAtom } =
     balance: string;
     logoURI: string;
     info: IToken | undefined;
+    // What the coin is worth, for the new page's line of an EVM call's own value.
+    price?: number;
+    priceCurrency?: string;
   }>({
     isLoading: false,
     balance: '0',
     logoURI: '',
     info: undefined,
+    price: undefined,
+    priceCurrency: undefined,
   });
 
 export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
@@ -124,11 +131,14 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     isInsufficientNativeBalance?: boolean;
     isInsufficientTokenBalance?: boolean;
     isSubmitting?: boolean;
+    isSubsidyLoginPending?: boolean;
     isSendNativeTokenOnly?: boolean;
     fillUpNativeBalance?: string;
     fillUpTokenBalance?: string;
     isBaseOnEstimateMaxFee?: boolean;
     maxFeeNative?: string;
+    // Why a fee that was to be sponsored is paid after all (the new confirm page says it under the fee).
+    sponsorFallbackReason?: string;
   }>({
     isInsufficientNativeBalance: false,
     isInsufficientTokenBalance: false,
@@ -139,6 +149,39 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     isSendNativeTokenOnly: false,
     fillUpNativeBalance: '0',
   });
+
+// The network fee's choices on the new confirm page, published by the fee row (which estimates them) for the page that
+// lists them in place.
+export type ITxFeeChoice = {
+  key: string;
+  label: string;
+  isSelected: boolean;
+  // Opens the custom fields rather than picking.
+  isCustom?: boolean;
+  totalNative?: string;
+  totalFiat?: string;
+};
+
+export type ITxFeeChoices = {
+  choices: ITxFeeChoice[];
+  nativeSymbol: string;
+  onPick: (key: string) => void;
+  // The custom fields, pushed over the choices; onSaved runs once Save has applied them.
+  renderCustom: (onSaved: () => void) => ReactNode;
+};
+
+export const { atom: feeChoicesAtom, use: useFeeChoicesAtom } = contextAtom<
+  ITxFeeChoices | undefined
+>(undefined);
+
+// The custom fee's Save, which the page's footer carries while the custom fields are open.
+export type ITxFeeCustomSave = {
+  isDisabled: boolean;
+  onSave: () => void;
+};
+
+export const { atom: feeCustomSaveAtom, use: useFeeCustomSaveAtom } =
+  contextAtom<ITxFeeCustomSave | undefined>(undefined);
 
 export const { atom: preCheckTxStatusAtom, use: usePreCheckTxStatusAtom } =
   contextAtom<{
@@ -193,33 +236,19 @@ export const {
   use: useTronResourceRentalInfoAtom,
 } = contextAtom<ITronResourceRentalInfo>({ ...defaultTronResourceRentalInfo });
 
-export const defaultMegafuelEligible = {
-  sponsorable: false,
-  sponsorName: '',
-};
-
-export const { atom: megafuelEligibleAtom, use: useMegafuelEligibleAtom } =
-  contextAtom<{
-    sponsorable: boolean;
-    sponsorName: string;
-  }>({ ...defaultMegafuelEligible });
-
 export const defaultEffectiveFeePayer = 'user' as IGasPayer;
 
 // `effectiveFeePayerAtom` is the authoritative "who pays the fee" signal the
 // UI renders from (sponsor badges, free copy, fee hiding). It mirrors the
 // server's `payer` field with narrow overrides:
-//   - `'user'` when a custom RPC is active (all sponsors disabled),
-//   - `'user'` when the server indicates `'gasAccount'` while gas account is
-//     temporarily disabled after a fallback (the gas-account path only;
-//     a concurrent `'megafuel'` payer still surfaces), and
-//   - when megafuel is suppressed for Private Send, a server `'megafuel'`
-//     payer falls through to `'gasAccount'` if an eligible quote exists,
-//     otherwise `'user'`.
+//   - `'user'` when a custom RPC is active (sponsorship disabled), and
+//   - `'user'` when the server indicates `'gasAccount'` but the quote cannot
+//     be used (no eligible quote, a batch, an external account, a scenario
+//     that disables Gas Account, or Gas Account temporarily disabled after a
+//     fallback).
 //
 // This is intentionally separate from `gasAccountUiState.selectedPayer` below:
-//   - `effectiveFeePayer` drives *display* (can be `'megafuel'` even when gas
-//     account quote exists — megafuel wins UI-wise).
+//   - `effectiveFeePayer` drives *display*.
 //   - `selectedPayer` drives *submit wiring* (whether to attach `quoteId` /
 //     `idempotencyKey` to the broadcast request).
 // Both derive from `resolveSponsorPayerState` in TxFeeInfo's estimate handler

@@ -4,7 +4,7 @@ import BigNumber from 'bignumber.js';
 import { isEqual, isNil } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Toast, rootNavigationRef } from '@onekeyhq/components';
+import { rootNavigationRef } from '@onekeyhq/components';
 import type {
   IEncodedTx,
   ISignedTxPro,
@@ -18,6 +18,7 @@ import {
 import type {
   IApproveInfo,
   IBuildUnsignedTxParams,
+  IPerpsDepositInfo,
   ITransferInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
@@ -33,7 +34,6 @@ import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   IFeeAlgo,
   IFeeCkb,
@@ -46,7 +46,7 @@ import type {
   IGasEIP1559,
   IGasLegacy,
 } from '@onekeyhq/shared/types/fee';
-import { USDC_TOKEN_INFO } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/types';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 import {
   EProtocolOfExchange,
@@ -65,7 +65,10 @@ import backgroundApiProxy from '../../../background/instance/backgroundApiProxy'
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { getPerpDepositErrorCode } from '../utils/perpDepositAnalytics';
 
-import { shouldWaitForPerpsDepositQuoteAccount } from './usePerpDepositUtils';
+import {
+  isPerpsDirectDepositToken,
+  shouldWaitForPerpsDepositQuoteAccount,
+} from './usePerpDepositUtils';
 
 function hasPositivePerpsDepositTokenAmount(tokenAmount?: string) {
   if (!tokenAmount) {
@@ -144,6 +147,7 @@ const usePerpDeposit = (
   token?: IPerpsDepositToken,
   checkFromTokenFiatValue?: boolean,
   isAvailableBalance?: boolean,
+  tradingUiMode: IPerpsTradingUiMode = 'pro',
 ) => {
   const [perpDepositQuote, setPerpDepositQuote] = useState<
     IPerpDepositQuoteResponse | undefined
@@ -152,8 +156,17 @@ const usePerpDeposit = (
 
   const [perpDepositQuoteLoading, setPerpDepositQuoteLoading] = useState(false);
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
-  const quoteRequestIdRef = useRef(0);
-  const [, setPerpDepositOrder] = usePerpsDepositOrderAtom();
+  const quoteRequestIdRef = useRef<symbol | undefined>(undefined);
+  // Keep stale callbacks and repeated quote responses from reusing an order.
+  // Quotes without an order ID can still be identified by the original object.
+  const consumedQuotesRef = useRef(
+    new Set<string | IPerpDepositQuoteResponse>(),
+  );
+  const isQuoteConsumed = useCallback(
+    (quote: IPerpDepositQuoteResponse) =>
+      consumedQuotesRef.current.has(quote.orderId || quote),
+    [],
+  );
   const getPerpsDepositTargetScope = useCallback(async () => {
     if (!indexedAccountId && !selectedAccountId) {
       return {};
@@ -181,86 +194,31 @@ const usePerpDeposit = (
       return {};
     }
   }, [indexedAccountId, selectedAccountId]);
-  const handlePerpDepositTxSuccess = useCallback(
-    async ({
-      fromAmount,
-      toAmount,
-      fromToken,
-      fromTxId,
-      orderId,
-      isArbUSDCOrder,
-      skipToast,
-    }: {
-      fromAmount: string;
-      toAmount: string;
-      fromToken: IPerpsDepositToken;
-      fromTxId: string;
-      orderId?: string;
-      isArbUSDCOrder: boolean;
-      skipToast?: boolean;
-    }) => {
-      if (!skipToast) {
-        const formattedAmount = new BigNumber(fromAmount).toFixed();
-        Toast.success({
-          title: intl.formatMessage({
-            id: ETranslations.feedback_transaction_submitted,
-          }),
-          message: intl.formatMessage(
-            {
-              id: ETranslations.perp_toast_deposit_success_eta_one_minute__msg,
-            },
-            {
-              amount: formattedAmount,
-              token: fromToken?.symbol,
-            },
-          ),
-        });
-      }
-      const time = Date.now();
-      const perpsScope = await getPerpsDepositTargetScope();
-      setPerpDepositOrder((prev) => {
-        return {
-          orders: [
-            ...prev.orders,
-            {
-              isArbUSDCOrder,
-              fromTxId,
-              orderId,
-              amount: toAmount,
-              token: fromToken,
-              status: ESwapTxHistoryStatus.PENDING,
-              time,
-              accountId: selectedAccountId,
-              indexedAccountId,
-              ...perpsScope,
-            },
-          ],
-        };
-      });
-      setTimeout(() => {
-        void backgroundApiProxy.serviceSwap.perpDepositOrderFetchLoop({
-          accountId: selectedAccountId,
-          indexedAccountId,
-        });
-      }, 200);
-    },
-    [
-      getPerpsDepositTargetScope,
+  // The background records the deposit once it is sent, whether or not the form
+  // is still open by then.
+  const buildPerpsDepositInfo = useCallback(
+    async (
+      deposit: Pick<
+        IPerpsDepositInfo,
+        | 'receiverAddress'
+        | 'token'
+        | 'fromAmount'
+        | 'amount'
+        | 'orderId'
+        | 'isArbUSDCOrder'
+      >,
+    ): Promise<IPerpsDepositInfo> => ({
+      ...deposit,
+      accountId: selectedAccountId,
       indexedAccountId,
-      intl,
-      selectedAccountId,
-      setPerpDepositOrder,
-    ],
+      ...(await getPerpsDepositTargetScope()),
+    }),
+    [getPerpsDepositTargetScope, indexedAccountId, selectedAccountId],
   );
-  const isArbitrumUsdcToken = useMemo(() => {
-    return equalTokenNoCaseSensitive({
-      token1: token,
-      token2: {
-        networkId: PERPS_NETWORK_ID,
-        contractAddress: USDC_TOKEN_INFO.address,
-      },
-    });
-  }, [token]);
+  const isArbitrumUsdcToken = useMemo(
+    () => isPerpsDirectDepositToken(token),
+    [token],
+  );
   const depositQuoteAccountScope = [
     indexedAccountId ?? '',
     selectedAccountId ?? '',
@@ -361,16 +319,16 @@ const usePerpDeposit = (
   );
 
   const getNextQuoteRequestId = useCallback(() => {
-    quoteRequestIdRef.current += 1;
+    quoteRequestIdRef.current = Symbol('perpsDepositQuote');
     return quoteRequestIdRef.current;
   }, []);
 
-  const isActiveQuoteRequest = useCallback((requestId: number) => {
+  const isActiveQuoteRequest = useCallback((requestId: symbol) => {
     return quoteRequestIdRef.current === requestId;
   }, []);
 
   const resetPerpDepositQuote = useCallback(
-    (requestId?: number) => {
+    (requestId?: symbol) => {
       if (requestId !== undefined && !isActiveQuoteRequest(requestId)) {
         return;
       }
@@ -380,20 +338,23 @@ const usePerpDeposit = (
     [isActiveQuoteRequest],
   );
 
+  const invalidateDepositQuote = useCallback(() => {
+    quoteRequestIdRef.current = undefined;
+    resetPerpDepositQuote();
+  }, [resetPerpDepositQuote]);
+
   const perpDepositQuoteAction = useCallback(async () => {
-    const requestId = getNextQuoteRequestId();
-    const amountBN = new BigNumber(amount ?? '0');
-    if (
-      selectedAction !== 'deposit' ||
-      !token ||
-      isArbitrumUsdcToken ||
-      !checkFromTokenFiatValue ||
-      !hasValidDepositQuoteInput
-    ) {
-      await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
-      resetPerpDepositQuote(requestId);
+    if (!token || !hasValidDepositQuoteInput) {
+      // A successful send already invalidated this form's quote. The
+      // background controller may now belong to another extension window.
+      if (quoteRequestIdRef.current) {
+        invalidateDepositQuote();
+        await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
+      }
       return;
     }
+    const requestId = getNextQuoteRequestId();
+    const amountBN = new BigNumber(amount ?? '0');
     if (shouldWaitForDepositQuoteAccount) {
       await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
       if (isActiveQuoteRequest(requestId)) {
@@ -420,7 +381,9 @@ const usePerpDeposit = (
         if (!isActiveQuoteRequest(requestId)) {
           return;
         }
-        setPerpDepositQuote(quoteRes);
+        setPerpDepositQuote(
+          quoteRes && isQuoteConsumed(quoteRes) ? undefined : quoteRes,
+        );
         setPerpDepositQuoteLoading(false);
       } else {
         await backgroundApiProxy.serviceSwap.cancelFetchPerpDepositQuote();
@@ -441,15 +404,14 @@ const usePerpDeposit = (
     amount,
     getNextQuoteRequestId,
     isActiveQuoteRequest,
-    selectedAction,
-    isArbitrumUsdcToken,
-    checkFromTokenFiatValue,
+    invalidateDepositQuote,
     hasValidDepositQuoteInput,
     resetPerpDepositQuote,
     result?.fromUserAddress,
     result?.perpReceiverAddress,
     shouldWaitForDepositQuoteAccount,
     token,
+    isQuoteConsumed,
   ]);
 
   useEffect(() => {
@@ -939,6 +901,17 @@ const usePerpDeposit = (
         unsignedTx: updatedUnsignedTxItem,
         signOnly: false,
       });
+      // Only the deposit consumes the quote, never an approval. A later
+      // failure to save local history cannot undo a successful send.
+      if (
+        res?.txid &&
+        updatedUnsignedTxItem.perpsDepositInfo &&
+        perpDepositQuote
+      ) {
+        consumedQuotesRef.current.add(
+          perpDepositQuote.orderId || perpDepositQuote,
+        );
+      }
       const decodedTx = await backgroundApiProxy.serviceSend.buildDecodedTx({
         networkId: token.networkId,
         accountId,
@@ -967,7 +940,7 @@ const usePerpDeposit = (
       });
       return res;
     },
-    [accountId, token?.networkId],
+    [accountId, perpDepositQuote, token?.networkId],
   );
 
   const perpSendTxAction = useCallback(
@@ -1226,7 +1199,12 @@ const usePerpDeposit = (
   );
 
   const buildPerpDepositTx = useCallback(async () => {
-    if (!perpDepositQuote) {
+    const receiverAddress = result?.perpReceiverAddress;
+    if (
+      !perpDepositQuote ||
+      isQuoteConsumed(perpDepositQuote) ||
+      !receiverAddress
+    ) {
       throw new OneKeyError('perpDepositQuote is not found');
     }
     if (!token?.networkId) {
@@ -1251,6 +1229,20 @@ const usePerpDeposit = (
         },
         unsignedTxArr,
       );
+      // Do NOT hard-code false: if the quote's from-token is actually Arb USDC
+      // (direct transfer, no swap order on the server), reporting
+      // isArbUSDCToken=false makes the status polling stuck in pending forever.
+      const isArbUSDCOrder =
+        isArbitrumUsdcToken ||
+        isPerpsDirectDepositToken(perpDepositQuote.result.fromTokenInfo);
+      const perpsDepositInfo = await buildPerpsDepositInfo({
+        receiverAddress,
+        token,
+        fromAmount: amount,
+        amount: perpDepositQuote.result.toAmount,
+        orderId: perpDepositQuote.orderId,
+        isArbUSDCOrder,
+      });
       errorStage = 'sign';
       const res = await perpSendTxAction(
         {
@@ -1259,32 +1251,14 @@ const usePerpDeposit = (
           transfersInfo: transferInfo ? [transferInfo] : undefined,
           encodedTx,
           swapInfo,
+          perpsDepositInfo,
         },
         gasFeeInfos,
         unsignedTxArr,
       );
       if (res) {
-        // Do NOT hard-code false: if the quote's from-token is actually Arb USDC
-        // (direct transfer, no swap order on the server), reporting
-        // isArbUSDCToken=false makes the status polling stuck in pending forever.
-        const isArbUSDCOrder =
-          isArbitrumUsdcToken ||
-          equalTokenNoCaseSensitive({
-            token1: perpDepositQuote.result.fromTokenInfo,
-            token2: {
-              networkId: PERPS_NETWORK_ID,
-              contractAddress: USDC_TOKEN_INFO.address,
-            },
-          });
-        void handlePerpDepositTxSuccess({
-          fromTxId: res.txid,
-          orderId: perpDepositQuote.orderId,
-          isArbUSDCOrder,
-          fromToken: token,
-          toAmount: perpDepositQuote.result.toAmount,
-          fromAmount: amount,
-        });
         defaultLogger.perp.deposit.perpDepositInitiate({
+          tradingUiMode,
           walletType: activePerpsAccount.walletType ?? 'unknown',
           token,
           amount,
@@ -1295,6 +1269,7 @@ const usePerpDeposit = (
         });
       } else {
         defaultLogger.perp.deposit.perpDepositInitiate({
+          tradingUiMode,
           walletType: activePerpsAccount.walletType ?? 'unknown',
           token,
           amount,
@@ -1307,6 +1282,7 @@ const usePerpDeposit = (
       }
     } catch (error) {
       defaultLogger.perp.deposit.perpDepositInitiate({
+        tradingUiMode,
         walletType: activePerpsAccount.walletType ?? 'unknown',
         token,
         amount,
@@ -1322,7 +1298,10 @@ const usePerpDeposit = (
         throw error;
       }
     }
+    return isQuoteConsumed(perpDepositQuote);
   }, [
+    isQuoteConsumed,
+    tradingUiMode,
     perpDepositQuote,
     token,
     buildQuoteRes,
@@ -1331,7 +1310,8 @@ const usePerpDeposit = (
     accountId,
     perpSendTxAction,
     isArbitrumUsdcToken,
-    handlePerpDepositTxSuccess,
+    result?.perpReceiverAddress,
+    buildPerpsDepositInfo,
     activePerpsAccount.walletType,
     amount,
   ]);
@@ -1402,7 +1382,8 @@ const usePerpDeposit = (
     isArbitrumUsdcToken,
     checkRefreshQuote,
     perpDepositQuoteAction,
-    handlePerpDepositTxSuccess,
+    invalidateDepositQuote,
+    buildPerpsDepositInfo,
   };
 };
 

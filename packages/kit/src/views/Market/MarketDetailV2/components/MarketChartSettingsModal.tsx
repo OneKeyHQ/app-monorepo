@@ -56,12 +56,30 @@ const NAVIGATION_BUTTONS_HIDDEN_OPTION_IDS = [
 ] as const satisfies NonNullable<
   ITradingViewChartSettingsProps['hiddenOptionIds']
 >;
+// Only the iOS and Android charts take taps and vibrate.
 const NON_NATIVE_HIDDEN_OPTION_IDS = [
   ...NATIVE_HIDDEN_OPTION_IDS,
   'clickInteraction',
+  'vibration',
 ] as const satisfies NonNullable<
   ITradingViewChartSettingsProps['hiddenOptionIds']
 >;
+// iPads have no vibration motor.
+const IPAD_HIDDEN_OPTION_IDS = [
+  ...NATIVE_HIDDEN_OPTION_IDS,
+  'vibration',
+] as const satisfies NonNullable<
+  ITradingViewChartSettingsProps['hiddenOptionIds']
+>;
+
+function getPlatformHiddenOptionIds() {
+  if (!platformEnv.isNative) {
+    return NON_NATIVE_HIDDEN_OPTION_IDS;
+  }
+  return platformEnv.isNativeIOSPad
+    ? IPAD_HIDDEN_OPTION_IDS
+    : NATIVE_HIDDEN_OPTION_IDS;
+}
 
 type IMarketChartSettingsContentProps = {
   dialogRef?: ITradingViewSettingsDialogRef;
@@ -72,6 +90,8 @@ type IMarketChartSettingsContentProps = {
   showNavigationButtons?: boolean;
   showChartType?: boolean;
   renderChartDisplayLeadingRow?: ITradingViewChartSettingsProps['renderChartDisplayLeadingRow'];
+  hostGroups?: ITradingViewChartSettingsProps['hostGroups'];
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
   onClose?: () => void;
 };
 
@@ -91,6 +111,8 @@ function ChartSettingsContent({
   showNavigationButtons = false,
   showChartType,
   renderChartDisplayLeadingRow,
+  hostGroups,
+  extraSections,
   onClose,
 }: IMarketChartSettingsContentProps & {
   settingsState: ReturnType<typeof useTradingViewNativeChartSettings>;
@@ -112,9 +134,7 @@ function ChartSettingsContent({
     NonNullable<ITradingViewChartSettingsProps['hiddenOptionIds']>
   >(
     () => [
-      ...(platformEnv.isNative
-        ? NATIVE_HIDDEN_OPTION_IDS
-        : NON_NATIVE_HIDDEN_OPTION_IDS),
+      ...getPlatformHiddenOptionIds(),
       ...(showPreviousClose ? [] : PREVIOUS_CLOSE_HIDDEN_OPTION_IDS),
       ...(showNavigationButtons ? [] : NAVIGATION_BUTTONS_HIDDEN_OPTION_IDS),
     ],
@@ -135,8 +155,10 @@ function ChartSettingsContent({
       mobileLayout={mobileLayout}
       showChartType={showChartType ?? mobileLayout}
       renderChartDisplayLeadingRow={renderChartDisplayLeadingRow}
+      hostGroups={hostGroups}
       hiddenAppearanceSectionIds={NATIVE_HIDDEN_APPEARANCE_SECTION_IDS}
       hiddenOptionIds={hiddenOptionIds}
+      extraSections={extraSections}
       onChange={mobileLayout ? handleMobileSettingsChange : undefined}
       onConfirm={updateChartSettings}
       onCancel={onClose}
@@ -146,21 +168,29 @@ function ChartSettingsContent({
 }
 
 export function showMarketChartSettingsDialog({
+  hostDocument,
   storageNamespace,
   showPreviousClose = false,
   showNavigationButtons = false,
+  extraSections,
 }: {
+  /** The chart's document when that is not the app's own. */
+  hostDocument?: Document;
   showPreviousClose?: boolean;
   showNavigationButtons?: boolean;
   storageNamespace?: ITradingViewNativeStorageNamespace;
+  /** The chart's own sidebar sections, after the dialog's. */
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
 } = {}) {
   return showTradingViewChartSettingsDialog({
+    hostDocument,
     renderContent: (closeDialog, dialogRef) => (
       <MarketChartSettingsContent
         dialogRef={dialogRef}
         storageNamespace={storageNamespace}
         showPreviousClose={showPreviousClose}
         showNavigationButtons={showNavigationButtons}
+        extraSections={extraSections}
         onClose={closeDialog}
       />
     ),
@@ -218,6 +248,7 @@ export default function MarketChartSettingsModal() {
                 )
               : undefined
           }
+          hostGroups={route.params?.hostGroups}
         />
       </Page.Body>
     </Page>

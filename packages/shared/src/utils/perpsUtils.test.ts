@@ -15,6 +15,7 @@ import {
   buildPerpsCrossMarginByDex,
   buildPreferredSpotUniverseByBaseNameMap,
   buildTokenAvailableAfterMaintenanceMap,
+  calculateOutcomeBalancesTotalUsd,
   calculatePriceScale,
   calculateSpotBalancesTotalUsd,
   compareSpotMarketCapValues,
@@ -194,6 +195,36 @@ describe('isPredictionMarketInstrument', () => {
 });
 
 describe('trading size helpers', () => {
+  test.each(['long', 'short'] as const)(
+    'preserves the last executable lot at exactly the reviewed %s capacity',
+    (side) => {
+      const context = {
+        side,
+        price: '1',
+        markPrice: '1',
+        leverageValue: 7,
+        szDecimals: 2,
+      };
+      const reviewed = resolveTradingSizeBN({
+        ...context,
+        maxTradeSzs: ['30', '30'],
+        sizeInputMode: EPerpsSizeInputMode.SLIDER,
+        sizePercent: 50,
+      });
+      expect(reviewed.toFixed()).toBe('15');
+      const capacity = (size: string, price = '1') =>
+        computeMaxTradeSize({
+          ...context,
+          price,
+          maxTradeSzs: side === 'long' ? [size, '0'] : ['0', size],
+        }).toFixed();
+      expect(capacity('15')).toBe(reviewed.toFixed());
+      expect(capacity('14.999')).toBe('14.99');
+      expect(capacity('15', '2')).toBe('7.5');
+      expect(capacity('15', '0.5')).toBe('30');
+    },
+  );
+
   test('uses direct maxSize for slider sizing without mark/reference price conversion', () => {
     const maxSize = computeMaxTradeSize({
       side: 'short',
@@ -241,6 +272,42 @@ describe('calculateSpotBalancesTotalUsd', () => {
 
     expect(result.missingPriceCoins).toEqual([]);
     expect(new BigNumber(result.totalUsd).toFixed(2)).toBe('487.06');
+  });
+
+  test('values prediction holdings independently of USDC and fallback outcomes', () => {
+    const params = {
+      balances: [
+        { coin: 'USDC', total: '100' },
+        { coin: '+1', total: '10' },
+        { coin: '+141', total: '20' },
+      ],
+      getMarkPrice: () => '0.55',
+      fallbackOutcomes: new Set([14]),
+    };
+    expect(calculateOutcomeBalancesTotalUsd(params).totalUsd).toBe('5.5');
+    expect(calculateSpotBalancesTotalUsd(params)).toMatchObject({
+      totalUsd: '105.5',
+      spotTokenTotalUsd: '100',
+    });
+  });
+
+  test('subtracts borrowed balances and distinguishes missing outcomes from a zero mark', () => {
+    const marks: Record<string, string> = { USDT: '0.98', '#42': '0' };
+    expect(
+      calculateSpotBalancesTotalUsd({
+        balances: [
+          { coin: 'USDC', total: '100' },
+          { coin: 'USDT', total: '-20' },
+          { coin: '+42', total: '5' },
+          { coin: '+50', total: '11' },
+        ],
+        getMarkPrice: (coin) => marks[coin],
+      }),
+    ).toEqual({
+      totalUsd: '80.4',
+      spotTokenTotalUsd: '80.4',
+      missingPriceCoins: ['+50'],
+    });
   });
 
   test('keeps total unresolved when a positive non-stable token price is missing', () => {

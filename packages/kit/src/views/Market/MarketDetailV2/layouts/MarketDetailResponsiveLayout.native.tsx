@@ -8,11 +8,13 @@ export function MarketDetailResponsiveLayout({
   pendingMarketAsset,
   retryMarketAsset,
   isInitialContentPending,
+  isTokenDetailRequestPending,
   disablePerpsBanner,
   disableTrade,
   isChartFullscreen,
   isTradingViewNative,
   onChartFullscreenChange,
+  onChartShown,
   onChartSwitch,
   isNative,
   networkId,
@@ -29,11 +31,13 @@ export function MarketDetailResponsiveLayout({
       pendingMarketAsset={pendingMarketAsset}
       retryMarketAsset={retryMarketAsset}
       isInitialContentPending={isInitialContentPending}
+      isTokenDetailRequestPending={isTokenDetailRequestPending}
       disablePerpsBanner={disablePerpsBanner}
       disableTrade={disableTrade}
       isChartFullscreen={isChartFullscreen}
       isTradingViewNative={isTradingViewNative}
       onChartFullscreenChange={onChartFullscreenChange}
+      onChartShown={onChartShown}
       onChartSwitch={onChartSwitch}
       isNative={isNative}
       networkId={networkId}

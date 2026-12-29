@@ -240,16 +240,20 @@ final class MarketWidgetClient {
         return decodeHistory(envelope.getJSONObject("data").getJSONArray("points"), now);
     }
 
+    static final long HISTORY_BUCKET_SECONDS = 3600L;
+
     static MarketWidgetData.History decodeHistory(JSONArray points, long fetchedAt) throws Exception {
         if (points.length() > 300 || fetchedAt <= 0) throw new IOException("Invalid chart");
         TreeMap<Long, BigDecimal> ordered = new TreeMap<>();
         long now = fetchedAt / 1000;
+        // Drop still-open hourly buckets that can carry stale backend prices.
+        long lastClosed = now - HISTORY_BUCKET_SECONDS;
         for (int index = 0; index < points.length(); index++) {
             JSONObject point = points.getJSONObject(index);
             BigDecimal price = MarketWidgetData.number(point.opt("c"));
             long time = point.optLong("t", 0);
             // The service rounds the first candle down to the minute/hour boundary.
-            if (price != null && price.signum() >= 0 && time >= now - 90000 && time <= now + 60) {
+            if (price != null && price.signum() >= 0 && time >= now - 90000 && time <= lastClosed) {
                 ordered.put(time, price);
             }
         }

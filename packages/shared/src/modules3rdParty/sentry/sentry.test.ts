@@ -1,7 +1,11 @@
+import { ERRORS, HardwareErrorCode } from '@onekeyfe/hd-shared';
+
+import { PROTOCOLS_SUPPORTED_TO_OPEN } from '@onekeyhq/shared/src/consts/urlProtocolConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   buildBasicOptions,
+  sanitizeSensitiveHttpBreadcrumb,
   sanitizeSensitiveNavigationBreadcrumb,
   testUtils,
 } from './basicOptions';
@@ -542,12 +546,107 @@ describe('sanitizeSensitiveNavigationBreadcrumb', () => {
   });
 });
 
+describe('sanitizeSensitiveHttpBreadcrumb', () => {
+  // secp256k1 private key 1: as text it has the form of a token contract.
+  const hex64 = `${'0'.repeat(63)}1`;
+  const detailUrl = 'https://swap.onekey.so/swap/v1/token/detail';
+  const redact = (data: Record<string, unknown>) =>
+    sanitizeSensitiveHttpBreadcrumb({ category: 'xhr', data }).data;
+
+  test('redacts a 32-byte hex contract address of a token detail request', () => {
+    expect(
+      redact({
+        method: 'GET',
+        status_code: 200,
+        url: `${detailUrl}?protocol=Swap&networkId=aptos--1&contractAddress=0x${hex64}&currency=usd`,
+      }),
+    ).toEqual({
+      method: 'GET',
+      status_code: 200,
+      url: `${detailUrl}?protocol=Swap&networkId=aptos--1&contractAddress=****&currency=usd`,
+    });
+  });
+
+  test.each([
+    ['without a prefix', hex64],
+    ['with an upper-case prefix', `0X${hex64.toUpperCase()}`],
+  ])('redacts it %s, as the first or the last field', (_, value) => {
+    expect(
+      redact({
+        url: `${detailUrl}?contractAddress=${value}&networkId=near--0`,
+      }),
+    ).toEqual({ url: `${detailUrl}?contractAddress=****&networkId=near--0` });
+    expect(
+      redact({
+        url: `${detailUrl}?networkId=near--0&contractAddress=${value}`,
+      }),
+    ).toEqual({ url: `${detailUrl}?networkId=near--0&contractAddress=****` });
+  });
+
+  test('redacts it in a query kept beside the URL', () => {
+    expect(
+      redact({
+        url: detailUrl,
+        'http.query': `?networkId=aptos--1&contractAddress=0x${hex64}`,
+      }),
+    ).toEqual({
+      url: detailUrl,
+      'http.query': '?networkId=aptos--1&contractAddress=****',
+    });
+  });
+
+  test('keeps other contract addresses and other requests', () => {
+    const evmContract = {
+      category: 'xhr',
+      data: {
+        url: `${detailUrl}?networkId=evm--1&contractAddress=0xdac17f958d2ee523a2206206994597c13d831ec7`,
+      },
+    };
+    expect(sanitizeSensitiveHttpBreadcrumb(evmContract)).toEqual(evmContract);
+    const longerHex = {
+      category: 'xhr',
+      data: { url: `${detailUrl}?contractAddress=0x${hex64}00` },
+    };
+    expect(sanitizeSensitiveHttpBreadcrumb(longerHex)).toEqual(longerHex);
+    const otherRequest = {
+      category: 'fetch',
+      data: {
+        url: `https://swap.onekey.so/swap/v1/quote?contractAddress=0x${hex64}`,
+      },
+    };
+    expect(sanitizeSensitiveHttpBreadcrumb(otherRequest)).toBe(otherRequest);
+    const navigation = { category: 'navigation', data: { to: '/swap' } };
+    expect(sanitizeSensitiveHttpBreadcrumb(navigation)).toBe(navigation);
+    const noData = { category: 'ui.click', message: 'button' };
+    expect(sanitizeSensitiveHttpBreadcrumb(noData)).toBe(noData);
+  });
+});
+
 describe('buildBasicOptions', () => {
+  test('records a contract lookup without its 32-byte hex', () => {
+    // secp256k1 private key 1
+    const hex64 = `0x${'0'.repeat(63)}1`;
+    const options = buildBasicOptions({ onError: jest.fn() });
+    const recorded = options.beforeBreadcrumb({
+      category: 'xhr',
+      data: {
+        method: 'GET',
+        url: `https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=${hex64}`,
+      },
+    });
+
+    expect(JSON.stringify(recorded)).not.toContain(hex64.slice(2));
+    expect(recorded.data?.url).toBe(
+      'https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=****',
+    );
+  });
+
   test('should return config object with correct properties', () => {
     const onError = jest.fn();
     const options = buildBasicOptions({ onError });
 
     expect(options.enabled).toBe(true);
+    expect(options.sendDefaultPii).toBe(false);
     expect(options.maxBreadcrumbs).toBe(100);
     expect(options.tracesSampleRate).toBe(0);
     expect(options.profilesSampleRate).toBe(0);
@@ -779,6 +878,328 @@ describe('buildBasicOptions', () => {
       ).toBeNull();
     });
 
+    test.each([
+      { code: 4001, message: 'User rejected the request.' },
+      { code: 4001, message: 'Reject Session' },
+      { code: 5000, message: 'User rejected. User rejected the request.' },
+      { name: 'BackgroundThreadError', code: 4001, message: 'User Reject' },
+      { code: 0, message: 'Proposal expired' },
+      new Error('Proposal expired'),
+      new Error('Purchase was cancelled.'),
+      new Error('User canceled'),
+      new Error('User cancelled'),
+      { name: 'ImageCropPickerError', code: 'E_PICKER_CANCELLED' },
+      {
+        name: 'ImageCropPickerError',
+        message: 'User cancelled image selection',
+      },
+      {
+        name: 'UnwrappedIpcError',
+        data: { revenueCat: true, userCancelled: true },
+      },
+    ])(
+      'drops explicit user cancellations passed as the original error',
+      (originalException) => {
+        const onError = jest.fn();
+        const options = buildBasicOptions({ onError });
+        const event = {
+          type: undefined,
+          exception: {
+            values: [{ type: 'Error', value: 'captured rejection' }],
+          },
+        };
+        expect(options.beforeSend?.(event, { originalException })).toBeNull();
+        expect(onError).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test.each([
+      { code: 4001, message: 'Requested chains are not supported' },
+      { code: -32_603, message: 'RPC internal error' },
+      { code: 0, message: 'Unexpected session response' },
+      { code: 4001, message: 'Proposal expired' },
+      { name: 'ApiRequestError', message: 'Referrer already set' },
+      { code: 1, message: 'Store connection failed' },
+      { name: 'BleError', message: 'Operation was cancelled' },
+      {
+        name: 'ImageCropPickerError',
+        code: 'E_CANNOT_SAVE_IMAGE',
+        message: 'User cancelled image selection',
+      },
+      { name: 'Error', code: 'NETWORK_ERROR', message: 'User canceled' },
+      new Error('Store connection failed', {
+        cause: new Error('Purchase was cancelled.'),
+      }),
+    ])(
+      'keeps genuine errors and ambiguous cancellation codes',
+      (originalException) => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const event = {
+          type: undefined,
+          exception: {
+            values: [{ type: 'Error', value: 'captured rejection' }],
+          },
+        };
+        expect(options.beforeSend?.(event, { originalException })).toBe(event);
+      },
+    );
+
+    test('filters the exact user rejection after normalization without a hint', () => {
+      const options = buildBasicOptions({ onError: jest.fn() });
+      expect(
+        options.beforeSend?.(
+          {
+            type: undefined,
+            exception: {
+              values: [
+                {
+                  type: 'UserRejectedRequestError',
+                  value: 'User rejected the request.',
+                },
+              ],
+            },
+          },
+          {},
+        ),
+      ).toBeNull();
+    });
+
+    describe('extension view transition cancellations', () => {
+      const wasExtension = platformEnv.isExtension;
+      const skippedTransition = 'AbortError: Transition was skipped';
+      const transitionCancellation =
+        'InvalidStateError: Transition was aborted because of invalid state. Document hidden';
+
+      beforeEach(() => {
+        platformEnv.isExtension = true;
+      });
+
+      afterEach(() => {
+        platformEnv.isExtension = wasExtension;
+      });
+
+      const makeEvent = (...values: { type: string; value: string }[]) => ({
+        type: undefined,
+        exception: { values },
+      });
+
+      test.each([
+        skippedTransition,
+        'AbortError: Transition was skipped. New ViewTransition started',
+        'InvalidStateError: Transition was aborted because of invalid state',
+        transitionCancellation,
+      ])('drops the known primary cancellation %s', (value) => {
+        const onError = jest.fn();
+        const options = buildBasicOptions({ onError });
+        const event = makeEvent({ type: 'Error', value });
+        expect(options.beforeSend?.(event, {})).toBeNull();
+        expect(onError.mock.calls).toEqual([[value, undefined]]);
+      });
+
+      test.each([
+        { isExtension: false, type: 'Error', value: transitionCancellation },
+        { isExtension: true, type: 'AbortError', value: skippedTransition },
+        {
+          isExtension: true,
+          type: 'Error',
+          value: 'AbortError: The connection was closed.',
+        },
+        {
+          isExtension: true,
+          type: 'Error',
+          value: `${skippedTransition} during initialization`,
+        },
+      ])(
+        'keeps $type with message $value (extension: $isExtension)',
+        (input) => {
+          const { isExtension, type, value } = input;
+          platformEnv.isExtension = isExtension;
+          const onError = jest.fn();
+          const options = buildBasicOptions({ onError });
+          const event = makeEvent({ type, value });
+          expect(options.beforeSend?.(event, {})).toBe(event);
+          expect(onError.mock.calls).toEqual([[value, undefined]]);
+        },
+      );
+
+      test.each([
+        { primaryCancellation: false, withHint: false },
+        { primaryCancellation: false, withHint: true },
+        { primaryCancellation: true, withHint: false },
+        { primaryCancellation: true, withHint: true },
+      ])(
+        'logs the sanitized chain (primary cancellation: $primaryCancellation, hint: $withHint)',
+        ({ primaryCancellation, withHint }) => {
+          const onError = jest.fn();
+          const options = buildBasicOptions({ onError });
+          const failure = 'Failed to initialize wallet token=fixture';
+          const values = primaryCancellation
+            ? [failure, skippedTransition]
+            : [skippedTransition, failure];
+          const exceptions = values.map((value) => ({
+            type: 'Error',
+            value,
+            stacktrace: { frames: [{ vars: { value: 'token=fixture' } }] },
+          }));
+          const event = { type: undefined, exception: { values: exceptions } };
+          const hint = withHint
+            ? {
+                originalException: new Error(values[1], {
+                  cause: new Error(values[0]),
+                }),
+              }
+            : {};
+          expect(options.beforeSend?.(event, hint)).toBe(
+            primaryCancellation ? null : event,
+          );
+          expect(exceptions.map(({ value }) => value)).toEqual(
+            values.map((value) => value.replace('token=fixture', 'token=****')),
+          );
+          expect(
+            exceptions.map(({ stacktrace }) => stacktrace.frames[0].vars.value),
+          ).toEqual(['token=****', 'token=****']);
+          expect(onError.mock.calls).toEqual(
+            exceptions.map(({ value, stacktrace }) => [value, stacktrace]),
+          );
+        },
+      );
+    });
+
+    test('keeps a local log for the SDK polling stop and drops its Sentry event', () => {
+      const onError = jest.fn();
+      const options = buildBasicOptions({ onError });
+      const originalException = ERRORS.TypedError(
+        HardwareErrorCode.PollingStop,
+      );
+      const event = {
+        type: undefined,
+        exception: {
+          values: [{ type: 'HardwareError', value: 'Polling stop' }],
+        },
+      };
+      expect(options.beforeSend?.(event, { originalException })).toBeNull();
+      expect(onError).toHaveBeenCalledWith('Polling stop', undefined);
+    });
+
+    test.each([
+      undefined,
+      new Error('Polling stop'),
+      ERRORS.TypedError(HardwareErrorCode.PollingTimeout, 'Polling stop'),
+      ERRORS.TypedError(HardwareErrorCode.PollingStop, 'Connection failed'),
+      new Error('Connection failed', {
+        cause: ERRORS.TypedError(HardwareErrorCode.PollingStop),
+      }),
+    ])(
+      'keeps unverified polling stops and polling failures',
+      (originalException) => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const event = {
+          type: undefined,
+          exception: {
+            values: [{ type: 'HardwareError', value: 'Polling stop' }],
+          },
+        };
+        expect(options.beforeSend?.(event, { originalException })).toBe(event);
+      },
+    );
+
+    test('does not forward expected cancellations from WebEmbed to the host', () => {
+      const wasWebEmbed = platformEnv.isWebEmbed;
+      platformEnv.isWebEmbed = true;
+      try {
+        const onError = jest.fn();
+        const options = buildBasicOptions({ onError });
+        expect(
+          options.beforeSend?.(
+            {
+              type: undefined,
+              exception: {
+                values: [{ type: 'Error', value: 'Purchase was cancelled.' }],
+              },
+            },
+            {},
+          ),
+        ).toBeNull();
+        expect(onError).not.toHaveBeenCalled();
+      } finally {
+        platformEnv.isWebEmbed = wasWebEmbed;
+      }
+    });
+
+    test('drops the tray guard but retains other desktop IPC errors', () => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const onError = jest.fn();
+        const options = buildBasicOptions({ onError });
+        const makeEvent = (value: string) => ({
+          type: undefined,
+          exception: { values: [{ type: 'Error', value }] },
+        });
+        expect(
+          options.beforeSend?.(
+            makeEvent(
+              'DESKTOP_API_CALL not available in tray renderer: system.getSystemInfo',
+            ),
+            {},
+          ),
+        ).toBeNull();
+        expect(onError).toHaveBeenCalledTimes(1);
+        const failure = makeEvent(
+          'DESKTOP_API_CALL: disallowed method "getSecret"',
+        );
+        expect(options.beforeSend?.(failure, {})).toBe(failure);
+        const wrappedFailure = {
+          type: undefined,
+          exception: {
+            values: [
+              {
+                type: 'Error',
+                value:
+                  'DESKTOP_API_CALL not available in tray renderer: system.getSystemInfo',
+              },
+              { type: 'Error', value: 'Failed to initialize wallet' },
+            ],
+          },
+        };
+        expect(options.beforeSend?.(wrappedFailure, {})).toBe(wrappedFailure);
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    });
+
+    test('keeps the first MAS sender rejection per IPC method and drops repeats for one minute', () => {
+      const wasMas = platformEnv.isMas;
+      platformEnv.isMas = true;
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
+      try {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const event = () => ({
+          type: undefined,
+          exception: {
+            values: [
+              {
+                type: 'UnwrappedIpcError',
+                value: 'DESKTOP_API_CALL is only allowed from the main window',
+              },
+            ],
+          },
+        });
+        const send = (ipcMethod: string) =>
+          options.beforeSend?.(event(), {
+            originalException: { ipcModule: 'system', ipcMethod },
+          });
+        expect(send('getSystemInfo')).not.toBeNull();
+        expect(send('getSystemInfo')).toBeNull();
+        expect(send('restore')).not.toBeNull();
+        clock.mockReturnValue(61_000);
+        expect(send('getSystemInfo')).not.toBeNull();
+      } finally {
+        clock.mockRestore();
+        platformEnv.isMas = wasMas;
+      }
+    });
+
     test('should forward web-embed exceptions locally and drop the Sentry event', () => {
       const previousIsWebEmbed = platformEnv.isWebEmbed;
       platformEnv.isWebEmbed = true;
@@ -837,6 +1258,352 @@ describe('buildBasicOptions', () => {
 
       expect(event.exception.values[0].value).toBe('Secret: **** **** ****');
       expect(onError).toHaveBeenCalledWith('Secret: **** **** ****', undefined);
+    });
+
+    describe('request breadcrumb URLs keep only their host, and three path parts on the OneKey API', () => {
+      const checkHostUrl = (pageUrl: string) =>
+        `https://utility.onekeycn.com/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
+      const sanitizeRequestUrls = (urls: string[]) => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const result = callBeforeSend(options, {
+          breadcrumbs: urls.map((url) => ({
+            type: 'http',
+            category: 'xhr',
+            data: { method: 'GET', url, status_code: 200 },
+          })),
+        }) as { breadcrumbs: { data: Record<string, unknown> }[] };
+        expect(result.breadcrumbs.map(({ data }) => data.method)).toEqual(
+          urls.map(() => 'GET'),
+        );
+        return result.breadcrumbs.map(({ data }) => data.url);
+      };
+
+      test.each([
+        [
+          'a search query',
+          `https://utility.onekeycn.com/utility/v1/help-center/search?keyword=${encodeURIComponent(
+            TEST_MNEMONIC_12,
+          )}&limit=5`,
+          'https://utility.onekeycn.com/utility/v1/help-center',
+        ],
+        [
+          'wallet identifiers in the query',
+          'https://swap.onekeycn.com/swap/v1/tokens?networkId=btc--0&keywords=abc&accountAddress=bc1qexample&accountXpub=xpub6Example',
+          'https://swap.onekeycn.com/swap/v1/tokens',
+        ],
+        [
+          'the path after its first three parts',
+          'https://prime.onekeycn.com/prime/v1/user/device/device-1',
+          'https://prime.onekeycn.com/prime/v1/user',
+        ],
+        [
+          'the path of another host',
+          'https://rpc.example.com:8545/v2/key-1',
+          'https://rpc.example.com:8545',
+        ],
+        [
+          'a fragment',
+          'https://example.com/page#access_token=abc',
+          'https://example.com',
+        ],
+        [
+          'a user name and password',
+          'https://user:pass@example.com/v1?q=x',
+          'https://example.com',
+        ],
+        [
+          'a user name that holds an `@`',
+          'https://alice@example.com:pass@example.com/v1?q=x',
+          'https://example.com',
+        ],
+        [
+          'a login written without `//`',
+          'https:user:pass@example.com/v1?q=x',
+          'https://example.com',
+        ],
+        [
+          'a relative URL',
+          '/utility/v2/market/search?Query=abandon%20ability#top',
+          '<redacted-url>',
+        ],
+        [
+          // The Perps guide search opens this page in the browser, whose risk
+          // check sends it as the `url` parameter (as axios encodes it).
+          'the help center page sent to the risk check in the query',
+          checkHostUrl(
+            encodeURIComponent(
+              `https://help.onekey.so?q=${encodeURIComponent(TEST_MNEMONIC_12)}`,
+            ).replace(/%3A/g, ':'),
+          ),
+          'https://utility.onekeycn.com/utility/v1/discover',
+        ],
+      ])('drops %s', (_name, url, recorded) => {
+        expect(sanitizeRequestUrls([url])).toEqual([recorded]);
+      });
+
+      test('drops opaque URLs sent as a parameter with the rest of the query', () => {
+        expect(
+          sanitizeRequestUrls(
+            [
+              'blob:https:%2F%2Fexample.com%2Fid%3Fq%3Dsecret',
+              'mailto:a%40b.com%3Fsubject%3Dsecret',
+              'myapp:%2F%2Fhost%2Fpath%3Fq%3Dsecret',
+              'wc:topic%402%3FsymKey%3Dsecret',
+            ].map(checkHostUrl),
+          ),
+        ).toEqual(
+          Array.from(
+            { length: 4 },
+            () => 'https://utility.onekeycn.com/utility/v1/discover',
+          ),
+        );
+      });
+
+      test('reads an encoded `?` or `#` as a part of the path', () => {
+        expect(
+          sanitizeRequestUrls([
+            'https://utility.onekeycn.com/utility/v1/a%3Fb/c',
+            'https://utility.onekeycn.com/utility/v1/a%23b/c',
+          ]),
+        ).toEqual([
+          'https://utility.onekeycn.com/utility/v1/a%3Fb',
+          'https://utility.onekeycn.com/utility/v1/a%23b',
+        ]);
+      });
+
+      test.each(['xhr', 'fetch', 'electron.net'])(
+        'cuts the URL of %s breadcrumbs recorded without a type',
+        (category) => {
+          const options = buildBasicOptions({ onError: jest.fn() });
+          const breadcrumb = (url: string) => ({
+            category,
+            data: { method: 'GET', url, status_code: 200 },
+          });
+
+          const result = callBeforeSend(options, {
+            breadcrumbs: [
+              breadcrumb(
+                'https://utility.onekeycn.com/utility/v2/market/search?Query=abandon%20ability#top',
+              ),
+            ],
+          });
+
+          expect(result.breadcrumbs).toEqual([
+            breadcrumb('https://utility.onekeycn.com/utility/v2/market'),
+          ]);
+        },
+      );
+
+      // Node's fetch in the desktop main process records the URL without its
+      // query, and the query and fragment in fields of their own.
+      test('drops a query and fragment kept beside the URL, in every breadcrumb', () => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const query = `?q=${encodeURIComponent(TEST_MNEMONIC_12)}`;
+
+        const result = callBeforeSend(options, {
+          breadcrumbs: [
+            {
+              type: 'http',
+              category: 'http',
+              data: {
+                url: 'https://utility.onekeycn.com/utility/v1/search',
+                'http.method': 'GET',
+                'http.query': query,
+                'http.fragment': '#access_token=abc',
+                status_code: 200,
+              },
+            },
+            {
+              category: 'navigation',
+              data: { from: 'Home', to: 'Search', 'http.query': query },
+            },
+          ],
+        });
+
+        expect(result.breadcrumbs).toEqual([
+          {
+            type: 'http',
+            category: 'http',
+            data: {
+              url: 'https://utility.onekeycn.com/utility/v1/search',
+              'http.method': 'GET',
+              status_code: 200,
+            },
+          },
+          { category: 'navigation', data: { from: 'Home', to: 'Search' } },
+        ]);
+      });
+    });
+
+    describe('web page URLs in other breadcrumbs keep only their host', () => {
+      // A placeholder transaction ID: the public secp256k1 test key 1.
+      const TEST_TXID = `${'0'.repeat(63)}1`;
+      // On desktop, Discovery pages are <webview> guests, and the Electron
+      // breadcrumbs of their events carry the page URL.
+      const discoveryPageBreadcrumb = (url: string) => ({
+        type: 'ui',
+        category: 'electron',
+        message: 'renderer.dom-ready',
+        data: { id: 7, url },
+      });
+
+      test.each([
+        [
+          'a transaction ID',
+          `https://www.f2pool.com/user/tx-acc?query=${TEST_TXID}`,
+          'https://www.f2pool.com',
+        ],
+        [
+          'a transaction ID in the path',
+          `https://tx.onekey.so/evm--1/transaction/${TEST_TXID}`,
+          'https://tx.onekey.so',
+        ],
+        [
+          'the text typed into the help center search',
+          `https://help.onekey.so/?q=${encodeURIComponent(TEST_MNEMONIC_12)}`,
+          'https://help.onekey.so',
+        ],
+        [
+          'the address of a blob page',
+          'blob:https://example.com/0b9a4a8e-6c1d-4d6c-9f2a-3e0f6b1c2d4e#access_token=abc',
+          'blob:',
+        ],
+        ['the address of an about page', 'about:blank#x', '<redacted-url>'],
+      ])('drops %s from a Discovery page', (_name, url, recorded) => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+
+        const result = callBeforeSend(options, {
+          breadcrumbs: [discoveryPageBreadcrumb(url)],
+        });
+
+        expect(result.breadcrumbs).toEqual([discoveryPageBreadcrumb(recorded)]);
+      });
+
+      // A scheme added to the ones Discovery opens is covered too.
+      test.each(PROTOCOLS_SUPPORTED_TO_OPEN)(
+        'drops the path, query and fragment of a page address with %s',
+        (protocol) => {
+          const options = buildBasicOptions({ onError: jest.fn() });
+
+          const result = callBeforeSend(options, {
+            breadcrumbs: [
+              discoveryPageBreadcrumb(
+                `${protocol}//example.com/${TEST_TXID}?q=${TEST_TXID}#${TEST_TXID}`,
+              ),
+            ],
+          });
+
+          expect(JSON.stringify(result.breadcrumbs)).not.toContain(TEST_TXID);
+        },
+      );
+
+      test('keeps the host of web pages in from and to', () => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+
+        const result = callBeforeSend(options, {
+          breadcrumbs: [
+            {
+              category: 'navigation',
+              data: {
+                from: 'https://app.onekey.so/swap?accountAddress=bc1qexample',
+                to: `https://www.google.com/search?q=${encodeURIComponent(
+                  TEST_MNEMONIC_12,
+                )}`,
+              },
+            },
+          ],
+        });
+
+        expect(result.breadcrumbs).toEqual([
+          {
+            category: 'navigation',
+            data: {
+              from: 'https://app.onekey.so',
+              to: 'https://www.google.com',
+            },
+          },
+        ]);
+      });
+
+      test("leaves the app's own pages and other breadcrumbs as they are", () => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const breadcrumbs = [
+          {
+            category: 'navigation',
+            data: { from: '/market?tab=watchlist', to: '/perps' },
+          },
+          {
+            category: 'navigation',
+            data: { from: 'Home', to: 'MarketDetail' },
+          },
+          // Parses as a URL with the scheme `modal:`.
+          {
+            category: 'navigation',
+            data: { from: 'Modal:Settings', to: 'Main:Home?tab=wallet' },
+          },
+          {
+            category: 'navigation',
+            data: {
+              from: 'chrome-extension://abcdefghijklmnop/ui-expand-tab.html#/market?tab=watchlist',
+              to: 'chrome-extension://abcdefghijklmnop/ui-expand-tab.html#/perps',
+            },
+          },
+          { category: 'ui.click', message: 'button' },
+          {
+            type: 'ui',
+            category: 'electron',
+            message: 'browser-window.focus',
+            data: { id: 1, url: 'app:///index.html#/market?tab=watchlist' },
+          },
+          {
+            type: 'ui',
+            category: 'electron',
+            message: 'renderer.dom-ready',
+            data: { id: 2, url: 'file:///opt/OneKey/index.html?render=tray' },
+          },
+        ];
+
+        const result = callBeforeSend(options, { breadcrumbs });
+
+        expect(result.breadcrumbs).toEqual(breadcrumbs);
+      });
+    });
+
+    test('should drop Sentry breadcrumbs containing Lightning invoice decode URLs', () => {
+      const onError = jest.fn();
+      const options = buildBasicOptions({ onError });
+      const event: any = {
+        message: 'Renderer error',
+        breadcrumbs: [
+          {
+            category: 'fetch',
+            level: 'info',
+            data: {
+              url: 'https://api.example/lightning/v1/invoices/decode/lnbc1secretinvoice',
+            },
+          },
+          {
+            category: 'xhr',
+            level: 'info',
+            message: 'GET /lightning/v1/invoices/decode/lnbc1secretinvoice',
+          },
+          {
+            category: 'fetch',
+            level: 'info',
+            data: { url: 'https://api.example/v1/market/prices' },
+          },
+        ],
+      };
+
+      const result = callBeforeSend(options, event);
+
+      expect(result?.breadcrumbs).toEqual([
+        {
+          category: 'fetch',
+          level: 'info',
+          data: { url: 'https://api.example' },
+        },
+      ]);
     });
   });
 });

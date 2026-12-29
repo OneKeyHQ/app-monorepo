@@ -12,12 +12,12 @@ import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Divider,
   HeightTransition,
   Icon,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -46,6 +46,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { ICustomPriorityFeeOverride } from '@onekeyhq/shared/src/utils/marketPresetFeeUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ESwapNetworkFeeLevel,
@@ -181,7 +182,7 @@ const PreSwapDialogContent = ({
   >(undefined);
   const [isRefreshingQuote, setIsRefreshingQuote] = useState(false);
   const isRefreshingQuoteRef = useRef(false);
-  const resumeQuoteAfterTipRef = useRef<(() => void) | undefined>(undefined);
+  const resumeQuoteRef = useRef<(() => void) | undefined>(undefined);
   const isMountedRef = useRef(true);
   const analyticsPreparationCount = useRef(0);
   const [analyticsPreparationRevision, setAnalyticsPreparationRevision] =
@@ -440,6 +441,9 @@ const PreSwapDialogContent = ({
       toAmount,
     ],
   );
+  const isXmrSource = isXmrSwapNetwork(preSwapData.fromToken?.networkId);
+  const needsXmrPreparation =
+    isXmrSource && !preSwapData.swapBuildResultData?.xmrPrepared;
   const isPrimaryButtonDisabled = useMemo(
     () =>
       Boolean(
@@ -448,6 +452,7 @@ const PreSwapDialogContent = ({
         preSwapData?.stepBeforeActionsLoading ||
         preSwapData?.stepBeforeActionsError ||
         isRefreshingQuote ||
+        needsXmrPreparation ||
         isSwapReviewConfirmBlocked(reviewRebuildState?.phase),
       ),
     [
@@ -456,6 +461,7 @@ const PreSwapDialogContent = ({
       preSwapData?.stepBeforeActionsLoading,
       preSwapData?.swapBuildLoading,
       isRefreshingQuote,
+      needsXmrPreparation,
       reviewRebuildState?.phase,
     ],
   );
@@ -465,9 +471,12 @@ const PreSwapDialogContent = ({
     confirmQuote,
     captureQuoteValidity,
   } = useSwapReviewQuoteExpiry({
-    enabled: Boolean(refreshReviewQuote),
+    enabled: Boolean(refreshReviewQuote) || isXmrSource,
     quoteResult,
     expiryKey: preSwapData.reviewQuoteExpiryKey,
+    absoluteDeadline: isXmrSource
+      ? preSwapData.swapBuildResultData?.orderDeadline
+      : undefined,
     expiredTime:
       preSwapData.swapBuildResultData?.swapInfo?.swapBuildResData.result
         ?.expiredTime ?? quoteResult?.expiredTime,
@@ -485,6 +494,19 @@ const PreSwapDialogContent = ({
       setShowPreSwapTipInfo(undefined);
     }
   }, [quoteExpired]);
+
+  // Returning to review after a fee change resumes the original provider
+  // deadline. A second confirmation must not extend the quote's lifetime.
+  useEffect(() => {
+    if (
+      preSwapData.reviewRequiresConfirmation &&
+      swapSteps.steps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+      swapSteps.steps[0].status === ESwapStepStatus.READY
+    ) {
+      resumeQuoteRef.current?.();
+      resumeQuoteRef.current = undefined;
+    }
+  }, [preSwapData.reviewRequiresConfirmation, swapSteps.steps]);
 
   const isQuoteValid = useCallback(() => !checkExpired(), [checkExpired]);
 
@@ -672,8 +694,8 @@ const PreSwapDialogContent = ({
       quoteResult?.quoteId,
       getSwapReviewOrderId(preSwapData.swapBuildResultData?.swapInfo),
     );
+    resumeQuoteRef.current = resumeQuote;
     if (validatedQuoteShowTip) {
-      resumeQuoteAfterTipRef.current = resumeQuote;
       setShowPreSwapTipInfo(validatedQuoteShowTip);
     } else {
       if (refreshReviewQuote) {
@@ -701,13 +723,12 @@ const PreSwapDialogContent = ({
       isPrimaryButtonDisabled ||
       !isQuoteValid()
     ) {
-      resumeQuoteAfterTipRef.current?.();
-      resumeQuoteAfterTipRef.current = undefined;
+      resumeQuoteRef.current?.();
+      resumeQuoteRef.current = undefined;
       setShowPreSwapTipInfo(undefined);
       return;
     }
-    const resumeQuote = resumeQuoteAfterTipRef.current;
-    resumeQuoteAfterTipRef.current = undefined;
+    const resumeQuote = resumeQuoteRef.current;
     if (refreshReviewQuote) {
       onConfirm(captureQuoteValidity(), resumeQuote);
     } else {
@@ -722,8 +743,8 @@ const PreSwapDialogContent = ({
     captureQuoteValidity,
   ]);
   const tipOnCancel = useCallback(() => {
-    resumeQuoteAfterTipRef.current?.();
-    resumeQuoteAfterTipRef.current = undefined;
+    resumeQuoteRef.current?.();
+    resumeQuoteRef.current = undefined;
     setShowPreSwapTipInfo(undefined);
   }, []);
   const handleRetry = useCallback(() => {
@@ -972,8 +993,9 @@ const PreSwapDialogContent = ({
 
   useLayoutEffect(() => {
     if (
-      swapStepsRef.current.preSwapData.supportNetworkFeeLevel &&
-      swapStepsRef.current.preSwapData.supportPreBuild
+      isXmrSource ||
+      (swapStepsRef.current.preSwapData.supportNetworkFeeLevel &&
+        swapStepsRef.current.preSwapData.supportPreBuild)
     ) {
       analyticsPreparationCount.current += 1;
       void Promise.resolve(
@@ -992,6 +1014,7 @@ const PreSwapDialogContent = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    isXmrSource,
     swapStepNetFeeLevel.networkFeeLevel,
     swapStepNetFeeLevel.customPriorityFee?.customValue,
   ]);
@@ -1376,9 +1399,8 @@ const PreSwapDialogContent = ({
           ) : null}
 
           {showMarketableFillTip ? (
-            <Alert
+            <Notice
               type="warning"
-              icon="InfoCircleOutline"
               title={intl.formatMessage({
                 id: ETranslations.limit_marketable_fill_tip,
               })}
@@ -1438,7 +1460,10 @@ const PreSwapDialogContent = ({
                     }
                     size={md ? 'large' : 'medium'}
                     loading={isRefreshingQuote}
-                    disabled={isPrimaryButtonDisabled}
+                    disabled={
+                      isPrimaryButtonDisabled ||
+                      (isXmrSource && quoteExpired && !refreshReviewQuote)
+                    }
                   >
                     {quoteExpired
                       ? intl.formatMessage({

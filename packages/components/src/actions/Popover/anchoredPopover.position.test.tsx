@@ -4,7 +4,7 @@
  */
 import { renderHook, waitFor } from '@testing-library/react';
 
-import { useAnchoredPosition } from './anchoredPopover';
+import { useAnchoredPosition, useOutsidePress } from './anchoredPopover';
 
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   OVERLAY_LEVEL_ORDER: {},
@@ -62,4 +62,36 @@ it('follows an external toolbar moved by a sibling scroller and stops after clos
     scroller.remove();
     panel.remove();
   }
+});
+
+it('takes an outside press in the document of its trigger, e.g. a floating window of the page', () => {
+  // The app renders the trigger and the panel into another of its windows.
+  const windowDocument = document.implementation.createHTMLDocument('');
+  const trigger = windowDocument.createElement('button');
+  const panel = windowDocument.createElement('div');
+  const elsewhere = windowDocument.createElement('div');
+  windowDocument.body.append(trigger, panel, elsewhere);
+  const onOutsidePress = jest.fn();
+  const pressOn = (target: Element) =>
+    target.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+
+  const { unmount } = renderHook(() =>
+    useOutsidePress({
+      enabled: true,
+      panelRef: { current: panel },
+      triggerRef: { current: trigger },
+      onOutsidePress,
+    }),
+  );
+  pressOn(panel);
+  pressOn(trigger);
+  // A press in the app's own page is in another window.
+  pressOn(document.body);
+  expect(onOutsidePress).not.toHaveBeenCalled();
+  pressOn(elsewhere);
+  expect(onOutsidePress).toHaveBeenCalledTimes(1);
+
+  unmount();
+  pressOn(elsewhere);
+  expect(onOutsidePress).toHaveBeenCalledTimes(1);
 });

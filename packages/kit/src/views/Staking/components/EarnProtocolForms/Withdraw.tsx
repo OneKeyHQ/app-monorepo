@@ -2,10 +2,10 @@ import type { ComponentProps } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 
 import { useEtherFiLegacyActionGuard } from '../../hooks/useEtherFiLegacyActionGuard';
 import { UniversalWithdraw } from '../UniversalWithdraw';
@@ -86,7 +86,7 @@ function EtherFiWithdrawForm({
         invalidApproval && (!props.isDisabled || props.protocolInfo) ? (
           <>
             {props.beforeFooter}
-            <Alert
+            <Notice
               type="critical"
               title={intl.formatMessage({
                 id: ETranslations.global_an_error_occurred,
@@ -110,7 +110,10 @@ export function EarnWithdrawForm({
   isLegacyApprovalBlocked,
   ...props
 }: IWithdrawProps) {
-  if (earnUtils.isEtherFiProvider({ providerName: props.providerName ?? '' })) {
+  if (
+    getEarnProtocol(props.providerName ?? '').getLegacyApprovalGuardPolicy() ===
+    'etherfi'
+  ) {
     return (
       <EtherFiWithdrawForm
         {...props}

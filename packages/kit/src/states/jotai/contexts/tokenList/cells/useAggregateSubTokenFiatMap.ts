@@ -21,6 +21,7 @@
  */
 import { useMemo } from 'react';
 
+// oxlint-disable-next-line no-restricted-imports -- Local derived read-only atom over aggregate sub-token cells.
 import { atom, useAtomValue } from 'jotai';
 
 import type { ITokenKey } from '@onekeyhq/kit-bg/src/states/jotai/contexts/tokenList/cellsPure/types';

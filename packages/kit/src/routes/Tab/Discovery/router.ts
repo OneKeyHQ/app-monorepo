@@ -9,7 +9,10 @@ import {
 import { LazyLoadRootTabPage } from '../../../components/LazyLoadPage';
 import { earnLazyPageFallback } from '../../../views/Earn/components/EarnLazyPageFallback';
 
-import { DiscoveryMarketRouteRedirect } from './DiscoveryMarketRouteRedirect';
+import {
+  DiscoveryMarketDetail,
+  DiscoveryMarketRouteRedirect,
+} from './DiscoveryMarketRouteRedirect';
 
 const Browser = LazyLoadRootTabPage(
   () => import('../../../views/Discovery/pages/Browser/Browser'),
@@ -17,24 +20,54 @@ const Browser = LazyLoadRootTabPage(
 const DiscoveryDashboard = LazyLoadRootTabPage(
   () => import('../../../views/Discovery/pages/Dashboard/DashboardContainer'),
 );
+// The browse routes share list UI and stay lazy as one renderer chunk.
 const EarnProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocols'
+    ),
   earnLazyPageFallback,
 );
 const EarnTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnTokens'
+    ),
   earnLazyPageFallback,
 );
 const EarnFixedRateTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnFixedRateTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnFixedRateTokens'
+    ),
   earnLazyPageFallback,
 );
 const EarnAllProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnAllProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnAllProtocols'
+    ),
+  earnLazyPageFallback,
+);
+const EarnHoldings = LazyLoadRootTabPage(
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnHoldings'
+    ),
+  earnLazyPageFallback,
+);
+const EarnLoans = LazyLoadRootTabPage(
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnLoans'
+    ),
   earnLazyPageFallback,
 );
 const EarnProtocolTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocolTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocolTokens'
+    ),
   earnLazyPageFallback,
 );
 const EarnProtocolDetails = LazyLoadRootTabPage(
@@ -80,6 +113,17 @@ export const discoveryRouters: ITabSubNavigatorConfig<any, any>[] = [
     component: EarnAllProtocols,
     headerShown: !platformEnv.isNative,
   },
+  // Their own Page.Header, as My portfolio
+  {
+    name: ETabEarnRoutes.EarnHoldings,
+    component: EarnHoldings,
+    headerShown: true,
+  },
+  {
+    name: ETabEarnRoutes.EarnLoans,
+    component: EarnLoans,
+    headerShown: true,
+  },
   {
     name: ETabEarnRoutes.EarnProtocolTokens,
     component: EarnProtocolTokens,
@@ -100,7 +144,7 @@ export const discoveryRouters: ITabSubNavigatorConfig<any, any>[] = [
     headerShown: !platformEnv.isNative,
   },
   // Borrow pages live in the Discovery stack on native; legacy Market sub-routes
-  // redirect to the standalone Market tab stack.
+  // redirect to the standalone Market tab stack, unless search opened them here.
   ...(platformEnv.isNative
     ? [
         {
@@ -120,12 +164,12 @@ export const discoveryRouters: ITabSubNavigatorConfig<any, any>[] = [
         },
         {
           name: ETabMarketRoutes.MarketDetailV2,
-          component: DiscoveryMarketRouteRedirect,
+          component: DiscoveryMarketDetail,
           headerShown: false,
         },
         {
           name: ETabMarketRoutes.MarketStockDetail,
-          component: DiscoveryMarketRouteRedirect,
+          component: DiscoveryMarketDetail,
           headerShown: false,
         },
         {

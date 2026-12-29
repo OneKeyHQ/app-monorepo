@@ -1,3 +1,5 @@
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
+
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
@@ -20,7 +22,11 @@ export class RouterScene extends BaseScene {
     address?: string;
     routeName?: string;
   }) {
-    return params;
+    // Bare 32-byte hex is the format of a private key too, so the line leaves
+    // such an address out.
+    return params.address && isHex64KeyFormat(params.address)
+      ? { ...params, address: undefined }
+      : params;
   }
 
   @LogToLocal()
@@ -39,6 +45,32 @@ export class RouterScene extends BaseScene {
     stackDepth: number;
     topRoute?: string;
   }) {
+    return params;
+  }
+
+  @LogToLocal({ level: 'warn' })
+  public extensionExpandTabFallback(
+    params:
+      | {
+          step: 'lookup';
+          reason:
+            | 'context-query-failed'
+            | 'renderer-message-failed'
+            | 'renderer-tab-query-failed'
+            | 'renderer-tab-id-invalid'
+            | 'wallet-tab-query-failed';
+        }
+      | {
+          step: 'wallet-reservation';
+          reason: 'session-read-failed' | 'session-write-failed';
+        }
+      | { step: 'activate'; reason: 'tab-closed' | 'update-failed' }
+      | {
+          step: 'focus';
+          reason: 'window-query-failed' | 'window-update-failed';
+        }
+      | { step: 'create'; reason: 'tab-create-failed' },
+  ) {
     return params;
   }
 

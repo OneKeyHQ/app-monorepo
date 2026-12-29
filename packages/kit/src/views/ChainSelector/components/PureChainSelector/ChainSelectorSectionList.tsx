@@ -11,22 +11,24 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
+  Badge,
   Empty,
   SearchBar,
   SectionList,
   Spinner,
   Stack,
+  XStack,
   YStack,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
-import type { ISectionListProps } from '@onekeyhq/components';
-import type { ISortableSectionListRef } from '@onekeyhq/components/src/layouts/SortableSectionList';
+import type { ISectionListProps, ISectionListRef } from '@onekeyhq/components';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { NETWORK_SHOW_VALUE_THRESHOLD_USD } from '@onekeyhq/shared/src/consts/networkConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IChainSelectorParams } from '@onekeyhq/shared/src/routes/chainSelector';
 import { EAppSWRCacheScopes } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 
 import { useAndroidFlashListInitialScrollFix } from '../../hooks/useAndroidFlashListInitialScrollFix';
@@ -58,13 +60,14 @@ type IChainSelectorSectionListContentProps = {
   onPressItem?: (network: IServerNetworkMatch) => void;
   recentNetworksEnabled?: boolean;
   networks: IServerNetworkMatch[];
-  listRef: React.RefObject<ISortableSectionListRef<any>>;
+  listRef: React.RefObject<ISectionListRef<any>>;
   onScrollBeginDrag?: () => void;
   androidScrollProps?: Record<string, unknown>;
   accountNetworkValues?: Record<string, string>;
   accountNetworkValueCurrency?: string;
   hideLowValueNetworkValue?: boolean;
   highlightSelected?: boolean;
+  featuredNetwork?: IChainSelectorParams['featuredNetwork'];
 };
 
 const ChainSelectorSectionListContent = ({
@@ -79,6 +82,7 @@ const ChainSelectorSectionListContent = ({
   accountNetworkValueCurrency,
   hideLowValueNetworkValue,
   highlightSelected,
+  featuredNetwork,
 }: IChainSelectorSectionListContentProps & {
   initialScrollIndex: ISectionListProps<any>['initialScrollIndex'];
 }) => {
@@ -129,6 +133,11 @@ const ChainSelectorSectionListContent = ({
               NETWORK_SHOW_VALUE_THRESHOLD_USD,
             ));
         const isSelected = networkId === item.id;
+        const isFeaturedNetwork = item.id === featuredNetwork?.networkId;
+        const isUnavailable = Boolean(
+          section.isUnavailable ||
+          (isFeaturedNetwork && featuredNetwork.disabled),
+        );
 
         return (
           <ListItem
@@ -151,11 +160,25 @@ const ChainSelectorSectionListContent = ({
                 : item.name
             }
             bg={isSelected && highlightSelected ? '$bgActive' : undefined}
-            opacity={section.isUnavailable ? 0.7 : 1}
+            opacity={isUnavailable ? 0.7 : 1}
             titleMatch={item.titleMatch}
-            onPress={
-              !section.isUnavailable ? () => onPressItem?.(item) : undefined
+            renderItemText={
+              isFeaturedNetwork ? (
+                <XStack flex={1} minWidth={0} alignItems="center" gap="$2">
+                  <ListItem.Text
+                    flexShrink={1}
+                    minWidth={0}
+                    primary={item.name}
+                    primaryMatch={item.titleMatch}
+                    primaryTextProps={{ numberOfLines: 1 }}
+                  />
+                  <Badge badgeSize="sm" px="$1.5" flexShrink={0}>
+                    <Badge.Text>{featuredNetwork.badgeText}</Badge.Text>
+                  </Badge>
+                </XStack>
+              ) : undefined
             }
+            onPress={!isUnavailable ? () => onPressItem?.(item) : undefined}
             testID={`select-item-${item.id}`}
           >
             {/* eslint-disable no-nested-ternary */}
@@ -196,6 +219,8 @@ type IChainSelectorSectionListProps = {
   // section, like the wallet network selector. Opt-in per caller.
   groupByNetworkValue?: boolean;
   highlightSelected?: boolean;
+  // Listed first with its badge, above the sections; see IChainSelectorParams.
+  featuredNetwork?: IChainSelectorParams['featuredNetwork'];
 };
 
 const usePending = () => {
@@ -236,11 +261,12 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
   hideLowValueNetworkValue,
   groupByNetworkValue,
   highlightSelected,
+  featuredNetwork,
 }) => {
   const [text, setText] = useState('');
   const intl = useIntl();
   const [isPending, _setIsPending] = usePending();
-  const listRef = useRef<ISortableSectionListRef<any> | null>(null);
+  const listRef = useRef<ISectionListRef<any> | null>(null);
   const [isTyping, setIsTyping] = useState(false);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -269,16 +295,18 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
     typingTimerRef.current = setTimeout(() => {
       setIsTyping(false);
     }, 100);
-    setText(value.trim());
+    // Keep the raw input: trimming here would drop the space between words.
+    setText(value);
   }, []);
 
   const { sections } = usePureChainSelectorSections({
     networks,
-    searchKey: text,
+    searchKey: text.trim(),
     unavailableNetworks: unavailable,
     accountNetworkValues: groupByNetworkValue
       ? accountNetworkValues
       : undefined,
+    featuredNetworkId: featuredNetwork?.networkId,
   });
 
   const layoutList = useMemo(() => {
@@ -373,8 +401,10 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
       (_initialScrollIndex?.itemIndex ?? 0) +
       1;
 
+    // Nothing is selected, or the selected row is on the first screen: open
+    // at the very top so the first section title is not scrolled out of view.
     if (
-      _initialScrollIndex?.sectionIndex !== undefined &&
+      _initialScrollIndex === undefined ||
       sections
         .slice(0, _initialScrollIndex.sectionIndex)
         .reduce((prev, section) => prev + section.data.length, 0) +
@@ -458,6 +488,7 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
           accountNetworkValueCurrency={accountNetworkValueCurrency}
           hideLowValueNetworkValue={hideLowValueNetworkValue}
           highlightSelected={highlightSelected}
+          featuredNetwork={featuredNetwork}
         />
       ) : (
         <ListEmptyComponent />
@@ -473,6 +504,7 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
       accountNetworkValueCurrency,
       hideLowValueNetworkValue,
       highlightSelected,
+      featuredNetwork,
       onScrollBeginDrag,
       androidScrollProps,
     ],

@@ -9,7 +9,6 @@ import {
   perpsActiveAccountStatusAtom,
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
-  usePerpsActiveAccountIsAgentReadyAtom,
   usePerpsActiveAccountStatusAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
@@ -46,7 +45,6 @@ function TradingGuardWrapperInternal({
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
   const [perpsAccountStatus] = usePerpsActiveAccountStatusAtom();
   const [enableTradingMode] = usePerpsActiveAccountEnableTradingModeAtom();
-  const [{ isAgentReady }] = usePerpsActiveAccountIsAgentReadyAtom();
   const confirmHyperliquidTerms = useConfirmHyperliquidTerms();
   const requestEnableTradingWithDepositFallback =
     useRequestEnableTradingWithDepositFallback();
@@ -57,8 +55,12 @@ function TradingGuardWrapperInternal({
     if (bypassEnableTradingGuard) {
       return forceShowEnableTrading;
     }
-    return forceShowEnableTrading || isAgentReady === false;
-  }, [bypassEnableTradingGuard, forceShowEnableTrading, isAgentReady]);
+    return forceShowEnableTrading || !perpsAccountStatus.canTrade;
+  }, [
+    bypassEnableTradingGuard,
+    forceShowEnableTrading,
+    perpsAccountStatus.canTrade,
+  ]);
 
   const isEnableTradingLoading = perpsAccountLoading.enableTradingLoading;
   const shouldShowEnableTradingStepsDialog =
@@ -103,7 +105,7 @@ function TradingGuardWrapperInternal({
 
       await showEnableTradingStepsDialog({
         accountStatus: latestPerpsAccountStatus,
-        onConfirm: async ({ closeDialog }) => {
+        onConfirm: async ({ closeDialog, signing }) => {
           const didAcceptTerms = await confirmHyperliquidTerms();
           if (!didAcceptTerms) {
             return {
@@ -112,6 +114,7 @@ function TradingGuardWrapperInternal({
             };
           }
           return requestEnableTradingWithDepositFallback({
+            signing,
             beforeDeposit: () => {
               closeDialog();
               beforeDeposit?.();

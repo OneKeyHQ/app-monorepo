@@ -116,7 +116,11 @@ function RebateDetailsPopoverContent({
                 py={5}
               >
                 <XStack gap="$2.5" ai="center">
-                  <Token size="sm" tokenImageUri={token.logoURI} />
+                  <Token
+                    size="sm"
+                    tokenImageUri={token.logoURI}
+                    symbol={token.symbol}
+                  />
                   <SizableText size="$bodyMdMedium">
                     {token.symbol.toUpperCase()}
                   </SizableText>
@@ -361,6 +365,16 @@ export function EarnTooltip({
       <EarnText text={tooltip.data.description} />
     ) : null;
   }, [isFeeComparisonTooltip, isTextLikeTooltip, onHistory, tooltip]);
+  // A text tooltip the server sent with no rows and no words has nothing to
+  // open: its (i) drew an empty window (QA 084). No mark then; a value that
+  // is its own trigger stays, as plain as any other
+  const isEmpty =
+    isTextLikeTooltip(tooltip) &&
+    !tooltip.data.items?.length &&
+    !tooltip.data.description?.text?.trim();
+  if (isEmpty) {
+    return renderTrigger ? <>{renderTrigger}</> : null;
+  }
   return tooltip ? (
     <Popover
       placement="top"

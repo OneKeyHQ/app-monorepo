@@ -1,19 +1,57 @@
+import { bech32 } from 'bech32';
+
 import {
   InvalidLightningPaymentRequest,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
+import {
+  INVOICE,
+  LNURL,
+  TESTNET_INVOICE,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
+import type { IInvoiceDecodedResponse } from '@onekeyhq/shared/types/lightning';
 
 import LightningVault from './Vault';
 
-// The first BOLT 11 example invoice.
-const INVOICE =
-  'lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql';
+const PAYMENT_HASH =
+  '0001020304050607080900010203040506070809000102030405060708090102';
+const PAYEE_NODE_KEY =
+  '03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad';
+
+function makeDecodedResponse(
+  overrides: Partial<IInvoiceDecodedResponse> = {},
+): IInvoiceDecodedResponse {
+  return {
+    paymentRequest: INVOICE,
+    satoshis: null,
+    millisatoshis: null,
+    payeeNodeKey: PAYEE_NODE_KEY,
+    tags: [{ tagName: 'payment_hash', data: PAYMENT_HASH }],
+    tagsObject: { payment_hash: PAYMENT_HASH },
+    ...overrides,
+  };
+}
 
 function vaultDecodingWith(decode: jest.Mock, isTestnet = false) {
   return Object.assign(Object.create(LightningVault.prototype), {
     _decodedInvoiceCache: decode,
     getNetwork: async () => ({ isTestnet }),
   }) as LightningVault;
+}
+
+function vaultWithClient(decodedInvoice: jest.Mock, isTestnet = false) {
+  const vault = new LightningVault({
+    networkId: isTestnet ? 'tlightning--0' : 'lightning--0',
+    accountId: 'account',
+    walletId: 'wallet',
+  } as unknown as ConstructorParameters<typeof LightningVault>[0]);
+  vault.getNetwork = jest.fn(async () => ({
+    isTestnet,
+  })) as unknown as LightningVault['getNetwork'];
+  vault.getClient = jest.fn(async () => ({
+    decodedInvoice,
+  })) as unknown as LightningVault['getClient'];
+  return vault;
 }
 
 describe('LightningVault.validateAddress', () => {
@@ -33,16 +71,19 @@ describe('LightningVault.validateAddress', () => {
     expect(decode).toHaveBeenCalledWith(INVOICE);
   });
 
-  it('preserves a lightning address whose username starts with lnurl', async () => {
+  it.each([
+    LNURL,
+    `lightning:${LNURL.toUpperCase()}`,
+    'alice@example.com',
+    'lightning:lnurlalice@example.com',
+    'lnurlp://example.com/pay',
+    'lightning:hello',
+    bech32.encode('lnbc', Array<number>(120).fill(0), 2000),
+  ])('rejects %s before contacting the decoder', async (input) => {
     const decode = jest.fn();
     await expect(
-      vaultDecodingWith(decode).validateAddress(
-        'lightning:lnurlalice@example.com',
-      ),
-    ).resolves.toMatchObject({
-      isValid: true,
-      normalizedAddress: 'lnurlalice@example.com',
-    });
+      vaultDecodingWith(decode).validateAddress(input),
+    ).rejects.toBeInstanceOf(InvalidLightningPaymentRequest);
     expect(decode).not.toHaveBeenCalled();
   });
 
@@ -59,8 +100,90 @@ describe('LightningVault.validateAddress', () => {
       throw new OneKeyLocalError('not an invoice');
     });
     await expect(
-      vaultDecodingWith(decode).validateAddress('lightning:hello'),
+      vaultDecodingWith(decode).validateAddress(INVOICE),
     ).rejects.toBeInstanceOf(InvalidLightningPaymentRequest);
-    expect(decode).toHaveBeenCalledWith('hello');
+    expect(decode).toHaveBeenCalledWith(INVOICE);
   });
+});
+
+describe('LightningVault._decodedInvoiceCache', () => {
+  it('accepts matching decoded responses for zero-amount mainnet and fixed-amount testnet invoices', async () => {
+    const mainnetResponse = makeDecodedResponse();
+    const mainnetClient = jest.fn(async () => mainnetResponse);
+    await expect(
+      vaultWithClient(mainnetClient, false)._decodedInvoiceCache(
+        `lightning:${INVOICE.toUpperCase()}`,
+      ),
+    ).resolves.toEqual(mainnetResponse);
+    expect(mainnetClient).toHaveBeenCalledWith(INVOICE);
+
+    const testnetResponse = makeDecodedResponse({
+      paymentRequest: TESTNET_INVOICE,
+      satoshis: 2_000_000,
+      millisatoshis: '2000000000',
+    });
+    const testnetClient = jest.fn(async () => testnetResponse);
+    await expect(
+      vaultWithClient(testnetClient, true)._decodedInvoiceCache(
+        TESTNET_INVOICE,
+      ),
+    ).resolves.toEqual(testnetResponse);
+  });
+
+  it.each([
+    [
+      'different paymentRequest',
+      false,
+      INVOICE,
+      makeDecodedResponse({ paymentRequest: TESTNET_INVOICE }),
+    ],
+    [
+      'different payment_hash tag',
+      false,
+      INVOICE,
+      makeDecodedResponse({
+        tags: [{ tagName: 'payment_hash', data: 'ff'.repeat(32) }],
+      }),
+    ],
+    [
+      'different payeeNodeKey',
+      false,
+      INVOICE,
+      makeDecodedResponse({ payeeNodeKey: `02${'11'.repeat(32)}` }),
+    ],
+    [
+      'injected amount on zero-amount invoice',
+      false,
+      INVOICE,
+      makeDecodedResponse({ satoshis: 1000, millisatoshis: '1000000' }),
+    ],
+    [
+      'altered millisatoshis on fixed-amount invoice',
+      true,
+      TESTNET_INVOICE,
+      makeDecodedResponse({
+        paymentRequest: TESTNET_INVOICE,
+        satoshis: 2_000_000,
+        millisatoshis: '9999999000',
+      }),
+    ],
+    [
+      'altered satoshis on fixed-amount invoice',
+      true,
+      TESTNET_INVOICE,
+      makeDecodedResponse({
+        paymentRequest: TESTNET_INVOICE,
+        satoshis: 9_999_999,
+        millisatoshis: '2000000000',
+      }),
+    ],
+  ])(
+    'rejects a compromised decoder response with %s',
+    async (_label, isTestnet, input, spoofed) => {
+      const decode = jest.fn(async () => spoofed);
+      await expect(
+        vaultWithClient(decode, isTestnet)._decodedInvoiceCache(input),
+      ).rejects.toBeInstanceOf(InvalidLightningPaymentRequest);
+    },
+  );
 });

@@ -1,8 +1,18 @@
 import BigNumber from 'bignumber.js';
 
+import {
+  getSwapRawInputAmount,
+  isSwapReviewMultiplierCurrent,
+} from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
+import { isStockQuoteInputAmountMatched } from '@onekeyhq/kit/src/views/Swap/utils/swapStockTradeControl';
 import { selectBestQuote } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  hasXmrMainnetPrimaryAddressShape,
+  isXmrSwapNetwork,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
+  EProtocolOfExchange,
   ESwapQuoteKind,
   ESwapTabSwitchType,
   type IFetchQuoteResult,
@@ -43,8 +53,12 @@ type ISwapQuoteProgressState = {
 
 export type ISwapQuoteEventTotalCount = {
   count: number;
+  /** The limit rate sent with this event, before any later form edits. */
+  userMarketPriceRate?: string;
   eventId?: string;
   totalQuoteCountReceived?: boolean;
+  paused?: boolean;
+  interrupted?: boolean;
 };
 
 type ISwapQuoteEventStateInput = {
@@ -329,15 +343,20 @@ export function resolveSwapQuoteForDisplay({
 
 export function isSwapQuoteInputAmountMatched({
   quote,
+  swapType,
   fromAmount,
   toAmount,
 }: {
   quote?: Pick<IFetchQuoteResult, 'kind' | 'fromAmount' | 'toAmount'>;
+  swapType?: ESwapTabSwitchType;
   fromAmount: string;
   toAmount: string;
 }) {
   if (!quote) {
     return false;
+  }
+  if (swapType === ESwapTabSwitchType.STOCK) {
+    return isStockQuoteInputAmountMatched({ quote, fromAmount, toAmount });
   }
   if (quote.kind === ESwapQuoteKind.BUY) {
     return quote.toAmount === toAmount;
@@ -345,9 +364,77 @@ export function isSwapQuoteInputAmountMatched({
   return quote.fromAmount === fromAmount;
 }
 
+// Match the same token identities as quote ingestion and the multipliers
+// checked by onPreSwap before opening Review.
+export function isSwapQuotePairMatched(
+  quote: IFetchQuoteResult,
+  fromToken?: ISwapToken,
+  toToken?: ISwapToken,
+) {
+  return (
+    equalTokenNoCaseSensitive({
+      token1: quote.fromTokenInfo,
+      token2: fromToken,
+    }) &&
+    equalTokenNoCaseSensitive({ token1: quote.toTokenInfo, token2: toToken }) &&
+    isSwapReviewMultiplierCurrent(quote.fromTokenInfo, fromToken) &&
+    isSwapReviewMultiplierCurrent(quote.toTokenInfo, toToken)
+  );
+}
+
+// A request may still match the display value while its raw amounts are
+// stale. Scope retained quotes to the same current inputs as the Review action.
+export function getSwapQuoteInputScope({
+  fromToken,
+  toToken,
+  fromAmount,
+  toAmount,
+  swapType,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  fromAmount: string;
+  toAmount: string;
+  swapType: ESwapTabSwitchType;
+}) {
+  const rawFromAmount = fromToken
+    ? getSwapRawInputAmount(fromAmount, fromToken, 'down')
+    : undefined;
+  const rawToAmount = toToken
+    ? getSwapRawInputAmount(toAmount, toToken, 'up')
+    : undefined;
+  const matches = (quote: IFetchQuoteResult) =>
+    Boolean(quote.kind === ESwapQuoteKind.BUY ? rawToAmount : rawFromAmount) &&
+    (swapType === ESwapTabSwitchType.STOCK) ===
+      (quote.protocol === EProtocolOfExchange.STOCK) &&
+    (swapType === ESwapTabSwitchType.LIMIT) ===
+      (quote.protocol === EProtocolOfExchange.LIMIT) &&
+    isSwapQuotePairMatched(quote, fromToken, toToken) &&
+    isSwapQuoteInputAmountMatched({
+      quote,
+      swapType,
+      fromAmount: rawFromAmount ?? '',
+      toAmount: rawToAmount ?? '',
+    });
+  return { rawFromAmount, matches };
+}
+
+export function hasSwapQuoteAllowanceMismatch(
+  quote: IFetchQuoteResult | undefined,
+  rawFromAmount: string | undefined,
+) {
+  return Boolean(
+    quote?.protocol !== EProtocolOfExchange.LIMIT &&
+    quote?.kind === ESwapQuoteKind.SELL &&
+    quote.allowanceResult &&
+    quote.allowanceResult.amount !== rawFromAmount,
+  );
+}
+
 export function shouldOfferSwapQuoteRefresh({
   hasValidQuoteInput,
   isRefreshQuote,
+  isQuoteEventInterrupted = false,
   quoteResultNoMatch,
   quoteResultNoMatchDebounced,
   quoteLoading,
@@ -355,6 +442,7 @@ export function shouldOfferSwapQuoteRefresh({
 }: {
   hasValidQuoteInput: boolean;
   isRefreshQuote: boolean;
+  isQuoteEventInterrupted?: boolean;
   quoteResultNoMatch: boolean;
   quoteResultNoMatchDebounced: boolean;
   quoteLoading: boolean;
@@ -363,7 +451,7 @@ export function shouldOfferSwapQuoteRefresh({
   if (!hasValidQuoteInput) {
     return false;
   }
-  if (isRefreshQuote) {
+  if (isRefreshQuote || isQuoteEventInterrupted) {
     return true;
   }
 
@@ -532,6 +620,34 @@ export function isSwapOrBridgeQuoteType(swapType: ESwapTabSwitchType) {
   );
 }
 
+export function hasRequiredXmrQuoteAddresses({
+  swapType,
+  fromNetworkId,
+  toNetworkId,
+  fromAccountId,
+  fromAddress,
+  toAddress,
+}: {
+  swapType: ESwapTabSwitchType;
+  fromNetworkId?: string;
+  toNetworkId?: string;
+  fromAccountId?: string;
+  fromAddress?: string;
+  toAddress?: string;
+}) {
+  const isXmrFrom = isXmrSwapNetwork(fromNetworkId);
+  const isXmrTo = isXmrSwapNetwork(toNetworkId);
+  return (
+    (!isXmrFrom && !isXmrTo) ||
+    (isSwapOrBridgeQuoteType(swapType) &&
+      (!isXmrFrom ||
+        Boolean(
+          fromAccountId && hasXmrMainnetPrimaryAddressShape(fromAddress),
+        )) &&
+      (!isXmrTo || hasXmrMainnetPrimaryAddressShape(toAddress)))
+  );
+}
+
 export function shouldShowSwapQuoteRequestLoading({
   swapType,
   hasCurrentActionableQuote,
@@ -565,11 +681,13 @@ export function shouldShowSwapQuoteRequestLoading({
 export function shouldShowSwapQuoteLimitWarning({
   quoteEventCompleted,
   quoteEventFetching,
+  quoteEventInterrupted,
 }: {
   quoteEventCompleted: boolean;
   quoteEventFetching: boolean;
+  quoteEventInterrupted?: boolean;
 }) {
-  return quoteEventCompleted && !quoteEventFetching;
+  return quoteEventCompleted && !quoteEventFetching && !quoteEventInterrupted;
 }
 
 export function isSwapQuoteFromCurrentEvent({
@@ -657,7 +775,7 @@ export function selectSwapPreviousActionableQuote({
     // id. Until that provider responds, the retained result remains display-only
     // and must not disappear when another provider returns first.
     return (
-      isQuoteRequesting &&
+      (isQuoteRequesting || quoteEventTotalCount.paused) &&
       Boolean(quoteEventTotalCount.eventId) &&
       !hasSwapCurrentEventProvider(quote, currentEventProviderKeys)
     );
@@ -755,7 +873,10 @@ export function getSwapQuoteProgressState({
     quoteEventCompleted,
   });
   const hasCurrentQuoteFailure =
-    quoteEventCompleted && hasTerminalQuoteEvent && !hasActionableQuote;
+    quoteEventCompleted &&
+    hasTerminalQuoteEvent &&
+    !hasActionableQuote &&
+    !(quoteEventTotalCount.paused && hasPreviousActionableQuote);
 
   let phase = ESwapQuoteUiPhase.Idle;
   let displayQuote = currentQuote;

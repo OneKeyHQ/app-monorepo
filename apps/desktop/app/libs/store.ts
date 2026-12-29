@@ -17,7 +17,6 @@ import type {
   IDesktopStoreMap,
   IDesktopStoreNetworkThrottle,
   IDesktopStoreUpdateBundleData,
-  IDesktopStoreUpdateSettings,
 } from '@onekeyhq/shared/types/desktop';
 
 import { assertSafeBundleVersion } from './bundlePaths';
@@ -48,7 +47,6 @@ const runtimeStateStore = new Store<IDesktopStoreMap>({
 
 const storeByKey = {
   [EDesktopStoreKeys.WinBounds]: store,
-  [EDesktopStoreKeys.UpdateSettings]: store,
   [EDesktopStoreKeys.DevTools]: store,
   [EDesktopStoreKeys.Theme]: store,
   [EDesktopStoreKeys.EncryptedData]: store,
@@ -70,24 +68,7 @@ const storeByKey = {
 
 export const getStoreForKey = (key: keyof IDesktopStoreMap) => storeByKey[key];
 
-export type ILocalStore = {
-  getUpdateSettings(): IDesktopStoreUpdateSettings;
-  setUpdateSettings(updateSettings: IDesktopStoreUpdateSettings): void;
-  clear(): void;
-};
-
 export const instance = store;
-
-export const getUpdateSettings = () =>
-  store.get(EDesktopStoreKeys.UpdateSettings, {
-    useTestFeedUrl: false,
-  });
-
-export const setUpdateSettings = (
-  updateSettings: IDesktopStoreUpdateSettings,
-): void => {
-  store.set(EDesktopStoreKeys.UpdateSettings, updateSettings);
-};
 
 export const getDevTools = () => store.get(EDesktopStoreKeys.DevTools, false);
 
@@ -140,10 +121,6 @@ export const getWinBounds = (): Electron.Rectangle => {
 
 export const setWinBounds = (bounds: Electron.Rectangle) => {
   store.set(EDesktopStoreKeys.WinBounds, bounds);
-};
-
-export const clearUpdateSettings = () => {
-  store.delete(EDesktopStoreKeys.UpdateSettings);
 };
 
 // Failures must THROW, never collapse into the absent-value `undefined`:

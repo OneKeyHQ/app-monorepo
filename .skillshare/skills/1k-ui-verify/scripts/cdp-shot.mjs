@@ -96,7 +96,7 @@ async function main() {
     const count = await el.count();
     if (count === 0) {
       console.error(
-        `testID "${args.testid}" not found. Add a testID to the component or check the screen.`,
+        `testID "${args.testid}" not found. Check the active screen and target identifier.`,
       );
       process.exit(2);
     }

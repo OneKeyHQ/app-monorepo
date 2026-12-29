@@ -34,7 +34,7 @@ const FETCH_CONCURRENCY = 10;
 // 5s), causing a 5s+ skeleton on each entry.
 const AGGREGATED_CACHE_MAX_AGE = 5 * 60 * 1000;
 
-function getItemTvlValue(item: IStakeProtocolListItem): number {
+export function getItemTvlValue(item: IStakeProtocolListItem): number {
   return parseFormattedLiquidityValue(
     item.provider.totalFiatValue || item.provider.tvl || item.tvl?.text,
   );
@@ -201,10 +201,10 @@ function getAllProtocolsAggregated({
   return aggregatedCachePromise;
 }
 
-export function useEarnAllProtocols() {
+export function useEarnAllProtocols({ enabled = true } = {}) {
   const { result, isLoading, run } = usePromiseResult(
-    () => getAllProtocolsAggregated(),
-    [],
+    () => (enabled ? getAllProtocolsAggregated() : Promise.resolve([])),
+    [enabled],
     {
       watchLoading: true,
       undefinedResultIfError: true,
@@ -212,13 +212,15 @@ export function useEarnAllProtocols() {
   );
 
   const refresh = useCallback(async () => {
-    await getAllProtocolsAggregated({ forceRefresh: true });
+    if (enabled) await getAllProtocolsAggregated({ forceRefresh: true });
     return run();
-  }, [run]);
+  }, [enabled, run]);
 
   return {
     providers: result ?? [],
     isLoading: isLoading === true && !result,
+    /** The list has answered at least once, with rows or an error */
+    isSettled: isLoading === false || result !== undefined,
     refresh,
   };
 }

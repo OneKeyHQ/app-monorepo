@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  type ReactNode,
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react';
 
 import { isString } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -58,8 +67,12 @@ import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import { useFundingCountdown, usePerpSession } from '../../hooks';
+import { usePerpLatestTrade } from '../../hooks/usePerpLatestTrade';
+import { usePerpMarketForeground } from '../../hooks/usePerpMarketForeground';
 import { useShowPortfolio } from '../../hooks/useShowPortfolio';
 import { useSpotMetaMaps } from '../../hooks/useSpotMetaMaps';
+import { useIsPerpTabInFront } from '../../PerpTabLayout/perpTabLayoutState';
+import { getFundingRateTextColor } from '../../utils/styleUtils';
 import { PerpTokenSelector } from '../TokenSelector/PerpTokenSelector';
 import { FavoriteButton } from '../TokenSelector/PerpTokenSelectorRow';
 
@@ -287,103 +300,115 @@ function useTickerBarIsLoading() {
   );
 }
 
-const TickerBarMarkPriceView = memo(
+const TickerBarLatestPriceView = memo(
   ({
-    formattedMarkPrice,
-    isLoading,
-    tooltipContentId,
+    formattedLatestPrice,
+    color,
   }: {
-    formattedMarkPrice: string;
-    isLoading: boolean;
-    tooltipContentId: ETranslations;
+    formattedLatestPrice: string;
+    color: '$text' | '$green11' | '$red11';
   }) => {
     const intl = useIntl();
     return (
       <DebugRenderTracker
-        name="TickerBarMarkPrice"
+        name="TickerBarLatestPrice"
         position="bottom-left"
         offsetY={10}
       >
-        <SkeletonContainer isLoading={isLoading} width={80} height={28}>
-          <Tooltip
-            placement="top"
-            renderTrigger={
-              <SizableText
-                size="$headingMd"
-                fontWeight="500"
-                cursor="help"
-                lineHeight={20}
-                numberOfLines={1}
-              >
-                {formattedMarkPrice}
-              </SizableText>
-            }
-            renderContent={
-              <SizableText size="$bodySm">
-                {intl.formatMessage({
-                  id: tooltipContentId,
-                })}
-              </SizableText>
-            }
-          />
-        </SkeletonContainer>
+        <Tooltip
+          placement="top"
+          renderTrigger={
+            <SizableText
+              testID="perp-ticker-latest-price"
+              size="$headingMd"
+              fontWeight="500"
+              color={color}
+              cursor="help"
+              lineHeight={20}
+              numberOfLines={1}
+            >
+              {formattedLatestPrice}
+            </SizableText>
+          }
+          renderContent={
+            <SizableText size="$bodySm">
+              {intl.formatMessage({
+                id: ETranslations.perp_token_selector_last_price,
+              })}
+            </SizableText>
+          }
+        />
       </DebugRenderTracker>
     );
   },
 );
-TickerBarMarkPriceView.displayName = 'TickerBarMarkPriceView';
+TickerBarLatestPriceView.displayName = 'TickerBarLatestPriceView';
 
-function TickerBarMarkPrice() {
-  const [activeTradeInstrumentForMode] = useActiveTradeInstrumentAtom();
-  const tradingMode = activeTradeInstrumentForMode.mode;
-  const assetCtx = useTickerBarPerpAssetCtx();
-  const spotCtx = useTickerBarSpotAssetCtx();
-  const isSpot = tradingMode === 'spot';
-  const formattedMarkPrice = formatLocalizedNumberString(
-    (isSpot ? spotCtx?.ctx?.markPrice : assetCtx?.ctx?.markPrice) || '',
-  );
-  const isLoading = useTickerBarIsLoading();
+function TickerBarLatestPrice() {
+  const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
+  const foreground = usePerpMarketForeground();
+  const { trade } = usePerpLatestTrade(activeTradeInstrument.coin, foreground);
+  const formattedLatestPrice = trade
+    ? formatLocalizedNumberString(trade.px)
+    : '--';
+  let color: '$text' | '$green11' | '$red11' = '$text';
+  if (trade) {
+    color = trade.side === 'B' ? '$green11' : '$red11';
+  }
   useEffect(() => {
-    if (!isLoading && formattedMarkPrice) {
-      markPerpsColdStartPerfOnce('ui_ticker_bar_mark_price_ready', {
-        mode: tradingMode,
-        price: formattedMarkPrice,
+    if (trade) {
+      markPerpsColdStartPerfOnce('ui_ticker_bar_last_price_ready', {
+        mode: activeTradeInstrument.mode,
+        price: formattedLatestPrice,
       });
     }
-  }, [formattedMarkPrice, isLoading, tradingMode]);
+  }, [activeTradeInstrument.mode, formattedLatestPrice, trade]);
   return (
-    <TickerBarMarkPriceView
-      formattedMarkPrice={formattedMarkPrice}
-      isLoading={isLoading}
-      tooltipContentId={
-        isSpot
-          ? ETranslations.perp_spot_reference_price__desc
-          : ETranslations.perp_mark_price_tooltip
-      }
+    <TickerBarLatestPriceView
+      formattedLatestPrice={formattedLatestPrice}
+      color={color}
     />
   );
 }
 
 const TickerBarChange24hView = memo(
-  ({ changeDisplay }: { changeDisplay: string }) => (
-    <DebugRenderTracker
-      name="TickerBarChange24h"
-      position="bottom-right"
-      offsetY={10}
-    >
-      <SizableText
-        size="$bodyXs"
-        textTransform="none"
-        fontWeight="600"
-        letterSpacing={0.2}
-        lineHeight={12}
-        color={changeDisplay.trim().startsWith('-') ? '$red11' : '$green11'}
-        numberOfLines={1}
+  ({ changeDisplay }: { changeDisplay: string }) => {
+    const intl = useIntl();
+    return (
+      <DebugRenderTracker
+        name="TickerBarChange24h"
+        position="bottom-right"
+        offsetY={10}
       >
-        {changeDisplay}
-      </SizableText>
-    </DebugRenderTracker>
-  ),
+        <Tooltip
+          placement="top"
+          renderTrigger={
+            <SizableText
+              size="$bodyXs"
+              textTransform="none"
+              fontWeight="600"
+              letterSpacing={0.2}
+              lineHeight={12}
+              color={
+                changeDisplay.trim().startsWith('-') ? '$red11' : '$green11'
+              }
+              numberOfLines={1}
+              cursor="help"
+            >
+              {changeDisplay}
+            </SizableText>
+          }
+          renderContent={
+            <SizableText size="$bodySm">
+              {intl.formatMessage({
+                id: ETranslations.perp_token_selector_24h_change,
+              })}
+            </SizableText>
+          }
+        />
+      </DebugRenderTracker>
+    );
+  },
 );
 TickerBarChange24hView.displayName = 'TickerBarChange24hView';
 
@@ -716,8 +741,31 @@ function TickerBarSpotContract() {
   );
 }
 
-function TickerBarFundingRateCountdown() {
-  const countdown = useFundingCountdown();
+const FundingCountdownContext = createContext('00:00');
+
+// Share one tick across the trigger and tooltip without re-rendering the rate table.
+function FundingCountdownProvider({
+  children,
+  isLoading,
+}: {
+  children: ReactNode;
+  isLoading: boolean;
+}) {
+  const isTabInFront = useIsPerpTabInFront();
+  const countdown = useFundingCountdown(undefined, {
+    enabled: isTabInFront && !isLoading,
+  });
+  return (
+    <FundingCountdownContext.Provider value={countdown}>
+      {children}
+    </FundingCountdownContext.Provider>
+  );
+}
+
+function TickerBarFundingRateCountdown({ inTooltip }: { inTooltip?: boolean }) {
+  const countdown = useContext(FundingCountdownContext);
+  if (inTooltip) return `(${countdown})`;
+
   return (
     <DebugRenderTracker
       name="TickerBarFundingRateCountdown"
@@ -740,7 +788,6 @@ const TickerBarFundingRateView = memo(
     weeklyFundingRate,
     monthlyFundingRate,
     annualizedFundingRate,
-    countdown,
     isLoading,
   }: {
     fundingRate: number;
@@ -750,10 +797,10 @@ const TickerBarFundingRateView = memo(
     weeklyFundingRate: string;
     monthlyFundingRate: string;
     annualizedFundingRate: string;
-    countdown: string;
     isLoading: boolean;
   }) => {
     const intl = useIntl();
+    const fundingColor = getFundingRateTextColor(fundingRate);
     const { showPortfolio: showFundingAnalysis } = useShowPortfolio({
       initialChartType: 'funding',
     });
@@ -786,7 +833,7 @@ const TickerBarFundingRateView = memo(
                   <XStack alignItems="baseline" gap="$2">
                     <DashText
                       {...TICKER_BAR_STAT_VALUE_TEXT_PROPS}
-                      color={fundingRate >= 0 ? '$green11' : '$red11'}
+                      color={fundingColor}
                       dashThickness={0.5}
                       dashSpacing={0}
                       cursor="help"
@@ -826,13 +873,10 @@ const TickerBarFundingRateView = memo(
                               })}
                             </SizableText>
                             <SizableText size="$bodySm" color="$textSubdued">
-                              ({countdown})
+                              <TickerBarFundingRateCountdown inTooltip />
                             </SizableText>
                           </XStack>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {hourlyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -845,10 +889,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_daily,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {dailyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -861,10 +902,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_weekly,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {weeklyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -877,10 +915,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_monthly,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {monthlyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -893,10 +928,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_annually,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {annualizedFundingRate}%
                           </SizableText>
                         </XStack>
@@ -1007,21 +1039,21 @@ function TickerBarFundingRate() {
   const weeklyFundingRate = (fundingRate * 100 * 24 * 7).toFixed(4);
   const monthlyFundingRate = (fundingRate * 100 * 24 * 30).toFixed(4);
   const annualizedFundingRate = (fundingRate * 100 * 24 * 365).toFixed(4);
-  const countdown = useFundingCountdown();
   const isLoading = useTickerBarIsLoading();
 
   return (
-    <TickerBarFundingRateView
-      fundingRate={fundingRate}
-      fundingRatePercent={fundingRatePercent}
-      hourlyFundingRate={hourlyFundingRate}
-      dailyFundingRate={dailyFundingRate}
-      weeklyFundingRate={weeklyFundingRate}
-      monthlyFundingRate={monthlyFundingRate}
-      annualizedFundingRate={annualizedFundingRate}
-      countdown={countdown}
-      isLoading={isLoading}
-    />
+    <FundingCountdownProvider isLoading={isLoading}>
+      <TickerBarFundingRateView
+        fundingRate={fundingRate}
+        fundingRatePercent={fundingRatePercent}
+        hourlyFundingRate={hourlyFundingRate}
+        dailyFundingRate={dailyFundingRate}
+        weeklyFundingRate={weeklyFundingRate}
+        monthlyFundingRate={monthlyFundingRate}
+        annualizedFundingRate={annualizedFundingRate}
+        isLoading={isLoading}
+      />
+    </FundingCountdownProvider>
   );
 }
 
@@ -1082,11 +1114,11 @@ function PerpTickerBarDesktop() {
 
         <YStack
           alignItems="flex-start"
-          width={priceSectionWidth}
+          minWidth={priceSectionWidth}
           flexShrink={0}
           cursor="default"
         >
-          <TickerBarMarkPrice />
+          <TickerBarLatestPrice />
           <TickerBarChange24h />
         </YStack>
       </XStack>

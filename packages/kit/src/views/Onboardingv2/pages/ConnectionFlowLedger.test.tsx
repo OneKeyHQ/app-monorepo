@@ -11,6 +11,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { DeviceScannerUtils } from '@onekeyhq/shared/src/utils/DeviceScannerUtils';
 import { EConnectDeviceChannel } from '@onekeyhq/shared/types/connectDevice';
@@ -20,6 +21,8 @@ import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import { OnboardingTestIDs } from '../testIDs';
 
 import LedgerConnectionFlow from './ConnectionFlowLedger';
+import TrezorConnectionFlow from './ConnectionFlowTrezor';
+import { TREZOR_SCAN_MAX_TRY_COUNT } from './ConnectionFlowTrezorUtils';
 
 import type { SearchDevice } from '@onekeyfe/hd-core';
 
@@ -53,9 +56,18 @@ jest.mock('@onekeyhq/shared/src/utils/deviceUtils', () => ({
   __esModule: true,
   default: { getDeviceScanner: () => mockScanner },
 }));
+const mockGetDesktopBluetoothAvailability = jest.fn<
+  Promise<string | null>,
+  []
+>();
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: {},
+  default: {
+    serviceSetting: {
+      getDesktopBluetoothAvailability: () =>
+        mockGetDesktopBluetoothAvailability(),
+    },
+  },
 }));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -74,6 +86,7 @@ jest.mock('@onekeyhq/shared/src/utils/avatarUtils', () => ({
   getThirdPartyDeviceAvatarImage: () => 'ledger',
 }));
 jest.mock('../utils', () => ({
+  getForceTransportType: jest.fn(),
   getThirdPartySearchTarget: (candidate?: {
     raw?: { searchTarget?: IThirdPartyHardwareSearchTarget };
   }) => candidate?.raw?.searchTarget,
@@ -129,6 +142,28 @@ jest.mock('@onekeyhq/components', () => {
         ),
       ),
     EVideoResizeMode: { COVER: 'cover' },
+    Empty: ({
+      title,
+      description,
+      buttonProps,
+    }: {
+      title?: string;
+      description?: string;
+      buttonProps?: { children?: ReactNode; onPress?: () => void };
+    }) =>
+      React.createElement(
+        'div',
+        { 'data-testid': 'desktop-ble-unavailable-empty' },
+        React.createElement('div', null, title),
+        React.createElement('div', null, description),
+        buttonProps
+          ? React.createElement(
+              'button',
+              { onClick: buttonProps.onPress },
+              buttonProps.children,
+            )
+          : null,
+      ),
     HeightTransition: Container,
     LottieView: () => null,
     Video: () => null,
@@ -177,18 +212,22 @@ jest.mock('../../../components/ListItem', () => {
   };
 });
 
-function device(connectionType: 'usb' | 'ble'): SearchDevice {
+function device(
+  connectionType: 'usb' | 'ble',
+  vendor = EHardwareVendor.ledger,
+): SearchDevice {
   return {
-    name: `Ledger ${connectionType}`,
+    name: `${vendor === EHardwareVendor.ledger ? 'Ledger' : 'Trezor'} ${connectionType}`,
     connectId: `test-${connectionType}`,
     deviceId: null,
     uuid: '',
     deviceType: 'unknown',
     commType: 'bridge',
     raw: {
+      connectionType,
       searchTarget: {
         searchTargetId: `test-${connectionType}`,
-        vendor: EHardwareVendor.ledger,
+        vendor,
         kind: 'physical',
         connectionType,
       },
@@ -196,7 +235,7 @@ function device(connectionType: 'usb' | 'ble'): SearchDevice {
   } as SearchDevice;
 }
 
-describe('Ledger onboarding transport tabs', () => {
+describe('Hardware onboarding transport tabs', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFocused = true;
@@ -206,8 +245,63 @@ describe('Ledger onboarding transport tabs', () => {
       isSupportDesktopBle: true,
     });
     mockScanner.stopScanAndWait.mockResolvedValue(undefined);
+    mockGetDesktopBluetoothAvailability.mockResolvedValue(null);
   });
   afterEach(cleanup);
+
+  it.each(['ble', 'usb'] as const)(
+    'keeps Trezor %s results and allows one new scan after the last poll',
+    async (transport) => {
+      render(<TrezorConnectionFlow />);
+      fireEvent.click(
+        transport === 'ble'
+          ? screen.getByText(ETranslations.global_bluetooth)
+          : screen.getByTestId('trezor-start-connection'),
+      );
+      await waitFor(() =>
+        expect(mockScanner.startDeviceScan).toHaveBeenCalledTimes(1),
+      );
+      const [poll] = mockScanner.startDeviceScan.mock.calls[0];
+      const target = device(transport, EHardwareVendor.trezor);
+      act(() => {
+        for (let i = 0; i < TREZOR_SCAN_MAX_TRY_COUNT; i += 1) {
+          poll({ success: true, payload: [target] });
+        }
+      });
+      expect(screen.getByText(`Trezor ${transport}`)).toBeTruthy();
+      expect(
+        screen.queryByText(
+          transport === 'ble'
+            ? ETranslations.trezor_ble_binding_searching__desc
+            : `${ETranslations.onboarding_bluetooth_connect_help_text}...`,
+        ),
+      ).toBeNull();
+      fireEvent.click(screen.getByTestId('trezor-start-connection'));
+      await waitFor(() =>
+        expect(mockScanner.startDeviceScan).toHaveBeenCalledTimes(2),
+      );
+      expect(screen.queryByText(`Trezor ${transport}`)).toBeNull();
+    },
+  );
+
+  it.each(['bluetoothDisabledInApp', 'bluetoothTurnedOff', 'permissionDenied'])(
+    'blocks BLE discovery and shows a prompt for %s',
+    async (reason) => {
+      mockGetDesktopBluetoothAvailability.mockResolvedValue(reason);
+      render(<LedgerConnectionFlow />);
+
+      fireEvent.click(
+        screen.getByTestId(OnboardingTestIDs.connectionFlowLedgerBleTab),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('desktop-ble-unavailable-empty'),
+        ).toBeTruthy(),
+      );
+      expect(mockScanner.startDeviceScan).not.toHaveBeenCalled();
+    },
+  );
 
   it('uses USB by default and starts BLE discovery without HID permission on the BLE tab', async () => {
     render(<LedgerConnectionFlow />);
@@ -313,6 +407,9 @@ describe('Ledger onboarding transport tabs', () => {
     const view = render(<LedgerConnectionFlow />);
     fireEvent.click(
       screen.getByTestId(OnboardingTestIDs.connectionFlowLedgerBleTab),
+    );
+    await waitFor(() =>
+      expect(mockScanner.stopScanAndWait).toHaveBeenCalledTimes(1),
     );
     mockFocused = false;
     view.rerender(<LedgerConnectionFlow />);

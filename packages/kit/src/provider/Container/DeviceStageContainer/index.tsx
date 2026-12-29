@@ -18,8 +18,12 @@ import type { IDeviceStageWaitEnd } from '@onekeyhq/components/src/composite/Dev
 import type { IHardwareDeviceType } from '@onekeyhq/components/src/content/HardwareDevice';
 import { useBackHandler } from '@onekeyhq/components/src/hooks';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  getDevSettingsNewConfirmLayout,
   useDevSettingsPersistAtom,
   useDeviceStageAtom,
   useSettingsPersistAtom,
@@ -118,12 +122,34 @@ function DeviceStageContainerCmp() {
   const step: IDeviceStageStep = (stage?.step as IDeviceStageStep) ?? 'off';
   const deviceProgress = stage?.payload?.deviceProgress;
   // File writes carry byte counts; address scans only report a percentage.
-  const transferProgress =
+  let transferProgress =
     !stage?.vendor &&
     typeof deviceProgress?.totalBytes === 'number' &&
     deviceProgress.totalBytes > 0
       ? deviceProgress.progress
       : undefined;
+  // BLE retries restart the file at zero. Keep the bar still until they catch up.
+  const burstId =
+    platformEnv.isNative && stage?.deviceType === 'pro2'
+      ? stage.burstId
+      : undefined;
+  const lastTransfer = useRef({ burstId, progress: 0 });
+  if (
+    burstId !== undefined &&
+    lastTransfer.current.burstId === burstId &&
+    deviceProgress?.retryCount &&
+    transferProgress !== undefined
+  ) {
+    transferProgress = Math.max(
+      transferProgress,
+      lastTransfer.current.progress,
+    );
+  }
+  useLayoutEffect(() => {
+    if (burstId !== undefined && transferProgress !== undefined) {
+      lastTransfer.current = { burstId, progress: transferProgress };
+    }
+  }, [burstId, transferProgress]);
   const isPro2NeoPassphraseCreation =
     stage?.passphraseMode === 'create' &&
     isProtocolV2ProductType(stage?.deviceType);
@@ -469,11 +495,12 @@ function DeviceStageContainerCmp() {
     void serviceHardwareUI.deviceStageNoteInputSubmitted();
   }, [sendVendorUiResponse, serviceHardwareUI]);
 
-  // Support now opens inside the app on every platform, below the hardware
-  // overlay. External troubleshooting articles only need this exit on native.
+  // Support opens inside the app: as a page it is below the hardware overlay,
+  // as a panel it is beside it and the stage stays. External troubleshooting
+  // articles only need this exit on native.
   const leaveStageForHelpPage = useCallback(
     (via: 'troubleshoot' | 'support') => {
-      if (via === 'support' || platformEnv.isNative) {
+      if (via === 'support' ? !opensSupportInPanel() : platformEnv.isNative) {
         handleExit(via);
       }
     },
@@ -562,10 +589,10 @@ function DeviceStageContainerCmp() {
     },
     [],
   );
-  // Support opens underneath the stage on every platform, so the card
-  // leaves with it. The check's owner opens Support first — the event is
-  // delivered synchronously — and then reads the exit as any other
-  // dismissal: the run ends with no verdict.
+  // The card leaves when Support opens underneath the stage. The check's
+  // owner opens Support first — the event is delivered synchronously — and
+  // then reads the exit as any other dismissal: the run ends with no
+  // verdict. Beside the support panel the card stays and the run waits.
   const handleAuthSupport = useCallback(() => {
     emitAuthAction('support');
     leaveStageForHelpPage('support');
@@ -638,6 +665,12 @@ function DeviceStageContainerCmp() {
       confirmDescription={stage?.confirmDescription}
       confirmDescriptionDanger={stage?.confirmDescriptionDanger}
       confirmCount={stage?.confirmCount}
+      // The countdown comes with the new confirm page; today's prompt shows the device's name.
+      confirmExpiresAt={
+        getDevSettingsNewConfirmLayout(devSettings)
+          ? stage?.confirmExpiresAt
+          : undefined
+      }
       qrValueUr={stage?.qrValueUr}
       qrNoticeI18n={stage?.qrNoticeI18n}
       qrSessionId={stage?.qrSessionId}

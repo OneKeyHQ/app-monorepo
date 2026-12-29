@@ -54,11 +54,13 @@ const EMBEDDED_CHECKOUT_STYLES = `
     .onekey-prime-embedded-checkout .rcb-ui-main { width: auto; flex: 3 1 0; }
   }
   @media (max-width: 767px) {
-    [data-testid="prime-embedded-checkout-dialog"] { border-radius: 0; }
+    /* OverlayView caps web sheets at 92vh with overflow:hidden; keeping the
+       container within 92dvh prevents clipping the footer browser-payment button
+       in narrow windows such as extension popup and side panel. */
     .onekey-prime-checkout-container {
-      width: 100%; height: 100dvh; max-height: 100dvh;
-      padding: max(16px, env(safe-area-inset-top)) 16px
-        max(16px, env(safe-area-inset-bottom));
+      width: 100%; height: 92vh; height: 92dvh;
+      max-height: 92vh; max-height: 92dvh;
+      padding: 16px 16px max(16px, env(safe-area-inset-bottom));
     }
     .onekey-prime-embedded-checkout { flex: 1 1 0; max-height: none; }
   }

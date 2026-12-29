@@ -6,7 +6,9 @@ const zlib = require('zlib');
 
 const buildDir = path.resolve(__dirname, '../web-build');
 // The self-contained Worker contains both modules; count shared assets once.
-const maxRuntimeGzipBytes = 7.1 * 1000 * 1000;
+// Raised from 7.1 MB for @onekeyfe/zcash-{runtime,keys}@0.1.2 (NU8/V7 + zcash_client_sqlite 0.24.0),
+// which measured 7,624,509 unique gzip bytes in Linux CI (run 50076234390); 8.0 MB leaves ~4.9% headroom.
+const maxRuntimeGzipBytes = 8.0 * 1000 * 1000;
 const keysMarkers = ['onekey_zcash_keys', 'UnifiedSpendingKey'];
 const walletMarkers = ['__onekeyZcashSdkStateV2', 'onekey_zcash_runtime'];
 

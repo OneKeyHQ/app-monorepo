@@ -2,6 +2,7 @@
 import { type PropsWithChildren, useEffect, useRef, useState } from 'react';
 
 import { Splash } from '@onekeyhq/components';
+import { Machine as StartupPolicy } from '@onekeyhq/shared/src/appUpdate/formal/generated/StartupPolicySync';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -12,6 +13,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { hasPendingInstallTask } from '@onekeyhq/shared/src/utils/pendingTaskUtils';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import {
+  ColdStartContext,
+  useNativeColdStart,
+} from '../routes/config/coldStartOnboardingState';
 
 const SPLASH_SAFETY_TIMEOUT = 5000;
 const jsEntryStart: number =
@@ -173,23 +178,24 @@ const useCanDismissSplashForOtherPlatforms =
  * │ Safety: 5s timeout guarantees splash dismissal if any path stalls. │
  * └─────────────────────────────────────────────────────────────────────┘
  */
+async function processPendingInstallTask() {
+  try {
+    logSplashProvider('processPendingInstallTask start');
+    await backgroundApiProxy.serviceAppUpdate.dispatch({ type: 'Startup' });
+    logSplashProvider('processPendingInstallTask resolved');
+  } catch (error) {
+    logSplashProvider(
+      `processPendingInstallTask failed: ${(error as Error)?.message ?? 'unknown'}`,
+    );
+  }
+}
+
 export const useCanDismissSplash =
   platformEnv.isDesktop || platformEnv.isNative
     ? () => {
         const hasCachedStates = hasBalanceCacheInSnapshot();
-
         const [canDismissSplash, setCanDismissSplash] = useState(false);
         const hasLaunchCallbackStartedRef = useRef(false);
-
-        // EXPERIMENT short-circuit: synchronous dismiss on mount. No setTimeout —
-        // the main-thread-busy window around React mount starves setTimeout(50)
-        // to 100-350ms, defeating the "50ms" intent. A sync setState dispatches
-        // in React's scheduler directly and avoids the starvation tax.
-        useEffect(() => {
-          if (!EXPERIMENT_DISMISS_SPLASH_ON_MOUNT) return;
-          logSplashProvider('experiment: immediate dismiss on mount');
-          setCanDismissSplash(true);
-        }, []);
 
         // Unconditional safety timer: mounts once and guarantees dismissal
         // regardless of which path (cached/pending/none) is taken, or whether
@@ -230,6 +236,7 @@ export const useCanDismissSplash =
           };
 
           // ── Determine dismiss strategy ──
+          // The default experiment dismisses synchronously. When disabled:
           // 1. Balance cache → wait HomePageReady (instant with hydration)
           // 2. Pending OTA task → wait for background RPC to finish
           // 3. Neither → dismiss immediately, no need to wait
@@ -238,46 +245,30 @@ export const useCanDismissSplash =
             `hasCachedStates=${hasCachedStates}, hasPendingTask=${hasPendingTask}`,
           );
 
-          if (hasCachedStates) {
-            // SSR hydration path: cached balance renders instantly,
-            // HomePageReady fires on first render frame.
-            if ((globalThis as any).__onekeyBalanceDisplayed) {
-              logSplashProvider(
-                'HomePageReady already fired before listener attached, dismiss immediately',
-              );
-              dismiss();
-            } else {
-              appEventBus.on(
-                EAppEventBusNames.HomePageReady,
-                handleHomePageReady,
-              );
-            }
-          } else if (hasPendingTask) {
-            // OTA install pending: must wait for background to apply it.
-            appEventBus.on(
-              EAppEventBusNames.PendingInstallTaskProcessFinished,
-              handlePendingInstallTaskFinished,
-            );
-          } else {
-            // No cache, no pending task: dismiss immediately.
-            logSplashProvider(
-              'no cache and no pending task, dismiss immediately',
-            );
-            dismiss();
-          }
+          StartupPolicy.flow(
+            'Splash',
+            {
+              immediate: EXPERIMENT_DISMISS_SPLASH_ON_MOUNT,
+              cached: !!hasCachedStates,
+              displayed: Boolean((globalThis as any).__onekeyBalanceDisplayed),
+              pending: hasPendingTask,
+            },
+            {
+              Dismiss: dismiss,
+              WaitHome: () =>
+                appEventBus.on(
+                  EAppEventBusNames.HomePageReady,
+                  handleHomePageReady,
+                ),
+              WaitTask: () =>
+                appEventBus.on(
+                  EAppEventBusNames.PendingInstallTaskProcessFinished,
+                  handlePendingInstallTaskFinished,
+                ),
+            },
+          );
 
-          // Fire-and-forget: run pending task in background without blocking splash.
-          void (async () => {
-            try {
-              logSplashProvider('processPendingInstallTask start');
-              await backgroundApiProxy.servicePendingInstallTask.processPendingInstallTask();
-              logSplashProvider('processPendingInstallTask resolved');
-            } catch (error) {
-              logSplashProvider(
-                `processPendingInstallTask failed: ${(error as Error)?.message ?? 'unknown'}`,
-              );
-            }
-          })();
+          void processPendingInstallTask();
 
           return () => {
             logSplashProvider('effect cleanup');
@@ -300,7 +291,31 @@ export const useCanDismissSplash =
       }
     : useCanDismissSplashForOtherPlatforms;
 
-export function SplashProvider({ children }: PropsWithChildren<unknown>) {
+type ISplashProviderProps = PropsWithChildren<{
+  hasLaunchNotification?: boolean;
+}>;
+
+function NativeStartupSplash({
+  children,
+  hasLaunchNotification = false,
+}: ISplashProviderProps) {
+  useEffect(() => {
+    void processPendingInstallTask();
+  }, []);
+  const coldStart = useNativeColdStart(hasLaunchNotification);
+  const { state } = coldStart;
+  // Only GetStarted gates splash dismissal on page readiness. For other
+  // entries, choosing the startup flow is enough to dismiss the splash.
+  return (
+    <ColdStartContext.Provider value={coldStart}>
+      <Splash canDismissSplash={state.phase === 'ready'}>
+        {state.phase === 'resolving' ? null : children}
+      </Splash>
+    </ColdStartContext.Provider>
+  );
+}
+
+function DefaultSplashProvider({ children }: ISplashProviderProps) {
   const canDismissSplash = useCanDismissSplash();
   logSplashProvider(`render canDismissSplash=${canDismissSplash}`);
 
@@ -320,4 +335,12 @@ export function SplashProvider({ children }: PropsWithChildren<unknown>) {
   }
 
   return <Splash canDismissSplash={canDismissSplash}>{children}</Splash>;
+}
+
+export function SplashProvider(props: ISplashProviderProps) {
+  return platformEnv.isNative ? (
+    <NativeStartupSplash {...props} />
+  ) : (
+    <DefaultSplashProvider {...props} />
+  );
 }

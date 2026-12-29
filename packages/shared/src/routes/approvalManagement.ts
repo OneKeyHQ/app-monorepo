@@ -1,6 +1,13 @@
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
-import type { IContractApproval } from '@onekeyhq/shared/types/approval';
+import type {
+  IContractApproval,
+  IEip7702Delegation,
+} from '@onekeyhq/shared/types/approval';
 
+import type {
+  EModalSignatureConfirmRoutes,
+  IModalSignatureConfirmParamList,
+} from './signatureConfirm';
 import type { IAddressInfo } from '../../types/address';
 import type { IToken } from '../../types/token';
 
@@ -13,6 +20,7 @@ export enum EModalApprovalManagementRoutes {
 }
 
 export type IModalApprovalManagementParamList = {
+  [EModalApprovalManagementRoutes.TxConfirm]: IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm];
   [EModalApprovalManagementRoutes.ApprovalDetails]: {
     approval: IContractApproval;
     isSelectMode?: boolean;
@@ -33,6 +41,7 @@ export type IModalApprovalManagementParamList = {
     networkId: string;
     indexedAccountId?: string;
     approvals: IContractApproval[];
+    delegations?: IEip7702Delegation[];
     contractMap: Record<string, IAddressInfo>;
     tokenMap: Record<
       string,

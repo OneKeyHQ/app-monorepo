@@ -10,6 +10,7 @@ import {
 import { decryptAsync } from '@onekeyhq/core/src/secret/encryptors/aes256';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { cloudBackupPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   backgroundClass,
   backgroundMethod,
@@ -258,6 +259,7 @@ class ServiceCloudBackup extends ServiceBase {
             password,
             data: Buffer.from(JSON.stringify(privateBackupData), 'utf8'),
             sharedScene: EAppCryptoSharedEncryptScene.cloudBackupV1PrivateData,
+            ...getPbkdf2KdfParamsForNonDbTx(),
           })
         ).toString('base64')
       : '';
@@ -505,6 +507,7 @@ class ServiceCloudBackup extends ServiceBase {
             },
             password: remotePassword,
             sharedScene: EAppCryptoSharedEncryptScene.cloudBackupV1Credential,
+            ...getPbkdf2KdfParamsForNonDbTx(),
           });
         } catch {
           //
@@ -653,6 +656,7 @@ class ServiceCloudBackup extends ServiceBase {
           await decryptAsync({
             password: remotePassword,
             data: Buffer.from(privateString, 'base64'),
+            ...getPbkdf2KdfParamsForNonDbTx(),
           })
         ).toString('utf8'),
       );
@@ -696,6 +700,7 @@ class ServiceCloudBackup extends ServiceBase {
         const rsEncoded = await encryptRevealableSeed({
           rs: rsDecoded,
           password: localPassword,
+          ...getPbkdf2KdfParamsForNonDbTx(),
         });
 
         const mnemonicFromRs = revealEntropyToMnemonic(
@@ -752,13 +757,16 @@ class ServiceCloudBackup extends ServiceBase {
         if (version !== IMPORTED_ACCOUNT_BACKUP_VERSION) {
           return;
         }
+        const kdfParams = getPbkdf2KdfParamsForNonDbTx();
         const decryptedCredential = await decryptImportedCredential({
           credential: privateData.credentials[account.id],
           password: remotePassword,
+          ...kdfParams,
         });
         const importedCredential = await encryptImportedCredential({
           credential: decryptedCredential,
           password: localPassword,
+          ...kdfParams,
         });
 
         await serviceAccount.restoreAccountsToWallet({

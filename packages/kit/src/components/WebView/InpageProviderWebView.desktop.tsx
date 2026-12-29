@@ -13,6 +13,7 @@ import { useWebViewBridge } from '@onekeyfe/onekey-cross-webview';
 import { Progress, Spinner, Stack } from '@onekeyhq/components';
 
 import { DesktopWebView } from './DesktopWebView';
+import InpageProviderIframe from './InpageProviderIframe';
 
 import type { IInpageProviderWebViewProps } from './types';
 import type { IWebViewWrapperRef } from '@onekeyfe/onekey-cross-webview';
@@ -168,4 +169,15 @@ const InpageProviderWebView: FC<IInpageProviderWebViewProps> = forwardRef(
 );
 InpageProviderWebView.displayName = 'InpageProviderWebView';
 
-export default InpageProviderWebView;
+// A window that takes no `<webview>` shows the page in a plain frame.
+const InpageProviderDesktopView: FC<IInpageProviderWebViewProps> = forwardRef(
+  ({ webFrame, ...props }: IInpageProviderWebViewProps, ref: any) =>
+    webFrame ? (
+      <InpageProviderIframe ref={ref} {...props} />
+    ) : (
+      <InpageProviderWebView ref={ref} {...props} />
+    ),
+);
+InpageProviderDesktopView.displayName = 'InpageProviderDesktopView';
+
+export default InpageProviderDesktopView;

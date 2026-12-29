@@ -25,6 +25,7 @@ const Stack = createStackNavigator();
 function BasicTabSubStackNavigator({ config }: ITabSubStackNavigatorProps) {
   const theme = useTheme();
   const intl = useIntl();
+  const { md } = useMedia();
 
   if (!config || config.length === 0) {
     return null;
@@ -34,31 +35,40 @@ function BasicTabSubStackNavigator({ config }: ITabSubStackNavigatorProps) {
     <Stack.Navigator>
       {config
         .filter(({ disable }) => !disable)
-        .map(({ name, component, translationId, headerShown = true }) => {
-          // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop
-          const screenOptions = ({ navigation }: { navigation: any }) => ({
-            freezeOnBlur: true,
-            title: translationId
-              ? intl.formatMessage({
-                  id: translationId,
-                })
-              : '',
-            ...makeTabScreenOptions({
-              navigation,
-              bgColor: theme.bgApp.val,
-              titleColor: theme.text.val,
-            }),
-            headerShown,
-          });
-          return (
-            <Stack.Screen
-              key={name}
-              name={name}
-              component={component}
-              options={screenOptions}
-            />
-          );
-        })}
+        .map(
+          ({
+            name,
+            component,
+            translationId,
+            headerShown = true,
+            inPageHeaderOnSmallScreen,
+          }) => {
+            // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop
+            const screenOptions = ({ navigation }: { navigation: any }) => ({
+              freezeOnBlur: true,
+              title: translationId
+                ? intl.formatMessage({
+                    id: translationId,
+                  })
+                : '',
+              ...makeTabScreenOptions({
+                navigation,
+                bgColor: theme.bgApp.val,
+                titleColor: theme.text.val,
+              }),
+              headerShown:
+                inPageHeaderOnSmallScreen && md ? false : headerShown,
+            });
+            return (
+              <Stack.Screen
+                key={name}
+                name={name}
+                component={component}
+                options={screenOptions}
+              />
+            );
+          },
+        )}
     </Stack.Navigator>
   );
 }
@@ -89,6 +99,7 @@ export function TabStackNavigator<RouteName extends string>({
   extraConfig,
   showTabBar = true,
   bottomMenu,
+  deviceTabBadge,
   webPageTabBar,
 }: ITabNavigatorProps<RouteName>) {
   const intl = useIntl();
@@ -110,10 +121,11 @@ export function TabStackNavigator<RouteName extends string>({
         {...props}
         extraConfig={extraConfig}
         bottomMenu={bottomMenu}
+        deviceTabBadge={deviceTabBadge}
         webPageTabBar={webPageTabBar}
       />
     ),
-    [webPageTabBar, bottomMenu, extraConfig],
+    [webPageTabBar, bottomMenu, deviceTabBadge, extraConfig],
   );
 
   const tabComponents = useMemo(

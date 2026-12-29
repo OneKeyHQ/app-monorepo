@@ -36,6 +36,12 @@ export type IBasicPageProps = PropsWithChildren<
      */
     scrollEnabled?: boolean;
     scrollProps?: Omit<IScrollViewProps, 'children'>;
+    /** @platform native
+     * @description Whether the scroll view moves a focused field above the keyboard and leaves room for it. Turn it
+     * off when the page's own container already rises above the keyboard (an iOS form sheet).
+     * @default true
+     */
+    scrollFollowsKeyboard?: boolean;
     /** @platform cross-platform
      * @description Test ID for end-to-end testing.
      */
@@ -60,6 +66,12 @@ export type IPageFooterProps = PropsWithChildren<
      * @default container
      */
     safeAreaBottomMode?: IPageFooterSafeAreaBottomMode;
+    /** @platform native
+     * @description The system keyboard covers the footer, which stays at the page's bottom, instead of pushing it up.
+     * The page still ends at the keyboard's top, so all of its content can be scrolled into view.
+     * @default false
+     */
+    coveredByKeyboard?: boolean;
   }
 >;
 

@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useUniversalBorrowSetEMode } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowHooks';
+import { showEarnErrorToast } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnErrorToast';
 import { buildBorrowTag } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -96,12 +97,10 @@ export function useEModeSwitch({
       } catch (error) {
         if (mountedRef.current && checkSeqRef.current === seq) {
           setCheck(null);
-          Toast.error({
-            title:
-              error instanceof Error && error.message
-                ? error.message
-                : intl.formatMessage({ id: ETranslations.global_failed }),
-          });
+          showEarnErrorToast(
+            error,
+            intl.formatMessage({ id: ETranslations.global_failed }),
+          );
         }
         return null;
       } finally {

@@ -1,0 +1,1 @@
+{"name":"ltc_multi","about":"T2.10 BatchPsbt · two recipients and change","request":{"path":"parse-transaction","networkId":"ltc--0","accountAddress":"MDemoAccount111111111111111111111"},"reply":{"code":0,"message":"Success","data":{}}}

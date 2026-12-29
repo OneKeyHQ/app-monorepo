@@ -255,6 +255,80 @@ describe('useRiskDetection', () => {
   });
 });
 
+describe('what the page says about the site', () => {
+  const DETAIL = { title: '', content: 'Do your own research.' };
+  const unknownSite = {
+    level: EHostSecurityLevel.Unknown,
+    detail: DETAIL,
+  } as IHostSecurity;
+
+  function read(
+    info: IHostSecurity,
+    params?: Partial<Parameters<typeof useRiskDetection>[0]>,
+  ) {
+    mockUsePromiseResult.mockImplementation(() => ({
+      result: { origin: 'https://app.example', info },
+    }));
+    return renderHook(() =>
+      useRiskDetection({ origin: 'https://app.example', ...params }),
+    ).result.current;
+  }
+
+  it('is the server’s own sentence', () => {
+    expect(read(unknownSite).riskDetail).toBe(DETAIL.content);
+  });
+
+  it('is nothing where WalletConnect overrules the level it was said for', () => {
+    expect(
+      read(
+        { level: EHostSecurityLevel.Security, detail: DETAIL } as IHostSecurity,
+        { isWalletConnectRequest: true },
+      ).riskDetail,
+    ).toBeUndefined();
+    expect(
+      read(unknownSite, {
+        walletConnectVerifyContext: {
+          verified: { validation: 'INVALID', isScam: false },
+        } as Parameters<
+          typeof useRiskDetection
+        >[0]['walletConnectVerifyContext'],
+      }).riskDetail,
+    ).toBeUndefined();
+  });
+});
+
+describe('a site check that fails', () => {
+  beforeEach(() => {
+    mockUsePromiseResult.mockImplementation(
+      jest.requireActual<
+        typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
+      >('../../../hooks/usePromiseResult').usePromiseResult,
+    );
+  });
+
+  it.each([true, undefined])(
+    'is told apart from a site the server doesn’t know (%s)',
+    async (isCheckFailed) => {
+      jest
+        .mocked(backgroundApiProxy.serviceDiscovery)
+        .checkUrlSecurity.mockResolvedValue({
+          level: EHostSecurityLevel.Unknown,
+          isCheckFailed,
+        } as IHostSecurity);
+      const { result } = renderHook(() =>
+        useRiskDetection({ origin: 'https://app.example' }),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(result.current.urlSecurityInfo?.level).toBe(
+        EHostSecurityLevel.Unknown,
+      );
+      expect(result.current.isRiskCheckFailed).toBe(Boolean(isCheckFailed));
+    },
+  );
+});
+
 describe('site security lookup deadline', () => {
   beforeEach(() => {
     jest.useFakeTimers();

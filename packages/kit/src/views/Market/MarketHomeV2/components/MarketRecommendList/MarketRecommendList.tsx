@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { IYStackProps } from '@onekeyhq/components';
-import { Button, XStack, YStack } from '@onekeyhq/components';
+import { Button, XStack, YStack, isNativeTablet } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EWatchlistFrom } from '@onekeyhq/shared/src/logger/scopes/dex';
@@ -12,7 +12,10 @@ import type { IMarketBasicConfigToken } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { getRecommendTokenNetworkId } from '../../../utils/getRecommendTokenNetworkId';
-import { mapRecommendTokensToWatchlistItems } from '../../../utils/mapRecommendTokensToWatchlistItems';
+import {
+  mapRecommendTokensToWatchlistItems,
+  toRecommendWatchlistItem,
+} from '../../../utils/mapRecommendTokensToWatchlistItems';
 import { orderSelectedRecommendTokens } from '../../../utils/orderSelectedRecommendTokens';
 import { getMarketRecommendContainerPaddingTop } from '../../layouts/mobileLayoutUtils';
 
@@ -20,6 +23,21 @@ import { RecommendItem } from './RecommendItem';
 
 function getTokenKey(token: { chainId: string; contractAddress: string }) {
   return `${token.chainId}:${token.contractAddress}`;
+}
+
+const CONTENT_MAX_WIDTH = { maxWidth: 480 } as const;
+
+function getRecommendTokenIdentitySignature(token: IMarketBasicConfigToken) {
+  const item = toRecommendWatchlistItem(token);
+  return JSON.stringify([
+    token.chainId,
+    token.contractAddress,
+    item.stockId ?? '',
+    item.assetId ?? '',
+    item.chainId,
+    item.contractAddress,
+    item.isNative ?? null,
+  ]);
 }
 
 interface IMarketRecommendListProps {
@@ -65,6 +83,12 @@ export function MarketRecommendList({
     () => uniqueTokens.slice(0, maxSize),
     [uniqueTokens, maxSize],
   );
+  const defaultTokensKey = useMemo(
+    () => defaultTokens.map(getRecommendTokenIdentitySignature).join('\n'),
+    [defaultTokens],
+  );
+  const defaultTokensRef = useRef(defaultTokens);
+  defaultTokensRef.current = defaultTokens;
 
   const [selectedTokens, setSelectedTokens] = useState<
     IMarketBasicConfigToken[]
@@ -72,9 +96,19 @@ export function MarketRecommendList({
   const [isAdding, setIsAdding] = useState(false);
   const isAddingRef = useRef(false);
 
+  // Preserve the user's current selection across background config refreshes
+  // when the recommended token identities have not changed.
+  const lastResetSignatureRef = useRef(
+    `${enableSelection}:${defaultTokensKey}`,
+  );
   useEffect(() => {
-    setSelectedTokens(enableSelection ? defaultTokens : []);
-  }, [enableSelection, defaultTokens]);
+    const signature = `${enableSelection}:${defaultTokensKey}`;
+    if (lastResetSignatureRef.current === signature) {
+      return;
+    }
+    lastResetSignatureRef.current = signature;
+    setSelectedTokens(enableSelection ? defaultTokensRef.current : []);
+  }, [enableSelection, defaultTokensKey]);
 
   const handleRecommendItemChange = useCallback(
     (checked: boolean, tokenKey: string) => {
@@ -178,7 +212,11 @@ export function MarketRecommendList({
       <YStack
         gap={compact ? '$2' : '$2.5'}
         width="100%"
-        $gtMd={{ maxWidth: 480 }}
+        // A tablet's media queries never reach `$gtMd`, so it needs the width
+        // directly.
+        {...(isNativeTablet()
+          ? CONTENT_MAX_WIDTH
+          : { $gtMd: CONTENT_MAX_WIDTH })}
         $sm={{
           gap: '$2',
         }}

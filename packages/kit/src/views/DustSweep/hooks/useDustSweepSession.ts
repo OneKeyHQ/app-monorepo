@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import BigNumber from 'bignumber.js';
-
 import { generateSwapHistoryItemForContext } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTxHistory';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EDustSweepItemStatus } from '@onekeyhq/shared/types/swap/dustSweep';
@@ -71,12 +69,6 @@ export function useDustSweepSession(
               item.reason !== 'txFailed' &&
               Boolean(item.txId)),
         );
-      const receivedAmount = receiptAvailable
-        ? new BigNumber(totals.receivedAmount)
-        : undefined;
-      const nativePrice = new BigNumber(
-        current.snapshot.nativeToken.price ?? '',
-      );
       defaultLogger.dex.dustSweep.dustSweepResult({
         network: current.snapshot.networkId,
         totalCount: current.items.length,
@@ -84,11 +76,6 @@ export function useDustSweepSession(
         skippedCount: totals.skippedCount,
         failedCount: totals.failedCount,
         receiptAvailable,
-        receivedAmount: receivedAmount?.toNumber() ?? null,
-        receivedUsd:
-          receivedAmount && nativePrice.isFinite() && nativePrice.gt(0)
-            ? receivedAmount.times(nativePrice).toNumber()
-            : null,
         durationSec: Math.floor((Date.now() - started.current) / 1000),
         endReason,
       });
@@ -222,8 +209,6 @@ export function useDustSweepSession(
           });
           defaultLogger.dex.dustSweep.dustSweepItemResult({
             network: snapshot.networkId,
-            tokenSymbol: item.token.symbol,
-            tokenValueUsd: new BigNumber(item.token.valueUsd).toNumber(),
             status: result.status,
             reason:
               result.status === EDustSweepItemStatus.Failed ? 'txFailed' : '',
@@ -291,8 +276,6 @@ export function useDustSweepSession(
           )
             defaultLogger.dex.dustSweep.dustSweepItemResult({
               network: snapshot.networkId,
-              tokenSymbol: item.token.symbol,
-              tokenValueUsd: new BigNumber(item.token.valueUsd).toNumber(),
               status,
               reason: failure.reason,
             });
@@ -338,9 +321,6 @@ export function useDustSweepSession(
       defaultLogger.dex.dustSweep.dustSweepStart({
         network: snapshot.networkId,
         tokenCount: snapshot.tokens.length,
-        totalUsd: snapshot.tokens
-          .reduce((sum, token) => sum.plus(token.valueUsd), new BigNumber(0))
-          .toNumber(),
         slippage: snapshot.slippage,
       });
       defaultLogger.dex.dustSweep.dustSweepPageVisited({

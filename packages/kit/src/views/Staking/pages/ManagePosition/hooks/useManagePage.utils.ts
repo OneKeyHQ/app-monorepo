@@ -1,7 +1,9 @@
+import BigNumber from 'bignumber.js';
+
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EApproveType,
-  type EManagePositionType,
+  EManagePositionType,
   type IEarnManagePageResponse,
   type IProtocolInfo,
   type IStakeEarnDetail,
@@ -134,4 +136,30 @@ export function buildManagePageApproveInfo({
     approveAsset: approve?.approveAsset ?? approveAsset,
     approveTarget: resolvedApproveTarget,
   };
+}
+
+/**
+ * A lending market's server closes Supply while the account holds none of
+ * the token (Aave, 12-10: DAI on Ethereum and WETH on Arbitrum closed with
+ * none held, their reserves open on chain; every offer with some held open).
+ * The balance it names tells that from a market closed to everyone
+ */
+export function isSupplyClosedForNoneHeld({
+  managePageData,
+  type,
+}: {
+  managePageData?: IEarnManagePageResponse;
+  type: EManagePositionType;
+}) {
+  if (
+    ![EManagePositionType.Supply, EManagePositionType.Withdraw].includes(type)
+  ) {
+    return false;
+  }
+  const supply = managePageData?.supply;
+  if (!supply?.disabled || supply.data?.balance === undefined) {
+    return false;
+  }
+  const held = new BigNumber(supply.data.balance);
+  return held.isFinite() && held.lte(0);
 }

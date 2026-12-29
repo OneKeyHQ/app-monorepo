@@ -50,15 +50,16 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Stack,
     Skeleton: Stack,
     Stack,
-    Tabs: {
-      FlatList: Stack,
-      ScrollView: Stack,
-    },
     XStack: Stack,
     YStack: Stack,
     useMedia: () => ({ gtLg: mockLargeLayout }),
   };
 });
+jest.mock('react-native-pager-view', () => ({
+  useWebCollapsiblePagerPage: () => null,
+}));
+jest.mock('react-native-reanimated', () => ({}));
+
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   Currency: ({ children }: PropsWithChildren) => <span>{children}</span>,
 }));

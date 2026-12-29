@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Input,
   NumberSizeableText,
   SegmentControl,
   SizableText,
@@ -16,6 +15,7 @@ import {
 } from '@onekeyhq/components';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import { AmountInput as BaseAmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -27,6 +27,7 @@ import {
   type IAmountInputError,
 } from '@onekeyhq/shared/types/bulkSend';
 
+import { useBulkSendAmountKeypadField } from '../../../components/BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 import { BulkSendTestIDs } from '../../../testIDs';
 import {
   filterNumericInput,
@@ -158,10 +159,18 @@ export function SpecifiedAmountInput() {
   }, [amountInputValues.specifiedAmount, tokenDetails?.price]);
   const hasSpecifiedAmountError =
     !isMaxMode && !!amountInputErrors.specifiedAmount;
+  const amountKeypadField = useBulkSendAmountKeypadField({
+    id: 'specified',
+    value: amountInputValues.specifiedAmount,
+    onChange: handleChange,
+    maxDecimals: tokenInfo.decimals,
+    disabled: isMaxMode,
+  });
 
   return (
     <YStack gap="$1.5" w="100%">
       <BaseAmountInput
+        keypad={amountKeypadField}
         value={
           isMaxMode
             ? intl.formatMessage({
@@ -409,6 +418,18 @@ export function RangeAmountInput() {
     error: hasError,
   });
 
+  const minKeypadField = useBulkSendAmountKeypadField({
+    id: 'range-min',
+    value: localMin,
+    onChange: handleMinChange,
+    maxDecimals: tokenInfo.decimals,
+  });
+  const maxKeypadField = useBulkSendAmountKeypadField({
+    id: 'range-max',
+    value: localMax,
+    onChange: handleMaxChange,
+    maxDecimals: tokenInfo.decimals,
+  });
   return (
     <YStack gap="$1.5" w="100%">
       <XStack gap="$2" alignItems="center" w="100%">
@@ -420,13 +441,14 @@ export function RangeAmountInput() {
           overflow="hidden"
         >
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
-            <Input
+            <KeypadInput
               testID={BulkSendTestIDs.rangeMinInput}
               flex={1}
               value={localMin}
               onChangeText={handleMinChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              keypad={minKeypadField}
               containerProps={{
                 width: '100%',
                 borderWidth: 0,
@@ -470,13 +492,14 @@ export function RangeAmountInput() {
           overflow="hidden"
         >
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
-            <Input
+            <KeypadInput
               testID={BulkSendTestIDs.rangeMaxInput}
               flex={1}
               value={localMax}
               onChangeText={handleMaxChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              keypad={maxKeypadField}
               containerProps={{
                 width: '100%',
                 borderWidth: 0,

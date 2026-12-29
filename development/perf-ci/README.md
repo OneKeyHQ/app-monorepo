@@ -139,6 +139,17 @@ PERF_WEB_COLD_SCENARIOS=perps,swap,defi,refer-friends yarn perf:web:cold --heade
 PERF_WEB_COLD_HARDWARE_CONCURRENCY=4 yarn perf:web:cold --skip-build
 ```
 
+#### Web cold timing budgets
+
+Across all routes, FCP, first text, business readiness, market list readiness
+and total long-task time use the median of three runs by default. Exceeding a
+timing budget warns up to and including 120% of the target. Above that the
+check fails. For example, a 1300 ms target warns at 1436 ms and fails above
+1560 ms. The report includes both `budget` and `failBudget`.
+
+Byte and count budgets have no tolerance. Rendering, page errors, market list
+readiness and blocked requests are checked separately for every run.
+
 #### Web cold network fixtures
 
 `yarn perf:web:cold` does not call live services. Every request that leaves the
@@ -156,6 +167,9 @@ local static server is handled by `lib/webColdNetwork.js`:
   fixture and record modes, representing an ineligible device without
   recording private reward data.
 - Anything else is aborted and counted as blocked.
+
+Cold browser contexts use `Asia/Shanghai` so time-zone-dependent requests match
+the committed fixtures on every runner.
 
 Chromium also runs with `--no-proxy-server` and a host resolver rule that fails
 every lookup except `127.0.0.1`, so a request the route misses cannot reach a

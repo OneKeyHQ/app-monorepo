@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">Đóng cửa</string>
     <string name="market_widget_stock_chart">Biểu đồ</string>
     <string name="market_widget_asset">Tài sản</string>
+    <string name="market_widget_refresh">Làm mới</string>
 </resources>

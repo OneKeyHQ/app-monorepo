@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+// cspell:ignore macd
 
 import {
   Suspense,
@@ -12,13 +13,24 @@ import {
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { getTradingViewNativeCandleX } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/chartViewport';
 import { fetchMarketStockKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketStockKLineData';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IMarketTokenKLineDataPoint,
   IMarketTokenKLineResponse,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { shouldReplaceTradingViewNativeChartPoints } from '../native/chartRuntimeData';
 import { calculateTradingViewNativeSimpleMovingAverage } from '../utils/chartIndicators/ma';
+import { calculateTradingViewNativeMacd } from '../utils/chartIndicators/macd';
+import {
+  createTradingViewNativeChartRuntimeState,
+  getTradingViewNativeChartRuntimeVisiblePointRange,
+  getTradingViewNativeViewportRequestEvent,
+  reduceTradingViewNativeChartRuntime,
+} from '../utils/chartRuntime';
+import { getTradingViewNativeRenderDataRevision } from '../utils/chartType';
 
 import { getTradingViewNativeSourceKey } from './getTradingViewNativeSource';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
@@ -30,6 +42,7 @@ import {
 } from './tradingViewNativeIntervalStorage';
 import {
   clearTradingViewNativeHistoryBoundaryPrefetchCache,
+  clearTradingViewNativeRecentCharts,
   useTradingViewNativeKLine,
 } from './useTradingViewNativeKLine';
 
@@ -40,6 +53,7 @@ import type {
   ITradingViewNativeHistoryResponse,
   ITradingViewNativeRealtimeSubscriptionRequest,
 } from './providers/types';
+import type { ITradingViewNativeChartInterval } from './tradingViewNativeIntervals';
 import type {
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeSource,
@@ -70,7 +84,9 @@ let realtimePointListener:
   | ITradingViewNativeRealtimeSubscriptionRequest['onPoint']
   | undefined;
 let mockCurrentVisibility = true;
-let mockVisibilityListener: ((isVisible: boolean) => void) | undefined;
+// The chart follows visibility and focus; outside desktop both are the same
+// signal, so every listener gets each change.
+const mockVisibilityListeners = new Set<(isVisible: boolean) => void>();
 let mockHistoryBatchSize = 1;
 let mockHistoryRequestCandleCount = 1;
 let mockInitialHistoryRequestCandleCount: number | undefined;
@@ -92,11 +108,9 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
 jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () => ({
   getCurrentVisibilityState: () => mockCurrentVisibility,
   onVisibilityStateChange: (listener: (isVisible: boolean) => void) => {
-    mockVisibilityListener = listener;
+    mockVisibilityListeners.add(listener);
     return () => {
-      if (mockVisibilityListener === listener) {
-        mockVisibilityListener = undefined;
-      }
+      mockVisibilityListeners.delete(listener);
     };
   },
 }));
@@ -253,12 +267,44 @@ function pushRealtimePoint(point: IMarketTokenKLineDataPoint) {
 
 function updateVisibility(isVisible: boolean) {
   mockCurrentVisibility = isVisible;
-  act(() => mockVisibilityListener?.(isVisible));
+  act(() => mockVisibilityListeners.forEach((listener) => listener(isVisible)));
+}
+
+async function renderPerpsRealtimeGap(
+  interval: ITradingViewNativeChartInterval,
+  step: number,
+) {
+  const left = 1_728_000_000;
+  const middle = left + step;
+  const right = middle + step;
+  let now = left + 1;
+  jest.spyOn(Date, 'now').mockImplementation(() => now * 1000);
+  mockReadTradingViewNativeActiveInterval.mockReturnValue(interval);
+  mockHistoryBatchSize = 2;
+  const gap = createDeferred<IMarketTokenKLineResponse>();
+  mockFetchHistory
+    .mockResolvedValueOnce(buildResponse(100, left))
+    .mockReturnValueOnce(gap.promise)
+    .mockResolvedValue({ points: [], total: 0 });
+  const source = buildPerpsSource('REALTIME_GAP');
+  const { result } = renderHook(() => useTradingViewNativeKLine({ source }));
+  await waitFor(() => expect(result.current.dataState.status).toBe('live'));
+  pushRealtimePoint(buildResponse(105, left).points[0]);
+  now = right + 1;
+  pushRealtimePoint(buildResponse(120, right).points[0]);
+  act(() =>
+    result.current.handleVisiblePointRangeChange({
+      startIndex: 0,
+      endIndex: 2,
+    }),
+  );
+  return { gap, left, middle, result, right };
 }
 
 describe('TradingViewNative K-line data state machine', () => {
   beforeEach(() => {
     clearTradingViewNativeHistoryBoundaryPrefetchCache();
+    clearTradingViewNativeRecentCharts();
     mockIntervalStorage.clear();
     jest.clearAllMocks();
     mockFetchHistory.mockReset();
@@ -275,7 +321,7 @@ describe('TradingViewNative K-line data state machine', () => {
     mockRealtimeInterval = undefined;
     mockCandleTimeMode = 'calendar';
     mockCurrentVisibility = true;
-    mockVisibilityListener = undefined;
+    mockVisibilityListeners.clear();
     realtimePointListener = undefined;
     mockEnsure.mockResolvedValue(undefined);
     mockUnsubscribe.mockResolvedValue(undefined);
@@ -293,7 +339,10 @@ describe('TradingViewNative K-line data state machine', () => {
       getInitialHistoryRequestCandleCount: () =>
         mockInitialHistoryRequestCandleCount ?? mockHistoryRequestCandleCount,
       hasMoreHistory: mockHasMoreHistory,
-      historyRefreshInterval: source.kind === 'asset' ? 30_000 : undefined,
+      historyRefreshInterval:
+        source.kind === 'asset' || source.kind === 'market'
+          ? 30_000
+          : undefined,
       isReady: true,
       key: buildProviderKey(source),
       realtimeInterval: mockRealtimeInterval,
@@ -308,6 +357,74 @@ describe('TradingViewNative K-line data state machine', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('keeps a panned candle at the same x when focus fills a gap beside the visible last candle', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_030_000);
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockHistoryRequestCandleCount = 8;
+    mockHasMoreHistory.mockReturnValue(false);
+    const candles = Array.from({ length: 7 }, (_, i) => ({
+      timestamp: 999_660 + i * 60,
+      close: 80 + i,
+    }));
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse(candles.filter((_, i) => i !== 5)),
+      )
+      .mockResolvedValue(buildMultiPointResponse(candles));
+    const { result, rerender } = renderHook(
+      ({ active }) =>
+        useTradingViewNativeKLine({
+          active,
+          source: { kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' },
+        }),
+      { initialProps: { active: true } },
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(6));
+    const chartWidth = 140;
+    const state = reduceTradingViewNativeChartRuntime(
+      createTradingViewNativeChartRuntimeState({
+        initialRightOffset: { type: 'pointCount', value: 4 },
+      }),
+      { type: 'panMoved', chartWidth, pointCount: 6, offset: 8 },
+    );
+    const range = getTradingViewNativeChartRuntimeVisiblePointRange({
+      state,
+      chartWidth,
+      pointCount: 6,
+    });
+    expect(range).toMatchObject({ endIndex: 6, followsLive: false });
+    act(() => result.current.handleVisiblePointRangeChange(range));
+    const x = (viewport: typeof state.viewport) =>
+      getTradingViewNativeCandleX({
+        ...viewport,
+        priceAxisX: chartWidth,
+        pointCount: result.current.points.length,
+        index: result.current.points.findIndex(
+          ({ t }) => t === candles[2].timestamp,
+        ),
+      });
+    const before = x(state.viewport);
+    rerender({ active: false });
+    rerender({ active: true });
+    await waitFor(() => expect(result.current.points).toHaveLength(7));
+    const request = result.current.viewportRequest;
+    const event =
+      request &&
+      getTradingViewNativeViewportRequestEvent({
+        applied: { chartWidth, requestId: 0 },
+        chartWidth,
+        points: result.current.points,
+        request,
+      });
+    expect(
+      x(
+        event
+          ? reduceTradingViewNativeChartRuntime(state, event).viewport
+          : state.viewport,
+      ),
+    ).toBe(before);
   });
 
   it('stops after one empty stock scan and allows a manual retry', async () => {
@@ -464,6 +581,42 @@ describe('TradingViewNative K-line data state machine', () => {
         name: 'history.fallback.used',
       }),
     );
+  });
+
+  it('follows the window that shows the chart when that is not the app page', async () => {
+    mockFetchHistory.mockResolvedValue(buildResponse(100, 100_000));
+    // Another window of the page, e.g. a floating chart.
+    let windowVisibility: DocumentVisibilityState = 'visible';
+    const hostDocument = document.implementation.createHTMLDocument('');
+    Object.defineProperty(hostDocument, 'visibilityState', {
+      get: () => windowVisibility,
+    });
+    const setWindowVisibility = (next: DocumentVisibilityState) => {
+      windowVisibility = next;
+      act(() => {
+        hostDocument.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ hostDocument, source: buildMarketSource() }),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(100));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    // The app goes to the background and returns while the window stays on
+    // screen: its chart never stopped.
+    updateVisibility(false);
+    updateVisibility(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    // The window itself is hidden and shown again.
+    setWindowVisibility('hidden');
+    setWindowVisibility('visible');
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
   });
 
   it('logs a fallback response as dropped after primary history is selected', async () => {
@@ -811,6 +964,17 @@ describe('TradingViewNative K-line data state machine', () => {
       await jest.advanceTimersByTimeAsync(4001);
     });
     expect(mockFetchHistory).toHaveBeenCalledTimes(4);
+    // Only the latest candles follow the time of a rate-limited retry; the
+    // warmup range stays fixed.
+    expect(
+      mockFetchHistory.mock.calls.map(
+        ([request]) => request.followsLatest ?? false,
+      ),
+    ).toEqual([true, false, false, false]);
+    // And only they wait a rate limit out past the chart's retries.
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.waitOutRateLimit),
+    ).toEqual(['untilAborted', undefined, undefined, undefined]);
     expect(result.current.dataState.status).toBe('live');
     pushRealtimePoint(buildResponse(105, now - 3600).points[0]);
     expect(result.current.points.map(({ c }) => c)).toEqual([105]);
@@ -874,6 +1038,309 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(expired.result.current.points).toEqual([]);
   });
 
+  it('shows a Market token its recent candles at once when its chart opens again', async () => {
+    const source = buildMarketSource({ tokenAddress: '0xrecent' });
+    const refresh = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValueOnce(refresh.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(first.result.current.points).toEqual([]);
+    expect(first.result.current.dataState.status).toBe('loading');
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    expect(first.result.current.isShowingRecentChartData).toBe(false);
+    first.unmount();
+
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points[0]?.c).toBe(100);
+    expect(again.result.current.isShowingRecentChartData).toBe(true);
+    expect(again.result.current.dataState.status).not.toBe('loading');
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      refresh.resolve(buildResponse(110, 100_000));
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[0]?.c).toBe(110));
+    expect(again.result.current.isShowingRecentChartData).toBe(false);
+  });
+
+  it('does not show a Move token the recent candles of one that differs in case', async () => {
+    const network = { networkId: 'sui--mainnet' };
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValueOnce(
+        createDeferred<IMarketTokenKLineResponse | null>().promise,
+      );
+    const first = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          ...network,
+          tokenAddress: '0x42::pool::USD',
+        }),
+      }),
+    );
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const other = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          ...network,
+          tokenAddress: '0x42::pool::Usd',
+        }),
+      }),
+    );
+    expect(other.result.current.points).toEqual([]);
+    expect(other.result.current.dataState.status).toBe('loading');
+  });
+
+  it('draws recent single-value candles as a line again when a Market chart opens again', async () => {
+    mockHistoryBatchSize = 2;
+    mockHistoryRequestCandleCount = 2;
+    const source = buildMarketSource({ tokenAddress: '0xrecent-single' });
+    const refresh = createDeferred<ITradingViewNativeHistoryResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce({
+        ...buildMultiPointResponse([
+          { close: 100, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+        pointType: 'single',
+      })
+      .mockReturnValueOnce(refresh.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points).toHaveLength(2));
+    expect(first.result.current.chartType).toBe('line');
+    first.unmount();
+
+    // The chart that opens has no history of its own to tell the type from.
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points).toHaveLength(2);
+    expect(again.result.current.chartType).toBe('line');
+
+    // The history that replaces the candles tells it again.
+    await act(async () => {
+      refresh.resolve(
+        buildMultiPointResponse([
+          { close: 101, timestamp: 96_400 },
+          { close: 111, timestamp: 100_000 },
+        ]),
+      );
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[1]?.c).toBe(111));
+    expect(again.result.current.chartType).toBe('candlestick');
+  });
+
+  it('keeps recent candles in the time buckets of their history when a Market chart opens again', async () => {
+    mockHistoryBatchSize = 2;
+    mockHistoryRequestCandleCount = 2;
+    const source = buildMarketSource({ tokenAddress: '0xrecent-time-mode' });
+    const refresh = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+      )
+      .mockReturnValueOnce(refresh.promise);
+    // The history came from the source with fixed buckets.
+    mockCandleTimeMode = 'fixed';
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points).toHaveLength(2));
+    expect(first.result.current.candleTimeMode).toBe('fixed');
+    first.unmount();
+
+    // The provider of the chart that opens has not picked a source yet.
+    mockCandleTimeMode = 'calendar';
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.isShowingRecentChartData).toBe(true);
+    expect(again.result.current.candleTimeMode).toBe('fixed');
+
+    // The history that replaces the candles brings its own mode.
+    await act(async () => {
+      refresh.resolve(
+        buildMultiPointResponse([
+          { close: 101, timestamp: 96_400 },
+          { close: 111, timestamp: 100_000 },
+        ]),
+      );
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[1]?.c).toBe(111));
+    expect(again.result.current.isShowingRecentChartData).toBe(false);
+    expect(again.result.current.candleTimeMode).toBe('calendar');
+  });
+
+  it('has the chart draw every candle again when history replaces as many recent candles', async () => {
+    mockHistoryBatchSize = 2;
+    mockHistoryRequestCandleCount = 2;
+    const source = buildMarketSource({ tokenAddress: '0xrecent-redraw' });
+    const refresh = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+      )
+      .mockReturnValueOnce(refresh.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points).toHaveLength(2));
+    first.unmount();
+
+    // What the native chart compares to pick between drawing every candle
+    // again and moving the last one.
+    const getPicture = ({
+      chartPictureVersion,
+      chartType,
+      points,
+    }: ReturnType<typeof useTradingViewNativeKLine>) => ({
+      pointCount: points.length,
+      renderDataRevision: getTradingViewNativeRenderDataRevision({
+        chartPictureVersion,
+        chartType,
+      }),
+    });
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    const recentPicture = getPicture(again.result.current);
+    expect(recentPicture.pointCount).toBe(2);
+
+    // An earlier candle changed and the last one did not.
+    await act(async () => {
+      refresh.resolve(
+        buildMultiPointResponse([
+          { close: 90, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+      );
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[0]?.c).toBe(90));
+    expect(
+      shouldReplaceTradingViewNativeChartPoints({
+        current: getPicture(again.result.current),
+        previous: recentPicture,
+      }),
+    ).toBe(true);
+  });
+
+  it('gives the recent candles of each chart another picture version', async () => {
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    const openAgain = async (tokenAddress: string) => {
+      const source = buildMarketSource({ tokenAddress });
+      mockFetchHistory
+        .mockResolvedValueOnce(buildResponse(100, 100_000))
+        .mockReturnValueOnce(pending.promise);
+      const first = renderHook(() => useTradingViewNativeKLine({ source }));
+      await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+      first.unmount();
+      const again = renderHook(() => useTradingViewNativeKLine({ source }));
+      const { chartPictureVersion } = again.result.current;
+      again.unmount();
+      return chartPictureVersion;
+    };
+
+    const firstVersion = await openAgain('0xrecent-version-a');
+    const secondVersion = await openAgain('0xrecent-version-b');
+    // Loaded history counts from 0.
+    expect(firstVersion).toBeLessThan(0);
+    expect(secondVersion).toBeLessThan(0);
+    expect(secondVersion).not.toBe(firstVersion);
+  });
+
+  it('never shows a Market chart the recent candles of another token, network or interval', async () => {
+    const source = buildMarketSource({ tokenAddress: '0xscoped' });
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValue(pending.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const otherToken = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({ tokenAddress: '0xscoped-other' }),
+      }),
+    );
+    expect(otherToken.result.current.points).toEqual([]);
+    otherToken.unmount();
+
+    const otherNetwork = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          networkId: 'evm--56',
+          tokenAddress: '0xscoped',
+        }),
+      }),
+    );
+    expect(otherNetwork.result.current.points).toEqual([]);
+    otherNetwork.unmount();
+
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('15');
+    const otherInterval = renderHook(() =>
+      useTradingViewNativeKLine({ source }),
+    );
+    expect(otherInterval.result.current.intervalConfig.activeInterval).toBe(
+      '15',
+    );
+    expect(otherInterval.result.current.points).toEqual([]);
+  });
+
+  it('drops a Market token its recent candles after one minute', async () => {
+    const source = buildMarketSource({ tokenAddress: '0xexpired' });
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValue(pending.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now + 60_001);
+    const expired = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(expired.result.current.points).toEqual([]);
+    expect(expired.result.current.dataState.status).toBe('loading');
+  });
+
+  it('restores the error and retry path when a Market refresh over recent candles fails', async () => {
+    jest.useFakeTimers();
+    const source = buildMarketSource({ tokenAddress: '0xrecent-failure' });
+    mockFetchHistory.mockResolvedValueOnce(buildResponse(100, 100_000));
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    mockFetchHistory.mockRejectedValue(new Error('history refresh failed'));
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points[0]?.c).toBe(100);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(4001);
+    });
+    expect(again.result.current.points).toEqual([]);
+    expect(again.result.current.dataState.status).toBe('error');
+
+    const nextMount = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(nextMount.result.current.points).toEqual([]);
+  });
+
+  it('loads a stock chart every time it opens', async () => {
+    const source: ITradingViewNativeSource = { kind: 'stock', stockId: 'AAPL' };
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValue(pending.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points).toEqual([]);
+  });
+
   it('never reuses Perps snapshots for another interval or the Market chart', async () => {
     const source = buildPerpsSource('RECENT_SCOPED');
     const refresh = createDeferred<IMarketTokenKLineResponse | null>();
@@ -933,6 +1400,55 @@ describe('TradingViewNative K-line data state machine', () => {
         600,
       ).at(-1),
     ).toBe(300.5);
+  });
+
+  it('rechecks the same visible candles after their indices shift during warmup', async () => {
+    const left = 1_728_000_000;
+    let now = left + 1;
+    jest.spyOn(Date, 'now').mockImplementation(() => now * 1000);
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockHistoryRequestCandleCount = 4;
+    mockInitialHistoryRequestCandleCount = 1;
+    mockHistoryBatchSize = 2;
+    const warmup = createDeferred<IMarketTokenKLineResponse>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, left))
+      .mockReturnValueOnce(warmup.promise)
+      .mockResolvedValueOnce(buildResponse(110, left + 60));
+    const source = buildPerpsSource('WARMUP_VISIBLE_GAP');
+    const { result } = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(result.current.dataState.status).toBe('live'));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+
+    now = left + 121;
+    pushRealtimePoint(buildResponse(120, left + 120).points[0]);
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    // More than the viewport search padding can be inserted before the observed gap.
+    act(() => {
+      for (let i = 30; i > 0; i -= 1) {
+        realtimePointListener?.(buildResponse(95, left - i * 60).points[0]);
+      }
+    });
+    await act(async () => {
+      warmup.resolve({ points: [], total: 0 });
+      await warmup.promise;
+    });
+
+    await waitFor(() =>
+      expect(result.current.points.slice(-3).map(({ c }) => c)).toEqual([
+        100, 110, 120,
+      ]),
+    );
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ timeFrom: left, timeTo: left + 119 }),
+    );
   });
 
   it('falls back to the full window when the fast latest window contains no candles', async () => {
@@ -1214,6 +1730,110 @@ describe('TradingViewNative K-line data state machine', () => {
     );
   });
 
+  it('gives each chart one rate-limit retry count for all its requests', async () => {
+    mockFetchHistory.mockResolvedValue(buildResponse(100, 100_000));
+    const firstChart = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() =>
+      expect(firstChart.result.current.points).toHaveLength(1),
+    );
+    const firstChartCallCount = mockFetchHistory.mock.calls.length;
+    // E.g. the next split-view panel, on the same token.
+    const secondChart = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() =>
+      expect(secondChart.result.current.points).toHaveLength(1),
+    );
+
+    const counts = mockFetchHistory.mock.calls.map(
+      ([request]) => request.rateLimitRetries,
+    );
+    const [firstCount] = counts;
+    const secondCount = counts[firstChartCallCount];
+    expect(firstCount).toEqual({ used: 0 });
+    expect(secondCount).toEqual({ used: 0 });
+    expect(secondCount).not.toBe(firstCount);
+    expect(
+      counts.map((count) => (count === firstCount ? 'first' : 'second')),
+    ).toEqual([
+      ...Array<string>(firstChartCallCount).fill('first'),
+      ...Array<string>(counts.length - firstChartCallCount).fill('second'),
+    ]);
+    // A perps chart's realtime subscription loads 1W/1M history too.
+    expect(mockSubscribeRealtime.mock.calls[0]?.[0].rateLimitRetries).toBe(
+      firstCount,
+    );
+  });
+
+  it("starts every load with all of the chart's rate-limit retries", async () => {
+    const usedAtLoadStart: number[] = [];
+    // The provider counts on the chart's object. Here each load leaves every
+    // retry used, as a limit does that an interval switch cuts short.
+    mockFetchHistory.mockImplementation(
+      async ({ followsLatest, rateLimitRetries }) => {
+        if (followsLatest && rateLimitRetries) {
+          usedAtLoadStart.push(rateLimitRetries.used);
+          rateLimitRetries.used = 10;
+        }
+        return buildResponse(100, 100_000);
+      },
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(1));
+
+    act(() => result.current.handleIntervalChange('15'));
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(2));
+    act(() => result.current.handleRetry());
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(3));
+
+    expect(usedAtLoadStart).toEqual([0, 0, 0]);
+  });
+
+  it('records a rate-limited history request once per retry pace', async () => {
+    mockFetchHistory.mockImplementation(async ({ onRateLimitWait }) => {
+      // The provider waits ten times at one pace, then goes on at a slower one.
+      for (let retry = 0; retry < 10; retry += 1) {
+        onRateLimitWait?.(5000);
+      }
+      onRateLimitWait?.(30_000);
+      onRateLimitWait?.(30_000);
+      return buildResponse(100, 100_000);
+    });
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalled());
+
+    const waits = mockEmitTradingViewNativeDebugEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ name }) => name === 'history.request.rate-limited');
+    const firstRequestWaits = waits.filter(
+      ({ details }) => details?.requestId === waits[0]?.details?.requestId,
+    );
+    expect(
+      firstRequestWaits.map(({ details, level }) => [
+        details?.retryDelayMs,
+        level,
+      ]),
+    ).toEqual([
+      [5000, 'warning'],
+      [30_000, 'warning'],
+    ]);
+    // The request's start event carries the same id.
+    expect(mockEmitTradingViewNativeDebugEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          requestId: waits[0]?.details?.requestId,
+        }),
+        name: 'history.request',
+      }),
+    );
+  });
+
   it('refines the weekly history boundary with daily data and caches it for 24 hours', async () => {
     let now = 200_000_000;
     mockHistoryBatchSize = 2;
@@ -1268,6 +1888,13 @@ describe('TradingViewNative K-line data state machine', () => {
         timeTo: 200_000,
       }),
     );
+    // No chart aborts the shared prefetch, so only its requests fail fast on
+    // a rate limit.
+    expect(
+      mockFetchHistory.mock.calls
+        .filter(([request]) => request.waitOutRateLimit === false)
+        .map(([request]) => request.interval.value),
+    ).toEqual(['1W', '1D']);
 
     now += 24 * 60 * 60 * 1000 - 1;
     act(() => result.current.handleHistoryBoundaryPrefetch());
@@ -3815,6 +4442,179 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(mockFetchHistory).toHaveBeenCalledTimes(4);
   });
 
+  it('fills a gap from the side the middle of the plot is on', async () => {
+    const targetTimestamp = 1_000_000;
+    mockHistoryBatchSize = 3;
+    mockHistoryRequestCandleCount = 2;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 10,
+          firstTimestamp: 100_000,
+          startingClose: 100,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 70, timestamp: targetTimestamp },
+          { close: 80, timestamp: targetTimestamp + 3600 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 100,
+          firstTimestamp: targetTimestamp - 100 * 3600,
+          startingClose: 200,
+        }),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timeRange',
+        from: targetTimestamp,
+        to: targetTimestamp + 3600,
+      });
+    });
+    const navigationRequestId = result.current.viewportRequest?.requestId;
+    expect(result.current.points).toHaveLength(12);
+    act(() =>
+      result.current.handleViewportRequestApplied(navigationRequestId ?? 0),
+    );
+
+    // The range sits at the middle of a plot that is empty to its right, so
+    // the points in view are centered on the older page across the gap.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        centerIndex: 10,
+        endIndex: 12,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(3));
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        timeFrom: targetTimestamp - 100 * 3600,
+        timeTo: targetTimestamp - 1,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(112));
+    expect(result.current.viewportRequest).toEqual(
+      expect.objectContaining({
+        preserveVisibleAnchor: true,
+        requestId: (navigationRequestId ?? 0) + 1,
+        target: {
+          kind: 'timestamp',
+          timestamp: targetTimestamp,
+        },
+      }),
+    );
+  });
+
+  it('fills the gaps of the view a request left when the chart reports it at once', async () => {
+    const targetTimestamp = 100_000;
+    mockHistoryBatchSize = 3;
+    mockHistoryRequestCandleCount = 2;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 10,
+          firstTimestamp: 1_000_000,
+          startingClose: 100,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 70, timestamp: targetTimestamp },
+          { close: 80, timestamp: targetTimestamp + 3600 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 100,
+          firstTimestamp: targetTimestamp + 2 * 3600,
+          startingClose: 81,
+        }),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timestamp',
+        timestamp: targetTimestamp,
+      });
+    });
+
+    // The web chart applies the request and reports the resulting view in one
+    // commit. No other report follows when that view does not move again.
+    act(() => {
+      result.current.handleViewportRequestApplied(
+        result.current.viewportRequest?.requestId ?? 0,
+      );
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      });
+    });
+
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(3));
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        timeFrom: targetTimestamp + 3601,
+        timeTo: targetTimestamp + 101 * 3600,
+      }),
+    );
+  });
+
+  it('has no candle in view once the plot is panned past the newest one', async () => {
+    const firstTimestamp = 100_000;
+    const newestTimestamp = firstTimestamp + 9 * 3600;
+    mockFetchHistory.mockResolvedValueOnce(
+      buildSequentialResponse({ count: 10, firstTimestamp }),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 8,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toEqual({
+      from: newestTimestamp - 3600,
+      to: newestTimestamp + 3600,
+    });
+
+    // A plot cropped on the left reaches its pan limit with the newest candle
+    // outside it. The chart then reports an empty range past the last point.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 10,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toBeUndefined();
+    // Callers that only need a span or an anchor keep the nearest candle.
+    expect(result.current.getVisibleTimeRange()).toEqual({
+      from: newestTimestamp,
+      to: newestTimestamp + 3600,
+    });
+  });
+
   it('continues scanning after an empty visible-gap window', async () => {
     const targetTimestamp = 100_000;
     mockHistoryBatchSize = 3;
@@ -4046,13 +4846,13 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.viewportRequest).toBeNull();
   });
 
-  it('keeps previous candles until a non-empty interval response arrives', async () => {
+  it('keeps previous candles and rolls back when an interval switch fails', async () => {
     const initialRequest = createDeferred<IMarketTokenKLineResponse | null>();
     const intervalRequest = createDeferred<IMarketTokenKLineResponse | null>();
     mockFetchHistory
       .mockReturnValueOnce(initialRequest.promise)
       .mockReturnValueOnce(intervalRequest.promise)
-      .mockResolvedValue({ points: [], total: 0 });
+      .mockResolvedValue(null);
 
     const { result } = renderHook(() =>
       useTradingViewNativeKLine({ source: buildMarketSource() }),
@@ -4073,7 +4873,7 @@ describe('TradingViewNative K-line data state machine', () => {
 
     jest.useFakeTimers();
     await act(async () => {
-      intervalRequest.resolve({ points: [], total: 0 });
+      intervalRequest.resolve(null);
       await intervalRequest.promise;
       await Promise.resolve();
       await jest.advanceTimersByTimeAsync(4001);
@@ -4088,6 +4888,335 @@ describe('TradingViewNative K-line data state machine', () => {
       interval: '60',
       namespace: 'token',
     });
+  });
+
+  it('keeps the empty state when the user manually switches to an empty market interval', async () => {
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100))
+      .mockResolvedValueOnce({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(100));
+
+    act(() => result.current.handleIntervalChange('1'));
+    await waitFor(() => expect(result.current.dataState.status).toBe('empty'));
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.points).toEqual([]);
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('auto-falls back rightward up to 1D on initial empty market interval without overwriting preference', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockFetchHistory.mockImplementation(async ({ interval }) =>
+      interval.value === '15'
+        ? buildResponse(123, 1_000_000)
+        : { points: [], total: 0 },
+    );
+
+    const { result, rerender } = renderHook(
+      ({ tokenAddress }: { tokenAddress: string }) =>
+        useTradingViewNativeKLine({
+          source: buildMarketSource({ tokenAddress }),
+        }),
+      { initialProps: { tokenAddress: '0xquiet' } },
+    );
+
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('15'),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(123));
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.interval.value),
+    ).toEqual(['1', '5', '15']);
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+
+    // Opening another token restores the user's persisted 1m preference.
+    mockFetchHistory
+      .mockReset()
+      .mockResolvedValue(buildResponse(456, 2_000_000));
+    rerender({ tokenAddress: '0xactive' });
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('1'),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(456));
+  });
+
+  it('stops auto-fallback at 1D and shows empty state when no interval through 1D has data', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockFetchHistory.mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.dataState.status).toBe('empty'));
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.points).toEqual([]);
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.interval.value),
+    ).toEqual(['1', '5', '15', '30', '60', '240', '1D']);
+  });
+
+  it('steps leftward on initial load when a persisted coarse interval like 1W is empty', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1W');
+    mockFetchHistory.mockImplementation(async ({ interval }) =>
+      interval.value === '240'
+        ? buildResponse(88, 1_000_000)
+        : { points: [], total: 0 },
+    );
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('240'),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(88));
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.interval.value),
+    ).toEqual(['1W', '1D', '240']);
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+  });
+
+  it('keeps a manually selected empty market interval on app return without rolling back', async () => {
+    jest.useFakeTimers();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points[0]?.c).toBe(100);
+
+    act(() => result.current.handleIntervalChange('1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.dataState.status).toBe('empty');
+
+    mockSaveTradingViewNativeActiveInterval.mockClear();
+    updateVisibility(false);
+    updateVisibility(true);
+    await act(async () => {
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(4001);
+      await Promise.resolve();
+    });
+
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.dataState.status).toBe('empty');
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+  });
+
+  it('does not persist an automatic fallback interval when a later manual switch fails and rolls back', async () => {
+    jest.useFakeTimers();
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('5');
+    mockFetchHistory.mockImplementation(async ({ interval }) => {
+      if (interval.value === '15') {
+        return buildResponse(123, 1_000_000);
+      }
+      if (interval.value === '1') {
+        throw new OneKeyLocalError('network failed');
+      }
+      return { points: [], total: 0 };
+    });
+
+    const { result, rerender } = renderHook(
+      ({ tokenAddress }: { tokenAddress: string }) =>
+        useTradingViewNativeKLine({
+          source: buildMarketSource({ tokenAddress }),
+        }),
+      { initialProps: { tokenAddress: '0xquiet' } },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.intervalConfig.activeInterval).toBe('15');
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+
+    act(() => result.current.handleIntervalChange('1'));
+    mockSaveTradingViewNativeActiveInterval.mockClear();
+    await act(async () => {
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(4001);
+      await Promise.resolve();
+    });
+
+    expect(result.current.intervalConfig.activeInterval).toBe('15');
+    expect(mockSaveTradingViewNativeActiveInterval).toHaveBeenCalledWith({
+      interval: '5',
+      namespace: 'token',
+    });
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalledWith({
+      interval: '15',
+      namespace: 'token',
+    });
+
+    // Switching to another token still restores the stored preference rather than 15m.
+    mockFetchHistory
+      .mockReset()
+      .mockResolvedValue(buildResponse(456, 2_000_000));
+    rerender({ tokenAddress: '0xactive' });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.intervalConfig.activeInterval).toBe('5');
+  });
+
+  it('keeps loaded candles visible when a timer refresh returns an empty window', async () => {
+    jest.useFakeTimers();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points.map((point) => point.c)).toEqual([100]);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.points.map((point) => point.c)).toEqual([100]);
+    expect(result.current.dataState.status).not.toBe('empty');
+  });
+
+  it('surfaces error retry instead of empty state when fallback probes fail transiently', async () => {
+    jest.useFakeTimers();
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockFetchHistory.mockImplementation(async ({ interval }) => {
+      if (interval.value === '15') {
+        return null;
+      }
+      return { points: [], total: 0 };
+    });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('error');
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+
+    // A later empty timer poll must not overwrite the error/Retry state.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('error');
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+  });
+
+  it('preserves older-history recovery when initial auto-fallback lands on a sparse 5m page', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockHistoryBatchSize = 10;
+    mockHistoryRequestCandleCount = 100;
+    const latestTimestamp = 1_000_000;
+    const olderTimestamp = latestTimestamp - 3600;
+    const boundaryRequest =
+      createDeferred<ITradingViewNativeHistoryResponse | null>();
+
+    mockFetchHistory.mockImplementation(async ({ interval, timeTo }) => {
+      if (interval.value === '1') {
+        return { points: [], total: 0 };
+      }
+      if (interval.value === '5' && timeTo >= latestTimestamp) {
+        return buildResponse(120, latestTimestamp);
+      }
+      if (interval.value === '1W') {
+        return boundaryRequest.promise;
+      }
+      if (interval.value === '1D') {
+        return buildResponse(90, olderTimestamp);
+      }
+      if (interval.value === '5') {
+        return buildResponse(95, olderTimestamp);
+      }
+      return { points: [], total: 0 };
+    });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('5'),
+    );
+    await waitFor(() =>
+      expect(
+        mockFetchHistory.mock.calls.some(
+          ([req]) => req.interval.value === '1W',
+        ),
+      ).toBe(true),
+    );
+    const weeklyCall = mockFetchHistory.mock.calls.find(
+      ([req]) => req.interval.value === '1W',
+    )?.[0];
+    expect(weeklyCall?.signal.aborted).toBe(false);
+
+    await act(async () => {
+      boundaryRequest.resolve(buildResponse(90, olderTimestamp));
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(result.current.points.map((point) => point.t)).toEqual([
+        olderTimestamp,
+        latestTimestamp,
+      ]),
+    );
+  });
+
+  it('keeps polling an empty WebSocket-backed market interval until trades resume', async () => {
+    jest.useFakeTimers();
+    mockFetchHistory.mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({ realtime: 'websocket' }),
+      }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('empty');
+
+    mockFetchHistory.mockResolvedValue(buildResponse(200, 1_000_000));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.points.map((point) => point.c)).toEqual([200]);
+    expect(result.current.dataState.status).toBe('live');
   });
 
   it('aborts selected-interval history when time navigation takes over', async () => {
@@ -4234,6 +5363,128 @@ describe('TradingViewNative K-line data state machine', () => {
       }),
     );
     await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(4));
+  });
+
+  it('loads newer history on to the time a split view chart follows in one page', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_000_000);
+    mockHistoryBatchSize = 200;
+    mockHistoryRequestCandleCount = 2000;
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 990_000))
+      .mockResolvedValueOnce(
+        buildMultiPointResponse(
+          Array.from({ length: 100 }, (_, index) => ({
+            close: 70 + index,
+            timestamp: 100_000 + index * 900,
+          })),
+        ),
+      )
+      .mockResolvedValueOnce(
+        buildMultiPointResponse(
+          Array.from({ length: 445 }, (_, index) => ({
+            close: 170 + index,
+            timestamp: 190_000 + index * 900,
+          })),
+        ),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(1));
+    act(() =>
+      result.current.handleIntervalChange('15', {
+        skipNextHistoryRequest: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('15'),
+    );
+    // A picked date range leaves the chart with that range's candles only.
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timeRange',
+        from: 100_000,
+        to: 189_100,
+      });
+    });
+    act(() =>
+      result.current.handleViewportRequestApplied(
+        result.current.viewportRequest?.requestId ?? 0,
+      ),
+    );
+    // The chart lines up with another one of the split view, much further on.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 100,
+        startIndex: 80,
+        followedTimeRange: { from: 480_000, to: 500_000 },
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(545));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    // Past the followed time at once, instead of 100 candles a page.
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        interval: expect.objectContaining({ value: '15' }),
+        timeFrom: 189_101,
+        timeTo: 590_000,
+      }),
+    );
+  });
+
+  it('fills a history gap on to the time a split view chart follows in one page', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_036_000_000);
+    mockHistoryBatchSize = 1000;
+    mockHistoryRequestCandleCount = 1000;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildSequentialResponse({ count: 10, firstTimestamp: 1_000_000 }),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({ count: 3, firstTimestamp: 100_000 }),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({ count: 200, firstTimestamp: 110_800 }),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+    // A picked date range on the same interval leaves a gap before the
+    // latest candles.
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timeRange',
+        from: 100_000,
+        to: 107_200,
+      });
+    });
+    expect(result.current.points).toHaveLength(13);
+    act(() =>
+      result.current.handleViewportRequestApplied(
+        result.current.viewportRequest?.requestId ?? 0,
+      ),
+    );
+    // Another chart of the split view leads, at a time inside the gap.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 4,
+        startIndex: 0,
+        followedTimeRange: { from: 500_000, to: 520_000 },
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(213));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        timeFrom: 107_201,
+        timeTo: 880_000,
+      }),
+    );
   });
 
   it('loads newer pages without recentering an empty future viewport', async () => {
@@ -4570,6 +5821,329 @@ describe('TradingViewNative K-line data state machine', () => {
       v: 8,
       t: 200,
     });
+  });
+
+  it.each([
+    ['1m', '1', 60],
+    ['5m', '5', 300],
+    ['15m', '15', 900],
+    ['30m', '30', 1800],
+    ['1h', '60', 3600],
+    ['4h', '240', 14_400],
+    ['1d', '1D', 86_400],
+  ] as const)(
+    'repairs one missing Hyperliquid %s candle with a single bounded request',
+    async (hyperliquidValue, interval, step) => {
+      const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+        interval,
+        step,
+      );
+      await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+      expect(mockFetchHistory).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          interval: expect.objectContaining({ hyperliquidValue }),
+          timeFrom: left,
+          timeTo: right - 1,
+        }),
+      );
+      pushRealtimePoint(buildResponse(125, right).points[0]);
+      const repaired = buildMultiPointResponse([
+        { close: 110, timestamp: left },
+        { close: 115, timestamp: middle },
+      ]);
+      await act(async () => {
+        gap.resolve({
+          points: [
+            ...buildResponse(80, left - step).points,
+            ...repaired.points,
+            ...buildResponse(90, right).points,
+          ],
+          total: 4,
+        });
+        await gap.promise;
+      });
+      expect(result.current.points).toEqual([
+        ...repaired.points,
+        ...buildResponse(125, right).points,
+      ]);
+      expect(result.current.viewportRequest).toBeNull();
+      expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('keeps late Hyperliquid ticks for the left and missing candles during local repair', async () => {
+    const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+      '1',
+      60,
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        startIndex: 0,
+        endIndex: 1,
+      }),
+    );
+
+    await act(async () => {
+      realtimePointListener?.(buildResponse(105, left).points[0]);
+      realtimePointListener?.(buildResponse(118, middle).points[0]);
+      gap.resolve(
+        buildMultiPointResponse([
+          { close: 110, timestamp: left },
+          { close: 115, timestamp: middle },
+        ]),
+      );
+      await gap.promise;
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 105],
+      [middle, 118],
+      [right, 120],
+    ]);
+    expect(result.current.viewportRequest).toBeNull();
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['latest page', 'indicator warmup'] as const)(
+    'keeps the newer Hyperliquid %s when an earlier gap response arrives later',
+    async (page) => {
+      const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+        '1',
+        60,
+      );
+      await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+      mockHistoryRequestCandleCount = 3;
+      const refresh = createDeferred<IMarketTokenKLineResponse>();
+      const fromWarmup = page === 'indicator warmup';
+      if (fromWarmup) {
+        mockInitialHistoryRequestCandleCount = 1;
+        mockFetchHistory.mockResolvedValueOnce(buildResponse(120, right));
+      }
+      mockFetchHistory.mockReturnValueOnce(refresh.promise);
+      act(() => result.current.handleRetry());
+      await waitFor(() =>
+        expect(mockFetchHistory).toHaveBeenCalledTimes(fromWarmup ? 4 : 3),
+      );
+
+      const refreshed = buildMultiPointResponse([
+        { close: 111, timestamp: left },
+        { close: 116, timestamp: middle },
+      ]);
+      const expected = [
+        ...refreshed.points,
+        ...buildResponse(120, right).points,
+      ];
+      await act(async () => {
+        refresh.resolve(refreshed);
+        await refresh.promise;
+      });
+      expect(result.current.points).toEqual(expected);
+
+      await act(async () => {
+        gap.resolve(
+          buildMultiPointResponse([
+            { close: 110, timestamp: left },
+            { close: 115, timestamp: middle },
+          ]),
+        );
+        await gap.promise;
+      });
+      expect(result.current.points).toEqual(expected);
+      expect(mockFetchHistory).toHaveBeenCalledTimes(fromWarmup ? 4 : 3);
+    },
+  );
+
+  it('orders Hyperliquid gap repairs by the successful retry and keeps later realtime ticks', async () => {
+    jest.useFakeTimers();
+    const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+      '1',
+      60,
+    );
+    const retry = createDeferred<IMarketTokenKLineResponse>();
+    mockFetchHistory.mockReturnValueOnce(retry.promise);
+    await act(async () => {
+      gap.reject(new Error('transient read error'));
+      await gap.promise.catch(() => undefined);
+    });
+
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    pushRealtimePoint(buildResponse(106, left).points[0]);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+
+    pushRealtimePoint(buildResponse(118, middle).points[0]);
+    await act(async () => {
+      retry.resolve(
+        buildMultiPointResponse([
+          { close: 110, timestamp: left },
+          { close: 115, timestamp: middle },
+        ]),
+      );
+      await retry.promise;
+    });
+
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 110],
+      [middle, 118],
+      [right, 120],
+    ]);
+  });
+
+  it('orders a rate-limited Hyperliquid gap repair by its last send and keeps later realtime ticks', async () => {
+    const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+      '1',
+      60,
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+
+    // The provider waits out the rate limit and sends the request again itself.
+    pushRealtimePoint(buildResponse(106, left).points[0]);
+    mockFetchHistory.mock.calls[1]?.[0].onRateLimitRetry?.();
+    pushRealtimePoint(buildResponse(118, middle).points[0]);
+    await act(async () => {
+      gap.resolve(
+        buildMultiPointResponse([
+          { close: 110, timestamp: left },
+          { close: 115, timestamp: middle },
+        ]),
+      );
+      await gap.promise;
+    });
+
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 110],
+      [middle, 118],
+      [right, 120],
+    ]);
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('updates a repaired Hyperliquid candle during date navigation and keeps later realtime ticks', async () => {
+    const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+      '1',
+      60,
+    );
+    await act(async () => {
+      gap.resolve(
+        buildMultiPointResponse([
+          { close: 110, timestamp: left },
+          { close: 115, timestamp: middle },
+        ]),
+      );
+      await gap.promise;
+    });
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 110],
+      [middle, 115],
+      [right, 120],
+    ]);
+
+    mockHistoryRequestCandleCount = 10;
+    const latest = createDeferred<IMarketTokenKLineResponse>();
+    mockFetchHistory.mockReturnValueOnce(latest.promise);
+    let navigationPromise = Promise.resolve();
+    act(() => {
+      navigationPromise = result.current.handleViewportTargetChange({
+        kind: 'timeRange',
+        from: right + 300,
+        to: right + 600,
+      });
+    });
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+
+    pushRealtimePoint(buildResponse(125, right).points[0]);
+    await act(async () => {
+      latest.resolve(
+        buildMultiPointResponse([
+          { close: 111, timestamp: left },
+          { close: 116, timestamp: middle },
+          { close: 121, timestamp: right },
+        ]),
+      );
+      await navigationPromise;
+    });
+
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 111],
+      [middle, 116],
+      [right, 125],
+    ]);
+  });
+
+  it.each([
+    { mode: 'live', followsLive: true },
+    { mode: 'panned', followsLive: false },
+  ])(
+    'preserves the $mode viewport during Hyperliquid gap repair after a delayed visible range report',
+    async ({ followsLive }) => {
+      const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+        '1',
+        60,
+      );
+      const pointCount = result.current.points.length;
+      const range = {
+        startIndex: 0,
+        endIndex: pointCount,
+        followsLive,
+      };
+      const next = right + 60;
+      pushRealtimePoint(buildResponse(125, next).points[0]);
+      expect(result.current.points).toHaveLength(pointCount + 1);
+      act(() => result.current.handleVisiblePointRangeChange(range));
+
+      await act(async () => {
+        gap.resolve(
+          buildMultiPointResponse([
+            { close: 110, timestamp: left },
+            { close: 115, timestamp: middle },
+          ]),
+        );
+        await gap.promise;
+      });
+
+      expect(result.current.points.map((point) => point.t)).toEqual([
+        left,
+        middle,
+        right,
+        next,
+      ]);
+      expect(result.current.viewportRequest).toEqual(
+        followsLive
+          ? null
+          : expect.objectContaining({
+              preserveVisibleAnchor: true,
+              insertedAfterAnchor: 1,
+              target: { kind: 'timestamp', timestamp: left },
+            }),
+      );
+    },
+  );
+
+  it('does not request the same Hyperliquid gap again after an empty response', async () => {
+    const { gap, left, result, right } = await renderPerpsRealtimeGap('1', 60);
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      gap.resolve({ points: [], total: 0 });
+      await gap.promise;
+    });
+
+    pushRealtimePoint(buildResponse(125, right).points[0]);
+    await act(async () =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 105],
+      [right, 125],
+    ]);
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
   });
 
   it('applies price ticks to 1m candles without replacing history OHLCV', async () => {
@@ -5004,6 +6578,72 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.points.at(-1)?.c).toBe(250);
   });
 
+  it.each([
+    { loadsMore: true, olderCount: 32, visibleCount: 53 },
+    { loadsMore: false, olderCount: 33, visibleCount: 53 },
+    { loadsMore: true, olderCount: 32, visibleCount: 20 },
+    { loadsMore: false, olderCount: 33, visibleCount: 20 },
+  ])(
+    'loads older stock candles until MACD can start with the view: $olderCount before $visibleCount visible ones',
+    async ({ loadsMore, olderCount, visibleCount }) => {
+      const count = olderCount + visibleCount;
+      mockFetchHistory
+        .mockResolvedValueOnce(
+          buildSequentialResponse({ count, firstTimestamp: 1_000_000 }),
+        )
+        .mockResolvedValueOnce(buildResponse(1, 996_400));
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({
+          source: { kind: 'stock', stockId: 'AAPL' },
+        }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(count));
+      const macd = calculateTradingViewNativeMacd(
+        result.current.points.map((point) => point.c),
+      );
+      expect(macd.signal[olderCount] === null).toBe(loadsMore);
+      expect(macd.histogram[olderCount] === null).toBe(loadsMore);
+
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: count,
+          startIndex: olderCount,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(result.current.points).toHaveLength(count + Number(loadsMore)),
+      );
+      expect(mockFetchHistory).toHaveBeenCalledTimes(loadsMore ? 2 : 1);
+    },
+  );
+
+  it.each<[string, ITradingViewNativeSource]>([
+    ['token', buildMarketSource()],
+    ['Perps', buildPerpsSource('BTC')],
+    ['asset', { kind: 'asset', assetId: 'btc' }],
+  ])(
+    'loads no older %s candles while half a view of them is loaded',
+    async (_name, source) => {
+      mockFetchHistory.mockResolvedValueOnce(
+        buildSequentialResponse({ count: 81, firstTimestamp: 1_000_000 }),
+      );
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(81));
+
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 81,
+          startIndex: 28,
+        }),
+      );
+
+      expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('retries a transient older-history failure automatically', async () => {
     jest.useFakeTimers();
     mockFetchHistory
@@ -5212,6 +6852,195 @@ describe('TradingViewNative K-line data state machine', () => {
       ),
     ).toBe(true);
   });
+
+  it('does not request a market closure again that an earlier stock page already covered', async () => {
+    // One page spans 100 hourly candles, as a stock page does.
+    mockHistoryRequestCandleCount = 100;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 1_000_000 },
+          { close: 101, timestamp: 1_003_600 },
+        ]),
+      )
+      // Inside the page's own window, with the closure after it.
+      .mockResolvedValueOnce(buildResponse(99, 900_000))
+      .mockResolvedValueOnce(buildResponse(98, 600_000));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: { kind: 'stock', stockId: 'AAPL' },
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(2));
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(3));
+    expect(mockFetchHistory.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ timeFrom: 639_999, timeTo: 999_999 }),
+    );
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 3,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(4));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchHistory.mock.calls[2][0]).toEqual(
+      expect.objectContaining({ timeFrom: 539_999, timeTo: 899_999 }),
+    );
+  });
+
+  it('pages on past a weekend that the stock provider already scanned back over', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('5');
+    const monday = 1_000_000;
+    // 56 hours earlier, more than the 400 candles one gap scan asks for at 5m.
+    const friday = monday - 56 * 3600;
+    const thursday = friday - 24 * 3600;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: monday },
+          { close: 101, timestamp: monday + 300 },
+        ]),
+      )
+      // Before the page's own window: the provider scanned back to find it.
+      .mockResolvedValueOnce(buildResponse(99, friday))
+      .mockResolvedValueOnce(buildResponse(98, thursday));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: { kind: 'stock', stockId: 'AAPL' },
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(2));
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(3));
+    expect(mockFetchHistory.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ timeFrom: monday - 301, timeTo: monday - 1 }),
+    );
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 3,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(4));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchHistory.mock.calls[2][0].timeTo).toBe(friday - 1);
+  });
+
+  it('fills the first view of a stock whose pages end in closed hours', async () => {
+    jest.useFakeTimers({ now: Date.UTC(2026, 11, 21, 16) });
+    const hour = 3600;
+    // Seven candles a day, Monday to Friday, from 14:00 UTC.
+    const hasCandle = (timestamp: number) => {
+      const date = new Date(timestamp * 1000);
+      const weekday = date.getUTCDay();
+      const time = date.getUTCHours();
+      return weekday > 0 && weekday < 6 && time >= 14 && time < 21;
+    };
+    const fetchStock = jest.mocked(fetchMarketStockKLineData);
+    fetchStock.mockReset();
+    fetchStock.mockImplementation(async ({ timeFrom, timeTo }) => {
+      const candles: { close: number; timestamp: number }[] = [];
+      for (
+        let timestamp = Math.ceil(timeFrom / hour) * hour;
+        timestamp <= timeTo;
+        timestamp += hour
+      ) {
+        if (hasCandle(timestamp)) {
+          candles.push({ close: 100, timestamp });
+        }
+      }
+      return { ...buildMultiPointResponse(candles), pointType: 'ohlc' };
+    });
+    mockCreateTradingViewNativeDataProvider.mockReturnValue(
+      createTradingViewNativeStockDataProvider({
+        kind: 'stock',
+        stockId: 'AAPL',
+      }),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: { kind: 'stock', stockId: 'AAPL' } }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    // Like the chart: shows the newest 53 candles and reports its range again
+    // only when the number of candles has changed.
+    let reportedCount = 0;
+    while (result.current.points.length !== reportedCount) {
+      const endIndex = result.current.points.length;
+      await act(async () => {
+        result.current.handleVisiblePointRangeChange({
+          endIndex,
+          followsLive: true,
+          startIndex: Math.max(endIndex - 53, 0),
+        });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      reportedCount = endIndex;
+    }
+
+    // Enough for the first DEA value at the first candle in view.
+    expect(reportedCount).toBeGreaterThanOrEqual(53 + 33);
+    // Every request reaches further back, so no closed hours are asked twice.
+    const requestEnds = fetchStock.mock.calls.map(([{ timeTo }]) => timeTo);
+    expect(requestEnds).toEqual(
+      [...new Set(requestEnds)].toSorted((first, second) => second - first),
+    );
+  });
+
+  it.each<[string, ITradingViewNativeSource]>([
+    ['token', buildMarketSource()],
+    ['Perps', buildPerpsSource('BTC')],
+    ['asset', { kind: 'asset', assetId: 'btc' }],
+  ])(
+    'still loads the candles that an older %s page left out before its end',
+    async (_name, source) => {
+      mockHistoryRequestCandleCount = 100;
+      mockFetchHistory
+        .mockResolvedValueOnce(
+          buildMultiPointResponse([
+            { close: 100, timestamp: 1_000_000 },
+            { close: 101, timestamp: 1_003_600 },
+          ]),
+        )
+        .mockResolvedValueOnce(buildResponse(98, 900_000))
+        .mockResolvedValueOnce(buildResponse(99, 950_000));
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(2));
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 2,
+          startIndex: 0,
+        }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(3));
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 3,
+          startIndex: 0,
+        }),
+      );
+
+      await waitFor(() => expect(result.current.points).toHaveLength(4));
+      expect(mockFetchHistory.mock.calls[2][0].timeTo).toBe(999_999);
+    },
+  );
 
   it('loads older history through the Hyperliquid provider path', async () => {
     mockHistoryBatchSize = 2;
@@ -5515,6 +7344,64 @@ describe('TradingViewNative K-line data state machine', () => {
     );
   });
 
+  it.each(['foreground', 'manual retry'] as const)(
+    'merges a Hyperliquid snapshot with realtime ticks on %s',
+    async (trigger) => {
+      const left = 1_728_000_000;
+      const middle = left + 60;
+      const right = left + 120;
+      jest.spyOn(Date, 'now').mockReturnValue((right + 1) * 1000);
+      mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+      mockHistoryRequestCandleCount = 3;
+      const refresh = createDeferred<IMarketTokenKLineResponse>();
+      mockFetchHistory
+        .mockResolvedValueOnce(
+          buildMultiPointResponse([
+            { close: 100, timestamp: left },
+            { close: 110, timestamp: middle },
+            { close: 120, timestamp: right },
+          ]),
+        )
+        .mockReturnValueOnce(refresh.promise);
+      const source = buildPerpsSource('REALTIME_REFRESH');
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source }),
+      );
+      await waitFor(() => expect(result.current.dataState.status).toBe('live'));
+      pushRealtimePoint(buildResponse(105, left).points[0]);
+      pushRealtimePoint(buildResponse(115, middle).points[0]);
+      pushRealtimePoint(buildResponse(125, right).points[0]);
+
+      if (trigger === 'foreground') {
+        updateVisibility(false);
+        updateVisibility(true);
+      } else {
+        act(() => result.current.handleRetry());
+      }
+      await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(mockSubscribeRealtime).toHaveBeenCalledTimes(2),
+      );
+      pushRealtimePoint(buildResponse(118, middle).points[0]);
+
+      await act(async () => {
+        refresh.resolve(
+          buildMultiPointResponse([
+            { close: 106, timestamp: left },
+            { close: 116, timestamp: middle },
+          ]),
+        );
+        await refresh.promise;
+      });
+
+      expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+        [left, 106],
+        [middle, 118],
+        [right, 125],
+      ]);
+    },
+  );
+
   it('polls Asset history while the chart stays visible', async () => {
     jest.useFakeTimers();
     mockFetchHistory
@@ -5545,6 +7432,49 @@ describe('TradingViewNative K-line data state machine', () => {
 
     expect(mockFetchHistory).toHaveBeenCalledTimes(2);
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
+  });
+
+  it('raises no toast for the full window or the warmup of a polling request', async () => {
+    jest.useFakeTimers();
+    mockInitialHistoryRequestCandleCount = 2;
+    mockHistoryRequestCandleCount = 10;
+    const latest = buildResponse(100, Math.floor(Date.now() / 1000) - 60);
+    const empty = { points: [], total: 0 };
+    mockFetchHistory
+      // Opening the chart: the short window, then the indicator warmup.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty)
+      // First tick: no candles in the short window, so the full one follows.
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(latest)
+      // Second tick: the short window and the warmup again.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty);
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: { kind: 'asset', assetId: 'doge' } }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(
+      mockFetchHistory.mock.calls.map(
+        ([{ autoHandleError, interval, timeFrom, timeTo }]) => [
+          Math.round((timeTo - timeFrom) / interval.seconds),
+          autoHandleError,
+        ],
+      ),
+    ).toEqual([
+      [2, undefined],
+      [10, undefined],
+      [2, false],
+      [10, false],
+      [2, false],
+      [10, false],
+    ]);
   });
 
   it('does not replace a slow Asset history request with a polling request', async () => {
@@ -5584,6 +7514,48 @@ describe('TradingViewNative K-line data state machine', () => {
     });
     expect(mockFetchHistory).toHaveBeenCalledTimes(2);
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
+  });
+
+  it('skips a polling request while time navigation loads another interval', async () => {
+    jest.useFakeTimers();
+    const navigation =
+      createDeferred<ITradingViewNativeHistoryResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockReturnValueOnce(navigation.promise)
+      .mockRejectedValue(new Error('refresh failed'));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points[0]?.c).toBe(100);
+
+    act(() =>
+      result.current.handleIntervalChange('1', {
+        skipNextHistoryRequest: true,
+      }),
+    );
+    act(() => {
+      void result.current.handleViewportTargetChange({
+        kind: 'timestamp',
+        timestamp: 500_000,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    // A refresh that fails here would put the previous interval back.
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+
+    await act(async () => {
+      navigation.resolve(buildResponse(80, 500_000));
+      await navigation.promise;
+    });
+    expect(result.current.candleIntervalSeconds).toBe(60);
+    expect(result.current.points.map((point) => point.t)).toEqual([500_000]);
   });
 
   it('keeps a quiet healthy subscription live without advancing price freshness', async () => {

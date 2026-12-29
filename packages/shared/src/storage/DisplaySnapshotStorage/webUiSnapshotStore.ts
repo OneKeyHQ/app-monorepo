@@ -15,6 +15,7 @@
  */
 import { OneKeyLocalError } from '../../errors';
 import { IndexedDBPromised } from '../../IndexedDBPromised';
+import resetUtils from '../../utils/resetUtils';
 
 import type { IDisplaySnapshotStorageSyncBackend } from './types';
 
@@ -86,6 +87,13 @@ function getDatabase() {
   return databasePromise;
 }
 
+// No record may enter the map or the write queue while the store is being
+// cleared or an app reset is in progress (as on native): a late response
+// would otherwise write a wiped wallet's data back after the reset cleared it.
+function isWriteBlocked() {
+  return isClearing || resetUtils.isSnapshotWriteSuspended();
+}
+
 function armFlushTimer(delayMs: number) {
   if (flushTimer) {
     return;
@@ -97,7 +105,7 @@ function armFlushTimer(delayMs: number) {
 }
 
 function scheduleFlush(key: string) {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   dirtyKeys.add(key);
@@ -311,7 +319,7 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
 /** Load what the last session wrote. Later writes win: priming must not
  *  clobber a value this session has already produced. */
 export function primeWebUiSnapshotStore(entries: Iterable<[string, string]>) {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   const map = getMap();
@@ -389,12 +397,22 @@ export function readUiSnapshotMeta(key: string): string | undefined {
 }
 
 export function writeUiSnapshotMeta(key: string, value: string): void {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   const recordKey = buildUiSnapshotRecordKey(UI_SNAPSHOT_META_NAMESPACE, key);
   getMap().set(recordKey, value);
   scheduleFlush(recordKey);
+}
+
+async function closeAndResetDatabase(): Promise<void> {
+  const pending = databasePromise;
+  databasePromise = undefined;
+  if (!pending) {
+    return;
+  }
+  const database = await pending.catch(() => undefined);
+  database?.close?.();
 }
 
 /** Wipe every namespace. Used by the app's own "clear data", which restarts
@@ -411,14 +429,28 @@ export async function resetWebUiSnapshotStore(): Promise<void> {
     flushFailureStreak = 0;
     getMap().clear();
     await flushPromise?.catch(() => undefined);
-    const database = await getDatabase();
-    const transaction = await database.createBucketTransaction(
-      [RECORD_STORE],
-      'readwrite',
-      { allowWhenStorageFull: true },
-    );
-    await transaction.objectStore(RECORD_STORE).clear();
-    await transaction.done;
+    const clearDatabase = async () => {
+      const database = await getDatabase();
+      const transaction = await database.createBucketTransaction(
+        [RECORD_STORE],
+        'readwrite',
+        { allowWhenStorageFull: true },
+      );
+      await transaction.objectStore(RECORD_STORE).clear();
+      await transaction.done;
+    };
+    try {
+      await clearDatabase();
+    } catch {
+      // A cached handle may belong to a Storage Bucket deleted by another tab
+      // or an earlier reset attempt. Drop it and retry once on a fresh bucket.
+      await closeAndResetDatabase();
+      await clearDatabase();
+    } finally {
+      // Close before later reset stages delete the origin's Storage Buckets so
+      // retries never reuse an invalidated handle.
+      await closeAndResetDatabase();
+    }
   } finally {
     isClearing = false;
   }
@@ -431,14 +463,14 @@ export function createWebUiSnapshotSyncBackend(
 ): IDisplaySnapshotStorageSyncBackend {
   const recordKey = (key: string) => buildUiSnapshotRecordKey(namespace, key);
   const write = (key: string, value: string) => {
-    if (isClearing) {
+    if (isWriteBlocked()) {
       return;
     }
     getMap().set(key, value);
     scheduleFlush(key);
   };
   const drop = (key: string) => {
-    if (isClearing) {
+    if (isWriteBlocked()) {
       return;
     }
     getMap().delete(key);

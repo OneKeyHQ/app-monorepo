@@ -1,6 +1,6 @@
 ---
 name: 1k-i18n
-description: OneKey i18n workflow for module copy, full-language translation create/update, bilingual previews and confirmed writes to OneKeyHQ/onekey-i18n, then pull and verification. Never edit generated translations.
+description: OneKey i18n copy, full-locale translations, OneKeyHQ/onekey-i18n PR/pull. Never edit generated locales.
 allowed-tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
@@ -14,6 +14,7 @@ writes and verification. The model selects scope, judges reuse, writes copy and 
 ## Rules
 
 - Never manually edit generated locale JSON, `translations.ts` or `localeJsonMap.ts`.
+- Check [getDefaultLocale](../../../packages/shared/src/locale/getDefaultLocale.ts) for platform locale fallbacks.
 - Before writing or reviewing English source copy, read
   `.skillshare/skills/ui-copy/SKILL.md` and follow its rules.
 - Runtime translations come from bundled locale JSON (`localeLoaders.ts`). Deleting
@@ -77,7 +78,9 @@ Paths are relative to the repository root; use `.tmp/i18n/<task>/` for `<dir>`.
    the onekey-i18n PR (link in the receipt), waits for that PR's CI preview (about a
    minute or two), pulls it and verifies the generated files. Check the receipt and
    full generated diff, including unrelated changes; use recovery guidance if
-   interrupted. A rerun with the same hash reuses the opened PR.
+   interrupted. A rerun with the same hash reuses the opened PR. Jira keys (`OK-123`)
+   in the app-monorepo branch name are kept out of the onekey-i18n PR title, commit
+   and branch, and listed as `Jira:` links in its body, so the PR never moves the issue.
 7. The onekey-i18n PR needs its CI and one reviewer. Report its link.
 8. Wire generated keys into the requested module, rescan and run appropriate checks.
    Until the onekey-i18n PR merges, the generated files come from its preview and

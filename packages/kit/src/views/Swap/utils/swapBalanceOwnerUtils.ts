@@ -1,14 +1,38 @@
 import type { ISwapSelectedTokenBalanceMeta } from '@onekeyhq/kit/src/states/jotai/contexts/swap/atoms';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import { isSwapOrBridgeQuoteType } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import type {
+  ESwapTabSwitchType,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 
 import { getTokenIdentityKey } from '../hooks/swapStockChannelUtils';
 
+/** Token metadata without the fields that belong to one account. */
+export function stripSwapTokenAccountFields(token: ISwapToken): ISwapToken {
+  const {
+    balanceParsed: _balanceParsed,
+    fiatValue: _fiatValue,
+    accountAddress: _accountAddress,
+    reservationValue: _reservationValue,
+    ...metadata
+  } = token;
+  return metadata;
+}
+
 export interface ISwapBalanceOwner {
   tokenKey: string;
-  // Lower-cased; only ever compared with itself.
+  // Only ever compared with itself.
   accountAddress: string;
   // Network-agnostic account identity the figure was fetched for.
   accountIdentity?: string;
+}
+
+function getBalanceOwnerAddress(accountAddress: string, networkId?: string) {
+  return isXmrSwapNetwork(networkId)
+    ? accountAddress
+    : accountAddress.toLowerCase();
 }
 
 // Identity of the account a stored balance belongs to. Deliberately
@@ -49,7 +73,7 @@ export function buildSwapBalanceOwner({
   if (!tokenKey || !accountAddress) return undefined;
   return {
     tokenKey,
-    accountAddress: accountAddress.toLowerCase(),
+    accountAddress: getBalanceOwnerAddress(accountAddress, token?.networkId),
     accountIdentity,
   };
 }
@@ -78,6 +102,8 @@ export interface IResolveVerifiedSwapBalanceParams {
   // mismatch drops the figure even while the address lookup is pending.
   accountIdentity?: string;
   isAddressInfoReady: boolean;
+  // An explicit source can change addresses within the same indexed account.
+  isSourceAccountUnresolved?: boolean;
 }
 
 // The stored balance as the current selection may read it, or undefined when
@@ -97,8 +123,9 @@ export function resolveVerifiedSwapBalance({
   accountAddress,
   accountIdentity,
   isAddressInfoReady,
+  isSourceAccountUnresolved,
 }: IResolveVerifiedSwapBalanceParams): string | undefined {
-  if (balanceMeta.unverified) return undefined;
+  if (isSourceAccountUnresolved || balanceMeta.unverified) return undefined;
   const tokenKey = getTokenIdentityKey(token);
   if (!tokenKey || balanceMeta.tokenKey !== tokenKey) return undefined;
   if (accountIdentity && balanceMeta.accountIdentity !== accountIdentity) {
@@ -107,9 +134,33 @@ export function resolveVerifiedSwapBalance({
   if (
     isAddressInfoReady &&
     (!accountAddress ||
-      balanceMeta.accountAddress !== accountAddress.toLowerCase())
+      balanceMeta.accountAddress !==
+        getBalanceOwnerAddress(accountAddress, token?.networkId))
   ) {
     return undefined;
   }
   return balance;
+}
+
+// A balance is a raw amount times the token's multiplier. Only Wallet knows a
+// SOL/TON contract token's multiplier, and the Swap token list may send that
+// token's balance already scaled, so until the token carries a multiplier its
+// display balance is unknown: the balance row shows no number and Max/stages
+// have nothing to fill. Wallet's answer sets the multiplier and raw balance
+// together, which is why a number on screen never has to be replaced later.
+export function isSwapBalanceScaleUnknown(
+  token:
+    | Pick<
+        ISwapToken,
+        'networkId' | 'contractAddress' | 'isNative' | 'balanceMultiplier'
+      >
+    | undefined,
+  swapType: ESwapTabSwitchType,
+): boolean {
+  return Boolean(
+    token &&
+    !token.isNative &&
+    isSwapOrBridgeQuoteType(swapType) &&
+    tokenRebaseUtils.needsBalanceMultiplierLookup(token),
+  );
 }

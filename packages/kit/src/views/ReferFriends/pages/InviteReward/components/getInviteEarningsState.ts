@@ -21,8 +21,9 @@ export function getInviteEarningsState(
 
   return {
     isZero: undistributed.isZero() && distributed.isZero(),
-    // Keep the source precision. Rounding to cents here would turn a sub-cent
-    // USD amount into zero before it is converted to the wallet currency.
+    // `cumulativeRewards` arrives already converted to the wallet currency
+    // and rounded to cents by the server; keep it as is and let <Currency>
+    // format it.
     undistributed: undistributed.toFixed(),
     distributed: distributed.toFixed(),
     cumulative: cumulative.toFixed(),

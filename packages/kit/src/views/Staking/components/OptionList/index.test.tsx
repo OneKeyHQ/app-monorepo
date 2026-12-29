@@ -10,6 +10,11 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 const mockPop = jest.fn();
 
+jest.mock('../EarnFormFooter', () => ({
+  EARN_FULL_WIDTH_BUTTONS: {},
+  EARN_HALF_BUTTON: {},
+}));
+
 jest.mock('react-native', () => ({ StyleSheet: { hairlineWidth: 1 } }));
 
 jest.mock('react-intl', () => ({
@@ -23,6 +28,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/views/Earn/utils/earnActivationLabel', () => ({
+  estimatedDateLabel: (_intl: unknown, activatesAt: number) =>
+    `Est. ${activatesAt}`,
+}));
 jest.mock('@onekeyhq/components', () => {
   const Container = ({
     children,
@@ -135,6 +144,52 @@ describe('OptionList request selection', () => {
       expect(onPress).toHaveBeenCalledWith({ item: items[1] }),
     );
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists a stake still activating with its day, never picking it (STAKE-02)', async () => {
+    const onPress = jest.fn();
+    const activating = {
+      id: 'activating',
+      amount: '0.5',
+      extra: { disabled: true, activatesAt: 1_765_000_000_000 },
+    };
+    const screen = render(
+      <OptionList
+        token={token}
+        items={[activating, items[0]]}
+        onPress={onPress}
+        onConfirmText="Withdraw"
+      />,
+    );
+    expect(screen.getByText('Est. 1765000000000')).toBeTruthy();
+    // The activating row isn't pressable; the first order is the pick
+    fireEvent.click(screen.getByText('0.5'));
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw' }));
+    await waitFor(() =>
+      expect(onPress).toHaveBeenCalledWith({ item: items[0] }),
+    );
+  });
+
+  it('shows an activating stake alone instead of the empty state, with Withdraw off', () => {
+    const screen = render(
+      <OptionList
+        token={token}
+        items={[
+          {
+            id: 'activating',
+            amount: '0.5',
+            extra: { activatesAt: 1_765_000_000_000 },
+          },
+        ]}
+        onConfirmText="Withdraw"
+      />,
+    );
+    expect(screen.queryByText('earn.no_orders')).toBeNull();
+    expect(screen.getByText('Est. 1765000000000')).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Withdraw' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 
   it('shows the normal empty state with cancel disabled and lets the user close the picker', () => {

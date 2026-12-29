@@ -1,6 +1,9 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useAtomValue } from 'jotai';
+import { selectAtom } from 'jotai/utils';
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 import { Platform } from 'react-native';
 
@@ -15,15 +18,19 @@ import {
   Tooltip,
   XStack,
   YStack,
+  useInPageDialog,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  type IPerpsCustomSettings,
+  perpsCustomSettingsAtom,
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
@@ -45,7 +52,8 @@ import { usePerpsMidPrice } from '../../../hooks/usePerpsMidPrice';
 import { useShowPositionShare } from '../../../hooks/useShowPositionShare';
 import { PerpTestIDs } from '../../../testIDs';
 import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
-import { showAddPositionDialog } from '../AddPositionModal';
+import { PositionLeverageBadge } from '../../PositionLeverageBadge';
+import { showAddPositionDialog } from '../AddPositionDialog';
 import { showAdjustPositionMarginDialog } from '../AdjustPositionMarginModal';
 import { showClosePositionDialog } from '../ClosePositionModal';
 import { showReversePositionDialog } from '../ReversePositionModal';
@@ -67,6 +75,7 @@ import type { IColumnConfig, IRenderMode } from '../List/CommonTableListView';
 
 export interface IPositionRowItem {
   index: number;
+  accountAddress: string | undefined;
   activePosition: IPerpsAssetPosition;
   assetId?: number;
 }
@@ -558,6 +567,7 @@ const PositionRowDesktopTPSL = memo(
             <XStack
               alignItems="center"
               gap="$1"
+              // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- The desktop position row only mounts outside native.
               cursor={canSetTpsl ? 'pointer' : undefined}
               onPress={canSetTpsl ? onSetTpsl : undefined}
             >
@@ -867,15 +877,10 @@ const PositionRowMobileHeader = memo(
           >
             {assetInfo.assetSymbol}
           </SizableText>
-          <SizableText
-            bg="$bgSubdued"
-            borderRadius={2}
-            px="$1"
-            color="$textSubdued"
-            fontSize={10}
-          >
-            {assetInfo.leverageType} {assetInfo.leverage}x
-          </SizableText>
+          <PositionLeverageBadge
+            marginMode={assetInfo.leverageType}
+            leverage={assetInfo.leverage}
+          />
         </XStack>
         <IconButton
           testID="perp-icon-btn"
@@ -1012,11 +1017,11 @@ PositionRowMobilePositionSize.displayName = 'PositionRowMobilePositionSize';
 
 const PositionRowMobileMargin = memo(
   ({
-    otherInfo,
+    marginUsedFormatted,
     isIsolatedMode,
     onAdjustMargin,
   }: {
-    otherInfo: IOtherInfo;
+    marginUsedFormatted: IOtherInfo['marginUsedFormatted'];
     isIsolatedMode: boolean;
     onAdjustMargin: () => void;
   }) => {
@@ -1045,7 +1050,7 @@ const PositionRowMobileMargin = memo(
             adjustsFontSizeToFit
             minimumFontScale={0.7}
           >
-            {`${otherInfo.marginUsedFormatted}`}
+            {marginUsedFormatted}
           </SizableText>
           {isIsolatedMode ? (
             <IconButton
@@ -1101,11 +1106,13 @@ PositionRowMobileEntryPrice.displayName = 'PositionRowMobileEntryPrice';
 
 const PositionRowMobileFunding = memo(
   ({
-    otherInfo,
+    fundingColor,
+    fundingText,
     coin,
     assetId,
   }: {
-    otherInfo: IOtherInfo;
+    fundingColor: string;
+    fundingText: string;
     coin: string;
     assetId?: number;
   }) => {
@@ -1138,14 +1145,14 @@ const PositionRowMobileFunding = memo(
 
         <SizableText
           size="$bodyMdMedium"
-          color={otherInfo.fundingSinceOpenColor}
+          color={fundingColor}
           flexShrink={1}
           minWidth={0}
           numberOfLines={platformEnv.isNative ? 1 : 2}
           adjustsFontSizeToFit
           minimumFontScale={0.7}
         >
-          {`${otherInfo.fundingSinceOpenPlusOrMinus}$${otherInfo.fundingSinceOpenFormatted}`}
+          {fundingText}
         </SizableText>
       </YStack>
     );
@@ -1279,6 +1286,9 @@ const PositionRowMobileLiqPrice = memo(
 );
 PositionRowMobileLiqPrice.displayName = 'PositionRowMobileLiqPrice';
 
+const selectPositionActionVisibility = (settings: IPerpsCustomSettings) =>
+  settings.positionActionVisibility;
+
 const PositionRowMobileActions = memo(
   ({
     onAddPosition,
@@ -1292,7 +1302,16 @@ const PositionRowMobileActions = memo(
     onReversePosition: () => void;
   }) => {
     const intl = useIntl();
-    const [settings] = usePerpsCustomSettingsAtom();
+    const visibilityAtom = useMemo(
+      () =>
+        selectAtom(
+          perpsCustomSettingsAtom.atom(),
+          selectPositionActionVisibility,
+          isEqual,
+        ),
+      [],
+    );
+    const visibility = useAtomValue(visibilityAtom);
     const actions = [
       {
         key: 'add',
@@ -1320,7 +1339,7 @@ const PositionRowMobileActions = memo(
       },
     ] as const;
     const visibleActions = actions.filter(
-      (action) => settings.positionActionVisibility?.[action.key] !== false,
+      (action) => visibility?.[action.key] !== false,
     );
     if (!visibleActions.length) return null;
     return (
@@ -1449,7 +1468,7 @@ const PositionRowMobile = memo(
               onSizeViewChange={onSizeViewChange}
             />
             <PositionRowMobileMargin
-              otherInfo={otherInfo}
+              marginUsedFormatted={otherInfo.marginUsedFormatted}
               isIsolatedMode={isIsolatedMode}
               onAdjustMargin={onAdjustMargin}
             />
@@ -1457,7 +1476,8 @@ const PositionRowMobile = memo(
           </XStack>
           <XStack width="100%" flex={1} alignItems="center">
             <PositionRowMobileFunding
-              otherInfo={otherInfo}
+              fundingColor={otherInfo.fundingSinceOpenColor}
+              fundingText={`${otherInfo.fundingSinceOpenPlusOrMinus}$${otherInfo.fundingSinceOpenFormatted}`}
               coin={coin}
               assetId={assetId}
             />
@@ -1496,6 +1516,11 @@ const PositionRow = memo(
     const [activeAccount] = usePerpsActiveAccountAtom();
     const intl = useIntl();
     const pos = mockedPosition.activePosition.position;
+    // Every account push replaces the position (its PnL moves), so actions
+    // read the latest one at press time and keep stable identities; memoized
+    // parts that show no live value then skip the re-render.
+    const posRef = useRef(pos);
+    posRef.current = pos;
     const coin = pos.coin;
     const side = useMemo(() => {
       return parseFloat(pos.szi || '0') >= 0 ? 'long' : 'short';
@@ -1674,18 +1699,34 @@ const PositionRow = memo(
       return pos.leverage?.type === 'isolated';
     }, [pos.leverage?.type]);
 
+    const dialog = useInPageDialog();
+
+    const rowOwner = mockedPosition.accountAddress;
+    const owner =
+      rowOwner &&
+      activeAccount?.accountAddress?.toLowerCase() === rowOwner.toLowerCase()
+        ? rowOwner
+        : undefined;
     const handleAdjustMargin = useCallback(() => {
-      showAdjustPositionMarginDialog({ coin, intl });
-    }, [coin, intl]);
+      if (!owner) return;
+      showAdjustPositionMarginDialog({
+        coin,
+        expectedAccountAddress: owner,
+        dialog,
+        intl,
+      });
+    }, [owner, coin, dialog, intl]);
 
     const handleSetTpsl = useCallback(async () => {
+      if (!owner) return;
       await actions.current.showSetPositionTpslUI({
-        position: pos,
+        expectedAccountAddress: owner,
+        position: posRef.current,
         isMobile: isMobile ?? false,
         onShowDialog: (params) => showSetTpslDialog({ ...params, intl }),
         navigation,
       });
-    }, [isMobile, navigation, actions, pos, intl]);
+    }, [owner, isMobile, navigation, actions, intl]);
 
     const handleAddPosition = useCallback(() => {
       if (!activeAccount?.accountAddress) {
@@ -1693,11 +1734,11 @@ const PositionRow = memo(
       }
       showAddPositionDialog({
         coin,
-        isBuy: new BigNumber(pos.szi || '0').gt(0),
+        isBuy: new BigNumber(posRef.current.szi || '0').gt(0),
         accountAddress: activeAccount.accountAddress,
         intl,
       });
-    }, [activeAccount?.accountAddress, coin, intl, pos.szi]);
+    }, [activeAccount?.accountAddress, coin, intl]);
 
     const handleReversePosition = useCallback(() => {
       if (!activeAccount?.accountAddress) return;
@@ -1705,11 +1746,11 @@ const PositionRow = memo(
         {
           coin,
           accountAddress: activeAccount.accountAddress,
-          positionSize: pos.szi,
+          positionSize: posRef.current.szi,
         },
         intl.formatMessage({ id: ETranslations.perp_reverse_position__title }),
       );
-    }, [activeAccount?.accountAddress, coin, intl, pos.szi]);
+    }, [activeAccount?.accountAddress, coin, intl]);
 
     const handleChangeAsset = useCallback(() => {
       void actions.current.changeActiveAsset({
@@ -1719,35 +1760,46 @@ const PositionRow = memo(
 
     const handleClosePosition = useCallback(
       (type: 'market' | 'limit') => {
-        showClosePositionDialog({ position: pos, type, intl });
+        if (!owner) return;
+        showClosePositionDialog({
+          position: posRef.current,
+          type,
+          intl,
+          expectedAccountAddress: owner,
+        });
       },
-      [pos, intl],
+      [intl, owner],
     );
 
     const { showPositionShare } = useShowPositionShare();
 
     const handleShare = useCallback(async () => {
+      const latest = posRef.current;
+      defaultLogger.perp.common.perpShareClick({ source: 'position' });
       const priceData = await actions.current.getMidPrice({ coin });
       const markPriceFormatted = priceData?.midFormattedByDecimals
         ? new BigNumber(priceData.midFormattedByDecimals).toFixed(decimals)
         : '0';
 
-      const roiPercentBN = new BigNumber(pos.returnOnEquity || '0');
+      const roiPercentBN = new BigNumber(latest.returnOnEquity || '0');
       const pnlPercent = roiPercentBN.multipliedBy(100).toFixed(1);
-      const parsed = parseDexCoin(pos.coin);
+      const parsed = parseDexCoin(latest.coin);
 
-      showPositionShare({
-        side: parseFloat(pos.szi) >= 0 ? 'long' : 'short',
-        token: pos.coin,
-        tokenDisplayName: parsed.displayName,
-        pnl: pos.unrealizedPnl,
-        pnlPercent,
-        leverage: pos.leverage?.value || 0,
-        entryPrice: pos.entryPx,
-        markPrice: markPriceFormatted,
-        priceType: 'mark',
-      });
-    }, [showPositionShare, pos, decimals, coin, actions]);
+      showPositionShare(
+        {
+          side: parseFloat(latest.szi) >= 0 ? 'long' : 'short',
+          token: latest.coin,
+          tokenDisplayName: parsed.displayName,
+          pnl: latest.unrealizedPnl,
+          pnlPercent,
+          leverage: latest.leverage?.value || 0,
+          entryPrice: latest.entryPx,
+          markPrice: markPriceFormatted,
+          priceType: 'mark',
+        },
+        'position',
+      );
+    }, [showPositionShare, decimals, coin, actions]);
 
     if (isMobile) {
       return (
@@ -1801,6 +1853,8 @@ const PositionRow = memo(
       />
     );
   },
+  // Native snapshots recreate unchanged positions and the empty funding list.
+  platformEnv.isNative ? isEqual : undefined,
 );
 
 PositionRow.displayName = 'PositionRow';

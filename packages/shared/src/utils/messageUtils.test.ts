@@ -332,6 +332,33 @@ describe('messageUtils', () => {
       );
     });
 
+    // A DApp may name any chain id, and is refused before the user sees a page.
+    // Reading a long one in hex takes seconds, and written out in full a short
+    // one can fill megabytes.
+    test.each([
+      ['longer than a uint256 in hex', `0x${'f'.repeat(3000)}`],
+      ['longer than a uint256 in decimal', '9'.repeat(3000)],
+      ['short, with a huge exponent', '1e10000000'],
+    ])('should refuse a chain id %s in few words', async (_what, chainId) => {
+      const from = '0x3244e191f1b4903970224322180f1fbbc415696b';
+      const message = dataTyped.replace(
+        `"chainId":1`,
+        `"chainId":"${chainId}"`,
+      );
+      const refusal: unknown = await messageUtils
+        .validateTypedSignMessageDataV3V4(
+          {
+            type: EMessageTypesEth.TYPED_DATA_V4,
+            message,
+            payload: [from, message],
+          } as any,
+          mockedCurrentChainId,
+        )
+        .catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(Error);
+      expect((refusal as Error).message.length).toBeLessThan(200);
+    });
+
     test('should throw if message not in typed message schema', async () => {
       const from = '0x3244e191f1b4903970224322180f1fbbc415696b';
       const message = '{"greetings":"I am Alice"}';

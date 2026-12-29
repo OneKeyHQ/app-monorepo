@@ -26,10 +26,28 @@ export function useHandleSwap() {
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
   const handleSwap = useCallback(
-    async ({ token, networkId }: { token: IToken; networkId: string }) => {
+    async ({
+      token,
+      networkId,
+      isCurrent,
+      verifyCurrent,
+      importAccountKey,
+    }: {
+      token: IToken;
+      networkId: string;
+      isCurrent?: () => boolean;
+      verifyCurrent?: () => Promise<boolean>;
+      importAccountKey?: string;
+    }) => {
+      if (isCurrent && !isCurrent()) return;
+      if (verifyCurrent && !(await verifyCurrent())) return;
+      if (isCurrent && !isCurrent()) return;
       const network = await backgroundApiProxy.serviceNetwork.getNetwork({
         networkId,
       });
+      if (isCurrent && !isCurrent()) return;
+      if (verifyCurrent && !(await verifyCurrent())) return;
+      if (isCurrent && !isCurrent()) return;
       const { importFromToken, swapTabSwitchType } = getImportFromToken({
         networkId,
         tokenAddress: token.address,
@@ -51,6 +69,7 @@ export function useHandleSwap() {
             networkLogoURI: network.logoURI,
           },
           importFromToken,
+          ...(importAccountKey ? { importAccountKey } : {}),
           swapTabSwitchType,
           swapSource: ESwapSource.EARN,
         },

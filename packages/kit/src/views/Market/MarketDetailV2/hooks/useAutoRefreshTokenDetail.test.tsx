@@ -161,6 +161,87 @@ describe('useAutoRefreshTokenDetail', () => {
     expect(mockSetCurrentTokenLiveData).toHaveBeenCalledWith(undefined);
   });
 
+  it('records recent detail quotes with the detail timestamp instead of stamping cached snapshots as fresh', () => {
+    const {
+      applyRecentMarketTokenQuotes,
+      clearRecentMarketTokenQuotes,
+      getRecentMarketTokenQuoteKey,
+      useApplyRecentMarketTokenQuotes,
+    } = jest.requireActual<
+      typeof import('@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketRecentTokenQuotes')
+    >(
+      '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketRecentTokenQuotes',
+    );
+    clearRecentMarketTokenQuotes();
+    const now = 1_750_000_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      expect(applyRecentMarketTokenQuotes).toBeDefined();
+      expect(getRecentMarketTokenQuoteKey).toBeDefined();
+
+      mockNetworkId = 'evm--1';
+      // Stale cached detail snapshot from 2 minutes ago must not write back.
+      mockTokenDetail = {
+        address: '0xabc',
+        networkId: mockNetworkId,
+        name: 'Token',
+        symbol: 'TEST',
+        decimals: 18,
+        logoUrl: '',
+        price: '1.11',
+        widgetDetailQuote: {
+          price: '1.11',
+          fetchedAt: now - 120_000,
+        },
+      };
+      const { rerender, unmount } = renderHook(() =>
+        useSyncMarketCurrentTokenLiveData(),
+      );
+
+      const listHook = renderHook(() =>
+        useApplyRecentMarketTokenQuotes([
+          {
+            id: 't1',
+            name: 'Token',
+            symbol: 'TEST',
+            address: '0xabc',
+            decimals: 18,
+            price: 1.5,
+            change24h: 0,
+            marketCap: 0,
+            liquidity: 0,
+            transactions: 0,
+            uniqueTraders: 0,
+            holders: 0,
+            turnover: 0,
+            tokenImageUri: '',
+            networkLogoUri: '',
+            networkId: 'evm--1',
+          },
+        ]),
+      );
+      expect(listHook.result.current[0].price).toBe(1.5);
+
+      // Fresh detail response with current fetchedAt writes back immediately.
+      mockTokenDetail = {
+        ...mockTokenDetail,
+        price: '1.88',
+        widgetDetailQuote: {
+          price: '1.88',
+          fetchedAt: now,
+        },
+      };
+      rerender();
+      expect(listHook.result.current[0].price).toBe(1.88);
+
+      listHook.unmount();
+      unmount();
+    } finally {
+      nowSpy.mockRestore();
+      clearRecentMarketTokenQuotes();
+    }
+  });
+
   it('uses the asset detail owner for Top Coins routes', async () => {
     mockFetchAssetTokenDetail.mockResolvedValue({ asset: { assetId: 'doge' } });
 

@@ -413,10 +413,12 @@ async function publicFromPrivate(
   curveName: ICurveName,
   encryptedPrivateKey: Buffer,
   password: string,
+  kdfParams?: ISecretKdfParams,
 ): Promise<Buffer> {
   const decryptedPrivateKey = await decryptAsync({
     password,
     data: bufferUtils.toBuffer(encryptedPrivateKey),
+    ...kdfParams,
   });
 
   return getCurveByName(curveName).publicFromPrivate(decryptedPrivateKey);
@@ -1464,18 +1466,21 @@ async function generateMasterKeyFromSeed(
   hdCredential: IBip39RevealableSeedEncryptHex,
   password: string,
   hdCredentialCacheScopeId?: string,
+  kdfParams?: ISecretKdfParams,
 ): Promise<IBip32ExtendedKey> {
   const deriver: IBip32KeyDeriver = getDeriverByCurveName(curveName);
   const seedBuffer: Buffer = await getHdCredentialSeedBufferWithCache({
     hdCredential,
     password,
     hdCredentialCacheScopeId,
+    ...kdfParams,
   });
   const masterKey: IBip32ExtendedKey =
     await deriver.generateMasterKeyFromSeedAsync(seedBuffer);
   const encryptedKey = await encryptAsync({
     password,
     data: bufferUtils.toBuffer(masterKey.key),
+    ...kdfParams,
   });
   return {
     key: bufferUtils.toBuffer(encryptedKey),
@@ -1509,12 +1514,14 @@ async function CKDPriv(
   encryptedParent: IBip32ExtendedKey,
   index: number,
   password: string,
+  kdfParams?: ISecretKdfParams,
 ): Promise<IBip32ExtendedKey> {
   const deriver: IBip32KeyDeriver = getDeriverByCurveName(curveName);
   const parent: IBip32ExtendedKey = {
     key: await decryptAsync({
       password,
       data: encryptedParent.key,
+      ...kdfParams,
     }),
     chainCode: encryptedParent.chainCode,
   };
@@ -1522,6 +1529,7 @@ async function CKDPriv(
   const encryptedKey = await encryptAsync({
     password,
     data: child.key,
+    ...kdfParams,
   });
   return {
     key: encryptedKey,
@@ -1541,6 +1549,7 @@ async function revealableSeedFromMnemonic(
   mnemonic: string,
   password: string,
   passphrase?: string,
+  kdfParams?: ISecretKdfParams,
 ): Promise<IBip39RevealableSeedEncryptHex> {
   const rs: IBip39RevealableSeed = mnemonicToRevealableSeed(
     mnemonic,
@@ -1549,6 +1558,7 @@ async function revealableSeedFromMnemonic(
   return encryptRevealableSeed({
     rs,
     password,
+    ...kdfParams,
   });
 }
 
@@ -1762,22 +1772,26 @@ async function generateRootFingerprintHexAsync(
 async function revealableSeedFromTonMnemonic(
   mnemonic: string,
   password: string,
+  kdfParams?: ISecretKdfParams,
 ): Promise<IBip39RevealableSeedEncryptHex> {
   const rs: IBip39RevealableSeed = tonMnemonicToRevealableSeed(mnemonic);
   return encryptRevealableSeed({
     rs,
     password,
+    ...kdfParams,
   });
 }
 
 async function tonMnemonicFromEntropy(
   hdCredential: IBip39RevealableSeedEncryptHex,
   password: string,
+  kdfParams?: ISecretKdfParams,
 ): Promise<string> {
   defaultLogger.account.secretPerf.decryptHdCredential();
   const rs: IBip39RevealableSeed = await decryptRevealableSeed({
     password,
     rs: hdCredential,
+    ...kdfParams,
   });
   defaultLogger.account.secretPerf.decryptHdCredentialDone();
 

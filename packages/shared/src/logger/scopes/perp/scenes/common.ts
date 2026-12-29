@@ -1,13 +1,99 @@
+import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/types';
+
 import { BaseScene } from '../../../base/baseScene';
-import { LogToLocal, LogToServer } from '../../../base/decorators';
+import {
+  LogToLocal,
+  LogToLocalDevOnly,
+  LogToServer,
+} from '../../../base/decorators';
 
 import type {
   EPerpPageEnterSource,
   IPerpAccountStatusParams,
+  IPerpShareActionClickParams,
+  IPerpShareParams,
   IPerpTradeButtonClickParams,
+  IPerpTradingModeSwitchParams,
 } from '../type';
 
+export type IPerpSplitStorageFailure =
+  | { stage: 'prepareTimeout'; errorName: 'Timeout' }
+  | { stage: 'prepareReadFailed'; errorName: 'ReadFailed' }
+  | { stage: 'clearFlushFailed'; errorName: 'FlushFailed' };
+
 export class CommonScene extends BaseScene {
+  /** One Perps perf census window; only written when the census is enabled locally. */
+  @LogToLocalDevOnly({ level: 'info' })
+  public perpPerfCensus(params: { line: string }) {
+    return params;
+  }
+
+  /**
+   * The Perps snapshot namespaces could not be loaded (a cache miss) or a
+   * user-requested clear could not be flushed yet. Carries only the stage and
+   * the error class, never keys, addresses or cached content.
+   */
+  @LogToLocal({ level: 'warn' })
+  public perpSplitStorageFailed({
+    stage,
+    errorName,
+  }: IPerpSplitStorageFailure) {
+    return { stage, errorName };
+  }
+
+  @LogToLocal({ level: 'warn' })
+  public assetCtxsSnapshotRequestFailed({
+    stage,
+    errorName,
+  }: {
+    stage: 'mount' | 'patchMismatch';
+    errorName:
+      | 'AbortError'
+      | 'TimeoutError'
+      | 'TypeError'
+      | 'Error'
+      | 'Unknown';
+  }) {
+    return { stage, errorName };
+  }
+
+  /** Track opening the mode selector, including visits without a switch. */
+  @LogToServer()
+  @LogToLocal({ level: 'info' })
+  public perpTradingModeSelectorOpen(params: {
+    tradingUiMode: IPerpsTradingUiMode;
+  }) {
+    return params;
+  }
+
+  /** Track confirmed changes and the entry that led to professional mode. */
+  @LogToServer()
+  @LogToLocal({ level: 'info' })
+  public perpTradingModeSwitch(params: IPerpTradingModeSwitchParams) {
+    return params;
+  }
+
+  /** Track the entry click before preparing share data. */
+  @LogToServer()
+  @LogToLocal({ level: 'info' })
+  public perpShareClick(params: IPerpShareParams) {
+    return params;
+  }
+
+  /** Track each share dialog opening once. */
+  @LogToServer()
+  @LogToLocal({ level: 'info' })
+  public perpShareDialogOpen(params: IPerpShareParams) {
+    return params;
+  }
+
+  /** Track action intent, not successful delivery to a share destination. */
+  @LogToServer()
+  @LogToLocal({ level: 'info' })
+  public perpShareActionClick(params: IPerpShareActionClickParams) {
+    return params;
+  }
+
   @LogToServer()
   @LogToLocal({ level: 'info' })
   public perpPageView({

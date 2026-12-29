@@ -2,7 +2,7 @@ import path from 'path';
 
 import { rspack } from '@rspack/core';
 
-import { RetryChunkLoadRspackPlugin } from './plugins/RetryChunkLoadRspackPlugin';
+import { createRetryChunkLoadRspackPlugin } from './plugins/RetryChunkLoadRspackPlugin';
 import { getOutputFolder } from './utils';
 
 import type { RspackOptions, RspackPluginInstance } from '@rspack/core';
@@ -62,7 +62,7 @@ export function createProductionConfig({
       // (the npm plugin is incompatible with rspack's Compilation). ext keeps
       // its own code-splitting and is unaffected (guard drops to `false`).
       isWeb &&
-        new RetryChunkLoadRspackPlugin({
+        createRetryChunkLoadRspackPlugin({
           retryDelay: WEB_RETRY_CHUNK_LOAD_DELAY_CODE,
           maxRetries: 5,
         }),
@@ -88,6 +88,8 @@ export function createProductionConfig({
         chunks: 'all',
         minSize: isWeb ? 153_600 : 102_400,
         maxSize: isWeb ? 614_400 : 4_194_304,
+        // Keep initial requests coarser while retaining smaller async route chunks.
+        ...(isWeb ? { maxInitialSize: 768_000 } : {}),
         hidePathInfo: true,
         automaticNameDelimiter: '.',
         name: false,
@@ -164,6 +166,19 @@ export function createProductionConfig({
                 name: 'vendor-crypto',
                 chunks: 'initial' as const,
                 priority: 20,
+                reuseExistingChunk: true,
+              },
+              // ethers' ABI and hashing helpers are shared by several async SDK
+              // chunks. Grouped by the chunks that share them they can fall
+              // under splitChunks.minSize, and then get inlined into each of
+              // them instead: a cold swap page loaded the ABI coder twice.
+              // Extract shared ones down to 10 KiB.
+              ethersprojectShared: {
+                test: /[\\/]node_modules[\\/](@ethersproject|js-sha3)[\\/]/,
+                chunks: 'async' as const,
+                minChunks: 2,
+                minSize: 10_240,
+                priority: 15,
                 reuseExistingChunk: true,
               },
               // These UI primitives sit below splitChunks.minSize, so once no

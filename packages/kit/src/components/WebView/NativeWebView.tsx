@@ -17,7 +17,11 @@ import { WebView } from 'react-native-webview';
 
 import { Stack } from '@onekeyhq/components';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { WEB_EMBED_ANDROID_LOCAL_ORIGIN } from '@onekeyhq/shared/src/consts/webEmbedConsts';
+import {
+  WEB_EMBED_ANDROID_LOCAL_ORIGIN,
+  getIOSWebEmbedMessageOrigin,
+  isIOSWebEmbedDocumentUrl,
+} from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import GeckoView from '@onekeyhq/shared/src/modules3rdParty/geckoview';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -26,6 +30,7 @@ import uriUtils, {
 } from '@onekeyhq/shared/src/utils/uriUtils';
 
 import ErrorView from './ErrorView';
+import { SitePageBridge } from './SitePageBridge';
 import { WEBVIEW_LOAD_TIMEOUT_MS, createMessageInjectedScript } from './utils';
 
 import type { IInpageProviderWebViewProps, IWebViewRef } from './types';
@@ -132,14 +137,14 @@ const NativeWebView = forwardRef(
       };
     }, [clearLoadTimeout]);
 
-    const jsBridge = useMemo(
-      () =>
-        new JsBridgeNativeHost({
-          webviewRef,
-          receiveHandler,
-        }),
-      [receiveHandler],
-    );
+    // The app's own files are loaded through `source`, sites through `src`.
+    const isSitePage = !props.source;
+    const jsBridge = useMemo(() => {
+      const config = { webviewRef, receiveHandler };
+      return isSitePage
+        ? new SitePageBridge(config)
+        : new JsBridgeNativeHost(config);
+    }, [isSitePage, receiveHandler]);
 
     const webviewOnMessage = useCallback(
       (event: WebViewMessageEvent) => {
@@ -147,13 +152,35 @@ const NativeWebView = forwardRef(
         if (isUnmountingRef.current) return;
 
         const { data, url } = event.nativeEvent;
+        const sourceUri =
+          props.source && 'uri' in props.source ? props.source.uri : undefined;
+        const protectedIOSOrigin =
+          props.oneKeyWebEmbedAssets &&
+          platformEnv.isNativeIOS &&
+          process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER &&
+          isIOSWebEmbedDocumentUrl(sourceUri);
+        const verifiedIOSOrigin = protectedIOSOrigin
+          ? getIOSWebEmbedMessageOrigin({
+              sourceUrl: sourceUri,
+              messageUrl: url,
+            })
+          : undefined;
+        if (protectedIOSOrigin && !verifiedIOSOrigin) return;
         // Skip bridge receive when bridge is disabled (content-only overlay).
         // The injected provider script is also absent in this mode, so this
         // is a defense-in-depth guard against direct postMessage calls.
         if (!disableBridge) {
           try {
-            const origin = uriUtils.getOriginFromUrl({ url: url || src });
-            if (origin) {
+            // On iOS a message comes with the address of its frame, and counts
+            // under that address only.
+            const origin =
+              verifiedIOSOrigin ||
+              uriUtils.getOriginFromUrl({
+                url: platformEnv.isNativeIOS ? url : url || src,
+              });
+            // 'null' is no site. It counts only for the app's own files, which
+            // are loaded through `source`.
+            if (origin && (origin !== 'null' || props.source)) {
               jsBridge.receive(data, { origin });
             }
           } catch (_error) {
@@ -162,7 +189,14 @@ const NativeWebView = forwardRef(
         }
         onMessage?.(event);
       },
-      [disableBridge, jsBridge, onMessage, src],
+      [
+        disableBridge,
+        jsBridge,
+        onMessage,
+        props.oneKeyWebEmbedAssets,
+        props.source,
+        src,
+      ],
     );
 
     useImperativeHandle(ref, (): IWebViewWrapperRef => {

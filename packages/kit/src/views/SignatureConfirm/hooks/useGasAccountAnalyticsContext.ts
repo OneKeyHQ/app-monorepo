@@ -123,9 +123,7 @@ export function useGasAccountAnalyticsContext({
       unavailableReason,
       gasAccountSkipReason: gasAccountUiState.gasAccountSkipReason,
       quoteOwnerType: gasAccountUiState.gasAccountQuote?.identity?.ownerType,
-      estimatedGasNative:
-        sendSelectedFeeInfo.originalTotalNative ??
-        sendSelectedFeeInfo.totalNative,
+      estimatedGasNative: sendSelectedFeeInfo.totalNative,
       nativeBalance: nativeTokenInfo.balance,
       nativePrincipal: nativeTokenTransferAmountToUpdate.amountToUpdate,
       extraFeeNative: extraFeeInfo.feeNative,

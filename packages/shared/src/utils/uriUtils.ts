@@ -2,8 +2,10 @@ import { toASCII, toUnicode } from 'punycode/';
 import isIP from 'validator/lib/isIP';
 import isURL from 'validator/lib/isURL';
 
+import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IUrlValue } from '@onekeyhq/shared/types/uri';
 
+import { ONEKEY_API_HOST, ONEKEY_TEST_API_HOST } from '../config/appConfig';
 import { ONEKEY_APP_DEEP_LINK_NAME } from '../consts/deeplinkConsts';
 import {
   PROTOCOLS_SUPPORTED_TO_OPEN,
@@ -586,9 +588,10 @@ export const checkIsDomain = (domain: string) => DOMAIN_REGEXP.test(domain);
 
 // oxlint-disable-next-line @cspell/spellchecker
 // check the ens format 元宇宙.bnb / diamondgs198.x
+// No name service allows white space in a name.
 export const addressIsEnsFormat = (address: string) => {
   const parts = address.split('.');
-  return parts.length > 1 && parts.every((o) => Boolean(o) && o === o.trim());
+  return parts.length > 1 && parts.every((o) => Boolean(o) && !/\s/.test(o));
 };
 
 export function isValidDeepLink(url: string) {
@@ -597,10 +600,12 @@ export function isValidDeepLink(url: string) {
   );
 }
 
-export const validateUrl = (
+// The URL that browser input stands for, or undefined when the input is not a
+// URL and can only be searched for.
+const resolveUrlInput = (
   url: string,
   options?: ILocalhostUrlOptions,
-): string => {
+): string | undefined => {
   if (options?.allowLocalhostUrl) {
     const localUrl = normalizeHttpLocalUrl(url);
     if (localUrl) {
@@ -643,21 +648,32 @@ export const validateUrl = (
     )
       ? normalizedPublicIpAddressUrl
       : `http://${normalizedPublicIpAddressUrl}`;
-    if (isURL(httpUrl, { protocols: ['http'] })) {
+    if (isURL(httpUrl, { protocols: ['http'], validate_length: false })) {
       return httpUrl;
     }
   }
 
-  // Try to validate with HTTPS protocol
+  // Try to validate with HTTPS protocol. Skip validator's 2084-char cap:
+  // long URLs (e.g. Google searches for long non-ASCII queries) are valid and
+  // would otherwise be wrapped into a search for the URL itself.
   const httpsUrl = `https://${urlWithoutProtocol}`;
-  if (isURL(httpsUrl, { protocols: ['https'] })) {
+  if (isURL(httpsUrl, { protocols: ['https'], validate_length: false })) {
     return httpsUrl;
   }
 
-  // If still not valid, return Google search URL
-  const searchUrl = buildGoogleSearchUrl(url);
-  return searchUrl;
+  return undefined;
 };
+
+// Whether `validateUrl` turns this input into a web search.
+export const isWebSearchInput = (
+  url: string,
+  options?: ILocalhostUrlOptions,
+): boolean => resolveUrlInput(url, options) === undefined;
+
+export const validateUrl = (
+  url: string,
+  options?: ILocalhostUrlOptions,
+): string => resolveUrlInput(url, options) ?? buildGoogleSearchUrl(url);
 
 export const containsPunycode = (url: string) => {
   const validatedUrl = validateUrl(url);
@@ -789,6 +805,225 @@ function safeGetWalletConnectVerifiedOrigin({
   }
 }
 
+const OPAQUE_URL_SCHEME_REGEXP =
+  /^(?:data|javascript|vbscript|mailto|tel|about|blob):/i;
+
+const SCHEME_LESS_URL_FOR_TELEMETRY_REGEXP =
+  /^(?:[^\s/@]+@)?(?:localhost(?::\d+)?|[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}(?::\d+)?)(?:[/?#][^\s]*)?$/;
+
+/**
+ * Sanitizes a URL for telemetry/logging by stripping userinfo credentials,
+ * query strings, and fragments — preserving only host (domain) and subpath.
+ */
+function sanitizeUrlForTelemetry(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  // Redact opaque schemes before scheme-less host matching so inline payloads
+  // containing `@` and `/` (e.g. `data:text/plain,foo@example.com/secret`)
+  // never get mistaken for `user:pass@host/path`.
+  const opaqueSchemeMatch = OPAQUE_URL_SCHEME_REGEXP.exec(trimmed);
+  if (opaqueSchemeMatch) {
+    return opaqueSchemeMatch[0].toLowerCase();
+  }
+
+  if (URL_PROTOCOL_PREFIX_REGEXP.test(trimmed)) {
+    const parsed = safeParseURL(trimmed);
+    if (parsed) {
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname;
+        return `${parsed.host}${normalizedPath}`;
+      }
+      if (parsed.host) {
+        const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname;
+        return `${parsed.protocol}//${parsed.host}${normalizedPath}`;
+      }
+      return parsed.protocol;
+    }
+  }
+
+  // Handle scheme-less URLs (including `user:pass@host:port?q` and
+  // `localhost:3000?q`) before `new URL()`, which would otherwise treat
+  // `user:` or `localhost:` as custom URL schemes.
+  if (SCHEME_LESS_URL_FOR_TELEMETRY_REGEXP.test(trimmed)) {
+    const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0] ?? '';
+    const slashIndex = withoutQueryOrHash.indexOf('/');
+    const authority =
+      slashIndex >= 0
+        ? withoutQueryOrHash.slice(0, slashIndex)
+        : withoutQueryOrHash;
+    const subpath = slashIndex >= 0 ? withoutQueryOrHash.slice(slashIndex) : '';
+    const atIndex = authority.lastIndexOf('@');
+    const host = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
+    const normalizedPath = subpath === '/' ? '' : subpath;
+    return `${host}${normalizedPath}`;
+  }
+
+  const parsedOpaque = safeParseURL(trimmed);
+  if (parsedOpaque) {
+    return parsedOpaque.protocol;
+  }
+
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0] ?? '';
+  const slashIndex = withoutQueryOrHash.indexOf('/');
+  const authority =
+    slashIndex >= 0
+      ? withoutQueryOrHash.slice(0, slashIndex)
+      : withoutQueryOrHash;
+  const subpath = slashIndex >= 0 ? withoutQueryOrHash.slice(slashIndex) : '';
+  const atIndex = authority.lastIndexOf('@');
+  const host = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
+  const normalizedPath = subpath === '/' ? '' : subpath;
+  return `${host}${normalizedPath}`;
+}
+
+const ONEKEY_API_SERVICES = new Set<string>(
+  Object.values(EServiceEndpointEnum),
+);
+
+/**
+ * Whether `hostname` is a service of the OneKey API, such as
+ * `wallet.onekeycn.com` (see buildServiceEndpoint). The API domains also serve
+ * pages, such as the test web app: those are not the API.
+ */
+function isOneKeyApiHost(hostname: string): boolean {
+  return (
+    (hostname.endsWith(`.${ONEKEY_API_HOST}`) ||
+      hostname.endsWith(`.${ONEKEY_TEST_API_HOST}`)) &&
+    ONEKEY_API_SERVICES.has(hostname.split('.')[0])
+  );
+}
+
+/**
+ * The first three parts of a path. On the OneKey API these are the service, its
+ * version and a resource, and what a request fills in comes after them.
+ */
+function getRouteParts(pathname: string): string[] {
+  return pathname.split('/').filter(Boolean).slice(0, 3);
+}
+
+// What a request log line holds in place of a URL it cannot name.
+const REQUEST_LOG_URL_PLACEHOLDER = '<redacted-url>';
+
+// Schemes whose host a line holds.
+const REQUEST_LOG_HOST_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
+
+// Local resources: the line holds the scheme alone, never what follows it.
+const REQUEST_LOG_LOCAL_SCHEMES = new Set([
+  'data:',
+  'blob:',
+  'file:',
+  'chrome-extension:',
+  'moz-extension:',
+]);
+
+/**
+ * A URL as the local request log and Sentry breadcrumbs hold it. Users export
+ * that log, and a path, a query, a fragment or a login can hold user data.
+ * - http(s) and ws(s): scheme, host and port. A URL of the OneKey API also
+ *   keeps the first three parts of its path (see getRouteParts). The rule goes
+ *   by position only: it never judges a part by how it looks.
+ * - A local resource: the scheme alone.
+ * - Anything else (no parse, no host, another scheme): a fixed placeholder. A
+ *   relative path is one of these, so callers pass the full URL.
+ */
+function sanitizeUrlForRequestLog(rawUrl: string): string {
+  const parsed = safeParseURL(rawUrl);
+  if (!parsed) {
+    return REQUEST_LOG_URL_PLACEHOLDER;
+  }
+  const { protocol, host, hostname, pathname } = parsed;
+  if (REQUEST_LOG_HOST_SCHEMES.has(protocol)) {
+    const route = isOneKeyApiHost(hostname) ? getRouteParts(pathname) : [];
+    return [`${protocol}//${host}`, ...route].join('/');
+  }
+  // `user:password@host` parses with the user name as its scheme, so only a
+  // known scheme is logged.
+  return REQUEST_LOG_LOCAL_SCHEMES.has(protocol)
+    ? protocol
+    : REQUEST_LOG_URL_PLACEHOLDER;
+}
+
+/**
+ * Sanitizes a free-text telemetry field (such as `dappName` / page title) when
+ * it matches the original URL or contains a URL (including scheme-less hosts
+ * followed immediately by `?`, `#`, `:`, or `/`). Non-URL titles are returned
+ * unchanged.
+ */
+function sanitizeTextForTelemetry(rawText: string, rawUrl?: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (rawUrl && trimmed === rawUrl.trim()) {
+    return sanitizeUrlForTelemetry(rawUrl);
+  }
+  if (
+    URL_SCHEME_REGEXP.test(trimmed) ||
+    SCHEME_LESS_URL_FOR_TELEMETRY_REGEXP.test(trimmed)
+  ) {
+    return sanitizeUrlForTelemetry(trimmed);
+  }
+  return rawText;
+}
+
+// A Google results page, as opened for non-URL input or reopened from
+// history and bookmarks, where Google can put other parameters before `q`.
+function isGoogleSearchResultsUrl(url: string): boolean {
+  const parsed = safeParseURL(url);
+  return Boolean(
+    parsed &&
+    (parsed.hostname === 'www.google.com' ||
+      parsed.hostname === 'google.com') &&
+    parsed.pathname === '/search' &&
+    parsed.searchParams.has('q'),
+  );
+}
+
+/**
+ * A web search results URL without its query string and fragment: the typed
+ * text is in `q`, and other parameters can repeat it. Any other URL is
+ * returned unchanged.
+ */
+function stripWebSearchQuery(url: string): string {
+  const parsed = isGoogleSearchResultsUrl(url) ? safeParseURL(url) : null;
+  return parsed ? `${parsed.protocol}//${parsed.host}${parsed.pathname}` : url;
+}
+
+/**
+ * The telemetry domain and name for opening a website or dApp, taken from the
+ * page the browser opens rather than the text it was given. Input that is not
+ * a URL opens a web search; its query, and a title that repeats it, never
+ * reach telemetry (the text can be a recovery phrase or a private key).
+ *
+ * `hostnameOnly` is for a typed address: its path can hold a token, and the
+ * title of its row repeats it.
+ */
+function sanitizeWebsiteEntryForTelemetry({
+  url,
+  title,
+  hostnameOnly,
+}: {
+  url: string;
+  title: string;
+  hostnameOnly?: boolean;
+}): { dappDomain: string; dappName: string } {
+  // The browser opens what `validateUrl` returns. A localhost URL is opened
+  // (or blocked) as itself, never searched, so it is allowed here.
+  const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
+  if (hostnameOnly) {
+    const hostname = getHostNameFromUrl({ url: destination });
+    return { dappDomain: hostname, dappName: hostname };
+  }
+  const dappDomain = sanitizeUrlForTelemetry(destination);
+  if (isGoogleSearchResultsUrl(destination)) {
+    return { dappDomain, dappName: dappDomain };
+  }
+  return { dappDomain, dappName: sanitizeTextForTelemetry(title, url) };
+}
+
 export default {
   getOriginFromUrl,
   getHostNameFromUrl,
@@ -796,6 +1031,7 @@ export default {
   isValidDeepLink,
   EDAppOpenActionEnum,
   validateUrl,
+  isWebSearchInput,
   containsPunycode,
   buildUrl,
   buildDeepLinkUrl,
@@ -812,4 +1048,11 @@ export default {
   ensureHttpsPrefix,
   ensureHttpPrefix,
   buildGoogleSearchUrl,
+  sanitizeUrlForTelemetry,
+  isOneKeyApiHost,
+  getRouteParts,
+  sanitizeUrlForRequestLog,
+  sanitizeTextForTelemetry,
+  sanitizeWebsiteEntryForTelemetry,
+  stripWebSearchQuery,
 };

@@ -1,4 +1,4 @@
-/* cspell:words POSTBUILD prebundle */
+/* cspell:words POSTBUILD prebundle linkpath onwarn */
 
 const { execFile, spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -36,6 +36,7 @@ const {
   createArchiveEntryFilter,
   getCanonicalBuildEnvironment,
   getInputKey,
+  getPreparedWebEmbedCache,
   getReleaseTag,
   getWebEmbedInputDescriptor,
   hashFiles,
@@ -70,9 +71,18 @@ describe('web-embed-prebundle', () => {
       path.join(repoRoot, '.github/workflows/web-embed-prebundle.yml'),
       'utf8',
     );
+    const dispatcher = fs.readFileSync(
+      path.join(repoRoot, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    const {
+      TARGET_PATHS,
+    } = require('../../../../.github/scripts/detect-dev-artifacts');
 
-    expect(workflow).toContain('push:\n    branches:\n      - x\n    paths:');
+    expect(dispatcher).toContain('push:\n    branches:\n      - x');
+    expect(workflow).toContain('workflow_call:');
     for (const triggerPath of [
+      'apps/ext/src/assets/preload-html-head.js',
       'apps/web-embed/**',
       'development/**',
       'packages/components/**',
@@ -83,9 +93,13 @@ describe('web-embed-prebundle', () => {
       'patches/**',
       'yarn.lock',
     ]) {
-      expect(workflow).toContain(`- '${triggerPath}'`);
+      expect(TARGET_PATHS.webEmbed).toContain(triggerPath);
     }
-    expect(workflow).toContain("cron: '30 18 * * 0'");
+    const resolveSection = workflow.slice(0, workflow.indexOf('\n  build:\n'));
+    expect(resolveSection).toContain(
+      'uses: ./.github/actions/install-dependencies',
+    );
+    expect(dispatcher).toContain("cron: '0 18 * * 0'");
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain(
       "(github.ref == 'refs/heads/x' || github.event_name == 'workflow_dispatch')",
@@ -193,6 +207,8 @@ describe('web-embed-prebundle', () => {
 
     expect(INPUT_PATHS).not.toContain('.env.expo');
     expect(INPUT_PATHS).not.toContain('apps/web-embed/package.json');
+    expect(INPUT_PATHS).not.toContain('packages/components/svg');
+    expect(INPUT_PATHS).not.toContain('development/onekey-icons');
     const inputKey = getInputKey(options);
 
     fs.writeFileSync(
@@ -203,6 +219,88 @@ describe('web-embed-prebundle', () => {
 
     fs.writeFileSync(buildInputPath, 'changed build input');
     expect(getInputKey(options)).not.toBe(inputKey);
+  });
+
+  it('normalizes CRLF line endings for text inputs while hashing binaries byte-for-byte', () => {
+    const textPath = path.join(temporaryDirectory, 'entry.ts');
+    const binaryPath = path.join(temporaryDirectory, 'asset.png');
+    fs.writeFileSync(textPath, 'export const a = 1;\nexport const b = 2;\n');
+    const binaryWithCrLf = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0x01,
+    ]);
+    fs.writeFileSync(binaryPath, binaryWithCrLf);
+    const options = {
+      inputPaths: ['entry.ts', 'asset.png'],
+      root: temporaryDirectory,
+      traceDependencies: false,
+    };
+    const lfKey = getInputKey(options);
+
+    fs.writeFileSync(
+      textPath,
+      'export const a = 1;\r\nexport const b = 2;\r\n',
+    );
+    expect(getInputKey(options)).toBe(lfKey);
+
+    fs.writeFileSync(
+      binaryPath,
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0a, 0x00, 0x01]),
+    );
+    expect(getInputKey(options)).not.toBe(lfKey);
+  });
+
+  it('includes icon inputs only when #onekey-icon-assets is imported', () => {
+    const entryPath = path.join(temporaryDirectory, 'entry.ts');
+    const iconSvg = path.join(
+      temporaryDirectory,
+      'packages/components/svg/outline/test.svg',
+    );
+    const iconScript = path.join(
+      temporaryDirectory,
+      'development/onekey-icons/build.js',
+    );
+    fs.mkdirSync(path.dirname(iconSvg), { recursive: true });
+    fs.mkdirSync(path.dirname(iconScript), { recursive: true });
+    fs.writeFileSync(iconSvg, '<svg />');
+    fs.writeFileSync(iconScript, 'module.exports = {};\n');
+    fs.writeFileSync(path.join(temporaryDirectory, 'yarn.lock'), '');
+    fs.writeFileSync(entryPath, 'export const ok = true;\n');
+
+    const withoutIcons = getInputKey({
+      inputPaths: ['entry.ts'],
+      root: temporaryDirectory,
+      traceDependencies: true,
+      inputCache: false,
+    });
+    fs.writeFileSync(iconSvg, '<svg><path /></svg>');
+    expect(
+      getInputKey({
+        inputPaths: ['entry.ts'],
+        root: temporaryDirectory,
+        traceDependencies: true,
+        inputCache: false,
+      }),
+    ).toBe(withoutIcons);
+
+    fs.writeFileSync(
+      entryPath,
+      "import '#onekey-icon-assets';\nexport const ok = true;\n",
+    );
+    const withIcons = getInputKey({
+      inputPaths: ['entry.ts'],
+      root: temporaryDirectory,
+      traceDependencies: true,
+      inputCache: false,
+    });
+    fs.writeFileSync(iconSvg, '<svg><circle /></svg>');
+    expect(
+      getInputKey({
+        inputPaths: ['entry.ts'],
+        root: temporaryDirectory,
+        traceDependencies: true,
+        inputCache: false,
+      }),
+    ).not.toBe(withIcons);
   });
 
   it('ignores generated postinstall inputs', () => {
@@ -547,6 +645,31 @@ describe('web-embed-prebundle', () => {
         receiptPath,
       }),
     ).toThrow('was not produced by the canonical prebundle build');
+
+    // Output tree verification must remain byte-exact even for line-ending rewrites.
+    fs.writeFileSync(outputPath, '<html>canonical\n</html>');
+    await buildCanonicalWebEmbed({
+      env: { PATH: '/test/bin' },
+      inputKey,
+      receiptPath,
+      webBuildDirectory,
+    });
+    fs.writeFileSync(outputPath, '<html>canonical\r\n</html>');
+    expect(() =>
+      assertCanonicalBuildReceipt({
+        inputKey,
+        outputTreeDigest: hashFiles([outputPath], webBuildDirectory),
+        receiptPath,
+      }),
+    ).toThrow('was not produced by the canonical prebundle build');
+    expect(
+      getPreparedWebEmbedCache({
+        buildReceiptPath: receiptPath,
+        inputKey,
+        restoredReceiptPath: path.join(temporaryDirectory, 'missing.json'),
+        webBuildDirectory,
+      }),
+    ).toBeUndefined();
   });
 
   it('binds a tree digest to relative paths and file contents', () => {
@@ -562,6 +685,22 @@ describe('web-embed-prebundle', () => {
     fs.writeFileSync(secondPath, 'changed');
     expect(hashFiles([firstPath, secondPath], temporaryDirectory)).not.toBe(
       digest,
+    );
+
+    // Length-prefixed framing prevents NUL-delimited file content from spoofing
+    // a second file entry boundary.
+    const singleTreeRoot = path.join(temporaryDirectory, 'single-tree');
+    const twoFileTreeRoot = path.join(temporaryDirectory, 'two-file-tree');
+    fs.mkdirSync(singleTreeRoot, { recursive: true });
+    fs.mkdirSync(twoFileTreeRoot, { recursive: true });
+    const spoofedFirst = path.join(singleTreeRoot, 'a.txt');
+    fs.writeFileSync(spoofedFirst, 'foo\0b.txt\0file\0bar');
+    const splitFirst = path.join(twoFileTreeRoot, 'a.txt');
+    const splitSecond = path.join(twoFileTreeRoot, 'b.txt');
+    fs.writeFileSync(splitFirst, 'foo');
+    fs.writeFileSync(splitSecond, 'bar');
+    expect(hashFiles([spoofedFirst], singleTreeRoot)).not.toBe(
+      hashFiles([splitFirst, splitSecond], twoFileTreeRoot),
     );
   });
 
@@ -597,8 +736,8 @@ describe('web-embed-prebundle', () => {
     ).toThrow('Archive exceeds extraction limits');
   });
 
-  it('writes a verified receipt on a cold restore', async () => {
-    const sourceDirectory = path.join(temporaryDirectory, 'source');
+  async function prepareRestore({ unsafe = false } = {}) {
+    const sourceDirectory = path.join(temporaryDirectory, 'source/web-embed');
     const releaseDirectory = path.join(temporaryDirectory, 'release');
     const outputDirectory = path.join(temporaryDirectory, 'cold/web-build');
     const receiptPath = path.join(
@@ -610,14 +749,17 @@ describe('web-embed-prebundle', () => {
     const sourceFile = path.join(sourceDirectory, 'index.html');
     fs.writeFileSync(sourceFile, '<html>restored</html>');
     const archivePath = path.join(releaseDirectory, ARCHIVE_NAME);
-    await tar.create.asyncFile(
-      {
-        cwd: sourceDirectory,
-        file: archivePath,
-        gzip: true,
-        prefix: 'web-embed',
-      },
-      ['index.html'],
+    const entries = ['web-embed/index.html'];
+    if (unsafe) {
+      fs.writeFileSync(
+        path.join(sourceDirectory, '../unexpected.txt'),
+        'outside web-embed',
+      );
+      entries.push('unexpected.txt');
+    }
+    await tar.create(
+      { cwd: path.dirname(sourceDirectory), file: archivePath, gzip: true },
+      entries,
     );
 
     const archive = fs.readFileSync(archivePath);
@@ -725,14 +867,14 @@ describe('web-embed-prebundle', () => {
       const digest = url.pathname.split('/').at(-1);
       const attempt = (blobAttempts.get(digest) || 0) + 1;
       blobAttempts.set(digest, attempt);
-      if (digest === archiveDigest && attempt === 1) {
+      if (!unsafe && digest === archiveDigest && attempt === 1) {
         throw Object.assign(new TypeError('terminated'), {
           cause: Object.assign(new Error('connection reset'), {
             code: 'ECONNRESET',
           }),
         });
       }
-      if (digest === attestationDigest && attempt === 1) {
+      if (!unsafe && digest === attestationDigest && attempt === 1) {
         return new Response('service unavailable', { status: 503 });
       }
       const bytes = blobs.get(digest);
@@ -747,6 +889,42 @@ describe('web-embed-prebundle', () => {
       }
       callback(new Error(`Unexpected command: ${command}`));
     });
+
+    return {
+      fetchImpl,
+      outputDirectory,
+      receiptPath,
+      manifest,
+      ociDigest,
+      immutableReference,
+    };
+  }
+
+  it('rejects an unexpected archive entry and cleans up the partial restore', async () => {
+    const { fetchImpl, outputDirectory, receiptPath } = await prepareRestore({
+      unsafe: true,
+    });
+    const parent = path.dirname(outputDirectory);
+    fs.mkdirSync(outputDirectory, { recursive: true });
+    const existing = path.join(outputDirectory, 'index.html');
+    fs.writeFileSync(existing, 'previous build');
+    await expect(
+      restoreRelease({ fetchImpl, outputDirectory, receiptPath }),
+    ).rejects.toThrow('Unsafe archive entry: unexpected.txt');
+    expect(fs.readFileSync(existing, 'utf8')).toBe('previous build');
+    expect(fs.existsSync(receiptPath)).toBe(false);
+    expect(fs.readdirSync(parent)).toEqual([path.basename(outputDirectory)]);
+  }, 15_000);
+
+  it('writes a verified receipt on a cold restore', async () => {
+    const {
+      fetchImpl,
+      outputDirectory,
+      receiptPath,
+      manifest,
+      ociDigest,
+      immutableReference,
+    } = await prepareRestore();
 
     expect(fs.existsSync(outputDirectory)).toBe(false);
     expect(fs.existsSync(receiptPath)).toBe(false);
@@ -781,4 +959,79 @@ describe('web-embed-prebundle', () => {
       reference: immutableReference,
     });
   }, 15_000);
+
+  function writeRawTar(file, entries) {
+    const blocks = [];
+    for (const entry of entries) {
+      const body = Buffer.from(entry.body || '');
+      const header = new tar.Header({
+        path: entry.path,
+        type: entry.type,
+        linkpath: entry.linkpath,
+        mode: entry.type === 'Directory' ? 0o755 : 0o644,
+        size: body.length,
+      });
+      header.encode();
+      blocks.push(Buffer.from(header.block), body);
+      blocks.push(Buffer.alloc((512 - (body.length % 512)) % 512));
+    }
+    blocks.push(Buffer.alloc(1024));
+    fs.writeFileSync(file, Buffer.concat(blocks));
+  }
+
+  it('completes async extraction for a link to its ancestor (CVE-2026-140251)', async () => {
+    const archive = path.join(temporaryDirectory, 'deadlock.tar');
+    const extractDir = path.join(temporaryDirectory, 'extract');
+    fs.mkdirSync(extractDir);
+    writeRawTar(archive, [
+      { path: 'a', type: 'Directory' },
+      { path: 'a/b', type: 'Link', linkpath: 'a' },
+      { path: 'after.txt', type: 'File', body: 'after' },
+    ]);
+
+    let timeoutId;
+    try {
+      await Promise.race([
+        tar.extract({ cwd: extractDir, file: archive, onwarn: () => {} }),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error('Async tar extraction deadlocked')),
+            2000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+    expect(fs.readFileSync(path.join(extractDir, 'after.txt'), 'utf8')).toBe(
+      'after',
+    );
+  });
+
+  it('keeps a chained symlink target inside the extraction root (CVE-2026-140249)', async () => {
+    const archive = path.join(temporaryDirectory, 'escape.tar');
+    const extractDir = path.join(temporaryDirectory, 'extract');
+    fs.mkdirSync(extractDir);
+    fs.writeFileSync(path.join(temporaryDirectory, 'marker.txt'), 'outside');
+    writeRawTar(archive, [
+      { path: 'x', type: 'Directory' },
+      { path: 'x/marker.txt', type: 'File', body: 'inside' },
+      { path: 'x/y', type: 'SymbolicLink', linkpath: '..' },
+      { path: 'l', type: 'SymbolicLink', linkpath: 'x/y/../marker.txt' },
+    ]);
+    await tar.extract({ cwd: extractDir, file: archive, onwarn: () => {} });
+
+    const link = path.join(extractDir, 'l');
+    if (fs.existsSync(link)) {
+      const root = fs.realpathSync(extractDir);
+      expect(fs.realpathSync(link).startsWith(`${root}${path.sep}`)).toBe(true);
+      expect(fs.readFileSync(link, 'utf8')).toBe('inside');
+    }
+    expect(
+      fs.readFileSync(path.join(temporaryDirectory, 'marker.txt'), 'utf8'),
+    ).toBe('outside');
+    expect(fs.readFileSync(path.join(extractDir, 'x/marker.txt'), 'utf8')).toBe(
+      'inside',
+    );
+  });
 });

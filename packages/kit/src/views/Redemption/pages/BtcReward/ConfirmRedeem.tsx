@@ -4,9 +4,10 @@ import { CommonActions, useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Divider,
   Icon,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   XStack,
@@ -189,26 +190,28 @@ function ConfirmRedeemPage() {
             </XStack>
           </YStack>
 
-          <Alert
-            type="info"
-            icon="ClockTimeHistoryOutline"
-            title={intl.formatMessage({
-              id: ETranslations.redemption_btc_confirm_alert_title,
-            })}
-            description={intl.formatMessage({
-              id: ETranslations.redemption_btc_confirm_alert_desc,
-            })}
-          />
-
-          {submitError ? (
-            <Alert
-              type="critical"
+          <NoticeGroup>
+            <Notice
+              type="info"
+              icon="ClockTimeHistoryOutline"
               title={intl.formatMessage({
-                id: ETranslations.redemption_btc_confirm_error_title,
+                id: ETranslations.redemption_btc_confirm_alert_title,
               })}
-              description={submitError}
+              description={intl.formatMessage({
+                id: ETranslations.redemption_btc_confirm_alert_desc,
+              })}
             />
-          ) : null}
+            {submitError ? (
+              <Notice
+                type="critical"
+                announce
+                title={intl.formatMessage({
+                  id: ETranslations.redemption_btc_confirm_error_title,
+                })}
+                description={submitError}
+              />
+            ) : null}
+          </NoticeGroup>
         </YStack>
       </Page.Body>
 

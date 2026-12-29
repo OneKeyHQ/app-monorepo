@@ -18,7 +18,10 @@ import {
   getBgSensitiveTextEncodeKey,
   revealEntropyToMnemonic,
 } from '@onekeyhq/core/src/secret';
-import type { IPbkdf2KdfParams } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
+import {
+  type IPbkdf2KdfParams,
+  getPbkdf2KdfParamsForNonDbTx,
+} from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   backgroundClass,
   backgroundMethod,
@@ -81,6 +84,7 @@ import {
 } from '../../states/jotai/atoms';
 import {
   type IHyperLiquidAgentPasswordStatusAtom,
+  appIsLocked,
   hyperLiquidAgentPasswordStatusAtom,
   passwordAtom,
   passwordBiologyAuthInfoAtom,
@@ -88,6 +92,7 @@ import {
   passwordPersistManualLockStateAtom,
   passwordPromptPromiseTriggerAtom,
 } from '../../states/jotai/atoms/password';
+import { clearNativeLockMigrationFailure } from '../../states/jotai/jotaiStorage';
 import webembedApiProxy from '../../webembeds/instance/webembedApiProxy';
 import ServiceBase from '../ServiceBase';
 import { checkExtUIOpen } from '../utils';
@@ -230,6 +235,7 @@ export default class ServicePassword extends ServiceBase {
           const entropyBuff = await decryptAsync({
             password: pwd,
             data: o.entropy,
+            ...getPbkdf2KdfParamsForNonDbTx(),
           });
           const mnemonic = revealEntropyToMnemonic(entropyBuff);
           return mnemonic;
@@ -303,6 +309,10 @@ export default class ServicePassword extends ServiceBase {
   // cachePassword ------------------------------
   @backgroundMethod()
   async clearCachedPassword() {
+    await this.clearPasswordCache('session-end');
+  }
+
+  private async clearPasswordCache(reason: 'timeout' | 'session-end') {
     this.cachedPassword = undefined;
     void this.backgroundApi.serviceKeylessCloudSync.cancelHardwareCloudKeyOperation();
     void this.backgroundApi.servicePrimeCloudSync.cancelPublicAccountSnapshotImport();
@@ -311,6 +321,11 @@ export default class ServicePassword extends ServiceBase {
     // For keyless mode, credentials can be re-read from storage without password.
     void this.backgroundApi.servicePrimeCloudSync.clearCachedSyncCredential();
     void this.backgroundApi.serviceKeylessCloudSync.clearKeylessCloudSyncCredentialCache();
+    if (reason === 'timeout') {
+      void this.backgroundApi.serviceStarknetPrivacy?.invalidatePendingAuthorizations();
+    } else {
+      void this.backgroundApi.serviceStarknetPrivacy?.clearViewingKeyCache();
+    }
     await this.clearCachedPrfMasterKey();
     await this.refreshHyperLiquidAgentPasswordStatus();
   }
@@ -371,7 +386,7 @@ export default class ServicePassword extends ServiceBase {
       clearTimeout(this.cachedPasswordTimeOutObject);
     }
     this.cachedPasswordTimeOutObject = setTimeout(() => {
-      void this.clearCachedPassword();
+      void this.clearPasswordCache('timeout');
     }, this.cachedPasswordTTL);
     unrefTimeout(this.cachedPasswordTimeOutObject);
 
@@ -381,6 +396,9 @@ export default class ServicePassword extends ServiceBase {
         .catch(() => undefined);
       void this.backgroundApi.servicePrivacyChain
         .runLocalWalletPasswordWork()
+        .catch(() => undefined);
+      void this.backgroundApi.serviceStarknetPrivacy
+        ?.prepareUnlockedViewingKeys()
         .catch(() => undefined);
     }
 
@@ -419,9 +437,15 @@ export default class ServicePassword extends ServiceBase {
       clearTimeout(this.cachedPasswordTimeOutObject);
     }
     this.cachedPasswordTimeOutObject = setTimeout(() => {
-      void this.clearCachedPassword();
+      void this.clearPasswordCache('timeout');
     }, this.cachedPasswordTTL);
     unrefTimeout(this.cachedPasswordTimeOutObject);
+    return this.cachedPassword;
+  }
+
+  // Background reads must not renew the password cache or open an unlock prompt.
+  async getCachedPasswordForBackgroundRead(): Promise<string | undefined> {
+    if (!this.cachedPassword || (await appIsLocked.get())) return undefined;
     return this.cachedPassword;
   }
 
@@ -957,6 +981,7 @@ export default class ServicePassword extends ServiceBase {
           replaceSessionKey: true,
         });
         await this.unLockApp();
+        await clearNativeLockMigrationFailure('password');
         return password;
       } catch (e) {
         await this.rollbackPassword();
@@ -995,6 +1020,7 @@ export default class ServicePassword extends ServiceBase {
     });
     let masterPasswordUpdateRollback: (() => Promise<void>) | undefined;
     let keylessDataUpdateRollback: (() => Promise<void>) | undefined;
+    let privacyChainKeysUpdateRollback: (() => Promise<void>) | undefined;
     try {
       await this.saveBiologyAuthPassword(newPassword);
       await this.setPasswordSetStatus(true, passwordMode);
@@ -1013,6 +1039,13 @@ export default class ServicePassword extends ServiceBase {
           },
         ));
       await localDb.updatePassword({ oldPassword, newPassword });
+      ({ rollback: privacyChainKeysUpdateRollback } = await (
+        await import('../../vaults/localWallet/viewingKeyStore')
+      ).reEncryptLocalWalletViewingKeys({
+        backgroundApi: this.backgroundApi,
+        oldPassword,
+        newPassword,
+      }));
       await this.prepareHyperLiquidAgentSecretSession({
         migrateCredentials: false,
         password: newPassword,
@@ -1044,6 +1077,12 @@ export default class ServicePassword extends ServiceBase {
 
       try {
         await keylessDataUpdateRollback?.();
+      } catch (rollbackError) {
+        console.error(rollbackError);
+      }
+
+      try {
+        await privacyChainKeysUpdateRollback?.();
       } catch (rollbackError) {
         console.error(rollbackError);
       }
@@ -1459,7 +1498,10 @@ export default class ServicePassword extends ServiceBase {
       // || isPasswordSet // Do not prompt password for external,watching account action
     ) {
       defaultLogger.account.accountCreatePerf.ignoreDurationBegin();
-      ({ password } = await this.promptPasswordVerify({ reason, kdfParams }));
+      ({ password } = await this.promptPasswordVerify({
+        reason,
+        kdfParams,
+      }));
       defaultLogger.account.accountCreatePerf.ignoreDurationEnd();
     }
     return {
@@ -1481,7 +1523,11 @@ export default class ServicePassword extends ServiceBase {
     kdfParams?: IPbkdf2KdfParams;
   }) {
     const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
-    return this.promptPasswordVerifyByWallet({ walletId, reason, kdfParams });
+    return this.promptPasswordVerifyByWallet({
+      walletId,
+      reason,
+      kdfParams,
+    });
   }
 
   @backgroundMethod()
@@ -1590,6 +1636,7 @@ export default class ServicePassword extends ServiceBase {
   @backgroundMethod()
   async unLockApp() {
     await this.setAppUnlockStateAtoms();
+    await clearNativeLockMigrationFailure('manualLock');
     await this.setDesktopAppSessionUnlocked(true);
     try {
       await localDb.setHyperLiquidAgentSecretSessionUnlocked(true);
@@ -1649,6 +1696,7 @@ export default class ServicePassword extends ServiceBase {
       await passwordPersistManualLockStateAtom.set(() => ({
         manualLocking: true,
       }));
+      await clearNativeLockMigrationFailure('manualLock');
     }
     await passwordAtom.set((v) => ({ ...v, unLock: false }));
     appEventBus.emit(EAppEventBusNames.LockApp, undefined);
@@ -1666,6 +1714,7 @@ export default class ServicePassword extends ServiceBase {
     await passwordPersistAtom.set((prev) => ({
       ...prev,
       appLockDuration: value,
+      isAppLockDurationConfigured: true,
     }));
   }
 

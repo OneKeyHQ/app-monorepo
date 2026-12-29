@@ -1,4 +1,5 @@
 import type { IExportKeyType } from '@onekeyhq/core/src/types';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorRouteParams } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import type {
   IDBAccount,
@@ -28,6 +29,9 @@ export type IAccountSelectorRouteParamsExtraConfig = {
   keepAllOtherAccounts?: boolean;
   allowSelectEmptyAccount?: boolean;
   hideAddress?: boolean;
+  // Opened from a window (Earn's), it dims that window as a window over a page
+  // does, instead of shrinking it back behind itself
+  dimWindowUnder?: boolean;
 };
 
 export type IExportAccountSecretKeysRouteParams = {

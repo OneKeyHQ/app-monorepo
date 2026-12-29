@@ -4,7 +4,7 @@ export type IShowIntercomParams = {
 };
 
 export function createIntercomOpenGuard(onError: (error: unknown) => void) {
-  type IOpen = { pending?: Promise<void>; cooldownUntil: number };
+  type IOpen = { pending?: Promise<boolean>; cooldownUntil: number };
   let state:
     | {
         userId: string | null;
@@ -28,7 +28,8 @@ export function createIntercomOpenGuard(onError: (error: unknown) => void) {
       userId: string | null,
       params: IShowIntercomParams | undefined,
       open: (canPresent: () => boolean) => Promise<boolean>,
-    ): Promise<void> {
+      reportError = true,
+    ): Promise<boolean> {
       const current = setIdentity(userId);
       const now = performance.now();
       for (const [key, entry] of current.opens) {
@@ -48,7 +49,7 @@ export function createIntercomOpenGuard(onError: (error: unknown) => void) {
           return previous.pending;
         }
         if (previous && previous.cooldownUntil > now) {
-          return Promise.resolve();
+          return Promise.resolve(true);
         }
       }
       const revision = current.conversationRevision;
@@ -69,12 +70,16 @@ export function createIntercomOpenGuard(onError: (error: unknown) => void) {
               current.opens.delete(key);
             }
           }
+          return opened;
         })
         .catch((error: unknown) => {
           if (current.opens.get(key) === entry) {
             current.opens.delete(key);
           }
-          onError(error);
+          if (reportError) {
+            onError(error);
+          }
+          return false;
         })
         .finally(() => {
           if (current.opens.get(key) === entry) {

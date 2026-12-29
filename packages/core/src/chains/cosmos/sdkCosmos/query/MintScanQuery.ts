@@ -23,7 +23,6 @@ const NetworkIDMinScanMap: Record<string, string> = {
   [getNetworkIdsMap().cosmoshub]: 'cosmos',
   [getNetworkIdsMap().akash]: 'akash',
   [getNetworkIdsMap().fetch]: 'fetchai',
-  [getNetworkIdsMap().juno]: 'juno',
   [getNetworkIdsMap().osmosis]: 'osmosis',
   [getNetworkIdsMap().secretnetwork]: 'secret',
   // [getNetworkIdsMap().injective]: 'injective',

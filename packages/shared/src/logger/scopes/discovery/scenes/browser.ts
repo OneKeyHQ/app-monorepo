@@ -1,4 +1,5 @@
-import type { IWebTab } from '@onekeyhq/kit/src/views/Discovery/types';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
+import type { IWebTab } from '@onekeyhq/shared/types/discovery';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
@@ -26,10 +27,28 @@ export type IBrowserToolbarAction =
   | 'disconnect'
   | 'closeTab';
 
+// A tab or a bookmark is logged by its domain, also as `dappName`. Its title
+// is not logged: a web search results page is titled with the typed text, and
+// a tab can hold a new address with the previous page's title while it loads.
+function sanitizeOpenPage<T extends { dappName: string; dappDomain: string }>(
+  params: T,
+): T {
+  const dappDomain = uriUtils.sanitizeUrlForTelemetry(params.dappDomain);
+  return { ...params, dappDomain, dappName: dappDomain };
+}
+
 export class BrowserScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public tabsData(tabs: IWebTab[]) {
-    return JSON.stringify(tabs);
+    return JSON.stringify(
+      tabs.map((tab) => ({
+        ...tab,
+        url: tab.url ? uriUtils.sanitizeUrlForTelemetry(tab.url) : tab.url,
+        title: tab.title
+          ? uriUtils.sanitizeTextForTelemetry(tab.title, tab.url)
+          : tab.title,
+      })),
+    );
   }
 
   @LogToLocal({ level: 'info' })
@@ -39,19 +58,19 @@ export class BrowserScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public logRejectUrl(url: string) {
-    return url;
+    return uriUtils.sanitizeUrlForTelemetry(url);
   }
 
   @LogToServer()
   @LogToLocal()
   public addBookmark(params: { dappName: string; dappDomain: string }) {
-    return params;
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()
   @LogToLocal()
   public removeBookmark(params: { dappName: string; dappDomain: string }) {
-    return params;
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()
@@ -61,7 +80,7 @@ export class BrowserScene extends BaseScene {
     dappDomain: string;
     pinnedTabsAmount: number;
   }) {
-    return params;
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()
@@ -71,7 +90,7 @@ export class BrowserScene extends BaseScene {
     dappDomain: string;
     pinnedTabsAmount: number;
   }) {
-    return params;
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()

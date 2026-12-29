@@ -3,6 +3,10 @@
     <color name="market_widget_background">#1E232D</color>
     <color name="market_widget_foreground">#EAECEF</color>
     <color name="market_widget_secondary">#848E9C</color>
+    <!-- grayDarkA9 and grayDarkA8. -->
+    <color name="market_widget_text_disabled">#64FFFFFF</color>
+    <color name="market_widget_icon_subdued">#64FFFFFF</color>
+    <color name="market_widget_icon_disabled">#55FFFFFF</color>
     <color name="market_widget_green">#0ECB81</color>
     <color name="market_widget_red">#F6465D</color>
     <color name="market_widget_separator">#2B313B</color>

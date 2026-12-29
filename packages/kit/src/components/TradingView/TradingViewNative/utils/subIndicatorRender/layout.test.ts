@@ -16,8 +16,8 @@ import {
 } from './layout';
 import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
   getTradingViewNativeSubIndicatorLegendLayouts,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from './legend';
 import { createTradingViewNativeSubIndicatorRenderSnapshots } from './pipeline';
 
@@ -263,28 +263,28 @@ describe('TradingViewNative sub-indicator pane layout', () => {
     );
 
     expect(
-      getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+      getTradingViewNativeSubIndicatorLegendPaneAtPoint({
         regions,
         x: rsiRegion.rect.x + rsiRegion.rect.width,
         y: rsiRegion.rect.y + rsiRegion.rect.height / 2,
       }),
-    ).toBe('RSI');
+    ).toEqual({ indicator: 'RSI', instanceId: 'rsi' });
     expect(
-      getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+      getTradingViewNativeSubIndicatorLegendPaneAtPoint({
         regions,
         x: macdRegion.rect.x + 1,
         y: macdRegion.rect.y + 1,
       }),
-    ).toBe('MACD');
+    ).toEqual({ indicator: 'MACD', instanceId: 'macd' });
     expect(
-      getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+      getTradingViewNativeSubIndicatorLegendPaneAtPoint({
         regions,
         x: rsiRegion.rect.x + rsiRegion.rect.width + 1,
         y: rsiRegion.rect.y + rsiRegion.rect.height / 2,
       }),
     ).toBeNull();
     expect(
-      getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+      getTradingViewNativeSubIndicatorLegendPaneAtPoint({
         regions,
         x: 20,
         y: 300,
@@ -312,12 +312,12 @@ describe('TradingViewNative sub-indicator pane layout', () => {
 
     expect(region.rect.height).toBeGreaterThan(24);
     expect(
-      getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+      getTradingViewNativeSubIndicatorLegendPaneAtPoint({
         regions,
         x: region.rect.x + 1,
         y: region.rect.y + region.rect.height - 1,
       }),
-    ).toBe('DMI');
+    ).toEqual({ indicator: 'DMI', instanceId: 'dmi' });
   });
 
   it('wraps a short legend tightly without shrinking its tap target', () => {

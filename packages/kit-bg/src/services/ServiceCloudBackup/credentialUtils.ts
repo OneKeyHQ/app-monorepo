@@ -2,6 +2,7 @@ import {
   decryptImportedCredential,
   decryptRevealableSeed,
 } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 
 import { normalizePortableCredential } from '../../dbs/local/localSecretEnvelope';
 import {
@@ -26,10 +27,12 @@ export async function buildLegacyCredentialsForCloudBackup({
         return undefined;
       }
 
+      const kdfParams = getPbkdf2KdfParamsForNonDbTx();
       try {
         const rs = await decryptRevealableSeed({
           rs: portableCredential,
           password,
+          ...kdfParams,
         });
         return [
           id,
@@ -41,6 +44,7 @@ export async function buildLegacyCredentialsForCloudBackup({
             rs,
             password,
             sharedScene: EAppCryptoSharedEncryptScene.cloudBackupV1Credential,
+            ...kdfParams,
           }),
         ] as const;
       } catch {
@@ -51,6 +55,7 @@ export async function buildLegacyCredentialsForCloudBackup({
         const importedCredential = await decryptImportedCredential({
           credential: portableCredential,
           password,
+          ...kdfParams,
         });
         return [
           id,
@@ -62,6 +67,7 @@ export async function buildLegacyCredentialsForCloudBackup({
             credential: importedCredential,
             password,
             sharedScene: EAppCryptoSharedEncryptScene.cloudBackupV1Credential,
+            ...kdfParams,
           }),
         ] as const;
       } catch {

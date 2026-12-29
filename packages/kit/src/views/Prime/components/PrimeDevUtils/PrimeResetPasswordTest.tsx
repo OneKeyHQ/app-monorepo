@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, Button, Stack, Toast } from '@onekeyhq/components';
+import { Button, Notice, Stack, Toast } from '@onekeyhq/components';
 import CaptchaFrame from '@onekeyhq/kit/src/components/Captcha/CaptchaFrame';
 import {
   EmailOtpCaptchaCancelledError,
@@ -115,9 +115,8 @@ export function PrimeResetPasswordTest({
         />
       ) : null}
       {errorMessage ? (
-        <Alert
+        <Notice
           type="critical"
-          icon="ErrorOutline"
           description={errorMessage}
           action={{
             primary: intl.formatMessage({ id: ETranslations.global_retry }),

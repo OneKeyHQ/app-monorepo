@@ -1,16 +1,24 @@
 import BigNumber from 'bignumber.js';
 
+import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAmountInputMode } from '@onekeyhq/shared/types/bulkSend';
+import type { IFeeInfoUnit, IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
 
 import {
+  alignBulkSendFeeEntries,
+  applyBulkSendPerTxFeeInfo,
   calculateIsAmountValid,
   generateRandomAmountsFromRange,
   getBulkSendEffectiveRangeMin,
+  getBulkSendPerTxFeeInfo,
+  getBulkSendRemainingTotals,
+  getBulkSendRemainingTransfers,
   getBulkSendSolanaAccountReserve,
   getBulkSendSolanaAtaRent,
   getBulkSendSolanaBalance,
+  isBulkSendReplayOnlyTx,
   validateRangeInput,
 } from './utils';
 
@@ -457,6 +465,51 @@ describe('generateRandomAmountsFromRange', () => {
 });
 
 describe('getBulkSendSolanaAtaRent', () => {
+  // A retry leaves out the txs it only finishes recording
+  describe('on a retry', () => {
+    const txs = [
+      { uuid: 'tx-0', solanaCreateTokenAccountRent: '0.002' },
+      { uuid: 'tx-1', solanaCreateTokenAccountRent: '0.004' },
+    ];
+
+    it('charges the rent of the txs still to pay', () => {
+      expect(
+        getBulkSendSolanaAtaRent({
+          unsignedTxs: txs,
+          ataCount: 3,
+          replayOnlyTxUuids: ['tx-0'],
+        }),
+      ).toBe('0.004');
+    });
+
+    it('charges nothing when only records are left to finish', () => {
+      expect(
+        getBulkSendSolanaAtaRent({
+          unsignedTxs: txs,
+          ataCount: 3,
+          replayOnlyTxUuids: ['tx-0', 'tx-1'],
+        }),
+      ).toBeUndefined();
+    });
+
+    it('falls back to no more accounts than recipients left to pay', () => {
+      const transfer = { from: 'sender', to: 'receiver', amount: '1' };
+      const withoutRent = [
+        { uuid: 'tx-0', transfersInfo: [transfer, transfer, transfer] },
+        { uuid: 'tx-1', transfersInfo: [transfer] },
+      ];
+      const wholeSend = getBulkSendSolanaAtaRent({
+        unsignedTxs: withoutRent,
+        ataCount: 4,
+      });
+      const retry = getBulkSendSolanaAtaRent({
+        unsignedTxs: withoutRent,
+        ataCount: 4,
+        replayOnlyTxUuids: ['tx-0'],
+      });
+      expect(new BigNumber(wholeSend ?? '0').div(4).toFixed()).toBe(retry);
+    });
+  });
   it('sums the on-chain rent carried by each transaction', () => {
     expect(
       getBulkSendSolanaAtaRent({
@@ -577,5 +630,297 @@ describe('getBulkSendSolanaBalance', () => {
       solBalance: '0',
       solAccountReserve: '0.00089088',
     });
+  });
+});
+
+describe('bulk send per-tx fee info', () => {
+  const common = {
+    feeDecimals: 6,
+    feeSymbol: 'TRX',
+    nativeDecimals: 6,
+    nativeSymbol: 'TRX',
+  };
+  const tronFee = (baseFee: string, requiredEnergy: number) =>
+    ({
+      common: { ...common, baseFee },
+      feeTron: [{ requiredEnergy }],
+    }) as unknown as IFeesInfoUnit;
+
+  it('prices each TRON tx of a list by its own estimate', () => {
+    // 120 recipients split 50 / 50 / 20: the last tx needs less energy
+    const [first, , last] = [
+      tronFee('796.249', 7_962_490),
+      tronFee('796.249', 7_962_490),
+      tronFee('320.0464', 3_200_464),
+    ].map(getBulkSendPerTxFeeInfo);
+    const feeInfo = {
+      common: { ...common, baseFee: '796.249' },
+      feeTron: { requiredEnergy: 7_962_490 },
+    } as unknown as IFeeInfoUnit;
+
+    expect(
+      applyBulkSendPerTxFeeInfo({ feeInfo, perTxFee: first, presetIndex: 0 }),
+    ).toEqual(feeInfo);
+    expect(
+      applyBulkSendPerTxFeeInfo({ feeInfo, perTxFee: last, presetIndex: 0 }),
+    ).toEqual({
+      common: { ...common, baseFee: '320.0464' },
+      feeTron: { requiredEnergy: 3_200_464 },
+    });
+  });
+
+  it('keeps the shared prices of an EVM list and takes the gas of the tx', () => {
+    const evmCommon = { ...common, feeSymbol: 'Gwei', nativeSymbol: 'ETH' };
+    const perTxFee = getBulkSendPerTxFeeInfo({
+      common: evmCommon,
+      gas: [
+        { gasPrice: '1', gasLimit: '21000' },
+        { gasPrice: '2', gasLimit: '21000' },
+      ],
+    } as unknown as IFeesInfoUnit);
+    const feeInfo = {
+      common: evmCommon,
+      gas: { gasPrice: '2', gasLimit: '90000' },
+    } as unknown as IFeeInfoUnit;
+
+    expect(perTxFee.common).toBeUndefined();
+    expect(
+      applyBulkSendPerTxFeeInfo({ feeInfo, perTxFee, presetIndex: 1 }),
+    ).toEqual({
+      common: evmCommon,
+      gas: { gasPrice: '2', gasLimit: '21000' },
+      gasEIP1559: undefined,
+    });
+  });
+});
+
+// OK-68314: after 8 of 17 txs went out the review page kept showing the
+// amount and the 500 recipients of the whole send next to the fee and the tx
+// groups of the 9 txs left.
+describe('bulk send summary after a partial send', () => {
+  const sender = 'TSender';
+  const makeTransfers = (count: number, amount: string, offset = 0) =>
+    Array.from({ length: count }, (_, i) => ({
+      from: sender,
+      to: `TReceiver${offset + i}`,
+      amount,
+    })) as ITransferInfo[];
+  const makeTx = (transfers: ITransferInfo[] | undefined, uuid?: string) =>
+    ({ encodedTx: {}, transfersInfo: transfers, uuid }) as IUnsignedTxPro;
+  const approveTx = {
+    encodedTx: {},
+    approveInfo: { owner: sender, spender: 'TSpender', amount: '5' },
+  } as IUnsignedTxPro;
+
+  const chunks = [
+    makeTransfers(3, '1'),
+    makeTransfers(3, '2', 3),
+    makeTransfers(2, '0.5', 6),
+  ];
+  const transfers = chunks.flat();
+  const totals = { totalTokenAmount: '10', totalFiatAmount: '25' };
+
+  it('keeps the whole send while every tx is still listed', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [approveTx, ...chunks.map((chunk) => makeTx(chunk))],
+    });
+    expect(remaining).toBe(transfers);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual(totals);
+  });
+
+  it('follows the txs left once sent txs are dropped', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [makeTx(chunks[1]), makeTx(chunks[2])],
+    });
+    expect(remaining.map((transfer) => transfer.to)).toEqual([
+      'TReceiver3',
+      'TReceiver4',
+      'TReceiver5',
+      'TReceiver6',
+      'TReceiver7',
+    ]);
+    // 3 x 2 + 2 x 0.5 of 10, and the same 70% of the fiat total
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual({ totalTokenAmount: '7', totalFiatAmount: '17.5' });
+  });
+
+  it('shows only the last tx when one is left', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [makeTx(chunks[2])],
+    });
+    expect(remaining).toEqual(chunks[2]);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }).totalTokenAmount,
+    ).toBe('1');
+  });
+
+  // A tx that was broadcast but not recorded stays queued so the next
+  // attempt finishes its record; it is not a payment the retry makes.
+  it('leaves out a queued tx that was already broadcast', () => {
+    const unsignedTxs = [
+      makeTx(chunks[0], 'tx-0'),
+      makeTx(chunks[1], 'tx-1'),
+      makeTx(chunks[2], 'tx-2'),
+    ];
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs,
+      sentTxUuids: ['tx-0'],
+    });
+    expect(remaining.map((transfer) => transfer.to)).toEqual([
+      'TReceiver3',
+      'TReceiver4',
+      'TReceiver5',
+      'TReceiver6',
+      'TReceiver7',
+    ]);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual({ totalTokenAmount: '7', totalFiatAmount: '17.5' });
+
+    // A tx whose outcome is unknown is not in the list and still counts
+    expect(
+      getBulkSendRemainingTransfers({
+        transfersInfo: transfers,
+        unsignedTxs,
+        sentTxUuids: [],
+      }),
+    ).toBe(transfers);
+  });
+
+  // The fee total and the token account rent leave the same txs out
+  it('tells a tx a retry only finishes recording from one it pays', () => {
+    const replayOnlyTxUuids = ['tx-0'];
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[0], 'tx-0'),
+        replayOnlyTxUuids,
+      }),
+    ).toBe(true);
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[1], 'tx-1'),
+        replayOnlyTxUuids,
+      }),
+    ).toBe(false);
+    // a tx without a uuid cannot have been tracked as broadcast
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[1]),
+        replayOnlyTxUuids,
+      }),
+    ).toBe(false);
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[0], 'tx-0'),
+        replayOnlyTxUuids: undefined,
+      }),
+    ).toBe(false);
+  });
+
+  // A retry estimates only the txs it still sends; the fee entries are
+  // matched to the whole tx list by index.
+  it('spreads the fee entries of the txs still to send over the tx list', () => {
+    const unsignedTxs = [
+      makeTx(chunks[0], 'tx-0'),
+      makeTx(chunks[1], 'tx-1'),
+      makeTx(chunks[2], 'tx-2'),
+    ];
+    expect(
+      alignBulkSendFeeEntries({
+        unsignedTxs,
+        replayOnlyTxUuids: ['tx-1'],
+        payableEntries: ['fee-0', 'fee-2'],
+        getReplayOnlyEntry: (tx) => `earlier-${tx.uuid ?? ''}`,
+      }),
+    ).toEqual(['fee-0', 'earlier-tx-1', 'fee-2']);
+    // only records left: nothing was estimated
+    expect(
+      alignBulkSendFeeEntries({
+        unsignedTxs,
+        replayOnlyTxUuids: ['tx-0', 'tx-1', 'tx-2'],
+        payableEntries: [],
+        getReplayOnlyEntry: (tx) => `earlier-${tx.uuid ?? ''}`,
+      }),
+    ).toEqual(['earlier-tx-0', 'earlier-tx-1', 'earlier-tx-2']);
+  });
+
+  it('shows nothing left to pay when every queued tx was broadcast', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [makeTx(chunks[2], 'tx-2')],
+      sentTxUuids: ['tx-2'],
+    });
+    expect(remaining).toEqual([]);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual({ totalTokenAmount: '0', totalFiatAmount: '0' });
+  });
+
+  it('keeps the whole send when a tx does not carry its transfers', () => {
+    expect(
+      getBulkSendRemainingTransfers({
+        transfersInfo: transfers,
+        unsignedTxs: [makeTx(chunks[1]), makeTx(undefined)],
+      }),
+    ).toBe(transfers);
+    expect(
+      getBulkSendRemainingTransfers({
+        transfersInfo: transfers,
+        unsignedTxs: [approveTx],
+      }),
+    ).toBe(transfers);
+  });
+
+  it('counts a scaled-UI transfer on the display basis of the totals', () => {
+    const scaled = makeTransfers(2, '10').map((transfer) => ({
+      ...transfer,
+      tokenInfo: { balanceMultiplier: '1.5' },
+    })) as ITransferInfo[];
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: scaled,
+        totalTokenAmount: '60',
+        totalFiatAmount: '120',
+      }),
+    ).toEqual({ totalTokenAmount: '30', totalFiatAmount: '60' });
+  });
+
+  it('keeps the fiat total when the token total gives no share', () => {
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: chunks[2],
+        totalTokenAmount: '0',
+        totalFiatAmount: '25',
+      }),
+    ).toEqual({ totalTokenAmount: '1', totalFiatAmount: '25' });
   });
 });

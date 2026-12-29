@@ -130,9 +130,11 @@ final class MarketWidgetStore {
             return result;
         }
         String source = source(context, widgetId);
+        String selection = preferences(context).getString("selection_" + widgetId, "");
+        // A widget nobody has edited shows the fixed mainstream coins; the hot ranking only feeds the picker.
+        if (HOT.equals(source) && (!single || selection.isEmpty())) return defaultAssets(single);
         List<MarketWidgetData.Asset> assets = availableAssets(context, source);
         if (!single) return new ArrayList<>(assets.subList(0, Math.min(3, assets.size())));
-        String selection = preferences(context).getString("selection_" + widgetId, "");
         if (HOT.equals(source) && !selection.isEmpty()) {
             try {
                 MarketWidgetData.Asset pinned = new MarketWidgetData.Asset(new org.json.JSONObject(
@@ -155,6 +157,11 @@ final class MarketWidgetStore {
         return result;
     }
 
+    static List<MarketWidgetData.Asset> defaultAssets(boolean single) {
+        List<MarketWidgetData.Asset> assets = MarketWidgetData.defaults().assets;
+        return new ArrayList<>(single ? assets.subList(0, 1) : assets);
+    }
+
     static synchronized boolean hasManualSelection(Context context, int widgetId) {
         return preferences(context).contains("manual_assets_" + widgetId);
     }
@@ -165,8 +172,10 @@ final class MarketWidgetStore {
             .put("watchlist", new JSONArray()).put("hot", new JSONArray()).put("privacyMasked", !canDisplay(context));
         if (!canDisplay(context)) return state;
         String source = isConfigured(context, widgetId) ? source(context, widgetId) : initialSource;
-        List<MarketWidgetData.Asset> selected = isConfigured(context, widgetId)
-            ? assets(context, widgetId, single) : availableAssets(context, source);
+        List<MarketWidgetData.Asset> selected;
+        if (isConfigured(context, widgetId)) selected = assets(context, widgetId, single);
+        // A new widget starts from the default coins rather than the top of the hot ranking.
+        else selected = HOT.equals(source) ? defaultAssets(single) : availableAssets(context, source);
         JSONArray selections = editorAssets(context, selected.subList(0, Math.min(single ? 1 : 3, selected.size())));
         JSONObject settings = new JSONObject().put("id", Integer.toString(widgetId))
             .put("kind", single ? "single" : "list").put("name", single ? "Single coin" : "Market list")
@@ -213,6 +222,7 @@ final class MarketWidgetStore {
         List<MarketWidgetData.Asset> candidates = availableAssets(context, WATCHLIST);
         candidates.addAll(availableAssets(context, HOT));
         candidates.addAll(assets(context, widgetId, single));
+        candidates.addAll(defaultAssets(false));
         candidates.addAll(searchAssets);
         JSONArray selected = new JSONArray();
         for (int index = 0; index < requested.length(); index++) {
@@ -232,11 +242,6 @@ final class MarketWidgetStore {
         MarketWidgetLog.event("settings.persisted", "widgetId", widgetId, "kind", single ? "single" : "list",
             "source", source, "slotCount", selected.length());
         return editorState(context, widgetId, single, source).getJSONArray("settings").getJSONObject(0);
-    }
-
-    static synchronized boolean needsHotRanking(Context context, int widgetId, boolean single) {
-        return canDisplay(context) && !hasManualSelection(context, widgetId) && HOT.equals(source(context, widgetId))
-            && (!single || preferences(context).getString("selection_" + widgetId, "").isEmpty());
     }
 
     static List<MarketWidgetData.Asset> availableAssets(Context context) {
@@ -277,6 +282,11 @@ final class MarketWidgetStore {
         assets.addAll(availableAssets(context, HOT));
         if (canDisplay(context)) {
             for (String key : preferences(context).getAll().keySet()) {
+                if (key.startsWith("source_") && HOT.equals(preferences(context).getAll().get(key))
+                    && !preferences(context).contains("manual_assets_" + key.substring(7))) {
+                    // An unedited hot widget displays the default coins.
+                    assets.addAll(defaultAssets(false));
+                }
                 if (key.startsWith("manual_assets_")) {
                     try {
                         JSONArray selected = new JSONArray(preferences(context).getString(key, "[]"));

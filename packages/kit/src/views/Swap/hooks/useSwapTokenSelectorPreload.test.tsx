@@ -1,6 +1,10 @@
 /** @jest-environment jsdom */
 
+import { useEffect } from 'react';
+
 import { act, renderHook } from '@testing-library/react';
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
+import { atom, createStore } from 'jotai';
 
 import {
   EAppEventBusNames,
@@ -22,8 +26,18 @@ const mockActions = {
   current: { swapLoadAllNetworkTokenList: mockLoadAllNetworks },
 };
 
+const mockStore = createStore();
+const mockSourceLoadingAtom = atom(false);
+
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  swapStockFundingSourceLoadingAtom: () => mockSourceLoadingAtom,
   useSwapActions: () => mockActions,
+  useSwapContextData: () => ({ store: mockStore }),
+  useSwapStockFundingSourceLoadingAtom: () => [
+    jest
+      .requireActual<typeof import('jotai')>('jotai')
+      .useAtomValue(mockSourceLoadingAtom, { store: mockStore }),
+  ],
 }));
 jest.mock('@onekeyhq/components', () => ({
   useMedia: () => ({ gtMd: mockGtMd }),
@@ -103,6 +117,7 @@ describe('useSwapTokenSelectorPreload', () => {
     platformEnv.isExtension = false;
     mockGtMd = true;
     mockLoadAllNetworks.mockReset().mockResolvedValue(undefined);
+    mockStore.set(mockSourceLoadingAtom, false);
   });
 
   afterEach(() => {
@@ -120,6 +135,31 @@ describe('useSwapTokenSelectorPreload', () => {
       'usd',
       { policy: 'preload', fullChainLists: true },
     );
+  });
+
+  it('waits for a stock funding source lookup to settle', () => {
+    mockStore.set(mockSourceLoadingAtom, true);
+    renderHook(useSwapTokenSelectorPreload, { initialProps: preloadParams() });
+    expect(mockLoadAllNetworks).not.toHaveBeenCalled();
+
+    act(() => mockStore.set(mockSourceLoadingAtom, false));
+    expect(mockLoadAllNetworks).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays out of a lookup that starts earlier in the same commit', () => {
+    renderHook(
+      (params: IPreloadParams) => {
+        useEffect(() => {
+          mockStore.set(mockSourceLoadingAtom, true);
+        }, []);
+        useSwapTokenSelectorPreload(params);
+      },
+      { initialProps: preloadParams() },
+    );
+    expect(mockLoadAllNetworks).not.toHaveBeenCalled();
+
+    act(() => mockStore.set(mockSourceLoadingAtom, false));
+    expect(mockLoadAllNetworks).toHaveBeenCalledTimes(1);
   });
 
   it('preloads distinct recipient wallets using the same account scope as the modal', () => {

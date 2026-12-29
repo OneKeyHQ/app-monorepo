@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">Tutup</string>
     <string name="market_widget_stock_chart">Bagan</string>
     <string name="market_widget_asset">Aset</string>
+    <string name="market_widget_refresh">Segarkan</string>
 </resources>

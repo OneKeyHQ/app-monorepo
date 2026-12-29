@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { ISizableTextProps } from '@onekeyhq/components';
-import { Alert, Badge, SizableText, XStack } from '@onekeyhq/components';
+import { Badge, Notice, SizableText, XStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
 
 export interface ICountDownCalendarAlertProps {
@@ -43,8 +43,8 @@ function TimeItem({
 
   return (
     <>
-      <Badge badgeType="info">
-        <Badge.Text size="$bodyMdMedium" color="$textInfo">
+      <Badge>
+        <Badge.Text size="$bodyMdMedium" color="$text">
           {formattedTimeLeft}
         </Badge.Text>
       </Badge>
@@ -91,31 +91,41 @@ export function CountDownCalendarAlert({
   const shouldShowHours = timeLeft.days > 0 || timeLeft.hours > 0;
 
   return (
-    <Alert fullBleed type="info" icon="Calendar3HistoryOutline">
-      <XStack gap="$2" flex={1} ai="center">
-        <SizableText size="$bodyMdMedium" {...descriptionTextProps}>
-          {description ||
-            intl.formatMessage({ id: ETranslations.earn_event_ends_in })}
-        </SizableText>
-        <XStack flex={1} ai="center" gap="$1.5">
-          {shouldShowDays ? (
+    <Notice
+      type="info"
+      icon="Calendar3HistoryOutline"
+      descriptionComponent={
+        <XStack gap="$2" flex={1} ai="center">
+          <SizableText
+            size="$bodyMdMedium"
+            flexShrink={1}
+            {...descriptionTextProps}
+          >
+            {description ||
+              intl.formatMessage({ id: ETranslations.earn_event_ends_in })}
+          </SizableText>
+          {/* The time chips are 4 taller than a line of text. Kept from making
+              the row taller, its first line stays level with the alert's icon. */}
+          <XStack flexGrow={1} flexShrink={0} ai="center" gap="$1.5" my={-2}>
+            {shouldShowDays ? (
+              <TimeItem
+                translationId={ETranslations.earn_day_abbr}
+                timeLeft={timeLeft.days}
+              />
+            ) : null}
+            {shouldShowHours ? (
+              <TimeItem
+                translationId={ETranslations.earn_hour_abbr}
+                timeLeft={timeLeft.hours}
+              />
+            ) : null}
             <TimeItem
-              translationId={ETranslations.earn_day_abbr}
-              timeLeft={timeLeft.days}
+              translationId={ETranslations.earn_minute_abbr}
+              timeLeft={timeLeft.minutes}
             />
-          ) : null}
-          {shouldShowHours ? (
-            <TimeItem
-              translationId={ETranslations.earn_hour_abbr}
-              timeLeft={timeLeft.hours}
-            />
-          ) : null}
-          <TimeItem
-            translationId={ETranslations.earn_minute_abbr}
-            timeLeft={timeLeft.minutes}
-          />
+          </XStack>
         </XStack>
-      </XStack>
-    </Alert>
+      }
+    />
   );
 }

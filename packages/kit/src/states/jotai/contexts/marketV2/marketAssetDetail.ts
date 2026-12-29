@@ -22,7 +22,7 @@ import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
 
 import {
-  contextAtomMethod,
+  detailAtomMethod,
   isNativeAtom,
   marketPerpsResolutionAtom,
   networkIdAtom,
@@ -320,6 +320,7 @@ async function fetchMarketAssetTokenDetail(
           : latestTokenDetail,
       tokenData,
       requestStartedAt,
+      assetId: assetDetail.asset.assetId,
     });
 
     set(tokenDetailAtom(), finalTokenData);
@@ -356,7 +357,7 @@ async function fetchMarketAssetTokenDetail(
   }
 }
 
-const fetchMarketAssetTokenDetailAction = contextAtomMethod(
+const fetchMarketAssetTokenDetailAction = detailAtomMethod(
   fetchMarketAssetTokenDetail,
 );
 

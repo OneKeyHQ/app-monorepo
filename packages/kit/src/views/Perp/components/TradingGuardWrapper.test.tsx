@@ -58,8 +58,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsActiveAccountEnableTradingModeAtom: () => [
     { requiresExplicitEnableTrading: mockRequiresSteps },
   ],
-  usePerpsActiveAccountIsAgentReadyAtom: () => [{ isAgentReady: false }],
-  usePerpsActiveAccountStatusAtom: () => [{}],
+  usePerpsActiveAccountStatusAtom: () => [{ canTrade: false }],
 }));
 jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
   __esModule: true,

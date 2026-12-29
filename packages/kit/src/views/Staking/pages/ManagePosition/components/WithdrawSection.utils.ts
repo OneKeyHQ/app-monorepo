@@ -4,6 +4,8 @@ import {
   type IEarnTokenInfo,
 } from '@onekeyhq/shared/types/staking';
 
+import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
+
 export type IScopedBorrowManagePageResult = {
   requestKey: string;
   data?: IEarnManagePageResponse;
@@ -132,6 +134,7 @@ export function resolveBorrowManageTokenInfo({
   return {
     ...fallbackTokenInfo,
     balanceParsed: actionData?.data?.balance ?? '0',
+    balanceVerified: isVerifiedEarnBalance(actionData?.data?.balance),
     token: actionToken.info,
     price: actionToken.price,
   };

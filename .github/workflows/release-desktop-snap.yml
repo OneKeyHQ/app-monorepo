@@ -9,6 +9,11 @@ on:
         type: boolean
         default: false
 
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
 env:
   # Release artifacts must ship the licensed brand font; fonts-sync fails
   # instead of falling back to the open-source face.
@@ -176,19 +181,10 @@ jobs:
 
       - name: Install Dep
         id: dependencies
-        if: runner.arch == 'X64'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         uses: ./.github/actions/install-dependencies
-
-      - name: Install Dep (ARM64)
-        if: runner.arch != 'X64'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_OPTIONS: '--max_old_space_size=8192'
-        run: |
-          yarn install --immutable
 
       - name: Build Renderer
         env:
@@ -244,12 +240,7 @@ jobs:
       - name: Build and Sign Snap Linux
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
-          APPLEID: ${{ secrets.APPLEID }}
-          APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-          ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          CSC_LINK: './sign.p12'
           SNAP: true
         run: |
           cd apps/desktop
@@ -295,5 +286,5 @@ jobs:
           artifact-bundle-version: '${{ env.BUILD_BUNDLE_VERSION }}'
 
       - name: Unmount dependency image
-        if: always() && runner.arch == 'X64' && steps.dependencies.outcome != 'skipped'
+        if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup

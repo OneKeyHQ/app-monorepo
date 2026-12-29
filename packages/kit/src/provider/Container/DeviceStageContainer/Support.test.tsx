@@ -11,6 +11,7 @@ import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 let mockNative = false;
+let mockPanel = false;
 let mockStageProps: ComponentProps<typeof DeviceStage>;
 const mockClose = jest.fn(async (_params: unknown) => {});
 const mockEmit = jest.fn();
@@ -40,6 +41,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   useDeviceStageAtom: () => [
     { step: 'deviceNotFound', connectId: 'test-device' },
   ],
@@ -67,6 +72,7 @@ jest.mock('@onekeyhq/shared/src/logger/solanaTxDiagnostics', () => ({
   logSolanaTxDiagnostic: jest.fn(),
 }));
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
+  opensSupportInPanel: () => mockPanel,
   showIntercom: jest.fn(async () => {}),
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -94,7 +100,21 @@ jest.mock('./DeviceStageQrScanner', () => ({
   DeviceStageQrScanner: () => null,
 }));
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockPanel = false;
+});
+
+it('keeps the hardware overlay beside the support panel', () => {
+  mockNative = false;
+  mockPanel = true;
+  render(<DeviceStageContainer />);
+  act(() => mockStageProps.onDeviceNotFoundSupport?.());
+  expect(showIntercom).toHaveBeenCalledTimes(1);
+  act(() => mockStageProps.onAuthSupport?.());
+  expect(mockEmit).toHaveBeenCalledWith('auth-action', { action: 'support' });
+  expect(mockClose).not.toHaveBeenCalled();
+});
 
 describe.each([false, true])('support entry with native=%s', (native) => {
   beforeEach(() => {

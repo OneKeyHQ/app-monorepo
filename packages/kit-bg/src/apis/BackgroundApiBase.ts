@@ -1071,12 +1071,26 @@ class BackgroundApiBase implements IBackgroundApiBridge {
         //   code: 3881,
         //   message: 'test custom error to dapp',
         // });
-        const result = await provider.handleMethods(payload);
-        ensureSerializable(result);
-        // TODO non rpc result return in some chain provider
-        const resultWrapped = this.rpcResult(result, payloadData);
+        const startTime = Date.now();
+        const logEnd = (success: boolean, error?: unknown) =>
+          defaultLogger.discovery.dapp.dappRequestFinished({
+            request: payload,
+            durationMs: Date.now() - startTime,
+            success,
+            error,
+          });
+        try {
+          const result = await provider.handleMethods(payload);
+          ensureSerializable(result);
+          // TODO non rpc result return in some chain provider
+          const resultWrapped = this.rpcResult(result, payloadData);
 
-        return resultWrapped;
+          logEnd(true);
+          return resultWrapped;
+        } catch (error) {
+          logEnd(false, error);
+          throw error;
+        }
       },
     });
   }
@@ -1255,15 +1269,15 @@ class BackgroundApiBase implements IBackgroundApiBridge {
         return false;
       }
 
-      data = await this.resolveBridgeMessageData({
-        data,
-        origin: bridgeState.origin || targetOrigin,
-      });
+      // The bridge state keeps the origin of the last connect, so the message
+      // is made for the site it is sent to.
+      const origin = targetOrigin || bridgeState.origin || '';
+      data = await this.resolveBridgeMessageData({ data, origin });
       const delivered = bridgeRelay.sendBridgeMessageToUi({
         channel: bridgeState.channel,
         scope,
         data,
-        targetOrigin,
+        targetOrigin: origin,
       });
       return delivered;
     }

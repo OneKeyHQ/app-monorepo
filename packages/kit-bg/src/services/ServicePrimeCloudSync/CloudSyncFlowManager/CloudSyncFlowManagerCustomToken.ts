@@ -3,6 +3,7 @@ import { cloneDeep } from 'lodash';
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import { NATIVE_TOKEN_MOCK_ADDRESS } from '@onekeyhq/shared/src/consts/tokenConsts';
 import type {
+  ICloudSyncCredential,
   ICloudSyncPayloadCustomToken,
   ICloudSyncTargetCustomToken,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
@@ -10,6 +11,12 @@ import {
   ECustomTokenStatus,
   type ICloudSyncCustomToken,
 } from '@onekeyhq/shared/types/token';
+
+import {
+  buildMinimalCustomTokenTombstone,
+  isUnsanitizedCloudSyncLogoUrl,
+  sanitizeCustomTokenForCloudSync,
+} from '../cloudSyncPayloadSanitizer';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -42,13 +49,20 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
   override async buildSyncPayload({
     target,
     _callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetCustomToken;
     _callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadCustomToken> {
     const { customToken } = target;
+    if (isDeleted) {
+      return Promise.resolve({
+        customToken: buildMinimalCustomTokenTombstone(customToken),
+      });
+    }
     return Promise.resolve({
-      customToken: cloneDeep(customToken),
+      customToken: sanitizeCustomTokenForCloudSync(cloneDeep(customToken)),
     });
   }
 
@@ -64,13 +78,21 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
   }
 
   override async syncToSceneEachItem(params: {
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetCustomToken;
     payload: ICloudSyncPayloadCustomToken;
   }): Promise<boolean> {
     const { payload, item } = params;
 
-    const { customToken } = cloneDeep(payload);
+    const needsLogoSanitize =
+      !item.isDeleted &&
+      isUnsanitizedCloudSyncLogoUrl(payload.customToken?.logoURI);
+    const customToken = sanitizeCustomTokenForCloudSync(
+      cloneDeep(payload.customToken),
+    );
     if (item.isDeleted) {
       //  do nothing
     } else {
@@ -88,6 +110,19 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
           // avoid infinite loop sync
           skipSaveLocalSyncItem: true,
           skipEventEmit: true,
+        });
+      }
+      if (needsLogoSanitize) {
+        this.scheduleSanitizedRewrite({
+          target: {
+            targetId: '',
+            dataType: EPrimeCloudSyncDataType.CustomToken,
+            customToken,
+          },
+          sourceItem: item,
+          localOnly: params.localOnly,
+          syncCredential: params.syncCredential,
+          isCurrent: params.isCurrent,
         });
       }
     }

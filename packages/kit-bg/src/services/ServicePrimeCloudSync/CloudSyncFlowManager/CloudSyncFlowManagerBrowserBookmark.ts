@@ -1,13 +1,19 @@
 import { cloneDeep } from 'lodash';
 
-import type { IBrowserBookmark } from '@onekeyhq/kit/src/views/Discovery/types';
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
+import type { IBrowserBookmark } from '@onekeyhq/shared/types/discovery';
 import type {
+  ICloudSyncCredential,
   ICloudSyncPayloadBrowserBookmark,
   ICloudSyncTargetBrowserBookmark,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
 import simpleDb from '../../../dbs/simple/simpleDb';
+import {
+  buildMinimalBrowserBookmarkTombstone,
+  isUnsanitizedCloudSyncLogoUrl,
+  sanitizeBrowserBookmarkForCloudSync,
+} from '../cloudSyncPayloadSanitizer';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -19,7 +25,7 @@ export class CloudSyncFlowManagerBrowserBookmark extends CloudSyncFlowManagerBas
 > {
   override dataType = EPrimeCloudSyncDataType.BrowserBookmark as any;
 
-  override removeSyncItemIfServerDeleted = true;
+  override removeSyncItemIfServerDeleted = false;
 
   override async buildSyncRawKey(params: {
     target: ICloudSyncTargetBrowserBookmark;
@@ -30,12 +36,19 @@ export class CloudSyncFlowManagerBrowserBookmark extends CloudSyncFlowManagerBas
   override async buildSyncPayload({
     target,
     _callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetBrowserBookmark;
     _callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadBrowserBookmark> {
     const { bookmark } = target;
-    return Promise.resolve(cloneDeep(bookmark));
+    if (isDeleted) {
+      return Promise.resolve(buildMinimalBrowserBookmarkTombstone(bookmark));
+    }
+    return Promise.resolve(
+      sanitizeBrowserBookmarkForCloudSync(cloneDeep(bookmark)),
+    );
   }
 
   override async isSupportSync(
@@ -45,25 +58,42 @@ export class CloudSyncFlowManagerBrowserBookmark extends CloudSyncFlowManagerBas
   }
 
   override async syncToSceneEachItem(params: {
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetBrowserBookmark;
     payload: ICloudSyncPayloadBrowserBookmark;
   }): Promise<boolean> {
     const { payload, item } = params;
-    const bookmark: IBrowserBookmark = {
+    const needsLogoSanitize =
+      !item.isDeleted && isUnsanitizedCloudSyncLogoUrl(payload.logo);
+    const sanitized = sanitizeBrowserBookmarkForCloudSync({
       title: payload.title,
       url: payload.url,
       logo: payload.logo ?? undefined,
       sortIndex: payload.sortIndex,
-    };
-    // TODO remove bookmarks
+    });
     await this.backgroundApi.serviceDiscovery.setBrowserBookmarks({
       isRemove: item.isDeleted,
-      bookmarks: [bookmark],
+      bookmarks: [sanitized],
       // avoid infinite loop sync
       skipSaveLocalSyncItem: true,
       skipEventEmit: true,
     });
+    if (needsLogoSanitize) {
+      this.scheduleSanitizedRewrite({
+        target: {
+          targetId: sanitized.url,
+          dataType: EPrimeCloudSyncDataType.BrowserBookmark,
+          bookmark: sanitized,
+        },
+        sourceItem: item,
+        localOnly: params.localOnly,
+        syncCredential: params.syncCredential,
+        isCurrent: params.isCurrent,
+      });
+    }
     return true;
   }
 

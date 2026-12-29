@@ -45,6 +45,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useAccountSelectorValuesMapAtom: () => [{}],
   useActiveAccountValueAtom: () => [undefined],
+  useExternalWalletDisconnectedAccountIdsAtom: () => [{}],
   useIndexedAccountAddressCreationStateAtom: () => [undefined],
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],

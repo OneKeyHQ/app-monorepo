@@ -1,6 +1,6 @@
 ---
 name: 1k-perps-module
-description: "Use for OneKey Perps/Hyperliquid development/review: views/Perp, ServiceHyperLiquid, 永续合约, 订单簿, orderbook, TWAP, scale, Chase, Relay/Unifold deposits, signing, charts or layouts. Excludes generic Swap/Market."
+description: "Perps/Hyperliquid (views/Perp, ServiceHyperLiquid, 永续合约): orders, 订单簿, TWAP, deposits, signing. Excludes Swap."
 allowed-tools: Read, Grep, Glob, Bash
 ---
 

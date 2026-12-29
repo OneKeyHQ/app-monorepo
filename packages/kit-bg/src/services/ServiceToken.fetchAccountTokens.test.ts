@@ -191,6 +191,35 @@ describe('ServiceToken.fetchAccountTokens all-network guard', () => {
     ).rejects.toBe(sentinel);
     expect(getVaultMock).toHaveBeenCalledTimes(1);
   });
+
+  it('rejects a bound request for the all-network mock before logging or returning an empty balance', async () => {
+    const service = new ServiceToken({
+      backgroundApi: buildBackgroundApiStub(),
+    });
+    await expect(
+      service.fetchAccountTokens({
+        accountId: 'account',
+        networkId: getNetworkIdsMap().onekeyall,
+        expectedAccountAddress: '0xabc',
+      }),
+    ).rejects.toThrow('Token balance requires a concrete network');
+    expect(getVaultMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a bound all-networks request when the current context is unavailable', async () => {
+    const service = new ServiceToken({
+      backgroundApi: buildBackgroundApiStub(),
+    });
+    await expect(
+      service.fetchAccountTokens({
+        accountId: 'account',
+        networkId: 'evm--1',
+        isAllNetworks: true,
+        expectedAccountAddress: '0xabc',
+      }),
+    ).rejects.toThrow('Token balance request is unavailable');
+    expect(getVaultMock).not.toHaveBeenCalled();
+  });
 });
 
 const networkId = 'evm--1';
@@ -243,6 +272,222 @@ function buildTokenData(): ITokenData {
 describe('ServiceToken.fetchAccountTokens', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it.each([
+    { network: 'evm--1', actual: '0xAbC', expected: '0xabc', matches: true },
+    { network: 'evm--1', actual: '0xAbC', expected: '0xdef', matches: false },
+    { network: 'sol--101', actual: 'AbC', expected: 'abc', matches: false },
+    { network: 'evm--1', actual: '', expected: '', matches: false },
+  ])(
+    'checks the expected account before the token request: $network / $matches',
+    async ({ network, actual, expected, matches }) => {
+      const backgroundApi = buildBackgroundApiStub();
+      backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+        actual,
+      );
+      const sentinel = new Error('vault reached');
+      getVaultMock.mockRejectedValue(sentinel);
+      const service = new ServiceToken({ backgroundApi });
+      await expect(
+        service.fetchAccountTokens({
+          accountId: 'account',
+          networkId: network,
+          expectedAccountAddress: expected,
+          saveToLocal: false,
+        }),
+      ).rejects.toThrow(
+        matches ? 'vault reached' : 'Token balance account changed',
+      );
+      expect(getVaultMock).toHaveBeenCalledTimes(matches ? 1 : 0);
+    },
+  );
+
+  it('rejects a token response if the account changes while the request is in flight', async () => {
+    const backgroundApi = buildBackgroundApiStub();
+    backgroundApi.serviceAccount.getAccountAddressForApi
+      .mockResolvedValueOnce('0xabc')
+      .mockResolvedValue('0xother');
+    const tokens = buildTokenData();
+    const fetchTokenList = jest.fn(async () => ({
+      data: {
+        data: {
+          tokens,
+          riskTokens: { data: [], keys: '', map: {} },
+          smallBalanceTokens: { data: [], keys: '', map: {} },
+        },
+      },
+    }));
+    getVaultMock.mockResolvedValue({ fetchTokenList });
+    const service = new ServiceToken({ backgroundApi });
+    await expect(
+      service.fetchAccountTokens({
+        accountId: 'account',
+        networkId,
+        expectedAccountAddress: '0xabc',
+        saveToLocal: false,
+      }),
+    ).rejects.toThrow('Token balance account changed');
+    expect(fetchTokenList).toHaveBeenCalledTimes(1);
+    expect(fetchTokenList).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestApiParams: expect.not.objectContaining({
+          expectedAccountAddress: expect.anything(),
+        }),
+      }),
+    );
+  });
+
+  it('checks the live account before using a stale supplied database snapshot', async () => {
+    const backgroundApi = buildBackgroundApiStub();
+    backgroundApi.serviceAccount.getAccountAddressForApi.mockImplementation(
+      async (params: { dbAccount?: unknown }) =>
+        params.dbAccount ? '0xabc' : '0xother',
+    );
+    const service = new ServiceToken({ backgroundApi });
+    const dbAccount = {
+      id: 'account',
+      name: 'Account',
+      type: undefined,
+      path: '',
+      coinType: '60',
+      impl: 'evm',
+      pub: '',
+      address: '0xabc',
+    };
+    await expect(
+      service.fetchAccountTokens({
+        accountId: 'account',
+        networkId,
+        dbAccount,
+        expectedAccountAddress: '0xabc',
+        saveToLocal: false,
+      }),
+    ).rejects.toThrow('Token balance account changed');
+    expect(getVaultMock).not.toHaveBeenCalled();
+  });
+
+  it('returns a bound token response without forwarding the local expectation', async () => {
+    const backgroundApi = buildBackgroundApiStub();
+    backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+      '0xAbC',
+    );
+    const tokens = buildTokenData();
+    const fetchTokenList = jest.fn(async () => ({
+      data: {
+        data: {
+          tokens,
+          riskTokens: { data: [], keys: '', map: {} },
+          smallBalanceTokens: { data: [], keys: '', map: {} },
+        },
+      },
+    }));
+    getVaultMock.mockResolvedValue({ fetchTokenList });
+    const service = new ServiceToken({ backgroundApi });
+    const result = await service.fetchAccountTokens({
+      accountId: 'account',
+      networkId,
+      expectedAccountAddress: '0xabc',
+      saveToLocal: false,
+    });
+    expect(result.tokens.data).toHaveLength(2);
+    expect(
+      backgroundApi.serviceAccount.getAccountAddressForApi,
+    ).toHaveBeenCalledTimes(3);
+    expect(
+      backgroundApi.serviceAccount.getAccountAddressForApi,
+    ).toHaveBeenLastCalledWith({ accountId: 'account', networkId });
+    expect(fetchTokenList).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestApiParams: expect.not.objectContaining({
+          expectedAccountAddress: expect.anything(),
+        }),
+      }),
+    );
+  });
+
+  it('does not persist a token response after its account changes', async () => {
+    const update = jest.fn(async () => {});
+    const backgroundApi = {
+      ...buildBackgroundApiStub(),
+      simpleDb: {
+        localTokens: {
+          reserveAccountTokenListWriteOrder: jest.fn(async () => 1),
+          updateAccountTokenList: update,
+        },
+      },
+    };
+    backgroundApi.serviceAccount.getAccountAddressForApi
+      .mockResolvedValueOnce('0xabc')
+      .mockResolvedValue('0xother');
+    const tokens = buildTokenData();
+    const fetchTokenList = jest.fn(async () => ({
+      data: {
+        data: {
+          tokens,
+          riskTokens: { data: [], keys: '', map: {} },
+          smallBalanceTokens: { data: [], keys: '', map: {} },
+        },
+      },
+    }));
+    getVaultMock.mockResolvedValue({ fetchTokenList });
+    const service = new ServiceToken({ backgroundApi });
+    await expect(
+      service.fetchAccountTokens({
+        accountId: 'account',
+        networkId,
+        expectedAccountAddress: '0xabc',
+        saveToLocal: true,
+      }),
+    ).rejects.toThrow('Token balance account changed');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('does not publish a snapshot when the owner changes during the overlay', async () => {
+    const backgroundApi = buildBackgroundApiStub();
+    backgroundApi.serviceAccount.getAccountAddressForApi
+      .mockResolvedValueOnce('0xabc')
+      .mockResolvedValueOnce('0xabc')
+      .mockResolvedValue('0xother');
+    const tokens = buildTokenData();
+    const fetchTokenList = jest.fn(async () => ({
+      data: {
+        data: {
+          tokens,
+          riskTokens: { data: [], keys: '', map: {} },
+          smallBalanceTokens: { data: [], keys: '', map: {} },
+        },
+      },
+    }));
+    const overlayStarted = Promise.withResolvers<void>();
+    const overlayDone = Promise.withResolvers<void>();
+    const overlaySessionTokenListResponse = jest.fn(async () => {
+      overlayStarted.resolve();
+      await overlayDone.promise;
+    });
+    getVaultMock.mockResolvedValue({
+      fetchTokenList,
+      overlaySessionTokenListResponse,
+    });
+    const service = new ServiceToken({ backgroundApi });
+    const request = service.fetchAccountTokens({
+      accountId: 'account',
+      networkId,
+      flag: 'dust-sweep',
+      expectedAccountAddress: '0xabc',
+      saveToLocal: false,
+    });
+    await overlayStarted.promise;
+    overlayDone.resolve();
+    await expect(request).rejects.toThrow('Token balance account changed');
+    jest.spyOn(service, 'getAccountsLocalTokens').mockResolvedValue([]);
+    await expect(
+      service.getCachedAccountTokens({
+        accounts: [
+          { accountId: 'account', networkId, accountAddress: '0xabc' },
+        ],
+      }),
+    ).resolves.toEqual([null]);
   });
 
   it('registers abort before preflight and scopes cancellation to Home requests', async () => {

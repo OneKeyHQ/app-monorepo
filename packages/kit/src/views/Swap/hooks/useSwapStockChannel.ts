@@ -18,6 +18,7 @@ import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { isMarketTokenDecimalsReady } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketTokenIdentity';
 import type { IMarketToken } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenData';
+import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useSwapFromMarketJumpTokenAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
@@ -105,7 +106,7 @@ type ISelectStockSwapTokenOptions = {
 export function useSwapStockChannel(
   stockSpeedConfig?: ISwapStockSpeedConfig,
   controlledStockToken?: ISwapToken,
-  storeName?: string,
+  storeName?: EJotaiContextStoreNames,
   historyIntent?: {
     key: string;
     params: ISwapInitParams;
@@ -238,7 +239,7 @@ export function useSwapStockChannel(
   const selectedStockNetworkId = selectedStockToken?.networkId;
   const selectedStockContractAddress = selectedStockToken?.contractAddress;
   const stockSelected = swapTypeSwitch === ESwapTabSwitchType.STOCK;
-  const { result: stockAmountMetadata } = usePromiseResult(
+  const { result: stockAmountMetadataResult } = usePromiseResult(
     async () => {
       if (
         !stockSelected ||
@@ -270,13 +271,18 @@ export function useSwapStockChannel(
         ) {
           return {
             key: selectedStockTokenKey,
+            ready: true as const,
             balanceMultiplier: detail.balanceMultiplier,
           };
         }
       } catch {
         // Retried on the next poll or focus. A failed lookup supplies no execution metadata.
       }
-      return undefined;
+      return {
+        key: selectedStockTokenKey,
+        ready: false as const,
+        balanceMultiplier: undefined,
+      };
     },
     [
       stockSelected,
@@ -289,11 +295,22 @@ export function useSwapStockChannel(
       pollingInterval: stockSelected ? 15_000 : undefined,
     },
   );
-  const stockAmountMetadataReady =
-    stockAmountMetadata?.key === selectedStockTokenKey;
+  // Initializing only until the first metadata attempt for the current stock
+  // token settles, so a failed lookup does not trap the action button in an
+  // infinite spinner or blink on every 15s poll.
+  const stockAmountMetadataPending = Boolean(
+    stockSelected &&
+    selectedStockNetworkId &&
+    selectedStockContractAddress &&
+    stockAmountMetadataResult?.key !== selectedStockTokenKey,
+  );
+  const stockAmountMetadataReady = Boolean(
+    stockAmountMetadataResult?.key === selectedStockTokenKey &&
+    stockAmountMetadataResult.ready,
+  );
   const currentStockToken = useMemo(() => {
     const balanceMultiplier = stockAmountMetadataReady
-      ? stockAmountMetadata?.balanceMultiplier
+      ? stockAmountMetadataResult?.balanceMultiplier
       : undefined;
     return selectedStockToken &&
       balanceMultiplier !== undefined &&
@@ -305,7 +322,7 @@ export function useSwapStockChannel(
       : selectedStockToken;
   }, [
     selectedStockToken,
-    stockAmountMetadata?.balanceMultiplier,
+    stockAmountMetadataResult?.balanceMultiplier,
     stockAmountMetadataReady,
   ]);
   const currentStockTokenKey = getTokenIdentityKey(currentStockToken);
@@ -368,6 +385,7 @@ export function useSwapStockChannel(
     tokenDetail: stockTokenDetail,
   } = useSwapStockTokenDetail({
     token: currentStockToken,
+    providerSelectStoreName: stockSelected ? storeName : undefined,
   });
   const { realtimeChartPoint, realtimeTokenDetail: activeStockTokenDetail } =
     useSwapStockMarketWebSocket({
@@ -1110,6 +1128,7 @@ export function useSwapStockChannel(
       payTokenStatus,
       channelStage,
       readyForQuote,
+      stockAmountMetadataPending,
       tradeSide,
       stockNetworkId,
       stockMarketStatus,
@@ -1149,6 +1168,7 @@ export function useSwapStockChannel(
       payTokenStatus,
       payTokens,
       readyForQuote,
+      stockAmountMetadataPending,
       realtimeChartPoint,
       selectablePayTokens,
       selectPayToken,

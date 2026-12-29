@@ -3,9 +3,9 @@ import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   DashText,
   Icon,
+  Notice,
   SizableText,
   Stack,
   XStack,
@@ -81,7 +81,11 @@ export function EModeAssetsTable({ row }: { row: IEModeRow }) {
         render: (asset) => (
           <XStack ai="center" gap="$2" flex={1} minWidth={0}>
             <Stack flexShrink={0}>
-              <Token size="md" tokenImageUri={asset.token.logoURI} />
+              <Token
+                size="md"
+                tokenImageUri={asset.token.logoURI}
+                symbol={asset.token.symbol}
+              />
             </Stack>
             <SizableText
               size="$bodyMdMedium"
@@ -159,7 +163,7 @@ export function EModeAssetsTable({ row }: { row: IEModeRow }) {
 
   if (row.isOff) {
     return (
-      <Alert
+      <Notice
         type="default"
         title={intl.formatMessage({
           id: ETranslations.defi_emode_off_assets__desc,

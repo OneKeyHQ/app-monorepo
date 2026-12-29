@@ -1,6 +1,6 @@
 ---
 name: 1k-ui-verify
-description: Drive OneKey desktop or mobile apps to verify real visual and interactive behavior using CDP/Playwright or agent-device. Use for UI 验证 or screenshot confirmation.
+description: Drive desktop (CDP/Playwright) or mobile RN (agent-device) apps for UI 验证 and screenshot confirmation.
 ---
 
 # UI Verification (Desktop CDP + RN agent-device)
@@ -22,7 +22,7 @@ agent-device is an external CLI/MCP — see its rule file for setup.
 ## Workflow
 
 ```
-- [ ] 1. Confirm platform + expected vs actual (ask the user if a visual bug — per CLAUDE.md)
+- [ ] 1. Establish platform and expected vs actual behavior from available evidence. Ask only for missing details that affect verification.
 - [ ] 2. Launch the app for that platform (desktop: yarn app:desktop; RN: use the Mobile DevSession workflow in `/1k-dev-commands`)
 - [ ] 3. Connect the backend (CDP connectOverCDP / agent-device open)
 - [ ] 4. Navigate to the target screen, capture a BEFORE screenshot if comparing
@@ -30,8 +30,10 @@ agent-device is an external CLI/MCP — see its rule file for setup.
 - [ ] 6. Report with the screenshot as evidence — do not claim "fixed" without it
 ```
 
-Always anchor to **`testID`** props, never brittle text/CSS selectors. Add a `testID` to the
-component first if one is missing (search `grep -rn 'testID' packages/kit/src/views/<area>`).
+Prefer an existing `testID`. For read-only verification, leave source unchanged.
+Use an accessible role and name or a stable native identifier when available.
+If the target cannot be identified reliably, report the gap. Add a `testID`
+only when source edits are in scope.
 
 ## Desktop quick recipe (CDP 9222)
 

@@ -143,6 +143,7 @@ async function encryptWithKeylessKey({
     mode: EAppCryptoAesEncryptionMode.gcm,
     aad: `${KEYLESS_SYNC_DATA_GCM_AAD}:${itemId}:${dataType}`,
     sharedScene: EAppCryptoSharedEncryptScene.keylessCloudSyncItem,
+    ...appCrypto.pbkdf2.getPbkdf2KdfParamsForNonDbTx(),
   });
 }
 
@@ -179,6 +180,7 @@ async function decryptWithKeylessKey({
     iterations: 1,
     mode: EAppCryptoAesEncryptionMode.gcm,
     aad: `${KEYLESS_SYNC_DATA_GCM_AAD}:${itemId}:${dataType}`,
+    ...appCrypto.pbkdf2.getPbkdf2KdfParamsForNonDbTx(),
   });
 }
 

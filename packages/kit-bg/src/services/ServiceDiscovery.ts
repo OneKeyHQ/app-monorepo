@@ -1,10 +1,6 @@
 import { isNil, isNumber } from 'lodash';
 import WebViewCleaner from 'react-native-webview-cleaner';
 
-import type {
-  IBrowserBookmark,
-  IBrowserHistory,
-} from '@onekeyhq/kit/src/views/Discovery/types';
 import {
   backgroundClass,
   backgroundMethod,
@@ -29,10 +25,14 @@ import {
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import {
   EHostSecurityLevel,
+  type IBrowserBookmark,
+  type IBrowserHistory,
   type ICategory,
   type IDApp,
   type IDiscoveryHomePageData,
@@ -43,8 +43,12 @@ import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
 import { getEndpoints } from '../endpoints';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 
 import ServiceBase from './ServiceBase';
+
+// How long the check of a page waits for the logos in its answer.
+const LOGO_WAIT_MS = timerUtils.getTimeDurationMs({ seconds: 2 });
 
 @backgroundClass()
 class ServiceDiscovery extends ServiceBase {
@@ -73,22 +77,21 @@ class ServiceDiscovery extends ServiceBase {
   @backgroundMethod()
   async fetchHistoryData(
     page = 1,
-    pageSize = 15,
+    pageSize = 25,
   ): Promise<{ data: IBrowserHistory[]; hasMore: boolean }> {
     const end = page * pageSize;
-    const result =
-      await this.backgroundApi.simpleDb.browserHistory.getRawData();
-    const history = result?.data;
-    if (!Array.isArray(history)) {
-      return { data: [], hasMore: false };
-    }
+    const { data: history, total } =
+      await this.backgroundApi.simpleDb.browserHistory.getPage({
+        limit: end,
+        offset: 0,
+      });
     const data = await Promise.all(
-      history.slice(0, end).map(async (i) => ({
+      history.map(async (i) => ({
         ...i,
         logo: i.logo || (await this.buildWebsiteIconUrl(i.url)),
       })),
     );
-    return { data, hasMore: end < history.length };
+    return { data, hasMore: end < total };
   }
 
   @backgroundMethod()
@@ -110,9 +113,16 @@ class ServiceDiscovery extends ServiceBase {
     },
   );
 
+  // For the browser UI, which asks before it opens a web search for typed
+  // text. The check runs here because it needs the core mnemonic validation.
+  @backgroundMethod()
+  async isWalletSecretSearchInput(input: string): Promise<boolean> {
+    return isWalletSecretSearchInput(input);
+  }
+
   @backgroundMethod()
   async searchDApp(keyword: string) {
-    if (!keyword) {
+    if (!keyword || isWalletSecretSearchInput(keyword)) {
       return [];
     }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
@@ -189,14 +199,18 @@ class ServiceDiscovery extends ServiceBase {
       } as IHostSecurity;
     }
     try {
+      // The query of a web search results URL holds the typed text. The check
+      // is about the page, so that query is not sent.
+      const requestParams = { url: uriUtils.stripWebSearchQuery(url), from };
       if (from === 'script') {
-        return await this._checkUrlSecurityInScript(params);
+        return await this._checkUrlSecurityInScript(requestParams);
       }
-      return await this._checkUrlSecurity(params);
+      return await this._checkUrlSecurity(requestParams);
     } catch (_e) {
       return {
         host: url,
         level: EHostSecurityLevel.Unknown,
+        isCheckFailed: true,
         attackTypes: [],
         phishingSite: false,
         alert: appLocale.intl.formatMessage({
@@ -252,31 +266,28 @@ class ServiceDiscovery extends ServiceBase {
       const result = await this._checkUrlSecurity(params);
       // Directly accessing the URL might be blocked by browser security policies,
       //  so it needs to be converted to a base64 image
-      const baseImages = await promiseAllSettledEnhanced(
-        [
-          result?.dapp?.logo
-            ? () => imageUtils.getBase64ImageFromUrl(result.dapp!.logo)
-            : () => Promise.resolve(''),
-          ...(result?.dapp?.origins?.length
-            ? result.dapp.origins.map(
-                (origin) => () => imageUtils.getBase64ImageFromUrl(origin.logo),
-              )
-            : []),
-        ],
-        { continueOnError: true, concurrency: PROMISE_CONCURRENCY_LIMIT },
+      const convertLogo = async (item: { logo: string }) => {
+        if (!item.logo) {
+          return;
+        }
+        const image = await imageUtils.getBase64ImageFromUrl(item.logo);
+        if (image) {
+          item.logo = image as string;
+        }
+      };
+      const itemsWithLogo = result?.dapp
+        ? [result.dapp, ...(result.dapp.origins ?? [])]
+        : [];
+      // A logo that is not loaded in time keeps its URL, like one that fails.
+      // It is still converted when it arrives, so the cached result has it for
+      // the next page.
+      await resolveBeforeTimeout(
+        promiseAllSettledEnhanced(
+          itemsWithLogo.map((item) => () => convertLogo(item)),
+          { continueOnError: true, concurrency: PROMISE_CONCURRENCY_LIMIT },
+        ),
+        LOGO_WAIT_MS,
       );
-
-      if (result?.dapp?.logo && baseImages[0]) {
-        result.dapp.logo = baseImages[0] as string;
-      }
-      if (result?.dapp?.origins?.length && baseImages.length > 1) {
-        result.dapp.origins.forEach((origin, index) => {
-          const imageResult = baseImages[index + 1];
-          if (origin && imageResult) {
-            origin.logo = imageResult as string;
-          }
-        });
-      }
       return result;
     },
     {
@@ -362,18 +373,40 @@ class ServiceDiscovery extends ServiceBase {
       | undefined,
   ): Promise<IBrowserHistory[]> {
     const { generateIcon, sliceCount, keyword } = options ?? {};
-    const data = await this.backgroundApi.simpleDb.browserHistory.getRawData();
-    let dataSource: IBrowserHistory[] = data?.data ?? [];
-    if (keyword) {
-      const fuse = buildFuse(dataSource, { keys: ['title', 'url'] });
+    const limit = isNumber(sliceCount)
+      ? Math.max(0, Math.floor(sliceCount))
+      : undefined;
+    let dataSource: IBrowserHistory[];
+    if (limit === 0) {
+      dataSource = [];
+    } else if (keyword) {
+      // Pre-filter in SQLite/IndexedDB so non-matching rows never enter JS
+      // memory, then run Fuse on the bounded candidates for match highlights
+      // and ranking parity.
+      const candidates =
+        await this.backgroundApi.simpleDb.browserHistory.search({
+          keyword,
+          limit,
+        });
+      const fuse = buildFuse(candidates, { keys: ['title', 'url'] });
       dataSource = fuse.search(keyword).map((i) => ({
         ...i.item,
         titleMatch: i.matches?.find((v) => v.key === 'title'),
         urlMatch: i.matches?.find((v) => v.key === 'url'),
       }));
-    }
-    if (isNumber(sliceCount)) {
-      dataSource = dataSource.slice(0, sliceCount);
+      if (limit !== undefined) {
+        dataSource = dataSource.slice(0, limit);
+      }
+    } else if (limit !== undefined) {
+      const page = await this.backgroundApi.simpleDb.browserHistory.getPage({
+        limit,
+        offset: 0,
+      });
+      dataSource = page.data;
+    } else {
+      const data =
+        await this.backgroundApi.simpleDb.browserHistory.getRawData();
+      dataSource = data?.data ?? [];
     }
     const histories = await Promise.all(
       dataSource.map(async (i) => ({

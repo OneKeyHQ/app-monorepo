@@ -1,8 +1,7 @@
 /** @jest-environment jsdom */
-import { useEffect, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -19,25 +18,25 @@ const mockTabs: { id: string }[] = [];
 const mockActions = { setDisplayHomePage: jest.fn(), closeWebTab: jest.fn() };
 let mockOuterTransitionChange: ((transitioning: boolean) => void) | undefined;
 let mockVisiblePagesChange: ((pages: number[]) => void) | undefined;
-let mockPageSelectedBySwipe: (() => void) | undefined;
 const mockPlatformEnv = platformEnv;
-let mockIsDualScreen = false;
-let mockIsSplitSubView = false;
-let mockIsSplitMainView = false;
-let mockIsSpanning = false;
-let mockSetSpanning: ((value: boolean) => void) | undefined;
 let mockDisplayHomePage = true;
-const mockWebViewMount = jest.fn();
-const mockWebViewUnmount = jest.fn();
+let mockActiveTab: { id: string; canGoBack: boolean } | undefined;
+let mockBackPress: (() => boolean) | undefined;
+const mockGoBackInTab = jest.fn();
 
 jest.mock('@react-navigation/core', () => ({
   useRoute: () => ({ params: mockRouteParams }),
 }));
-jest.mock('expo-device', () => ({ deviceType: 1, DeviceType: { TABLET: 2 } }));
 jest.mock('react-freeze', () => ({
   Freeze: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('react-native', () => ({
+  BackHandler: {
+    addEventListener: (_name: string, onBackPress: () => boolean) => {
+      mockBackPress = onBackPress;
+      return { remove: jest.fn() };
+    },
+  },
   StyleSheet: { create: (styles: object) => styles },
   View: ({ children }: PropsWithChildren) => <div>{children}</div>,
 }));
@@ -55,22 +54,13 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Wrapper,
     Icon: () => null,
     isLiquidGlassAvailable: () => true,
-    useIsSplitView: () => {
-      const [spanning, setSpanning] = useState(mockIsSpanning);
-      mockSetSpanning = setSpanning;
-      return spanning;
-    },
-    useSplitMainView: () => mockIsSplitMainView,
-    useSplitSubView: () => mockIsSplitSubView,
+    useOnRouterChange: jest.fn(),
     useSafeAreaInsets: () => ({ top: 0 }),
   };
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   isNativeIOS: true,
   isNativeAndroid: false,
-}));
-jest.mock('@onekeyhq/shared/src/modules/DualScreenInfo', () => ({
-  isDualScreenDevice: () => mockIsDualScreen,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [
@@ -117,9 +107,6 @@ jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
 jest.mock('@onekeyhq/kit/src/components/LazyPageContainer', () => ({
   LazyPageContainer: ({ children }: PropsWithChildren) => children,
 }));
-jest.mock('@onekeyhq/kit/src/components/TabletHomeContainer', () => ({
-  TabletHomeContainer: () => <span data-testid="tablet-placeholder" />,
-}));
 jest.mock('@onekeyhq/kit/src/components/TabPageHeader', () => ({
   TabPageHeader: () => null,
 }));
@@ -150,7 +137,6 @@ jest.mock('../../components/OuterTabPagerView', () => ({
     onTransitioningChange,
     onVisiblePagesChange,
     showDiscoveryPage,
-    onPageSelectedBySwipe,
   }: {
     selectedHeaderTab: ETranslations;
     showDiscoveryPage: boolean;
@@ -158,11 +144,9 @@ jest.mock('../../components/OuterTabPagerView', () => ({
     browserContent: React.ReactNode;
     onTransitioningChange?: (transitioning: boolean) => void;
     onVisiblePagesChange?: (pages: number[]) => void;
-    onPageSelectedBySwipe?: () => void;
   }) => {
     mockOuterTransitionChange = onTransitioningChange;
     mockVisiblePagesChange = onVisiblePagesChange;
-    mockPageSelectedBySwipe = onPageSelectedBySwipe;
     return (
       <div
         data-testid="outer-pager"
@@ -195,12 +179,16 @@ jest.mock('../../hooks/useMobileBrowserChromeAnimation', () => () => ({
 }));
 jest.mock('../../hooks/useWebTabs', () => ({
   useWebTabs: () => ({ tabs: mockTabs }),
-  useActiveTabId: () => ({}),
-  useWebTabDataById: () => ({}),
+  useActiveTabId: () => ({ activeTabId: mockActiveTab?.id }),
+  useWebTabDataById: () => ({ tab: mockActiveTab }),
   useDisplayHomePageFlag: () => ({ displayHomePage: mockDisplayHomePage }),
 }));
 jest.mock('../../utils/explorerUtils', () => ({
   dismissWebviewKeyboard: jest.fn(),
+  goBackInTab: (id: string) => {
+    mockGoBackInTab(id);
+  },
+  webviewRefs: { 'test-tab': { innerRef: {} } },
 }));
 jest.mock('../../utils/screenshot', () => ({
   checkAndCreateFolder: jest.fn(),
@@ -212,19 +200,9 @@ jest.mock('../../utils/tabBarUtils', () => ({
 jest.mock('../Dashboard/DashboardContent', () => () => (
   <span data-testid="browser-dashboard" />
 ));
-jest.mock(
-  './MobileBrowserContent',
-  () =>
-    function MockMobileBrowserContent() {
-      useEffect(() => {
-        mockWebViewMount();
-        return () => {
-          mockWebViewUnmount();
-        };
-      }, []);
-      return <span data-testid="browser-web-page" />;
-    },
-);
+jest.mock('./MobileBrowserContent', () => () => (
+  <span data-testid="browser-web-page" />
+));
 jest.mock('./WithBrowserProvider', () => ({
   withBrowserProvider: (component: unknown) => component,
 }));
@@ -240,112 +218,71 @@ describe('Browser.native Explore tab migration', () => {
     mockSelectedBrowserTab = ETranslations.global_market;
     mockPlatformEnv.isNativeIOS = true;
     mockPlatformEnv.isNativeAndroid = false;
-    mockIsDualScreen = false;
-    mockIsSplitSubView = false;
     mockDisplayHomePage = true;
-    mockIsSplitMainView = false;
-    mockIsSpanning = false;
     mockTabs.length = 0;
+    mockActiveTab = undefined;
+  });
+
+  it('goes back in the web tab on Android, and home when no page is left', async () => {
+    // Which handler the page uses is decided when its module loads.
+    const react = jest.requireActual<typeof import('react')>('react');
+    let AndroidBrowser = Browser;
+    jest.isolateModules(() => {
+      jest.doMock('react', () => react);
+      Object.assign(jest.requireMock('@onekeyhq/shared/src/platformEnv'), {
+        isNativeIOS: false,
+        isNativeAndroid: true,
+      });
+      AndroidBrowser =
+        jest.requireActual<typeof import('./Browser.native')>(
+          './Browser.native',
+        ).default;
+    });
+    jest.dontMock('react');
+    mockDisplayHomePage = false;
+    mockSelectedBrowserTab = ETranslations.global_browser;
+    mockTabs.push({ id: 'test-tab' });
+
+    const pressBack = (id: string, canGoBack: boolean) => {
+      mockActiveTab = { id, canGoBack };
+      const { unmount } = render(<AndroidBrowser />);
+      expect(mockBackPress?.()).toBe(true);
+      unmount();
+    };
+
+    pressBack('test-tab', true);
+    expect(mockGoBackInTab.mock.calls).toEqual([['test-tab']]);
+    pressBack('test-tab', false);
+    await waitFor(() =>
+      expect(mockActions.setDisplayHomePage.mock.calls).toEqual([[true]]),
+    );
+    // Opened again after a restart, and the web view is not there yet.
+    pressBack('saved-tab', true);
+    await waitFor(() =>
+      expect(mockActions.setDisplayHomePage.mock.calls).toEqual([
+        [true],
+        [true],
+      ]),
+    );
+    expect(mockGoBackInTab).toHaveBeenCalledTimes(1);
+    expect(mockActions.closeWebTab).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['folded detail pane', false, true, false, true],
-    ['unfolded main pane', true, false, true, true],
-    ['folded hidden main pane', true, false, false, false],
-    ['single-pane foldable', false, false, false, true],
-  ])(
-    'uses the native pager in the %s',
-    (_name, main, detail, spanning, showsEarn) => {
-      mockPlatformEnv.isNativeIOS = false;
-      mockPlatformEnv.isNativeAndroid = true;
-      mockIsDualScreen = true;
-      mockIsSplitMainView = main;
-      mockIsSplitSubView = detail;
-      mockIsSpanning = spanning;
-      mockSelectedBrowserTab = ETranslations.global_browser;
-      const screen = render(<Browser />);
-      expect(screen.getByTestId('outer-pager')).toBeTruthy();
-      expect(Boolean(screen.queryByTestId('earn-home'))).toBe(showsEarn);
-      expect(mockSetSelectedBrowserTab).not.toHaveBeenCalled();
-    },
-  );
-
-  it('keeps the unfolded home detail pane as a placeholder', () => {
-    mockPlatformEnv.isNativeIOS = false;
-    mockPlatformEnv.isNativeAndroid = true;
-    mockIsDualScreen = true;
-    mockIsSplitSubView = true;
-    mockIsSpanning = true;
-    mockSelectedBrowserTab = ETranslations.global_browser;
-    const screen = render(<Browser />);
-    expect(screen.getByTestId('tablet-placeholder')).toBeTruthy();
-    expect(screen.queryByTestId('outer-pager')).toBeNull();
-  });
-
-  it('keeps the detail web page outside the pager across folding', () => {
-    mockPlatformEnv.isNativeIOS = false;
-    mockPlatformEnv.isNativeAndroid = true;
-    mockIsDualScreen = true;
-    mockIsSplitSubView = true;
+    ['inside', 'Android', true],
+    ['outside', 'iOS', false],
+  ])('mounts web pages %s the pager on %s', (_, platform, isInside) => {
+    mockPlatformEnv.isNativeIOS = platform === 'iOS';
+    mockPlatformEnv.isNativeAndroid = platform === 'Android';
     mockDisplayHomePage = false;
     mockSelectedBrowserTab = ETranslations.global_browser;
     mockTabs.push({ id: 'test-tab' });
     const screen = render(<Browser />);
-    expect(
-      screen.getByTestId('outer-pager').getAttribute('data-scroll-enabled'),
-    ).toBe('false');
-    expect(
-      screen
-        .getByTestId('outer-pager')
-        .contains(screen.getByTestId('browser-web-page')),
-    ).toBe(false);
-    expect(mockWebViewMount).toHaveBeenCalledTimes(1);
-    act(() => mockSetSpanning?.(true));
-    expect(screen.getByTestId('outer-pager')).toBeTruthy();
-    expect(screen.queryByTestId('earn-home')).toBeNull();
-    expect(mockWebViewMount).toHaveBeenCalledTimes(1);
-    expect(mockWebViewUnmount).not.toHaveBeenCalled();
-    act(() => mockSetSpanning?.(false));
-    expect(mockWebViewMount).toHaveBeenCalledTimes(1);
-    expect(mockWebViewUnmount).not.toHaveBeenCalled();
-  });
-
-  it('does not mount web pages in the unfolded main pane', () => {
-    mockPlatformEnv.isNativeIOS = false;
-    mockPlatformEnv.isNativeAndroid = true;
-    mockIsDualScreen = true;
-    mockIsSplitMainView = true;
-    mockIsSpanning = true;
-    mockDisplayHomePage = false;
-    mockSelectedBrowserTab = ETranslations.global_browser;
-    mockTabs.push({ id: 'test-tab' });
-    const screen = render(<Browser />);
-    expect(
-      screen.getByTestId('outer-pager').getAttribute('data-scroll-enabled'),
-    ).toBe('true');
-    expect(screen.queryByTestId('browser-web-page')).toBeNull();
-    expect(mockWebViewMount).not.toHaveBeenCalled();
-  });
-
-  it('retains the legacy pager-free layout on iOS split view', () => {
-    mockIsSplitSubView = true;
-    mockSelectedBrowserTab = ETranslations.global_browser;
-    const screen = render(<Browser />);
-    expect(screen.queryByTestId('outer-pager')).toBeNull();
-    expect(screen.getByTestId('browser-dashboard')).toBeTruthy();
-  });
-
-  it('collapses the detail web page when the main pane swipes to DeFi', () => {
-    mockPlatformEnv.isNativeIOS = false;
-    mockPlatformEnv.isNativeAndroid = true;
-    mockIsDualScreen = true;
-    mockIsSplitMainView = true;
-    mockIsSpanning = true;
-    mockDisplayHomePage = false;
-    mockSelectedBrowserTab = ETranslations.global_browser;
-    render(<Browser />);
-    act(() => mockPageSelectedBySwipe?.());
-    expect(mockActions.setDisplayHomePage).toHaveBeenCalledWith(true);
+    const pager = screen.getByTestId('outer-pager');
+    expect(pager.getAttribute('data-scroll-enabled')).toBe('false');
+    expect(pager.contains(screen.getByTestId('browser-web-page'))).toBe(
+      isInside,
+    );
   });
 
   it('normalizes persisted global_market tab to global_browser on mount', () => {

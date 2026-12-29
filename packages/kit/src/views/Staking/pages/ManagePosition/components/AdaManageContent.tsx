@@ -170,6 +170,7 @@ export function AdaManageContent({
   }, [appNavigation, networkId, earnAccount, token]);
 
   const handleStake = useUniversalStake({
+    fromDepositCatalog: protocolInfo?.fromDepositCatalog,
     accountId: earnAccount?.accountId || '',
     networkId,
   });
@@ -186,6 +187,7 @@ export function AdaManageContent({
         provider,
         amount: '0',
         protocolVault: vault,
+        taskAccountAddress: earnAccount?.accountAddress || undefined,
         stakingInfo: {
           label: EEarnLabels.Stake,
           protocol: earnUtils.getEarnProviderName({
@@ -254,6 +256,7 @@ export function AdaManageContent({
         provider,
         amount: holdingsAmount || '0',
         protocolVault: vault,
+        taskAccountAddress: earnAccount?.accountAddress || undefined,
         withdrawAll: false,
         stakingInfo: {
           label: EEarnLabels.Withdraw,

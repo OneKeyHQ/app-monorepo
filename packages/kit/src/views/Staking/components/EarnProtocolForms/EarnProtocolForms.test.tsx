@@ -17,7 +17,7 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
-  Alert: () => null,
+  Notice: () => null,
 }));
 
 jest.mock('../../hooks/useEtherFiLegacyActionGuard', () => ({

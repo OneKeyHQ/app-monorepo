@@ -14,6 +14,7 @@ import {
   getTradingViewNativeMultiChartSourceOwnerPanelId,
   getTradingViewNativeMultiChartSync,
   hasUnfilledTradingViewNativeMultiChartPanel,
+  isTradingViewNativeMultiChartCornerPanel,
   normalizeTradingViewNativeMultiChartLayout,
   resizeTradingViewNativeMultiChartTracks,
   selectTradingViewNativeMultiChartPanel,
@@ -96,6 +97,15 @@ describe('preset geometry', () => {
       { left: 0.5, top: 0, width: 0.5, height: 0.5 },
       { left: 0.5, top: 0.5, width: 0.5, height: 0.5 },
     ]);
+  });
+
+  it('finds the panel in the bottom left corner of the grid', () => {
+    const corners = (['1', '2h', '2v', '3', '4'] as const).map((preset) =>
+      [0, 1, 2, 3].filter((index) =>
+        isTradingViewNativeMultiChartCornerPanel(preset, index),
+      ),
+    );
+    expect(corners).toEqual([[0], [0], [1], [0], [2]]);
   });
 
   it('stops a divider beside a panel that spans its boundary', () => {
@@ -322,6 +332,59 @@ describe('sync options', () => {
     expect(setTradingViewNativeMultiChartSync(next, 'interval', true)).toBe(
       next,
     );
+  });
+
+  it('saves the interval the intervals start from with their option only', () => {
+    const on = setTradingViewNativeMultiChartSync(
+      layout,
+      'interval',
+      true,
+      '240',
+    );
+    expect(on).toEqual({
+      ...layout,
+      sync: { interval: true },
+      intervalSyncStart: '240',
+    });
+    expect(
+      normalizeTradingViewNativeMultiChartLayout(
+        JSON.parse(JSON.stringify(on)),
+      ),
+    ).toEqual(on);
+    // Another option leaves it alone.
+    expect(
+      setTradingViewNativeMultiChartSync(on, 'crosshair', true, '15')
+        .intervalSyncStart,
+    ).toBe('240');
+
+    const off = setTradingViewNativeMultiChartSync(on, 'interval', false);
+    expect(off).toEqual({ ...layout, sync: { interval: false } });
+    // Turned on again without one, nothing of the earlier start is left.
+    expect(setTradingViewNativeMultiChartSync(off, 'interval', true)).toEqual({
+      ...layout,
+      sync: { interval: true },
+    });
+    expect(
+      setTradingViewNativeMultiChartSync(layout, 'crosshair', true, '240'),
+    ).toEqual({ ...layout, sync: { crosshair: true } });
+
+    // Untrusted input: one saved beside an option that is off, or no string.
+    expect(
+      normalizeTradingViewNativeMultiChartLayout({
+        ...layout,
+        sync: { interval: false },
+        intervalSyncStart: '240',
+      }).intervalSyncStart,
+    ).toBeUndefined();
+    for (const intervalSyncStart of [240, '', ' ', null, {}]) {
+      expect(
+        normalizeTradingViewNativeMultiChartLayout({
+          ...layout,
+          sync: { interval: true },
+          intervalSyncStart,
+        }).intervalSyncStart,
+      ).toBeUndefined();
+    }
   });
 
   it('survives the changes that rebuild the layout', () => {

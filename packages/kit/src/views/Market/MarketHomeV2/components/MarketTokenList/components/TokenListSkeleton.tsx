@@ -49,14 +49,14 @@ export const TokenListSkeleton: FC<ITokenListSkeletonProps> = ({
               <XStack flex={1} jc="flex-end">
                 <Skeleton width={80} height={18} />
               </XStack>
-              <XStack flex={1} jc="flex-end">
-                <Skeleton width={80} height={18} borderRadius="$2" />
-              </XStack>
               {bannerColumnMode === 'three' ? (
                 <XStack flex={1} jc="flex-end">
                   <Skeleton width={80} height={18} />
                 </XStack>
               ) : null}
+              <XStack flex={1} jc="flex-end">
+                <Skeleton width={80} height={18} borderRadius="$2" />
+              </XStack>
             </>
           )}
         </XStack>

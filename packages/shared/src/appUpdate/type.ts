@@ -3,6 +3,49 @@ import type { ETranslations } from '../locale';
 import type { IUpdateDownloadedEvent } from '../modules3rdParty/auto-update';
 import type { IUpdateErrorDTO } from '../modules3rdParty/auto-update/error';
 
+// Wire values match EDesktopUpdateArch in server-service-utility/src/entity/app-update/app-version.type.ts.
+export enum EDesktopUpdateArch {
+  X64 = 'x64',
+  Arm64 = 'arm64',
+  Universal = 'universal',
+}
+
+export function parseDesktopUpdateArch(
+  value: unknown,
+): EDesktopUpdateArch | undefined {
+  return Object.values(EDesktopUpdateArch).find((arch) => arch === value);
+}
+
+export function matchesLinuxAppImageArch(fileName: string, arch: unknown) {
+  return (
+    (arch === EDesktopUpdateArch.X64 &&
+      fileName.endsWith('-x86_64.AppImage')) ||
+    (arch === EDesktopUpdateArch.Arm64 && fileName.endsWith('-arm64.AppImage'))
+  );
+}
+
+const ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES = [
+  '.onekey-asset.com',
+  '.onekey.so',
+  '.onekeycn.com',
+  '.onekeytest.com',
+] as const;
+
+export function isAllowedDesktopUpdateUrl(url: URL): boolean {
+  if (
+    url.protocol !== 'https:' ||
+    url.port !== '' ||
+    url.username ||
+    url.password
+  ) {
+    return false;
+  }
+  const hostname = url.hostname.toLowerCase();
+  return ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES.some(
+    (suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length,
+  );
+}
+
 export enum EUpdateStrategy {
   // Download and install silently in the background; only show UI when ready to install.
   silent = 0,
@@ -47,6 +90,7 @@ export enum EPendingInstallTaskStatus {
 }
 
 export interface IJsBundleSwitchTaskPayload {
+  sha256?: string;
   appVersion: string;
   bundleVersion: string;
   signature: string;
@@ -60,6 +104,7 @@ export interface IAppUpdateInstallTaskPayload {
   downloadUrl?: string;
   fileSize?: number;
   sha256?: string;
+  sha512?: string;
   signature?: string;
 }
 
@@ -80,6 +125,10 @@ export interface IPendingInstallTaskBase {
   retryCount: number;
   status: EPendingInstallTaskStatus;
   runningStartedAt?: number;
+  /** Builtin reset committed. Retry only the restart, never the original switch. */
+  restartOnly?: boolean;
+  /** Retry targeted Electron revocation before any automatic handoff. */
+  quitRevocation?: 'manual' | 'withdraw';
   /** Native process that already consumed this task's manual startup attempt. */
   startupProcessStartAt?: number;
   nextRetryAt?: number;
@@ -136,11 +185,17 @@ export interface IBasicAppUpdateInfo {
   summary?: string;
   jsBundleVersion?: string;
   fileSize?: number;
+  sha256?: string;
+  sha512?: string;
   jsBundle?: {
     downloadUrl?: string;
     fileSize?: number;
     sha256?: string;
     signature?: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
   };
 }
 

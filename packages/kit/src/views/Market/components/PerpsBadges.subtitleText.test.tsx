@@ -54,6 +54,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useFormatDate', () => ({
   default: () => ({ formatDate: () => '' }),
 }));
 
+jest.mock('@onekeyhq/kit/src/hooks/useUSMarketTradingHours', () => ({
+  useUSMarketTradingHours: () => ({ tradingHours: undefined }),
+}));
+
 jest.mock('@onekeyhq/kit/src/hooks/useUSMarketStatus', () => ({
   useUSMarketStatus: () => undefined,
 }));
@@ -118,5 +122,12 @@ describe('PerpDexBadge interaction', () => {
     render(<PerpDexBadge dexLabel="xyz" />);
 
     expect(screen.getByTestId('subtitle-tooltip')).toBeTruthy();
+  });
+
+  test('keeps an unrecognized compare DEX visible as a plain badge', () => {
+    render(<PerpDexBadge dexLabel="other" showUnknownLabel />);
+
+    expect(screen.getByText('other')).toBeTruthy();
+    expect(screen.queryByTestId('subtitle-tooltip')).toBeNull();
   });
 });

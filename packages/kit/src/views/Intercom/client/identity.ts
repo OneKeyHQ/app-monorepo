@@ -2,6 +2,7 @@ import { primePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime'
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { toIntercomLanguageOverride } from '@onekeyhq/shared/src/modules3rdParty/intercom/utils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
@@ -48,22 +49,6 @@ export async function getIntercomCredentials(expectedUserId: string) {
   return { token };
 }
 
-export const getCurrentLocale = async (): Promise<string | undefined> => {
-  try {
-    const backgroundApiProxy = appGlobals.$backgroundApiProxy;
-
-    if (!backgroundApiProxy) {
-      console.warn('backgroundApiProxy not available for current locale');
-      return undefined;
-    }
-
-    return await backgroundApiProxy.serviceSetting.getCurrentLocale();
-  } catch (error) {
-    console.warn('Failed to get current locale for Intercom:', error);
-  }
-
-  return undefined;
-};
-
-export const getIntercomLanguageOverride = async (): Promise<string> =>
-  toIntercomLanguageOverride(await getCurrentLocale());
+// The language this window's own texts are in, so support never mixes two.
+export const getIntercomLanguageOverride = (): string =>
+  toIntercomLanguageOverride(appLocale.getLocale());

@@ -4,21 +4,29 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import EarnProtocols from '.';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 let mockIsNative = true;
 let mockWidth = 0;
-let mockGtSm = false;
 let mockGtMd = false;
 let mockTableProps:
   | {
       columns: { key: string; comparator?: unknown }[];
       tableLayout?: boolean;
       withHeader?: boolean;
+      enableDrillIn?: boolean;
       data: IStakeProtocolListItem[];
       onSortChange?: (key: string, direction: 'asc' | 'desc') => void;
+      onPressRow?: (item: IStakeProtocolListItem) => Promise<void>;
     }
   | undefined;
 
@@ -82,7 +90,7 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Container,
     XStack: Container,
     YStack: Container,
-    useMedia: () => ({ gtSm: mockGtSm, gtMd: mockGtMd }),
+    useMedia: () => ({ gtMd: mockGtMd }),
     useScrollContentTabBarOffset: () => 0,
   };
 });
@@ -94,6 +102,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
       return mockIsNative;
     },
   },
+}));
+
+jest.mock('../../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../../hooks/useEarnLayout')>(
+    '../../hooks/useEarnLayout',
+  ),
+  useIsEarnDesktopDesign: () => !mockIsNative && mockGtMd,
 }));
 
 jest.mock('@onekeyhq/shared/src/utils/earnUtils', () => ({
@@ -191,6 +206,11 @@ jest.mock('../../earnUtils', () => ({
   parseFormattedLiquidityValue: (value: string) => Number(value),
 }));
 
+const selectProviderSpy = jest.spyOn(
+  defaultLogger.staking.page,
+  'selectProvider',
+);
+
 const route = { params: { symbol: 'USDC' } } as ComponentProps<
   typeof EarnProtocols
 >['route'];
@@ -198,7 +218,6 @@ const route = { params: { symbol: 'USDC' } } as ComponentProps<
 beforeEach(() => {
   mockIsNative = true;
   mockWidth = 0;
-  mockGtSm = false;
   mockGtMd = false;
   mockTableProps = undefined;
 });
@@ -234,12 +253,46 @@ it('keeps native Simple Earn order through wide header, sort control and resize'
   );
 });
 
-it('leaves the Web 640–767 TableList default layout decision intact', async () => {
+it('gives Web 640–767 the phone list and leaves the TableList default layout decision intact', async () => {
   mockIsNative = false;
-  mockGtSm = true;
   mockGtMd = false;
   render(<EarnProtocols route={route} />);
   await waitFor(() => expect(mockTableProps).toBeDefined());
-  expect(mockTableProps?.withHeader).toBe(true);
+  expect(mockTableProps?.withHeader).toBe(false);
+  expect(mockTableProps?.enableDrillIn).toBe(false);
   expect(mockTableProps?.tableLayout).toBeUndefined();
+  expect(screen.getByText('Yield control')).toBeTruthy();
 });
+
+it('gives Web from 768 the desktop table and leaves the TableList default layout decision intact', async () => {
+  mockIsNative = false;
+  mockGtMd = true;
+  render(<EarnProtocols route={route} />);
+  await waitFor(() => expect(mockTableProps).toBeDefined());
+  expect(mockTableProps?.withHeader).toBe(true);
+  expect(mockTableProps?.enableDrillIn).toBe(true);
+  expect(mockTableProps?.tableLayout).toBeUndefined();
+  expect(screen.queryByText('Yield control')).toBeNull();
+});
+
+it.each([
+  [true, false, 'P'],
+  [false, false, 'P'],
+  [false, true, 'D'],
+] as const)(
+  'names the design a provider pick happened in (native %s, wide %s)',
+  async (isNative, isWide, layout) => {
+    mockIsNative = isNative;
+    mockGtMd = isWide;
+    render(<EarnProtocols route={route} />);
+    await waitFor(() => expect(mockTableProps?.data.length).toBe(2));
+    await act(async () => {
+      await mockTableProps?.onPressRow?.(mockProtocols[0]);
+    });
+    expect(selectProviderSpy).toHaveBeenLastCalledWith({
+      network: 'evm--1',
+      stakeProvider: 'Range',
+      layout,
+    });
+  },
+);

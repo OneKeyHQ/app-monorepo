@@ -18,6 +18,13 @@ export function getSwapTokenSelectorTokenKey(
   return `${token.networkId}:${contractAddress ?? ''}`;
 }
 
+// iOS keeps the letters of an unfinished pinyin word apart with this space.
+const IME_COMPOSITION_SPACE = String.fromCharCode(8198);
+
+export function removeImeCompositionSpaces(text: string) {
+  return text.replaceAll(IME_COMPOSITION_SPACE, '');
+}
+
 export type ISwapNetworkGroup = {
   network: ISwapNetwork;
   children: ISwapNetwork[];
@@ -136,7 +143,7 @@ export function resolveSwapTokenSelectorAssetNetworks({
   }));
 }
 
-function compareNetworkName(a: ISwapNetwork, b: ISwapNetwork) {
+export function compareNetworkName(a: ISwapNetwork, b: ISwapNetwork) {
   const aName = a.name.toLowerCase();
   const bName = b.name.toLowerCase();
   if (aName < bName) {

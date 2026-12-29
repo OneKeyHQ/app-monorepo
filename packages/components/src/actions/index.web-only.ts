@@ -1,5 +1,5 @@
 export * from './ActionList';
-export * from './Alert';
+export * from './Notice';
 export * from './IconButton';
 export * from './InteractiveIcon';
 export * from './LazyPopover';

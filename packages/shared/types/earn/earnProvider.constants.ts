@@ -2,6 +2,7 @@ import { SUI_TYPE_ARG } from '@mysten/sui/utils';
 
 import { getNetworkIdsMap } from '../../src/config/networkIds';
 import {
+  ArbitrumUSDC,
   BaseUSDC,
   EthereumCbBTC,
   EthereumDAI,
@@ -62,6 +63,27 @@ const earnTradeDefaultSetBaseUSDC = {
   'networkLogoURI': 'https://uni.onekey-asset.com/static/chain/base.png',
 };
 
+const earnTradeDefaultSetArbitrumETH = {
+  'networkId': 'evm--42161',
+  'contractAddress': '',
+  'name': 'Ethereum',
+  'symbol': 'ETH',
+  'decimals': 18,
+  'isNative': true,
+  'networkLogoURI': 'https://uni.onekey-asset.com/static/chain/arbitrum.png',
+};
+
+const earnTradeDefaultSetArbitrumUSDC = {
+  'networkId': 'evm--42161',
+  'contractAddress': ArbitrumUSDC,
+  'name': 'USD Coin',
+  'symbol': 'USDC',
+  'decimals': 6,
+  'isNative': false,
+  'isPopular': true,
+  'networkLogoURI': 'https://uni.onekey-asset.com/static/chain/arbitrum.png',
+};
+
 const earnTradeDefaultSetSOL = {
   'networkId': 'sol--101',
   'contractAddress': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
@@ -112,6 +134,7 @@ export const isSupportStaking = (symbol: string) =>
     'BTW',
     'VBUSDC',
     'XAUT',
+    'USDAI',
   ].includes(symbol.toUpperCase());
 
 export const earnMainnetNetworkIds: string[] = [
@@ -163,6 +186,7 @@ export function normalizeToEarnSymbol(symbol: string): string {
     'usdf': 'USDf',
     'usde': 'USDe',
     'susde': 'sUSDe',
+    'usdai': 'USDai',
     'susdai': 'sUSDai',
     'cusd': 'cUSD',
     'srusde': 'srUSDe',
@@ -210,6 +234,7 @@ export function normalizeToEarnProvider(
     'etherfi': EEarnProviderEnum.EtherFi,
     'bitway': EEarnProviderEnum.Bitway,
     'unitas': EEarnProviderEnum.Unitas,
+    'usdai': EEarnProviderEnum.USDai,
     'staked': EEarnProviderEnum.Lista,
   };
   return providerMap[provider.toLowerCase()];
@@ -229,6 +254,9 @@ export function getEarnProviderDisplayName(provider?: string): string {
     return '';
   }
   const known = normalizeToEarnProvider(provider);
+  if (known === EEarnProviderEnum.USDai) {
+    return 'USD.AI';
+  }
   if (known) {
     return known;
   }
@@ -275,6 +303,14 @@ export function getImportFromToken({
         importFromToken = earnTradeDefaultSetBaseETH;
       } else {
         importFromToken = earnTradeDefaultSetBaseUSDC;
+      }
+      break;
+    }
+    case networkIdsMap.arbitrum: {
+      if (tokenAddress.toLowerCase() === ArbitrumUSDC.toLowerCase()) {
+        importFromToken = earnTradeDefaultSetArbitrumETH;
+      } else {
+        importFromToken = earnTradeDefaultSetArbitrumUSDC;
       }
       break;
     }
@@ -331,6 +367,7 @@ export function getSymbolSupportedNetworks(): Record<
     'USDf': [networkIdsMap.eth],
     'USDe': [networkIdsMap.eth],
     'sUSDe': [networkIdsMap.eth],
+    'USDai': [networkIdsMap.arbitrum],
     'sUSDai': [networkIdsMap.arbitrum],
     'cUSD': [networkIdsMap.eth],
     'srUSDe': [networkIdsMap.eth],

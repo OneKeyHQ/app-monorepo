@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
@@ -6,7 +6,10 @@ import { OverlayView } from '@onekeyfe/react-native-native-overlay';
 import { useDeviceStageAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import type { IOverlayAnimation } from '@onekeyfe/react-native-native-overlay';
+import type {
+  IOverlayAnimation,
+  IOverlayDismissReason,
+} from '@onekeyfe/react-native-native-overlay';
 
 // The host stays up for the app's lifetime; the stage animates itself.
 const HOST_ANIMATION: IOverlayAnimation = { enter: { type: 'none' } };
@@ -31,6 +34,20 @@ export function registerHardwareStageBackHandler(handler: () => boolean) {
  */
 export function HardwareStageOverlayContainer({ children }: PropsWithChildren) {
   const [stage] = useDeviceStageAtom();
+  const [hostGeneration, setHostGeneration] = useState(0);
+  // On iOS and Android a window detach can close even an idle host.
+  // The controller suppresses reopening while visible stays true. Replace only
+  // that host so the sibling driver keeps the current hardware interaction.
+  const handleHostClose = useCallback(
+    (reason: IOverlayDismissReason) => {
+      if (reason === 'system') {
+        setHostGeneration((current) =>
+          current === hostGeneration ? current + 1 : current,
+        );
+      }
+    },
+    [hostGeneration],
+  );
   const interceptAndroidBack =
     platformEnv.isNativeAndroid && Boolean(stage && stage.step !== 'off');
   const handleRequestDismiss = useCallback(() => {
@@ -42,6 +59,7 @@ export function HardwareStageOverlayContainer({ children }: PropsWithChildren) {
 
   return (
     <OverlayView
+      key={hostGeneration}
       visible
       level="hardware"
       presentation="fullscreen"
@@ -50,6 +68,11 @@ export function HardwareStageOverlayContainer({ children }: PropsWithChildren) {
       backdrop={false}
       dismissOnBackPress={interceptAndroidBack}
       onRequestDismiss={handleRequestDismiss}
+      onClose={
+        platformEnv.isNativeIOS || platformEnv.isNativeAndroid
+          ? handleHostClose
+          : undefined
+      }
       testID="hardware-stage-overlay-host"
     >
       {children}

@@ -216,4 +216,209 @@ describe('initSentry', () => {
     );
     expect(event.breadcrumbs).toEqual([]);
   });
+
+  // Recorded breadcrumbs are copied to the native SDK, whose crash reports do
+  // not pass through beforeSend.
+  test('cuts a request URL as it is recorded', () => {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
+      const {
+        initSentry,
+      }: {
+        initSentry: () => void;
+      } = require('./index.native');
+
+      initSentry();
+    });
+
+    const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
+    expect(beforeBreadcrumb).toBeDefined();
+
+    expect(
+      [
+        'https://utility.onekeycn.com/utility/v1/help-center/search?keyword=abandon%20ability%20able&limit=5',
+        // The help center page the Perps guide search opens, as the risk check
+        // sends it.
+        'https://utility.onekeycn.com/utility/v1/discover/check-host?url=https:%2F%2Fhelp.onekey.so%3Fq%3Dabandon%2520ability%2520able&from=app',
+        'https://prime.onekeytest.com/prime/v1/user/device/device-1',
+        'https://user:pass@rpc.example.com:8545/v2/key-1?a=1',
+        '/utility/v1/market/detail?queryId=1&networkId=evm--1',
+      ].map((url) =>
+        beforeBreadcrumb?.({
+          category: 'xhr',
+          type: 'http',
+          data: { method: 'GET', url, status_code: 200 },
+        }),
+      ),
+    ).toEqual(
+      [
+        'https://utility.onekeycn.com/utility/v1/help-center',
+        'https://utility.onekeycn.com/utility/v1/discover',
+        'https://prime.onekeytest.com/prime/v1/user',
+        'https://rpc.example.com:8545',
+        '<redacted-url>',
+      ].map((url) => ({
+        category: 'xhr',
+        type: 'http',
+        data: { method: 'GET', url, status_code: 200 },
+      })),
+    );
+
+    const otherBreadcrumbs = [
+      { category: 'navigation', data: { from: 'Home', to: 'WalletDetails' } },
+      { category: 'touch', message: 'button' },
+    ];
+    expect(
+      otherBreadcrumbs.map((breadcrumb) => beforeBreadcrumb?.(breadcrumb)),
+    ).toEqual(otherBreadcrumbs);
+  });
+
+  test('records a contract lookup without its 32-byte hex', () => {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
+      const {
+        initSentry,
+      }: {
+        initSentry: () => void;
+      } = require('./index.native');
+
+      initSentry();
+    });
+    // secp256k1 private key 1: as text it has the form of a token contract.
+    const hex64 = `0x${'0'.repeat(63)}1`;
+    const detailUrl = 'https://swap.onekeycn.com/swap/v1/token/detail';
+    const query = `?networkId=aptos--1&contractAddress=${hex64}`;
+    const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
+    expect(beforeBreadcrumb).toBeDefined();
+
+    // A request keeps neither its query nor the hex, in the URL or beside it.
+    const recorded = beforeBreadcrumb?.({
+      category: 'xhr',
+      data: {
+        method: 'GET',
+        url: `${detailUrl}${query}`,
+        'http.query': query,
+        'http.fragment': '#top',
+      },
+    });
+    expect(recorded?.data).toEqual({
+      method: 'GET',
+      url: 'https://swap.onekeycn.com/swap/v1/token',
+    });
+    expect(JSON.stringify(recorded)).not.toContain(hex64.slice(2));
+
+    // The contract lookup redaction from #14977 still runs in this hook: a
+    // relative URL of a breadcrumb that is not a request keeps its query, but
+    // not the hex.
+    expect(
+      beforeBreadcrumb?.({
+        category: 'console',
+        data: { url: `/swap/v1/token/detail${query}` },
+      })?.data,
+    ).toEqual({
+      url: '/swap/v1/token/detail?networkId=aptos--1&contractAddress=****',
+    });
+  });
+
+  test.each([
+    [false, 2, 'Operation was cancelled', 'main'],
+    [true, 2, 'Operation was cancelled', 'bg'],
+    [true, 201, 'Device was disconnected', 'bg'],
+    [false, 102, 'Bluetooth is powered off', 'main'],
+    [false, '2', 'Operation was cancelled', undefined],
+    [false, 1000, 'Operation was cancelled', undefined],
+  ])(
+    'keeps the BLE rejection and adds bounded diagnostics: bg=%s, code=%s',
+    (isBackground, errorCode, message, runtime) => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { default: platformEnv } =
+        require('../../platformEnv') as typeof import('../../platformEnv');
+      platformEnv.isNativeBackgroundThread = isBackground;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { initSentry } =
+        require('./index.native') as typeof import('./index.native');
+      initSentry();
+
+      const event = {
+        type: undefined,
+        exception: { values: [{ type: 'BleError', value: message }] },
+        tags: { existing: 'tag' },
+      };
+      const originalException = Object.assign(new Error(message), {
+        name: 'BleError',
+        errorCode,
+        reason: 'fixture with private native details',
+      });
+      const beforeSend = initMock.mock.calls[0][0].beforeSend;
+      expect(beforeSend?.(event, { originalException })).toBe(event);
+      expect(event.tags).toEqual({
+        existing: 'tag',
+        ...(runtime && {
+          'ble.error_code': errorCode,
+          'ble.js_runtime': runtime,
+        }),
+      });
+    },
+  );
+
+  test.each([
+    ['onunhandledrejection', 2, {}, true],
+    [
+      'onunhandledrejection',
+      2,
+      { reason: 'BLE frame write transaction replaced' },
+      false,
+    ],
+    ['onunhandledrejection', 2, { attErrorCode: 3 }, false],
+    ['onunhandledrejection', 2, { iosErrorCode: 7 }, false],
+    ['onunhandledrejection', 2, { androidErrorCode: 133 }, false],
+    [
+      'onunhandledrejection',
+      2,
+      { cause: new Error('GATT write failed') },
+      false,
+    ],
+    ['onunhandledrejection', 3, {}, false],
+    ['onunhandledrejection', 201, {}, false],
+    ['generic', 2, {}, false],
+  ])(
+    'filters bare BLE cancellations only: %s code=%s details=%o',
+    (mechanism, errorCode, details, expectedDrop) => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { initSentry } =
+        require('./index.native') as typeof import('./index.native');
+      initSentry();
+
+      const message = 'Operation was cancelled';
+      const event = {
+        type: undefined,
+        exception: {
+          values: [
+            {
+              type: 'BleError',
+              value: message,
+              mechanism: { type: mechanism },
+            },
+          ],
+        },
+      };
+      const originalException = Object.assign(new Error(message), {
+        name: 'BleError',
+        errorCode,
+        attErrorCode: null,
+        iosErrorCode: null,
+        androidErrorCode: null,
+        reason: null,
+        ...details,
+      });
+      const beforeSend = initMock.mock.calls[0][0].beforeSend;
+      const result = beforeSend?.(event, { originalException });
+      expect(result).toBe(expectedDrop ? null : event);
+      if (originalException.reason === 'BLE frame write transaction replaced') {
+        expect(result).toMatchObject({
+          tags: { 'ble.frame_write_replaced': true },
+        });
+      }
+    },
+  );
 });

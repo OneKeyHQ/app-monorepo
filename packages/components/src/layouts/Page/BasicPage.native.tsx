@@ -13,6 +13,7 @@ import {
   iPadModalPageContext,
   useIPadModalPageSizeChange,
 } from './iPadModalPageContext';
+import { PageOverlayOwner } from './PageOverlayOwner';
 
 import type { IBasicPageProps } from './type';
 
@@ -53,7 +54,7 @@ export function BasicPage({
         testID={testID}
       >
         {platformEnv.isNativeIOS ? <PageStatusBar /> : undefined}
-        {children}
+        <PageOverlayOwner>{children}</PageOverlayOwner>
       </Stack>
     );
   }, [backgroundColor, children, testID]);

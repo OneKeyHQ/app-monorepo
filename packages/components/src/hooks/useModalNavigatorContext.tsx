@@ -11,6 +11,11 @@ export const createPortalId = () => Math.random().toString();
 export const ModalNavigatorContext = createContext<IModalNavigatorContextType>(
   {} as IModalNavigatorContextType,
 );
+
+export const RootModalRouteKeyContext = createContext<string | undefined>(
+  undefined,
+);
+
 export const useModalNavigatorContext = () => {
   return useContext(ModalNavigatorContext);
 };

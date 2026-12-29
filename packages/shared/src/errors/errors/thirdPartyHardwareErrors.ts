@@ -60,6 +60,7 @@ export class ThirdPartyHardwareError extends OneKeyHardwareError {
 }
 
 export enum EThirdPartyDevicePermissionDeniedReason {
+  bluetoothDisabledInApp = 'bluetoothDisabledInApp',
   bluetoothTurnedOff = 'bluetoothTurnedOff',
   permissionDenied = 'permissionDenied',
 }
@@ -76,6 +77,10 @@ function getDeviceNotFoundKey(vendor?: string) {
   // A locked Ledger is not detected over Bluetooth either.
   if (vendor?.toLowerCase() === EHardwareVendor.ledger) {
     return ETranslations.hardware_third_party_connect_ledger_message;
+  }
+  // Some Trezor models do not enumerate over USB until unlocked.
+  if (vendor?.toLowerCase() === EHardwareVendor.trezor) {
+    return ETranslations.trezor_onboarding_scan_timeout__msg;
   }
   return ETranslations.hardware_third_party_device_not_found;
 }
@@ -272,6 +277,12 @@ function resolvePermissionDeniedKey(props?: {
 }) {
   if (isKeystoneVendor(props?.vendor)) {
     return ETranslations.device_grant_usb_access;
+  }
+  if (
+    props?.reason ===
+    EThirdPartyDevicePermissionDeniedReason.bluetoothDisabledInApp
+  ) {
+    return ETranslations.bluetooth_enable_in_app_settings;
   }
   if (
     props?.reason === EThirdPartyDevicePermissionDeniedReason.bluetoothTurnedOff

@@ -154,6 +154,8 @@ export function getErrorAction(
         testID: 'provider-intl-btn',
         variant: 'primary',
         label: intl.formatMessage({ id: ETranslations.global_copy }),
+        // Copying keeps the card, so Contact Us stays one tap away.
+        keepOpen: true,
         onPress: () => {
           copyText(diagnosticText);
         },

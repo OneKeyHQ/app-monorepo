@@ -7,6 +7,7 @@ import {
   Page,
   Stack,
   Toast,
+  usePageNavigation,
   usePageUnMounted,
 } from '@onekeyhq/components';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
@@ -30,15 +31,47 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { useHyperliquidReferralPromotion } from '../../hooks/useHyperliquidReferralPromotion';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import {
+  ConfirmFooterBox,
+  useConfirmFooterOverProps,
+} from '../ConfirmSheet/ConfirmFooterRoom';
+import {
+  useConfirmModalFooterProps,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+import {
+  ConfirmSheetFooterCurtain,
+  useConfirmSheetFooterProps,
+} from '../ConfirmSheet/ConfirmSheetHeight';
+import { getSignGuardCardTop } from '../SignatureConfirmPage/signGuardCard';
+import { SignGuardHeard } from '../SignatureConfirmPage/SignGuardCardParts';
+import {
+  SignGuardFooter,
+  useSignGuardFooter,
+} from '../SignatureConfirmPage/SignGuardFooter';
+import { useSignGuardPushFooter } from '../SignatureConfirmPage/SignGuardPush';
+
+import { useConfirmGlyph } from './useConfirmGlyph';
 
 import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
+import type { ISignGuardVerdict } from '../SignatureConfirmPage/signGuardVerdict';
 
 type IProps = {
   accountId: string;
   networkId: string;
   unsignedMessage: IUnsignedMessage;
+  // A site's message from a wallet that isn't backed up waits for the backup (S5.2).
+  isWalletNotBackedUp?: boolean;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
+  // The new confirm page: one button carries SignGuard's check, and grows into a card when something was found.
+  isNewLayout?: boolean;
+  // The message is still being read: the button waits, so nothing is signed before it is on screen.
+  isPageLoading?: boolean;
+  // The message is open in place of the request (S7.3): the page has no button until ‹ brings the request back.
+  isInPlacePageOpen?: boolean;
+  // What SignGuard said about the message, once its check has ended.
+  signGuardVerdict?: ISignGuardVerdict;
   sourceInfo?: IDappSourceInfo;
   walletInternalSign?: boolean;
   skipBackupCheck?: boolean;
@@ -48,12 +81,22 @@ type IProps = {
 };
 
 function MessageConfirmActions(props: IProps) {
+  const confirmSheetFooterProps = useConfirmSheetFooterProps();
+  // In the desktop modal the footer's button sits at its right.
+  const confirmModalFooterProps = useConfirmModalFooterProps(
+    Boolean(props.isNewLayout),
+  );
+  const isWide = useIsConfirmWide();
   const {
     accountId,
     networkId,
     unsignedMessage,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
+    isNewLayout,
+    isPageLoading,
+    isInPlacePageOpen,
+    signGuardVerdict,
     sourceInfo,
     walletInternalSign,
     skipBackupCheck,
@@ -63,6 +106,24 @@ function MessageConfirmActions(props: IProps) {
   } = props;
 
   const intl = useIntl();
+  const isWatchOnly = accountUtils.isWatchingAccount({ accountId });
+  const confirmGlyph = useConfirmGlyph({
+    accountId,
+    isEnabled: Boolean(props.isNewLayout),
+  });
+  // What stands in the way names the button: a watch-only account (S5.3), a wallet that isn't backed up (S5.2).
+  let confirmLabel = intl.formatMessage({
+    id: ETranslations.dapp_connect_confirm,
+  });
+  if (isWatchOnly) {
+    confirmLabel = intl.formatMessage({
+      id: ETranslations.tx_confirm_watch_only_cant_sign__title,
+    });
+  } else if (props.isWalletNotBackedUp) {
+    confirmLabel = intl.formatMessage({
+      id: ETranslations.tx_confirm_wallet_not_backed_up__title,
+    });
+  }
 
   const { network } = useAccountData({
     networkId,
@@ -310,6 +371,102 @@ function MessageConfirmActions(props: IProps) {
     }
   });
 
+  const { pop } = usePageNavigation();
+  const guard = useSignGuardFooter({
+    verdict: signGuardVerdict,
+    isPending: isSecurityCheckPending,
+    isLoading: Boolean(isPageLoading),
+    requestKey: String(sourceInfo?.id ?? ''),
+    isInFront: !isInPlacePageOpen,
+  });
+  const { isAccepted: isTicked, setAccepted: setTicked } =
+    useScopedAcknowledgement(guard.key);
+  const handleGuardedSign = () => {
+    // Whatever the button shows, nothing is signed before the check has ended and what it found is accepted.
+    if (
+      guard.isChecking ||
+      guard.isWaiting ||
+      (guard.isTickNeeded && !isTicked)
+    ) {
+      return;
+    }
+    void handleSignMessage(pop);
+  };
+  const referral = shouldShowReferralCheckbox ? (
+    <Checkbox
+      testID={SignatureConfirmTestIDs.MessageConfirmReferralCheckbox}
+      label={intl.formatMessage({
+        id: ETranslations.wallet_use_onekey_hl_discount,
+      })}
+      value={isReferralChecked}
+      onChange={handleReferralCheckboxChange}
+    />
+  ) : null;
+  const shownPage = isInPlacePageOpen ? 'message' : 'request';
+  const guardFooter = useSignGuardPushFooter({
+    page: shownPage,
+    isWide: isWide && !guard.isCard,
+    renderButton: (page) =>
+      page === 'message' ? undefined : (
+        <SignGuardFooter
+          state={guard}
+          // A watch-only account can't sign; the button says so before the tap (S5.3).
+          label={confirmLabel}
+          glyph={confirmGlyph}
+          isInternalRequest={!sourceInfo?.origin}
+          isSending={isLoading}
+          isBlocked={isWatchOnly || Boolean(props.isWalletNotBackedUp)}
+          isTicked={isTicked}
+          tickTestID={SignatureConfirmTestIDs.MessageConfirmRiskCheckbox}
+          onTick={setTicked}
+          extra={guard.isCard ? referral : undefined}
+          onConfirm={handleGuardedSign}
+          onReject={handleOnCancel}
+        />
+      ),
+  });
+  const isCardShown = guard.isCard && !isInPlacePageOpen;
+  const confirmFooterOverProps = useConfirmFooterOverProps({
+    hasButton: guardFooter.hasButton,
+  });
+
+  if (isNewLayout) {
+    return (
+      <Page.Footer
+        disableKeyboardAnimation
+        testID={SignatureConfirmTestIDs.MessageConfirmFooter}
+      >
+        <Page.FooterActions
+          testID={SignatureConfirmTestIDs.MessageConfirmActions}
+          {...confirmSheetFooterProps}
+          {...confirmModalFooterProps}
+          {...confirmFooterOverProps}
+          // A card stands over the page; the plain footer, and a page whose button waits for the sheet to fit it, don't.
+          {...(isCardShown || guardFooter.isClear
+            ? { bg: '$transparent' }
+            : null)}
+          // ✕ in the header rejects when the button stands alone.
+          confirmButton={guardFooter.button}
+        >
+          <ConfirmFooterBox
+            page={shownPage}
+            isCard={isCardShown}
+            isGrowing={guard.isGrowing}
+            cardTop={getSignGuardCardTop(isWide)}
+            isAboutRow={guard.hasFlaggedRow}
+          />
+          <SignGuardHeard words={guard.heard} isRed={guard.isRed} />
+          <ConfirmSheetFooterCurtain />
+          {guard.isCard ? null : (
+            <Stack gap="$3" flexShrink={1}>
+              {referral}
+            </Stack>
+          )}
+        </Page.FooterActions>
+      </Page.Footer>
+    );
+  }
+
   return (
     <Page.Footer
       disableKeyboardAnimation
@@ -343,16 +500,7 @@ function MessageConfirmActions(props: IProps) {
               }}
             />
           ) : null}
-          {shouldShowReferralCheckbox ? (
-            <Checkbox
-              testID={SignatureConfirmTestIDs.MessageConfirmReferralCheckbox}
-              label={intl.formatMessage({
-                id: ETranslations.wallet_use_onekey_hl_discount,
-              })}
-              value={isReferralChecked}
-              onChange={handleReferralCheckboxChange}
-            />
-          ) : null}
+          {referral}
         </Stack>
       </Page.FooterActions>
     </Page.Footer>

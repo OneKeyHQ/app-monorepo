@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList } from '@onekeyhq/components';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -10,16 +9,14 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { useNavigateToApprovalList } from '../../hooks/useNavigateToApprovalList';
 
-import { RiskApprovalsDot } from './RiskApprovalsDot';
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionApprovals({
   onClose,
   showRiskDot = false,
-  onRiskSeen,
 }: {
   onClose: () => void;
   showRiskDot?: boolean;
-  onRiskSeen?: () => void;
 }) {
   const intl = useIntl();
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -33,9 +30,6 @@ export function WalletActionApprovals({
       networkId: network?.id ?? '',
       source: 'homePage',
     });
-    if (showRiskDot) {
-      onRiskSeen?.();
-    }
     onClose();
     await timerUtils.wait(150);
     void navigateToApprovalList({
@@ -52,12 +46,10 @@ export function WalletActionApprovals({
     wallet?.id,
     wallet?.type,
     account?.indexedAccountId,
-    showRiskDot,
-    onRiskSeen,
   ]);
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-action-approvals"
       icon="ShieldCheckDoneOutline"
       label={intl.formatMessage({
@@ -65,16 +57,8 @@ export function WalletActionApprovals({
       })}
       onClose={() => {}}
       onPress={handlePress}
-      extra={
-        showRiskDot ? (
-          <RiskApprovalsDot
-            w="$2"
-            h="$2"
-            borderWidth={0}
-            testID="wallet-action-approvals-risk-dot"
-          />
-        ) : undefined
-      }
+      showDot={showRiskDot}
+      dotTestID="wallet-action-approvals-risk-dot"
     />
   );
 }

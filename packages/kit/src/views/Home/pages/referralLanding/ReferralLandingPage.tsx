@@ -9,16 +9,11 @@ import {
   YStack,
   rootNavigationRef,
 } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { useOneKeyWalletDetection } from '@onekeyhq/kit/src/hooks/useWebDapp/useOneKeyWalletDetection';
 import { createReferralLandingRequestGuard } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingRequestGuard';
 import { safePushToEarnRoute } from '@onekeyhq/kit/src/views/Earn/earnUtils';
-import {
-  openExtensionEarnHomeInExpandTab,
-  shouldOpenEarnHomeInExtensionExpandTab,
-} from '@onekeyhq/kit/src/views/Earn/openExtensionEarnHomeInExpandTab';
 import { useBindReferralViaExtension } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useBindReferralViaExtension';
 import { useInvitePostConfig } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useInvitePostConfig';
 import { formatInviteeDiscountFromConfig } from '@onekeyhq/kit/src/views/ReferFriends/utils';
@@ -55,7 +50,10 @@ import {
 } from '../../utils/deepLinkLaunchUtils';
 
 import { REFERRAL_STEP2_ANCHOR_ID, ReferralWebLanding } from './components';
-import { openReferralInvitedByFriendModalWithGuard } from './referralLandingModalGuard';
+import {
+  openReferralAcceptInviteWithGuard,
+  prefetchReferralAcceptInvite,
+} from './referralLandingModalGuard';
 
 import type { IReferralVariant } from './components';
 
@@ -68,8 +66,8 @@ type IReferralLandingRouteParams =
   | ITabHomeParamList[ETabHomeRoutesType.TabHomeReferralLanding]
   | ITabHomeParamList[ETabHomeRoutesType.TabHomeReferralLandingWithoutPage]
   | ITabHomeParamList[ETabHomeRoutesType.TabHomeReferralLandingCodeOnly];
-// Delay before opening the InvitedByFriend modal after tab navigation.
-// Gives the target tab enough time to mount and render before the modal overlay.
+// Delay before opening the accept-invite dialog after tab navigation.
+// Gives the target tab enough time to mount and render before the dialog.
 const MODAL_OPEN_DELAY_MS = 1500;
 
 const waitForNavigationReady = async (until = 3000): Promise<boolean> => {
@@ -121,49 +119,6 @@ const isPerpReferralLandingPage = (
 ): boolean =>
   pageName === EReferralLandingPageName.Perp ||
   pageName === EReferralLandingPageName.Perps;
-
-async function syncPerpReferralCodeForActiveRequest({
-  code,
-  pageName,
-  shouldContinue,
-}: {
-  code: string | undefined;
-  pageName: EReferralLandingPageName | undefined;
-  shouldContinue: () => boolean;
-}) {
-  if (!code) {
-    return true;
-  }
-
-  const nextReferralCode = isPerpReferralLandingPage(pageName)
-    ? code
-    : undefined;
-
-  try {
-    await backgroundApiProxy.simpleDb.perp.setPerpData((prev) => {
-      if (!shouldContinue()) {
-        return prev ?? {};
-      }
-      if (nextReferralCode) {
-        return {
-          ...prev,
-          referralCode: nextReferralCode,
-        };
-      }
-      if (!prev?.referralCode) {
-        return prev ?? {};
-      }
-      const { referralCode, ...rest } = prev;
-      return rest;
-    });
-  } catch (error) {
-    defaultLogger.app.error.log(
-      `Failed to sync referral code to perp DB: ${String(error)}`,
-    );
-  }
-
-  return shouldContinue();
-}
 
 function getReferralLandingRouteParams(
   routeParams: IReferralLandingRouteParams | undefined,
@@ -518,27 +473,19 @@ function ReferralLandingPage() {
         ? REFERRAL_UTM_SOURCE.deepLink
         : REFERRAL_UTM_SOURCE.appLanding;
       logEnter(utmSource);
-
-      if (
-        !(await syncPerpReferralCodeForActiveRequest({
-          code,
-          pageName,
-          shouldContinue: shouldContinueReferralRequest,
-        }))
-      ) {
-        return;
-      }
+      prefetchReferralAcceptInvite(code);
+      // A link writes no Perps data: the Perps account check signs the stored
+      // referral code without asking, so the invite dialog stores the code
+      // once the user accepts.
 
       const targetTabRoute = pageName
         ? (PAGE_TO_TAB_ROUTE[pageName] ?? ETabRoutes.Market)
         : ETabRoutes.Market;
 
       if (pageName && EARN_PAGE_NAMES.has(pageName)) {
-        if (shouldOpenEarnHomeInExtensionExpandTab) {
-          await openExtensionEarnHomeInExpandTab();
-        } else {
-          await safePushToEarnRoute(navigation, ETabEarnRoutes.EarnHome);
-        }
+        // Hands the home to the expand tab where the extension shows no tab
+        // bar
+        await safePushToEarnRoute(navigation, ETabEarnRoutes.EarnHome);
         if (!shouldContinueReferralRequest()) {
           return;
         }
@@ -553,9 +500,9 @@ function ReferralLandingPage() {
         if (!shouldContinueReferralRequest()) {
           return;
         }
-        openReferralInvitedByFriendModalWithGuard({
+        void openReferralAcceptInviteWithGuard({
           code,
-          page,
+          isPerpsInvite: isPerpReferralLandingPage(pageName),
           navigation,
           shouldContinue: shouldContinueReferralRequest,
         });

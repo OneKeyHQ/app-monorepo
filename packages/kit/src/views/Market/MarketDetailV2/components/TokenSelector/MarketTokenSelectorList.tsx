@@ -7,7 +7,7 @@ import { Button, Empty, ListView, Spinner, YStack } from '@onekeyhq/components';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import { getMarketWatchlistListKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import type { IMarketSearchV2Token } from '@onekeyhq/shared/types/market';
 import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
 
@@ -205,8 +205,7 @@ const WatchlistTokenSelectorList = memo(
         dataCacheRef,
       });
 
-    const watchlistKey =
-      watchListData?.map(getMarketWatchlistKey).join('\n') ?? '';
+    const watchlistKey = getMarketWatchlistListKey(watchListData);
     const hasCachedEmptyResult =
       dataCacheRef?.current?.emptyWatchlistKey === watchlistKey;
     useEffect(() => {

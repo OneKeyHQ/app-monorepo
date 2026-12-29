@@ -15,10 +15,6 @@ import type {
   IZcashPoolDetail,
   IZcashSpendSource,
 } from '@onekeyhq/core/src/chains/zcash/sdkZcash/types/sdk';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { IPrivacyChainComposedBalance } from '@onekeyhq/shared/src/utils/privacyChainBalanceUtils';
@@ -40,6 +36,7 @@ import { sumLocalWalletFrozen } from '../../localWallet/frozen';
 import { fetchLocalWalletNativeTokenQuote } from '../../localWallet/nativeTokenPrice';
 import {
   LOCAL_WALLET_DISPLAY_WAIT_MS,
+  notifyLocalWalletBalanceChanged,
   readLastLocalWalletPublicBalance,
   readLocalWalletBalanceStaleFirst,
   readLocalWalletCacheEpoch,
@@ -164,8 +161,33 @@ export async function listLocalWalletSendPools(
   const transparentRecipient = !!toAddress && !isShieldedAddress(toAddress);
   // ZIP-320: a TEX address (exchange deposits) accepts transparent funds only.
   const texRecipient = !!toAddress && isZcashTexAddress(toAddress);
+  const transparentEligible =
+    !toAddress || transparentRecipient || toAddress.startsWith('u1');
+  const shieldedSpendable =
+    balance?.poolsDetail[ZCASH_CURRENT_SHIELDED_POOL].spendable;
+  // The recipient picks the source the send page starts on. A source known to hold no more than the smallest fee
+  // gives way to the other one when that one can pay this recipient and holds more. An unknown balance is not empty.
+  let transparentDefault = transparentRecipient;
+  const [preferred, other, otherEligible] = transparentRecipient
+    ? [transparentSpendable, shieldedSpendable, !texRecipient]
+    : [shieldedSpendable, transparentSpendable, transparentEligible];
+  if (
+    otherEligible &&
+    preferred !== undefined &&
+    other !== undefined &&
+    new BigNumber(other).gt(preferred)
+  ) {
+    // With no fee policy in time, only a zero balance counts as empty.
+    const smallestFee = (await readZcashSmallestFee(vault)) ?? '0';
+    if (
+      new BigNumber(preferred).lte(smallestFee) &&
+      new BigNumber(other).gt(smallestFee)
+    ) {
+      transparentDefault = !transparentRecipient;
+    }
+  }
   const shieldedDefault = (key: IZcashSpendSource) =>
-    !transparentRecipient && ZCASH_CURRENT_SHIELDED_POOL === key;
+    !transparentDefault && ZCASH_CURRENT_SHIELDED_POOL === key;
   return [
     pool(
       'ironwood',
@@ -181,9 +203,9 @@ export async function listLocalWalletSendPools(
       'transparent',
       'Transparent',
       transparentSpendable,
-      transparentRecipient,
+      transparentDefault,
       transparentTotal,
-      !toAddress || transparentRecipient || toAddress.startsWith('u1'),
+      transparentEligible,
     ),
   ];
 }
@@ -432,13 +454,13 @@ export async function zcashReadTransparentForDisplay(
           : current.lastRead,
       });
       const changed = !shown || !zcashTransparentDisplaySame(shown, value);
-      if (changed) {
-        appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
-      }
       if (changed || shown?.stale) {
-        appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        notifyLocalWalletBalanceChanged({
+          backgroundApi: vault.backgroundApi,
           networkId: vault.networkId,
           accountId: account.id,
+          invalidateDisplay: false,
+          refreshTokenList: changed,
         });
       }
     },
@@ -458,10 +480,9 @@ export async function zcashReadTransparentForDisplay(
   return shown ?? (total ? { total } : {});
 }
 
-// The fee policy comes from the runtime; with no answer in time, Shield stays off until a later read.
-function readZcashShieldingThreshold(
-  vault: Vault,
-): Promise<string | undefined> {
+// The fee policy comes from the runtime; with no answer in time the caller goes without it until a later read
+// (Shield stays off, the send default counts only a zero balance as empty).
+function readZcashSmallestFee(vault: Vault): Promise<string | undefined> {
   return readLocalWalletForDisplay({
     key: `${vault.networkId}:feePolicy`,
     read: async () => (await getZcashTransactionPolicy(vault)).minimumFeeZat,
@@ -504,7 +525,7 @@ export async function getLocalWalletAccountBalance(
         return {};
       }
     })(),
-    readZcashShieldingThreshold(vault),
+    readZcashSmallestFee(vault),
   ]);
   const zat = (value: string | undefined) => new BigNumber(value ?? '0');
   const parsed = (value: string | undefined) => zatoshiToZec(value ?? '0');

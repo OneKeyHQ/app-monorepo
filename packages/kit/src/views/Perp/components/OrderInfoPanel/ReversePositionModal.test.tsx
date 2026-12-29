@@ -68,6 +68,7 @@ const mockTarget = {
   price: '2000',
 };
 const mockPlaceOrder = jest.fn();
+const mockCaptureSigner = jest.fn();
 const mockCancelOrder = jest.fn();
 const mockEnsureTrading = jest.fn();
 const mockFetchAsset = jest.fn<Promise<typeof mockAssetData>, unknown[]>();
@@ -96,6 +97,7 @@ jest.mock('@onekeyhq/components', () => {
       typeof import('../../../../../../components/src/hooks/useDeferredPromise')
     >('../../../../../../components/src/hooks/useDeferredPromise')
       .useDeferredPromise,
+    useMedia: () => ({ md: false }),
     useNetInfo: () => ({ isRawInternetReachable: true }),
     Button: ({
       children,
@@ -180,7 +182,11 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({
-    current: { placeOrderByCoin: mockPlaceOrder, cancelOrder: mockCancelOrder },
+    current: {
+      captureOrderSigner: mockCaptureSigner,
+      placeOrderByCoin: mockPlaceOrder,
+      cancelOrder: mockCancelOrder,
+    },
   }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -249,6 +255,7 @@ describe('reverse position confirmation', () => {
       leverage: { type: 'cross', value: 10, rawUsd: '-1800' },
     };
     mockFetchAsset.mockResolvedValue(mockAssetData);
+    mockCaptureSigner.mockReturnValue({ accountId: 'wallet', mode: 'main' });
     mockPlaceOrder.mockResolvedValue({ status: 'ok' });
     mockEnsureTrading.mockResolvedValue(undefined);
     mockDialogShow.mockImplementation((props) => ({
@@ -575,8 +582,11 @@ describe('reverse position confirmation', () => {
     const confirm = view.getByTestId('perp-reverse-position-confirm-button');
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
   });
-  it('submits one market order, never cancels orders, and prevents duplicate submission', async () => {
+  it('submits once with the original signer and never cancels existing orders', async () => {
     const pending = deferred();
+    mockEnsureTrading.mockImplementationOnce(async () => {
+      mockCaptureSigner.mockReturnValue({ accountId: 'wallet', mode: 'agent' });
+    });
     mockPlaceOrder.mockReturnValueOnce(pending.promise);
     const view = render(
       <ReversePositionContent snapshot={mockSnapshot} onClose={mockClose} />,
@@ -588,6 +598,7 @@ describe('reverse position confirmation', () => {
     expect(mockPlaceOrder).toHaveBeenCalledWith({
       coin: 'ETH',
       expectedAccountAddress: '0x1111',
+      expectedSigner: { accountId: 'wallet', mode: 'main' },
       isBuy: false,
       size: '2',
       price: '2000',

@@ -11,15 +11,14 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { AccountAvatar } from '@onekeyhq/kit/src/components/AccountAvatar';
-import { getKytBadgeColorOverride } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import type { IAddressRiskCheckRecentItem } from '@onekeyhq/shared/types/addressRiskCheck';
-
 import {
   LEVEL_BADGE_TYPE,
   LEVEL_TITLE,
   formatRiskCheckDate,
-} from './RiskCheckShared';
+} from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
+import { getKytBadgeColorOverride } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import type { IAddressRiskCheckRecentItem } from '@onekeyhq/shared/types/addressRiskCheck';
 
 export function RecentCheckItem({
   item,

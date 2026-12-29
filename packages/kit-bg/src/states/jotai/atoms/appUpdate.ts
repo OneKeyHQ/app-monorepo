@@ -1,8 +1,8 @@
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
-} from '@onekeyhq/shared/src/appUpdate';
-import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+} from '@onekeyhq/shared/src/appUpdate/type';
+import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate/type';
 
 import { EAtomNames } from '../atomNames';
 import { globalAtom } from '../utils';

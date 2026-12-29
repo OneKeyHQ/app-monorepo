@@ -470,9 +470,8 @@ export function usePrimePaymentMethodsStore<
           subscriptionPeriod,
           featureName,
         });
-        if (reason !== 'userCancelled') {
-          errorToastUtils.toastIfError(error);
-        }
+        if (reason === 'userCancelled') return undefined;
+        errorToastUtils.toastIfError(error);
         throw error;
       } finally {
         await backgroundApiProxy.serviceApp.hideDialogLoading();

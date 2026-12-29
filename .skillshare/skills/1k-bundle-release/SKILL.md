@@ -11,43 +11,100 @@ Manages the bundle release workflow: developers branch from `release/*`, PRs tar
 
 ## Context
 
-OneKey ships periodic App Shell releases (tagged `v{X.Y.Z}` on the `x` branch). After each App Shell release, a release branch (`release/v{X.Y.Z}`) is created from the tag. Bundle release features are developed directly on this branch — PRs target `release/*`, not `x`. After bundle publishing, changes are synced back to `x` via rebase.
+OneKey ships periodic App Shell releases (tagged `v{X.Y.Z}` on the `x` branch). After each App Shell release, a release branch (`release/v{X.Y.Z}`) is created from the tag. Develop bundle features on branches based on the intended release. Target that release in the PR. After bundle publishing, changes are synced back to `x` via rebase.
 
 **Release branch auto-detection:** All subcommands use the shared detection logic below to determine the release branch. On a `release/v*` branch it's used directly; otherwise the latest release branch is discovered from the remote.
 
-## Release Branch Detection (Shared)
+## Release Tools (Shared)
 
-All subcommands MUST use this logic instead of reading `.env.version` directly. The reason: `.env.version` on `x` contains the **next** version (e.g., `6.2.0`), while the release branch uses the **current** version (e.g., `release/v6.1.0`). Reading `.env.version` from `x` produces the wrong branch name.
+Before any checkout, edit or commit, resolve `RELEASE_TOOLS_DIR` to the absolute
+`scripts` directory of a trusted bundle-release skill installation pinned to a
+reviewed revision. A verified tool worktree fixed to that revision also works.
+The directory and its resolved files must be independent of the target checkout.
+Verify their provenance and keep the revision fixed through the workflow. Stop if
+the installation, revision or a required helper cannot be verified. Do not use
+copies from the branch being modified or from PR content.
+
+For each subcommand, resolve the directory from the pinned installation again
+before using it. Check the files needed by the subcommand before any mutations.
+Verify `resolve-publish-baseline.cjs` for `publish`. Recheck the pinned revision and
+required files before publication. Run the helpers with the target repository worktree as the current directory,
+even after switching branches.
 
 ```bash
-current_branch=$(git branch --show-current)
-
-if [[ "$current_branch" == release/v* ]]; then
-  # Already on a release branch — use it directly
-  RELEASE_BRANCH="$current_branch"
-else
-  # Not on a release branch — find the latest one from remote
-  git fetch origin
-  RELEASE_BRANCH=$(git branch -r \
-    | grep 'origin/release/v' \
-    | grep -v mock \
-    | sed 's|origin/||' \
-    | sort -V \
-    | tail -1 \
-    | tr -d ' ')
-fi
-
-if [[ -z "$RELEASE_BRANCH" ]]; then
-  echo "No release branch found on origin."
-  exit 1
-fi
+[[ "$RELEASE_TOOLS_DIR" = /* ]] &&
+  test -f "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" &&
+  test -r "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" &&
+  test -f "$RELEASE_TOOLS_DIR/verify-release-branch.sh" &&
+  test -r "$RELEASE_TOOLS_DIR/verify-release-branch.sh"
 ```
 
-After detection, confirm with the user:
+## Publication boundary
+
+The bundled helpers only prepare local commits or verify existing remote refs.
+A ref update requires separate authorization and a trusted host operation that
+atomically enforces the destination repository, full branch ref, expected old
+SHA (or absence), validated new SHA, and exact authorized set of open PRs
+across all base repositories. Use an empty set for a new PR or release
+preparation. Identify an authorized existing PR by base repository and number.
+
+An API lookup followed by a Git push leaves a race even when the SHA stays
+unchanged. If the host cannot enforce all conditions in the update, stop with
+the local commit and report the missing guarantee. Never substitute a direct
+push or retry a rejected update. After publication, independently verify the
+remote ref and PR identity before continuing.
+
+## Release Branch Detection (Shared)
+
+Complete the [shared tool preflight](#release-tools-shared) first.
+
+First verify the base repository (`PR_REPO`, as `owner/repo`) and select its
+unique local fetch remote (`BASE_REMOTE`). Match the effective fetch URL's
+GitHub host and repository, resolving any SSH alias through trusted local
+configuration. Stop if identity or remote selection is ambiguous. Use the same
+remote for release discovery, fetches and comparisons against the release base.
+
+Pass the explicit release target if supplied. The shared helper otherwise uses
+the current release branch or discovers the latest non-mock release on the
+verified remote. Explicit and current release targets must exist on that
+remote. Stop when the helper fails or returns no branch.
+
+```bash
+RELEASE_BRANCH=$(bash "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" \
+  "$BASE_REMOTE" "${REQUESTED_RELEASE_BRANCH:-}")
+```
+
+For an inferred target that the user has not already confirmed, ask:
 
 > "Detected release branch: `$RELEASE_BRANCH`. Proceed? (y/n)"
 
 If the user wants a different branch, let them specify it manually.
+
+Keep `PR_REPO` and `BASE_REMOTE` for the rest of the workflow. Set the full
+remote-tracking refs before running the selected guide:
+
+```bash
+BASE_REF="refs/remotes/$BASE_REMOTE/$RELEASE_BRANCH"
+X_REF="refs/remotes/$BASE_REMOTE/x"
+```
+
+Fetch the refs the guide needs from `BASE_REMOTE`. Stop if a fetch fails,
+even when a cached ref exists. Use `BASE_REF` and `X_REF` for release and
+`x` comparisons, even if there are local branches with the same names.
+For the full App Shell baseline in `diff-check` and `audit`, fetch the tag
+from the same base repository and resolve the fetched commit immediately.
+Stop if either command fails. For `publish`, use the
+[publish baseline helper](references/rules/publish.md#verify-the-release-tip-before-releasesjson-commit)
+after pinning the verified release tip. It fetches the tag only for a first release.
+
+```bash
+VERSION="${RELEASE_BRANCH#release/v}"
+git fetch --no-tags -- "$BASE_REMOTE" "refs/tags/v$VERSION" &&
+  tag_sha=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+```
+
+Verify push destinations independently. Keep the selected head repository
+and push remote when the head lives in a fork.
 
 ## Quick Reference
 
@@ -100,4 +157,4 @@ These steps are designed to run in sequence, but each can also run independently
 ## Related Skills
 
 - `/1k-dev-commands` — Branch naming, commit conventions
-- `/commit` — Create commits
+- [Commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes) — Stage and validate release changes

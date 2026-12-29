@@ -11,11 +11,11 @@ export const EDeviceCpuTier = {
   unknown: 'unknown',
 } as const;
 
-export type EDeviceCpuTier =
+export type TDeviceCpuTier =
   (typeof EDeviceCpuTier)[keyof typeof EDeviceCpuTier];
 
 export type TKnownDeviceCpuTier = Exclude<
-  EDeviceCpuTier,
+  TDeviceCpuTier,
   typeof EDeviceCpuTier.unknown
 >;
 
@@ -54,7 +54,7 @@ export interface IDeviceCpuTierMatch {
 }
 
 export interface IDeviceCpuCapability {
-  tier: EDeviceCpuTier;
+  tier: TDeviceCpuTier;
   source: IDevicePerformanceProfileSource;
   confidence: IDevicePerformanceProfileConfidence;
 }

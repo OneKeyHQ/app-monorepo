@@ -190,6 +190,16 @@ describe('account selector development-only logger scenes', () => {
         sceneName: 'home',
         walletKind: 'hw',
       });
+      failureScene.accountSelectFailed({
+        entry: 'accountList:indexedAccount',
+        errorMessage: 'simpleDb write failed',
+        errorName: 'OneKeyLocalError',
+        num: 0,
+        phase: 'storage',
+        reason: 'confirmAccountSelect',
+        sceneName: 'home',
+        walletKind: 'hd',
+      });
       failureScene.activeReloadFailed({
         consecutiveFailures: 1,
         errorMessage: 'bg is not ready',
@@ -235,7 +245,7 @@ describe('account selector development-only logger scenes', () => {
       // layer, so silencing them in production would leave nothing at all. The
       // reload pair covers the quieter version of the same complaint: an empty
       // account that the UI already marked ready.
-      expect(failureEmit).toHaveBeenCalledTimes(8);
+      expect(failureEmit).toHaveBeenCalledTimes(9);
     } finally {
       process.env.NODE_ENV = previousNodeEnv;
     }
@@ -256,6 +266,22 @@ describe('account selector development-only logger scenes', () => {
         }),
       ),
     ).not.toContain('hd-1');
+    const accountSelectFailedPayload = JSON.stringify(
+      failureScene.accountSelectFailed({
+        entry: 'accountList:indexedAccount',
+        errorMessage:
+          'record not found: Account watching--60--0xf5881234567890abcdef1234567890abcdef1234',
+        errorName: 'OneKeyLocalError',
+        num: 0,
+        phase: 'storage',
+        reason: 'confirmAccountSelect',
+        sceneName: 'home',
+        walletKind: 'watching',
+      }),
+    );
+    expect(accountSelectFailedPayload).toContain('[account-id]');
+    expect(accountSelectFailedPayload).not.toContain('watching--60');
+    expect(accountSelectFailedPayload).not.toContain('0xf5881234');
     const activeReloadPayload = JSON.stringify(
       failureScene.activeReloadFailed({
         consecutiveFailures: 2,

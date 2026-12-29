@@ -51,6 +51,8 @@ interface IMockActiveAssetData {
 }
 
 interface IMockActiveAccount {
+  accountId: string;
+  indexedAccountId: string | null;
   accountAddress: string | null;
 }
 
@@ -82,7 +84,17 @@ let mockCrossAvailable: BigNumber | undefined;
 // Mock leaf modules directly — in the harness, Metro's `export *` creates
 // non-configurable getter descriptors on barrel modules, so mutating the barrel
 // fails silently. Mocking the leaf ensures the getter chain resolves to our mock.
+jest.mock('./usePerpsTradingUiMode', () => ({
+  usePerpsTradingUiMode: () => 'pro',
+}));
+
+jest.mock(
+  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
+  () => ({}),
+);
+
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
+  usePerpsSimplePendingLeverageAtom: () => [{}],
   useTradingFormAtom: () => [mockFormData],
   usePerpsActivePositionAtom: () => [
     {
@@ -112,6 +124,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
   getPerpsAccountDisplaySnapshotEntry: () => undefined,
   usePerpsActiveAccountAtom: () => [mockActiveAccount],
   usePerpsActiveAssetAtom: () => [mockActiveAsset],
@@ -193,6 +206,8 @@ const resetMocks = () => {
     maxTradeSzs: ['20', '20'],
   };
   mockActiveAccount = {
+    accountId: 'account-id',
+    indexedAccountId: 'indexed-account-id',
     accountAddress: '0xbbb',
   };
   mockPositionsAccountAddress = '0xbbb';
@@ -324,9 +339,8 @@ describe('useLiquidationPrice', () => {
       useLiquidationPrice({ side: 'long', size: new BigNumber(1) }),
     );
 
-    expect(mismatchedAccountResult.current?.toFixed()).toBe(
-      emptyPositionResult.current?.toFixed(),
-    );
+    expect(mismatchedAccountResult.current).toBeNull();
+    expect(emptyPositionResult.current).not.toBeNull();
   });
 
   test('estimates a unified cross limit order from the live collateral', () => {

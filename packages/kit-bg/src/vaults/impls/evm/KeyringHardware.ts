@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
-import { TypedDataUtils } from 'eth-sig-util';
 
 import {
   buildHardwareEvmTransaction,
@@ -22,12 +21,14 @@ import {
   convertDeviceError,
   convertDeviceResponse,
 } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import { CoreSDKLoader } from '@onekeyhq/shared/src/hardware/instance';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
+import { buildOneKeyEip712Hashes } from '../../../utils/onekeyEip712';
 import { KeyringHardwareBase } from '../../base/KeyringHardwareBase';
 
 import type { IDBAccount } from '../../../dbs/local/types';
@@ -88,6 +89,30 @@ export class KeyringHardware extends KeyringHardwareBase {
     const path = await this.vault.getAccountPath();
     const chainId = await this.getNetworkChainId();
     const { unsignedTx } = params;
+    if (unsignedTx.revokeDelegation) {
+      const { dbDevice, deviceCommonParams } = checkIsDefined(
+        params.deviceParams,
+      );
+      const { connectId = '', deviceId } = dbDevice;
+      const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
+      const { getHDPath } = await CoreSDKLoader();
+      const { buildHardwareRevocation, finishHardwareRevocation } =
+        await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
+      const revocation = await buildHardwareRevocation(
+        encodedTx,
+        await this.vault.getAccountAddress(),
+        chainId,
+        getHDPath(path),
+      );
+      const result = await convertDeviceResponse(async () =>
+        sdk.evmSignTransaction(connectId, deviceId, {
+          path,
+          transaction: revocation.hwTransaction,
+          ...deviceCommonParams,
+        }),
+      );
+      return finishHardwareRevocation(encodedTx, revocation, result);
+    }
     return hardwareEvmSignTransaction({
       sdk,
       path,
@@ -171,20 +196,7 @@ export class KeyringHardware extends KeyringHardwareBase {
     ) {
       const useV4 = message.type === EMessageTypesEth.TYPED_DATA_V4;
       const data = JSON.parse(message.message);
-      const typedData = TypedDataUtils.sanitizeData(data);
-      const domainHash = TypedDataUtils.hashStruct(
-        'EIP712Domain',
-        typedData.domain,
-        typedData.types,
-        useV4,
-      ).toString('hex');
-      const messageHash = TypedDataUtils.hashStruct(
-        // @ts-expect-error
-        typedData.primaryType,
-        typedData.message,
-        typedData.types,
-        useV4,
-      ).toString('hex');
+      const { domainHash, messageHash } = buildOneKeyEip712Hashes(data, useV4);
 
       const res = await sdk.evmSignTypedData(connectId, deviceId, {
         path,

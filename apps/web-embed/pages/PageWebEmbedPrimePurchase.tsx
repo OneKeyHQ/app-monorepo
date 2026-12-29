@@ -227,12 +227,17 @@ export default function PageWebEmbedPrimePurchase() {
             featureName,
             isSandboxKey: Boolean(isSandboxKey),
           });
-          isRunning.current = false;
           return;
         } catch {
           // The fallback request failed: show the original error and close
           // this page below instead of leaving the spinner up.
         }
+      } else if (
+        primePaymentUtils.classifyPurchaseError(error).reason ===
+        'userCancelled'
+      ) {
+        await closeNativeWebViewModal();
+        return;
       }
       const trace = (error instanceof Error ? error.stack : '') || '';
       const debugMessage =
@@ -248,9 +253,9 @@ export default function PageWebEmbedPrimePurchase() {
       });
 
       await closeNativeWebViewModal();
+    } finally {
+      isRunning.current = false;
     }
-
-    isRunning.current = false;
   }, [
     primeUserId,
     primeUserEmail,

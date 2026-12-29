@@ -1,21 +1,17 @@
-/* cspell:ignore Fundings */
+import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import type {
-  IFundingHistoryRecord,
-  IPerpAnnotation,
-  IPerpContractInfo,
-  IPerpMarketOverview,
-  IPerpPredictedFundingVenue,
-  IRecentTrade,
-} from '@onekeyhq/shared/types/hyperliquid/sdk';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { IFundingHistoryRecord } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import type {
   IPerpAssetMetaAssetType,
   IPerpsAssetMetaMap,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/market';
 import type { IMarketStockDetail } from '@onekeyhq/shared/types/marketV2';
+
+import { loadPerpsCachedData } from '../utils/perpsCachedData';
 
 export type IPerpFundingHistoryRange = '24h' | '7d' | '30d' | '90d';
 
@@ -170,48 +166,6 @@ function getFundingRangeStart(range: IPerpFundingHistoryRange) {
   return now - 24 * 60 * 60 * 1000;
 }
 
-export function usePerpMarketOverview(coin?: string) {
-  const query = usePromiseResult<IPerpMarketOverview | undefined>(
-    async () => {
-      if (!coin) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpMarketOverview({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      undefinedResultIfError: true,
-    },
-  );
-
-  return {
-    result: query.result,
-    isLoading: query.isLoading,
-    run: query.run,
-  };
-}
-
-export function usePerpContractInfo(coin?: string) {
-  return usePromiseResult<IPerpContractInfo | undefined>(
-    async () => {
-      if (!coin) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpContractInfo({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      undefinedResultIfError: true,
-    },
-  );
-}
-
 export function usePerpFundingHistory(
   coin: string | undefined,
   range: IPerpFundingHistoryRange,
@@ -237,76 +191,30 @@ export function usePerpFundingHistory(
   );
 }
 
-export function usePerpRecentTrades(coin?: string) {
-  return usePromiseResult<IRecentTrade[]>(
-    async () => {
-      if (!coin) {
-        return [];
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpRecentTrades({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      pollingInterval: coin ? 3 * 1000 : undefined,
-      initResult: [],
-      undefinedResultIfError: true,
-    },
-  );
-}
-
-export function usePerpPredictedFundings(coin?: string) {
-  return usePromiseResult<IPerpPredictedFundingVenue[]>(
-    async () => {
-      if (!coin) {
-        return [];
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpPredictedFundings({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      pollingInterval: coin ? 60 * 1000 : undefined,
-      initResult: [],
-      undefinedResultIfError: true,
-    },
-  );
-}
-
-export function usePerpAnnotation(coin?: string) {
-  return usePromiseResult<IPerpAnnotation | undefined>(
-    async () => {
-      if (!coin) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpAnnotation({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      undefinedResultIfError: true,
-    },
-  );
-}
-
 export function usePerpResolvedMarketDetail(params: {
   coin?: string;
   displayName?: string;
 }) {
   const { coin, displayName } = params;
+  const { locale } = useIntl();
+  const [settings] = useSettingsPersistAtom();
+  const currency = settings.currencyInfo.id;
+  const swrKey =
+    coin || displayName
+      ? `perpsMarketDetail:v1:${JSON.stringify([coin, displayName, locale, currency])}`
+      : undefined;
 
   return usePromiseResult<IPerpResolvedMarketDetail | undefined>(
-    async () => resolvePerpMarketDetail({ coin, displayName }),
-    [coin, displayName],
+    () =>
+      loadPerpsCachedData(swrKey, () =>
+        resolvePerpMarketDetail({ coin, displayName }),
+      ),
+    [coin, displayName, swrKey],
     {
       watchLoading: true,
       undefinedResultIfError: true,
+      swrKey,
+      swrShouldPersist: (result) => Boolean(result),
     },
   );
 }

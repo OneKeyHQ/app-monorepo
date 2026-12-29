@@ -14,7 +14,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { Stack } from '../Stack';
 
-import { resolveIconName } from './Icons';
+import icons, { resolveIconName } from './Icons';
 
 import type { IKeyOfIcons } from './Icons';
 import type { TextStyle } from 'react-native';
@@ -115,5 +115,13 @@ export const Icon = withStaticProperties(BasicIcon, {
 });
 
 export type { IKeyOfIcons };
+
+/** Whether `name` is in the app's icon table, e.g. a name a server sent. */
+export function isIconName(name: unknown): name is IKeyOfIcons {
+  return (
+    typeof name === 'string' &&
+    Object.prototype.hasOwnProperty.call(icons, name)
+  );
+}
 export type IIconProps = Omit<GetProps<typeof Icon>, 'name' | 'style'> &
   IIconContainerProps;

@@ -41,6 +41,7 @@ const mockNativeMeasureCallbacks: Array<
   (x: number, y: number, width: number, height: number) => void
 > = [];
 const mockScrollViewMargins: Array<number | string | undefined> = [];
+const mockScrollViewNestedScroll: Array<boolean | undefined> = [];
 const mockPlatformEnv = platformEnv as unknown as {
   isNativeIOS: boolean;
   isNative: boolean;
@@ -123,11 +124,13 @@ jest.mock('../../layouts/ScrollView', () => ({
   ScrollView: ({
     children,
     mb,
+    nestedScrollEnabled,
     onContentSizeChange,
     innerViewRef,
   }: {
     children?: ReactNode;
     mb?: number | string;
+    nestedScrollEnabled?: boolean;
     onContentSizeChange?: (w: number, h: number) => void;
     innerViewRef?: {
       current: {
@@ -147,6 +150,7 @@ jest.mock('../../layouts/ScrollView', () => ({
     const contentSizeChangeRef = React.useRef(onContentSizeChange);
     contentSizeChangeRef.current = onContentSizeChange;
     mockScrollViewMargins.push(mb);
+    mockScrollViewNestedScroll.push(nestedScrollEnabled);
     React.useLayoutEffect(() => {
       if (innerViewRef) {
         innerViewRef.current = {
@@ -200,6 +204,7 @@ jest.mock('./useNativePortalLifecycle', () => ({
 jest.mock('../../content/Keyboard', () => ({
   Keyboard: { dismissWithDelay: jest.fn() },
 }));
+jest.mock('../../content/SheetGrabber', () => ({ SheetGrabber: () => null }));
 jest.mock('../../content/GlassButtonCapsule', () => ({
   GlassButtonCapsule: ({ children }: { children?: ReactNode }) => children,
 }));
@@ -244,17 +249,21 @@ jest.mock('@onekeyfe/react-native-native-overlay', () => ({
     visible,
     presentation,
     sheet,
+    keepContentMounted,
   }: {
     children?: ReactNode;
     visible: boolean;
     presentation: string;
     sheet?: { height?: number };
+    keepContentMounted?: boolean;
   }) =>
-    visible ? (
+    visible || keepContentMounted ? (
       <div
         data-testid="overlay"
         data-presentation={presentation}
         data-height={sheet?.height}
+        data-visible={String(visible)}
+        data-keep-content-mounted={String(Boolean(keepContentMounted))}
       >
         {children}
       </div>
@@ -269,6 +278,7 @@ beforeEach(() => {
   mockPlatformEnv.isNativeIOS = true;
   mockNativeMeasureCallbacks.length = 0;
   mockScrollViewMargins.length = 0;
+  mockScrollViewNestedScroll.length = 0;
 });
 function resolveNativeMeasure(
   callback: (x: number, y: number, width: number, height: number) => void,
@@ -439,6 +449,52 @@ it('keeps the content margin on Android fitted sheets', async () => {
   );
   expect(mockScrollViewMargins.at(-1)).toBe(20);
 });
+it.each([
+  // Android's sheet only takes drags its scroll view does not claim.
+  { showHeader: false, contentHeight: 100, nestedScroll: false },
+  { showHeader: false, contentHeight: 5000, nestedScroll: true },
+  { showHeader: true, contentHeight: 100, nestedScroll: true },
+])(
+  'lets a headerless edge sheet be dragged by content that fits (header: $showHeader, height: $contentHeight)',
+  async ({ showHeader, contentHeight, nestedScroll }) => {
+    mockPlatformEnv.isNativeIOS = false;
+    mockNativeContentHeight = contentHeight;
+    render(
+      <NativePopover
+        open
+        title="More"
+        showHeader={showHeader}
+        nativeSheetVariant="edge"
+        renderTrigger={null}
+        renderContent={<input aria-label="Edge content" />}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('native-sheet').dataset.open).toBe('true'),
+    );
+    expect(mockScrollViewNestedScroll.at(-1)).toBe(nestedScroll);
+  },
+);
+it('keeps an open headerless edge sheet draggable while new content is measured', async () => {
+  const FirstContent = () => <div>First</div>;
+  const NextContent = () => <div>Next</div>;
+  const renderSheet = (renderContent: () => ReactNode) => (
+    <NativePopover
+      open
+      title="More"
+      showHeader={false}
+      nativeSheetVariant="edge"
+      renderTrigger={null}
+      renderContent={renderContent}
+    />
+  );
+  const view = render(renderSheet(FirstContent));
+  await waitFor(() => expect(mockScrollViewNestedScroll.at(-1)).toBe(false));
+  mockScrollViewNestedScroll.length = 0;
+  view.rerender(renderSheet(NextContent));
+  expect(mockScrollViewNestedScroll.length).toBeGreaterThan(0);
+  expect(mockScrollViewNestedScroll).not.toContain(true);
+});
 it('keeps the bottom inset margin inside percent sheets', () => {
   render(
     <NativePopover
@@ -491,6 +547,34 @@ it('measures the new fit content when its renderer changes before the first size
   );
   expect(mockNativeMeasureCallbacks).toHaveLength(0);
 });
+it('keeps the native card frame stable across short and scrolling subpages', async () => {
+  mockNativeContentHeight = 240;
+  const view = render(
+    <NativePopover
+      title="Info"
+      open
+      renderTrigger={null}
+      renderContent={<div />}
+    />,
+  );
+  const frameHeight = () => screen.getByTestId('native-sheet').dataset.height;
+  await waitFor(() => expect(frameHeight()).toBe('278'));
+
+  for (const height of [100, 900]) {
+    mockNativeContentHeight = height;
+    view.rerender(
+      <NativePopover
+        title="Details"
+        open
+        nativeSheetPageHeight={240}
+        renderTrigger={null}
+        renderContent={<div>{height}</div>}
+      />,
+    );
+    expect(frameHeight()).toBe('278');
+  }
+});
+
 it('uses real content-size changes and ignores older measurements in the same generation', async () => {
   mockEmitContentSize = false;
   const StableContent = () => <div>Current</div>;
@@ -776,4 +860,41 @@ describe('hover and trigger press interaction', () => {
     expect(screen.getByText('Rate breakdown')).toBeTruthy();
     anchor.remove();
   });
+});
+
+it('defers mounting keepChildrenMounted="lazy" content until first open and keeps it after closing', () => {
+  const props = {
+    title: 'Chart type',
+    keepChildrenMounted: 'lazy' as const,
+    renderTrigger: 'Open',
+    renderContent: <span>Lazy options</span>,
+  };
+  const view = render(<Popover {...props} open={false} />);
+  expect(screen.queryByTestId('overlay')).toBeNull();
+  expect(screen.queryByText('Lazy options')).toBeNull();
+
+  view.rerender(<Popover {...props} open />);
+  expect(screen.getByText('Lazy options')).toBeTruthy();
+
+  view.rerender(<Popover {...props} open={false} />);
+  const parkedOverlay = screen.getByTestId('overlay');
+  expect(parkedOverlay.dataset.visible).toBe('false');
+  expect(parkedOverlay.dataset.keepContentMounted).toBe('true');
+  expect(screen.getByText('Lazy options')).toBeTruthy();
+});
+
+it('still mounts keepChildrenMounted={true} content before first open', () => {
+  render(
+    <Popover
+      title="Eager"
+      open={false}
+      keepChildrenMounted
+      renderTrigger="Open"
+      renderContent={<span>Eager options</span>}
+    />,
+  );
+  const parkedOverlay = screen.getByTestId('overlay');
+  expect(parkedOverlay.dataset.visible).toBe('false');
+  expect(parkedOverlay.dataset.keepContentMounted).toBe('true');
+  expect(screen.getByText('Eager options')).toBeTruthy();
 });

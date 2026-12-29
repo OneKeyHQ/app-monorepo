@@ -5,6 +5,7 @@ import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { formatWalletLocalSecretEnvelopeStatus } from '@onekeyhq/kit/src/components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import type {
@@ -20,11 +21,15 @@ import {
   useAccountSelectorValuesMapAtom,
   useActiveAccountValueAtom,
   useCurrencyPersistAtom,
+  useExternalWalletDisconnectedAccountIdsAtom,
   useIndexedAccountAddressCreationStateAtom,
   useSettingsPersistAtom,
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useWalletLocalSecretEnvelopeStatusAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/walletLocalSecretEnvelopeStatus';
 import type { INetworkDeriveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import { getLocalSecretEnvelopeCredentialKey } from '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData';
+import type { ILocalSecretEnvelopeCredentialIssue } from '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -65,6 +70,7 @@ export type IAccountSelectorRowRecordV2 = {
   valuesNetworkId: string;
   shouldShowCreateAddressButton: boolean;
   isCreatingAddress: boolean;
+  lseIssue?: ILocalSecretEnvelopeCredentialIssue;
 };
 
 export function useAccountSelectorAccountRowsV2({
@@ -123,6 +129,9 @@ export function useAccountSelectorAccountRowsV2({
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [settingsValue] = useSettingsValuePersistAtom();
+  const [{ issues, sessionId }] = useWalletLocalSecretEnvelopeStatusAtom();
+  const [disconnectedExternalAccountIds] =
+    useExternalWalletDisconnectedAccountIdsAtom();
   const records = useMemo(
     () =>
       sections.flatMap((section) =>
@@ -157,6 +166,12 @@ export function useAccountSelectorAccountRowsV2({
           return {
             key: item.id,
             item,
+            lseIssue:
+              sessionId && isOthersUniversal
+                ? issues[
+                    getLocalSecretEnvelopeCredentialKey(sessionId, item.id)
+                  ]
+                : undefined,
             account,
             indexedAccount,
             section,
@@ -179,6 +194,8 @@ export function useAccountSelectorAccountRowsV2({
       linkedNetworkId,
       selectedAccount.networkId,
       addressCreationState,
+      issues,
+      sessionId,
       wallet?.id,
     ],
   );
@@ -271,6 +288,38 @@ export function useAccountSelectorAccountRowsV2({
               actionKey: 'account-more',
             },
           ];
+        if (
+          !platformEnv.isWebDappMode &&
+          isOthersUniversal &&
+          account?.id &&
+          accountUtils.isExternalAccount({ accountId: account.id }) &&
+          disconnectedExternalAccountIds[account.id]
+        ) {
+          subtitleSegments.push({
+            text: intl.formatMessage({
+              id: ETranslations.browser_dapp_not_connected__title,
+            }),
+            tone: 'caution',
+            separatorBefore: true,
+          });
+        }
+        if (record.lseIssue) {
+          const label = formatWalletLocalSecretEnvelopeStatus(intl);
+          subtitleSegments.push({
+            text: label,
+            tone: 'caution',
+            separatorBefore: true,
+          });
+          trailing = [
+            {
+              kind: 'icon',
+              name: 'ErrorOutline',
+              actionKey: 'account.lse.details',
+              accessibilityLabel: label,
+            },
+            ...trailing,
+          ];
+        }
         return {
           type: 'identity',
           presentation: 'accountSelector',
@@ -324,6 +373,7 @@ export function useAccountSelectorAccountRowsV2({
       selectedAccount.indexedAccountId,
       allowSelectEmptyAccount,
       editable,
+      disconnectedExternalAccountIds,
     ],
   );
   // The cache owns only the current account set, not previous wallets.

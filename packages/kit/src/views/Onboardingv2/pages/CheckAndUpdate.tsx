@@ -31,13 +31,16 @@ import {
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { useDeviceStageBurst } from '@onekeyhq/kit/src/hooks/useDeviceStageBurst';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { isKnownTranslationKey } from '@onekeyhq/shared/src/locale/translationKeys';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import type { IOnboardingParamListV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
+import { formatLocaleDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EHardwareCallContext } from '@onekeyhq/shared/types/device';
@@ -76,6 +79,26 @@ import {
 import { createFirmwareRecheckTimer } from './firmwareRecheckUtils';
 
 import type { Features, KnownDevice, SearchDevice } from '@onekeyfe/hd-core';
+import type { IntlShape } from 'react-intl';
+
+const UNKNOWN_INTERNAL_ERROR_PREFIX = 'Unknown Onekey Internal Error.';
+
+function resolveFirmwareCheckErrorMessage(
+  error: unknown,
+  intl: IntlShape,
+): string {
+  const oneKeyError = error as IOneKeyError | undefined;
+  const errorKey = oneKeyError?.key;
+  if (typeof errorKey === 'string' && isKnownTranslationKey(errorKey)) {
+    return intl.formatMessage({ id: errorKey }, oneKeyError?.info);
+  }
+  const rawMessage =
+    typeof oneKeyError?.message === 'string' ? oneKeyError.message.trim() : '';
+  if (rawMessage && !rawMessage.startsWith(UNKNOWN_INTERNAL_ERROR_PREFIX)) {
+    return rawMessage;
+  }
+  return intl.formatMessage({ id: ETranslations.global_unknown_error });
+}
 
 // Illustration glyph tint per step state (idle / in progress stay neutral).
 const STEP_STATE_TONE: Partial<
@@ -114,7 +137,7 @@ function StepActionRow({
   message,
   children,
 }: PropsWithChildren<{
-  color: '$textInfo' | '$textCritical';
+  color: '$textSuccess' | '$textCritical';
   message: string;
 }>) {
   return (
@@ -167,6 +190,20 @@ function CheckAndUpdatePage({
   // write its late result, error, or timeout over the state a newer retry
   // round owns — step state alone can't tell two rounds apart.
   const firmwareCheckRunIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const firmwareCheckDelayTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (firmwareCheckDelayTimerRef.current) {
+        clearTimeout(firmwareCheckDelayTimerRef.current);
+        firmwareCheckDelayTimerRef.current = null;
+      }
+    };
+  }, []);
   // One-shot timestamp for the focus-effect recheck after firmware runtime state
   // may change. Clear it when the timer fires or the user explicitly skips; it only
   // drives scheduling and delay calculations.
@@ -689,9 +726,7 @@ function CheckAndUpdatePage({
           newSteps[1] = {
             ...newSteps[1],
             state: ECheckAndUpdateStepState.Error,
-            errorMessage:
-              (error as Error | undefined)?.message ||
-              intl.formatMessage({ id: ETranslations.global_unknown_error }),
+            errorMessage: resolveFirmwareCheckErrorMessage(error, intl),
           };
           return newSteps;
         });
@@ -838,6 +873,45 @@ function CheckAndUpdatePage({
     return unsubscribe;
   }, [reactNavigation]);
 
+  // Once the device checks out, the genuine row says when it was first
+  // verified and how long its warranty runs. Nothing without a record.
+  const [warrantyLine, setWarrantyLine] = useState<string>();
+  const showWarrantyLine = useCallback(async () => {
+    const serialNo = deviceUtils.getDeviceSerialNoFromFeatures(
+      getActiveDeviceFeatures() ?? deviceFeaturesRef.current,
+    );
+    if (!serialNo) {
+      return;
+    }
+    const { info } = await backgroundApiProxy.serviceHardware
+      .refreshDeviceWarranty({ serialNo })
+      .catch(() => ({ info: undefined }));
+    if (!info?.startAt || !info.endAt || info.status === 'unknown') {
+      return;
+    }
+    const startDate = formatLocaleDate(new Date(info.startAt));
+    const endDate = formatLocaleDate(new Date(info.endAt));
+    const firstVerified =
+      startDate === formatLocaleDate(new Date())
+        ? intl.formatMessage({
+            id: ETranslations.device_check_first_verified_today__desc,
+          })
+        : intl.formatMessage(
+            { id: ETranslations.device_check_first_verified__desc },
+            { date: startDate },
+          );
+    const coverage = intl.formatMessage(
+      {
+        id:
+          info.status === 'expired'
+            ? ETranslations.device_check_warranty_expired__desc
+            : ETranslations.device_check_warranty_until__desc,
+      },
+      { date: endDate },
+    );
+    setWarrantyLine(`${firstVerified} · ${coverage}`);
+  }, [getActiveDeviceFeatures, intl]);
+
   const runGenuineCheck = useCallback(
     async (checkFirmwareAfterSuccess: boolean) => {
       // Double-check: ensure device scanning is fully stopped before starting verification
@@ -865,6 +939,7 @@ function CheckAndUpdatePage({
         };
         return newSteps;
       });
+      setWarrantyLine(undefined);
 
       try {
         const verificationDevice =
@@ -875,6 +950,9 @@ function CheckAndUpdatePage({
             setTimeout(resolve, 1200);
           }),
         ]);
+        if (!isMountedRef.current) {
+          return;
+        }
         const latestDevice =
           getActiveDevice() ??
           currentDevice ??
@@ -892,6 +970,7 @@ function CheckAndUpdatePage({
         let genuineState = ECheckAndUpdateStepState.Error;
         if (result.verified) {
           genuineState = ECheckAndUpdateStepState.Success;
+          void showWarrantyLine();
         } else if (result.skipVerification) {
           genuineState = ECheckAndUpdateStepState.Skipped;
         }
@@ -916,7 +995,23 @@ function CheckAndUpdatePage({
           return newSteps;
         });
         if (shouldContinueToFirmwareCheck && checkFirmwareAfterSuccess) {
-          setTimeout(() => {
+          if (genuineState === ECheckAndUpdateStepState.Skipped) {
+            // The person skipped the authenticity check: its conversation is
+            // over, so close the stage now instead of keeping it up until the
+            // firmware check below finishes (OK-62089 / OK-62484).
+            void endBurst();
+          }
+          if (!isMountedRef.current) {
+            return;
+          }
+          if (firmwareCheckDelayTimerRef.current) {
+            clearTimeout(firmwareCheckDelayTimerRef.current);
+          }
+          firmwareCheckDelayTimerRef.current = setTimeout(() => {
+            firmwareCheckDelayTimerRef.current = null;
+            if (!isMountedRef.current) {
+              return;
+            }
             void checkFirmwareUpdate();
           }, 150);
         } else {
@@ -950,6 +1045,7 @@ function CheckAndUpdatePage({
       checkFirmwareUpdate,
       getActiveDevice,
       currentDevice,
+      showWarrantyLine,
     ],
   );
 
@@ -1180,6 +1276,9 @@ function CheckAndUpdatePage({
           step.id === ECheckAndUpdateStepId.FirmwareCheck &&
           isFirmwareRecheckPending;
         let displayDescription = isStepCollapsed ? undefined : step.description;
+        if (step.id === ECheckAndUpdateStepId.GenuineCheck && isStepSuccess) {
+          displayDescription = warrantyLine;
+        }
         if (isFirmwareRecheckWaiting) {
           displayDescription = intl.formatMessage({
             id: ETranslations.update_checking_device_if_no_restart,
@@ -1283,7 +1382,7 @@ function CheckAndUpdatePage({
               step.state === ECheckAndUpdateStepState.Warning &&
               !isFirmwareRecheckPending ? (
                 <StepActionRow
-                  color="$textInfo"
+                  color="$textSuccess"
                   message={intl.formatMessage({
                     id: ETranslations.hardware_status_update_available,
                   })}

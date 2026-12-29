@@ -1,6 +1,6 @@
 ---
 name: 1k-jira-qa-handoff
-description: Generate Chinese product behavior and QA cases from commits, then sync them to a Jira issue while preserving existing context and Slack links.
+description: Generate Chinese product behavior and QA cases from commits and sync to Jira, preserving context/Slack links.
 ---
 
 # Jira QA Handoff
@@ -176,6 +176,5 @@ Then call by fully-qualified names (`mcp__atlassian__<tool_name>`). Look for: ge
 ## Related skills
 
 - `/1k-create-pr` — create the PR before / after this handoff (also injects `OK-XXXXX` into the PR title).
-- `/1k-commit` — produce the underlying commits this skill summarizes.
-- `/1k-dev-commands` — branch / commit conventions this skill assumes.
+- [Commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes) — branch and commit conventions for the underlying changes.
 - `/1k-code-review-pr` — independent diff review; useful before handoff to catch behavior changes you might have missed.

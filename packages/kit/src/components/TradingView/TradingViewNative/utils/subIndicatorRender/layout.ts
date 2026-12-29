@@ -35,6 +35,7 @@ interface ITradingViewNativeSubIndicatorPaneStackOptions {
   height: number;
   paneCount: number;
   panes?: readonly ITradingViewNativeSubIndicatorRenderPane[];
+  timeAxisAboveIndicators?: boolean;
   timeAxisHeight?: number;
 }
 
@@ -119,10 +120,7 @@ export function getTradingViewNativeSubIndicatorPaneHeights(
   return heights;
 }
 
-function getTradingViewNativeTimeAxisY(
-  height: number,
-  timeAxisHeight?: number,
-) {
+function getHeightWithoutTimeAxis(height: number, timeAxisHeight?: number) {
   'worklet';
 
   const normalizedHeight = Number.isFinite(height) ? Math.max(height, 0) : 0;
@@ -152,11 +150,17 @@ export function getTradingViewNativeSubIndicatorPaneStackHeight({
   const normalizedPaneCount = Number.isFinite(paneCount)
     ? Math.max(Math.floor(paneCount), 0)
     : 0;
-  const timeAxisY = getTradingViewNativeTimeAxisY(height, timeAxisHeight);
+  const heightWithoutTimeAxis = getHeightWithoutTimeAxis(
+    height,
+    timeAxisHeight,
+  );
   const minimumMainChartBottom =
     TRADING_VIEW_NATIVE_CHART_TOP_PADDING +
     TRADING_VIEW_NATIVE_SUB_INDICATOR_MIN_MAIN_CHART_HEIGHT;
-  const availableHeight = Math.max(timeAxisY - minimumMainChartBottom, 0);
+  const availableHeight = Math.max(
+    heightWithoutTimeAxis - minimumMainChartBottom,
+    0,
+  );
   return Math.min(
     panes
       ? panes.reduce(
@@ -173,11 +177,15 @@ export function getTradingViewNativeSubIndicatorPaneStackLayout({
   height,
   paneCount,
   panes,
+  timeAxisAboveIndicators,
   timeAxisHeight,
 }: ITradingViewNativeSubIndicatorPaneStackOptions): ITradingViewNativeSubIndicatorPaneStackLayout {
   'worklet';
 
-  const bottom = getTradingViewNativeTimeAxisY(height, timeAxisHeight);
+  const bottom = getHeightWithoutTimeAxis(
+    height,
+    timeAxisAboveIndicators ? 0 : timeAxisHeight,
+  );
   const stackHeight = getTradingViewNativeSubIndicatorPaneStackHeight({
     height,
     paneCount,

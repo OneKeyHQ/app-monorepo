@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { createContext, useCallback, useContext } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { IconButton } from '@onekeyhq/components';
+import { TradingViewMobileChartSettingsHostContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { EModalMarketRoutes } from '@onekeyhq/kit/src/views/Market/router/types';
@@ -11,7 +12,14 @@ import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 
 import { pushTradingViewNativeFullscreenModal } from './TradingViewNativePresentation';
 
-import type { ITradingViewNativeStorageNamespace } from './types';
+import type {
+  ITradingViewMobileControlsAppearance,
+  ITradingViewNativeStorageNamespace,
+} from './types';
+
+export const TradingViewToolbarButtonAppearanceContext = createContext<
+  ITradingViewMobileControlsAppearance['settingsButton'] | undefined
+>(undefined);
 
 const SETTINGS_BUTTON_SIZE = 24;
 const PRICE_AXIS_FALLBACK_WIDTH = 52;
@@ -44,6 +52,10 @@ export function TradingViewNativeChartSettingsButton({
   placement?: 'chart' | 'toolbar';
 }) {
   const isToolbar = placement === 'toolbar';
+  const appearance = useContext(TradingViewToolbarButtonAppearanceContext);
+  const hostGroups = useContext(
+    TradingViewMobileChartSettingsHostContext,
+  )?.pageGroups;
   const intl = useIntl();
   const navigation = useAppNavigation();
   const openChartSettingsModal = useCallback(() => {
@@ -61,6 +73,7 @@ export function TradingViewNativeChartSettingsButton({
               onChartSwitch,
             }
           : {}),
+        ...(hostGroups ? { hostGroups } : {}),
       },
     };
     if (pushTradingViewNativeFullscreenModal(EModalRoutes.MarketModal, params))
@@ -69,6 +82,7 @@ export function TradingViewNativeChartSettingsButton({
   }, [
     enableNavigationButtons,
     enablePreviousClose,
+    hostGroups,
     isChartSwitchDisabled,
     navigation,
     onChartSwitch,
@@ -100,6 +114,7 @@ export function TradingViewNativeChartSettingsButton({
       {...HEADER_ICON_BUTTON_STYLE_PROPS}
       bg={isToolbar ? '$transparent' : '$bgApp'}
       borderWidth={0}
+      {...appearance}
     />
   );
 }

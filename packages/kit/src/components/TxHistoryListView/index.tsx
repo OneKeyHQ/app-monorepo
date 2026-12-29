@@ -39,11 +39,15 @@ import { EmptyHistory } from '../Empty/EmptyHistory';
 import { HistoryLoadingView } from '../Loading';
 
 import { TxHistoryListItem } from './TxHistoryListItem';
+import { TxHistorySectionHeader } from './TxHistorySectionHeader';
 
 export type ITxHistoryListViewProps = {
   data: IAccountHistoryTx[];
   tableLayout?: boolean;
   ListHeaderComponent?: ReactElement | null;
+  ListFooterComponent?: ReactElement | null;
+  ListEmptyComponent?: ReactElement | null;
+  showViewInExplorer?: boolean;
   showHeader?: boolean;
   showFooter?: boolean;
   showIcon?: boolean;
@@ -222,7 +226,6 @@ function TxHistoryListViewSectionHeader({
   index,
 }: IHistoryListSectionGroup & { index: number }) {
   const intl = useIntl();
-  const titleText = title || intl.formatMessage({ id: titleKey }) || '';
 
   if (
     data[0] &&
@@ -246,11 +249,13 @@ function TxHistoryListViewSectionHeader({
   }
 
   return (
-    <Stack py="$2" px="$pagePadding" mt={index === 0 ? '$0' : '$5'}>
-      <SizableText size="$headingXs" color="$textSubdued">
-        {titleText}
-      </SizableText>
-    </Stack>
+    <TxHistorySectionHeader
+      title={title}
+      titleKey={titleKey}
+      py="$2"
+      px="$pagePadding"
+      mt={index === 0 ? '$0' : '$5'}
+    />
   );
 }
 

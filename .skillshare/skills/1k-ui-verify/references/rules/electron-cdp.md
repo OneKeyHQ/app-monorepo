@@ -70,9 +70,8 @@ await page.locator('[data-testid="tab-Earn"]').click();
 await page.waitForTimeout(300); // let RN/tamagui settle before screenshot
 ```
 
-If the target has no `testID`, add one to the component first
-(`grep -rn 'testID' packages/kit/src/views/<area>`), rebuild the renderer, then verify. Avoid
-text/role selectors — i18n and tamagui wrappers make them brittle.
+If the target has no `testID`, follow the [read-only verification guidance](../../SKILL.md#workflow).
+Verify the active screen, locale and unique target before using a role and name.
 
 ## Helper script
 

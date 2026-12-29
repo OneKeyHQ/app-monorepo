@@ -11,8 +11,8 @@ import {
   getEvmThorSwapGasLimit,
   isSwapGasAccountCandidate,
   isSwapGasAccountSponsored,
-  isSwapGasSponsored,
-  isSwapMegafuelSponsored,
+  isSwapGasCoveredBySponsor,
+  markSwapGasAccountSequenceFunding,
   shouldRequestSwapGasAccount,
 } from './swapGasUtils';
 
@@ -112,15 +112,13 @@ describe('applyEvmThorSwapGasLimit (OK-64754)', () => {
     expect(apply({ gasInfo: { payer: 'user' } })).toEqual({ payer: 'user' });
   });
 
-  it.each<ISwapGasInfo>([
-    { payer: 'megafuel' },
-    {
+  it('preserves sponsored estimates', () => {
+    const sponsored: ISwapGasInfo = {
+      ...gasInfo,
       gasAccountEligible: true,
       payer: 'gasAccount',
       gasAccountQuote: { quoteId: 'quote', maxFee: '1', expiresAt: '1' },
-    },
-  ])('preserves sponsored estimates', (sponsorship) => {
-    const sponsored = { ...gasInfo, ...sponsorship };
+    };
     expect(apply({ gasInfo: sponsored })).toBe(sponsored);
   });
 
@@ -136,43 +134,8 @@ describe('applyEvmThorSwapGasLimit (OK-64754)', () => {
   });
 });
 
-describe('isSwapGasSponsored', () => {
-  it('recognizes final estimate-fee sponsorship signals', () => {
-    expect(
-      isSwapGasSponsored({
-        gasAccountEligible: true,
-        payer: 'gasAccount',
-        gasAccountQuote: {
-          quoteId: 'quote-id',
-          maxFee: '1',
-          expiresAt: String(Date.now() + 60_000),
-        },
-      }),
-    ).toBe(true);
-    expect(
-      isSwapGasSponsored({
-        megafuelEligible: { sponsorable: true, sponsorName: 'OneKey' },
-      }),
-    ).toBe(true);
-    expect(isSwapGasSponsored({ payer: 'megafuel' })).toBe(true);
-  });
-
-  it('does not mark a user-paid fee as sponsored', () => {
-    expect(isSwapGasSponsored({ gasAccountEligible: true })).toBe(false);
-    expect(
-      isSwapGasSponsored({
-        gasAccountEligible: true,
-        payer: 'gasAccount',
-      }),
-    ).toBe(false);
-    expect(isSwapGasSponsored({ payer: 'user' })).toBe(false);
-    expect(isSwapGasSponsored()).toBe(false);
-  });
-
-  it('separates MegaFuel sponsorship from Gas Account sponsorship', () => {
-    expect(isSwapMegafuelSponsored({ gasAccountEligible: true })).toBe(false);
-    expect(isSwapMegafuelSponsored({ payer: 'megafuel' })).toBe(true);
-    expect(isSwapGasAccountSponsored({ gasAccountEligible: true })).toBe(false);
+describe('isSwapGasAccountSponsored', () => {
+  it('recognizes the final estimate-fee sponsorship signal', () => {
     expect(
       isSwapGasAccountSponsored({
         gasAccountEligible: true,
@@ -184,6 +147,18 @@ describe('isSwapGasSponsored', () => {
         },
       }),
     ).toBe(true);
+  });
+
+  it('does not mark a user-paid fee as sponsored', () => {
+    expect(isSwapGasAccountSponsored({ gasAccountEligible: true })).toBe(false);
+    expect(
+      isSwapGasAccountSponsored({
+        gasAccountEligible: true,
+        payer: 'gasAccount',
+      }),
+    ).toBe(false);
+    expect(isSwapGasAccountSponsored({ payer: 'user' })).toBe(false);
+    expect(isSwapGasAccountSponsored()).toBe(false);
   });
 });
 
@@ -211,7 +186,7 @@ describe('isSwapGasAccountCandidate (OK-62562)', () => {
       isSwapGasAccountCandidate({
         swapInfo: sponsoredSwapInfo,
         quoteResult: { allowanceResult: undefined } as IFetchQuoteResult,
-        hasApproveTx: false,
+        approveTxCount: 0,
       }),
     ).toBe(true);
   });
@@ -220,9 +195,60 @@ describe('isSwapGasAccountCandidate (OK-62562)', () => {
     expect(
       isSwapGasAccountCandidate({
         swapInfo: sponsoredSwapInfo,
-        hasApproveTx: true,
+        approveTxCount: 1,
       }),
     ).toBe(false);
+  });
+
+  describe('approve + swap sequence (OK-68612)', () => {
+    const allowanceResult = { allowanceTarget: '0xspender', amount: '0' };
+    const quoteResult = { allowanceResult } as unknown as IFetchQuoteResult;
+
+    it('accepts exactly one approve before the swap when sequences are allowed', () => {
+      expect(
+        isSwapGasAccountCandidate({
+          swapInfo: sponsoredSwapInfo,
+          quoteResult,
+          approveTxCount: 1,
+          allowApproveSequence: true,
+        }),
+      ).toBe(true);
+    });
+
+    it('opts out of a reset-approve sequence, which has three txs', () => {
+      expect(
+        isSwapGasAccountCandidate({
+          swapInfo: sponsoredSwapInfo,
+          quoteResult,
+          approveTxCount: 2,
+          allowApproveSequence: true,
+        }),
+      ).toBe(false);
+    });
+
+    it('still requires the backend provider pre-check', () => {
+      expect(
+        isSwapGasAccountCandidate({
+          swapInfo: {
+            swapBuildResData: { result: {} },
+          } as unknown as ISwapTxInfo,
+          quoteResult,
+          approveTxCount: 1,
+          allowApproveSequence: true,
+        }),
+      ).toBe(false);
+    });
+
+    it('does not let the flag sponsor a swap whose approve is sent separately', () => {
+      expect(
+        isSwapGasAccountCandidate({
+          swapInfo: sponsoredSwapInfo,
+          quoteResult,
+          approveTxCount: 0,
+          allowApproveSequence: true,
+        }),
+      ).toBe(false);
+    });
   });
 
   it('opts out when the quote still needs an allowance', () => {
@@ -306,10 +332,22 @@ describe('shouldRequestSwapGasAccount (OK-62562)', () => {
       shouldRequestSwapGasAccount({
         networkId: 'evm--1',
         swapInfo: sponsoredSwapInfo,
-        hasApproveTx: true,
+        approveTxCount: 1,
       }),
     ).resolves.toBe(false);
     expect(mockGetCustomRpcForNetwork).not.toHaveBeenCalled();
+  });
+
+  it('requests sponsorship for an allowed approve + swap sequence (OK-68612)', async () => {
+    mockGetCustomRpcForNetwork.mockResolvedValue(undefined);
+    await expect(
+      shouldRequestSwapGasAccount({
+        networkId: 'evm--42161',
+        swapInfo: sponsoredSwapInfo,
+        approveTxCount: 1,
+        allowApproveSequence: true,
+      }),
+    ).resolves.toBe(true);
   });
 });
 
@@ -372,13 +410,100 @@ describe('canReuseSwapReviewGasInfo (OK-62562)', () => {
       }),
     ).toBe(false);
   });
+});
 
-  it('keeps reusing a MegaFuel review gas, which needs no fresh quote', () => {
+describe('markSwapGasAccountSequenceFunding (OK-68612)', () => {
+  const common = {
+    feeDecimals: 9,
+    feeSymbol: 'Gwei',
+    nativeDecimals: 18,
+    nativeSymbol: 'ETH',
+  };
+  const sequenceQuote = {
+    quoteId: 'quote-1',
+    maxFee: '1',
+    expiresAt: '2026-12-09T00:00:00Z',
+    sequenceId: 'sequence-1',
+    sequenceLegCount: 2,
+  };
+  const sponsoredApprove: ISwapGasInfo = {
+    common,
+    payer: 'gasAccount',
+    gasAccountEligible: true,
+    gasAccountQuote: sequenceQuote,
+  };
+  const userPaidSwap: ISwapGasInfo = { common, payer: 'user' };
+
+  it('marks the swap leg as funded by the quote on the approve leg', () => {
+    const [approve, swap] = markSwapGasAccountSequenceFunding([
+      sponsoredApprove,
+      userPaidSwap,
+    ]);
+
+    expect(approve).toBe(sponsoredApprove);
+    expect(swap.gasAccountSequenceFunded).toBe(true);
+    // The swap leg is broadcast without a quoteId, so it must not read as a
+    // Gas Account send of its own.
+    expect(isSwapGasAccountSponsored(swap)).toBe(false);
+    expect(isSwapGasCoveredBySponsor(swap)).toBe(true);
+    expect(isSwapGasCoveredBySponsor(approve)).toBe(true);
+  });
+
+  it('leaves a declined sequence user-paid', () => {
+    const declined: ISwapGasInfo[] = [
+      { common, payer: 'user', gasAccountSkipReason: 'batch_disabled' },
+      { common },
+    ];
+
+    const result = markSwapGasAccountSequenceFunding(declined);
+
+    expect(result).toBe(declined);
+    expect(result.some((gasInfo) => isSwapGasCoveredBySponsor(gasInfo))).toBe(
+      false,
+    );
+  });
+
+  it.each([undefined, 1, 3])(
+    'clears both legs for an invalid sequence length (%s)',
+    (sequenceLegCount) => {
+      const singleLegQuote: ISwapGasInfo = {
+        ...sponsoredApprove,
+        gasAccountQuote: { ...sequenceQuote, sequenceLegCount },
+      };
+
+      const [approve, swap] = markSwapGasAccountSequenceFunding([
+        singleLegQuote,
+        { ...userPaidSwap, gasAccountSequenceFunded: true },
+      ]);
+
+      expect(approve.gasAccountQuote).toBeUndefined();
+      expect(isSwapGasAccountSponsored(approve)).toBe(false);
+      expect(swap.gasAccountSequenceFunded).toBeUndefined();
+      expect(isSwapGasCoveredBySponsor(swap)).toBe(false);
+    },
+  );
+
+  it('discards an unsolicited quote and never duplicates it on swap', () => {
+    const fees = [sponsoredApprove, sponsoredApprove];
+    const [, swap] = markSwapGasAccountSequenceFunding(fees);
+    expect(swap.gasAccountQuote).toBeUndefined();
+    expect(swap.gasAccountSequenceFunded).toBe(true);
     expect(
-      canReuseSwapReviewGasInfo({
-        cachedGasInfo: { payer: 'megafuel' },
-        isGasAccountEnabled: false,
-      }),
-    ).toBe(true);
+      markSwapGasAccountSequenceFunding(fees, false).some(
+        isSwapGasCoveredBySponsor,
+      ),
+    ).toBe(false);
+  });
+
+  it('does not mark anything when the first leg is not Gas Account sponsored', () => {
+    // External-wallet accounts have the sponsor state stripped at the source.
+    const stripped: ISwapGasInfo = { common };
+
+    const [, swap] = markSwapGasAccountSequenceFunding([
+      stripped,
+      userPaidSwap,
+    ]);
+
+    expect(swap.gasAccountSequenceFunded).toBeUndefined();
   });
 });

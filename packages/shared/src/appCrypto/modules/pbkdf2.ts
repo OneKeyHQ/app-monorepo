@@ -14,6 +14,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 
 import { OneKeyLocalError } from '../../errors';
+import { defaultLogger } from '../../logger/logger';
 import {
   ALLOW_USE_WEB_CRYPTO_SUBTLE,
   PBKDF2_CURRENT_NUM_OF_ITERATIONS,
@@ -687,9 +688,52 @@ function _pbkdf2AsyncCheck(params: IPbkdf2Params) {
   }
 }
 
+const PBKDF2_SYNC_HIGH_ITERATION_WARN_THRESHOLD = 100_000;
+const PBKDF2_SYNC_WARN_COOLDOWN_MS = 60_000;
+const PBKDF2_SYNC_WARN_MAX_KEYS = 32;
+const pbkdf2SyncWarnLastLoggedAt = new Map<string, number>();
+
+function warnIfHighIterationSyncPbkdf2(params: IPbkdf2Params): void {
+  if (
+    platformEnv.isNative ||
+    platformEnv.isJest ||
+    (!platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isExtension)
+  ) {
+    return;
+  }
+  const iterations = params.iterations ?? PBKDF2_CURRENT_NUM_OF_ITERATIONS;
+  if (iterations < PBKDF2_SYNC_HIGH_ITERATION_WARN_THRESHOLD) {
+    return;
+  }
+  const message = `[appCrypto] Synchronous JS PBKDF2 called with ${iterations} iterations on browser/desktop/extension runtime. Pass getPbkdf2KdfParamsForNonDbTx() for non-IndexedDB-transaction callers.`;
+  const stack = new Error(message).stack ?? message;
+  const stackSignature = stack.split('\n').slice(1, 6).join('|');
+  const dedupeKey = `${iterations}:${stackSignature}`;
+  const now = Date.now();
+  const lastLoggedAt = pbkdf2SyncWarnLastLoggedAt.get(dedupeKey);
+  if (
+    lastLoggedAt !== undefined &&
+    now - lastLoggedAt < PBKDF2_SYNC_WARN_COOLDOWN_MS
+  ) {
+    return;
+  }
+  if (pbkdf2SyncWarnLastLoggedAt.size >= PBKDF2_SYNC_WARN_MAX_KEYS) {
+    pbkdf2SyncWarnLastLoggedAt.clear();
+  }
+  pbkdf2SyncWarnLastLoggedAt.set(dedupeKey, now);
+  try {
+    defaultLogger.app.error.log(stack.slice(0, 1500));
+  } catch {
+    // Ignore logger errors if called before logger initialization.
+  }
+}
+
 function pbkdf2Sync(params: IPbkdf2Params): Buffer {
   _pbkdf2AsyncCheck(params);
-  return runPbkdf2SyncWithCache(params, () => pbkdf2ByAsmcryptoSync(params));
+  return runPbkdf2SyncWithCache(params, () => {
+    warnIfHighIterationSyncPbkdf2(params);
+    return pbkdf2ByAsmcryptoSync(params);
+  });
 }
 
 function setPbkdf2NativeBackend(backend: IPbkdf2NativeBackend | undefined) {

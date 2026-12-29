@@ -36,6 +36,8 @@ class TestEntity extends SimpleDbEntityBase<{ v: number }> {
 
   protected override readonly enableUnreadableRecordSelfHeal: boolean;
 
+  protected override readonly enableReferenceEqualityWriteSkip: boolean;
+
   async writeWithGuard(
     builder: () => { v: number } | Promise<{ v: number }>,
     guard: () => void,
@@ -47,11 +49,18 @@ class TestEntity extends SimpleDbEntityBase<{ v: number }> {
     name = 'test-entity',
     enableCache = false,
     selfHeal = true,
-  }: { name?: string; enableCache?: boolean; selfHeal?: boolean } = {}) {
+    referenceEqualityWriteSkip = false,
+  }: {
+    name?: string;
+    enableCache?: boolean;
+    selfHeal?: boolean;
+    referenceEqualityWriteSkip?: boolean;
+  } = {}) {
     super();
     this.entityName = name;
     this.enableCache = enableCache;
     this.enableUnreadableRecordSelfHeal = selfHeal;
+    this.enableReferenceEqualityWriteSkip = referenceEqualityWriteSkip;
   }
 
   async runTransaction({
@@ -702,17 +711,86 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
     expect(waitAsyncMock).not.toHaveBeenCalled();
   });
 
-  test('NotReadableError propagates without deleting (transient IO condition)', async () => {
-    const entity = makeHealEntity();
+  test('NotReadableError without the missing-file message propagates without deleting (transient IO condition)', async () => {
+    const entity = new TestEntity({ name: 'aggregateToken' });
     const { storage, calls } = makeBrokenStorage({
       errorName: 'NotReadableError',
     });
-    (entity as any).appStorage = storage;
+    Object.assign(entity, { appStorage: storage });
 
     await expect(entity.getRawData()).rejects.toThrow(
       'Failed to read large IndexedDB value',
     );
     expect(calls).toEqual(['getItem']);
+  });
+
+  test.each(['aggregateToken', 'localTokens'])(
+    'rebuilds %s when its external file is missing',
+    async (name) => {
+      const entity = new TestEntity({ name });
+      const { storage, store, calls } = makeBrokenStorage({
+        errorName: 'NotReadableError',
+        errorMessage:
+          'Data lost due to missing file. Affected record should be considered irrecoverable',
+      });
+      Object.assign(entity, { appStorage: storage });
+
+      await expect(
+        entity.setRawData((prev) => ({ v: (prev?.v ?? 0) + 1 })),
+      ).resolves.toEqual({ v: 1 });
+      expect(calls).toEqual([
+        ...Array(expectedHealGetItemCalls).fill('getItem'),
+        'removeItem',
+        'setItem',
+      ]);
+      expect(entity.entityKey in store).toBe(true);
+      await expect(entity.getRawData()).resolves.toEqual({ v: 1 });
+    },
+  );
+
+  test.each([
+    { name: 'addressBookItems', selfHeal: true },
+    { name: 'customTokens', selfHeal: true },
+    { name: 'aggregateToken', selfHeal: false },
+  ])(
+    'preserves $name when missing-file recovery is disabled',
+    async (options) => {
+      const entity = new TestEntity(options);
+      const { storage, calls } = makeBrokenStorage({
+        errorName: 'NotReadableError',
+        errorMessage:
+          'Data lost due to missing file. Affected record should be considered irrecoverable',
+      });
+      Object.assign(entity, { appStorage: storage });
+
+      await expect(entity.getRawData()).rejects.toThrow(
+        'Data lost due to missing file. Affected record should be considered irrecoverable',
+      );
+      expect(calls).toEqual(['getItem']);
+    },
+  );
+
+  test('preserves the address book if a retry changes to a missing-file error', async () => {
+    const entity = new TestEntity({ name: 'addressBookItems' });
+    const missing = Object.assign(
+      new Error(
+        'Data lost due to missing file. Affected record should be considered irrecoverable',
+      ),
+      { name: 'NotReadableError' },
+    );
+    const getItem = jest
+      .fn()
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Failed to read large IndexedDB value'), {
+          name: 'UnknownError',
+        }),
+      )
+      .mockRejectedValue(missing);
+    const removeItem = jest.fn().mockResolvedValue(undefined);
+    Object.assign(entity, { appStorage: { getItem, removeItem } });
+
+    await expect(entity.getRawData()).rejects.toBe(missing);
+    expect(removeItem).not.toHaveBeenCalled();
   });
 
   test('UnknownError without the corrupted-blob message propagates without deleting', async () => {
@@ -982,5 +1060,47 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
     await slowReadP; // the old value must not overwrite the cache
 
     await expect(entity.getRawData()).resolves.toEqual({ v: 7 });
+  });
+
+  test('enableReferenceEqualityWriteSkip skips appStorage.setItem only when opted in', async () => {
+    const stored = JSON.stringify({ data: { v: 1 }, updatedAt: 1 });
+
+    const optInEntity = new TestEntity({
+      name: 'test-ref-skip-on',
+      enableCache: true,
+      referenceEqualityWriteSkip: true,
+    });
+    const optInSetItem = jest.fn(async () => undefined);
+    (optInEntity as any).appStorage = {
+      getItem: jest.fn(async () => stored),
+      setItem: optInSetItem,
+      removeItem: jest.fn(async () => undefined),
+    };
+
+    await optInEntity.setRawData((prev) => prev ?? { v: 0 });
+    expect(optInSetItem).not.toHaveBeenCalled();
+
+    await optInEntity.setRawData((prev) => ({ v: (prev?.v ?? 0) + 1 }));
+    expect(optInSetItem).toHaveBeenCalledTimes(1);
+
+    const defaultEntity = new TestEntity({
+      name: 'test-ref-skip-off',
+      enableCache: true,
+    });
+    const defaultSetItem = jest.fn(async () => undefined);
+    (defaultEntity as any).appStorage = {
+      getItem: jest.fn(async () => stored),
+      setItem: defaultSetItem,
+      removeItem: jest.fn(async () => undefined),
+    };
+
+    await defaultEntity.setRawData((prev) => {
+      if (prev) {
+        prev.v = 2;
+        return prev;
+      }
+      return { v: 2 };
+    });
+    expect(defaultSetItem).toHaveBeenCalledTimes(1);
   });
 });

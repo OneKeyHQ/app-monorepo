@@ -19,6 +19,7 @@ import {
   mountImperativeOverlay,
 } from '../../shared/imperativeOverlayMount';
 
+import { iPadModalPageContext } from './iPadModalPageContext';
 import { PageOverlayOwner } from './PageOverlayOwner';
 
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
@@ -228,6 +229,37 @@ it('keeps the outer page owner live when a nested Page unmounts', () => {
   dialog.destroy();
   pageView.unmount();
   expect(mockRemovePage).toHaveBeenCalledTimes(1);
+});
+
+it('keeps an open imperative overlay in sync with the iPad modal width', () => {
+  const page = (width: number) => (
+    <OverlayPageHostScope hostKey="modal">
+      <NavigationRouteContext.Provider value={{ key: 'fees', name: 'Fees' }}>
+        <iPadModalPageContext.Provider value={{ width }}>
+          <PageOverlayOwner />
+        </iPadModalPageContext.Provider>
+      </NavigationRouteContext.Provider>
+    </OverlayPageHostScope>
+  );
+  const view = render(page(936));
+  const dialog = mountImperativeOverlay({
+    target: 'page',
+    page: { hostKey: 'modal', ownerKey: 'fees' },
+    node: (
+      <iPadModalPageContext.Consumer>
+        {({ width }) => <span>{width}</span>}
+      </iPadModalPageContext.Consumer>
+    ),
+  });
+  const host = render(<ImperativeOverlayMountHost target="page" />);
+  try {
+    expect(screen.getByText('936')).toBeTruthy();
+    view.rerender(page(700));
+    expect(screen.getByText('700')).toBeTruthy();
+  } finally {
+    host.unmount();
+    dialog.destroy();
+  }
 });
 
 it('registers a new host owner independently of an inherited route key', () => {

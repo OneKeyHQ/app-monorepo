@@ -93,15 +93,16 @@ describe('buildGasAccountAnalyticsContext', () => {
     expect(result.unavailableReason).toBe('customRpcEnabled');
   });
 
-  it('treats MegaFuel as a sponsored fee payer for action telemetry', () => {
+  it('treats a selected Gas Account payer as sponsored for action telemetry', () => {
     expect(
       isGasSponsoredAnalyticsContext({
         ...buildGasAccountAnalyticsContext(baseParams),
-        selectedPayer: 'user',
-        effectiveFeePayer: 'megafuel',
-        gasAccountEligible: false,
+        selectedPayer: 'gasAccount',
+        effectiveFeePayer: 'gasAccount',
+        gasAccountEligible: true,
       }),
     ).toBe(true);
+    expect(isGasSponsoredAnalyticsContext(undefined)).toBe(false);
   });
 
   it('does not treat eligibility or a gas shortage alone as sponsorship', () => {

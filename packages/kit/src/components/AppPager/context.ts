@@ -5,7 +5,11 @@ export const AppPagerContext = createContext<{
   scrollToTop: () => void;
 }>({ focusedName: '', scrollToTop: () => {} });
 
-export const AppPagerPageContext = createContext({
+export const AppPagerPageContext = createContext<{
+  key: string;
+  name: string;
+  isFocused: boolean;
+}>({
   key: '',
   name: '',
   isFocused: true,

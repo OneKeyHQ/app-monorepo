@@ -9,7 +9,6 @@ import {
   type IYStackProps,
   Icon,
   IconButton,
-  Input,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -23,6 +22,7 @@ import {
 } from '@onekeyhq/components';
 import type { IInputAddOnProps } from '@onekeyhq/components/src/forms/Input/InputAddOnItem';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -35,6 +35,8 @@ import {
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { filterNumericInput } from '../utils';
+
+import { useBulkSendAmountKeypadField } from './BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 
 const INPUT_WIDTH = 130;
 const INITIAL_BATCH = 20;
@@ -174,6 +176,12 @@ function TransferListItemBase({
     () => [{ label: tokenSymbol }],
     [tokenSymbol],
   );
+  const amountKeypadField = useBulkSendAmountKeypadField({
+    id: `recipient-${indices?.join('-') ?? address}`,
+    value: amount,
+    onChange: handleAmountChange,
+    disabled: !editMode,
+  });
 
   const renderAmount = () => {
     if (editMode) {
@@ -191,13 +199,14 @@ function TransferListItemBase({
               {...(platformEnv.isNative && { open: false })}
             />
           ) : null}
-          <Input
+          <KeypadInput
             testID="bulk-send-render-amount-input"
             width={INPUT_WIDTH}
             value={amount}
             onChangeText={handleAmountChange}
             placeholder="0"
             keyboardType="decimal-pad"
+            keypad={amountKeypadField}
             addOns={inputAddOns}
             textAlign="right"
             containerProps={{

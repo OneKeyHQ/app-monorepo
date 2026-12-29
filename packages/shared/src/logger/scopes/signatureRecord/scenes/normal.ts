@@ -1,4 +1,4 @@
-import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
+import { getErrorLabel } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import type {
   IBaseConnectedSite,
   ICreateSignedMessageParams,
@@ -11,34 +11,34 @@ import { LogToLocal } from '../../../base/decorators';
 export class NormalScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public failToCreateSignedTransaction({
-    params,
+    params: { title, networkId },
     error,
   }: {
     params: ICreateSignedTransactionParams;
-    error: string;
+    error: unknown;
   }) {
-    return [params, devOnlyData(error)];
+    return { title, networkId, error: getErrorLabel(error) };
   }
 
   @LogToLocal({ level: 'error' })
   public failToCreateSignedMessage({
-    params,
+    params: { title, networkId },
     error,
   }: {
     params: ICreateSignedMessageParams;
-    error: string;
+    error: unknown;
   }) {
-    return [params, devOnlyData(error)];
+    return { title, networkId, error: getErrorLabel(error) };
   }
 
   @LogToLocal({ level: 'error' })
   public failToAddConnectedSite({
-    params,
+    params: { url, networkIds },
     error,
   }: {
     params: IBaseConnectedSite;
-    error: string;
+    error: unknown;
   }) {
-    return [params, devOnlyData(error)];
+    return { url, networkIds, error: getErrorLabel(error) };
   }
 }

@@ -40,6 +40,31 @@ const makeTask = () =>
   });
 
 describe('deposit task lifecycle', () => {
+  it('does not report a disposed handle as executable when its original scope is still current', async () => {
+    let handle: IDepositTaskHandle | undefined;
+    const prepare = jest.fn(async () => ({ type: 'cancelled' as const }));
+    await runDepositTask({
+      task: makeTask(),
+      adapter: {
+        prepare,
+        confirm: async () => ({ type: 'cancelled' }),
+        waitForFinalStatus: async () => 'unknown',
+        verify: async () => false,
+      },
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+      onTaskReady: (value) => {
+        handle = value;
+      },
+      formatMessage: (id) => id,
+    });
+    expect(handle?.isExecutionCurrent?.()).toBe(true);
+    handle?.dispose();
+    expect(handle?.isExecutionCurrent?.()).toBe(false);
+    await handle?.retry();
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
   it('continues a retained task at its cancelled step without repeating wrap', async () => {
     const original = createDepositTask({
       taskId: 'resumed-wrap',
@@ -165,89 +190,94 @@ describe('deposit task lifecycle', () => {
     },
   );
 
-  it('keeps a late order recording in shared state after the page is disposed', async () => {
-    const taskState = createDepositTaskState(makeTask());
-    let current = true;
-    let deliver: () => void = () => undefined;
-    let finishSave: () => void = () => undefined;
-    let save: Promise<void> | undefined;
-    let entered: () => void = () => undefined;
-    const opened = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const recording = createDepositRecording({
-      isCurrent: () => current,
-      onError: jest.fn(),
-    });
-    const adapter: IDepositTaskAdapter = {
-      prepare: async () => ({ type: 'confirm', prepared: undefined }),
-      confirm: async ({
-        taskId,
-        step,
-        attemptId,
-        onBeforeSend,
-        onSubmitted,
-      }) => {
-        onBeforeSend();
-        entered();
-        await new Promise<void>((resolve) => {
-          deliver = () => {
-            if (onSubmitted('deposit-tx')) {
-              save = recording.start(
-                'deposit-tx',
-                () =>
-                  new Promise<void>((done) => {
-                    finishSave = done;
-                  }),
-                () => undefined,
-                { taskId, stepId: step.id, attemptId },
-              );
-            }
-            resolve();
-          };
-        });
-        return { type: 'submitted' };
-      },
-      waitForFinalStatus: async () => 'unknown',
-      verify: async () => false,
-    };
-    const signal = new AbortController();
-    const onTaskChange = jest.fn();
-    let handle: IDepositTaskHandle | undefined;
-    const running = runDepositTask({
-      task: taskState.getTask(),
-      taskState,
-      adapter,
-      signal: signal.signal,
-      isCurrent: () => current,
-      onTaskReady: (value) => {
-        handle = value;
-      },
-      onTaskChange,
-      formatMessage: (id) => id,
-      recording,
-    });
-    await opened;
-    current = false;
-    signal.abort();
-    handle?.dispose();
-    const oldUiUpdates = onTaskChange.mock.calls.length;
-    deliver();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(taskState.getTask().recording).toEqual({
-      txid: 'deposit-tx',
-      status: 'pending',
-    });
-    finishSave();
-    await save;
-    await running;
-    expect(taskState.getTask().recording).toEqual({
-      txid: 'deposit-tx',
-      status: 'succeeded',
-    });
-    expect(onTaskChange).toHaveBeenCalledTimes(oldUiUpdates);
-  });
+  it.each([true, false])(
+    'keeps a late order recording after disposal (original scope changed: %s)',
+    async (scopeChanged) => {
+      const taskState = createDepositTaskState(makeTask());
+      let current = true;
+      let deliver: () => void = () => undefined;
+      let finishSave: () => void = () => undefined;
+      let save: Promise<void> | undefined;
+      let entered: () => void = () => undefined;
+      const opened = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const recording = createDepositRecording({
+        isCurrent: () => current,
+        onError: jest.fn(),
+      });
+      const adapter: IDepositTaskAdapter = {
+        prepare: async () => ({ type: 'confirm', prepared: undefined }),
+        confirm: async ({
+          taskId,
+          step,
+          attemptId,
+          onBeforeSend,
+          onSubmitted,
+        }) => {
+          onBeforeSend();
+          entered();
+          await new Promise<void>((resolve) => {
+            deliver = () => {
+              if (onSubmitted('deposit-tx')) {
+                save = recording.start(
+                  'deposit-tx',
+                  () =>
+                    new Promise<void>((done) => {
+                      finishSave = done;
+                    }),
+                  () => undefined,
+                  { taskId, stepId: step.id, attemptId },
+                );
+              }
+              resolve();
+            };
+          });
+          return { type: 'submitted' };
+        },
+        waitForFinalStatus: async () => 'unknown',
+        verify: async () => false,
+      };
+      const signal = new AbortController();
+      const onTaskChange = jest.fn();
+      let handle: IDepositTaskHandle | undefined;
+      const running = runDepositTask({
+        task: taskState.getTask(),
+        taskState,
+        adapter,
+        signal: signal.signal,
+        isCurrent: () => current,
+        onTaskReady: (value) => {
+          handle = value;
+        },
+        onTaskChange,
+        formatMessage: (id) => id,
+        recording,
+      });
+      await opened;
+      if (scopeChanged) {
+        current = false;
+        signal.abort();
+      }
+      handle?.dispose();
+      const oldUiUpdates = onTaskChange.mock.calls.length;
+      deliver();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(taskState.getTask().recording).toEqual({
+        txid: 'deposit-tx',
+        status: 'pending',
+      });
+      finishSave();
+      await save;
+      await running;
+      expect(taskState.getTask().recording).toEqual({
+        txid: 'deposit-tx',
+        status: 'succeeded',
+      });
+      expect(onTaskChange).toHaveBeenCalledTimes(oldUiUpdates);
+    },
+  );
 
   it('records an accepted deposit when a subscriber disposes the page during handoff', async () => {
     const taskState = createDepositTaskState(makeTask());

@@ -9,6 +9,8 @@ import type {
   IFetchStreamResult,
 } from '@onekeyhq/shared/types/fetchStream';
 
+import { ipcMessageKeys } from '../config';
+
 import {
   applyBootFailThresholds,
   resetBootFailCountOnGracefulQuit,
@@ -21,19 +23,51 @@ import {
   createRenderProcessGoneHandler,
 } from './rendererRecoveryHandlers';
 
-import type { BrowserWindow } from 'electron';
+import type { IRecoveryBootSource } from './bootFailRecovery';
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 
 let mockProfileDir = '';
 let mockAppVersion = '6.7.0';
 
-jest.mock('electron', () => ({
+const mockCreateElectron = () => ({
   app: {
     getPath: jest.fn(() => mockProfileDir),
     getVersion: jest.fn(() => mockAppVersion),
+    relaunch: jest.fn(),
+    quit: jest.fn(),
+    exit: jest.fn(),
   },
-  ipcMain: { on: jest.fn() },
+  BrowserWindow: jest.fn(() => {
+    const mainFrame = { url: '' };
+    return {
+      isDestroyed: () => false,
+      on: jest.fn(),
+      webContents: {
+        mainFrame,
+        on: jest.fn(),
+        setWindowOpenHandler: jest.fn(),
+      },
+      loadURL: (url: string) => {
+        mainFrame.url = url;
+        return Promise.resolve();
+      },
+    };
+  }),
+  ipcMain: {
+    on: jest.fn(),
+    removeHandler: jest.fn(),
+    handle: jest.fn<void, Parameters<IpcMain['handle']>>(),
+  },
+  screen: {
+    getPrimaryDisplay: () => ({ workAreaSize: { width: 800, height: 600 } }),
+  },
+  session: {
+    fromPartition: () => ({ protocol: { interceptFileProtocol: jest.fn() } }),
+  },
   safeStorage: { isEncryptionAvailable: jest.fn(() => false) },
-}));
+});
+jest.mock('electron', () => mockCreateElectron());
+jest.mock('electron-is-dev', () => false);
 jest.mock('electron-log/main', () => ({
   info: jest.fn(),
   error: jest.fn(),
@@ -43,6 +77,12 @@ const mockElectronStore =
   jest.requireActual<typeof import('electron-store')>('electron-store');
 jest.mock('electron-store', () => mockElectronStore);
 jest.mock('../i18n', () => ({ ElectronTranslations: {} }));
+jest.mock('../libs/registerInfoHandlers', () => ({
+  registerInfoHandlers: jest.fn(),
+}));
+jest.mock('../resoucePath', () => ({
+  getAppStaticResourcesPath: () => mockProfileDir,
+}));
 
 type IStoreModule = typeof import('./store');
 type IBundleModule = typeof import('../bundle');
@@ -143,6 +183,42 @@ function runProductionBootThresholds(store: IStoreModule) {
     recoveryWindow: result.recoveryWindow,
     recoveryWindowMock,
     createRecoveryWindow,
+  };
+}
+
+function openRecovery(source: IRecoveryBootSource, isMas = false) {
+  const { createRecoveryWindow } =
+    require('../recoveryWindow') as typeof import('../recoveryWindow');
+  const { ipcMain, app } =
+    jest.requireMock<ReturnType<typeof mockCreateElectron>>('electron');
+  const originalMas = Object.getOwnPropertyDescriptor(process, 'mas');
+  Object.defineProperty(process, 'mas', { configurable: true, value: isMas });
+  let recoveryWindow: BrowserWindow;
+  try {
+    recoveryWindow = createRecoveryWindow(source);
+  } finally {
+    if (originalMas) Object.defineProperty(process, 'mas', originalMas);
+    else Reflect.deleteProperty(process, 'mas');
+  }
+  const sender = recoveryWindow.webContents;
+  const event = { sender, senderFrame: sender.mainFrame } as IpcMainInvokeEvent;
+  const invoke = async (
+    channel: string,
+    ipcEvent = event,
+  ): Promise<unknown> => {
+    const registration = ipcMain.handle.mock.calls
+      .filter(([key]) => key === channel)
+      .at(-1);
+    if (!registration)
+      throw new OneKeyLocalError('Missing recovery IPC handler');
+    return registration[1](ipcEvent) as unknown;
+  };
+  return {
+    app,
+    event,
+    tryAgain: (ipcEvent?: IpcMainInvokeEvent) =>
+      invoke(ipcMessageKeys.RECOVERY_TRY_AGAIN, ipcEvent),
+    quickFix: () => invoke(ipcMessageKeys.RECOVERY_AUTO_REPAIR),
   };
 }
 
@@ -289,48 +365,185 @@ describe('desktop startup with persisted state', () => {
     expect(createRecoveryWindow).not.toHaveBeenCalled();
   });
 
-  it('rolls back an OTA on its third unsuccessful boot and revokes only its pending switch', () => {
+  it.each([false, true])(
+    'rolls back an OTA after two crashed launches dismissed through recovery IPC (MAS: %s)',
+    async (isMas) => {
+      seedUpdateState();
+      seedPendingTask();
+      const pendingPath = path.join(
+        mockProfileDir,
+        'mmkv-onekey-app-setting.json',
+      );
+      const profile = JSON.parse(fs.readFileSync(pendingPath, 'utf8')) as {
+        onekey_pending_install_task: string;
+      };
+      const task = JSON.parse(profile.onekey_pending_install_task) as {
+        targetAppVersion: string;
+        targetBundleVersion: string;
+        payload: { bundleVersion: string };
+      };
+      task.targetAppVersion = activeBundle.appVersion;
+      task.targetBundleVersion = activeBundle.bundleVersion;
+      task.payload.bundleVersion = activeBundle.bundleVersion;
+      writeProfile('mmkv-onekey-app-setting', {
+        onekey_pending_install_task: JSON.stringify(task),
+      });
+      for (const count of [1, 2]) {
+        jest.resetModules();
+        const { store, getBundleIndexHtmlPath } = loadStartup();
+        expect(runProductionBootThresholds(store).bootFailCount).toBe(count);
+        expect(
+          getBundleIndexHtmlPath(store.getUpdateBundleData()),
+        ).toBeDefined();
+        const shell = { loadURL: jest.fn() } as unknown as BrowserWindow;
+        const state = createMainRendererRecoveryState();
+        const openCrashedRecovery = jest.fn(() =>
+          openRecovery(
+            { reason: 'renderer-crash', selectedOta: activeBundle },
+            isMas,
+          ),
+        );
+        const crash = createRenderProcessGoneHandler({
+          state,
+          getSafelyBrowserWindow: () => shell,
+          getAppShellUrl: () => 'file:///index.html',
+          isAppQuitStarted: () => false,
+          isBleQuitStarted: () => false,
+          isSoftRestarting: () => false,
+          setAppReady: jest.fn(),
+          onReloadLimitReached: openCrashedRecovery,
+        });
+        for (let i = 0; i < 4; i += 1) {
+          crash(undefined, { reason: 'crashed', exitCode: 5 });
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        expect(openCrashedRecovery).toHaveBeenCalledTimes(1);
+        const recovery = openCrashedRecovery.mock.results[0]
+          ?.value as ReturnType<typeof openRecovery>;
+        const result = await recovery.tryAgain();
+        resetBootFailCountOnGracefulQuit({
+          store,
+          mainRendererBootFailed: state.bootFailed,
+        });
+        expect(store.getConsecutiveBootFailCount()).toBe(count);
+        expect(result).toEqual(isMas ? { needsManualRestart: true } : {});
+        expect(recovery.app.relaunch).toHaveBeenCalledTimes(isMas ? 0 : 1);
+        if (isMas) {
+          expect(recovery.app.quit).not.toHaveBeenCalled();
+          expect(recovery.app.exit).not.toHaveBeenCalled();
+        }
+      }
+
+      jest.resetModules();
+      const { store } = loadStartup();
+      const { bootFailCount, recoveryWindow, createRecoveryWindow } =
+        runProductionBootThresholds(store);
+
+      expect(bootFailCount).toBe(1);
+      expect(store.getConsecutiveBootFailCount()).toBe(1);
+      expect(store.getUpdateBundleData()).toEqual({});
+      expect(recoveryWindow).toBeUndefined();
+      expect(createRecoveryWindow).not.toHaveBeenCalled();
+      const after = JSON.parse(fs.readFileSync(pendingPath, 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      expect(after.onekey_pending_install_task).toBeUndefined();
+      expect(JSON.parse(after.onekey_failed_ota_bundle as string)).toEqual({
+        appVersion: activeBundle.appVersion,
+        bundleVersion: activeBundle.bundleVersion,
+      });
+      expect(store.processPreLaunchPendingTask()).toBe(false);
+    },
+  );
+
+  it.each([
+    {
+      name: 'cold-start recovery',
+      source: { reason: 'boot-threshold' },
+      count: 3,
+    },
+    {
+      name: 'built-in renderer with an OTA pointer',
+      source: { reason: 'renderer-crash' },
+      count: 2,
+    },
+    {
+      name: 'a replaced bundle version',
+      source: {
+        reason: 'renderer-crash',
+        selectedOta: { ...activeBundle, bundleVersion: '3' },
+      },
+      count: 2,
+    },
+    {
+      name: 'a replaced app version',
+      source: {
+        reason: 'renderer-crash',
+        selectedOta: { ...activeBundle, appVersion: '6.6.1' },
+      },
+      count: 2,
+    },
+    {
+      name: 'a boot already marked healthy',
+      source: { reason: 'renderer-crash', selectedOta: activeBundle },
+      count: 0,
+    },
+  ] satisfies { name: string; source: IRecoveryBootSource; count: number }[])(
+    'starts a fresh boot after $name',
+    async ({ source, count }) => {
+      seedUpdateState();
+      const { store } = loadStartup();
+      store.setConsecutiveBootFailCount(count);
+      await expect(openRecovery(source).tryAgain()).resolves.toEqual({});
+      expect(store.getConsecutiveBootFailCount()).toBe(0);
+      expect(store.getUpdateBundleData()).toEqual(activeBundle);
+    },
+  );
+
+  it('keeps successful Quick Fix resets when requesting a restart', async () => {
     seedUpdateState();
-    seedPendingTask();
-    const pendingPath = path.join(
-      mockProfileDir,
-      'mmkv-onekey-app-setting.json',
-    );
-    const profile = JSON.parse(fs.readFileSync(pendingPath, 'utf8')) as {
-      onekey_pending_install_task: string;
-    };
-    const task = JSON.parse(profile.onekey_pending_install_task) as {
-      targetAppVersion: string;
-      targetBundleVersion: string;
-      payload: { bundleVersion: string };
-    };
-    task.targetAppVersion = activeBundle.appVersion;
-    task.targetBundleVersion = activeBundle.bundleVersion;
-    task.payload.bundleVersion = activeBundle.bundleVersion;
-    writeProfile('mmkv-onekey-app-setting', {
-      onekey_pending_install_task: JSON.stringify(task),
-    });
     const { store } = loadStartup();
     store.setConsecutiveBootFailCount(2);
-
-    const { bootFailCount, recoveryWindow, createRecoveryWindow } =
-      runProductionBootThresholds(store);
-
-    expect(bootFailCount).toBe(1);
-    expect(store.getConsecutiveBootFailCount()).toBe(1);
-    expect(store.getUpdateBundleData()).toEqual({});
-    expect(recoveryWindow).toBeUndefined();
-    expect(createRecoveryWindow).not.toHaveBeenCalled();
-    const after = JSON.parse(fs.readFileSync(pendingPath, 'utf8')) as Record<
-      string,
-      unknown
-    >;
-    expect(after.onekey_pending_install_task).toBeUndefined();
-    expect(JSON.parse(after.onekey_failed_ota_bundle as string)).toEqual({
-      appVersion: activeBundle.appVersion,
-      bundleVersion: activeBundle.bundleVersion,
+    const recovery = openRecovery({
+      reason: 'renderer-crash',
+      selectedOta: activeBundle,
     });
-    expect(store.processPreLaunchPendingTask()).toBe(false);
+    await expect(recovery.quickFix()).resolves.toEqual({});
+    await expect(recovery.tryAgain()).resolves.toEqual({});
+    expect(store.getConsecutiveBootFailCount()).toBe(0);
+    expect(store.getUpdateBundleData()).toEqual({});
+  });
+
+  it('rejects recovery retry from a different window, subframe or URL', async () => {
+    seedUpdateState();
+    const { store } = loadStartup();
+    store.setConsecutiveBootFailCount(2);
+    const recovery = openRecovery({ reason: 'boot-threshold' });
+    const { event } = recovery;
+    const invalid = [
+      { ...event, sender: {} as IpcMainInvokeEvent['sender'] },
+      { ...event, senderFrame: null },
+      {
+        ...event,
+        senderFrame: {
+          url: event.sender.mainFrame.url,
+        } as IpcMainInvokeEvent['senderFrame'],
+      },
+    ];
+    for (const ipcEvent of invalid) {
+      await expect(recovery.tryAgain(ipcEvent)).resolves.toEqual({
+        error: 'Invalid recovery sender',
+      });
+    }
+    Object.defineProperty(event.sender.mainFrame, 'url', {
+      value: 'file:///other.html',
+    });
+    await expect(recovery.tryAgain()).resolves.toEqual({
+      error: 'Invalid recovery sender',
+    });
+    expect(store.getConsecutiveBootFailCount()).toBe(2);
+    expect(recovery.app.relaunch).not.toHaveBeenCalled();
   });
 
   it('keeps a different pending target when the active OTA rolls back', () => {
@@ -406,6 +619,7 @@ describe('desktop startup with persisted state', () => {
         isBleQuitStarted: () => false,
         isSoftRestarting: () => false,
         setAppReady: jest.fn(),
+        onReloadLimitReached: jest.fn(),
       });
       callback(undefined, { reason, exitCode: 0 });
       return state.bootFailed;

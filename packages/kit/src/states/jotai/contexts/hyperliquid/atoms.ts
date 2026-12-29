@@ -1,16 +1,30 @@
-import { useCallback } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { selectAtom } from 'jotai/utils';
+import { groupBy } from 'lodash';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
+import {
+  buildReferenceTickOptions,
+  getOrderBookTickPriceBand,
+  selectTickOption,
+} from '@onekeyhq/kit/src/views/Perp/components/OrderBook/tickSizeUtils';
+import { isPerpsL2BookInteractive } from '@onekeyhq/kit/src/views/Perp/utils/l2BookFreshness';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getReduceOnlyPositionMaxSize,
   getScaleOrderReferencePrice,
 } from '@onekeyhq/shared/src/utils/hyperliquidScaleOrderUtils';
-import { toCtxIndex } from '@onekeyhq/shared/src/utils/perpsDexUtils';
+import {
+  getDexIndexByAssetId,
+  toCtxIndex,
+} from '@onekeyhq/shared/src/utils/perpsDexUtils';
+import { getPerpsOrderBookTickOptionWithCache } from '@onekeyhq/shared/src/utils/perpsOrderBookTickOptionsCache';
 import {
   computeMaxTradeSize,
   getTriggerEffectivePrice,
@@ -26,9 +40,12 @@ import {
   type IConnectionState,
   type IPerpOrderBookTickOptionPersist,
   type IPerpsFormattedAssetCtx,
+  type IPerpsPositionSession,
   type IScaleOrderSizeDistribution,
   type IScaleOrderTif,
 } from '@onekeyhq/shared/types/hyperliquid/types';
+
+import { isPerpOpenOrder } from './utils/coldStartMergeUtils';
 
 import type {
   IPerpsBboWithLocalReceivedAt,
@@ -71,27 +88,9 @@ export function usePerpsMidByCoin(coin: string): string | undefined {
   return mid;
 }
 
-export const {
-  atom: perpsAllAssetsFilteredAtom,
-  use: usePerpsAllAssetsFilteredAtom,
-} = contextAtom<{
-  assetsByDex: HL.IPerpsUniverse[][];
-  query: string;
-}>({
-  assetsByDex: [],
-  query: '',
-});
-
-export const {
-  atom: perpsAllAssetsFilteredLengthAtom,
-  use: usePerpsAllAssetsFilteredLengthAtom,
-} = contextAtomComputed((get) => {
-  const perpsAllAssetsFiltered = get(perpsAllAssetsFilteredAtom());
-  return perpsAllAssetsFiltered.assetsByDex.reduce(
-    (sum, assets) => sum + assets.length,
-    0,
-  );
-});
+export const { use: usePerpsTokenSelectorUniverseAtom } = contextAtom<
+  HL.IPerpsUniverse[][]
+>([]);
 
 export type IPerpsAllAssetCtxsAtomValue = {
   assetCtxsByDex: HL.IPerpsAssetCtx[][];
@@ -102,6 +101,69 @@ export const { atom: perpsAllAssetCtxsAtom, use: usePerpsAllAssetCtxsAtom } =
   contextAtom<IPerpsAllAssetCtxsAtomValue>({
     assetCtxsByDex: [],
   });
+
+// Retained pager pages can read a fresh snapshot for a swipe without
+// subscribing every category to every quote update.
+export function useSimpleMarketAssetCtxs(active: boolean) {
+  const { store } = useHyperliquidContextData();
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      active && store ? store.sub(perpsAllAssetCtxsAtom(), notify) : () => {},
+    [active, store],
+  );
+  const getSnapshot = useCallback(
+    () => store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+    [store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+const EMPTY_PERPS_ASSET_CTXS_BY_DEX: HL.IPerpsAssetCtx[][] = [];
+
+function hasAnyPerpsAssetCtxs(assetCtxsByDex?: HL.IPerpsAssetCtx[][]) {
+  return Boolean(assetCtxsByDex?.some((ctxs) => ctxs?.length > 0));
+}
+
+// Re-renders on quote pushes only while `live` (or until the first data
+// arrives). Renders caused by anything else still read the latest snapshot,
+// so callers that only need prices at a user action skip the push renders.
+export function usePerpsAllAssetCtxsByDex(live: boolean) {
+  const { store } = useHyperliquidContextData();
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!store) {
+        return () => {};
+      }
+      let hasData = hasAnyPerpsAssetCtxs(
+        store.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+      );
+      return store.sub(perpsAllAssetCtxsAtom(), () => {
+        if (live || !hasData) {
+          notify();
+        }
+        hasData =
+          hasData ||
+          hasAnyPerpsAssetCtxs(
+            store.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+          );
+      });
+    },
+    [live, store],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex ??
+      EMPTY_PERPS_ASSET_CTXS_BY_DEX,
+    [store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export const { use: usePerpSelectorRankingAtom } = contextAtom<
+  HL.IPerpsAssetCtx[][]
+>([]);
+export const { use: useSpotSelectorRankingAtom } =
+  contextAtom<ISpotAssetCtxsMap>({});
 
 export const {
   atom: perpsTokenSearchAliasesAtom,
@@ -248,6 +310,70 @@ export const {
   },
 );
 
+// Tick mapping changes only at powers of ten. Share the price band so the
+// book and the subscription cannot choose different steps during a switch.
+export const { atom: orderBookTickPriceAtom, use: useOrderBookTickPriceAtom } =
+  contextAtomComputed((get) => {
+    const { coin } = get(activeTradeInstrumentAtom());
+    if (!coin) return undefined;
+    const midBand = getOrderBookTickPriceBand(
+      get(perpsAllMidsAtom())?.mids?.[coin],
+    );
+    const book = get(l2BookAtom());
+    // Without a mid, match the last displayed live book. A cold snapshot
+    // must never override an instrument's current subscription.
+    if (
+      book?.coin !== coin ||
+      book.isCachedSnapshot ||
+      (midBand &&
+        !isPerpsL2BookInteractive({
+          bookTime: book.time,
+          bookReceivedAt: book.localReceivedAt,
+        }))
+    ) {
+      return midBand;
+    }
+    return getOrderBookTickPriceBand(
+      midBand,
+      book.levels[0]?.[0]?.px,
+      book.levels[1]?.[0]?.px,
+    );
+  });
+
+export const {
+  atom: effectiveOrderBookTickOptionsAtom,
+  use: useEffectiveOrderBookTickOptionsAtom,
+} = contextAtomComputed((get) => {
+  const instrument = get(activeTradeInstrumentAtom());
+  const { coin } = instrument;
+  const options = get(orderBookTickOptionsAtom());
+  const saved = getPerpsOrderBookTickOptionWithCache({ coin, options });
+  if (!saved) return options;
+  const data = buildReferenceTickOptions({
+    symbol: coin,
+    price: get(orderBookTickPriceAtom()),
+    szDecimals:
+      instrument.mode === 'spot'
+        ? instrument.universe?.baseSzDecimals
+        : instrument.universe?.szDecimals,
+    isSpot: instrument.mode === 'spot',
+  });
+  if (!data) return options;
+
+  const { value, nSigFigs, mantissa } = selectTickOption(data, saved);
+  if (
+    saved.value === value &&
+    saved.nSigFigs === nSigFigs &&
+    (saved.mantissa ?? null) === (mantissa ?? null)
+  )
+    return options;
+  // Keep the stored step intact, including when it is temporarily unavailable.
+  return {
+    ...options,
+    [coin]: { value, nSigFigs, mantissa: mantissa ?? null },
+  };
+});
+
 /**
  * The instrument the last switch that landed published, with its trade mode;
  * null before the first switch. A switch the background fails puts it back,
@@ -313,9 +439,12 @@ export interface ITradeRouteViewState {
   tradeHistoryDetailsOpen: boolean;
   tokenSelectorTab: string;
   infoPanelTab: string;
+  openOrdersSubTab?: 'basic' | 'twap';
   favoritesBarSpotActive: boolean;
   /** A split-view chart that is not trading shows a spot token's quote. */
   chartPanelsSpotActive: boolean;
+  /** A split-view chart of the floating window shows a spot token's quote. */
+  floatingChartPanelsSpotActive: boolean;
 }
 
 export const {
@@ -329,6 +458,7 @@ export const {
   infoPanelTab: 'Positions',
   favoritesBarSpotActive: false,
   chartPanelsSpotActive: false,
+  floatingChartPanelsSpotActive: false,
 });
 
 // Token pickers open right now. `tokenSelectorOpen` follows it, so closing one
@@ -453,6 +583,7 @@ export type ITradingFormCalculationParams = Pick<
   | 'sizeInputMode'
   | 'size'
   | 'sizePercent'
+  | 'triggerReduceOnly'
   | 'scaleReduceOnly'
   | 'twapReduceOnly'
 >;
@@ -501,6 +632,7 @@ function isTradingFormCalculationParamsEqual(
     a.sizeInputMode === b.sizeInputMode &&
     a.size === b.size &&
     a.sizePercent === b.sizePercent &&
+    a.triggerReduceOnly === b.triggerReduceOnly &&
     a.scaleReduceOnly === b.scaleReduceOnly &&
     a.twapReduceOnly === b.twapReduceOnly
   );
@@ -550,6 +682,7 @@ const tradingFormCalculationParamsSelectedAtom = selectAtom(
       sizeInputMode: form.sizeInputMode,
       size: form.size,
       sizePercent: form.sizePercent,
+      triggerReduceOnly: form.triggerReduceOnly,
       scaleReduceOnly: form.scaleReduceOnly,
       twapReduceOnly: form.twapReduceOnly,
     };
@@ -612,24 +745,69 @@ export function useTradingFormEmptySizeParams(): ITradingFormEmptySizeParams {
 export const { atom: tradingLoadingAtom, use: useTradingLoadingAtom } =
   contextAtom<boolean>(false);
 
+// Allocate before native provider hydration, including the first render after
+// main restarts while background and its old subscriptions are still alive.
+let nativePositionSession: IPerpsPositionSession | undefined;
+
+export function getPerpsPositionSession() {
+  if (!platformEnv.isNative) return undefined;
+  nativePositionSession ??= { runtimeId: appEventBus.nodeId, revision: 1 };
+  return nativePositionSession;
+}
+
+export function beginPerpsPositionSession() {
+  const previous = getPerpsPositionSession();
+  if (previous)
+    nativePositionSession = { ...previous, revision: previous.revision + 1 };
+}
+
+export function isCurrentPerpsPositionSession(
+  candidate?: IPerpsPositionSession,
+) {
+  const current = getPerpsPositionSession();
+  return (
+    current?.runtimeId === candidate?.runtimeId &&
+    current?.revision === candidate?.revision
+  );
+}
+
+// Sessions cross the bg -> main bridge as fresh objects on every frame, so
+// compare them by value.
+export function isSamePerpsPositionSession(
+  a?: IPerpsPositionSession,
+  b?: IPerpsPositionSession,
+) {
+  return a?.runtimeId === b?.runtimeId && a?.revision === b?.revision;
+}
+
+export function usePerpsPositionSessionGuard() {
+  const openedInSession = useRef(getPerpsPositionSession());
+  return useCallback(
+    () => openedInSession.current === getPerpsPositionSession(),
+    [],
+  );
+}
+
 export type IPerpsActivePositionAtom = {
+  positionSession?: IPerpsPositionSession;
   accountAddress: string | undefined;
   activePositions: HL.IPerpsAssetPosition[];
+};
+export const emptyPerpsPositions: IPerpsActivePositionAtom = {
+  accountAddress: undefined,
+  activePositions: [],
 };
 export const {
   atom: perpsActivePositionAtom,
   use: usePerpsActivePositionAtom,
-} = contextAtom<IPerpsActivePositionAtom>(
-  {
-    accountAddress: undefined,
-    activePositions: [],
-  },
-  {
-    coldStartCache: true,
-    coldStartCacheKey:
-      CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom,
-  },
-);
+} = contextAtom<IPerpsActivePositionAtom>(emptyPerpsPositions, {
+  coldStartCache: true,
+  coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom,
+  coldStartCacheTransform: (snapshot) =>
+    isCurrentPerpsPositionSession(snapshot.positionSession)
+      ? snapshot
+      : emptyPerpsPositions,
+});
 export const {
   atom: perpsActivePositionLengthAtom,
   use: usePerpsActivePositionLengthAtom,
@@ -664,6 +842,16 @@ export const {
     coldStartCache: true,
     coldStartCacheKey:
       CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActiveOpenOrdersAtom,
+    coldStartCacheTransform: (snapshot) => {
+      const { openOrders = [] } = snapshot;
+      if (openOrders.every(isPerpOpenOrder)) return snapshot;
+      const perpOrders = openOrders.filter(isPerpOpenOrder);
+      return {
+        ...snapshot,
+        openOrders: perpOrders,
+        openOrdersByCoin: groupBy(perpOrders, (order) => order.coin),
+      };
+    },
   },
 );
 
@@ -757,6 +945,8 @@ export type IPerpsLedgerUpdatesAtom = {
   accountAddress: string | undefined;
   updates: HL.IUserNonFundingLedgerUpdate[];
   isLoaded: boolean;
+  isError?: boolean;
+  pendingRequestId?: number;
 };
 export const { atom: perpsLedgerUpdatesAtom, use: usePerpsLedgerUpdatesAtom } =
   contextAtom<IPerpsLedgerUpdatesAtom>({
@@ -810,34 +1000,14 @@ export const {
     price = form.type === 'limit' ? form.price : '';
   }
 
-  // Trigger orders don't lock margin at placement, so slider max = balance × leverage / price
-  let effectiveMaxTradeSzs = env.maxTradeSzs;
-  if (form.orderMode === 'trigger') {
-    const effectivePrice = price
-      ? new BigNumber(price)
-      : new BigNumber(env.markPrice ?? 0);
-    const leverageBN = new BigNumber(
-      env.leverageValue ?? env.fallbackLeverage ?? 1,
-    );
-    const availableIdx = form.side === 'long' ? 0 : 1;
-    const balanceBN = new BigNumber(env.availableToTrade?.[availableIdx] ?? 0);
-    const markPxBN = new BigNumber(env.markPrice ?? 0);
-    if (
-      effectivePrice.gt(0) &&
-      leverageBN.gt(0) &&
-      balanceBN.gt(0) &&
-      markPxBN.gt(0)
-    ) {
-      // Produce tokens-at-markPrice so computeMaxTradeSize converts correctly
-      const triggerMaxTokens = balanceBN
-        .multipliedBy(leverageBN)
-        .dividedBy(markPxBN);
-      effectiveMaxTradeSzs = [
-        form.side === 'long' ? triggerMaxTokens.toFixed() : '0',
-        form.side === 'short' ? triggerMaxTokens.toFixed() : '0',
-      ];
-    }
-  }
+  const triggerBalance =
+    form.orderMode === 'trigger' &&
+    (form.triggerReduceOnly === false ||
+      new BigNumber(
+        env.availableToTrade?.[form.side === 'long' ? 0 : 1] ?? 0,
+      ).gt(0))
+      ? (env.availableToTrade ?? [])
+      : undefined;
 
   const activeAccountAddress = activeAccount?.accountAddress?.toLowerCase();
   const positionsAccountAddress =
@@ -867,7 +1037,8 @@ export const {
     price,
     markPrice: env.markPrice,
     maxSize: scaleReduceOnlyMaxSizeBN,
-    maxTradeSzs: effectiveMaxTradeSzs,
+    availableToTrade: triggerBalance,
+    maxTradeSzs: env.maxTradeSzs,
     leverageValue: env.leverageValue,
     fallbackLeverage: env.fallbackLeverage,
     szDecimals: env.szDecimals,
@@ -878,12 +1049,7 @@ export const {
     manualSize: form.size,
     sizePercent: percent,
     side: form.side,
-    price,
-    markPrice: env.markPrice,
-    maxSize: scaleReduceOnlyMaxSizeBN,
-    maxTradeSzs: effectiveMaxTradeSzs,
-    leverageValue: env.leverageValue,
-    fallbackLeverage: env.fallbackLeverage,
+    maxSize: maxSizeBN,
     szDecimals: env.szDecimals,
   });
 
@@ -1034,11 +1200,50 @@ function getOrCreateCtxByCoinAtom(dexIndex: number, assetId: number) {
   return entry;
 }
 
+const pausedPerpsCtxByCoinAtom = contextAtomComputed<HL.IPerpsAssetCtx | null>(
+  () => null,
+);
+
 export function usePerpsCtxByCoin(
   dexIndex: number,
   assetId: number,
+  active = true,
 ): HL.IPerpsAssetCtx | null {
-  const { use } = getOrCreateCtxByCoinAtom(dexIndex, assetId);
+  const { use } = active
+    ? getOrCreateCtxByCoinAtom(dexIndex, assetId)
+    : pausedPerpsCtxByCoinAtom;
   const [ctx] = use();
   return ctx;
 }
+
+export function useGetPerpsCtxByAssetId() {
+  const { store } = useHyperliquidContextData();
+  return useCallback(
+    (assetId: number) =>
+      store?.get(
+        getOrCreateCtxByCoinAtom(getDexIndexByAssetId(assetId), assetId).atom(),
+      ) ?? null,
+    [store],
+  );
+}
+
+export type IPerpsSimplePendingLeverage = {
+  target: Pick<HL.IActiveAssetData['leverage'], 'type' | 'value'>;
+  writing: boolean;
+  frameAtAck?: HL.IPerpsActiveAssetData;
+};
+export const {
+  atom: perpsSimplePendingLeverageAtom,
+  use: usePerpsSimplePendingLeverageAtom,
+} = contextAtom<Partial<Record<string, IPerpsSimplePendingLeverage>>>({});
+
+export type IPerpsSimpleDraft = {
+  inputUnit: 'token' | 'usd' | 'margin';
+  scope: string;
+  side: 'long' | 'short';
+} & (
+  | { source: 'manual'; inputAmount: string }
+  | { source: 'percent'; sizePercent: number }
+);
+export const { atom: perpsSimpleDraftAtom, use: usePerpsSimpleDraftAtom } =
+  contextAtom<IPerpsSimpleDraft | undefined>(undefined);

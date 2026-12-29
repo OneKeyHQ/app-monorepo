@@ -107,6 +107,7 @@ const InpageProviderWebView: FC<INativeInpageProviderWebViewProps> = forwardRef(
       allowsBackForwardNavigationGestures,
       allowFileAccessFromFileURLs,
       allowFileAccess,
+      oneKeyWebEmbedAssets,
       allowingReadAccessToURL,
       scrollViewClipsToBounds,
       onError,
@@ -306,6 +307,7 @@ const InpageProviderWebView: FC<INativeInpageProviderWebViewProps> = forwardRef(
           onScroll={onScroll}
           allowFileAccessFromFileURLs={allowFileAccessFromFileURLs}
           allowFileAccess={allowFileAccess}
+          oneKeyWebEmbedAssets={oneKeyWebEmbedAssets}
           // allowUniversalAccessFromFileURLs
           // *** Note that static HTML will require setting originWhitelist to ["*"].
           originWhitelist={['*']}

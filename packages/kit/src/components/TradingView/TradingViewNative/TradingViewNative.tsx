@@ -1,10 +1,11 @@
 import { Suspense, lazy } from 'react';
 
+import { loadTradingViewNativeContainer } from './loadTradingViewNativeContainer';
+
 import type { ITradingViewNativeProps } from './types';
 
 const LazyTradingViewNativeContainer = lazy(async () => {
-  const { TradingViewNativeContainer } =
-    await import('./TradingViewNativeContainer');
+  const { TradingViewNativeContainer } = await loadTradingViewNativeContainer();
   return { default: TradingViewNativeContainer };
 });
 

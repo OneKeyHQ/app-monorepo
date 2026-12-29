@@ -8,6 +8,7 @@ import {
   type IYStackProps,
   NumberSizeableText,
   SizableText,
+  Stack,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -21,6 +22,8 @@ import {
   type IAmountInputValues,
 } from '@onekeyhq/shared/types/bulkSend';
 import type { IToken, ITokenFiat } from '@onekeyhq/shared/types/token';
+
+import { useBulkSendAmountKeypadStore } from '../../../components/BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 
 type IAmountPreviewProps = {
   inDialog?: boolean;
@@ -61,6 +64,8 @@ export function AmountPreview({
   hideBalance,
 }: IAmountPreviewProps) {
   const intl = useIntl();
+  // On the in-app keys, a press on Max keeps them up until it lands (the footer rides on them)
+  const amountKeypad = useBulkSendAmountKeypadStore();
   const [settings] = useSettingsPersistAtom();
 
   // Scaled-UI (rebase) tokens: show the display-basis balance
@@ -249,18 +254,19 @@ export function AmountPreview({
               </XStack>
             </YStack>
             {hideBalance && onMaxPress ? (
-              <SizableText
-                size="$bodyMdMedium"
-                color={isMaxMode ? '$textSuccess' : '$textInteractive'}
-                cursor="default"
-                onPress={onMaxPress}
-                hitSlop={8}
-                flexShrink={0}
-              >
-                {isMaxMode
-                  ? `${intl.formatMessage({ id: ETranslations.global_cancel })} ${intl.formatMessage({ id: ETranslations.global_max })}`
-                  : intl.formatMessage({ id: ETranslations.global_max })}
-              </SizableText>
+              <Stack flexShrink={0} onTouchStart={amountKeypad?.keepTouch}>
+                <SizableText
+                  size="$bodyMdMedium"
+                  color={isMaxMode ? '$textSuccess' : '$textInteractive'}
+                  cursor="default"
+                  onPress={onMaxPress}
+                  hitSlop={8}
+                >
+                  {isMaxMode
+                    ? `${intl.formatMessage({ id: ETranslations.global_cancel })} ${intl.formatMessage({ id: ETranslations.global_max })}`
+                    : intl.formatMessage({ id: ETranslations.global_max })}
+                </SizableText>
+              </Stack>
             ) : null}
           </XStack>
           {showAvailable ? (
@@ -291,15 +297,17 @@ export function AmountPreview({
             </NumberSizeableText>
           </XStack>
           {onMaxPress ? (
-            <SizableText
-              size="$bodyMdMedium"
-              color="$textInteractive"
-              cursor="default"
-              onPress={onMaxPress}
-              hitSlop={8}
-            >
-              {intl.formatMessage({ id: ETranslations.global_max })}
-            </SizableText>
+            <Stack onTouchStart={amountKeypad?.keepTouch}>
+              <SizableText
+                size="$bodyMdMedium"
+                color="$textInteractive"
+                cursor="default"
+                onPress={onMaxPress}
+                hitSlop={8}
+              >
+                {intl.formatMessage({ id: ETranslations.global_max })}
+              </SizableText>
+            </Stack>
           ) : null}
         </XStack>
       ) : null}

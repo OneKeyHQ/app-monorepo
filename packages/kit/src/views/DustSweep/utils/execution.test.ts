@@ -2450,7 +2450,17 @@ describe('Dust Sweep serial execution boundaries', () => {
             nativeSymbol: 'SOL',
           },
           feeSol: { computeUnitPrice: '0' },
-          payer: sponsored ? 'megafuel' : 'user',
+          ...(sponsored
+            ? {
+                payer: 'gasAccount',
+                gasAccountEligible: true,
+                gasAccountQuote: {
+                  quoteId: 'quote-id',
+                  maxFee: '1',
+                  expiresAt: '1',
+                },
+              }
+            : { payer: 'user' }),
         },
       };
       mockSend.mockImplementation(async (params) => {

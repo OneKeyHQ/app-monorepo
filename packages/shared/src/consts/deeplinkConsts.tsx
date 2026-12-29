@@ -6,12 +6,14 @@ export const WALLET_CONNECT_DEEP_LINK_NAME = 'wc';
 export const WALLET_CONNECT_DEEP_LINK = `${WALLET_CONNECT_DEEP_LINK_NAME}://`;
 
 export enum EOneKeyDeepLinkPath {
+  swap_activity = 'swap_activity',
   url_account = 'url_account',
   market_detail = 'market_detail',
   invite_share = 'invite_share',
   invited_by_friend = 'invited_by_friend',
   redeem_bitcoin_voucher = 'redeem_bitcoin_voucher',
   prime_subscription = 'prime_subscription',
+  prime_dashboard = 'prime_dashboard',
   prime_purchase_complete = 'prime_purchase_complete',
   cross_device_transfer = 'cross_device_transfer',
   // Value MUST equal the on-wire URL segment (compared as a raw string in the
@@ -19,6 +21,9 @@ export enum EOneKeyDeepLinkPath {
   preview_featured_changelog = 'preview-featured-changelog',
 }
 export type IEOneKeyDeepLinkParams = {
+  [EOneKeyDeepLinkPath.swap_activity]:
+    | { orderKey: string }
+    | { mockPanel: '1' };
   [EOneKeyDeepLinkPath.url_account]: {
     networkCode: string;
     address: string;
@@ -38,6 +43,7 @@ export type IEOneKeyDeepLinkParams = {
     code?: string;
   };
   [EOneKeyDeepLinkPath.prime_subscription]: undefined;
+  [EOneKeyDeepLinkPath.prime_dashboard]: undefined;
   [EOneKeyDeepLinkPath.prime_purchase_complete]: undefined;
   [EOneKeyDeepLinkPath.cross_device_transfer]: {
     code?: string;

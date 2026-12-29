@@ -5,12 +5,12 @@ import { useIntl } from 'react-intl';
 
 import type { IXStackProps } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Form,
   Icon,
   Input,
   Label,
+  Notice,
   Page,
   Popover,
   ScrollView,
@@ -658,7 +658,7 @@ function SelectPrivateKeyNetworkView() {
       return null;
     }
     return validateResult && !validateResult?.isValid && input ? (
-      <Alert icon="ErrorOutline" title={invalidMessage} type="danger" />
+      <Notice type="critical" announce title={invalidMessage} />
     ) : null;
   }, [input, invalidMessage, validateResult, isValidating]);
 

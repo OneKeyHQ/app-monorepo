@@ -278,6 +278,24 @@ test('formatRelativeTimeAbbr', () => {
   expect(formatRelativeTimeAbbr(oneMinuteAgo)).toBe('1m');
 });
 
+test('formatRelativeTimeAbbr keeps localized units outside English', () => {
+  const twelveSecondsAgo = new Date(Date.now() - 12 * 1000);
+  const fourMinutesAgo = new Date(Date.now() - 4 * 60 * 1000);
+  const getLocale = jest.spyOn(appLocale, 'getLocale');
+  try {
+    getLocale.mockReturnValue('fr-FR');
+    expect(formatRelativeTimeAbbr(twelveSecondsAgo)).toBe('12 secondes');
+    getLocale.mockReturnValue('it-IT');
+    expect(formatRelativeTimeAbbr(twelveSecondsAgo)).toBe('12 secondi');
+    getLocale.mockReturnValue('zh-CN');
+    expect(formatRelativeTimeAbbr(fourMinutesAgo)).toBe('4 分钟');
+    getLocale.mockReturnValue('en');
+    expect(formatRelativeTimeAbbr(fourMinutesAgo)).toBe('4m');
+  } finally {
+    getLocale.mockRestore();
+  }
+});
+
 test('formatRelativeTimeAbbr auto-detects timestamp format', () => {
   const now = Math.floor(Date.now() / 1000);
   const oneMinuteAgo = now - 60;

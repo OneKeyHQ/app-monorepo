@@ -6,13 +6,8 @@ import {
   isTaprootAddress,
   isTaprootPath,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import {
-  EAppUpdateStatus,
-  EUpdateFileType,
-  getUpdateFileType,
-  isAutoUpdateStrategy,
-} from '@onekeyhq/shared/src/appUpdate';
 import {
   backgroundClass,
   backgroundMethod,
@@ -71,6 +66,8 @@ import {
 } from '@onekeyhq/shared/types/linkConfig';
 import type {
   IClearCacheOnAppState,
+  IEarnClientFeature,
+  IEarnClientFeatures,
   IFetchWalletConfigResp,
   ITermsConsentPrompt,
   ITermsConsentSource,
@@ -118,6 +115,13 @@ export type IAccountDerivationConfigItem = {
 };
 
 const INSCRIPTION_PROTECTION_SETTING_KEY = 'BTC_INSCRIPTION_PROTECTION_ENABLED';
+const EARN_CLIENT_FEATURES_SETTING_KEY = 'EARN_CLIENT_FEATURES';
+const EARN_CLIENT_FEATURE_KEYS: IEarnClientFeature[] = [
+  'portfolioEarnings',
+  'sponsorEligibility',
+  'apyHistoryRange',
+  'withdrawWaysPreview',
+];
 
 function parseInscriptionProtectionServerEnabled(
   value: string,
@@ -128,6 +132,56 @@ function parseInscriptionProtectionServerEnabled(
   } catch {
     return undefined;
   }
+}
+
+// Strict: only a JSON object whose flag is exactly `true` turns that feature
+// on, since a feature switched on too early calls an endpoint that may not
+// exist yet. Unknown keys are ignored.
+function parseEarnClientFeatures(
+  value: string | undefined,
+): IEarnClientFeatures {
+  const features: IEarnClientFeatures = {
+    portfolioEarnings: false,
+    sponsorEligibility: false,
+    apyHistoryRange: false,
+    withdrawWaysPreview: false,
+  };
+  if (!value) {
+    return features;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch (error) {
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'earn',
+        step: 'parseEarnClientFeatures',
+        reason: 'invalidJson',
+      },
+      error,
+    );
+    return features;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    let valueType: string = typeof parsed;
+    if (parsed === null) {
+      valueType = 'null';
+    } else if (Array.isArray(parsed)) {
+      valueType = 'array';
+    }
+    defaultLogger.staking.page.workflowDiagnostic({
+      flow: 'earn',
+      step: 'parseEarnClientFeatures',
+      reason: `invalidShape:${valueType}`,
+    });
+    return features;
+  }
+  const flags = parsed as Partial<Record<IEarnClientFeature, unknown>>;
+  for (const key of EARN_CLIENT_FEATURE_KEYS) {
+    features[key] = flags[key] === true;
+  }
+  return features;
 }
 
 @backgroundClass()
@@ -147,6 +201,16 @@ class ServiceSetting extends ServiceBase {
     const locale = await this.getCurrentLocale();
     const messages = await getLocaleMessages(locale);
     appLocale.setLocale(locale, messages as any);
+    void this.backgroundApi.serviceLiveActivity
+      .refreshLanguage()
+      .catch((error: unknown) => {
+        defaultLogger.setting.page.consoleError(
+          'Live Activity language refresh failed',
+          {
+            errorType: error instanceof Error ? error.name : 'UnknownError',
+          },
+        );
+      });
   }
 
   @backgroundMethod()
@@ -166,7 +230,6 @@ class ServiceSetting extends ServiceBase {
     }
     await settingsPersistAtom.set((prev) => ({ ...prev, locale }));
     await this.refreshLocaleMessages();
-
     // clear i18nText cache
     await this.backgroundApi.serviceReferralCode.resetPostConfig();
   }
@@ -223,6 +286,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateTransaction: value,
+      isProtectCreateTransactionConfigured: true,
     }));
   }
 
@@ -234,6 +298,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateOrRemoveWallet: value,
+      isProtectCreateOrRemoveWalletConfigured: true,
     }));
   }
 
@@ -242,6 +307,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       isBiologyAuthSwitchOn: value,
+      isBiologyAuthConfigured: true,
     }));
   }
 
@@ -343,9 +409,14 @@ class ServiceSetting extends ServiceBase {
   @toastIfError()
   public async clearCacheOnApp(values: IClearCacheOnAppState) {
     if (values.tokenAndNFT) {
-      // clear token and nft
+      // clear token and nft (runtime caches first so stale snapshots cannot
+      // serve cleared balances before the next home refresh completes)
+      await this.backgroundApi.serviceToken.clearAccountTokensRuntimeCache();
       await this.backgroundApi.simpleDb.localTokens.clearRawData();
+      await this.backgroundApi.simpleDb.aggregateToken.clearRawData();
       await this.backgroundApi.simpleDb.localNFTs.clearRawData();
+      await this.backgroundApi.serviceStaking.resetEarnCache();
+      await this.backgroundApi.simpleDb.earnExtra.clearPageBannerListCache();
     }
     if (values.transactionHistory) {
       // clear transaction history
@@ -365,9 +436,14 @@ class ServiceSetting extends ServiceBase {
     if (values.browserCache) {
       await this.backgroundApi.serviceDiscovery.clearCache();
     }
+    let appUpdateCacheSkipped = false;
     if (values.appUpdateCache) {
-      await this.backgroundApi.serviceAppUpdate.clearCache();
-      await this.backgroundApi.simpleDb.ipTable.clearRawData();
+      const updateResult =
+        await this.backgroundApi.serviceAppUpdate.clearCache();
+      appUpdateCacheSkipped = updateResult?.cleared === false;
+      if (!appUpdateCacheSkipped) {
+        await this.backgroundApi.simpleDb.ipTable.clearRawData();
+      }
     }
     if (values.browserHistory) {
       // clear Browser History, Bookmarks, Pins
@@ -401,6 +477,11 @@ class ServiceSetting extends ServiceBase {
       await this.backgroundApi.simpleDb.serverNetwork.clearRawData();
       await this.backgroundApi.simpleDb.recentNetworks.clearRawData();
     }
+    if (values.tokenAndNFT) {
+      // Reads during cleanup may have repopulated Home with old custom tokens.
+      await this.backgroundApi.serviceToken.clearAccountTokensRuntimeCache();
+      appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
+    }
     if (values.perpsData) {
       // Recovery exit for a perp record IndexedDB can no longer read. Runtime
       // cache first so in-flight fetches cannot write stale data back.
@@ -413,6 +494,7 @@ class ServiceSetting extends ServiceBase {
       await this.backgroundApi.servicePrime.clearOneKeyIdLocalAuthCache();
     }
     defaultLogger.setting.page.clearData({ action: 'Cache' });
+    return { appUpdateCacheSkipped };
   }
 
   @backgroundMethod()
@@ -583,6 +665,10 @@ class ServiceSetting extends ServiceBase {
     return response.data.data.find((item) => item.key === key)?.value;
   }
 
+  public async fetchJPushCountryCodeOverride() {
+    return this.fetchUtilitySettingValue('jpushCountryCodeOverride');
+  }
+
   private _fetchInscriptionProtectionControl = memoizee(
     async () => {
       const value = await this.fetchUtilitySettingValue(
@@ -624,6 +710,33 @@ class ServiceSetting extends ServiceBase {
         'fetchInscriptionProtectionControl error',
         error instanceof Error ? error.message : 'Unknown error',
       );
+    }
+  }
+
+  private _fetchEarnClientFeatures = memoizee(
+    async () =>
+      parseEarnClientFeatures(
+        await this.fetchUtilitySettingValue(EARN_CLIENT_FEATURES_SETTING_KEY),
+      ),
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
+    },
+  );
+
+  // Kept in this runtime's memory only: background services gate requests on
+  // it, and a failed read answers "all off" and is retried on the next call.
+  @backgroundMethod()
+  public async getEarnClientFeatures(): Promise<IEarnClientFeatures> {
+    try {
+      return await this._fetchEarnClientFeatures();
+    } catch (error) {
+      void this._fetchEarnClientFeatures.clear();
+      defaultLogger.setting.page.consoleError(
+        'getEarnClientFeatures error',
+        error instanceof Error ? error.message : 'Unknown error',
+      );
+      return parseEarnClientFeatures(undefined);
     }
   }
 
@@ -1066,6 +1179,23 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableDesktopBluetooth: value,
     }));
+    if (platformEnv.isSupportDesktopBle)
+      await this.getDesktopBluetoothAvailability();
+  }
+
+  @backgroundMethod()
+  public async getDesktopBluetoothAvailability() {
+    const { getDesktopBluetoothAvailability } =
+      await import('./ServiceHardware/adapters/BaseAdapter');
+    const reason = await getDesktopBluetoothAvailability();
+    if (
+      platformEnv.isSupportDesktopBle &&
+      !reason &&
+      !(await desktopBluetoothAtom.get()).isRequestedPermission
+    ) {
+      await desktopBluetoothAtom.set({ isRequestedPermission: true });
+    }
+    return reason;
   }
 
   @backgroundMethod()
@@ -1104,6 +1234,14 @@ class ServiceSetting extends ServiceBase {
   }
 
   @backgroundMethod()
+  public async setSidebarShowLabels(value: boolean) {
+    await settingsPersistAtom.set((prev) => ({
+      ...prev,
+      sidebarShowLabels: value,
+    }));
+  }
+
+  @backgroundMethod()
   public async setEnableAutoDownloadAppUpdate(value: boolean) {
     const wasEnabled =
       (await settingsPersistAtom.get()).enableAutoDownloadAppUpdate !== false;
@@ -1111,19 +1249,62 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableAutoDownloadAppUpdate: value,
     }));
-    if (!value || wasEnabled || !platformEnv.isDesktop) return;
-    const update = await appUpdatePersistAtom.get();
-    if (
-      update.status === EAppUpdateStatus.notify &&
-      isAutoUpdateStrategy(update.updateStrategy) &&
-      getUpdateFileType(update) === EUpdateFileType.appShell &&
-      !update.storeUrl &&
-      (await this.backgroundApi.serviceAppUpdate.canDownloadCurrentTarget())
-    ) {
-      appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
-        decision: 'autoDownloadEnabled',
-      });
-    }
+    if (platformEnv.isWeb) return;
+    const [
+      { reentryFacts, updateIntent },
+      { Machine, Event: PolicyEvent, State: PolicyState, runFromSnapshot },
+    ] = await Promise.all([
+      import('@onekeyhq/shared/src/appUpdate'),
+      import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions'),
+    ]);
+    await Machine.flow(
+      'CheckSetting',
+      {
+        desktop: !!platformEnv.isDesktop,
+        enabled: value,
+        previous: wasEnabled,
+      },
+      {
+        false: () => undefined,
+        true: async () => {
+          const update = await appUpdatePersistAtom.get();
+          await Machine.flow('Reenter', reentryFacts(update, 'AutoEnabled'), {
+            Ineligible: () => undefined,
+            Eligible: async () => {
+              await Machine.flow(
+                'AutoConsent',
+                {
+                  enabled: value,
+                  allowed:
+                    await this.backgroundApi.serviceAppUpdate.canDownloadCurrentTarget(),
+                },
+                {
+                  Ignore: () => undefined,
+                  Start: async () => {
+                    await runFromSnapshot(
+                      PolicyState.OptIn,
+                      PolicyEvent.AutoEnabled,
+                      {
+                        onRequestTransfer: async () => {
+                          appEventBus.emit(
+                            EAppEventBusNames.StartAutoDownloadUpdate,
+                            {
+                              decision: 'autoDownloadEnabled',
+                              intent: updateIntent(update),
+                            },
+                          );
+                          return null;
+                        },
+                      },
+                    );
+                  },
+                },
+              );
+            },
+          });
+        },
+      },
+    );
   }
 
   @backgroundMethod()
@@ -1142,14 +1323,6 @@ class ServiceSetting extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async setEnableSplitView(value: boolean) {
-    await settingsPersistAtom.set((prev) => ({
-      ...prev,
-      enableSplitView: value,
-    }));
-  }
-
-  @backgroundMethod()
   public async getEnableMenuBarTray() {
     const { enableMenuBarTray } = await settingsPersistAtom.get();
     // Fall back to true to match settingsAtomInitialValue for upgrades.
@@ -1162,6 +1335,15 @@ class ServiceSetting extends ServiceBase {
       prev.newBrowserTabPosition === value
         ? prev
         : { ...prev, newBrowserTabPosition: value },
+    );
+  }
+
+  @backgroundMethod()
+  public async setBrowserTabsExpandOnHover(value: boolean) {
+    await settingsPersistAtom.set((prev) =>
+      prev.browserTabsExpandOnHover === value
+        ? prev
+        : { ...prev, browserTabsExpandOnHover: value },
     );
   }
 

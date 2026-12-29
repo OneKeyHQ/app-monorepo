@@ -37,6 +37,7 @@ import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contex
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EChainSelectorPages,
   EModalBulkExportHistoryRoutes,
@@ -354,8 +355,7 @@ function BulkExportHistoryContent({
         selectedNetworkIds,
         networkSubtitleMap,
         topAlert: {
-          icon: 'InfoCircleOutline',
-          description: intl.formatMessage({
+          title: intl.formatMessage({
             id: ETranslations.export_range_multiple_networks__desc,
           }),
         },
@@ -748,6 +748,7 @@ function BulkExportHistoryContent({
             })}
           </SizableText>
           <Stack
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
             opacity={isDateRangeDisabled || isExporting ? 0.5 : 1}
             pointerEvents={isDateRangeDisabled || isExporting ? 'none' : 'auto'}
             gap="$3"

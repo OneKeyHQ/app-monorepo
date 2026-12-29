@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { Dialog, SizableText } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import type { IAppleSignInResult } from '@onekeyhq/kit-bg/src/desktopApis/DesktopApiAppleAuth';
+import { getOneKeyIdAuthConfig } from '@onekeyhq/shared/src/config/oneKeyIdAuth';
 import {
   MAC_DESKTOP_USE_NATIVE_APPLE_SIGNIN,
   OAUTH_CALLBACK_DESKTOP_CHANNEL,
@@ -12,6 +13,7 @@ import {
   OAUTH_FLOW_TIMEOUT_ERROR_MESSAGE,
   OAUTH_FLOW_TIMEOUT_MS,
   OAUTH_WAITING_HINT_DELAY_MS,
+  ONEKEY_ID_AUTH_CONFIG,
 } from '@onekeyhq/shared/src/consts/authConsts';
 import type { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
 import {
@@ -42,6 +44,7 @@ function OAuthWaitingHint({
     const timer = setTimeout(
       () => setVisible(true),
       OAUTH_WAITING_HINT_DELAY_MS,
+      ONEKEY_ID_AUTH_CONFIG,
     );
     return () => clearTimeout(timer);
   }, []);
@@ -101,8 +104,11 @@ export class OAuthPopup extends OAuthPopupBase {
 
     let port = 0;
     try {
+      const authConfig = await getOneKeyIdAuthConfig();
       const serverResult =
-        await globalThis.desktopApiProxy.oauthLocalServer.startServer();
+        await globalThis.desktopApiProxy.oauthLocalServer.startServer(
+          authConfig === ONEKEY_ID_AUTH_CONFIG.test,
+        );
       port = serverResult.port;
     } catch (error) {
       defaultLogger.prime.subscription.onekeyIdLoginFailedReason({

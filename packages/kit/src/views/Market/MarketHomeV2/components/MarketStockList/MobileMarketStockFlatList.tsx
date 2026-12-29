@@ -11,7 +11,10 @@ import {
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import {
+  EEnterWay,
+  EMarketEntryCategory,
+} from '@onekeyhq/shared/src/logger/scopes/dex';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { MarketTestIDs } from '../../../testIDs';
@@ -26,16 +29,17 @@ const EMPTY_DATA: IMarketStockPublicItem[] = [];
 
 type IMobileMarketStockFlatListProps = {
   selectedCategoryId: string;
-  shouldSuppressItemPress?: () => boolean;
+  isTabActive?: boolean;
 };
 
 function MobileMarketStockFlatListImpl({
   selectedCategoryId,
-  shouldSuppressItemPress,
+  isTabActive,
 }: IMobileMarketStockFlatListProps) {
   const intl = useIntl();
   const toMarketStockDetailPage = useToMarketStockDetailPage({
     from: EEnterWay.MarketList,
+    entryCategory: EMarketEntryCategory.Stocks,
   });
   const {
     items,
@@ -51,15 +55,14 @@ function MobileMarketStockFlatListImpl({
     refresh,
   } = useMarketStockList({
     category: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
+    isTabActive,
   });
 
   const handleItemPress = useCallback(
     (item: IMarketStockPublicItem) => {
-      if (!shouldSuppressItemPress?.()) {
-        void toMarketStockDetailPage(item);
-      }
+      void toMarketStockDetailPage(item);
     },
-    [shouldSuppressItemPress, toMarketStockDetailPage],
+    [toMarketStockDetailPage],
   );
 
   const handleEndReached = useCallback(() => {

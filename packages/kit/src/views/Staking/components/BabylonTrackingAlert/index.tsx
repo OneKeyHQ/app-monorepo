@@ -1,12 +1,12 @@
 import { uniq } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 
 type IBabylonTrackingBaseProps = {
   networkId: string;
@@ -79,7 +79,7 @@ const BabylonTracking = ({
     { pollingInterval: 30 * 1000 },
   );
   return (
-    <Alert
+    <Notice
       type="info"
       title={intl.formatMessage({
         id: ETranslations.earn_pending_transactions_data_out_of_sync,
@@ -90,7 +90,7 @@ const BabylonTracking = ({
 
 export const BabylonTrackingAlert = (props: IBabylonTrackingBaseProps) => {
   const { provider } = props;
-  if (provider.toLowerCase() !== EEarnProviderEnum.Babylon.toLowerCase()) {
+  if (getEarnProtocol(provider).getOrderTrackingPolicy() !== 'babylon') {
     return null;
   }
   return <BabylonTracking {...props} />;

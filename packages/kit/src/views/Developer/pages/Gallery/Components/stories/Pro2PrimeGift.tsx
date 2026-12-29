@@ -12,7 +12,6 @@ import { IntlProvider } from 'react-intl';
 
 import type { IDialogInstance, IKeyOfIcons } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Dialog,
@@ -21,6 +20,7 @@ import {
   Image,
   Input,
   LottieView,
+  Notice,
   ScrollView,
   SizableText,
   Stack,
@@ -34,7 +34,10 @@ import { ListItemGroup } from '@onekeyhq/kit/src/views/DeviceManagement/pages/Li
 import { SetupCard } from '@onekeyhq/kit/src/views/Onboardingv2/components/SetupCard';
 import { PrimeBenefitsItem } from '@onekeyhq/kit/src/views/Prime/pages/PrimeDashboard/PrimeBenefitsList';
 import { PRIME_FEATURE_INTROS } from '@onekeyhq/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureIntroUtils';
-import { ETranslationsMock } from '@onekeyhq/shared/src/locale';
+import {
+  type ETranslations,
+  ETranslationsMock,
+} from '@onekeyhq/shared/src/locale';
 import zhCNMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 
@@ -87,7 +90,7 @@ const DEMO_MESSAGES = {
   ...(Object.fromEntries(
     Object.values(ETranslationsMock).map((key) => [key, key]),
   ) as Record<ETranslationsMock, string>),
-};
+} as Record<ETranslations | ETranslationsMock, string>;
 
 function getPublishedPrimeFeatures() {
   return PRIME_FEATURE_INTROS.filter((feature) => !feature.isComingSoon);
@@ -984,7 +987,7 @@ function Pro2PrimeGiftDemo() {
                   </YStack>
                 </SetupCard>
                 {state.claimError ? (
-                  <Alert
+                  <Notice
                     type="critical"
                     title={state.claimError}
                     description="本次未消耗领取资格，可重试。"

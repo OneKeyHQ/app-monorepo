@@ -66,9 +66,10 @@ function useRiskDetection({
   isWalletConnectRequest?: boolean;
 }) {
   const { result: backendSecurityResult } = usePromiseResult(
-    async () => ({
-      origin,
-      info: origin
+    async () => {
+      // A check that timed out or failed reads as Unknown, and says it didn't finish.
+      let isFailed = false;
+      const info = origin
         ? await makeTimeoutPromise({
             asyncFunc: async () =>
               backgroundApiProxy.serviceDiscovery.checkUrlSecurity({
@@ -79,15 +80,22 @@ function useRiskDetection({
             timeoutRejectError: new OneKeyLocalError(
               'Site security check timed out',
             ),
-          })(undefined).catch(() =>
-            overrideSecurityLevel(
+          })(undefined).catch(() => {
+            isFailed = true;
+            return overrideSecurityLevel(
               undefined,
               EHostSecurityLevel.Unknown,
               origin,
-            ),
-          )
-        : ({} as IHostSecurity),
-    }),
+            );
+          })
+        : ({} as IHostSecurity);
+      // A reply without data reads as Unknown below, as it did before.
+      return {
+        origin,
+        info,
+        isFailed: isFailed || Boolean(info?.isCheckFailed),
+      };
+    },
     [origin],
     { undefinedResultIfReRun: true },
   );
@@ -275,6 +283,16 @@ function useRiskDetection({
     urlSecurityInfo,
     riskLevel,
     isRiskSignMethod,
+    // The site check didn't finish (timed out or failed).
+    isRiskCheckFailed: Boolean(
+      isBackendSecurityResultCurrent && backendSecurityResult.isFailed,
+    ),
+    // The server's sentence about the site, while the level is the one it was said for: WalletConnect's identity check
+    // can overrule the level, and the sentence would then be about another one.
+    riskDetail:
+      urlSecurityInfo && urlSecurityInfo.level === backendSecurityInfo?.level
+        ? urlSecurityInfo.detail?.content
+        : undefined,
   };
 }
 

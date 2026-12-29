@@ -1,6 +1,5 @@
 import BigNumber from 'bignumber.js';
 
-import type { IAddressQueryResult } from '@onekeyhq/kit/src/components/AddressInput';
 import {
   backgroundClass,
   backgroundMethod,
@@ -9,9 +8,14 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { ONEKEY_REQUEST_TOKEN_HEADER } from '@onekeyhq/shared/src/request/requestAuthTokenErrorStash';
 import { parseRPCResponse } from '@onekeyhq/shared/src/request/utils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { mergeCexSupportedInfo } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { parseTronAccountResources } from '@onekeyhq/shared/src/utils/tronResourceUtils';
@@ -19,6 +23,7 @@ import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { ERequestWalletTypeEnum } from '@onekeyhq/shared/types/account';
 import type {
   IAddressBadge,
+  IAddressQueryResult,
   ICexSupportedInfo,
   IFetchAccountDetailsParams,
   IFetchAccountDetailsResp,
@@ -38,12 +43,14 @@ import type {
   IProxyResponse,
   IRpcProxyResponse,
 } from '@onekeyhq/shared/types/proxy';
+import type { ITronIssuanceOwner } from '@onekeyhq/shared/types/subsidy';
 import type {
   ITronAccountResources,
   ITronAccountResourcesRaw,
 } from '@onekeyhq/shared/types/tron';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { RECENT_RECIPIENTS_BUCKET_CAP } from '../dbs/simple/entity/SimpleDbEntityRecentRecipients';
 import simpleDb from '../dbs/simple/simpleDb';
 import {
   activeAccountValueAtom,
@@ -549,6 +556,7 @@ class ServiceAccountProfile extends ServiceBase {
     enableAddressBook,
     enableWalletName,
     enableAddressInteractionStatus,
+    recipientOnlyBadges,
     enableAddressContract,
     enableVerifySendFundToSelf,
     enableAllowListValidation,
@@ -566,6 +574,15 @@ class ServiceAccountProfile extends ServiceBase {
     const result: IAddressQueryResult = {
       input: rawAddress,
     };
+
+    // Stop unsupported Lightning inputs before server validation or name resolution.
+    if (
+      !skipValidateAddress &&
+      networkUtils.isLightningNetworkByNetworkId(networkId) &&
+      !getLightningInvoiceNetwork(normalizeLightningInput(address))
+    ) {
+      return { ...result, validStatus: 'invalid' };
+    }
 
     // Start the combined local/server check before address normalization so a local WASM load cannot delay the server round trip.
     const validation =
@@ -598,11 +615,13 @@ class ServiceAccountProfile extends ServiceBase {
       return result;
     }
 
-    const shouldCheckBadges = Boolean(
-      enableAddressContract || (enableAddressInteractionStatus && accountId),
-    );
+    // Private transfers may check receiver risks without linking the sender or its xpubs.
+    const badgeAccountId = recipientOnlyBadges ? undefined : accountId;
     const checkInteractionStatus = Boolean(
-      enableAddressInteractionStatus && accountId,
+      enableAddressInteractionStatus && badgeAccountId,
+    );
+    const shouldCheckBadges = Boolean(
+      enableAddressContract || checkInteractionStatus,
     );
 
     // Server validation and /badges are independent round trips (~0.5 s each).
@@ -617,7 +636,7 @@ class ServiceAccountProfile extends ServiceBase {
     if (isLocalValid && shouldCheckBadges) {
       const promise = this.fetchBadgesDeduped({
         networkId,
-        accountId,
+        accountId: badgeAccountId,
         toAddress: address,
         checkInteractionStatus,
         tokenAddress,
@@ -662,6 +681,7 @@ class ServiceAccountProfile extends ServiceBase {
               ? networkId
               : undefined,
             address: resolveAddress,
+            strictAddressMatch: true,
           })) ??
           (await this.findAddressBookItemBySameRecipient({
             networkId,
@@ -675,6 +695,7 @@ class ServiceAccountProfile extends ServiceBase {
           result.addressBookName = `${appLocale.intl.formatMessage({
             id: ETranslations.address_book_title,
           })} / ${addressBookItem?.name}`;
+          result.addressBookItemName = addressBookItem.name;
         }
       } catch (e) {
         console.error(e);
@@ -785,11 +806,11 @@ class ServiceAccountProfile extends ServiceBase {
     }
     if (resolveAddress && shouldCheckBadges) {
       let senderAddress: string | undefined;
-      if (accountId) {
+      if (badgeAccountId) {
         try {
           const acc = await this.backgroundApi.serviceAccount.getAccount({
             networkId,
-            accountId,
+            accountId: badgeAccountId,
           });
           senderAddress = acc.address;
         } catch {
@@ -798,7 +819,7 @@ class ServiceAccountProfile extends ServiceBase {
       }
       await this.checkAccountBadges({
         networkId,
-        accountId,
+        accountId: badgeAccountId,
         toAddress: resolveAddress,
         fromAddress: senderAddress,
         checkAddressContract: enableAddressContract,
@@ -817,7 +838,7 @@ class ServiceAccountProfile extends ServiceBase {
       // so that cross-chain transfers are recognized as "previously transferred"
       // Skip if badges API already confirmed interaction
       if (
-        enableAddressInteractionStatus &&
+        checkInteractionStatus &&
         accountId &&
         networkUtils.isEvmNetwork({ networkId }) &&
         result.addressInteractionStatus !== EAddressInteractionStatus.INTERACTED
@@ -886,6 +907,31 @@ class ServiceAccountProfile extends ServiceBase {
               EAddressInteractionStatus.INTERACTED;
             // Only override interaction status, never filter out warning/critical
             // badges — those may indicate phishing/sanctioned addresses
+          }
+        } catch {
+          // Keep original badges API result on failure
+        }
+      }
+
+      // Chains the server does not index answer UNKNOWN for every address, so
+      // ask the recipients saved on this device after each send. Transfer
+      // history is not used: it also holds rows the user did not send, such as
+      // address-poisoning ones. Lightning has no address book, and older
+      // versions stored its single-use invoices.
+      if (
+        accountId &&
+        !networkUtils.isEvmNetwork({ networkId }) &&
+        !networkUtils.isLightningNetworkByNetworkId(networkId) &&
+        result.addressInteractionStatus === EAddressInteractionStatus.UNKNOWN
+      ) {
+        try {
+          const recipients =
+            await this.backgroundApi.serviceSignatureConfirm.getRecentRecipients(
+              { accountId, networkId, limit: RECENT_RECIPIENTS_BUCKET_CAP },
+            );
+          if (recipients.some((r) => r.address === resolveAddress)) {
+            result.addressInteractionStatus =
+              EAddressInteractionStatus.INTERACTED;
           }
         } catch {
           // Keep original badges API result on failure
@@ -1015,24 +1061,70 @@ class ServiceAccountProfile extends ServiceBase {
     return data.map((item) => item.data);
   }
 
+  // The OneKey ID header of one TRON resource proxy request. TRON energy
+  // issuance is bound to the signed-in OneKey ID: the Wallet BFF resolves the
+  // member from the login token.
+  //
+  // An energy issuance (automatic claim, manual claim or redemption) names
+  // the member it was started for in `issuedTo`, and is sent only with that
+  // member's session, pinned by ServicePrime. A session that is gone, belongs
+  // to another member or has a token that cannot be read fails the request
+  // before anything is sent, so an issuance is never accepted anonymously or
+  // for someone else while the UI reports it to the member who asked. The
+  // response is not checked against the session again: the server has bound
+  // the issuance to the token it was sent with, and failing a delivered claim
+  // would invite a second attempt.
+  //
+  // Inventory and activation reads and rental orders have no member to answer to.
+  // Its header is read per request, so a signed-out user sends none and stays
+  // anonymous.
+  private async getTrxResAuthHeaders(
+    issuedTo: ITronIssuanceOwner | undefined,
+  ): Promise<Record<string, string>> {
+    if (!issuedTo) {
+      return this.getOneKeyIdAuthHeaders();
+    }
+    const { requestConfig } =
+      await this.backgroundApi.servicePrime.captureOneKeyIdAuthRequestConfig({
+        expectedOneKeyUserId: issuedTo.onekeyUserId ?? '',
+        createStateChangedError: () =>
+          new OneKeyLocalError({
+            key: ETranslations.id_login_expired_description,
+          }),
+      });
+    return requestConfig.headers;
+  }
+
   @backgroundMethod()
   @toastIfError()
   async sendProxyRequestWithTrxRes<T>({
     networkId,
     body,
     returnRawData,
+    issuedTo,
   }: {
     networkId: string;
     body: IProxyRequestParam;
     returnRawData?: boolean;
+    issuedTo?: ITronIssuanceOwner;
   }): Promise<T> {
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
     const request: {
       networkId: string;
     } & IProxyRequestParam = { networkId, ...body };
+    // Only this request is authenticated, never the shared client.
+    //
+    // A transport failure (a timeout, for one) rejects with an AxiosError that
+    // carries this request's config. `redact` keeps the token out of every
+    // serialized copy of that error, so a caller that logs it cannot leak the
+    // session.
     const resp = await client.post<IProxyResponse<T> | IRpcProxyResponse<T>>(
       '/wallet/v1/proxy/trxres',
       request,
+      {
+        headers: await this.getTrxResAuthHeaders(issuedTo),
+        redact: [ONEKEY_REQUEST_TOKEN_HEADER],
+      },
     );
 
     if (returnRawData) {

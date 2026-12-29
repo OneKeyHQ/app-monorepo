@@ -10,9 +10,9 @@ import {
   shareImageOnDesktop,
 } from '@onekeyhq/kit/src/utils/shareUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import Sharing from '@onekeyhq/shared/src/modules3rdParty/expo-sharing';
 import PhotoLibrary from '@onekeyhq/shared/src/modules3rdParty/photo-library';
 import RNFS from '@onekeyhq/shared/src/modules3rdParty/react-native-fs';
+import Sharing from '@onekeyhq/shared/src/modules3rdParty/sharing';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export type ISaveImageResult = {

@@ -14,11 +14,11 @@ import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSett
 
 import type { IIndicatorSettingsIntl } from './indicatorSettingsLocalization';
 import type { ITradingViewNativeStorageNamespace } from './types';
-import type { ITradingViewNativeAnyIndicator } from './utils/chartIndicators';
 import type { ITradingViewSettingsDialogRef } from '../TradingViewChartControls/chartSettings/TradingViewSettingsDialog';
 
 export function showTradingViewNativeIndicatorSettingsDialog({
   displayMode = 'full',
+  hostDocument,
   initialIndicatorId,
   intl,
   onConfirm,
@@ -26,7 +26,13 @@ export function showTradingViewNativeIndicatorSettingsDialog({
   value,
 }: {
   displayMode?: 'focused' | 'full';
-  initialIndicatorId?: ITradingViewNativeAnyIndicator;
+  /** The chart's document when that is not the app's own. */
+  hostDocument?: Document;
+  /**
+   * The entry the dialog opens on: an indicator, or the instance id of a pane
+   * added to a sub-indicator.
+   */
+  initialIndicatorId?: string;
   intl: IIndicatorSettingsIntl;
   onConfirm: (
     value: ITradingViewNativeIndicatorSettings,
@@ -60,6 +66,8 @@ export function showTradingViewNativeIndicatorSettingsDialog({
         return localizeTradingViewNativeIndicatorSettingsValue(defaults, intl);
       }}
       maxActiveSubIndicatorCount={null}
+      // The mobile sheet edits one indicator and has no list to add to.
+      enableIndicatorInstances={!isFocused}
       onClose={() => {
         void closeDialog();
       }}
@@ -74,6 +82,7 @@ export function showTradingViewNativeIndicatorSettingsDialog({
   const dialogInstance = Dialog.show(
     isFocused
       ? {
+          hostDocument,
           title: value.indicators.find(
             (indicator) => indicator.id === initialIndicatorId,
           )?.title,
@@ -93,7 +102,7 @@ export function showTradingViewNativeIndicatorSettingsDialog({
           },
           renderContent: renderContent(),
         }
-      : { dialogContainer: ({ ref }) => renderContent(ref) },
+      : { hostDocument, dialogContainer: ({ ref }) => renderContent(ref) },
   );
   dialogInstanceRef.current = dialogInstance;
 

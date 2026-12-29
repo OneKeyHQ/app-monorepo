@@ -210,6 +210,9 @@ export type ISearchTokensParams = {
   networkId: string;
   contractList?: string[];
   keywords?: string;
+  // The search text as the user typed it, when a network name was stripped
+  // from it to make `keywords`. Checked for wallet credentials, never sent.
+  typedKeywords?: string;
 };
 
 export type ISearchTokenItem = {

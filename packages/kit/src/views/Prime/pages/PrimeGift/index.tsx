@@ -36,6 +36,7 @@ import {
 import { getPrimeGiftDurationText } from '../../hooks/primeGiftDuration';
 import { resolvePrimeGiftPrimaryAction } from '../../hooks/primeGiftPrimaryAction';
 import { usePrimeGiftClaim } from '../../hooks/usePrimeGiftClaim';
+import { usePrimeGiftClaimSource } from '../../hooks/usePrimeGiftClaimSource';
 import { usePrimeGiftReasonMessage } from '../../hooks/usePrimeGiftMessages';
 
 function PrimeGiftPageHeader({
@@ -93,7 +94,10 @@ function Success({
   });
   const [{ lastSettingsUpdateTime }] = useNotificationsAtom();
   const { result: isNotificationEnabled } = usePromiseResult(
-    async () => isEnabled && isNotificationFullyEnabled(),
+    async () =>
+      isEnabled &&
+      // KYT risk alerts are part of wallet activity.
+      isNotificationFullyEnabled({ category: 'accountActivityPushEnabled' }),
     // Settings changes invalidate the permission read even while this page stays open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [isEnabled, lastSettingsUpdateTime],
@@ -156,7 +160,9 @@ export default function PrimeGiftPage() {
     id: ETranslations.prime_gift_eligibility_pending__desc,
   });
   if (isAlreadyRedeemed) {
-    eligibilityStatus = intl.formatMessage({ id: ETranslations.earn_claimed });
+    eligibilityStatus = intl.formatMessage({
+      id: ETranslations.prime_gift_already_claimed__msg,
+    });
   } else if (verification) {
     eligibilityStatus = intl.formatMessage({
       id: isEligible
@@ -164,6 +170,11 @@ export default function PrimeGiftPage() {
         : ETranslations.prime_gift_no_code__desc,
     });
   }
+  const claimSource = usePrimeGiftClaimSource({
+    source: params.source,
+    onekeyUserId: claim.isLoggedIn ? claim.onekeyUserId : undefined,
+    isClaimable: Boolean(claim.deviceVerified && isEligible && claim.code),
+  });
   const giftDuration = getPrimeGiftDurationText(claim.eligibility ?? {}, intl);
   const successFromOnboarding = params.source === 'onboarding';
   const successConfirmLabel = intl.formatMessage({
@@ -183,6 +194,10 @@ export default function PrimeGiftPage() {
     hasError: Boolean(claim.error),
     giftDuration,
   });
+  const isAnswerRequired =
+    primary.action === 'claim' &&
+    claimSource.isQuestionVisible &&
+    !claimSource.isAnswered;
   const primaryLabel = intl.formatMessage(
     { id: primary.labelId },
     primary.labelValues,
@@ -243,14 +258,36 @@ export default function PrimeGiftPage() {
               trackCode('copy');
             }}
             isPendingPaymentConfirm={claim.isPendingPaymentConfirm}
-            error={reasonMessage(claim.error)}
+            // The verify step already states the device has claimed.
+            error={isAlreadyRedeemed ? undefined : reasonMessage(claim.error)}
             onLogout={handleLogout}
+            claimSource={{
+              options: claimSource.options,
+              selected: claimSource.selectedChannel,
+              isQuestionVisible: claimSource.isQuestionVisible,
+              hasStoredAnswer: claimSource.hasStoredAnswer,
+              onSelect: claimSource.select,
+            }}
+            // Claim stays disabled until an answer is picked; the hint says why.
+            isPrimaryDisabled={isAnswerRequired}
+            hint={
+              isAnswerRequired
+                ? intl.formatMessage({
+                    id: ETranslations.prime_gift_claim_source_required__msg,
+                  })
+                : undefined
+            }
             primaryLabel={primaryLabel}
             isProcessing={claim.isSubmitting || claim.isQuerying}
             onSubmit={() => {
               if (primary.action === 'login') void claim.login();
-              else if (primary.action === 'claim') void claim.claim();
-              else if (primary.action === 'close') closePage();
+              else if (primary.action === 'claim') {
+                const answer = claimSource.submit();
+                if (!answer.ok) return;
+                void claim.claim({
+                  discoveryChannel: answer.discoveryChannel,
+                });
+              } else if (primary.action === 'close') closePage();
               else void claim.submit();
             }}
           />

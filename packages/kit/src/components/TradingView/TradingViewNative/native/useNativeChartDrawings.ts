@@ -24,7 +24,11 @@ import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 
 import type { ITradingViewNativeChartRuntime } from './chartRuntime';
 import type { IDrawingHistoryLoader } from '../drawings/drawingHistory';
-import type { IDrawingProjection, IDrawingTool } from '../drawings/model';
+import type {
+  IDrawingColorRestorer,
+  IDrawingProjection,
+  IDrawingTool,
+} from '../drawings/model';
 import type { IDrawingRenderState } from '../drawings/useChartDrawings';
 import type { ITradingViewNativeIndicatorSeries } from '../utils/chartIndicators';
 import type { ITradingViewNativeChartLayout } from '../utils/chartLayout';
@@ -51,6 +55,7 @@ export function useNativeChartDrawings({
   subIndicatorPanes,
   storageKey,
   loadHistory,
+  restoreColor,
   candleIntervalSeconds,
   chartRuntime,
   decayOffset,
@@ -62,6 +67,7 @@ export function useNativeChartDrawings({
   subIndicatorPanes: readonly ITradingViewNativeSubIndicatorRenderPane[];
   storageKey?: string;
   loadHistory?: IDrawingHistoryLoader;
+  restoreColor?: IDrawingColorRestorer;
   candleIntervalSeconds: number;
   chartRuntime: SharedValue<ITradingViewNativeChartRuntime>;
   decayOffset: SharedValue<number>;
@@ -76,6 +82,7 @@ export function useNativeChartDrawings({
     redrawRef,
     storageKey,
     loadHistory,
+    restoreColor,
     historyContext: { points, interval: candleIntervalSeconds },
   });
   const controllerRef = useRef(controller);

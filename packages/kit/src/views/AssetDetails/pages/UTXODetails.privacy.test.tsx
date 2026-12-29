@@ -89,6 +89,17 @@ jest.mock('@onekeyhq/components', () => {
     YStack: container,
   };
 });
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
+  // These cases cover the page from before the redesign, which only the dev
+  // setting brings back.
+  useDevSettingsPersistAtom: () => [
+    { enabled: true, settings: { legacyConfirmLayout: true } },
+  ],
+}));
 jest.mock('@onekeyhq/kit/src/components/ZcashMemo', () => ({
   ZcashMemo: () => null,
 }));

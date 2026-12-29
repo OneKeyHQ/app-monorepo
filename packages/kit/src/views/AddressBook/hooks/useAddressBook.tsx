@@ -13,7 +13,15 @@ import { noopObject } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import type { IAddressItem } from '../type';
 
-export const useAddressBookItems = (networkId?: string, exact?: boolean) => {
+export const useAddressBookItems = ({
+  networkId,
+  exact,
+  includeRetiredNetworks,
+}: {
+  networkId?: string;
+  exact?: boolean;
+  includeRetiredNetworks?: boolean;
+} = {}) => {
   const [{ updateTimestamp }] = useAddressBookPersistAtom();
   return usePromiseResult(
     async () => {
@@ -28,9 +36,10 @@ export const useAddressBookItems = (networkId?: string, exact?: boolean) => {
       return backgroundApiProxy.serviceAddressBook.getNetworkItems({
         networkId,
         exact,
+        includeRetiredNetworks,
       });
     },
-    [updateTimestamp, networkId, exact],
+    [updateTimestamp, networkId, exact, includeRetiredNetworks],
     { watchLoading: true },
   );
 };

@@ -16,6 +16,10 @@ import {
 } from '@onekeyhq/components';
 import { ZcashMemo } from '@onekeyhq/kit/src/components/ZcashMemo';
 import type { IDBUtxoAccount } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import {
+  getDevSettingsNewConfirmLayout,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   EModalAssetDetailRoutes,
@@ -38,6 +42,7 @@ import {
   resolvePrivacyChainEndpointDisplay,
   toPrivacyChainLocalWalletDisplay,
 } from '../../../utils/privacyChainEndpointLabel';
+import { SignatureConfirmAddressValue } from '../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmAddressZoom';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -78,6 +83,8 @@ function UTXODetails() {
       >
     >();
   const intl = useIntl();
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewLayout = getDevSettingsNewConfirmLayout(devSettings);
 
   const { inputs, outputs, networkId, accountId, txId, privacyChainPoolId } =
     route.params;
@@ -165,7 +172,7 @@ function UTXODetails() {
         });
         content = display.address ?? display.poolLabel;
       }
-      return (
+      const text = (
         <SizableText
           size="$bodyMd"
           $gtMd={{
@@ -175,8 +182,28 @@ function UTXODetails() {
           {content}
         </SizableText>
       );
+      // A pool's name stands in for an address it does not show; there is nothing to copy then.
+      if (!isNewLayout || !utxo.address || content !== utxo.address) {
+        return text;
+      }
+      // With the new layout on, a tap on an address opens it large to copy, as the history detail's rows do (5b).
+      return (
+        <SignatureConfirmAddressValue
+          label={intl.formatMessage({ id: ETranslations.global_address })}
+          address={utxo.address}
+          align="left"
+        >
+          {text}
+        </SignatureConfirmAddressValue>
+      );
     },
-    [intl, isLocalWalletHistory, localWalletDisplay, showUtxoEndpoint],
+    [
+      intl,
+      isLocalWalletHistory,
+      isNewLayout,
+      localWalletDisplay,
+      showUtxoEndpoint,
+    ],
   );
 
   const { result, isLoading } = usePromiseResult(
@@ -256,7 +283,8 @@ function UTXODetails() {
       }
 
       const utxoAccount = account as IDBUtxoAccount | undefined;
-      const xpubSegwit = utxoAccount?.xpubSegwit ?? utxoAccount?.xpub;
+      // `||`, not `??`: Realm reads a missing xpubSegwit back as ''.
+      const xpubSegwit = utxoAccount?.xpubSegwit || utxoAccount?.xpub;
 
       if (!xpubSegwit) {
         return new Set<string>();

@@ -79,4 +79,17 @@ describe('ServiceNetwork.getAllNetworks with server-delisted presets', () => {
     expect(ids).not.toContain('evm--999999');
     expect(ids).toEqual(expect.arrayContaining(['xmr--0', robinhood.id]));
   });
+
+  it('keeps Manta Atlantic unavailable even if cached server data still lists it', async () => {
+    const service = buildService({
+      serverNetworks: [
+        { ...robinhood, id: 'dot--manta', impl: 'dot', code: 'manta' },
+      ],
+    });
+
+    expect(await listNetworkIds(service)).not.toContain('dot--manta');
+    await expect(
+      service.getNetworkSafe({ networkId: 'dot--manta' }),
+    ).resolves.toBeUndefined();
+  });
 });

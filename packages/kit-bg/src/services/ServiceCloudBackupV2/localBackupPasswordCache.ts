@@ -4,6 +4,7 @@ import {
   ESecretEncryptPayloadFormat,
   decryptAsyncWithMetadata,
 } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { ECloudBackupProviderType } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -153,6 +154,7 @@ export class LocalBackupPasswordCache {
           allowRawPassword: true,
           aad: cacheKey,
           dataType: DATA_TYPE,
+          ...getPbkdf2KdfParamsForNonDbTx(),
           enablePbkdf2Cache: false,
         });
         if (result.format !== ESecretEncryptPayloadFormat.v2) return undefined;
@@ -219,6 +221,7 @@ export class LocalBackupPasswordCache {
           format: 'v2',
           aad: cacheKey,
           dataType: DATA_TYPE,
+          ...getPbkdf2KdfParamsForNonDbTx(),
           enablePbkdf2Cache: false,
         });
         // Journal the reference before creating the key, so interrupted writes

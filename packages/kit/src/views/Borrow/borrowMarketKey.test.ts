@@ -1,6 +1,24 @@
 import { buildBorrowMarketKey } from './borrowMarketKey';
 
 describe('buildBorrowMarketKey', () => {
+  it('preserves the existing serialized keys and empty fallback', () => {
+    expect(buildBorrowMarketKey()).toBe('::');
+    expect(
+      buildBorrowMarketKey({
+        provider: 'AAVE',
+        networkId: 'evm--1',
+        marketAddress: '0xAbC',
+      }),
+    ).toBe('aave:evm--1:0xabc');
+    expect(
+      buildBorrowMarketKey({
+        provider: 'KAMINO',
+        networkId: 'sol--101',
+        marketAddress: 'AbC',
+      }),
+    ).toBe('kamino:sol--101:AbC');
+  });
+
   it('collapses EVM checksum casing variants', () => {
     const lowerCaseKey = buildBorrowMarketKey({
       provider: 'aave',

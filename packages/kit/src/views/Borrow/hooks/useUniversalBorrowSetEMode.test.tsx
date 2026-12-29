@@ -63,6 +63,9 @@ jest.mock('@onekeyhq/kit/src/components/DeFi/DeFiActionTxConfirmResult', () => {
 import { act, renderHook } from '@testing-library/react-native';
 
 import { Toast } from '@onekeyhq/components';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import {
   EEarnLabels,
@@ -87,6 +90,10 @@ const backgroundMock = (globalThis as Record<string, unknown>)
 const confirmDialogMock = (globalThis as Record<string, unknown>)
   .__setEModeConfirmDialogMock as jest.Mock;
 const toastErrorMock = jest.mocked(Toast.error);
+// A OneKey error's failure toast goes through the global error toast
+const showToastOfErrorMock = jest
+  .spyOn(errorToastUtils, 'showToastOfError')
+  .mockImplementation(jest.fn());
 
 function createSwitchCheck(
   canSwitch: boolean,
@@ -116,6 +123,7 @@ describe('useUniversalBorrowSetEMode', () => {
   beforeEach(() => {
     signatureConfirmMock.navigationToTxConfirm.mockReset();
     toastErrorMock.mockReset();
+    showToastOfErrorMock.mockClear();
     backgroundMock.serviceStaking.addEarnOrder.mockReset();
     backgroundMock.serviceStaking.borrowSwitchCheckEMode.mockReset();
     backgroundMock.serviceStaking.borrowBuildSetEModeTransaction.mockReset();
@@ -364,9 +372,14 @@ describe('useUniversalBorrowSetEMode', () => {
     ).not.toHaveBeenCalled();
   });
 
+  // The check owns its failure: a server error shows once, through the
+  // global error toast, which marks it so the proxy's own toast skips it
   it('does not duplicate a check error already owned by auto-toast', async () => {
+    // A server error keeps its class name and request id across the bridge
     const error = Object.assign(new Error('Server check failed'), {
       autoToast: true,
+      className: EOneKeyErrorClassNames.OneKeyServerApiError,
+      requestId: 'request-1',
     });
     backgroundMock.serviceStaking.borrowSwitchCheckEMode.mockRejectedValueOnce(
       error,
@@ -388,12 +401,16 @@ describe('useUniversalBorrowSetEMode', () => {
       ).rejects.toBe(error);
     });
 
+    expect(showToastOfErrorMock).toHaveBeenCalledTimes(1);
+    expect(showToastOfErrorMock).toHaveBeenCalledWith(error);
     expect(toastErrorMock).not.toHaveBeenCalled();
     expect(
       backgroundMock.serviceStaking.borrowBuildSetEModeTransaction,
     ).not.toHaveBeenCalled();
   });
 
+  // A library error's raw message means nothing to the user: it shows as
+  // Failed (ERROR-TOAST-BORROW-HOOKS)
   it('surfaces a request rejection once when no auto-toast owns it', async () => {
     const error = new Error('Network check failed');
     backgroundMock.serviceStaking.borrowSwitchCheckEMode.mockRejectedValueOnce(
@@ -418,8 +435,9 @@ describe('useUniversalBorrowSetEMode', () => {
 
     expect(toastErrorMock).toHaveBeenCalledTimes(1);
     expect(toastErrorMock).toHaveBeenCalledWith({
-      title: 'Network check failed',
+      title: ETranslations.global_failed,
     });
+    expect(showToastOfErrorMock).not.toHaveBeenCalled();
     expect(
       backgroundMock.serviceStaking.borrowBuildSetEModeTransaction,
     ).not.toHaveBeenCalled();

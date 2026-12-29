@@ -33,6 +33,10 @@ export const SES_LIBRARY_TASKS = [
           config,
         }),
       });
+      // Isolate the library probe from app-level interceptors that depend on
+      // Jotai persist atoms not initialized in offscreen contexts.
+      client.interceptors.request.clear();
+      client.interceptors.response.clear();
       const response = await client.get<{ value: number }>(
         'https://example.invalid/ses-public-fixture',
       );

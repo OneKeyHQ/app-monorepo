@@ -35,6 +35,7 @@ import { InviteTabContent } from '@onekeyhq/kit/src/views/ReferFriends/pages/Inv
 import { useInviteValueSummary } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/InviteValueLine';
 import { LogoutButton } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/LogoutButton';
 import { ReferralJobTabs } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ReferralJobTabs';
+import { ReferralTabCrossLinkFooter } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ReferralTabCrossLink';
 import { RulesButton } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/RulesButton';
 import { ScrollEdgeFade } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ScrollEdgeFade';
 import type { IScrollEdgeFadeControl } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ScrollEdgeFade';
@@ -48,6 +49,7 @@ import {
   type IReferralPageTab,
   IS_BENEFITS_TAB_ENABLED,
 } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/referralPageTab';
+import { useReferralTabCopy } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/referralTabCopy';
 import { useReferralPageTab } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/useReferralPageTab';
 import { useReferralTabSwitch } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/useReferralTabSwitch';
 import {
@@ -140,8 +142,9 @@ function InviteOverviewSkeleton() {
 
   if (md) {
     // Compact content, built like the loaded page: the hero, the code card
-    // and its links card, then the earnings card and the per-product rows,
-    // with the page's 20px and 32px spacing.
+    // and the referral list row, then the earnings card and the per-product rows, with the page's 20px
+    // and 32px spacing. The payout address prompt only shows while no
+    // address is set, so it is left out here.
     const listRow = (key: number) => (
       <XStack key={key} minHeight={48} ai="center" gap="$3">
         <Skeleton w={20} h={20} radius="round" />
@@ -171,13 +174,13 @@ function InviteOverviewSkeleton() {
           </YStack>
           <YStack gap="$3">
             <YStack px="$4" py="$1" {...cardStyle}>
-              <XStack py="$3" ai="center" jc="space-between">
-                <YStack gap="$1.5">
-                  <Skeleton.BodyMd w={96} />
+              <YStack pt="$3" pb="$1.5" gap="$2">
+                <Skeleton.BodyMd w={96} />
+                <XStack minHeight={44} ai="center" jc="space-between">
                   <Skeleton.HeadingXl w={140} />
-                </YStack>
-                <Skeleton w={72} h={28} radius="round" />
-              </XStack>
+                  <Skeleton w={72} h={32} radius="round" />
+                </XStack>
+              </YStack>
               <Divider my="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
               <XStack minHeight={44} ai="center" jc="space-between">
                 <Skeleton.BodyMd w={72} />
@@ -185,24 +188,19 @@ function InviteOverviewSkeleton() {
               </XStack>
             </YStack>
             <YStack px="$4" py="$1" {...cardStyle}>
-              {[0, 1].map((index) => (
-                <XStack key={index} minHeight={48} ai="center" gap="$3">
-                  <Skeleton w={20} h={20} radius="round" />
-                  <Skeleton.BodyMd w={120} />
-                </XStack>
-              ))}
+              <XStack minHeight={48} ai="center" gap="$3">
+                <Skeleton w={20} h={20} radius="round" />
+                <Skeleton.BodyMd w={120} />
+              </XStack>
             </YStack>
           </YStack>
         </YStack>
         <YStack gap="$5">
           <YStack px="$4" pt="$4" pb="$1" {...cardStyle}>
-            <XStack ai="flex-start" jc="space-between" pb="$3">
-              <YStack gap="$1">
-                <Skeleton.BodyMd w={96} />
-                <Skeleton.Heading3Xl w={180} />
-              </YStack>
-              <Skeleton w={20} h={20} radius="round" />
-            </XStack>
+            <YStack gap="$1" pb="$3">
+              <Skeleton.BodyMd w={96} />
+              <Skeleton.Heading3Xl w={180} />
+            </YStack>
             <YStack pb="$3">
               {[0, 1].map((index) => (
                 <XStack
@@ -216,11 +214,6 @@ function InviteOverviewSkeleton() {
                 </XStack>
               ))}
             </YStack>
-            <Divider mb="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
-            <XStack minHeight={48} ai="center" jc="space-between">
-              <Skeleton.BodyMd w={72} />
-              <Skeleton.BodyMd w={160} />
-            </XStack>
           </YStack>
           <YStack gap="$2">
             <XStack px="$4">
@@ -235,18 +228,14 @@ function InviteOverviewSkeleton() {
     );
   }
 
-  // Pointer layouts: the earnings card (label and history link, the total
-  // with its payout pill beside the coin art, then its parts and the payout
-  // address on a hairline; the address keeps its width), the invite card
-  // built the same way, and the earnings table with its column labels and
-  // product rows.
+  // Pointer layouts: the earnings card (its title, the total with its
+  // payout pill beside the coin art, then its parts on a hairline), the
+  // invite card built the same way, and the earnings table with its column
+  // labels and product rows.
   const earningsCard = (
     <YStack flex={1} gap="$4" p="$5" {...cardStyle}>
       <YStack gap="$1">
-        <XStack jc="space-between" ai="center">
-          <Skeleton.BodyLg w={112} />
-          <Skeleton.BodyMd w={112} />
-        </XStack>
+        <Skeleton.BodyLg w={112} />
         <XStack ai="flex-start" gap="$4">
           <YStack flex={1} gap="$2">
             <Skeleton.Heading4Xl w={220} />
@@ -270,10 +259,6 @@ function InviteOverviewSkeleton() {
             <Skeleton.HeadingMd w={96} />
           </YStack>
         ))}
-        <YStack flexShrink={0} gap="$1" py="$1">
-          <Skeleton.BodyMd w={72} />
-          <Skeleton.HeadingMd w={180} />
-        </YStack>
       </XStack>
     </YStack>
   );
@@ -281,23 +266,15 @@ function InviteOverviewSkeleton() {
   const inviteCard = (
     <YStack flex={1} gap="$4" p="$5" {...cardStyle}>
       <YStack gap="$1">
-        <XStack jc="space-between" ai="center" gap="$3">
-          <Skeleton.HeadingLg w={220} />
-          <Skeleton.BodyMd w={96} />
-        </XStack>
+        <Skeleton.HeadingLg w={220} />
         <Skeleton.BodyMd w={280} />
       </YStack>
       <Skeleton w="100%" h={48} radius="round" />
       <Divider mt="auto" borderColor={INVITE_CARD_BORDER_COLOR} />
-      <XStack jc="space-between" ai="flex-start" gap="$6">
-        <YStack gap="$1" py="$1">
-          <Skeleton.BodyMd w={72} />
-          <Skeleton.BodyLg w={120} />
-        </YStack>
-        <XStack h={28} ai="center">
-          <Skeleton.BodyMd w={96} />
-        </XStack>
-      </XStack>
+      <YStack gap="$1" py="$1">
+        <Skeleton.BodyMd w={72} />
+        <Skeleton.BodyLg w={120} />
+      </YStack>
     </YStack>
   );
 
@@ -412,6 +389,7 @@ function InviteRewardPage() {
   const isInviteTab = activeTab === EReferralPageTab.invite;
   const { setActiveTab, openPerks, openInvite } =
     useReferralTabSwitch(activeTab);
+  const tabCopy = useReferralTabCopy();
 
   useFocusEffect(
     useCallback(() => {
@@ -533,6 +511,9 @@ function InviteRewardPage() {
 
   const showInviteFooter =
     platformEnv.isNative && isInviteTab && Boolean(summaryInfo?.inviteUrl);
+  // Compact headers fold the tabs into the title, so Perks pins its link to
+  // the invite tab instead of ending its content with it.
+  const showPerksFooter = !isInviteTab && isCompactHeader;
 
   let body: ReactNode;
   if (isInviteTab && isFetching) {
@@ -584,7 +565,7 @@ function InviteRewardPage() {
           {isInviteTab ? null : (
             <MyRewardsContent
               entry={route.params?.perksEntry ?? 'route'}
-              onOpenInvite={openInvite}
+              onOpenInvite={showPerksFooter ? undefined : openInvite}
             />
           )}
         </Page.Container>
@@ -655,6 +636,16 @@ function InviteRewardPage() {
           levelDetail={levelDetail}
           backgroundColor={pageCanvas.backgroundColor}
         />
+      ) : null}
+      {showPerksFooter ? (
+        <Page.Footer>
+          <ReferralTabCrossLinkFooter
+            testID="refer-friends-to-invite-link"
+            prompt={tabCopy.toInvitePrompt}
+            action={tabCopy.toInviteAction}
+            onPress={openInvite}
+          />
+        </Page.Footer>
       ) : null}
     </Page>
   );

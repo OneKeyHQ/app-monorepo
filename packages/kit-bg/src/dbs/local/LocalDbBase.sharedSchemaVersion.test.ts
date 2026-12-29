@@ -111,6 +111,26 @@ it('opens a previous ordinary bucket at 21 and preserves its existing rows', asy
   expect(now.objectStoreNames.contains('CloudSyncAccountArchive')).toBe(false);
 });
 
+it('recognizes a copied V4 verifier after reopening without replacing a different verifier', async () => {
+  jest.replaceProperty(globalThis, 'indexedDB', new IDBFactory());
+  const db = new LocalDbIndexed();
+  const legacyVerifier = 'test-v4-verifier';
+  await expect(db.adoptV4PasswordVerifier(legacyVerifier)).resolves.toBe(
+    'adopted',
+  );
+
+  const reopened = new LocalDbIndexed();
+  await expect(reopened.adoptV4PasswordVerifier(legacyVerifier)).resolves.toBe(
+    'resumed',
+  );
+  await expect(
+    reopened.adoptV4PasswordVerifier('test-different-verifier'),
+  ).resolves.toBe('unchanged');
+  await expect(reopened.getContext()).resolves.toMatchObject({
+    verifyString: legacyVerifier,
+  });
+});
+
 it('refuses to open a higher existing account DB and does not erase canonical or historical rows', async () => {
   const fixture = new IDBFactory();
   jest.replaceProperty(globalThis, 'indexedDB', fixture);

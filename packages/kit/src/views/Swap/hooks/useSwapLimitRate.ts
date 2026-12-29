@@ -233,15 +233,15 @@ export const useSwapLimitRate = () => {
     ],
   );
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const limitOrderMarketPriceIntervalDeb = useCallback(
-    debounce(() => {
-      void limitOrderMarketPriceIntervalAction(
-        fromSelectTokenRef.current,
-        toSelectTokenRef.current,
-      );
-    }, 300),
-    [],
+  const limitOrderMarketPriceIntervalDeb = useMemo(
+    () =>
+      debounce(() => {
+        void limitOrderMarketPriceIntervalAction(
+          fromSelectTokenRef.current,
+          toSelectTokenRef.current,
+        );
+      }, 300),
+    [limitOrderMarketPriceIntervalAction],
   );
 
   useEffect(() => {

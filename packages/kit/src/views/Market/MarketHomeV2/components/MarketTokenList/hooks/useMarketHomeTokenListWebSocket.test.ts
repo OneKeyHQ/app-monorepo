@@ -1,7 +1,12 @@
 import {
+  MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+  MOBILE_MARKET_HOME_WS_INITIAL_ROWS,
+  MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
   applyMarketTokenListLiveOverrides,
   buildMarketHomeTokenSubscriptions,
   findMatchingSubscription,
+  getLimitedMarketHomeSubscriptionRange,
+  getMobileMarketWsSubscriptionRange,
 } from './useMarketHomeTokenListWebSocket';
 
 import type { IMarketToken } from '../MarketTokenData';
@@ -182,5 +187,112 @@ describe('market home token list websocket helpers', () => {
       networkId: 'btc--0',
       address: '',
     });
+  });
+
+  test.each(['', 'native'])(
+    'uses the native quote alias %j throughout the live update',
+    (quoteAddress) => {
+      const token = buildToken({
+        address: '0x0000000000000000000000000000000000000000',
+        quoteAddress,
+        isNative: true,
+      });
+      const subscriptions = buildMarketHomeTokenSubscriptions({
+        tokens: [token],
+      });
+      const subscription = findMatchingSubscription({
+        subscriptions,
+        payload: {
+          channel: 'ohlcv',
+          tokenAddress: quoteAddress,
+          networkId: token.networkId,
+          data: { address: quoteAddress, c: 2, unixTime: 3600 },
+        },
+      });
+      expect(subscription?.address).toBe(quoteAddress);
+      expect(
+        applyMarketTokenListLiveOverrides({
+          tokens: [token],
+          matchAddress: 'quote',
+          liveTokenOverrides: [
+            { networkId: token.networkId, address: quoteAddress, price: 2 },
+          ],
+        })[0],
+      ).toMatchObject({ address: token.address, price: 2 });
+    },
+  );
+
+  test('matches a detail update by the saved native address by default', () => {
+    const token = buildToken({
+      networkId: 'near--0',
+      address: '',
+      quoteAddress: 'native',
+      isNative: true,
+    });
+
+    expect(
+      applyMarketTokenListLiveOverrides({
+        tokens: [token],
+        liveTokenOverrides: [
+          { networkId: token.networkId, address: '', price: 2, turnover: 5 },
+        ],
+      })[0],
+    ).toMatchObject({ address: '', price: 2, turnover: 5 });
+  });
+
+  test('computes restrained mobile visible-row subscription ranges', () => {
+    expect(getMobileMarketWsSubscriptionRange({ tokenCount: 0 })).toEqual({
+      start: 0,
+      end: 0,
+    });
+    expect(getMobileMarketWsSubscriptionRange({ tokenCount: 5 })).toEqual({
+      start: 0,
+      end: 5,
+    });
+    expect(getMobileMarketWsSubscriptionRange({ tokenCount: 50 })).toEqual({
+      start: 0,
+      end: MOBILE_MARKET_HOME_WS_INITIAL_ROWS,
+    });
+    expect(
+      getMobileMarketWsSubscriptionRange({
+        tokenCount: 50,
+        visibleRange: { firstIndex: 10, lastIndex: 18 },
+      }),
+    ).toEqual({
+      start: 8,
+      end: 21,
+    });
+    const capped = getMobileMarketWsSubscriptionRange({
+      tokenCount: 50,
+      visibleRange: { firstIndex: 5, lastIndex: 45 },
+    });
+    expect(capped.end - capped.start).toBe(
+      MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    );
+  });
+
+  test('shares capped subscription window calculation across desktop and mobile bounds', () => {
+    expect(
+      getLimitedMarketHomeSubscriptionRange({
+        tokenCount: 120,
+        visibleStartIndex: 10,
+        visibleEndIndex: 30,
+        maxSubscriptions: MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+        overscanRows: 5,
+      }),
+    ).toEqual({
+      start: 5,
+      end: 35,
+    });
+    const desktopCapped = getLimitedMarketHomeSubscriptionRange({
+      tokenCount: 120,
+      visibleStartIndex: 10,
+      visibleEndIndex: 110,
+      maxSubscriptions: MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+      overscanRows: 5,
+    });
+    expect(desktopCapped.end - desktopCapped.start).toBe(
+      MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    );
   });
 });

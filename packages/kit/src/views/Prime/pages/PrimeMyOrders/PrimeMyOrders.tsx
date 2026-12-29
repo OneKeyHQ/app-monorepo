@@ -1,10 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 
 import { useFocusEffect } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Badge,
   Button,
   Empty,
@@ -12,6 +11,7 @@ import {
   IconButton,
   Image,
   ListView,
+  Notice,
   Page,
   SizableText,
   Spinner,
@@ -23,6 +23,7 @@ import {
 import type { IBadgeType } from '@onekeyhq/components';
 import { useClipboard } from '@onekeyhq/components/src/hooks/useClipboard';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useSpotlight } from '@onekeyhq/kit/src/components/Spotlight';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -30,6 +31,8 @@ import {
   ONEKEY_SHOP_URL,
 } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import openUrlUtils from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IShopifyOrder } from '@onekeyhq/shared/types/prime/primeTypes';
@@ -52,7 +55,9 @@ export default function PrimeMyOrders() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { copyText } = useClipboard();
-  const [showAlert, setShowAlert] = useState(true);
+  const { isFirstVisit: showAlert, tourVisited: hideAlert } = useSpotlight(
+    ESpotlightTour.primeOrdersAlert,
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -114,7 +119,7 @@ export default function PrimeMyOrders() {
             onPress: () => handleOrderDetails(),
             hoverStyle: { bg: '$bgHover' },
             pressStyle: { bg: '$bgActive' },
-            cursor: 'pointer',
+            cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
           })}
         >
           {/* Product Image */}
@@ -218,7 +223,7 @@ export default function PrimeMyOrders() {
             ItemSeparatorComponent={() => <Stack h="$3" />}
             ListHeaderComponent={
               showAlert ? (
-                <Alert
+                <Notice
                   type="info"
                   icon="CartOutline"
                   title={intl.formatMessage({
@@ -227,9 +232,8 @@ export default function PrimeMyOrders() {
                   description={intl.formatMessage({
                     id: ETranslations.prime_order_link_desc,
                   })}
-                  closable
-                  onClose={() => setShowAlert(false)}
-                  mb="$2.5"
+                  onClose={hideAlert}
+                  mb="$2"
                 />
               ) : null
             }

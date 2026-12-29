@@ -40,6 +40,12 @@ const mockQueryAddressWithFallback: jest.MockedFunction<
   (params: IQueryCheckAddressArgs) => Promise<IAddressQueryResult>
 > = jest.fn();
 const mockSetSettings = jest.fn();
+const mockSetRecipientEnabled = (value: boolean) => {
+  mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
+    ...prev,
+    swapToAnotherAccountSwitchOn: value,
+  }));
+};
 const mockSetSwapToAddress = jest.fn();
 
 let mockSettingsState: ISettingsState = {
@@ -109,6 +115,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapToAnotherAccountSwitch: () => [
+    mockSettingsState.swapToAnotherAccountSwitchOn,
+    mockSetRecipientEnabled,
+  ],
   useSwapToAnotherAccountAddressAtom: () => [
     mockSwapToAddressState,
     mockSetSwapToAddress,
@@ -714,6 +724,32 @@ describe('useSwapIncognitoRecipientInput', () => {
     expect(mockSettingsState.swapToAnotherAccountSwitchOn).toBe(true);
     expect(mockSwapToAddressState.address).toBe('0xresolved-recipient');
     expect(result.current.inputText).toBe('');
+  });
+
+  it('validates a restored recipient without selecting it again on shared switch changes', async () => {
+    const selected = { networkId: 'evm--1', address: '0xrecipient' };
+    mockSwapToAddressState = selected;
+    mockQueryAddressWithFallback.mockResolvedValue({
+      input: selected.address,
+      resolveAddress: selected.address,
+      validStatus: 'valid',
+    });
+    const props = {
+      ...selected,
+      visible: true,
+      validationEnabled: true,
+      swapToAnotherAccountSwitchOn: true,
+    };
+    const { result, rerender } = renderUseSwapIncognitoRecipientInput(props);
+    await flushDebounce();
+    rerender({ ...props, swapToAnotherAccountSwitchOn: false });
+    expect(result.current.inputText).toBe('');
+    rerender(props);
+    await flushDebounce();
+    expect(result.current.queryResult.validStatus).toBe('valid');
+    expect(mockQueryAddressWithFallback).toHaveBeenCalledTimes(2);
+    expect(mockSetSettings).not.toHaveBeenCalled();
+    expect(mockSwapToAddressState).toBe(selected);
   });
 
   it('clears the input when the recipient is reset externally after the synced address is revalidated', async () => {

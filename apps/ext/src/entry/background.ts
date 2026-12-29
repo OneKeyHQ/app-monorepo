@@ -172,5 +172,3 @@ setupManifestV2RedirectLate();
 if (process.env.NODE_ENV !== 'production') {
   void offscreenApiProxy.adaSdk.sayHello().then(console.log);
 }
-// oxlint-disable-next-line unicorn/require-module-specifiers
-export {};

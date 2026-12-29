@@ -166,6 +166,7 @@ function BaseTxHistoryListItem(props: IProps) {
         key={historyTx.id}
         replaceType={historyTx.replacedType}
         decodedTx={historyTx.decodedTx}
+        isIndexedHistory={historyTx.isLocalCreated === false}
         tableLayout={tableLayout}
         showIcon={showIcon}
         componentType={ETxActionComponentType.ListView}

@@ -16,6 +16,7 @@ export interface IPageContentOptions {
   scrollEnabled?: boolean;
   footerRef: MutableRefObject<IPageFooterRef>;
   scrollProps?: Omit<IScrollViewProps, 'children'>;
+  scrollFollowsKeyboard?: boolean;
   closeExtraRef?: MutableRefObject<{ flag?: string }>;
 }
 

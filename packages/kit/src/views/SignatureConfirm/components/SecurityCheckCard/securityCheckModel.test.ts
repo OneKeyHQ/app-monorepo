@@ -1508,6 +1508,263 @@ describe('securityCheckModel', () => {
   });
 });
 
+describe('a multisig request that runs another contract’s code as the account', () => {
+  const SAFE = '0x3e5c63644e683549055b9be8653de26e0b4cd36e';
+  const TO = 'f501eecfc96aa9f9393bbedf4f324bf33d4abafa';
+  // execTransaction(to, value, data, operation, …), up to its operation.
+  const execData = (operation: 0 | 1) =>
+    `0x6a761202${'0'.repeat(24)}${TO}${'0'.repeat(128)}${'0'.repeat(63)}${operation}`;
+  const submit = (
+    operation: 0 | 1,
+    overrides: Partial<IDecodedTx> = {},
+    checksRequestRisks = true,
+  ) =>
+    buildSecurityCheckModel({
+      kind: 'transaction',
+      checksRequestRisks,
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      decodedTxs: [
+        buildDecodedTx({
+          networkId: 'evm--42161',
+          encodedTx: { from: '0xme', to: SAFE, data: execData(operation) },
+          ...overrides,
+        } as Partial<IDecodedTx>),
+      ],
+      intl,
+    });
+  const safeTx = (operation: '0' | '1'): IUnsignedMessage => ({
+    type: EMessageTypesEth.TYPED_DATA_V4,
+    message: stableStringify({
+      primaryType: 'SafeTx',
+      domain: { chainId: '42161', verifyingContract: SAFE },
+      message: { to: `0x${TO}`, value: '0', data: '0x', operation },
+    }),
+  });
+  const sign = (operation: '0' | '1', isConfirmationRequired?: boolean) =>
+    buildSecurityCheckModel({
+      kind: 'message',
+      checksRequestRisks: true,
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      messageDisplay: parsedMessage,
+      unsignedMessage: safeTx(operation),
+      isConfirmationRequired,
+      intl,
+    });
+  const RISKY = expect.objectContaining({
+    id: 'safe-delegate-call',
+    status: 'warning',
+    title: ETranslations.sign_guard_risky_operation__title,
+    description: expect.any(String),
+  });
+
+  it('warns of a submission the server says nothing of, and asks for the tick', () => {
+    const model = submit(1);
+    expect(model.findings).toEqual([RISKY]);
+    expect(model.confirmation).toBe('risk');
+  });
+
+  it('leaves today’s layout as it is', () => {
+    expect(submit(1, {}, false)).toMatchObject({
+      findings: [],
+      confirmation: 'none',
+    });
+  });
+
+  it('says nothing of an ordinary call, or of the same data off an EVM network', () => {
+    expect(submit(0)).toMatchObject({ findings: [], confirmation: 'none' });
+    expect(submit(1, { networkId: 'tron--0x2b6653dc' }).findings).toHaveLength(
+      0,
+    );
+  });
+
+  it('leaves a submission the server already asks to review to its own reason', () => {
+    const model = submit(1, { isConfirmationRequired: true });
+    expect(model.findings.map(({ id }) => id)).toEqual([
+      'tx-confirmation-required',
+    ]);
+    expect(model.confirmation).toBe('risk');
+  });
+
+  it('leaves a signature the server warns of to the server, and warns where it has said nothing', () => {
+    expect(sign('1', true).findings).not.toContainEqual(RISKY);
+    const unanswered = sign('1');
+    expect(unanswered.findings).toContainEqual(RISKY);
+    expect(unanswered.confirmation).toBe('risk');
+    expect(sign('0')).toMatchObject({ findings: [], confirmation: 'none' });
+  });
+
+  // EIP-712 hashes a number written in hex, padded or as a number the same as '1': each is the same signature.
+  it.each(['0x1', '01', '0x01', 1])(
+    'warns of a delegate call written as %p',
+    (operation) => {
+      const model = buildSecurityCheckModel({
+        kind: 'message',
+        checksRequestRisks: true,
+        origin: 'https://app.safe.global',
+        urlSecurityInfo: verifiedSite,
+        messageDisplay: parsedMessage,
+        unsignedMessage: {
+          type: EMessageTypesEth.TYPED_DATA_V4,
+          message: stableStringify({
+            primaryType: 'SafeTx',
+            domain: { chainId: '42161', verifyingContract: SAFE },
+            message: { to: `0x${TO}`, value: '0', data: '0x', operation },
+          }),
+        },
+        intl,
+      });
+      expect(model.findings).toEqual([RISKY]);
+    },
+  );
+
+  it('reads a submission as the multisig does, whatever stands above its address and operation', () => {
+    const dirty = `0x6a761202${'f'.repeat(24)}${TO}${'0'.repeat(128)}${'f'.repeat(62)}01`;
+    const model = buildSecurityCheckModel({
+      kind: 'transaction',
+      checksRequestRisks: true,
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      decodedTxs: [
+        buildDecodedTx({
+          networkId: 'evm--42161',
+          encodedTx: { from: '0xme', to: SAFE, data: dirty },
+        } as Partial<IDecodedTx>),
+      ],
+      intl,
+    });
+    expect(model.findings).toEqual([RISKY]);
+  });
+});
+
+describe('what a request hands over, read by the app itself', () => {
+  const SAFE = '0x3e5c63644e683549055b9be8653de26e0b4cd36e';
+  const OTHER = '0xf501eecfc96aa9f9393bbedf4f324bf33d4abafa';
+  // enableModule(OTHER): a module acts for the multisig without its owners.
+  const ENABLE_MODULE = `0x610b5925${OTHER.slice(2).padStart(64, '0')}`;
+  const word = (hex: string) => hex.padStart(64, '0');
+  // execTransaction(to, 0, data, operation, 0, 0, 0, 0, 0, signatures).
+  const execData = (to: string, data: string, operation = 0) => {
+    const body = data.slice(2);
+    const padded = body.padEnd(Math.ceil(body.length / 64) * 64, '0');
+    return `0x6a761202${[
+      word(to.slice(2)),
+      word('0'),
+      word((320).toString(16)),
+      word(String(operation)),
+      ...Array.from({ length: 5 }, () => word('0')),
+      word((352 + padded.length / 2).toString(16)),
+      word((body.length / 2).toString(16)),
+    ].join('')}${padded}${word('0')}`;
+  };
+  const submit = (tx: Partial<IDecodedTx>, checksRequestRisks = true) =>
+    buildSecurityCheckModel({
+      kind: 'transaction',
+      origin: 'https://app.example.com',
+      urlSecurityInfo: verifiedSite,
+      decodedTxs: [buildDecodedTx(tx)],
+      checksRequestRisks,
+      intl,
+    });
+  const sign = (to: string, data: string) =>
+    buildSecurityCheckModel({
+      kind: 'message',
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      messageDisplay: parsedMessage,
+      unsignedMessage: {
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message: stableStringify({
+          primaryType: 'SafeTx',
+          domain: { chainId: '42161', verifyingContract: SAFE },
+          message: { to, value: '0', data, operation: '0' },
+        }),
+      },
+      checksRequestRisks: true,
+      intl,
+    });
+  const finding = (id: string, status: string): unknown =>
+    expect.objectContaining({
+      id,
+      status,
+      title: ETranslations.sign_guard_risky_operation__title,
+      description: expect.any(String),
+    });
+
+  it('warns of a multisig changing its own settings, signed or submitted, and asks for the tick', () => {
+    const signed = sign(SAFE, ENABLE_MODULE);
+    expect(signed.findings).toEqual([
+      finding('safe-settings-change', 'warning'),
+    ]);
+    expect(signed.confirmation).toBe('risk');
+    const submitted = submit({
+      networkId: 'evm--42161',
+      encodedTx: { to: SAFE, data: execData(SAFE, ENABLE_MODULE) },
+    } as Partial<IDecodedTx>);
+    expect(submitted.findings).toEqual([
+      finding('safe-settings-change', 'warning'),
+    ]);
+    expect(submitted.confirmation).toBe('risk');
+  });
+
+  it('says nothing of a multisig calling another address, or sending to itself', () => {
+    expect(sign(OTHER, ENABLE_MODULE).findings).toHaveLength(0);
+    expect(sign(SAFE, '0x').findings).toHaveLength(0);
+    expect(
+      submit({
+        networkId: 'evm--42161',
+        encodedTx: { to: SAFE, data: execData(OTHER, ENABLE_MODULE) },
+      } as Partial<IDecodedTx>).findings,
+    ).toHaveLength(0);
+  });
+
+  it('knows the multisig however its own address is written in what it signs or submits', () => {
+    // Zero-padded to 32 bytes, as EIP-712 still hashes it.
+    expect(sign(`0x${word(SAFE.slice(2))}`, ENABLE_MODULE).findings).toEqual([
+      finding('safe-settings-change', 'warning'),
+    ]);
+    const dirty = execData(SAFE, ENABLE_MODULE).replace(
+      `0x6a761202${'0'.repeat(24)}`,
+      `0x6a761202${'e'.repeat(24)}`,
+    );
+    expect(
+      submit({
+        networkId: 'evm--42161',
+        encodedTx: { to: SAFE, data: dirty },
+      } as Partial<IDecodedTx>).findings,
+    ).toEqual([finding('safe-settings-change', 'warning')]);
+  });
+
+  it('treats an account handed to another address as malicious, whatever else the server says', () => {
+    const model = submit({
+      networkId: 'tron--0x2b6653dc',
+      handsOverAccount: true,
+      isConfirmationRequired: true,
+    });
+    expect(model.findings).toContainEqual(
+      finding('account-handover', 'critical'),
+    );
+    expect(model.confirmation).toBe('risk');
+    expect(model.status).toBe('critical');
+  });
+
+  it('leaves today’s layout as it is', () => {
+    expect(
+      submit({ networkId: 'sol--101', handsOverAccount: true }, false),
+    ).toMatchObject({ findings: [], confirmation: 'none' });
+    expect(
+      submit(
+        {
+          networkId: 'evm--42161',
+          encodedTx: { to: SAFE, data: execData(SAFE, ENABLE_MODULE) },
+        } as Partial<IDecodedTx>,
+        false,
+      ).findings,
+    ).toHaveLength(0);
+  });
+});
+
 describe('security check coverage', () => {
   const parsedTx = {
     isLocalParsed: false,
@@ -2130,4 +2387,170 @@ describe('getCardSecurityFindings presentation', () => {
       ).toBe(false);
     },
   );
+});
+
+describe('securityCheckModel · a revoke from a site that is not verified (6.10d)', () => {
+  const PERMIT2_DETAILS = [
+    { name: 'token', type: 'address' },
+    { name: 'amount', type: 'uint160' },
+    { name: 'expiration', type: 'uint48' },
+    { name: 'nonce', type: 'uint48' },
+  ];
+  // Each primary type as its standard declares it, the fields the signature commits to.
+  const SCHEMAS: Record<
+    string,
+    Record<string, { name: string; type: string }[]>
+  > = {
+    Permit: {
+      Permit: [
+        { name: 'owner', type: 'address' },
+        { name: 'spender', type: 'address' },
+        { name: 'value', type: 'uint256' },
+        { name: 'nonce', type: 'uint256' },
+        { name: 'deadline', type: 'uint256' },
+      ],
+    },
+    PermitSingle: {
+      PermitSingle: [
+        { name: 'details', type: 'PermitDetails' },
+        { name: 'spender', type: 'address' },
+        { name: 'sigDeadline', type: 'uint256' },
+      ],
+      PermitDetails: PERMIT2_DETAILS,
+    },
+    PermitBatch: {
+      PermitBatch: [
+        { name: 'details', type: 'PermitDetails[]' },
+        { name: 'spender', type: 'address' },
+        { name: 'sigDeadline', type: 'uint256' },
+      ],
+      PermitDetails: PERMIT2_DETAILS,
+    },
+  };
+  const typedPermit = (
+    primaryType: string,
+    message: object,
+    types: object | undefined = SCHEMAS[primaryType],
+  ): IUnsignedMessage => ({
+    type: EMessageTypesEth.TYPED_DATA_V4,
+    message: stableStringify({ primaryType, types, message }),
+  });
+  const revoke = {
+    kind: 'message' as const,
+    origin: 'https://app.example.com',
+    urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
+    messageDisplay: parsedMessage,
+    unsignedMessage: typedPermit('Permit', { value: '0', deadline: '1' }),
+    isRiskSignMethod: true,
+    isRevoke: true,
+    intl,
+  };
+  const ids = (model: ReturnType<typeof buildSecurityCheckModel>) =>
+    model.findings.map((finding) => finding.id);
+
+  it('confirms as usual, the site still unverified', () => {
+    const model = buildSecurityCheckModel(revoke);
+    expect(model.confirmation).toBe('none');
+    expect(ids(model)).toContain('site-unknown');
+    expect(ids(model)).not.toContain('message-permit');
+  });
+
+  it('takes a Permit2 allowance of nothing as a revoke too', () => {
+    const model = buildSecurityCheckModel({
+      ...revoke,
+      unsignedMessage: typedPermit('PermitSingle', {
+        details: { token: '0xt', amount: '0x0' },
+      }),
+    });
+    expect(model.confirmation).toBe('none');
+  });
+
+  // The server's word alone doesn't waive the look: what is signed must take the power away.
+  it.each([
+    ['a Permit of a value', typedPermit('Permit', { value: '1000' })],
+    [
+      'a Permit2 transfer',
+      typedPermit('PermitTransferFrom', {
+        permitted: { token: '0xt', amount: '0' },
+      }),
+    ],
+    [
+      'a Permit2 batch with an amount',
+      typedPermit('PermitBatch', {
+        details: [
+          { token: '0xt', amount: '0' },
+          { token: '0xu', amount: '5' },
+        ],
+      }),
+    ],
+    // A zero beside what is signed: the signature commits to `allowed`, not to the `value` it is shown with.
+    [
+      'a DAI-style Permit that signs an allowance',
+      typedPermit(
+        'Permit',
+        { value: '0', allowed: true },
+        {
+          Permit: [
+            { name: 'holder', type: 'address' },
+            { name: 'spender', type: 'address' },
+            { name: 'nonce', type: 'uint256' },
+            { name: 'expiry', type: 'uint256' },
+            { name: 'allowed', type: 'bool' },
+          ],
+        },
+      ),
+    ],
+    ['a Permit without its types', typedPermit('Permit', { value: '0' }, {})],
+    [
+      'a Permit2 allowance whose amount isn’t declared',
+      typedPermit(
+        'PermitSingle',
+        { details: { token: '0xt', amount: '0' } },
+        { PermitSingle: SCHEMAS.PermitSingle.PermitSingle },
+      ),
+    ],
+  ])(
+    'still asks for a look on %s the server calls a revoke',
+    (_name, message) => {
+      const model = buildSecurityCheckModel({
+        ...revoke,
+        unsignedMessage: message,
+      });
+      expect(model.confirmation).toBe('risk');
+      expect(ids(model)).toContain('message-permit');
+    },
+  );
+
+  it('keeps today’s warning where the page doesn’t read it as a revoke', () => {
+    const model = buildSecurityCheckModel({ ...revoke, isRevoke: undefined });
+    expect(model.confirmation).toBe('risk');
+    expect(ids(model)).toContain('message-permit');
+  });
+
+  it.each([
+    [
+      'a suspicious site',
+      {
+        urlSecurityInfo: {
+          level: EHostSecurityLevel.Medium,
+        } as IHostSecurity,
+      },
+    ],
+    [
+      'a flagged address',
+      {
+        messageDisplay: {
+          ...parsedMessage,
+          components: [
+            buildAddressComponent({ displayType: 'critical', value: 'EOA' }),
+          ],
+        },
+      },
+    ],
+    ['an order', { unsignedMessage: buildTypedDataMessage('Order') }],
+  ])('still asks for a look on %s', (_name, overrides) => {
+    expect(
+      buildSecurityCheckModel({ ...revoke, ...overrides }).confirmation,
+    ).toBe('risk');
+  });
 });

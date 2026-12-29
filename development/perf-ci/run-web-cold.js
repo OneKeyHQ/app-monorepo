@@ -31,6 +31,7 @@ const {
   withRepoNodeBin,
 } = require('./lib/exec');
 const { startStaticServer } = require('./lib/staticServer');
+const { checkBudgets } = require('./lib/webColdBudgets');
 const {
   DEFAULT_FIXTURE_PATH,
   createFixtureStore,
@@ -59,15 +60,6 @@ const DEFAULT_BUDGETS = {
   longTaskTotalMs: 900,
   largestPreLcpScriptDecodedBytes: 600 * 1024,
 };
-
-const RUNTIME_BUDGET_WARNING_RATIO = 0.1;
-const RUNTIME_BUDGET_NAMES = new Set([
-  'fcpMs',
-  'firstTextMs',
-  'businessReadyMs',
-  'marketListReadyMs',
-  'longTaskTotalMs',
-]);
 
 const ALL_SCENARIOS = [
   {
@@ -544,6 +536,7 @@ async function runOne({
 }) {
   const context = await browser.newContext({
     locale: process.env.PERF_WEB_COLD_LOCALE || 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
     serviceWorkers: 'block',
     viewport: {
       width: numberEnv('PERF_WEB_COLD_VIEWPORT_WIDTH', 1440),
@@ -1012,51 +1005,6 @@ function describeBlockedRequests(runs) {
   return [...counts.entries()]
     .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([key, count]) => ({ request: key, count }));
-}
-
-function checkBudgets(summary, budgets) {
-  const checks = [
-    ['fcpMs', summary.fcp],
-    ['firstTextMs', summary.firstText],
-    ['businessReadyMs', summary.businessReady],
-    ['marketListReadyMs', summary.marketListReady],
-    ['resourceCount', summary.resourceCount],
-    ['scriptCount', summary.scriptCount],
-    ['jsDecodedBytes', summary.jsDecodedBytes],
-    ['initialScriptRawBytes', summary.initialScriptRawBytes],
-    ['longTaskTotalMs', summary.longTaskTotalMs],
-    [
-      'largestPreLcpScriptDecodedBytes',
-      summary.largestPreLcpScriptDecodedBytes,
-    ],
-  ];
-  return checks
-    .map(([name, actual]) => {
-      const budget = budgets[name];
-      const hasRuntimeTolerance =
-        RUNTIME_BUDGET_NAMES.has(name) && Number.isFinite(budget);
-      const failBudget = hasRuntimeTolerance
-        ? budget * (1 + RUNTIME_BUDGET_WARNING_RATIO)
-        : budget;
-      const withinBudget = Number.isFinite(actual) && actual <= budget;
-      const withinFailBudget = Number.isFinite(actual) && actual <= failBudget;
-      let status = 'fail';
-      if (withinBudget) {
-        status = 'pass';
-      } else if (withinFailBudget) {
-        status = 'warn';
-      }
-      return {
-        name,
-        actual,
-        budget,
-        failBudget,
-        toleranceRatio: hasRuntimeTolerance ? RUNTIME_BUDGET_WARNING_RATIO : 0,
-        status,
-        pass: status !== 'fail',
-      };
-    })
-    .filter((check) => check.budget !== null && check.budget !== undefined);
 }
 
 function printReport({

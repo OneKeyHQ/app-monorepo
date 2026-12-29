@@ -1,3 +1,6 @@
+import pLimit from 'p-limit';
+
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 
@@ -33,10 +36,13 @@ export const createEarnPortfolioRequestKey = (
         contractAddress: request.vault,
       })
     : request.vault;
-  // EtherFi deposit assets share a single position per vault.
-  const isEtherFi = request.provider.toLowerCase() === 'etherfi';
-  const symbol = isEtherFi && vault ? '' : request.symbol;
-  const provider = isEtherFi ? 'etherfi' : request.provider;
+  const { provider, symbol } = getEarnProtocol(
+    request.provider,
+  ).resolvePortfolioRequestIdentity({
+    provider: request.provider,
+    symbol: request.symbol,
+    vault,
+  });
   return `${provider}_${symbol}_${vault || ''}_${request.networkId}`;
 };
 
@@ -169,3 +175,45 @@ export const buildEarnPortfolioBatchGroups = ({
     batchGroups: Array.from(groups.values()),
   };
 };
+
+/** Choose the source when a slot is released so slow requests cannot fill every slot ahead of the other source. */
+export async function runEarnPortfolioReads({
+  singleReads,
+  batchReads,
+  balanceSources,
+}: {
+  singleReads: (() => Promise<void>)[];
+  batchReads: (() => Promise<void>)[];
+  balanceSources: boolean;
+}) {
+  const limit = pLimit(6);
+  if (!balanceSources) {
+    await Promise.all(
+      [...singleReads, ...batchReads].map((read) => limit(read)),
+    );
+    return;
+  }
+  const singles = { reads: singleReads, next: 0, active: 0 };
+  const batches = { reads: batchReads, next: 0, active: 0 };
+  const runNext = async () => {
+    const queue =
+      batches.next < batches.reads.length &&
+      (singles.next === singles.reads.length ||
+        batches.active <= singles.active)
+        ? batches
+        : singles;
+    const read = queue.reads[queue.next];
+    queue.next += 1;
+    queue.active += 1;
+    try {
+      await read();
+    } finally {
+      queue.active -= 1;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: singleReads.length + batchReads.length }, () =>
+      limit(runNext),
+    ),
+  );
+}

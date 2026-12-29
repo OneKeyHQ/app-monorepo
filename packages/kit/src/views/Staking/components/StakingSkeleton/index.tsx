@@ -24,7 +24,11 @@ export const HistorySkeleton = () => (
   </YStack>
 );
 
-export const OverviewSkeleton = () => (
+export const OverviewSkeleton = ({
+  cellGap = '$0.5',
+}: {
+  cellGap?: '$0.5' | '$1';
+} = {}) => (
   <Stack gap="$8">
     <YStack gap="$6">
       <YStack gap="$2">
@@ -34,15 +38,15 @@ export const OverviewSkeleton = () => (
       <YStack gap="$6">
         <Skeleton.HeadingLg />
         <XStack gap="$6">
-          <YStack gap="$0.5" flex={1}>
+          <YStack gap={cellGap} flex={1}>
             <Skeleton.BodyMd />
             <Skeleton.BodyLg />
           </YStack>
-          <YStack gap="$0.5" flex={1}>
+          <YStack gap={cellGap} flex={1}>
             <Skeleton.BodyMd />
             <Skeleton.BodyLg />
           </YStack>
-          <YStack gap="$0.5" flex={1}>
+          <YStack gap={cellGap} flex={1}>
             <Skeleton.BodyMd />
             <Skeleton.BodyLg />
           </YStack>
@@ -53,16 +57,16 @@ export const OverviewSkeleton = () => (
     <YStack gap="$6">
       <Skeleton.HeadingLg />
       <XStack>
-        <YStack gap="$0.5" flex={1}>
+        <YStack gap={cellGap} flex={1}>
           <Skeleton.BodyMd />
           <Skeleton.BodyLg />
         </YStack>
-        <YStack gap="$0.5" flex={1}>
+        <YStack gap={cellGap} flex={1}>
           <Skeleton.BodyMd />
           <Skeleton.BodyLg />
         </YStack>
         <YStack
-          gap="$0.5"
+          gap={cellGap}
           flex={1}
           $md={{
             display: 'none',

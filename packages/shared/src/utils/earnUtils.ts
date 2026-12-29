@@ -5,6 +5,8 @@ import { EEarnProviderEnum } from '../../types/earn';
 import { EApproveType } from '../../types/staking';
 import { getNetworkIdsMap } from '../config/networkIds';
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   MorphoBaseBundlerContract,
   MorphoBundlerContract,
@@ -48,104 +50,6 @@ function createProviderCheck(provider: EEarnProviderEnum) {
     providerName.toLowerCase() === provider.toLowerCase();
 }
 
-const isLidoProvider = createProviderCheck(EEarnProviderEnum.Lido);
-
-const isBabylonProvider = createProviderCheck(EEarnProviderEnum.Babylon);
-
-const isEverstakeProvider = createProviderCheck(EEarnProviderEnum.Everstake);
-
-const isMorphoProvider = createProviderCheck(EEarnProviderEnum.Morpho);
-
-const isEtherFiProvider = createProviderCheck(EEarnProviderEnum.EtherFi);
-
-const isSparkProvider = createProviderCheck(EEarnProviderEnum.Spark);
-
-const isPendleProvider = createProviderCheck(EEarnProviderEnum.Pendle);
-
-const isNativeProvider = createProviderCheck(EEarnProviderEnum.Native);
-
-const isBitwayProvider = createProviderCheck(EEarnProviderEnum.Bitway);
-
-const isUnitasProvider = createProviderCheck(EEarnProviderEnum.Unitas);
-
-const isListaProvider = createProviderCheck(EEarnProviderEnum.Lista);
-
-const isStakefishProvider = createProviderCheck(EEarnProviderEnum.Stakefish);
-
-const isFalconProvider = createProviderCheck(EEarnProviderEnum.Falcon);
-
-const isEthenaProvider = createProviderCheck(EEarnProviderEnum.Ethena);
-
-const isMomentumProvider = createProviderCheck(EEarnProviderEnum.Momentum);
-
-const isVaultBasedProvider = ({ providerName }: { providerName: string }) => {
-  return (
-    isMorphoProvider({ providerName }) ||
-    isEtherFiProvider({ providerName }) ||
-    isSparkProvider({ providerName }) ||
-    isPendleProvider({ providerName }) ||
-    isListaProvider({ providerName }) ||
-    isMomentumProvider({ providerName }) ||
-    isBitwayProvider({ providerName }) ||
-    isUnitasProvider({ providerName })
-  );
-};
-
-// Unitas (OK-61790): every withdraw is a queued path; waiting for the server
-// declared withdrawType keeps the receipt approve step ahead of the redeem order.
-const requiresEarnWithdrawPath = ({ providerName }: { providerName: string }) =>
-  isSparkProvider({ providerName }) ||
-  isBitwayProvider({ providerName }) ||
-  isUnitasProvider({ providerName });
-
-// Unitas (OK-66931): the protocol submits the deposit itself once the allowance
-// lands, so the approve is the only step the user signs and the button says so.
-const isProtocolExecutedStake = ({ providerName }: { providerName: string }) =>
-  isUnitasProvider({ providerName });
-
-// Unitas (OK-66931): the only withdraw that needs an approve is the gold-vault
-// redeem request, which the protocol submits once the receipt allowance lands.
-const isProtocolExecutedWithdraw = ({
-  providerName,
-}: {
-  providerName: string;
-}) => isUnitasProvider({ providerName });
-
-const isEarnWithdrawPathReady = ({
-  providerName,
-  isLoading,
-  withdrawType,
-}: {
-  providerName: string;
-  isLoading: boolean;
-  withdrawType?: IEarnWithdrawType;
-}) =>
-  !requiresEarnWithdrawPath({ providerName }) ||
-  (!isLoading && Boolean(withdrawType));
-
-const shouldSendEarnProtocolVault = ({
-  providerName,
-}: {
-  providerName: string;
-}) => {
-  return (
-    isVaultBasedProvider({ providerName }) || isNativeProvider({ providerName })
-  );
-};
-
-const providerApproveSpenderOverrides: Partial<
-  Record<EEarnProviderEnum, string>
-> = {
-  [EEarnProviderEnum.Pendle]: PendleRouterContract,
-};
-
-const providerApproveTypeOverrides: Partial<
-  Record<EEarnProviderEnum, EApproveType>
-> = {
-  [EEarnProviderEnum.Pendle]: EApproveType.Legacy,
-};
-
-/** Route vaults select a registered protocol; they never establish approval authority. */
 function findEarnProtocol({
   protocols,
   networkId,
@@ -166,36 +70,48 @@ function findEarnProtocol({
       (!protocolVault ||
         normalize(item.provider.vault ?? '') === normalize(protocolVault)),
   );
-  // Missing vault is only unambiguous when exactly one protocol matches.
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-function resolveEarnApproveSpenderAddress({
-  providerName,
-  verifiedProtocolVault,
-  backendApproveTarget,
-}: {
-  providerName: string;
-  /** Must come from a matching server protocol record, never a URL. */
-  verifiedProtocolVault?: string;
-  backendApproveTarget?: string;
-}) {
-  // The EtherFi receipt vault identifies the position but cannot spend deposits.
-  if (isEtherFiProvider({ providerName })) {
-    return backendApproveTarget ?? '';
-  }
-  const providerKey = getEarnProviderEnumKey(providerName);
-  if (providerKey && providerApproveSpenderOverrides[providerKey]) {
-    return providerApproveSpenderOverrides[providerKey];
-  }
-  // Lista's legacy response names the USDT token rather than its deposit contract.
-  if (isListaProvider({ providerName })) return verifiedProtocolVault ?? '';
-  if (backendApproveTarget) return backendApproveTarget;
-  if (isUnitasProvider({ providerName })) return '';
-  return shouldSendEarnProtocolVault({ providerName })
-    ? (verifiedProtocolVault ?? '')
-    : '';
+const isLidoProvider = createProviderCheck(EEarnProviderEnum.Lido);
+
+const isBabylonProvider = createProviderCheck(EEarnProviderEnum.Babylon);
+
+const isEverstakeProvider = createProviderCheck(EEarnProviderEnum.Everstake);
+
+const isMorphoProvider = createProviderCheck(EEarnProviderEnum.Morpho);
+
+const isEtherFiProvider = createProviderCheck(EEarnProviderEnum.EtherFi);
+
+const isSparkProvider = createProviderCheck(EEarnProviderEnum.Spark);
+
+const isPendleProvider = createProviderCheck(EEarnProviderEnum.Pendle);
+
+// EtherFi and Pendle return rate quotes for positive amounts only. Their
+// deposit forms can load the metadata without requesting a transaction quote.
+function supportsEmptyStakeConfirmation(providerName: string) {
+  return (
+    !isEtherFiProvider({ providerName }) && !isPendleProvider({ providerName })
+  );
 }
+
+const isNativeProvider = createProviderCheck(EEarnProviderEnum.Native);
+
+const isBitwayProvider = createProviderCheck(EEarnProviderEnum.Bitway);
+
+const isUnitasProvider = createProviderCheck(EEarnProviderEnum.Unitas);
+
+const isUSDaiProvider = createProviderCheck(EEarnProviderEnum.USDai);
+
+const isListaProvider = createProviderCheck(EEarnProviderEnum.Lista);
+
+const isStakefishProvider = createProviderCheck(EEarnProviderEnum.Stakefish);
+
+const isFalconProvider = createProviderCheck(EEarnProviderEnum.Falcon);
+
+const isEthenaProvider = createProviderCheck(EEarnProviderEnum.Ethena);
+
+const isMomentumProvider = createProviderCheck(EEarnProviderEnum.Momentum);
 
 function isEarnApprovalReady({
   networkId,
@@ -215,13 +131,44 @@ function isEarnApprovalReady({
   );
 }
 
-function getEarnPermitSpender(networkId: string): string | undefined {
+function resolveEarnPermitSpenderAddress({
+  providerName,
+  networkId,
+}: {
+  providerName: string;
+  networkId: string;
+}): string | undefined {
   const networks = getNetworkIdsMap();
+  if (isEtherFiProvider({ providerName })) {
+    return networkId === networks.eth ? EtherFiLiquidReferContract : undefined;
+  }
+  if (!isMorphoProvider({ providerName })) return undefined;
   return {
     [networks.eth]: MorphoBundlerContract,
     [networks.base]: MorphoBaseBundlerContract,
     [networks.katana]: MorphoKatanaBundlerContract,
   }[networkId];
+}
+
+function resolveEarnAllowanceSpenderAddress({
+  providerName,
+  networkId,
+  approveType,
+  approveSpenderAddress,
+}: {
+  providerName: string;
+  networkId: string;
+  approveType?: EApproveType;
+  approveSpenderAddress?: string;
+}) {
+  if (!approveSpenderAddress) return '';
+  if (
+    approveType === EApproveType.Permit &&
+    isMorphoProvider({ providerName })
+  ) {
+    return resolveEarnPermitSpenderAddress({ providerName, networkId }) ?? '';
+  }
+  return approveSpenderAddress;
 }
 
 const earnPermitDomainFields = [
@@ -245,7 +192,6 @@ const daiPermitFields = [
   { name: 'allowed', type: 'bool' },
 ];
 
-/** Verify that the signed fields bind the selected account, token, spender and authorization. */
 function assertEarnPermit({
   providerName,
   data,
@@ -292,9 +238,112 @@ function assertEarnPermit({
     (isDai
       ? data.message.allowed !== true
       : !new BigNumber(data.message.value ?? '').eq(value))
-  ) {
-    throw new OneKeyLocalError('Invalid Earn permit authorization');
-  }
+  )
+    throw new OneKeyLocalError(
+      isEtherFiProvider({ providerName })
+        ? 'Invalid EtherFi permit data'
+        : 'Invalid Earn permit authorization',
+    );
+}
+
+const isVaultBasedProvider = ({ providerName }: { providerName: string }) => {
+  return (
+    isMorphoProvider({ providerName }) ||
+    isEtherFiProvider({ providerName }) ||
+    isSparkProvider({ providerName }) ||
+    isPendleProvider({ providerName }) ||
+    isListaProvider({ providerName }) ||
+    isMomentumProvider({ providerName }) ||
+    isBitwayProvider({ providerName }) ||
+    isUnitasProvider({ providerName }) ||
+    isUSDaiProvider({ providerName })
+  );
+};
+
+// Unitas (OK-61790) & USD.AI: withdrawals go through a queued path returned by
+// transactionConfirmation, so wait for the confirmed withdrawType before submitting.
+const requiresEarnWithdrawPath = ({ providerName }: { providerName: string }) =>
+  isSparkProvider({ providerName }) ||
+  isBitwayProvider({ providerName }) ||
+  isUnitasProvider({ providerName }) ||
+  isUSDaiProvider({ providerName });
+
+// Unitas (OK-66931): the protocol submits the deposit itself once the allowance
+// lands, so the approve is the only step the user signs and the button says so.
+const isProtocolExecutedStake = ({ providerName }: { providerName: string }) =>
+  isUnitasProvider({ providerName });
+
+// Unitas (OK-66931): the only withdraw that needs an approve is the gold-vault
+// redeem request, which the protocol submits once the receipt allowance lands.
+const isProtocolExecutedWithdraw = ({
+  providerName,
+}: {
+  providerName: string;
+}) => isUnitasProvider({ providerName });
+
+const isEarnWithdrawPathReady = ({
+  providerName,
+  isLoading,
+  withdrawType,
+}: {
+  providerName: string;
+  isLoading: boolean;
+  withdrawType?: IEarnWithdrawType;
+}) =>
+  !requiresEarnWithdrawPath({ providerName }) ||
+  (!isLoading && Boolean(withdrawType));
+
+const shouldSendEarnProtocolVault = ({
+  providerName,
+}: {
+  providerName: string;
+}) => {
+  return (
+    isVaultBasedProvider({ providerName }) || isNativeProvider({ providerName })
+  );
+};
+
+function isUSDaiDepositAsset({
+  networkId,
+  vault,
+  tokenAddress,
+}: {
+  networkId: string;
+  vault?: string;
+  tokenAddress?: string;
+}) {
+  return (
+    networkId === getNetworkIdsMap().arbitrum &&
+    vault?.toLowerCase() === ArbitrumSUSDai.toLowerCase() &&
+    tokenAddress?.toLowerCase() === ArbitrumUSDai.toLowerCase()
+  );
+}
+
+const providerApproveTypeOverrides: Partial<
+  Record<EEarnProviderEnum, EApproveType>
+> = {
+  [EEarnProviderEnum.Pendle]: EApproveType.Legacy,
+  [EEarnProviderEnum.USDai]: EApproveType.Legacy,
+};
+
+function resolveEarnApproveSpenderAddress({
+  providerName,
+  verifiedProtocolVault,
+  backendApproveTarget,
+}: {
+  providerName: string;
+  verifiedProtocolVault?: string;
+  backendApproveTarget?: string;
+}) {
+  if (isEtherFiProvider({ providerName })) return backendApproveTarget ?? '';
+  if (isPendleProvider({ providerName })) return PendleRouterContract;
+  if (isUSDaiProvider({ providerName })) return ArbitrumSUSDai;
+  if (isListaProvider({ providerName })) return verifiedProtocolVault ?? '';
+  if (backendApproveTarget) return backendApproveTarget;
+  if (isUnitasProvider({ providerName })) return '';
+  return shouldSendEarnProtocolVault({ providerName })
+    ? (verifiedProtocolVault ?? '')
+    : '';
 }
 
 function resolveEarnApproveType({
@@ -327,46 +376,11 @@ function resolveEarnApproveType({
   return backendApproveType ?? EApproveType.Legacy;
 }
 
-/** Returns a known Permit spender; unsupported provider/network pairs fail closed. */
-export function resolveEarnPermitSpenderAddress({
-  providerName,
-  networkId,
-}: {
-  providerName: string;
-  networkId: string;
-}): string | undefined {
-  if (isEtherFiProvider({ providerName })) {
-    return networkId === getNetworkIdsMap().eth
-      ? EtherFiLiquidReferContract
-      : undefined;
-  }
-  if (!isMorphoProvider({ providerName })) {
-    return undefined;
-  }
-  return getEarnPermitSpender(networkId);
-}
-
-function resolveEarnAllowanceSpenderAddress({
-  providerName,
-  networkId,
-  approveType,
-  approveSpenderAddress,
-}: {
-  providerName: string;
-  networkId: string;
-  approveType?: EApproveType;
-  approveSpenderAddress?: string;
-}) {
-  if (!approveSpenderAddress) {
-    return '';
-  }
-  if (
-    approveType === EApproveType.Permit &&
-    isMorphoProvider({ providerName })
-  ) {
-    return resolveEarnPermitSpenderAddress({ providerName, networkId }) ?? '';
-  }
-  return approveSpenderAddress;
+function getEarnPermitSpender(networkId: string): string | undefined {
+  return resolveEarnPermitSpenderAddress({
+    providerName: EEarnProviderEnum.Morpho,
+    networkId,
+  });
 }
 
 const isValidatorProvider = ({ providerName }: { providerName: string }) => {
@@ -457,10 +471,38 @@ function matchesSymbolKeyword(
   );
 }
 
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+// More zeros than any token has decimals: a count past it is not an amount
+const MAX_COUNTED_ZEROS = 60;
+
+/**
+ * A small amount is written with its zeros counted: the display formatter
+ * turns 0.00000182 into "0.0<subscripts>5</subscripts>182" (drawn "0.0₅182").
+ * This writes the zeros back, so the text reads as the number it is. Whatever
+ * reads a number out of such a text has to go through it: the first run of
+ * digits alone is "0.0", an amount of nothing (QA 094)
+ */
+function expandCountedZeros(text: string): string {
+  return text
+    .replace(
+      /[₀-₉]+/g,
+      (digits) =>
+        `<subscripts>${Array.from(digits, (digit) =>
+          SUBSCRIPT_DIGITS.indexOf(digit),
+        ).join('')}</subscripts>`,
+    )
+    .replace(/0\.0<subscripts>(\d+)<\/subscripts>/g, (whole, count: string) => {
+      const zeros = Number(count);
+      return zeros > 0 && zeros <= MAX_COUNTED_ZEROS
+        ? `0.${'0'.repeat(zeros)}`
+        : whole;
+    });
+}
+
 function extractAmountFromText(text?: IEarnText): string {
   if (!text?.text) return '0';
 
-  const match = text.text.match(/[\d,.]+/);
+  const match = expandCountedZeros(text.text).match(/[\d,.]+/);
   return match ? match[0].replace(/,/g, '') : '0';
 }
 
@@ -567,8 +609,12 @@ function normalizeEarnUtmParams(
 
 export default {
   assertEarnPermit,
+  resolveEarnAllowanceSpenderAddress,
+  resolveEarnPermitSpenderAddress,
   findEarnProtocol,
+  resolveEarnApproveSpenderAddress,
   getEarnPermitSpender,
+  resolveEarnApproveType,
   isEarnApprovalReady,
   buildEarnAccountKey,
   getEarnProviderEnumKey,
@@ -576,9 +622,12 @@ export default {
   isEtherFiProvider,
   isSparkProvider,
   isPendleProvider,
+  supportsEmptyStakeConfirmation,
   isNativeProvider,
   isBitwayProvider,
   isUnitasProvider,
+  isUSDaiProvider,
+  isUSDaiDepositAsset,
   isListaProvider,
   isLidoProvider,
   isBabylonProvider,
@@ -598,14 +647,11 @@ export default {
   shouldSendEarnProtocolVault,
   normalizeEarnUtmParams,
   isValidatorProvider,
-  resolveEarnApproveSpenderAddress,
-  resolveEarnApproveType,
-  resolveEarnPermitSpenderAddress,
-  resolveEarnAllowanceSpenderAddress,
   convertEarnTokenToIToken,
   getDisplaySymbol,
   matchesSymbolKeyword,
   extractAmountFromText,
+  expandCountedZeros,
   normalizeBorrowAddress,
   normalizeBorrowAddressParams,
 };

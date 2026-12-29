@@ -1,8 +1,16 @@
 import { EEarnProviderEnum } from '../../types/earn';
-import { normalizeToEarnProvider } from '../../types/earn/earnProvider.constants';
+import {
+  getEarnProviderDisplayName,
+  getImportFromToken,
+  isSupportStaking,
+  normalizeToEarnProvider,
+  normalizeToEarnSymbol,
+} from '../../types/earn/earnProvider.constants';
 import { EApproveType } from '../../types/staking';
 import { getNetworkIdsMap } from '../config/networkIds';
 import {
+  ArbitrumUSDC,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   MorphoBaseBundlerContract,
   MorphoBundlerContract,
@@ -29,8 +37,7 @@ describe('earnUtils Spark provider integration', () => {
   });
 
   it('uses the protocol vault for Spark requests and ERC20 approval', () => {
-    const protocolVault = '0x28B3a8fb53B741A8Fd78c0fb9A6B2393d896a43d';
-
+    const protocolVault = '0xf0bb20865277abd641a307ece5ee04e79073416c';
     expect(
       earnUtils.shouldSendEarnProtocolVault({ providerName: 'spark' }),
     ).toBe(true);
@@ -779,5 +786,78 @@ describe('Earn permit payload verification', () => {
     expect(checkDai).not.toThrow();
     payload.message.holder = token.address;
     expect(checkDai).toThrow();
+  });
+});
+
+// QA 094: a small amount read back out of its display text was "0.0"
+describe('an amount read out of a display text', () => {
+  it('reads the first number', () => {
+    expect(earnUtils.extractAmountFromText({ text: '1,204.5 USDC' })).toBe(
+      '1204.5',
+    );
+    expect(earnUtils.extractAmountFromText({ text: '≈ 7.32 USDC' })).toBe(
+      '7.32',
+    );
+    expect(earnUtils.extractAmountFromText(undefined)).toBe('0');
+    expect(earnUtils.extractAmountFromText({ text: 'USDC' })).toBe('0');
+  });
+
+  it('writes counted zeros back before reading', () => {
+    expect(
+      earnUtils.extractAmountFromText({
+        text: '0.0<subscripts>5</subscripts>182 WBTC',
+      }),
+    ).toBe('0.00000182');
+    expect(earnUtils.extractAmountFromText({ text: '0.0₇918 ETH' })).toBe(
+      '0.0000000918',
+    );
+    expect(earnUtils.expandCountedZeros('0.0₁₂3')).toBe('0.0000000000003');
+    expect(earnUtils.expandCountedZeros('1.25 USDC')).toBe('1.25 USDC');
+  });
+
+  it('leaves a count that is no amount as it is', () => {
+    expect(
+      earnUtils.expandCountedZeros('0.0<subscripts>999</subscripts>1'),
+    ).toBe('0.0<subscripts>999</subscripts>1');
+  });
+});
+
+describe('earnUtils USD.AI provider behavior', () => {
+  it('recognizes usdai as a vault-based queued-withdrawal provider on Arbitrum', () => {
+    expect(earnUtils.getEarnProviderEnumKey('usdai')).toBe('USDai');
+    expect(earnUtils.isUSDaiProvider({ providerName: 'usdai' })).toBe(true);
+    expect(earnUtils.isUSDaiProvider({ providerName: 'USDAI' })).toBe(true);
+    expect(earnUtils.isVaultBasedProvider({ providerName: 'usdai' })).toBe(
+      true,
+    );
+    expect(
+      earnUtils.shouldSendEarnProtocolVault({ providerName: 'usdai' }),
+    ).toBe(true);
+    expect(earnUtils.requiresEarnWithdrawPath({ providerName: 'usdai' })).toBe(
+      true,
+    );
+    expect(
+      earnUtils.isEarnWithdrawPathReady({
+        providerName: 'usdai',
+        isLoading: false,
+      }),
+    ).toBe(false);
+    expect(
+      earnUtils.isEarnWithdrawPathReady({
+        providerName: 'usdai',
+        isLoading: false,
+        withdrawType: 'queued',
+      }),
+    ).toBe(true);
+    expect(normalizeToEarnProvider('usdai')).toBe('USDai');
+    expect(getEarnProviderDisplayName('usdai')).toBe('USD.AI');
+    expect(normalizeToEarnSymbol('usdai')).toBe('USDai');
+    expect(isSupportStaking('USDai')).toBe(true);
+    expect(
+      getImportFromToken({
+        networkId: 'evm--42161',
+        tokenAddress: ArbitrumUSDai,
+      }).importFromToken?.contractAddress.toLowerCase(),
+    ).toBe(ArbitrumUSDC.toLowerCase());
   });
 });

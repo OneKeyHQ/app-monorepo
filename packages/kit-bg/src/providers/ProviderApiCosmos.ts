@@ -3,6 +3,7 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
 import { Semaphore } from 'async-mutex';
+import { bech32 } from 'bech32';
 import BigNumber from 'bignumber.js';
 import { PubKey } from 'cosmjs-types/cosmos/crypto/ed25519/keys';
 import { AuthInfo, TxBody } from 'cosmjs-types/cosmos/tx/v1beta1/tx';
@@ -13,6 +14,7 @@ import {
   deserializeTx,
   encodeSecp256k1Pubkey,
   getAminoSignDoc,
+  isValidAddress,
 } from '@onekeyhq/core/src/chains/cosmos/sdkCosmos';
 import {
   backgroundClass,
@@ -25,10 +27,7 @@ import {
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import {
-  EDAppConnectionModal,
-  EModalRoutes,
-} from '@onekeyhq/shared/src/routes';
+import { EDAppConnectionModal } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -38,7 +37,9 @@ import type { IConnectionAccountInfo } from '@onekeyhq/shared/types/dappConnecti
 import { EMessageTypesCommon } from '@onekeyhq/shared/types/message';
 
 import { vaultFactory } from '../vaults/factory';
+import { getVaultSettingsNetworkInfo } from '../vaults/settings';
 
+import { DecryptApproval } from './DecryptApproval';
 import ProviderApiBase from './ProviderApiBase';
 
 import type { IProviderBaseBackgroundNotifyInfo } from './ProviderApiBase';
@@ -51,6 +52,23 @@ interface ISignOptions {
   readonly preferNoSetMemo?: boolean;
 
   readonly disableBalanceCheck?: boolean;
+}
+
+// HD accounts store the 20-byte pubkey hash. Transaction requests may send
+// that account as bech32 with any prefix, or as 40-character hex.
+const COSMOS_ACCOUNT_ADDRESS_BYTES = 20;
+
+function normalizeCosmosSigningAddress(value: string): string {
+  const stripped = hexUtils.stripHexPrefix(value);
+  if (hexUtils.isHexString(stripped, COSMOS_ACCOUNT_ADDRESS_BYTES)) {
+    return stripped.toLowerCase();
+  }
+  const { words } = bech32.decode(value);
+  const data = bech32.fromWords(words);
+  if (data.length !== COSMOS_ACCOUNT_ADDRESS_BYTES) {
+    throw new OneKeyLocalError('Invalid Cosmos account address');
+  }
+  return bytesToHex(Uint8Array.from(data));
 }
 
 @backgroundClass()
@@ -354,7 +372,11 @@ class ProviderApiCosmos extends ProviderApiBase {
 
     const account = await this._getAccount(request, networkId);
 
-    this.assertAccountAddress(account.account, params.signer);
+    this.assertAccountAddress(
+      account.account,
+      params.signer,
+      normalizeCosmosSigningAddress,
+    );
     const result =
       await this.backgroundApi.serviceDApp.openSignAndSendTransactionModal({
         request,
@@ -417,7 +439,11 @@ class ProviderApiCosmos extends ProviderApiBase {
     if (!networkId) throw new OneKeyLocalError('Invalid chainId');
 
     const account = await this._getAccount(request, networkId);
-    this.assertAccountAddress(account.account, params.signer);
+    this.assertAccountAddress(
+      account.account,
+      params.signer,
+      normalizeCosmosSigningAddress,
+    );
 
     const encodedTx = params.signDoc;
     const accountNumberBN = new BigNumber(encodedTx.accountNumber || '0');
@@ -552,7 +578,19 @@ class ProviderApiCosmos extends ProviderApiBase {
       if (!networkId) throw new OneKeyLocalError('Invalid chainId');
 
       const account = await this._getAccount(request, networkId);
-      this.assertAccountAddress(account.account, params.signer);
+      this.assertAccountAddress(
+        account.account,
+        params.signer,
+        normalizeCosmosSigningAddress,
+      );
+      // ADR-36 stores this signer string and leaves chain id empty. The
+      // confirmation shows the requested network, so the prefix must match it.
+      const { addressPrefix } = await getVaultSettingsNetworkInfo({
+        networkId,
+      });
+      if (!addressPrefix || !isValidAddress(params.signer, addressPrefix)) {
+        throw web3Errors.provider.unauthorized();
+      }
 
       await this._switchNetwork(request, networkId);
 
@@ -741,44 +779,46 @@ class ProviderApiCosmos extends ProviderApiBase {
   }
 
   // Enigma (Secret Network) support
+  private enigmaApproval = new DecryptApproval(this.backgroundApi);
+
   private async _getOrCreateEnigmaUtils(
     request: IJsBridgeMessagePayload,
     chainId: string,
+    // For methods that return only what the site brought itself.
+    { unlockOnly }: { unlockOnly?: boolean } = {},
   ): Promise<SecretNetworkEncryption> {
     const networkId = this.convertCosmosChainId(chainId);
     if (!networkId) throw new OneKeyLocalError('Invalid chainId');
 
-    const account = await this._getAccount(request, networkId);
+    const getVault = async (params: { networkId: string; accountId: string }) =>
+      (await vaultFactory.getVault(params)) as VaultCosmos;
 
-    const { accountInfo } = account;
-    const walletId = accountInfo?.walletId ?? '';
-    const accountId = accountInfo?.accountId ?? account.account.id;
-
-    let password = await this.backgroundApi.servicePassword.getCachedPassword();
-
-    if (!password) {
-      const result = (await this.backgroundApi.serviceDApp.openModal({
-        request,
-        screens: [
-          EModalRoutes.DAppConnectionModal,
-          EDAppConnectionModal.CosmosEnigmaUnlockModal,
-        ],
-        params: {
-          walletId,
-          accountId,
+    return this.enigmaApproval.run({
+      request,
+      modal: EDAppConnectionModal.CosmosEnigmaUnlockModal,
+      params: { isDecrypt: !unlockOnly },
+      unlockOnly,
+      getAccount: async () => {
+        const { account, accountInfo } = await this._getAccount(
+          request,
+          networkId,
+        );
+        const enigmaAccount = {
+          walletId: accountInfo?.walletId ?? '',
+          accountId: accountInfo?.accountId ?? account.id,
           networkId: accountInfo?.networkId ?? networkId,
-        },
-        fullScreen: true,
-      })) as { password: string };
-      password = result.password;
-    }
-
-    const vault = (await vaultFactory.getVault({
-      networkId: accountInfo?.networkId ?? networkId,
-      accountId,
-    })) as VaultCosmos;
-
-    return vault.getOrCreateEnigmaUtils({ password });
+        };
+        // No question for a wallet that can not decrypt.
+        (await getVault(enigmaAccount)).checkEnigmaSupported();
+        return enigmaAccount;
+      },
+      action: async (enigmaAccount) => {
+        const vault = await getVault(enigmaAccount);
+        const password =
+          await this.backgroundApi.servicePassword.getCachedPassword();
+        return vault.getOrCreateEnigmaUtils({ password: password ?? '' });
+      },
+    });
   }
 
   @providerApiMethod()
@@ -786,7 +826,9 @@ class ProviderApiCosmos extends ProviderApiBase {
     request: IJsBridgeMessagePayload,
     params: { chainId: string },
   ): Promise<string> {
-    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId);
+    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId, {
+      unlockOnly: true,
+    });
     const pubkey = await utils.getPubkey();
     return bytesToHex(pubkey);
   }
@@ -796,7 +838,9 @@ class ProviderApiCosmos extends ProviderApiBase {
     request: IJsBridgeMessagePayload,
     params: { chainId: string; contractCodeHash: string; msg: object },
   ): Promise<string> {
-    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId);
+    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId, {
+      unlockOnly: true,
+    });
     const encrypted = await utils.encrypt(params.contractCodeHash, params.msg);
     return bytesToHex(encrypted);
   }

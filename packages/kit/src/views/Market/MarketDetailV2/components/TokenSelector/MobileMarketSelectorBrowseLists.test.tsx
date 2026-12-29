@@ -27,6 +27,7 @@ const mockRefetch = jest.fn(() => Promise.resolve());
 let mockListState: { isError: boolean } = { isError: false };
 const mockLoadMore = jest.fn(() => Promise.resolve());
 let mockBrowseData: IMarketToken[] = [];
+const mockIsMarketStockAlwaysOpen = jest.fn((..._args: unknown[]) => false);
 let mockIsLoadMoreError = false;
 let mockWatchlistCount = 0;
 let mockIsMounted = true;
@@ -155,7 +156,15 @@ jest.mock(
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils',
-  () => ({ parseMarketStockNumber: () => undefined }),
+  () => ({
+    isMarketStockAlwaysOpen: (...args: unknown[]) =>
+      mockIsMarketStockAlwaysOpen(...args),
+    parseMarketStockNumber: () => undefined,
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon',
+  () => ({ MarketStockAlwaysOpenIcon: () => <span aria-label="24/7" /> }),
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketHomeTokenListWebSocket',
@@ -325,6 +334,37 @@ describe('MobileSelectorSearchTokenRow price change', () => {
     );
     expect(screen.getAllByTestId('number')).toHaveLength(2);
   });
+});
+
+it.each([
+  [
+    'a wide row with liquidity',
+    { tableLayout: true, showTradeButton: true },
+    1,
+  ],
+  [
+    'a wide row without liquidity',
+    { tableLayout: true, showTradeButton: true },
+    0,
+  ],
+  ['a wide row of a list that does not ask for it', { tableLayout: true }, 0],
+  ['a narrow row', { showTradeButton: true }, 0],
+])('offers trading on %s only as expected', (name, props, count) => {
+  const onPress = jest.fn();
+  render(
+    <MobileSelectorSearchTokenRow
+      item={{
+        ...searchToken,
+        liquidity: name.includes('without') ? 0 : 1000,
+      }}
+      onPress={onPress}
+      {...props}
+    />,
+  );
+  const buttons = screen.queryAllByTestId('market-token-row-trade-btn-AAPLx');
+  expect(buttons).toHaveLength(count);
+  buttons.forEach((button) => fireEvent.click(button));
+  expect(onPress.mock.calls.length > 0).toBe(count > 0);
 });
 
 describe('MobileSelectorWatchlistList', () => {
@@ -996,6 +1036,40 @@ describe('mobile Favorites categories', () => {
       expect(onItemPress).toHaveBeenCalledWith(
         mockBrowseData.find((item) => item.symbol === expected[0]),
       );
+    },
+  );
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ] as const)(
+    'marks a favorited stock listing as 24/7 when the rule says %s',
+    (alwaysOpen, iconCount) => {
+      mockIsMarketStockAlwaysOpen.mockReturnValue(alwaysOpen);
+      const stockVariants = [{ tokenId: 'bstock', issuer: 'bstock' }];
+      mockBrowseData = [
+        {
+          ...searchToken,
+          id: 'stock:AAPL',
+          symbol: 'AAPL',
+          stockId: 'AAPL',
+          networkId: '',
+          address: '',
+          stockVariants,
+        },
+      ];
+      mockWatchlistCount = mockBrowseData.length;
+      render(
+        <MobileSelectorWatchlistList
+          watchlistFilter="stocks"
+          onItemPress={jest.fn()}
+        />,
+      );
+      expect(screen.queryAllByLabelText('24/7')).toHaveLength(iconCount);
+      expect(mockIsMarketStockAlwaysOpen).toHaveBeenCalledWith({
+        variants: stockVariants,
+      });
+      mockIsMarketStockAlwaysOpen.mockReturnValue(false);
     },
   );
 

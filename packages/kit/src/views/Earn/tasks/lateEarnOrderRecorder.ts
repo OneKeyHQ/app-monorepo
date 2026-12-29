@@ -95,8 +95,9 @@ export function createLateEarnOrderRecorder() {
           result.remoteStatus === 'skipped'
         )
           return 'superseded';
-        if (result.localStatus === 'saved' && result.remoteStatus === 'synced')
-          return 'synced';
+        // On record here: the server is told again when the transaction
+        // settles, whatever it answered to this first report (QA 087, 110)
+        if (result.localStatus === 'saved') return 'synced';
         return 'remoteUnknown';
       } catch {
         return 'remoteUnknown';

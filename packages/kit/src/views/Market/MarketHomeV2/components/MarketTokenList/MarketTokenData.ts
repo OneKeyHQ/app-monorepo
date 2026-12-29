@@ -4,6 +4,7 @@ export interface IMarketToken {
   name: string;
   symbol: string;
   address: string;
+  quoteAddress?: string;
   decimals?: number;
   price: number;
   change24h: number;
@@ -19,6 +20,15 @@ export interface IMarketToken {
   networkLogoUri: string;
   networkId: string;
   priceChangeBasePrice?: number;
+  // The list's time range. `change24h`, `turnover`, `transactions`,
+  // `uniqueTraders` and `priceChangeBasePrice` follow it, so under any other
+  // range than 24h they are not 24h figures. Unset on rows built outside the
+  // token list transform, whose figures are 24h ones.
+  metricsTimeRange?: import('../../types').IMarketTimeRangeValue;
+  // The 24h quote, kept apart from the range metrics for the detail preview.
+  priceChange24hPercent?: number;
+  price24hAgo?: number;
+  volume24h?: number;
   firstTradeTime?: number;
   walletInfo?: import('./components/Txns').ITxnsWalletInfo;
   chainId?: string;

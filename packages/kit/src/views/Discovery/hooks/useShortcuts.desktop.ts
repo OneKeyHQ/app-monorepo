@@ -17,6 +17,7 @@ import {
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
 
 import { useShortcutsRouteStatus } from '../../../hooks/useListenTabFocusState';
+import { isSupportPanelFocused } from '../../Intercom/client/supportPanel';
 import { webviewRefs } from '../utils/explorerUtils';
 
 import { useActiveTabId, useWebTabs } from './useWebTabs';
@@ -72,7 +73,7 @@ export const useDiscoveryShortcuts = () => {
         case EShortcutEvents.Refresh:
         case EShortcutEvents.CloseTab:
         case EShortcutEvents.SearchInPage: {
-          if (!isAtBrowserTab.current || isLocked) {
+          if (!isAtBrowserTab.current || isLocked || isSupportPanelFocused()) {
             return;
           }
           const webview = getActiveWebview(activeTabId);

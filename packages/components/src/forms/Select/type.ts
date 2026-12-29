@@ -22,6 +22,8 @@ export interface ISelectTriggerProps {
 
 export interface ISelectItem {
   label: string;
+  /** Horizontal padding for this option, using the component spacing scale. */
+  paddingHorizontal?: ListItemProps['px'];
   /** Visual label for the trigger and options; label remains accessible text. */
   labelComponent?: ReactNode;
   value: string | number | boolean | undefined;
@@ -68,5 +70,7 @@ export type ISelectProps<
   usingPercentSnapPoints?: boolean;
   /** Pins a search field above the list and filters `items`. */
   searchable?: boolean;
+  /** Use the full unfiltered list to cap a web search sheet's height. */
+  fitSearchableSheet?: boolean;
   searchPlaceholder?: string;
 }>;

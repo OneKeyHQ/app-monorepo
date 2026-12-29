@@ -131,18 +131,19 @@ beforeEach(() => {
 async function renderChart() {
   render(<Chart />);
   await waitFor(() =>
-    expect(screen.getByTestId('indicator-pane-resize-VOL').style.top).toBe(
+    expect(screen.getByTestId('indicator-pane-resize-volume').style.top).toBe(
       '91px',
     ),
   );
 }
 
-const topOf = (indicator: string) =>
-  screen.getByTestId(`indicator-pane-resize-${indicator}`).style.top;
+// A handle is named after its pane, not the indicator: panes can share one.
+const topOf = (paneId: string) =>
+  screen.getByTestId(`indicator-pane-resize-${paneId}`).style.top;
 
 /** Presses the boundary above a pane; `move` takes offsets from that press. */
-function press(indicator: string) {
-  const handle = screen.getByTestId(`indicator-pane-resize-${indicator}`);
+function press(paneId: string) {
+  const handle = screen.getByTestId(`indicator-pane-resize-${paneId}`);
   const start = 200;
   let offset = 0;
   act(() => {
@@ -174,8 +175,8 @@ const settle = () =>
 
 it('saves the heights a drag ends on', async () => {
   await renderChart();
-  press('VOL').move(30).release();
-  expect(topOf('VOL')).toBe('121px');
+  press('volume').move(30).release();
+  expect(topOf('volume')).toBe('121px');
   await waitFor(() => expect(appStorage.setItem).toHaveBeenCalledTimes(1));
   expect(JSON.parse(stored.get(PREFERENCES_KEY) ?? '{}')).toEqual({
     order: [],
@@ -187,13 +188,13 @@ it('saves the heights a drag ends on', async () => {
 it('saves nothing when the boundary cannot move', async () => {
   await renderChart();
   // The price chart is at its minimum height, so the stack cannot grow.
-  press('VOL').move(-30).release();
+  press('volume').move(-30).release();
   // 'macd' and 'rsi' are both at their minimum height.
-  press('RSI').move(-10).release();
-  press('RSI').move(10).release();
+  press('rsi').move(-10).release();
+  press('rsi').move(10).release();
   await settle();
-  expect(topOf('VOL')).toBe('91px');
-  expect(topOf('RSI')).toBe('235px');
+  expect(topOf('volume')).toBe('91px');
+  expect(topOf('rsi')).toBe('235px');
   expect(appStorage.setItem).not.toHaveBeenCalled();
   // The 180px saved for 'volume' are still there for when it is alone again.
   expect(JSON.parse(stored.get(PREFERENCES_KEY) ?? '{}').heights).toEqual({
@@ -203,28 +204,28 @@ it('saves nothing when the boundary cannot move', async () => {
 
 it('drops the preview of a boundary dragged back to where it started', async () => {
   await renderChart();
-  const gesture = press('VOL').move(30);
-  expect(topOf('VOL')).toBe('121px');
+  const gesture = press('volume').move(30);
+  expect(topOf('volume')).toBe('121px');
   // Past the start: the price chart's minimum holds the boundary there.
   gesture.move(-30);
-  expect(topOf('VOL')).toBe('91px');
+  expect(topOf('volume')).toBe('91px');
   gesture.release();
   await settle();
-  expect(topOf('VOL')).toBe('91px');
+  expect(topOf('volume')).toBe('91px');
   expect(appStorage.setItem).not.toHaveBeenCalled();
 });
 
 it('keeps a reset made while another boundary is held', async () => {
   await renderChart();
   // The price chart is at its minimum height, so this drag resizes nothing.
-  const held = press('VOL');
+  const held = press('volume');
   // A second pointer double-presses another boundary: back to the defaults.
-  press('RSI').release();
-  press('RSI').release();
-  await waitFor(() => expect(topOf('VOL')).toBe('103px'));
+  press('rsi').release();
+  press('rsi').release();
+  await waitFor(() => expect(topOf('volume')).toBe('103px'));
   held.move(-30).release();
   await settle();
   // The held drag left no preview, so it has nothing of its own to undo.
-  expect(topOf('VOL')).toBe('103px');
+  expect(topOf('volume')).toBe('103px');
   expect(JSON.parse(stored.get(PREFERENCES_KEY) ?? '{}').heights).toEqual({});
 });

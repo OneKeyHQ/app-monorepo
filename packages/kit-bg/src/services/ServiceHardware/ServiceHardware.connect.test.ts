@@ -1,4 +1,4 @@
-import { HardwareErrorCode } from '@onekeyfe/hd-shared';
+import { EDeviceType, HardwareErrorCode } from '@onekeyfe/hd-shared';
 
 import { ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
@@ -11,12 +11,15 @@ import {
 } from '@onekeyhq/shared/src/hardware/blePermissions';
 import * as hardwareInstance from '@onekeyhq/shared/src/hardware/instance';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareTransportType } from '@onekeyhq/shared/types';
 import {
   EHardwareCallContext,
   EHardwareVendor,
+  EOneKeyDeviceMode,
 } from '@onekeyhq/shared/types/device';
+import { EHardwareUiStateAction } from '@onekeyhq/shared/types/hardwareUi';
 
 import localDb from '../../dbs/local/localDb';
 import simpleDb from '../../dbs/simple/simpleDb';
@@ -29,9 +32,11 @@ import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type { IDBDevice, IDBWallet } from '../../dbs/local/types';
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
 import type { IInstallOneKeyUdevRulesResult } from '../../desktopApis/DesktopApiSystem';
+import type { IHardwareUiPayload } from '../../states/jotai/atoms';
 import type {
   Features,
   SearchDevice,
+  UiEvent,
   UiResponseEvent,
 } from '@onekeyfe/hd-core';
 
@@ -70,6 +75,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     isNative: false,
     isNativeAndroid: false,
     isSupportDesktopBle: false,
+    isExtensionBackgroundServiceWorker: false,
   },
 }));
 
@@ -132,6 +138,7 @@ const mutablePlatformEnv = platformEnv as unknown as {
   isNative: boolean;
   isNativeAndroid: boolean;
   isSupportDesktopBle: boolean;
+  isExtensionBackgroundServiceWorker: boolean;
 };
 const mockedLocalDb = jest.mocked(localDb);
 const mockedAppStatus = jest.mocked(simpleDb.appStatus);
@@ -317,6 +324,7 @@ describe('ServiceHardware.connect WebUSB reuse', () => {
     mutablePlatformEnv.isNative = false;
     mutablePlatformEnv.isNativeAndroid = false;
     mutablePlatformEnv.isSupportDesktopBle = false;
+    mutablePlatformEnv.isExtensionBackgroundServiceWorker = false;
     mockedLocalDb.getAllDevices.mockResolvedValue({ devices: [] });
     mockedLocalDb.getAllWallets.mockResolvedValue({ wallets: [] });
     mockedLocalDb.getDeviceByQuery.mockResolvedValue(undefined);
@@ -1177,6 +1185,84 @@ describe('ServiceHardware.connect WebUSB reuse', () => {
     expect(switchTransport).not.toHaveBeenCalled();
   });
 
+  it.each([EHardwareTransportType.WEBUSB, EHardwareTransportType.Bridge])(
+    'commits the extension transport only after initializing %s',
+    async (transportType) => {
+      mutablePlatformEnv.isExtensionBackgroundServiceWorker = true;
+      const coreSdk = await jest
+        .requireActual<typeof hardwareInstance>(
+          '@onekeyhq/shared/src/hardware/instance',
+        )
+        .CoreSDKLoader();
+      const sdk = coreSdk.HardwareTopLevelSdk();
+      const switchInPlace = jest.spyOn(sdk, 'switchTransport');
+      const runExclusiveOneKeyOperation = jest.fn(
+        async (operation: () => Promise<unknown>) => operation(),
+      );
+      const setHardwareTransportType = jest.fn(async () => undefined);
+      const previousType =
+        transportType === EHardwareTransportType.WEBUSB
+          ? EHardwareTransportType.Bridge
+          : EHardwareTransportType.WEBUSB;
+      const service = new ServiceHardware({
+        backgroundApi: {
+          serviceApp: { showToast: jest.fn() },
+          serviceDevSetting: {
+            getFirmwareUpdateDevSettings: jest.fn().mockResolvedValue(false),
+          },
+          serviceHardwareUI: { runExclusiveOneKeyOperation },
+          serviceSetting: {
+            getHardwareTransportType: jest.fn().mockResolvedValue(previousType),
+            setHardwareTransportType,
+          },
+        } as unknown as IBackgroundApi,
+      });
+      service.checkSdkVersionValid = jest.fn();
+      service.registerSdkEvents = jest.fn();
+      const getHardwareSDKInstance = jest.mocked(
+        hardwareInstance.getHardwareSDKInstance,
+      );
+      getHardwareSDKInstance.mockResolvedValueOnce(sdk);
+      await service.getSDKInstance({ connectId: undefined });
+      setHardwareTransportType.mockClear();
+
+      const initError = new Error('SDK initialization failed');
+      getHardwareSDKInstance
+        .mockRejectedValueOnce(initError)
+        .mockResolvedValueOnce(sdk)
+        .mockImplementationOnce(async () => {
+          expect(setHardwareTransportType).not.toHaveBeenCalled();
+          return sdk;
+        });
+
+      await expect(service.switchTransport({ transportType })).rejects.toBe(
+        initError,
+      );
+      expect(setHardwareTransportType).not.toHaveBeenCalled();
+      await expect(
+        service.connectionManager.getCurrentTransportType(),
+      ).resolves.toBe(previousType);
+      await expect(
+        service.getSDKInstance({ connectId: undefined }),
+      ).resolves.toBe(sdk);
+      expect(getHardwareSDKInstance).toHaveBeenLastCalledWith(
+        expect.objectContaining({ hardwareTransportType: previousType }),
+      );
+
+      await service.switchTransport({ transportType });
+      expect(runExclusiveOneKeyOperation).toHaveBeenCalledTimes(2);
+      expect(setHardwareTransportType).toHaveBeenCalledTimes(1);
+      expect(setHardwareTransportType).toHaveBeenCalledWith(transportType);
+      expect(getHardwareSDKInstance).toHaveBeenLastCalledWith(
+        expect.objectContaining({ hardwareTransportType: transportType }),
+      );
+      await expect(
+        service.connectionManager.getCurrentTransportType(),
+      ).resolves.toBe(transportType);
+      expect(switchInPlace).not.toHaveBeenCalled();
+    },
+  );
+
   it('串行执行不同 transport 的 SDK 生命周期切换', async () => {
     let resolveFirstInstance: ((value: object) => void) | undefined;
     const firstInstancePromise = new Promise<object>((resolve) => {
@@ -1466,5 +1552,383 @@ describe('ServiceHardware.connect WebUSB reuse', () => {
 
     expect(uiResponse).toHaveBeenCalledWith(response);
     expect(shouldSwitchTransportType).not.toHaveBeenCalled();
+  });
+});
+
+describe('ServiceHardware.specialProcessingEvent PIN preference lookup', () => {
+  type ISpecialProcessingEventService = {
+    specialProcessingEvent(params: {
+      originEvent: UiEvent;
+      usedPayload: IHardwareUiPayload;
+      isCurrent: () => boolean;
+    }): Promise<{
+      uiRequestType: EHardwareUiStateAction;
+      payload: IHardwareUiPayload;
+    }>;
+  };
+
+  function buildDbDeviceRecord(overrides: Partial<IDBDevice> = {}): IDBDevice {
+    return {
+      id: 'db-device-id',
+      connectId: 'USB_SERIAL_1',
+      uuid: 'HW_SERIAL_1',
+      deviceId: 'DEVICE_ID_1',
+      deviceType: EDeviceType.Classic1s,
+      name: 'OneKey Classic 1S',
+      vendor: EHardwareVendor.onekey,
+      settings: {
+        inputPinOnSoftware: false,
+        inputPinOnSoftwareSupport: true,
+      },
+      ...overrides,
+    } as unknown as IDBDevice;
+  }
+
+  function installDeviceQueryMock(devices: IDBDevice[]) {
+    mockedLocalDb.getDeviceByQuery.mockImplementation(
+      async ({ connectId, featuresDeviceId, features, vendor }) => {
+        const normalizedVendor = vendor ?? EHardwareVendor.onekey;
+        return devices.find((item) => {
+          if ((item.vendor ?? EHardwareVendor.onekey) !== normalizedVendor) {
+            return false;
+          }
+          if (connectId) {
+            const connId = connectId.toLowerCase();
+            const matchesConnectId =
+              item.connectId?.toLowerCase() === connId ||
+              item.usbConnectId?.toLowerCase() === connId ||
+              item.bleConnectId?.toLowerCase() === connId;
+            if (!matchesConnectId) {
+              return false;
+            }
+          }
+          if (featuresDeviceId && item.deviceId !== featuresDeviceId) {
+            return false;
+          }
+          if (features) {
+            const uuidInDb =
+              item.uuid ||
+              item.deviceStateInfo?.identity.serialNo ||
+              (item.featuresInfo
+                ? deviceUtils.getDeviceSerialNoFromFeatures(
+                    item.featuresInfo,
+                  ) || ''
+                : '');
+            const uuidInQuery =
+              deviceUtils.getDeviceSerialNoFromFeatures(features) || '';
+            if (uuidInDb && uuidInQuery) {
+              if (uuidInQuery !== uuidInDb) {
+                return false;
+              }
+            } else if (!connectId && !featuresDeviceId) {
+              return false;
+            }
+          }
+          return true;
+        });
+      },
+    );
+  }
+
+  function createPinProcessingHarness() {
+    const showEnterPinOnDevice = jest.fn(async () => undefined);
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceHardwareUI: {
+          showEnterPinOnDevice,
+        },
+      } as unknown as IBackgroundApi,
+    });
+    const internals = service as unknown as ISpecialProcessingEventService;
+    return {
+      showEnterPinOnDevice,
+      specialProcessingEvent: internals.specialProcessingEvent.bind(service),
+    };
+  }
+
+  function buildRequestPinParams({
+    connectId = 'USB_SERIAL_1',
+    deviceId = '',
+    features,
+  }: {
+    connectId?: string;
+    deviceId?: string;
+    features?: Partial<Features>;
+  }) {
+    const deviceType = features?.deviceType ?? EDeviceType.Classic1s;
+    const uiResponseCorrelation = {
+      interactionId: 'pin-interaction-1',
+      deviceId: deviceId || 'sdk-device-1',
+    };
+    const eventPayload = {
+      device: {
+        connectId,
+        deviceType,
+        deviceId,
+        features,
+      },
+      responseCorrelation: uiResponseCorrelation,
+    };
+    const originEvent = {
+      type: EHardwareUiStateAction.REQUEST_PIN,
+      payload: eventPayload,
+    } as unknown as UiEvent;
+    const usedPayload: IHardwareUiPayload = {
+      uiRequestType: EHardwareUiStateAction.REQUEST_PIN,
+      eventType: '',
+      deviceType,
+      deviceId,
+      connectId,
+      deviceMode: EOneKeyDeviceMode.normal,
+      isBootloaderMode: false,
+      uiResponseCorrelation,
+      rawPayload: eventPayload,
+    };
+    return {
+      originEvent,
+      usedPayload,
+      uiResponseCorrelation,
+      isCurrent: () => true,
+    };
+  }
+
+  beforeEach(() => {
+    mockedLocalDb.getDeviceByQuery.mockReset();
+    jest.mocked(hardwareInstance.CoreSDKLoader).mockResolvedValue({
+      getDeviceType: jest.fn(
+        (features?: Partial<Features>) =>
+          features?.deviceType ?? EDeviceType.Classic1s,
+      ),
+      supportInputPinOnSoftware: jest.fn((features?: Partial<Features>) => ({
+        support: !features?.bootloaderMode,
+      })),
+    } as unknown as Awaited<ReturnType<typeof hardwareInstance.CoreSDKLoader>>);
+  });
+
+  afterEach(() => {
+    mockedLocalDb.getDeviceByQuery.mockReset();
+    jest
+      .mocked(hardwareInstance.CoreSDKLoader)
+      .mockResolvedValue(
+        {} as unknown as Awaited<
+          ReturnType<typeof hardwareInstance.CoreSDKLoader>
+        >,
+      );
+  });
+
+  it('does not inherit old inputPinOnSoftware preference when connectId is reused with a changed features device identity', async () => {
+    installDeviceQueryMock([
+      buildDbDeviceRecord({
+        id: 'db-old',
+        connectId: 'USB_SERIAL_1',
+        uuid: 'HW_SERIAL_1',
+        deviceId: 'OLD_DEVICE_ID',
+        settings: {
+          inputPinOnSoftware: true,
+          inputPinOnSoftwareSupport: true,
+        },
+      }),
+    ]);
+    const { showEnterPinOnDevice, specialProcessingEvent } =
+      createPinProcessingHarness();
+    const params = buildRequestPinParams({
+      connectId: 'USB_SERIAL_1',
+      deviceId: 'NEW_DEVICE_ID',
+      features: {
+        deviceType: EDeviceType.Classic1s,
+        deviceId: 'NEW_DEVICE_ID',
+        device_id: 'NEW_DEVICE_ID',
+        serialNo: 'HW_SERIAL_1',
+      },
+    });
+
+    const result = await specialProcessingEvent(params);
+
+    expect(result.uiRequestType).toBe(EHardwareUiStateAction.EnterPinOnDevice);
+    expect(result.payload.pinSwitchToAppAvailable).toBe(false);
+    expect(showEnterPinOnDevice).toHaveBeenCalledTimes(1);
+    expect(showEnterPinOnDevice).toHaveBeenCalledWith({
+      responseCorrelation: params.uiResponseCorrelation,
+    });
+  });
+
+  it('prefers the post-reset record over an older record sharing connectId when features device identity changes', async () => {
+    installDeviceQueryMock([
+      buildDbDeviceRecord({
+        id: 'db-old',
+        connectId: 'USB_SERIAL_1',
+        uuid: 'HW_SERIAL_1',
+        deviceId: 'OLD_DEVICE_ID',
+        settings: {
+          inputPinOnSoftware: true,
+          inputPinOnSoftwareSupport: true,
+        },
+      }),
+      buildDbDeviceRecord({
+        id: 'db-new',
+        connectId: 'USB_SERIAL_1',
+        uuid: 'HW_SERIAL_1',
+        deviceId: 'NEW_DEVICE_ID',
+        settings: {
+          inputPinOnSoftware: false,
+          inputPinOnSoftwareSupport: true,
+        },
+      }),
+    ]);
+    const { showEnterPinOnDevice, specialProcessingEvent } =
+      createPinProcessingHarness();
+    const params = buildRequestPinParams({
+      connectId: 'USB_SERIAL_1',
+      deviceId: 'NEW_DEVICE_ID',
+      features: {
+        deviceType: EDeviceType.Classic1s,
+        deviceId: 'NEW_DEVICE_ID',
+        device_id: 'NEW_DEVICE_ID',
+        serialNo: 'HW_SERIAL_1',
+      },
+    });
+
+    const result = await specialProcessingEvent(params);
+
+    expect(result.uiRequestType).toBe(EHardwareUiStateAction.EnterPinOnDevice);
+    expect(result.payload.pinSwitchToAppAvailable).toBe(true);
+    expect(showEnterPinOnDevice).toHaveBeenCalledTimes(1);
+    expect(showEnterPinOnDevice).toHaveBeenCalledWith({
+      responseCorrelation: params.uiResponseCorrelation,
+    });
+  });
+
+  it('uses the stored inputPinOnSoftware preference when features device identity matches', async () => {
+    installDeviceQueryMock([
+      buildDbDeviceRecord({
+        id: 'db-target',
+        connectId: 'USB_SERIAL_1',
+        uuid: 'HW_SERIAL_1',
+        deviceId: 'TARGET_DEVICE_ID',
+        settings: {
+          inputPinOnSoftware: true,
+          inputPinOnSoftwareSupport: true,
+        },
+      }),
+    ]);
+    const { showEnterPinOnDevice, specialProcessingEvent } =
+      createPinProcessingHarness();
+
+    const normalizedResult = await specialProcessingEvent(
+      buildRequestPinParams({
+        connectId: 'USB_SERIAL_1',
+        deviceId: 'TARGET_DEVICE_ID',
+        features: {
+          deviceType: EDeviceType.Classic1s,
+          deviceId: 'TARGET_DEVICE_ID',
+          device_id: 'TARGET_DEVICE_ID',
+          serialNo: 'HW_SERIAL_1',
+        },
+      }),
+    );
+
+    expect(normalizedResult.uiRequestType).toBe(
+      EHardwareUiStateAction.REQUEST_PIN,
+    );
+
+    const rawProtoResult = await specialProcessingEvent(
+      buildRequestPinParams({
+        connectId: 'USB_SERIAL_1',
+        deviceId: '',
+        features: {
+          deviceType: EDeviceType.Classic1s,
+          device_id: 'TARGET_DEVICE_ID',
+          serialNo: 'HW_SERIAL_1',
+        },
+      }),
+    );
+
+    expect(rawProtoResult.uiRequestType).toBe(
+      EHardwareUiStateAction.REQUEST_PIN,
+    );
+    expect(showEnterPinOnDevice).not.toHaveBeenCalled();
+  });
+
+  it('defaults to EnterPinOnDevice for unknown features identity rather than falling back to connectId', async () => {
+    installDeviceQueryMock([
+      buildDbDeviceRecord({
+        id: 'db-old',
+        connectId: 'USB_SERIAL_1',
+        uuid: 'HW_SERIAL_1',
+        deviceId: 'OLD_DEVICE_ID',
+        settings: {
+          inputPinOnSoftware: true,
+          inputPinOnSoftwareSupport: true,
+        },
+      }),
+    ]);
+    const { showEnterPinOnDevice, specialProcessingEvent } =
+      createPinProcessingHarness();
+    const params = buildRequestPinParams({
+      connectId: 'USB_SERIAL_1',
+      deviceId: '',
+      features: {
+        deviceType: EDeviceType.Classic1s,
+        serialNo: 'HW_SERIAL_1',
+      },
+    });
+
+    const result = await specialProcessingEvent(params);
+
+    expect(result.uiRequestType).toBe(EHardwareUiStateAction.EnterPinOnDevice);
+    expect(result.payload.pinSwitchToAppAvailable).toBe(false);
+    expect(showEnterPinOnDevice).toHaveBeenCalledTimes(1);
+    expect(showEnterPinOnDevice).toHaveBeenCalledWith({
+      responseCorrelation: params.uiResponseCorrelation,
+    });
+  });
+
+  it('does not match a legacy DB record without deviceId by connectId alone', async () => {
+    installDeviceQueryMock([
+      buildDbDeviceRecord({
+        id: 'db-legacy',
+        connectId: 'USB_SERIAL_1',
+        uuid: 'HW_SERIAL_1',
+        deviceId: '',
+        settings: {
+          inputPinOnSoftware: true,
+          inputPinOnSoftwareSupport: true,
+        },
+      }),
+    ]);
+    const { showEnterPinOnDevice, specialProcessingEvent } =
+      createPinProcessingHarness();
+
+    const rawProtoParams = buildRequestPinParams({
+      connectId: 'USB_SERIAL_1',
+      deviceId: '',
+      features: {
+        deviceType: EDeviceType.Classic1s,
+        device_id: 'NEW_DEVICE_ID',
+        serialNo: 'HW_SERIAL_1',
+      },
+    });
+    const rawProtoResult = await specialProcessingEvent(rawProtoParams);
+
+    expect(rawProtoResult.uiRequestType).toBe(
+      EHardwareUiStateAction.EnterPinOnDevice,
+    );
+    expect(rawProtoResult.payload.pinSwitchToAppAvailable).toBe(false);
+
+    const unknownParams = buildRequestPinParams({
+      connectId: 'USB_SERIAL_1',
+      deviceId: '',
+      features: {
+        deviceType: EDeviceType.Classic1s,
+        serialNo: 'HW_SERIAL_1',
+      },
+    });
+    const unknownResult = await specialProcessingEvent(unknownParams);
+
+    expect(unknownResult.uiRequestType).toBe(
+      EHardwareUiStateAction.EnterPinOnDevice,
+    );
+    expect(unknownResult.payload.pinSwitchToAppAvailable).toBe(false);
+    expect(showEnterPinOnDevice).toHaveBeenCalledTimes(2);
   });
 });

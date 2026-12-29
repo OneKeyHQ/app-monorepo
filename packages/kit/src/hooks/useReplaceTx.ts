@@ -17,6 +17,7 @@ import { showBtcSpeedUpTxDialog } from '../components/TxHistoryListView/showBtcS
 
 import useAppNavigation from './useAppNavigation';
 import { usePromiseResult } from './usePromiseResult';
+import { useIsConfirmSheetEnabled } from './useSignatureConfirm';
 
 function useReplaceTx({
   historyTx,
@@ -30,6 +31,7 @@ function useReplaceTx({
   const navigation = useAppNavigation();
   const intl = useIntl();
   const { handleOpenWebSite } = useBrowserAction().current;
+  const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
 
   const canReplaceTx = usePromiseResult(async () => {
     if (!historyTx) return false;
@@ -173,20 +175,37 @@ function useReplaceTx({
           },
         });
       } else {
-        navigation.pushModal(EModalRoutes.SendModal, {
-          screen: EModalSendRoutes.SendReplaceTx,
-          params: {
-            accountId,
-            networkId,
-            replaceType,
-            replaceEncodedTx,
-            historyTx,
-            onSuccess,
-          },
-        });
+        const params = {
+          accountId,
+          networkId,
+          replaceType,
+          replaceEncodedTx,
+          historyTx,
+          onSuccess,
+        };
+        if (isConfirmSheetEnabled) {
+          // With the new layout on a phone, speeding up or cancelling opens in the confirmation's sheet (T2.9).
+          navigation.pushConfirmSheet(EModalRoutes.SendModal, {
+            screen: EModalSendRoutes.SendReplaceTx,
+            params,
+          });
+        } else {
+          navigation.pushModal(EModalRoutes.SendModal, {
+            screen: EModalSendRoutes.SendReplaceTx,
+            params,
+          });
+        }
       }
     },
-    [historyTx, canReplaceTx, intl, handleOpenWebSite, navigation, onSuccess],
+    [
+      historyTx,
+      canReplaceTx,
+      intl,
+      handleOpenWebSite,
+      isConfirmSheetEnabled,
+      navigation,
+      onSuccess,
+    ],
   );
 
   const handleCheckSpeedUpState = useCallback(async () => {

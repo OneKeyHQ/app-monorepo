@@ -209,6 +209,44 @@ export function appendProjectionGeometry(
   if (!a) return false;
   const b = second ?? a;
   const c = handles[2] ?? b;
+  // A label kept in the pane would stay at its edge after its drawing has
+  // scrolled out of view, so it is kept in only while this box is in view.
+  const isInPane = (
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+  ) => {
+    'worklet';
+    return (
+      right >= 0 &&
+      left <= projection.layout.priceAxisX &&
+      bottom >= 0 &&
+      top <= projection.layout.mainChartBottom
+    );
+  };
+  // Whether any part of the segment is left once it is clipped to the pane.
+  const isSegmentInPane = (from: IScreenPoint, to: IScreenPoint) => {
+    'worklet';
+    const steps = [from.x - to.x, to.x - from.x, from.y - to.y, to.y - from.y];
+    const rooms = [
+      from.x,
+      projection.layout.priceAxisX - from.x,
+      from.y,
+      projection.layout.mainChartBottom - from.y,
+    ];
+    let enter = 0;
+    let leave = 1;
+    for (let index = 0; index < 4; index += 1) {
+      const step = steps[index];
+      const room = rooms[index];
+      if (step === 0) {
+        if (room < 0) return false;
+      } else if (step < 0) enter = Math.max(enter, room / step);
+      else leave = Math.min(leave, room / step);
+    }
+    return enter <= leave;
+  };
   const rect = (
     left: number,
     right: number,
@@ -292,7 +330,7 @@ export function appendProjectionGeometry(
               : '0.00',
           }),
           fontSize: drawing.fontSize,
-          color: '#FFFFFF',
+          color: drawing.textColor ?? '#FFFFFF',
           background: color,
           align: 'center',
           verticalAlign: y < a.y ? 'bottom' : 'top',
@@ -308,7 +346,7 @@ export function appendProjectionGeometry(
           quantity: formatDrawingNumber(stats.quantity, 4),
           ratio: stats.ratio.toFixed(2),
         }),
-        color: '#FFFFFF',
+        color: drawing.textColor ?? '#FFFFFF',
         background: stats.pnl >= 0 ? '#089981' : '#F23645',
         fontSize: drawing.fontSize,
         align: 'center',
@@ -322,19 +360,27 @@ export function appendProjectionGeometry(
   }
   if (drawing.tool === 'forecast') {
     line(a, b, false, drawing.color);
-    paths.push({ points: drawingArrowHead(a, b, 12) });
+    const arrow = drawingArrowHead(a, b, 12);
+    paths.push({ points: arrow });
     const measurement = getDrawingMeasurement(drawing, projection);
     if (drawing.showLabels !== false)
       labels.push({
         x: b.x,
         y: b.y - 12,
         text: `${formatDrawingNumber(drawing.points[1]?.price ?? drawing.points[0].price, getDrawingPricePrecision(projection))}\n${measurement.priceText}`,
-        color: '#FFFFFF',
+        color: drawing.textColor ?? '#FFFFFF',
+        fontSize: drawing.fontSize,
         background: measurement.delta >= 0 ? '#089981' : '#F23645',
         align: 'center',
         verticalAlign: 'bottom',
         padding: 6,
         radius: 4,
+        // Not the box of its ends: it still overlaps the pane when the line
+        // and the arrow both pass outside a corner of it.
+        keepInPane:
+          isSegmentInPane(a, b) ||
+          isSegmentInPane(arrow[0], b) ||
+          isSegmentInPane(b, arrow[2]),
       });
     return true;
   }
@@ -540,7 +586,10 @@ export function appendProjectionGeometry(
           x: right + 4,
           y: priceY(pocPrice),
           text: `POC ${formatDrawingNumber(pocPrice, getDrawingPricePrecision(projection))}`,
-          color: '#F23645',
+          color: drawing.textColor ?? '#F23645',
+          fontSize: drawing.fontSize,
+          // The label belongs to the POC line.
+          keepInPane: isInPane(left, right, priceY(pocPrice), priceY(pocPrice)),
         });
     }
     return true;

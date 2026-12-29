@@ -32,7 +32,9 @@ export interface IHyperliquidPortfolioSnapshot {
   totalUnrealizedPnl: string;
   perpPositions: IHyperliquidPerpPositionSnapshot[];
   spotBalances: IHyperliquidSpotBalanceSnapshot[];
+  hasOutcomeBalances?: boolean;
   spotTotalUsd: string;
+  hasCompleteNetWorth?: boolean;
   netWorthUsd: string; // unified/PM: spotTotalUsd; otherwise accountValue + spotTotalUsd
   abstractionMode?: string;
   source: 'rest' | 'ws';

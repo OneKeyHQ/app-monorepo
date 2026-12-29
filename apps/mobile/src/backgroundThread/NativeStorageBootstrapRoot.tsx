@@ -26,7 +26,10 @@ import {
   subscribeNativeStorageRecovery,
 } from '@onekeyhq/shared/src/storage/nativeStorageRecovery';
 import type { INativeStorageRecoveryTestRequest } from '@onekeyhq/shared/src/storage/nativeStorageRecoveryTestTypes';
-import { getNativeStorageMigrationRecoveryTarget } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
+import {
+  canCompleteAppStorageRepair,
+  getNativeStorageMigrationRecoveryTarget,
+} from '@onekeyhq/shared/src/storage/nativeStorageTypes';
 import type {
   INativeAppStorageEmergencyStatus,
   INativeAppStorageRepairSummary,
@@ -42,7 +45,7 @@ import { hideNativeStorageBootstrapSplash } from './nativeStorageBootstrapSplash
 
 import type { INativeStorageBootstrapErrorScreenProps } from './NativeStorageBootstrapErrorScreen';
 
-let AppComponent: ComponentType | undefined;
+let AppComponent: ComponentType<Record<string, unknown>> | undefined;
 let bootstrapError: Error | undefined;
 let bootstrapErrorTitle = 'Storage initialization failed';
 let bootstrapRecoveryTarget: INativeStorageMigrationRecoveryTarget | undefined;
@@ -524,12 +527,7 @@ function startStorageRepair(
           'Storage repair is unavailable in this runtime',
         );
       storageRepairSummary = summary;
-      if (
-        summary.successfulCount === 0 ||
-        summary.failedCount > 0 ||
-        !summary.scanComplete
-      )
-        return;
+      if (!canCompleteAppStorageRepair(summary)) return;
     }
     if (target === 'appStorage') {
       if (!storageRepairSummary)
@@ -742,7 +740,7 @@ function returnFromStorageRecovery() {
   }
 }
 
-export function NativeStorageBootstrapRoot() {
+export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   const backRequestRef = useRef<(() => void) | null>(null);
   useSyncExternalStore(subscribeBootstrapState, getBootstrapStateVersion);
   const requestedRecoveryTarget = useSyncExternalStore(
@@ -857,7 +855,7 @@ export function NativeStorageBootstrapRoot() {
           importantForAccessibility={showError ? 'no-hide-descendants' : 'auto'}
           testID="native-storage-retained-app"
         >
-          <App />
+          <App {...props} />
         </View>
       ) : null}
       {showError && App ? (

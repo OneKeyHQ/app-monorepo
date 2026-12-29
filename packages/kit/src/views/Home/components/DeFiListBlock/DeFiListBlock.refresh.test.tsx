@@ -160,7 +160,7 @@ jest.mock('@onekeyhq/components', () => {
     <div>{children}</div>
   );
   return {
-    Alert: ({ title }: { title: string }) => (
+    Notice: ({ title }: { title: string }) => (
       <div data-testid="partial-error">{title}</div>
     ),
     Button: Wrapper,

@@ -6,6 +6,12 @@ import ServiceHyperliquidExchange from './ServiceHyperliquidExchange';
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 
 const mockTwapOrder = jest.fn();
+let mockPerp = { assetId: 1, coin: 'ETH' };
+let mockMark: string | undefined;
+let mockSpotMark: string | undefined;
+jest.mock('../../states/jotai/utils/jotaiDefaultStore', () => ({
+  jotaiDefaultStore: { get: (value: unknown) => value },
+}));
 const mockFormatMessage = jest.fn(({ id }: { id: string }) => id);
 jest.mock('@nktkas/hyperliquid', () => ({
   HttpTransport: jest.fn(),
@@ -16,8 +22,22 @@ jest.mock('@nktkas/hyperliquid', () => ({
 jest.mock('./hyperLiquidApiClients', () => ({ hyperLiquidApiClients: {} }));
 jest.mock('../../states/jotai/atoms', () => ({
   perpsActiveAccountAtom: { get: async () => ({}) },
+  perpsActiveAssetCtxAtom: {
+    atom: () => ({ ...mockPerp, ctx: { markPrice: mockMark } }),
+  },
+  perpsActiveAssetDataAtom: { atom: () => undefined },
+  spotActiveAssetCtxAtom: {
+    atom: () => ({
+      assetId: 10_001,
+      coin: '@1',
+      ctx: { markPrice: mockSpotMark },
+    }),
+  },
   perpsActiveAccountStatusAtom: {
-    get: async () => ({ canTrade: true, details: { agentOk: true } }),
+    get: async () => ({
+      canTrade: true,
+      details: { signingMode: 'main', agentOk: false },
+    }),
   },
 }));
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
@@ -57,6 +77,9 @@ describe('ServiceHyperliquidExchange TWAP notional', () => {
   beforeEach(async () => {
     globalThis.$onekeyIsInBackground = true;
     jest.clearAllMocks();
+    mockPerp = { assetId: 1, coin: 'ETH' };
+    mockMark = params.markPrice;
+    mockSpotMark = '102';
     mockTwapOrder.mockResolvedValue({
       status: 'ok',
       response: {
@@ -74,9 +97,14 @@ describe('ServiceHyperliquidExchange TWAP notional', () => {
           perp: {
             getPerpData: jest.fn().mockResolvedValue({}),
             getTradingUniverse: jest.fn().mockResolvedValue({
-              universesByDex: [[{ assetId: 1, szDecimals: 4 }]],
+              universesByDex: [
+                [{ assetId: 1, name: 'ETH', szDecimals: 4 }],
+                [{ assetId: 110_000, name: 'xyz:ETH', szDecimals: 4 }],
+              ],
             }),
-            getSpotMeta: jest.fn().mockResolvedValue({ universes: [] }),
+            getSpotMeta: jest.fn().mockResolvedValue({
+              universes: [{ assetId: 10_001, baseSzDecimals: 4, name: '@1' }],
+            }),
           },
         },
       } as unknown as IBackgroundApi,
@@ -123,6 +151,22 @@ describe('ServiceHyperliquidExchange TWAP notional', () => {
       twap: { a: 1, b: true, s: '0.01', r: false, m: 5, t: false },
     });
   });
+
+  it.each(['1900', '1950', undefined])(
+    'rechecks live mark %s after receiving the reviewed TWAP',
+    async (mark) => {
+      mockMark = mark;
+      await expect(
+        service.placeTwapOrder({
+          ...params,
+          size: '0.0543',
+          triggerPrice: '1900',
+          triggerAbove: true,
+        }),
+      ).rejects.toThrow(ETranslations.target_market_data_changed__msg);
+      expect(mockTwapOrder).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects a confirmed trigger direction that the mark has crossed', async () => {
     await expect(
@@ -198,6 +242,23 @@ describe('ServiceHyperliquidExchange TWAP notional', () => {
       expect(mockTwapOrder).not.toHaveBeenCalled();
     },
   );
+
+  it('uses the perpetual mark for a HIP-3 trigger despite the high asset ID', async () => {
+    mockPerp = { assetId: 110_000, coin: 'xyz:ETH' };
+    const order = {
+      ...params,
+      assetId: mockPerp.assetId,
+      size: '0.0543',
+      triggerPrice: '1900',
+      triggerAbove: true,
+    };
+    await service.placeTwapOrder(order);
+    mockMark = '1910';
+    await expect(service.placeTwapOrder(order)).rejects.toThrow(
+      ETranslations.target_market_data_changed__msg,
+    );
+    expect(mockTwapOrder).toHaveBeenCalledTimes(1);
+  });
 
   it('uses mark for spot trigger direction while keeping mid for the minimum', async () => {
     await service.placeTwapOrder({

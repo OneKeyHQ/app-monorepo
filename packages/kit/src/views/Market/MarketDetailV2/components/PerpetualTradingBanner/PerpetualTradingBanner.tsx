@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -9,7 +9,6 @@ import { useBannerClosePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/ato
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useTokenDetail } from '../../hooks/useTokenDetail';
 
@@ -21,7 +20,6 @@ export function PerpetualTradingBanner({
   px,
   py = '$3',
   iconGap = '$2',
-  stableLayout = false,
   disabled = false,
 }: {
   pl?: string;
@@ -29,7 +27,6 @@ export function PerpetualTradingBanner({
   px?: string;
   py?: string;
   iconGap?: string;
-  stableLayout?: boolean;
   disabled?: boolean;
 }) {
   const intl = useIntl();
@@ -41,9 +38,6 @@ export function PerpetualTradingBanner({
   const [bannerClose, setBannerClose] = useBannerClosePersistAtom();
 
   const hlTicker = perpsInfo?.hlTicker;
-  // Native detail mounts this only after the first request has settled.
-  // A later retry must not insert a banner above an already visible chart.
-  const [initiallyVisible] = useState(Boolean(hlTicker));
 
   const dismissed = useMemo(
     () => bannerClose.ids.includes(PERPS_BANNER_ID),
@@ -65,16 +59,7 @@ export function PerpetualTradingBanner({
     navigateToPerps(hlTicker);
   }, [hlTicker, navigateToPerps, perpDisabled, tokenDetail?.symbol]);
 
-  const isVisible = Boolean(hlTicker) && (!stableLayout || initiallyVisible);
-  const shouldReserveSpace = stableLayout && initiallyVisible;
-
-  if (
-    disabled ||
-    perpDisabled ||
-    dismissed ||
-    (!shouldReserveSpace && !isVisible)
-  )
-    return null;
+  if (disabled || perpDisabled || dismissed || !hlTicker) return null;
 
   const title = intl.formatMessage(
     { id: ETranslations.dexmarket_perpetual_trading_title },
@@ -83,13 +68,6 @@ export function PerpetualTradingBanner({
 
   return (
     <XStack
-      opacity={isVisible ? 1 : 0}
-      pointerEvents={isVisible ? 'auto' : 'none'}
-      accessibilityElementsHidden={!isVisible}
-      importantForAccessibility={isVisible ? 'auto' : 'no-hide-descendants'}
-      {...(platformEnv.isNative
-        ? {}
-        : { 'aria-hidden': !isVisible, inert: !isVisible })}
       py={py}
       pl={pl ?? px}
       pr={pr ?? px}

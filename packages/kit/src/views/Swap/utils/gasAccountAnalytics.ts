@@ -158,7 +158,7 @@ export function buildDirectSwapGasAccountAnalyticsContext({
     return undefined;
   }
 
-  const { originalTotalNative, totalNative } = calculateFeeForSend({
+  const { totalNative } = calculateFeeForSend({
     feeInfo: gasInfo as IFeeInfoUnit,
     nativeTokenPrice: gasInfo.common.nativeTokenPrice ?? 0,
     estimateFeeParams,
@@ -204,7 +204,7 @@ export function buildDirectSwapGasAccountAnalyticsContext({
     }),
     gasAccountSkipReason: gasInfo.gasAccountSkipReason,
     quoteOwnerType: gasInfo.gasAccountQuote?.identity?.ownerType,
-    estimatedGasNative: originalTotalNative ?? totalNative,
+    estimatedGasNative: totalNative,
     nativeBalance,
     nativePrincipal,
     extraFeeNative: new BigNumber(

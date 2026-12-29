@@ -44,6 +44,7 @@ export function DialogLoadingContainer() {
         setVisible(false);
       }}
       showExitButton={payload?.showExitButton ?? false}
+      disableSystemClose={payload?.disableSystemClose ?? false}
       title={payload?.title}
       dismissOnOverlayPress={false}
       disableDrag

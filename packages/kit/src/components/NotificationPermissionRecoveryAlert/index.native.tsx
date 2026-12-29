@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, Stack } from '@onekeyhq/components';
+import { Notice, Stack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { INotificationPermissionRecoveryResult } from '@onekeyhq/shared/types/notification';
@@ -179,6 +179,24 @@ function BasicNotificationPermissionRecoveryAlert({
 
   const isPermissionDenied =
     result.permission === ENotificationPermission.denied;
+  const alertProps = {
+    type: 'info',
+    icon: 'BellOutline',
+    title: intl.formatMessage({
+      id: ETranslations.notifications_intro_title,
+    }),
+  } as const;
+  const action = {
+    primary: intl.formatMessage({
+      id: isPermissionDenied
+        ? ETranslations.backup_go_system_settings
+        : ETranslations.global_enable,
+    }),
+    primaryTestID: 'notification-permission-recovery-enable',
+    onPrimaryPress: () => {
+      void handleRecovery();
+    },
+  };
 
   return (
     <Stack
@@ -187,27 +205,27 @@ function BasicNotificationPermissionRecoveryAlert({
       px="$pagePadding"
       bg="$bgApp"
     >
-      <Alert
-        type="info"
-        icon="BellOutline"
-        title={intl.formatMessage({
-          id: ETranslations.notifications_intro_title,
-        })}
-        closable={scene === 'home'}
-        onClose={handleClose}
-        action={{
-          isPrimaryLoading: isActionLoading,
-          primary: intl.formatMessage({
-            id: isPermissionDenied
-              ? ETranslations.backup_go_system_settings
-              : ETranslations.global_enable,
-          }),
-          primaryTestID: 'notification-permission-recovery-enable',
-          onPrimaryPress: () => {
-            void handleRecovery();
-          },
-        }}
-      />
+      {scene === 'home' ? (
+        // On the home page it can be closed, so the whole bar does the action,
+        // and a press while it runs is let go.
+        <Notice
+          {...alertProps}
+          onClose={handleClose}
+          action={{
+            ...action,
+            onPrimaryPress: () => {
+              if (!isActionLoading) {
+                void handleRecovery();
+              }
+            },
+          }}
+        />
+      ) : (
+        <Notice
+          {...alertProps}
+          action={{ ...action, isPrimaryLoading: isActionLoading }}
+        />
+      )}
     </Stack>
   );
 }

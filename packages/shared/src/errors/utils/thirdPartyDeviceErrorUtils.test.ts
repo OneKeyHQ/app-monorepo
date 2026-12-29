@@ -67,6 +67,28 @@ describe('isThirdPartyHardwareCancelCode', () => {
 });
 
 describe('convertThirdPartyDeviceError', () => {
+  it.each([
+    [
+      'trezor-safe7-webusb-no-response',
+      ETranslations.troubleshooting_unlock_device,
+    ],
+    [
+      'trezor-safe7-webusb-write-timeout-after-reconnect',
+      ETranslations.troubleshooting_replug_usb_cable,
+    ],
+    [undefined, ETranslations.hardware_third_party_operation_timeout],
+  ])('maps timeout reason %s to the matching guidance', (reason, key) => {
+    const error = convertThirdPartyDeviceError({
+      code: ThirdPartyHwErrorCode.OperationTimeout,
+      error: 'Hardware operation timed out',
+      params: { reason },
+    });
+
+    expect(error.code).toBe(ThirdPartyHwErrorCode.OperationTimeout);
+    expect(error.key).toBe(key);
+    expect(error.autoToast).toBe(true);
+  });
+
   it('shows system Bluetooth removal guidance for a stale Ledger pairing', () => {
     const error = convertThirdPartyDeviceError(
       {
@@ -563,7 +585,7 @@ describe('convertThirdPartyDeviceError', () => {
       [
         ThirdPartyHwErrorCode.DeviceNotFound,
         ETranslations.device_stage_disconnected__desc,
-        ETranslations.hardware_third_party_device_not_found,
+        ETranslations.trezor_onboarding_scan_timeout__msg,
       ],
       [
         ThirdPartyHwErrorCode.TransportError,
@@ -593,13 +615,19 @@ describe('convertThirdPartyDeviceError', () => {
     }
   });
 
-  it('asks to unlock a Ledger that was not detected', () => {
+  it('asks to unlock a Ledger or Trezor that was not detected', () => {
     expect(
       convertThirdPartyDeviceError(
         { code: ThirdPartyHwErrorCode.DeviceNotFound, error: 'failed' },
         { vendor: EHardwareVendor.ledger, silentMode: true },
       ).key,
     ).toBe(ETranslations.hardware_third_party_connect_ledger_message);
+    expect(
+      convertThirdPartyDeviceError(
+        { code: ThirdPartyHwErrorCode.DeviceNotFound, error: 'failed' },
+        { vendor: EHardwareVendor.trezor, silentMode: true },
+      ).key,
+    ).toBe(ETranslations.trezor_onboarding_scan_timeout__msg);
   });
 });
 

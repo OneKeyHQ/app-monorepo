@@ -1,19 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, SizableText, Stack, YStack } from '@onekeyhq/components';
+import { SizableText, Stack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
-import { EModalApprovalManagementRoutes } from '@onekeyhq/shared/src/routes/approvalManagement';
-import type { IAddressInfo } from '@onekeyhq/shared/types/address';
-import type { IContractApproval } from '@onekeyhq/shared/types/approval';
-import type { IToken } from '@onekeyhq/shared/types/token';
 
-import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
-import useAppNavigation from '../../hooks/useAppNavigation';
-import { usePromiseResult } from '../../hooks/usePromiseResult';
 import {
   useApprovalListAtom,
   useIsBulkRevokeModeAtom,
@@ -30,93 +22,22 @@ function HeaderItem({ label }: { label: string }) {
   );
 }
 
-function ApprovalListHeader({
-  hideRiskOverview,
-  tokenMap,
-  contractMap,
-}: {
-  hideRiskOverview?: boolean;
-  tokenMap: Record<
-    string,
-    {
-      price: string;
-      price24h: string;
-      info: IToken;
-    }
-  >;
-  contractMap: Record<string, IAddressInfo>;
-}) {
+// Demo (OK-67574): the revoke suggestion moved out of this header into
+// RevokeSuggestionPill in the filter bar, so only the table header is left.
+function ApprovalListHeader() {
   const intl = useIntl();
-
-  const navigation = useAppNavigation();
-
-  const {
-    tableLayout,
-    accountId,
-    networkId,
-    indexedAccountId,
-    selectDisabled,
-  } = useApprovalListViewContext();
+  const { tableLayout, selectDisabled } = useApprovalListViewContext();
   const [isBulkRevokeMode] = useIsBulkRevokeModeAtom();
-
-  // isReady: async result has returned
-  // isVisible: layout has been computed, safe to show
-  const [isReady, setIsReady] = useState(false);
-  const [isVisible, setIsVisible] = useState(false);
-  const [showApprovalsAlert, setShowApprovalsAlert] = useState(false);
-  const hasInitialized = useRef(false);
-
   const [{ approvals }] = useApprovalListAtom();
 
-  const { riskApprovals, warningApprovals } = useMemo(() => {
-    return approvals.reduce<{
-      riskApprovals: IContractApproval[];
-      warningApprovals: IContractApproval[];
-    }>(
-      (acc, approval) => {
-        if (approval.isRiskContract) {
-          acc.riskApprovals.push(approval);
-        } else if (approval.isInactiveApproval) {
-          acc.warningApprovals.push(approval);
-        }
-        return acc;
-      },
-      { riskApprovals: [], warningApprovals: [] },
-    );
-  }, [approvals]);
+  if (!tableLayout || approvals?.length <= 0) {
+    return null;
+  }
 
-  const { result } = usePromiseResult(async () => {
-    const [_shouldShowInactiveApprovalsAlert, _shouldShowRiskApprovalsAlert] =
-      await Promise.all([
-        backgroundApiProxy.serviceApproval.shouldShowInactiveApprovalsAlert({
-          accountId,
-          networkId,
-        }),
-        backgroundApiProxy.serviceApproval.shouldShowRiskApprovalsAlert({
-          accountId,
-          networkId,
-        }),
-      ]);
-    return {
-      shouldShowInactiveApprovalsAlert:
-        _shouldShowInactiveApprovalsAlert && warningApprovals.length > 0,
-      shouldShowRiskApprovalsAlert:
-        _shouldShowRiskApprovalsAlert && riskApprovals.length > 0,
-    };
-  }, [accountId, networkId, riskApprovals.length, warningApprovals.length]);
-
-  const { shouldShowInactiveApprovalsAlert, shouldShowRiskApprovalsAlert } =
-    result ?? {};
-
-  const renderTableHeader = useCallback(() => {
-    if (!tableLayout || approvals?.length <= 0 || !isReady) {
-      return null;
-    }
-
-    return (
+  return (
+    <YStack>
       <ListItem
         testID="Wallet-Approval-List-Header"
-        opacity={isVisible ? 1 : 0}
         childrenBefore={
           platformEnv.isNative && isBulkRevokeMode && !selectDisabled ? (
             <Stack width="$8" />
@@ -150,186 +71,6 @@ function ApprovalListHeader({
           />
         </Stack>
       </ListItem>
-    );
-  }, [
-    intl,
-    tableLayout,
-    approvals?.length,
-    isReady,
-    isVisible,
-    isBulkRevokeMode,
-    selectDisabled,
-  ]);
-
-  const handleViewRiskApprovals = useCallback(
-    ({ approvals: _approvals }: { approvals: IContractApproval[] }) => {
-      navigation.pushModal(EModalRoutes.ApprovalManagementModal, {
-        screen: EModalApprovalManagementRoutes.RevokeSuggestion,
-        params: {
-          approvals: _approvals,
-          contractMap,
-          tokenMap,
-          accountId,
-          networkId,
-          indexedAccountId,
-        },
-      });
-    },
-    [navigation, contractMap, tokenMap, accountId, networkId, indexedAccountId],
-  );
-
-  const handleCloseApprovalsAlert = useCallback(async () => {
-    const tasks = [];
-
-    if (riskApprovals.length > 0) {
-      tasks.push(
-        backgroundApiProxy.serviceApproval.updateRiskApprovalsAlertConfig({
-          accountId,
-          networkId,
-        }),
-      );
-    }
-
-    if (warningApprovals.length > 0) {
-      tasks.push(
-        backgroundApiProxy.serviceApproval.updateInactiveApprovalsAlertConfig({
-          accountId,
-          networkId,
-        }),
-      );
-    }
-
-    await Promise.all(tasks);
-
-    setShowApprovalsAlert(false);
-  }, [accountId, networkId, riskApprovals.length, warningApprovals.length]);
-
-  const renderRiskOverview = useCallback(() => {
-    if (hideRiskOverview || !isReady) {
-      return null;
-    }
-
-    const riskyNumber = riskApprovals.length;
-    const inactiveNumber = warningApprovals.length;
-
-    if (!showApprovalsAlert || (riskyNumber === 0 && inactiveNumber === 0)) {
-      return null;
-    }
-
-    return (
-      <YStack px="$pagePadding" py="$3" gap="$5" opacity={isVisible ? 1 : 0}>
-        <Alert
-          onClose={handleCloseApprovalsAlert}
-          icon="ShieldExclamationOutline"
-          title={intl.formatMessage({
-            id: ETranslations.wallet_revoke_suggestion,
-          })}
-          description={(() => {
-            if (riskyNumber > 0 && inactiveNumber > 0) {
-              return intl.formatMessage(
-                { id: ETranslations.wallet_approval_alert_title_summary },
-                {
-                  riskyNumber: (
-                    <SizableText color="$textCritical">
-                      {riskyNumber}
-                    </SizableText>
-                  ) as unknown as string,
-                  inactiveNumber: (
-                    <SizableText color="$textCaution">
-                      {inactiveNumber}
-                    </SizableText>
-                  ) as unknown as string,
-                },
-              );
-            }
-            if (riskyNumber > 0) {
-              return intl.formatMessage(
-                { id: ETranslations.wallet_approval_risky_suggestion_title },
-                {
-                  number: (
-                    <SizableText color="$textCritical">
-                      {riskyNumber}
-                    </SizableText>
-                  ) as unknown as string,
-                },
-              );
-            }
-            return intl.formatMessage(
-              { id: ETranslations.wallet_approval_inactive_suggestion_title },
-              {
-                number: (
-                  <SizableText color="$textCaution">
-                    {inactiveNumber}
-                  </SizableText>
-                ) as unknown as string,
-              },
-            );
-          })()}
-          closable
-          type={riskyNumber > 0 ? 'danger' : 'warning'}
-          action={{
-            primary: intl.formatMessage({ id: ETranslations.global_view }),
-            onPrimaryPress: () => {
-              let approvalsToView: IContractApproval[] = [];
-              if (riskyNumber > 0 && inactiveNumber > 0) {
-                approvalsToView = [...riskApprovals, ...warningApprovals];
-              } else if (riskyNumber > 0) {
-                approvalsToView = riskApprovals;
-              } else {
-                approvalsToView = warningApprovals;
-              }
-              handleViewRiskApprovals({ approvals: approvalsToView });
-            },
-          }}
-        />
-      </YStack>
-    );
-  }, [
-    handleCloseApprovalsAlert,
-    handleViewRiskApprovals,
-    hideRiskOverview,
-    intl,
-    riskApprovals,
-    showApprovalsAlert,
-    warningApprovals,
-    isReady,
-    isVisible,
-  ]);
-
-  // Step 1: When async result returns, set isReady and showApprovalsAlert
-  useEffect(() => {
-    if (
-      shouldShowInactiveApprovalsAlert === undefined &&
-      shouldShowRiskApprovalsAlert === undefined
-    ) {
-      return;
-    }
-
-    if (hasInitialized.current) {
-      return;
-    }
-    hasInitialized.current = true;
-
-    const targetShow = !!(
-      shouldShowInactiveApprovalsAlert || shouldShowRiskApprovalsAlert
-    );
-
-    setShowApprovalsAlert(targetShow);
-    setIsReady(true);
-
-    // Use requestAnimationFrame to wait for the next paint,
-    // then show content after the layout has settled
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setIsVisible(true);
-      });
-    });
-  }, [shouldShowInactiveApprovalsAlert, shouldShowRiskApprovalsAlert]);
-
-  return (
-    <YStack>
-      {renderRiskOverview()}
-      {renderTableHeader()}
     </YStack>
   );
 }

@@ -5,8 +5,8 @@ import { deviceName, osName } from 'expo-device';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Icon,
+  Notice,
   SectionList,
   SizableText,
   Stack,
@@ -92,7 +92,7 @@ export default function BackupDeviceList<T>({
       }
       renderSectionHeader={() => (
         <>
-          <Alert
+          <Notice
             type="info"
             mx="$5"
             description={intl.formatMessage(

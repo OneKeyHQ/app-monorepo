@@ -6,12 +6,12 @@ import { StyleSheet } from 'react-native';
 
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Divider,
   Icon,
   IconButton,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -280,7 +280,7 @@ function HardwareTroubleshootingModal() {
             ))}
           </XStack>
 
-          <Alert
+          <Notice
             my="$5"
             type="info"
             icon="ShieldCheckDoneOutline"

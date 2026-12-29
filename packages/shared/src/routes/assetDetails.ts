@@ -1,3 +1,4 @@
+import type { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import type { IKytRiskDetail } from '@onekeyhq/shared/types/kyt';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
@@ -22,6 +23,8 @@ export enum EModalAssetDetailRoutes {
   MarketDetail = 'AssetDetail_MarketDetail',
   MarketChart = 'AssetDetail_MarketChart',
   KytRiskDetail = 'AssetDetail_KytRiskDetail',
+  HistoryFilter = 'AssetDetail_HistoryFilter',
+  HistoryFilterTokens = 'AssetDetail_HistoryFilterTokens',
 }
 
 export type IDeFiProtocolActionSuccessParams = {
@@ -89,6 +92,18 @@ export type IModalAssetDetailsParamList = {
     walletId: string;
     collectionAddress: string;
     itemId: string;
+  };
+  // `owner` identifies the home page the filter belongs to; its account comes
+  // from `sceneName`.
+  [EModalAssetDetailRoutes.HistoryFilter]: {
+    owner: string;
+    sceneName: EAccountSelectorSceneName;
+  };
+  // The pick goes back to the filter page, which applies it on confirm.
+  [EModalAssetDetailRoutes.HistoryFilterTokens]: {
+    owner: string;
+    selectedToken?: { key: string; symbol: string };
+    onPick: (token?: { key: string; symbol: string }) => void;
   };
   [EModalAssetDetailRoutes.HistoryDetails]: {
     accountId: string;

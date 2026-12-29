@@ -318,13 +318,8 @@ function useMobileBrowserChromeAnimation() {
     animateTo(EXPANDED);
   }, [animateTo]);
 
-  // In-flow bar container (tablet layout): shrinks with the chrome but keeps
-  // room for the collapsed pill. The bar animates its own content.
-  const toolbarAnimatedStyle = useAnimatedStyle(() => ({
-    height: Math.max(collapsedBarHeight, fullBarHeight * chromeProgress.value),
-  }));
-  // Phone layout overlays the bar on the WebView layer in a fixed box
-  // (touches pass through via box-none); the WebView itself ends above it.
+  // The bar overlays the WebView layer in a fixed box (touches pass through via
+  // box-none); the WebView itself ends above it.
   const toolbarOverlayStyle = useMemo(
     () => ({ height: fullBarHeight }),
     [fullBarHeight],
@@ -342,7 +337,7 @@ function useMobileBrowserChromeAnimation() {
       },
     ],
   }));
-  // Phone layout (used with webPageShiftStyle): the WebView ends above the
+  // Used with webPageShiftStyle: the WebView ends above the
   // bar (above the collapsed pill's strip once collapsed), so the chrome
   // never covers page content. During a morph the part passing behind the
   // bar is hidden by the bar's page-colored strip; on iPhone the page keeps
@@ -356,7 +351,6 @@ function useMobileBrowserChromeAnimation() {
     expandBrowserChrome,
     chromeProgress,
     layoutExpanded,
-    toolbarAnimatedStyle,
     toolbarOverlayStyle,
     webPageBottomStyle,
     webPageShiftStyle,

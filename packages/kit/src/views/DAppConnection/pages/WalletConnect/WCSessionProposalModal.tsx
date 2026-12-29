@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
+import isFQDN from 'validator/lib/isFQDN';
 
-import { Page, Toast } from '@onekeyhq/components';
+import { Notice, Page, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import useDappQuery from '@onekeyhq/kit/src/hooks/useDappQuery';
@@ -11,6 +12,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountSelectorUtils from '@onekeyhq/shared/src/utils/accountSelectorUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
+import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 
 import { WalletConnectAccountTriggerList } from '../../components/DAppAccountList';
 import { DAppRequestedPermissionContent } from '../../components/DAppRequestContent';
@@ -28,6 +30,27 @@ import type {
 } from '../../hooks/useHandleAccountChanged';
 import type { WalletKitTypes } from '@reown/walletkit';
 import type { Verify } from '@walletconnect/types';
+
+// UNKNOWN can echo the peer's URL. Keep that claim inside the warning only.
+function getUnverifiedProposalHost(proposal: WalletKitTypes.SessionProposal) {
+  const verified = proposal.verifyContext?.verified;
+  if (verified?.validation !== 'UNKNOWN' || verified.isScam) return undefined;
+
+  const url = uriUtils.safeParseURL(proposal.params.proposer.metadata.url);
+  if (
+    !url ||
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.hostname.length > 253 ||
+    !isFQDN(url.hostname) ||
+    uriUtils.containsPunycode(url.origin) ||
+    uriUtils.safeParseURL(verified.origin)?.origin !== url.origin
+  ) {
+    return undefined;
+  }
+  return url.host;
+}
 
 function SessionProposalModal() {
   const { serviceWalletConnect } = backgroundApiProxy;
@@ -68,6 +91,10 @@ function SessionProposalModal() {
     origin: verifiedOrigin ?? origin ?? '',
     walletConnectVerifyContext: verifyContext,
   });
+  const unverifiedHost =
+    urlSecurityInfo?.level === EHostSecurityLevel.Unknown
+      ? getUnverifiedProposalHost(proposal)
+      : undefined;
 
   const { result: sessionAccountsInfo } = usePromiseResult(
     async () => serviceWalletConnect.getSessionApprovalAccountInfo(proposal),
@@ -80,8 +107,12 @@ function SessionProposalModal() {
   }>({});
 
   const isAllAccountsSelected = useMemo(() => {
+    // An empty list would settle empty namespaces, which the SDK rejects.
+    if (!sessionAccountsInfo?.length) {
+      return false;
+    }
     const accountChangedParamsValues = Object.values(accountChangedParamsMap);
-    if (accountChangedParamsValues.length !== sessionAccountsInfo?.length) {
+    if (accountChangedParamsValues.length !== sessionAccountsInfo.length) {
       return false;
     }
     const hasEmptyAddressAccount = accountChangedParamsValues.find(
@@ -224,6 +255,15 @@ function SessionProposalModal() {
                 : urlSecurityInfo
             }
           >
+            {unverifiedHost ? (
+              <Notice
+                type="warning"
+                title={intl.formatMessage(
+                  { id: ETranslations.sign_guard_site_not_verified__title },
+                  { host: unverifiedHost },
+                )}
+              />
+            ) : null}
             {Array.isArray(sessionAccountsInfo) ? (
               <WalletConnectAccountTriggerList
                 sceneUrl={accountSelectorUtils.buildWalletConnectSceneUrl({

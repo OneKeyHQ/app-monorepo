@@ -185,6 +185,7 @@ export class E2EEClientToClientApi {
         password: selfPairingCode,
         data: encryptedData,
         allowRawPassword: true,
+        ...appCrypto.pbkdf2.getPbkdf2KdfParamsForNonDbTx(),
       });
       const result = bufferUtils.bytesToUtf8(decryptedData);
       if (result !== 'OneKeyPrimeTransfer') {

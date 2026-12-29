@@ -118,7 +118,7 @@ export function createBeforeQuitHandler(
       return;
     }
 
-    if (!deps.isMac && !quitInstallDone) {
+    if (!quitInstallDone) {
       if (quitInstallStarted) {
         event.preventDefault();
         return;
@@ -127,10 +127,24 @@ export function createBeforeQuitHandler(
       if (appUpdate.hasPreparedQuitInstall()) {
         event.preventDefault();
         quitInstallStarted = true;
-        void appUpdate.installOnQuit().finally(() => {
+        let finished = false;
+        const quitInstallTimer: { id?: ReturnType<typeof setTimeout> } = {};
+        const finishQuitInstall = () => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(quitInstallTimer.id);
           quitInstallDone = true;
           setImmediate(() => deps.app.quit());
-        });
+        };
+        // Bound quit-install wait so a hung installer never blocks app exit (V9),
+        // while giving macOS Squirrel room for its 120s stageMacUpdate + 15s quit window.
+        const quitInstallTimeoutMs = deps.isMac ? 135_000 : 10_000;
+        quitInstallTimer.id = setTimeout(
+          finishQuitInstall,
+          quitInstallTimeoutMs,
+        );
+        (quitInstallTimer.id as { unref?: () => void })?.unref?.();
+        void appUpdate.installOnQuit().finally(finishQuitInstall);
         return;
       }
     }

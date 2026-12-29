@@ -10,12 +10,15 @@ import type {
   ISwapReviewOpen,
   ISwapReviewReady,
   ISwapReviewStage,
+  ITwapProtectionAnalytics,
 } from '@onekeyhq/shared/types/swap/reviewAnalytics';
+import { ESwapQuoteSource } from '@onekeyhq/shared/types/swap/types';
 import type {
   ESwapSource,
   ISwapTxInfo,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { safelyLogSwapEvent } from './safelyLogSwapEvent';
 import { getSwapExecutionTypeFromQuoteResult } from './swapTypeUtils';
 
 function now() {
@@ -59,25 +62,19 @@ type ISwapReviewLogger = {
   swapReviewClose: (params: ISwapReviewClose) => void;
 };
 
-function safelyLogSwapReview(action: () => void) {
-  try {
-    action();
-  } catch {
-    // Telemetry failures must not interrupt review actions or cleanup.
-  }
-}
-
 /** UI-runtime session; only context() is passed across the background bridge. */
 export function createSwapReviewAnalytics({
   clock = now,
   reviewSessionId = generateUUID(),
   logger = defaultLogger.swap.swapReview,
   swapSource,
+  twapProtection,
 }: {
   clock?: () => number;
   reviewSessionId?: string;
   logger?: ISwapReviewLogger;
   swapSource?: ESwapSource;
+  twapProtection?: ITwapProtectionAnalytics;
 } = {}) {
   const clickedAt = clock();
   // Every review event and the context handed to order/send events carry the
@@ -86,11 +83,13 @@ export function createSwapReviewAnalytics({
     swapSource
       ? { reviewSessionId, quoteId, swapSource }
       : { reviewSessionId, quoteId };
+  let tipShownAt: number | undefined;
+  let tipWaitMs: number | undefined;
   let openedAt: number | undefined;
   let readyAt: number | undefined;
   let closed = false;
   let confirmed = false;
-  let readyReported = false;
+  let firstResultReported = false;
   let supportsPreBuild = false;
   let closeStage: ISwapReviewClose['closeStage'] = 'loading';
   let preparation: ISwapReviewPreparation | undefined;
@@ -104,17 +103,30 @@ export function createSwapReviewAnalytics({
     context(quoteId?: string): ISwapReviewAnalyticsContext {
       return createIdentity(quoteId ?? identity.quoteId);
     },
-    open(params: Omit<ISwapReviewOpen, 'reviewSessionId' | 'openDelayMs'>) {
+    tipShown() {
+      tipShownAt ??= clock();
+    },
+    tipContinued() {
+      if (tipShownAt !== undefined) tipWaitMs ??= duration(tipShownAt, clock());
+    },
+    open(
+      params: Omit<
+        ISwapReviewOpen,
+        'reviewSessionId' | 'openDelayMs' | 'tipWaitMs'
+      >,
+    ) {
       if (closed || openedAt !== undefined) return;
       const currentOpenedAt = clock();
       openedAt = currentOpenedAt;
       supportsPreBuild = params.supportPreBuild;
       identity = createIdentity(params.quoteId);
-      safelyLogSwapReview(() => {
+      safelyLogSwapEvent(() => {
         logger.swapReviewOpen({
           ...params,
+          ...twapProtection,
           ...identity,
           openDelayMs: duration(clickedAt, currentOpenedAt),
+          ...(tipWaitMs === undefined ? {} : { tipWaitMs }),
         });
       });
     },
@@ -125,7 +137,7 @@ export function createSwapReviewAnalytics({
         openedAt === undefined ||
         !supportsPreBuild ||
         preparation ||
-        readyReported
+        firstResultReported
       ) {
         return undefined;
       }
@@ -173,11 +185,16 @@ export function createSwapReviewAnalytics({
       supportPreBuild,
       quoteId,
       orderId: currentOrderId,
+      twapPlan,
     }: {
       ready: boolean;
       error: boolean;
       loading: boolean;
       fallback: boolean;
+      twapPlan?: Pick<
+        ISwapReviewReady,
+        'needApprove' | 'needWrap' | 'blockedReason'
+      >;
       supportPreBuild: boolean;
       quoteId?: string;
       orderId?: string;
@@ -193,24 +210,26 @@ export function createSwapReviewAnalytics({
       } else if (ready || readyAt !== undefined) {
         closeStage = 'ready';
       }
-      if (ready && !loading && !error && readyAt === undefined) {
-        readyAt = clock();
-      }
-      if (readyReported || loading || (!ready && !error)) return;
-      readyReported = true;
+      if (loading || (!ready && !error)) return;
+      const firstReady = !error && readyAt === undefined;
+      if (firstReady) readyAt = clock();
+      // TWAP can recover from a gas shortfall in the same dialog by repricing.
+      if (firstResultReported && !(twapPlan && firstReady)) return;
+      firstResultReported = true;
       let status: ISwapReviewReady['status'] = 'ready';
       if (error) {
         status = 'error';
       } else if (fallback) {
         status = 'fallback';
       }
-      safelyLogSwapReview(() => {
+      safelyLogSwapEvent(() => {
         logger.swapReviewReady({
           ...identity,
           orderId,
           status,
           supportPreBuild,
           totalMs: duration(currentOpenedAt, clock()),
+          ...twapPlan,
           ...(supportPreBuild ? preparation?.timings : undefined),
           failedStage:
             status === 'error' ? preparation?.failedStage : undefined,
@@ -223,8 +242,9 @@ export function createSwapReviewAnalytics({
       if (closed || confirmed || currentOpenedAt === undefined) return;
       confirmed = true;
       const confirmedAt = clock();
-      safelyLogSwapReview(() => {
+      safelyLogSwapEvent(() => {
         logger.swapReviewConfirm({
+          ...twapProtection,
           ...identity,
           quoteId: quoteId ?? identity.quoteId,
           orderId: currentOrderId ?? orderId,
@@ -239,7 +259,7 @@ export function createSwapReviewAnalytics({
       closed = true;
       const currentOpenedAt = openedAt;
       if (confirmed || currentOpenedAt === undefined) return;
-      safelyLogSwapReview(() => {
+      safelyLogSwapEvent(() => {
         logger.swapReviewClose({
           ...identity,
           closeStage,
@@ -266,8 +286,8 @@ export function logSwapReviewApiResult({
   error?: unknown;
   isBatch?: boolean;
 }) {
-  if (!swapInfo) return;
-  try {
+  if (!swapInfo || swapInfo.quoteSource === ESwapQuoteSource.SWEEP) return;
+  safelyLogSwapEvent(() => {
     const quote = swapInfo.swapBuildResData.result;
     const params = {
       ...swapInfo.reviewAnalyticsContext,
@@ -300,9 +320,7 @@ export function logSwapReviewApiResult({
     } else {
       defaultLogger.swap.swapSendTx.swapSendTx({ ...params, error });
     }
-  } catch {
-    // Analytics payload/transport failures must not interrupt transaction execution.
-  }
+  });
 }
 
 /** The catch covers the request only; parsing/history failures keep their owner. */

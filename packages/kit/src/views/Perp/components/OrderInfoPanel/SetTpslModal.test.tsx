@@ -2,12 +2,22 @@
 import { createContext, useContext } from 'react';
 import type { PropsWithChildren } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { createStore } from 'jotai';
 import { IntlProvider } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
+import { beginPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import deMessages from '@onekeyhq/shared/src/locale/json/de.json';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
@@ -15,14 +25,55 @@ import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 import SetTpslModal from './SetTpslModal';
 
 const mockAccountAddress = '0x1111111111111111111111111111111111111111';
-const mockMidPrice = createContext('1830');
+let mockActiveOwner = mockAccountAddress;
+let mockRoute = {
+  coin: 'ETH',
+  tradingUiMode: undefined as 'simple' | 'pro' | undefined,
+  assetId: 1,
+  szDecimals: 4,
+  expectedAccountAddress: mockAccountAddress,
+};
+const mockGetSymbolMeta = jest.fn<Promise<{ assetId: number }>, []>();
+const mockMidPrice = createContext<string | undefined>('1830');
 const mockPositionSize = createContext('1');
 const mockOpenOrders = createContext<IPerpsFrontendOrder[]>([]);
 const mockSetPositionTpsl = jest.fn();
+const mockEnsureTradingEnabled = jest.fn();
+const mockGetOrderSigner = jest.fn();
+const mockCancel = jest.fn();
 
 function mockContainer({ children }: PropsWithChildren) {
   return children;
 }
+
+function mockInput({
+  value,
+  placeholder,
+  onChangeText,
+}: {
+  value: string;
+  placeholder: string;
+  onChangeText: (text: string) => void;
+}) {
+  return (
+    <input
+      value={value}
+      placeholder={placeholder}
+      onChange={(event) => onChangeText(event.target.value)}
+    />
+  );
+}
+
+// Exercise the device keypad even though Jest resolves .web.tsx first.
+jest.mock('@onekeyhq/kit/src/components/AmountInput/KeypadInput', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/AmountInput/KeypadInput')
+  >('@onekeyhq/kit/src/components/AmountInput/KeypadInput.tsx'),
+);
+
+jest.mock('react-native', () => ({
+  useWindowDimensions: () => ({ height: 800, width: 390 }),
+}));
 
 jest.mock('@onekeyhq/components', () => ({
   Page: Object.assign(mockContainer, {
@@ -30,50 +81,64 @@ jest.mock('@onekeyhq/components', () => ({
     Body: mockContainer,
     Footer: mockContainer,
   }),
+  ScrollView: mockContainer,
+  useDialogSheetLayout: () => ({ isSheet: false, bodyHeight: 0 }),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
   XStack: mockContainer,
   YStack: mockContainer,
   SizableText: ({ children }: PropsWithChildren) => <span>{children}</span>,
   Divider: () => null,
   Toast: { error: jest.fn() },
-  Checkbox: () => null,
+  Checkbox: ({ onChange }: { onChange: (checked: boolean) => void }) => (
+    <input
+      type="checkbox"
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  ),
   getFontSize: () => 16,
   useMedia: () => ({ gtMd: true }),
   Button: ({
     children,
     disabled,
     onPress,
-  }: PropsWithChildren<{ disabled?: boolean; onPress?: () => void }>) => (
-    <button type="button" disabled={disabled} onClick={onPress}>
+    height,
+    minWidth,
+  }: PropsWithChildren<{
+    disabled?: boolean;
+    onPress?: () => void;
+    height?: number;
+    minWidth?: number;
+  }>) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onPress}
+      style={{ height, minWidth }}
+    >
       {children}
     </button>
   ),
-  Input: ({
-    value,
-    placeholder,
-    onChangeText,
-  }: {
-    value: string;
-    placeholder: string;
-    onChangeText: (text: string) => void;
-  }) => (
-    <input
-      value={value}
-      placeholder={placeholder}
-      onChange={(event) => onChangeText(event.target.value)}
-    />
-  ),
+  Input: mockInput,
+  Stack: mockContainer,
+  Icon: () => null,
+  getSharedInputStyles: () => ({}),
+  AutoSizeInput: mockInput,
 }));
 jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ params: { coin: 'ETH', assetId: 1, szDecimals: 4 } }),
+  useRoute: () => ({ params: mockRoute }),
   useNavigation: () => ({ goBack: jest.fn() }),
 }));
-jest.mock(
-  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
-  () => ({}),
-);
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: { serviceHyperliquid: { getSymbolMeta: () => mockGetSymbolMeta() } },
+}));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({
-    current: { setPositionTpsl: mockSetPositionTpsl },
+    current: {
+      setPositionTpsl: mockSetPositionTpsl,
+      getOrderSigner: mockGetOrderSigner,
+      cancelOrder: mockCancel,
+    },
   }),
   usePerpsActiveOpenOrdersAtom: () => [
     {
@@ -83,13 +148,10 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   ],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  usePerpsActiveAccountAtom: () => [{ accountAddress: mockAccountAddress }],
+  usePerpsActiveAccountAtom: () => [{ accountAddress: mockActiveOwner }],
 }));
-jest.mock('../../hooks/usePerpsAccountScopedCacheAddress', () => ({
-  usePerpsAccountScopedCacheAddress: () => mockAccountAddress,
-}));
-jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
-  usePerpsAccountScopedActivePositions: () => [
+const mockUsePositions = function usePositions() {
+  return [
     {
       position: {
         coin: 'ETH',
@@ -98,13 +160,22 @@ jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
         leverage: { value: 22 },
       },
     },
-  ],
+  ];
+};
+jest.mock('../../hooks/usePerpsAccountScopedCacheAddress', () => ({
+  useIsPerpsAccountSelectionResolved: () => true,
+}));
+jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
+  usePerpsAccountScopedPositionsState: () => ({
+    activePositions: mockUsePositions(),
+    accountAddress: mockActiveOwner,
+  }),
 }));
 jest.mock('../../hooks/usePerpsMidPrice', () => ({
   usePerpsMidPrice: () => ({ mid: useContext(mockMidPrice) }),
 }));
 jest.mock('../../hooks/useEnableTradingWithDepositFallback', () => ({
-  useEnsureTradingEnabled: () => jest.fn(),
+  useEnsureTradingEnabled: () => mockEnsureTradingEnabled,
 }));
 jest.mock('../../PerpsAccountSelectorProviderMirror', () => ({
   PerpsAccountSelectorProviderMirror: mockContainer,
@@ -115,11 +186,28 @@ jest.mock('../../PerpsProviderMirror', () => ({
 jest.mock('../TradingGuardWrapper', () => ({
   TradingGuardWrapper: mockContainer,
 }));
-jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({}));
-jest.mock('../PerpsSlider', () => ({}));
+jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
+  TradingFormInput: ({
+    value,
+    onChange,
+    keypadShortcuts,
+  }: {
+    value: string;
+    onChange: (text: string) => void;
+    keypadShortcuts?: unknown[];
+  }) => (
+    <input
+      aria-label="Partial amount"
+      data-shortcut-count={keypadShortcuts?.length ?? 0}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+jest.mock('../PerpsSlider', () => ({ PerpsSlider: () => null }));
 
 function modalAtMid(
-  mid: string,
+  mid: string | undefined,
   {
     positionSize = '1',
     orders = [],
@@ -147,7 +235,165 @@ function modalAtMid(
 
 describe('position TP/SL confirmation', () => {
   beforeEach(() => {
+    mockRoute.tradingUiMode = undefined;
     mockSetPositionTpsl.mockClear();
+  });
+
+  it('cannot edit the incoming same-coin position after metadata resolves for the outgoing row', async () => {
+    const { useHyperliquidActions } =
+      await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
+    const { ProviderJotaiContextHyperliquid } =
+      await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+    const store = createStore();
+    const { result } = renderHook(useHyperliquidActions, {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <ProviderJotaiContextHyperliquid store={store}>
+          {children}
+        </ProviderJotaiContextHyperliquid>
+      ),
+    });
+    const metadata = Promise.withResolvers<{ assetId: number }>();
+    mockGetSymbolMeta.mockReturnValueOnce(metadata.promise);
+    const originalRoute = mockRoute;
+    const row = { coin: 'ETH', szi: '1', entryPx: '1830' } as Parameters<
+      typeof result.current.current.showSetPositionTpslUI
+    >[0]['position'];
+    const navigation = {
+      pushModal: (
+        _route: unknown,
+        { params }: { params: typeof mockRoute },
+      ) => {
+        mockRoute = params;
+      },
+    };
+    try {
+      const pending = result.current.current.showSetPositionTpslUI({
+        position: row,
+        expectedAccountAddress: mockAccountAddress,
+        isMobile: true,
+        onShowDialog: jest.fn(),
+        navigation: navigation as unknown as Parameters<
+          typeof result.current.current.showSetPositionTpslUI
+        >[0]['navigation'],
+      });
+      mockActiveOwner = '0x2222222222222222222222222222222222222222';
+      metadata.resolve({ assetId: 1 });
+      await pending;
+      expect(mockRoute).toMatchObject({
+        coin: 'ETH',
+        expectedAccountAddress: mockAccountAddress,
+      });
+      render(modalAtMid('1830'));
+      const preset = screen.queryByRole('button', { name: '+10%' });
+      if (preset) {
+        fireEvent.click(preset);
+        await act(async () =>
+          fireEvent.click(
+            screen.getByRole('button', { name: 'Confirm Order' }),
+          ),
+        );
+      }
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+      expect(screen.queryByPlaceholderText('TP Price')).toBeNull();
+    } finally {
+      mockActiveOwner = mockAccountAddress;
+      mockRoute = originalRoute;
+    }
+  });
+
+  it('keeps fractional keypad edits until submission and caps the partial size', async () => {
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      render(modalAtMid('1830', { positionSize: '20' }));
+      fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+      fireEvent.click(screen.getByRole('checkbox'));
+      const amount = screen.getByLabelText<HTMLInputElement>('Partial amount');
+      expect(amount.dataset.shortcutCount).toBe('0');
+      fireEvent.change(amount, { target: { value: '21' } });
+      expect(amount.value).toBe('20');
+      fireEvent.change(amount, { target: { value: '' } });
+      for (const digit of '1.50') {
+        fireEvent.change(amount, { target: { value: amount.value + digit } });
+      }
+      expect(amount.value).toBe('1.50');
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+      await waitFor(() =>
+        expect(mockSetPositionTpsl).toHaveBeenCalledWith(
+          expect.objectContaining({ positionSize: '1.5' }),
+        ),
+      );
+    } finally {
+      native.restore();
+    }
+  });
+
+  it('omits keypad shortcuts for partial amounts in simple mode', () => {
+    mockRoute.tradingUiMode = 'simple';
+    render(modalAtMid('1830'));
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByLabelText('Partial amount').dataset.shortcutCount).toBe(
+      '0',
+    );
+  });
+
+  it('drops a TP/SL confirmation started before the native app backgrounded', async () => {
+    const native = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      render(modalAtMid('1830'));
+      fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+        beginPerpsPositionSession();
+      });
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isNative = native;
+    }
+  });
+
+  it.each(['simple', 'pro'] as const)(
+    'keeps the TP draft until the position mid is valid in %s mode',
+    async (mode) => {
+      mockRoute.tradingUiMode = mode;
+      const { rerender } = render(modalAtMid(undefined));
+      const input = screen.getByPlaceholderText<HTMLInputElement>('TP Price');
+      fireEvent.change(input, { target: { value: '1840' } });
+      const confirm = screen.getByRole<HTMLButtonElement>('button', {
+        name: 'Confirm Order',
+      });
+      expect(confirm.disabled).toBe(true);
+      rerender(modalAtMid('1850'));
+      expect(confirm.disabled).toBe(true);
+      rerender(modalAtMid('1830'));
+      expect(input.value).toBe('1840');
+      expect(confirm.disabled).toBe(false);
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+      expect(mockSetPositionTpsl).toHaveBeenCalledWith(
+        expect.objectContaining({ assetId: 1, tpTriggerPx: '1840' }),
+      );
+    },
+  );
+
+  it('stops a TP submission if the mid disappears during the trading check', async () => {
+    const check = Promise.withResolvers<void>();
+    mockEnsureTradingEnabled.mockReturnValueOnce(check.promise);
+    const { rerender } = render(modalAtMid('1830'));
+    fireEvent.change(screen.getByPlaceholderText('TP Price'), {
+      target: { value: '1840' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+    expect(mockEnsureTradingEnabled).toHaveReturnedWith(check.promise);
+    rerender(modalAtMid(undefined));
+    await act(async () => {
+      check.resolve();
+    });
+    expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue('1840')).toBeTruthy();
   });
 
   it('rechecks the mid when a confirmation is already pending', async () => {
@@ -243,6 +489,96 @@ describe('position TP/SL confirmation', () => {
       ).toBeTruthy();
     },
   );
+
+  const tpOrder: IPerpsFrontendOrder = {
+    coin: 'ETH',
+    side: 'A',
+    limitPx: '1850',
+    sz: '0',
+    origSz: '0',
+    oid: 1,
+    cloid: null,
+    timestamp: 1,
+    orderType: 'Take Profit Market',
+    isTrigger: true,
+    triggerCondition: 'Price above 1850',
+    triggerPx: '1850',
+    isPositionTpsl: true,
+    reduceOnly: true,
+    children: [],
+    tif: 'Gtc',
+  };
+
+  it.each([
+    { mode: 'simple', height: '32px', minWidth: '68px' },
+    { mode: 'pro', height: '24px', minWidth: '56px' },
+  ] as const)(
+    'sizes the cancel button for $mode mode',
+    ({ mode, height, minWidth }) => {
+      mockRoute.tradingUiMode = mode;
+      render(modalAtMid('1830', { orders: [tpOrder] }));
+      const cancel = screen.getByRole('button', { name: 'Cancel' });
+      expect(cancel.style.height).toBe(height);
+      expect(cancel.style.minWidth).toBe(minWidth);
+    },
+  );
+
+  it.each([
+    { mode: 'simple', profit: '+$10.00', loss: '-$17.50' },
+    { mode: 'pro', profit: '$40.00', loss: '-$60.00' },
+  ] as const)(
+    'estimates existing partial market TP and limit SL in $mode mode',
+    ({ mode, profit, loss }) => {
+      mockRoute.tradingUiMode = mode;
+      const partial = { ...tpOrder, origSz: '1', sz: '0.5' };
+      render(
+        modalAtMid('1830', {
+          positionSize: '2',
+          orders: [
+            partial,
+            {
+              ...partial,
+              oid: 2,
+              orderType: 'Stop Limit',
+              triggerCondition: 'Price below 1800',
+              triggerPx: '1800',
+              limitPx: '1795',
+            },
+          ],
+        }),
+      );
+      expect(screen.getByText(profit)).toBeTruthy();
+      expect(screen.getByText(loss)).toBeTruthy();
+    },
+  );
+
+  it('keeps Cancel available when a simple order has no reliable estimate', () => {
+    mockRoute.tradingUiMode = 'simple';
+    render(modalAtMid('1830', { positionSize: '-1', orders: [tpOrder] }));
+    expect(screen.getByText('1850')).toBeTruthy();
+    expect(screen.queryByText('-$20.00')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+  });
+
+  it('keeps the TP cancellation signer while looking up market metadata', async () => {
+    const signer = { accountId: 'wallet', mode: 'agent' };
+    mockGetOrderSigner.mockReturnValue(signer);
+    mockGetSymbolMeta.mockImplementationOnce(async () => {
+      mockGetOrderSigner.mockReturnValue({ ...signer, mode: 'main' });
+      return { assetId: 1 };
+    });
+    render(modalAtMid('1830', { orders: [tpOrder] }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    });
+    expect(mockCancel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedAccountAddress: mockAccountAddress,
+        expectedSigner: signer,
+        orders: [{ assetId: 1, oid: 1 }],
+      }),
+    );
+  });
 
   it.each([
     { positionSize: '1', kind: 'tp', triggerPx: '1850', relation: 'above' },

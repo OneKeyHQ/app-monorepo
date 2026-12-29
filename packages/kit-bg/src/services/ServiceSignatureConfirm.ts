@@ -68,9 +68,16 @@ import {
   type IRecentRecipientEntry,
   RECENT_RECIPIENTS_BUCKET_CAP,
 } from '../dbs/simple/entity/SimpleDbEntityRecentRecipients';
+import {
+  devSettingsPersistAtom,
+  getDevSettingsNewConfirmLayout,
+} from '../states/jotai/atoms/devSettings';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
 import { vaultFactory } from '../vaults/factory';
-import { isLocalWalletNetwork } from '../vaults/localWallet/isLocalWalletNetwork';
+import {
+  isLocalWalletNetwork,
+  isStarknetPrivateTransaction,
+} from '../vaults/localWallet/isLocalWalletNetwork';
 
 import ServiceBase from './ServiceBase';
 import { checksumDisplayComponentAddresses } from './utils/displayComponentAddressUtils';
@@ -378,9 +385,10 @@ class ServiceSignatureConfirm extends ServiceBase {
       },
   ) {
     const { unsignedTxs, accountId, networkId, ...rest } = params;
-    const requiresPrivacyReview = await isLocalWalletNetwork({
-      networkId,
-    });
+    const requiresPrivacyReview =
+      unsignedTxs.some(({ encodedTx }) =>
+        isStarknetPrivateTransaction(networkId, encodedTx),
+      ) || (await isLocalWalletNetwork({ networkId }));
 
     let accountAddress = params.accountAddress;
     if (!accountAddress) {
@@ -419,6 +427,9 @@ class ServiceSignatureConfirm extends ServiceBase {
           address: requiresPrivacyReview ? r[0].signer : accountAddress,
           showAccountName:
             networkUtils.isLightningNetworkByNetworkId(networkId),
+          // Named as the account, so no page has to match its address against the transaction's signer to tell it
+          // from who is paid: a Lightning transaction names no signer, and its account row read as a second recipient.
+          role: EParseTxComponentRole.Account,
         }),
       );
 
@@ -428,15 +439,17 @@ class ServiceSignatureConfirm extends ServiceBase {
         }),
       );
 
-      r[0].txDisplay.title =
-        convertDecodedTxActionsToSignatureConfirmTxDisplayTitle({
-          decodedTxs: r,
-          unsignedTxs: requiresPrivacyReview
-            ? unsignedTxs.map((unsignedTx) => ({
-                encodedTx: unsignedTx.encodedTx,
-              }))
-            : unsignedTxs,
-        });
+      if (r.length !== 1 || !r[0].isLocalParsed || !r[0].txDisplay.title) {
+        r[0].txDisplay.title =
+          convertDecodedTxActionsToSignatureConfirmTxDisplayTitle({
+            decodedTxs: r,
+            unsignedTxs: requiresPrivacyReview
+              ? unsignedTxs.map((unsignedTx) => ({
+                  encodedTx: unsignedTx.encodedTx,
+                }))
+              : unsignedTxs,
+          });
+      }
     }
 
     if (
@@ -476,9 +489,9 @@ class ServiceSignatureConfirm extends ServiceBase {
 
     let parsedTx: IParseTransactionResp | null = null;
 
-    const requiresPrivacyReview = await isLocalWalletNetwork({
-      networkId,
-    });
+    const requiresPrivacyReview =
+      isStarknetPrivateTransaction(networkId, unsignedTx.encodedTx) ||
+      (await isLocalWalletNetwork({ networkId }));
     // The local proposal may contain private viewing material; it must never reach the server parser.
     let disableParseTxThroughApi = requiresPrivacyReview;
 
@@ -531,6 +544,18 @@ class ServiceSignatureConfirm extends ServiceBase {
       }
     }
 
+    if (
+      unsignedTx.revokeDelegation &&
+      (parsedTx?.type !== EParseTxType.RevokeDelegation ||
+        !parsedTx.display?.title)
+    ) {
+      throw new OneKeyLocalError({
+        message:
+          'EIP-7702 revocation could not be verified by the transaction parser',
+        key: ETranslations.feedback_failed_to_parse_transaction,
+      });
+    }
+
     const shouldUseLocalTxDisplay = Boolean(
       parsedTx &&
       (unsignedTx.stakingInfo || unsignedTx.swapInfo) &&
@@ -558,11 +583,15 @@ class ServiceSignatureConfirm extends ServiceBase {
     const serverAlerts = localDisplayExtras.alerts;
 
     const vault = await vaultFactory.getVault({ networkId, accountId });
+    const devSettings = await devSettingsPersistAtom.get();
     const decodedTx = await vault.buildDecodedTx({
       unsignedTx,
       transferPayload,
       saveToLocalHistory,
       isToContract: parsedTx?.parsedTx?.to?.isContract,
+      // Only the new page shows it, and only before the transaction is sent.
+      withRecipientActivation:
+        !saveToLocalHistory && getDevSettingsNewConfirmLayout(devSettings),
     });
 
     if (feeInfo && !requiresPrivacyReview) {
@@ -594,12 +623,67 @@ class ServiceSignatureConfirm extends ServiceBase {
     const forceLocalTonTransfer =
       networkUtils.getNetworkImpl({ networkId }) === IMPL_TON &&
       decodedTx.actions.some((action) => Boolean(action.assetTransfer));
+    // What a PSBT signature authorizes depends on its sighash type, which the
+    // local decode accounts for. A server display built from the outputs as
+    // presented must not replace it; its risk findings are retained below.
+    // PSBTs built by the wallet's own swap / staking flows keep their path.
+    const forceLocalBtcPsbt =
+      Boolean(decodedTx.isPsbt) &&
+      !unsignedTx.swapInfo &&
+      !unsignedTx.stakingInfo;
 
-    if (
+    const forceLocalVaultDisplay = Boolean(
+      decodedTx.isLocalParsed && decodedTx.txDisplay,
+    );
+
+    if (unsignedTx.revokeDelegation && parsedTx?.display) {
+      const { delegateAddress, title } = unsignedTx.revokeDelegation;
+      const addresses = new Set([
+        decodedTx.owner.toLowerCase(),
+        delegateAddress.toLowerCase(),
+      ]);
+      const serverComponents = parsedTx.display.components;
+      decodedTx.txDisplay = {
+        title,
+        alerts: parsedTx.display.alerts,
+        components: [
+          ...mergeServerAddressRiskTagsIntoComponents({
+            localComponents: [
+              convertNetworkToSignatureConfirmNetwork({ networkId }),
+              convertAddressToSignatureConfirmAddress({
+                address: decodedTx.owner,
+              }),
+              {
+                type: EParseTxComponentType.Address,
+                label: appLocale.intl.formatMessage({
+                  id: ETranslations.approval__eip7702_current_delegate__title,
+                }),
+                address: delegateAddress,
+                networkId,
+                tags: [],
+              },
+            ],
+            serverComponents: serverComponents.filter(
+              (component) =>
+                component.type === EParseTxComponentType.Address &&
+                addresses.has(component.address.toLowerCase()),
+            ),
+          }),
+          // Only plain-text server copy is appended. Network, owner and
+          // delegate stay local, so a wrong parse cannot restate what is signed.
+          ...serverComponents.filter(
+            (component) => component.type === EParseTxComponentType.Default,
+          ),
+        ],
+      };
+      decodedTx.hasServerSecurityAnalysis = true;
+    } else if (
       parsedTx?.display &&
+      !forceLocalVaultDisplay &&
       !shouldUseLocalDisplay &&
       !requiresLocalRebaseDisplay &&
-      !forceLocalTonTransfer
+      !forceLocalTonTransfer &&
+      !forceLocalBtcPsbt
     ) {
       decodedTx.txDisplay = parsedTx.display;
     } else {
@@ -609,6 +693,7 @@ class ServiceSignatureConfirm extends ServiceBase {
         });
       // convert decodedTx actions to signatureConfirm txDisplay as fallback
       let txDisplayComponents =
+        decodedTx.txDisplay?.components ??
         convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
           decodedTx,
           isMultiTxs,
@@ -622,7 +707,9 @@ class ServiceSignatureConfirm extends ServiceBase {
       // TON decoding also retains identifiable server effects below.
       const isPayloadForcedLocal =
         ((requiresLocalRebaseDisplay && !shouldUseLocalDisplay) ||
-          forceLocalTonTransfer) &&
+          forceLocalTonTransfer ||
+          forceLocalVaultDisplay ||
+          forceLocalBtcPsbt) &&
         Boolean(parsedTx?.display);
 
       const rebaseDisplayExtras =
@@ -689,7 +776,7 @@ class ServiceSignatureConfirm extends ServiceBase {
         ...(mergeUnknownTonEffects ? [] : previewComponents),
       ];
       decodedTx.txDisplay = {
-        title: '',
+        title: decodedTx.txDisplay?.title ?? '',
         components: requiresLocalRebaseDisplay
           ? components.map((component) =>
               component.type === EParseTxComponentType.Simulation
@@ -800,9 +887,8 @@ class ServiceSignatureConfirm extends ServiceBase {
   async parseTransaction(params: IParseTransactionParams) {
     const { accountId, networkId, encodedTx, origin } = params;
     if (
-      await isLocalWalletNetwork({
-        networkId,
-      })
+      isStarknetPrivateTransaction(networkId, encodedTx) ||
+      (await isLocalWalletNetwork({ networkId }))
     ) {
       throw new OneKeyLocalError(
         'Privacy transactions must be reviewed locally',

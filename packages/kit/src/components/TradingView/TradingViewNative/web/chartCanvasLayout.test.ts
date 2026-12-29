@@ -5,6 +5,7 @@
 import { formatTradingViewNativePriceTick } from '../utils/chartLayout';
 
 import {
+  fitTradingViewNativeCanvasCompareColumnWidths,
   getTradingViewNativeCanvasPriceAxisWidth,
   isTradingViewNativeCanvasMainPriceAxisPointer,
 } from './chartCanvasLayout';
@@ -92,6 +93,24 @@ describe('TradingViewNative web canvas layout', () => {
     expect(expandedWidth).toBeGreaterThan(autoWidth);
   });
 
+  it('leaves the room it is given after the labels, as a rail needs', () => {
+    const canvas = createCanvas();
+    const scale = { mode: 'linear' as const, rangeScale: 1 };
+    const width = getTradingViewNativeCanvasPriceAxisWidth(
+      canvas,
+      LABELS,
+      scale,
+    );
+
+    expect(
+      getTradingViewNativeCanvasPriceAxisWidth(
+        canvas,
+        { ...LABELS, extraWidth: 64 },
+        scale,
+      ),
+    ).toBe(width + 64);
+  });
+
   it('limits price-axis interaction to the main chart pane', () => {
     const input = {
       canvas: createCanvas(),
@@ -127,6 +146,39 @@ describe('TradingViewNative web canvas layout', () => {
         timeAxisHeight: 20,
       }),
     ).toBe(false);
+  });
+
+  it('leaves a liquidation rail at the end of the axis out of the price scale', () => {
+    const canvas = createCanvas();
+    const labels = { ...LABELS, extraWidth: 64 };
+    const priceScale = { mode: 'linear' as const, rangeScale: 1 };
+    const axisWidth = getTradingViewNativeCanvasPriceAxisWidth(
+      canvas,
+      labels,
+      priceScale,
+    );
+    const { right } = canvas.getBoundingClientRect();
+    const isAxis = (
+      clientX: number,
+      axisLabels: ITradingViewNativeCanvasPriceAxisLabels = labels,
+    ) =>
+      isTradingViewNativeCanvasMainPriceAxisPointer({
+        canvas,
+        clientX,
+        clientY: 200,
+        labels: axisLabels,
+        paneCount: 1,
+        priceScale,
+      });
+
+    // Over the price labels, up to the rail.
+    expect(isAxis(right - axisWidth + 1)).toBe(true);
+    expect(isAxis(right - 65)).toBe(true);
+    // Over the rail: the wheel there moves the chart.
+    expect(isAxis(right - 64)).toBe(false);
+    expect(isAxis(right - 1)).toBe(false);
+    // Without a rail the end of the axis is the price scale.
+    expect(isAxis(right - 1, LABELS)).toBe(true);
   });
 
   it('hit-tests the price axis with the compact font it is rendered with', () => {
@@ -165,5 +217,23 @@ describe('TradingViewNative web canvas layout', () => {
         priceAxisFontSize: 11,
       }),
     ).toBe(false);
+  });
+});
+
+describe('fitTradingViewNativeCanvasCompareColumnWidths', () => {
+  it('keeps the columns that leave the plot half the width', () => {
+    expect(
+      fitTradingViewNativeCanvasCompareColumnWidths([60, 60, 60, 60], 1000),
+    ).toEqual([60, 60, 60, 60]);
+    // A narrow split panel: the outer scales give way, the plot stays.
+    expect(
+      fitTradingViewNativeCanvasCompareColumnWidths([60, 60, 60, 60], 260),
+    ).toEqual([60, 60]);
+    expect(fitTradingViewNativeCanvasCompareColumnWidths([60], 100)).toEqual(
+      [],
+    );
+    expect(fitTradingViewNativeCanvasCompareColumnWidths([60], -40)).toEqual(
+      [],
+    );
   });
 });

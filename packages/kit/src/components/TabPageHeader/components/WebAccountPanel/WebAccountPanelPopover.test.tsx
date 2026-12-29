@@ -2,7 +2,7 @@
 
 import type { ComponentType, ReactNode } from 'react';
 
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
 import type { IActivityHubOpenReferral } from '@onekeyhq/kit/src/components/ActivityHub';
 
@@ -33,15 +33,22 @@ jest.mock('@onekeyhq/kit/src/hooks/useReferFriends', () => {
 });
 
 jest.mock('@onekeyhq/components', () => ({
+  useMedia: () => ({ md: false }),
   Popover: ({
+    open: controlledOpen,
+    onOpenChange,
     renderTrigger,
     renderContent: Content,
   }: {
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
     renderTrigger: ReactNode;
     renderContent: ComponentType<{ closePopover: () => Promise<void> }>;
   }) => {
     const { useState } = jest.requireActual<typeof import('react')>('react');
-    const [open, setOpen] = useState(false);
+    const [localOpen, setLocalOpen] = useState(false);
+    const open = controlledOpen ?? localOpen;
+    const setOpen = onOpenChange ?? setLocalOpen;
     return (
       <div>
         <button type="button" onClick={() => setOpen(true)}>
@@ -206,6 +213,46 @@ it('leaves the ordinary settings panel without a referral owner', async () => {
   expect(await view.findByText('settings')).toBeTruthy();
   expect(view.queryByRole('button', { name: 'Referral' })).toBeNull();
   expect(mockReferralOwnerMounted).not.toHaveBeenCalled();
+});
+
+it('dismisses an anchored account panel on a width change and lets it reopen', async () => {
+  // Use JSDOM's window events instead of the shared Jest stub.
+  const addEventListener = globalThis.addEventListener;
+  globalThis.addEventListener =
+    EventTarget.prototype.addEventListener.bind(globalThis);
+  const width = jest.replaceProperty(globalThis, 'innerWidth', 1160);
+  const height = jest.replaceProperty(globalThis, 'innerHeight', 900);
+  const resize = () =>
+    act(() => {
+      globalThis.dispatchEvent(new Event('resize'));
+    });
+  try {
+    const WebAccountPanelPopover = loadPopover();
+    const view = render(
+      <WebAccountPanelPopover renderTrigger={<span>Account</span>} />,
+    );
+    const trigger = view.getByRole('button', { name: 'Account' });
+    fireEvent.click(trigger);
+    expect(await view.findByText('main')).toBeTruthy();
+
+    height.replaceValue(840);
+    resize();
+    expect(view.getByText('main')).toBeTruthy();
+
+    width.replaceValue(1500);
+    resize();
+    expect(view.queryByText('main')).toBeNull();
+
+    width.replaceValue(1160);
+    resize();
+    expect(view.queryByText('main')).toBeNull();
+    fireEvent.click(trigger);
+    expect(await view.findByText('main')).toBeTruthy();
+  } finally {
+    globalThis.addEventListener = addEventListener;
+    width.restore();
+    height.restore();
+  }
 });
 
 it.each([true, false])(

@@ -19,13 +19,15 @@ import {
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import {
+  EEnterWay,
+  EMarketEntryCategory,
+} from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 
@@ -37,6 +39,7 @@ import { MarketRecommendList } from '../MarketRecommendList';
 
 import { InlineActionBar } from './components/InlineActionBar';
 import { TokenListSkeleton } from './components/TokenListSkeleton';
+import { useMobileMarketTokenListLiveQuotes } from './hooks/useMarketHomeTokenListWebSocket';
 import { useMarketWatchlistTokenList } from './hooks/useMarketWatchlistTokenList';
 import { useToDetailPage } from './hooks/useToMarketDetailPage';
 import { useWatchlistFilteredGroups } from './hooks/useWatchlistFilteredGroups';
@@ -48,17 +51,26 @@ import type { IMarketNativeListPresentation } from '../MarketNativeList/marketNa
 
 interface IMobileMarketWatchlistFlatListProps {
   selectedFilter?: IWatchlistFilterType;
-  shouldSuppressItemPress?: () => boolean;
+  isTabActive?: boolean;
+  enableWebSocket?: boolean;
+  // Reports whether the list renders its empty state, so the owning layout
+  // can hide the watchlist sub-header in step with the list body.
+  onEmptyStateChange?: (showsEmptyState: boolean) => void;
 }
 
 const EMPTY_DATA: IMarketToken[] = [];
 
 function MobileMarketWatchlistFlatListImpl({
   selectedFilter = DEFAULT_WATCHLIST_FILTER,
-  shouldSuppressItemPress,
+  isTabActive = true,
+  enableWebSocket = false,
+  onEmptyStateChange,
 }: IMobileMarketWatchlistFlatListProps) {
   const intl = useIntl();
-  const toMarketDetailPage = useToDetailPage({ from: EEnterWay.MarketList });
+  const toMarketDetailPage = useToDetailPage({
+    from: EEnterWay.MarketList,
+    entryCategory: EMarketEntryCategory.Watchlist,
+  });
   const { navigateToPerps } = usePerpsNavigation();
 
   // Watchlist data
@@ -90,11 +102,28 @@ function MobileMarketWatchlistFlatListImpl({
   const watchlistResult = useMarketWatchlistTokenList({
     watchlist,
     pageSize: 999,
+    isTabActive,
   });
+
+  const { showsEmptyState } = watchlistResult;
+  useEffect(() => {
+    onEmptyStateChange?.(showsEmptyState);
+  }, [onEmptyStateChange, showsEmptyState]);
+  useEffect(() => () => onEmptyStateChange?.(false), [onEmptyStateChange]);
 
   const filteredGroups = useWatchlistFilteredGroups(watchlistResult.data);
 
   const filteredData = filteredGroups[selectedFilter];
+  const { data: liveFilteredData, onVisibleRangeChanged } =
+    useMobileMarketTokenListLiveQuotes({
+      tokens: filteredData,
+      enabled: Boolean(
+        enableWebSocket &&
+        isTabActive &&
+        watchlistState.isMounted &&
+        !showsEmptyState,
+      ),
+    });
 
   const portalRef = useRef<IPortalManager | null>(null);
   const tokenToWatchListItem = useCallback(
@@ -213,18 +242,15 @@ function MobileMarketWatchlistFlatListImpl({
     [],
   );
   const handleWebPressIn = useCallback((item: IMarketToken) => {
-    const token = item;
     void preloadMarketDetailV2Page({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: Boolean(resolveMarketStockId(token)),
       layout: 'mobile',
     });
-    prewarmMarketTokenImages(token);
+    prewarmMarketTokenImages(item);
   }, []);
   const handleWebPress = useCallback(
     (item: IMarketToken) => {
-      if (shouldSuppressItemPress?.()) return;
       if (item.perpsCoin) {
         navigateToPerps(item.perpsCoin);
         return;
@@ -237,7 +263,7 @@ function MobileMarketWatchlistFlatListImpl({
         isNative: item.isNative,
       });
     },
-    [navigateToPerps, shouldSuppressItemPress, toMarketDetailPage],
+    [navigateToPerps, toMarketDetailPage],
   );
 
   const Content = AppPagerContent;
@@ -253,7 +279,6 @@ function MobileMarketWatchlistFlatListImpl({
         <Stack
           justifyContent="center"
           {...getMarketEmptyWatchlistContainerProps({
-            isNativeAndroid: false,
             isWeb: Boolean(platformEnv.isWeb),
           })}
           alignItems="center"
@@ -269,12 +294,13 @@ function MobileMarketWatchlistFlatListImpl({
 
   return (
     <WebMarketCompactList<IMarketToken>
-      data={showSkeleton ? EMPTY_DATA : filteredData}
+      data={showSkeleton ? EMPTY_DATA : liveFilteredData}
       buildRow={buildWebRow}
       onPress={handleWebPress}
       onPressIn={handleWebPressIn}
       onLongPress={handleShowContextMenu}
       onScrollBegin={dismissInlineActionBar}
+      onVisibleRangeChanged={onVisibleRangeChanged}
       empty={ListEmptyComponent}
       contentPaddingBottom={tabBarHeight}
     />

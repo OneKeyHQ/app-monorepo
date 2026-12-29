@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   IconButton,
+  SegmentControl,
   SizableText,
+  Skeleton,
   XStack,
   YStack,
   useClipboard,
@@ -16,6 +18,8 @@ type IProps = {
   dataGroup: {
     title: string;
     data: string;
+    // Still being read: its tab is in place, and its card waits.
+    isLoading?: boolean;
   }[];
   showEmptyData?: boolean;
   showCopy?: boolean;
@@ -91,4 +95,64 @@ function DataViewerTab(props: IProps) {
   );
 }
 
-export { DataViewerTab };
+// The raw data on the new confirm page, pushed in place of the request (S7.2), in mono on a card. Several kinds of data
+// (a transaction's) are picked with a segment control over the card; the page's header holds the copy, across from its
+// ‹, and copies what the card shows.
+function DataViewerPage({
+  dataGroup,
+  onShownDataChange,
+}: {
+  dataGroup: IProps['dataGroup'];
+  onShownDataChange?: (data: string | undefined) => void;
+}) {
+  const items = dataGroup.filter((item) => item.data || item.isLoading);
+  // Kept by name, so a kind that turns up late never moves the one picked.
+  const [activeTitle, setActiveTitle] = useState<string>();
+  const active = items.find((item) => item.title === activeTitle) ?? items[0];
+  const shownData = active?.data;
+  useEffect(() => {
+    onShownDataChange?.(shownData);
+  }, [onShownDataChange, shownData]);
+  return (
+    <YStack pt="$4" gap="$3" testID={SignatureConfirmTestIDs.DataViewerTab}>
+      {active && items.length > 1 ? (
+        <SegmentControl
+          fullWidth
+          value={active.title}
+          options={items.map((item) => ({
+            label: item.title,
+            value: item.title,
+          }))}
+          onChange={(value) => setActiveTitle(String(value))}
+        />
+      ) : null}
+      {active ? (
+        <YStack
+          borderRadius="$3"
+          borderCurve="continuous"
+          bg="$bgSubdued"
+          px="$3.5"
+          py="$3"
+        >
+          {active.data ? (
+            <SizableText
+              size="$bodySm"
+              fontFamily="$monoMedium"
+              selectable
+              style={{ wordBreak: 'break-all' }}
+            >
+              {active.data}
+            </SizableText>
+          ) : (
+            <YStack gap="$2" py="$1">
+              <Skeleton width="100%" height="$3" radius={8} />
+              <Skeleton width="60%" height="$3" radius={8} />
+            </YStack>
+          )}
+        </YStack>
+      ) : null}
+    </YStack>
+  );
+}
+
+export { DataViewerTab, DataViewerPage };

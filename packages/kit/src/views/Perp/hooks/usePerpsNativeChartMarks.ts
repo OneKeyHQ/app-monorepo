@@ -39,6 +39,7 @@ function getFillId(fill: IFill) {
 
 // Defaults to the active trade instrument; a split-view panel passes its own.
 export function usePerpsNativeChartMarks(
+  active = true,
   target?: IPerpsChartInstrument,
 ): ITradingViewNativeTradeMarksComponent[] {
   const intl = useIntl();
@@ -74,13 +75,14 @@ export function usePerpsNativeChartMarks(
 
   useEffect(() => {
     const previousRefresh = lastRefresh.current;
-    if (!accountAddress || showTradeMarks === false) return;
+    if (!active || !accountAddress || showTradeMarks === false) return;
     let disposed = false;
-    const mergeFills = (fills: IFill[]) => {
+    const mergeFills = (fills: IFill[], isUpdate = false) => {
       if (disposed) return;
       const currentFills = fills.filter(
         (fill) => request.coins.has(fill.coin) && Number.isFinite(fill.time),
       );
+      if (isUpdate && !currentFills.length) return;
       setResult((previous) => {
         const merged = new Map(
           (previous?.request === request ? previous.fills : []).map((fill) => [
@@ -111,7 +113,7 @@ export function usePerpsNativeChartMarks(
         normalizePerpsAccountAddress(accountAddress)
       )
         return;
-      mergeFills(data.fills);
+      mergeFills(data.fills, true);
     };
     // Subscribe before loading history so fills arriving during the request survive.
     appEventBus.on(EAppEventBusNames.HyperliquidDataUpdate, onFills);
@@ -124,7 +126,7 @@ export function usePerpsNativeChartMarks(
           // Keep same-account marks; refresh and network recovery can retry history.
         });
     };
-    const onRecovery = () => loadHistory(true);
+    const onRecovery = () => loadHistory(false);
     appEventBus.on(EAppEventBusNames.PerpsWebSocketRecovered, onRecovery);
     loadHistory(
       previousRefresh.accountAddress === accountAddress &&
@@ -136,7 +138,14 @@ export function usePerpsNativeChartMarks(
       appEventBus.off(EAppEventBusNames.HyperliquidDataUpdate, onFills);
       appEventBus.off(EAppEventBusNames.PerpsWebSocketRecovered, onRecovery);
     };
-  }, [accountAddress, request, showTradeMarks, refreshHook, restoreNonce]);
+  }, [
+    active,
+    accountAddress,
+    request,
+    showTradeMarks,
+    refreshHook,
+    restoreNonce,
+  ]);
 
   return useMemo(() => {
     if (

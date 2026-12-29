@@ -4,9 +4,12 @@ import {
   filterSwapHistoryPendingList,
   useInAppNotificationAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
-import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
-import { isSwapHistoryTerminalStatus } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
+import {
+  isSwapHistoryTerminalStatus,
+  matchesEarnSwapDeposit,
+} from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 export type IEModeFundingIntent = {
@@ -14,6 +17,8 @@ export type IEModeFundingIntent = {
   /** Lowercased funding token address; '' for the network's native token. */
   tokenAddress: string;
   armedAt: number;
+  txId?: string;
+  sourceNetworkId?: string;
   broadcasted: boolean;
   /** The real broadcast time; appearance timeout starts here, not at arm. */
   broadcastedAt: number | null;
@@ -100,6 +105,8 @@ export function matchesFundingIntent({
   networkId: string;
   accountId: string;
 }): boolean {
+  if (!matchesEarnSwapDeposit(history, intent.txId, intent.sourceNetworkId))
+    return false;
   const toToken = history.baseInfo?.toToken;
   if (
     !toToken ||
@@ -108,7 +115,16 @@ export function matchesFundingIntent({
   ) {
     return false;
   }
-  if (!equalsIgnoreCase(toToken.contractAddress, intent.tokenAddress)) {
+  if (
+    normalizeTokenContractAddress({
+      networkId,
+      contractAddress: toToken.contractAddress,
+    }) !==
+    normalizeTokenContractAddress({
+      networkId,
+      contractAddress: intent.tokenAddress,
+    })
+  ) {
     return false;
   }
   const receiverAccountId = history.accountInfo?.receiver?.accountId;
@@ -120,7 +136,7 @@ export function matchesFundingIntent({
 }
 
 /** Stable per-tx key, so the consumer can act on each top-up exactly once. */
-function getFundingTxKey(history: ISwapTxHistory): string {
+export function getFundingTxKey(history: ISwapTxHistory): string {
   return (
     history.txInfo?.txId ||
     history.txInfo?.orderId ||
@@ -161,13 +177,23 @@ export function useEModeFundingTx({
     });
   }, [activeStepKey, activeFundingAddress]);
 
-  const markFundingBroadcasted = useCallback(() => {
-    setIntent((current) =>
-      current && !current.broadcasted
-        ? { ...current, broadcasted: true, broadcastedAt: Date.now() }
-        : current,
-    );
-  }, []);
+  const markFundingBroadcasted = useCallback(
+    (txId?: string, sourceNetworkId?: string) => {
+      setIntent((current) =>
+        current && !current.broadcasted
+          ? {
+              ...current,
+              txId,
+              sourceNetworkId,
+              seen: txId ? false : current.seen,
+              broadcasted: true,
+              broadcastedAt: Date.now(),
+            }
+          : current,
+      );
+    },
+    [],
+  );
 
   const disarmFunding = useCallback(() => {
     setIntent(null);
@@ -256,6 +282,12 @@ export function useEModeFundingTx({
      * state holds while the refreshed balance decides what to show next.
      */
     fundingResolved: fundingState === 'resolved',
+    /**
+     * The armed top-up's row in Swap's pending list, or null. Its status may
+     * already be terminal; a consumer reads the order here instead of
+     * matching the list again.
+     */
+    fundingHistory: match,
     armFunding,
     markFundingBroadcasted,
     disarmFunding,

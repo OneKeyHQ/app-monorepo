@@ -237,4 +237,16 @@ describe('TradingViewMobileChartSettingsDialogContent', () => {
     );
     expect(mockSelect).not.toHaveBeenCalled();
   });
+
+  it('lists the host page rows', () => {
+    render(
+      <TradingViewMobileChartSettingsDialogContent
+        chartMode="tradingView"
+        onChartSwitch={jest.fn()}
+        hostRows={<span>host rows</span>}
+      />,
+    );
+
+    expect(screen.getByText('host rows')).toBeTruthy();
+  });
 });

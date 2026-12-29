@@ -780,6 +780,58 @@ describe('main thread background runner', () => {
     );
   });
 
+  it('does not log fields from a notification rejection on main', async () => {
+    await import('./setupMainThreadBackgroundRunner');
+    mockNativeLoggerWrite.mockClear();
+    const transport = (
+      globalThis as typeof globalThis & {
+        __onekeyNativeBackgroundThreadTransport: {
+          callServiceRequest: (
+            request: {
+              type: 'service-call';
+              method: string;
+              params: unknown[];
+              sync: boolean;
+            },
+            localFallback: () => Promise<unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__onekeyNativeBackgroundThreadTransport;
+    const result = transport.callServiceRequest(
+      {
+        type: 'service-call',
+        method: 'serviceNotification.handleColdStartByNotification',
+        params: [],
+        sync: false,
+      },
+      () => Promise.resolve(undefined),
+    );
+    const request = mockSharedRPCWrite.mock.calls
+      .map(([key]) => key as string)
+      .findLast((key) => key.startsWith('onekey:bg:req:'));
+    const callId = request?.slice('onekey:bg:req:'.length);
+    const error = {
+      name: 'synthetic-private-name',
+      code: 'synthetic-private-code',
+      message: 'synthetic-private-message',
+    };
+
+    mockInboundMessageHandler?.(
+      `onekey:bg:res:${callId}`,
+      JSON.stringify({ ok: false, error }),
+    );
+
+    await expect(result).rejects.toMatchObject(error);
+    expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+      'info',
+      expect.stringContaining(`callId=${callId}, ok=false`),
+    );
+    expect(JSON.stringify(mockNativeLoggerWrite.mock.calls)).not.toContain(
+      'synthetic-private-',
+    );
+  });
+
   it('rehydrates a trusted swap expiry from the background transport', async () => {
     const {
       buildSafeBackgroundThreadErrorData,
@@ -879,6 +931,61 @@ describe('main thread background runner', () => {
       ),
     ).toEqual(['firstAtom', 'secondAtom', 'thirdAtom']);
   });
+
+  it.each([
+    ['delivers', 'its own site', 'https://site.example', 1],
+    ['drops', 'another site', 'https://other.example', 0],
+    ['drops', 'a page that has not sent a message yet', '', 0],
+  ])(
+    '%s an event for one site when the bridge belongs to %s',
+    async (_result, _page, pageOrigin, deliveries) => {
+      const {
+        buildBackgroundThreadBridgeSendKey,
+        serializeBackgroundThreadBridgeSendPayload,
+      } = await import('./rpcProtocol');
+      await import('./setupMainThreadBackgroundRunner');
+      const transport = (
+        globalThis as typeof globalThis & {
+          __onekeyNativeBackgroundThreadTransport?: {
+            syncBridgeConnection: (
+              params: { channel: 'dapp'; bridge: unknown },
+              fallback: () => Promise<unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).__onekeyNativeBackgroundThreadTransport;
+      const requestSync = jest.fn();
+      const connect = (bridge: unknown) => {
+        void transport?.syncBridgeConnection(
+          { channel: 'dapp', bridge },
+          async () => undefined,
+        );
+      };
+      const event = {
+        scope: 'ethereum' as const,
+        data: { method: 'metamask_accountsChanged', params: [] },
+      };
+
+      connect({
+        globalOnMessageEnabled: true,
+        remoteInfo: { origin: pageOrigin },
+        requestSync,
+      });
+      mockInboundMessageHandler?.(
+        buildBackgroundThreadBridgeSendKey('1'),
+        serializeBackgroundThreadBridgeSendPayload({
+          ...event,
+          channel: 'dapp',
+          targetOrigin: 'https://site.example',
+        }),
+      );
+      connect(null);
+
+      expect(requestSync.mock.calls).toEqual(
+        Array.from({ length: deliveries }, () => [event]),
+      );
+    },
+  );
 
   async function createRecoveryHarness(sequence: number) {
     await import('./setupMainThreadBackgroundRunner');

@@ -468,7 +468,7 @@ function FundingHistoryFilterToolbar({
 
   return (
     <XStack
-      mr={isMobile ? undefined : '$3'}
+      mr={isMobile ? undefined : '$4'}
       gap={isMobile ? '$3' : '$4'}
       alignItems="center"
       flexShrink={isMobile ? undefined : 0}

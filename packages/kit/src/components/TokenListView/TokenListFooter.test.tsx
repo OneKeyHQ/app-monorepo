@@ -3,6 +3,7 @@
 import type { PropsWithChildren } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, createStore, useAtomValue } from 'jotai';
 
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
@@ -78,6 +79,8 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
+  useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
   useSettingsValuePersistAtom: () => [{ hideValue: false }],
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({

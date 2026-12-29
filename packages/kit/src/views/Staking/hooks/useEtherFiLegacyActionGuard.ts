@@ -66,7 +66,10 @@ export function useEtherFiLegacyActionGuard({
 
   return {
     action,
-    loading: approval.status === 'checking' || approval.status === 'submitting',
+    // The revoke the user sent spins the button. The hook's own read of the
+    // old approvals only holds it (blocked): it blinked every EtherFi form's
+    // button into a spinner as the form came in (QA 054)
+    loading: approval.status === 'submitting',
     blocked: approval.blocked,
     verifyBeforeAction: approval.verifyBeforeAction,
     isActionAllowed: approval.isActionAllowed,

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   EOnChainHistoryTxStatus,
@@ -115,6 +115,9 @@ export function useTrackTokenAllowance({
   networkId,
   accountId,
   initialValue,
+  expectedAccountAddress,
+  refreshVersion,
+  deferInitialRead = false,
   enabled = true,
   refreshOnMount = false,
   retryTrackingOnError = false,
@@ -126,6 +129,11 @@ export function useTrackTokenAllowance({
   networkId: string;
   accountId: string;
   initialValue?: string;
+  expectedAccountAddress?: string;
+  /** An explicit manage-page refresh must re-read an unchanged target. */
+  refreshVersion?: number;
+  /** During a protocol switch the new network can still have the old spender. */
+  deferInitialRead?: boolean;
   enabled?: boolean;
   /** Fetch the current chain allowance even when a seeded value is provided. */
   refreshOnMount?: boolean;
@@ -142,6 +150,7 @@ export function useTrackTokenAllowance({
     isExistApproveTarget && (initialValue === undefined || refreshOnMount);
   const allowanceTargetKey = [
     accountId,
+    expectedAccountAddress,
     networkId,
     providerName,
     tokenAddress,
@@ -186,8 +195,9 @@ export function useTrackTokenAllowance({
     networkId,
     trackTxId,
     retryOnError: retryTrackingOnError,
+    // Retrying a legacy allowance must not restart a completed transaction.
     retrySequence:
-      retryRequest?.targetKey === allowanceTargetKey
+      retryTrackingOnError && retryRequest?.targetKey === allowanceTargetKey
         ? retryRequest.sequence
         : 0,
   });
@@ -221,20 +231,22 @@ export function useTrackTokenAllowance({
   }, [
     allowanceTargetKey,
     initialValue,
+    refreshVersion,
     shouldFetchInitialAllowance,
     retryTrackingOnError,
     isExistApproveTarget,
   ]);
   const fetchAllowanceResponse = useCallback(async () => {
-    if (!isExistApproveTarget) {
+    if (!isExistApproveTarget)
       throw new OneKeyLocalError('Allowance target unavailable');
-    }
     return backgroundApiProxy.serviceStaking.fetchTokenAllowance({
       networkId,
       accountId,
       tokenAddress,
-      spenderAddress: earnUtils.resolveEarnAllowanceSpenderAddress({
+      ...(expectedAccountAddress !== undefined && { expectedAccountAddress }),
+      spenderAddress: getEarnProtocol(
         providerName,
+      ).resolveAllowanceSpenderAddress({
         networkId,
         approveType,
         approveSpenderAddress: spenderAddress,
@@ -243,6 +255,7 @@ export function useTrackTokenAllowance({
   }, [
     accountId,
     approveType,
+    expectedAccountAddress,
     networkId,
     providerName,
     spenderAddress,
@@ -258,6 +271,20 @@ export function useTrackTokenAllowance({
           trackedTargetRef.current === allowanceTargetKey &&
           !txDetails
         ) {
+          return;
+        }
+        if (deferInitialRead && (!txDetails || !retryTrackingOnError)) {
+          // The legacy form compares the value itself. A failed reload must
+          // not leave a previous positive allowance eligible for withdrawal.
+          if (initialValue === undefined) {
+            setAllowanceState({
+              targetKey: allowanceTargetKey,
+              value: '0',
+              available: false,
+              error: false,
+            });
+          }
+          setLoading(shouldFetchInitialAllowance);
           return;
         }
         if (
@@ -338,10 +365,12 @@ export function useTrackTokenAllowance({
     tokenAddress,
     approveType,
     fetchAllowanceResponse,
+    deferInitialRead,
     allowanceTargetKey,
     isLegacyApprove,
     isExistApproveTarget,
     initialValue,
+    refreshVersion,
     shouldFetchInitialAllowance,
     retryRequest,
     retryTrackingOnError,
@@ -367,7 +396,8 @@ export function useTrackTokenAllowance({
   );
   return {
     allowance,
-    allowanceAvailable: allowanceAvailable && !isTrackingAllowance,
+    allowanceAvailable:
+      allowanceAvailable && !isTrackingAllowance && !deferInitialRead,
     allowanceError: allowanceError || isTrackingTimedOut,
     retryAllowance,
     trackAllowance,

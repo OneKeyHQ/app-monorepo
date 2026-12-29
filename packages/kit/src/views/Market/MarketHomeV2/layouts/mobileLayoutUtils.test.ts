@@ -109,31 +109,14 @@ describe('resolveMarketBannerHeaderDecision', () => {
 });
 
 describe('getMarketEmptyWatchlistContainerProps', () => {
-  it('keeps a 16px visual gap below the stable header on Android', () => {
-    expect(
-      getMarketEmptyWatchlistContainerProps({
-        isNativeAndroid: true,
-        isWeb: false,
-      }),
-    ).toEqual({ y: -72 });
-  });
-
   it('uses the recommendation list intrinsic spacing on mobile Web', () => {
-    expect(
-      getMarketEmptyWatchlistContainerProps({
-        isNativeAndroid: false,
-        isWeb: true,
-      }),
-    ).toEqual({});
+    expect(getMarketEmptyWatchlistContainerProps({ isWeb: true })).toEqual({});
   });
 
-  it('keeps a 16px visual gap below the stable header on iOS', () => {
-    expect(
-      getMarketEmptyWatchlistContainerProps({
-        isNativeAndroid: false,
-        isWeb: false,
-      }),
-    ).toEqual({ y: -72 });
+  it('keeps a 16px visual gap below the header in the extension', () => {
+    expect(getMarketEmptyWatchlistContainerProps({ isWeb: false })).toEqual({
+      y: -40,
+    });
   });
 });
 
@@ -149,7 +132,7 @@ describe('getMarketRecommendContainerPaddingTop', () => {
 
 describe('getMarketMobileSecondaryHeaderHeight', () => {
   it('keeps one stable height while the pager changes tabs', () => {
-    expect(getMarketMobileSecondaryHeaderHeight()).toBe(88);
+    expect(getMarketMobileSecondaryHeaderHeight()).toBe(56);
   });
 });
 
@@ -165,7 +148,7 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
     ).toBe(0);
   });
 
-  it('leaves a 12px lead above the column header for tabs without controls', () => {
+  it('removes the secondary header for tabs without controls', () => {
     expect(
       getMarketWebSecondaryHeaderHeight({
         isWatchlistEmpty: false,
@@ -173,7 +156,7 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
         showSpotSubHeader: true,
         hasSpotSecondaryControls: false,
       }),
-    ).toBe(44);
+    ).toBe(0);
   });
 
   it('keeps the full height when spot controls are visible', () => {
@@ -184,7 +167,7 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
         showSpotSubHeader: true,
         hasSpotSecondaryControls: true,
       }),
-    ).toBe(88);
+    ).toBe(56);
   });
 
   it('keeps the full height for non-spot tabs with secondary controls', () => {
@@ -195,6 +178,6 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
         showSpotSubHeader: false,
         hasSpotSecondaryControls: false,
       }),
-    ).toBe(88);
+    ).toBe(56);
   });
 });

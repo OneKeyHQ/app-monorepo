@@ -35,6 +35,9 @@ import {
   isPerpsMobileLayoutTraceRectChanged,
   tracePerpsMobileLayout,
 } from '../../utils/mobileLayoutTrace';
+import { getFundingRateTextColor } from '../../utils/styleUtils';
+
+import { MobilePerpLatestPrice } from './MobilePerpLatestPrice';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -175,7 +178,7 @@ function MobilePerpMarketHeader() {
     });
   }, [coin, markPrice, midPrice, mode, showSkeleton]);
 
-  const fundingColor = fundingRateNumber >= 0 ? '$green11' : '$red11';
+  const fundingColor = getFundingRateTextColor(fundingRateNumber);
   const fundingDisplay = Number.isFinite(fundingRateNumber)
     ? `${(fundingRateNumber * 100).toFixed(4)}%`
     : '--';
@@ -352,23 +355,13 @@ function MobilePerpMarketHeader() {
         bg="$bgApp"
         px="$5"
         pt="$3"
+        pb="$2"
         gap="$2"
         onLayout={(event) => handleLayout('skeleton', event)}
       >
         <XStack alignItems="flex-start" gap="$4">
           <YStack flex={1} minWidth={0} width="50%">
-            <DashText size="$bodySm" color="$textSubdued" dashThickness={0.5}>
-              {intl.formatMessage({
-                id: ETranslations.perp_order_mid_price_title,
-              })}
-            </DashText>
-            <Skeleton
-              width={isSpot ? 144 : 136}
-              height={40}
-              mt="$1"
-              mb="$1"
-              borderRadius="$2"
-            />
+            <MobilePerpLatestPrice coin={coin} />
           </YStack>
 
           <YStack gap="$1.5" flex={1} minWidth={0} width="50%">
@@ -388,39 +381,13 @@ function MobilePerpMarketHeader() {
       bg="$bgApp"
       px="$5"
       pt="$3"
+      pb="$2"
       gap="$2"
       onLayout={(event) => handleLayout('ready', event)}
     >
       <XStack alignItems="flex-start" gap="$4">
         <YStack flex={1} minWidth={0} width="50%">
-          <>
-            <Popover
-              title={intl.formatMessage({
-                id: ETranslations.perp_order_mid_price_title,
-              })}
-              renderTrigger={
-                <DashText
-                  size="$bodySm"
-                  color="$textSubdued"
-                  dashThickness={0.5}
-                >
-                  {intl.formatMessage({
-                    id: ETranslations.perp_order_mid_price_title,
-                  })}
-                </DashText>
-              }
-              renderContent={
-                <YStack px="$5" pb="$4">
-                  <SizableText size="$bodyMd" color="$text">
-                    {intl.formatMessage({
-                      id: ETranslations.perp_order_mid_price_title_desc,
-                    })}
-                  </SizableText>
-                </YStack>
-              }
-            />
-            <SizableText size="$heading2xl">{midPrice}</SizableText>
-          </>
+          <MobilePerpLatestPrice coin={coin} />
 
           {priceMetaContent}
         </YStack>

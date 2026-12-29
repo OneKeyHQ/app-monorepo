@@ -25,9 +25,16 @@ export function DelayedFreeze({
   if (freeze !== freezeState) {
     // setImmediate is executed at the end of the JS execution block.
     // Used here for changing the state right after the render.
-    setImmediate(() => {
-      setFreezeState(!!freeze);
-    });
+    // Fall back to setTimeout(0) in browser compartments without a global polyfill.
+    if (typeof setImmediate === 'function') {
+      setImmediate(() => {
+        setFreezeState(!!freeze);
+      });
+    } else {
+      setTimeout(() => {
+        setFreezeState(!!freeze);
+      }, 0);
+    }
   }
 
   return (

@@ -1,6 +1,6 @@
 ---
 name: 1k-tradingview-communication
-description: OneKey TradingView bridge communication for WebView/iframe messages, K-line data, marks, Perps symbols/lines, order events, and websocket recovery.
+description: "TradingView WebView/iframe bridge: K-line, marks, Perps lines, order events, WS recovery. Excludes order logic."
 allowed-tools: Read, Grep, Glob
 ---
 

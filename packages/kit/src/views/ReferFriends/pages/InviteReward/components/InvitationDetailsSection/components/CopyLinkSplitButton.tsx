@@ -61,7 +61,14 @@ export function CopyLinkSplitButton({ url }: ICopyLinkSplitButtonProps) {
   );
 
   return (
-    <XStack bg="$bgStrong" borderRadius="$2" overflow="hidden" ai="center">
+    <XStack
+      bg="$bgStrong"
+      borderRadius="$2"
+      overflow="hidden"
+      ai="center"
+      // Text beside it gives way first, so the label is never cut off.
+      flexShrink={0}
+    >
       <Stack
         px="$2.5"
         py="$1.5"

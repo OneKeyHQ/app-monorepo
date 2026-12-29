@@ -1,6 +1,6 @@
 ---
 name: 1k-startup-profile
-description: "Deep startup profiling for OneKey mobile — per-module JS factory timings, HBC I/O/parse breakdown, per-segment timings. Gated behind the single env var `ONEKEY_STARTUP_PROFILE=1`. Zero overhead when disabled (default). Use when diagnosing cold-start regressions, sizing main.bundle parse cost, finding slow modules, measuring segment load, or auditing what a 1.7s `require('./App')` actually contains. Triggers on: startup profile, 启动性能分析, module timing, HBC parse time, segment timing, require cost, StartupProfile, ONEKEY_STARTUP_PROFILE, __d patcher, inline-requires."
+description: "Mobile cold-start profiling (ONEKEY_STARTUP_PROFILE=1): module JS factory, HBC parse, segment timings (启动性能分析)."
 disable-model-invocation: true
 ---
 

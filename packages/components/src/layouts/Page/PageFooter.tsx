@@ -8,13 +8,17 @@ import {
   useState,
 } from 'react';
 
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useDerivedValue,
+} from 'react-native-reanimated';
 
 import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useReanimatedKeyboardAnimation } from '../../hooks/useKeyboardController';
 import { OptimizationView } from '../../optimization';
+import { Stack } from '../../primitives/Stack';
 
 import {
   usePageFooterSafeAreaBottom,
@@ -92,35 +96,85 @@ const PageFooterContainer = ({
   );
 };
 
+const COVERED_FOOTER_STYLE = { justifyContent: 'flex-end' } as const;
+const KEYBOARD_BACKDROP_STYLE = {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 0,
+} as const;
+
+// A footer the keyboard covers. Its content keeps to the page's bottom while
+// its zone grows to the top of the keyboard, so the page above ends there.
+const CoveredPageFooterContainer = ({
+  children,
+  keyboardAnimationDisabled,
+  hasDefaultFooterActions,
+  safeAreaBottomMode,
+}: PropsWithChildren & {
+  keyboardAnimationDisabled: boolean;
+  hasDefaultFooterActions: boolean;
+  safeAreaBottomMode: IPageFooterSafeAreaBottomMode;
+}) => {
+  const footerSafeBottomHeight = usePageFooterSafeAreaBottom();
+  const tabBarHeight = usePageFooterTabBarHeight();
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+
+  // The bottom padding PageFooterContainer has without a keyboard
+  const safeBottomHeight =
+    safeAreaBottomMode === 'container' ? footerSafeBottomHeight : 0;
+  const paddingBottom =
+    hasDefaultFooterActions &&
+    safeBottomHeight > DEFAULT_FOOTER_SAFE_BOTTOM_REDUCTION
+      ? safeBottomHeight - DEFAULT_FOOTER_SAFE_BOTTOM_REDUCTION
+      : safeBottomHeight;
+
+  const keyboardOffset = useDerivedValue(() =>
+    keyboardAnimationDisabled
+      ? 0
+      : Math.max(Math.abs(keyboardHeight.value) - tabBarHeight, 0),
+  );
+  const zoneStyle = useAnimatedStyle(() => ({
+    paddingBottom,
+    minHeight: keyboardOffset.value,
+  }));
+  const backdropStyle = useAnimatedStyle(() => ({
+    height: keyboardOffset.value,
+  }));
+  const zoneStyles = useMemo(
+    () => [COVERED_FOOTER_STYLE, zoneStyle],
+    [zoneStyle],
+  );
+  const backdropStyles = useMemo(
+    () => [KEYBOARD_BACKDROP_STYLE, backdropStyle],
+    [backdropStyle],
+  );
+
+  return (
+    <Animated.View style={zoneStyles}>
+      {children}
+      {platformEnv.isNativeIOS ? (
+        // iOS draws its keyboard see-through: without the page's background
+        // between them the content, its button above all, shows through the keys
+        <Animated.View pointerEvents="none" style={backdropStyles}>
+          <Stack flex={1} bg="$bgApp" />
+        </Animated.View>
+      ) : null}
+    </Animated.View>
+  );
+};
+
 function PageFooterContext(props: IPageFooterProps) {
   const { footerRef } = useContext(PageContext);
-  const wasDirectFooterActive = !!footerRef.current.directFooterActive;
-  useMemo(() => {
-    // Preserve the registered footer's existing initialization path unless
-    // the page is switching away from an active direct footer.
-    if (!wasDirectFooterActive) {
-      footerRef.current.props = props;
-      footerRef.current.notifyUpdate?.();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   useLayoutEffect(() => {
     const footer = footerRef.current;
-    if (!wasDirectFooterActive) return;
-    // Do not expose props from an interrupted render while switching paths.
     footer.props = props;
     footer.notifyUpdate?.();
-  }, [footerRef, props, wasDirectFooterActive]);
-
-  useEffect(() => {
-    footerRef.current.props = props;
-    footerRef.current.notifyUpdate?.();
     return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      footerRef.current.props = undefined;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      footerRef.current.notifyUpdate?.();
+      if (footer.props === props) {
+        footer.props = undefined;
+        footer.notifyUpdate?.();
+      }
     };
   }, [footerRef, props]);
   return null;
@@ -131,15 +185,16 @@ export function BasicPageFooter({
   onKeyboardLiftChange,
 }: {
   directProps?: IPageDirectFooterProps;
-  // Reports whether the footer lifts itself above the keyboard, which also
-  // shrinks the page ScrollView above it.
+  // Reports whether the footer rises to the keyboard's top (lifted above it,
+  // or grown under it), which also shrinks the page ScrollView above it.
   onKeyboardLiftChange?: (isLifted: boolean) => void;
 } = {}) {
   const { footerRef } = useContext(PageContext);
   const { gtMd } = useMedia();
   const [, setCount] = useState(0);
   const hasDirectFooter = !!directProps?.enabled;
-  let footerProps = footerRef.current.props;
+  const registeredProps = footerRef.current.props;
+  let footerProps = registeredProps;
   if (
     directProps &&
     (hasDirectFooter || footerRef.current.directFooterActive)
@@ -162,15 +217,20 @@ export function BasicPageFooter({
       footer.directFooterActive = false;
     };
   }, [footerRef]);
-  useEffect(() => {
-    footerRef.current.notifyUpdate = () => {
-      setCount((i) => i + 1);
-    };
+  useLayoutEffect(() => {
+    const footer = footerRef.current;
+    const notifyUpdate = () => setCount((i) => i + 1);
+    footer.notifyUpdate = notifyUpdate;
+    // Pick up a registration committed before the footer subscribed.
+    if (!hasDirectFooter && footer.props !== registeredProps) {
+      notifyUpdate();
+    }
     return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      footerRef.current.notifyUpdate = undefined;
+      if (footer.notifyUpdate === notifyUpdate) {
+        footer.notifyUpdate = undefined;
+      }
     };
-  }, [footerRef]);
+  }, [footerRef, hasDirectFooter, registeredProps]);
 
   const keyboardAnimationDisabled =
     !!footerProps?.disableKeyboardAnimation || gtMd;
@@ -187,9 +247,23 @@ export function BasicPageFooter({
     children,
     disableKeyboardAnimation: _disableKeyboardAnimation,
     safeAreaBottomMode = 'container',
+    coveredByKeyboard = false,
     ...footerActionsProps
   } = footerProps;
   const hasDefaultFooterActions = !children;
+  const content = children || <FooterActions {...footerActionsProps} />;
+
+  if (platformEnv.isNative && coveredByKeyboard) {
+    return (
+      <CoveredPageFooterContainer
+        keyboardAnimationDisabled={keyboardAnimationDisabled}
+        hasDefaultFooterActions={hasDefaultFooterActions}
+        safeAreaBottomMode={safeAreaBottomMode}
+      >
+        {content}
+      </CoveredPageFooterContainer>
+    );
+  }
 
   return (
     <PageFooterContainer
@@ -197,7 +271,7 @@ export function BasicPageFooter({
       hasDefaultFooterActions={hasDefaultFooterActions}
       safeAreaBottomMode={safeAreaBottomMode}
     >
-      {children || <FooterActions {...footerActionsProps} />}
+      {content}
     </PageFooterContainer>
   );
 }

@@ -76,8 +76,10 @@ module.exports = (config, projectRoot) => {
 
     // `Dynamic imports` is a feature that allows you to load modules on demand.
 
-    const ip = require('ip');
-    const metroServerIP = ip.address();
+    const {
+      getLocalIPv4Address,
+    } = require('@onekeyhq/shared/src/utils/getLocalIPv4Address');
+    const metroServerIP = getLocalIPv4Address();
     const requireTpl = fs.readFileSync(
       path.resolve(__dirname, `./asyncRequireTpl.js`),
       'utf8',

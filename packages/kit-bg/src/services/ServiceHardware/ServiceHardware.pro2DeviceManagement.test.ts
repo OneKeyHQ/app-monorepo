@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Jest mock functions do not use this binding. */
+// oxlint-disable-next-line no-restricted-imports -- The test needs SDK event constants for its mock.
 import { DEVICE, LOG_EVENT, UI_EVENT, UI_REQUEST } from '@onekeyfe/hd-core';
 import { EDeviceType, EFirmwareType } from '@onekeyfe/hd-shared';
 import { DeviceSessionPinType } from '@onekeyfe/hd-transport';
@@ -307,6 +308,31 @@ describe('ServiceHardware SDK debug logging', () => {
       '[HardwareSDK][bg] DevicePool scan started',
     );
     expect(NativeLogger.write).not.toHaveBeenCalled();
+  });
+
+  it('logs a call of the SDK without its parameters', async () => {
+    const log = jest.spyOn(defaultLogger.hardware.sdkLog, 'log');
+    const listeners = await registerSdkDebugLogListener({
+      showSdkDebugLogs: false,
+    });
+    const message = JSON.stringify({
+      type: 'iframe-call',
+      id: '1',
+      payload: { method: 'evmSignMessage', messageHex: 'CALL-TEXT' },
+    });
+
+    listeners.get(LOG_EVENT)?.({
+      event: LOG_EVENT,
+      type: 'log',
+      payload: ['@onekey/hd-core', '[1][CALL_API]', message],
+    });
+
+    expect(log.mock.calls).toEqual([
+      [
+        LOG_EVENT,
+        `@onekey/hd-core [1][CALL_API] {"id":"1","type":"iframe-call","method":"evmSignMessage","size":${message.length}}`,
+      ],
+    ]);
   });
 
   it('does not write SDK log events when Desktop debug logging is disabled', async () => {
@@ -1729,7 +1755,7 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
         device: {
           connectId: 'PRO2_USB',
           deviceType: EDeviceType.Pro2,
-          features: { mode: 'normal' },
+          features: { mode: 'normal', deviceId: 'PRO2_DEVICE_ID' },
         },
       },
     });
@@ -1747,8 +1773,14 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+    expect(getDeviceByQueryMock).toHaveBeenCalledTimes(1);
+    expect(getDeviceByQueryMock).toHaveBeenCalledWith({
+      connectId: 'PRO2_USB',
+      featuresDeviceId: 'PRO2_DEVICE_ID',
+    });
     expect(setHardwareUiStateMock).not.toHaveBeenCalled();
 
+    expect(resolvePinDevice).toBeDefined();
     resolvePinDevice?.({
       connectId: 'PRO2_USB',
       deviceType: EDeviceType.Pro2,

@@ -1,7 +1,7 @@
 import { getDefaultHeaderHeight } from '@react-navigation/elements';
-import { Platform, useWindowDimensions } from 'react-native';
+import { Platform } from 'react-native';
 
-import { useSafeAreaInsets } from '@onekeyhq/components';
+import { useSafeAreaInsets, useTabSceneWindow } from '@onekeyhq/components';
 
 /**
  * What react-navigation's native stack reports for a pushed screen before its
@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from '@onekeyhq/components';
  * and react-native, and that hook runs under jsdom tests.
  */
 export function useNativeStackHeaderHeightEstimate(): number {
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useTabSceneWindow();
   const { top } = useSafeAreaInsets();
   const isIPhoneLandscape =
     Platform.OS === 'ios' && !Platform.isPad && width > height;

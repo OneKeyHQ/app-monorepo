@@ -29,15 +29,17 @@ export function InviteStatCell({
   testID?: string;
   // Width share of the row; a zero basis keeps the split fixed, so masking
   // the address does not resize the cells. 'content' sizes the cell to what
-  // it holds, so a lone pressable cell's hover surface stays on it.
-  share?: number | 'content';
+  // it holds, so a lone pressable cell's hover surface stays on it. 'fill'
+  // starts from its content width and takes a share of the room left, so a
+  // wrapping row moves whole cells to the next line instead of cutting them.
+  share?: number | 'content' | 'fill';
   // When false, the cell prefers its content width and can still shrink
   // inside the row, so the address controls stay in the card.
   shrink?: boolean;
   // Floor for amount cells, so they do not collapse to nothing.
   minWidth?: number | `$${string}`;
 }) {
-  const hug = share === 'content' || !shrink;
+  const hug = share === 'content' || share === 'fill' || !shrink;
   let sizing:
     | { flexShrink: number }
     | { flex: number; flexBasis: number }
@@ -46,8 +48,10 @@ export function InviteStatCell({
         flexShrink: number;
         flexBasis: 'auto';
       };
-  if (!hug) {
+  if (typeof share === 'number' && !hug) {
     sizing = { flex: share, flexBasis: 0 };
+  } else if (share === 'fill') {
+    sizing = { flexGrow: 1, flexShrink: 1, flexBasis: 'auto' };
   } else if (shrink) {
     sizing = { flexShrink: 1 };
   } else {

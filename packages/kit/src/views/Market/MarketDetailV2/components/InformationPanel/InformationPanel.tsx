@@ -25,6 +25,7 @@ import {
   useMarketSimpleChartRangePriceChange,
 } from '../../hooks/MarketSimpleChartRangeChangeContext';
 import { useMarketDetailDisplayData } from '../../hooks/useMarketDetailDisplayData';
+import { resolveDisplayedPriceChange } from '../../utils/displayedPriceChange';
 import {
   MARKET_CAP_FORMATTER,
   USD_CURRENCY_FORMATTER,
@@ -36,7 +37,6 @@ import { TokenSecurityAlert } from '../TokenSecurityAlert';
 import { useTokenSecurity } from '../TokenSecurityAlert/hooks';
 
 import { InformationPanelSkeleton } from './InformationPanelSkeleton';
-import { resolveDisplayedPriceChange } from './stockMobilePriceChange';
 import { StockMobilePriceHeader } from './StockMobilePriceHeader';
 
 import type { IMarketMobileDetailKind } from '../../utils/marketMobileDetailKind';
@@ -169,26 +169,39 @@ function HeaderStatRows({
 export function InformationPanel({
   mobileDetailKind,
   pendingMarketAsset,
+  isTokenDetailRequestPending,
 }: {
   mobileDetailKind?: IMarketMobileDetailKind;
   pendingMarketAsset?: IMarketTokenDetailRouteParams['pendingMarketAsset'];
+  isTokenDetailRequestPending?: boolean;
 }) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
   const shouldReserveConvertedPrice =
     platformEnv.isNative && currencyInfo.id !== 'usd';
-  const { tokenDetail, networkId, isPreviewTokenDetail, isStockToken } =
-    useMarketDetailDisplayData();
+  const {
+    tokenDetail,
+    networkId,
+    tokenAddress: routeTokenAddress,
+    isNative,
+    isPreviewTokenDetail,
+    isStockToken,
+    isLoading,
+  } = useMarketDetailDisplayData();
   const btcMetadata = useBtcMetadataContext();
   const isMobileLayout = platformEnv.isNative || mobileDetailKind !== undefined;
   // Read before the early returns below; only the mobile header shows it.
   const rangePriceChange = useMarketSimpleChartRangePriceChange('token');
   const priceChangeLabelId = useMarketPriceChangeLabelId('token');
-  const tokenAddress = tokenDetail?.address;
+  // The route names a contract before its detail lands, so the security
+  // request starts with the page instead of after the detail response.
+  const tokenAddress =
+    tokenDetail?.address ?? (isNative ? '' : routeTokenAddress);
 
   const { securityData } = useTokenSecurity({
     tokenAddress: pendingMarketAsset ? '' : (tokenAddress ?? ''),
     networkId: pendingMarketAsset ? '' : (networkId ?? ''),
+    isDetailReady: Boolean(tokenDetail),
   });
 
   if (
@@ -199,7 +212,21 @@ export function InformationPanel({
     return <StockMobilePriceHeader />;
   }
 
-  if (!tokenDetail && !pendingMarketAsset) {
+  const hasPendingQuote =
+    pendingMarketAsset !== undefined &&
+    (pendingMarketAsset.price !== undefined ||
+      pendingMarketAsset.change24h !== undefined);
+  const isAwaitingQuoteForPreview =
+    isPreviewTokenDetail &&
+    tokenDetail?.price === undefined &&
+    tokenDetail?.priceChange24hPercent === undefined &&
+    (isTokenDetailRequestPending ?? isLoading);
+
+  if (
+    pendingMarketAsset
+      ? !hasPendingQuote
+      : !tokenDetail || isAwaitingQuoteForPreview
+  ) {
     return (
       <InformationPanelSkeleton
         showConvertedPrice={shouldReserveConvertedPrice}
@@ -261,7 +288,9 @@ export function InformationPanel({
       ai="flex-start"
       width="100%"
     >
-      <YStack>
+      {/* A long price change runs on below the audit badge, which it would
+          otherwise push out of a narrow column. */}
+      <YStack {...(isMobileLayout ? { flexShrink: 1, minWidth: 0 } : null)}>
         <YStack pointerEvents="none">
           {isPreviewTokenDetail || pendingMarketAsset ? (
             <BaseMarketTokenPrice
@@ -290,7 +319,11 @@ export function InformationPanel({
               {priceConverted ?? '--'}
             </NumberSizeableText>
           ) : null}
-          <XStack pt="$1" ai="center" gap="$1.5">
+          <XStack
+            pt="$1"
+            ai={isMobileLayout ? 'baseline' : 'center'}
+            gap={isMobileLayout ? '$1' : '$1.5'}
+          >
             {priceChangeValue !== undefined ? (
               <NumberSizeableText
                 testID="market-mobile-price-change-value"
@@ -329,9 +362,9 @@ export function InformationPanel({
             {isMobileLayout ? (
               <SizableText
                 testID="market-mobile-price-change-label"
-                // Figma 25227:67442: 10px from the change, past the row's 6px gap.
+                // Same place and style as the share title's close time.
                 ml="$1"
-                size="$bodyMd"
+                size="$bodySm"
                 color="$textSubdued"
               >
                 {intl.formatMessage({ id: priceChangeLabelId })}

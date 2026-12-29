@@ -16,6 +16,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EModalAddressBookRoutes,
   EModalRoutes,
   ESettingsTabNames,
   ETabDeveloperRoutes,
@@ -47,6 +48,10 @@ const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('react-native', () => ({
+  Dimensions: {
+    get: () => mockWindowDimensions,
+    addEventListener: () => ({ remove: jest.fn() }),
+  },
   Keyboard: { dismiss: jest.fn() },
   StyleSheet: { hairlineWidth: 1 },
   useWindowDimensions: () => mockWindowDimensions,
@@ -270,7 +275,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{}],
 }));
 jest.mock('../../../Onboardingv2/hooks/useCloudBackup', () => ({
-  useCloudBackup: () => ({}),
+  useCloudBackup: () => ({
+    cloudBackupFeatureInfo: { supportCloudBackup: true },
+  }),
 }));
 jest.mock('./exportLogs/showExportLogsDialog', () => ({}));
 jest.mock('./exportLogs/ExportDiagnosticLogsListItem', () => ({
@@ -314,7 +321,6 @@ jest.mock('./CustomElement', () => {
         'MenuBarTrayListItem',
         'ResetAppListItem',
         'ResetPinListItem',
-        'SplitViewListItem',
         'ThemeListItem',
         'TravelModeListItem',
         'UseGasAccountByDefaultListItem',
@@ -497,6 +503,9 @@ describe.each([
         (category) => category?.configs.flat().map((item) => item?.id) ?? [],
       );
       expect(itemIds).not.toContain('manual-backup');
+      // Search still reaches inert categories, so restoring must be removed.
+      expect(itemIds).toContain('cloud-backup');
+      expect(itemIds).not.toContain('cloud-backup-import');
       expect(itemIds).not.toContain('address-book');
       expect(itemIds).not.toContain('add-network');
       expect(itemIds).not.toContain('custom-rpc');
@@ -665,3 +674,18 @@ it.each([
     expect(result.current.isMobileLayout).toBe(!sidebar);
   },
 );
+
+describe('Address book entry in universal search', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTravelMode = false;
+  });
+
+  it('names its page inside Settings, so search can open it there', () => {
+    const { result } = renderHook(() => useSettingsConfig());
+    const entry = result.current
+      .flatMap((category) => category?.configs.flat() ?? [])
+      .find((item) => item?.id === 'address-book');
+    expect(entry?.settingRoute).toBe(EModalAddressBookRoutes.ListItemModal);
+  });
+});

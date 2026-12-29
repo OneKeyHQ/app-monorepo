@@ -1,9 +1,18 @@
 /** @jest-environment jsdom */
 import type { PropsWithChildren } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { opensSupportInPanel } from '@onekeyhq/kit/src/views/Intercom/client';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { ISwapStep } from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapStepStatus,
@@ -77,6 +86,7 @@ jest.mock('@onekeyhq/shared/src/config/appConfig', () => ({
   SUPPORT_URL: 'https://help.onekey.so',
 }));
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
+  opensSupportInPanel: jest.fn(() => false),
   showIntercom: jest.fn(async () => {
     mockCallOrder.push('support');
   }),
@@ -106,6 +116,20 @@ describe('PreSwapConfirmResult', () => {
 
     fireEvent.click(screen.getByText(ETranslations.swap_review_tx_failed_2));
     await waitFor(() => expect(mockCallOrder).toEqual(['close', 'support']));
+  });
+
+  it('keeps the review dialog beside the support panel', () => {
+    mockCallOrder.length = 0;
+    jest.mocked(opensSupportInPanel).mockReturnValueOnce(true);
+    render(
+      <PreSwapConfirmResult
+        lastStep={failedStep}
+        supportUrl="https://help.onekey.so/articles/1"
+      />,
+    );
+
+    fireEvent.click(screen.getByText(ETranslations.swap_review_tx_failed_2));
+    expect(mockCallOrder).toEqual(['support']);
   });
 
   it('offers Retry for an ordinary failed step', () => {
@@ -156,6 +180,43 @@ describe('PreSwapConfirmResult', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
+  it('opens only the explorer URL for the displayed network and transaction', async () => {
+    const buildUrl = jest.spyOn(
+      backgroundApiProxy.serviceExplorer,
+      'buildExplorerUrl',
+    );
+    const first = Promise.withResolvers<string>();
+    const second = Promise.withResolvers<string>();
+    buildUrl
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const receipt = (networkId: string, txHash: string) => (
+      <PreSwapConfirmResult
+        lastStep={{
+          type: ESwapStepType.SEND_TX,
+          status: ESwapStepStatus.PENDING,
+          txHash,
+        }}
+        fromToken={{ networkId, contractAddress: '', symbol: '', decimals: 0 }}
+      />
+    );
+    const view = render(receipt('evm--1', '0xfirst'));
+    view.rerender(receipt('evm--56', '0xsecond'));
+    expect(buildUrl).toHaveBeenLastCalledWith({
+      networkId: 'evm--56',
+      type: 'transaction',
+      param: '0xsecond',
+    });
+    fireEvent.click(screen.getByTestId('transaction-result-explorer'));
+    expect(openUrlExternal).not.toHaveBeenCalled();
+    await act(async () => second.resolve('https://example.org/tx/second'));
+    await act(async () => first.resolve('https://example.org/tx/first'));
+    fireEvent.click(screen.getByTestId('transaction-result-explorer'));
+    expect(openUrlExternal).toHaveBeenCalledWith(
+      'https://example.org/tx/second',
+    );
+  });
+
   it('shows processing before an order has a transaction hash', () => {
     render(
       <PreSwapConfirmResult
@@ -172,6 +233,48 @@ describe('PreSwapConfirmResult', () => {
       screen.queryByText(ETranslations.feedback_transaction_submitted),
     ).toBeNull();
     expect(screen.queryByText(ETranslations.swap_review_tx_pending)).toBeNull();
+  });
+
+  it('stacks primary and secondary actions vertically when actionsLayout is column', () => {
+    const onConfirm = jest.fn();
+    const onSecondary = jest.fn();
+    render(
+      <PreSwapConfirmResult
+        lastStep={{
+          type: ESwapStepType.SEND_TX,
+          status: ESwapStepStatus.SUCCESS,
+        }}
+        actionsLayout="column"
+        confirmButtonTestID="earn-deposit-done"
+        successTitle={ETranslations.feedback_transaction_submitted}
+        showSuccessHistoryHint={false}
+        onConfirm={onConfirm}
+        secondaryAction={{
+          label: ETranslations.earn_my_portfolio__title,
+          onPress: onSecondary,
+          testID: 'earn-deposit-done-portfolio',
+        }}
+      >
+        <div>Unitas USDu Vault</div>
+      </PreSwapConfirmResult>,
+    );
+
+    expect(
+      screen.getByText(ETranslations.feedback_transaction_submitted),
+    ).toBeTruthy();
+    expect(screen.queryByText(ETranslations.swap_review_tx_success)).toBeNull();
+    expect(screen.getByText('Unitas USDu Vault')).toBeTruthy();
+
+    const buttons = screen.getAllByRole('button');
+    expect(buttons[0]?.getAttribute('data-testid')).toBe('earn-deposit-done');
+    expect(buttons[1]?.getAttribute('data-testid')).toBe(
+      'earn-deposit-done-portfolio',
+    );
+
+    fireEvent.click(buttons[0]);
+    fireEvent.click(buttons[1]);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onSecondary).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -10,6 +10,7 @@ import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKey
 import { usePrimeFreeTrialAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
 import {
   PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
   PrimeLoginHandedOffToExtExpandTabError,
 } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -198,9 +199,9 @@ export function usePrimeFeatureAccess() {
 
   // Feedback after the user actively tried a feature that is exhausted or
   // not open:
-  // - exhausted: the dashboard and a toast saying why;
-  // - not open: just the dashboard;
-  // - translate stays on its page: a toast with "Get Prime" instead;
+  // - exhausted: the dashboard and a toast saying why; translate stays on
+  //   its page with a toast and "Get Prime" instead;
+  // - not open: just the dashboard, translate included;
   // - the quota only held by live reservations of earlier uses (the server's
   //   reservation fields, which cover every device): a toast saying so, since
   //   nothing was used up and it comes back by itself.
@@ -225,7 +226,6 @@ export function usePrimeFeatureAccess() {
       // Reservation fields of the rejection (90600 data or the quota).
       reservation?: IPrimeFreeTrialReservation;
     }) => {
-      const openDashboard = !isPrimeFreeTrialStayOnPageFeature(featureId);
       if (reason === 'notOpen') {
         // The details case: the feature itself is open.
         if (notOpenReason === 'detailsNotEligible') {
@@ -237,23 +237,15 @@ export function usePrimeFeatureAccess() {
           });
           return;
         }
-        if (openDashboard) {
-          openPrimeDashboard({
-            featureId,
-            networkId,
-            freeTrialReason: 'notOpen',
-            afterPageExit,
-          });
-          return;
-        }
-        showFreeTrialNoticeToast({
+        openPrimeDashboard({
           featureId,
-          notice: { kind: 'notOpen' },
           networkId,
+          freeTrialReason: 'notOpen',
           afterPageExit,
         });
         return;
       }
+      const openDashboard = !isPrimeFreeTrialStayOnPageFeature(featureId);
       const heldUntil =
         isPrimeFreeTrialUsageFeatureId(featureId) &&
         hasPrimeFreeTrialReservationInfo(reservation)
@@ -443,7 +435,8 @@ export function usePrimeFeatureAccess() {
    *   held state and refreshes; its start or metered API is the final judge.
    *   With `loginOnly` (address risk check entries) the user only has to log
    *   in, to read the history; the check button judges the quota.
-   * Translate never leaves its page: a toast with "Get Prime" instead.
+   * Translate never leaves its page when used up: a toast with "Get Prime"
+   * instead of the dashboard.
    */
   const ensureFeatureAccessImpl = useCallback(
     async ({
@@ -559,6 +552,22 @@ export function usePrimeFeatureAccess() {
           if (error instanceof PrimeLoginHandedOffToExtExpandTabError) {
             // The expand tab continues the saved action after login.
             await deny('handedOffToExpandTab');
+            return { granted: false };
+          }
+          if (error instanceof PrimeLoginDialogViewPrimeError) {
+            // The user chose Prime over the free use login.
+            defaultLogger.prime.subscription.primeFreeTrialLoginResult({
+              featureName: featureId,
+              featureId,
+              result: 'viewPrime',
+            });
+            await deny('loginCancelled');
+            openPrimeDashboard({
+              featureId,
+              networkId,
+              freeTrialReason: 'loginDialog',
+              afterPageExit,
+            });
             return { granted: false };
           }
           defaultLogger.prime.subscription.primeFreeTrialLoginResult({

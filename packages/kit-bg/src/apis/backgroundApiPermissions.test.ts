@@ -13,6 +13,12 @@ import {
 import type { IJsBridgeMessagePayload } from '@onekeyfe/cross-inpage-provider-types';
 
 describe('backgroundApiPermissions', () => {
+  it('blocks generic UI writes to the Dust Sweep preference', () => {
+    expect(
+      isBackgroundApiAtomWritable(EAtomNames.dustSweepPreferencesAtom),
+    ).toBe(false);
+  });
+
   it('blocks UI writes to the background-owned Unifold recipient', () => {
     expect(
       isBackgroundApiAtomWritable(EAtomNames.perpsUnifoldActiveRecipientAtom),

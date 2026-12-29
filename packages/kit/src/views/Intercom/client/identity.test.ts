@@ -1,9 +1,11 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
 import {
   assertIntercomIdentity,
   getCurrentIntercomUserId,
   getIntercomCredentials,
+  getIntercomLanguageOverride,
 } from './identity';
 
 let mockReady = Promise.resolve();
@@ -121,4 +123,12 @@ it('rejects a JWT when background switches accounts before the window receives i
     'Support session changed',
   );
   expect(mockToken).toHaveBeenCalledWith({ expectedOneKeyUserId: 'A' });
+});
+
+it('asks support for the language the app itself shows, as soon as it changes', () => {
+  const messages = {} as Parameters<typeof appLocale.setLocale>[1];
+  appLocale.setLocale('zh-CN', messages);
+  expect(getIntercomLanguageOverride()).toBe('zh-CN');
+  appLocale.setLocale('en', messages);
+  expect(getIntercomLanguageOverride()).toBe('en');
 });

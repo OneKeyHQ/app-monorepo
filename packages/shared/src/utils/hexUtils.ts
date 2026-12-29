@@ -46,6 +46,13 @@ function isHexString(value: string, length?: number): boolean {
   return ethersIsHexString(addHexPrefix(value), length);
 }
 
+// Strict check for an encoded byte string: the 0x prefix is required and the
+// digits must form whole bytes. isHexString adds a missing prefix and accepts
+// an odd number of digits, so it cannot guard a value that is sent as is.
+function isHexBytesString(value: string): boolean {
+  return /^0x(?:[0-9a-fA-F]{2})*$/.test(value);
+}
+
 function hexStringToUtf8String(hexString: string): string {
   const hex = hexString.replace('0x', '');
 
@@ -78,6 +85,7 @@ export default {
   stripHexPrefix,
   hasHexPrefix,
   isHexString,
+  isHexBytesString,
   hexStringToUtf8String,
   utf8StringToHexString,
   stringToUtf8Bytes,
