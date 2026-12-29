@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -54,48 +55,28 @@ const SlippageSettingDialog = ({
   isMEV: boolean;
   sheetLayout?: { compact: boolean };
 }) => {
-  const [swapSlippageStatus, setSwapSlippageStatus] = useState(swapSlippage);
-  // Presses and native text events can arrive before React commits the mode.
-  const requestedMode = useRef(swapSlippage.key);
+  const intl = useIntl();
   const compact = sheetLayout?.compact;
   // Short screens need the warning directly under the input, above Save.
   const stackPresets = sheetLayout && !compact;
-  const intl = useIntl();
+  const [{ slippage, edit, editorKey }, setForm] = useState<{
+    slippage: ISwapSlippageSegmentItem;
+    edit?: { text: string; invalid: boolean; message?: string };
+    editorKey: number;
+  }>({ slippage: swapSlippage, editorKey: 0 });
+  const isCustom = slippage.key === ESwapSlippageSegmentKey.CUSTOM;
 
-  const [edit, setEdit] = useState<{
-    text: string;
-    invalid?: boolean;
-    message?: string;
-  }>();
-  const handleSlippageChange = useMemo(() => {
-    const update = (text: string) => {
-      if (
-        sheetLayout &&
-        requestedMode.current === ESwapSlippageSegmentKey.AUTO
-      ) {
-        return;
-      }
+  const applyValue = useCallback(
+    (text: string) => {
       const value = new BigNumber(text);
-      if (
-        value.isNaN() ||
-        value.isNegative() ||
-        value.gt(swapSlippageMaxValue)
-      ) {
-        setEdit({
-          text,
-          invalid: true,
-          message: intl.formatMessage({
-            id: ETranslations.slippage_tolerance_error_message,
-          }),
-        });
-        return;
-      }
-      setSwapSlippageStatus({
-        key: ESwapSlippageSegmentKey.CUSTOM,
-        value: value.toNumber(),
-      });
+      const invalid =
+        value.isNaN() || value.isNegative() || value.gt(swapSlippageMaxValue);
       let message: string | undefined;
-      if (value.lte(swapSlippageWillFailMinValue)) {
+      if (invalid) {
+        message = intl.formatMessage({
+          id: ETranslations.slippage_tolerance_error_message,
+        });
+      } else if (value.lte(swapSlippageWillFailMinValue)) {
         message = intl.formatMessage(
           { id: ETranslations.slippage_tolerance_warning_message_2 },
           { number: swapSlippageWillFailMinValue },
@@ -106,16 +87,28 @@ const SlippageSettingDialog = ({
           { number: swapSlippageWillAheadMinValue },
         );
       }
-      setEdit({ text, message });
-    };
-    // The sheet must save the visible edit even if Save is tapped immediately.
-    return sheetLayout ? update : debounce(update, 350);
-  }, [intl, sheetLayout]);
+      setForm((prev) => {
+        // An edit can arrive after Auto was selected, even in the same batch.
+        if (sheetLayout && prev.slippage.key === ESwapSlippageSegmentKey.AUTO) {
+          return prev;
+        }
+        return {
+          ...prev,
+          slippage: invalid
+            ? prev.slippage
+            : { key: ESwapSlippageSegmentKey.CUSTOM, value: value.toNumber() },
+          edit: { text, invalid, message },
+        };
+      });
+    },
+    [intl, sheetLayout],
+  );
+  // The sheet must save the visible edit even if Save is tapped immediately.
+  const handleSlippageChange = useMemo(
+    () => (sheetLayout ? applyValue : debounce(applyValue, 350)),
+    [applyValue, sheetLayout],
+  );
 
-  const isCustom = swapSlippageStatus.key === ESwapSlippageSegmentKey.CUSTOM;
-  // Mount a fresh native editor for autoFocus, but keep it attached through
-  // the return to Auto so Android still has its window token for dismissal.
-  const [editorKey, setEditorKey] = useState(0);
   const wasCustom = useRef(isCustom);
   useLayoutEffect(() => {
     if (sheetLayout && wasCustom.current && !isCustom) {
@@ -126,15 +119,14 @@ const SlippageSettingDialog = ({
   const input = (
     <SlippageInput
       key={editorKey}
-      swapSlippage={swapSlippageStatus}
+      swapSlippage={slippage}
       onChangeText={handleSlippageChange}
       props={
         sheetLayout
           ? {
               autoScrollToTop: false,
               value:
-                edit?.text ??
-                formatSlippageInputDisplayValue(swapSlippageStatus.value),
+                edit?.text ?? formatSlippageInputDisplayValue(slippage.value),
             }
           : undefined
       }
@@ -144,41 +136,28 @@ const SlippageSettingDialog = ({
   const presets = useMemo(
     () => (
       <XStack>
-        {swapSlippageCustomDefaultList.map((item: number, index: number) => (
-          <Fragment key={item}>
-            <Button
-              testID="slippage-setting-dialog-key-value-btn"
-              flex={stackPresets ? 1 : undefined}
-              variant="secondary"
-              size="medium"
-              borderTopRightRadius={index !== 2 ? 0 : '$2'}
-              borderBottomRightRadius={index !== 2 ? 0 : '$2'}
-              borderTopLeftRadius={index !== 0 ? 0 : '$2'}
-              borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
-              onPress={() => {
-                if (
-                  stackPresets &&
-                  requestedMode.current === ESwapSlippageSegmentKey.AUTO
-                )
-                  return;
-                // A preset can equal the previous number while the typed text differs.
-                setEdit({ text: String(item) });
-                setSwapSlippageStatus({
-                  key: ESwapSlippageSegmentKey.CUSTOM,
-                  value: item,
-                });
-              }}
-            >{`${item}${
-              index === swapSlippageCustomDefaultList.length - 1 ? '  ' : ''
-            }%`}</Button>
-            {index !== swapSlippageCustomDefaultList.length - 1 ? (
-              <Divider vertical />
-            ) : null}
-          </Fragment>
-        ))}
+        {swapSlippageCustomDefaultList.map((item, index, items) => {
+          const last = index === items.length - 1;
+          return (
+            <Fragment key={item}>
+              <Button
+                testID="slippage-setting-dialog-key-value-btn"
+                flex={stackPresets ? 1 : undefined}
+                variant="secondary"
+                size="medium"
+                borderTopRightRadius={last ? '$2' : 0}
+                borderBottomRightRadius={last ? '$2' : 0}
+                borderTopLeftRadius={index === 0 ? '$2' : 0}
+                borderBottomLeftRadius={index === 0 ? '$2' : 0}
+                onPress={() => applyValue(String(item))}
+              >{`${item}${last ? '  ' : ''}%`}</Button>
+              {last ? null : <Divider vertical />}
+            </Fragment>
+          );
+        })}
       </XStack>
     ),
-    [stackPresets],
+    [applyValue, stackPresets],
   );
   const warning =
     isCustom && edit?.message ? (
@@ -205,7 +184,7 @@ const SlippageSettingDialog = ({
     <YStack gap={compact ? '$2' : '$4'}>
       <SegmentControl
         fullWidth
-        value={swapSlippageStatus.key}
+        value={slippage.key}
         options={swapSlippageItems.map((item) => ({
           label: intl.formatMessage({
             id:
@@ -216,18 +195,17 @@ const SlippageSettingDialog = ({
           value: item.key,
         }))}
         onChange={(value) => {
-          const keyValue = value as ESwapSlippageSegmentKey;
-          const auto = keyValue === ESwapSlippageSegmentKey.AUTO;
-          if (sheetLayout) {
-            if (requestedMode.current === keyValue) return;
-            requestedMode.current = keyValue;
-            // Auto must keep the attached editor, even after batched presses.
-            setEditorKey(auto ? editorKey : editorKey + 1);
-            if (auto) setEdit(undefined);
-          }
-          setSwapSlippageStatus({
-            key: keyValue,
-            value: auto ? autoValue : swapSlippage.value,
+          const key = value as ESwapSlippageSegmentKey;
+          const auto = key === ESwapSlippageSegmentKey.AUTO;
+          setForm((prev) => {
+            if (sheetLayout && prev.slippage.key === key) return prev;
+            return {
+              slippage: { key, value: auto ? autoValue : swapSlippage.value },
+              edit: sheetLayout ? undefined : prev.edit,
+              // Use the mounted key even if several presses batch together.
+              // Keep it to dismiss on Auto, remount for native autoFocus on Custom.
+              editorKey: sheetLayout && !auto ? editorKey + 1 : editorKey,
+            };
           });
         }}
       />
@@ -303,7 +281,7 @@ const SlippageSettingDialog = ({
           disabled: isCustom && !!edit?.invalid,
         }}
         onConfirm={({ close }) => {
-          onSave(swapSlippageStatus, close);
+          onSave(slippage, close);
         }}
       />
     </YStack>
