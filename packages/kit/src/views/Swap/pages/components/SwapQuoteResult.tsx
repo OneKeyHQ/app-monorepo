@@ -189,7 +189,9 @@ const SwapQuoteResult = ({
   } = useSwapQuoteProgressState();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const intl = useIntl();
-  const { onSlippageHandleClick, slippageItem } = useSwapSlippageActions();
+  const { onSlippageHandleClick, slippageItem } = useSwapSlippageActions({
+    fromQuoteDetails: true,
+  });
   const quoteResultForDisplay = resolveSwapQuoteForDisplay({
     quoteResult,
     displayQuote,
