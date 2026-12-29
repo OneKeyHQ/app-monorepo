@@ -146,6 +146,7 @@ with no other windows covering it first.
 | Scenario                     | Expected result                                                                                                                                                               |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Silent discovery             | At `notify`, no update button, popover or dialog appears.                                                                                                                     |
+| Manual offer becomes silent  | If preflight changes only the strategy, recheck automatic download preference and eligibility. Start once if allowed. A changed package needs fresh consent.                  |
 | Transfer and verification    | Once the download starts, the capsule displays progress, then verification. Details stay closed until requested.                                                              |
 | Network retries exhausted    | The capsule shows an error. Open details and retry once. The transfer resumes without opening the full-page flow. Integrity failures retain their existing security handling. |
 | Ready                        | The capsule offers restart. After installation the completion banner follows its existing lifetime.                                                                           |

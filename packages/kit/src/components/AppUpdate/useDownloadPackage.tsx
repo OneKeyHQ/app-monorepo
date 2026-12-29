@@ -1671,8 +1671,33 @@ const useDownloadPackageImpl = () => {
                   allowed: checkResult.allowed,
                   force: !!forceVersion,
                   changed,
+                  manualToSilent:
+                    params.status === EAppUpdateStatus.notify &&
+                    params.updateStrategy === EUpdateStrategy.manual &&
+                    refreshed?.status === EAppUpdateStatus.notify &&
+                    refreshed.updateStrategy === EUpdateStrategy.silent,
+                  sameArtifact:
+                    !!refreshed &&
+                    updateIntent({
+                      ...refreshed,
+                      updateStrategy: params.updateStrategy,
+                    }) === updateIntent(params),
                 },
                 {
+                  RecheckAuto: () => {
+                    // The foreground waits for this transfer to release its slot
+                    // before checking the new intent, preference and eligibility.
+                    if (refreshed && !transferAbortController.signal.aborted) {
+                      appEventBus.emit(
+                        EAppEventBusNames.StartAutoDownloadUpdate,
+                        {
+                          decision: 'appShellUpdate',
+                          intent: updateIntent(refreshed),
+                        },
+                      );
+                    }
+                    return Outcome.Rejected as const;
+                  },
                   Stop: () => Outcome.Rejected as const,
                   Prompt: () => {
                     if (forceVersion) options?.onForceUpdate?.(forceVersion);

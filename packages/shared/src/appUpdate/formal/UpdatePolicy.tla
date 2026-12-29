@@ -603,8 +603,10 @@ MachineRules == [
       [] f.clock="Mismatch" -> "Mismatch" [] f.clock="Expired" -> "ReceiptExpired"
       [] f.clock \in {"Wait","Running"} -> "HandedOff" [] OTHER -> "Superseded"],
   TaskExit |-> [f \in [same:BOOLEAN,retry:BOOLEAN] |-> IF ~f.same THEN "Superseded" ELSE IF f.retry THEN "RetryScheduled" ELSE "Rejected"],
-  DesktopArtifact |-> [f \in [allowed:BOOLEAN,force:BOOLEAN,changed:BOOLEAN] |->
-    IF f.force THEN "Prompt" ELSE IF f.allowed /\ ~f.changed THEN "Continue" ELSE "Stop"],
+  DesktopArtifact |-> [f \in [allowed:BOOLEAN,force:BOOLEAN,changed:BOOLEAN,manualToSilent:BOOLEAN,sameArtifact:BOOLEAN] |->
+    IF f.force THEN "Prompt" ELSE IF ~f.allowed THEN "Stop"
+    ELSE IF ~f.changed THEN "Continue"
+    ELSE IF f.manualToSilent /\ f.sameArtifact THEN "RecheckAuto" ELSE "Stop"],
   PendingEvent |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
     IF f.aligned THEN "Aligned" ELSE IF ~f.sameBuild THEN "BuildChanged" ELSE IF ~f.retryDue THEN "NotDue" ELSE "PendingValid"],
   Startup |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
@@ -1043,6 +1045,9 @@ PolicyChecks ==
         /\ (MachineRules.CapsuleReplacement[f] = "Preview" => ~f.forced /\ f.changed /\ f.details /\ f.notify /\ (f.manual \/ (f.silent /\ ~f.autoDownload))))
   /\ (\A f \in DOMAIN MachineRules.DesktopArtifact :
         MachineRules.DesktopArtifact[f] = "Continue" => f.allowed /\ ~f.force /\ ~f.changed)
+  /\ (\A f \in DOMAIN MachineRules.DesktopArtifact :
+        MachineRules.DesktopArtifact[f] = "RecheckAuto" <=>
+          (f.allowed /\ ~f.force /\ f.changed /\ f.manualToSilent /\ f.sameArtifact))
   /\ (\A f \in DOMAIN MachineRules.LaunchSlot :
        /\ (MachineRules.LaunchSlot[f]="Wait" <=> f.lease /\ f.pending)
        /\ (MachineRules.LaunchSlot[f]="Acquire" <=> ~f.lease))

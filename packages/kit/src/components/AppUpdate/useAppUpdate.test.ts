@@ -1343,6 +1343,86 @@ describe('useDownloadPackage', () => {
       },
     );
 
+    test.each([
+      'enabled',
+      'disabled',
+      'ineligible',
+      'replacement',
+      'cancelled',
+      'superseded',
+    ])(
+      'manual desktop preflight rechecks a silent offer (%s)',
+      async (scenario) => {
+        const {
+          __resetAppUpdateForegroundForTests,
+          useAppUpdateForegroundEffects,
+        } = require('./AppUpdateForeground');
+        __resetAppUpdateForegroundForTests();
+        mockPlatformEnv.isDesktop = true;
+        const view = renderHook(() => {
+          useAppUpdateForegroundEffects(true);
+          return useDownloadPackage();
+        });
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        setAtom({
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.notify,
+          downloadUrl: 'https://example.com/current.dmg',
+          sha256: 'a'.repeat(64),
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        const current = mockAtomHolder.value;
+        const refreshed = {
+          ...current,
+          updateStrategy: EUpdateStrategy.silent,
+          downloadUrl: 'https://example.com/current.dmg?renewed',
+          sha256: scenario === 'replacement' ? 'b'.repeat(64) : current.sha256,
+        };
+        svc.verifyDesktopAppShellBeforeDownload.mockImplementationOnce(
+          async () => {
+            setAtom(scenario === 'superseded' ? current : refreshed);
+            if (scenario === 'cancelled') {
+              appEventBus.emitToSelf({
+                type: EAppEventBusNames.CancelAppUpdateTransfer,
+                payload: undefined,
+              });
+            }
+            return { allowed: true, updateInfo: refreshed };
+          },
+        );
+        svc.getEnableAutoDownloadAppUpdate.mockClear();
+        svc.canDownloadCurrentTarget.mockClear();
+        if (scenario === 'disabled') {
+          svc.getEnableAutoDownloadAppUpdate.mockResolvedValueOnce(false);
+        }
+        if (scenario === 'ineligible') {
+          svc.canDownloadCurrentTarget.mockResolvedValueOnce(false);
+        }
+        await act(async () => {
+          await view.result.current.downloadPackage({
+            userInitiated: true,
+            intent: updateIntent(current),
+          });
+          await jest.runAllTimersAsync();
+        });
+        view.unmount();
+        expect(svc.getEnableAutoDownloadAppUpdate).toHaveBeenCalledTimes(
+          ['replacement', 'cancelled', 'superseded'].includes(scenario) ? 0 : 1,
+        );
+        expect(svc.canDownloadCurrentTarget).toHaveBeenCalledTimes(
+          scenario === 'enabled' || scenario === 'ineligible' ? 1 : 0,
+        );
+        expect(svc.verifyDesktopAppShellBeforeDownload).toHaveBeenCalledTimes(
+          scenario === 'enabled' ? 2 : 1,
+        );
+        expect(appUpd.downloadPackage).toHaveBeenCalledTimes(
+          scenario === 'enabled' ? 1 : 0,
+        );
+      },
+    );
+
     test.each(['force', 'artifact', 'rotation'])(
       'manual desktop preflight keeps consent pinned (%s)',
       async (change) => {
