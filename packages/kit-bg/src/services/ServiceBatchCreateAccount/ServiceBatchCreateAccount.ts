@@ -47,6 +47,7 @@ import {
   type IHardwareOperationContext,
 } from '@onekeyhq/shared/types/device';
 
+import { resolveOneKeyDeviceConnectIdFallback } from '../../dbs/local/deviceConnectIdUtils';
 import localDb from '../../dbs/local/localDb';
 import { primeTransferAtom } from '../../states/jotai/atoms/prime';
 import { pinKeystoneAccountKeys } from '../../vaults/base/keystoneAccountKeyUtils';
@@ -1350,14 +1351,18 @@ class ServiceBatchCreateAccount extends ServiceBase {
                 usingSdkLoopMode = Boolean(
                   params.loopMode && !platformEnv.isExtension,
                 );
+                const connectId = resolveOneKeyDeviceConnectIdFallback({
+                  device: deviceParams.dbDevice,
+                  isNative: Boolean(platformEnv.isNative),
+                });
                 const sdk =
                   await this.backgroundApi.serviceHardware.getSDKInstance({
-                    connectId: deviceParams.dbDevice?.connectId,
+                    connectId,
                   });
                 const compatibleConnectId =
                   await this.backgroundApi.serviceHardware.getCompatibleConnectId(
                     {
-                      connectId: deviceParams.dbDevice?.connectId || '',
+                      connectId,
                       featuresDeviceId: deviceParams.dbDevice?.deviceId || '',
                       hardwareCallContext:
                         EHardwareCallContext.USER_INTERACTION,

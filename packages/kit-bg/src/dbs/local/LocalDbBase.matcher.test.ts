@@ -86,6 +86,107 @@ describe('LocalDbBase shared device matcher — vendor isolation', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('skips the standard-wallet firstEvmAddress fallback when matching a hidden wallet', async () => {
+    const previousDevice = {
+      id: 'device-onekey-standard',
+      deviceId: 'RAW-BEFORE-RESET',
+      uuid: 'SERIAL-1',
+      vendor: EHardwareVendor.onekey,
+    } as IDBDevice;
+    const standardWallet = {
+      id: 'hw-onekey-standard',
+      associatedDevice: previousDevice.id,
+      firstEvmAddress: '0x1234',
+    } as IDBWallet;
+    const db = buildDb([previousDevice], [standardWallet]);
+    const getFirstEvmAddressFn = jest.fn().mockResolvedValue('0xhidden');
+
+    await expect(
+      db.getExistingDevice({
+        rawDeviceId: 'RAW-AFTER-RESET',
+        uuid: 'SERIAL-1',
+        passphraseState: 'hidden-passphrase-state',
+        getFirstEvmAddressFn,
+        vendor: EHardwareVendor.onekey,
+      }),
+    ).resolves.toBeUndefined();
+    expect(getFirstEvmAddressFn).not.toHaveBeenCalled();
+  });
+
+  it('still matches an existing OneKey device by deviceId + uuid for hidden wallets', async () => {
+    const existingDevice = {
+      id: 'device-onekey-standard',
+      deviceId: 'RAW-SAME',
+      uuid: 'SERIAL-1',
+      vendor: EHardwareVendor.onekey,
+    } as IDBDevice;
+    const db = buildDb([existingDevice]);
+    const getFirstEvmAddressFn = jest.fn().mockResolvedValue('0xhidden');
+
+    await expect(
+      db.getExistingDevice({
+        rawDeviceId: 'RAW-SAME',
+        uuid: 'SERIAL-1',
+        passphraseState: 'hidden-passphrase-state',
+        getFirstEvmAddressFn,
+        vendor: EHardwareVendor.onekey,
+      }),
+    ).resolves.toBe(existingDevice);
+    expect(getFirstEvmAddressFn).not.toHaveBeenCalled();
+  });
+
+  it('omits getFirstEvmAddressFn when buildHwWalletId resolves a hidden wallet', async () => {
+    const db = buildDb([]);
+    const getExistingDeviceSpy = jest
+      .spyOn(db, 'getExistingDevice')
+      .mockResolvedValue({
+        id: 'device-onekey-standard',
+      } as IDBDevice);
+    const getFirstEvmAddressFn = jest.fn().mockResolvedValue('0xhidden');
+
+    await db.buildHwWalletId({
+      device: {
+        connectId: 'SERIAL-1',
+        uuid: 'SERIAL-1',
+        deviceId: 'RAW-1',
+        name: 'Classic 1S',
+      } as never,
+      features: { deviceId: 'RAW-1', serialNo: 'SERIAL-1' } as never,
+      passphraseState: 'hidden-state',
+      getFirstEvmAddressFn,
+      vendor: EHardwareVendor.onekey,
+    });
+
+    expect(getExistingDeviceSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        passphraseState: 'hidden-state',
+        getFirstEvmAddressFn: undefined,
+      }),
+    );
+
+    getExistingDeviceSpy.mockClear();
+
+    await db.buildHwWalletId({
+      device: {
+        connectId: 'SERIAL-1',
+        uuid: 'SERIAL-1',
+        deviceId: 'RAW-1',
+        name: 'Classic 1S',
+      } as never,
+      features: { deviceId: 'RAW-1', serialNo: 'SERIAL-1' } as never,
+      passphraseState: '',
+      getFirstEvmAddressFn,
+      vendor: EHardwareVendor.onekey,
+    });
+
+    expect(getExistingDeviceSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        passphraseState: '',
+        getFirstEvmAddressFn,
+      }),
+    );
+  });
+
   it('never matches a device belonging to a different vendor, same deviceId/uuid', async () => {
     // Same deviceId/uuid could coincide across vendors — the vendor filter is
     // the only thing standing between that and a cross-vendor merge.

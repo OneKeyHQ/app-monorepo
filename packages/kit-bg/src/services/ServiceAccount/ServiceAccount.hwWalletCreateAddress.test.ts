@@ -1,6 +1,7 @@
 import { HardwareErrorCode } from '@onekeyfe/hwk-adapter-core/errors';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { DeviceNotSame } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
 import { EHardwareTransportType } from '@onekeyhq/shared/types';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
@@ -501,6 +502,91 @@ describe('ServiceAccount hardware wallet creation address', () => {
       expect.objectContaining({
         deviceState: postUnlockState,
         passphraseState: 'PRO2_HIDDEN_STATE',
+      }),
+    );
+  });
+
+  it('rejects hidden wallet creation with DeviceNotSame when live deviceState identity mismatches parent deviceId', async () => {
+    const buildHwWalletXfp = jest.fn();
+    const getDeviceState = jest.fn().mockResolvedValue({
+      protocol: 'V2',
+      identity: {
+        deviceId: 'NEW_POST_RESET_ID',
+        serialNo: 'PRO2_SERIAL',
+      },
+      status: { mode: 'normal' },
+    });
+    const service = new ServiceAccount({
+      backgroundApi: {
+        serviceHardware: {
+          getCompatibleConnectId: jest.fn().mockResolvedValue('PRO2_USB'),
+          getDeviceState,
+          buildHwWalletXfp,
+        },
+      },
+    }) as unknown as IHwWalletCreateAddressService;
+
+    await expect(
+      service.createHWWalletBase({
+        device: {
+          connectId: 'PRO2_USB',
+          deviceId: 'OLD_PRE_RESET_ID',
+          vendor: EHardwareVendor.onekey,
+        },
+        features: { deviceId: 'OLD_PRE_RESET_ID' },
+        connectProtocol: 'V2',
+        passphraseState: 'HIDDEN_STATE',
+        fillingXfpByCallingSdk: true,
+        vendor: EHardwareVendor.onekey,
+      }),
+    ).rejects.toBeInstanceOf(DeviceNotSame);
+
+    expect(buildHwWalletXfp).not.toHaveBeenCalled();
+    expect(createHwWalletMock).not.toHaveBeenCalled();
+  });
+
+  it('allows standard wallet creation when live deviceState identity differs after device reset', async () => {
+    createHwWalletMock.mockResolvedValue({
+      wallet: { id: 'hw-standard-reboard', name: 'OneKey Pro 2' },
+    } as never);
+    const getDeviceState = jest.fn().mockResolvedValue({
+      protocol: 'V2',
+      identity: {
+        deviceId: 'NEW_POST_RESET_ID',
+        serialNo: 'PRO2_SERIAL',
+      },
+      status: { mode: 'normal' },
+    });
+    const service = new ServiceAccount({
+      backgroundApi: {
+        serviceHardware: {
+          getCompatibleConnectId: jest.fn().mockResolvedValue('PRO2_USB'),
+          getDeviceState,
+        },
+      },
+    }) as unknown as IHwWalletCreateAddressService;
+    service.getWallet = jest.fn().mockResolvedValue({
+      id: 'hw-standard-reboard',
+      name: 'OneKey Pro 2',
+    });
+
+    await expect(
+      service.createHWWalletBase({
+        device: {
+          connectId: 'PRO2_USB',
+          deviceId: 'OLD_PRE_RESET_ID',
+          vendor: EHardwareVendor.onekey,
+        },
+        features: { deviceId: 'OLD_PRE_RESET_ID' },
+        connectProtocol: 'V2',
+        fillingXfpByCallingSdk: false,
+        vendor: EHardwareVendor.onekey,
+      }),
+    ).resolves.toMatchObject({ wallet: { id: 'hw-standard-reboard' } });
+
+    expect(createHwWalletMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        device: expect.objectContaining({ deviceId: 'NEW_POST_RESET_ID' }),
       }),
     );
   });

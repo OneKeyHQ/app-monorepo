@@ -1,4 +1,7 @@
-import { EFirmwareType } from '@onekeyfe/hd-shared';
+import {
+  EFirmwareType,
+  type HardwareConnectProtocol,
+} from '@onekeyfe/hd-shared';
 import { Semaphore } from 'async-mutex';
 import { ethers } from 'ethers';
 import { md5 } from 'js-md5';
@@ -106,7 +109,10 @@ import {
   canBuildHwWalletXfp,
   getVendorProfile,
 } from '@onekeyhq/shared/src/hardware/config/vendorProfile';
-import { projectLegacyDeviceFeaturesFromState } from '@onekeyhq/shared/src/hardware/deviceStateUtils';
+import {
+  hasDeviceStateIdentityMismatch,
+  projectLegacyDeviceFeaturesFromState,
+} from '@onekeyhq/shared/src/hardware/deviceStateUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -143,7 +149,10 @@ import thirdPartyDeviceUtils from '@onekeyhq/shared/src/utils/thirdPartyDeviceUt
 import timerUtils, {
   resolveBeforeTimeout,
 } from '@onekeyhq/shared/src/utils/timerUtils';
-import type { IServerNetwork } from '@onekeyhq/shared/types';
+import {
+  EHardwareTransportType,
+  type IServerNetwork,
+} from '@onekeyhq/shared/types';
 import type {
   IBatchCreateAccount,
   IHwQrWalletWithDevice,
@@ -173,6 +182,7 @@ import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 
 import { EDBAccountType } from '../../dbs/local/consts';
+import { resolveOneKeyDeviceConnectIdFallback } from '../../dbs/local/deviceConnectIdUtils';
 import localDb from '../../dbs/local/localDb';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import {
@@ -3694,14 +3704,21 @@ class ServiceAccount extends ServiceBase {
         'Hardware wallet is unavailable after device reset',
       );
     }
-    const dbDevice = await this.getWalletDevice({ walletId });
+    const dbDevice = { ...(await this.getWalletDevice({ walletId })) };
+    const isThirdParty = getVendorProfile(dbDevice.vendor).isThirdParty;
+    const effectiveConnectId = isThirdParty
+      ? dbDevice.connectId
+      : resolveOneKeyDeviceConnectIdFallback({
+          device: dbDevice,
+          isNative: Boolean(platformEnv.isNative),
+        });
 
     // Only OneKey resolves its transport through the legacy compatibility path.
-    if (dbDevice.connectId && !getVendorProfile(dbDevice.vendor).isThirdParty) {
+    if (effectiveConnectId && !isThirdParty) {
       try {
         dbDevice.connectId =
           await this.backgroundApi.serviceHardware.getCompatibleConnectId({
-            connectId: dbDevice.connectId,
+            connectId: effectiveConnectId,
             featuresDeviceId: dbDevice.deviceId,
             features: dbDevice.featuresInfo,
             hardwareCallContext,
@@ -3891,6 +3908,52 @@ class ServiceAccount extends ServiceBase {
     });
   }
 
+  private async resolveTransportTypeForHwWalletCreate({
+    device,
+    connectProtocol,
+    preferActiveTransport = false,
+  }: {
+    device: IDBCreateHwWalletParamsBase['device'];
+    connectProtocol?: HardwareConnectProtocol;
+    preferActiveTransport?: boolean;
+  }): Promise<EHardwareTransportType | undefined> {
+    const hardwareForceTransportAtomState =
+      await hardwareForceTransportAtom.get();
+    const forceTransportType =
+      hardwareForceTransportAtomState.forceTransportType
+        ? deviceUtils.normalizeHardwareTransportTypeForPlatform({
+            transportType: hardwareForceTransportAtomState.forceTransportType,
+            connectProtocol,
+          })
+        : undefined;
+    const isMiniDevice = Boolean(device.connectId?.startsWith('MI'));
+    const effectiveForceTransportType =
+      forceTransportType &&
+      (!isMiniDevice ||
+        forceTransportType === EHardwareTransportType.WEBUSB ||
+        forceTransportType === EHardwareTransportType.Bridge)
+        ? forceTransportType
+        : undefined;
+    const globalTransportType =
+      effectiveForceTransportType ||
+      (preferActiveTransport
+        ? await this.backgroundApi.serviceHardware?.getCurrentTransportType?.()
+        : undefined) ||
+      (await this.backgroundApi.serviceSetting?.getHardwareTransportType?.());
+    if (!globalTransportType) {
+      return undefined;
+    }
+    return resolveHwWalletTransportType({
+      globalTransportType,
+      deviceConnectionType: (
+        device as { raw?: { connectionType?: 'usb' | 'ble' } }
+      ).raw?.connectionType,
+      deviceCommType: (device as { commType?: SearchDevice['commType'] })
+        .commType,
+      isNative: !!platformEnv.isNative,
+    });
+  }
+
   @backgroundMethod()
   @toastIfError()
   async createHWHiddenWallet({
@@ -3910,14 +3973,21 @@ class ServiceAccount extends ServiceBase {
       throw new DeviceNotSame();
     }
     const dbDevice = await this.getWalletDevice({ walletId });
-    const { connectId } = dbDevice;
+    const hiddenWalletVendorProfile = getVendorProfile(dbDevice.vendor);
+    const connectId = hiddenWalletVendorProfile.isThirdParty
+      ? dbDevice.connectId
+      : resolveOneKeyDeviceConnectIdFallback({
+          device: dbDevice,
+          isNative: Boolean(platformEnv.isNative),
+        });
+    const expectedDeviceId =
+      dbDevice.deviceStateInfo?.identity.deviceId || dbDevice.deviceId || '';
     const storedConnectProtocol =
       dbDevice.connectProtocol ?? dbDevice.deviceStateInfo?.protocol;
     const connectProtocol =
       storedConnectProtocol === 'V1' || storedConnectProtocol === 'V2'
         ? storedConnectProtocol
         : undefined;
-    const hiddenWalletVendorProfile = getVendorProfile(dbDevice.vendor);
     const compatibleConnectId = hiddenWalletVendorProfile.isThirdParty
       ? connectId
       : await this.backgroundApi.serviceHardware.getCompatibleConnectId({
@@ -3942,7 +4012,9 @@ class ServiceAccount extends ServiceBase {
         // device that turns out V2 pays one redundant read, but that class is
         // practically empty: V2 device records have always stored connectProtocol
         // since the protocol field was introduced.
-        let seededDbDevice = dbDevice;
+        let seededDbDevice = dbDevice.connectId
+          ? dbDevice
+          : { ...dbDevice, connectId };
         let seededConnectProtocol = connectProtocol;
         if (
           !seededDbDevice.deviceStateInfo &&
@@ -3969,6 +4041,14 @@ class ServiceAccount extends ServiceBase {
             throw new OneKeyLocalError(
               'Unable to resolve live hardware device identity',
             );
+          }
+          if (
+            hasDeviceStateIdentityMismatch({
+              currentDeviceId: expectedDeviceId,
+              incomingDeviceId: seededState.identity.deviceId,
+            })
+          ) {
+            throw new DeviceNotSame();
           }
           // DEVICE.STATE persistence is async; carry the snapshot in memory so
           // downstream steps take their fast paths deterministically.
@@ -4036,11 +4116,29 @@ class ServiceAccount extends ServiceBase {
               connectId,
               featuresDeviceId: dbDevice.deviceId,
             });
-          if (postUnlockDbDevice?.deviceStateInfo) {
-            seededDbDevice = {
-              ...seededDbDevice,
-              deviceStateInfo: postUnlockDbDevice.deviceStateInfo,
-            };
+          if (postUnlockDbDevice) {
+            const nextUsbConnectId =
+              !seededDbDevice.usbConnectId && postUnlockDbDevice.usbConnectId
+                ? postUnlockDbDevice.usbConnectId
+                : undefined;
+            const nextBleConnectId =
+              !seededDbDevice.bleConnectId && postUnlockDbDevice.bleConnectId
+                ? postUnlockDbDevice.bleConnectId
+                : undefined;
+            if (
+              postUnlockDbDevice.deviceStateInfo ||
+              nextUsbConnectId ||
+              nextBleConnectId
+            ) {
+              seededDbDevice = {
+                ...seededDbDevice,
+                ...(postUnlockDbDevice.deviceStateInfo
+                  ? { deviceStateInfo: postUnlockDbDevice.deviceStateInfo }
+                  : {}),
+                ...(nextUsbConnectId ? { usbConnectId: nextUsbConnectId } : {}),
+                ...(nextBleConnectId ? { bleConnectId: nextBleConnectId } : {}),
+              };
+            }
           }
         }
 
@@ -4051,13 +4149,34 @@ class ServiceAccount extends ServiceBase {
             dbDevice: seededDbDevice,
             compatibleConnectId,
           }));
+        if (!hiddenWalletVendorProfile.isThirdParty) {
+          const resolvedLiveDeviceId =
+            seededDbDevice.deviceStateInfo?.identity.deviceId ||
+            resolvedFeatures.deviceId ||
+            resolvedFeatures.device_id;
+          if (
+            hasDeviceStateIdentityMismatch({
+              currentDeviceId: expectedDeviceId,
+              incomingDeviceId: resolvedLiveDeviceId,
+            })
+          ) {
+            throw new DeviceNotSame();
+          }
+        }
+        const searchDevice = deviceUtils.dbDeviceToSearchDevice(seededDbDevice);
+        const transportType = await this.resolveTransportTypeForHwWalletCreate({
+          device: searchDevice,
+          connectProtocol: seededConnectProtocol,
+          preferActiveTransport: !hiddenWalletVendorProfile.isThirdParty,
+        });
         const dbWallet = await this.createHWWalletBase({
-          device: deviceUtils.dbDeviceToSearchDevice(seededDbDevice),
+          device: searchDevice,
           features: resolvedFeatures,
           connectProtocol: seededConnectProtocol,
           deviceState: seededDbDevice.deviceStateInfo,
           passphraseState,
           fillingXfpByCallingSdk: true,
+          transportType,
         });
 
         if (dbWallet?.wallet.id) {
@@ -4145,26 +4264,13 @@ class ServiceAccount extends ServiceBase {
   @toastIfError()
   async createHWWallet(params: IDBCreateHwWalletParamsBase) {
     // createHWWallet
-    // Get forceTransportType from global atom first, otherwise fallback to current transport type setting
-    const hardwareForceTransportAtomState =
-      await hardwareForceTransportAtom.get();
-    const globalTransportType =
-      hardwareForceTransportAtomState.forceTransportType ||
-      (await this.backgroundApi.serviceSetting.getHardwareTransportType());
-
     // Persist the endpoint selected from the fused scan. The global setting is
     // only a fallback when the selected device has no transport metadata.
-    const resolvedTransportType = resolveHwWalletTransportType({
-      globalTransportType,
-      deviceConnectionType: (
-        params.device as { raw?: { connectionType?: 'usb' | 'ble' } }
-      ).raw?.connectionType,
-      deviceCommType: (params.device as { commType?: SearchDevice['commType'] })
-        .commType,
-      isNative: !!platformEnv.isNative,
+    const transportType = await this.resolveTransportTypeForHwWalletCreate({
+      device: params.device,
+      connectProtocol: params.connectProtocol,
+      preferActiveTransport: false,
     });
-
-    const transportType = resolvedTransportType;
     return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
       () =>
         this.createHWWalletBase({
@@ -4233,6 +4339,10 @@ class ServiceAccount extends ServiceBase {
     const hardwareCallConnectId =
       params.hardwareOperationContext?.operationId || compatibleConnectId;
 
+    const expectedHiddenWalletDeviceId =
+      !vendorProfile?.isThirdParty && passphraseState
+        ? params.device.deviceId || undefined
+        : undefined;
     let deviceId = deviceUtils.getRawDeviceId({
       device: params.device,
       features,
@@ -4285,6 +4395,15 @@ class ServiceAccount extends ServiceBase {
         ),
     });
     const liveDeviceId = deviceState?.identity.deviceId;
+    if (
+      expectedHiddenWalletDeviceId &&
+      hasDeviceStateIdentityMismatch({
+        currentDeviceId: expectedHiddenWalletDeviceId,
+        incomingDeviceId: liveDeviceId,
+      })
+    ) {
+      throw new DeviceNotSame();
+    }
     if (!vendorProfile?.isThirdParty && liveDeviceId) {
       deviceId = liveDeviceId;
     }

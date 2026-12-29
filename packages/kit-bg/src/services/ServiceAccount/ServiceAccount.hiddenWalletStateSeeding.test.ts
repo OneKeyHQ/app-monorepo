@@ -1,9 +1,21 @@
-import { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import { DeviceNotSame } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EHardwareTransportType } from '@onekeyhq/shared/types';
+import {
+  EHardwareCallContext,
+  EHardwareVendor,
+} from '@onekeyhq/shared/types/device';
 import type { IOneKeyDeviceState } from '@onekeyhq/shared/types/device';
 
 import ServiceAccount from './ServiceAccount';
 
 import type { IDBDevice } from '../../dbs/local/types';
+
+jest.mock('../../states/jotai/atoms/desktopBluetooth', () => ({
+  hardwareForceTransportAtom: {
+    get: jest.fn().mockResolvedValue({ forceTransportType: undefined }),
+  },
+}));
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
@@ -58,11 +70,15 @@ function buildService({
   callOrder,
   seededState = SEEDED_STATE,
   latestDbDevice,
+  currentTransportType,
+  settingTransportType,
 }: {
   dbDevice: IDBDevice;
   callOrder: string[];
   seededState?: IOneKeyDeviceState;
   latestDbDevice?: Partial<IDBDevice>;
+  currentTransportType?: EHardwareTransportType;
+  settingTransportType?: EHardwareTransportType;
 }) {
   const getDeviceStateMock = jest.fn().mockImplementation(() => {
     callOrder.push('getDeviceState');
@@ -77,14 +93,24 @@ function buildService({
     return Promise.resolve();
   });
   const getDeviceByConnectIdMock = jest.fn().mockResolvedValue(latestDbDevice);
+  const getCompatibleConnectIdMock = jest
+    .fn()
+    .mockResolvedValue('CONNECT_ID_1');
   const service = new ServiceAccount({
     backgroundApi: {
       serviceHardware: {
-        getCompatibleConnectId: jest.fn().mockResolvedValue('CONNECT_ID_1'),
+        getCompatibleConnectId: getCompatibleConnectIdMock,
         getDeviceState: getDeviceStateMock,
         getPassphraseState: getPassphraseStateMock,
         getDeviceByConnectId: getDeviceByConnectIdMock,
         waitForDeviceStateSync: waitForDeviceStateSyncMock,
+        ...(currentTransportType
+          ? {
+              getCurrentTransportType: jest
+                .fn()
+                .mockResolvedValue(currentTransportType),
+            }
+          : {}),
       },
       serviceThirdPartyHardware: {},
       serviceHardwareUI: {
@@ -92,6 +118,13 @@ function buildService({
       },
       serviceSetting: {
         getHiddenWalletImmediately: jest.fn().mockResolvedValue(true),
+        ...(settingTransportType
+          ? {
+              getHardwareTransportType: jest
+                .fn()
+                .mockResolvedValue(settingTransportType),
+            }
+          : {}),
       },
       serviceAccountProfile: {
         isSoftwareWalletOnlyUser: jest.fn().mockResolvedValue(false),
@@ -99,6 +132,10 @@ function buildService({
     },
   } as never) as unknown as {
     createHWHiddenWallet(params: { walletId: string }): Promise<unknown>;
+    getWalletDeviceParams(params: {
+      walletId: string;
+      hardwareCallContext: EHardwareCallContext;
+    }): Promise<{ dbDevice: IDBDevice } | undefined>;
     getWallet: jest.Mock;
     getWalletDevice: jest.Mock;
     getFeaturesForHwWalletCreate: jest.Mock;
@@ -119,6 +156,7 @@ function buildService({
   service.setWalletTempStatus = jest.fn().mockResolvedValue(undefined);
   return {
     service,
+    getCompatibleConnectIdMock,
     getDeviceStateMock,
     getPassphraseStateMock,
     getDeviceByConnectIdMock,
@@ -337,5 +375,173 @@ describe('createHWHiddenWallet canonical device state seeding', () => {
     })) as { isAttachPinMode?: boolean };
 
     expect(result.isAttachPinMode).toBe(true);
+  });
+
+  it.each([
+    {
+      label: 'desktop Linux WebUSB',
+      currentTransportType: EHardwareTransportType.WEBUSB,
+      settingTransportType: EHardwareTransportType.Bridge,
+      expectedTransportType: EHardwareTransportType.WEBUSB,
+      isNative: false,
+    },
+    {
+      label: 'desktop BLE active transport',
+      currentTransportType: EHardwareTransportType.DesktopWebBle,
+      settingTransportType: EHardwareTransportType.WEBUSB,
+      expectedTransportType: EHardwareTransportType.DesktopWebBle,
+      isNative: false,
+    },
+    {
+      label: 'setting fallback when active transport is unavailable',
+      currentTransportType: undefined,
+      settingTransportType: EHardwareTransportType.WEBUSB,
+      expectedTransportType: EHardwareTransportType.WEBUSB,
+      isNative: false,
+    },
+    {
+      label: 'mobile native BLE',
+      currentTransportType: EHardwareTransportType.BLE,
+      settingTransportType: EHardwareTransportType.BLE,
+      expectedTransportType: EHardwareTransportType.BLE,
+      isNative: true,
+    },
+  ])(
+    'passes resolved transportType to createHWWalletBase ($label)',
+    async ({
+      currentTransportType,
+      settingTransportType,
+      expectedTransportType,
+      isNative,
+    }) => {
+      const originalIsNative = platformEnv.isNative;
+      (platformEnv as { isNative: boolean | undefined }).isNative = isNative;
+      try {
+        const callOrder: string[] = [];
+        const dbDevice = buildDbDevice({ connectProtocol: 'V1' });
+        const { service } = buildService({
+          dbDevice,
+          callOrder,
+          currentTransportType,
+          settingTransportType,
+        });
+
+        await service.createHWHiddenWallet({ walletId: 'hw-wallet-1' });
+
+        expect(service.createHWWalletBase).toHaveBeenCalledWith(
+          expect.objectContaining({
+            transportType: expectedTransportType,
+          }),
+        );
+      } finally {
+        (platformEnv as { isNative: boolean | undefined }).isNative =
+          originalIsNative;
+      }
+    },
+  );
+
+  it('rejects with DeviceNotSame before requesting passphrase when seeded live deviceId mismatches parent dbDevice', async () => {
+    const callOrder: string[] = [];
+    const dbDevice = buildDbDevice({
+      connectProtocol: 'V1',
+      deviceId: 'OLD_DEVICE_ID',
+    });
+    const resetSeededState = {
+      ...SEEDED_STATE,
+      identity: { deviceId: 'NEW_DEVICE_ID', serialNo: 'SERIAL_1' },
+    } as unknown as IOneKeyDeviceState;
+    const { service, getPassphraseStateMock } = buildService({
+      dbDevice,
+      callOrder,
+      seededState: resetSeededState,
+    });
+
+    await expect(
+      service.createHWHiddenWallet({ walletId: 'hw-wallet-1' }),
+    ).rejects.toBeInstanceOf(DeviceNotSame);
+
+    expect(getPassphraseStateMock).not.toHaveBeenCalled();
+    expect(service.createHWWalletBase).not.toHaveBeenCalled();
+  });
+
+  it('rejects with DeviceNotSame before createHWWalletBase when V2 resolved features report a mismatched deviceId', async () => {
+    const callOrder: string[] = [];
+    const dbDevice = buildDbDevice({
+      connectProtocol: 'V2',
+      deviceId: 'OLD_PRO2_ID',
+    });
+    const { service } = buildService({
+      dbDevice,
+      callOrder,
+    });
+    service.getFeaturesForHwWalletCreate.mockResolvedValue({
+      deviceId: 'NEW_PRO2_ID',
+    });
+
+    await expect(
+      service.createHWHiddenWallet({ walletId: 'hw-wallet-1' }),
+    ).rejects.toBeInstanceOf(DeviceNotSame);
+
+    expect(service.createHWWalletBase).not.toHaveBeenCalled();
+  });
+
+  it('allows legacy parent dbDevice records that lack a persisted deviceId', async () => {
+    const callOrder: string[] = [];
+    const dbDevice = buildDbDevice({
+      connectProtocol: 'V1',
+      deviceId: '',
+    });
+    const { service } = buildService({
+      dbDevice,
+      callOrder,
+      currentTransportType: EHardwareTransportType.WEBUSB,
+    });
+
+    await service.createHWHiddenWallet({ walletId: 'hw-wallet-1' });
+
+    expect(service.createHWWalletBase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transportType: EHardwareTransportType.WEBUSB,
+        deviceState: SEEDED_STATE,
+      }),
+    );
+  });
+
+  it('recovers empty OneKey connectId via usbConnectId/serial fallback in getWalletDeviceParams without mutating the source record', async () => {
+    const originalIsNative = platformEnv.isNative;
+    (platformEnv as { isNative: boolean | undefined }).isNative = false;
+    try {
+      const callOrder: string[] = [];
+      const dbDevice = buildDbDevice({
+        connectId: '',
+        usbConnectId: 'C1S_USB_SERIAL',
+        uuid: 'C1S_USB_SERIAL',
+        connectProtocol: 'V1',
+      });
+      const { service, getCompatibleConnectIdMock } = buildService({
+        dbDevice,
+        callOrder,
+      });
+      getCompatibleConnectIdMock.mockResolvedValue('C1S_USB_SERIAL');
+
+      const result = await service.getWalletDeviceParams({
+        walletId: 'hw-wallet-1',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      });
+
+      expect(getCompatibleConnectIdMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connectId: 'C1S_USB_SERIAL',
+          featuresDeviceId: 'DEVICE_ID_1',
+          vendor: EHardwareVendor.onekey,
+        }),
+      );
+      expect(result?.dbDevice.connectId).toBe('C1S_USB_SERIAL');
+      // Read-only fallback must not mutate the source record in place.
+      expect(dbDevice.connectId).toBe('');
+    } finally {
+      (platformEnv as { isNative: boolean | undefined }).isNative =
+        originalIsNative;
+    }
   });
 });
