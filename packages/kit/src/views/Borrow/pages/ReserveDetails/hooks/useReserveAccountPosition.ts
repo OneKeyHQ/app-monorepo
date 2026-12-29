@@ -5,6 +5,8 @@ import BigNumber from 'bignumber.js';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { isBorrowReservesPayloadUsable } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
 import type {
   IBorrowBalance,
   IBorrowReserveItem,
@@ -91,18 +93,27 @@ export function useReserveAccountPosition({
             expectedAccountAddress: accountAddress,
           });
         if (
+          !isBorrowReservesPayloadUsable(reserves) ||
+          reserves.supplied.hasDroppedAssets ||
+          reserves.borrowed.hasDroppedAssets
+        ) {
+          throw new OneKeyLocalError('Invalid Borrow reserves response');
+        }
+        if (
           currentScopeRef.current === scopeKey &&
           requestSequenceRef.current === sequence
         ) {
           lastReadRef.current = { scopeKey, reserves };
         }
-        return { scopeKey, reserves };
+        return { scopeKey, reserves, failed: false };
       } catch {
         const kept =
           lastReadRef.current?.scopeKey === scopeKey
             ? lastReadRef.current.reserves
             : undefined;
-        return { scopeKey, reserves: kept };
+        // A cached snapshot (including an empty one) does not confirm a
+        // refresh after a transaction. Keep the retry available.
+        return { scopeKey, reserves: kept, failed: true };
       }
     },
     [
@@ -122,6 +133,9 @@ export function useReserveAccountPosition({
     (!accountId || (accountAddress && result.reserves)),
   );
   const reserves = isReady ? result?.reserves : undefined;
+  const isError = Boolean(
+    enabled && result?.scopeKey === scopeKey && result.failed,
+  );
 
   const position = useMemo(() => {
     const supplied = getBorrowAssetByReserveAddress({
@@ -178,7 +192,9 @@ export function useReserveAccountPosition({
     };
   }, [reserveAddress, reserves]);
 
-  const refresh = useCallback(() => run({ alwaysSetState: true }), [run]);
+  const refresh = useCallback(async () => {
+    await run({ alwaysSetState: true });
+  }, [run]);
 
-  return { ...position, isReady, scopeKey, refresh };
+  return { ...position, isReady, isError, scopeKey, refresh };
 }

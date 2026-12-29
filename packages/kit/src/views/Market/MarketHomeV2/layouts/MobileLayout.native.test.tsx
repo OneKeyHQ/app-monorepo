@@ -194,11 +194,13 @@ jest.mock('@onekeyhq/components', () => ({
     pt,
     bg,
     borderBottomWidth,
+    height,
     onLayout,
   }: PropsWithChildren<{
     pt?: number;
     bg?: string;
     borderBottomWidth?: string;
+    height?: number;
     onLayout?: (event: IMockLayoutEvent) => void;
   }>) => {
     if (onLayout) mockStickyHeaderLayout = onLayout;
@@ -207,6 +209,7 @@ jest.mock('@onekeyhq/components', () => ({
         data-padding-top={pt}
         data-background={bg}
         data-divider={borderBottomWidth}
+        data-height={height}
       >
         {children}
       </div>
@@ -720,9 +723,16 @@ it('keeps Market tabs opaque when native scroll edge support is available', () =
     indicatorHeight: 1.5,
     indicatorBottom: 1,
   });
-  expect(
-    container.querySelector('[data-background="$bgApp"][data-divider="$px"]'),
-  ).not.toBeNull();
+  const tabSlot = container.querySelector(
+    '[data-background="$bgApp"][data-divider="$px"]',
+  );
+  expect(tabSlot?.getAttribute('data-height')).toBe('44');
+  expect(tabSlot?.childElementCount).toBe(0);
+  expect(mockPagerProps?.nativeTabBar?.items[0]).toMatchObject({
+    key: 'Favorites',
+    accessibilityLabel: 'Favorites',
+    testID: 'market-native-tab-0',
+  });
   const backgrounds = Array.from(
     container.querySelectorAll('[data-background]'),
     (node) => node.getAttribute('data-background'),

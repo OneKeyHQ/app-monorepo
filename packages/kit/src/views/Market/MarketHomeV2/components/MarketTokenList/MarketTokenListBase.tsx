@@ -926,19 +926,10 @@ function MarketTokenListBase({
     centerDesktopPortalContent,
   ]);
 
-  let integratedContentPaddingBottom = tabBarHeight;
-  if (platformEnv.isNativeAndroid) {
-    integratedContentPaddingBottom =
-      listContainerProps?.paddingBottom ?? SPINNER_HEIGHT * 2;
-  } else if (webTabIntegrated) {
-    integratedContentPaddingBottom =
-      listContainerProps?.paddingBottom ?? tabBarHeight;
-  }
-
-  const tableContentContainerStyle = tabIntegrated
+  const tableContentContainerStyle = webTabIntegrated
     ? {
-        paddingTop: platformEnv.isNative ? 195 : 0,
-        paddingBottom: integratedContentPaddingBottom,
+        paddingTop: 0,
+        paddingBottom: listContainerProps?.paddingBottom ?? tabBarHeight,
       }
     : {
         paddingBottom: platformEnv.isNativeAndroid
@@ -998,7 +989,7 @@ function MarketTokenListBase({
           footer={TableFooterComponent}
           empty={TableEmptyComponent}
           networkId={networkId}
-          contentPaddingBottom={integratedContentPaddingBottom}
+          contentPaddingBottom={tableContentContainerStyle.paddingBottom}
           watchlistFrom={watchlistFrom}
           copyFrom={copyFrom}
           watchlistMode={useWatchlistDesktopColumns}

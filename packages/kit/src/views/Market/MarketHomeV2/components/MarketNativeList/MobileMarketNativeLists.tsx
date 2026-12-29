@@ -44,7 +44,6 @@ import {
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -112,7 +111,6 @@ function prewarmTokenDetail(item: IMarketToken) {
   void preloadMarketDetailV2Page({
     includeBodyModules: !platformEnv.isNative || platformEnv.isNativeIOSPad,
     includeHeavyModules: true,
-    isStockRoute: Boolean(resolveMarketStockId(item)),
     layout: 'mobile',
   });
   prewarmMarketTokenImages(item);
@@ -830,7 +828,6 @@ function MobileMarketNativeStockListImpl({
           includeBodyModules:
             !platformEnv.isNative || platformEnv.isNativeIOSPad,
           includeHeavyModules: true,
-          isStockRoute: true,
           layout: 'mobile',
         });
       } else if (

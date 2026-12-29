@@ -5,11 +5,13 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { useBorrowReserveDetailData } from './useBorrowReserveDetailData';
 
 const mockGetDetails = jest.fn<Promise<unknown>, [unknown]>();
+const mockRefreshAccount = jest.fn();
 const mockAccount: {
   address: string;
   id: string | undefined;
   indexedAccountId?: string;
   isLoading: boolean;
+  isError?: boolean;
 } = { address: '0xA', id: 'account-1', isLoading: false };
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -39,6 +41,8 @@ jest.mock('@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount', () => ({
         }
       : undefined,
     isLoading: mockAccount.isLoading,
+    isError: mockAccount.isError,
+    refreshAccount: mockRefreshAccount,
   }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
@@ -61,6 +65,11 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   };
 });
 
+const reserve = {
+  supply: { apyDetail: { apy: '1' } },
+  borrow: { apyDetail: { apy: '3' } },
+};
+
 const params = {
   accountId: 'account-1',
   networkId: 'evm--1',
@@ -74,12 +83,16 @@ beforeEach(() => {
   mockAccount.id = 'account-1';
   mockAccount.indexedAccountId = undefined;
   mockAccount.isLoading = false;
+  mockAccount.isError = false;
 });
 
 it('does not expose a previous account or market result while the new read fails', async () => {
   mockAccount.address = '0xA';
   mockGetDetails.mockReset();
-  mockGetDetails.mockResolvedValueOnce({ userInfo: { suppliedBalance: '10' } });
+  mockGetDetails.mockResolvedValueOnce({
+    ...reserve,
+    userInfo: { suppliedBalance: '10' },
+  });
   mockGetDetails.mockRejectedValue(new Error('offline'));
   const hook = renderHook(
     (props: typeof params) => useBorrowReserveDetailData(props),
@@ -118,7 +131,7 @@ it('does not expose an old address response arriving after a new address', async
   );
   mockGetDetails
     .mockReturnValueOnce(old)
-    .mockResolvedValue({ userInfo: { suppliedBalance: '2' } });
+    .mockResolvedValue({ ...reserve, userInfo: { suppliedBalance: '2' } });
   const hook = renderHook(
     (props: typeof params) => useBorrowReserveDetailData(props),
     { initialProps: params },
@@ -129,20 +142,49 @@ it('does not expose an old address response arriving after a new address', async
     expect(hook.result.current.userInfo?.suppliedBalance).toBe('2'),
   );
   await act(async () => {
-    finishOld({ userInfo: { suppliedBalance: '10' } });
+    finishOld({ ...reserve, userInfo: { suppliedBalance: '10' } });
     await old;
   });
   expect(hook.result.current.userInfo?.suppliedBalance).not.toBe('10');
+  mockGetDetails.mockRejectedValueOnce(new Error('timeout'));
+  await act(async () => {
+    await hook.result.current.refreshData();
+  });
+  expect(hook.result.current.userInfo?.suppliedBalance).toBe('2');
+});
+
+it('retries a failed wallet lookup instead of treating it as public access', async () => {
+  mockAccount.id = undefined;
+  mockAccount.isError = true;
+  mockGetDetails.mockReset();
+  const hook = renderHook(() => useBorrowReserveDetailData(params));
+  await act(async () => {
+    await hook.result.current.refreshData();
+  });
+  expect(mockGetDetails).not.toHaveBeenCalled();
+  expect(mockRefreshAccount).toHaveBeenCalledTimes(1);
+  expect(hook.result.current.isLoading).toBe(false);
+  expect(hook.result.current.details).toBeUndefined();
+  mockAccount.id = params.accountId;
+  mockAccount.isError = false;
+  mockGetDetails.mockResolvedValue({
+    ...reserve,
+    userInfo: { suppliedBalance: '3' },
+  });
+  hook.rerender();
+  await waitFor(() =>
+    expect(hook.result.current.userInfo?.suppliedBalance).toBe('3'),
+  );
 });
 
 it('continues to load public reserve details without an account', async () => {
   mockGetDetails.mockReset();
-  mockGetDetails.mockResolvedValue({ symbol: 'USDC' });
+  mockGetDetails.mockResolvedValue({ ...reserve, symbol: 'USDC' });
   const hook = renderHook(() =>
     useBorrowReserveDetailData({ ...params, accountId: undefined }),
   );
   await waitFor(() =>
-    expect(hook.result.current.details).toEqual({ symbol: 'USDC' }),
+    expect(hook.result.current.details).toEqual({ ...reserve, symbol: 'USDC' }),
   );
   expect(mockGetDetails).toHaveBeenCalledWith(
     expect.not.objectContaining({ accountId: expect.anything() }),
@@ -166,7 +208,10 @@ describe("a market on another network than the route's account", () => {
     mockAccount.address = 'So1ana';
     mockAccount.indexedAccountId = 'hd-1--0';
     mockGetDetails.mockReset();
-    mockGetDetails.mockResolvedValue({ userInfo: { suppliedBalance: '3' } });
+    mockGetDetails.mockResolvedValue({
+      ...reserve,
+      userInfo: { suppliedBalance: '3' },
+    });
     const hook = renderHook(() => useBorrowReserveDetailData(solana));
     await waitFor(() =>
       expect(hook.result.current.userInfo?.suppliedBalance).toBe('3'),
@@ -182,10 +227,13 @@ describe("a market on another network than the route's account", () => {
   it('reads the market as anyone does when the wallet has no account there', async () => {
     mockAccount.id = undefined;
     mockGetDetails.mockReset();
-    mockGetDetails.mockResolvedValue({ symbol: 'SOL' });
+    mockGetDetails.mockResolvedValue({ ...reserve, symbol: 'SOL' });
     const hook = renderHook(() => useBorrowReserveDetailData(solana));
     await waitFor(() =>
-      expect(hook.result.current.details).toEqual({ symbol: 'SOL' }),
+      expect(hook.result.current.details).toEqual({
+        ...reserve,
+        symbol: 'SOL',
+      }),
     );
     expect(mockGetDetails).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ accountId: expect.anything() }),
@@ -202,6 +250,13 @@ describe("a market on another network than the route's account", () => {
     });
     expect(mockGetDetails).not.toHaveBeenCalled();
     expect(hook.result.current.isLoading).toBe(true);
+    mockAccount.isLoading = false;
+    mockAccount.id = 'sol-account';
+    mockAccount.indexedAccountId = solana.indexedAccountId;
+    mockGetDetails.mockRejectedValueOnce(new Error('timeout'));
+    hook.rerender();
+    expect(hook.result.current.isLoading).toBe(true);
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
   });
 
   it("never reads with another wallet's account", async () => {
@@ -209,10 +264,13 @@ describe("a market on another network than the route's account", () => {
     mockAccount.address = 'So1ana';
     mockAccount.indexedAccountId = 'hd-2--0';
     mockGetDetails.mockReset();
-    mockGetDetails.mockResolvedValue({ symbol: 'SOL' });
+    mockGetDetails.mockResolvedValue({ ...reserve, symbol: 'SOL' });
     const hook = renderHook(() => useBorrowReserveDetailData(solana));
     await waitFor(() =>
-      expect(hook.result.current.details).toEqual({ symbol: 'SOL' }),
+      expect(hook.result.current.details).toEqual({
+        ...reserve,
+        symbol: 'SOL',
+      }),
     );
     expect(hook.result.current.earnAccount).toBeUndefined();
     expect(mockGetDetails).toHaveBeenLastCalledWith(
@@ -225,7 +283,10 @@ describe("a market on another network than the route's account", () => {
     mockAccount.address = 'So1ana1';
     mockAccount.indexedAccountId = 'hd-1--0';
     mockGetDetails.mockReset();
-    mockGetDetails.mockResolvedValue({ userInfo: { suppliedBalance: '5' } });
+    mockGetDetails.mockResolvedValue({
+      ...reserve,
+      userInfo: { suppliedBalance: '5' },
+    });
     const initialSolanaProps: Parameters<typeof useBorrowReserveDetailData>[0] =
       solana;
     const hook = renderHook(
@@ -256,9 +317,23 @@ describe("a market on another network than the route's account", () => {
 // before stayed the hook's last one, which it took for a read still on its
 // way: the skeleton never left and nothing offered to read again
 describe('a read that fails', () => {
+  it.each([null, {}])(
+    'rejects an unusable detail response %p',
+    async (data) => {
+      mockGetDetails.mockReset().mockResolvedValueOnce(data);
+      const hook = renderHook(() => useBorrowReserveDetailData(params));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(hook.result.current.details).toBeUndefined();
+      expect(hook.result.current.isLoading).toBe(false);
+    },
+  );
+
   it('settles as failed for the account it was made for, not as loading', async () => {
     mockGetDetails.mockReset();
     mockGetDetails.mockResolvedValueOnce({
+      ...reserve,
       userInfo: { suppliedBalance: '10' },
     });
     mockGetDetails.mockRejectedValue(new Error('timeout of 10000ms exceeded'));
@@ -280,7 +355,10 @@ describe('a read that fails', () => {
     expect(hook.result.current.userInfo).toBeUndefined();
 
     // Read again, it answers
-    mockGetDetails.mockResolvedValue({ userInfo: { suppliedBalance: '3' } });
+    mockGetDetails.mockResolvedValue({
+      ...reserve,
+      userInfo: { suppliedBalance: '3' },
+    });
     await act(async () => {
       await hook.result.current.refreshData();
     });
@@ -291,6 +369,7 @@ describe('a read that fails', () => {
   it('keeps what the page shows when a later read of the same reserve fails', async () => {
     mockGetDetails.mockReset();
     mockGetDetails.mockResolvedValueOnce({
+      ...reserve,
       userInfo: { suppliedBalance: '10' },
     });
     mockGetDetails.mockRejectedValue(new Error('offline'));

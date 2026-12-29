@@ -122,7 +122,7 @@ import {
   isTwapOrderDetail,
   isValidTokenDecimals,
   normalizeSwapTwapCowEventId,
-  parseSwapTwapQuote,
+  parseSwapTwapQuoteEvents,
   parseTwapOrderToken,
   sanitizeSwapTwapOrderImageUris,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -313,6 +313,7 @@ import type {
 } from '../states/jotai/atoms';
 import type { IApproveInfo, IPerpsDepositInfo } from '../vaults/types';
 
+const SWAP_QUOTE_EVENTS_PATH = '/swap/v1/quote/events';
 const SWAP_REFERRAL_LOOKUP_TIMEOUT_MS = 3000;
 const SWAP_TOKEN_SEARCH_CANCELLATION_TTL_MS = 5 * 60 * 1000;
 const SWAP_TOKEN_SEARCH_CANCELLATION_MAX_ENTRIES = 256;
@@ -2312,7 +2313,7 @@ export default class ServiceSwap extends ServiceBase {
     const swapEventUrl = (
       await this.getClient(EServiceEndpointEnum.Swap)
     ).getUri({
-      url: '/swap/v1/quote/events',
+      url: SWAP_QUOTE_EVENTS_PATH,
       params: requestParams,
     });
     let headers = await getRequestHeaders();
@@ -6383,28 +6384,59 @@ export default class ServiceSwap extends ServiceBase {
     }
   >();
 
+  private readonly twapQuoteControllers = new Map<string, AbortController>();
+
+  @backgroundMethod()
+  async cancelFetchTwapQuote(requestId: string) {
+    this.twapQuoteControllers.get(requestId)?.abort();
+  }
+
   @backgroundMethod()
   async fetchTwapQuote(
     params: ISwapTwapQuoteParams,
+    requestId?: string,
+  ): Promise<ISwapTwapQuoteResult | undefined> {
+    if (!requestId) return this.requestTwapQuote(params);
+    const controller = new AbortController();
+    this.twapQuoteControllers.set(requestId, controller);
+    try {
+      return await this.requestTwapQuote(params, controller.signal);
+    } finally {
+      this.twapQuoteControllers.delete(requestId);
+    }
+  }
+
+  private async requestTwapQuote(
+    params: ISwapTwapQuoteParams,
+    signal?: AbortSignal,
   ): Promise<ISwapTwapQuoteResult | undefined> {
     const { fromToken, toToken } = params;
     assertVerifiedTwapNetwork(fromToken.networkId);
     if (fromToken.networkId !== toToken.networkId) {
       throw new OneKeyLocalError('TWAP cross-chain is not supported');
     }
-    const [client, walletDevice] = await Promise.all([
+    const [client, walletDevice, walletTypeHeader] = await Promise.all([
       this.getClient(EServiceEndpointEnum.Swap),
       this.backgroundApi.serviceAccount.getAccountDeviceSafe({
         accountId: params.accountId ?? '',
       }),
+      params.accountId
+        ? this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
+            accountId: params.accountId,
+          })
+        : undefined,
     ]);
     const requestQuote = async (
       sellToken: ISwapToken,
       allowNativeWrapPrompt: boolean,
-    ) => {
-      const { data } = await client.get<
-        IFetchResponse<Record<string, unknown>[]>
-      >('/swap/v1/quote', {
+    ): Promise<ISwapTwapQuoteResult | undefined> => {
+      const options = {
+        // The event stream does not use the standard { code, data } JSON envelope.
+        autoHandleError: false,
+        responseType: 'text' as const,
+        headers: { Accept: 'text/event-stream', ...walletTypeHeader },
+        timeout: 30_000,
+        signal,
         params: {
           protocol: EProtocolOfExchange.TWAP,
           kind: ESwapQuoteKind.SELL,
@@ -6420,15 +6452,25 @@ export default class ServiceSwap extends ServiceBase {
           timeBetweenParts: params.timeBetweenParts,
           walletDeviceType: walletDevice?.deviceType,
         },
-      });
-      const item = data?.data?.find(
-        (entry) =>
-          (entry.info as { provider?: string } | undefined)?.provider ===
-          SWAP_TWAP_PROVIDER,
+      };
+      const { data } = await client.get<unknown>(
+        SWAP_QUOTE_EVENTS_PATH,
+        options,
       );
-      if (!item) return undefined;
-      const parsed = parseSwapTwapQuote(item);
+      if (signal?.aborted) return undefined;
+      const parsed = parseSwapTwapQuoteEvents(data);
       if (!parsed) return undefined;
+      // A stream rejection replaces the previous quote, even on a silent poll.
+      // Only a provider item can supply amounts or build-tx data.
+      if (!('provider' in parsed)) {
+        return {
+          provider: SWAP_TWAP_PROVIDER,
+          fromTokenInfo: withVerifiedTwapToken(sellToken),
+          toTokenInfo: withVerifiedTwapToken(toToken),
+          errorMessage: parsed.errorMessage,
+          raw: {},
+        };
+      }
       resolveVerifiedTwapSpender(
         sellToken.networkId,
         parsed.allowanceResult?.allowanceTarget,

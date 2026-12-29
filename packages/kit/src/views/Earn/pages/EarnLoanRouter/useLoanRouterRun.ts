@@ -76,7 +76,11 @@ import {
   toLoanTxOutcome,
 } from './loanRouter.utils';
 import { isValidLoanWrappedFundingToken } from './loanWrappedFunding';
-import { canSupplyForLoan, readLoanRoutePosition } from './useLoanRouterFacts';
+import {
+  canSupplyForLoan,
+  createLoanReads,
+  readLoanRoutePosition,
+} from './useLoanRouterFacts';
 
 import type {
   ILoanRoute,
@@ -920,7 +924,11 @@ export function useLoanRouterRun({
         );
       }
       if (existing) return 'rejected';
+      // One preflight must convert the position and oracle prices at the
+      // same exchange rate. The post-supply poll reads a fresh position.
+      const reads = createLoanReads();
       const before = await readLoanRoutePosition({
+        reads,
         route: planRoute,
         networkAccountId: plan.networkAccountId,
         expectedAccountAddress: plan.accountAddress,
@@ -930,6 +938,7 @@ export function useLoanRouterRun({
       }
       if (new BigNumber(plan.borrowAmount).gt(0)) {
         const canSupply = await canSupplyForLoan({
+          reads,
           route: planRoute,
           accountId: plan.networkAccountId,
           expectedAccountAddress: plan.accountAddress,

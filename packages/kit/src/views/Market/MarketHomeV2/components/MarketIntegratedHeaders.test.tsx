@@ -139,11 +139,13 @@ jest.mock('./MarketNativeList/WebMarketTokenList', () => {
   const List = ({
     items,
     data,
+    contentPaddingBottom,
   }: {
+    contentPaddingBottom?: number;
     items?: typeof mockRows;
     data?: typeof mockRows;
   }) => (
-    <div data-testid="web-rows">
+    <div data-testid="web-rows" data-bottom={contentPaddingBottom}>
       {(items ?? data ?? [])
         .map((item) => item.id ?? item.assetId ?? item.name)
         .join(',')}
@@ -240,6 +242,7 @@ const result = {
 } as unknown as ComponentProps<typeof MarketTokenListBase>['result'];
 const shared = {
   tabIntegrated: true,
+  listContainerProps: { paddingBottom: 32 },
   tabName: 'active',
   categories: [],
   selectedCategoryId: 'all',
@@ -297,6 +300,16 @@ afterEach(() => {
   document.body.replaceChildren();
   jest.clearAllMocks();
 });
+
+test.each<Subject>(['trending', 'watchlist', 'perps'])(
+  '%s keeps the supplied bottom inset below the last integrated row',
+  (subject) => {
+    mount(subject, 1920, false);
+    expect(screen.getByTestId('web-rows').getAttribute('data-bottom')).toBe(
+      '32',
+    );
+  },
+);
 
 describe.each([375, 767, 768, 1920])(
   'integrated market headers at %ipx (md maxWidth 767)',
