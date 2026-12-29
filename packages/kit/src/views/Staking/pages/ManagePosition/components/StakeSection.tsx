@@ -3019,6 +3019,10 @@ const StakeSectionContent = ({
               ...(accountId ? { accountId } : undefined),
               ...(result.txId ? { txid: result.txId } : undefined),
             });
+            if (isPaymentIntentCurrent()) {
+              setStartAmount(undefined);
+              handleAmountChange('');
+            }
           }}
         />
       );

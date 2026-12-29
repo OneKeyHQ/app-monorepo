@@ -1,6 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
+import { get } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
@@ -10,6 +18,7 @@ import {
   getEarnSwapSpender,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
 import {
+  EarnSwapError,
   confirmEarnSwap,
   fetchEarnSwapQuote,
   prepareEarnSwap,
@@ -21,6 +30,7 @@ import {
   ArbitrumUSDC,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
+import { isSwapReviewQuoteExpiredWithoutSubmission } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import {
   isRequestCanceledError,
   isWalletSignRejection,
@@ -29,6 +39,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import { USD_AI_QUOTE_DRIFT_TOLERANCE_BPS } from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
 import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
 import type { IStakeTransactionConfirmation } from '@onekeyhq/shared/types/staking';
 import type {
@@ -66,7 +77,11 @@ import {
   usdAiGroup,
   usdAiScope,
 } from './usdAiFundingStore';
-import { USDaiCancelled, sendUSDaiContinuation } from './usdAiSend';
+import {
+  USDaiCancelled,
+  isUSDaiConfirmationExpiredError,
+  sendUSDaiContinuation,
+} from './usdAiSend';
 import { pendingFunding, settleUSDaiStep } from './usdAiSettlement';
 
 import type {
@@ -76,7 +91,11 @@ import type {
   TUSDaiFundingRoute,
   TUSDaiFundingStepKind,
 } from './types';
-import type { IUSDaiRouteLogos } from './usdAiFundingStore';
+import type {
+  IUSDaiApprovalPreview,
+  IUSDaiRouteLogos,
+  TUSDaiApprovalRequirement,
+} from './usdAiFundingStore';
 
 export type TUSDaiRoutePreference =
   | 'auto'
@@ -84,6 +103,77 @@ export type TUSDaiRoutePreference =
   | 'route_c_pyusd_mint';
 
 const QUOTE_DEBOUNCE_MS = 350;
+const USD_AI_TRUSTED_LIFI_SPENDER =
+  '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae';
+
+function resolveUSDaiSwapSpender(
+  fromToken: ISwapToken,
+  quote: IFetchQuoteResult | undefined,
+): string | null | undefined {
+  if (!quote) return null;
+  const spender = getEarnSwapSpender(fromToken, quote);
+  if (spender !== undefined) {
+    if (
+      typeof spender === 'string' &&
+      spender.toLowerCase() !== USD_AI_TRUSTED_LIFI_SPENDER
+    ) {
+      return undefined;
+    }
+    return spender;
+  }
+  const estimateSpender: unknown = get(
+    quote.quoteResultCtx,
+    'lifiQuoteResultCtx.stepInfo.estimate.approvalAddress',
+  );
+  if (
+    typeof estimateSpender === 'string' &&
+    estimateSpender.toLowerCase() === USD_AI_TRUSTED_LIFI_SPENDER
+  ) {
+    return USD_AI_TRUSTED_LIFI_SPENDER;
+  }
+  if (isLifiSwapQuote(quote) && quote.approvedInfo?.isApproved === false) {
+    return USD_AI_TRUSTED_LIFI_SPENDER;
+  }
+  return undefined;
+}
+
+async function readUSDaiAllowanceRequirement({
+  accountId,
+  networkId,
+  accountAddress,
+  tokenAddress,
+  spenderAddress,
+  requiredAmount,
+  onError,
+}: {
+  accountId: string;
+  networkId: string;
+  accountAddress: string;
+  tokenAddress: string;
+  spenderAddress: string;
+  requiredAmount: string;
+  onError?: (error: unknown) => void;
+}): Promise<TUSDaiApprovalRequirement> {
+  const { serviceSwap } = backgroundApiProxy;
+  if (typeof serviceSwap?.fetchApproveAllowanceForDisplay !== 'function') {
+    return 'unknown';
+  }
+  const resp = await serviceSwap
+    .fetchApproveAllowanceForDisplay({
+      accountId,
+      networkId,
+      tokenAddress,
+      spenderAddress,
+      walletAddress: accountAddress,
+      amount: requiredAmount,
+    })
+    .catch((error: unknown) => {
+      onError?.(error);
+      return undefined;
+    });
+  if (!resp || typeof resp.isApproved !== 'boolean') return 'unknown';
+  return resp.isApproved ? 'satisfied' : 'required';
+}
 
 function reportPreviewError(
   step:
@@ -255,6 +345,9 @@ export function useUSDaiUsdcQuote({
   amount,
   preferredRoute,
   logos,
+  currencyId = 'usd',
+  locale = '',
+  quoteRevision = 0,
   enabled,
 }: {
   accountId: string;
@@ -264,6 +357,9 @@ export function useUSDaiUsdcQuote({
   amount: string;
   preferredRoute: TUSDaiRoutePreference;
   logos: IUSDaiRouteLogos;
+  currencyId?: string;
+  locale?: string;
+  quoteRevision?: number;
   enabled: boolean;
 }) {
   const [quoteState, setQuoteState] = useState<{
@@ -273,10 +369,12 @@ export function useUSDaiUsdcQuote({
     routeCQuote?: IFetchQuoteResult;
     confirmation?: IStakeTransactionConfirmation;
     needsSwapApproval: boolean;
+    approvals: IUSDaiApprovalPreview;
   }>({
     key: '',
     isQuoting: false,
     needsSwapApproval: false,
+    approvals: {},
   });
 
   const parsedAmount = useMemo(() => {
@@ -291,6 +389,9 @@ export function useUSDaiUsdcQuote({
     vault,
     preferredRoute,
     parsedAmount,
+    currencyId,
+    locale,
+    quoteRevision,
   ].join('|');
   const matches = enabled && key === quoteState.key;
 
@@ -333,6 +434,7 @@ export function useUSDaiUsdcQuote({
         routeAQuote: undefined,
         routeCQuote: undefined,
         needsSwapApproval: false,
+        approvals: {},
       }));
       return undefined;
     }
@@ -343,6 +445,7 @@ export function useUSDaiUsdcQuote({
     setQuoteState(() => ({
       key,
       needsSwapApproval: false,
+      approvals: {},
       isQuoting: true,
     }));
 
@@ -432,9 +535,7 @@ export function useUSDaiUsdcQuote({
 
           const activeQuote =
             chosenRoute === 'route_a_direct_susdai' ? routeAQuote : routeCQuote;
-          const spender = activeQuote
-            ? getEarnSwapSpender(usdcSwapToken, activeQuote)
-            : null;
+          const spender = resolveUSDaiSwapSpender(usdcSwapToken, activeQuote);
 
           const direct = chosenRoute === 'route_a_direct_susdai';
           const project = async () => {
@@ -461,18 +562,60 @@ export function useUSDaiUsdcQuote({
             );
           };
           const projection = project().catch(onFailure('confirmation'));
-          const allowanceResp = await (spender
-            ? backgroundApiProxy.serviceSwap
-                .fetchApproveAllowanceForDisplay({
-                  accountId,
-                  networkId,
-                  tokenAddress: ArbitrumUSDC,
-                  spenderAddress: spender,
-                  walletAddress: accountAddress,
-                  amount: parsedAmount,
-                })
-                .catch(onFailure('allowance'))
-            : Promise.resolve(undefined));
+          const checkDisplayApproval = (
+            tokenAddress: string,
+            spenderAddress: string,
+            requiredAmount: string,
+          ) =>
+            readUSDaiAllowanceRequirement({
+              accountId,
+              networkId,
+              accountAddress,
+              tokenAddress,
+              spenderAddress,
+              requiredAmount,
+              onError: onFailure('allowance'),
+            });
+          let swapApprovalPromise: Promise<TUSDaiApprovalRequirement>;
+          if (!activeQuote || spender === null) {
+            swapApprovalPromise = Promise.resolve('satisfied');
+          } else if (typeof spender === 'string') {
+            swapApprovalPromise = checkDisplayApproval(
+              ArbitrumUSDC,
+              spender,
+              parsedAmount,
+            ).then((res) =>
+              res === 'unknown' &&
+              activeQuote.approvedInfo?.isApproved === false
+                ? 'required'
+                : res,
+            );
+          } else {
+            swapApprovalPromise = Promise.resolve(
+              activeQuote.approvedInfo?.isApproved === false
+                ? 'required'
+                : 'unknown',
+            );
+          }
+          const routeCAmount = !direct ? activeQuote?.toAmount : undefined;
+          const [swapApproval, pyusdApproval, usdAiApproval] =
+            await Promise.all([
+              swapApprovalPromise,
+              routeCAmount
+                ? checkDisplayApproval(
+                    ArbitrumPYUSD,
+                    USD_AI_ARBITRUM_ADDRESSES.usdAi,
+                    routeCAmount,
+                  )
+                : Promise.resolve<TUSDaiApprovalRequirement>('unknown'),
+              routeCAmount
+                ? checkDisplayApproval(
+                    USD_AI_ARBITRUM_ADDRESSES.usdAi,
+                    USD_AI_ARBITRUM_ADDRESSES.sUSDai,
+                    routeCAmount,
+                  )
+                : Promise.resolve<TUSDaiApprovalRequirement>('unknown'),
+            ]);
           // Route C needs the projected share amount. Route A can show the
           // quote while the optional reward projection is still loading.
           const confirmation = direct ? undefined : await projection;
@@ -485,8 +628,15 @@ export function useUSDaiUsdcQuote({
             routeCQuote,
             confirmation,
             needsSwapApproval: Boolean(
-              spender && allowanceResp && !allowanceResp.isApproved,
+              activeQuote && swapApproval === 'required',
             ),
+            approvals:
+              !direct && routeCAmount
+                ? {
+                    pyusd: pyusdApproval,
+                    usdAi: usdAiApproval,
+                  }
+                : {},
           });
           if (direct) {
             const rewards = await projection;
@@ -575,6 +725,7 @@ export function useUSDaiUsdcQuote({
     confirmation: matches && !hasNoRoute ? quoteState.confirmation : undefined,
     estimatedFeeFiat,
     needsSwapApproval: matches && quoteState.needsSwapApproval,
+    approvals: matches ? quoteState.approvals : {},
     isQuoting:
       enabled && Boolean(parsedAmount) && (quoteState.isQuoting || !matches),
     hasNoRoute,
@@ -611,6 +762,171 @@ async function readUSDaiResumeAmount({ record, symbol, amount }: IUSDaiResume) {
   });
   return available === '0' ? '' : available;
 }
+
+export function useUSDaiResumeApprovals({
+  accountId,
+  accountAddress,
+  networkId,
+  progress,
+  resumeAmount,
+  enabled,
+}: {
+  accountId: string;
+  accountAddress: string;
+  networkId: string;
+  progress: ReturnType<typeof getUSDaiProgress> | undefined;
+  resumeAmount: string | null | undefined;
+  enabled: boolean;
+}): IUSDaiApprovalPreview | undefined {
+  const [state, setState] = useState<{
+    key: string;
+    approvals: IUSDaiApprovalPreview;
+  }>({ key: '', approvals: {} });
+
+  const isRouteCRecovery =
+    enabled &&
+    Boolean(accountId && accountAddress && networkId) &&
+    (progress?.kind === 'resume' || progress?.kind === 'recheck') &&
+    progress.record.route === 'route_c_pyusd_mint';
+
+  let targetAmount = '';
+  let stageTag = '';
+  let scopeId = '';
+  let skipPyusd = false;
+  let skipUsdAi = false;
+  let isPendingSwapRecheck = false;
+  if (isRouteCRecovery && progress) {
+    scopeId = progress.row.scope;
+    if (progress.kind === 'resume') {
+      if (resumeAmount === null || resumeAmount === '') {
+        stageTag = `${progress.symbol}:unspendable`;
+        skipPyusd = true;
+        skipUsdAi = true;
+      } else if (typeof resumeAmount === 'string') {
+        targetAmount = resumeAmount;
+        stageTag = progress.symbol;
+        skipPyusd = progress.symbol === 'USDai';
+      }
+    } else if (progress.kind === 'recheck') {
+      stageTag = progress.step;
+      if (progress.step === 'swap') {
+        // Pending swap `workingAmount` is the USDC input, not the settled PYUSD credit;
+        // never compare continuation PYUSD/USDai allowances against pre-swap USDC input.
+        isPendingSwapRecheck = true;
+      } else {
+        targetAmount = progress.workingAmount;
+        skipPyusd =
+          progress.step === 'approve_pyusd' ||
+          progress.step === 'mint_usdai' ||
+          progress.step === 'approve_usdai' ||
+          progress.step === 'stake';
+        skipUsdAi =
+          progress.step === 'approve_usdai' || progress.step === 'stake';
+      }
+    }
+  }
+
+  const allImmediate = isRouteCRecovery && skipPyusd && skipUsdAi;
+
+  // Each fresh `undefined -> spendableAmount` transition on `resume` starts a
+  // new verification cycle so an earlier cycle's cached `required` result for
+  // the same balance cannot flash while the new allowance query is in flight.
+  const prevResumeGateRef = useRef<string | undefined>(undefined);
+  const resumeCycleRef = useRef(0);
+  const currentResumeGate =
+    isRouteCRecovery && progress?.kind === 'resume' && targetAmount
+      ? `${scopeId}|${targetAmount}`
+      : undefined;
+  if (
+    currentResumeGate !== undefined &&
+    prevResumeGateRef.current !== currentResumeGate
+  ) {
+    resumeCycleRef.current += 1;
+  }
+  prevResumeGateRef.current = currentResumeGate;
+  const cycleId = progress?.kind === 'resume' ? resumeCycleRef.current : 0;
+
+  const key = isRouteCRecovery
+    ? [
+        accountId,
+        accountAddress,
+        networkId,
+        scopeId,
+        stageTag,
+        targetAmount,
+        cycleId,
+      ].join('|')
+    : '';
+
+  useEffect(() => {
+    if (!isRouteCRecovery || allImmediate || !targetAmount || !key) {
+      return undefined;
+    }
+    let cancelled = false;
+    const onError = (error: unknown) => {
+      if (!cancelled) reportPreviewError('allowance', error);
+    };
+    void Promise.all([
+      skipPyusd
+        ? Promise.resolve<TUSDaiApprovalRequirement>('satisfied')
+        : readUSDaiAllowanceRequirement({
+            accountId,
+            networkId,
+            accountAddress,
+            tokenAddress: ArbitrumPYUSD,
+            spenderAddress: USD_AI_ARBITRUM_ADDRESSES.usdAi,
+            requiredAmount: targetAmount,
+            onError,
+          }),
+      skipUsdAi
+        ? Promise.resolve<TUSDaiApprovalRequirement>('satisfied')
+        : readUSDaiAllowanceRequirement({
+            accountId,
+            networkId,
+            accountAddress,
+            tokenAddress: USD_AI_ARBITRUM_ADDRESSES.usdAi,
+            spenderAddress: USD_AI_ARBITRUM_ADDRESSES.sUSDai,
+            requiredAmount: targetAmount,
+            onError,
+          }),
+    ]).then(([pyusd, usdAi]) => {
+      if (!cancelled) {
+        setState({ key, approvals: { pyusd, usdAi } });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    accountAddress,
+    accountId,
+    allImmediate,
+    isRouteCRecovery,
+    key,
+    networkId,
+    skipPyusd,
+    skipUsdAi,
+    targetAmount,
+  ]);
+
+  if (!isRouteCRecovery) return undefined;
+  if (isPendingSwapRecheck) {
+    return { pyusd: 'unknown', usdAi: 'unknown' };
+  }
+  if (allImmediate) {
+    return { pyusd: 'satisfied', usdAi: 'satisfied' };
+  }
+  if (!targetAmount) return undefined;
+  return state.key === key ? state.approvals : undefined;
+}
+
+export type IUSDaiExecutionErrorScope = {
+  group: string;
+  mode: 'new' | 'recovery';
+  transitionedFromNew?: boolean;
+  amount: string;
+  route: TUSDaiFundingRoute;
+};
 
 export type IUSDaiFundingSuccess = {
   route: TUSDaiFundingRoute;
@@ -663,6 +979,14 @@ export function useUSDaiFundingExecution({
   const [running, setRunning] = useState<IUSDaiFundingRecord>();
   const [isRunning, setIsRunning] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
+  const [errorCode, setErrorCode] = useState<'expired' | 'noRoute'>();
+  const [errorScope, setErrorScope] = useState<IUSDaiExecutionErrorScope>();
+  const [quoteRevision, setQuoteRevision] = useState(0);
+  const clearError = useCallback(() => {
+    setErrorMessage(undefined);
+    setErrorCode(undefined);
+    setErrorScope(undefined);
+  }, []);
   const recovery = progress?.kind === 'resume' ? progress : undefined;
   const [preview, setPreview] = useState<{
     recovery: IUSDaiResume;
@@ -696,6 +1020,8 @@ export function useUSDaiFundingExecution({
     setIsRunning(false);
     setRunning(undefined);
     setErrorMessage(undefined);
+    setErrorCode(undefined);
+    setErrorScope(undefined);
     return () => {
       current.current = () => false;
       flight.current?.abort();
@@ -727,10 +1053,12 @@ export function useUSDaiFundingExecution({
   async function execute({
     route,
     amount,
+    previewToAmount,
     dismiss,
   }: {
     route: TUSDaiFundingRoute;
     amount: string;
+    previewToAmount?: string;
     dismiss?: boolean;
   }) {
     if (flight.current || !accountAddress || !current.current()) return;
@@ -748,11 +1076,16 @@ export function useUSDaiFundingExecution({
     };
     setIsRunning(true);
     setErrorMessage(undefined);
+    setErrorCode(undefined);
+    setErrorScope(undefined);
+    let activeProgressKind = progress.kind;
+    let settledContinuationSource = false;
     try {
       const fresh = getUSDaiProgress(
         identity,
         await listEarnFundingGroup(group),
       );
+      activeProgressKind = fresh.kind;
       check();
       if (
         fresh.kind === 'blocked' ||
@@ -897,6 +1230,26 @@ export function useUSDaiFundingExecution({
             acceptQuote: isLifiSwapQuote,
           });
           check();
+          const previewExpected = new BigNumber(previewToAmount ?? '');
+          const isBelowPreviewTolerance = (candidateAmount?: string) => {
+            if (!previewExpected.isFinite() || !previewExpected.gt(0)) {
+              return false;
+            }
+            const candidate = new BigNumber(candidateAmount ?? '');
+            if (!candidate.isFinite() || !candidate.gt(0)) {
+              return false;
+            }
+            return candidate
+              .times(10_000)
+              .lt(
+                previewExpected.times(
+                  10_000 - USD_AI_QUOTE_DRIFT_TOLERANCE_BPS,
+                ),
+              );
+          };
+          if (isBelowPreviewTolerance(quote.toAmount)) {
+            throw new EarnSwapError('expired');
+          }
           const expected = new BigNumber(
             quote.minToAmount || quote.toAmount || '',
           );
@@ -909,6 +1262,9 @@ export function useUSDaiFundingExecution({
             usdAiRoute: route,
           });
           check();
+          if (isBelowPreviewTolerance(prepared?.buildRes?.result?.toAmount)) {
+            throw new EarnSwapError('expired');
+          }
           const swapRecovery = createEarnSwapRecovery({
             prepared,
             currencyInfo,
@@ -967,6 +1323,7 @@ export function useUSDaiFundingExecution({
           });
           if (kind === 'swap' || kind === 'mint_usdai') {
             sourceTxId = result.txId;
+            settledContinuationSource = true;
             receipt = { txId, credit: result.credit };
           }
         },
@@ -981,12 +1338,46 @@ export function useUSDaiFundingExecution({
       check();
       notifySuccess(completed);
     } catch (error) {
-      if (
-        isCurrent() &&
-        !(error instanceof USDaiCancelled) &&
-        !isWalletSignRejection(error)
-      )
-        setErrorMessage(error instanceof Error ? error.message : String(error));
+      const isCancelled =
+        error instanceof USDaiCancelled ||
+        isWalletSignRejection(error) ||
+        (error instanceof EarnSwapError && error.reason === 'cancelled');
+      if (isCurrent() && !isCancelled) {
+        const parsedErrorAmount = new BigNumber(amount || '0');
+        const normalizedErrorAmount =
+          parsedErrorAmount.isFinite() && parsedErrorAmount.gt(0)
+            ? parsedErrorAmount.toFixed()
+            : '';
+        const movedToRecovery =
+          activeProgressKind !== 'new' || settledContinuationSource;
+        setErrorScope({
+          group,
+          mode: movedToRecovery ? 'recovery' : 'new',
+          transitionedFromNew:
+            activeProgressKind === 'new' && settledContinuationSource,
+          amount: normalizedErrorAmount,
+          route,
+        });
+        const isExpired =
+          isUSDaiConfirmationExpiredError(error) ||
+          (error instanceof EarnSwapError && error.reason === 'expired') ||
+          isSwapReviewQuoteExpiredWithoutSubmission(error);
+        if (isExpired) {
+          setErrorCode('expired');
+          if (!movedToRecovery) {
+            setQuoteRevision((rev) => rev + 1);
+          }
+        } else if (
+          error instanceof EarnSwapError &&
+          error.reason === 'noRoute'
+        ) {
+          setErrorCode('noRoute');
+        } else {
+          setErrorMessage(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      }
     } finally {
       if (flight.current === controller) {
         flight.current = undefined;
@@ -1003,7 +1394,11 @@ export function useUSDaiFundingExecution({
     progress,
     resumeAmount,
     isRunning,
+    errorCode,
     errorMessage,
+    errorScope,
+    clearError,
+    quoteRevision,
     execute,
   };
 }

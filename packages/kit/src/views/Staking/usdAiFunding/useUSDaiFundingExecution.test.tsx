@@ -49,6 +49,9 @@ jest.mock('../../Earn/pages/EarnRouter/earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: () => ({}),
 }));
 jest.mock('../../Earn/pages/EarnRouter/earnRouterSwap', () => ({
+  EarnSwapError: jest.requireActual<
+    typeof import('../../Earn/pages/EarnRouter/earnRouterSwap')
+  >('../../Earn/pages/EarnRouter/earnRouterSwap').EarnSwapError,
   readEarnSwapBalance: (params: unknown) => mockBalance(params),
   fetchEarnSwapQuote: ({ usdAiRoute }: { usdAiRoute: string }) =>
     mockQuote(usdAiRoute),
@@ -57,6 +60,12 @@ jest.mock('../../Earn/pages/EarnRouter/earnRouterSwap', () => ({
 }));
 jest.mock('./usdAiSend', () => ({
   USDaiCancelled: class extends Error {},
+  createUSDaiConfirmationExpiredError:
+    jest.requireActual<typeof import('./usdAiSend')>('./usdAiSend')
+      .createUSDaiConfirmationExpiredError,
+  isUSDaiConfirmationExpiredError:
+    jest.requireActual<typeof import('./usdAiSend')>('./usdAiSend')
+      .isUSDaiConfirmationExpiredError,
   sendUSDaiContinuation: (params: { kind: string }) => mockSend(params),
 }));
 jest.mock('./usdAiSettlement', () => ({
@@ -313,3 +322,54 @@ it.each(['0', undefined])(
     );
   },
 );
+
+it('classifies >10 bps preview-to-execution drift and 120s confirmation timeout as expired and bumps quoteRevision on new flows (OK-69508, OK-69509)', async () => {
+  const { createUSDaiConfirmationExpiredError } =
+    jest.requireMock<typeof import('./usdAiSend')>('./usdAiSend');
+  const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+  expect(result.current.quoteRevision).toBe(0);
+
+  // Preview showed 100, fresh execution quote returned 90 (> 10 bps lower) -> expired + bump quoteRevision
+  await act(() =>
+    result.current.execute({
+      route: 'route_a_direct_susdai',
+      amount,
+      previewToAmount: '100',
+    }),
+  );
+  expect(result.current.errorCode).toBe('expired');
+  expect(result.current.errorMessage).toBeUndefined();
+  expect(result.current.quoteRevision).toBe(1);
+  expect(mockSwap).not.toHaveBeenCalled();
+
+  // Continuation confirmation expired during resume -> expired errorCode without bumping quoteRevision
+  fund('mint_usdai');
+  const { result: resumed } = renderHook(useUSDaiFundingExecution, {
+    initialProps,
+  });
+  await waitFor(() => expect(resumed.current.resumeAmount).toBe('99'));
+  mockSend.mockRejectedValueOnce(createUSDaiConfirmationExpiredError());
+  await act(() => resumed.current.execute({ route, amount }));
+  expect(resumed.current.errorCode).toBe('expired');
+  expect(resumed.current.quoteRevision).toBe(0);
+
+  // New Route C flow where Swap settles and continuation times out -> transitions errorScope to recovery without bumping quoteRevision
+  mockRows = [];
+  const { result: midFlow } = renderHook(useUSDaiFundingExecution, {
+    initialProps,
+  });
+  mockSwap.mockImplementationOnce(async () => {
+    fund('swap');
+    return { signedTx: { txid: 'swap' } };
+  });
+  mockSend.mockRejectedValueOnce(createUSDaiConfirmationExpiredError());
+  await act(() => midFlow.current.execute({ route, amount }));
+  expect(midFlow.current.errorCode).toBe('expired');
+  expect(midFlow.current.errorScope).toMatchObject({
+    mode: 'recovery',
+    transitionedFromNew: true,
+    amount: '100',
+    route: 'route_c_pyusd_mint',
+  });
+  expect(midFlow.current.quoteRevision).toBe(0);
+});

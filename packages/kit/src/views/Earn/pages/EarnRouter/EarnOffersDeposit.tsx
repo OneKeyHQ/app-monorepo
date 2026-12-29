@@ -1478,6 +1478,9 @@ function EarnOffersDepositContent({
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       typedAmountRef.current = value;
+      if (value === '') {
+        setStartAmount(undefined);
+      }
       // A box with no amount left (emptied, or "0." after a Backspace) has
       // no figures to carry to the next protocol, nor to the next amount
       if (!new BigNumber(value).gt(0)) {

@@ -99,6 +99,14 @@ export function waitForEarnTransactionConfirm({
         onAbort();
         return true;
       });
+    const wrapAbortError = (error: unknown) => {
+      if (!(error instanceof BeforeSendAbortError)) return error;
+      return new BeforeSendAbortError(error.message, () => {
+        const handled = error.onAbort();
+        if (handled) onAbort();
+        return handled;
+      });
+    };
     const rollBack = () => {
       if (!sending) return;
       sending = false;
@@ -111,9 +119,13 @@ export function waitForEarnTransactionConfirm({
     signal?.addEventListener('abort', onAbort, { once: true });
     void navigationToTxConfirm({
       ...params,
-      onBeforePreActions: (...args) => {
+      onBeforePreActions: async (...args) => {
         if (isStale()) throw closeStale();
-        return params.onBeforePreActions?.(...args);
+        try {
+          return await params.onBeforePreActions?.(...args);
+        } catch (error) {
+          throw isStale() ? closeStale() : wrapAbortError(error);
+        }
       },
       onPreActionsLifecycle: (event) => {
         preActions.record(event);
@@ -124,7 +136,7 @@ export function waitForEarnTransactionConfirm({
         try {
           await beforeSendGuard?.(sendParams);
         } catch (error) {
-          throw isStale() ? closeStale() : error;
+          throw isStale() ? closeStale() : wrapAbortError(error);
         }
         if (isStale() || (canSendNow && !canSendNow())) throw closeStale();
         try {
