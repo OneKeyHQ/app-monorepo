@@ -25,6 +25,8 @@ import type {
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { usePerpDepositOrder } from '../../../hooks/usePerpDeposit';
+import { usePerpsAccountSelectionState } from '../../../hooks/usePerpsAccountScopedCacheAddress';
+import { isPerpsAccountAddressMatched } from '../../../utils/accountScopedData';
 import { AccountRow } from '../Components/AccountRow';
 
 import { CommonTableListView, type IColumnConfig } from './CommonTableListView';
@@ -74,11 +76,17 @@ function PerpAccountList({
   ListHeaderComponent,
 }: IPerpAccountListProps) {
   const intl = useIntl();
-  const [{ updates, isLoaded, isError, accountAddress }] =
-    usePerpsLedgerUpdatesAtom();
+  const [ledger] = usePerpsLedgerUpdatesAtom();
   const [currentUser] = usePerpsActiveAccountAtom();
-  const activeAddress = currentUser?.accountAddress?.toLowerCase();
-  const isCurrentLedger = !!activeAddress && accountAddress === activeAddress;
+  const { isAccountSelectionResolved, isAccountSelectionPending } =
+    usePerpsAccountSelectionState();
+  const accountAddress = isAccountSelectionResolved
+    ? currentUser?.accountAddress
+    : undefined;
+  const isCurrentLedger = isPerpsAccountAddressMatched({
+    activeAccountAddress: accountAddress,
+    dataAccountAddress: ledger.accountAddress,
+  });
   const actions = useHyperliquidActions();
   const [currentListPage, setCurrentListPage] = useState(1);
   const { perpDepositOrder } = usePerpDepositOrder({
@@ -89,10 +97,10 @@ function PerpAccountList({
     setCurrentListPage(1);
   }, [currentUser?.accountAddress]);
   useEffect(() => {
-    if (isActive && currentUser?.accountAddress) {
+    if (isActive && accountAddress) {
       void actions.current.loadLedgerUpdatesByRest();
     }
-  }, [actions, currentUser?.accountAddress, isActive]);
+  }, [accountAddress, actions, isActive]);
 
   const columnsConfig: IColumnConfig[] = useMemo(
     () => [
@@ -144,12 +152,15 @@ function PerpAccountList({
     [columnsConfig],
   );
   const mergedData = useMemo(() => {
-    if (!activeAddress) return [];
+    if (!accountAddress) return [];
     const depositUpdates: IUserNonFundingLedgerUpdate[] = perpDepositOrder
       .filter(
         (order) =>
           !order.perpsAccountAddress ||
-          order.perpsAccountAddress.toLowerCase() === activeAddress,
+          isPerpsAccountAddressMatched({
+            activeAccountAddress: accountAddress,
+            dataAccountAddress: order.perpsAccountAddress,
+          }),
       )
       .map((order: IPerpsDepositOrderAtom) => {
         const delta: IDepositPending = {
@@ -166,7 +177,7 @@ function PerpAccountList({
       .filter((update) => update.delta.status === ESwapTxHistoryStatus.PENDING);
 
     const allUpdates = isCurrentLedger
-      ? [...updates, ...depositUpdates]
+      ? [...ledger.updates, ...depositUpdates]
       : depositUpdates;
     const sortedUpdates = allUpdates.toSorted((a, b) => b.time - a.time);
 
@@ -181,7 +192,7 @@ function PerpAccountList({
       seenHashes.add(update.hash);
       return true;
     });
-  }, [activeAddress, isCurrentLedger, updates, perpDepositOrder]);
+  }, [accountAddress, isCurrentLedger, ledger.updates, perpDepositOrder]);
 
   const renderAccountRow = (
     item: IUserNonFundingLedgerUpdate,
@@ -198,7 +209,7 @@ function PerpAccountList({
     );
   };
 
-  const failed = isCurrentLedger && isError;
+  const failed = ledger.isError && isCurrentLedger;
   const hasRows = mergedData.length > 0;
   const errorState = failed ? (
     <YStack
@@ -246,7 +257,9 @@ function PerpAccountList({
       // If account has no Perp address (unsupported or not created),
       // show empty state instead of skeleton loading.
       listLoading={
-        !!activeAddress && (!isCurrentLedger || (!isLoaded && !failed))
+        isAccountSelectionPending ||
+        (Boolean(accountAddress) &&
+          (!isCurrentLedger || (!ledger.isLoaded && !failed)))
       }
       ListEmptyComponent={
         errorState ??

@@ -30,7 +30,6 @@ export async function reconcileForeground(
     'ResumeDesktop',
     {
       desktop: !!platformEnv.isDesktop,
-      mac: !!platformEnv.isDesktopMac,
       ready: snapshot.status === EAppUpdateStatus.ready,
       shell: getUpdateFileType(snapshot) === EUpdateFileType.appShell,
       forced: snapshot.updateStrategy === EUpdateStrategy.force,

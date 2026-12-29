@@ -120,3 +120,10 @@ describe.each([true, false])('ledger timeout (mobile=%s)', (isMobile) => {
     },
   );
 });
+
+jest.mock('../../../hooks/usePerpsAccountScopedCacheAddress', () => ({
+  usePerpsAccountSelectionState: () => ({
+    isAccountSelectionResolved: true,
+    isAccountSelectionPending: false,
+  }),
+}));

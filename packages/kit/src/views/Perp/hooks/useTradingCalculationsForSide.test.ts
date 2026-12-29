@@ -4,6 +4,8 @@ import { act, renderHook } from '@testing-library/react-native';
 import { BigNumber } from 'bignumber.js';
 
 import {
+  perpsActiveAccountAtom,
+  perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
   perpsActiveAssetDataAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
@@ -81,9 +83,11 @@ function setMarketContext(markPrice: string | undefined, fundingRate = '0') {
   );
 }
 
+const accountAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
 function setAccountMarkPrice() {
   jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
-    accountAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    accountAddress,
     coin: 'ETH',
     assetId: 1,
     leverage: { type: 'cross', value: 2 },
@@ -100,6 +104,15 @@ describe('useTradingCalculationsForSide', () => {
     mockFormData.sizePercent = 0;
     mockFormData.triggerReduceOnly = false;
     mockInstrumentMode = 'perp';
+    jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), (prev) => ({
+      ...prev,
+      accountAddress,
+    }));
+    jotaiDefaultStore.set(perpsActiveAssetAtom.atom(), (prev) => ({
+      ...prev,
+      coin: 'ETH',
+      assetId: 1,
+    }));
     setMarketContext('100');
     jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), undefined);
   });

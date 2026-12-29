@@ -170,6 +170,18 @@ interface ITradingButtonGroupProps {
   >;
 }
 
+// A wallet change can remove this group before it renders the next account.
+function useShouldIgnoreAccountResult(accountKey: string | undefined) {
+  const currentKey = useRef<string | null | undefined>(accountKey);
+  useLayoutEffect(() => {
+    currentKey.current = accountKey;
+    return () => {
+      currentKey.current = null;
+    };
+  }, [accountKey]);
+  return useCallback(() => currentKey.current !== accountKey, [accountKey]);
+}
+
 function IpRestrictedSingleButton({ isMobile }: { isMobile: boolean }) {
   const intl = useIntl();
 
@@ -533,9 +545,14 @@ function SideButtonInternal({
     useRequestEnableTradingWithDepositFallback();
   const { showDepositWithdrawModal, isDepositDisabled } =
     useShowDepositWithdrawModal('tradingPanel');
+  const shouldIgnoreEnableTradingResult = useShouldIgnoreAccountResult(
+    getPerpsAccountKey(perpsAccount),
+  );
   const handleDepositFromToast = useCallback(() => {
-    void showDepositWithdrawModal('deposit');
-  }, [showDepositWithdrawModal]);
+    if (!shouldIgnoreEnableTradingResult()) {
+      void showDepositWithdrawModal('deposit');
+    }
+  }, [shouldIgnoreEnableTradingResult, showDepositWithdrawModal]);
   const showNoEnoughMarginToast = useCallback(
     (latestIsSpot: boolean) => {
       Toast.error({
@@ -557,12 +574,6 @@ function SideButtonInternal({
     },
     [handleDepositFromToast, intl, isDepositDisabled],
   );
-  const perpsAccountKey = useMemo(
-    () => getPerpsAccountKey(perpsAccount),
-    [perpsAccount],
-  );
-  const perpsAccountKeyRef = useRef(perpsAccountKey);
-  perpsAccountKeyRef.current = perpsAccountKey;
   // handleConfirmRef: always points to the latest handleConfirm so that
   // after an async await we use fresh formData, not a stale closure.
   const handleConfirmRef = useRef(handleConfirm);
@@ -1519,15 +1530,9 @@ function SideButtonInternal({
         });
         hasLoggedDeferredClick = !preEnableOrderPanelState.isSpot;
 
-        const enableTradingAccountKey = perpsAccountKey;
         const enableTradingSide = side;
         const enableTradingOrderContextKey =
           preEnableOrderPanelState.orderContextKey;
-        const shouldIgnoreEnableTradingResult = () =>
-          Boolean(
-            enableTradingAccountKey &&
-            perpsAccountKeyRef.current !== enableTradingAccountKey,
-          );
 
         // Enable trading MUST run before the order confirm dialog: the order
         // panel first resolves the trading-enabled state (auto-enable or the
@@ -2045,12 +2050,9 @@ function EmptySizeSideButton({
     useRequestEnableTradingWithDepositFallback();
   const { showDepositWithdrawModal } =
     useShowDepositWithdrawModal('tradingPanel');
-  const perpsAccountKey = useMemo(
-    () => getPerpsAccountKey(perpsAccount),
-    [perpsAccount],
+  const shouldIgnoreEnableTradingResult = useShouldIgnoreAccountResult(
+    getPerpsAccountKey(perpsAccount),
   );
-  const perpsAccountKeyRef = useRef(perpsAccountKey);
-  perpsAccountKeyRef.current = perpsAccountKey;
   const isAccountLoading =
     perpsAccountLoading.enableTradingLoading ||
     perpsAccountLoading.selectAccountLoading;
@@ -2264,12 +2266,6 @@ function EmptySizeSideButton({
       }
 
       if (shouldEnableTradingBeforeOrder) {
-        const enableTradingAccountKey = perpsAccountKey;
-        const shouldIgnoreEnableTradingResult = () =>
-          Boolean(
-            enableTradingAccountKey &&
-            perpsAccountKeyRef.current !== enableTradingAccountKey,
-          );
         const result = await requestEmptySizeEnableTrading({
           shouldIgnoreResult: shouldIgnoreEnableTradingResult,
           showLoadingToast: shouldAutoEnableTrading,
@@ -2814,9 +2810,9 @@ function TradingButtonGroup({
   const [perpsAccount] = usePerpsActiveAccountAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
   const requestFirstDepositAction = useFirstDepositAction();
-  const firstDepositAccountKey = getPerpsAccountKey(perpsAccount);
-  const firstDepositAccountKeyRef = useRef(firstDepositAccountKey);
-  firstDepositAccountKeyRef.current = firstDepositAccountKey;
+  const shouldIgnoreDepositResult = useShouldIgnoreAccountResult(
+    getPerpsAccountKey(perpsAccount),
+  );
   const shouldShowFirstDepositPrompt = shouldShowPerpsFirstDepositPrompt({
     status: perpsAccountStatus,
     isLiveStatusPending,
@@ -2828,12 +2824,10 @@ function TradingButtonGroup({
       perpConfigCommon?.unifoldDepositEnabled === true,
   );
   const handleFirstDepositPress = useCallback(() => {
-    const accountKey = firstDepositAccountKey;
     void requestFirstDepositAction({
-      shouldIgnoreResult: () =>
-        Boolean(accountKey && firstDepositAccountKeyRef.current !== accountKey),
+      shouldIgnoreResult: shouldIgnoreDepositResult,
     });
-  }, [firstDepositAccountKey, requestFirstDepositAction]);
+  }, [requestFirstDepositAction, shouldIgnoreDepositResult]);
 
   if (perpConfigCommon?.ipDisablePerp) {
     return <IpRestrictedSingleButton isMobile={isMobile} />;

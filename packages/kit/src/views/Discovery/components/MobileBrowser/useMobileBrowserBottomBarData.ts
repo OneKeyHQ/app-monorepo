@@ -23,7 +23,7 @@ import {
   useDisplayHomePageFlag,
   useWebTabDataById,
 } from '../../hooks/useWebTabs';
-import { webviewRefs } from '../../utils/explorerUtils';
+import { goBackInTab, webviewRefs } from '../../utils/explorerUtils';
 
 import type { IMobileBrowserChrome } from './browserChrome';
 import type { ESiteMode } from '../../types';
@@ -162,7 +162,7 @@ export function useMobileBrowserBottomBarData({ id }: { id: string }) {
   );
 
   const handleGoBack = useCallback(() => {
-    (webviewRefs[id]?.innerRef as WebView)?.goBack();
+    goBackInTab(id);
   }, [id]);
 
   const handleGoForward = useCallback(() => {

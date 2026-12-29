@@ -44,10 +44,7 @@ import {
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import {
-  EPerpsSizeInputMode,
-  ETriggerOrderType,
-} from '@onekeyhq/shared/types/hyperliquid/types';
+import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { getPerpsMinimumOrderSuggestion } from '../components/TradingPanel/inputs/sizeInputConversion';
 import {
@@ -120,14 +117,6 @@ function useOrderConfirmWithMarketDataFreshness({
         options.expectedAccountAddress ??
         currentUser?.accountAddress ??
         undefined;
-      // Capture the displayed side and quantity before asynchronous market checks.
-      const side = overrideSide ?? formData.side;
-      const calculated =
-        side === 'long'
-          ? longCalculations.computedSizeForSide
-          : shortCalculations.computedSizeForSide;
-      const orderSize =
-        reviewedSize === undefined ? calculated : new BigNumber(reviewedSize);
       if (shouldBlockForMarketData) {
         const blocked =
           getPerpsMarketDataBlockedMessageIds(marketDataFreshness);
@@ -163,14 +152,18 @@ function useOrderConfirmWithMarketDataFreshness({
         return;
       }
 
+      const side = overrideSide ?? formData.side;
+      // When confirmation is skipped, use the size from the button press.
+      const calculated =
+        side === 'long'
+          ? longCalculations.computedSizeForSide
+          : shortCalculations.computedSizeForSide;
+      const orderSize =
+        reviewedSize === undefined ? calculated : new BigNumber(reviewedSize);
       const formDataSnapshot = {
         ...formData,
         side,
-        ...((activeTradeInstrument.mode === 'perp' ||
-          (formData.orderMode === 'standard' && formData.type === 'limit')) &&
-          formData.sizeInputMode === EPerpsSizeInputMode.SLIDER && {
-            reviewedSize: orderSize.toFixed(),
-          }),
+        reviewedSize: orderSize.toFixed(),
       };
 
       if (

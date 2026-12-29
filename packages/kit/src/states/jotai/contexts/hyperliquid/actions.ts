@@ -151,7 +151,7 @@ import {
 } from './atoms';
 import { EActionType, formatErrorKind, withToast } from './utils';
 import {
-  getPerpsAccountSwitchCleanupPlan,
+  createPerpsAccountCleanupFilter,
   normalizePerpsAccountAddress,
 } from './utils/accountSwitchCleanup';
 import {
@@ -277,9 +277,61 @@ function captureOrderSigner(): IPerpsOrderSigner {
   return signer;
 }
 
-// A submitted snapshot can carry the exact displayed amount. The live form
-// stays in slider mode so the background can recheck its opening capacity.
+// Only the submitted snapshot has a reviewed size. Keep slider mode so the
+// order still checks the owner of the live capacity before using it.
 type IOrderFormData = ITradingFormData & { reviewedSize?: string };
+
+function resolveOrderSize(
+  form: IOrderFormData,
+  context: Omit<Parameters<typeof computeMaxTradeSize>[0], 'side'> & {
+    spot?: IActiveTradeInstrument;
+  },
+) {
+  const { side, sizeInputMode, sizePercent, reviewedSize } = form;
+  const { spot } = context;
+  if (
+    sizeInputMode !== EPerpsSizeInputMode.SLIDER ||
+    reviewedSize === undefined
+  ) {
+    return resolveTradingSize({
+      ...context,
+      // Spot limits in the form are already expressed in base tokens.
+      maxSize: spot
+        ? context.maxTradeSzs?.[side === 'long' ? 0 : 1]
+        : context.maxSize,
+      side,
+      sizeInputMode,
+      manualSize: form.size,
+      sizePercent,
+    });
+  }
+
+  const size = new BigNumber(reviewedSize);
+  let maxSize: BigNumber;
+  if (spot) {
+    // The base balance is already in tokens. Only a buy converts quote to base.
+    const universe = spot.mode === 'spot' ? spot.universe : undefined;
+    const buy = side === 'long';
+    const coin = buy ? universe?.quoteName : universe?.baseName;
+    const { balances } = jotaiDefaultStore.get(spotBalancesAtom.atom());
+    const balance = balances.find((item) => item.coin === coin);
+    const available = new BigNumber(balance?.total ?? 0).minus(
+      balance?.hold ?? 0,
+    );
+    maxSize = buy ? available.dividedBy(context.price || 0) : available;
+  } else {
+    maxSize = computeMaxTradeSize({ ...context, side });
+  }
+  if (
+    !size.isFinite() ||
+    !size.gt(0) ||
+    !maxSize.isFinite() ||
+    !size.lte(maxSize)
+  ) {
+    throw new OneKeyLocalError(getPerpsTargetMarketDataChangedMessage());
+  }
+  return reviewedSize;
+}
 
 function resolveSubmittedSize(
   form: IOrderFormData,
@@ -289,36 +341,20 @@ function resolveSubmittedSize(
     ...context
   }: Omit<Parameters<typeof computeMaxTradeSize>[0], 'side'> & {
     openingPerp: boolean;
+    spot?: IActiveTradeInstrument;
     capacityMarkPrice?: string;
   },
 ) {
-  const { reviewedSize, sizeInputMode, sizePercent, side } = form;
-  if (
-    sizeInputMode !== EPerpsSizeInputMode.SLIDER ||
-    reviewedSize === undefined
-  ) {
-    return {
-      size: resolveTradingSize({
-        ...context,
-        side,
-        sizeInputMode,
-        sizePercent,
-        manualSize: form.size,
-      }),
-    };
-  }
-  const size = new BigNumber(reviewedSize);
-  const max = computeMaxTradeSize({
-    ...context,
-    side,
-    markPrice: capacityMarkPrice ?? context.markPrice,
-  });
-  if (!size.isFinite() || !size.gt(0) || !size.lte(max)) {
-    throw new OneKeyLocalError(getPerpsTargetMarketDataChangedMessage());
-  }
-  return openingPerp
-    ? { size: reviewedSize, fromPerpSlider: true }
-    : { size: reviewedSize };
+  const reviewed =
+    form.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
+    form.reviewedSize !== undefined;
+  const size = resolveOrderSize(
+    form,
+    reviewed && !context.spot && capacityMarkPrice !== undefined
+      ? { ...context, markPrice: capacityMarkPrice }
+      : context,
+  );
+  return openingPerp && reviewed ? { size, fromPerpSlider: true } : { size };
 }
 
 function resolveSubmitOrderTradeInstrument({
@@ -509,6 +545,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   private openOrdersByDexCache = new Map<string, HL.IPerpsFrontendOrder[]>();
 
   private openOrdersCacheAccountAddress: string | undefined;
+
+  private activeAccountChangeRequestId = 0;
 
   private activeInstrumentChangeRequestId = 0;
 
@@ -852,12 +890,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   private resetOpenOrdersByDexCache() {
     this.openOrdersByDexCache.clear();
     this.openOrdersCacheAccountAddress = undefined;
-  }
-
-  private clearActiveAccountTransientData() {
-    this.resetOpenOrdersByDexCache();
-    this.canceledOrderIds.clear();
-    this.canceledTwapIds.clear();
   }
 
   private ensureOpenOrdersCacheAccount(accountAddress: string | undefined) {
@@ -1582,7 +1614,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   }
 
   /**
-   * Refuses an order whose sizes would come from another token's market.
+   * Refuses sizing data from another market or account.
    * The asset, the quote and the size data passed in are the ones the order
    * is built from, read after any earlier check: another page can have moved
    * the shared market on in between, e.g. an extension tab.
@@ -1592,18 +1624,35 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     activeAsset,
     activeAssetCtx,
     activeAssetData,
+    expectedAccountAddress,
+    usesTradeCapacity,
   }: {
     assetId: number;
     activeAsset: { coin: string; assetId: number | undefined } | undefined;
     activeAssetCtx: { coin: string } | undefined;
-    activeAssetData: { coin: string } | undefined;
+    activeAssetData: HL.IPerpsActiveAssetData | undefined;
+    expectedAccountAddress?: string;
+    usesTradeCapacity: boolean;
   }): void {
     if (
       activeAsset?.assetId !== assetId ||
       (activeAssetCtx && activeAssetCtx.coin !== activeAsset.coin) ||
+      (usesTradeCapacity && !activeAssetData) ||
       (activeAssetData && activeAssetData.coin !== activeAsset.coin)
     ) {
       throw new OneKeyLocalError(getPerpsTargetMarketDataChangedMessage());
+    }
+    if (!usesTradeCapacity) return;
+    const owner = normalizePerpsAccountAddress(
+      jotaiDefaultStore.get(perpsActiveAccountAtom.atom()).accountAddress,
+    );
+    if (
+      !owner ||
+      normalizePerpsAccountAddress(activeAssetData?.accountAddress) !== owner ||
+      (expectedAccountAddress !== undefined &&
+        normalizePerpsAccountAddress(expectedAccountAddress) !== owner)
+    ) {
+      throw new OneKeyLocalError(getPerpsActiveAccountChangedMessage());
     }
   }
 
@@ -2790,7 +2839,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
   changeActivePerpsAccount = contextAtomMethod(
     async (
-      get,
+      _get,
       set,
       params: {
         accountId: string | null;
@@ -2799,66 +2848,16 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         deriveType: IAccountDeriveTypes;
       },
     ) => {
-      const previousAccount = await perpsActiveAccountAtom.get();
-      const previousAddress = normalizePerpsAccountAddress(
-        previousAccount?.accountAddress,
-      );
+      this.activeAccountChangeRequestId += 1;
+      const requestId = this.activeAccountChangeRequestId;
       const account =
         await backgroundApiProxy.serviceHyperliquid.changeActivePerpsAccount(
           params,
         );
-      if (!account) {
-        return account;
+      if (!account || requestId !== this.activeAccountChangeRequestId) {
+        return undefined;
       }
-      const latestPositionState = get(perpsActivePositionAtom());
-      const latestOpenOrdersState = get(perpsActiveOpenOrdersAtom());
-      const latestSpotOpenOrdersState = await spotActiveOpenOrdersAtom.get();
-      const cleanupPlan = getPerpsAccountSwitchCleanupPlan({
-        previousAccountAddress: previousAddress,
-        nextAccountAddress: account?.accountAddress,
-        cachedPositionAccountAddress: latestPositionState.accountAddress,
-        cachedOpenOrdersAccountAddress: latestOpenOrdersState.accountAddress,
-        cachedSpotOpenOrdersAccountAddress:
-          latestSpotOpenOrdersState.accountAddress,
-      });
-      // The newly selected account may already have started loading its ledger.
-      const nextAddress = normalizePerpsAccountAddress(account.accountAddress);
-      if (
-        (cleanupPlan.shouldClearActiveAccountData ||
-          cleanupPlan.shouldClearTransientData) &&
-        (!nextAddress ||
-          get(perpsLedgerUpdatesAtom()).accountAddress !== nextAddress)
-      ) {
-        set(perpsLedgerUpdatesAtom(), {
-          accountAddress: undefined,
-          updates: [],
-          isLoaded: false,
-        });
-      }
-      if (cleanupPlan.shouldClearActiveAccountData) {
-        await this.clearActiveAccountData.call(set);
-      } else {
-        if (cleanupPlan.shouldClearPositionData) {
-          set(perpsActivePositionAtom(), emptyPerpsPositions);
-        }
-        if (cleanupPlan.shouldClearOpenOrdersData) {
-          this.resetOpenOrdersByDexCache();
-          set(perpsActiveOpenOrdersAtom(), {
-            accountAddress: undefined,
-            openOrders: [],
-            openOrdersByCoin: {},
-          });
-        }
-        if (cleanupPlan.shouldClearSpotOpenOrdersData) {
-          void spotActiveOpenOrdersAtom.set({
-            accountAddress: undefined,
-            openOrders: [],
-          });
-        }
-        if (cleanupPlan.shouldClearTransientData) {
-          this.clearActiveAccountTransientData();
-        }
-      }
+      this.clearActiveAccountData.call(set, account.accountAddress);
 
       // Let the caller check account status while TWAP data loads.
       void this.loadTwapData.call(set).catch((error: unknown) => {
@@ -3343,43 +3342,57 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     }
   });
 
-  clearActiveAccountData = contextAtomMethod(async (get, set) => {
-    set(perpsActivePositionAtom(), emptyPerpsPositions);
-    set(perpsActiveOpenOrdersAtom(), {
-      accountAddress: undefined,
-      openOrders: [],
-      openOrdersByCoin: {},
-    });
-    set(perpsActiveTwapOrdersAtom(), {
-      accountAddress: undefined,
-      twapOrders: [],
-      twapOrdersByCoin: {},
-    });
-    set(perpsTwapHistoryAtom(), {
-      accountAddress: undefined,
-      history: [],
-      isLoaded: false,
-    });
-    set(perpsTwapSliceFillsAtom(), {
-      accountAddress: undefined,
-      fills: [],
-      isLoaded: false,
-      latestTime: 0,
-    });
-    this.clearActiveAccountTransientData();
-    // NOTE: perpsActiveAccountSummaryAtom and perpsActiveAccountStatusInfoAtom
-    // are intentionally NOT cleared here. The background service clears them
-    // inside changeActivePerpsAccount in address-aware order so the UI never
-    // sees the "active account is set, but summary/status are empty" frame.
-    // Same-account refreshes also keep their data instead of being wiped.
-    await perpsActiveAssetDataAtom.set(undefined);
-    // Prevent stale spot data from showing under the wrong account
-    await spotBalancesAtom.set({ balances: [], isLoaded: false });
-    void spotActiveOpenOrdersAtom.set({
-      accountAddress: undefined,
-      openOrders: [],
-    });
-  });
+  // Home can already have selected the new account in the background. Match
+  // each local cache to its owner so the first new frames survive the switch.
+  clearActiveAccountData = contextAtomMethod(
+    (get, set, keepAddress?: string | null) => {
+      const shouldClear = createPerpsAccountCleanupFilter(keepAddress);
+      if (shouldClear(get(perpsActivePositionAtom()))) {
+        set(perpsActivePositionAtom(), emptyPerpsPositions);
+      }
+      if (shouldClear(get(perpsActiveOpenOrdersAtom()))) {
+        this.canceledOrderIds.clear();
+        set(perpsActiveOpenOrdersAtom(), {
+          accountAddress: undefined,
+          openOrders: [],
+          openOrdersByCoin: {},
+        });
+      }
+      this.ensureOpenOrdersCacheAccount(
+        normalizePerpsAccountAddress(keepAddress) ?? undefined,
+      );
+      if (shouldClear(get(perpsActiveTwapOrdersAtom()))) {
+        this.canceledTwapIds.clear();
+        set(perpsActiveTwapOrdersAtom(), {
+          accountAddress: undefined,
+          twapOrders: [],
+          twapOrdersByCoin: {},
+        });
+      }
+      if (shouldClear(get(perpsTwapHistoryAtom()))) {
+        set(perpsTwapHistoryAtom(), {
+          accountAddress: undefined,
+          history: [],
+          isLoaded: false,
+        });
+      }
+      if (shouldClear(get(perpsTwapSliceFillsAtom()))) {
+        set(perpsTwapSliceFillsAtom(), {
+          accountAddress: undefined,
+          fills: [],
+          isLoaded: false,
+          latestTime: 0,
+        });
+      }
+      if (shouldClear(get(perpsLedgerUpdatesAtom()))) {
+        set(perpsLedgerUpdatesAtom(), {
+          accountAddress: undefined,
+          updates: [],
+          isLoaded: false,
+        });
+      }
+    },
+  );
 
   // reset all data
   clearAllData = contextAtomMethod(async (get, set) => {
@@ -3504,6 +3517,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               activeAsset: activeAssetValue,
               activeAssetCtx: activeAssetCtxValue,
               activeAssetData: activeAssetDataValue,
+              usesTradeCapacity:
+                formData.sizeInputMode === EPerpsSizeInputMode.SLIDER,
             });
 
             const resolvedSize = resolveTradingSize({
@@ -3578,6 +3593,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               activeAsset: activeAssetValue,
               activeAssetCtx: activeAssetCtxValue,
               activeAssetData: activeAssetDataValue,
+              expectedAccountAddress: params.expectedAccountAddress,
+              usesTradeCapacity:
+                formData.sizeInputMode === EPerpsSizeInputMode.SLIDER,
             });
 
             const openingPerp =
@@ -3695,6 +3713,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               activeAsset: activeAssetValue,
               activeAssetCtx: activeAssetCtxValue,
               activeAssetData: activeAssetDataValue,
+              expectedAccountAddress: params.expectedAccountAddress,
+              usesTradeCapacity:
+                formData.sizeInputMode === EPerpsSizeInputMode.SLIDER,
             });
 
             // Match the form's reference price for both size and TP/SL direction.
@@ -3874,6 +3895,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 activeAsset: activeAssetValue,
                 activeAssetCtx: activeAssetCtxValue,
                 activeAssetData: activeAssetDataValue,
+                expectedAccountAddress: params.expectedAccountAddress,
+                // A reduce-only scale order sizes from its position instead.
+                usesTradeCapacity:
+                  !formData.scaleReduceOnly &&
+                  formData.sizeInputMode === EPerpsSizeInputMode.SLIDER,
               });
             }
             const szDecimals = isSpot
@@ -3905,10 +3931,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             const orderSize = resolveSubmittedSize(formData, {
               openingPerp: !isSpot && !reduceOnly,
               capacityMarkPrice: activeAssetDataValue?.markPx,
+              spot: isSpot ? activeTradeInstrument : undefined,
               price: referencePrice.toFixed(),
-              markPrice: isSpot
-                ? (env.markPrice ?? referencePrice.toFixed())
-                : activeAssetCtxValue?.ctx?.markPrice,
+              markPrice: activeAssetCtxValue?.ctx?.markPrice,
               maxSize: reduceOnlyMaxSize,
               maxTradeSzs: isSpot
                 ? env.maxTradeSzs
@@ -4031,6 +4056,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 activeAsset: activeAssetValue,
                 activeAssetCtx: activeAssetCtxValue,
                 activeAssetData: activeAssetDataValue,
+                expectedAccountAddress: params.expectedAccountAddress,
+                usesTradeCapacity:
+                  formData.sizeInputMode === EPerpsSizeInputMode.SLIDER,
               });
             }
             if (
@@ -4085,6 +4113,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 )?.position
               : undefined;
             const orderSize = resolveSubmittedSize(formData, {
+              spot: isSpot ? activeTradeInstrument : undefined,
               openingPerp: !isSpot && !reduceOnly,
               maxSize:
                 params.formData?.reviewedSize !== undefined
@@ -4212,51 +4241,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         asyncFn: async () => {
           set(tradingLoadingAtom(), true);
           try {
-            // The confirmed spot limit is already in base tokens.
-            const reviewedSize =
-              formData.type === 'limit' &&
-              formData.sizeInputMode === EPerpsSizeInputMode.SLIDER
-                ? formData.reviewedSize
-                : undefined;
-            if (reviewedSize !== undefined) {
-              const active = get(activeTradeInstrumentAtom());
-              const pair = active.mode === 'spot' ? active.universe : undefined;
-              const buy = formData.side === 'long';
-              const coin = buy ? pair?.quoteName : pair?.baseName;
-              const { balances, isLoaded } = jotaiDefaultStore.get(
-                spotBalancesAtom.atom(),
-              );
-              const balance = balances.find((b) => b.coin === coin);
-              const size = new BigNumber(reviewedSize);
-              const spend = buy ? size.times(params.price) : size;
-              if (
-                !isLoaded ||
-                active.assetId !== params.assetId ||
-                !balance ||
-                !size.gt(0) ||
-                !spend.isFinite() ||
-                !spend.gt(0) ||
-                !spend.lte(new BigNumber(balance.total).minus(balance.hold))
-              ) {
-                throw new OneKeyLocalError(
-                  getPerpsTargetMarketDataChangedMessage(),
-                );
-              }
-            }
-            const resolvedSize =
-              reviewedSize ??
-              resolveTradingSize({
-                sizeInputMode: formData.sizeInputMode,
-                manualSize: formData.size,
-                sizePercent: formData.sizePercent,
-                side: formData.side,
-                price: params.price,
-                markPrice: env.markPrice,
-                maxTradeSzs: env.maxTradeSzs,
-                leverageValue: 1,
-                fallbackLeverage: 1,
-                szDecimals: env.szDecimals,
-              });
+            const resolvedSize = resolveOrderSize(formData, {
+              spot: get(activeTradeInstrumentAtom()),
+              price: params.price,
+              maxTradeSzs: env.maxTradeSzs,
+              szDecimals: env.szDecimals,
+            });
 
             return await backgroundApiProxy.serviceHyperliquidExchange.placeSpotOrder(
               {
@@ -4265,7 +4255,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 expectedSigner: params.expectedSigner,
                 isBuy: formData.side === 'long',
                 sz: resolvedSize,
-                ...(reviewedSize !== undefined && { fromSpotSlider: true }),
+                ...(formData.type === 'limit' &&
+                  formData.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
+                  formData.reviewedSize !== undefined && {
+                    fromSpotSlider: true,
+                  }),
                 limitPx: params.price,
                 orderType: formData.type,
                 slippage: params.slippage,
@@ -4345,6 +4339,16 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           if (tradingMode === 'spot' && formData.orderMode === 'trigger') {
             throw new OneKeyLocalError(
               'This order type is not supported in spot mode',
+            );
+          }
+          if (
+            !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(
+              instrument,
+              get(activeTradeInstrumentAtom()),
+            )
+          ) {
+            throw new OneKeyLocalError(
+              getPerpsTargetMarketDataChangedMessage(),
             );
           }
           return instrument;

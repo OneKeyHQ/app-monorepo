@@ -20,6 +20,11 @@
 // All mock objects are created INSIDE jest.mock factories (which jest hoists)
 // and exposed via globalThis so test code can reference them.
 
+const mockOpenFeatured = jest.fn();
+jest.mock('../../views/AppUpdate/dialogs/showFeaturedChangelogDialog', () => ({
+  showFeaturedChangelogDialog: () => mockOpenFeatured(),
+}));
+
 jest.mock('../../background/instance/backgroundApiProxy', () => {
   const svc = {
     claimUiInstall: jest.fn(async () => 'ui'),
@@ -82,6 +87,7 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
     fetchChangeLog: jest.fn(),
     reset: jest.fn(),
     resetToInComplete: jest.fn(),
+    resetToManualInstall: jest.fn(),
     shouldResumeStalledDownload: jest.fn(),
     updateLastDialogShownAt: jest.fn(),
     pruneStaleArtifacts: jest.fn().mockResolvedValue(undefined),
@@ -536,6 +542,7 @@ function resetAllMocks() {
 
   // OK-58962: these are module-level and leak across tests if not reset —
   // a stale `true` here would silently defer every later first-launch test.
+  mockPlatformEnv.isExtension = false;
   mockPlatformEnv.isExtensionUiStandaloneWindow = false;
   mockPlatformEnv.isExtensionUiSidePanel = false;
   sidePanelUiState.hasReceivedPushedModal = false;
@@ -584,6 +591,7 @@ function resetAllMocks() {
   svc.refreshUpdateStatus.mockResolvedValue(undefined);
   svc.reset.mockResolvedValue(undefined);
   svc.resetToInComplete.mockResolvedValue(undefined);
+  svc.resetToManualInstall.mockResolvedValue(undefined);
   svc.fetchChangeLog.mockResolvedValue(undefined);
   svc.updateLastDialogShownAt.mockResolvedValue(undefined);
   mockWhenAppUnlocked.mockResolvedValue(undefined);
@@ -625,7 +633,19 @@ describe('Utility functions', () => {
   });
 
   describe('isShowAppUpdateUIWhenUpdating', () => {
-    test('seamless strategy always returns false', () => {
+    test.each([EUpdateStrategy.silent, EUpdateStrategy.seamless])(
+      'manual install is actionable after automatic delivery (%s)',
+      (updateStrategy) => {
+        expect(
+          isShowAppUpdateUIWhenUpdating({
+            updateStrategy,
+            updateStatus: EAppUpdateStatus.manualInstall,
+          }),
+        ).toBe(true);
+      },
+    );
+
+    test('seamless ready stays hidden', () => {
       expect(
         isShowAppUpdateUIWhenUpdating({
           updateStrategy: EUpdateStrategy.seamless,
@@ -645,7 +665,7 @@ describe('Utility functions', () => {
       }
     });
 
-    test('silent strategy only surfaces at ready so background retries and self-healing stay imperceptible', () => {
+    test('silent retries stay hidden until a package is ready', () => {
       expect(
         isShowAppUpdateUIWhenUpdating({
           updateStrategy: EUpdateStrategy.silent,
@@ -663,7 +683,6 @@ describe('Utility functions', () => {
         EAppUpdateStatus.verifyPackage,
         EAppUpdateStatus.verifyPackageFailed,
         EAppUpdateStatus.updateIncomplete,
-        EAppUpdateStatus.manualInstall,
         EAppUpdateStatus.failed,
       ]) {
         expect(
@@ -2354,6 +2373,110 @@ describe('useDownloadPackage', () => {
       expect(mockToastError).not.toHaveBeenCalled();
     });
 
+    test('Linux ManualRequired handoff enters ManualInstall without calling onSuccess or restoring installSource', async () => {
+      const onSuccess = jest.fn();
+      const onFail = jest.fn();
+      mockPlatformEnv.isDesktop = true;
+      const readySnapshot = {
+        status: EAppUpdateStatus.ready,
+        latestVersion: '2.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+        downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0-amd64.deb',
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+          downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0-amd64.deb',
+        },
+      };
+      svc.getUpdateInfo.mockResolvedValue(readySnapshot);
+      appUpd.installPackage.mockResolvedValueOnce('ManualRequired');
+
+      const { result } = renderHook(() => useDownloadPackage());
+
+      await act(async () => {
+        await result.current.installPackage(onSuccess, onFail, {
+          userInitiated: true,
+          installSource: 'capsule',
+        });
+      });
+
+      expect(svc.recordInstallSource).toHaveBeenCalledWith(
+        'capsule',
+        '2.0.0',
+        'https://cdn.onekey.so/OneKey-2.0.0-amd64.deb',
+      );
+      expect(svc.resetToManualInstall).toHaveBeenCalledWith(readySnapshot);
+      expect(svc.restoreInstallSource).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(onFail).not.toHaveBeenCalled();
+      expect(mockToastError).not.toHaveBeenCalled();
+    });
+
+    test('CancelAppUpdateTransfer immediately wakes in-flight download backoff without late failure write-back', async () => {
+      const notifyInfo = {
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '12',
+        updateAt: 0,
+        updateStrategy: EUpdateStrategy.silent,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/12.zip',
+          sha256: 'a'.repeat(64),
+          signature: 'sig',
+          fileSize: 100,
+        },
+      };
+      setAtom(notifyInfo);
+      svc.downloadPackage.mockImplementationOnce(
+        async (_target: unknown, attemptId?: string) => {
+          setAtom({
+            ...notifyInfo,
+            status: EAppUpdateStatus.downloadPackage,
+            currentUpdateAttemptId: attemptId ?? 'attempt-1',
+          });
+          return true;
+        },
+      );
+      bundleUpd.downloadBundle.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.networkError,
+          step: 'download',
+        }),
+      );
+      svc.cancelInFlightUpdate.mockResolvedValueOnce(false);
+
+      const { result } = renderHook(() => useDownloadPackage());
+      let settled = false;
+      const pending = result.current
+        .downloadPackage({ automatic: true, intent: updateIntent(notifyInfo) })
+        .then(() => {
+          settled = true;
+        });
+
+      // Allow attempt 1 to fail and enter waitBeforeRetry backoff without advancing 60s timers.
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        setAtom({
+          status: EAppUpdateStatus.done,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        appEventBus.emitToSelf({
+          type: EAppEventBusNames.CancelAppUpdateTransfer,
+          payload: undefined,
+        });
+        await pending;
+      });
+
+      expect(settled).toBe(true);
+      expect(bundleUpd.downloadBundle).toHaveBeenCalledTimes(1);
+      expect(svc.downloadPackageFailed).not.toHaveBeenCalled();
+      expect(mockAtomHolder.value.status).toBe(EAppUpdateStatus.done);
+    });
+
     test('unverified package reconciliation does not claim install recovery', async () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
@@ -3872,6 +3995,30 @@ describe('useAppUpdateInfo useEffect', () => {
       expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
     });
 
+    test('first launch shows WhatsNew before committing when featured cards disappear', async () => {
+      await clearWhatsNewShown();
+      setAtom({
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        featuredChangelog: { features: [{ title: 'Updates' }] },
+      });
+      mockOpenFeatured.mockReturnValueOnce(undefined);
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(mockOpenFeatured).toHaveBeenCalledTimes(1);
+      expect(nav.pushModal).toHaveBeenCalledWith('AppUpdateModal', {
+        params: { bundle: false },
+        screen: 'WhatsNew',
+      });
+      expect(nav.pushModal.mock.invocationCallOrder[0]).toBeLessThan(
+        svc.recordCompletion.mock.invocationCallOrder[0],
+      );
+    });
+
     test('first manual launch waits for current-version featured refresh before showing WhatsNew', async () => {
       await clearWhatsNewShown();
       // isFirstLaunchAfterUpdated returns true when status !== done
@@ -4608,124 +4755,133 @@ describe('useAppUpdateInfo useEffect', () => {
       },
     );
 
-    test('mid-session periodic sync promptForce event opens mandatory force update preview', async () => {
-      mockPlatformEnv.isDesktop = true;
-      setAtom({
-        status: EAppUpdateStatus.done,
-        latestVersion: '1.0.0',
-        updateStrategy: EUpdateStrategy.manual,
-      });
-      svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
-
-      const hooks = requireFreshHooks();
-      const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
-      await act(async () => {
-        await jest.runAllTimersAsync();
-      });
-      nav.pushFullModal.mockClear();
-
-      setAtom({
-        status: EAppUpdateStatus.notify,
-        latestVersion: '3.0.0',
-        updateStrategy: EUpdateStrategy.force,
-        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
-      });
-      await act(async () => {
-        appEventBus.emitToSelf({
-          type: EAppEventBusNames.StartAutoDownloadUpdate,
-          payload: {
-            decision: 'appShellUpdate',
-            intent: updateIntent(mockAtomHolder.value),
-            promptForce: true,
-          },
+    test.each(['desktop', 'extension', 'sidePanel'])(
+      'mid-session periodic sync promptForce event opens mandatory force update preview on %s',
+      async (surface) => {
+        mockPlatformEnv.isDesktop = surface === 'desktop';
+        mockPlatformEnv.isExtension = surface !== 'desktop';
+        mockPlatformEnv.isExtensionUiSidePanel = surface === 'sidePanel';
+        setAtom({
+          status: EAppUpdateStatus.done,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
         });
-        await jest.runAllTimersAsync();
-      });
+        svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
 
-      expect(nav.pushFullModal).toHaveBeenCalledWith(
-        'AppUpdateModal',
-        expect.objectContaining({
-          screen: 'UpdatePreview',
-          params: expect.objectContaining({
-            latestVersion: '3.0.0',
-            isForceUpdate: true,
-          }),
-        }),
-      );
-      hook.unmount();
-    });
+        const hooks = requireFreshHooks();
+        const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        nav.pushFullModal.mockClear();
 
-    test('rejects stale promptForce when status already left notify or intent changed before scheduled navigation', async () => {
-      mockPlatformEnv.isDesktop = true;
-      setAtom({
-        status: EAppUpdateStatus.done,
-        latestVersion: '1.0.0',
-        updateStrategy: EUpdateStrategy.manual,
-      });
-      svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+        setAtom({
+          status: EAppUpdateStatus.notify,
+          latestVersion: '3.0.0',
+          updateStrategy: EUpdateStrategy.force,
+          downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+        });
+        await act(async () => {
+          appEventBus.emitToSelf({
+            type: EAppEventBusNames.StartAutoDownloadUpdate,
+            payload: {
+              decision: 'appShellUpdate',
+              intent: updateIntent(mockAtomHolder.value),
+              promptForce: true,
+            },
+          });
+          await jest.runAllTimersAsync();
+        });
 
-      const hooks = requireFreshHooks();
-      const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
-      await act(async () => {
-        await jest.runAllTimersAsync();
-      });
-      nav.pushFullModal.mockClear();
-
-      // Case 1: status is already downloadPackage when promptForce arrives
-      const activeDownload = {
-        status: EAppUpdateStatus.downloadPackage,
-        latestVersion: '3.0.0',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.force,
-        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
-      };
-      setAtom(activeDownload);
-      await act(async () => {
-        appEventBus.emitToSelf({
-          type: EAppEventBusNames.StartAutoDownloadUpdate,
-          payload: {
-            decision: 'appShellUpdate',
-            intent: updateIntent({
-              ...activeDownload,
-              status: EAppUpdateStatus.notify,
+        expect(nav.pushFullModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({
+            screen: 'UpdatePreview',
+            params: expect.objectContaining({
+              latestVersion: '3.0.0',
+              isForceUpdate: true,
             }),
-            promptForce: true,
-          },
-        });
-        await jest.runAllTimersAsync();
-      });
-      expect(nav.pushFullModal).not.toHaveBeenCalled();
+          }),
+        );
+        hook.unmount();
+      },
+    );
 
-      // Case 2: status was notify at dispatch, but moved to downloadPackage before scheduled UI callback runs
-      const notifySnap = {
-        status: EAppUpdateStatus.notify,
-        latestVersion: '3.0.0',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.force,
-        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
-      };
-      setAtom(notifySnap);
-      svc.getUpdateInfo
-        .mockResolvedValueOnce(notifySnap)
-        .mockResolvedValueOnce({
-          ...notifySnap,
+    test.each(['desktop', 'extension'])(
+      'rejects stale promptForce when status already left notify or intent changed before scheduled navigation on %s',
+      async (surface) => {
+        mockPlatformEnv.isDesktop = surface === 'desktop';
+        mockPlatformEnv.isExtension = surface === 'extension';
+        setAtom({
+          status: EAppUpdateStatus.done,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+
+        const hooks = requireFreshHooks();
+        const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        nav.pushFullModal.mockClear();
+
+        // Case 1: status is already downloadPackage when promptForce arrives
+        const activeDownload = {
           status: EAppUpdateStatus.downloadPackage,
-          currentUpdateAttemptId: 'started-meanwhile',
+          latestVersion: '3.0.0',
+          updateAt: 0,
+          updateStrategy: EUpdateStrategy.force,
+          downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+        };
+        setAtom(activeDownload);
+        await act(async () => {
+          appEventBus.emitToSelf({
+            type: EAppEventBusNames.StartAutoDownloadUpdate,
+            payload: {
+              decision: 'appShellUpdate',
+              intent: updateIntent({
+                ...activeDownload,
+                status: EAppUpdateStatus.notify,
+              }),
+              promptForce: true,
+            },
+          });
+          await jest.runAllTimersAsync();
         });
-      await act(async () => {
-        appEventBus.emitToSelf({
-          type: EAppEventBusNames.StartAutoDownloadUpdate,
-          payload: {
-            decision: 'appShellUpdate',
-            intent: updateIntent(notifySnap),
-            promptForce: true,
-          },
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+
+        // Case 2: status was notify at dispatch, but moved to downloadPackage before scheduled UI callback runs
+        const notifySnap = {
+          status: EAppUpdateStatus.notify,
+          latestVersion: '3.0.0',
+          updateAt: 0,
+          updateStrategy: EUpdateStrategy.force,
+          downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+        };
+        setAtom(notifySnap);
+        svc.getUpdateInfo
+          .mockResolvedValueOnce(notifySnap)
+          .mockResolvedValueOnce({
+            ...notifySnap,
+            status: EAppUpdateStatus.downloadPackage,
+            currentUpdateAttemptId: 'started-meanwhile',
+          });
+        await act(async () => {
+          appEventBus.emitToSelf({
+            type: EAppEventBusNames.StartAutoDownloadUpdate,
+            payload: {
+              decision: 'appShellUpdate',
+              intent: updateIntent(notifySnap),
+              promptForce: true,
+            },
+          });
+          await jest.runAllTimersAsync();
         });
-        await jest.runAllTimersAsync();
-      });
-      expect(nav.pushFullModal).not.toHaveBeenCalled();
-      hook.unmount();
-    });
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+        hook.unmount();
+      },
+    );
 
     test('web-only useAppUpdateInfo toUpdatePreviewPage activates waiting Service Worker and reloads', async () => {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -4814,11 +4970,15 @@ describe('useAppUpdateInfo useEffect', () => {
           latestVersion: '1.0.0',
           updateStrategy: EUpdateStrategy.manual,
         });
-        svc.fetchAppUpdateInfo.mockResolvedValue({
+        const release = {
           storeUrl,
           latestVersion: '2.0.0',
           updateStrategy: EUpdateStrategy.force,
           status: EAppUpdateStatus.notify,
+        };
+        svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+          setAtom(release);
+          return release;
         });
 
         const hooks = requireFreshHooks();
@@ -4833,7 +4993,214 @@ describe('useAppUpdateInfo useEffect', () => {
           jest.runAllTimers();
         });
 
-        expect(svc.fetchAppUpdateInfo).toHaveBeenCalled();
+        expect(nav.pushFullModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({
+            screen: 'UpdatePreview',
+            params: expect.objectContaining({
+              latestVersion: '2.0.0',
+              isForceUpdate: true,
+            }),
+          }),
+        );
+      },
+    );
+
+    const cachedForce = {
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.force,
+      sha256: 'a'.repeat(64),
+    };
+
+    test.each([
+      ['same release', {}, '2.0.0'],
+      ['new version', { latestVersion: '3.0.0' }, '3.0.0'],
+      ['new digest', { sha256: 'b'.repeat(64) }, '2.0.0'],
+      ['new store', { storeUrl: 'https://apps.apple.com/app/id123' }, '2.0.0'],
+      ['withdrawn', { status: EAppUpdateStatus.done }, undefined],
+      ['relaxed', { updateStrategy: EUpdateStrategy.manual }, undefined],
+    ] as const)(
+      'only the current force prompt opens when startup refresh wins navigation (%s)',
+      async (_change, patch, expected) => {
+        mockPlatformEnv.isDesktop = true;
+        setAtom(cachedForce);
+        const fresh = { ...cachedForce, ...patch };
+        svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+          setAtom(fresh);
+          return fresh;
+        });
+
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+
+        expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(expected ? 1 : 0);
+        if (expected) {
+          expect(nav.pushFullModal).toHaveBeenCalledWith(
+            'AppUpdateModal',
+            expect.objectContaining({
+              screen: 'UpdatePreview',
+              params: expect.objectContaining({
+                latestVersion: expected,
+                isForceUpdate: true,
+              }),
+            }),
+          );
+        }
+        expect(mockDialogShow).not.toHaveBeenCalled();
+      },
+    );
+
+    test('a ready force prompt can be replaced during startup background sync', async () => {
+      mockPlatformEnv.isNative = true;
+      setAtom({ ...cachedForce, status: EAppUpdateStatus.ready });
+      const fresh = { ...cachedForce, latestVersion: '3.0.0' };
+      svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+        setAtom(fresh);
+        return fresh;
+      });
+
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+      expect(nav.pushFullModal).toHaveBeenCalledWith(
+        'AppUpdateModal',
+        expect.objectContaining({
+          params: expect.objectContaining({
+            latestVersion: '3.0.0',
+            isForceUpdate: true,
+          }),
+        }),
+      );
+    });
+
+    test('an already visible force page follows the new release without a second push', async () => {
+      setAtom(cachedForce);
+      let refresh!: () => void;
+      svc.fetchAppUpdateInfo.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            refresh = () => {
+              const fresh = { ...cachedForce, latestVersion: '3.0.0' };
+              setAtom(fresh);
+              resolve(fresh);
+            };
+          }),
+      );
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        refresh();
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([true, false])(
+      'force preview skips its fallback only if the featured dialog opens (%s)',
+      async (opened) => {
+        setAtom({
+          ...cachedForce,
+          featuredChangelog: { features: [{ title: 'Updates' }] },
+        });
+        svc.fetchAppUpdateInfo.mockResolvedValueOnce(mockAtomHolder.value);
+        mockOpenFeatured.mockReturnValueOnce(opened ? {} : undefined);
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        expect(mockOpenFeatured).toHaveBeenCalledTimes(1);
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(opened ? 0 : 1);
+      },
+    );
+
+    test.each(['UpdatePreview', 'WhatsNew'] as const)(
+      'manual %s falls back when featured cards disappear during lazy loading',
+      async (screen) => {
+        setAtom({
+          ...cachedForce,
+          featuredChangelog: { features: [{ title: 'Updates' }] },
+        });
+        mockOpenFeatured.mockReturnValueOnce(undefined);
+        const hooks = requireFreshHooks();
+        const { result } = renderHook(() => hooks.useAppUpdateInfo());
+        await act(async () => {
+          if (screen === 'UpdatePreview') result.current.toUpdatePreviewPage();
+          else result.current.onViewReleaseInfo();
+          await jest.runAllTimersAsync();
+        });
+        expect(mockOpenFeatured).toHaveBeenCalledTimes(1);
+        expect(nav.pushModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({ screen }),
+        );
+      },
+    );
+
+    test.each(['withdrawn', 'relaxed', 'replaced', 'progress'] as const)(
+      'revalidates the cold-start force prompt after the release is %s',
+      async (change) => {
+        mockPlatformEnv.isNative = true;
+        const release = {
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.notify,
+          updateStrategy: EUpdateStrategy.force,
+          sha256: 'a'.repeat(64),
+        };
+        svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+          setAtom(release);
+          return release;
+        });
+        const original = svc.runUpdateStep;
+        let intercepted = false;
+        svc.runUpdateStep = async (
+          message: Parameters<ReturnType<typeof createCommandHost>>[0],
+        ) => {
+          const reply = await original(message);
+          if (reply.method === 'onShowForced') {
+            intercepted = true;
+            if (change === 'withdrawn')
+              setAtom({ ...release, status: EAppUpdateStatus.done });
+            if (change === 'relaxed')
+              setAtom({ ...release, updateStrategy: EUpdateStrategy.manual });
+            if (change === 'replaced')
+              setAtom({ ...release, sha256: 'b'.repeat(64) });
+            if (change === 'progress')
+              setAtom({
+                ...release,
+                status: EAppUpdateStatus.downloadPackage,
+                currentUpdateAttemptId: 'new-attempt',
+              });
+          }
+          return reply;
+        };
+        try {
+          const hooks = requireFreshHooks();
+          renderHook(() => hooks.useAppUpdateInfo(false, true));
+          await act(async () => {
+            await jest.runAllTimersAsync();
+          });
+          expect(intercepted).toBe(true);
+          expect(nav.pushFullModal).toHaveBeenCalledTimes(
+            change === 'progress' ? 1 : 0,
+          );
+        } finally {
+          svc.runUpdateStep = original;
+        }
       },
     );
 
@@ -5527,7 +5894,7 @@ describe('onUpdateAction', () => {
     const hooks = requireFreshHooks();
     const { result } = renderHook(() => hooks.useAppUpdateInfo(false, false));
     act(() => {
-      result.current.onUpdateActionWithInfo({
+      void result.current.onUpdateActionWithInfo({
         ...mockAtomHolder.value,
         status: EAppUpdateStatus.notify,
         latestVersion: '3.0.0',
@@ -5553,6 +5920,28 @@ describe('onUpdateAction', () => {
     );
   });
 
+  test('a delayed menu preview rechecks eligibility immediately before navigation', async () => {
+    setAtom({
+      status: EAppUpdateStatus.notify,
+      latestVersion: '3.0.0',
+      updateStrategy: EUpdateStrategy.force,
+    });
+    const hooks = requireFreshHooks();
+    const { result } = renderHook(() => hooks.useAppUpdateInfo(false, false));
+    const canOpen = jest.fn(async () => false);
+    await act(async () => {
+      const pending = result.current.onUpdateActionWithInfo(
+        mockAtomHolder.value,
+        canOpen,
+      );
+      await jest.runAllTimersAsync();
+      await pending;
+    });
+    expect(canOpen).toHaveBeenCalledWith(mockAtomHolder.value);
+    expect(nav.pushFullModal).not.toHaveBeenCalled();
+    expect(nav.pushModal).not.toHaveBeenCalled();
+  });
+
   test('a newly checked force snapshot opens the full update preview', async () => {
     setAtom({
       status: EAppUpdateStatus.done,
@@ -5562,7 +5951,7 @@ describe('onUpdateAction', () => {
     const hooks = requireFreshHooks();
     const { result } = renderHook(() => hooks.useAppUpdateInfo(false, false));
     act(() => {
-      result.current.onUpdateActionWithInfo({
+      void result.current.onUpdateActionWithInfo({
         ...mockAtomHolder.value,
         status: EAppUpdateStatus.notify,
         latestVersion: '3.0.0',
@@ -9116,7 +9505,10 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     svc.getUpdateInfo.mockResolvedValue(pausedInfo);
     svc.shouldResumeStalledDownload.mockResolvedValue(null);
     svc.fetchAppUpdateInfo.mockClear();
-    svc.fetchAppUpdateInfo.mockResolvedValue(newerForceInfo);
+    svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+      svc.getUpdateInfo.mockResolvedValue(newerForceInfo);
+      return newerForceInfo;
+    });
     nav.pushFullModal.mockClear();
 
     const { unmount } = renderHook(() => useAppUpdateForegroundEffects(true));
