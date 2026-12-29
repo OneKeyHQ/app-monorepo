@@ -16,7 +16,6 @@ export function MarketMobileTabs({
   getLabel,
   testIDPrefix,
   height,
-  nativeOverlay = false,
 }: {
   tabNames: string[];
   indexDecimal?: IMobileTradingTabProgress['indexDecimal'];
@@ -25,29 +24,26 @@ export function MarketMobileTabs({
   getLabel?: (name: string) => string;
   testIDPrefix: string;
   height: number;
-  nativeOverlay?: boolean;
 }) {
   return (
     <YStack {...MOBILE_TRADING_TAB_BAR_PROPS} height={height} flexShrink={0}>
-      {nativeOverlay ? null : (
-        <MobileTradingTabBar
-          selectedItemId={selectedTab}
-          progress={indexDecimal ? { tabs: tabNames, indexDecimal } : undefined}
-          inset={MARKET_TAB_INSET}
-        >
-          {tabNames.map((name, index) => (
-            <MobileTradingTabBarItem
-              key={name}
-              id={name}
-              testID={`${testIDPrefix}-${index}`}
-              label={getLabel?.(name) ?? name}
-              height={height - 1}
-              isFocused={name === selectedTab}
-              onPress={() => onTabPress(name)}
-            />
-          ))}
-        </MobileTradingTabBar>
-      )}
+      <MobileTradingTabBar
+        selectedItemId={selectedTab}
+        progress={indexDecimal ? { tabs: tabNames, indexDecimal } : undefined}
+        inset={MARKET_TAB_INSET}
+      >
+        {tabNames.map((name, index) => (
+          <MobileTradingTabBarItem
+            key={name}
+            id={name}
+            testID={`${testIDPrefix}-${index}`}
+            label={getLabel?.(name) ?? name}
+            height={height - 1}
+            isFocused={name === selectedTab}
+            onPress={() => onTabPress(name)}
+          />
+        ))}
+      </MobileTradingTabBar>
     </YStack>
   );
 }

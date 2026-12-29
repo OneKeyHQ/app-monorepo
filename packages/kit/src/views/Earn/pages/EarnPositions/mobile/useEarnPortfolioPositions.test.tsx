@@ -133,7 +133,11 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
-import { useEarnHomePortfolio } from '../../../hooks/useEarnHomePortfolio';
+import {
+  useEarnHoldingInvestments,
+  useEarnHomePortfolio,
+} from '../../../hooks/useEarnHomePortfolio';
+import { useEarnServerOrderRefresh } from '../../../hooks/useEarnServerOrderRefresh';
 
 import { position as makePosition, token } from './earnPositionModel.fixtures';
 import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
@@ -958,7 +962,7 @@ describe('useEarnPortfolioPositions read order', () => {
     expect(reads).toHaveLength(8);
     view.rerender(false);
     await act(async () => {
-      reads.forEach((read) => read.resolve(response('stale')));
+      reads.forEach((read, i) => read.resolve(response(String(i))));
       void oldRefresh();
       await flush();
     });
@@ -967,9 +971,95 @@ describe('useEarnPortfolioPositions read order', () => {
     expect(amountsOf(view.result.current.response)).toEqual([]);
     view.rerender(true);
     await act(flush);
-    expect(reads).toHaveLength(16);
+    expect(reads).toHaveLength(9);
+    expect(amountsOf(view.result.current.response).toSorted()).toEqual([
+      '0',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+    ]);
     view.unmount();
   });
+
+  it.each([
+    'failed',
+    'partial',
+    'settled',
+    'expired',
+    'currency',
+    'manual',
+    'account',
+  ] as const)(
+    'reads again on return after shared scope invalidation (%s)',
+    async (reason) => {
+      const view = renderHook(
+        ({ active, currency }: { active: boolean; currency: string }) =>
+          useEarnPortfolioPositions({
+            isActive: active,
+            sharedCurrency: currency,
+          }),
+        { initialProps: { active: true, currency: 'usd' } },
+      );
+      await act(flush);
+      view.rerender({ active: false, currency: 'usd' });
+      await act(async () => {
+        if (reason === 'failed') reads[0].reject(new Error('offline'));
+        else if (reason === 'partial')
+          reads[0].resolve({
+            ...response('old'),
+            errors: [{ symbol: 'USDC', vault: '0xA', errorCode: 'failed' }],
+          });
+        else reads[0].resolve(response('old'));
+        await flush();
+      });
+      if (reason === 'manual') {
+        appEventBus.emit(EAppEventBusNames.AccountDataUpdate, {
+          isManualRefresh: true,
+          refreshSource: 'home-header',
+        });
+      }
+      if (reason === 'account') {
+        appEventBus.emit(EAppEventBusNames.AccountUpdate, {
+          isAccountDataChanged: true,
+        });
+      }
+      if (reason === 'settled') {
+        appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+          accountId: 'acc-1',
+          indexedAccountId: 'idx-1',
+          provider: 'morpho',
+          networkId: 'evm--1',
+          orderId: 'settled-order',
+          status: 'success',
+        });
+      }
+      const clock =
+        reason === 'expired'
+          ? jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 21_000)
+          : undefined;
+      try {
+        view.rerender({
+          active: true,
+          currency: reason === 'currency' ? 'eur' : 'usd',
+        });
+        await act(flush);
+        expect(reads).toHaveLength(2);
+        expect(amountsOf(view.result.current.response)).toEqual([]);
+        await act(async () => {
+          reads[1].resolve(response('new'));
+          await flush();
+        });
+        expect(amountsOf(view.result.current.response)).toEqual(['new']);
+      } finally {
+        clock?.mockRestore();
+        view.unmount();
+      }
+    },
+  );
 
   it('keeps a shared partial seed pending without reloading the completed source', async () => {
     const assets = ['morpho', 'pendle'].map((provider) => ({
@@ -1300,7 +1390,6 @@ describe('useEarnPortfolioPositions read order', () => {
 
   it.each([
     { surface: 'native', native: true, desktop: false, wide: false },
-    { surface: 'narrow Electron', native: false, desktop: true, wide: false },
     {
       surface: 'narrow web or extension',
       native: false,
@@ -1378,6 +1467,258 @@ describe('useEarnPortfolioPositions read order', () => {
       expect(result.current.principalRead).toBe('failed');
     },
   );
+
+  const balance = (amount: string) => ({
+    positions: {
+      'evm--1': [
+        makePosition({
+          networkId: 'evm--1',
+          chain: 'evm',
+          protocol: 'morpho',
+          protocolName: 'Morpho',
+          category: 'yield',
+          groupId: 'live',
+          name: 'USDC',
+          earn: { symbol: 'USDC', vault: '0xA' },
+          assets: [token({ symbol: 'USDC', amount, price: 1 })],
+        }),
+      ],
+    },
+    protocolSummaries: [],
+    errors: [],
+  });
+
+  it('keeps one Electron reader across resizes and still refreshes on demand and on settlement', async () => {
+    platformEnv.isDesktop = true;
+    const view = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+    const finish = async (index: number, amount: string) => {
+      await act(async () => {
+        reads[index].resolve(balance(amount));
+        await flush();
+      });
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe(amount);
+    };
+    await act(flush);
+    await finish(0, '10');
+    const discoveries = accountReads.length;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 21_000);
+    try {
+      for (const wide of [false, true, false]) {
+        mockWide = wide;
+        view.rerender({});
+        await act(flush);
+        expect(view.result.current.hasSettledRead).toBe(true);
+        expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+        expect(mockLegacyPortfolio).toHaveBeenLastCalledWith({
+          isActive: false,
+          syncOverview: false,
+        });
+        expect(accountReads).toHaveLength(discoveries);
+        expect(reads).toHaveLength(1);
+      }
+      await act(async () => {
+        void view.result.current.refresh();
+        await flush();
+      });
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+      await finish(1, '25');
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+          accountId: 'acc-1',
+          indexedAccountId: 'idx-1',
+          provider: 'morpho',
+          networkId: 'evm--1',
+          orderId: 'resize-order',
+          status: 'success',
+        });
+        await flush();
+      });
+      mockWide = true;
+      view.rerender({});
+      await finish(2, '32');
+      expect(reads).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
+      view.unmount();
+    }
+  });
+
+  it('projects the Electron holdings page from Home without a second account refresh', async () => {
+    platformEnv.isDesktop = true;
+    mockWide = false;
+    const home = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(balance('10'));
+      await flush();
+    });
+    mockInitialCache = mockLatestCache;
+    const holdings = renderHook(() => useEarnHoldingInvestments(true, false));
+    expect(holdings.result.current[0].totalFiatValue).toBe('10');
+    await act(async () => {
+      appEventBus.emit(EAppEventBusNames.AccountDataUpdate, {
+        isManualRefresh: true,
+        refreshSource: 'home-header',
+      });
+      await flush();
+    });
+    expect(reads).toHaveLength(2);
+    await act(async () => {
+      reads[1].resolve(balance('15'));
+      await flush();
+    });
+    expect(home.result.current.earnTotalFiatValue.toFixed()).toBe('15');
+    holdings.unmount();
+    home.unmount();
+  });
+
+  it.each(['success', 'failure', 'refresh', 'newer order'])(
+    'waits for the new Electron account when an order replaces an initial read (%s)',
+    async (outcome) => {
+      platformEnv.isDesktop = true;
+      const home = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(balance('10'));
+        await flush();
+      });
+      mockAccountId = 'acc-2';
+      mockIndexedAccountId = 'idx-2';
+      home.rerender(undefined);
+      await act(flush);
+      expect(home.result.current.hasSettledRead).toBe(false);
+      const settle = async (orderId: string) =>
+        act(async () => {
+          appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+            accountId: 'acc-2',
+            indexedAccountId: 'idx-2',
+            provider: 'morpho',
+            networkId: 'evm--1',
+            orderId,
+            status: 'success',
+          });
+          await flush();
+        });
+      await settle('first');
+      expect(reads).toHaveLength(3);
+      if (outcome === 'newer order') await settle('second');
+      await act(async () => {
+        reads[1].resolve(balance('12'));
+        await flush();
+      });
+      expect(home.result.current.hasSettledRead).toBe(false);
+      const superseded = outcome === 'refresh' || outcome === 'newer order';
+      if (superseded) {
+        await act(async () => {
+          if (outcome === 'refresh') void home.result.current.refresh();
+          await flush();
+          reads[3].resolve(balance('31'));
+          await flush();
+        });
+        expect(home.result.current.hasSettledRead).toBe(true);
+      }
+      await act(async () => {
+        if (outcome === 'failure') reads[2].reject(new Error('offline'));
+        else reads[2].resolve(balance('25'));
+        await flush();
+      });
+      expect(home.result.current.hasSettledRead).toBe(true);
+      if (outcome === 'failure') {
+        expect(home.result.current.principalRead).toBe('failed');
+      } else {
+        expect(home.result.current.earnTotalFiatValue.toFixed()).toBe(
+          superseded ? '31' : '25',
+        );
+      }
+      home.unmount();
+    },
+  );
+
+  it('shares one settlement across mounted Home and Portfolio without reusing a prior order', async () => {
+    platformEnv.isDesktop = true;
+    mockWide = false;
+    const home = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(balance('10'));
+      await flush();
+    });
+    mockInitialCache = mockLatestCache;
+    const list = renderHook(() => {
+      const portfolio = useEarnPortfolioPositions({
+        isActive: true,
+        sharedCurrency: 'usd',
+      });
+      useEarnServerOrderRefresh({
+        accountId: 'acc-1',
+        onRefresh: (order) => {
+          void portfolio.refresh(order);
+        },
+      });
+      return portfolio;
+    });
+    await act(flush);
+    expect(reads).toHaveLength(1);
+    const settle = async (orderId: string) => {
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+          accountId: 'acc-1',
+          indexedAccountId: 'idx-1',
+          provider: 'morpho',
+          networkId: 'evm--1',
+          orderId,
+          status: 'success',
+        });
+        await flush();
+      });
+    };
+    await settle('first');
+    expect(reads).toHaveLength(2);
+    await settle('second');
+    expect(reads).toHaveLength(3);
+    await act(async () => {
+      reads[2].resolve(balance('32'));
+      await flush();
+      reads[1].resolve(balance('17'));
+      await flush();
+    });
+    expect(home.result.current.earnTotalFiatValue.toFixed()).toBe('32');
+    expect(amountsOf(list.result.current.response)).toEqual(['32']);
+    list.unmount();
+    home.unmount();
+  });
+
+  it('waits for the wide web home to revalidate cached principal after narrowing', async () => {
+    platformEnv.isDesktop = false;
+    const view = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(balance('10'));
+      await flush();
+    });
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+    mockWide = false;
+    view.rerender({});
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 21_000);
+    try {
+      mockWide = true;
+      view.rerender({});
+      await act(flush);
+      expect(reads).toHaveLength(2);
+      // The cache stays visible for normal reveals. It cannot settle a resize.
+      expect(view.result.current.isLoading).toBe(false);
+      expect(view.result.current.hasSettledRead).toBe(false);
+      await act(async () => {
+        reads[1].resolve(balance('25'));
+        await flush();
+      });
+      expect(view.result.current.hasSettledRead).toBe(true);
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('25');
+    } finally {
+      clock.mockRestore();
+      view.unmount();
+    }
+  });
 
   it('does not let an older failed scope overwrite a later successful refresh', async () => {
     const { result } = renderHook(() =>

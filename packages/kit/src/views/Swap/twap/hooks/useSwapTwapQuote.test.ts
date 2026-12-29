@@ -27,9 +27,10 @@ import { buildSwapMaxAmountSnapshot } from '../../utils/swapAmountUtils';
 import { useSwapTwapQuote } from './useSwapTwapQuote';
 import { useTwapProtectionInput } from './useTwapProtectionInput';
 
+const mockCancelFetchTwapQuote = jest.fn<void, [string]>();
 const mockFetchTwapQuote = jest.fn<
   Promise<ISwapTwapQuoteResult | undefined>,
-  [ISwapTwapQuoteParams]
+  [ISwapTwapQuoteParams, string]
 >();
 
 jest.mock('react-intl', () => {
@@ -47,8 +48,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
-      fetchTwapQuote: (params: ISwapTwapQuoteParams) =>
-        mockFetchTwapQuote(params),
+      fetchTwapQuote: (params: ISwapTwapQuoteParams, id: string) =>
+        mockFetchTwapQuote(params, id),
+      cancelFetchTwapQuote: (id: string) => mockCancelFetchTwapQuote(id),
     },
   },
 }));
@@ -320,6 +322,9 @@ describe('useSwapTwapQuote', () => {
     await flushQuoteDebounce();
     mockFromAmount = '4';
     rerender();
+    expect(mockCancelFetchTwapQuote).toHaveBeenCalledWith(
+      mockFetchTwapQuote.mock.calls[0][1],
+    );
     await flushQuoteDebounce();
     await act(async () => {
       old.resolve(buildQuoteResult('10'));
@@ -415,6 +420,7 @@ describe('useSwapTwapQuote', () => {
     );
     expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
       expect.objectContaining({ timeBetweenParts: 14_400 }),
+      expect.any(String),
     );
   });
 
@@ -791,6 +797,7 @@ describe('useSwapTwapQuote', () => {
         numberOfParts: 3,
         timeBetweenParts: 3600,
       }),
+      expect.any(String),
     );
     expect(mockSetNumberOfParts).not.toHaveBeenCalled();
     expect(result.current.formError).toBe(ESwapTwapFormError.NONE);
@@ -821,6 +828,7 @@ describe('useSwapTwapQuote', () => {
       expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
       expect(mockFetchTwapQuote).toHaveBeenCalledWith(
         expect.objectContaining({ fromToken, toToken }),
+        expect.any(String),
       );
       expect(result.current.quoteError).toBe('Pair not supported');
       expect(mockToTokenAmount.value).toBe('');
@@ -889,6 +897,7 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
     expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
       expect.objectContaining({ numberOfParts: 2 }),
+      expect.any(String),
     );
 
     // Change numberOfParts to 3 before request #1 finishes.
@@ -914,6 +923,7 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
     expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
       expect.objectContaining({ numberOfParts: 3 }),
+      expect.any(String),
     );
     expect(result.current.quote?.toAmount).toBe('0.003333');
     expect(mockToTokenAmount.value).toBe('0.003333');
@@ -1381,6 +1391,7 @@ describe('useSwapTwapQuote', () => {
 
     expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
       expect.objectContaining({ accountId: 'acc-2' }),
+      expect.any(String),
     );
     expect(result.current.quote).toBeDefined();
   });
@@ -1402,6 +1413,7 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
     expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
       expect.objectContaining({ priceProtectionPercent: 8 }),
+      expect.any(String),
     );
     expect(result.current.quote).toBeDefined();
     await flushQuoteDebounce();
@@ -1461,6 +1473,7 @@ describe('useSwapTwapQuote', () => {
       expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
       expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
         expect.objectContaining({ timeBetweenParts: 14_400 }),
+        expect.any(String),
       );
       if (recovers) {
         expect(result.current.quote?.quoteResultCtx?.cowTwap).toMatchObject({
@@ -1494,6 +1507,7 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
     expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
       expect.objectContaining({ timeBetweenParts: 14_400 }),
+      expect.any(String),
     );
     expect(result.current.quote).toBeUndefined();
   });

@@ -123,7 +123,6 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
       void preloadMarketDetailV2Page({
         includeBodyModules: true,
         includeHeavyModules: true,
-        isStockRoute: true,
         layout: 'mobile',
       });
       return target;
@@ -147,7 +146,6 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
       void preloadMarketDetailV2Page({
         includeBodyModules: false,
         includeHeavyModules: true,
-        isStockRoute: false,
         layout: 'mobile',
       });
       // Navigate immediately and let MarketDetailV2's usePendingMarketAsset
@@ -173,7 +171,6 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
     void preloadMarketDetailV2Page({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: false,
       layout: 'mobile',
     });
     const token = target;

@@ -216,7 +216,6 @@ export function MobileInformationTabs({
     const portfolioTab = (
       <Tab
         key="portfolio"
-        startMounted={platformEnv.isNativeAndroid}
         name={intl.formatMessage({
           id: ETranslations.dexmarket_details_myposition,
         })}

@@ -1078,6 +1078,7 @@ export function UniversalWithdraw({
     tokenAddress: approveTarget?.token?.address ?? '',
     spenderAddress: approveTarget?.spenderAddress ?? '',
     initialValue: currentAllowance,
+    deferInitialRead: footerActionOverride?.loading,
     refreshOnMount: requiresConfirmedWithdrawal,
     retryTrackingOnError: requiresConfirmedWithdrawal,
     approveType,
@@ -1245,7 +1246,9 @@ export function UniversalWithdraw({
         return;
       }
       if (!amountBN.isNaN() && allowanceBN.gte(amountBN)) {
-        if (requiresConfirmedWithdrawal) retryAllowance();
+        // The initial read may have failed. Reconcile the displayed allowance
+        // before leaving the approval step, including for legacy withdrawals.
+        retryAllowance();
         return;
       }
       const account = await backgroundApiProxy.serviceAccount.getAccount({
