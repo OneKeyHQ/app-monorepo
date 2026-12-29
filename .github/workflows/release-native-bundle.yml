@@ -12,6 +12,9 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      qa_daily:
+        type: boolean
+        default: false
       build_number:
         type: string
         required: true
@@ -51,6 +54,8 @@ on:
         required: false
         default: ''
     secrets:
+      EXPO_TOKEN:
+        required: false
       PRIVATE_FONTS_TOKEN:
         required: false
       PRIVATE_FONTS_ARTIFACT_KEY:
@@ -291,6 +296,95 @@ jobs:
           lfs: true
           ref: ${{ inputs.checkout_ref || '' }}
 
+      - name: Set up Node for QA download
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      - name: Install locked EAS CLI
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        working-directory: .github/tools/eas-cli
+        run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
+
+      # build:view loads Expo plugins in the app directory. Read only the
+      # project identity so the CLI can resolve it before app dependencies install.
+      - name: Prepare isolated Expo project for QA lookup
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        run: |
+          set -euo pipefail
+          mkdir .qa-eas-view
+          jq -e '.expo.extra.eas.projectId == "640c3c38-d160-48c3-b4a3-40d4fc8aeb08"' apps/mobile/app.json
+          jq '{expo: (.expo | {owner,slug,name,version,extra:{eas:{projectId:.extra.eas.projectId}}})}' apps/mobile/app.json > .qa-eas-view/app.json
+          echo '{"name":"qa-eas-view","private":true,"version":"1.0.0"}' > .qa-eas-view/package.json
+
+      - name: Download pinned QA build records
+        if: ${{ inputs.qa_daily }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.platform == 'ios' && '52530654995' || '52530654982' }}
+          name: eas-build-records-${{ matrix.platform }}-6.9.0-2026122903-473d9fd698fa9a2b231505c4f797e9800f9b01d3
+          path: ${{ runner.temp }}/qa-source
+
+      - name: Download pinned QA daily with EAS CLI
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        working-directory: .qa-eas-view
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { createHash } = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const platform = process.env.PLATFORM;
+          const commit = '473d9fd698fa9a2b231505c4f797e9800f9b01d3';
+          const profile = platform === 'ios' ? 'qa-internal-store' : 'qa-internal';
+          const records = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'qa-source', 'eas-build-records-' + platform + '.json'), 'utf8'));
+          const matching = records.filter(r => r.platform === platform && r.sourceCommit === commit && r.appVersion === '6.9.0' && r.buildNumber === '2026122903' && r.profile === profile);
+          if (matching.length !== 1 || !/^[a-f0-9-]{36}$/.test(matching[0].buildId)) throw new Error('Invalid QA build record');
+          const id = matching[0].buildId;
+          let build;
+          for (let i = 0; i < 48; i++) {
+            const raw = execFileSync(process.execPath, [
+              '../.github/tools/eas-cli/node_modules/eas-cli/bin/run', 'build:view', id, '--json',
+            ], { encoding: 'utf8', stdio: ['ignore','pipe','inherit'], maxBuffer: 8*1024*1024 });
+            build = JSON.parse(raw.slice(raw.indexOf('{')));
+            if (build.id !== id || build.platform.toLowerCase() !== platform || build.buildProfile !== profile
+                || build.gitCommitHash !== commit || build.project?.id !== '640c3c38-d160-48c3-b4a3-40d4fc8aeb08') throw new Error('Unexpected QA daily provenance');
+            if (build.status === 'FINISHED') break;
+            if (['CANCELED','ERRORED','FINISHED_WITH_ERRORS'].includes(build.status)) throw new Error('EAS daily failed');
+            console.log('Waiting for EAS', id, build.status);
+            execFileSync('sleep', ['45']);
+          }
+          delete process.env.EXPO_TOKEN;
+          if (build.status !== 'FINISHED' || build.appVersion !== '6.9.0' || String(build.appBuildVersion) !== '2026122903') throw new Error('QA daily not ready or version mismatch');
+          const url = new URL(build.artifacts.buildUrl);
+          if (url.protocol !== 'https:' || !['expo.dev','expo.io','artifacts.eascdn.net'].includes(url.hostname)) {
+            throw new Error('Unexpected EAS archive host');
+          }
+          const dest = path.join(process.env.RUNNER_TEMP,'qa-shell');
+          try {
+            execFileSync('curl', ['--fail','--silent','--location','--proto','=https','--proto-redir','=https','--retry','2','--max-time','240','--output',dest,url.href]);
+          } catch {
+            throw new Error('Failed to download pinned daily from EAS');
+          }
+          const digest = createHash('sha256').update(fs.readFileSync(dest)).digest('hex');
+          fs.appendFileSync(process.env.GITHUB_ENV, 'QA_INSTALLER_SHA256=' + digest + '\n');
+          console.log('6.9.0 daily verified', platform, digest);
+          NODE
+
+      - name: Move temporary CLI dependencies out of the app checkout
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        run: |
+          set -euo pipefail
+          mv .github/tools/eas-cli/node_modules "$RUNNER_TEMP/qa-eas-modules"
+          mv .qa-eas-view "$RUNNER_TEMP/qa-eas-view"
+
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
       # verifies the result against this checkout's brand.lock.json.
@@ -490,13 +584,19 @@ jobs:
           path: apps/web-embed/web-build
 
       - name: Install ORAS
+        if: ${{ !inputs.qa_daily }}
         id: install-oras
         continue-on-error: true
         uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
         with:
           version: 1.3.1
 
+      - name: Stage verified daily IPA or APK for QA
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' }}
+        run: node .github/scripts/qa-ota-daily.cjs stage "${{ matrix.platform }}"
+
       - name: Pull Official OTA Base Bundle
+        if: ${{ !inputs.qa_daily }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -612,6 +712,7 @@ jobs:
 
           BASE_DIR="${ONEKEY_OTA_BASE_DIR:-}"
           if [ -z "$BASE_DIR" ]; then
+            if [ "${{ inputs.qa_daily }}" = "true" ]; then exit 1; fi
             echo "No verified OTA base bundle staged in ONEKEY_OTA_BASE_DIR; continuing with full-only archive."
             exit 0
           fi
@@ -641,6 +742,10 @@ jobs:
           fi
           node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"
           node development/scripts/verify-ota-diff-bundle.js "$PLATFORM" "$BASE_DIR" apps/mobile/out-dir-bundle-zip
+
+      - name: Require a small QA diff before upload
+        if: ${{ inputs.qa_daily }}
+        run: node .github/scripts/qa-ota-daily.cjs size "${{ matrix.platform }}"
 
       - name: upload zips
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

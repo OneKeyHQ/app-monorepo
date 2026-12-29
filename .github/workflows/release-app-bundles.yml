@@ -3,6 +3,10 @@ name: release-app-bundles
 on:
   workflow_dispatch:
     inputs:
+      qa_daily:
+        description: 'Use the QA daily 31325251 as the 6.9.0 base'
+        type: boolean
+        default: false
       pr_number:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false
@@ -480,6 +484,7 @@ jobs:
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-desktop-bundle.yml
     with:
+      qa_daily: ${{ inputs.qa_daily && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
       build_source: ${{ needs.prepare-params.outputs.build_source }}
@@ -513,6 +518,7 @@ jobs:
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      qa_daily: ${{ inputs.qa_daily && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' }}
       platform: ios
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -522,6 +528,7 @@ jobs:
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
     secrets:
+      EXPO_TOKEN: ${{ inputs.qa_daily && !inputs.pr_number && github.ref == 'refs/heads/test/ota-690-31325251' && github.actor == 'huhuanming' && secrets.EXPO_TOKEN || '' }}
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
@@ -547,6 +554,7 @@ jobs:
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      qa_daily: ${{ inputs.qa_daily && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31325251' && github.event_name == 'workflow_dispatch' }}
       platform: android
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -556,6 +564,7 @@ jobs:
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
     secrets:
+      EXPO_TOKEN: ${{ inputs.qa_daily && !inputs.pr_number && github.ref == 'refs/heads/test/ota-690-31325251' && github.actor == 'huhuanming' && secrets.EXPO_TOKEN || '' }}
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
