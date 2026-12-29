@@ -228,11 +228,17 @@ jest.mock('@onekeyhq/components', () => {
     DialogContainer: ({
       renderContent,
       contentContainerProps,
+      floatingPanelProps,
     }: {
       renderContent: ReactNode;
       contentContainerProps?: { bg: string };
+      floatingPanelProps?: { overflow: string };
     }) => (
-      <div data-testid="review-sheet" data-bg={contentContainerProps?.bg}>
+      <div
+        data-testid="review-sheet"
+        data-bg={contentContainerProps?.bg}
+        data-card-overflow={floatingPanelProps?.overflow}
+      >
         {renderContent}
       </div>
     ),
@@ -357,6 +363,7 @@ describe('Swap and Bridge review presentation', () => {
     const sheet = screen.getByTestId('review-sheet');
     const veil = screen.getByTestId('review-veil');
     expect(sheet.dataset.bg).toBe('$bg');
+    expect(sheet.dataset.cardOverflow).toBe('hidden');
     expect(veil.dataset.dark).toBe('false');
 
     mockThemeName = 'dark';
@@ -364,6 +371,7 @@ describe('Swap and Bridge review presentation', () => {
     expect(screen.getByTestId('review-sheet')).toBe(sheet);
     expect(screen.getByTestId('review-veil')).toBe(veil);
     expect(sheet.dataset.bg).toBe('#101010');
+    expect(sheet.dataset.cardOverflow).toBe('hidden');
     expect(veil.dataset.dark).toBe('true');
   });
 

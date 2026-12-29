@@ -32,6 +32,8 @@ const lightSurface = {
 } as const;
 
 const darkSurface = { ...lightSurface, bg: '#101010' } as const;
+// On wide screens the centered card owns the rounded corners around the veil.
+const centeredCard = { overflow: 'hidden' } as const;
 
 function PrivateReviewDialog({
   dialogRef,
@@ -51,6 +53,7 @@ function PrivateReviewDialog({
         title={intl.formatMessage({ id: ETranslations.global_review_order })}
         showFooter={false}
         contentContainerProps={active ? surface : undefined}
+        floatingPanelProps={active ? centeredCard : undefined}
         renderContent={
           <>
             {active ? <SwapReviewVeil isDark={isDark} /> : null}
