@@ -139,7 +139,8 @@ import perfUtils, {
   EPerformanceTimerLogNames,
 } from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import deviceUtils, {
-  resolveOneKeyDeviceConnectIdFallback,
+  isSynthesizedOneKeyConnectIdConflicting,
+  resolveOneKeyDeviceConnectIdWithMeta,
 } from '@onekeyhq/shared/src/utils/deviceUtils';
 import type { IAvatarInfo } from '@onekeyhq/shared/src/utils/emojiUtils';
 import { randomAvatar } from '@onekeyhq/shared/src/utils/emojiUtils';
@@ -3707,12 +3708,30 @@ class ServiceAccount extends ServiceBase {
     }
     const dbDevice = { ...(await this.getWalletDevice({ walletId })) };
     const isThirdParty = getVendorProfile(dbDevice.vendor).isThirdParty;
-    const effectiveConnectId = isThirdParty
-      ? dbDevice.connectId
-      : resolveOneKeyDeviceConnectIdFallback({
+    const { connectId: resolvedConnectId, isSynthesized } = isThirdParty
+      ? { connectId: dbDevice.connectId, isSynthesized: false }
+      : resolveOneKeyDeviceConnectIdWithMeta({
           device: dbDevice,
           isNative: Boolean(platformEnv.isNative),
         });
+    const hasSynthesizedConflict =
+      !isThirdParty &&
+      isSynthesized &&
+      Boolean(resolvedConnectId) &&
+      (await isSynthesizedOneKeyConnectIdConflicting({
+        connectId: resolvedConnectId,
+        expectedDeviceId: dbDevice.deviceId,
+        vendor: dbDevice.vendor,
+        getAllDevices:
+          typeof localDb.getAllDevices === 'function'
+            ? () => localDb.getAllDevices()
+            : undefined,
+        getDeviceByQuery:
+          typeof localDb.getDeviceByQuery === 'function'
+            ? (query) => localDb.getDeviceByQuery(query)
+            : undefined,
+      }));
+    const effectiveConnectId = hasSynthesizedConflict ? '' : resolvedConnectId;
 
     // Only OneKey resolves its transport through the legacy compatibility path.
     if (effectiveConnectId && !isThirdParty) {
@@ -3724,6 +3743,7 @@ class ServiceAccount extends ServiceBase {
             features: dbDevice.featuresInfo,
             hardwareCallContext,
             vendor: dbDevice.vendor,
+            ...(isSynthesized ? { isSynthesizedConnectId: true } : {}),
           });
       } catch (error) {
         // If getCompatibleConnectId fails, use the original connectId
@@ -3975,12 +3995,31 @@ class ServiceAccount extends ServiceBase {
     }
     const dbDevice = await this.getWalletDevice({ walletId });
     const hiddenWalletVendorProfile = getVendorProfile(dbDevice.vendor);
-    const connectId = hiddenWalletVendorProfile.isThirdParty
-      ? dbDevice.connectId
-      : resolveOneKeyDeviceConnectIdFallback({
-          device: dbDevice,
-          isNative: Boolean(platformEnv.isNative),
-        });
+    const { connectId: resolvedConnectId, isSynthesized } =
+      hiddenWalletVendorProfile.isThirdParty
+        ? { connectId: dbDevice.connectId, isSynthesized: false }
+        : resolveOneKeyDeviceConnectIdWithMeta({
+            device: dbDevice,
+            isNative: Boolean(platformEnv.isNative),
+          });
+    const hasSynthesizedConflict =
+      !hiddenWalletVendorProfile.isThirdParty &&
+      isSynthesized &&
+      Boolean(resolvedConnectId) &&
+      (await isSynthesizedOneKeyConnectIdConflicting({
+        connectId: resolvedConnectId,
+        expectedDeviceId: dbDevice.deviceId,
+        vendor: dbDevice.vendor,
+        getAllDevices:
+          typeof localDb.getAllDevices === 'function'
+            ? () => localDb.getAllDevices()
+            : undefined,
+        getDeviceByQuery:
+          typeof localDb.getDeviceByQuery === 'function'
+            ? (query) => localDb.getDeviceByQuery(query)
+            : undefined,
+      }));
+    const connectId = hasSynthesizedConflict ? '' : resolvedConnectId;
     const expectedDeviceId =
       dbDevice.deviceStateInfo?.identity.deviceId || dbDevice.deviceId || '';
     const storedConnectProtocol =
@@ -3996,6 +4035,9 @@ class ServiceAccount extends ServiceBase {
           featuresDeviceId: dbDevice.deviceId,
           vendor: dbDevice.vendor,
           hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+          ...(isSynthesized && !hasSynthesizedConflict
+            ? { isSynthesizedConnectId: true }
+            : {}),
         });
 
     // createHWHiddenWallet
@@ -4423,6 +4465,20 @@ class ServiceAccount extends ServiceBase {
       if (refreshedDevice) {
         params.device = refreshedDevice;
       }
+    }
+    // On native OneKey BLE, carry the resolved working BLE endpoint into
+    // persistence so reusing a parent device row with an older primary
+    // connectId never overwrites its verified bleConnectId.
+    if (
+      platformEnv.isNative &&
+      !vendorProfile?.isThirdParty &&
+      transportType === EHardwareTransportType.BLE &&
+      compatibleConnectId
+    ) {
+      params.device = {
+        ...params.device,
+        bleConnectId: compatibleConnectId,
+      } as typeof params.device;
     }
     if (!vendorProfile?.isThirdParty && liveDeviceId) {
       params.device = { ...params.device, deviceId: liveDeviceId };

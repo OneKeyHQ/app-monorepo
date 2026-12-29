@@ -5,6 +5,7 @@ import {
   EHardwareVendor,
 } from '@onekeyhq/shared/types/device';
 
+import localDb from '../../dbs/local/localDb';
 import { vaultFactory } from '../../vaults/factory';
 
 import ServiceBatchCreateAccount from './ServiceBatchCreateAccount';
@@ -58,7 +59,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 
 jest.mock('../../dbs/local/localDb', () => ({
   __esModule: true,
-  default: {},
+  default: {
+    getAllDevices: jest.fn().mockResolvedValue({ devices: [] }),
+    getDeviceByQuery: jest.fn().mockResolvedValue(undefined),
+  },
 }));
 
 jest.mock('../../vaults/factory', () => ({
@@ -73,6 +77,8 @@ describe('ServiceBatchCreateAccount OneKey connectId fallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (platformEnv as { isNative: boolean | undefined }).isNative = false;
+    jest.mocked(localDb).getAllDevices.mockResolvedValue({ devices: [] });
+    jest.mocked(localDb).getDeviceByQuery.mockResolvedValue(undefined);
     jest.mocked(vaultFactory.getWalletOnlyVault).mockResolvedValue({
       keyring: {
         buildHwAllNetworkPrepareAccountsParams: jest.fn().mockResolvedValue({
@@ -220,5 +226,119 @@ describe('ServiceBatchCreateAccount OneKey connectId fallback', () => {
       featuresDeviceId: 'C1S_DEVICE_ID',
       hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
     });
+  });
+
+  it('rejects a synthesized serial owned by a different post-wipe deviceId instead of routing to the other identity', async () => {
+    const preWipeRow = {
+      id: 'db-stale-pre-wipe',
+      vendor: EHardwareVendor.onekey,
+      deviceId: 'old-id',
+      connectId: '',
+      usbConnectId: undefined,
+      bleConnectId: undefined,
+      uuid: 'SN-1',
+      deviceStateInfo: {
+        protocol: 'V1',
+        identity: { deviceId: 'old-id', serialNo: 'SN-1' },
+        status: { mode: 'normal' },
+      },
+    } as unknown as IDBDevice;
+    const postWipeRow = {
+      id: 'db-live-post-wipe',
+      vendor: EHardwareVendor.onekey,
+      deviceId: 'new-id',
+      connectId: 'SN-1',
+      usbConnectId: 'SN-1',
+      bleConnectId: 'BLE-NEW',
+      uuid: 'SN-1',
+    } as unknown as IDBDevice;
+    jest.mocked(localDb).getAllDevices.mockResolvedValue({
+      devices: [preWipeRow, postWipeRow],
+    });
+
+    const {
+      service,
+      getSDKInstance,
+      getCompatibleConnectId,
+      allNetworkGetAddress,
+    } = buildService(preWipeRow);
+
+    await expect(
+      service.getHwAllNetworkPrepareAccountsResponse({
+        walletId: 'hw-db-stale-pre-wipe',
+        hideCheckingDeviceLoading: false,
+        excludedIndexes: undefined,
+        indexes: [0],
+        networksParams: [
+          {
+            walletId: 'hw-db-stale-pre-wipe',
+            networkId: 'evm--1',
+            deriveType: 'default',
+          },
+        ],
+      }),
+    ).rejects.toThrow('connectId is required');
+
+    expect(getSDKInstance).toHaveBeenCalledWith({ connectId: '' });
+    expect(getCompatibleConnectId).toHaveBeenCalledWith({
+      connectId: '',
+      featuresDeviceId: 'old-id',
+      hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+    });
+    expect(allNetworkGetAddress).not.toHaveBeenCalled();
+  });
+
+  it('recovers an unclaimed synthesized serial for a single corrupted row without transport aliases', async () => {
+    const corruptedRow = {
+      id: 'db-corrupted-orphan',
+      vendor: EHardwareVendor.onekey,
+      deviceId: 'live-id',
+      connectId: '',
+      usbConnectId: undefined,
+      bleConnectId: undefined,
+      uuid: 'SN-1',
+      deviceStateInfo: {
+        protocol: 'V1',
+        identity: { deviceId: 'live-id', serialNo: 'SN-1' },
+        status: { mode: 'normal' },
+      },
+    } as unknown as IDBDevice;
+    jest.mocked(localDb).getAllDevices.mockResolvedValue({
+      devices: [corruptedRow],
+    });
+
+    const {
+      service,
+      getSDKInstance,
+      getCompatibleConnectId,
+      allNetworkGetAddress,
+    } = buildService(corruptedRow);
+
+    await service.getHwAllNetworkPrepareAccountsResponse({
+      walletId: 'hw-db-corrupted-orphan--hidden-state',
+      hideCheckingDeviceLoading: false,
+      excludedIndexes: undefined,
+      indexes: [0],
+      networksParams: [
+        {
+          walletId: 'hw-db-corrupted-orphan--hidden-state',
+          networkId: 'evm--1',
+          deriveType: 'default',
+        },
+      ],
+    });
+
+    expect(getSDKInstance).toHaveBeenCalledWith({ connectId: 'SN-1' });
+    expect(getCompatibleConnectId).toHaveBeenCalledWith({
+      connectId: 'SN-1',
+      featuresDeviceId: 'live-id',
+      hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      isSynthesizedConnectId: true,
+    });
+    expect(allNetworkGetAddress).toHaveBeenCalledWith(
+      'SN-1',
+      'live-id',
+      expect.any(Object),
+    );
   });
 });

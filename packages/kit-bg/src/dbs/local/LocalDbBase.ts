@@ -643,11 +643,11 @@ export function resolveBleConnectIdForCreate({
   explicitBleConnectId?: string | null;
   transportType?: EHardwareTransportType;
 }): string | undefined {
-  if (transportType === EHardwareTransportType.DesktopWebBle) {
+  if (
+    transportType === EHardwareTransportType.DesktopWebBle ||
+    transportType === EHardwareTransportType.BLE
+  ) {
     return explicitBleConnectId || connectId || undefined;
-  }
-  if (transportType === EHardwareTransportType.BLE) {
-    return connectId || undefined;
   }
   return undefined;
 }
@@ -10055,11 +10055,24 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               item.deviceId = rawDeviceId;
               item.deviceType = deviceType;
 
-              // Update USB/BLE connectId fields
+              // Update USB/BLE connectId fields. When adding a hidden wallet onto
+              // an existing parent row without an explicit bleConnectId, keep the
+              // existing working BLE binding rather than overwriting it with an
+              // obsolete primary connectId.
               if (!item.usbConnectId && usbConnectId !== undefined) {
                 item.usbConnectId = usbConnectId;
               }
-              if (bleConnectId !== undefined) {
+              const shouldSkipHiddenWalletBleOverwrite = Boolean(
+                passphraseState &&
+                !runtimeDevice.bleConnectId &&
+                item.bleConnectId &&
+                bleConnectId &&
+                item.bleConnectId.toLowerCase() !== bleConnectId.toLowerCase(),
+              );
+              if (
+                bleConnectId !== undefined &&
+                !shouldSkipHiddenWalletBleOverwrite
+              ) {
                 item.bleConnectId = bleConnectId;
               }
 

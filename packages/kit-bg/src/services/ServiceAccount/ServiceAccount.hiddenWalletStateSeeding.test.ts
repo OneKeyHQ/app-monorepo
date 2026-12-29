@@ -7,6 +7,8 @@ import {
 } from '@onekeyhq/shared/types/device';
 import type { IOneKeyDeviceState } from '@onekeyhq/shared/types/device';
 
+import localDb from '../../dbs/local/localDb';
+
 import ServiceAccount from './ServiceAccount';
 
 import type { IDBDevice } from '../../dbs/local/types';
@@ -46,6 +48,8 @@ jest.mock('../../dbs/local/localDb', () => ({
   __esModule: true,
   default: {
     createHwWallet: jest.fn(),
+    getAllDevices: jest.fn().mockResolvedValue({ devices: [] }),
+    getDeviceByQuery: jest.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -540,6 +544,109 @@ describe('createHWHiddenWallet canonical device state seeding', () => {
       // Read-only fallback must not mutate the source record in place.
       expect(dbDevice.connectId).toBe('');
     } finally {
+      (platformEnv as { isNative: boolean | undefined }).isNative =
+        originalIsNative;
+    }
+  });
+
+  it('rejects a synthesized serial in getWalletDeviceParams when a post-wipe sibling with a different deviceId claims it', async () => {
+    const originalIsNative = platformEnv.isNative;
+    (platformEnv as { isNative: boolean | undefined }).isNative = false;
+    const mockedLocalDb = jest.mocked(localDb);
+    try {
+      const preWipeDevice = buildDbDevice({
+        id: 'db-stale-pre-wipe',
+        deviceId: 'old-id',
+        connectId: '',
+        usbConnectId: undefined,
+        bleConnectId: undefined,
+        uuid: 'SN-1',
+        connectProtocol: 'V1',
+        deviceStateInfo: {
+          protocol: 'V1',
+          identity: { deviceId: 'old-id', serialNo: 'SN-1' },
+          status: { mode: 'normal' },
+        } as unknown as IOneKeyDeviceState,
+      });
+      const postWipeDevice = buildDbDevice({
+        id: 'db-live-post-wipe',
+        deviceId: 'new-id',
+        connectId: 'SN-1',
+        usbConnectId: 'SN-1',
+        bleConnectId: 'BLE-NEW',
+        uuid: 'SN-1',
+        connectProtocol: 'V1',
+      });
+      mockedLocalDb.getAllDevices.mockResolvedValueOnce({
+        devices: [preWipeDevice, postWipeDevice],
+      });
+
+      const callOrder: string[] = [];
+      const { service, getCompatibleConnectIdMock } = buildService({
+        dbDevice: preWipeDevice,
+        callOrder,
+      });
+      getCompatibleConnectIdMock.mockResolvedValue('BLE-NEW');
+
+      const result = await service.getWalletDeviceParams({
+        walletId: 'hw-wallet-1',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      });
+
+      expect(getCompatibleConnectIdMock).not.toHaveBeenCalled();
+      expect(result?.dbDevice.connectId).toBe('');
+    } finally {
+      mockedLocalDb.getAllDevices.mockResolvedValue({ devices: [] });
+      (platformEnv as { isNative: boolean | undefined }).isNative =
+        originalIsNative;
+    }
+  });
+
+  it('recovers an unclaimed synthesized serial in getWalletDeviceParams for a single corrupted OneKey row', async () => {
+    const originalIsNative = platformEnv.isNative;
+    (platformEnv as { isNative: boolean | undefined }).isNative = false;
+    const mockedLocalDb = jest.mocked(localDb);
+    try {
+      const corruptedDevice = buildDbDevice({
+        id: 'db-corrupted-orphan',
+        deviceId: 'live-id',
+        connectId: '',
+        usbConnectId: undefined,
+        bleConnectId: undefined,
+        uuid: 'SN-1',
+        connectProtocol: 'V1',
+        deviceStateInfo: {
+          protocol: 'V1',
+          identity: { deviceId: 'live-id', serialNo: 'SN-1' },
+          status: { mode: 'normal' },
+        } as unknown as IOneKeyDeviceState,
+      });
+      mockedLocalDb.getAllDevices.mockResolvedValueOnce({
+        devices: [corruptedDevice],
+      });
+
+      const callOrder: string[] = [];
+      const { service, getCompatibleConnectIdMock } = buildService({
+        dbDevice: corruptedDevice,
+        callOrder,
+      });
+      getCompatibleConnectIdMock.mockResolvedValue('SN-1');
+
+      const result = await service.getWalletDeviceParams({
+        walletId: 'hw-wallet-1',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      });
+
+      expect(getCompatibleConnectIdMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connectId: 'SN-1',
+          featuresDeviceId: 'live-id',
+          isSynthesizedConnectId: true,
+        }),
+      );
+      expect(result?.dbDevice.connectId).toBe('SN-1');
+    } finally {
+      mockedLocalDb.getAllDevices.mockResolvedValue({ devices: [] });
       (platformEnv as { isNative: boolean | undefined }).isNative =
         originalIsNative;
     }

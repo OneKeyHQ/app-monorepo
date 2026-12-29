@@ -1050,6 +1050,70 @@ describe('LocalDbBase.createHwWallet', () => {
       }),
     );
   });
+
+  it.each([
+    ['with explicit bleConnectId on input device', 'BLE_ENDPOINT_B'],
+    ['without explicit bleConnectId on input device', undefined],
+  ] as const)(
+    'preserves an existing native BLE binding when adding a hidden wallet onto a parent row (%s)',
+    async (_label, inputBleConnectId) => {
+      const db = new TestLocalDb();
+      const parentDevice = {
+        id: 'native-parent-device',
+        name: 'OneKey Pro',
+        connectId: 'OLD_PRIMARY_A',
+        bleConnectId: 'BLE_ENDPOINT_B',
+        uuid: 'PRO_SERIAL_1',
+        deviceId: 'PRO_DEVICE_ID',
+        deviceType: EDeviceType.Pro,
+        features: '{}',
+        settingsRaw: JSON.stringify({ vendor: EHardwareVendor.onekey }),
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      jest.spyOn(db, 'buildHwWalletId').mockResolvedValue({
+        dbDeviceId: parentDevice.id,
+        dbWalletId: `hw-${parentDevice.id}--hidden-1`,
+        deviceUUID: 'PRO_SERIAL_1',
+        rawDeviceId: 'PRO_DEVICE_ID',
+      });
+      jest.spyOn(db, 'timeNow').mockResolvedValue(2);
+      const txUpdateSpy = jest
+        .spyOn(db, 'txUpdateRecords')
+        .mockImplementation(async ({ name, updater }) => {
+          if (name === ELocalDBStoreNames.Device) {
+            await (
+              updater as (
+                item: typeof parentDevice,
+              ) => Promise<typeof parentDevice>
+            )(parentDevice);
+          }
+        });
+
+      await db.createHwWallet({
+        vendor: EHardwareVendor.onekey,
+        transportType: EHardwareTransportType.BLE,
+        passphraseState: 'hidden-1',
+        device: {
+          connectId: 'OLD_PRIMARY_A',
+          ...(inputBleConnectId ? { bleConnectId: inputBleConnectId } : {}),
+          uuid: 'PRO_SERIAL_1',
+          deviceId: 'PRO_DEVICE_ID',
+          deviceType: EDeviceType.Pro,
+          name: 'OneKey Pro',
+        } as never,
+        features: {
+          deviceId: 'PRO_DEVICE_ID',
+          serialNo: 'PRO_SERIAL_1',
+          deviceType: EDeviceType.Pro,
+        } as never,
+      });
+
+      expect(txUpdateSpy).toHaveBeenCalled();
+      expect(parentDevice.bleConnectId).toBe('BLE_ENDPOINT_B');
+      expect(parentDevice.connectId).toBe('OLD_PRIMARY_A');
+    },
+  );
 });
 
 describe('LocalDbBase local secret envelope credentials', () => {

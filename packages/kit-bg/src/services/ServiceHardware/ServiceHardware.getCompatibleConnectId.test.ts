@@ -602,6 +602,169 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
     ).toHaveLength(0);
   });
 
+  it('rejects a synthesized serial owned by a different post-wipe deviceId instead of returning BLE-NEW', async () => {
+    const stalePreWipeDevice = {
+      id: 'db-stale-pre-wipe',
+      connectId: '',
+      usbConnectId: undefined,
+      bleConnectId: undefined,
+      uuid: 'SN-1',
+      deviceId: 'old-id',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    const postWipeLiveDevice = {
+      id: 'db-live-post-wipe',
+      connectId: 'SN-1',
+      usbConnectId: 'SN-1',
+      bleConnectId: 'BLE-NEW',
+      uuid: 'SN-1',
+      deviceId: 'new-id',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    mockedLocalDb.getDeviceByQuery.mockImplementation(async (query) => {
+      if (query.connectId && query.featuresDeviceId) {
+        return query.connectId === postWipeLiveDevice.connectId &&
+          query.featuresDeviceId === postWipeLiveDevice.deviceId
+          ? postWipeLiveDevice
+          : undefined;
+      }
+      if (query.connectId) {
+        return query.connectId === postWipeLiveDevice.connectId
+          ? postWipeLiveDevice
+          : undefined;
+      }
+      if (query.featuresDeviceId === stalePreWipeDevice.deviceId) {
+        return stalePreWipeDevice;
+      }
+      return undefined;
+    });
+    const showBluetoothDevicePairingDialog = jest.fn();
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceHardwareUI: { showBluetoothDevicePairingDialog },
+        serviceSetting: { setHardwareTransportType: jest.fn() },
+      } as unknown as IBackgroundApi,
+    });
+    service.connectionManager.shouldSwitchTransportType = Object.assign(
+      jest.fn().mockResolvedValue({
+        shouldSwitch: true,
+        targetType: EHardwareTransportType.DesktopWebBle,
+      }),
+      {
+        clear: jest.fn(),
+        delete: jest.fn(),
+      },
+    ) as typeof service.connectionManager.shouldSwitchTransportType;
+
+    await expect(
+      service.getCompatibleConnectId({
+        connectId: 'SN-1',
+        featuresDeviceId: 'old-id',
+        vendor: EHardwareVendor.onekey,
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        isSynthesizedConnectId: true,
+      }),
+    ).rejects.toThrow('connectId is required');
+
+    expect(showBluetoothDevicePairingDialog).not.toHaveBeenCalled();
+  });
+
+  it('allows an unclaimed synthesized serial to recover a single corrupted row', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: true,
+      isSupportDesktopBle: false,
+      isNative: false,
+    });
+    const corruptedDevice = {
+      id: 'db-corrupted-orphan',
+      connectId: '',
+      usbConnectId: undefined,
+      bleConnectId: undefined,
+      uuid: 'SN-1',
+      deviceId: 'live-id',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Classic 1S',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    mockedLocalDb.getDeviceByQuery.mockImplementation(async (query) => {
+      if (query.connectId) {
+        return undefined;
+      }
+      if (query.featuresDeviceId === corruptedDevice.deviceId) {
+        return corruptedDevice;
+      }
+      return undefined;
+    });
+
+    const service = new ServiceHardware({
+      backgroundApi: {} as unknown as IBackgroundApi,
+    });
+
+    await expect(
+      service.getCompatibleConnectId({
+        connectId: 'SN-1',
+        featuresDeviceId: 'live-id',
+        vendor: EHardwareVendor.onekey,
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        isSynthesizedConnectId: true,
+      }),
+    ).resolves.toBe('SN-1');
+  });
+
+  it('keeps resolving the preserved native BLE binding B for both parent and hidden wallets when primary connectId is A', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: false,
+    });
+    const sharedDevice = {
+      id: 'db-native-shared',
+      connectId: 'OLD_PRIMARY_A',
+      bleConnectId: 'WORKING_BLE_B',
+      deviceId: 'ONEKEY_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue(sharedDevice);
+
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceSetting: {
+          getHardwareTransportType: jest
+            .fn()
+            .mockResolvedValue(EHardwareTransportType.BLE),
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    await expect(
+      service.getCompatibleConnectId({
+        connectId: 'OLD_PRIMARY_A',
+        featuresDeviceId: 'ONEKEY_DEVICE_ID',
+        vendor: EHardwareVendor.onekey,
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      }),
+    ).resolves.toBe('WORKING_BLE_B');
+  });
+
   it('falls back to the persisted USB connectId for an offline background task', async () => {
     const dbDevice = {
       id: 'db-pro2-device',

@@ -1,7 +1,11 @@
 import {
+  hasConflictingDeviceIdForConnectId,
+  isSynthesizedOneKeyConnectIdConflicting,
   resolveOneKeyDeviceConnectIdFallback,
+  resolveOneKeyDeviceConnectIdWithMeta,
   resolveSafeDeviceConnectIdBackfill,
 } from '@onekeyhq/shared/src/utils/deviceUtils';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 describe('resolveSafeDeviceConnectIdBackfill', () => {
   it('returns undefined when connectId is already populated', () => {
@@ -224,5 +228,130 @@ describe('resolveOneKeyDeviceConnectIdFallback', () => {
         isNative: true,
       }),
     ).toBe('');
+  });
+});
+
+describe('resolveOneKeyDeviceConnectIdWithMeta & synthesized serial conflict detection', () => {
+  it('distinguishes persisted transport handles from synthesized serial fallbacks', () => {
+    expect(
+      resolveOneKeyDeviceConnectIdWithMeta({
+        device: {
+          connectId: 'DIRECT_ID',
+          uuid: 'SN-1',
+        },
+        isNative: false,
+      }),
+    ).toEqual({ connectId: 'DIRECT_ID', isSynthesized: false });
+
+    expect(
+      resolveOneKeyDeviceConnectIdWithMeta({
+        device: {
+          connectId: '',
+          usbConnectId: 'SN-1',
+          uuid: 'SN-1',
+        },
+        isNative: false,
+      }),
+    ).toEqual({ connectId: 'SN-1', isSynthesized: false });
+
+    expect(
+      resolveOneKeyDeviceConnectIdWithMeta({
+        device: {
+          connectId: '',
+          usbConnectId: undefined,
+          bleConnectId: undefined,
+          uuid: 'SN-1',
+        },
+        isNative: false,
+      }),
+    ).toEqual({ connectId: 'SN-1', isSynthesized: true });
+
+    expect(
+      resolveOneKeyDeviceConnectIdWithMeta({
+        device: {
+          connectId: '',
+          usbConnectId: undefined,
+          bleConnectId: 'BLE-1',
+          uuid: '',
+        },
+        isNative: false,
+      }),
+    ).toEqual({ connectId: 'BLE-1', isSynthesized: false });
+  });
+
+  it('detects when a synthesized serial is already claimed by a different deviceId of the same vendor', async () => {
+    const devices = [
+      {
+        id: 'db-stale',
+        vendor: EHardwareVendor.onekey,
+        deviceId: 'old-id',
+        connectId: '',
+        usbConnectId: undefined,
+        bleConnectId: undefined,
+        uuid: 'SN-1',
+      },
+      {
+        id: 'db-live',
+        vendor: EHardwareVendor.onekey,
+        deviceId: 'new-id',
+        connectId: 'SN-1',
+        usbConnectId: 'SN-1',
+        bleConnectId: 'BLE-NEW',
+        uuid: 'SN-1',
+      },
+    ];
+
+    expect(
+      hasConflictingDeviceIdForConnectId({
+        devices,
+        connectId: 'sn-1',
+        expectedDeviceId: 'old-id',
+      }),
+    ).toBe(true);
+
+    expect(
+      hasConflictingDeviceIdForConnectId({
+        devices,
+        connectId: 'SN-1',
+        expectedDeviceId: 'new-id',
+      }),
+    ).toBe(false);
+
+    // Unclaimed serial on a single corrupted row has no conflicting owner.
+    expect(
+      hasConflictingDeviceIdForConnectId({
+        devices: [devices[0]],
+        connectId: 'SN-1',
+        expectedDeviceId: 'old-id',
+      }),
+    ).toBe(false);
+
+    // Different vendor claiming the same string is not a OneKey conflict.
+    expect(
+      hasConflictingDeviceIdForConnectId({
+        devices: [
+          devices[0],
+          { ...devices[1], vendor: EHardwareVendor.trezor },
+        ],
+        connectId: 'SN-1',
+        expectedDeviceId: 'old-id',
+      }),
+    ).toBe(false);
+
+    await expect(
+      isSynthesizedOneKeyConnectIdConflicting({
+        connectId: 'SN-1',
+        expectedDeviceId: 'old-id',
+        getAllDevices: async () => ({ devices: devices as never }),
+      }),
+    ).resolves.toBe(true);
+
+    await expect(
+      isSynthesizedOneKeyConnectIdConflicting({
+        connectId: 'SN-1',
+        expectedDeviceId: 'old-id',
+        getDeviceByQuery: async () => devices[1] as never,
+      }),
+    ).resolves.toBe(true);
   });
 });
