@@ -6626,18 +6626,26 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
     },
   );
 
-  test.each([true, false])(
-    'manual menu and atom observer share a single mandatory surface (store=%s)',
-    async (store) => {
+  test.each([
+    [EAppUpdateStatus.notify, true],
+    [EAppUpdateStatus.notify, false],
+    [EAppUpdateStatus.manualInstall, false],
+    [EAppUpdateStatus.updateIncomplete, false],
+  ] as const)(
+    'manual menu and atom observer share a single mandatory surface (%s, store=%s)',
+    async (status, store) => {
       mockPlatformEnv.isDesktop = true;
       const optional = {
         ...desktopPackageInfo,
-        status: EAppUpdateStatus.notify,
+        status,
       };
       const mandatory = {
         ...optional,
         updateStrategy: EUpdateStrategy.force,
-        featuredChangelog: { features: [{ title: 'Updates' }] },
+        featuredChangelog:
+          status === EAppUpdateStatus.notify
+            ? { features: [{ title: 'Updates' }] }
+            : undefined,
         storeUrl: store ? 'https://store.example.com' : undefined,
       };
       setAtom(optional);
@@ -6657,26 +6665,39 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
       });
       await act(async () => jest.runAllTimersAsync());
       nav.pushFullModal.mockClear();
+      nav.pushModal.mockClear();
       mockOpenFeatured.mockReturnValue({});
       svc.fetchAppUpdateInfoByManual.mockImplementationOnce(async () => {
         setAtom(mandatory);
         return mandatory;
       });
-      let done!: Promise<void>;
       await act(async () => {
-        done = result.current();
-        await jest.advanceTimersByTimeAsync(0);
+        const done = result.current();
+        await jest.runAllTimersAsync();
+        await done;
       });
       await act(async () => rerender());
       await act(async () => {
         await jest.runAllTimersAsync();
-        await done;
       });
       expect(svc.fetchAppUpdateInfoByManual).toHaveBeenCalledTimes(1);
       expect(
         nav.pushFullModal.mock.calls.length +
           mockOpenFeatured.mock.calls.length,
       ).toBe(1);
+      expect(nav.pushModal).not.toHaveBeenCalled();
+      if (status !== EAppUpdateStatus.notify) {
+        expect(nav.pushFullModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({
+            screen: 'UpdatePreview',
+            params: expect.objectContaining({
+              isForceUpdate: true,
+              autoClose: true,
+            }),
+          }),
+        );
+      }
       mockOpenFeatured.mockReset();
     },
   );

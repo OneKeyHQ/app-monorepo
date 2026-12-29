@@ -239,45 +239,47 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     ) => {
       const current = snapshot ?? appUpdateInfo;
       const force = isForceUpdateStrategy(current.updateStrategy);
-      const dispatch = () =>
-        Machine.flow(
-          'OpenUpdate',
-          { status: current.status },
-          {
-            Preview: () => {
-              const full = isFullModal || (snapshot !== undefined && force);
-              const params = snapshot
-                ? {
-                    latestVersion: current.latestVersion,
-                    isForceUpdate: force,
-                    status: current.status,
-                  }
-                : undefined;
-              if (canOpen) return openPreview(full, params, canOpen);
-              return toUpdatePreviewPage(full, params);
-            },
-            Incomplete: () => {
-              showUpdateInCompleteDialog({ intent: updateIntent(current) });
-            },
-            Manual: () => {
-              navigation.pushModal(EModalRoutes.AppUpdateModal, {
-                screen: EAppUpdateRoutes.ManualInstall,
-              });
-            },
-            Details: () => {
-              toDownloadAndVerifyPage(force, snapshot);
-            },
-          },
-        );
       const version =
         platformEnv.isDesktop && canOpen && getForceVersion(current);
-      if (version && canOpen) {
-        return presentDesktopForce(version, async (live) => {
-          if (!(await canOpen(live))) return false;
-          return (await dispatch()) !== false;
-        }).then(() => undefined);
-      }
-      return dispatch()?.then(() => undefined);
+      return Machine.flow(
+        'OpenUpdate',
+        { status: current.status, forcedMenu: !!version },
+        {
+          Preview: () => {
+            if (version && canOpen) {
+              return presentDesktopForce(version, () =>
+                openPreview(
+                  true,
+                  { latestVersion: version, isForceUpdate: true },
+                  canOpen,
+                ),
+              ).then(() => undefined);
+            }
+            const full = isFullModal || (snapshot !== undefined && force);
+            const params = snapshot
+              ? {
+                  latestVersion: current.latestVersion,
+                  isForceUpdate: force,
+                  status: current.status,
+                }
+              : undefined;
+            if (canOpen)
+              return openPreview(full, params, canOpen).then(() => undefined);
+            return toUpdatePreviewPage(full, params);
+          },
+          Incomplete: () => {
+            showUpdateInCompleteDialog({ intent: updateIntent(current) });
+          },
+          Manual: () => {
+            navigation.pushModal(EModalRoutes.AppUpdateModal, {
+              screen: EAppUpdateRoutes.ManualInstall,
+            });
+          },
+          Details: () => {
+            toDownloadAndVerifyPage(force, snapshot);
+          },
+        },
+      );
     },
     [
       appUpdateInfo,

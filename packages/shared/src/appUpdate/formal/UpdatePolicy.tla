@@ -878,8 +878,9 @@ MachineRules == [
   PreviewHelp |-> [f \in [forced:BOOLEAN] |-> f.forced],
   PreviewAction |-> [f \in [extension:BOOLEAN,shell:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
     IF f.extension THEN "HelpLink" ELSE IF f.shell /\ f.store THEN "Store" ELSE IF f.source THEN "Transfer" ELSE "Ignore"],
-  OpenUpdate |-> [f \in [status:Wire] |->
-    CASE f.status \in {"done","notify"} -> "Preview" [] f.status = "updateIncomplete" -> "Incomplete"
+  OpenUpdate |-> [f \in [status:Wire,forcedMenu:BOOLEAN] |->
+    IF f.forcedMenu THEN "Preview"
+    ELSE CASE f.status \in {"done","notify"} -> "Preview" [] f.status = "updateIncomplete" -> "Incomplete"
       [] f.status = "manualInstall" -> "Manual" [] OTHER -> "Details"],
   DirectUpdate |-> [f \in [status:Wire,bundle:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
     IF f.status = "updateIncomplete" THEN "Incomplete" ELSE IF f.status = "manualInstall" THEN "Manual"
@@ -1016,6 +1017,8 @@ MachineRules == [
 \* The CLI instantiates the policy. Make every check reachable from
 \* ValidDecision even when the model checker skips imported assumptions.
 PolicyChecks ==
+  /\ (\A f \in DOMAIN MachineRules.OpenUpdate :
+        f.forcedMenu => MachineRules.OpenUpdate[f] = "Preview")
   /\ (\A f \in DOMAIN MachineRules.CapsuleRoute :
         MachineRules.CapsuleRoute[f] = "Capsule" => f.details /\ ~f.forced /\ (f.preview => f.started))
   /\ (\A f \in DOMAIN MachineRules.CapsuleForce :
