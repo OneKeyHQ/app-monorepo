@@ -342,7 +342,10 @@ function FeaturedChangelogContent({
   isPreInstall: boolean;
   isLocked: boolean;
   onLockChange?: (locked: boolean) => void;
-  onMissingFeatures: (navigation: ReturnType<typeof useAppNavigation>) => void;
+  onMissingFeatures: (
+    navigation: ReturnType<typeof useAppNavigation>,
+    hasContactedSupport: boolean,
+  ) => void;
   closeDialog: () => Promise<void>;
 }) {
   const intl = useIntl();
@@ -357,6 +360,7 @@ function FeaturedChangelogContent({
   const {
     updateInfo,
     isForceUpdate: isLiveLocked,
+    hasContactedSupport,
     handleContactSupport,
   } = useForceUpdateContactSupport({
     initialForceUpdate: isLocked,
@@ -450,8 +454,15 @@ function FeaturedChangelogContent({
 
   useEffect(() => {
     if (platformEnv.isDesktop && isPreInstall && !isPreview && !features.length)
-      onMissingFeatures(navigation);
-  }, [features.length, isPreInstall, isPreview, navigation, onMissingFeatures]);
+      onMissingFeatures(navigation, hasContactedSupport);
+  }, [
+    features.length,
+    hasContactedSupport,
+    isPreInstall,
+    isPreview,
+    navigation,
+    onMissingFeatures,
+  ]);
 
   if (!features.length) return null;
 
@@ -597,6 +608,7 @@ export function showFeaturedChangelogDialog(
   };
   const onMissingFeatures = (
     navigation: ReturnType<typeof useAppNavigation>,
+    hasContactedSupport: boolean,
   ) => {
     if (closing || !instanceRef.current?.isExist()) return;
     // Refresh can remove the carousel. Replace an existing mandatory dialog
@@ -604,6 +616,7 @@ export function showFeaturedChangelogDialog(
     const live = jotaiDefaultStore.get(appUpdatePersistAtom.atom());
     const version = isLocked && getForceVersion(live);
     if (version) {
+      if (hasContactedSupport) markPendingContactSupportHandoff();
       navigation.pushFullModal(EModalRoutes.AppUpdateModal, {
         screen: EAppUpdateRoutes.UpdatePreview,
         params: {

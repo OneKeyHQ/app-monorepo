@@ -320,6 +320,7 @@ export function useForceUpdateContactSupport({
     updateInfo,
     isForceUpdate,
     hasRemoteResponse,
+    hasContactedSupport,
     refreshUpdateInfo,
     handleContactSupport,
   };

@@ -2,7 +2,13 @@
 
 import type { ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react';
 
 import type { IDialogContainerProps } from '@onekeyhq/components';
 import { Dialog } from '@onekeyhq/components';
@@ -14,7 +20,11 @@ import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
 import { withDownloadMutex } from '../../../components/AppUpdate/updateMutex';
-import { markPendingContactSupportHandoff } from '../hooks/useForceUpdateContactSupport';
+import {
+  CONTACT_SUPPORT_RECHECK_INTERVAL_MS,
+  markPendingContactSupportHandoff,
+  useForceUpdateContactSupport,
+} from '../hooks/useForceUpdateContactSupport';
 
 import { showFeaturedChangelogDialog } from './showFeaturedChangelogDialog';
 
@@ -660,6 +670,59 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
     },
   );
 
+  it.each([true, false])(
+    'a replacement force preview polls only after support was contacted (support=%s)',
+    async (contacted) => {
+      const actual = jest.requireActual<
+        typeof import('../hooks/useForceUpdateContactSupport')
+      >('../hooks/useForceUpdateContactSupport');
+      jest
+        .mocked(markPendingContactSupportHandoff)
+        .mockImplementationOnce(actual.markPendingContactSupportHandoff);
+      mockUpdateInfo.updateStrategy = EUpdateStrategy.force;
+      mockRefresh.mockResolvedValueOnce(mockUpdateInfo);
+      showFeaturedChangelogDialog({ isPreInstall: true });
+      const props = jest.mocked(Dialog.show).mock.calls[0][0];
+      const content = () => (
+        <>{props.dialogContainer?.({ ref: { current: null } })}</>
+      );
+      const dialog = render(content());
+      await act(async () => {
+        if (contacted)
+          fireEvent.click(
+            screen.getByRole('button', { name: 'Contact support' }),
+          );
+      });
+      expect(mockOpenSupport).toHaveBeenCalledTimes(contacted ? 1 : 0);
+      mockUpdateInfo = { ...mockUpdateInfo, featuredChangelog: undefined };
+      dialog.rerender(content());
+      expect(mockPushFullModal).toHaveBeenCalledTimes(1);
+      dialog.unmount();
+      mockRefresh.mockClear().mockResolvedValueOnce(mockUpdateInfo);
+      const { result } = renderHook(() =>
+        useForceUpdateContactSupport({ initialForceUpdate: true }),
+      );
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      expect(result.current.isForceUpdate).toBe(true);
+      expect(mockRefresh).toHaveBeenCalledTimes(1);
+      if (contacted)
+        mockRefresh.mockResolvedValueOnce({
+          ...mockUpdateInfo,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+      await act(async () =>
+        jest.advanceTimersByTimeAsync(CONTACT_SUPPORT_RECHECK_INTERVAL_MS),
+      );
+      expect(mockRefresh).toHaveBeenCalledTimes(contacted ? 2 : 1);
+      expect(result.current.isForceUpdate).toBe(!contacted);
+      await act(async () =>
+        jest.advanceTimersByTimeAsync(CONTACT_SUPPORT_RECHECK_INTERVAL_MS),
+      );
+      expect(mockRefresh).toHaveBeenCalledTimes(contacted ? 2 : 1);
+      jest.mocked(markPendingContactSupportHandoff).mockReset();
+    },
+  );
+
   it('unlocks a mounted force dialog after a whitelist refresh and hands off to the capsule', async () => {
     mockUpdateInfo.updateStrategy = EUpdateStrategy.force;
     const remote = Promise.withResolvers<IAppUpdateInfo>();
@@ -747,7 +810,7 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
 });
 
 jest.mock('../../Intercom/client', () => ({
-  opensSupportInPanel: () => false,
+  opensSupportInPanel: () => mockDesktop,
   showIntercom: () => mockOpenSupport(),
 }));
 jest.mock('../../../components/AppUpdate/updateDialogs', () => ({
