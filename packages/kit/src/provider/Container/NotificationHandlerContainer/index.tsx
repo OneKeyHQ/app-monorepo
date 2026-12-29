@@ -80,12 +80,8 @@ function BaseNotificationHandlerContainer() {
 
   useEffect(() => {
     const handleShowNotificationDappNavigation = (
-      url: string,
-      isForegroundDelivery?: boolean,
-    ) => {
-      if (!canPresentNotification()) return false;
-      return openDapp(url, isForegroundDelivery);
-    };
+      ...args: Parameters<typeof openDapp>
+    ) => (canPresentNotification() ? openDapp(...args) : false);
     const handleShowFallbackUpdateDialog = ({
       version,
     }: {
@@ -114,6 +110,7 @@ function BaseNotificationHandlerContainer() {
         const target = payloadObj.params?.params as
           | { screen?: string; token?: string; params?: { token?: string } }
           | undefined;
+        let result: boolean | undefined;
         if (
           isPerpNavigation &&
           (!target?.screen || target.screen === ETabRoutes.Perp)
@@ -154,20 +151,20 @@ function BaseNotificationHandlerContainer() {
                 });
               });
           }
-          await navigateToPerpsAsync(token, {
+          result = await navigateToPerpsAsync(token, {
             dismissOverlays: true,
             shouldContinue: canPresentNotification,
           });
         } else {
-          const result = await navigateToNotificationDetailByLocalParams({
+          result = await navigateToNotificationDetailByLocalParams({
             payload: payloadObj,
             navigationAction,
             localParams: getLocalParams(),
             getEarnAccount: (props) =>
               backgroundApiProxy.serviceStaking.getEarnAccount(props),
           });
-          if (result === false) return false;
         }
+        if (result === false) return false;
         await timerUtils.wait(0);
         if (isPerpNavigation) {
           await recoverPerpsSubscriptionsAfterNavigation({
@@ -262,7 +259,14 @@ function BaseNotificationHandlerContainer() {
       { action, data }: { action: string; data?: Record<string, unknown> },
       isForegroundDelivery?: boolean,
     ) => {
-      if (!canPresentNotification()) return false;
+      // Support claims the pending conversation before checking the lock so
+      // a blocked tap cannot be replayed on the next mount.
+      if (
+        action !== ENotificationCommand.openSupportConversation &&
+        !canPresentNotification()
+      ) {
+        return false;
+      }
       const result = await executeNotificationCommand(
         action,
         { toInviteRewardPage, openHardwareSalesOrderDetail },

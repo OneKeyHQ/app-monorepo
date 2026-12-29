@@ -5,6 +5,12 @@ import {
   EModalRoutes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
+import { createHeldFlagStore } from '@onekeyhq/shared/src/utils/createHeldFlagStore';
+
+import type { NavigationState } from '@react-navigation/core';
+
+const downloadTransition = createHeldFlagStore();
+export const holdForceUpdateForDownload = downloadTransition.acquire;
 
 export type IMountedForceUpdateListener = {
   isForceUpdate: boolean;
@@ -16,59 +22,42 @@ export type IMountedForceUpdateListener = {
 export const mountedForceUpdateListeners =
   new Set<IMountedForceUpdateListener>();
 
-type IForceUpdateRoute = {
-  key?: string;
-  name: string;
-  params?: unknown;
-  state?: {
-    index?: number;
-    routes: readonly IForceUpdateRoute[];
-  };
-};
+type IRoute = Partial<NavigationState['routes'][number]>;
 
-function getChildRoute(
-  route: IForceUpdateRoute,
-): IForceUpdateRoute | undefined {
-  if (route.state) {
-    return route.state.routes[route.state.index ?? 0];
-  }
-  const target = route.params as
-    | { screen?: string; params?: unknown }
-    | undefined;
+function getChildRoute({ state, params }: IRoute): IRoute | undefined {
+  if (state) return state.routes[state.index ?? 0];
+  const target = params as { screen?: string; params?: object } | undefined;
   return target?.screen
     ? { name: target.screen, params: target.params }
     : undefined;
 }
 
 export function isForceUpdateUiActive() {
+  if (downloadTransition.isHeld()) return true;
   const mounted = Array.from(mountedForceUpdateListeners);
   if (mounted.some((listener) => listener.isForceUpdate)) return true;
 
   // A lazy screen can be reset before it mounts. Once mounted, its live
   // whitelist decision takes precedence over the original route params.
-  const routes = rootNavigationRef?.current?.getRootState()?.routes;
-  return (
-    routes?.some((root) => {
-      if (
-        root.name !== ERootRoutes.Modal &&
-        root.name !== ERootRoutes.iOSFullScreen
-      ) {
-        return false;
-      }
-      const modal = getChildRoute(root);
-      if (modal?.name !== EModalRoutes.AppUpdateModal) return false;
-      const page = getChildRoute(modal);
-      if (
-        page?.name !== EAppUpdateRoutes.UpdatePreview &&
-        page?.name !== EAppUpdateRoutes.DownloadVerify
-      ) {
-        return false;
-      }
-      return (
-        (page.params as { isForceUpdate?: boolean } | undefined)
-          ?.isForceUpdate === true &&
-        !mounted.some((listener) => page.key && listener.routeKey === page.key)
-      );
-    }) ?? false
-  );
+  const routes = rootNavigationRef?.current?.getRootState()?.routes ?? [];
+  return routes.some((root) => {
+    const { name } = root;
+    if (name !== ERootRoutes.Modal && name !== ERootRoutes.iOSFullScreen) {
+      return false;
+    }
+    const modal = getChildRoute(root);
+    if (modal?.name !== EModalRoutes.AppUpdateModal) return false;
+    const page = getChildRoute(modal);
+    if (!page) return false;
+    const { name: screen, key, params } = page;
+    const isUpdatePage =
+      screen === EAppUpdateRoutes.UpdatePreview ||
+      screen === EAppUpdateRoutes.DownloadVerify;
+    return (
+      isUpdatePage &&
+      (params as { isForceUpdate?: boolean } | undefined)?.isForceUpdate ===
+        true &&
+      !mounted.some((listener) => key && listener.routeKey === key)
+    );
+  });
 }
