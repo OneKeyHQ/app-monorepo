@@ -864,11 +864,13 @@ MachineRules == [
   VerifyReceipt |-> [f \in [row:{"download","signature","content"},status:Wire,code:Codes,step:ReceiptSteps,retrying:BOOLEAN] |->
     VerifyReceiptState(f)],
   HeaderSurface |-> [f \in [needUpdate:BOOLEAN,shell:BOOLEAN,mode:WireModes,
-                            ready:BOOLEAN,done:BOOLEAN,manualInstall:BOOLEAN,store:BOOLEAN,source:BOOLEAN,autoDownload:BOOLEAN] |->
-    LET capsule == f.shell /\ f.mode # "Force" /\ ~f.manualInstall /\ ~f.store /\ f.source
-        visible == VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready,f.manualInstall)
-    IN IF capsule \/ f.done THEN
-         IF capsule /\ f.needUpdate /\ (visible \/ (f.mode = "Silent" /\ ~f.autoDownload))
+                            status:Wire,store:BOOLEAN,source:BOOLEAN,autoDownload:BOOLEAN] |->
+    LET manual == f.status = "manualInstall"
+        capsule == f.shell /\ f.mode # "Force" /\ ~manual /\ ~f.store /\ f.source
+        visible == VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.status = "ready",manual)
+        silentCapsule == f.mode = "Silent" /\ (~f.autoDownload \/ Started(f.status))
+    IN IF capsule \/ f.status = "done" THEN
+         IF capsule /\ f.needUpdate /\ (visible \/ silentCapsule)
          THEN "CapsuleActive"
          ELSE "CapsuleIdle"
        ELSE IF f.needUpdate /\ visible THEN "Button"
@@ -1178,8 +1180,11 @@ PolicyChecks ==
         (MachineRules.VersionUpToDate[f] => ~f.hidden) /\
         ((~f.missing /\ (~f.sameApp \/ ~f.sameBundle)) => ~MachineRules.VersionUpToDate[f]))
   /\ (\A f \in DOMAIN MachineRules.HeaderSurface :
-        ((f.mode = "Seamless" /\ ~f.done /\ ~f.manualInstall) => MachineRules.HeaderSurface[f] \notin {"CapsuleActive","Button"}) /\
-        ((f.needUpdate /\ ~f.done /\ f.manualInstall) => MachineRules.HeaderSurface[f] = "Button"))
+        LET surface == MachineRules.HeaderSurface[f]
+        IN /\ ((f.mode = "Seamless" /\ f.status # "manualInstall") => surface \notin {"CapsuleActive","Button"})
+           /\ ((f.needUpdate /\ f.status = "manualInstall") => surface = "Button")
+           /\ ((f.mode = "Silent" /\ f.autoDownload /\ f.needUpdate /\ f.shell /\ ~f.store /\ f.source /\ f.status # "manualInstall")
+               => (surface = "CapsuleActive" <=> f.status \in Transfers \cup Failures \cup {"ready"})))
   /\ (\A f \in DOMAIN MachineRules.SettingsVersionItem :
         (f.needUpdate /\ f.manualInstall) => MachineRules.SettingsVersionItem[f] = "Upgrade")
   /\ (\A f \in DOMAIN MachineRules.Capsule :

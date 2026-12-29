@@ -6,6 +6,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { Toast } from '@onekeyhq/components';
 import {
   EAppUpdateStatus,
+  EUpdateFileType,
   EUpdateStrategy,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -16,8 +17,21 @@ import { useDownloadProgressDetails } from '@onekeyhq/shared/src/modules3rdParty
 
 import { tryOpenUpdateDetails } from '../../AppUpdate/updateDetailsHost';
 
-import { UpdateCapsule as NonDesktopUpdateCapsule } from './UpdateCapsule';
+import { HeaderUpdateButton } from './HeaderUpdateButton.desktop';
 import { UpdateCapsule } from './UpdateCapsule.desktop';
+
+// Match desktop module resolution inside the lazy header import.
+jest.mock('./UpdateCapsule', () =>
+  jest.requireActual<typeof import('./UpdateCapsule.desktop')>(
+    './UpdateCapsule.desktop',
+  ),
+);
+const { UpdateCapsule: NonDesktopUpdateCapsule } =
+  jest.requireActual<typeof import('./UpdateCapsule')>('./UpdateCapsule');
+jest.mock('@onekeyhq/components/src/layouts/Navigation/Header', () => ({
+  HeaderIconButton: () => null,
+}));
+let mockHeaderData: IAppUpdateInfo;
 
 const mockInstallPackage = jest.fn(async () => {});
 const mockDownloadPackage = jest.fn();
@@ -158,6 +172,12 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => ({
+  useAppUpdateInfo: () => ({
+    data: mockHeaderData,
+    isNeedUpdate: true,
+    updateFileType: EUpdateFileType.appShell,
+    onViewReleaseInfo: jest.fn(),
+  }),
   useDownloadPackage: () => ({
     downloadPackage: mockDownloadPackage,
     downloadASC: mockDownloadASC,
@@ -241,6 +261,62 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+test('silent auto-download exposes progress, exhausted retry and restart only after transfer starts', async () => {
+  mockDownloadPackage.mockClear();
+  const release = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.silent,
+    downloadUrl: 'https://example.com/app.dmg',
+  };
+  mockHeaderData = { ...release, status: EAppUpdateStatus.notify };
+  const view = render(<HeaderUpdateButton />);
+  await act(async () => {
+    await import('./UpdateCapsule');
+  });
+  expect(view.queryByTestId('header-update-button')).toBeNull();
+  expect(view.queryByTestId('header-update-details')).toBeNull();
+  const advance = (
+    status: EAppUpdateStatus,
+    extra?: Partial<IAppUpdateInfo>,
+  ) => {
+    mockHeaderData = { ...release, status, ...extra };
+    view.rerender(<HeaderUpdateButton />);
+    return view.getByTestId('header-update-details').getAttribute('aria-label');
+  };
+  expect(advance(EAppUpdateStatus.downloadPackage)).toContain(
+    ETranslations.update_downloading_package,
+  );
+  expect(
+    view.getByTestId('update-test-popover').getAttribute('data-open'),
+  ).toBe('false');
+  expect(
+    advance(EAppUpdateStatus.downloadPackageFailed, {
+      downloadRetryExhausted: true,
+      updateError: { code: EUpdateErrorCode.networkError, step: 'download' },
+    }),
+  ).toContain(ETranslations.app_update_cant_continue__msg);
+  fireEvent.click(view.getByTestId('header-update-details'));
+  expect(
+    view.getByTestId('update-test-popover').getAttribute('data-open'),
+  ).toBe('true');
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-retry'));
+  });
+  expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+  expect(mockDownloadPackage).toHaveBeenCalledWith(
+    expect.objectContaining({ userInitiated: true }),
+  );
+  expect(advance(EAppUpdateStatus.verifyPackage)).toContain(
+    ETranslations.update_verifying,
+  );
+  expect(advance(EAppUpdateStatus.ready)).toContain(
+    ETranslations.app_update_restart__action,
+  );
+  expect(view.getByTestId('header-update-restart')).toBeTruthy();
+  expect(mockPushFullModal).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(

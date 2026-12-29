@@ -7,7 +7,6 @@ import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/He
 import { useAppUpdateInfo } from '@onekeyhq/kit/src/components/AppUpdate';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/settings';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   isStoreUpdateChannel,
   isUsableUpdateDownloadUrl,
@@ -90,9 +89,7 @@ export function HeaderUpdateButton() {
       needUpdate: isNeedUpdate,
       shell: updateFileType === EUpdateFileType.appShell,
       mode: wireMode(data.updateStrategy),
-      ready: data.status === EAppUpdateStatus.ready,
-      done: data.status === EAppUpdateStatus.done,
-      manualInstall: data.status === EAppUpdateStatus.manualInstall,
+      status: data.status,
       store: isStoreUpdateChannel(data),
       source: isUsableUpdateDownloadUrl(data.downloadUrl),
       autoDownload: enableAutoDownloadAppUpdate !== false,
