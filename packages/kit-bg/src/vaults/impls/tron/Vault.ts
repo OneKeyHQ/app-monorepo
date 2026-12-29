@@ -272,6 +272,15 @@ export default class Vault extends VaultBase {
         ? new BigNumber(2).pow(256).minus(1)
         : new BigNumber(amount).shiftedBy(tokenInfo.decimals),
     );
+    // As for a transfer: the tx comes built from the wallet proxy, so it is
+    // checked against this request before it is returned, on every build
+    // and rebuild of an approval or a revoke.
+    const methodSignature = 'approve(address,uint256)';
+    const feeLimit = TRON_DEFAULT_FEE_LIMIT;
+    const parameters = [
+      { type: 'address', value: spender },
+      { type: 'uint256', value: amountHex },
+    ];
 
     const [
       {
@@ -290,15 +299,9 @@ export default class Vault extends VaultBase {
             method: 'transactionBuilder.triggerSmartContract',
             params: [
               tokenInfo.address,
-              'approve(address,uint256)',
-              {},
-              [
-                { type: 'address', value: spender },
-                {
-                  type: 'uint256',
-                  value: amountHex,
-                },
-              ],
+              methodSignature,
+              { feeLimit },
+              parameters,
               owner,
             ],
           },
@@ -310,10 +313,19 @@ export default class Vault extends VaultBase {
         'Unable to build token approve transaction',
       );
     }
-    return this._extendTxExpiration({
+    const approveTx = await this._extendTxExpiration({
       transaction,
       expiration: TRON_TX_EXPIRATION_TIME,
     });
+    assertTronContractCallTx({
+      transaction: approveTx,
+      from: owner,
+      contractAddress: tokenInfo.address,
+      methodSignature,
+      parameters,
+      feeLimit,
+    });
+    return approveTx;
   }
 
   async _buildEncodedTxFromTransfer(
