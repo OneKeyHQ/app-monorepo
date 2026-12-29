@@ -27319,6 +27319,7 @@
     "packages/kit/src/views/Perp/hooks/usePerpsRecallBannerVisibility.ts": 11130,
     "packages/kit/src/views/Perp/hooks/usePerpsRecallEntry.ts": 23140,
     "packages/kit/src/views/Perp/hooks/usePerpsRecallProgress.ts": 16208,
+    "packages/kit/src/views/Perp/hooks/usePerpsResumeSnapshot.ts": 12092,
     "packages/kit/src/views/Perp/hooks/usePerpsTradingUiMode.ts": 22809,
     "packages/kit/src/views/Perp/hooks/usePerpsUnifoldDepositSession.ts": 18298,
     "packages/kit/src/views/Perp/hooks/usePopularTickers.ts": 11375,

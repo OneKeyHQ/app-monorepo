@@ -572,7 +572,7 @@ it('renews foreground position, balance and order snapshots while public quotes 
     await service.requestPositionSnapshot(foreground);
     client.unsubscribe.mockClear();
     client.subscribe.mockClear();
-    const spotAck = Promise.withResolvers<void>();
+    let spotAck = Promise.withResolvers<void>();
     client.unsubscribe.mockImplementation(async (type) => {
       if (type === spot) await spotAck.promise;
     });
@@ -604,6 +604,25 @@ it('renews foreground position, balance and order snapshots while public quotes 
     expect(
       client.subscribe.mock.calls.filter(([type]) => type === account),
     ).toHaveLength(2);
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
+    // Focus can start recovery before the native active event, with no second pause.
+    spotAck = Promise.withResolvers<void>();
+    await service.disableSubscriptionsHandler();
+    const focus = service.resumeSubscriptions();
+    await jest.advanceTimersByTimeAsync(0);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: latest });
+    const active = { ...latest, revision: 4 };
+    const joined = service.resumeSubscriptions({ positionSession: active });
+    await service.requestPositionSnapshot(active);
+    await jest.advanceTimersByTimeAsync(0);
+    spotAck.resolve();
+    await Promise.all([focus, joined]);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: active });
     await service.acknowledgePositionSnapshot(
       (lastFrame() as { positionConfirmation: string }).positionConfirmation,
     );
@@ -734,6 +753,120 @@ it('renews foreground position, balance and order snapshots while public quotes 
     jest.restoreAllMocks();
   }
 });
+
+it.each(['early ACK', 'pending ACK', 'failed ACK', 'paused again'])(
+  'retires only the position stream on native background (%s)',
+  async (scenario) => {
+    jest.useFakeTimers();
+    globalJotaiStorageReadyHandler.resolveReady(true);
+    const native = platformEnv.isNative;
+    platformEnv.isNative = true;
+    const service = new ServiceHyperliquidSubscription({
+      backgroundApi: {
+        serviceHyperliquidCache: { flushPendingL2BookSnapshotCache: jest.fn() },
+      } as unknown as IBackgroundApi,
+    });
+    const client = {
+      transport: { socket: { readyState: WebSocket.OPEN } },
+      dispose: jest.fn().mockResolvedValue(undefined),
+      subscribe: jest.fn().mockResolvedValue(undefined),
+      unsubscribe: jest.fn().mockResolvedValue(undefined),
+    };
+    const internals = service as unknown as {
+      _client: typeof client;
+      _lastMessageAt: number;
+      _positionStream?: { session: unknown };
+      _resumeRecoveryPromise: Promise<void> | null;
+      _reconnectTransportPromise: Promise<void> | null;
+    };
+    internals._client = client;
+    internals._lastMessageAt = Date.now();
+    const user = '0xaaaa';
+    const type = ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE;
+    const params = { user } as const;
+    const session = { runtimeId: 'main', revision: 1 };
+    jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+    jest.spyOn(service, 'buildRequiredSubscriptionsMap').mockResolvedValue({
+      params: { currentUser: user, currentSymbol: 'BTC', isConnected: true },
+      requiredSubSpecsMap: {
+        positions: { key: 'positions', type, params, priority: 2 },
+        mids: {
+          key: 'mids',
+          type: ESubscriptionType.ALL_MIDS,
+          params: {},
+          priority: 1,
+        },
+      },
+    });
+    try {
+      await service.requestPositionSnapshot(session);
+      await service.updateSubscriptions();
+      client.subscribe.mockClear();
+      await service.disableSubscriptionsHandler();
+      expect(client.unsubscribe).not.toHaveBeenCalled();
+      await service.enableSubscriptionsHandler();
+
+      const ack = Promise.withResolvers<void>();
+      client.unsubscribe.mockReturnValueOnce(ack.promise);
+      // The native call must return while the unsubscribe is still pending.
+      await service.disableSubscriptionsHandler({ nativeBackground: true });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(client.unsubscribe.mock.calls).toEqual([[type, params]]);
+      if (scenario === 'early ACK') {
+        ack.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(internals._positionStream).toBeUndefined();
+      }
+      const next = { ...session, revision: 2 };
+      if (scenario !== 'early ACK') await service.requestPositionSnapshot(next);
+      const resume = service.resumeSubscriptions({ positionSession: next });
+      await jest.advanceTimersByTimeAsync(0);
+      if (scenario !== 'early ACK') {
+        expect(client.subscribe).not.toHaveBeenCalled();
+        if (scenario === 'paused again') {
+          await service.disableSubscriptionsHandler({ nativeBackground: true });
+        }
+        if (scenario === 'failed ACK') {
+          jest.mocked(WebSocketTransport).mockImplementationOnce(
+            () =>
+              ({
+                socket: new EventTarget(),
+                _hlEvents: new EventTarget(),
+              }) as unknown as WebSocketTransport,
+          );
+          ack.reject(new OneKeyLocalError('Missing ACK'));
+        } else {
+          ack.resolve();
+        }
+      }
+      await resume;
+      expect(client.unsubscribe).toHaveBeenCalledTimes(1);
+      if (scenario === 'failed ACK') {
+        expect(client.dispose).toHaveBeenCalledTimes(1);
+        expect(client.subscribe).not.toHaveBeenCalled();
+        expect(internals._resumeRecoveryPromise).toBeNull();
+        expect(internals._reconnectTransportPromise).toBeNull();
+        return;
+      }
+      if (scenario === 'paused again') {
+        expect(client.subscribe).not.toHaveBeenCalled();
+        await service.resumeSubscriptions();
+      }
+      expect(client.dispose).not.toHaveBeenCalled();
+      expect(client.subscribe.mock.calls).toEqual([[type, params]]);
+      expect(internals._positionStream?.session).toEqual(next);
+      if (scenario === 'early ACK') {
+        await service.requestPositionSnapshot(next);
+        expect(client.subscribe).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      platformEnv.isNative = native;
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    }
+  },
+);
 
 describe('ServiceHyperliquidSubscription ping measurement', () => {
   it('cancels the old measurement and measures immediately on the same reconnected client', async () => {
@@ -1002,6 +1135,224 @@ describe('ServiceHyperliquidSubscription native coin switches', () => {
   afterEach(() => {
     platformEnv.isNative = native;
     jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  function setupBook() {
+    jest.useFakeTimers();
+    const service = new ServiceHyperliquidSubscription({
+      backgroundApi: {
+        serviceHyperliquidCache: { cacheAllDexsAssetCtxsSnapshot: jest.fn() },
+      } as unknown as IBackgroundApi,
+    });
+    const client = {
+      transport: { socket: { readyState: WebSocket.OPEN } },
+      subscribe: jest.fn().mockResolvedValue(undefined),
+      unsubscribe: jest.fn().mockResolvedValue(undefined),
+    };
+    const internals = service as unknown as {
+      _client: typeof client;
+      _lastMessageAt: number;
+      _socketOpenedAt: number;
+      _recoverFastL2: (reason: string) => Promise<void>;
+      _cleanupAllSubscriptions: () => Promise<void>;
+      _emitAllDexsAssetCtxs: (
+        data: IWsAllDexsAssetCtxs,
+        receivedAt: number,
+      ) => void;
+      _handleSubscriptionData: (
+        type: ESubscriptionType,
+        event: CustomEvent,
+      ) => Promise<void>;
+      _activeSubscriptions: Map<
+        string,
+        { type: ESubscriptionType; createdAt: number; lastActivity: number }
+      >;
+    };
+    internals._client = client;
+    const required = jest
+      .spyOn(service, 'buildRequiredSubscriptionsMap')
+      .mockResolvedValue(plan('BTC'));
+    return { service, client, internals, required };
+  }
+
+  function setupLiveMarket() {
+    const book = setupBook();
+    // Other quotes keep the socket live when one feed goes quiet.
+    setInterval(() => {
+      book.internals._lastMessageAt = Date.now();
+    }, 1000);
+    const push = () =>
+      book.internals._handleSubscriptionData(
+        ESubscriptionType.ALL_DEXS_ASSET_CTXS,
+        {
+          detail: { ctxs: [] },
+        } as CustomEvent,
+      );
+    return { ...book, push };
+  }
+
+  it('still detects a stalled order book while waiting for market updates', async () => {
+    const { service, internals, required, push } = setupLiveMarket();
+    required.mockResolvedValue(plan('BTC', 'l2Book'));
+    const cleanup = jest
+      .spyOn(internals, '_cleanupAllSubscriptions')
+      .mockResolvedValue(undefined);
+    await service.updateSubscriptions();
+    await push();
+    await jest.advanceTimersByTimeAsync(9000);
+    for (const sub of internals._activeSubscriptions.values()) {
+      if (sub.type === ESubscriptionType.L2_BOOK) sub.lastActivity = Date.now();
+    }
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(cleanup).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(11_000);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for slow market pushes after a snapshot but retries a missing first frame', async () => {
+    const { service, client, required, push } = setupLiveMarket();
+    const params = { currentUser: null, currentSymbol: '', isConnected: true };
+    required.mockResolvedValue({
+      params,
+      requiredSubSpecsMap: calculateRequiredSubscriptionsMap(params),
+    });
+    await service.updateSubscriptions();
+    await jest.advanceTimersByTimeAsync(5000);
+    await push();
+    await jest.advanceTimersByTimeAsync(30_000);
+    await push();
+    await jest.advanceTimersByTimeAsync(39_999);
+    expect(client.unsubscribe).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(client.unsubscribe.mock.calls).toEqual([
+      [ESubscriptionType.ALL_DEXS_ASSET_CTXS, {}],
+    ]);
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.unsubscribe).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['coin', 'precision'])(
+    'keeps unrelated feeds when changing %s during a quiet global feed',
+    async (change) => {
+      const { service, client, internals, required } = setupBook();
+      await service.updateSubscriptions();
+      internals._socketOpenedAt = Date.now();
+      internals._emitAllDexsAssetCtxs({ ctxs: [] }, Date.now());
+      jest.setSystemTime(Date.now() + 12_000);
+      internals._lastMessageAt = Date.now();
+      const coin = change === 'coin' ? 'ETH' : 'BTC';
+      const params = {
+        ...plan(coin).params,
+        l2BookOptions: { coin, nSigFigs: 4 as const, mantissa: null },
+      };
+      required.mockResolvedValue({
+        params,
+        requiredSubSpecsMap: calculateRequiredSubscriptionsMap(params),
+      });
+      const cleanup = jest.spyOn(internals, '_cleanupAllSubscriptions');
+      const changeBook =
+        change === 'coin'
+          ? service.recoverSubscriptionsAfterLivenessProof({
+              disabledCount: 0,
+              switchingToCoin: coin,
+            })
+          : service.updateSubscriptions();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(cleanup).not.toHaveBeenCalled();
+      await changeBook;
+      expect(client.subscribe).toHaveBeenCalledWith(ESubscriptionType.L2, {
+        c: coin,
+        s: 4,
+      });
+      expect(client.unsubscribe).not.toHaveBeenCalledWith(
+        ESubscriptionType.ALL_MIDS,
+        expect.anything(),
+      );
+    },
+  );
+
+  it('renews a skipped Fast L2 stream after a late book ACK', async () => {
+    const { service, client, internals, required } = setupBook();
+    await service.updateSubscriptions();
+    internals._lastMessageAt = Date.now();
+    const ack = Promise.withResolvers<void>();
+    client.subscribe.mockClear().mockReturnValueOnce(ack.promise);
+    const recovering = internals._recoverFastL2('snapshot_timeout');
+    await jest.advanceTimersByTimeAsync(0);
+    const book = ESubscriptionType.L2;
+    expect(client.subscribe).toHaveBeenCalledWith(book, { c: 'BTC' });
+    await service.disableSubscriptionsHandler({ nativeBackground: true });
+    await internals._handleSubscriptionData(book, {
+      detail: { c: 'BTC' },
+    } as CustomEvent);
+    // The coin and precision are not yet aligned during resume preflight.
+    required.mockResolvedValueOnce(undefined);
+    const resume = service.resumeSubscriptions();
+    await jest.advanceTimersByTimeAsync(0);
+    client.subscribe.mockClear();
+    ack.resolve();
+    await Promise.all([recovering, resume]);
+    expect(client.subscribe).toHaveBeenCalledWith(book, { c: 'BTC' });
+  });
+
+  it('resumes positions without waiting for quiet market data or a missed book update', async () => {
+    const { service, client, internals, required } = setupBook();
+    const params = { ...plan('BTC').params, currentUser: '0xaaaa' } as const;
+    const market = ESubscriptionType.ALL_DEXS_ASSET_CTXS;
+    const book = ESubscriptionType.L2;
+    const positions = ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE;
+    required.mockResolvedValue({
+      params,
+      requiredSubSpecsMap: calculateRequiredSubscriptionsMap(params),
+    });
+    await service.requestPositionSnapshot({ runtimeId: 'main', revision: 1 });
+    await service.updateSubscriptions();
+    const now = Date.now();
+    internals._lastMessageAt = now;
+    for (const sub of internals._activeSubscriptions.values()) {
+      if (sub.type === market) {
+        sub.createdAt = now - 20_000;
+        sub.lastActivity = now - 12_000;
+      }
+    }
+    client.subscribe.mockClear();
+    await service.disableSubscriptionsHandler({ nativeBackground: true });
+    await internals._handleSubscriptionData(book, {
+      detail: { c: 'missed' },
+    } as CustomEvent);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(client.unsubscribe.mock.calls).toEqual([
+      [positions, { user: params.currentUser }],
+    ]);
+    const ack = Promise.withResolvers<void>();
+    client.unsubscribe.mockImplementation((type: ESubscriptionType) =>
+      type === market || type === book ? ack.promise : Promise.resolve(),
+    );
+    const resume = service.resumeSubscriptions({
+      positionSession: { runtimeId: 'main', revision: 2 },
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(client.subscribe).toHaveBeenCalledWith(positions, {
+      user: params.currentUser,
+    });
+    expect(client.unsubscribe).not.toHaveBeenCalledWith(
+      ESubscriptionType.ALL_MIDS,
+      expect.anything(),
+    );
+    for (const type of [book, market]) {
+      expect(client.unsubscribe).toHaveBeenCalledWith(type, expect.anything());
+      expect(client.subscribe).not.toHaveBeenCalledWith(
+        type,
+        expect.anything(),
+      );
+    }
+    ack.resolve();
+    await resume;
+    expect(client.subscribe).toHaveBeenCalledWith(market, {});
+    expect(client.subscribe).toHaveBeenCalledWith(book, { c: 'BTC' });
   });
 
   it.each([
