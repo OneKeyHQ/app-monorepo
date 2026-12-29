@@ -71,7 +71,10 @@ import {
   WalletMoreListLayout,
   indexEntriesByKey,
 } from './WalletMoreLayouts';
+import { getWalletMoreOpening } from './walletMoreOpening';
 import { WalletPortfolioSpotlight } from './WalletPortfolioSpotlight';
+
+import type { IWalletMoreOpening } from './walletMoreOpening';
 
 const LAZY_ENTRIES = [
   LazyWalletActionBulkSend,
@@ -485,14 +488,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
     ],
   );
 
-  // One answer per opening: rendering again while the menu is open must not
-  // add or drop an entry.
-  const openingRef = useRef<{
-    dustSweepNetworkIds?: ReturnType<
-      typeof resolveDustSweepSupportedNetworkIds
-    >;
-    hasSignAccounts?: ReturnType<typeof resolveHasSignAccounts>;
-  }>({});
+  const openingRef = useRef<IWalletMoreOpening>({});
   const handleOpen = useCallback(() => {
     openingRef.current = {};
     defaultLogger.wallet.walletMore.walletMoreOpened();
@@ -505,6 +501,12 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       handleActionListClose,
     }: Pick<IRenderMoreItemsParams, 'handleActionListClose'>) => {
       const walletId = activeAccount?.wallet?.id;
+      const opening = getWalletMoreOpening(openingRef, [
+        network?.id,
+        account?.id,
+        indexedAccount?.id,
+        isOthersWallet,
+      ]);
       const loadSettings = async () => {
         const settings = network?.id
           ? await backgroundApiProxy.serviceNetwork.getVaultSettings({
@@ -514,7 +516,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
         if (!settings?.enabledInternalSignAndVerify) {
           return { settings, hasSignAccounts: false };
         }
-        openingRef.current.hasSignAccounts ??= resolveHasSignAccounts({
+        opening.hasSignAccounts ??= resolveHasSignAccounts({
           networkId: network?.id ?? '',
           accountId: account?.id ?? '',
           indexedAccountId: indexedAccount?.id ?? '',
@@ -522,15 +524,14 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
         });
         return {
           settings,
-          hasSignAccounts: await openingRef.current.hasSignAccounts,
+          hasSignAccounts: await opening.hasSignAccounts,
         };
       };
       const loadDustSweepNetworkIds = () => {
         // All Networks always has the entry.
         if (network?.isAllNetworks) return undefined;
-        openingRef.current.dustSweepNetworkIds ??=
-          resolveDustSweepSupportedNetworkIds();
-        return openingRef.current.dustSweepNetworkIds;
+        opening.dustSweepNetworkIds ??= resolveDustSweepSupportedNetworkIds();
+        return opening.dustSweepNetworkIds;
       };
       const [
         { settings: resolvedVaultSettings, hasSignAccounts },
