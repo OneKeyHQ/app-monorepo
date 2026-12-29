@@ -4,6 +4,10 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IInviteRewardRouteParams } from '@onekeyhq/shared/src/routes';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import {
+  type INotificationPresentation,
+  ackNotificationRead,
+} from '@onekeyhq/shared/src/utils/notificationsUtils';
 import { ENotificationCommand } from '@onekeyhq/shared/types/notification';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
@@ -13,11 +17,14 @@ type ICommandContext = {
   toInviteRewardPage: (
     params?: IInviteRewardRouteParams,
     isForegroundDelivery?: boolean,
+    presentation?: INotificationPresentation,
   ) => Promise<boolean | void>;
   openHardwareSalesOrderDetail: (
     orderId: string,
     isForegroundDelivery?: boolean,
-  ) => Promise<void>;
+    presentation?: INotificationPresentation,
+  ) => Promise<boolean | void>;
+  presentation?: INotificationPresentation;
 };
 
 type INotificationCommandResult = 'handled' | 'skipped' | 'unsupported';
@@ -30,7 +37,7 @@ type ICommandHandler = (params: {
 
 const notificationCommandRegistry: Record<string, ICommandHandler> = {
   // The validated conversation id waits in bg until a foreground claims it.
-  [ENotificationCommand.openSupportConversation]: async ({ data }) => {
+  [ENotificationCommand.openSupportConversation]: async ({ context, data }) => {
     // Route live UI clicks back to their source, without another wallet tab.
     // An unclaimed intent stays recoverable by a later expand-tab mount.
     if (platformEnv.isExtension) {
@@ -47,12 +54,19 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
       return 'handled';
     }
     // Claim only after unlock so a foreground closed while locked keeps it.
-    await whenAppUnlocked();
+    const blockedAtDelivery = context.presentation?.canPresent() === false;
+    if (!blockedAtDelivery) await whenAppUnlocked();
     if (travelModeManager.isMaskingDataSync()) {
       return 'handled';
     }
+    const intentId =
+      typeof data?.intentId === 'number' ? data.intentId : undefined;
+    const blockedBeforeClaim = context.presentation?.canPresent() === false;
+    const notificationService = backgroundApiProxy.serviceNotification;
     const pending =
-      await backgroundApiProxy.serviceNotification.takePendingSupportConversation();
+      intentId === undefined
+        ? await notificationService.takePendingSupportConversation()
+        : await notificationService.takePendingSupportConversation(intentId);
     defaultLogger.notification.support.supportReplyClaimed({
       conversationId: pending?.conversationId,
       hasPending: !!pending,
@@ -60,7 +74,22 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
     if (!pending) {
       return 'handled';
     }
-    await showIntercom({ conversationId: pending.conversationId });
+    if (
+      blockedAtDelivery ||
+      blockedBeforeClaim ||
+      context.presentation?.canPresent() === false
+    ) {
+      return 'skipped';
+    }
+    const params = { conversationId: pending.conversationId };
+    if (context.presentation) {
+      await showIntercom(params, {
+        canPresent: context.presentation.canPresent,
+        onPresented: () => ackNotificationRead(pending.readNotificationId),
+      });
+    } else {
+      await showIntercom(params);
+    }
     return 'handled';
   },
   [ENotificationCommand.openRewardDistributionHistoryModal]: async ({
@@ -76,6 +105,7 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
     const result = await context.toInviteRewardPage(
       params,
       isForegroundDelivery,
+      ...(context.presentation ? ([context.presentation] as const) : []),
     );
     return result === false ? 'skipped' : 'handled';
   },
@@ -88,8 +118,12 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
     if (typeof orderId !== 'string' || !orderId.trim()) {
       return 'unsupported';
     }
-    await context.openHardwareSalesOrderDetail(orderId, isForegroundDelivery);
-    return 'handled';
+    const result = await context.openHardwareSalesOrderDetail(
+      orderId,
+      isForegroundDelivery,
+      ...(context.presentation ? ([context.presentation] as const) : []),
+    );
+    return result === false ? 'skipped' : 'handled';
   },
 };
 

@@ -23,14 +23,11 @@ import {
 } from '@onekeyhq/shared/types/notification';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { useVersionCompatible } from '../../../hooks/useVersionCompatible';
+import { isVersionCompatible } from '../../../hooks/useVersionCompatible';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
+import { isForceUpdateUiActive } from '../../../views/AppUpdate/hooks/forceUpdateSurfaces';
 import { openIntercomFromNotification } from '../../../views/Intercom/client';
 import { ColdStartByNotification } from '../ColdStartByNotification';
-
-type IVersionCheck = ReturnType<
-  typeof useVersionCompatible
->['isVersionCompatible'];
 
 const RETRY_DELAYS_MS = [0, 250, 1000, 3000];
 
@@ -126,14 +123,13 @@ function navigateNotificationClick({
 
 function canOpenNotification(
   message: INotificationPushMessageInfo | undefined,
-  isVersionCompatible: IVersionCheck,
   source: 'launch' | 'foreground',
 ) {
+  if (travelModeManager.isMaskingDataSync()) return false;
+
+  const version = message?.extras?.miniBundlerVersion;
   try {
-    return (
-      !travelModeManager.isMaskingDataSync() &&
-      isVersionCompatible(message?.extras?.miniBundlerVersion)
-    );
+    if (isVersionCompatible(version)) return true;
   } catch {
     // The version comes from a push payload and can be malformed.
     defaultLogger.notification.common.notificationClicked(
@@ -142,9 +138,13 @@ function canOpenNotification(
     );
     return false;
   }
+  if (!isForceUpdateUiActive()) {
+    appEventBus.emit(EAppEventBusNames.ShowFallbackUpdateDialog, { version });
+  }
+  return false;
 }
 
-function startLaunchNotification(isVersionCompatible: IVersionCheck) {
+function startLaunchNotification() {
   ColdStartByNotification.initialNotificationTask ??= retryNotificationDelivery(
     'launch',
     async () => {
@@ -159,7 +159,7 @@ function startLaunchNotification(isVersionCompatible: IVersionCheck) {
       // iOS checks the version and waits for unlock at delivery, so a provider
       // replay and the launch option go through the same guards.
       if (!notificationId || !platformEnv.isNativeIOS) {
-        if (!canOpenNotification(message, isVersionCompatible, 'launch')) {
+        if (!canOpenNotification(message, 'launch')) {
           return;
         }
         await whenAppUnlocked();
@@ -183,7 +183,7 @@ function startLaunchNotification(isVersionCompatible: IVersionCheck) {
         if (platformEnv.isNativeIOS) {
           requestForegroundDrain();
         }
-      } else {
+      } else if (!isForceUpdateUiActive()) {
         await navigateNotificationClick(launch);
       }
     },
@@ -200,13 +200,16 @@ function startLaunchNotification(isVersionCompatible: IVersionCheck) {
 }
 
 type IForegroundRegistration = {
-  isVersionCompatible: IVersionCheck;
   signal: AbortSignal;
 };
 let foregroundRegistration: IForegroundRegistration | undefined;
 let foregroundDrain: Promise<void> | undefined;
 let foregroundWakePending = false;
-type IForegroundResult = { handled: boolean; failed?: true };
+type IForegroundResult = {
+  handled: boolean;
+  failed?: true;
+  blockedByForceUpdate?: true;
+};
 type IForegroundClickState = {
   deliveryId: string;
   tracked: boolean;
@@ -225,22 +228,25 @@ async function applyForegroundClick(
 ): Promise<IForegroundResult | undefined> {
   const { message } = click;
   let handled: boolean | undefined;
+  let blockedByForceUpdate = false;
+  const canPresent = () => {
+    blockedByForceUpdate ||= isForceUpdateUiActive();
+    return !blockedByForceUpdate;
+  };
   let supportOpenFailure: { autoToast: boolean } | undefined;
   const completed = await retryNotificationDelivery(
     'foreground',
     async () => {
-      if (
-        !canOpenNotification(
-          message,
-          registration.isVersionCompatible,
-          'foreground',
-        )
-      ) {
+      if (!canPresent() || !canOpenNotification(message, 'foreground')) {
         handled = false;
         return;
       }
       await whenAppUnlocked(registration.signal);
       if (isActive()) {
+        if (!canPresent()) {
+          handled = false;
+          return;
+        }
         const recordClick = !state.tracked;
         state.tracked = true;
         handled = await navigateNotificationClick({
@@ -249,7 +255,10 @@ async function applyForegroundClick(
           recordClick,
           openSupportConversation: async (conversationId) => {
             try {
-              return await openIntercomFromNotification(conversationId);
+              return await openIntercomFromNotification(
+                conversationId,
+                canPresent,
+              );
             } catch (error) {
               // Keep toast deduplication without retaining the original error for logging.
               supportOpenFailure = {
@@ -261,12 +270,16 @@ async function applyForegroundClick(
             }
           },
         });
+        if (!handled) canPresent();
       }
     },
     isActive,
   );
   if (handled === undefined && !isActive()) {
     return undefined;
+  }
+  if (blockedByForceUpdate) {
+    return { handled: false, blockedByForceUpdate: true };
   }
   if (completed) {
     return { handled: handled === true };
@@ -348,16 +361,15 @@ function startForegroundDrain() {
 }
 
 export const useInitialNotification = () => {
-  const { isVersionCompatible } = useVersionCompatible();
   useEffect(() => {
     const unlockWait = new AbortController();
-    const registration = { isVersionCompatible, signal: unlockWait.signal };
+    const registration = { signal: unlockWait.signal };
     const useForegroundDelivery = platformEnv.isNativeIOS;
     const unsubscribeVisibility = useForegroundDelivery
       ? onVisibilityStateChange((visible) => {
           if (visible && foregroundRegistration === registration) {
             if (!travelModeManager.isMaskingDataSync()) {
-              void startLaunchNotification(isVersionCompatible);
+              void startLaunchNotification();
             }
             requestForegroundDrain();
           }
@@ -371,7 +383,7 @@ export const useInitialNotification = () => {
       );
     }
     const timer = setTimeout(() => {
-      void startLaunchNotification(isVersionCompatible);
+      void startLaunchNotification();
       if (useForegroundDelivery) {
         foregroundRegistration = registration;
         requestForegroundDrain();
@@ -391,5 +403,5 @@ export const useInitialNotification = () => {
       }
       unlockWait.abort();
     };
-  }, [isVersionCompatible]);
+  }, []);
 };

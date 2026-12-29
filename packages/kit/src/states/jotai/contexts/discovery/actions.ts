@@ -47,6 +47,7 @@ import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { onVisibilityStateChange } from '@onekeyhq/shared/src/utils/appVisibility';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import type { INotificationPresentation } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import {
   clearPendingDiscoveryUrl,
   openUrlInApp,
@@ -80,6 +81,7 @@ import type { WebView } from 'react-native-webview';
 type IBrowserHistoryInput = Omit<IBrowserHistory, 'id' | 'createdAt'>;
 
 type IOpenWebSiteParams = {
+  presentation?: INotificationPresentation;
   navigation?: ReturnType<typeof useAppNavigation>;
   useCurrentWindow?: boolean;
   tabId?: string;
@@ -1210,8 +1212,10 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         isNewWindow,
         isInPlace,
         isLinkOpen,
-      }: IGotoSiteFnParams,
+        canOpen,
+      }: IGotoSiteFnParams & { canOpen?: () => boolean },
     ) => {
+      if (canOpen?.() === false) return false;
       if (url) {
         if (parseReferralLandingUrl(url)) {
           handleDeepLinkUrl({ url });
@@ -1238,8 +1242,8 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           : uriUtils.validateUrl(url, {
               allowLocalhostUrl,
             });
-        if (!validatedUrl) {
-          return;
+        if (!validatedUrl || canOpen?.() === false) {
+          return false;
         }
 
         if (browserTypeHandler === 'StandardBrowser') {
@@ -1247,6 +1251,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         }
 
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
+        if (canOpen?.() === false) return false;
         if (!isBrowserDataReady) {
           return false;
         }
@@ -1266,6 +1271,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           isNewTab = false;
         }
         const bookmarks = await this.getBookmarkData.call(set);
+        if (canOpen?.() === false) return false;
         const isBookmark = bookmarks?.some((item) =>
           item.url.includes(validatedUrl),
         );
@@ -1320,7 +1326,14 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       _,
       set,
-      { dApp, webSite, isNewWindow, tabId, isLinkOpen }: IMatchDAppItemType,
+      {
+        dApp,
+        webSite,
+        isNewWindow,
+        tabId,
+        isLinkOpen,
+        canOpen,
+      }: IMatchDAppItemType & { canOpen?: () => boolean },
     ) => {
       if (webSite) {
         let favicon: string | undefined;
@@ -1338,6 +1351,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           url: webSite.url,
           title: webSite.title,
           favicon,
+          canOpen,
           isNewWindow,
           isLinkOpen,
         });
@@ -1349,6 +1363,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           title: dApp.name,
           dAppId: dApp.dappId,
           favicon: dApp.logo || dApp.originLogo,
+          canOpen,
           isNewWindow,
           isLinkOpen,
         });
@@ -1365,14 +1380,20 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         tabId,
         webSite,
         dApp,
+        presentation,
         isLinkOpen,
         shouldReturnToOrigin = true,
       }: IOpenWebSiteParams,
       awaitOpen: boolean,
     ) => {
+      if (presentation?.canPresent() === false) return false;
       const url = dApp?.url ?? webSite?.url;
       if (url && parseReferralLandingUrl(url)) {
-        handleDeepLinkUrl({ url });
+        if (presentation) {
+          handleDeepLinkUrl({ url }, presentation);
+        } else {
+          handleDeepLinkUrl({ url });
+        }
         return;
       }
 
@@ -1405,6 +1426,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
       const openDApp = async () => {
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
+        if (presentation?.canPresent() === false) return false;
         if (!isBrowserDataReady) {
           if (awaitOpen) {
             throw new OneKeyLocalError('Notification browser is not ready');
@@ -1430,6 +1452,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dApp,
           isNewWindow,
           tabId,
+          canOpen: presentation?.canPresent,
           isLinkOpen,
         });
         if (opened) {
@@ -1470,18 +1493,25 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         const targetTab = platformEnv.isDesktop
           ? ETabRoutes.MultiTabBrowser
           : ETabRoutes.Discovery;
+        const switchToBrowser = () =>
+          presentation
+            ? switchTabAsync(targetTab, {
+                shouldContinue: presentation.canPresent,
+              })
+            : switchTabAsync(targetTab);
         if (platformEnv.isDesktop) {
           // Desktop renders the previous active web tab immediately after
           // switching to MultiTabBrowser. Create and activate the destination
           // tab first, then reveal MultiTabBrowser to avoid a visible flash of
           // the old active tab.
           const opened = await openDApp();
-          if (opened) {
+          if (opened && presentation?.canPresent() !== false) {
             appEventBus.emit(
               EAppEventBusNames.ClearSavedBrowserActiveTab,
               undefined,
             );
-            await switchTabAsync(targetTab);
+            await switchToBrowser();
+            if (presentation?.canPresent()) presentation.onPresented();
           }
           return opened;
         }
@@ -1492,14 +1522,17 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         // dismiss + tab switch + Main re-attach in one UIKit tick, creating
         // orphan RNSScreenStack instances on iOS that accumulate across
         // repeated search→open cycles and eventually freeze the UI.
-        await switchTabAsync(targetTab);
+        await switchToBrowser();
       }
+      if (presentation?.canPresent() === false) return false;
       // Also pop inner pages and select the browser sub-tab when already there.
       if (platformEnv.isNative) {
         clearPendingDiscoveryUrl();
         selectBrowserInDiscovery();
       }
-      return openDApp();
+      const opened = await openDApp();
+      if (opened) presentation?.onPresented();
+      return opened;
     },
   );
 

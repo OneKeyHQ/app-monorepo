@@ -5128,6 +5128,24 @@ describe('useAppUpdateInfo useEffect', () => {
       },
     );
 
+    test('cancels a notification fallback when a force update appears before preview', async () => {
+      setAtom({
+        ...cachedForce,
+        featuredChangelog: { features: [{ title: 'Updates' }] },
+      });
+      const hooks = requireFreshHooks();
+      const { result } = renderHook(() => hooks.useAppUpdateInfo());
+      const canNavigate = jest.fn(() => true);
+      await act(async () => {
+        result.current.toUpdatePreviewPage(false, undefined, canNavigate);
+        canNavigate.mockReturnValue(false);
+        await jest.runAllTimersAsync();
+      });
+      expect(canNavigate).toHaveBeenCalled();
+      expect(mockOpenFeatured).not.toHaveBeenCalled();
+      expect(nav.pushModal).not.toHaveBeenCalled();
+    });
+
     test.each(['UpdatePreview', 'WhatsNew'] as const)(
       'manual %s falls back when featured cards disappear during lazy loading',
       async (screen) => {
