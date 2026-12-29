@@ -276,6 +276,7 @@ import {
 } from './SwapHistoryTradeAgainContext';
 import SwapOldSwapBridgeLimitContainer from './SwapOldSwapBridgeLimitContainer';
 import SwapProContainer from './SwapProContainer';
+import { getSwapReviewPresentation } from './SwapReviewPrivacy';
 import { SwapRevealSnapshotProvider } from './SwapSmoothReveal';
 import {
   SwapStockDesktopContainer,
@@ -2132,7 +2133,8 @@ const SwapMainLoad = ({
             id: ETranslations.global_review_order,
           }),
           showFooter: false,
-          renderContent: (
+          ...getSwapReviewPresentation(
+            review.isPrivate && !isMarketEmbeddedSwap,
             <AccountSelectorProviderMirror
               config={{
                 sceneName: EAccountSelectorSceneName.swap,
@@ -2175,7 +2177,7 @@ const SwapMainLoad = ({
                   }}
                 />
               </SwapProviderMirror>
-            </AccountSelectorProviderMirror>
+            </AccountSelectorProviderMirror>,
           ),
           showCancelButton: false,
           showConfirmButton: false,
