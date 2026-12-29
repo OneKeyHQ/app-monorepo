@@ -25,8 +25,9 @@ import type { LayoutChangeEvent } from 'react-native';
 // Where an entry goes: Assets when it acts on the coins themselves (trade,
 // send, stake), Tools for everything else (addresses, approvals, signing).
 // Prime is a mark on the tile, not a section: a feature can become free or
-// Prime without moving. Within a section, the fixed order below; missing
-// entries are skipped and the rows close up around them.
+// Prime without moving. Within a section, the fixed order below, with its Prime
+// entries next to each other; missing entries are skipped and the rows close up
+// around them.
 export const WALLET_MORE_GRID_SECTIONS: {
   id: string;
   titleId: ETranslations;
@@ -42,11 +43,11 @@ export const WALLET_MORE_GRID_SECTIONS: {
     titleId: ETranslations.wallet_more_tools__title,
     keys: [
       'copy',
-      'bulkCopyAddresses',
       'addressList',
       'explorer',
-      'approvals',
+      'bulkCopyAddresses',
       'addressRiskCheck',
+      'approvals',
       'sign',
       'portfolioSync',
       'export',

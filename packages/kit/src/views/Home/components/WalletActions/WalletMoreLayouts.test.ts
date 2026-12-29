@@ -17,7 +17,7 @@ describe('resolveWalletMoreGridSections', () => {
       resolveWalletMoreGridSections(zcashLike).map((s) => [s.id, s.keys]),
     ).toEqual([
       ['assets', ['bulkSend']],
-      ['tools', ['copy', 'bulkCopyAddresses', 'explorer', 'addressRiskCheck']],
+      ['tools', ['copy', 'explorer', 'bulkCopyAddresses', 'addressRiskCheck']],
     ]);
   });
 
