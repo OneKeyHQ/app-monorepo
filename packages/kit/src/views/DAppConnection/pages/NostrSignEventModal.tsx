@@ -13,16 +13,21 @@ import {
 import type { INostrEvent } from '@onekeyhq/core/src/chains/nostr/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEventKind, ENostrSignType } from '@onekeyhq/shared/src/types/nostr';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useDappApproveAction from '../../../hooks/useDappApproveAction';
 import useDappQuery from '../../../hooks/useDappQuery';
-import { DAppAccountListStandAloneItem } from '../components/DAppAccountList';
+import {
+  DAppAccountListStandAloneItem,
+  DAppAccountListStandAloneItemReadonly,
+} from '../components/DAppAccountList';
 import {
   DAppRequestFooter,
   DAppRequestLayout,
 } from '../components/DAppRequestLayout';
+import { DAppUnlockContent } from '../components/DAppUnlockContent';
 import { useRiskDetection } from '../hooks/useRiskDetection';
 
 import DappOpenModalPage from './DappOpenModalPage';
@@ -69,6 +74,7 @@ function NostrSignEventModal() {
     walletId,
     accountId,
     networkId,
+    unlockOnly,
   } = useDappQuery<{
     event?: INostrEvent;
     pubkey?: string;
@@ -78,6 +84,8 @@ function NostrSignEventModal() {
     walletId: string;
     accountId: string;
     networkId: string;
+    // The site may already decrypt: only the passcode is missing.
+    unlockOnly?: boolean;
   }>();
 
   const dappApprove = useDappApproveAction({
@@ -95,7 +103,8 @@ function NostrSignEventModal() {
 
   const intl = useIntl();
   const [displayDetails, setDisplayDetails] = useState(false);
-  const [autoSign, setAutoSign] = useState(false);
+  // Ticked from the start for decrypting, as a chat asks for many messages.
+  const [dontAskAgain, setDontAskAgain] = useState(!!ciphertext);
   const [isLoading, setIsLoading] = useState(false);
 
   const signType = useMemo<ENostrSignType | undefined>(() => {
@@ -112,6 +121,7 @@ function NostrSignEventModal() {
       return ENostrSignType.decrypt;
     }
   }, [pubkey, plaintext, event, ciphertext, sigHash]);
+  const isDecrypt = signType === ENostrSignType.decrypt;
 
   const content = useMemo(() => {
     if (signType === ENostrSignType.encrypt) {
@@ -204,11 +214,17 @@ function NostrSignEventModal() {
 
         // check password in memory
         const password = await servicePassword.getCachedPassword();
-        if (!password) {
+        // The answer for a hardware wallet needs neither passcode nor device.
+        const isHwAnswer = isDecrypt && accountUtils.isHwWallet({ walletId });
+        if (!password && !isHwAnswer) {
           await servicePassword.promptPasswordVerifyByAccount({ accountId });
         }
 
-        let result: { data: INostrEvent } | { data: string } | undefined;
+        let result:
+          | { data: INostrEvent }
+          | { data: string }
+          | { data: { dontAskAgain: boolean } }
+          | undefined;
         if (signType === ENostrSignType.signEvent) {
           result = await serviceNostr.signEvent({
             event: event ?? ({} as INostrEvent),
@@ -217,7 +233,7 @@ function NostrSignEventModal() {
             networkId,
             options: {
               origin: $sourceInfo?.origin ?? '',
-              autoSign,
+              autoSign: dontAskAgain,
             },
           });
         } else if (signType === ENostrSignType.encrypt) {
@@ -228,14 +244,9 @@ function NostrSignEventModal() {
             accountId,
             networkId,
           });
-        } else if (signType === ENostrSignType.decrypt) {
-          result = await serviceNostr.decrypt({
-            pubkey: pubkey ?? '',
-            ciphertext: ciphertext ?? '',
-            walletId,
-            accountId,
-            networkId,
-          });
+        } else if (isDecrypt) {
+          // Only the answer: the message is decrypted after this page.
+          result = { data: { dontAskAgain } };
         } else if (signType === ENostrSignType.signSchnorr) {
           result = await serviceNostr.signSchnorr({
             sigHash: sigHash ?? '',
@@ -254,7 +265,8 @@ function NostrSignEventModal() {
           });
         }, 300);
       } catch (_e) {
-        dappApprove.reject();
+        // The request is answered, and pressing again would not change it.
+        dappApprove.reject({ close: isDecrypt ? close : undefined });
       } finally {
         setIsLoading(false);
       }
@@ -268,9 +280,9 @@ function NostrSignEventModal() {
       dappApprove,
       pubkey,
       plaintext,
-      ciphertext,
       sigHash,
-      autoSign,
+      dontAskAgain,
+      isDecrypt,
       $sourceInfo?.origin,
     ],
   );
@@ -347,6 +359,18 @@ function NostrSignEventModal() {
     return null;
   }, [intl, savedPlaintext, isDMEvent]);
 
+  // A warning about the site has to be accepted on the page, as for a question.
+  if (unlockOnly && !showContinueOperate) {
+    return (
+      <DappOpenModalPage dappApprove={dappApprove}>
+        <DAppUnlockContent
+          isSiteChecked={continueOperate}
+          onUnlocked={onSubmit}
+        />
+      </DappOpenModalPage>
+    );
+  }
+
   return (
     <DappOpenModalPage dappApprove={dappApprove}>
       <>
@@ -358,7 +382,15 @@ function NostrSignEventModal() {
             origin={$sourceInfo?.origin ?? ''}
             urlSecurityInfo={urlSecurityInfo}
           >
-            <DAppAccountListStandAloneItem readonly />
+            {isDecrypt ? (
+              // The account of the request, which the answer is kept for.
+              <DAppAccountListStandAloneItemReadonly
+                accountId={accountId}
+                networkId={networkId}
+              />
+            ) : (
+              <DAppAccountListStandAloneItem readonly />
+            )}
             {/* Content Start */}
             <YStack gap="$2">
               <SizableText>{eventKindText}</SizableText>
@@ -371,14 +403,15 @@ function NostrSignEventModal() {
               {renderEncryptSignEventPlaintext()}
               {renderEventDetails()}
             </YStack>
-            {signType === ENostrSignType.signEvent ? (
+            {signType === ENostrSignType.signEvent ||
+            (isDecrypt && !unlockOnly) ? (
               <Checkbox
                 testID="d-app-connection-checkbox"
                 label={intl.formatMessage({
                   id: ETranslations.dapp_connect_do_not_ask_again,
                 })}
-                value={autoSign}
-                onChange={(checked) => setAutoSign(!!checked)}
+                value={dontAskAgain}
+                onChange={(checked) => setDontAskAgain(!!checked)}
               />
             ) : null}
             {/* Content End  */}

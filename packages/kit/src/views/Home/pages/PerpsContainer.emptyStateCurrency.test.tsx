@@ -26,6 +26,7 @@ const mockHideValue = createContext(false);
 const mockWide = createContext(false);
 const mockActiveAccount: { account?: { id: string } } = {};
 const mockGetDeriveType = jest.fn();
+const mockDeposit = jest.fn();
 const mockNavigate = jest.fn<void, unknown[]>();
 const mockPushModal = jest.fn();
 const mockSwitchTab = jest.fn<void, unknown[]>();
@@ -65,7 +66,11 @@ jest.mock('@onekeyhq/components', () => {
   const Text = ({ children }: IBoxProps) => <span>{children}</span>;
   const Nothing = () => null;
   return {
-    Button: Box,
+    Button: ({ children, onPress }: IBoxProps & { onPress: () => void }) => (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ),
     DashText: Text,
     Icon: Nothing,
     Image: Nothing,
@@ -166,7 +171,7 @@ jest.mock(
   '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal',
   () => ({
     useShowDepositWithdrawModal: () => ({
-      showDepositWithdrawModal: jest.fn(),
+      showDepositWithdrawModal: mockDeposit,
     }),
   }),
 );
@@ -262,6 +267,25 @@ describe('PerpsContainer asset values and positions', () => {
     mockIsTablet = false;
     mockActiveAccount.account = undefined;
     mockPortfolioView = undefined;
+  });
+
+  it('drops a deposit opened for a wallet that has since changed', async () => {
+    mockActiveAccount.account = { id: 'a' };
+    const selection = Promise.withResolvers<{
+      accountAddress: string;
+      accountId: string;
+    }>();
+    mockAccountChange.mockReturnValueOnce(selection.promise);
+    const { rerender } = render(<PerpsContainer />);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /deposit/i })[0]);
+    });
+    mockActiveAccount.account = { id: 'b' };
+    rerender(<PerpsContainer />);
+    await act(async () =>
+      selection.resolve({ accountAddress: '0xa', accountId: 'a' }),
+    );
+    expect(mockDeposit).not.toHaveBeenCalled();
   });
 
   it('formats the zero total in the selected currency', () => {

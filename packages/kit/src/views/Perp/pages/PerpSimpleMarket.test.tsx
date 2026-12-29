@@ -522,7 +522,16 @@ const mocks = {
   '../components/PerpsSlider': { PerpsSlider: Empty },
   '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
   '../components/TradingPanel/inputs/TradingFormInput': {
-    TradingFormInput: Empty,
+    TradingFormInput: ({
+      keypadShortcuts,
+    }: {
+      keypadShortcuts?: unknown[];
+    }) => (
+      <input
+        data-testid="close-amount"
+        data-shortcut-count={keypadShortcuts?.length ?? 0}
+      />
+    ),
   },
   '../components/TradingPanel/inputs/PriceInput': { PriceInput: Empty },
   '../components/TradingPanel/modals/AggressiveLimitPriceWarning': {
@@ -1616,6 +1625,11 @@ it.each(['Easy', 'Pro'] as const)(
       expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
         String(mode === 'Pro'),
       );
+      if (mode === 'Easy') {
+        expect(dialog.getByTestId('close-amount').dataset.shortcutCount).toBe(
+          '0',
+        );
+      }
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -20,21 +20,17 @@ import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/He
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { WalletConnectionForWeb } from '@onekeyhq/kit/src/components/TabPageHeader/components/WalletConnectionGroup';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { usePerpsAccountDisplayState } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountDisplayState';
 import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '@onekeyhq/kit/src/views/Perp/hooks/useShowPortfolio';
 import {
-  getPerpsAccountDisplaySnapshotEntry,
   perpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
   perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
   perpsActiveAssetDataAtom,
   perpsActiveOrderBookOptionsAtom,
-  usePerpsAccountDisplayReadyAtom,
-  usePerpsAccountDisplaySnapshotAtom,
-  usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -110,11 +106,14 @@ function DepositButton() {
   const theme = useTheme();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
   const [computedValue] = usePerpsComputedAccountValueAtom();
-  const [displayReady] = usePerpsAccountDisplayReadyAtom();
-  const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
-  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
+  const {
+    displayReady,
+    isActiveAccountForSelection,
+    isAccountSelectionResolved,
+    perpsActiveAccount: activeAccount,
+    snapshotEntry,
+  } = usePerpsAccountDisplayState();
   const intl = useIntl();
-  const [activeAccount] = usePerpsActiveAccountAtom();
   const { showPortfolio } = useShowPortfolio();
   const { showDepositWithdrawModal, isDepositDisabled } =
     useShowDepositWithdrawModal('header');
@@ -126,61 +125,12 @@ function DepositButton() {
       }
     | undefined
   >(undefined);
-  const selectedWalletAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.account?.id
-    : undefined;
-  const selectedWalletIndexedAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.indexedAccount?.id
-    : undefined;
-  const activeAccountAddress = activeAccount?.accountAddress?.toLowerCase();
-  const isActivePerpsAccountForSelectedWallet =
-    !selectedWalletAccount.ready ||
-    Boolean(
-      selectedWalletAccountId &&
-      activeAccount?.accountId &&
-      selectedWalletAccountId === activeAccount.accountId,
-    ) ||
-    Boolean(
-      selectedWalletIndexedAccountId &&
-      activeAccount?.indexedAccountId &&
-      selectedWalletIndexedAccountId === activeAccount.indexedAccountId,
-    );
-  const snapshotLookupIndexedAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.indexedAccount?.id
-    : activeAccount?.indexedAccountId;
-  const snapshotLookupAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.account?.id
-    : activeAccount?.accountId;
-  const snapshotLookupAccountAddress =
-    !selectedWalletAccount.ready ||
-    snapshotLookupIndexedAccountId ||
-    snapshotLookupAccountId
-      ? activeAccount?.accountAddress
-      : undefined;
-  const snapshotEntry = useMemo(
-    () =>
-      getPerpsAccountDisplaySnapshotEntry({
-        snapshot: displaySnapshot,
-        accountAddress: snapshotLookupAccountAddress,
-        indexedAccountId: snapshotLookupIndexedAccountId,
-        accountId: snapshotLookupAccountId,
-        deriveType:
-          selectedWalletAccount.deriveType ?? activeAccount.deriveType,
-      }),
-    [
-      activeAccount?.deriveType,
-      displaySnapshot,
-      selectedWalletAccount.deriveType,
-      snapshotLookupAccountAddress,
-      snapshotLookupAccountId,
-      snapshotLookupIndexedAccountId,
-    ],
-  );
+  const activeAccountAddress = activeAccount.accountAddress?.toLowerCase();
   const isUsingSnapshotValue =
-    !displayReady.summaryReady &&
+    (!isActiveAccountForSelection || !displayReady.summaryReady) &&
     typeof snapshotEntry?.hasOutcomeBalances === 'boolean' &&
     snapshotEntry.accountValue !== undefined;
-  const liveAccountValue = isActivePerpsAccountForSelectedWallet
+  const liveAccountValue = isActiveAccountForSelection
     ? computedValue?.accountValue
     : undefined;
   const accountValue = isUsingSnapshotValue
@@ -188,9 +138,9 @@ function DepositButton() {
     : liveAccountValue;
   const accountDisplayKey =
     snapshotEntry?.account.accountAddress?.toLowerCase() ??
-    (isActivePerpsAccountForSelectedWallet ? activeAccountAddress : undefined);
+    (isActiveAccountForSelection ? activeAccountAddress : undefined);
   const liveHasOutcomeBalances =
-    isActivePerpsAccountForSelectedWallet &&
+    isActiveAccountForSelection &&
     accountDisplayKey === activeAccountAddress &&
     Boolean(computedValue?.hasOutcomeBalances);
   const hasOutcomeBalances =
@@ -316,7 +266,7 @@ function DepositButton() {
       size="medium"
       variant={isDepositVariant ? 'primary' : 'secondary'}
       testID={PerpTestIDs.PortfolioButton}
-      onPress={handlePress}
+      onPress={isAccountSelectionResolved ? handlePress : undefined}
       alignItems="center"
       justifyContent="center"
       flexDirection="row"

@@ -55,9 +55,11 @@ export async function updatePerpsLiquidationRiskInputs({
 }
 
 export async function setPerpsAbstractionModeWithRiskInvalidation(
+  isCurrent: () => boolean,
   next: IPerpsAbstractionModeAtom,
 ): Promise<void> {
   const previous = await perpsAbstractionModeAtom.get();
+  if (!isCurrent()) return;
   const lostLiveConfirmation =
     previous?.source === 'live' && next?.source !== 'live';
   if (
@@ -69,8 +71,8 @@ export async function setPerpsAbstractionModeWithRiskInvalidation(
     // Invalidate before losing live confirmation; cache-to-live keeps valid data.
     await invalidatePerpsLiquidationRiskInputs();
   }
-  await perpsAbstractionModeAtom.set(next);
-  if (lostLiveConfirmation) {
+  await perpsAbstractionModeAtom.set((prev) => (isCurrent() ? next : prev));
+  if (lostLiveConfirmation && isCurrent()) {
     // Reject live frames that started while the cache fallback was publishing.
     await invalidatePerpsLiquidationRiskInputs();
   }

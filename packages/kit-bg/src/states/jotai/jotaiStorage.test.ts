@@ -1056,4 +1056,207 @@ describe('JotaiStorageNativeMMKV unchanged write skip', () => {
     await storage.removeItem(PROBE_KEY);
     expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(2);
   });
+
+  it('still writes and syncs when the comparison read throws in setItem', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    mockSyncNativeStorageMMKV.mockClear();
+
+    const getStringSpy = jest
+      .spyOn(mmkvInstance, 'getString')
+      .mockImplementationOnce(() => {
+        throw new OneKeyLocalError('transient mmkv read failure');
+      });
+
+    await storage.setItem(PROBE_KEY, { passwordErrorProtectionTime: 12_345 });
+
+    getStringSpy.mockRestore();
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+    expect(mmkvInstance.getString(PROBE_KEY)).toBe(
+      JSON.stringify({ passwordErrorProtectionTime: 12_345 }),
+    );
+  });
+
+  it('clears a failed lock-control key from the migration report after verified recovery', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    const manualLockKey = 'g_states_v5:passwordPersistManualLockStateAtom';
+    const otherKey = 'g_states_v5:settingsPersistAtom';
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        candidateKeyCount: 2,
+        enumerationAttemptCount: 1,
+        enumerationStatus: 'complete',
+        failures: [
+          { attemptCount: 4, key: manualLockKey, reason: 'read' },
+          { attemptCount: 4, key: otherKey, reason: 'read' },
+        ],
+        migratedKeyCount: 0,
+        snapshotKeyCount: 0,
+        sourceKeyCount: 2,
+        status: 'degraded',
+        version: 1,
+      }),
+    );
+    mockSyncNativeStorageMMKV.mockClear();
+
+    // Still absent in MMKV: must not clear the failure yet.
+    await storage.clearLockMigrationFailure('manualLock');
+    expect(mockSyncNativeStorageMMKV).not.toHaveBeenCalled();
+
+    // Once the lock record is persisted, clearing removes only that key.
+    await storage.setItem(manualLockKey, { manualLocking: false });
+    mockSyncNativeStorageMMKV.mockClear();
+    await storage.clearLockMigrationFailure('manualLock');
+
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(mmkvInstance.getString(MIGRATION_REPORT_KEY) ?? '{}'),
+    ).toMatchObject({
+      status: 'degraded',
+      failures: [{ attemptCount: 4, key: otherKey, reason: 'read' }],
+    });
+  });
+
+  it('marks the migration report complete when the last failed lock key is cleared', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    const passwordKey = 'g_states_v5:passwordPersistAtom';
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        candidateKeyCount: 1,
+        enumerationAttemptCount: 1,
+        enumerationStatus: 'complete',
+        failures: [{ attemptCount: 4, key: passwordKey, reason: 'read' }],
+        migratedKeyCount: 0,
+        snapshotKeyCount: 0,
+        sourceKeyCount: 1,
+        status: 'degraded',
+        version: 1,
+      }),
+    );
+    await storage.setItem(passwordKey, {
+      isPasswordSet: true,
+      appLockDuration: 0,
+    });
+    mockSyncNativeStorageMMKV.mockClear();
+
+    await storage.clearLockMigrationFailure('password');
+
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(mmkvInstance.getString(MIGRATION_REPORT_KEY) ?? '{}'),
+    ).toMatchObject({
+      status: 'complete',
+      failures: [],
+    });
+  });
+
+  it('keeps the migration report degraded when enumeration failed', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    const passwordKey = 'g_states_v5:passwordPersistAtom';
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        candidateKeyCount: 1,
+        enumerationAttemptCount: 4,
+        enumerationStatus: 'failed',
+        failures: [{ attemptCount: 4, key: passwordKey, reason: 'read' }],
+        migratedKeyCount: 0,
+        snapshotKeyCount: 0,
+        sourceKeyCount: 1,
+        status: 'degraded',
+        version: 1,
+      }),
+    );
+    await storage.setItem(passwordKey, {
+      isPasswordSet: true,
+      appLockDuration: 0,
+    });
+    mockSyncNativeStorageMMKV.mockClear();
+
+    await storage.clearLockMigrationFailure('password');
+
+    expect(mockSyncNativeStorageMMKV).not.toHaveBeenCalled();
+    expect(
+      JSON.parse(mmkvInstance.getString(MIGRATION_REPORT_KEY) ?? '{}'),
+    ).toMatchObject({
+      status: 'degraded',
+      enumerationStatus: 'failed',
+      failures: [{ attemptCount: 4, key: passwordKey, reason: 'read' }],
+    });
+  });
+
+  it('does not mark migration complete if persisting a degraded migration report fails', async () => {
+    mmkvInstance.clearAll();
+    migrationLedger.clear();
+    const passwordKey = 'g_states_v5:passwordPersistAtom';
+    legacyData.set(
+      passwordKey,
+      JSON.stringify({ isPasswordSet: true, appLockDuration: 5 }),
+    );
+    legacyStorage.multiGet.mockImplementation(async (keys: string[]) =>
+      keys.map((key) => [key, null] as [string, string | null]),
+    );
+    const originalSet = mmkvInstance.set.bind(mmkvInstance);
+    const setSpy = jest
+      .spyOn(mmkvInstance, 'set')
+      .mockImplementation((key, value) => {
+        if (key === MIGRATION_REPORT_KEY) {
+          throw new OneKeyLocalError('report write failed');
+        }
+        originalSet(key, value);
+      });
+    const storage = createStorage();
+
+    try {
+      await expect(
+        storage.migrateFromAsyncStorage([passwordKey], PROBE_KEY),
+      ).rejects.toThrow('report write failed');
+      expect(mmkvInstance.getString(MIGRATION_KEY)).toBeUndefined();
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
+
+  it('does not mark migration complete if replacing a degraded report with a complete report fails', async () => {
+    mmkvInstance.clearAll();
+    migrationLedger.clear();
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        status: 'degraded',
+        enumerationStatus: 'failed',
+        failures: [],
+        version: 1,
+      }),
+    );
+    const passwordKey = 'g_states_v5:passwordPersistAtom';
+    legacyData.set(
+      passwordKey,
+      JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
+    );
+    const originalSet = mmkvInstance.set.bind(mmkvInstance);
+    const setSpy = jest
+      .spyOn(mmkvInstance, 'set')
+      .mockImplementation((key, value) => {
+        if (key === MIGRATION_REPORT_KEY) {
+          throw new OneKeyLocalError('complete report write failed');
+        }
+        originalSet(key, value);
+      });
+    const storage = createStorage();
+
+    try {
+      await expect(
+        storage.migrateFromAsyncStorage([passwordKey], PROBE_KEY),
+      ).rejects.toThrow('complete report write failed');
+      expect(mmkvInstance.getString(MIGRATION_KEY)).toBeUndefined();
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
 });

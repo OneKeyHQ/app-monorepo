@@ -628,3 +628,38 @@ index 1b72115..4e9b843 100644
 +    return std::current_exception();
 +  }
  }
+diff --git a/node_modules/react-native-nitro-modules/cpp/views/ReactProp.hpp b/node_modules/react-native-nitro-modules/cpp/views/ReactProp.hpp
+index ad9e4c0c08..3da698cf30 100644
+--- a/node_modules/react-native-nitro-modules/cpp/views/ReactProp.hpp
++++ b/node_modules/react-native-nitro-modules/cpp/views/ReactProp.hpp
+@@ -5,6 +5,7 @@
+ #pragma once
+
+ #include "BorrowingReference.hpp"
++#include "CountTrailingOptionals.hpp"
+ #include "IsFunctionProp.hpp"
+ #include "JSIConverter.hpp"
+ #include "NitroDefines.hpp"
+@@ -98,11 +99,21 @@ public:
+
+       auto [runtime, value] = static_cast<std::pair<jsi::Runtime*, jsi::Value>>(*rawValue);
+
++      // OneKey patch: backport margelo/nitro#1515. Fabric sends null when removing a prop.
++      // Preserve null as data for optional types whose converters explicitly accept it.
++      if constexpr (is_optional<T>::value) {
++        if (value.isNull() && !JSIConverter<T>::canConvert(*runtime, value)) [[unlikely]] {
++          value = jsi::Value::undefined();
++        }
++      }
++
+       if constexpr (IsFunctionProp<std::remove_cv_t<T>>::value) {
+         // React Native cannot transport functions as regular props. Nitrogen
+         // wraps them as `{ f: function }`, so we unwrap `f` before converting
+         // and caching the JSI value.
+-        value = value.asObject(*runtime).getProperty(*runtime, PropNameIDCache::get(*runtime, "f"));
++        if (!value.isUndefined()) {
++          value = value.asObject(*runtime).getProperty(*runtime, PropNameIDCache::get(*runtime, "f"));
++        }
+       }
+
+       if (previousProp.equals(*runtime, value)) {

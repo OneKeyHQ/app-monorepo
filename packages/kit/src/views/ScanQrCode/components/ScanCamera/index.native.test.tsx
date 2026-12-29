@@ -439,6 +439,42 @@ test('passes the chosen camera through and reports each ready camera', () => {
   expect(onCameraReady.mock.calls).toEqual([['built-in-back'], ['back']]);
 });
 
+test('falls back from a missing camera without clearing a Nitro string prop', () => {
+  useTestNavigation(createNavigation());
+  const onCameraReady = jest.fn();
+  const { rerender } = render(
+    <ScanCamera cameraId="disconnected" onCameraReady={onCameraReady} />,
+  );
+  expect(view().cameraId).toBe('disconnected');
+
+  rerender(<ScanCamera onCameraReady={onCameraReady} />);
+  expect(view().cameraId).toBe('');
+  view().onReady(1, 'back');
+  expect(onCameraReady).toHaveBeenCalledWith('back');
+
+  rerender(<ScanCamera cameraId="front" onCameraReady={onCameraReady} />);
+  expect(view().cameraId).toBe('front');
+  expect(mockViewMounts).toBe(1);
+});
+
+test('resets focus without removing the Nitro object or replaying a tap', () => {
+  useTestNavigation(createNavigation());
+  const { rerender } = render(<ScanCamera />);
+  const idle = view().focusRequest;
+  expect(idle).toEqual({ id: 0, x: -1, y: -1 });
+
+  const first = { id: 1, x: 0.25, y: 0.75 };
+  rerender(<ScanCamera focusRequest={first} />);
+  expect(view().focusRequest).toEqual(first);
+  rerender(<ScanCamera />);
+  expect(view().focusRequest).toBe(idle);
+
+  const next = { id: 2, x: 0.5, y: 0.5 };
+  rerender(<ScanCamera focusRequest={next} />);
+  expect(view().focusRequest).toEqual(next);
+  expect(mockViewMounts).toBe(1);
+});
+
 test('sends the overlay focus point with unfreeze and drops taps from a retired capture', () => {
   const screen = createNavigation();
   useTestNavigation(screen);
