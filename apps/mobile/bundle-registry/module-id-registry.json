@@ -23409,6 +23409,7 @@
     "packages/kit/src/components/AmountKeypad/useAmountKeypadRaise.ts": 11006,
     "packages/kit/src/components/AmountKeypad/useEarnAmountKeypad.tsx": 22561,
     "packages/kit/src/components/AmountKeypad/useKeyboardOverKeypad.ts": 9338,
+    "packages/kit/src/components/AmountKeypad/useKeypadFitOnceUp.ts": 23217,
     "packages/kit/src/components/AppPager/AppPagerContent.native.tsx": 1628,
     "packages/kit/src/components/AppPager/context.ts": 20060,
     "packages/kit/src/components/AppPager/index.native.tsx": 5988,
