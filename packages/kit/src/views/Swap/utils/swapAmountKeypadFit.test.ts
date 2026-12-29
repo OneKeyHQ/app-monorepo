@@ -46,6 +46,18 @@ describe('fitSwapAmountKeypad', () => {
     ).toEqual({ rowHeight: 48, coversAction: true });
   });
 
+  test('only moves the action after the phone has used its available form room', () => {
+    const fit = (actionBottom: number) =>
+      fitSwapAmountKeypad({
+        ...PHONE,
+        actionBottom,
+        windowOffsetY: 0,
+        compressibleRoom: 82,
+      });
+    expect(fit(658)).toEqual({ rowHeight: 48, coversAction: false });
+    expect(fit(659)).toEqual({ rowHeight: 48, coversAction: true });
+  });
+
   // iPad mini in landscape: a 756pt window with its 20pt home indicator. The
   // keys span the window, so shorter rows still leave wide keys, and the
   // button stays in the form.
@@ -96,6 +108,21 @@ describe('isSwapActionUnderKeypad', () => {
     expect(
       isSwapActionUnderKeypad({ ...UP, actionBottom: 472, windowOffsetY: 71 }),
     ).toBe(true);
+  });
+
+  test('subtracts form room that the phone Swap layout can reclaim', () => {
+    const compactUp = {
+      ...PHONE,
+      windowOffsetY: 0,
+      rowHeight: 48,
+      compressibleRoom: 82,
+    };
+    expect(isSwapActionUnderKeypad({ ...compactUp, actionBottom: 666 })).toBe(
+      false,
+    );
+    expect(isSwapActionUnderKeypad({ ...compactUp, actionBottom: 667 })).toBe(
+      true,
+    );
   });
 
   // The slot is 10pt taller where the button moves into it from the start
