@@ -106,6 +106,66 @@ describe('resolveStockShareTitleQuote', () => {
     });
   });
 
+  it.each([
+    ['loading', undefined, false, true],
+    ['failed', undefined, true, false],
+    ['empty', [], false, false],
+    ['loaded', DAILY, false, false],
+  ])(
+    "reports the close's move and time as pending only while the daily buckets load (%s)",
+    (_name, dailyPoints, isDailyFailed, isMainPending) => {
+      const quote = resolveStockShareTitleQuote({
+        ...base,
+        stockDetail: {
+          price: '134.4368',
+          previousClose: '141.44',
+          priceUpdatedAt: '2026-12-22T12:53:01.000Z',
+        },
+        currentSession: 'preMarket',
+        nowSeconds: seconds('2026-12-22T12:53:30Z'),
+        dailyPoints,
+        isDailyFailed,
+      });
+      expect(quote?.main.price).toBe('141.44');
+      expect(quote?.latest?.price).toBe('134.4368');
+      expect(quote?.isMainPending).toBe(isMainPending);
+    },
+  );
+
+  it('reports an unconfirmed close as pending until the daily buckets confirm it', () => {
+    const resolve = (dailyPoints?: IMarketStockPublicChartPoint[]) =>
+      resolveStockShareTitleQuote({
+        ...base,
+        // Stamped hours after the bell, so it may not be the close.
+        stockDetail: { ...RESTING, priceUpdatedAt: '2026-12-22T00:30:00Z' },
+        currentSession: 'overnight',
+        nowSeconds: seconds('2026-12-22T06:52:00Z'),
+        tradePoints: [POST, NIGHT],
+        dailyPoints,
+      });
+    expect(resolve()).toMatchObject({
+      isCloseConfirmed: false,
+      isMainPending: true,
+    });
+    expect(resolve(DAILY)).toMatchObject({
+      main: { price: '141.44' },
+      isCloseConfirmed: true,
+      isMainPending: false,
+    });
+  });
+
+  it('has nothing pending for a resting quote that carries its own move and time', () => {
+    const quote = resolveStockShareTitleQuote({
+      ...base,
+      stockDetail: RESTING,
+      currentSession: 'overnight',
+      nowSeconds: seconds('2026-12-22T06:52:00Z'),
+      dailyPoints: undefined,
+    });
+    expect(quote?.main.time).toBeDefined();
+    expect(quote?.isMainPending).toBe(false);
+  });
+
   it('measures a pre-market trade from the quote when the daily buckets are a day behind', () => {
     // Friday closed at 100 and Monday at 110, but the daily feed still ends on
     // Friday. Tuesday's pre-market trade at 105 is down from 110, not up.

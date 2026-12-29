@@ -1349,11 +1349,13 @@ export function showTwapReviewDialog({
   title,
   snapshot,
   onOrderCreated,
+  onDismissStart,
   onClose,
 }: {
   title: string;
   snapshot: ITwapReviewSnapshot;
   onOrderCreated: (order: ISwapTwapLocalOrder) => void;
+  onDismissStart?: () => void;
   onClose?: () => void;
 }) {
   const { highProtectionConfirmedAtMs } = snapshot;
@@ -1372,12 +1374,16 @@ export function showTwapReviewDialog({
     analytics.context().reviewSessionId,
     twapProtection,
   );
+  let created = false;
   const dialog = Dialog.show({
     title,
     disableDrag: true,
     showFooter: false,
     showCancelButton: false,
     showConfirmButton: false,
+    onCloseStart: () => {
+      if (!created) onDismissStart?.();
+    },
     onClose: () => {
       analytics.close();
       onClose?.();
@@ -1399,6 +1405,7 @@ export function showTwapReviewDialog({
               void dialog.close();
             }}
             onOrderCreated={(order) => {
+              created = true;
               void dialog.close();
               onOrderCreated(order);
             }}

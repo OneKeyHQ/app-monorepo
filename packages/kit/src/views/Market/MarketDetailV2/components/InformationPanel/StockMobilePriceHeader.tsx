@@ -34,6 +34,7 @@ import {
 } from '../../utils/statValue';
 import {
   StockShareTitleMobileChange,
+  StockShareTitleMobilePrice,
   StockShareTitleMobileStatus,
 } from '../StockShareTitle/StockShareTitle';
 
@@ -197,13 +198,7 @@ export function StockMobilePriceHeader() {
       </Stack>
     );
   } else if (titleQuote) {
-    priceContent = (
-      <BaseMarketTokenPrice
-        testID="stock-share-main-price"
-        size="$heading3xl"
-        price={titleQuote.main.price}
-      />
-    );
+    priceContent = <StockShareTitleMobilePrice quote={titleQuote} />;
   } else if (price) {
     const priceProps = {
       size: '$heading3xl' as const,

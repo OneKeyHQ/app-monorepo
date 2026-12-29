@@ -1,4 +1,7 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components';
+import { primePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IModalRewardCenterParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -17,6 +20,11 @@ const subsidyModalSize = {
   modalContentMaxHeight: 520,
 };
 
+const subsidyGuestModalSize = {
+  modalContentMaxWidth: 440,
+  modalContentMaxHeight: 440,
+};
+
 export const RewardCenterStack: IModalFlowNavigatorConfig<
   EModalRewardCenterRoutes,
   IModalRewardCenterParamList
@@ -26,7 +34,14 @@ export const RewardCenterStack: IModalFlowNavigatorConfig<
     component: SubsidyCenterModal,
     rewrite: '/reward-center',
     exact: true,
-    ...subsidyModalSize,
+    // Resolve the wider member layout before the lazy page mounts.
+    options: () => {
+      if (platformEnv.isNative) return subsidyModalSize;
+      const user = jotaiDefaultStore.get(primePersistAtom.atom());
+      return user.isLoggedIn && user.isLoggedInOnServer
+        ? subsidyModalSize
+        : subsidyGuestModalSize;
+    },
   },
   {
     name: EModalRewardCenterRoutes.SubsidyHistory,

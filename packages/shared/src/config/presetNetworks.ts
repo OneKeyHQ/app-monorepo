@@ -715,7 +715,7 @@ const etc: IServerNetwork = {
   },
   'logoURI': 'https://uni.onekey-asset.com/static/chain/etc.png',
   'defaultEnabled': true,
-  'backendIndex': true,
+  'backendIndex': false,
 };
 const ace: IServerNetwork = {
   'impl': 'evm',

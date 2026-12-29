@@ -2061,6 +2061,7 @@ export function useSwapPositionsSupportTokenListAction() {
       networkList: (IMarketBasicConfigNetwork | ISwapNetwork)[],
       options?: {
         forceRefresh?: boolean;
+        retryMode?: ESwapTabSwitchType;
         stockOnly?: boolean;
         additionalNetworkScopes?: {
           networkList: (IMarketBasicConfigNetwork | ISwapNetwork)[];
@@ -2080,6 +2081,7 @@ export function useSwapPositionsSupportTokenListAction() {
         positionCurrencyId,
         {
           forceRefresh: options?.forceRefresh,
+          retryMode: options?.retryMode,
           accountScope: positionAccountIdentity.accountScope,
           pendingAccountNetworkId:
             positionAccountIdentity.pendingAccountNetworkId,
@@ -2333,6 +2335,8 @@ export function useSwapProSupportNetworksTokenList(
     positionOwnerKey,
     resolvedNetworkIds: positionRuntimeEntry?.resolvedNetworkIds ?? [],
     positionLoadError: positionRuntimeEntry?.status === 'error',
+    failedNetworkIds: positionRuntimeEntry?.failedNetworkIds,
+    positionRetryMode: positionRuntimeEntry?.retryMode,
     positionLoading:
       hasPositionOwner &&
       (!positionRuntimeEntry || positionRuntimeEntry.status === 'loading'),
