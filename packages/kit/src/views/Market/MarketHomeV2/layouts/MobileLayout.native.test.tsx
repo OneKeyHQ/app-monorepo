@@ -36,7 +36,11 @@ type IMockListContainerProps = {
   emptyScrollContentMinHeight?: number;
 };
 
+type IPagerState = 'dragging' | 'settling' | 'idle';
+
 type IMockPagerProps = {
+  onTouchStart?: () => void;
+  onTouchEnd?: (event: { nativeEvent: { touches: unknown[] } }) => void;
   children?: ReactNode;
   header?: ReactNode;
   headerHeight: number;
@@ -58,7 +62,7 @@ type IMockPagerProps = {
   ) => void;
   onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
   onPageScrollStateChanged?: (event: {
-    nativeEvent: { pageScrollState: 'dragging' | 'idle' };
+    nativeEvent: { pageScrollState: IPagerState };
   }) => void;
   onNativeTabPress: (event: CollapsiblePagerViewOnNativeTabPressEvent) => void;
 };
@@ -70,6 +74,7 @@ type IMockCategorySelectorProps = {
 };
 
 let mockStickyHeaderLayout: ((event: IMockLayoutEvent) => void) | undefined;
+let mockSuppressPress: (() => boolean) | undefined;
 let mockTrendingListContainerProps: IMockListContainerProps | undefined;
 let mockWatchlistContainerProps: IMockListContainerProps | undefined;
 const mockControllerInputs: Array<
@@ -320,16 +325,19 @@ jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
   MobileMarketNativeTokenList: ({
     listContainerProps,
     selectedCategory,
+    shouldSuppressItemPress,
     isTabActive,
     isRouteFocused,
   }: {
     listContainerProps: IMockListContainerProps;
     selectedCategory: string;
+    shouldSuppressItemPress?: () => boolean;
     isTabActive?: boolean;
     isRouteFocused?: boolean;
   }) => {
     if (selectedCategory === 'trending') {
       mockTrendingListContainerProps = listContainerProps;
+      mockSuppressPress = shouldSuppressItemPress;
     }
     mockNativeActivityState[`spot:${selectedCategory}`] = {
       isTabActive,
@@ -452,6 +460,7 @@ beforeEach(() => {
   mockHighlightsLoading = false;
   mockStickyHeaderLayout = undefined;
   mockTrendingListContainerProps = undefined;
+  mockSuppressPress = undefined;
   mockWatchlistContainerProps = undefined;
   mockCategorySelectorProps = undefined;
   mockSelection = { tab: 'trending' };
@@ -472,6 +481,109 @@ function pressNativeTab(key: string) {
     } as CollapsiblePagerViewOnNativeTabPressEvent);
   });
 }
+
+describe('market row presses after an interrupted pager snap', () => {
+  function scrollState(pageScrollState: IPagerState) {
+    mockPagerProps?.onPageScrollStateChanged?.({
+      nativeEvent: { pageScrollState },
+    });
+  }
+
+  function interruptSnap() {
+    scrollState('dragging');
+    scrollState('settling');
+    // A tap interrupts the snap before its first frame. No idle follows.
+    mockPagerProps?.onTouchStart?.();
+    scrollState('dragging');
+    mockPagerProps?.onTouchEnd?.({ nativeEvent: { touches: [] } });
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    mockTabsLogic.selectedTabName = 'Trending';
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('realigns Trending and waits for native idle before allowing a fresh press', () => {
+    renderLayout();
+    interruptSnap();
+    interruptSnap();
+    expect(mockSuppressPress?.()).toBe(true);
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledTimes(1);
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledWith(1);
+    expect(mockHandleTabChange).not.toHaveBeenCalled();
+    expect(mockSuppressPress?.()).toBe(true);
+
+    scrollState('settling');
+    scrollState('idle');
+    expect(mockSuppressPress?.()).toBe(true);
+    act(() => jest.advanceTimersByTime(200));
+    expect(mockSuppressPress?.()).toBe(false);
+  });
+
+  it.each(['dragging', 'settling', 'idle'] as const)(
+    'drops the pending snap when the pager reports %s',
+    (state) => {
+      renderLayout();
+      interruptSnap();
+      scrollState(state);
+      act(() => jest.advanceTimersByTime(1000));
+      expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+      expect(mockSuppressPress?.()).toBe(state !== 'idle');
+    },
+  );
+
+  it('does not interrupt a multi-touch gesture or a settling page', () => {
+    renderLayout();
+    scrollState('dragging');
+    mockPagerProps?.onTouchEnd?.({ nativeEvent: { touches: [{}] } });
+    act(() => jest.advanceTimersByTime(1000));
+    scrollState('settling');
+    mockPagerProps?.onTouchEnd?.({ nativeEvent: { touches: [] } });
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+    expect(mockSuppressPress?.()).toBe(true);
+  });
+
+  it('cancels a pending snap on unmount', () => {
+    const { unmount } = renderLayout();
+    interruptSnap();
+    unmount();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('leaves a new touch and a subsequent tab selection alone', () => {
+    renderLayout();
+    interruptSnap();
+    mockPagerProps?.onTouchStart?.();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+    interruptSnap();
+    pressNativeTab('Perps');
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledTimes(1);
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledWith(4);
+  });
+
+  it('keeps the iOS drag guard until idle without forcing a page command', () => {
+    jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', false);
+    renderLayout();
+    interruptSnap();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+    expect(mockSuppressPress?.()).toBe(true);
+    scrollState('idle');
+    act(() => jest.advanceTimersByTime(200));
+    expect(mockSuppressPress?.()).toBe(false);
+  });
+});
 
 describe('native market home tab presses', () => {
   it.each([
