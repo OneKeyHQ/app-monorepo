@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "6.9.0",
+  "platform": "android",
+  "registry": "qa-actions.invalid",
+  "repository": "ota-31325251/android",
+  "manifestDigest": "sha256:1b46451a64ecab7b5888e629c48f336bedf9ebf8e5e07302eaf9739d547cf997",
+  "publishedReference": "qa-actions.invalid/ota-31325251/android@sha256:1b46451a64ecab7b5888e629c48f336bedf9ebf8e5e07302eaf9739d547cf997",
+  "metadataSha256": "42eb4a6a3a49038cb616206079a70d83d82b7a3d37e3ae5422bbe6c77fd2482c",
+  "baseBundleSha256": "accd43e72fcc22763a561c75d011cf6e73071ba1869eb18d1c07780d1c9a9115",
+  "assetIndexSha256": "a5f4d83ec5a6617cd8d25b456464df52f1c83b265cbe13d61a2a9f9347876dae",
+  "sourceCommit": "473d9fd698fa9a2b231505c4f797e9800f9b01d3",
+  "buildId": "b54b9cf5-47c3-4d13-8264-f65eb29f5dea",
+  "buildNumber": "2026122903",
+  "profile": "qa-internal",
+  "project": "640c3c38-d160-48c3-b4a3-40d4fc8aeb08",
+  "packageSha256": "0e1cf1f515ea29d12ec7384c103a44f410cf75c57f89d69f61c2c1eb8e81e2b4",
+  "hermesBytecodeVersion": 99,
+  "channel": "qa",
+  "bundleVersion": "31325251",
+  "archiveRunId": "52539292613"
+}

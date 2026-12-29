@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "6.9.0",
+  "platform": "desktop",
+  "registry": "qa-actions.invalid",
+  "repository": "ota-31325251/desktop",
+  "manifestDigest": "sha256:e49f7b3a184bd2aed2a0d2b99b0f7d58dcd9d307c94b836c657554abf0e36e1b",
+  "publishedReference": "qa-actions.invalid/ota-31325251/desktop@sha256:e49f7b3a184bd2aed2a0d2b99b0f7d58dcd9d307c94b836c657554abf0e36e1b",
+  "metadataSha256": "422e93308d6ff1ae1448513bf846e8ccc031c605477ad0df567477dba297af79",
+  "baseBundleSha256": "331c7229debc14defd441cd596f59edb0f67d230552054b744532ef7db944699",
+  "sourceCommit": "473d9fd698fa9a2b231505c4f797e9800f9b01d3",
+  "buildId": "gh-run-52530640586",
+  "buildNumber": "2026122903",
+  "profile": "qa-renderer",
+  "packageSha256": "792822e40aa40d89fbfd6f14b26ed8c7378ad090b7d030afae42fd3f9add43fc",
+  "channel": "qa",
+  "bundleVersion": "31325251",
+  "archiveRunId": "52539292613"
+}

@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      qa_pinned:
+        type: boolean
+        default: false
       build_number:
         type: string
         required: true
@@ -441,7 +444,23 @@ jobs:
         with:
           version: 1.3.1
 
+      - name: Download pinned QA OCI layout
+        if: ${{ inputs.qa_pinned && inputs.checkout_ref == github.sha && github.ref == 'refs/heads/test/ota-690-pinned-31325251' && github.event_name == 'workflow_dispatch' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: '52539292613'
+          name: qa-oci-31325251-desktop
+          path: ${{ runner.temp }}/qa-oci
+
+      - name: Pull QA base by immutable OCI digest
+        if: ${{ inputs.qa_pinned }}
+        env:
+          QA_ARCHIVE_RUN: '52539292613'
+        run: node .github/scripts/qa-ota-pinned.cjs pull "desktop"
+
       - name: Pull Official OTA Base Bundle
+        if: ${{ !inputs.qa_pinned }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -529,6 +548,7 @@ jobs:
 
           BASE_DIR="${ONEKEY_OTA_BASE_DIR:-}"
           if [ -z "$BASE_DIR" ]; then
+            if [ "${{ inputs.qa_pinned }}" = "true" ]; then exit 1; fi
             echo "No verified OTA base bundle staged in ONEKEY_OTA_BASE_DIR; continuing with full-only archive."
             exit 0
           fi
@@ -552,6 +572,14 @@ jobs:
             --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH" \
             --output-diff-manifest-path "$DIFF_MANIFEST_PATH"
           node development/scripts/verify-ota-diff-bundle.js electron "$BASE_DIR" apps/desktop/bundle-zip
+          if [ "${{ inputs.qa_pinned }}" = "true" ]; then
+            full_bytes=$(wc -c < "apps/desktop/bundle-zip/electron-bundle.zip")
+            diff_bytes=$(wc -c < "$DIFF_ZIP_PATH")
+            if (( diff_bytes <= 0 || diff_bytes * 20 >= full_bytes )); then
+              echo "::error::QA diff must be non-empty and below 5% of the full ZIP"
+              exit 1
+            fi
+          fi
 
       - name: upload bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
