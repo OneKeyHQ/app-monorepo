@@ -5,11 +5,11 @@ import { useIntl } from 'react-intl';
 import type { IPageFooterProps } from '@onekeyhq/components';
 import { Page, YStack } from '@onekeyhq/components';
 import {
-  canShowDesktopPackageDetails,
   useAppUpdateInfo,
   useDownloadPackage,
 } from '@onekeyhq/kit/src/components/AppUpdate';
 import { openUpdateStore } from '@onekeyhq/kit/src/components/AppUpdate/updateDialogs';
+import { capsuleRouteFacts } from '@onekeyhq/kit/src/components/AppUpdate/updateStrategy';
 import { useDesktopUpdateHandoff } from '@onekeyhq/kit/src/components/AppUpdate/useDesktopUpdateHandoff';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
@@ -105,16 +105,18 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
         if (data.storeUrl?.startsWith('https://'))
           void openUpdateStore(data.storeUrl, !!isForceUpdate);
       },
-      Transfer: () => {
-        if (!isForceUpdate && canShowDesktopPackageDetails(data)) {
-          void handoffDesktopUpdate(data, navigation.popStack, (descriptor) =>
-            intl.formatMessage(descriptor),
-          );
-          return;
-        }
-        void requestTransfer(data.status, updateIntent(data));
-        navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
-      },
+      Transfer: () =>
+        Machine.flow('CapsuleRoute', capsuleRouteFacts(data, !!isForceUpdate), {
+          Capsule: () => {
+            void handoffDesktopUpdate(data, navigation.popStack, (descriptor) =>
+              intl.formatMessage(descriptor),
+            );
+          },
+          Standard: () => {
+            void requestTransfer(data.status, updateIntent(data));
+            navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
+          },
+        }),
       HelpLink: () => {},
       Ignore: () => {},
     });

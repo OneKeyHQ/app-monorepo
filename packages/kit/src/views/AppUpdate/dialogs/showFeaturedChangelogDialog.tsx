@@ -54,7 +54,7 @@ import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
 import {
-  canShowDesktopPackageDetails,
+  capsuleRouteFacts,
   isForceUpdateStrategy,
 } from '../../../components/AppUpdate/updateStrategy';
 import { useDesktopUpdateHandoff } from '../../../components/AppUpdate/useDesktopUpdateHandoff';
@@ -255,34 +255,37 @@ function useFeaturedCta({
         Ignore: async () => {
           await closeIfUnlocked();
         },
-        Transfer: async () => {
-          if (!isLocked && canShowDesktopPackageDetails(appUpdateInfo)) {
-            await handoffDesktopUpdate(
-              appUpdateInfo,
-              closeDialog,
-              (descriptor) => intl.formatMessage(descriptor),
-            );
-            return;
-          }
-          void requestTransfer(status, updateIntent(appUpdateInfo));
-          const release = acquireDeferredGuideBlocker();
-          try {
-            await closeDialog();
-          } catch (error) {
-            release();
-            throw error;
-          }
-          setTimeout(() => {
-            try {
-              navigation.pushModal(EModalRoutes.AppUpdateModal, {
-                screen: EAppUpdateRoutes.DownloadVerify,
-                params: { isForceUpdate: isLocked },
-              });
-            } finally {
-              release();
-            }
-          }, 300);
-        },
+        Transfer: () =>
+          Machine.flow(
+            'CapsuleRoute',
+            capsuleRouteFacts(appUpdateInfo, !!isLocked),
+            {
+              Capsule: () =>
+                handoffDesktopUpdate(appUpdateInfo, closeDialog, (descriptor) =>
+                  intl.formatMessage(descriptor),
+                ),
+              Standard: async () => {
+                void requestTransfer(status, updateIntent(appUpdateInfo));
+                const release = acquireDeferredGuideBlocker();
+                try {
+                  await closeDialog();
+                } catch (error) {
+                  release();
+                  throw error;
+                }
+                setTimeout(() => {
+                  try {
+                    navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                      screen: EAppUpdateRoutes.DownloadVerify,
+                      params: { isForceUpdate: isLocked },
+                    });
+                  } finally {
+                    release();
+                  }
+                }, 300);
+              },
+            },
+          ),
       });
       return;
     }

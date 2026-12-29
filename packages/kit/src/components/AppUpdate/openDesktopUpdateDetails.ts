@@ -28,3 +28,7 @@ export function closeDesktopUpdateDetails(): Promise<void> {
 export function isDesktopUpdateDetailsOpen(): boolean {
   return false;
 }
+
+export function isDesktopUpdatePreviewBlocked(): Promise<boolean> {
+  return Promise.resolve(true);
+}

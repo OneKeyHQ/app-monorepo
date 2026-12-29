@@ -437,6 +437,9 @@ VerifyReceiptState(f) ==
        ELSE "pending"
 AutomaticMode(mode) == mode # "Unknown" /\ Decide("Mode",mode)[1] = "Preference"
 
+ManualChoice(status) == IF status = "notify" THEN "Start" ELSE IF status \in Failures \cup {"done"} THEN "Retry" ELSE "Ignore"
+Started(status) == status \notin {"notify","done"}
+
 MachineRules == [
   PostUpdateSurface |-> [f \in [standalone:BOOLEAN,panel:BOOLEAN,pushed:BOOLEAN] |->
     IF f.standalone \/ (f.panel /\ f.pushed) THEN "Defer" ELSE IF f.panel THEN "ReadApproval" ELSE "Continue"],
@@ -600,7 +603,8 @@ MachineRules == [
       [] f.clock="Mismatch" -> "Mismatch" [] f.clock="Expired" -> "ReceiptExpired"
       [] f.clock \in {"Wait","Running"} -> "HandedOff" [] OTHER -> "Superseded"],
   TaskExit |-> [f \in [same:BOOLEAN,retry:BOOLEAN] |-> IF ~f.same THEN "Superseded" ELSE IF f.retry THEN "RetryScheduled" ELSE "Rejected"],
-  DesktopArtifact |-> [f \in [allowed:BOOLEAN,force:BOOLEAN] |-> IF f.allowed THEN "Continue" ELSE IF f.force THEN "Prompt" ELSE "Stop"],
+  DesktopArtifact |-> [f \in [allowed:BOOLEAN,force:BOOLEAN,changed:BOOLEAN] |->
+    IF f.force THEN "Prompt" ELSE IF f.allowed /\ ~f.changed THEN "Continue" ELSE "Stop"],
   PendingEvent |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
     IF f.aligned THEN "Aligned" ELSE IF ~f.sameBuild THEN "BuildChanged" ELSE IF ~f.retryDue THEN "NotDue" ELSE "PendingValid"],
   Startup |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
@@ -771,7 +775,21 @@ MachineRules == [
     IF f.prompted \/ ~f.update THEN "Ignore" ELSE IF f.status \notin {"ready","done"} /\ f.forced THEN "Force"
     ELSE IF f.status = "notify" /\ ~f.auto /\ f.host THEN "Offer" ELSE "Ignore"],
   Reminder |-> [f \in [ready:BOOLEAN,bundle:BOOLEAN] |-> f.ready /\ f.bundle],
-  HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN] |-> f.desktop /\ f.bundle],
+  HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN,details:BOOLEAN] |-> f.desktop /\ (f.bundle \/ f.details)],
+  StartedUpdate |-> [f \in [status:Wire] |-> Started(f.status)],
+  CapsuleRoute |-> [f \in [details:BOOLEAN,forced:BOOLEAN,preview:BOOLEAN,started:BOOLEAN] |->
+    IF f.details /\ ~f.forced /\ (~f.preview \/ f.started) THEN "Capsule" ELSE "Standard"],
+  CapsuleForce |-> [f \in [forced:BOOLEAN,open:BOOLEAN,owned:BOOLEAN] |-> f.forced /\ (f.open \/ f.owned)],
+  CapsuleHandoff |-> [f \in [status:Wire,details:BOOLEAN,sameRelease:BOOLEAN,sameIntent:BOOLEAN,forced:BOOLEAN] |->
+    IF f.forced \/ ~f.sameRelease THEN "Reconcile"
+    ELSE IF ~f.details THEN "Discard"
+    ELSE IF ManualChoice(f.status) = "Ignore" THEN "Details"
+    ELSE IF ~f.sameIntent THEN "Discard"
+    ELSE IF f.status = "downloadASCFailed" THEN "Fetch" ELSE "Download"],
+  CapsuleReplacement |-> [f \in [forced:BOOLEAN,changed:BOOLEAN,details:BOOLEAN,manual:BOOLEAN,notify:BOOLEAN] |->
+    IF f.forced THEN "Force" ELSE IF f.changed /\ f.details /\ f.manual /\ f.notify THEN "Preview" ELSE "Discard"],
+  CapsuleProgress |-> [f \in [forced:BOOLEAN,same:BOOLEAN,details:BOOLEAN,started:BOOLEAN] |->
+    IF f.forced THEN "Force" ELSE IF f.same /\ f.details /\ f.started THEN "Details" ELSE "Discard"],
 
   InspectStage |-> [f \in [same:BOOLEAN,done:BOOLEAN,ready:BOOLEAN,notify:BOOLEAN] |->
     f.same /\ ~f.done /\ ~f.ready /\ ~f.notify],
@@ -917,8 +935,7 @@ MachineRules == [
   UnsafeReceipt |-> [f \in [code:Codes] |-> f.code \in Unsafe],
   Corrupt |-> [f \in [code:Codes] |-> f.code \in InvalidBytes],
   Receipt |-> [f \in [status:Wire,valid:BOOLEAN,unsafe:BOOLEAN,retryable:BOOLEAN] |-> ReceiptChoice(f)],
-  Manual |-> [f \in [status:Wire] |-> IF f.status = "notify" THEN "Start"
-    ELSE IF f.status \in Failures \cup {"done"} THEN "Retry" ELSE "Ignore"],
+  Manual |-> [f \in [status:Wire] |-> ManualChoice(f.status)],
   TrustedReceipt |-> [f \in [valid:BOOLEAN,unsafe:BOOLEAN] |-> f.valid /\ ~f.unsafe],
   TransferEntry |-> [f \in [status:Wire,manual:BOOLEAN,valid:BOOLEAN,retryable:BOOLEAN,entry:ChecksOnly \cup {"download"}] |->
     IF (f.entry \in ChecksOnly \/ (f.manual /\ f.status = "verifyASC")) /\ ~f.valid THEN "InvalidReceipt"
@@ -987,6 +1004,15 @@ MachineRules == [
 \* The CLI instantiates the policy. Make every check reachable from
 \* ValidDecision even when the model checker skips imported assumptions.
 PolicyChecks ==
+  /\ (\A f \in DOMAIN MachineRules.CapsuleRoute :
+        MachineRules.CapsuleRoute[f] = "Capsule" => f.details /\ ~f.forced /\ (f.preview => f.started))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleHandoff :
+        /\ (MachineRules.CapsuleHandoff[f] \in {"Fetch","Download"} => f.sameRelease /\ f.sameIntent /\ f.details /\ ~f.forced)
+        /\ (f.forced => MachineRules.CapsuleHandoff[f] = "Reconcile"))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleReplacement :
+        MachineRules.CapsuleReplacement[f] = "Preview" => ~f.forced /\ f.changed /\ f.details /\ f.manual /\ f.notify)
+  /\ (\A f \in DOMAIN MachineRules.DesktopArtifact :
+        MachineRules.DesktopArtifact[f] = "Continue" => f.allowed /\ ~f.force /\ ~f.changed)
   /\ (\A f \in DOMAIN MachineRules.LaunchSlot :
        /\ (MachineRules.LaunchSlot[f]="Wait" <=> f.lease /\ f.pending)
        /\ (MachineRules.LaunchSlot[f]="Acquire" <=> ~f.lease))

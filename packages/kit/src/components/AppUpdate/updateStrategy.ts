@@ -17,6 +17,7 @@ import {
   getUpdateFileType,
   isAutoUpdateStrategy,
   isUsableUpdateDownloadUrl,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
@@ -108,12 +109,31 @@ export const canShowDesktopPackageDetails = (
  * incomplete states.
  */
 export const isAppUpdateStarted = (status: EAppUpdateStatus): boolean =>
-  status !== EAppUpdateStatus.notify && status !== EAppUpdateStatus.done;
+  Machine.rules.StartedUpdate({ status });
 
-export const shouldOpenStartedDesktopUpdateDetails = (
+// Presentation may follow a transfer as it progresses. Keep the artifact and
+// consent pinned, and use the full updateIntent for any transfer or install.
+export function presentationIntent(info: IAppUpdateInfo) {
+  return updateIntent({
+    ...info,
+    currentUpdateAttemptId: undefined,
+    downloadedEvent: undefined,
+    readyAt: undefined,
+  });
+}
+
+export function capsuleRouteFacts(
   info: IAppUpdateInfo,
-  status = info.status,
-): boolean => canShowDesktopPackageDetails(info) && isAppUpdateStarted(status);
+  forced: boolean,
+  previewStatus?: EAppUpdateStatus,
+) {
+  return {
+    details: canShowDesktopPackageDetails(info),
+    forced,
+    preview: previewStatus !== undefined,
+    started: isAppUpdateStarted(previewStatus ?? info.status),
+  };
+}
 
 /**
  * Desktop surfaces dedicated header controls for hot updates and
@@ -130,15 +150,11 @@ export const isToolboxUpdateIndicatorRedundant = ({
   fileType: EUpdateFileType;
   appUpdateInfo?: IAppUpdateInfo;
 }): boolean => {
-  if (!isDesktop) return false;
-  if (
-    Machine.rules.HideIndicator({
-      desktop: isDesktop,
-      bundle: fileType === EUpdateFileType.jsBundle,
-    })
-  )
-    return true;
-  return appUpdateInfo
-    ? canShowDesktopPackageDetails(appUpdateInfo, isDesktop)
-    : false;
+  return Machine.rules.HideIndicator({
+    desktop: isDesktop,
+    bundle: fileType === EUpdateFileType.jsBundle,
+    details: appUpdateInfo
+      ? canShowDesktopPackageDetails(appUpdateInfo, isDesktop)
+      : false,
+  });
 };

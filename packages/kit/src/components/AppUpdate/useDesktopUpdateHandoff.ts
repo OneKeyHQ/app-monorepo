@@ -7,6 +7,7 @@ import {
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -14,11 +15,13 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
 import {
   closeDesktopUpdateDetails,
+  isDesktopUpdatePreviewBlocked,
   openDesktopUpdateDetails,
 } from './openDesktopUpdateDetails';
 import {
   canShowDesktopPackageDetails,
   isAppUpdateStarted,
+  presentationIntent,
 } from './updateStrategy';
 
 import type { IOpenDesktopUpdateDetailsOptions } from './openDesktopUpdateDetails';
@@ -97,23 +100,31 @@ export function useDesktopUpdateHandoff(
       };
       const getCurrent = () =>
         backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+      // Freeze consent before closing. A transfer can advance while the UI exits.
+      const intent = updateIntent(target);
+      const releaseId = presentationIntent(target);
       const readDetailsTarget = async (accepted: IAppUpdateInfo) => {
         const current = await getCurrent();
         const forceVersion = getForceVersion(current);
-        if (forceVersion) {
-          await onForceUpdate(forceVersion);
-          return undefined;
-        }
-        if (
-          !canShowDesktopPackageDetails(accepted) ||
-          !canShowDesktopPackageDetails(current) ||
-          accepted.latestVersion !== target.latestVersion ||
-          current.latestVersion !== target.latestVersion ||
-          !isAppUpdateStarted(current.status)
-        ) {
-          return undefined;
-        }
-        return current;
+        return Machine.flow(
+          'CapsuleProgress',
+          {
+            forced: !!forceVersion,
+            same:
+              presentationIntent(accepted) === releaseId &&
+              presentationIntent(current) === releaseId,
+            details: canShowDesktopPackageDetails(current),
+            started: isAppUpdateStarted(current.status),
+          },
+          {
+            Force: async () => {
+              if (forceVersion) await onForceUpdate(forceVersion);
+              return undefined;
+            },
+            Details: () => current,
+            Discard: () => undefined,
+          },
+        );
       };
       const openDetails = async (accepted: IAppUpdateInfo) => {
         try {
@@ -136,80 +147,95 @@ export function useDesktopUpdateHandoff(
       };
       const presentReplacement = async (live: IAppUpdateInfo) => {
         const forced = getForceVersion(live);
-        if (forced) {
-          await onForceUpdate(forced);
-        } else if (
-          live.latestVersion &&
-          live.latestVersion !== target.latestVersion &&
-          live.status === EAppUpdateStatus.notify &&
-          live.updateStrategy === EUpdateStrategy.manual &&
-          canShowDesktopPackageDetails(live)
-        ) {
-          // Consent was for the old installer. Let the user review the new one.
-          pushFullModal(EModalRoutes.AppUpdateModal, {
-            screen: EAppUpdateRoutes.UpdatePreview,
-            params: { latestVersion: live.latestVersion, autoClose: true },
-          });
-        }
+        await Machine.flow(
+          'CapsuleReplacement',
+          {
+            forced: !!forced,
+            changed: presentationIntent(live) !== releaseId,
+            details: canShowDesktopPackageDetails(live),
+            notify: live.status === EAppUpdateStatus.notify,
+            manual: live.updateStrategy === EUpdateStrategy.manual,
+          },
+          {
+            Force: () => (forced ? onForceUpdate(forced) : undefined),
+            Discard: () => undefined,
+            Preview: async () => {
+              const latest = await getCurrent();
+              const forceVersion = getForceVersion(latest);
+              if (forceVersion) {
+                await onForceUpdate(forceVersion);
+                return;
+              }
+              Machine.flow(
+                'PromptOwner',
+                {
+                  same:
+                    !!live.latestVersion &&
+                    latest.status === live.status &&
+                    updateIntent(latest) === updateIntent(live),
+                  locked: await isDesktopUpdatePreviewBlocked(),
+                },
+                {
+                  false: () => undefined,
+                  true: () =>
+                    pushFullModal(EModalRoutes.AppUpdateModal, {
+                      screen: EAppUpdateRoutes.UpdatePreview,
+                      params: {
+                        latestVersion: live.latestVersion,
+                        autoClose: true,
+                      },
+                    }),
+                },
+              );
+            },
+          },
+        );
       };
       try {
         await close();
         const current = await getCurrent();
-        if (
-          getForceVersion(current) ||
-          current.latestVersion !== target.latestVersion
-        ) {
-          await presentReplacement(current);
-          return;
-        }
-        if (
-          !canShowDesktopPackageDetails(current) ||
-          (current.status === EAppUpdateStatus.done &&
-            target.status !== EAppUpdateStatus.done)
-        ) {
-          return;
-        }
-        switch (current.status) {
-          case EAppUpdateStatus.downloadASCFailed:
-            void downloadASC({
-              intent: updateIntent(current),
-              expectedStatus: current.status,
-            }).catch(() => {
-              defaultLogger.update.app.log(
-                'desktopUpdateHandoff asc-resume-failed',
-              );
-            });
-            await openDetails(current);
-            break;
-          case EAppUpdateStatus.notify:
-          case EAppUpdateStatus.done:
-          case EAppUpdateStatus.failed:
-          case EAppUpdateStatus.updateIncomplete:
-          case EAppUpdateStatus.downloadPackageFailed:
-          case EAppUpdateStatus.verifyASCFailed:
-          case EAppUpdateStatus.verifyPackageFailed: {
-            let handled = false;
-            await downloadPackage({
-              intent: updateIntent(current),
-              expectedStatus: current.status,
-              userInitiated: true,
-              onDownloadStarted: (accepted) => {
-                handled = true;
-                return openDetails(accepted);
-              },
-              onForceUpdate: (version) => {
-                handled = true;
-                return onForceUpdate(version);
-              },
-            });
-            // A superseded preflight or a switch to the store admits no stage.
-            if (!handled) await presentReplacement(await getCurrent());
-            break;
-          }
-          default:
-            await openDetails(current);
-            break;
-        }
+        const request = { intent, expectedStatus: target.status };
+        await Machine.flow(
+          'CapsuleHandoff',
+          {
+            status: current.status,
+            details: canShowDesktopPackageDetails(current),
+            forced: !!getForceVersion(current),
+            sameRelease: presentationIntent(current) === releaseId,
+            sameIntent:
+              current.status === target.status &&
+              updateIntent(current) === intent,
+          },
+          {
+            Discard: () => undefined,
+            Reconcile: () => presentReplacement(current),
+            Details: () => openDetails(current),
+            Fetch: () => {
+              void downloadASC(request).catch(() => {
+                defaultLogger.update.app.log(
+                  'desktopUpdateHandoff asc-resume-failed',
+                );
+              });
+              return openDetails(current);
+            },
+            Download: async () => {
+              let handled = false;
+              await downloadPackage({
+                ...request,
+                userInitiated: true,
+                onDownloadStarted: (accepted) => {
+                  handled = true;
+                  return openDetails(accepted);
+                },
+                onForceUpdate: (version) => {
+                  handled = true;
+                  return onForceUpdate(version);
+                },
+              });
+              if (!handled) await presentReplacement(await getCurrent());
+            },
+          },
+        );
       } catch {
         defaultLogger.update.app.log(
           'desktopUpdateHandoff optional-presentation-failed',

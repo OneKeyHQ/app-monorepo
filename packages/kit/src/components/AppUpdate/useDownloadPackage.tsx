@@ -82,7 +82,7 @@ import {
   TRANSFER_SUPERSEDED,
   runDownloadWithRetry,
 } from './updateRetry';
-import { isShowToastError } from './updateStrategy';
+import { isShowToastError, presentationIntent } from './updateStrategy';
 
 const MIN_EXECUTION_DURATION = Machine.rules.Timing({ kind: 'Display' }); // 3 seconds minimum execution time
 
@@ -1648,22 +1648,38 @@ const useDownloadPackageImpl = () => {
                   latestVersion: params.latestVersion,
                   isManualCheck: options?.userInitiated,
                 });
-              const forced =
-                'forceUpdateVersion' in checkResult
-                  ? checkResult.forceUpdateVersion
-                  : undefined;
+              const refreshed = checkResult.allowed
+                ? checkResult.updateInfo
+                : undefined;
+              // Preflight can publish new metadata at the same version. Only
+              // the confirmed optional installer may proceed on this click.
+              const changed =
+                !!options?.userInitiated &&
+                !!options.intent &&
+                !!refreshed &&
+                params.updateStrategy !== EUpdateStrategy.force &&
+                presentationIntent(refreshed) !== presentationIntent(params);
+              const promoted =
+                changed && refreshed?.updateStrategy === EUpdateStrategy.force;
+              const forced = checkResult.allowed
+                ? undefined
+                : checkResult.forceUpdateVersion;
+              const forceVersion = promoted ? refreshed.latestVersion : forced;
               return Machine.flow(
                 'DesktopArtifact',
-                { allowed: checkResult.allowed, force: !!forced },
+                {
+                  allowed: checkResult.allowed,
+                  force: !!forceVersion,
+                  changed,
+                },
                 {
                   Stop: () => Outcome.Rejected as const,
                   Prompt: () => {
-                    if (forced) options?.onForceUpdate?.(forced);
+                    if (forceVersion) options?.onForceUpdate?.(forceVersion);
                     return Outcome.Rejected as const;
                   },
                   Continue: () => {
-                    if ('updateInfo' in checkResult)
-                      setTarget(checkResult.updateInfo ?? params);
+                    if (refreshed) setTarget(refreshed);
                     return select();
                   },
                 },

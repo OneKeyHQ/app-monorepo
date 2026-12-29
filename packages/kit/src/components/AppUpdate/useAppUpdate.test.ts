@@ -471,7 +471,7 @@ import {
   withDownloadMutex,
 } from './updateMutex';
 import { DownloadGaveUpError } from './updateRetry';
-import { shouldOpenStartedDesktopUpdateDetails } from './updateStrategy';
+import { capsuleRouteFacts } from './updateStrategy';
 import {
   canShowDesktopPackageDetails,
   computeDownloadRetryDelayMs,
@@ -1329,6 +1329,52 @@ describe('useDownloadPackage', () => {
             onDownloadStarted.mock.invocationCallOrder[0],
           );
         }
+      },
+    );
+
+    test.each(['force', 'artifact', 'rotation'])(
+      'manual desktop preflight keeps consent pinned (%s)',
+      async (change) => {
+        mockPlatformEnv.isDesktop = true;
+        setAtom({
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.notify,
+          downloadUrl: 'https://example.com/current.dmg',
+          sha256: 'a'.repeat(64),
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        const current = mockAtomHolder.value;
+        const onForceUpdate = jest.fn();
+        svc.verifyDesktopAppShellBeforeDownload.mockResolvedValueOnce({
+          allowed: true,
+          updateInfo: {
+            ...current,
+            downloadUrl: 'https://example.com/current.dmg?renewed',
+            updateStrategy:
+              change === 'force'
+                ? EUpdateStrategy.force
+                : EUpdateStrategy.manual,
+            sha256: change === 'artifact' ? 'b'.repeat(64) : current.sha256,
+          },
+        });
+        const { result } = renderHook(() => useDownloadPackage());
+        await act(async () => {
+          await result.current.downloadPackage({
+            userInitiated: true,
+            intent: updateIntent(current),
+            onForceUpdate,
+          });
+        });
+        expect(svc.verifyDesktopAppShellBeforeDownload).toHaveBeenCalledTimes(
+          1,
+        );
+        expect(onForceUpdate).toHaveBeenCalledTimes(change === 'force' ? 1 : 0);
+        expect(svc.downloadPackage).toHaveBeenCalledTimes(
+          change === 'rotation' ? 1 : 0,
+        );
+        expect(appUpd.downloadPackage).toHaveBeenCalledTimes(
+          change === 'rotation' ? 1 : 0,
+        );
       },
     );
 
@@ -6411,7 +6457,7 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
     downloadUrl: 'https://cdn.onekey.so/OneKey-6.9.0.dmg',
   };
 
-  test.each(['live', 'withdrawn', 'store'])(
+  test.each(['live', 'withdrawn', 'store', 'direct'])(
     'a mandatory refresh takes over once after dismissal (%s)',
     async (outcome) => {
       const { useAppUpdateForegroundEffects } = jest.requireActual<
@@ -6433,7 +6479,7 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
       nav.pushFullModal.mockClear();
       jest
         .mocked(details.isDesktopUpdateDetailsOpen)
-        .mockReturnValueOnce(outcome !== 'store');
+        .mockReturnValueOnce(outcome !== 'store' && outcome !== 'direct');
       let finish!: () => void;
       jest.mocked(details.closeDesktopUpdateDetails).mockImplementationOnce(
         () =>
@@ -7525,7 +7571,20 @@ describe('install-time self-healing & cold-start self-check recovery', () => {
   });
 });
 
-describe('shouldOpenStartedDesktopUpdateDetails', () => {
+describe('CapsuleRoute preview dispatch', () => {
+  function routesToCapsule(
+    info: Parameters<typeof capsuleRouteFacts>[0],
+    status = info.status,
+  ) {
+    return Machine.flow(
+      'CapsuleRoute',
+      capsuleRouteFacts(info, false, status),
+      {
+        Capsule: () => true,
+        Standard: () => false,
+      },
+    );
+  }
   test.each([
     [EAppUpdateStatus.notify, false],
     [EAppUpdateStatus.done, false],
@@ -7543,9 +7602,7 @@ describe('shouldOpenStartedDesktopUpdateDetails', () => {
       downloadUrl: 'https://example.com/package',
       updateStrategy: EUpdateStrategy.manual,
     });
-    expect(shouldOpenStartedDesktopUpdateDetails(mockAtomHolder.value)).toBe(
-      expected,
-    );
+    expect(routesToCapsule(mockAtomHolder.value)).toBe(expected);
   });
 
   test('uses the caller status for started routing while preserving current target eligibility', () => {
@@ -7558,11 +7615,9 @@ describe('shouldOpenStartedDesktopUpdateDetails', () => {
       updateStrategy: EUpdateStrategy.manual,
     });
     const info = mockAtomHolder.value;
+    expect(routesToCapsule(info, EAppUpdateStatus.ready)).toBe(true);
     expect(
-      shouldOpenStartedDesktopUpdateDetails(info, EAppUpdateStatus.ready),
-    ).toBe(true);
-    expect(
-      shouldOpenStartedDesktopUpdateDetails(
+      routesToCapsule(
         { ...info, updateStrategy: EUpdateStrategy.force },
         EAppUpdateStatus.ready,
       ),

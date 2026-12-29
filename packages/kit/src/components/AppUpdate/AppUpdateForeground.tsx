@@ -65,9 +65,9 @@ import { openUpdateStore, showUpdateDialogUI } from './updateDialogs';
 import { getInFlightDownloadPackage } from './updateMutex';
 import {
   canShowDesktopPackageDetails,
+  capsuleRouteFacts,
   isAutoUpdateStrategy,
   isForceUpdateStrategy,
-  shouldOpenStartedDesktopUpdateDetails,
 } from './updateStrategy';
 import {
   getForceVersion,
@@ -159,16 +159,21 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     const previous = previousUpdate.current;
     previousUpdate.current = appUpdateInfo;
     const forceVersion = getForceVersion(appUpdateInfo);
-    // A mandatory store redirect never admits a download. Observe the switch
-    // here even if the optional preview has already unmounted.
-    if (
-      forceVersion &&
-      (isDesktopUpdateDetailsOpen() ||
-        (isStoreUpdateChannel(appUpdateInfo) &&
-          canShowDesktopPackageDetails(previous)))
-    ) {
-      void handoffForce(forceVersion);
-    }
+    // A store redirect may never admit a download or notify its caller.
+    Machine.flow(
+      'CapsuleForce',
+      {
+        forced: !!forceVersion,
+        open: isDesktopUpdateDetailsOpen(),
+        owned: canShowDesktopPackageDetails(previous),
+      },
+      {
+        true: () => {
+          if (forceVersion) void handoffForce(forceVersion);
+        },
+        false: () => undefined,
+      },
+    );
   }, [enabled, appUpdateInfo, handoffForce]);
   const lockedRef = useRef(isAppLocked);
   lockedRef.current = isAppLocked;
@@ -308,43 +313,51 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           },
           {
             Discard: async () => undefined,
-            Commit: async () => {
-              if (
-                !params?.isForceUpdate &&
-                shouldOpenStartedDesktopUpdateDetails(currentAppUpdateInfo)
-              ) {
-                if (
-                  await openDesktopUpdateDetails(currentAppUpdateInfo, {
-                    source: 'foreground',
-                    formatMessage: (descriptor) =>
-                      intl.formatMessage(descriptor),
-                    waitForOverlayExit: true,
-                  })
-                )
-                  onPresented?.();
-                return;
-              }
-              if (showFeatured?.()) {
-                onPresented?.();
-                return;
-              }
-              const pushModal = isFull
-                ? navigation.pushFullModal
-                : navigation.pushModal;
-              pushModal(EModalRoutes.AppUpdateModal, {
-                screen: EAppUpdateRoutes.UpdatePreview,
-                params: {
-                  latestVersion:
-                    params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
-                  isForceUpdate:
-                    params?.isForceUpdate ??
-                    isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-                  autoClose: isFull,
-                  ...params,
+            Commit: async () =>
+              Machine.flow(
+                'CapsuleRoute',
+                capsuleRouteFacts(
+                  currentAppUpdateInfo,
+                  !!params?.isForceUpdate,
+                  currentAppUpdateInfo.status,
+                ),
+                {
+                  Capsule: async () => {
+                    if (
+                      await openDesktopUpdateDetails(currentAppUpdateInfo, {
+                        source: 'foreground',
+                        formatMessage: (descriptor) =>
+                          intl.formatMessage(descriptor),
+                        waitForOverlayExit: true,
+                      })
+                    )
+                      onPresented?.();
+                  },
+                  Standard: () => {
+                    if (showFeatured?.()) {
+                      onPresented?.();
+                      return;
+                    }
+                    const pushModal = isFull
+                      ? navigation.pushFullModal
+                      : navigation.pushModal;
+                    pushModal(EModalRoutes.AppUpdateModal, {
+                      screen: EAppUpdateRoutes.UpdatePreview,
+                      params: {
+                        latestVersion:
+                          params?.latestVersion ??
+                          currentAppUpdateInfo.latestVersion,
+                        isForceUpdate:
+                          params?.isForceUpdate ??
+                          isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+                        autoClose: isFull,
+                        ...params,
+                      },
+                    });
+                    onPresented?.();
+                  },
                 },
-              });
-              onPresented?.();
-            },
+              ),
           },
         );
       }, 0);
@@ -435,37 +448,43 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               Store: () => {
                 if (live.storeUrl) void openUpdateStore(live.storeUrl);
               },
-              CheckLive: () => {
-                if (shouldOpenStartedDesktopUpdateDetails(live)) {
-                  return openDesktopUpdateDetails(live, {
-                    source: 'foreground',
-                    formatMessage: (descriptor) =>
-                      intl.formatMessage(descriptor),
-                    waitForOverlayExit: true,
-                    canPresent: async () => {
-                      const check = await readPrompt();
-                      return !!check?.same && !check.locked;
-                    },
-                  }).then(() => undefined);
-                }
-                return Machine.flow(
-                  'LivePage',
-                  { status: live.status },
+              CheckLive: () =>
+                Machine.flow(
+                  'CapsuleRoute',
+                  capsuleRouteFacts(live, false, live.status),
                   {
-                    Verified: () => {
-                      navigation.pushModal(EModalRoutes.AppUpdateModal, {
-                        screen: EAppUpdateRoutes.DownloadVerify,
-                        params: {
-                          isForceUpdate: isForceUpdateStrategy(
-                            live.updateStrategy,
-                          ),
+                    Capsule: () => {
+                      return openDesktopUpdateDetails(live, {
+                        source: 'foreground',
+                        formatMessage: (descriptor) =>
+                          intl.formatMessage(descriptor),
+                        waitForOverlayExit: true,
+                        canPresent: async () => {
+                          const check = await readPrompt();
+                          return !!check?.same && !check.locked;
                         },
-                      });
+                      }).then(() => undefined);
                     },
-                    Preview: () => toUpdatePreviewPage(isFull, live),
+                    Standard: () =>
+                      Machine.flow(
+                        'LivePage',
+                        { status: live.status },
+                        {
+                          Verified: () => {
+                            navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                              screen: EAppUpdateRoutes.DownloadVerify,
+                              params: {
+                                isForceUpdate: isForceUpdateStrategy(
+                                  live.updateStrategy,
+                                ),
+                              },
+                            });
+                          },
+                          Preview: () => toUpdatePreviewPage(isFull, live),
+                        },
+                      ),
                   },
-                );
-              },
+                ),
             },
           );
         };

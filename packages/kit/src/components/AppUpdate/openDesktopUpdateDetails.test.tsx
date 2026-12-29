@@ -20,6 +20,7 @@ import {
   __resetDesktopUpdateDetailsForTests,
   closeDesktopUpdateDetails,
   isDesktopUpdateDetailsOpen,
+  isDesktopUpdatePreviewBlocked,
   openDesktopUpdateDetails,
 } from './openDesktopUpdateDetails.desktop';
 import { registerUpdateDetailsHost } from './updateDetailsHost';
@@ -225,6 +226,17 @@ test('refuses to open when app is locked', async () => {
   expect(opened).toBe(false);
   expect(mockDialog).not.toHaveBeenCalled();
   expect(mockMessage).not.toHaveBeenCalled();
+});
+
+test('replacement previews respect current lock and protected overlay ownership', async () => {
+  expect(await isDesktopUpdatePreviewBlocked()).toBe(false);
+  mockLocked = true;
+  expect(await isDesktopUpdatePreviewBlocked()).toBe(true);
+  mockLocked = false;
+  setOverlayEntries([{ level: 'secure', suspended: false, blocking: true }]);
+  expect(await isDesktopUpdatePreviewBlocked()).toBe(true);
+  setOverlayEntries([{ level: 'secure', suspended: true, blocking: true }]);
+  expect(await isDesktopUpdatePreviewBlocked()).toBe(false);
 });
 
 test('shows busy toast and refuses to open when a protected overlay is active', async () => {

@@ -85,6 +85,10 @@ function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
 let activeDialog: { close: () => Promise<void> } | undefined;
 let opening: AbortController | undefined;
 
+export async function isDesktopUpdatePreviewBlocked(): Promise<boolean> {
+  return (await appIsLocked.get()) || hasBlockingUpdateOverlay(true);
+}
+
 export function isDesktopUpdateDetailsOpen(): boolean {
   return Boolean(activeDialog || opening);
 }

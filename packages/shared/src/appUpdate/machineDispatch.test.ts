@@ -193,6 +193,8 @@ test('update entry points dispatch through Machine', () => {
       'updateRetry.ts',
       'updateDialogs.tsx',
       'updateStrategy.ts',
+      'useDesktopUpdateHandoff.ts',
+      'openDesktopUpdateDetails.desktop.tsx',
     ].map((name) => `kit/src/components/AppUpdate/${name}`),
     'kit/src/components/TabPageHeader/components/HeaderUpdateButton.desktop.tsx',
     'kit/src/components/TabPageHeader/components/UpdateCapsule.desktop.tsx',

@@ -3,7 +3,6 @@ import {
   EUpdateStrategy,
   type IAppUpdateInfo,
   isStoreUpdateChannel,
-  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   Machine,
@@ -27,16 +26,7 @@ export type IAssessedRelease = {
 
 export type IUpdateDetailsSource = 'active' | 'preference' | 'offline';
 
-// Presentation may follow a transfer as it progresses. Keep the artifact and
-// consent pinned, and use the full updateIntent for any transfer or install.
-export function presentationIntent(info: IAppUpdateInfo) {
-  return updateIntent({
-    ...info,
-    currentUpdateAttemptId: undefined,
-    downloadedEvent: undefined,
-    readyAt: undefined,
-  });
-}
+export { presentationIntent } from './updateStrategy';
 
 export type IReleaseAssessmentOptions = {
   manual?: boolean;

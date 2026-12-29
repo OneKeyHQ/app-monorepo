@@ -30,11 +30,7 @@ import {
 import { useAppUpdateForegroundEffects } from './AppUpdateForeground';
 import { openDesktopUpdateDetails } from './openDesktopUpdateDetails';
 import { openUpdateStore } from './updateDialogs';
-import {
-  canShowDesktopPackageDetails,
-  isForceUpdateStrategy,
-  shouldOpenStartedDesktopUpdateDetails,
-} from './updateStrategy';
+import { capsuleRouteFacts, isForceUpdateStrategy } from './updateStrategy';
 import { useDownloadPackage } from './useDownloadPackage';
 
 export const useAppChangeLog = () => {
@@ -98,36 +94,41 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       if (canOpen && !(await canOpen(currentAppUpdateInfo))) return;
       const effectiveStatus = params?.status ?? currentAppUpdateInfo.status;
-      if (
-        !params?.isForceUpdate &&
-        shouldOpenStartedDesktopUpdateDetails(
+      return Machine.flow(
+        'CapsuleRoute',
+        capsuleRouteFacts(
           currentAppUpdateInfo,
+          !!params?.isForceUpdate,
           effectiveStatus,
-        )
-      ) {
-        await openDesktopUpdateDetails(currentAppUpdateInfo, {
-          source: 'preview',
-          formatMessage: (descriptor) => intl.formatMessage(descriptor),
-          waitForOverlayExit: true,
-        });
-        return;
-      }
-      if (showFeatured?.()) return;
-      const pushModal = isFull
-        ? navigation.pushFullModal
-        : navigation.pushModal;
-      pushModal(EModalRoutes.AppUpdateModal, {
-        screen: EAppUpdateRoutes.UpdatePreview,
-        params: {
-          latestVersion:
-            params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
-          isForceUpdate:
-            params?.isForceUpdate ??
-            isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-          autoClose: isFull,
-          ...params,
+        ),
+        {
+          Capsule: async () => {
+            await openDesktopUpdateDetails(currentAppUpdateInfo, {
+              source: 'preview',
+              formatMessage: (descriptor) => intl.formatMessage(descriptor),
+              waitForOverlayExit: true,
+            });
+          },
+          Standard: () => {
+            if (showFeatured?.()) return;
+            const pushModal = isFull
+              ? navigation.pushFullModal
+              : navigation.pushModal;
+            pushModal(EModalRoutes.AppUpdateModal, {
+              screen: EAppUpdateRoutes.UpdatePreview,
+              params: {
+                latestVersion:
+                  params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
+                isForceUpdate:
+                  params?.isForceUpdate ??
+                  isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+                autoClose: isFull,
+                ...params,
+              },
+            });
+          },
         },
-      });
+      );
     },
     [
       appUpdateInfo.updateStrategy,
@@ -159,21 +160,20 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       snapshot?: IAppUpdateInfo,
     ) => {
       const target = snapshot ?? appUpdateInfo;
-      if (
-        !isForceUpdate &&
-        !isForceUpdateStrategy(target.updateStrategy) &&
-        canShowDesktopPackageDetails(target)
-      ) {
-        void openDesktopUpdateDetails(target, {
-          source: 'download-verify',
-          formatMessage: (descriptor) => intl.formatMessage(descriptor),
-        });
-        return;
-      }
-      navigation.pushModal(EModalRoutes.AppUpdateModal, {
-        screen: EAppUpdateRoutes.DownloadVerify,
-        params: {
-          isForceUpdate,
+      Machine.flow('CapsuleRoute', capsuleRouteFacts(target, isForceUpdate), {
+        Capsule: () => {
+          void openDesktopUpdateDetails(target, {
+            source: 'download-verify',
+            formatMessage: (descriptor) => intl.formatMessage(descriptor),
+          });
+        },
+        Standard: () => {
+          navigation.pushModal(EModalRoutes.AppUpdateModal, {
+            screen: EAppUpdateRoutes.DownloadVerify,
+            params: {
+              isForceUpdate,
+            },
+          });
         },
       });
     },

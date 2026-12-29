@@ -18,6 +18,9 @@ const mockPushFullModal = jest.fn();
 const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
 const mockRelease = jest.fn();
 const mockCloseDesktopUpdateDetails = jest.fn(async () => {});
+const mockLocked = jest.fn(async () => false);
+const mockProtected = jest.fn(() => false);
+
 const mockPopStack = jest.fn();
 const mockDownloadPackage = jest.fn();
 const mockDownloadASC = jest.fn(async () => {});
@@ -123,6 +126,8 @@ jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => {
 jest.mock(
   '@onekeyhq/kit/src/components/AppUpdate/openDesktopUpdateDetails',
   () => ({
+    isDesktopUpdatePreviewBlocked: async () =>
+      (await mockLocked()) || mockProtected(),
     closeDesktopUpdateDetails: () => mockCloseDesktopUpdateDetails(),
     openDesktopUpdateDetails: (...args: unknown[]) =>
       mockOpenDesktopUpdateDetails(...args),
@@ -131,6 +136,8 @@ jest.mock(
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLocked.mockResolvedValue(false);
+  mockProtected.mockReturnValue(false);
   mockDownloadPackage.mockReset();
   mockGetUpdateInfo.mockReset();
   mockDesktop = true;
@@ -348,6 +355,57 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
       } else {
         expect(mockPushFullModal).not.toHaveBeenCalled();
       }
+    },
+  );
+
+  it.each(['artifact', 'attempt', 'signed url'])(
+    'pins consent while closing the preview (%s)',
+    async (change) => {
+      mockUpdateData.sha256 = 'a'.repeat(64);
+      const next = {
+        ...mockUpdateData,
+        sha256: change === 'artifact' ? 'b'.repeat(64) : mockUpdateData.sha256,
+        currentUpdateAttemptId: change === 'attempt' ? 'new' : undefined,
+        downloadUrl: 'https://cdn.onekey.so/installer.dmg?renewed',
+      };
+      mockPopStack.mockImplementationOnce(() => {
+        mockGetUpdateInfo.mockResolvedValue(next);
+      });
+      render(
+        <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+      );
+      await act(async () => fireEvent.click(screen.getByRole('button')));
+      expect(mockDownloadPackage).toHaveBeenCalledTimes(
+        change === 'signed url' ? 1 : 0,
+      );
+      expect(mockPushFullModal).toHaveBeenCalledTimes(
+        change === 'artifact' ? 1 : 0,
+      );
+    },
+  );
+
+  it.each(['lock', 'overlay', 'withdrawal'])(
+    'does not interrupt a protected flow or show a stale replacement (%s)',
+    async (change) => {
+      mockDownloadPackage.mockImplementationOnce(async () => {
+        const next = { ...mockUpdateData, latestVersion: '7.0.0' };
+        mockGetUpdateInfo
+          .mockResolvedValueOnce(next)
+          .mockResolvedValue(
+            change === 'withdrawal'
+              ? { ...next, status: EAppUpdateStatus.done }
+              : next,
+          );
+        mockLocked.mockResolvedValue(change === 'lock');
+        mockProtected.mockReturnValue(change === 'overlay');
+      });
+      render(
+        <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+      );
+      await act(async () => fireEvent.click(screen.getByRole('button')));
+      expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+      expect(mockPushFullModal).not.toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalledTimes(1);
     },
   );
 
