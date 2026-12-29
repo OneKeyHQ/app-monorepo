@@ -158,6 +158,7 @@ const SILENT_IN_PROD = { autoHandleError: !platformEnv.isProduction } as any;
 // should bypass the 1-minute progress cache immediately.
 const REFRESH_PROGRESS_ON_CONFIRM_REJECT_REASONS =
   new Set<IPerpsRecallConfirmRejectReason>([
+    'activity_not_found',
     'activity_ended',
     'activity_finalized',
     'app_version_too_low',

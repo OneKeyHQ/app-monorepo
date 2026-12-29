@@ -136,4 +136,72 @@ describe('recall account changes', () => {
     });
     expect(mockFetch).toHaveBeenLastCalledWith({ force: true });
   });
+
+  it('expires invited rows at joinDeadlineAt without affecting joined rows', async () => {
+    mockLocale = 'en-US';
+    mockAccount = {
+      accountId: 'account-a',
+      indexedAccountId: 'indexed-a',
+      accountAddress: '0xaaa',
+      deriveType: 'default',
+    };
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2030-01-19T23:59:30.000Z'));
+      const baseInvited: IPerpsRecallProgress = {
+        title: 'Trade more to earn 10 USDC',
+        closable: true,
+        reopenAfterMinutes: 30,
+        blogUrl: 'https://onekey.so/blog/recall',
+        activityId: 'recall-1',
+        activityStatus: 'running',
+        status: 'invited',
+        joinStatus: 'invited',
+        rowStatus: 'invited',
+        volume: '0',
+        totalReward: '10',
+        earnedReward: '0',
+        topTarget: '1000',
+        current: { index: 0, target: '1000', remaining: '1000', reward: '10' },
+        joinDeadlineAt: '2030-01-20T00:00:00.000Z',
+        deadline: '2030-01-29T00:00:00.000Z',
+        payoutStatus: 'pending',
+        paidAmount: null,
+        paidAt: null,
+      };
+      mockSnapshot = {
+        instanceId: 'test-instance',
+        locale: 'en-us',
+        progress: baseInvited,
+      };
+
+      const { result, rerender } = renderHook(() => usePerpsRecallProgress());
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(result.current.isInvited).toBe(true);
+      expect(result.current.hasEnded).toBe(false);
+
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        await Promise.resolve();
+      });
+      expect(result.current.hasEnded).toBe(true);
+
+      mockSnapshot = {
+        ...mockSnapshot,
+        progress: {
+          ...baseInvited,
+          status: 'running',
+          joinStatus: 'joined',
+          rowStatus: 'running',
+        },
+      };
+      await act(async () => rerender());
+      expect(result.current.isInvited).toBe(false);
+      expect(result.current.hasEnded).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

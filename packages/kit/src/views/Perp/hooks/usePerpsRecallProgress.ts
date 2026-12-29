@@ -58,7 +58,18 @@ export function usePerpsRecallProgress() {
       ? snapshot.progress
       : null;
   const [now, setNow] = useState(Date.now);
-  const deadline = progress ? Date.parse(progress.deadline) : undefined;
+  const isInvited =
+    progress?.status === 'invited' || progress?.joinStatus === 'invited';
+  const parsedDeadline = progress ? Date.parse(progress.deadline) : NaN;
+  const parsedJoinDeadline =
+    isInvited && progress?.joinDeadlineAt
+      ? Date.parse(progress.joinDeadlineAt)
+      : NaN;
+  const deadlineCandidates = [parsedDeadline, parsedJoinDeadline].filter(
+    Number.isFinite,
+  );
+  const deadline =
+    deadlineCandidates.length > 0 ? Math.min(...deadlineCandidates) : undefined;
   useEffect(() => {
     if (deadline === undefined || deadline <= now) return;
     const timeout = setTimeout(
@@ -75,8 +86,7 @@ export function usePerpsRecallProgress() {
     progress,
     refresh,
     forceRefresh,
-    isInvited:
-      progress?.status === 'invited' || progress?.joinStatus === 'invited',
+    isInvited,
     hasEnded:
       progress?.activityStatus === 'ended' ||
       (deadline !== undefined && deadline <= now),

@@ -2075,6 +2075,37 @@ describe('ServiceReferralCode.confirmPerpsRecall', () => {
       OneKeyErrorPrimeUserBanned,
     );
   });
+
+  test('force-refreshes cached progress when confirm rejects with activity_not_found', async () => {
+    snapshot = {
+      ...snapshot,
+      progress: {
+        ...joinedProgress,
+        status: 'invited',
+        joinStatus: 'invited',
+        rowStatus: 'invited',
+      },
+    };
+    const { service } = createService();
+    const rejectData = {
+      ok: false,
+      outcome: 'rejected',
+      reason: 'activity_not_found',
+      activityId: 'recall-v2',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ status: 200, data: { code: 0, data: rejectData } });
+    const get = jest.fn().mockResolvedValue({ status: 204, data: '' });
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+    jest.mocked(appApiClient.getBasicClient).mockResolvedValue({ get } as any);
+
+    await expect(
+      service.confirmPerpsRecall({ activityId: 'recall-v2' }),
+    ).resolves.toEqual(rejectData);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(snapshot.progress).toBeNull();
+  });
 });
 
 describe('ServiceReferralCode.lookupInviteCode', () => {
