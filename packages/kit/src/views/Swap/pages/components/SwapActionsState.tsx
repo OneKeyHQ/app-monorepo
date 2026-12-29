@@ -1776,7 +1776,10 @@ const SwapActionsState = ({
 
   // Keep one form-level variable gap when the restricted-region notice appears.
   return keypadStore ? (
-    <Stack gap="$5">
+    <Stack
+      gap="$5"
+      onLayout={amountKeypadStore ? measureActionForKeypad : undefined}
+    >
       {privacyRegionNotice}
       {actionComponentCoverFooter}
     </Stack>

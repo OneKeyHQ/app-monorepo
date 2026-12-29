@@ -116,6 +116,8 @@ let mockWindowHeight = 782;
 const mockFormTop = 100;
 let mockBodyElement: HTMLElement | null = null;
 let mockBodyLayout: IRowLayout | undefined;
+let mockMeasureRoot: HTMLElement | null = null;
+const mockLayoutHandlers = new Map<HTMLElement, IRowLayout>();
 let mockBodyStyle: (() => { transform?: { translateY: number }[] }) | undefined;
 let mockIsModalPage = false;
 let mockMd = true;
@@ -244,6 +246,11 @@ jest.mock('@onekeyhq/components', () => {
               assignRef(ref, null);
               return;
             }
+            if (onLayout) {
+              mockLayoutHandlers.set(node, onLayout);
+            } else {
+              mockLayoutHandlers.delete(node);
+            }
             if (axis === 'y' && gap !== undefined && onLayout) {
               mockBodyElement = node;
               mockBodyLayout = onLayout;
@@ -287,8 +294,9 @@ jest.mock('@onekeyhq/components', () => {
               measureInWindow: (
                 report: (x: number, y: number, w: number, h: number) => void,
               ) => {
-                const y = mockBodyElement
-                  ? mockFormTop + measureOffsetTop(node, mockBodyElement)
+                const root = mockMeasureRoot ?? mockBodyElement;
+                const y = root
+                  ? mockFormTop + measureOffsetTop(node, root)
                   : mockFormTop;
                 report(0, y, 353, 50);
               },
@@ -493,7 +501,7 @@ jest.mock('./SwapSmoothReveal', () => ({
 }));
 jest.mock('./SwapXmrPrivacyNotice', () => mockAutoStub());
 
-const { SwapKeypadForm } = jest.requireActual<
+const { SwapAmountKeypad, SwapKeypadForm } = jest.requireActual<
   typeof import('./SwapAmountKeypad.native')
 >('./SwapAmountKeypad.native');
 const SwapQuoteInput =
@@ -579,6 +587,8 @@ beforeEach(() => {
   mockWindowHeight = 782;
   mockBodyElement = null;
   mockBodyLayout = undefined;
+  mockMeasureRoot = null;
+  mockLayoutHandlers.clear();
   mockBodyStyle = undefined;
   mockIsModalPage = false;
   mockMd = true;
@@ -702,6 +712,32 @@ test('keeps the recipient input and action button mounted across privacy region 
     expect(document.activeElement).toBe(recipientInput);
   }
 
+  const formPage = (formEnabled: boolean) => (
+    <ProviderJotaiContextSwap store={swapStore}>
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapKeypadForm enabled={formEnabled} orderType={null}>
+          <SwapActionsState
+            privacyRegion={createPrivacyRegion('allowed')}
+            onPreSwap={jest.fn()}
+            onOpenRecipientAddress={jest.fn()}
+          />
+        </SwapKeypadForm>
+      </SwapAmountKeypadContext.Provider>
+    </ProviderJotaiContextSwap>
+  );
+  rerender(formPage(true));
+  const formRecipientInput = screen.getByTestId('recipient-native-input');
+  const formActionButton = screen.getByTestId(SwapTestIDs.swapButton);
+  formRecipientInput.focus();
+  for (const enabled of [false, true]) {
+    rerender(formPage(enabled));
+    expect(screen.getByTestId('recipient-native-input')).toBe(
+      formRecipientInput,
+    );
+    expect(screen.getByTestId(SwapTestIDs.swapButton)).toBe(formActionButton);
+    expect(document.activeElement).toBe(formRecipientInput);
+  }
+
   rerender(page('restricted', false, false));
   expect(screen.getByTestId('swap-privacy-region-notice')).toBeTruthy();
   expect(screen.getByTestId(SwapTestIDs.swapButton)).toBeTruthy();
@@ -710,4 +746,93 @@ test('keeps the recipient input and action button mounted across privacy region 
   mockMd = false;
   rerender(page('restricted', false, false));
   expect(screen.getByTestId('swap-privacy-region-notice')).toBeTruthy();
+});
+
+test('remeasures actionBottom and activates keypad slot when an upstream sibling moves only the outer non-form Stack', () => {
+  mockWindowHeight = 686;
+  const swapStore = createSwapStore();
+  swapStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
+  const store = createSwapAmountKeypadStore();
+  const previousLayouts = new Map<HTMLElement, { y: number; height: number }>();
+
+  const flushChangedNativeLayouts = () => {
+    const fired: HTMLElement[] = [];
+    act(() => {
+      for (const [node, handler] of mockLayoutHandlers.entries()) {
+        if (node.isConnected) {
+          const y = node.parentElement
+            ? measureOffsetTop(node, node.parentElement)
+            : 0;
+          const height = measureBoxHeight(node);
+          const previous = previousLayouts.get(node);
+          if (
+            previous === undefined ||
+            previous.y !== y ||
+            previous.height !== height
+          ) {
+            previousLayouts.set(node, { y, height });
+            fired.push(node);
+            handler({ nativeEvent: { layout: { height } } });
+          }
+        }
+      }
+    });
+    return fired;
+  };
+
+  const ticket = (hasIncomingFundsFooter: boolean) => (
+    <ProviderJotaiContextSwap store={swapStore}>
+      <SwapAmountKeypadContext.Provider value={store}>
+        <div
+          data-testid="stock-ticket-root"
+          data-axis="y"
+          data-gap={String(toPx('$3'))}
+          ref={(node) => {
+            mockMeasureRoot = node;
+          }}
+        >
+          <div
+            data-testid="stock-pay-card"
+            data-axis="y"
+            data-h={String(124 + (hasIncomingFundsFooter ? 32 : 0))}
+          />
+          <div data-testid="stock-receive-card" data-axis="y" data-h="80" />
+          <SwapActionsState
+            onPreSwap={jest.fn()}
+            onOpenRecipientAddress={jest.fn()}
+          />
+          <SwapAmountKeypad
+            visible
+            value="10"
+            onChange={jest.fn()}
+            onReject={jest.fn()}
+          />
+        </div>
+      </SwapAmountKeypadContext.Provider>
+    </ProviderJotaiContextSwap>
+  );
+
+  const { rerender } = render(ticket(false));
+  const ticketRoot = screen.getByTestId('stock-ticket-root');
+  const outerActionsStack = ticketRoot.children[2] as HTMLElement;
+  const innerActionsStack = outerActionsStack.firstElementChild as HTMLElement;
+
+  flushChangedNativeLayouts();
+  expect(store.getState().actionBottom).toBe(378);
+  expect(store.getState().slotActive).toBe(false);
+
+  rerender(ticket(true));
+  expect(measureOffsetTop(innerActionsStack, outerActionsStack)).toBe(0);
+  const firedOnIncomingFunds = flushChangedNativeLayouts();
+  expect(firedOnIncomingFunds).toEqual([outerActionsStack]);
+  expect(firedOnIncomingFunds).not.toContain(innerActionsStack);
+  expect(store.getState().actionBottom).toBe(410);
+  expect(store.getState().slotActive).toBe(true);
+
+  rerender(ticket(false));
+  const firedOnIncomingFundsCleared = flushChangedNativeLayouts();
+  expect(firedOnIncomingFundsCleared).toEqual([outerActionsStack]);
+  expect(firedOnIncomingFundsCleared).not.toContain(innerActionsStack);
+  expect(store.getState().actionBottom).toBe(378);
+  expect(store.getState().slotActive).toBe(false);
 });
