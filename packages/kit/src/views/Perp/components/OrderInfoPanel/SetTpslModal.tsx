@@ -91,10 +91,12 @@ interface ISetTpslFormProps extends Omit<ISetTpslParams, 'isMobile'> {
 interface IPendingConfirmation {
   dismissed?: boolean;
   wake?: () => void;
+  closeWhenFocused?: () => void;
 }
 
 interface ITpslEditor {
   closing?: boolean;
+  isFocused?: () => boolean;
   pending?: IPendingConfirmation;
 }
 
@@ -104,6 +106,21 @@ function dismissEditor(editor: ITpslEditor) {
     editor.pending.dismissed = true;
     editor.pending.wake?.();
   }
+}
+
+// The receipt and a cancelled swipe can arrive in either order. Never pop
+// a covering route or unlock an already successful confirmation.
+function finishConfirmation(editor: ITpslEditor) {
+  const pending = editor.pending;
+  if (
+    !pending?.closeWhenFocused ||
+    editor.closing ||
+    editor.isFocused?.() === false
+  )
+    return;
+  const close = pending.closeWhenFocused;
+  pending.closeWhenFocused = undefined;
+  close();
 }
 
 function getTriggerPriceErrors(
@@ -715,13 +732,16 @@ const SetTpslForm = memo(
           tpTriggerPx: submission.tpTriggerPx,
           slTriggerPx: submission.slTriggerPx,
         });
-        // A cancelled back gesture leaves the editor open for this receipt.
-        if (!editor.closing && isMounted.current) onClose();
+        if (!isMounted.current) return;
+        pending.closeWhenFocused = onClose;
+        finishConfirmation(editor);
       } catch (error) {
         console.error('SetTpslModal handleSubmit error:', error);
       } finally {
-        editor.pending = undefined;
-        if (isMounted.current) setIsSubmitting(false);
+        if (!pending.closeWhenFocused) {
+          editor.pending = undefined;
+          if (isMounted.current) setIsSubmitting(false);
+        }
       }
     }, [
       coin,
@@ -943,23 +963,35 @@ function SetTpslModal() {
   const editorRef = useRef<ITpslEditor>({});
   useLayoutEffect(() => {
     const editor = editorRef.current;
-    const remove = navigation.addListener('beforeRemove', (event) => {
-      if (!event.defaultPrevented) dismissEditor(editor);
-    });
-    // Native stacks also emit closing when another route covers this page.
-    // A back gesture starts while the page is still focused, before removal.
-    const transition = navigation.addListener('transitionStart', ({ data }) => {
-      if (!data.closing) editor.closing = false;
-      else if (navigation.isFocused()) dismissEditor(editor);
-    });
-    const cancel = navigation.addListener('gestureCancel', () => {
+    editor.isFocused = navigation.isFocused;
+    const resume = () => {
       editor.closing = false;
-    });
-    return () => {
-      remove();
-      transition();
-      cancel();
+      finishConfirmation(editor);
     };
+    const unsubscribe = [
+      navigation.addListener('focus', () => finishConfirmation(editor)),
+      navigation.addListener('beforeRemove', (event) => {
+        if (!event.defaultPrevented) dismissEditor(editor);
+      }),
+    ];
+    // Swiping away a native modal can notify only its enclosing stacks
+    // when another page is above this one. A covered route loses focus
+    // before its transition, while a dismiss gesture starts in focus.
+    let current: typeof navigation | undefined = navigation;
+    while (current) {
+      const stack: typeof navigation = current;
+      unsubscribe.push(
+        stack.addListener('transitionStart', ({ data }) => {
+          if (!data.closing) resume();
+          else if (stack.isFocused()) dismissEditor(editor);
+        }),
+        stack.addListener('gestureCancel', resume),
+      );
+      current = platformEnv.isNative
+        ? stack.getParent<typeof navigation | undefined>()
+        : undefined;
+    }
+    return () => unsubscribe.forEach((stop) => stop());
   }, [navigation]);
   const handleClose = useCallback(() => {
     navigation.goBack();

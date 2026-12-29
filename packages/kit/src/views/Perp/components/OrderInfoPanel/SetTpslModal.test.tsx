@@ -48,14 +48,17 @@ const mockShowDialog = jest.fn<
 >();
 const mockEvents = new EventTarget();
 const mockPress = jest.fn((press: () => void) => press());
-const mockNavigation = {
-  isFocused: jest.fn(() => true),
-  goBack: jest.fn(),
-  addListener: (name: string, listener: EventListener) => {
-    mockEvents.addEventListener(name, listener);
-    return () => mockEvents.removeEventListener(name, listener);
-  },
-};
+function mockStack(events: EventTarget) {
+  return {
+    isFocused: jest.fn(() => true),
+    getParent: jest.fn(),
+    addListener: (name: string, listener: EventListener) => {
+      events.addEventListener(name, listener);
+      return () => events.removeEventListener(name, listener);
+    },
+  };
+}
+const mockNavigation = { ...mockStack(mockEvents), goBack: jest.fn() };
 
 function mockContainer({ children }: PropsWithChildren) {
   return children;
@@ -726,6 +729,57 @@ describe('position TP/SL confirmation', () => {
     },
   );
 
+  it.each(['dismiss', 'cancel gesture', 'cover'])(
+    'handles an enclosing native modal transition without a page event: %s',
+    async (action) => {
+      const native = platformEnv.isNative;
+      const outerEvents = new EventTarget();
+      const outer = mockStack(outerEvents);
+      const parent = mockStack(new EventTarget());
+      parent.getParent.mockReturnValue(outer);
+      mockNavigation.getParent.mockReturnValue(parent);
+      platformEnv.isNative = true;
+      try {
+        const quote = Promise.withResolvers<string>();
+        mockReferencePrice
+          .mockReturnValueOnce(quote.promise)
+          .mockResolvedValueOnce('1830');
+        render(modalAtMid(undefined));
+        fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+        const submit = screen.getByRole('button', { name: 'Confirm Order' });
+        await act(async () => {
+          fireEvent.click(submit);
+        });
+        expect(mockReferencePrice).toHaveBeenCalledTimes(1);
+        // The TP/SL page is already behind a sibling in the modal.
+        mockNavigation.isFocused.mockReturnValue(false);
+        outer.isFocused.mockReturnValue(action !== 'cover');
+        await act(async () => {
+          outerEvents.dispatchEvent(
+            new MessageEvent('transitionStart', { data: { closing: true } }),
+          );
+          if (action === 'cancel gesture')
+            outerEvents.dispatchEvent(new Event('gestureCancel'));
+          quote.resolve('1830');
+        });
+        expect(mockSetPositionTpsl).toHaveBeenCalledTimes(
+          action === 'cover' ? 1 : 0,
+        );
+        if (action === 'cancel gesture') {
+          mockNavigation.isFocused.mockReturnValue(true);
+          await act(async () => {
+            fireEvent.click(submit);
+          });
+          expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        platformEnv.isNative = native;
+        mockNavigation.getParent.mockReset();
+        mockNavigation.isFocused.mockReturnValue(true);
+      }
+    },
+  );
+
   it.each([true, false])(
     'closes only once after dispatch when a back gesture is cancelled: %s',
     async (cancelled) => {
@@ -748,6 +802,54 @@ describe('position TP/SL confirmation', () => {
         sent.resolve();
       });
       expect(mockNavigation.goBack).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+    },
+  );
+
+  it.each(['cancel', 'covered', 'covered late', 'reject'])(
+    'handles a receipt during a back gesture without resubmitting: %s',
+    async (outcome) => {
+      const sent = Promise.withResolvers<void>();
+      mockSetPositionTpsl.mockReturnValueOnce(sent.promise);
+      mockNavigation.goBack.mockClear();
+      render(modalAtMid('1830'));
+      fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+      const submit = screen.getByRole<HTMLButtonElement>('button', {
+        name: 'Confirm Order',
+      });
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        mockEvents.dispatchEvent(
+          new MessageEvent('transitionStart', { data: { closing: true } }),
+        );
+        if (outcome === 'covered late') {
+          mockEvents.dispatchEvent(new Event('gestureCancel'));
+          mockNavigation.isFocused.mockReturnValueOnce(false);
+        }
+        if (outcome === 'reject') sent.reject(new Error('Order rejected'));
+        else sent.resolve();
+      });
+      expect(mockNavigation.goBack).not.toHaveBeenCalled();
+      expect(submit.disabled).toBe(outcome !== 'reject');
+      if (outcome !== 'covered late') {
+        if (outcome === 'covered')
+          mockNavigation.isFocused.mockReturnValueOnce(false);
+        mockEvents.dispatchEvent(new Event('gestureCancel'));
+      }
+      if (outcome === 'covered' || outcome === 'covered late') {
+        expect(mockNavigation.goBack).not.toHaveBeenCalled();
+        mockEvents.dispatchEvent(new Event('focus'));
+      }
+      mockEvents.dispatchEvent(new Event('gestureCancel'));
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(
+        outcome === 'reject' ? 2 : 1,
+      );
+      expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
     },
   );
 
