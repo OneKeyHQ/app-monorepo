@@ -206,6 +206,58 @@ describe('useStakingPendingTxsByInfo history verification', () => {
     backgroundMock.getFetchHistoryPollingIntervalsBatch.mockResolvedValue({});
   });
 
+  it('observes a newly submitted claim on the same surface without waiting for refocus', async () => {
+    mockActiveAccount.indexedAccount.id = '';
+    mockActiveAccount.network.id = 'evm--1';
+    const { buildLocalTxStatusSyncId } = jest.requireActual<
+      typeof import('../../Staking/utils/utils')
+    >('@onekeyhq/kit/src/views/Staking/utils/utils');
+    const claimTag = buildLocalTxStatusSyncId({
+      providerName: 'morpho',
+      tokenSymbol: 'USDC',
+    });
+    const match = (tag: string) => tag === claimTag;
+    backgroundMock.getAccountLocalHistoryPendingTxs.mockResolvedValue([]);
+    const { result } = renderHook(() =>
+      useStakingPendingTxsByInfo({
+        accountId: mockActiveAccount.account.id,
+        networkIds: ['evm--747474'],
+        tagMatcher: match,
+      }),
+    );
+    await waitFor(() =>
+      expect(result.current.isPendingHistoryVerified).toBe(true),
+    );
+    expect(result.current.pendingCount).toBe(0);
+    const pending = createPendingTx('submitted');
+    pending.stakingInfo.tags = [claimTag];
+    expect(
+      backgroundMock.getAccountLocalHistoryPendingTxs,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--747474',
+        accountAddress: 'active-account-evm--747474',
+      }),
+    );
+    let finish: (txs: IStakePendingTx[]) => void = () => undefined;
+    const history = new Promise<IStakePendingTx[]>((resolve) => {
+      finish = resolve;
+    });
+    backgroundMock.getAccountLocalHistoryPendingTxs
+      .mockResolvedValue([pending])
+      .mockReturnValueOnce(history);
+    await act(async () => {
+      void result.current.refreshLocalPending();
+    });
+    expect(result.current.isLoading).toBe(true);
+    await act(async () => {
+      finish([pending]);
+    });
+    await waitFor(() =>
+      expect(result.current.filteredTxs[0]?.id).toBe('submitted'),
+    );
+  });
+
   it('derives pending tags from V2 metadata when the old asset groups are empty', async () => {
     const pending = createPendingTx('wide');
     const { buildLocalTxStatusSyncId } = jest.requireActual<

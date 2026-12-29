@@ -191,7 +191,7 @@ function BasicEarnDesktopHero({
    * figure is missing, and the error with Retry sits under it
    */
   hasReadError?: boolean;
-  /** The banner card's shortest height, when the banner sits beside */
+  /** The banner card's height, when the banner sits beside */
   minHeight?: number;
   onOpenPortfolio: () => void;
   /** The page's refresh, the one pulling down runs on the phone */
@@ -308,8 +308,8 @@ function BasicEarnDesktopHero({
   }
 
   return (
-    // Never shorter than the banner beside it: without positions the buttons
-    // then sit on the banner's bottom edge instead of above an empty gap
+    // As tall as the banner beside it, so both start and end together: the
+    // label on its top edge, the split's legend on its bottom edge
     <YStack
       flex={1}
       minWidth={0}
@@ -339,7 +339,14 @@ function BasicEarnDesktopHero({
       <YStack gap="$2">
         {/* The eye hides and shows values the way pressing the wallet home
             balance does */}
-        <XStack ai="center" gap="$1">
+        {/* My portfolio's label row (EarnPortfolioDesktopHeader), so the total
+            stays where it is when it is opened */}
+        <XStack
+          ai="center"
+          gap="$1"
+          h={hidesSplit ? undefined : 30}
+          mb={hidesSplit ? undefined : '$-1'}
+        >
           <SizableText
             size="$bodyLgMedium"
             color="$textSubdued"
@@ -347,7 +354,7 @@ function BasicEarnDesktopHero({
           >
             {label}
           </SizableText>
-          <YStack my="$-1">
+          <YStack my={hidesSplit ? '$-1' : undefined}>
             <IconButton
               testID="earn-desktop-hide-value"
               // Without it the button swallows every key, Tab included

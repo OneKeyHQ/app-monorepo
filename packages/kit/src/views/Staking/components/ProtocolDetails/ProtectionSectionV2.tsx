@@ -10,6 +10,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -126,8 +127,10 @@ function showAutoRiskControlDialog({
 
 export const ProtectionSection = ({
   protection,
+  titleSize = '$headingLg',
 }: {
   protection?: IStakeEarnDetail['protection'];
+  titleSize?: ISizableTextProps['size'];
 }) => {
   const intl = useIntl();
   if (!protection) {
@@ -137,7 +140,7 @@ export const ProtectionSection = ({
     <>
       <YStack>
         <SizableText
-          size={protection.title.size || '$headingLg'}
+          size={protection.title.size || titleSize}
           color={protection.title.color}
         >
           {protection.title.text}

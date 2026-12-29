@@ -9,7 +9,6 @@ import {
 } from '@onekeyhq/components';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 
@@ -24,7 +23,6 @@ import type { IMarketToken } from '../MarketTokenList/MarketTokenData';
 type IMobileMarketTopCoinsFlatListProps = {
   selectedCategoryId: string;
   isTabActive?: boolean;
-  shouldSuppressItemPress?: () => boolean;
 };
 
 const EMPTY_DATA: IMarketAssetListItem[] = [];
@@ -59,7 +57,6 @@ function toMobileMarketToken(item: IMarketAssetListItem): IMarketToken {
 function MobileMarketTopCoinsFlatListBase({
   selectedCategoryId,
   isTabActive,
-  shouldSuppressItemPress,
 }: IMobileMarketTopCoinsFlatListProps) {
   const intl = useIntl();
   const { data, handleItemPress, isLoading } = useMarketTopCoins({
@@ -87,16 +84,15 @@ function MobileMarketTopCoinsFlatListBase({
     void preloadMarketDetailV2Page({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: Boolean(resolveMarketStockId(token)),
       layout: 'mobile',
     });
     prewarmMarketTokenImages(token);
   }, []);
   const handleWebItemPress = useCallback(
     (item: IMarketAssetListItem) => {
-      if (!shouldSuppressItemPress?.()) void handleItemPress(item);
+      void handleItemPress(item);
     },
-    [handleItemPress, shouldSuppressItemPress],
+    [handleItemPress],
   );
   return (
     <WebMarketCompactList<IMarketAssetListItem>

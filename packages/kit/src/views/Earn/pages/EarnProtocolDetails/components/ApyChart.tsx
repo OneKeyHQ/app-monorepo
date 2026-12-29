@@ -20,12 +20,16 @@ import {
   APY_PRICE_SCALE_MARGINS,
   LightweightChart,
 } from '@onekeyhq/kit/src/components/LightweightChart';
+import { useApyChartColors } from '@onekeyhq/kit/src/components/LightweightChart/hooks/useApyChartColors';
 import { useDeviceTimeZone } from '@onekeyhq/kit/src/hooks/useDeviceTimeZone';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '../../../hooks/useEarnLayout';
 
 import {
   DESKTOP_APY_RANGES,
@@ -71,6 +75,11 @@ interface IApyChartProps {
 }
 
 const APY_CHART_HEIGHT = 200;
+const PHONE_LINE_COLORS = {
+  line: '#008347D6',
+  top: '#00834726',
+  bottom: '#00834700',
+} as const;
 
 function ApyHoverRow({
   testID,
@@ -259,6 +268,9 @@ const ApyChartComponent = ({
   // The desktop design's pointer hover card sizes to its rows, stays inside
   // the chart and clears off the line; native keeps its fixed card
   const isDesktopPopover = isEarnDesktopDesignPlatform();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const { supply } = useApyChartColors();
+  const lineColors = isEarnDesktopDesign ? supply : PHONE_LINE_COLORS;
 
   // Calculate popover position - switch side at midpoint
   const popoverPosition = useMemo(() => {
@@ -472,7 +484,7 @@ const ApyChartComponent = ({
                 setTimePeriod(nextValue as IApyChartTimePeriod);
               }
             }}
-            slotBackgroundColor="$bg"
+            slotBackgroundColor={isEarnDesktopDesign ? '$bgStrong' : '$bg'}
             activeBackgroundColor="$bgActive"
             activeTextColor="$text"
             segmentControlItemStyleProps={
@@ -678,9 +690,9 @@ const ApyChartComponent = ({
             clearHoverWhenPrimaryMissing={isDesktopPopover}
             height={APY_CHART_HEIGHT}
             onHover={handleHover}
-            lineColor="#008347D6"
-            topColor="#00834726"
-            bottomColor="#00834700"
+            lineColor={lineColors.line}
+            topColor={lineColors.top}
+            bottomColor={lineColors.bottom}
             lineWidth={2}
             showPriceScale
             priceScaleEntireTextOnly

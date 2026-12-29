@@ -3,15 +3,18 @@ import BigNumber from 'bignumber.js';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
+import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnCatalogItem,
   IEarnCatalogOffer,
   IEarnHolding,
 } from '@onekeyhq/shared/types/earn/desktopCatalog';
+import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
+import { getMarketOfferLabels } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
 import { canEarnHoldingPayFor } from '../../protocols';
@@ -207,6 +210,8 @@ function asDesktopOffer(
       name: offer.marketName,
       network,
     };
+    const { marketLabel: displayLabel, marketPair } =
+      getMarketOfferLabels(market);
     return {
       ...common,
       kind: 'lending',
@@ -215,6 +220,8 @@ function asDesktopOffer(
         key: offer.offerId,
         market,
         marketLabel: offer.marketName,
+        displayLabel,
+        marketPair,
         reserveAddress: offer.reserveAddress,
         symbol,
         logoURI: token.logoURI ?? asset.logoURI,
@@ -269,6 +276,13 @@ function asDesktopOffer(
   };
   return { ...common, kind: 'protocol', isFixedRate: fixed, item };
 }
+// Keep the desktop spelling out of the phone protocol search and route names.
+export function getCatalogProviderName(provider: string, label?: string) {
+  const name = getEarnProviderDisplayName(provider);
+  if (name === EEarnProviderEnum.EtherFi) return 'ether.fi';
+  return label || name;
+}
+
 export function getCatalogMaturity(offer?: IEarnCatalogOffer) {
   return offer?.kind === 'protocol' && offer.maturityAt
     ? formatDate(new Date(offer.maturityAt), { hideTimeForever: true })

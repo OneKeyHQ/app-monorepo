@@ -6,16 +6,33 @@ import { IconButton, SizableText, XStack, YStack } from '@onekeyhq/components';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
-import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
+import {
+  formatLocalizedNumberString,
+  numberFormat,
+} from '@onekeyhq/shared/src/utils/numberUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IEarnBonusProgress } from '@onekeyhq/shared/types/staking';
 
+import { useIsEarnDesktopDesign } from '../../../hooks/useEarnLayout';
 import { EarnTestIDs } from '../../../testIDs';
 
 import { TransactionLink } from './TransactionLink';
 
 const DEPOSITS_PER_PAGE = 3;
 const ONE_DAY_MS = timerUtils.getTimeDurationMs({ day: 1 });
+const BALANCE_FORMAT = { formatter: 'balance' } as const;
+
+/**
+ * The card's amounts: in the app's number format on the desktop page
+ * ("0.00007498", not every digit the server has), as sent on the phone
+ */
+function useBonusAmountFormat() {
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  return (amount: string) =>
+    isEarnDesktopDesign
+      ? numberFormat(amount, BALANCE_FORMAT)
+      : formatLocalizedNumberString(amount);
+}
 
 function BonusDeposits({
   deposits,
@@ -25,6 +42,7 @@ function BonusDeposits({
   hideValue: boolean;
 }) {
   const intl = useIntl();
+  const formatAmount = useBonusAmountFormat();
   const [selectedPage, setSelectedPage] = useState(1);
   const pageCount = Math.ceil(deposits.length / DEPOSITS_PER_PAGE);
   const page = Math.min(selectedPage, pageCount);
@@ -47,9 +65,7 @@ function BonusDeposits({
             const holdingDays = Math.round(
               (deposit.maturesAt - deposit.depositedAt) / ONE_DAY_MS,
             );
-            const amount = hideValue
-              ? '****'
-              : formatLocalizedNumberString(deposit.amount);
+            const amount = hideValue ? '****' : formatAmount(deposit.amount);
 
             return (
               <XStack
@@ -133,6 +149,7 @@ export function CampaignBonusCard({
   networkId: string;
 }) {
   const intl = useIntl();
+  const formatAmount = useBonusAmountFormat();
   const [{ hideValue }] = useSettingsValuePersistAtom();
   const { status, payoutAt, paidAt, txHash, bonus, deposits } = progress;
   const showsDepositProgress = status === 'earning' || status === 'waiting';
@@ -146,7 +163,7 @@ export function CampaignBonusCard({
   const dateFormat = { month: 'short', day: 'numeric' } as const;
   const amount = hideValue
     ? '****'
-    : `${progress.isEstimated ? '≈' : ''}+${formatLocalizedNumberString(bonus.amount)}`;
+    : `${progress.isEstimated ? '≈' : ''}+${formatAmount(bonus.amount)}`;
 
   let payoutLabel: string;
   if (showsDepositProgress) {

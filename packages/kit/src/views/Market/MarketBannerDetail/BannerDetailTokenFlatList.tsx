@@ -1,5 +1,4 @@
 import { prewarmMarketTokenImages } from '../MarketDetailV2/utils/marketDetailImagePreload';
-import { resolveMarketStockId } from '../MarketDetailV2/utils/resolveIsStockToken';
 import { buildTokenMarketRow } from '../MarketHomeV2/components/MarketNativeList/marketNativeListRows';
 import { TokenListItem } from '../MarketHomeV2/components/MarketTokenList/components/TokenListItem';
 
@@ -21,7 +20,7 @@ const TOKEN_LIST: IBannerDetailMobileListKind<IMarketToken> = {
   buildRow: buildTokenMarketRow,
   getBadgeInfo: (token) => ({ token }),
   onItemPressIn: (item) => {
-    preloadBannerItemDetail(Boolean(resolveMarketStockId(item)));
+    preloadBannerItemDetail();
     prewarmMarketTokenImages(item);
   },
 };

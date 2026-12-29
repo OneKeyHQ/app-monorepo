@@ -47,7 +47,6 @@ export function RewardTableStrip({
       {...columns.inset}
       py="$2"
       ai="center"
-      bg="$bgSubdued"
       gap={PROTOCOL_TABLE_COLUMN_GAP}
     >
       <Stack {...columns.first}>

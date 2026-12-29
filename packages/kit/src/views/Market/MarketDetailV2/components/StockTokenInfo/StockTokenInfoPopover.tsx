@@ -366,16 +366,14 @@ export function StockTokenInfoPopover({ label }: { label?: ReactNode }) {
         </YStack>
       );
     } else {
-      // The phone sheet sizes itself to its content a few frames after a
-      // change, so a page of another height would move it. Sub-pages
-      // take the details page height and scroll what is longer.
+      // The card fits this page. The sheet owns scrolling for longer content.
       content = (
-        <ScrollView
+        <YStack
           testID="stock-token-info-corporate-actions"
           width="100%"
-          height={infoPageHeight}
-          nestedScrollEnabled
-          contentContainerStyle={{ px: '$5', py: '$4', gap: '$4' }}
+          px="$5"
+          py="$4"
+          gap="$4"
         >
           <SizableText
             size="$bodyMd"
@@ -389,7 +387,7 @@ export function StockTokenInfoPopover({ label }: { label?: ReactNode }) {
             showHeading={false}
             onBack={goBack}
           />
-        </ScrollView>
+        </YStack>
       );
     }
   } else if (showProtections) {
@@ -481,6 +479,9 @@ export function StockTokenInfoPopover({ label }: { label?: ReactNode }) {
         ) : (
           intl.formatMessage({ id: ETranslations.trade_stocks_token_details })
         )
+      }
+      nativeSheetPageHeight={
+        corporateActionsToken && !isAnchoredPanel ? infoPageHeight : undefined
       }
       placement="bottom-end"
       floatingPanelProps={{ width: POPOVER_WIDTH }}
