@@ -19,6 +19,7 @@ import {
   useMedia,
   useTheme,
 } from '@onekeyhq/components';
+import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsLayoutStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
@@ -88,6 +89,16 @@ function PerpDesktopLayout() {
   }, [setLayoutState]);
   const supportsOrderBook = gtXl && !chartExpanded;
   const orderBookCollapsed = layoutState.orderBook?.visible === false;
+  const actions = useHyperliquidActions();
+  useEffect(() => {
+    // Below this breakpoint the workspace tab needs the same book.
+    if (!gtXl || !orderBookCollapsed) return;
+    const { setTradeRouteViewState } = actions.current;
+    setTradeRouteViewState({ desktopOrderBookCollapsed: true });
+    return () => {
+      setTradeRouteViewState({ desktopOrderBookCollapsed: false });
+    };
+  }, [actions, gtXl, orderBookCollapsed]);
   const chartSplitSizes = useMemo(
     () =>
       getPerpDesktopChartSplitSizes({

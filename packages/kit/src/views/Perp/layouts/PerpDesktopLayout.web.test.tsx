@@ -24,6 +24,12 @@ type IMockAllotmentProps = {
   vertical?: boolean;
 };
 
+const mockSetRouteState = jest.fn();
+const mockActions = { current: { setTradeRouteViewState: mockSetRouteState } };
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
+  useHyperliquidActions: () => mockActions,
+}));
+
 let mockWide = true;
 let mockExtraWide = false;
 let mockExtension = false;
@@ -326,6 +332,28 @@ describe('PerpDesktopLayout web chart split', () => {
       orderBook: { visible: true },
     });
     expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the collapsed state when the book moves into a tab or the layout unmounts', () => {
+    mockLayoutState.orderBook = { visible: false };
+    const view = render(<PerpDesktopLayout />);
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: true,
+    });
+    mockWide = false;
+    view.rerender(<PerpDesktopLayout />);
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: false,
+    });
+    mockWide = true;
+    view.rerender(<PerpDesktopLayout />);
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: true,
+    });
+    view.unmount();
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: false,
+    });
   });
 
   it('hides the order book controls on narrow screens and in fullscreen', () => {

@@ -441,6 +441,8 @@ export interface ITradeRouteViewState {
   infoPanelTab: string;
   openOrdersSubTab?: 'basic' | 'twap';
   favoritesBarSpotActive: boolean;
+  desktopOrderBookCollapsed?: boolean;
+  desktopDepthChartActive?: boolean;
   /** A split-view chart that is not trading shows a spot token's quote. */
   chartPanelsSpotActive: boolean;
   /** A split-view chart of the floating window shows a spot token's quote. */

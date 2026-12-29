@@ -7,6 +7,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from '@testing-library/react';
@@ -26,6 +27,7 @@ import { TronRewardCenterContent, clearTronPoolCache } from './RewardCenter';
 import { TronBenefitCard } from './SubsidyCenter/BenefitCard';
 import SubsidyBenefitDetails from './SubsidyCenter/SubsidyBenefitDetails';
 import SubsidyCenterModal from './SubsidyCenter/SubsidyCenter';
+import { useSubsidyPanels } from './SubsidyCenter/subsidyCenterHooks';
 import { DesktopGuestLayout } from './SubsidyCenter/SubsidyGuest';
 
 const mockConfirmAccountSelect = jest.fn(async (_params: unknown) => true);
@@ -460,6 +462,31 @@ describe('narrow subsidy guest navigation', () => {
 });
 
 describe('desktop subsidy guest navigation', () => {
+  it('resumes TRON once on the current layout after returning from sign-in', () => {
+    const { result, rerender } = renderHook(
+      ({ wide, canResume }) =>
+        useSubsidyPanels({ wide, canResume, opensTronClaim: false }),
+      { initialProps: { wide: true, canResume: false } },
+    );
+    const resume = result.current.resumeAfterLogin;
+    rerender({ wide: false, canResume: false });
+    act(() => resume('tron'));
+    expect(result.current.claimDialog.open).toBe(false);
+    rerender({ wide: false, canResume: true });
+    expect(result.current.claimDialog.open).toBe(true);
+    act(() => result.current.claimDialog.onClose());
+    rerender({ wide: false, canResume: false });
+    rerender({ wide: false, canResume: true });
+    expect(result.current.claimDialog.open).toBe(false);
+    act(() => resume('multichain'));
+    expect(result.current.activePanel).toBe('multichain');
+    expect(result.current.claimDialog.open).toBe(false);
+    rerender({ wide: true, canResume: true });
+    act(() => resume('tron'));
+    expect(result.current.activePanel).toBe('tron');
+    expect(result.current.claimDialog.open).toBe(false);
+  });
+
   it.each([
     ['subsidy-tron-claim', 'tron', ETranslations.subsidy_daily_reset__desc],
     [

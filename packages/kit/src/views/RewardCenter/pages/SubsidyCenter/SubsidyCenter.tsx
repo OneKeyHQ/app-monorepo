@@ -122,8 +122,18 @@ function SubsidyCenter() {
   const opensTronClaim = Boolean(
     routeParams?.accountId && routeParams?.networkId,
   );
-  const { activePanel, setPanel, openTron, handlePageMounted, claimDialog } =
-    useSubsidyPanels({ wide, opensTronClaim });
+  const {
+    activePanel,
+    setPanel,
+    resumeAfterLogin,
+    openTron,
+    handlePageMounted,
+    claimDialog,
+  } = useSubsidyPanels({
+    wide,
+    opensTronClaim,
+    canResume: signedIn && isFocused,
+  });
   const {
     activeAccount: { account, network, wallet },
   } = useActiveAccount({ num: 0 });
@@ -194,7 +204,7 @@ function SubsidyCenter() {
         if (!signedIn) {
           preventClose();
           await detailsDialog.close();
-          await showLogin(isTron ? openTron : undefined);
+          await showLogin(isTron ? () => resumeAfterLogin('tron') : undefined);
         }
       },
       renderContent: isTron ? <TronGuestDetails /> : multichainDetails,
@@ -217,7 +227,7 @@ function SubsidyCenter() {
     claimDetails: rewardClaimDetails,
   }: Partial<ITronRewardCardState> = {}) => {
     if (desktopGuest) {
-      return <DesktopGuestLayout onSignedIn={setPanel} />;
+      return <DesktopGuestLayout onSignedIn={resumeAfterLogin} />;
     }
     // An entry that fixes the account (transaction confirmation) hides the
     // selector, so the claim view names the account in plain text instead.

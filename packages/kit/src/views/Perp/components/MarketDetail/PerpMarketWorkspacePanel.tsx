@@ -173,7 +173,7 @@ export function PerpDesktopOrderBookPanel({
     selectedTab,
     showTabs && !collapsed ? MARKET_BOOK_TABS : [],
   );
-  // Keep the tab selection, but release both feeds while the panel is hidden.
+  // Keep the tab selection and unmount the recent trades watcher.
   if (collapsed) return null;
 
   return (
