@@ -17,7 +17,7 @@ import {
   useEarnDesktopMarkets,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
 import {
-  LEAD_LOAN_NETWORK_ID,
+  isLeadLoanAlone,
   isLeadLoanMarket,
   isLeadLoanPick,
 } from '../../utils/loanLeadMarket';
@@ -85,15 +85,20 @@ export function useLoanMarkets({
   );
 
   const isLeadPick = isLeadLoanPick(collateral, borrow);
-  const isOnLeadNetwork = isLeadPick && networkId === LEAD_LOAN_NETWORK_ID;
+  const isLeadAlone = isLeadLoanAlone({
+    collateral,
+    borrow,
+    networkId,
+    openedKey: directoryRouteKey,
+  });
   const hasLead =
     offers.some(isLead) ||
     listed.some((item) => item.reservesUnavailable && isLead(item));
-  const isFolded = isOnLeadNetwork && (hasLead || !source.isLoaded);
+  const isFolded = isLeadAlone && (hasLead || !source.isLoaded);
   // A pair its leading market no longer lends is compared on every network,
   // as any other
   const scopeNetworkId =
-    isOnLeadNetwork &&
+    isLeadAlone &&
     !isFolded &&
     !offers.some(({ market }) => market.networkId === networkId)
       ? undefined

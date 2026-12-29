@@ -70,6 +70,7 @@ export function splitPairPositions<
       const status = health?.button?.data?.healthFactorDetail?.status;
       const isOwn = (asset: { marketAddress?: string }) =>
         asset.marketAddress === marketAddress;
+      const hasLoan = borrowed.assets.some(isOwn);
       return {
         ...entry,
         // A market the server no longer lists keeps the entry's own name
@@ -79,9 +80,10 @@ export function splitPairPositions<
         reserves: {
           ...reserves,
           pairs: undefined,
-          // The warnings are about the loans at risk, whichever they are
+          // The warnings are about the loans at risk, whichever they are. A
+          // loan whose health isn't told may be one
           alerts:
-            held.length === 1 || (status && status.badge !== 'success')
+            held.length === 1 || (hasLoan && status?.badge !== 'success')
               ? alerts
               : [],
           // The entry's rate is every pair's together

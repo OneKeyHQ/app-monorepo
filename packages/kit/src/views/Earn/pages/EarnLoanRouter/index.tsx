@@ -145,8 +145,8 @@ import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalW
 import {
   LEAD_LOAN_NETWORK_ID,
   getLoanStartNetworkId,
+  isLeadLoanAlone,
   isLeadLoanMarket,
-  isLeadLoanPick,
 } from '../../utils/loanLeadMarket';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import {
@@ -2315,10 +2315,12 @@ function EarnLoanRouterPage() {
       );
       setBorrowPick(nextBorrow);
       if (!isSameAssetPickAsset(borrowPick, nextBorrow)) resetLoan();
-      // The leading market's network lists it alone for its pair
-      const isLeadAlone =
-        networkId === LEAD_LOAN_NETWORK_ID &&
-        isLeadLoanPick(nextCollateral, nextBorrow);
+      const isLeadAlone = isLeadLoanAlone({
+        collateral: nextCollateral,
+        borrow: nextBorrow,
+        networkId,
+        openedKey: directoryRouteKey,
+      });
       if (
         networkId &&
         pickedKey &&

@@ -107,6 +107,34 @@ describe('splitPairPositions', () => {
     expect(entries.some((entry) => entry.reserves.pairs)).toBe(false);
   });
 
+  it("keeps the warnings on a loan whose Health Factor isn't told", () => {
+    const entries = splitPairPositions([
+      {
+        market: morphoBase,
+        reserves: reserves({
+          // cbBTC's market is listed no more, and cbETH backs no loan
+          pairs: [pair('WETH', health('3.44', 'success')), pair('cbETH')],
+          supplied: [
+            asset('cbBTC', '0xcbBTC'),
+            asset('WETH', '0xWETH'),
+            asset('cbETH', '0xcbETH'),
+          ],
+          borrowed: [asset('USDC', '0xcbBTC'), asset('USDC', '0xWETH')],
+        }),
+      },
+    ]);
+    expect(
+      entries.map((entry) => [
+        entry.market.marketAddress,
+        entry.reserves.alerts?.length,
+      ]),
+    ).toEqual([
+      ['0xcbBTC', 1],
+      ['0xWETH', 0],
+      ['0xcbETH', 0],
+    ]);
+  });
+
   it("keeps a lone market's Net APY and warnings, and no Health Factor without a debt", () => {
     expect(
       splitPairPositions([

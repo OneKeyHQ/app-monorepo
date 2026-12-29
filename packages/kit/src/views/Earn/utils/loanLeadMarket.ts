@@ -39,6 +39,31 @@ export const isLeadLoanPick = (
   borrow.kind === 'token' &&
   isLeadLoanPair(collateral.symbol, borrow.symbol);
 
+/**
+ * Whether the network filter lists the leading market alone: on its network,
+ * for its pair. A window opened on another market there keeps that one listed
+ */
+export const isLeadLoanAlone = ({
+  collateral,
+  borrow,
+  networkId,
+  openedKey = '',
+}: {
+  collateral: IEarnAssetPick;
+  borrow: IEarnAssetPick;
+  networkId?: string;
+  /** Of the market the window opened on, or of its pair there */
+  openedKey?: string;
+}) => {
+  const [provider, openedNetworkId] = openedKey.split(':');
+  return (
+    networkId === LEAD_LOAN_NETWORK_ID &&
+    isLeadLoanPick(collateral, borrow) &&
+    (openedNetworkId !== networkId ||
+      isLeadLoanMarket({ provider, networkId: openedNetworkId }))
+  );
+};
+
 // A market's key, and the key of a pair in it, start with its provider and
 // network
 const LEAD_KEY_PREFIX = buildBorrowMarketKey({

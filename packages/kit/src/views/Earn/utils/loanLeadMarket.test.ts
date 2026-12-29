@@ -2,6 +2,7 @@ import {
   LEAD_LOAN_NETWORK_ID,
   LEAD_LOAN_SUPPLY_TOKEN_ID,
   getLoanStartNetworkId,
+  isLeadLoanAlone,
   isLeadLoanMarket,
   isLeadLoanPick,
 } from './loanLeadMarket';
@@ -51,6 +52,23 @@ describe('the leading market of USDC against cbBTC', () => {
       getLoanStartNetworkId({ collateral: cbBTC, borrow: USDC, marketKey }),
     ).toBe(expected);
   });
+
+  it.each([
+    ['nowhere in particular', undefined, true],
+    ["Morpho's row", 'morpho-market:evm--8453:0x9103|0xcbb7|0x8335', true],
+    ["Aave's row elsewhere", 'aave:evm--1:0x8787|0xcbb7|0xa0b8', true],
+    ["Aave's row on Base", 'aave:evm--8453:0xa238|0xcbb7|0x8335', false],
+  ])(
+    'is listed alone on Base in a window opened from %s: %s, %s',
+    (_, openedKey, expected) => {
+      const isAlone = (networkId?: string, collateral = cbBTC) =>
+        isLeadLoanAlone({ collateral, borrow: USDC, networkId, openedKey });
+      expect(isAlone(LEAD_LOAN_NETWORK_ID)).toBe(expected);
+      expect(isAlone('evm--1')).toBe(false);
+      expect(isAlone()).toBe(false);
+      expect(isAlone(LEAD_LOAN_NETWORK_ID, ETH)).toBe(false);
+    },
+  );
 
   it('opens any other pair on every network', () => {
     expect(

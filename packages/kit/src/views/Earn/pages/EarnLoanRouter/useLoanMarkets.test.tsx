@@ -6,6 +6,8 @@ import type {
   IBorrowReserveItem,
 } from '@onekeyhq/shared/types/staking';
 
+import { buildReserveBorrowParams } from '../../../Borrow/pages/ReserveDetails/components/reservePosition.utils';
+
 import { useLoanMarkets } from './useLoanMarkets';
 
 import type { IEarnDesktopMarketReserves } from '../../components/desktopHome/earnDesktopHome.utils';
@@ -214,6 +216,43 @@ describe('USDC against cbBTC (OK-70493)', () => {
     expect(labelsOf(result.current)).toEqual(['Aave Core']);
     expect(result.current).toMatchObject({ isFolded: false, foldCount: 0 });
     expect(mockGetBorrowReserves).not.toHaveBeenCalled();
+  });
+
+  it("lists Aave's market on Base beside it where the window opened on that one", async () => {
+    const aaveBase = {
+      market: market('aave', BASE_ID, '0xbase', 'Aave Base Market'),
+      reserves: reserves('cbBTC', 'USDC'),
+    };
+    mockSource = { ...mockSource, markets: [aaveBase, morphoBase, kamino] };
+    // As Borrow on that market's USDC page asks for it
+    const { networkId, routeKey } = buildReserveBorrowParams({
+      market: aaveBase.market,
+      symbol: 'USDC',
+      reserveAddress: token('USDC').address,
+      contractAddress: token('USDC').address,
+      collateral: {
+        symbol: 'cbBTC',
+        reserveAddress: token('cbBTC').address,
+        contractAddress: token('cbBTC').address,
+      },
+      wide: false,
+    });
+    const onBase = (pick: IEarnAssetPick, { address }: { address: string }) =>
+      ({ ...pick, networkId, contractAddress: address }) as IEarnAssetPick;
+    const { result } = render({
+      collateral: onBase(cbBTC, token('cbBTC')),
+      borrow: onBase(USDC, token('USDC')),
+      networkId,
+      directoryRouteKey: routeKey,
+    });
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+    expect(labelsOf(result.current)).toEqual(['Aave Base', 'cbBTC / USDC 86%']);
+    expect(result.current.routes[0].key).toBe(routeKey);
+    expect(result.current).toMatchObject({
+      isFolded: false,
+      foldCount: 0,
+      scopeNetworkId: BASE_ID,
+    });
   });
 
   it('waits on Base for the lists, one card in its place', () => {
