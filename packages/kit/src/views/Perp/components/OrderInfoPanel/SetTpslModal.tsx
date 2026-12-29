@@ -17,6 +17,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import {
   useHyperliquidActions,
   usePerpsActiveOpenOrdersAtom,
@@ -33,6 +34,7 @@ import {
 import {
   calculateProfitLoss,
   formatHlSize,
+  getValidPerpsPrice,
   parseDexCoin,
   validateSizeInput,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -92,9 +94,8 @@ function getTriggerPriceErrors(
         { value: 0 },
       );
     }
-    if (!mid.isFinite() || !mid.gt(0)) {
-      return intl.formatMessage({ id: ETranslations.wallet_price_unavailable });
-    }
+    // A missing stream can be recovered for this position on confirmation.
+    if (!mid.isFinite() || !mid.gt(0)) return undefined;
     const shouldBeAbove = (kind === 'tp') === isLong;
     if (shouldBeAbove ? trigger.lte(mid) : trigger.gte(mid)) {
       return intl.formatMessage(
@@ -268,6 +269,7 @@ const SetTpslForm = memo(
   }: ISetTpslFormProps) => {
     const intl = useIntl();
     const isPositionSessionCurrent = usePerpsPositionSessionGuard();
+    const isMounted = useIsMounted();
     const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
@@ -278,6 +280,11 @@ const SetTpslForm = memo(
     });
     const latestMidPriceRef = useRef(midPrice);
     latestMidPriceRef.current = midPrice;
+    const onMidRecovered = useRef<(() => void) | undefined>(undefined);
+    const hasMidPrice = Boolean(midPrice);
+    useEffect(() => {
+      if (hasMidPrice) onMidRecovered.current?.();
+    }, [hasMidPrice]);
 
     const { activePositions, accountAddress: positionsOwner } =
       usePerpsAccountScopedPositionsState();
@@ -446,6 +453,7 @@ const SetTpslForm = memo(
     const [configureAmount, setConfigureAmount] = useState(false);
 
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const submittingRef = useRef(false);
     const displayName = useMemo(() => {
       if (!currentPosition) return '';
       const parsed = parseDexCoin(currentPosition.coin);
@@ -544,11 +552,51 @@ const SetTpslForm = memo(
       hasPositionTpslSubmission(draft) && !priceErrors.tp && !priceErrors.sl;
 
     const handleSubmit = useCallback(async () => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
       try {
         setIsSubmitting(true);
-
+        const midAtPress = latestMidPriceRef.current;
+        const signerAtPress = hyperliquidActions.current.getOrderSigner();
         await ensureTradingEnabled();
-        if (!isPositionSessionCurrent()) return;
+        if (!isMounted.current || !isPositionSessionCurrent()) return;
+        // A position can belong to a different market than the trading form.
+        // Prefer a live quote that arrived while fetching its reference price.
+        let referencePrice: string | undefined;
+        const midAfterCheck = latestMidPriceRef.current;
+        if (!midAfterCheck) {
+          const request = backgroundApiProxy.serviceHyperliquid
+            .getMarketOrderReferencePrice(coin)
+            .catch(() => undefined)
+            .then((price) => ({ price }));
+          // A brief recovery can vanish before we resume. Keep listening for
+          // the next live price while the same reference request is pending.
+          let quote: { price: string | undefined } | undefined;
+          do {
+            const recovered = new Promise<undefined>((resolve) => {
+              onMidRecovered.current = () => resolve(undefined);
+            });
+            quote = await Promise.race([recovered, request]);
+          } while (!quote && !latestMidPriceRef.current);
+          referencePrice = quote?.price;
+          if (!isMounted.current || !isPositionSessionCurrent()) return;
+        }
+        // Recovery can finish during either await, even for the same address.
+        if (!midAtPress || !midAfterCheck) {
+          const signer = hyperliquidActions.current.getOrderSigner();
+          if (
+            !signerAtPress ||
+            signer?.accountId !== signerAtPress.accountId ||
+            signer.mode !== signerAtPress.mode
+          ) {
+            Toast.error({
+              title: intl.formatMessage({
+                id: ETranslations.active_trading_account_changed__msg,
+              }),
+            });
+            return;
+          }
+        }
         const scopeChangeErrorTitle = getPositionTpslScopeChangeErrorTitle({
           initialScopeKey: initialScopeKeyRef.current,
           currentScopeKey: latestScopeKeyRef.current,
@@ -596,9 +644,20 @@ const SetTpslForm = memo(
           }
         }
 
+        const currentMid = getValidPerpsPrice(
+          latestMidPriceRef.current ?? referencePrice,
+        );
+        if (!currentMid) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.wallet_price_unavailable,
+            }),
+          });
+          return;
+        }
         const errors = getTriggerPriceErrors(
           submission,
-          latestMidPriceRef.current,
+          currentMid,
           isLongPosition,
           intl,
         );
@@ -621,9 +680,13 @@ const SetTpslForm = memo(
       } catch (error) {
         console.error('SetTpslModal handleSubmit error:', error);
       } finally {
-        setIsSubmitting(false);
+        onMidRecovered.current = undefined;
+        submittingRef.current = false;
+        if (isMounted.current) setIsSubmitting(false);
       }
     }, [
+      coin,
+      isMounted,
       isPositionSessionCurrent,
       tradingUiMode,
       configureAmount,
