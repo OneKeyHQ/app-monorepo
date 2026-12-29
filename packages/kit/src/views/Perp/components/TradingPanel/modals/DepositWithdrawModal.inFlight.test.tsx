@@ -117,6 +117,8 @@ const mockService = (methods: object = {}) =>
   mockWithFallback(methods, async () => undefined);
 
 const mockAccount = mockStore(ACCOUNT_1);
+const mockFetchMode = jest.fn<Promise<string | undefined>, [string]>();
+const mockModeError = jest.fn<void, [string]>();
 const mockTokens = mockStore<object>({ tokens: {} });
 // What the background notes while it sends a deposit.
 const mockSending = mockStore<IPerpsDepositSending[]>([]);
@@ -162,6 +164,7 @@ const mockNavigation = {
 };
 const mockBackground = mockWithFallback(
   {
+    serviceHyperliquid: mockService({ fetchUserAbstraction: mockFetchMode }),
     serviceAccount: mockService({
       getNetworkAccount: async (params: { indexedAccountId?: string }) => {
         const account = [ACCOUNT_1, ACCOUNT_2].find(
@@ -297,10 +300,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   perpsActiveAccountAtom: { get: async () => mockAccount.get() },
   usePerpsActiveAccountAtom: () => mockAccount.use(),
+  usePerpsAbstractionModeAtom: () => [undefined],
   usePerpsDepositTokensAtom: () => mockTokens.use(),
   usePerpsDepositSendingAtom: () => mockSending.use(),
   usePerpsDepositOrderAtom: () => [{ orders: [] }, jest.fn()],
-  usePerpsComputedAccountValueAtom: () => [{ withdrawable: '500' }],
+  usePerpsComputedAccountValueAtom: () => [{ availableUsdc: '500' }],
   usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
   usePerpsCustomSettingsAtom: () => [{}, jest.fn()],
   useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
@@ -350,6 +354,7 @@ jest.mock('@onekeyhq/shared/src/keyboard', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    app: { error: { log: (message: string) => mockModeError(message) } },
     perp: { deposit: { perpDepositInitiate: () => undefined } },
   },
 }));
@@ -371,6 +376,7 @@ jest.mock('./useUsdcWithdrawRouting', () => ({
     withdrawDestinationId: 'arbitrum',
     withdrawDestinations: [],
     refreshWithdrawRoute: () => undefined,
+    retryWithdrawRoute: async () => true,
   }),
 }));
 
@@ -450,6 +456,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   mockRouteParams = { actionType: 'deposit' };
   mockAccount.set(ACCOUNT_1);
+  mockFetchMode.mockReset().mockResolvedValue(undefined);
   mockSending.set([]);
   mockIsFocused.mockReturnValue(true);
   mockCancelQuote.mockReset().mockResolvedValue(undefined);
@@ -465,6 +472,20 @@ afterEach(() => {
   platformEnv.isNative = false;
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+it('logs a failed withdrawal mode refresh without the account and lets the user retry', async () => {
+  mockRouteParams = { actionType: 'withdraw' };
+  mockFetchMode.mockRejectedValueOnce(new TypeError(ACCOUNT_1.accountAddress));
+  const form = await openForm();
+  expect(mockModeError.mock.calls).toEqual([
+    ['Perps withdrawal mode refresh failed (TypeError)'],
+  ]);
+  expect(form.text()).toBe(ETranslations.global_retry);
+  await form.press();
+  expect(mockFetchMode).toHaveBeenCalledTimes(2);
+  expect(mockModeError).toHaveBeenCalledTimes(1);
+  expect(mockSend).not.toHaveBeenCalled();
 });
 
 describe('a deposit through a swap', () => {

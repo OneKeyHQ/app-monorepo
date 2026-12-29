@@ -805,6 +805,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
           return {
             ...summary.data,
             accountAddress: targetAddress,
+            isDisplayCache: true,
           };
         });
       }
@@ -828,6 +829,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
           return {
             accountAddress: targetAddress,
             balances: spot.data.balances,
+            isDisplayCache: true,
             spotTotalUsd: spot.data.spotTotalUsd,
             spotTokenTotalUsd:
               spot.data.spotTokenTotalUsd ??

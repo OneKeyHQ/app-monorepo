@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
+  Button,
   type IDebugRenderTrackerProps,
+  SizableText,
   Skeleton,
   XStack,
   YStack,
@@ -207,7 +209,30 @@ function PerpAccountList({
     );
   };
 
-  return (
+  const failed = ledger.isError && isCurrentLedger;
+  const hasRows = mergedData.length > 0;
+  const errorState = failed ? (
+    <YStack
+      flex={hasRows ? undefined : 1}
+      alignItems="center"
+      justifyContent="center"
+      gap="$3"
+    >
+      <SizableText size="$bodyMd" color="$textSubdued">
+        {intl.formatMessage({ id: ETranslations.global_failed })}
+      </SizableText>
+      <Button
+        testID="perp-account-history-retry"
+        size="small"
+        variant="secondary"
+        onPress={() => actions.current.loadLedgerUpdatesByRest()}
+      >
+        {intl.formatMessage({ id: ETranslations.global_retry })}
+      </Button>
+    </YStack>
+  ) : undefined;
+
+  const table = (
     <CommonTableListView
       listViewDebugRenderTrackerProps={useMemo(
         (): IDebugRenderTrackerProps => ({
@@ -233,16 +258,18 @@ function PerpAccountList({
       // show empty state instead of skeleton loading.
       listLoading={
         isAccountSelectionPending ||
-        (Boolean(accountAddress) && (!isCurrentLedger || !ledger.isLoaded))
+        (Boolean(accountAddress) &&
+          (!isCurrentLedger || (!ledger.isLoaded && !failed)))
       }
       ListEmptyComponent={
-        isMobile ? (
+        errorState ??
+        (isMobile ? (
           <MobileTradingTabEmpty
             title={intl.formatMessage({
               id: ETranslations.perp_trade_history_empty,
             })}
           />
-        ) : undefined
+        ) : undefined)
       }
       emptyMessage={intl.formatMessage({
         id: ETranslations.perp_trade_history_empty,
@@ -250,8 +277,17 @@ function PerpAccountList({
       emptySubMessage={intl.formatMessage({
         id: ETranslations.perp_trade_history_empty_desc,
       })}
-      ListHeaderComponent={mergedData.length > 0 ? ListHeaderComponent : null}
+      ListHeaderComponent={hasRows ? ListHeaderComponent : null}
     />
+  );
+
+  // Pending deposits and incremental updates can arrive before the first
+  // snapshot. The table omits its empty component once it has any rows.
+  return (
+    <>
+      {hasRows ? errorState : null}
+      {table}
+    </>
   );
 }
 

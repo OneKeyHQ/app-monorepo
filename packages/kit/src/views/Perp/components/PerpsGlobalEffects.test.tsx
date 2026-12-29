@@ -108,7 +108,12 @@ const mockRouterCallbacks = new Set<(root: unknown) => void>();
 const mockAppStateListeners = new Set<(state: string) => void>();
 // What the background was told, in order.
 const mockCalls: string[] = [];
-const mockPrepareSymbol = jest.fn();
+type ITestCatalog = { universesByDex: { name: string }[][] };
+const mockPrepareSymbol = jest.fn<
+  { claimed: boolean; tradingUniverse: ITestCatalog } | undefined,
+  []
+>();
+const mockRefreshCatalog = jest.fn<Promise<void>, []>();
 const mockCheckStatus = jest
   .fn<Promise<void>, []>()
   .mockResolvedValue(undefined);
@@ -193,9 +198,15 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
         checkPerpsAccountStatus: () => mockCheckStatus(),
         getActiveTradeInstrumentTarget: async () => target,
         prepareInitialSymbolSelect: async () => {
-          mockPrepareSymbol();
-          return { claimed: false, instrumentTarget: target };
+          return {
+            claimed: false,
+            instrumentTarget: target,
+            ...mockPrepareSymbol(),
+          };
         },
+        refreshTradingMeta: () => mockRefreshCatalog(),
+        refreshActiveAssetCtxSnapshot: async () => undefined,
+        hydrateActiveAssetCtxSnapshotCache: async () => undefined,
       },
       serviceHyperliquidExchange: {
         preloadUsdcWithdrawal: (params: { accountAddress?: string }) =>
@@ -267,7 +278,7 @@ jest.mock(
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => {
   const none = [{}, jest.fn()];
   return {
-    useOrderBookTickOptionsAtom: () => none,
+    useEffectiveOrderBookTickOptionsAtom: () => none,
     usePerpsActiveAssetCtxColdCacheAtom: () => none,
     useSubscriptionActiveAtom: () => none,
   };
@@ -362,6 +373,7 @@ beforeEach(() => {
 
   mockPreloadWithdrawal.mockClear();
   mockPrepareSymbol.mockClear();
+  mockRefreshCatalog.mockReset();
   mockSwitchInstrument.mockReset().mockResolvedValue(true);
   mockChangeAccount.mockReset().mockImplementation(async ({ accountId }) => {
     update({
@@ -379,6 +391,21 @@ afterEach(() => {
 });
 
 describe('the live data of Perps', () => {
+  it('refreshes the persisted trading catalog after initial symbol selection', async () => {
+    const initial = ['BTC', 'xyz:A', 'para:B', 'io:C'].map((name) => [
+      { name },
+    ]);
+    mockPrepareSymbol.mockReturnValueOnce({
+      claimed: true,
+      tradingUniverse: { universesByDex: initial },
+    });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    expect(mockRefreshCatalog).not.toHaveBeenCalled();
+    await act(() => jest.advanceTimersByTimeAsync(1200));
+    expect(mockRefreshCatalog).toHaveBeenCalledTimes(1);
+  });
+
   it('warms withdrawals on Perps focus without blocking the trading session', async () => {
     render(<PerpsGlobalEffects />);
     await takeCalls();

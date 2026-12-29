@@ -13,14 +13,16 @@ import { useWebPointerReorder } from '@onekeyhq/components/src/layouts/SortableL
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   type IPerpFavoritesDisplayMode,
-  type IPerpsFavoritesOrderEntry,
   usePerpTokenFavoritesPersistAtom,
   usePerpsFavoritesOrderPersistAtom,
+  useSpotTokenFavoritesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
 import { usePerpsFavorites } from '../../hooks/usePerpsFavorites';
 import {
+  dedupeTokenSelectorFavoriteCoins,
   dedupeTokenSelectorFavoritesOrder,
+  reconcileTokenSelectorFavoritesOrder,
   sortTokenSelectorFavoritesBySequence,
 } from '../../utils/tokenSelectorFavorites';
 
@@ -153,6 +155,8 @@ function FavoritesBar() {
   const { favoriteItems: spotItems, isReady: spotReady } = usePerpsFavorites({
     mode: 'spot',
   });
+  const [perpFavorites, setPerpFavorites] = usePerpTokenFavoritesPersistAtom();
+  const [spotFavorites] = useSpotTokenFavoritesPersistAtom();
   const [favoritesOrder, setFavoritesOrder] =
     usePerpsFavoritesOrderPersistAtom();
 
@@ -175,22 +179,16 @@ function FavoritesBar() {
   useEffect(() => {
     if (!perpReady || !spotReady) return;
     setFavoritesOrder((prev) => {
-      const allKeys = new Set<string>();
-      for (const it of perpItems) allKeys.add(`${it.mode}:${it.coinName}`);
-      for (const it of spotItems) allKeys.add(`${it.mode}:${it.coinName}`);
-      const filtered = dedupeTokenSelectorFavoritesOrder(prev.sequence).filter(
-        (e) => allKeys.has(`${e.mode}:${e.coinName}`),
-      );
-      const seqKeys = new Set(filtered.map((e) => `${e.mode}:${e.coinName}`));
-      const additions: IPerpsFavoritesOrderEntry[] = [];
-      for (const it of [...perpItems, ...spotItems]) {
-        const key = `${it.mode}:${it.coinName}`;
-        if (!seqKeys.has(key)) {
-          additions.push({ mode: it.mode, coinName: it.coinName });
-          seqKeys.add(key);
-        }
-      }
-      const next = [...filtered, ...additions];
+      // Membership survives a temporarily missing listing in the catalog.
+      const next = reconcileTokenSelectorFavoritesOrder({
+        sequence: prev.sequence,
+        perpFavorites: dedupeTokenSelectorFavoriteCoins(
+          perpFavorites.favorites,
+        ),
+        spotFavorites: dedupeTokenSelectorFavoriteCoins(
+          spotFavorites.favorites,
+        ),
+      });
       const changed =
         next.length !== prev.sequence.length ||
         next.some(
@@ -200,7 +198,13 @@ function FavoritesBar() {
         );
       return changed ? { sequence: next } : prev;
     });
-  }, [perpItems, spotItems, perpReady, spotReady, setFavoritesOrder]);
+  }, [
+    perpFavorites.favorites,
+    spotFavorites.favorites,
+    perpReady,
+    spotReady,
+    setFavoritesOrder,
+  ]);
 
   const actions = useHyperliquidActions();
   const hasFavorites = favoriteItems.length > 0;
@@ -208,7 +212,6 @@ function FavoritesBar() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
-  const [perpFavorites, setPerpFavorites] = usePerpTokenFavoritesPersistAtom();
   // displayMode is shared across both modes; only the perp atom carries it.
   const displayMode = perpFavorites.displayMode ?? 'price';
 
