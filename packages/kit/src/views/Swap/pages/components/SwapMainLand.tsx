@@ -172,6 +172,7 @@ import { ESwapDirection } from '../../../Market/MarketDetailV2/components/SwapPa
 import { resolveMarketStockId } from '../../../Market/MarketDetailV2/utils/resolveIsStockToken';
 import TransactionLossNetworkFeeExceedDialog from '../../components/TransactionLossNetworkFeeExceedDialog';
 import { registerMarketSwapApprovalFlow } from '../../hooks/swapNavigationUtils';
+import { useLastSwapOrderType } from '../../hooks/useLastSwapOrderType';
 import { useMarketPresetSwapOverridesEffect } from '../../hooks/useMarketPresetSwapOverridesEffect';
 import {
   SwapFormSourceAccountContext,
@@ -713,6 +714,11 @@ const SwapMainLoad = ({
   const focusSwapPro = useMemo(() => {
     return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
+  const lastSwapOrderTypeRef = useLastSwapOrderType(
+    storeName === EJotaiContextStoreNames.swap && !focusSwapPro
+      ? swapTypeSwitch
+      : undefined,
+  );
   const [marketPresetTokenContext, setMarketPresetTokenContext] = useState<
     IMarketPresetTokenContext | undefined
   >(
@@ -2520,6 +2526,7 @@ const SwapMainLoad = ({
           headerContent={
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
+                lastSwapOrderTypeRef={lastSwapOrderTypeRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2595,6 +2602,7 @@ const SwapMainLoad = ({
             pageType !== EPageType.modal &&
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
+                lastSwapOrderTypeRef={lastSwapOrderTypeRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2652,6 +2660,7 @@ const SwapMainLoad = ({
             pageType !== EPageType.modal &&
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
+                lastSwapOrderTypeRef={lastSwapOrderTypeRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2741,6 +2750,7 @@ const SwapMainLoad = ({
     swapRecentTokenPairs,
     swapBridgeSupportNetworksFilterAllNet,
     storeName,
+    lastSwapOrderTypeRef,
     isWrapped,
     hideOrderTypeSelect,
     swapInitParams?.swapTabSwitchType,
@@ -2825,6 +2835,7 @@ const SwapMainLoad = ({
     }
     const header = (
       <SwapHeaderContainer
+        lastSwapOrderTypeRef={lastSwapOrderTypeRef}
         storeName={storeName}
         pageType={pageType}
         defaultSwapType={

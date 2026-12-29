@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -27,7 +28,7 @@ import {
   useSwapSelectFromTokenAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useSwapProJumpTokenAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -136,6 +137,7 @@ interface ISwapHeaderContainerProps {
   storeName?: EJotaiContextStoreNames;
   pageType?: EPageType;
   defaultSwapType?: ESwapTabSwitchType;
+  lastSwapOrderTypeRef?: RefObject<ESwapTabSwitchType>;
   onSwapTypeSwitch?: (nextType: ESwapTabSwitchType) => void;
   showSwapPro?: boolean;
   /** Hide right action buttons (settings/history) - used when they're shown elsewhere in desktop layout */
@@ -156,6 +158,7 @@ const SwapHeaderContainer = ({
   storeName,
   pageType,
   defaultSwapType,
+  lastSwapOrderTypeRef,
   onSwapTypeSwitch,
   showSwapPro,
   hideRightActions,
@@ -213,20 +216,6 @@ const SwapHeaderContainer = ({
   const isSwapProActive = Boolean(
     isSwapProCategory && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
   );
-  // The Trade header outlives the forms. Remember the settled order type
-  // independently of amount drafts, including changes from explicit routes.
-  const lastSwapOrderType = useRef(ESwapTabSwitchType.SWAP);
-  useLayoutEffect(() => {
-    const type = getVisibleSwapTabSwitchType(swapTypeSwitch);
-    if (
-      storeName === EJotaiContextStoreNames.swap &&
-      !isSwapProCategory &&
-      (type === ESwapTabSwitchType.SWAP || type === ESwapTabSwitchType.LIMIT)
-    ) {
-      lastSwapOrderType.current = type;
-    }
-  }, [isSwapProCategory, storeName, swapTypeSwitch]);
-
   const swapProEntryFromRef = useRef<ESwapProAnalyticsEnterFrom | undefined>(
     hasPendingSwapProEntry
       ? ESwapProAnalyticsEnterFrom.MARKET_DETAIL
@@ -323,7 +312,7 @@ const SwapHeaderContainer = ({
     async (value: string | number) => {
       const newType =
         value === ESwapTabSwitchType.SWAP || value === ESwapTabSwitchType.BRIDGE
-          ? lastSwapOrderType.current
+          ? (lastSwapOrderTypeRef?.current ?? ESwapTabSwitchType.SWAP)
           : (value as ESwapTabSwitchType);
       if (swapTypeSwitch === newType) return;
 
@@ -384,6 +373,7 @@ const SwapHeaderContainer = ({
     [
       swapTypeSwitch,
       swapTypeSwitchAction,
+      lastSwapOrderTypeRef,
       onSwapTypeSwitch,
       twapEntry,
       syncRouteTabParam,
