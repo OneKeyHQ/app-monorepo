@@ -53,6 +53,10 @@ let foreground: IForceOwner | undefined;
 type IForceSource = 'menu' | 'automatic';
 const pending = new Map<string, Promise<boolean>>();
 
+export function hasPendingDesktopForce(version?: string) {
+  return !!version && pending.has(version);
+}
+
 export function useDesktopForceOwner(
   enabled: boolean,
   version: string | undefined,
@@ -136,7 +140,9 @@ export function useDesktopForceUpdateHandoff(
   pushFullModal: INavigation['pushFullModal'],
 ) {
   return useCallback(
-    async (latestVersion: string) => {
+    async (latestVersion: string, afterUnlock = false) => {
+      // Only a mounted foreground can wait for unlock and cancel on teardown.
+      if (afterUnlock && !foreground) return;
       await presentDesktopForce(latestVersion, () => {
         pushFullModal(EModalRoutes.AppUpdateModal, {
           screen: EAppUpdateRoutes.UpdatePreview,
@@ -230,6 +236,8 @@ export function useDesktopUpdateHandoff(
           {
             forced: !!forced,
             changed,
+            advanced:
+              live.status !== target.status && isAppUpdateStarted(live.status),
             silent,
             autoDownload,
             details: canShowDesktopPackageDetails(live),
@@ -239,6 +247,7 @@ export function useDesktopUpdateHandoff(
           {
             Force: () => (forced ? onForceUpdate(forced) : undefined),
             Discard: () => undefined,
+            Details: () => openDetails(live),
             Preview: async () => {
               const latest = await getCurrent();
               const forceVersion = getForceVersion(latest);

@@ -403,6 +403,53 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
     },
   );
 
+  test.each([
+    EAppUpdateStatus.downloadPackage,
+    EAppUpdateStatus.failed,
+    EAppUpdateStatus.downloadASCFailed,
+    EAppUpdateStatus.ready,
+  ])(
+    'shows same-release progress after dismissal without a new transfer %s',
+    async (status) => {
+      const next = {
+        ...mockUpdateData,
+        status,
+        currentUpdateAttemptId: 'another',
+      };
+      mockPopStack.mockImplementationOnce(() => {
+        mockGetUpdateInfo.mockResolvedValue(next);
+      });
+      render(
+        <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+      );
+      await act(async () => fireEvent.click(screen.getByRole('button')));
+      expect(mockDownloadPackage).not.toHaveBeenCalled();
+      expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledTimes(1);
+    },
+  );
+  test.each([
+    EAppUpdateStatus.downloadPackage,
+    EAppUpdateStatus.failed,
+    EAppUpdateStatus.ready,
+  ])(
+    'shows same-release progress after declined transfer %s',
+    async (status) => {
+      const next = {
+        ...mockUpdateData,
+        status,
+        currentUpdateAttemptId: 'another',
+      };
+      mockDownloadPackage.mockImplementationOnce(async () => {
+        mockGetUpdateInfo.mockResolvedValue(next);
+      });
+      render(
+        <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+      );
+      await act(async () => fireEvent.click(screen.getByRole('button')));
+      expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each(['artifact', 'attempt', 'signed url'])(
     'pins consent while closing the preview (%s)',
     async (change) => {

@@ -255,6 +255,41 @@ describe('UpdateReminder desktop capsule deduplication (change #5)', () => {
   });
 });
 
+test.each(['silent', 'store', 'manualInstall', 'mobile'])(
+  'More button and reminder use the same app-update visibility for %s',
+  (kind) => {
+    if (kind === 'silent')
+      mockUpdateData = {
+        ...mockUpdateData,
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.silent,
+      };
+    if (kind === 'mobile') mockDesktop = false;
+    if (kind === 'store')
+      mockUpdateData = {
+        ...mockUpdateData,
+        storeUrl: 'https://apps.apple.com/test',
+      };
+    if (kind === 'manualInstall')
+      mockUpdateData = {
+        ...mockUpdateData,
+        status: EAppUpdateStatus.manualInstall,
+      };
+    render(
+      <>
+        <MoreActionButton />
+        <UpdateReminders />
+      </>,
+    );
+    expect(Boolean(screen.queryByTestId('upgrade-dot'))).toBe(
+      kind !== 'silent',
+    );
+    expect(screen.queryAllByTestId('update-reminder-bar').length > 0).toBe(
+      kind !== 'silent',
+    );
+  },
+);
+
 test.each(['firmware', 'xfp'])(
   'the desktop More button and reminders follow %s independently of an active capsule',
   async (kind) => {

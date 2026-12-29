@@ -75,6 +75,7 @@ import {
 } from './updateStrategy';
 import {
   getForceVersion,
+  hasPendingDesktopForce,
   presentDesktopForce,
   useDesktopForceOwner,
   useDesktopForceUpdateHandoff,
@@ -181,6 +182,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           getUpdateFileType(appUpdateInfo) === EUpdateFileType.appShell,
         active: previous.status !== EAppUpdateStatus.done,
         wasForced: previous.updateStrategy === EUpdateStrategy.force,
+        replacing:
+          previous.latestVersion !== forceVersion &&
+          hasPendingDesktopForce(getForceVersion(previous)),
       },
       {
         true: () => {
@@ -604,11 +608,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // An open preview follows the live release. A queued preview is pinned to
     // its artifact, so a newer forced release must be allowed to replace it.
     let forcePreview: { intent: string; presented: boolean } | undefined;
+    const pendingDesktopForce = () =>
+      !!(platformEnv.isDesktop && forcePreview && !forcePreview.presented);
     const prompted = (current: IAppUpdateInfo) =>
       !!forcePreview &&
       (forcePreview.presented ||
         !isForceUpdateStrategy(current.updateStrategy) ||
-        forcePreview.intent === presentationIntent(current));
+        (!platformEnv.isDesktop &&
+          forcePreview.intent === presentationIntent(current)));
     let cancelled = false;
     const completion = new AbortController();
     let hasTriggeredUpdateCheck = false;
@@ -618,7 +625,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
 
     const force = (current: IAppUpdateInfo) => {
       if (cancelled || forcePreview?.presented) return;
-      const preview = { intent: presentationIntent(current), presented: false };
+      // A pending desktop request can still fail. Let the refreshed check
+      // retry the same guard and share only an actual presentation.
+      const intent = presentationIntent(current);
+      const preview =
+        forcePreview?.intent === intent
+          ? forcePreview
+          : { intent, presented: false };
       forcePreview = preview;
       onForceUpdate(
         current.latestVersion,
@@ -654,6 +667,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               ? {
                   response: release.response,
                   isNeedUpdate: !!release.isNeedUpdate,
+                  pendingForce: pendingDesktopForce(),
                   isRollback: !!release.isRollback,
                   shell: release.updateFileType === EUpdateFileType.appShell,
                   strategy:
@@ -722,6 +736,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 'SyncPrompt',
                 {
                   prompted: prompted(response),
+                  pendingForce: pendingDesktopForce(),
                   status: response.status,
                   forced: isForceUpdateStrategy(response.updateStrategy),
                   auto: isAutoUpdateStrategy(updateStrategy),
@@ -1091,7 +1106,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 Machine.flow(
                   'ColdReady',
                   {
-                    prompted: prompted(info),
+                    prompted: !!forcePreview,
                     silent: info.updateStrategy === EUpdateStrategy.silent,
                     seamless: info.updateStrategy === EUpdateStrategy.seamless,
                     bundle:

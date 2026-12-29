@@ -57,7 +57,10 @@ import {
   capsuleRouteFacts,
   isForceUpdateStrategy,
 } from '../../../components/AppUpdate/updateStrategy';
-import { useDesktopUpdateHandoff } from '../../../components/AppUpdate/useDesktopUpdateHandoff';
+import {
+  getForceVersion,
+  useDesktopUpdateHandoff,
+} from '../../../components/AppUpdate/useDesktopUpdateHandoff';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useHelpLink } from '../../../hooks/useHelpLink';
@@ -333,11 +336,13 @@ function FeaturedChangelogContent({
   isPreInstall,
   isLocked,
   onLockChange,
+  onMissingFeatures,
   closeDialog,
 }: {
   isPreInstall: boolean;
   isLocked: boolean;
   onLockChange?: (locked: boolean) => void;
+  onMissingFeatures: (navigation: ReturnType<typeof useAppNavigation>) => void;
   closeDialog: () => Promise<void>;
 }) {
   const intl = useIntl();
@@ -442,6 +447,11 @@ function FeaturedChangelogContent({
     }
     return { height: carousel + footerHeight };
   });
+
+  useEffect(() => {
+    if (platformEnv.isDesktop && isPreInstall && !isPreview && !features.length)
+      onMissingFeatures(navigation);
+  }, [features.length, isPreInstall, isPreview, navigation, onMissingFeatures]);
 
   if (!features.length) return null;
 
@@ -575,8 +585,37 @@ export function showFeaturedChangelogDialog(
   const instanceRef: { current: IDialogInstance | undefined } = {
     current: undefined,
   };
+  let closing = false;
   const closeDialog = async () => {
-    await instanceRef.current?.close({ flag: 'programmatic' });
+    closing = true;
+    try {
+      await instanceRef.current?.close({ flag: 'programmatic' });
+    } catch (error) {
+      closing = false;
+      throw error;
+    }
+  };
+  const onMissingFeatures = (
+    navigation: ReturnType<typeof useAppNavigation>,
+  ) => {
+    if (closing || !instanceRef.current?.isExist()) return;
+    // Refresh can remove the carousel. Replace an existing mandatory dialog
+    // before releasing its lock. A newly promoted offer belongs to the observer.
+    const live = jotaiDefaultStore.get(appUpdatePersistAtom.atom());
+    const version = isLocked && getForceVersion(live);
+    if (version) {
+      navigation.pushFullModal(EModalRoutes.AppUpdateModal, {
+        screen: EAppUpdateRoutes.UpdatePreview,
+        params: {
+          latestVersion: version,
+          isForceUpdate: true,
+          autoClose: true,
+        },
+      });
+    }
+    void closeDialog().catch(() => {
+      defaultLogger.update.app.log('featured-update empty-dialog-close-failed');
+    });
   };
 
   const dialogInstance = Dialog.show({
@@ -602,6 +641,7 @@ export function showFeaturedChangelogDialog(
             <FeaturedChangelogContent
               isPreInstall={isPreInstall}
               isLocked={isLocked}
+              onMissingFeatures={onMissingFeatures}
               onLockChange={(nextLocked) => {
                 isLockedRef.current = nextLocked;
                 dialogStore.set({ isLocked: nextLocked });

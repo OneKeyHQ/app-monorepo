@@ -38,7 +38,10 @@ import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
 import { hasBlockingUpdateOverlay } from './updateDetailsHost';
 import { canShowDesktopPackageDetails } from './updateStrategy';
 import { useAppUpdateInfo } from './useAppUpdate';
-import { useDesktopForceUpdateHandoff } from './useDesktopUpdateHandoff';
+import {
+  getForceVersion,
+  useDesktopForceUpdateHandoff,
+} from './useDesktopUpdateHandoff';
 
 export function useDesktopUpdateMenu() {
   const navigation = useAppNavigation();
@@ -188,8 +191,20 @@ export function useDesktopUpdateMenu() {
       cancelled = true;
     };
     appEventBus.on(EAppEventBusNames.CancelAppUpdateTransfer, cancel);
-    const current = async (target?: IAppUpdateInfo, live?: IAppUpdateInfo) =>
-      (await canShowResult(target, live)) && !cancelled;
+    let checkedForce: string | undefined;
+    const current = async (target?: IAppUpdateInfo, live?: IAppUpdateInfo) => {
+      const allowed = await canShowResult(target, live);
+      if (
+        !allowed &&
+        checkedForce &&
+        mounted.current &&
+        !cancelled &&
+        (lockedRef.current || (await appIsLocked.get()))
+      ) {
+        void onForceUpdate(checkedForce, true);
+      }
+      return allowed && !cancelled;
+    };
     const preview = async (target: IAppUpdateInfo) => {
       if (await current(target))
         await onUpdateActionWithInfo(target, (live) => current(target, live));
@@ -208,6 +223,8 @@ export function useDesktopUpdateMenu() {
         manual: true,
         readRelease: async () => {
           const { isNeedUpdate, response } = await checkForUpdates();
+          checkedForce =
+            isNeedUpdate && response ? getForceVersion(response) : undefined;
           return {
             current: await current(),
             release: response

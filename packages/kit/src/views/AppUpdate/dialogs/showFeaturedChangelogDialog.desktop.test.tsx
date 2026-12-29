@@ -618,6 +618,48 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
     expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
   });
 
+  it.each([EUpdateStrategy.force, EUpdateStrategy.manual])(
+    'retires an empty desktop dialog and hands off only a live force lock (%s)',
+    async (updateStrategy) => {
+      mockUpdateInfo.updateStrategy = EUpdateStrategy.force;
+      const remote = Promise.withResolvers<IAppUpdateInfo>();
+      mockRefresh.mockReturnValueOnce(remote.promise);
+      const refresh = openAndRender();
+      const props = jest.mocked(Dialog.show).mock.calls[0][0];
+      expect(await props.onBeforeClose?.()).toBe(false);
+      mockUpdateInfo = {
+        ...mockUpdateInfo,
+        updateStrategy,
+        featuredChangelog: undefined,
+      };
+      await act(async () => {
+        refresh();
+        remote.resolve(mockUpdateInfo);
+      });
+      expect(mockClose).toHaveBeenCalledTimes(1);
+      expect(mockPushFullModal).toHaveBeenCalledTimes(
+        updateStrategy === EUpdateStrategy.force ? 1 : 0,
+      );
+      if (updateStrategy === EUpdateStrategy.force) {
+        expect(mockPushFullModal).toHaveBeenCalledWith(
+          EModalRoutes.AppUpdateModal,
+          {
+            screen: EAppUpdateRoutes.UpdatePreview,
+            params: {
+              latestVersion: mockUpdateInfo.latestVersion,
+              isForceUpdate: true,
+              autoClose: true,
+            },
+          },
+        );
+        expect(mockPushFullModal.mock.invocationCallOrder[0]).toBeLessThan(
+          mockClose.mock.invocationCallOrder[0],
+        );
+      }
+      expect(mockDownloadPackage).not.toHaveBeenCalled();
+    },
+  );
+
   it('unlocks a mounted force dialog after a whitelist refresh and hands off to the capsule', async () => {
     mockUpdateInfo.updateStrategy = EUpdateStrategy.force;
     const remote = Promise.withResolvers<IAppUpdateInfo>();

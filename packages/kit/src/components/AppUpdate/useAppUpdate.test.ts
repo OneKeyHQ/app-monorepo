@@ -5328,6 +5328,191 @@ describe('useAppUpdateInfo useEffect', () => {
       },
     );
 
+    test.each([
+      ['same', {}],
+      ['cached ready', {}],
+      ['newly ready', { status: EAppUpdateStatus.ready }],
+      ['digest', { sha256: 'b'.repeat(64) }],
+      ['new', { latestVersion: '3.0.0' }],
+      ['cancel', { status: EAppUpdateStatus.done }],
+      ['control', {}],
+    ] as const)(
+      'cached force after a presentation read failure and successful refresh (%s)',
+      async (mode, patch) => {
+        mockPlatformEnv.isDesktop = true;
+        const cached =
+          mode === 'cached ready'
+            ? { ...cachedForce, status: EAppUpdateStatus.ready }
+            : cachedForce;
+        setAtom(cached);
+        const refresh = Promise.withResolvers<typeof cachedForce>();
+        svc.fetchAppUpdateInfo.mockReturnValueOnce(refresh.promise);
+        const hooks = requireFreshHooks();
+        const details = jest.requireMock<
+          typeof import('./openDesktopUpdateDetails')
+        >('./openDesktopUpdateDetails');
+        if (mode !== 'control') {
+          jest
+            .mocked(details.closeDesktopUpdateDetails)
+            .mockImplementationOnce(async () => {
+              svc.getUpdateInfo.mockRejectedValueOnce(
+                new Error('transient read failed'),
+              );
+            });
+        }
+        const { rerender } = renderHook(() =>
+          hooks.useAppUpdateInfo(false, true),
+        );
+        await act(async () => jest.runAllTimersAsync());
+        expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(
+          mode === 'control' ? 1 : 0,
+        );
+        const fresh = { ...cached, ...patch };
+        await act(async () => {
+          setAtom(fresh);
+          refresh.resolve(fresh);
+          rerender();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(
+          mode === 'cancel' ? 0 : 1,
+        );
+      },
+    );
+    test.each([
+      ['same', {}],
+      ['new', { latestVersion: '3.0.0' }],
+      ['cancel', { status: EAppUpdateStatus.done }],
+    ] as const)(
+      'locked observer follows the live mandatory version (%s)',
+      async (mode, patch) => {
+        mockPlatformEnv.isDesktop = true;
+        const optional = {
+          ...cachedForce,
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl: 'https://example.com/OneKey.dmg',
+        };
+        setAtom(optional);
+        const refresh = Promise.withResolvers<typeof cachedForce>();
+        svc.fetchAppUpdateInfo.mockReturnValueOnce(refresh.promise);
+        const hooks = requireFreshHooks();
+        const { rerender } = renderHook(() =>
+          hooks.useAppUpdateInfo(false, true),
+        );
+        await act(async () => jest.runAllTimersAsync());
+        nav.pushFullModal.mockClear();
+        const unlock = Promise.withResolvers<void>();
+        mockWhenAppUnlocked.mockImplementation(() => unlock.promise);
+        const mandatory = {
+          ...optional,
+          updateStrategy: EUpdateStrategy.force,
+        };
+        await act(async () => {
+          setAtom(mandatory);
+          rerender();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+        const fresh = { ...mandatory, ...patch };
+        await act(async () => {
+          setAtom(fresh);
+          rerender();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+        await act(async () => {
+          unlock.resolve();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(
+          mode === 'cancel' ? 0 : 1,
+        );
+      },
+    );
+    test.each(['optional', 'done', 'mandatory'])(
+      'manual check publishes a mandatory update while locked (%s)',
+      async (mode) => {
+        mockPlatformEnv.isDesktop = true;
+        const first = {
+          ...cachedForce,
+          downloadUrl: 'https://example.com/OneKey.dmg',
+          status:
+            mode === 'done' ? EAppUpdateStatus.done : EAppUpdateStatus.notify,
+          updateStrategy:
+            mode === 'mandatory'
+              ? EUpdateStrategy.force
+              : EUpdateStrategy.manual,
+        };
+        setAtom(first);
+        const {
+          useAppUpdateForegroundEffects,
+          __resetAppUpdateForegroundForTests,
+        } = jest.requireActual<typeof import('./AppUpdateForeground')>(
+          './AppUpdateForeground',
+        );
+        const { useDesktopUpdateMenu } = jest.requireActual<
+          typeof import('./useDesktopUpdateMenu.desktop')
+        >('./useDesktopUpdateMenu.desktop');
+        const { appIsLocked } = jest.requireMock<
+          typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock')
+        >('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock');
+        const unlock = Promise.withResolvers<void>();
+        const refresh = Promise.withResolvers<typeof cachedForce>();
+        const user = Promise.withResolvers<typeof cachedForce>();
+        if (mode === 'done')
+          svc.fetchAppUpdateInfo.mockResolvedValueOnce(mockAtomHolder.value);
+        else svc.fetchAppUpdateInfo.mockReturnValueOnce(refresh.promise);
+        svc.fetchAppUpdateInfoByManual.mockReturnValueOnce(user.promise);
+        __resetAppUpdateForegroundForTests();
+        const { result, rerender } = renderHook(() => {
+          useAppUpdateForegroundEffects(true);
+          return useDesktopUpdateMenu();
+        });
+        let done: Promise<void> | undefined;
+        if (mode === 'mandatory') {
+          mockWhenAppUnlocked.mockImplementation(() => unlock.promise);
+          done = result.current();
+        }
+        await act(async () => jest.runAllTimersAsync());
+        nav.pushFullModal.mockClear();
+        if (mode !== 'mandatory') done = result.current();
+        await act(async () => jest.runAllTimersAsync());
+        expect(svc.fetchAppUpdateInfoByManual).toHaveBeenCalledTimes(1);
+        jest.mocked(appIsLocked.get).mockResolvedValue(true);
+        mockWhenAppUnlocked.mockImplementation(() => unlock.promise);
+        const fresh = {
+          ...cachedForce,
+          downloadUrl: 'https://example.com/OneKey3.dmg',
+          latestVersion: '3.0.0',
+        };
+        await act(async () => {
+          setAtom(fresh);
+          user.resolve(fresh);
+          rerender();
+          await jest.runAllTimersAsync();
+          await done;
+        });
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+        jest.mocked(appIsLocked.get).mockResolvedValue(false);
+        await act(async () => {
+          unlock.resolve();
+          rerender();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+        expect(nav.pushFullModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({
+            params: expect.objectContaining({
+              latestVersion: fresh.latestVersion,
+              isForceUpdate: true,
+            }),
+          }),
+        );
+      },
+    );
+
     test.each(['observer', 'assessment', 'failed handoff'])(
       'desktop promotion presents one locked surface with featured notes (%s first)',
       async (first) => {
@@ -6747,6 +6932,52 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
           }),
         );
       }
+      mockOpenFeatured.mockReset();
+    },
+  );
+
+  test.each([true, false])(
+    'desktop preview and observer share a live force promotion with features=%s',
+    async (features) => {
+      mockPlatformEnv.isDesktop = true;
+      const optional = {
+        latestVersion: '6.9.0',
+        jsBundleVersion: '',
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.manual,
+        downloadUrl: 'https://cdn.onekey.so/OneKey-6.9.0.dmg',
+        featuredChangelog: features
+          ? { features: [{ title: 'Notes' }] }
+          : undefined,
+      };
+      const mandatory = { ...optional, updateStrategy: EUpdateStrategy.force };
+      setAtom(optional);
+      const {
+        useAppUpdateForegroundEffects,
+        __resetAppUpdateForegroundForTests,
+      } = jest.requireActual<typeof import('./AppUpdateForeground')>(
+        './AppUpdateForeground',
+      );
+      const { useAppUpdateInfo } =
+        jest.requireActual<typeof import('./useAppUpdate')>('./useAppUpdate');
+      __resetAppUpdateForegroundForTests();
+      const { rerender, result } = renderHook(() => {
+        useAppUpdateForegroundEffects(true);
+        return useAppUpdateInfo();
+      });
+      await act(async () => jest.runAllTimersAsync());
+      nav.pushFullModal.mockClear();
+      nav.pushModal.mockClear();
+      mockOpenFeatured.mockReset().mockReturnValue({});
+      act(() => result.current.toUpdatePreviewPage());
+      setAtom(mandatory);
+      await act(async () => rerender());
+      await act(async () => jest.runAllTimersAsync());
+      expect(nav.pushModal).not.toHaveBeenCalled();
+      expect(
+        nav.pushFullModal.mock.calls.length +
+          mockOpenFeatured.mock.calls.length,
+      ).toBe(1);
       mockOpenFeatured.mockReset();
     },
   );

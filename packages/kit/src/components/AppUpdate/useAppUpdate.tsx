@@ -126,22 +126,36 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
               });
             },
             Standard: () => {
-              if (showFeatured?.()) return;
-              const pushModal = isFull
-                ? navigation.pushFullModal
-                : navigation.pushModal;
-              pushModal(EModalRoutes.AppUpdateModal, {
-                screen: EAppUpdateRoutes.UpdatePreview,
-                params: {
-                  latestVersion:
-                    params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
-                  isForceUpdate:
-                    params?.isForceUpdate ??
-                    isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-                  autoClose: isFull,
-                  ...params,
-                },
-              });
+              // The desktop menu already owns its guarded presentation. Other
+              // entry points can become mandatory while the overlay exits.
+              const version =
+                platformEnv.isDesktop &&
+                !canOpen &&
+                getForceVersion(currentAppUpdateInfo);
+              const show = (live: IAppUpdateInfo) => {
+                if (showFeatured?.()) return true;
+                const full = !!version || isFull;
+                const pushModal = full
+                  ? navigation.pushFullModal
+                  : navigation.pushModal;
+                pushModal(EModalRoutes.AppUpdateModal, {
+                  screen: EAppUpdateRoutes.UpdatePreview,
+                  params: {
+                    ...params,
+                    latestVersion:
+                      version || params?.latestVersion || live.latestVersion,
+                    isForceUpdate:
+                      !!version ||
+                      (params?.isForceUpdate ??
+                        isForceUpdateStrategy(live.updateStrategy)),
+                    autoClose: full,
+                  },
+                });
+                return true;
+              };
+              return version
+                ? presentDesktopForce(version, show)
+                : show(currentAppUpdateInfo);
             },
           },
         );
@@ -150,12 +164,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         release?.();
       }
     },
-    [
-      appUpdateInfo.updateStrategy,
-      intl,
-      navigation.pushFullModal,
-      navigation.pushModal,
-    ],
+    [intl, navigation.pushFullModal, navigation.pushModal],
   );
 
   const toUpdatePreviewPage = useCallback(
