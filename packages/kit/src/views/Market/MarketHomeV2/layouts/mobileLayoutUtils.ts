@@ -93,7 +93,6 @@ const MARKET_MOBILE_EMPTY_CONTENT_OFFSET =
   MARKET_MOBILE_CONTENT_TOP_GAP - MARKET_MOBILE_SECONDARY_HEADER_HEIGHT;
 
 interface IGetMarketEmptyWatchlistContainerPropsParams {
-  isNativeAndroid: boolean;
   isWeb: boolean;
 }
 

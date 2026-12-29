@@ -588,7 +588,6 @@ function MarketDetail({
       preloadMarketDetailV2BodyModules({
         layout: isDesktopLayout ? 'desktop' : 'mobile',
         includeHeavyModules: true,
-        isStockRoute,
       });
     if (!platformEnv.isNative) {
       preload();
