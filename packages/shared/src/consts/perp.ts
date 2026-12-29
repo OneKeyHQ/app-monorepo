@@ -1,10 +1,9 @@
+import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { presetNetworksMap } from '../config/presetNetworks';
 import numberUtils from '../utils/numberUtils';
 import timerUtils from '../utils/timerUtils';
-
-import { HYPERLIQUID_REFERRAL_CODE } from './perpReferral';
 
 export const HYPER_LIQUID_ORIGIN = 'https://app.hyperliquid.xyz';
 export const HYPER_LIQUID_WEBVIEW_TRADE_URL = `${HYPER_LIQUID_ORIGIN}/trade?isOneKeyBuiltInPerpView=true`;

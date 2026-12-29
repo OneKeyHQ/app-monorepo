@@ -1,7 +1,7 @@
 // cspell:ignore rews
-import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/src/consts/perpReferral';
 import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import { ERequestWalletTypeEnum } from '@onekeyhq/shared/types/account';
+import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
   IApiErrorResponse,
   IApiRequestError,
