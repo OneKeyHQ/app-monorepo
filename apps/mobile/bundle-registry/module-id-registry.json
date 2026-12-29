@@ -28188,6 +28188,7 @@
     "packages/kit/src/views/SignAndVerifyMessage/components/VerifyForm.tsx": 1362,
     "packages/kit/src/views/SignAndVerifyMessage/pages/SignAndVerifyMessage/index.tsx": 22769,
     "packages/kit/src/views/SignAndVerifyMessage/router/index.tsx": 3281,
+    "packages/kit/src/views/SignAndVerifyMessage/signedMessage.ts": 722,
     "packages/kit/src/views/SignAndVerifyMessage/testIDs.ts": 2855,
     "packages/kit/src/views/SignatureConfirm/components/ApproveEditor/ApprovalAmountPages.tsx": 18937,
     "packages/kit/src/views/SignatureConfirm/components/ApproveEditor/ApproveEditor.tsx": 5799,
