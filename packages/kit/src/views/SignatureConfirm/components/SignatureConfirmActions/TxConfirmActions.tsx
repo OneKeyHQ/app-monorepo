@@ -83,6 +83,7 @@ import type {
   IGasAccountActionParams,
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
 import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -1551,6 +1552,8 @@ function TxConfirmActions(props: IProps) {
           readOnly
             ? undefined
             : {
+                // Keep the label inside the button if loading ends during dismissal.
+                collapsable: platformEnv.isNativeAndroid ? false : undefined,
                 disabled: isSubmitDisabled,
                 loading: sendTxStatus.isSubmitting || isConfirmInitializing,
                 variant: showTakeRiskAlert ? 'destructive' : 'primary',
