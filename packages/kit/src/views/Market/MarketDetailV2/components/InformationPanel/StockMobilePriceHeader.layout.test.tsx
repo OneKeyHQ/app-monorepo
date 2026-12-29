@@ -9,6 +9,8 @@ import type {
   IMarketStockPublicDetail,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { StockShareTitleDesktop } from '../StockShareTitle/StockShareTitle';
+
 import { StockMobilePriceHeader } from './StockMobilePriceHeader';
 
 import type { IStockShareTitleQuote } from '../../utils/stockShareTitleQuote';
@@ -56,11 +58,20 @@ jest.mock('../../../components/PerpsBadges', () => ({
   StockMarketStatusBadge: ({
     stock,
     label,
+    timeText,
   }: {
     stock?: IMarketStockInfo;
     label?: ReactNode;
+    timeText?: string;
   }) =>
-    stock ? <button type="button">{label ?? 'Market closed'}</button> : null,
+    stock ? (
+      <>
+        <button type="button">{label ?? 'Market closed'}</button>
+        {timeText ? (
+          <span data-testid="stock-status-time">{timeText}</span>
+        ) : null}
+      </>
+    ) : null,
   StockSessionLabel: ({ session }: { session: string }) => (
     <span>{session}</span>
   ),
@@ -285,6 +296,28 @@ it('shows the last close and the newest trade of a share outside regular hours',
   expect(haltedRow).toContain('Market closed');
   expect(haltedRow).not.toContain('postMarket');
   expect(screen.getAllByText('Market closed')).toHaveLength(1);
+});
+
+it('says on desktop only that the time of the newest trade is its last update', () => {
+  const stock: IMarketStockInfo = {
+    subtitle: 'NVIDIA',
+    sourceLogoUri: '',
+    isOpen: true,
+  };
+  render(
+    <StockShareTitleDesktop
+      quote={SPLIT_QUOTE}
+      stock={stock}
+      renderMainPrice={(price) => price}
+    />,
+  );
+  expect(screen.getByTestId('stock-status-time').textContent).toMatch(
+    /^market\.last_updated \d{2}:\d{2} /,
+  );
+  // The close says what its own time is.
+  expect(screen.getByTestId('stock-share-closed-at').textContent).not.toContain(
+    'market.last_updated',
+  );
 });
 
 it('shows only the last close of a share while the market is closed', () => {
