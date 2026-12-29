@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { resolveTradingSizeBN } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
@@ -67,11 +68,60 @@ describe('getPerpsOrderPanelActivationReview', () => {
       expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
         reviewedSize: '0.002',
       });
-      expect(getPerpsOrderPanelActivationReview(before, after, true)).toEqual(
-        {},
-      );
+      expect(getPerpsOrderPanelActivationReview(before, after, true)).toEqual({
+        reviewedSize: '0.002',
+      });
     },
   );
+
+  it('keeps a reduce-only sell at the amount shown before a mid-price tick', () => {
+    const formData = {
+      orderMode: 'standard' as const,
+      type: 'market' as const,
+      side: 'short' as const,
+      reduceOnly: true,
+      sizeInputMode: EPerpsSizeInputMode.SLIDER,
+      sizePercent: 50,
+    };
+    const atPrice = (price: string) => {
+      const size = resolveTradingSizeBN({
+        ...formData,
+        price,
+        markPrice: '50000',
+        maxTradeSzs: ['0', '2'],
+        szDecimals: before.szDecimals,
+      });
+      return {
+        ...before,
+        formData,
+        midPriceBN: new BigNumber(price),
+        computedSizeForSide: size,
+        orderValue: size.times(price),
+      };
+    };
+    const press = atPrice('50000');
+    const activated = atPrice('50010');
+    expect(press.computedSizeForSide.toFixed()).toBe('1');
+    expect(activated.computedSizeForSide.toFixed()).toBe('0.9998');
+    expect(getPerpsOrderPanelActivationReview(press, activated, true)).toEqual({
+      reviewedSize: '1',
+    });
+  });
+
+  it('keeps the pressed scale reduction while the position changes', () => {
+    const press = {
+      ...before,
+      formData: {
+        ...before.formData,
+        orderMode: 'scale' as const,
+        scaleReduceOnly: true,
+      },
+    };
+    const activated = { ...press, computedSizeForSide: new BigNumber('0.001') };
+    expect(getPerpsOrderPanelActivationReview(press, activated, true)).toEqual({
+      reviewedSize: '0.002',
+    });
+  });
 
   it.each([48_900, 49_000, 0, Number.NaN])(
     'stops when the original trigger direction cannot be confirmed at %s',
@@ -132,6 +182,7 @@ describe('getPerpsOrderPanelActivationReview', () => {
     expect(getPerpsOrderPanelActivationReview(order, after, false)).toEqual({
       blocked: true,
     });
+    expect(getPerpsOrderPanelActivationReview(order, after, true)).toEqual({});
   });
 
   it('keeps the pressed quantity when the recalculated maximum falls below it', () => {

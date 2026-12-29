@@ -1657,7 +1657,7 @@ function SideButtonInternal({
         const reduceOnlyError = getReduceOnlyOrderGuardError({
           reduceOnly,
           side,
-          size: submitState.computedSizeForSide,
+          size: validationState.computedSizeForSide,
           positionSize: position?.szi,
           missingPositionMessage: submitState.isTwapMode
             ? intl.formatMessage({

@@ -355,9 +355,9 @@ export function getPerpsOrderPanelActivationReview(
       return { blocked: true };
   }
   if (!size.isFinite() || !size.gt(0)) return {};
-  if (reduceOnly || formData.sizeInputMode !== EPerpsSizeInputMode.SLIDER)
-    return {};
+  if (formData.sizeInputMode !== EPerpsSizeInputMode.SLIDER) return {};
   if (formData.orderMode === 'twap') {
+    if (reduceOnly) return {};
     if (
       after.maxPositionSize !== undefined &&
       !size.lte(after.maxPositionSize)
