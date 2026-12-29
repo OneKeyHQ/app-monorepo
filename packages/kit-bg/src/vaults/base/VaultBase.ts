@@ -61,6 +61,7 @@ import type {
 import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
+  IBatchResourceFee,
   IEstimateFeeParams,
   IEstimateGasParams,
   IEstimateGasResp,
@@ -750,7 +751,18 @@ export abstract class VaultBase extends VaultBaseChainOnly {
 
   async preActionsBeforeConfirm(params: {
     unsignedTxs: IUnsignedTxPro[];
+    // The txs are signed one after another without a confirm page of their
+    // own, so what they need is judged for all of them together.
+    estimateAsBatch?: boolean;
   }): Promise<Partial<ITransferPayload> | undefined> {
+    return Promise.resolve(undefined);
+  }
+
+  // What a batch of txs takes from the resources its account shares among
+  // them. Nothing on a network without such resources.
+  async estimateBatchResourceFee(params: {
+    unsignedTxs: IUnsignedTxPro[];
+  }): Promise<IBatchResourceFee | undefined> {
     return Promise.resolve(undefined);
   }
 

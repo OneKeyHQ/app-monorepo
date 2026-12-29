@@ -56,6 +56,35 @@ export type ITronResourceRentalInfo = {
   isResourceRedeemed?: boolean;
 };
 
+// What the txs an account signs one after another take together, on a network
+// where they share the account's resources (TRON: energy and bandwidth), and
+// the one rental that pays for all of them.
+export type IBatchResourceFee = {
+  nativeSymbol: string;
+  // Fiat price of the native token.
+  nativeTokenPrice?: number;
+  requiredEnergy: number;
+  requiredBandwidth: number;
+  // Native token the txs burn when nothing is rented.
+  selfPaidFee: string;
+  rental?: {
+    // Switched on, as the estimate offers it.
+    rentalInfo: ITronResourceRentalInfo;
+    // What the order costs, in which coin, and that coin's fiat price.
+    payAmount: string;
+    paySymbol: string;
+    payPrice: string;
+    // How much of that coin the account holds, when it is not the native
+    // token.
+    payTokenBalance?: string;
+    // Native token that still burns once the rented resources are there.
+    feeAfterRental: string;
+    // Native token to keep on top: the quote leaves out the bandwidth the
+    // payment itself takes, which the txs may then have to burn for.
+    paymentReserve: string;
+  };
+};
+
 export type IGasEIP1559 = {
   baseFeePerGas: string;
   maxFeePerGas: string;
@@ -83,10 +112,21 @@ export type IFeeTron = {
     energyUsed: number;
     freeEnergyTotal: number;
     freeEnergyUsed: number;
+    // Bandwidth the account has and has used, sent with a batch estimate.
+    netTotal?: number;
+    netUsed?: number;
   };
   requiredBandwidth: number;
   requiredEnergy: number;
   originalFee: number;
+  // Only on the summary of a batch estimate, for all of its txs together:
+  // what the account's own energy and bandwidth leave uncovered, and what
+  // still burns once the quoted rental has arrived. The quote leaves out what
+  // the rental payment itself takes (`rentalPaymentResourcesIncluded` false).
+  energyDeficit?: number;
+  bandwidthDeficit?: number;
+  baseFeeAfterRental?: string;
+  rentalPaymentResourcesIncluded?: boolean;
   saveTRX?: string;
   payWithUSDT?: boolean;
   balances: Record<string, string>;
@@ -389,6 +429,9 @@ export type IServerBatchEstimateFeeResponse = {
       price: number;
       price24h: number;
     };
+    // TRON: one entry for the whole batch. Its txs share the account's
+    // energy and bandwidth, and a rental is quoted for all of them at once.
+    feeTron?: IFeeTron[];
     // The Gas Account decision of a sequence is carried by its first leg only;
     // the later legs of a sponsored sequence come back as `payer: 'user'`.
     result: ({

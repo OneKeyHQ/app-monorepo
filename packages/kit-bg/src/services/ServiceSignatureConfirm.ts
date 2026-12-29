@@ -1227,11 +1227,13 @@ class ServiceSignatureConfirm extends ServiceBase {
     accountId: string;
     networkId: string;
     unsignedTxs: IUnsignedTxPro[];
+    estimateAsBatch?: boolean;
   }) {
-    const { accountId, networkId, unsignedTxs } = params;
+    const { accountId, networkId, unsignedTxs, estimateAsBatch } = params;
     const vault = await vaultFactory.getVault({ networkId, accountId });
     return vault.preActionsBeforeConfirm({
       unsignedTxs,
+      estimateAsBatch,
     });
   }
 

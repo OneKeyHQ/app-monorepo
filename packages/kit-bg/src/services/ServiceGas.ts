@@ -2,7 +2,7 @@ import BigNumber from 'bignumber.js';
 import { isArray } from 'lodash';
 
 import type { IEncodedTxCkb } from '@onekeyhq/core/src/chains/ckb/types';
-import type { IEncodedTx } from '@onekeyhq/core/src/types';
+import type { IEncodedTx, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import {
   backgroundClass,
   backgroundMethod,
@@ -266,7 +266,7 @@ class ServiceGas extends ServiceBase {
           gas: fee.gas ?? [],
           gasEIP1559: fee.gasEIP1559 ?? [],
         }));
-      return { common: fees[0].common, txFees };
+      return { common: fees[0].common, txFees, feeTron: undefined };
     }
     if (settings.localWallet) {
       throw new OneKeyLocalError(
@@ -309,9 +309,29 @@ class ServiceGas extends ServiceBase {
         nativeTokenPrice: feeInfo.nativeTokenPrice?.price,
       },
       txFees: feeInfo.result,
+      // TRON: the summary of the whole batch (shared resources, one rental
+      // quote); each tx's own share is on its entry of `txFees`.
+      feeTron: feeInfo.feeTron,
     };
 
     return batchFeeResult;
+  }
+
+  // What a batch of txs takes from the resources its account shares among
+  // them, and the one rental that pays for all of them (TRON). Nothing on a
+  // network without such resources.
+  @backgroundMethod()
+  async estimateBatchResourceFee({
+    accountId,
+    networkId,
+    unsignedTxs,
+  }: {
+    accountId: string;
+    networkId: string;
+    unsignedTxs: IUnsignedTxPro[];
+  }) {
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    return vault.estimateBatchResourceFee({ unsignedTxs });
   }
 
   @backgroundMethod()

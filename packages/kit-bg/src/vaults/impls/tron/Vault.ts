@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { defaultAbiCoder } from '@ethersproject/abi';
 import BigNumber from 'bignumber.js';
-import { isEmpty, isNil, noop } from 'lodash';
+import { chunk, isEmpty, isNil, noop } from 'lodash';
 import TronWeb from 'tronweb';
 
 import type {
@@ -12,8 +12,10 @@ import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import {
+  TRON_BATCH_ESTIMATE_MAX_TXS,
   TRON_DEFAULT_FEE_LIMIT,
   TRON_FALLBACK_ENERGY_PRICE,
+  TRON_RENTAL_PAYMENT_BANDWIDTH,
   TRON_SOURCE_FLAG_MAINNET,
   TRON_SOURCE_FLAG_TESTNET,
   TRON_TX_EXPIRATION_TIME,
@@ -41,6 +43,7 @@ import timerUtils, {
 } from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   buildTronInventoryRequest,
+  buildTronRentalQuote,
   isTronFreeEnergyClaimable,
 } from '@onekeyhq/shared/src/utils/tronResourceUtils';
 import type { ITronFreeEnergyInventory } from '@onekeyhq/shared/src/utils/tronResourceUtils';
@@ -58,6 +61,7 @@ import type {
 } from '@onekeyhq/shared/types/customRpc';
 import {
   ETronResourceRentalPayType,
+  type IBatchResourceFee,
   type IFeeInfoUnit,
   type ITronResourceRentalInfo,
 } from '@onekeyhq/shared/types/fee';
@@ -1979,10 +1983,155 @@ export default class Vault extends VaultBase {
     return { ...unsignedTx, encodedTx };
   }
 
-  override async preActionsBeforeConfirm({
+  // What the txs of a batch need together, read from the batch estimate: the
+  // account's energy and bandwidth are counted once for all of them. A batch
+  // too long for one estimate is read in parts; each part sees the same
+  // account, so the parts are summed against what the first one reports.
+  // Throws when the batch can't be estimated, as when one of its txs fails
+  // its simulation.
+  async _estimateBatchFee(unsignedTxs: IUnsignedTxPro[]) {
+    const parts = await Promise.all(
+      chunk(unsignedTxs, TRON_BATCH_ESTIMATE_MAX_TXS).map(async (partTxs) => {
+        const { common, feeTron } =
+          await this.backgroundApi.serviceGas.batchEstimateFee({
+            networkId: this.networkId,
+            accountId: this.accountId,
+            encodedTxs: partTxs.map((tx) => tx.encodedTx),
+          });
+        const summary = feeTron?.[0];
+        if (!summary) {
+          throw new OneKeyLocalError('No resources in the batch fee estimate');
+        }
+        return { common, summary };
+      }),
+    );
+    const [first] = parts;
+    const sumOf = (read: (part: (typeof parts)[number]) => BigNumber.Value) =>
+      BigNumber.sum(...parts.map((part) => read(part) ?? 0));
+    const requiredEnergy = sumOf((part) => part.summary.requiredEnergy);
+    const availableEnergy = new BigNumber(
+      first.summary.accountInfo?.energyTotal ?? 0,
+    ).minus(first.summary.accountInfo?.energyUsed ?? 0);
+    const feeInfo: IFeeInfoUnit = {
+      common: {
+        ...first.common,
+        baseFee: sumOf((part) => part.common.baseFee ?? 0).toFixed(),
+      },
+      feeTron: first.summary,
+    };
+    return {
+      // The one estimate the whole batch fits in, which is also the only
+      // kind that carries a rental quote.
+      summary: parts.length === 1 ? first.summary : undefined,
+      feeInfo,
+      nativeTokenPrice: first.common.nativeTokenPrice ?? 0,
+      requiredEnergy: requiredEnergy.toNumber(),
+      requiredBandwidth: sumOf(
+        (part) => part.summary.requiredBandwidth,
+      ).toNumber(),
+      isEnergyShort:
+        parts.length === 1 && !isNil(first.summary.energyDeficit)
+          ? first.summary.energyDeficit > 0
+          : requiredEnergy.gt(availableEnergy),
+    };
+  }
+
+  // The same for the first tx alone, as a confirm page that shows one tx
+  // judges it.
+  async _estimateFirstTxFee({
+    encodedTx,
+    accountAddress,
+  }: {
+    encodedTx: IEncodedTxTron;
+    accountAddress: string;
+  }) {
+    const feeResp = await this.backgroundApi.serviceGas.estimateFee({
+      networkId: this.networkId,
+      accountId: this.accountId,
+      accountAddress,
+      encodedTx,
+    });
+    const feeTron = feeResp.feeTron?.[1] ?? feeResp.feeTron?.[0];
+    if (!feeTron) {
+      return undefined;
+    }
+    const availableEnergy = new BigNumber(
+      feeTron.accountInfo?.energyTotal ?? 0,
+    ).minus(feeTron.accountInfo?.energyUsed ?? 0);
+    return {
+      feeInfo: { common: feeResp.common, feeTron } as IFeeInfoUnit,
+      nativeTokenPrice: feeResp.common.nativeTokenPrice ?? 0,
+      isEnergyShort: availableEnergy.lt(feeTron.requiredEnergy),
+    };
+  }
+
+  override async estimateBatchResourceFee({
     unsignedTxs,
   }: {
     unsignedTxs: IUnsignedTxPro[];
+  }): Promise<IBatchResourceFee | undefined> {
+    const { summary, feeInfo, ...batch } =
+      await this._estimateBatchFee(unsignedTxs);
+    const { common } = feeInfo;
+    const fee: IBatchResourceFee = {
+      nativeSymbol: common.nativeSymbol,
+      nativeTokenPrice: batch.nativeTokenPrice,
+      requiredEnergy: batch.requiredEnergy,
+      requiredBandwidth: batch.requiredBandwidth,
+      selfPaidFee: common.baseFee ?? '0',
+    };
+    const quote = buildTronRentalQuote({
+      feeTron: summary,
+      isTestnet: (await this.getNetwork()).isTestnet,
+    });
+    const payTokenInfo = quote?.rentalInfo.payTokenInfo;
+    if (!summary || !quote || !payTokenInfo) {
+      return fee;
+    }
+
+    // The quote leaves out the bandwidth its own payment takes. With that
+    // gone the txs burn for the bandwidth the account covered for them, and
+    // with no bandwidth to take the payment burns for its own.
+    const energyPrice = await this._getEnergyPrice();
+    const bandwidthPrice = BigNumber.max(
+      new BigNumber(summary.originalFee)
+        .minus(new BigNumber(summary.requiredEnergy).times(energyPrice))
+        .div(summary.requiredBandwidth),
+      0,
+    );
+    const coveredBandwidth =
+      summary.requiredBandwidth - (summary.bandwidthDeficit ?? 0);
+    const paymentReserve = bandwidthPrice
+      .times(Math.max(coveredBandwidth, TRON_RENTAL_PAYMENT_BANDWIDTH))
+      .shiftedBy(-common.nativeDecimals);
+
+    fee.rental = {
+      rentalInfo: {
+        ...quote.rentalInfo,
+        isResourceRentalEnabled: true,
+        // Only the rental is paid for: no TRX is bought on top.
+        isSwapTrxEnabled: false,
+      },
+      payAmount: quote.payToken
+        ? payTokenInfo.payTxFeeAmount
+        : payTokenInfo.totalAmount,
+      paySymbol: payTokenInfo.symbol,
+      payPrice: payTokenInfo.price,
+      payTokenBalance: quote.payToken?.balance,
+      feeAfterRental: summary.baseFeeAfterRental ?? '0',
+      paymentReserve: paymentReserve.isFinite()
+        ? paymentReserve.toFixed()
+        : '0',
+    };
+    return fee;
+  }
+
+  override async preActionsBeforeConfirm({
+    unsignedTxs,
+    estimateAsBatch,
+  }: {
+    unsignedTxs: IUnsignedTxPro[];
+    estimateAsBatch?: boolean;
   }) {
     // disable auto claim energy for watching account
     if (accountUtils.isWatchingAccount({ accountId: this.accountId })) {
@@ -1999,35 +2148,23 @@ export default class Vault extends VaultBase {
       return;
     }
 
-    const feeResp = await this.backgroundApi.serviceGas.estimateFee({
-      networkId: this.networkId,
-      accountId: this.accountId,
-      accountAddress,
-      encodedTx,
-    });
+    // Txs signed together are judged by what they need together. When the
+    // batch can't be estimated, the first tx is judged on its own, as before.
+    const estimate =
+      (estimateAsBatch
+        ? await this._estimateBatchFee(unsignedTxs).catch(() => undefined)
+        : undefined) ??
+      (await this._estimateFirstTxFee({ encodedTx, accountAddress }));
 
-    const feeInfo: IFeeInfoUnit = {
-      common: feeResp.common,
-      feeTron: feeResp.feeTron?.[1] ?? feeResp.feeTron?.[0],
-    };
-
-    if (!feeInfo.feeTron) {
-      return;
-    }
-
-    const availableEnergy = new BigNumber(
-      feeInfo.feeTron.accountInfo?.energyTotal ?? 0,
-    ).minus(feeInfo.feeTron.accountInfo?.energyUsed ?? 0);
-
-    // Energy that exactly covers the tx is enough: a claim would spend the
+    // Energy that exactly covers the txs is enough: a claim would spend the
     // address's daily allowance for nothing.
-    if (availableEnergy.gte(feeInfo.feeTron.requiredEnergy)) {
+    if (!estimate?.isEnergyShort) {
       return;
     }
 
     const feeResult = calculateFeeForSend({
-      feeInfo,
-      nativeTokenPrice: feeResp.common.nativeTokenPrice ?? 0,
+      feeInfo: estimate.feeInfo,
+      nativeTokenPrice: estimate.nativeTokenPrice,
     });
 
     // 2. Check if the address has attempted to claim the subsidy within the last 24 hours

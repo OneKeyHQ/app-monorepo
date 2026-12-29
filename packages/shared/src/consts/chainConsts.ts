@@ -40,6 +40,11 @@ export const TRON_MAX_FEE_LIMIT = 15_000_000_000;
 // Chain parameter getEnergyFee (sun per energy), for when the node cannot
 // be asked.
 export const TRON_FALLBACK_ENERGY_PRICE = 100;
+// The most txs one batch fee estimate takes.
+export const TRON_BATCH_ESTIMATE_MAX_TXS = 50;
+// Bandwidth a rental payment takes at most (a TRC-20 transfer; a TRX
+// transfer is smaller).
+export const TRON_RENTAL_PAYMENT_BANDWIDTH = 350;
 
 export const TRON_SCAN_STAKING_URL = 'https://tronscan.io/#/wallet/resources';
 export const TRON_SCAN_VOTE_URL = 'https://tronscan.io/#/sr/votes';
