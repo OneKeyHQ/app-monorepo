@@ -87,6 +87,47 @@ it('shares in-flight spot metadata requests and allows a fresh request after set
   expect(request).toHaveBeenCalledTimes(3);
 });
 
+it('reads the published spot directory even while persistence is pending', async () => {
+  const writing = Promise.withResolvers<void>();
+  const stored = Promise.withResolvers<void>();
+  const service = new ServiceHyperliquid({
+    backgroundApi: {
+      simpleDb: {
+        perp: {
+          getPerpData: async () => ({}),
+          getSpotMeta: async () => ({
+            tokens: [],
+            universes: [{ name: '@1' }],
+          }),
+          setSpotMeta: async () => {
+            writing.resolve();
+            await stored.promise;
+          },
+        },
+      },
+    },
+  });
+  jest.spyOn(service, 'refreshSpotExternalMarketCaps').mockResolvedValue({});
+  jest
+    .spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs')
+    .mockResolvedValueOnce([
+      {
+        tokens: [
+          { index: 0, name: 'USDC' },
+          { index: 2, name: 'KRAK', szDecimals: 2 },
+        ],
+        universe: [{ name: '@2', index: 2, tokens: [2, 0] }],
+      },
+      [],
+    ] as never);
+  const refreshing = service.refreshSpotMeta();
+  await writing.promise;
+  const visible = await service.getSpotMeta();
+  stored.resolve();
+  await refreshing;
+  expect(visible.universes).toMatchObject([{ name: '@2', baseName: 'KRAK' }]);
+});
+
 it('shares order leverage reads per account and contract and bounds display traffic across accounts', async () => {
   jest.useFakeTimers();
   try {

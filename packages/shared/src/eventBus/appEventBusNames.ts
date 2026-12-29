@@ -224,6 +224,7 @@ export enum EAppEventBusNames {
   HyperliquidConnectionChange = 'HyperliquidConnectionChange',
   PerpsReferralBound = 'PerpsReferralBound',
   PerpsWebSocketRecovered = 'PerpsWebSocketRecovered',
+  PerpsTradingUniverseUpdated = 'PerpsTradingUniverseUpdated',
   PerpsTvPriceScaleRefreshed = 'PerpsTvPriceScaleRefreshed',
   PerpsUnifoldDepositTerminalDelivery = 'PerpsUnifoldDepositTerminalDelivery',
   PerpsSubscriptionsRecovered = 'PerpsSubscriptionsRecovered',

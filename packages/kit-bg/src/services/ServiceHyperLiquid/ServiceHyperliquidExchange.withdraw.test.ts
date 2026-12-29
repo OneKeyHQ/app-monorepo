@@ -13,6 +13,13 @@ const policy: { withdrawChannel?: 'cctp' | 'legacy' } = {};
 let lastDestination = 'optimism';
 const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const mockActiveAccount = { accountId: 'wallet-a', accountAddress: address };
+let mockWithdrawable: string;
+let mockUsdc: string | null | undefined;
+let mockMode: string | undefined;
+let mockModeSource: 'live' | 'cache';
+let mockModeAddress = address;
+let mockDisplayCache: 'spot' | 'perp' | undefined;
+let mockValuationLoading = false;
 let signingGuard: (() => void) | undefined;
 const withdraw3 = jest.fn();
 const sendAsset = jest.fn();
@@ -20,6 +27,7 @@ const sendToEvmWithData = jest.fn();
 const getAddress = jest.fn();
 const proxyRPCCall = jest.fn();
 const refreshConfig = jest.fn();
+const fetchUserAbstraction = jest.fn<Promise<string | undefined>, [string]>();
 const preTransferCheck = jest.fn();
 
 jest.mock('@nktkas/hyperliquid', () => ({
@@ -43,7 +51,7 @@ jest.mock('./hyperLiquidApiClients', () => ({
   },
 }));
 jest.mock('../../states/jotai/utils/jotaiDefaultStore', () => ({
-  jotaiDefaultStore: { get: () => mockActiveAccount },
+  jotaiDefaultStore: { get: (value: unknown) => value },
 }));
 jest.mock('../../states/jotai/atoms', () => ({
   perpsCustomSettingsAtom: {
@@ -56,8 +64,27 @@ jest.mock('../../states/jotai/atoms', () => ({
     get: async () => mockActiveAccount,
     atom: () => mockActiveAccount,
   },
+  perpsSpotBalancesAtom: {
+    atom: () => ({ isDisplayCache: mockDisplayCache === 'spot' }),
+  },
+  perpsActiveAccountSummaryAtom: {
+    atom: () => ({ isDisplayCache: mockDisplayCache === 'perp' }),
+  },
+  perpsComputedAccountValueAtom: {
+    atom: () => ({
+      withdrawable: mockWithdrawable,
+      availableUsdc:
+        mockUsdc === undefined ? mockWithdrawable : (mockUsdc ?? undefined),
+      isLoading: mockValuationLoading,
+    }),
+  },
   perpsAbstractionModeAtom: {
-    get: async () => ({ accountAddress: address, mode: 'unifiedAccount' }),
+    atom: () => ({
+      accountAddress: mockModeAddress,
+      mode: mockMode,
+      source: mockModeSource,
+    }),
+    get: async () => ({ accountAddress: address, mode: mockMode }),
   },
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -99,6 +126,14 @@ describe('USDC withdrawal emergency policy', () => {
       accountId: 'wallet-a',
       accountAddress: address,
     });
+    mockWithdrawable = '10.01';
+    mockDisplayCache = undefined;
+    mockModeAddress = address;
+    mockUsdc = undefined;
+    mockModeSource = 'live';
+    mockMode = 'unifiedAccount';
+    fetchUserAbstraction.mockReset().mockResolvedValue(undefined);
+    mockValuationLoading = false;
     signingGuard = undefined;
     lastDestination = 'optimism';
     [
@@ -134,6 +169,7 @@ describe('USDC withdrawal emergency policy', () => {
       backgroundApi: {
         serviceHyperliquid: {
           updatePerpsConfigByServerSilently: refreshConfig,
+          fetchUserAbstraction,
         },
         serviceHyperliquidWallet: {
           getOnekeyWallet: async ({
@@ -164,6 +200,202 @@ describe('USDC withdrawal emergency policy', () => {
     await expect(pending).rejects.toThrow();
     expect(sendAsset).not.toHaveBeenCalled();
   });
+
+  describe.each(['hyperevm', 'arbitrum'] as const)(
+    '%s withdrawal balance',
+    (destinationId) => {
+      const request: IWithdrawParams = {
+        ...params,
+        destinationId,
+        expectedRoute: destinationId === 'arbitrum' ? 'cctp' : undefined,
+        expectedCctpFee: destinationId === 'arbitrum' ? '0.2' : undefined,
+      };
+      const send = destinationId === 'hyperevm' ? sendAsset : sendToEvmWithData;
+
+      it('rechecks the balance after preflight and allows a retry at the new limit', async () => {
+        const reserve = deferred<{ fee: string; isSanctioned: boolean }>();
+        preTransferCheck.mockReturnValueOnce(reserve.promise);
+        const pending = service.withdraw(request);
+        await flush();
+        expect(preTransferCheck).toHaveBeenCalledTimes(1);
+        mockWithdrawable = '3.01';
+        reserve.resolve({ fee: '0.01', isSanctioned: false });
+        await expect(pending).rejects.toThrow();
+        await expect(
+          service.withdraw({ ...request, amount: '3.000001' }),
+        ).rejects.toThrow();
+        expect(sendAsset).not.toHaveBeenCalled();
+        expect(sendToEvmWithData).not.toHaveBeenCalled();
+        expect(withdraw3).not.toHaveBeenCalled();
+
+        await service.withdraw({ ...request, amount: '3' });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: '3', sourceDex: 'spot' }),
+        );
+        expect(signingGuard).toBeDefined();
+        expect(() => signingGuard?.()).not.toThrow();
+      });
+
+      it('allows a known withdrawable amount while other assets are still being valued', async () => {
+        mockValuationLoading = true;
+        await service.withdraw(request);
+        expect(send).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['unifiedAccount', 'spot'],
+        ['portfolioMargin', 'spot'],
+        ['disabled', 'perp'],
+        ['dexAbstraction', 'perp'],
+      ] as const)(
+        'requires a live balance for %s even after a mode refresh',
+        async (mode, source) => {
+          mockMode = mode;
+          mockDisplayCache = source;
+          await expect(service.withdraw(request)).rejects.toThrow();
+          expect(send).not.toHaveBeenCalled();
+          mockDisplayCache = source === 'spot' ? 'perp' : 'spot';
+          mockWithdrawable = '3.01';
+          await expect(service.withdraw(request)).rejects.toThrow();
+          await service.withdraw({ ...request, amount: '3' });
+          expect(send).toHaveBeenCalledTimes(1);
+          mockDisplayCache = source;
+          expect(() => signingGuard?.()).toThrow();
+        },
+      );
+
+      it('refreshes a live mode belonging to a different address', async () => {
+        mockModeAddress = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+        fetchUserAbstraction.mockImplementationOnce(async () => {
+          mockModeAddress = address;
+          return mockMode;
+        });
+        await service.withdraw(request);
+        expect(fetchUserAbstraction).toHaveBeenCalledWith(address);
+        expect(send).toHaveBeenCalledTimes(1);
+      });
+
+      it('recovers a missing source mode before preparing the wallet', async () => {
+        mockMode = undefined;
+        fetchUserAbstraction.mockImplementationOnce(async () => {
+          mockMode = 'unifiedAccount';
+          return mockMode;
+        });
+        await service.withdraw(request);
+        expect(fetchUserAbstraction).toHaveBeenCalledWith(address);
+        expect(send).toHaveBeenCalledTimes(1);
+      });
+
+      it('withdraws only confirmed USDC across collateral types, including at signing', async () => {
+        mockMode = 'disabled';
+        mockUsdc = null;
+        await expect(service.withdraw(request)).rejects.toThrow();
+        mockUsdc = '3.01';
+        await expect(service.withdraw(request)).rejects.toThrow();
+        expect(send).not.toHaveBeenCalled();
+        await service.withdraw({ ...request, amount: '3' });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(signingGuard).toBeDefined();
+        expect(() => signingGuard?.()).not.toThrow();
+        mockUsdc = '3';
+        expect(() => signingGuard?.()).toThrow();
+      });
+
+      it('retries an unconfirmed mode even if the previous attempt restored cached data', async () => {
+        mockMode = undefined;
+        fetchUserAbstraction.mockImplementationOnce(async () => {
+          mockMode = 'disabled';
+          mockModeSource = 'cache';
+          return undefined;
+        });
+        await expect(service.withdraw(request)).rejects.toThrow();
+        await expect(service.withdraw(request)).rejects.toThrow();
+        expect(getAddress).not.toHaveBeenCalled();
+        fetchUserAbstraction.mockImplementationOnce(async () => {
+          mockMode = 'unifiedAccount';
+          mockModeSource = 'live';
+          return mockMode;
+        });
+        await service.withdraw(request);
+        expect(fetchUserAbstraction).toHaveBeenCalledTimes(3);
+        expect(send).toHaveBeenCalledTimes(1);
+        mockModeSource = 'cache';
+        expect(() => signingGuard?.()).toThrow();
+      });
+
+      it('rejects an unknown or changed source mode before signing', async () => {
+        mockMode = undefined;
+        await expect(service.withdraw(request)).rejects.toThrow();
+        expect(send).not.toHaveBeenCalled();
+        mockMode = 'unifiedAccount';
+        send.mockImplementationOnce(async () => {
+          mockMode = 'disabled';
+          signingGuard?.();
+        });
+        await expect(service.withdraw(request)).rejects.toThrow();
+      });
+
+      it('stops signing if the balance drops after dispatch', async () => {
+        send.mockImplementationOnce(async () => {
+          mockWithdrawable = '3.01';
+          signingGuard?.();
+          return { status: 'ok', response: { type: 'default' } };
+        });
+        await expect(service.withdraw(request)).rejects.toThrow();
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(withdraw3).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it('waits for the same account mode on the legacy bridge and rechecks its balance', async () => {
+    policy.withdrawChannel = 'legacy';
+    mockMode = undefined;
+    const mode = deferred<string>();
+    fetchUserAbstraction.mockReturnValueOnce(mode.promise);
+    const pending = service.withdraw(params);
+    await flush();
+    expect(fetchUserAbstraction).toHaveBeenCalledWith(address);
+    expect(getAddress).not.toHaveBeenCalled();
+    mockMode = 'disabled';
+    mockWithdrawable = '3';
+    mode.resolve(mockMode);
+    await expect(pending).rejects.toThrow();
+    expect(withdraw3).not.toHaveBeenCalled();
+
+    mockMode = undefined;
+    fetchUserAbstraction.mockImplementationOnce(async () => {
+      mockMode = 'disabled';
+      return mockMode;
+    });
+    await service.withdraw({ ...params, amount: '3' });
+    expect(withdraw3).toHaveBeenCalledTimes(1);
+    expect(withdraw3).toHaveBeenCalledWith({
+      destination: address,
+      amount: '3',
+    });
+    expect(preTransferCheck).not.toHaveBeenCalled();
+    mockMode = 'unifiedAccount';
+    expect(() => signingGuard?.()).toThrow();
+  });
+
+  it.each(['unknown', 'switch', 'cache'])(
+    'does not prepare the wallet for a failed legacy mode check: %s',
+    async (reason) => {
+      policy.withdrawChannel = 'legacy';
+      mockMode = undefined;
+      fetchUserAbstraction.mockImplementationOnce(async () => {
+        if (reason === 'switch') mockActiveAccount.accountId = 'wallet-b';
+        if (reason !== 'unknown') mockMode = 'disabled';
+        return reason === 'switch' ? mockMode : undefined;
+      });
+      await expect(service.withdraw(params)).rejects.toThrow();
+      expect(fetchUserAbstraction).toHaveBeenCalledTimes(1);
+      expect(getAddress).not.toHaveBeenCalled();
+      expect(withdraw3).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects a stale bridge form and checks the active address across signing', async () => {
     policy.withdrawChannel = 'legacy';

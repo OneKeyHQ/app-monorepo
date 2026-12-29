@@ -378,6 +378,7 @@ const mocks = {
     useRouteIsFocusedWhenEnabled: () => true,
   },
   '@onekeyhq/shared/src/utils/swrCacheUtils': {
+    swrKeys: { perpsOrderBookTickOptions: () => 'perps-order-book-ticks' },
     swrCacheUtils: {
       get: jest.fn(),
       getWithTimestamp: jest.fn(),
