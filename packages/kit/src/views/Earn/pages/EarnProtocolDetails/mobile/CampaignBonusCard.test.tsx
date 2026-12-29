@@ -11,6 +11,7 @@ import type { IEarnBonusProgress } from '@onekeyhq/shared/types/staking';
 
 import { CampaignBonusCard } from './CampaignBonusCard';
 
+let mockIsDesktopDesign = false;
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({
     children,
@@ -36,6 +37,7 @@ jest.mock('@onekeyhq/components', () => {
       <div>{children}</div>
     );
   return {
+    useIsWebHorizontalLayout: () => mockIsDesktopDesign,
     XStack: Stack,
     YStack: Stack,
     SizableText: ({ children }: { children: ReactNode }) => (
@@ -100,6 +102,7 @@ function card(progress: Partial<IEarnBonusProgress> = {}) {
 
 beforeEach(() => {
   mockHideValue = false;
+  mockIsDesktopDesign = false;
   jest.spyOn(Date, 'now').mockReturnValue(NOW);
 });
 
@@ -184,6 +187,24 @@ test('paid opens the confirmed claim transaction and omits missing or invalid li
   rerender(card({ ...paid, txHash: 'invalid-hash' }));
   expect(screen.getByText('Paid Feb 18')).toBeTruthy();
   expect(screen.queryByRole('link')).toBeNull();
+});
+
+// OK-70464: the desktop page read "0.000074981711134014 stETH"
+test("the desktop page reads amounts in the app's format, the phone every digit", () => {
+  const long: Partial<IEarnBonusProgress> = {
+    bonus: { amount: '0.000074981711134014', symbol: 'stETH' },
+    deposits: [{ ...deposits[0], amount: '1234.123456789', symbol: 'stETH' }],
+  };
+  mockIsDesktopDesign = true;
+  const { unmount } = render(card(long));
+  expect(screen.getByText('≈+0.00007498 stETH')).toBeTruthy();
+  expect(screen.getByText('1,234.1235 stETH')).toBeTruthy();
+  unmount();
+
+  mockIsDesktopDesign = false;
+  render(card(long));
+  expect(screen.getByText('≈+0.000074981711134014 stETH')).toBeTruthy();
+  expect(screen.getByText('1,234.123456789 stETH')).toBeTruthy();
 });
 
 test('the balance privacy setting masks both bonus and deposits', () => {

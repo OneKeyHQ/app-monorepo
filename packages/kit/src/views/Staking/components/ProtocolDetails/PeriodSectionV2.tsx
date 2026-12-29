@@ -6,7 +6,7 @@ import {
   Stepper,
   YStack,
 } from '@onekeyhq/components';
-import type { IStepItemProps } from '@onekeyhq/components';
+import type { ISizableTextProps, IStepItemProps } from '@onekeyhq/components';
 import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
 function CustomStepperItem({ title, description, ...props }: IStepItemProps) {
@@ -77,8 +77,10 @@ function CustomStepperItem({ title, description, ...props }: IStepItemProps) {
 
 export function PeriodSection({
   timeline,
+  titleSize = '$headingLg',
 }: {
   timeline?: IStakeEarnDetail['timeline'];
+  titleSize?: ISizableTextProps['size'];
 }) {
   if (!timeline) {
     return null;
@@ -87,7 +89,7 @@ export function PeriodSection({
     <>
       <YStack gap="$6">
         <SizableText
-          size={timeline.title.size || '$headingLg'}
+          size={timeline.title.size || titleSize}
           color={timeline.title.color}
         >
           {timeline.title.text}

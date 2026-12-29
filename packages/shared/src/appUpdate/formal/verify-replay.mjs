@@ -23,6 +23,8 @@ import {
 import { allTargets } from '@onekeyfe/tla-decision-codegen/lib/targets.js';
 import { verify } from '@onekeyfe/tla-decision-codegen/lib/verify.js';
 
+import { extractHostMap } from './extract-host-map.mjs';
+
 const [, , tmp, report] = process.argv;
 const here = fileURLToPath(new URL('.', import.meta.url));
 const name = 'UpdatePolicyDecisions';
@@ -88,6 +90,11 @@ Outcomes(a) == P!Outcomes(a)
 
 // verify asserts the full initial state × command product and every fault cut.
 verify(tmp, name, pkg, policy, traces, flow, limit, allTargets);
+const hostMap = extractHostMap({
+  policyName: 'UpdatePolicy',
+  tlaPath: input,
+  bindingsPath: join(report, 'bindings.jsonl'),
+});
 writeReview(
   input,
   'UpdatePolicy',
@@ -97,5 +104,6 @@ writeReview(
   allTargets,
   report,
   process.env.UPDATE_POLICY_BASELINE || undefined,
+  hostMap,
 );
 console.log('UpdatePolicy replay passed for TypeScript, Swift and Kotlin');

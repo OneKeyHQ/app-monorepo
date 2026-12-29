@@ -5,6 +5,12 @@ import { selectAtom } from 'jotai/utils';
 import { groupBy } from 'lodash';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
+import {
+  buildReferenceTickOptions,
+  getOrderBookTickPriceBand,
+  selectTickOption,
+} from '@onekeyhq/kit/src/views/Perp/components/OrderBook/tickSizeUtils';
+import { isPerpsL2BookInteractive } from '@onekeyhq/kit/src/views/Perp/utils/l2BookFreshness';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
@@ -18,6 +24,7 @@ import {
   getDexIndexByAssetId,
   toCtxIndex,
 } from '@onekeyhq/shared/src/utils/perpsDexUtils';
+import { getPerpsOrderBookTickOptionWithCache } from '@onekeyhq/shared/src/utils/perpsOrderBookTickOptionsCache';
 import {
   computeMaxTradeSize,
   getTriggerEffectivePrice,
@@ -303,6 +310,70 @@ export const {
   },
 );
 
+// Tick mapping changes only at powers of ten. Share the price band so the
+// book and the subscription cannot choose different steps during a switch.
+export const { atom: orderBookTickPriceAtom, use: useOrderBookTickPriceAtom } =
+  contextAtomComputed((get) => {
+    const { coin } = get(activeTradeInstrumentAtom());
+    if (!coin) return undefined;
+    const midBand = getOrderBookTickPriceBand(
+      get(perpsAllMidsAtom())?.mids?.[coin],
+    );
+    const book = get(l2BookAtom());
+    // Without a mid, match the last displayed live book. A cold snapshot
+    // must never override an instrument's current subscription.
+    if (
+      book?.coin !== coin ||
+      book.isCachedSnapshot ||
+      (midBand &&
+        !isPerpsL2BookInteractive({
+          bookTime: book.time,
+          bookReceivedAt: book.localReceivedAt,
+        }))
+    ) {
+      return midBand;
+    }
+    return getOrderBookTickPriceBand(
+      midBand,
+      book.levels[0]?.[0]?.px,
+      book.levels[1]?.[0]?.px,
+    );
+  });
+
+export const {
+  atom: effectiveOrderBookTickOptionsAtom,
+  use: useEffectiveOrderBookTickOptionsAtom,
+} = contextAtomComputed((get) => {
+  const instrument = get(activeTradeInstrumentAtom());
+  const { coin } = instrument;
+  const options = get(orderBookTickOptionsAtom());
+  const saved = getPerpsOrderBookTickOptionWithCache({ coin, options });
+  if (!saved) return options;
+  const data = buildReferenceTickOptions({
+    symbol: coin,
+    price: get(orderBookTickPriceAtom()),
+    szDecimals:
+      instrument.mode === 'spot'
+        ? instrument.universe?.baseSzDecimals
+        : instrument.universe?.szDecimals,
+    isSpot: instrument.mode === 'spot',
+  });
+  if (!data) return options;
+
+  const { value, nSigFigs, mantissa } = selectTickOption(data, saved);
+  if (
+    saved.value === value &&
+    saved.nSigFigs === nSigFigs &&
+    (saved.mantissa ?? null) === (mantissa ?? null)
+  )
+    return options;
+  // Keep the stored step intact, including when it is temporarily unavailable.
+  return {
+    ...options,
+    [coin]: { value, nSigFigs, mantissa: mantissa ?? null },
+  };
+});
+
 /**
  * The instrument the last switch that landed published, with its trade mode;
  * null before the first switch. A switch the background fails puts it back,
@@ -512,6 +583,7 @@ export type ITradingFormCalculationParams = Pick<
   | 'sizeInputMode'
   | 'size'
   | 'sizePercent'
+  | 'triggerReduceOnly'
   | 'scaleReduceOnly'
   | 'twapReduceOnly'
 >;
@@ -560,6 +632,7 @@ function isTradingFormCalculationParamsEqual(
     a.sizeInputMode === b.sizeInputMode &&
     a.size === b.size &&
     a.sizePercent === b.sizePercent &&
+    a.triggerReduceOnly === b.triggerReduceOnly &&
     a.scaleReduceOnly === b.scaleReduceOnly &&
     a.twapReduceOnly === b.twapReduceOnly
   );
@@ -609,6 +682,7 @@ const tradingFormCalculationParamsSelectedAtom = selectAtom(
       sizeInputMode: form.sizeInputMode,
       size: form.size,
       sizePercent: form.sizePercent,
+      triggerReduceOnly: form.triggerReduceOnly,
       scaleReduceOnly: form.scaleReduceOnly,
       twapReduceOnly: form.twapReduceOnly,
     };
@@ -871,6 +945,8 @@ export type IPerpsLedgerUpdatesAtom = {
   accountAddress: string | undefined;
   updates: HL.IUserNonFundingLedgerUpdate[];
   isLoaded: boolean;
+  isError?: boolean;
+  pendingRequestId?: number;
 };
 export const { atom: perpsLedgerUpdatesAtom, use: usePerpsLedgerUpdatesAtom } =
   contextAtom<IPerpsLedgerUpdatesAtom>({
@@ -924,34 +1000,14 @@ export const {
     price = form.type === 'limit' ? form.price : '';
   }
 
-  // Trigger orders don't lock margin at placement, so slider max = balance × leverage / price
-  let effectiveMaxTradeSzs = env.maxTradeSzs;
-  if (form.orderMode === 'trigger') {
-    const effectivePrice = price
-      ? new BigNumber(price)
-      : new BigNumber(env.markPrice ?? 0);
-    const leverageBN = new BigNumber(
-      env.leverageValue ?? env.fallbackLeverage ?? 1,
-    );
-    const availableIdx = form.side === 'long' ? 0 : 1;
-    const balanceBN = new BigNumber(env.availableToTrade?.[availableIdx] ?? 0);
-    const markPxBN = new BigNumber(env.markPrice ?? 0);
-    if (
-      effectivePrice.gt(0) &&
-      leverageBN.gt(0) &&
-      balanceBN.gt(0) &&
-      markPxBN.gt(0)
-    ) {
-      // Produce tokens-at-markPrice so computeMaxTradeSize converts correctly
-      const triggerMaxTokens = balanceBN
-        .multipliedBy(leverageBN)
-        .dividedBy(markPxBN);
-      effectiveMaxTradeSzs = [
-        form.side === 'long' ? triggerMaxTokens.toFixed() : '0',
-        form.side === 'short' ? triggerMaxTokens.toFixed() : '0',
-      ];
-    }
-  }
+  const triggerBalance =
+    form.orderMode === 'trigger' &&
+    (form.triggerReduceOnly === false ||
+      new BigNumber(
+        env.availableToTrade?.[form.side === 'long' ? 0 : 1] ?? 0,
+      ).gt(0))
+      ? (env.availableToTrade ?? [])
+      : undefined;
 
   const activeAccountAddress = activeAccount?.accountAddress?.toLowerCase();
   const positionsAccountAddress =
@@ -981,7 +1037,8 @@ export const {
     price,
     markPrice: env.markPrice,
     maxSize: scaleReduceOnlyMaxSizeBN,
-    maxTradeSzs: effectiveMaxTradeSzs,
+    availableToTrade: triggerBalance,
+    maxTradeSzs: env.maxTradeSzs,
     leverageValue: env.leverageValue,
     fallbackLeverage: env.fallbackLeverage,
     szDecimals: env.szDecimals,
@@ -992,12 +1049,7 @@ export const {
     manualSize: form.size,
     sizePercent: percent,
     side: form.side,
-    price,
-    markPrice: env.markPrice,
-    maxSize: scaleReduceOnlyMaxSizeBN,
-    maxTradeSzs: effectiveMaxTradeSzs,
-    leverageValue: env.leverageValue,
-    fallbackLeverage: env.fallbackLeverage,
+    maxSize: maxSizeBN,
     szDecimals: env.szDecimals,
   });
 

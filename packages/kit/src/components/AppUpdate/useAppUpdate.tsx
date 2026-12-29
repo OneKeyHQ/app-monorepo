@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
+  EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
   getUpdateFileType,
@@ -12,13 +13,17 @@ import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { wireMode } from '@onekeyhq/shared/src/appUpdate/policy';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../hooks/usePromiseResult';
-import { tryShowFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
+import {
+  prepareFeaturedDialog,
+  tryShowFeaturedDialog,
+} from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { useAppUpdateForegroundEffects } from './AppUpdateForeground';
 import { openUpdateStore } from './updateDialogs';
@@ -69,40 +74,54 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     });
   }, [isFullModal, navigation.pushFullModal, navigation.pushModal]);
 
-  const toUpdatePreviewPage = useCallback(
-    (
+  const openPreview = useCallback(
+    async (
       isFull = false,
       params?: {
         latestVersion?: string;
         isForceUpdate?: boolean;
       },
+      canOpen?: (live: IAppUpdateInfo) => Promise<boolean>,
     ) => {
-      setTimeout(async () => {
-        if (await tryShowFeaturedDialog(true)) return;
-        const currentAppUpdateInfo =
-          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        const pushModal = isFull
-          ? navigation.pushFullModal
-          : navigation.pushModal;
-        pushModal(EModalRoutes.AppUpdateModal, {
-          screen: EAppUpdateRoutes.UpdatePreview,
-          params: {
-            latestVersion:
-              params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
-            isForceUpdate:
-              params?.isForceUpdate ??
-              isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-            autoClose: isFull,
-            ...params,
-          },
-        });
-      }, 0);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      const showFeatured = await prepareFeaturedDialog(true);
+      const currentAppUpdateInfo =
+        await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+      if (canOpen && !(await canOpen(currentAppUpdateInfo))) return;
+      if (showFeatured?.()) return;
+      const pushModal = isFull
+        ? navigation.pushFullModal
+        : navigation.pushModal;
+      pushModal(EModalRoutes.AppUpdateModal, {
+        screen: EAppUpdateRoutes.UpdatePreview,
+        params: {
+          latestVersion:
+            params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
+          isForceUpdate:
+            params?.isForceUpdate ??
+            isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+          autoClose: isFull,
+          ...params,
+        },
+      });
     },
     [
       appUpdateInfo.updateStrategy,
       navigation.pushFullModal,
       navigation.pushModal,
     ],
+  );
+
+  const toUpdatePreviewPage = useCallback(
+    (
+      isFull = false,
+      params?: { latestVersion?: string; isForceUpdate?: boolean },
+    ) => {
+      void openPreview(isFull, params).catch((error) =>
+        defaultLogger.app.appUpdate.log(getUpdateError(error, 'download').code),
+      );
+    },
+    [openPreview],
   );
 
   const toDownloadAndVerifyPage = useCallback(
@@ -150,20 +169,23 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
   } = useDownloadPackage();
 
   const onUpdateActionWithInfo = useCallback(
-    (snapshot?: IAppUpdateInfo) => {
+    (
+      snapshot?: IAppUpdateInfo,
+      canOpen?: (live: IAppUpdateInfo) => Promise<boolean>,
+    ) => {
       const current = snapshot ?? appUpdateInfo;
       const force = isForceUpdateStrategy(current.updateStrategy);
-      Machine.flow(
+      return Machine.flow(
         'OpenUpdate',
         { status: current.status },
         {
           Preview: () => {
-            toUpdatePreviewPage(
-              isFullModal || (snapshot !== undefined && force),
-              snapshot
-                ? { latestVersion: current.latestVersion, isForceUpdate: force }
-                : undefined,
-            );
+            const full = isFullModal || (snapshot !== undefined && force);
+            const params = snapshot
+              ? { latestVersion: current.latestVersion, isForceUpdate: force }
+              : undefined;
+            if (canOpen) return openPreview(full, params, canOpen);
+            return toUpdatePreviewPage(full, params);
           },
           Incomplete: () => {
             showUpdateInCompleteDialog({ intent: updateIntent(current) });
@@ -183,16 +205,16 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       appUpdateInfo,
       isFullModal,
       navigation,
+      openPreview,
       showUpdateInCompleteDialog,
       toDownloadAndVerifyPage,
       toUpdatePreviewPage,
     ],
   );
 
-  const onUpdateAction = useCallback(
-    () => onUpdateActionWithInfo(),
-    [onUpdateActionWithInfo],
-  );
+  const onUpdateAction = useCallback(() => {
+    void onUpdateActionWithInfo();
+  }, [onUpdateActionWithInfo]);
 
   // Unified "direct" update action shared by the toolbox update reminder and
   // the new top-right Update button. Unlike onUpdateAction it never opens the
@@ -332,3 +354,37 @@ export {
   asOptionalString,
   asString,
 } from './updateAnalytics';
+
+export function renderSettingsVersionItem<T>(
+  {
+    data,
+    isNeedUpdate: needUpdate,
+  }: Pick<ReturnType<typeof useAppUpdateInfo>, 'data' | 'isNeedUpdate'>,
+  views: { Upgrade: () => T; Current: () => T },
+) {
+  return Machine.flow(
+    'SettingsVersionItem',
+    {
+      needUpdate,
+      mode: wireMode(data.updateStrategy),
+      ready: data.status === EAppUpdateStatus.ready,
+      manualInstall: data.status === EAppUpdateStatus.manualInstall,
+    },
+    views,
+  );
+}
+
+export function renderVersionNotice<T>(
+  facts: {
+    missing: boolean;
+    sameApp: boolean;
+    sameBundle: boolean;
+    hidden: boolean;
+  },
+  render: () => T,
+) {
+  return Machine.flow('VersionUpToDate', facts, {
+    true: render,
+    false: () => null,
+  });
+}

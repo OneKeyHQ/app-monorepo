@@ -1920,6 +1920,41 @@ it('refreshes the new account after retained effects reconnect and rejects a lat
   view.unmount();
 });
 
+it('only reads health for the current Electron scope when two scopes await the same reserves', async () => {
+  const desktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves.mockReturnValue(pending.promise);
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: true,
+        sharedCurrency: 'usd',
+      }),
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    // The selector resolves the DB account after selecting the network account.
+    mockDbAccountImpl = 'evm';
+    view.rerender();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(mockGetBorrowReserves.mock.calls[0]).toEqual(
+      mockGetBorrowReserves.mock.calls[1],
+    );
+    await act(async () => {
+      pending.resolve(loan('3'));
+      await pending.promise;
+    });
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(mockGetBorrowHealthFactor).toHaveBeenCalledTimes(1);
+    await act(async () => view.result.current.refresh());
+    expect(mockGetBorrowHealthFactor).toHaveBeenCalledTimes(2);
+  } finally {
+    platformEnv.isDesktop = desktop;
+  }
+});
+
 it('reuses wide account reserves between home and portfolio until explicit refresh or currency change', async () => {
   mockGetBorrowReserves.mockResolvedValue(loan('1'));
   const open = (sharedCurrency: string) =>

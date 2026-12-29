@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
+import { useIntl } from 'react-intl';
 import {
   BackHandler,
   Keyboard,
@@ -32,8 +33,13 @@ import {
   AmountKeypadPanel,
   AmountKeypadShortcut,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { fitSwapAmountKeypad } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountKeypadFit';
+import { useKeypadFitOnceUp } from '@onekeyhq/kit/src/components/AmountKeypad/useKeypadFitOnceUp';
+import {
+  fitSwapAmountKeypad,
+  isSwapActionUnderKeypad,
+} from '@onekeyhq/kit/src/views/Swap/utils/swapAmountKeypadFit';
 import { getSwapDisplayDecimals } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SwapTestIDs } from '../../testIDs';
@@ -63,7 +69,10 @@ const NO_ANIMATION = { enter: { type: 'none' } } as const;
 const RISE_MS = 250;
 const FALL_MS = 200;
 const EASE = Easing.bezier(0.32, 0.72, 0, 1);
-const QUICK_STAGES = [25, 50, 75, 100] as const;
+const QUICK_STAGES = [25, 50, 100] as const;
+const PHONE_SWAP_QUICK_STAGES = [25, 50, 75, 100] as const;
+// The close key beside the page's button: round, as tall as the button
+const CLOSE_KEY_SIZE = 50;
 // The window's home indicator room: the keypad sits on the window's edge,
 // whatever page or sheet it serves. Keyboard events don't change it: the pay
 // amount turns iPadOS's shortcut bar off, but with a hardware keyboard iPadOS
@@ -231,14 +240,43 @@ function KeypadGestureRoot({ children }: { children: ReactNode }) {
   );
 }
 
+// Puts the keypad away: the last of the quick amounts, or beside the page's
+// button once that takes their place
+function KeypadCloseKey({
+  compact,
+  px,
+  onPress,
+}: {
+  compact?: boolean;
+  px?: '$2';
+  onPress: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <AmountKeypadShortcut
+      compact={compact}
+      px={px}
+      icon="KeyboardDownOutline"
+      // No label after it to keep away from
+      iconProps={{ mr: '$0' }}
+      testID={SwapTestIDs.amountKeypadClose}
+      aria-label={intl.formatMessage({ id: ETranslations.global_collapse })}
+      onPress={onPress}
+      {...(!compact && { flex: 0, w: CLOSE_KEY_SIZE, pl: 0, pr: 0 })}
+    />
+  );
+}
+
 type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   store: ReturnType<typeof useSwapAmountKeypadStore>;
   maxDecimals?: number;
   tokenSymbol?: string;
   rowHeight: number;
-  coversAction: boolean;
+  // The slot over the keys is as tall as the page's button block
+  hasFullSlot: boolean;
   keepShortcuts: boolean;
   slotAction: ReactNode;
+  onClose: () => void;
   pane?: { x: number; width: number };
   slotPane?: ISwapFormPane;
 };
@@ -256,9 +294,10 @@ function SwapAmountKeypadPanel({
   onSelectStage,
   tokenSymbol,
   rowHeight,
-  coversAction,
+  hasFullSlot,
   keepShortcuts,
   slotAction,
+  onClose,
   pane,
   slotPane,
 }: ISwapAmountKeypadPanelProps) {
@@ -288,6 +327,8 @@ function SwapAmountKeypadPanel({
       },
     ],
   }));
+  const quickStages = keepShortcuts ? PHONE_SWAP_QUICK_STAGES : QUICK_STAGES;
+  const shortcutPx = keepShortcuts ? '$2' : undefined;
 
   return (
     <OverlayView
@@ -345,27 +386,37 @@ function SwapAmountKeypadPanel({
                 </YStack>
               ) : null}
               <AmountKeypadPanel
-                compact={keepShortcuts || !coversAction}
+                compact={keepShortcuts || !hasFullSlot}
                 showAction={!keepShortcuts && Boolean(slotAction)}
                 action={
                   // Laid out like the page's own row, to end where the form does
                   <XStack px="$5" columnGap={SWAP_TWO_PANE_GAP}>
-                    <SwapTwoPaneForm>{slotAction}</SwapTwoPaneForm>
+                    <SwapTwoPaneForm>
+                      <XStack gap="$2">
+                        <YStack flex={1}>{slotAction}</YStack>
+                        <KeypadCloseKey onPress={onClose} />
+                      </XStack>
+                    </SwapTwoPaneForm>
                     {slotPane ? <SwapTwoPaneSide pane={slotPane} /> : null}
                   </XStack>
                 }
-                shortcuts={QUICK_STAGES.map((stage) => (
-                  <AmountKeypadShortcut
-                    key={stage}
-                    compact
-                    px="$2"
-                    testID={SwapTestIDs.amountShortcut(stage)}
-                    disabled={stagesDisabled}
-                    onPress={() => onSelectStage?.(stage)}
-                  >
-                    {`${stage}%`}
-                  </AmountKeypadShortcut>
-                ))}
+                shortcuts={
+                  <>
+                    {quickStages.map((stage) => (
+                      <AmountKeypadShortcut
+                        key={stage}
+                        compact
+                        px={shortcutPx}
+                        testID={SwapTestIDs.amountShortcut(stage)}
+                        disabled={stagesDisabled}
+                        onPress={() => onSelectStage?.(stage)}
+                      >
+                        {`${stage}%`}
+                      </AmountKeypadShortcut>
+                    ))}
+                    <KeypadCloseKey compact px={shortcutPx} onPress={onClose} />
+                  </>
+                }
               >
                 <AmountKeypad
                   testID={SwapTestIDs.amountKeypad}
@@ -393,8 +444,11 @@ function SwapAmountKeypadPanel({
 // the app's root overlay host, so it covers the tab bar as the system
 // keyboard does, and slid up while the amount holds the focus. Its rows are
 // 64pt while the page's button stays clear of them, shortened (down to 48pt,
-// or 40pt on a tablet) as they would cover it. The single-column Swap form
-// makes room for the shortcuts. Other pages can move their button into the slot.
+// or 40pt on a tablet) as they would cover it. The height is settled as the
+// keypad comes up and kept until it's put away. The single-column Swap form
+// makes room for all four percentage shortcuts and only adds a separate button
+// row above them on very short screens; other pages move their button into the
+// slot if the keys cover it from the start or after the page grows.
 export function SwapAmountKeypad({
   visible,
   token,
@@ -423,7 +477,7 @@ export function SwapAmountKeypad({
     };
   }, []);
 
-  const { rowHeight, coversAction } = fitSwapAmountKeypad({
+  const actionPlace = {
     windowHeight: height,
     actionBottom: fit.actionBottom,
     // Let the fee line clip before moving the button above the shortcuts.
@@ -431,13 +485,28 @@ export function SwapAmountKeypad({
       ? SWAP_KEYPAD_SPACING.short.saved + SAVINGS_ROW_ROOM + MAX_FORM_LIFT
       : 0,
     windowOffsetY: fit.windowOffsetY ?? 0,
-    slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
     bottomInset: WINDOW_BOTTOM_INSET + AMOUNT_KEYPAD_BOTTOM_ROOM,
-    // A tablet's keys span its wide window, so its rows may get shorter
-    // before the page's button has to move over them
-    minRowHeight: getIsTabletWindow(width)
-      ? AMOUNT_KEYPAD_MIN_ROW_HEIGHT
-      : undefined,
+  };
+  const { rowHeight, coversAction: hasFullSlot } = useKeypadFitOnceUp({
+    fit: fitSwapAmountKeypad({
+      ...actionPlace,
+      slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
+      // A tablet's keys span its wide window, so its rows may get shorter
+      // before the page's button has to move over them
+      minRowHeight: getIsTabletWindow(width)
+        ? AMOUNT_KEYPAD_MIN_ROW_HEIGHT
+        : undefined,
+    }),
+    isUp: visible,
+    settleMs: RISE_MS,
+  });
+  const coversAction = isSwapActionUnderKeypad({
+    ...actionPlace,
+    rowHeight,
+    slotRoom:
+      !keepShortcuts && hasFullSlot
+        ? AMOUNT_KEYPAD_SLOT_ROOM.default
+        : AMOUNT_KEYPAD_SLOT_ROOM.compact,
   });
   const giveWay =
     coversAction &&
@@ -495,18 +564,20 @@ export function SwapAmountKeypad({
         onSelectStage={onSelectStage}
         tokenSymbol={tokenSymbol}
         rowHeight={rowHeight}
-        coversAction={coversAction}
+        hasFullSlot={hasFullSlot}
         keepShortcuts={keepShortcuts}
         slotAction={slotAction}
+        onClose={dismiss}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
         slotPane={slotPane}
       />,
     );
   }, [
-    coversAction,
-    keepShortcuts,
     disabled,
+    dismiss,
     editor,
+    hasFullSlot,
+    keepShortcuts,
     maxDecimals,
     onChange,
     onReject,

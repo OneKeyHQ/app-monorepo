@@ -57,3 +57,32 @@ export function fitSwapAmountKeypad({
     coversAction: false,
   };
 }
+
+// Whether the keypad, at the height it's drawn with, lies over the page's
+// button. The height is settled as the keypad comes up, so a row that joins
+// the page later can push the button under the keys.
+export function isSwapActionUnderKeypad({
+  windowHeight,
+  actionBottom,
+  windowOffsetY,
+  rowHeight,
+  slotRoom,
+  bottomInset,
+  compressibleRoom = 0,
+}: {
+  windowHeight: number;
+  actionBottom: number | undefined;
+  windowOffsetY: number;
+  rowHeight: number;
+  slotRoom: number;
+  bottomInset: number;
+  compressibleRoom?: number;
+}): boolean {
+  if (actionBottom === undefined) return false;
+  const keypadTop =
+    windowHeight -
+    bottomInset -
+    rowHeight * AMOUNT_KEYPAD_ROWS.length -
+    slotRoom;
+  return actionBottom + windowOffsetY - compressibleRoom > keypadTop;
+}

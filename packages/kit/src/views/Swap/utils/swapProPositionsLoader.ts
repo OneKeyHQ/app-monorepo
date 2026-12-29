@@ -38,6 +38,7 @@ import {
 
 export type ISwapProPositionsLoadOptions = {
   forceRefresh?: boolean;
+  retryMode?: ESwapTabSwitchType;
   stockOnly?: boolean;
   accountScope?: string;
   pendingAccountNetworkId?: string;
@@ -194,6 +195,7 @@ export const loadSwapProPositions: ISwapProPositionsLoader = async (
         entries: nextEntries,
         entry: {
           status: isBackgroundRefresh ? 'refreshing' : 'loading',
+          retryMode: options?.retryMode,
           tokens: currentEntry?.tokens ?? [],
           resolvedNetworkIds: currentEntry?.resolvedNetworkIds,
           accountScope: scope.accountScope,
@@ -478,6 +480,16 @@ export const loadSwapProPositions: ISwapProPositionsLoader = async (
               : result.value.tokens;
           }),
         );
+        const failedNetworkIds =
+          hasFailure && !scope.stockOnly
+            ? results.flatMap((result, index) => {
+                const request = accountRequests[index];
+                return result.status === 'rejected' &&
+                  request?.scopes.includes(scope)
+                  ? [request.account.networkId]
+                  : [];
+              })
+            : undefined;
         const completedAt = Date.now();
         set(swapProPositionsRuntimeDataAtom(), (currentEntries) =>
           upsertSwapProPositionsRuntimeEntry({
@@ -485,6 +497,8 @@ export const loadSwapProPositions: ISwapProPositionsLoader = async (
             entry: {
               ...currentEntries[scope.ownerKey],
               status: hasFailure ? 'error' : 'success',
+              retryMode: undefined,
+              failedNetworkIds,
               tokens: scopeTokens,
               resolvedNetworkIds: Array.from(
                 refreshedNetworkIdsByOwner.get(scope.ownerKey) ?? [],
@@ -524,6 +538,8 @@ export const loadSwapProPositions: ISwapProPositionsLoader = async (
             entry: {
               ...currentEntry,
               status: 'error',
+              retryMode: undefined,
+              failedNetworkIds: undefined,
               tokens: (currentEntry?.tokens ?? []).filter((token) =>
                 refreshedNetworkIds.has(token.networkId),
               ),

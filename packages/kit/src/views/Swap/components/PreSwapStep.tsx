@@ -58,9 +58,11 @@ export const SwapStepStatusIcon = ({
     );
   if (isLoading)
     return (
+      // Keep the inline SVG baseline from adding height below the last step.
       <LottieView
         width="$5"
         height="$5"
+        $platform-web={{ display: 'flex' }}
         autoPlay
         loop
         source={require('@onekeyhq/kit/assets/animations/round-loading.json')}
