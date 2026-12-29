@@ -157,6 +157,8 @@ jest.mock('../components/StockFinancials/StockFinancials', () => ({
 }));
 jest.mock('../components/StockAnalystGauge', () => ({
   StockAnalystGauge: () => null,
+  StockAnalystGaugeIcon: () => null,
+  getStockAnalystGaugeReading: () => undefined,
   hasStockAnalystRatingsData: () => false,
   parseStockAnalystRatingCounts: () => ({ total: 0 }),
 }));
