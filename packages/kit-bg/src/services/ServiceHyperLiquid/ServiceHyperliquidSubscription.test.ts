@@ -327,6 +327,7 @@ describe('ServiceHyperliquidSubscription Fast L2 lifecycle', () => {
         (spec) => spec.type,
       );
     };
+    const extension = platformEnv.isExtension;
     try {
       const original = await subscriptions(true);
       const book = original.filter(
@@ -339,7 +340,11 @@ describe('ServiceHyperliquidSubscription Fast L2 lifecycle', () => {
         original.filter((type) => type !== book[0]),
       );
       expect(await subscriptions(true)).toEqual(original);
+
+      platformEnv.isExtension = true;
+      expect(await subscriptions(false)).toEqual(original);
     } finally {
+      platformEnv.isExtension = extension;
       asset.mockRestore();
     }
   });

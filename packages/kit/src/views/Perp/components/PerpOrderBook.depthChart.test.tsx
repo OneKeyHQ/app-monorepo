@@ -23,6 +23,7 @@ const mockInstrument = {
   mode: 'perp',
   universe: { szDecimals: 5 },
 };
+let mockCollapsed = false;
 let mockModal = false;
 let mockTab = ETabRoutes.Perp;
 let mockForeground = true;
@@ -86,6 +87,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => {
   const { useSyncExternalStore } =
     jest.requireActual<typeof import('react')>('react');
   return {
+    useTradeRouteViewStateAtom: () => [
+      { desktopOrderBookCollapsed: mockCollapsed },
+    ],
     useActiveTradeInstrumentAtom: () => [mockInstrument],
     useL2BookAtom: () => [useSyncExternalStore(mockListenToBook, mockReadBook)],
   };
@@ -183,6 +187,7 @@ async function advanceTime(ms: number) {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  mockCollapsed = false;
   setModalOpen(false);
   mockTab = ETabRoutes.Perp;
   mockSubscribe.mockClear();
@@ -190,6 +195,24 @@ beforeEach(() => {
   mockDepthBookListen.mockClear();
 });
 afterEach(() => jest.useRealTimers());
+
+it('releases temporary depth after the collapsed route book resumes', async () => {
+  mockCollapsed = true;
+  mockReadBook.mockReturnValue(createBook(59_999));
+  await advanceTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
+  const view = render(workspaceDepthChart());
+  await advanceTime(0);
+  expect(mockSubscribe).toHaveBeenCalledTimes(1);
+
+  updateSharedBook({ ...createBook(60_009), nSigFigs: 4 });
+  expect(mockUnsubscribe).not.toHaveBeenCalled();
+  updateSharedBook(createBook(60_019));
+  await advanceTime(PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS);
+  expect(view.getByTestId('depth').textContent).toBe('60020');
+  expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+});
 
 it('pauses the workspace depth feed under a modal and keeps the committed frame until fresh data returns', async () => {
   const initialBook = createBook(59_999);

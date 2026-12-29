@@ -1360,14 +1360,10 @@ it('reports a limit click only once while confirmation is open', () => {
   fireEvent.click(submit);
   fireEvent.click(submit);
   expect(mockTradeClick).toHaveBeenCalledTimes(1);
-  expect(mockTradeClick).toHaveBeenCalledWith(
-    expect.objectContaining({
-      tradingUiMode: 'simple',
-      orderType: 'limit',
-      priceMode: 'manualLimit',
-      validationState: 'valid',
-    }),
-  );
+  expect(mockTradeClick).toHaveBeenCalledWith({
+    tradingUiMode: 'simple',
+    validationState: 'valid',
+  });
   expect(showOrderConfirmDialog).toHaveBeenCalledTimes(1);
 });
 
@@ -1376,13 +1372,11 @@ it('reports a stale quote once without opening confirmation', () => {
   const page = render(<PerpSimpleOrder />);
   fireEvent.click(page.getByTestId('perps-simple-submit'));
   expect(mockTradeClick).toHaveBeenCalledTimes(1);
-  expect(mockTradeClick).toHaveBeenCalledWith(
-    expect.objectContaining({
-      tradingUiMode: 'simple',
-      validationState: 'invalid',
-      localInvalidReason: 'marketDataUnavailable',
-    }),
-  );
+  expect(mockTradeClick).toHaveBeenCalledWith({
+    tradingUiMode: 'simple',
+    validationState: 'invalid',
+    localInvalidReason: 'marketDataUnavailable',
+  });
   expect(showOrderConfirmDialog).not.toHaveBeenCalled();
 });
 
@@ -1532,19 +1526,10 @@ describe('Easy orders at the exchange SDK', () => {
     const page = render(<PerpSimpleOrder />);
     fireEvent.click(page.getByTestId('perps-simple-submit'));
     expect(mockTradeClick).toHaveBeenCalledTimes(1);
-    expect(mockTradeClick).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tradingUiMode: 'simple',
-        symbol: 'BTC',
-        side: 'long',
-        orderType: 'market',
-        priceMode: 'market',
-        buttonState: 'readyToTrade',
-        validationState: 'valid',
-        isTradingEnabled: true,
-        orderValue: expect.any(Number),
-      }),
-    );
+    expect(mockTradeClick).toHaveBeenCalledWith({
+      tradingUiMode: 'simple',
+      validationState: 'valid',
+    });
     expect(getMarketOrderReferencePrice).toHaveBeenCalledTimes(1);
     act(() =>
       testStore.set(activeSignerAtom, {

@@ -1884,7 +1884,9 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     // reliably compute this since infoPanelTab is not synced to real tab state.
     this._currentState.enableLedgerUpdates =
       params.enableLedgerUpdates || this._currentState.enableLedgerUpdates;
-    this._routeOrderBookEnabled = params.orderBookEnabled ?? true;
+    // Extension windows share this service. One hidden book cannot opt out for all of them.
+    this._routeOrderBookEnabled =
+      platformEnv.isExtension || (params.orderBookEnabled ?? true);
     this._currentState.spotAssetCtxsEnabled = params.spotAssetCtxsEnabled;
     this._currentState.spotEnabled = params.spotEnabled;
     return true;

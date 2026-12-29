@@ -80,8 +80,16 @@ export interface IPerpTradingModeAnalytics {
     | IPerpsTradingUiModeSwitchSource;
 }
 
-export interface IPerpTradeButtonClickParams {
-  tradingUiMode: IPerpsTradingUiMode;
+export type IPerpTradeButtonClickParams =
+  | {
+      tradingUiMode: 'simple';
+      validationState: TPerpTradeValidationState;
+      localInvalidReason?: TPerpLocalInvalidReason;
+    }
+  | IPerpProTradeButtonClickParams;
+
+interface IPerpProTradeButtonClickParams {
+  tradingUiMode: 'pro';
   side: 'long' | 'short';
   isTradingEnabled: boolean;
   buttonState: TPerpTradeButtonState;

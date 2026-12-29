@@ -35,6 +35,7 @@ import {
   useConnectionStateAtom,
   useHyperliquidActions,
   usePerpsL2BookColdCacheAtom,
+  useTradeRouteViewStateAtom,
   useTradingFormAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import type {
@@ -632,13 +633,20 @@ export function PerpDepthChartContent({
 const PerpDepthBookBridge = memo(function PerpDepthBookBridge({
   instrument,
   onDisplay,
+  preferShared,
   pausedReceiptSequence,
 }: {
   instrument: IActiveTradeInstrument;
   onDisplay: (snapshot: IDepthBook) => void;
+  preferShared?: boolean;
   pausedReceiptSequence?: number;
 }) {
-  const depthBook = usePerpDepthBook(instrument, true, pausedReceiptSequence);
+  const depthBook = usePerpDepthBook(
+    instrument,
+    true,
+    pausedReceiptSequence,
+    preferShared,
+  );
   useLayoutEffect(() => onDisplay(depthBook), [depthBook, onDisplay]);
   return null;
 });
@@ -716,6 +724,7 @@ function PerpWorkspaceDepthChart({
   visible: boolean;
   showHeader?: boolean;
 }) {
+  const [{ desktopOrderBookCollapsed }] = useTradeRouteViewStateAtom();
   const [display, setDisplay] = useState<{
     snapshot: IDepthBook;
     pausedReceiptSequence?: number;
@@ -777,6 +786,7 @@ function PerpWorkspaceDepthChart({
         <PerpDepthBookBridge
           instrument={instrument}
           onDisplay={handleDisplay}
+          preferShared={visible && desktopOrderBookCollapsed}
           pausedReceiptSequence={display?.pausedReceiptSequence}
         />
       ) : null}

@@ -158,6 +158,7 @@ export function usePerpDepthBook(
   instrument: IActiveTradeInstrument,
   active: boolean,
   pausedReceiptSequence?: number,
+  preferShared = false,
 ) {
   const { coin, mode } = instrument;
   const [sharedBook] = useL2BookAtom();
@@ -190,9 +191,16 @@ export function usePerpDepthBook(
     needsIndependent ? PERPS_DEPTH_BOOK_OPTIONS : undefined,
   );
 
+  // Opening Depth with the sidebar collapsed restarts the route book.
+  // Release its temporary fallback only after a matching live snapshot arrives.
+  const resumeShared =
+    preferShared &&
+    sharedFresh &&
+    isReceivedAfterPause(shared, pausedReceiptSequence);
   useEffect(() => {
-    if (needsIndependent) setIndependentCoin(coin);
-  }, [coin, needsIndependent]);
+    if (resumeShared) setIndependentCoin(undefined);
+    else if (needsIndependent) setIndependentCoin(coin);
+  }, [coin, needsIndependent, resumeShared]);
 
   const independentFresh =
     independent?.status === 'ready' &&

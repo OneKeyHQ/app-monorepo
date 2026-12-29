@@ -968,25 +968,11 @@ function SimpleOrderContent() {
       return;
     }
     const { isReady } = getCurrentPerpsMarketDataFreshness();
-    // TradingGuardWrapper only renders this action for an enabled account.
-    // Count the intent once, before the direct and confirmation paths diverge.
+    // Count the click before confirmation without logging the order draft.
     defaultLogger.perp.common.perpTradeButtonClick({
       tradingUiMode: 'simple',
-      side,
-      symbol: route.params.coin,
-      orderType,
-      priceMode: orderType === 'market' ? 'market' : 'manualLimit',
-      buttonState: 'readyToTrade',
-      isTradingEnabled: true,
       validationState: isReady ? 'valid' : 'invalid',
       localInvalidReason: isReady ? undefined : 'marketDataUnavailable',
-      leverage,
-      orderValue:
-        preview.value.isFinite() && preview.value.gt(0)
-          ? preview.value.toNumber()
-          : undefined,
-      hasTpsl: formData.hasTpsl,
-      reduceOnly: false,
     });
     if (!isReady) {
       Toast.error({
