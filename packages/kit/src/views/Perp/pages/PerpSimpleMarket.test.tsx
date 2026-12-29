@@ -1,7 +1,12 @@
 /** @jest-environment jsdom */
 /* oxlint-disable react/jsx-no-constructed-context-values */
 
-import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
+import {
+  type ComponentProps,
+  type PropsWithChildren,
+  type ReactNode,
+  useSyncExternalStore,
+} from 'react';
 
 import {
   act,
@@ -64,6 +69,23 @@ const positionItem: IPerpsAssetPosition = {
   },
 };
 let positions: IPerpsAssetPosition[] = [];
+let closeSzDecimals: number | undefined = 5;
+const positionListeners = new Set<() => void>();
+function subscribePositions(listener: () => void) {
+  positionListeners.add(listener);
+  return () => {
+    positionListeners.delete(listener);
+  };
+}
+function changePositionSize(szi: string) {
+  positions = [
+    {
+      ...positionItem,
+      position: { ...positionItem.position, szi, liquidationPx: '30000' },
+    },
+  ];
+  positionListeners.forEach((notify) => notify());
+}
 let hideValue = true;
 const marketOrder = {
   coin: 'BTC',
@@ -142,6 +164,7 @@ const theme = {
   text: { val: 'black' },
 };
 const pressHandlers = new WeakMap<HTMLElement, () => void>();
+const disabledPressHandlers = new WeakMap<HTMLElement, () => void>();
 const Box = ({
   children,
   color,
@@ -178,7 +201,12 @@ const Box = ({
       data-press-opacity={pressStyle?.opacity}
       onClick={onPress}
       ref={(element) => {
-        if (element && !disabled) pressHandlers.set(element, onPress);
+        if (element) {
+          (disabled ? disabledPressHandlers : pressHandlers).set(
+            element,
+            onPress,
+          );
+        }
       }}
     >
       {children}
@@ -384,6 +412,16 @@ const mocks = {
   '@onekeyhq/kit/src/hooks/useThemeVariant': {
     useThemeVariant: () => 'light',
   },
+  '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore': {
+    jotaiContextStore: {
+      getStore: () => ({
+        get: () => ({
+          accountAddress: positionOwner,
+          activePositions: positions,
+        }),
+      }),
+    },
+  },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid': {
     useHyperliquidActions: () => ({
       current: {
@@ -414,6 +452,7 @@ const mocks = {
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
     useSettingsValuePersistAtom: () => [{ hideValue }],
+    EJotaiContextStoreNames: { perps: 'perps' },
     usePerpTokenFavoritesPersistAtom: () => [{ favorites: persistedFavorites }],
     useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
     usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
@@ -446,7 +485,10 @@ const mocks = {
   },
   '../hooks/usePerpsAccountScopedActivePositions': {
     usePerpsAccountScopedPositionsState: () => ({
-      activePositions: positions,
+      activePositions: useSyncExternalStore(
+        subscribePositions,
+        () => positions,
+      ),
       accountAddress: positionOwner,
     }),
   },
@@ -472,7 +514,10 @@ const mocks = {
   },
   '@onekeyhq/kit/src/hooks/usePromiseResult': {
     usePromiseResult: () => ({
-      result: { assetId: 0, universe: { szDecimals: 5 } },
+      result:
+        closeSzDecimals === undefined
+          ? undefined
+          : { assetId: 0, universe: { szDecimals: closeSzDecimals } },
     }),
   },
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy': {
@@ -519,21 +564,60 @@ const mocks = {
       </div>
     ),
   },
-  '../components/PerpsSlider': { PerpsSlider: Empty },
-  '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
-  '../components/TradingPanel/inputs/TradingFormInput': {
-    TradingFormInput: ({
-      keypadShortcuts,
+  '../components/PerpsSlider': {
+    PerpsSlider: ({
+      value,
+      onChange,
     }: {
-      keypadShortcuts?: unknown[];
+      value: number;
+      onChange: (value: number) => void;
     }) => (
       <input
-        data-testid="close-amount"
-        data-shortcut-count={keypadShortcuts?.length ?? 0}
+        type="range"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
       />
     ),
   },
-  '../components/TradingPanel/inputs/PriceInput': { PriceInput: Empty },
+  '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
+  '../components/TradingPanel/inputs/TradingFormInput': {
+    TradingFormInput: ({
+      value,
+      onChange,
+      validator,
+      keypadShortcuts,
+    }: {
+      value: string;
+      onChange: (value: string) => void;
+      validator?: (value: string) => boolean;
+      keypadShortcuts?: unknown[];
+    }) => (
+      <input
+        aria-label="Amount"
+        data-testid="close-amount"
+        data-shortcut-count={keypadShortcuts?.length ?? 0}
+        value={value}
+        onChange={(e) => {
+          if (!validator || validator(e.target.value)) onChange(e.target.value);
+        }}
+      />
+    ),
+  },
+  '../components/TradingPanel/inputs/PriceInput': {
+    PriceInput: ({
+      value,
+      onChange,
+    }: {
+      value: string;
+      onChange: (value: string) => void;
+    }) => (
+      <input
+        aria-label="Limit price"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    ),
+  },
   '../components/TradingPanel/modals/AggressiveLimitPriceWarning': {
     AggressiveLimitPriceWarning: Empty,
   },
@@ -1539,6 +1623,341 @@ it('opens either side for the notification coin while the previous market is act
     }
   } finally {
     route.params.coin = 'BTC';
+  }
+});
+
+it.each([
+  ['simple', 'market'],
+  ['simple', 'limit'],
+  ['pro', 'market'],
+  ['pro', 'limit'],
+] as const)(
+  'sizes new %s %s close selections from the remaining position',
+  async (tradingUiMode, type) => {
+    const { showClosePositionDialog } =
+      await import('../components/OrderInfoPanel/ClosePositionModal');
+    changePositionSize('0.002');
+    getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
+    dispatchClose.mockClear();
+    try {
+      showClosePositionDialog({
+        tradingUiMode,
+        type,
+        position: positions[0].position,
+        expectedAccountAddress: accountAddress,
+        intl: appLocale.intl,
+      });
+      const dialog = render(<>{closeContent}</>, { reactStrictMode: true });
+      const slider = dialog.getByRole('slider');
+      const amount = dialog.getByRole('textbox', { name: 'Amount' });
+      const confirm = dialog.getByTestId('perp-processed-value-btn');
+      act(() => changePositionSize('0.001'));
+      expect(dialog.getByText('0.001 BTC')).toBeTruthy();
+      expect(amount.getAttribute('value')).toBe('0.002');
+      expect(confirm.hasAttribute('disabled')).toBe(true);
+      expect(slider.getAttribute('value')).toBe('0');
+      fireEvent.change(slider, { target: { value: 100 } });
+      expect(amount.getAttribute('value')).toBe('0.001');
+      expect(confirm.hasAttribute('disabled')).toBe(false);
+      fireEvent.change(amount, { target: { value: '0.0016' } });
+      expect(amount.getAttribute('value')).toBe('0.001');
+      for (const [percentage, expected] of [
+        [40, '0.0004'],
+        [80, '0.0008'],
+      ] as const) {
+        fireEvent.change(slider, {
+          target: { value: percentage },
+        });
+        expect(amount.getAttribute('value')).toBe(expected);
+      }
+      for (const [size, percentage] of [
+        ['0.004', '20'],
+        ['0.002', '40'],
+      ]) {
+        act(() => changePositionSize(size));
+        expect(amount.getAttribute('value')).toBe('0.0008');
+        expect(slider.getAttribute('value')).toBe(percentage);
+      }
+      await act(async () => pressHandlers.get(confirm)?.());
+      expect(dispatchClose).toHaveBeenCalledWith(
+        [expect.objectContaining({ assetId: 0, size: '0.0008', isBuy: true })],
+        expect.objectContaining({
+          tradingUiMode,
+          expectedAccountAddress: accountAddress,
+        }),
+      );
+    } finally {
+      dismissClose?.();
+      positions = [];
+    }
+  },
+);
+
+it('uses the position at selection even when lot precision arrives later', () => {
+  changePositionSize('0.002');
+  closeSzDecimals = undefined;
+  try {
+    const market = render(<PerpSimpleMarket />);
+    fireEvent.click(market.getByTestId('perps-simple-close-position'));
+    const dialog = within(render(<>{closeContent}</>).container);
+    const slider = dialog.getByRole('slider');
+    fireEvent.change(slider, { target: { value: 40 } });
+    closeSzDecimals = 5;
+    act(() => changePositionSize('0.001'));
+    expect(dialog.getByRole('textbox').getAttribute('value')).toBe('0.0008');
+    expect(slider.getAttribute('value')).toBe('80');
+  } finally {
+    closeSzDecimals = 5;
+    dismissClose?.();
+    positions = [];
+  }
+});
+
+it('preserves manual input but never submits a partial lot when precision arrives late', async () => {
+  changePositionSize('4');
+  closeSzDecimals = undefined;
+  getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
+  dispatchClose.mockClear();
+  try {
+    const market = render(<PerpSimpleMarket />);
+    fireEvent.click(market.getByTestId('perps-simple-close-position'));
+    const dialog = within(render(<>{closeContent}</>).container);
+    const amount = dialog.getByRole('textbox');
+    const confirm = dialog.getByTestId('perp-processed-value-btn');
+    fireEvent.change(amount, { target: { value: '1.99' } });
+    closeSzDecimals = 0;
+    act(() => changePositionSize('3'));
+    expect(amount.getAttribute('value')).toBe('1.99');
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    await act(async () => disabledPressHandlers.get(confirm)?.());
+    expect(dispatchClose).not.toHaveBeenCalled();
+    act(() => changePositionSize('1'));
+    fireEvent.change(amount, { target: { value: '1.98' } });
+    expect(amount.getAttribute('value')).toBe('1.99');
+    for (const value of ['1.9', '1.']) {
+      fireEvent.change(amount, { target: { value } });
+      expect(amount.getAttribute('value')).toBe(value);
+      expect(confirm.hasAttribute('disabled')).toBe(true);
+    }
+    fireEvent.change(amount, { target: { value: '1' } });
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+    act(() => changePositionSize('3'));
+    fireEvent.change(amount, { target: { value: '2' } });
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+    await act(async () => pressHandlers.get(confirm)?.());
+    expect(dispatchClose).toHaveBeenCalledTimes(1);
+    expect(dispatchClose).toHaveBeenCalledWith(
+      [expect.objectContaining({ size: '2' })],
+      expect.anything(),
+    );
+  } finally {
+    closeSzDecimals = 5;
+    dismissClose?.();
+    positions = [];
+  }
+});
+
+it('keeps the entered coin amount and only recomputes the close slider on size changes', () => {
+  changePositionSize('0.002');
+  try {
+    const market = render(<PerpSimpleMarket />);
+    fireEvent.click(market.getByTestId('perps-simple-close-position'));
+    const dialog = within(render(<>{closeContent}</>).container);
+    const slider = dialog.getByRole('slider');
+    const amount = dialog.getByRole('textbox');
+    fireEvent.change(slider, { target: { value: 40 } });
+    act(() => changePositionSize('0.001'));
+    expect(amount.getAttribute('value')).toBe('0.0008');
+    expect(slider.getAttribute('value')).toBe('80');
+    fireEvent.change(amount, { target: { value: '0.00080' } });
+    act(() => changePositionSize('0.004'));
+    expect(amount.getAttribute('value')).toBe('0.00080');
+    expect(slider.getAttribute('value')).toBe('20');
+    act(() => changePositionSize('0.00003'));
+    fireEvent.change(slider, { target: { value: 50 } });
+    // A fraction of a lot is truncated without moving the thumb mid-drag.
+    expect(amount.getAttribute('value')).toBe('0.00001');
+    expect(slider.getAttribute('value')).toBe('50');
+    act(() => changePositionSize('0.00004'));
+    expect(slider.getAttribute('value')).toBe('25');
+    act(() => changePositionSize('0.00003'));
+    expect(Number(slider.getAttribute('value'))).toBeCloseTo(100 / 3);
+    expect(amount.getAttribute('value')).toBe('0.00001');
+    fireEvent.change(amount, { target: { value: '' } });
+    act(() => changePositionSize('0.003'));
+    expect(amount.getAttribute('value')).toBe('');
+    expect(slider.getAttribute('value')).toBe('0');
+    expect(
+      dialog.getByTestId('perp-processed-value-btn').hasAttribute('disabled'),
+    ).toBe(true);
+  } finally {
+    dismissClose?.();
+    positions = [];
+  }
+});
+
+it.each([
+  ['market', '0.001', false, false],
+  ['limit', '0.001', false, false],
+  ['market', '0', false, false],
+  ['limit', '-0.003', false, false],
+  ['market', '0.003', true, false],
+  ['limit', '0.003', false, true],
+] as const)(
+  'checks the store before a %s close when size is %s and owner changed=%s before rerender',
+  async (type, szi, switched, valid) => {
+    const { showClosePositionDialog } =
+      await import('../components/OrderInfoPanel/ClosePositionModal');
+    changePositionSize('0.002');
+    getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
+    dispatchClose.mockClear();
+    const owner = positionOwner;
+    try {
+      showClosePositionDialog({
+        tradingUiMode: 'pro',
+        type,
+        position: positions[0].position,
+        expectedAccountAddress: accountAddress,
+        intl: appLocale.intl,
+      });
+      const dialog = render(<>{closeContent}</>);
+      const confirm = pressHandlers.get(
+        dialog.getByTestId('perp-processed-value-btn'),
+      );
+      expect(confirm).toBeDefined();
+      // Change the underlying snapshot without notifying React yet.
+      positions = [
+        { ...positionItem, position: { ...positionItem.position, szi } },
+      ];
+      if (switched) positionOwner = 'account-b';
+      await act(async () => confirm?.());
+      if (!valid) {
+        expect(dispatchClose).not.toHaveBeenCalled();
+        return;
+      }
+      expect(dispatchClose).toHaveBeenCalledWith(
+        [expect.objectContaining({ size: '0.002' })],
+        expect.anything(),
+      );
+    } finally {
+      positionOwner = owner;
+      dismissClose?.();
+      positions = [];
+    }
+  },
+);
+
+it.each([
+  'position shrinks',
+  'active account switches',
+  'dialog unmounts',
+] as const)(
+  'stops a market close when the %s during pricing',
+  async (change) => {
+    const previousAddress = accountAddress;
+    changePositionSize('0.002');
+    getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
+    dispatchClose.mockClear();
+    try {
+      const market = render(<PerpSimpleMarket />);
+      fireEvent.click(market.getByTestId('perps-simple-close-position'));
+      const view = render(<>{closeContent}</>);
+      const dialog = within(view.container);
+      const pending = Promise.withResolvers<string>();
+      getMarketOrderReferencePrice.mockClear();
+      getMarketOrderReferencePrice.mockReturnValueOnce(pending.promise);
+      let submitted: unknown;
+      act(() => {
+        submitted = pressHandlers.get(
+          dialog.getByTestId('perp-processed-value-btn'),
+        )?.();
+      });
+      if (change === 'position shrinks') {
+        act(() => changePositionSize('0.001'));
+      } else if (change === 'dialog unmounts') {
+        view.unmount();
+      } else {
+        // The active account can update before the position feed or React.
+        accountAddress = 'account-b';
+      }
+      await act(async () => {
+        pending.resolve('50000');
+        await submitted;
+      });
+      expect(getMarketOrderReferencePrice).toHaveBeenCalledWith('BTC');
+      expect(dispatchClose).not.toHaveBeenCalled();
+    } finally {
+      accountAddress = previousAddress;
+      dismissClose?.();
+      positions = [];
+    }
+  },
+);
+
+it('rejects a partial decimal at limit close dispatch and permits a corrected price', async () => {
+  const { showClosePositionDialog } =
+    await import('../components/OrderInfoPanel/ClosePositionModal');
+  changePositionSize('0.002');
+  getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
+  dispatchClose.mockClear();
+  try {
+    showClosePositionDialog({
+      tradingUiMode: 'pro',
+      type: 'limit',
+      position: positions[0].position,
+      expectedAccountAddress: accountAddress,
+      intl: appLocale.intl,
+    });
+    const dialog = render(<>{closeContent}</>);
+    const price = dialog.getByRole('textbox', { name: 'Limit price' });
+    const confirm = dialog.getByTestId('perp-processed-value-btn');
+    fireEvent.change(price, { target: { value: '.' } });
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    // Verify the dispatch guard independently of the button's disabled state.
+    const submit = disabledPressHandlers.get(confirm);
+    expect(submit).toBeDefined();
+    await act(async () => submit?.());
+    expect(dispatchClose).not.toHaveBeenCalled();
+    fireEvent.change(price, { target: { value: '50200' } });
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+    await act(async () => pressHandlers.get(confirm)?.());
+    expect(dispatchClose).toHaveBeenCalledWith(
+      [expect.objectContaining({ size: '0.002', limitPx: '50200' })],
+      expect.anything(),
+    );
+  } finally {
+    dismissClose?.();
+    positions = [];
+  }
+});
+
+it('resets estimated profit when the close amount is cleared', () => {
+  positions = [
+    {
+      ...positionItem,
+      position: { ...positionItem.position, szi: '0.01', entryPx: '48000' },
+    },
+  ];
+  try {
+    const market = render(<PerpSimpleMarket />);
+    fireEvent.click(market.getByTestId('perps-simple-close-position'));
+    const dialog = within(render(<>{closeContent}</>).container);
+    const amount = dialog.getByRole('textbox');
+    const confirm = dialog.getByTestId('perp-processed-value-btn');
+    fireEvent.change(amount, { target: { value: '0.005' } });
+    expect(dialog.getByText('$10.00')).toBeTruthy();
+    for (const value of ['.', '', '0']) {
+      fireEvent.change(amount, { target: { value } });
+      expect(dialog.getByText('$0.00')).toBeTruthy();
+      expect(dialog.getByRole('slider').getAttribute('value')).toBe('0');
+      expect(confirm.hasAttribute('disabled')).toBe(true);
+    }
+    fireEvent.change(amount, { target: { value: '0.002' } });
+    expect(dialog.getByText('$4.00')).toBeTruthy();
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+  } finally {
+    dismissClose?.();
+    positions = [];
   }
 });
 

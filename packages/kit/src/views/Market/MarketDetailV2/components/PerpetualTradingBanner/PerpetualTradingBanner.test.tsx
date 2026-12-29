@@ -271,46 +271,29 @@ beforeEach(() => {
   mockCommitWebTarget.mockResolvedValue(true);
 });
 
-it('does not insert a banner on retry after initial detail failed or had no mapping', () => {
-  const { rerender } = render(<PerpetualTradingBanner stableLayout />);
-  mockTicker = 'xyz:AAPL';
-  rerender(<PerpetualTradingBanner stableLayout />);
-  expect(screen.queryByText(/Trade perpetuals/)).toBeNull();
-});
-it('preserves the slot if a refresh loses an existing mapping', () => {
-  mockTicker = 'xyz:AAPL';
-  const { rerender } = render(<PerpetualTradingBanner stableLayout />);
-  expect(screen.getByText(/Trade perpetuals/)).toBeTruthy();
-  mockTicker = undefined;
-  rerender(<PerpetualTradingBanner stableLayout />);
-  expect(
-    screen.getByText(/Trade perpetuals/).closest('[aria-hidden=true]'),
-  ).toBeTruthy();
-  mockTicker = 'xyz:AAPL';
-  rerender(<PerpetualTradingBanner stableLayout />);
-  expect(screen.getByText(/Trade perpetuals/)).toBeTruthy();
-});
 it('does not reserve space for a dismissed banner', () => {
   mockDismissed = true;
   mockTicker = 'xyz:AAPL';
-  const { container } = render(<PerpetualTradingBanner stableLayout />);
+  const { container } = render(<PerpetualTradingBanner />);
   expect(container.childElementCount).toBe(0);
 });
-it('preserves the existing dynamic behavior outside stable native layout', () => {
+it('follows the current ticker when a mapping arrives or disappears', () => {
   const { rerender } = render(<PerpetualTradingBanner />);
+  expect(screen.queryByText(/Trade perpetuals/)).toBeNull();
   mockTicker = 'xyz:AAPL';
   rerender(<PerpetualTradingBanner />);
   expect(screen.getByText(/Trade perpetuals/)).toBeTruthy();
+  mockTicker = undefined;
+  rerender(<PerpetualTradingBanner />);
+  expect(screen.queryByText(/Trade perpetuals/)).toBeNull();
 });
 
 it('does not reserve a stale perpetual slot in a request-skipping detail', () => {
   mockTicker = 'xyz:AAPL';
-  const { container, rerender } = render(
-    <PerpetualTradingBanner stableLayout disabled />,
-  );
+  const { container, rerender } = render(<PerpetualTradingBanner disabled />);
   expect(container.childElementCount).toBe(0);
   mockTicker = undefined;
-  rerender(<PerpetualTradingBanner stableLayout disabled />);
+  rerender(<PerpetualTradingBanner disabled />);
   expect(container.childElementCount).toBe(0);
 });
 

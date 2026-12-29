@@ -12,7 +12,6 @@ import {
 } from '@onekeyhq/components';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 
@@ -36,7 +35,6 @@ interface IMobileMarketTokenFlatListProps {
   isTabActive?: boolean;
   enableWebSocket?: boolean;
   onStockDataChange?: (categoryId: string, isStockData: boolean) => void;
-  shouldSuppressItemPress?: () => boolean;
 }
 
 const EMPTY_DATA: IMarketToken[] = [];
@@ -49,7 +47,6 @@ function MobileMarketTokenFlatListBase({
   isTabActive = true,
   enableWebSocket = false,
   onStockDataChange,
-  shouldSuppressItemPress,
 }: IMobileMarketTokenFlatListProps) {
   const intl = useIntl();
   const toMarketDetailPage = useToDetailPage({
@@ -192,7 +189,6 @@ function MobileMarketTokenFlatListBase({
   const tabBarHeight = useScrollContentTabBarOffset();
   const handleWebItemPress = useCallback(
     (item: IMarketToken) => {
-      if (shouldSuppressItemPress?.()) return;
       void toMarketDetailPage({
         ...item,
         symbol: item.symbol,
@@ -201,13 +197,12 @@ function MobileMarketTokenFlatListBase({
         isNative: item.isNative,
       });
     },
-    [shouldSuppressItemPress, toMarketDetailPage],
+    [toMarketDetailPage],
   );
   const handleWebPressIn = useCallback((item: IMarketToken) => {
     void preloadMarketDetailV2Page({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: Boolean(resolveMarketStockId(item)),
       layout: 'mobile',
     });
     prewarmMarketTokenImages(item);

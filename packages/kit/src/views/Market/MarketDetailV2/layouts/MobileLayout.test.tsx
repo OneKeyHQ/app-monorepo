@@ -4,6 +4,7 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import type { ITradingViewNativeProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { MobileLayout as LegacyMobileLayout } from './legacyMobileLayout';
@@ -39,7 +40,7 @@ const mockMobileInformationTabs = jest.fn<
 >();
 let mockAndroidTabContainerHeight: number | string | undefined;
 const mockSimpleChart = jest.fn();
-const mockNativeChart = jest.fn();
+const mockNativeChart = jest.fn<void, [ITradingViewNativeProps]>();
 const mockWebViewChart = jest.fn();
 const mockInformationPanel = jest.fn();
 const mockUseTokenSecurity = jest.fn();
@@ -135,7 +136,7 @@ jest.mock(
   }),
 );
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
-  TradingViewNative: (props: unknown) => {
+  TradingViewNative: (props: ITradingViewNativeProps) => {
     mockNativeChart(props);
     return null;
   },
@@ -160,15 +161,16 @@ jest.mock(
     TRADING_VIEW_NATIVE_INDICATOR_QUICK_BAR_HEIGHT: 36,
   }),
 );
-jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewV2', () => ({
-  shouldReserveTradingViewNativeIndicatorQuickBar: () => false,
-}));
+jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewV2', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState')
+  >(
+    '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState',
+  ),
+);
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   useCurrency: () => ({ id: mockCurrencyId }),
-}));
-jest.mock('@onekeyhq/kit/src/hooks/useMobileTabTouchScrollBridge', () => ({
-  useMobileTabTouchScrollBridge: () => jest.fn(),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePerpTabConfig', () => ({
   usePerpTabConfig: () => ({ perpDisabled: true }),
@@ -396,6 +398,40 @@ it('leaves the drawing tools to the desktop layout in a small web window', () =>
   } finally {
     isNative.restore();
     isNativeIOS.restore();
+  }
+});
+
+it('reserves the indicator bar height and preserves the touch handler supplied by the chart', () => {
+  mockIsStockRoute = false;
+  mockChartMode = 'pro';
+  mockPreferNative = true;
+  const onTouchScroll = jest.fn();
+  const QuickBar = ({
+    onTouchScroll: onScroll,
+  }: {
+    onTouchScroll: () => void;
+  }) => <button onClick={onScroll}>Indicators</button>;
+  try {
+    const view = render(renderLayout());
+    const onNativeIndicatorQuickBarChange =
+      mockNativeChart.mock.calls.at(-1)?.[0].onNativeIndicatorQuickBarChange;
+    act(() => {
+      onNativeIndicatorQuickBarChange?.({
+        status: 'visible',
+        quickBar: <QuickBar onTouchScroll={onTouchScroll} />,
+      });
+    });
+    const button = view.getByText('Indicators');
+    expect(button.parentElement?.getAttribute('data-stack-height')).toBe('36');
+    button.click();
+    expect(onTouchScroll).toHaveBeenCalledTimes(1);
+    act(() => {
+      onNativeIndicatorQuickBarChange?.({ status: 'hidden', quickBar: null });
+    });
+    expect(view.queryByText('Indicators')).toBeNull();
+  } finally {
+    mockIsStockRoute = true;
+    mockChartMode = 'simple';
   }
 });
 

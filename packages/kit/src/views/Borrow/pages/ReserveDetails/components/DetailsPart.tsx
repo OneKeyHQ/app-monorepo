@@ -5,6 +5,7 @@ import BigNumber from 'bignumber.js';
 
 import { Divider, YStack, useMedia } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
+import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnAccountMarketsError';
 import { useEarnPhonePhase } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
@@ -44,6 +45,7 @@ interface IDetailsPartProps {
   // Your position (12-04): after the figures on the wide page, over the tabs
   // on the narrow one
   position?: ReactNode;
+  onRetryPosition?: () => Promise<void>;
   initialTab?: IBorrowReserveSide;
   onTabChange?: (tab: IReserveInfoTab) => void;
 }
@@ -95,7 +97,8 @@ const DetailsPartComponent = ({
   symbol,
   logoURI,
   onShare,
-  position,
+  position: positionContent,
+  onRetryPosition,
   initialTab,
   onTabChange,
 }: IDetailsPartProps) => {
@@ -105,6 +108,21 @@ const DetailsPartComponent = ({
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isWide = isSheetsPhaseOn ? isEarnDesktopDesign : gtMd;
   const currencyInfo = useCurrency();
+  const position = useMemo(
+    () =>
+      onRetryPosition ? (
+        <>
+          {positionContent}
+          <EarnAccountMarketsError
+            onRetry={onRetryPosition}
+            testID="reserve-position-retry"
+          />
+        </>
+      ) : (
+        positionContent
+      ),
+    [onRetryPosition, positionContent],
+  );
   const formattedOraclePrice = formatOraclePrice({
     oraclePrice: details?.oraclePrice,
     currencySymbol: currencyInfo.symbol,

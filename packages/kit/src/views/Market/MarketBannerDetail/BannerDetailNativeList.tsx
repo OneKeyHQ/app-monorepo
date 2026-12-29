@@ -102,11 +102,10 @@ export function BannerDetailNativeList<T>({
   );
 }
 
-export function preloadBannerItemDetail(isStockRoute: boolean) {
+export function preloadBannerItemDetail() {
   void preloadMarketDetailV2Page({
     includeBodyModules: true,
     includeHeavyModules: true,
-    isStockRoute,
     layout: 'mobile',
   });
 }

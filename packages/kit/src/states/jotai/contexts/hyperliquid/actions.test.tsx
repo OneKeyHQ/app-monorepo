@@ -74,7 +74,10 @@ import { useHyperliquidActions } from './actions';
 import {
   ProviderJotaiContextHyperliquid,
   activeTradeInstrumentAtom,
+  effectiveOrderBookTickOptionsAtom,
   getPerpsPositionSession,
+  l2BookAtom,
+  orderBookTickOptionsAtom,
   perpsActiveOpenOrdersAtom,
   perpsActivePositionAtom,
   perpsActiveTwapOrdersAtom,
@@ -135,6 +138,7 @@ const mockRefreshHyperLiquidAgentPasswordStatus = jest.fn<
 >();
 const mockCheckPerpsAccountStatus = jest.fn<Promise<void>, []>();
 const mockSetAccountMode = jest.fn<Promise<void>, []>();
+const mockLoadLedger = jest.fn<Promise<HL.IUserNonFundingLedgerUpdate[]>, []>();
 const mockRefreshAccountMode = jest.fn<Promise<void>, []>();
 const mockChangeActivePerpsAccount = jest.fn<
   Promise<IPerpsActiveAccountAtom>,
@@ -373,6 +377,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockPlaceTwapOrder(params),
     },
     serviceHyperliquid: {
+      getUserNonFundingLedgerUpdates: () => mockLoadLedger(),
       refreshUserAbstractionMode: () => mockRefreshAccountMode(),
       changeActivePerpsAccount: () => mockChangeActivePerpsAccount(),
       getSymbolMeta: (params: { coin: string }) => mockGetSymbolMeta(params),
@@ -502,6 +507,159 @@ beforeEach(() => {
   jest
     .spyOn(perpsCommonConfigPersistAtom, 'get')
     .mockResolvedValue({ perpConfigCommon: {} });
+});
+
+describe('account history recovery', () => {
+  const user = '0xabc';
+  const account = {
+    accountId: null,
+    indexedAccountId: null,
+    deriveType: 'default',
+    accountAddress: user,
+  } satisfies IPerpsActiveAccountAtom;
+  function setup() {
+    const store = createStore();
+    const active = jest
+      .spyOn(perpsActiveAccountAtom, 'get')
+      .mockResolvedValue(account);
+    const { result } = renderHook(useHyperliquidActions, {
+      wrapper: createWrapper(store),
+    });
+    const actions = result.current.current;
+    return {
+      active,
+      actions,
+      store,
+      state: () => store.get(perpsLedgerUpdatesAtom()),
+      load: () => actions.loadLedgerUpdatesByRest(),
+      receive: (isSnapshot: boolean) =>
+        actions.updateLedgerUpdates({
+          user,
+          isSnapshot: isSnapshot ? true : undefined,
+          nonFundingLedgerUpdates: [],
+        }),
+    };
+  }
+  afterEach(() => {
+    jest.restoreAllMocks();
+    mockLoadLedger.mockReset();
+    mockChangeActivePerpsAccount.mockReset();
+  });
+
+  it.each(['retry', 'snapshot'])(
+    'keeps a timeout distinct from empty history until a successful %s',
+    async (recovery) => {
+      const { state, load, receive } = setup();
+      mockLoadLedger
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValue([]);
+      await load();
+      expect(state()).toMatchObject({ isError: true, isLoaded: false });
+      await receive(false);
+      expect(state()).toMatchObject({ isError: true, isLoaded: false });
+      if (recovery === 'retry') {
+        await Promise.all([load(), load()]);
+        expect(mockLoadLedger).toHaveBeenCalledTimes(2);
+      } else {
+        await receive(true);
+      }
+      expect(state().isError).toBeFalsy();
+      expect(state()).toMatchObject({ isLoaded: true, updates: [] });
+    },
+  );
+
+  it('keeps a successful snapshot when an earlier request fails', async () => {
+    const { state, load, receive } = setup();
+    const response = Promise.withResolvers<HL.IUserNonFundingLedgerUpdate[]>();
+    mockLoadLedger.mockReturnValueOnce(response.promise);
+    const pending = load();
+    await waitFor(() => expect(mockLoadLedger).toHaveBeenCalled());
+    await receive(true);
+    response.reject(new Error('timeout'));
+    await pending;
+    expect(state().isError).toBeFalsy();
+    expect(state().isLoaded).toBe(true);
+  });
+
+  it('allows a fresh request after returning to the account that finished off screen', async () => {
+    const { state, active, load } = setup();
+    const response = Promise.withResolvers<HL.IUserNonFundingLedgerUpdate[]>();
+    mockLoadLedger.mockReturnValueOnce(response.promise).mockResolvedValue([]);
+    const pending = load();
+    await waitFor(() => expect(mockLoadLedger).toHaveBeenCalled());
+    active.mockResolvedValue({ ...account, accountAddress: '0xdef' });
+    response.resolve([]);
+    await pending;
+    active.mockResolvedValue(account);
+    await load();
+    expect(mockLoadLedger).toHaveBeenCalledTimes(2);
+    expect(state().isLoaded).toBe(true);
+  });
+
+  it.each([false, true])(
+    'preserves a new account request across selection cleanup (positions cached=%s)',
+    async (cached) => {
+      const { state, active, actions, store, load } = setup();
+      const selected = Promise.withResolvers<IPerpsActiveAccountAtom>();
+      const response =
+        Promise.withResolvers<HL.IUserNonFundingLedgerUpdate[]>();
+      active.mockResolvedValue({ ...account, accountAddress: '0xdef' });
+      jest.spyOn(spotActiveOpenOrdersAtom, 'get').mockResolvedValue({
+        accountAddress: undefined,
+        openOrders: [],
+      });
+      jest.spyOn(spotBalancesAtom, 'set').mockResolvedValue(undefined);
+      jest.spyOn(spotActiveOpenOrdersAtom, 'set').mockResolvedValue(undefined);
+      jest.spyOn(perpsActiveAssetDataAtom, 'set').mockResolvedValue(undefined);
+      mockGetTwapStates.mockResolvedValue(undefined);
+      mockChangeActivePerpsAccount.mockReturnValueOnce(selected.promise);
+      mockLoadLedger.mockReturnValueOnce(response.promise);
+      const selection = actions.changeActivePerpsAccount({
+        accountId: null,
+        walletId: null,
+        indexedAccountId: null,
+        deriveType: 'default',
+      });
+      await waitFor(() =>
+        expect(mockChangeActivePerpsAccount).toHaveBeenCalled(),
+      );
+      // The background publishes the selected account before its call returns.
+      active.mockResolvedValue(account);
+      if (cached) {
+        store.set(perpsActivePositionAtom(), {
+          accountAddress: user,
+          activePositions: [],
+        });
+      }
+      const pending = load();
+      await waitFor(() => expect(mockLoadLedger).toHaveBeenCalled());
+      expect(state().accountAddress).toBe(user);
+      selected.resolve(account);
+      await selection;
+      if (cached) response.reject(new Error('timeout'));
+      else response.resolve([]);
+      await pending;
+      expect(state()).toMatchObject({
+        accountAddress: user,
+        isLoaded: !cached,
+      });
+      expect(Boolean(state().isError)).toBe(cached);
+    },
+  );
+
+  it('ignores a timeout from the previous account', async () => {
+    const { state, active, load } = setup();
+    const response = Promise.withResolvers<HL.IUserNonFundingLedgerUpdate[]>();
+    mockLoadLedger.mockReturnValueOnce(response.promise).mockResolvedValue([]);
+    const pending = load();
+    await waitFor(() => expect(mockLoadLedger).toHaveBeenCalled());
+    active.mockResolvedValue({ ...account, accountAddress: '0xdef' });
+    await load();
+    response.reject(new Error('timeout'));
+    await pending;
+    expect(state().isError).toBeFalsy();
+    expect(state()).toMatchObject({ accountAddress: '0xdef', isLoaded: true });
+  });
 });
 
 describe('useHyperliquidActions.updateAccountAbstractionMode', () => {
@@ -2948,6 +3106,86 @@ describe('useHyperliquidActions.loadTwapData', () => {
     return { store, result, existingOrders };
   };
 
+  it.each([
+    ['standard', 'slider', 'pro', false, '1'],
+    ['scale', 'slider', 'pro', false, '1'],
+    ['twap', 'slider', 'pro', false, '1'],
+    ['standard', 'manual', 'pro', false, '1.5'],
+    ['standard', 'slider', 'simple', false, '2'],
+    ['standard', 'slider', 'pro', true, '2'],
+  ] as const)(
+    'keeps reviewed size only for opening perpetual sliders: %s %s %s reduce=%s',
+    async (orderMode, input, tradingUiMode, reduceOnly, expectedSize) => {
+      const asset = { coin: 'BTC', assetId: 0, universe: undefined };
+      jest.spyOn(tradingModeAtom, 'get').mockResolvedValue('perp');
+      jest.spyOn(spotActiveAssetAtom, 'get').mockResolvedValue({
+        coin: '',
+        assetId: undefined,
+        universe: undefined,
+      });
+      jest.spyOn(spotActiveAssetCtxAtom, 'get').mockResolvedValue(undefined);
+      jest.spyOn(perpsActiveAssetAtom, 'get').mockResolvedValue({
+        ...asset,
+        margin: undefined,
+      });
+      jest.spyOn(perpsActiveAssetCtxAtom, 'get').mockResolvedValue({
+        ...asset,
+        ctx: { ...formatAssetCtx(null), markPrice: '100', midPrice: '100' },
+      });
+      jest.spyOn(perpsActiveAssetDataAtom, 'get').mockResolvedValue({
+        assetId: 0,
+        coin: 'BTC',
+        accountAddress,
+        // A later account mark must not change sizing on unrelated paths.
+        markPx: '101',
+        leverage: { type: 'cross', value: 10 },
+        maxTradeSzs: ['4', '6'],
+        availableToTrade: ['40', '60'],
+      });
+      mockGetTwapStates.mockResolvedValue(undefined);
+      const { store, result } = setup();
+      store.set(activeTradeInstrumentAtom(), { mode: 'perp', ...asset });
+      const send =
+        orderMode === 'twap' ? mockPlaceTwapOrder : mockSubmitSizedOrder;
+      send.mockClear().mockResolvedValue({ status: 'ok' });
+      const formData = {
+        ...store.get(tradingFormAtom()),
+        orderMode,
+        sizeInputMode:
+          input === 'slider'
+            ? EPerpsSizeInputMode.SLIDER
+            : EPerpsSizeInputMode.MANUAL,
+        size: '1.5',
+        sizePercent: 50,
+        reviewedSize: tradingUiMode === 'pro' && !reduceOnly ? '1' : undefined,
+        reduceOnly,
+        scaleLowerPrice: '90',
+        scaleUpperPrice: '110',
+        scaleOrderCount: '2',
+        twapDurationMinutes: '5',
+      };
+      await act(async () => {
+        await result.current.current.submitOrder({
+          assetId: 0,
+          expectedAccountAddress: accountAddress,
+          expectedSigner: pageSigner,
+          price: '100',
+          tradingUiMode,
+          formData,
+        });
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ size: expectedSize }),
+      );
+      if (expectedSize === '1') {
+        expect(send.mock.calls[0][0]).toHaveProperty('fromPerpSlider', true);
+      } else {
+        expect(send.mock.calls[0][0]).not.toHaveProperty('fromPerpSlider');
+      }
+    },
+  );
+
   const setupSlider = (owner: string) => {
     mockGetTwapStates.mockResolvedValue(undefined);
     const { store, result } = setup();
@@ -3193,6 +3431,132 @@ describe('useHyperliquidActions.loadTwapData', () => {
     );
   });
 
+  it.each(['long', 'short'] as const)(
+    'keeps the reviewed spot limit and checks available funds (%s)',
+    async (side) => {
+      const { store, result } = setup();
+      store.set(activeTradeInstrumentAtom(), {
+        mode: 'spot',
+        assetId: 10_001,
+        coin: '@1',
+        universe: {
+          baseName: 'BTC',
+          quoteName: 'USDC',
+          baseSzDecimals: 5,
+        } as HL.ISpotUniverse,
+      });
+      store.set(tradingFormEnvAtom(), {
+        markPrice: '49200',
+        szDecimals: 5,
+        maxTradeSzs: ['0.00493', '0.00492'],
+      });
+      mockSubmitSizedOrder.mockClear().mockResolvedValue({ status: 'ok' });
+      const previous = jotaiDefaultStore.get(spotBalancesAtom.atom());
+      const funds = (hold: string) =>
+        jotaiDefaultStore.set(spotBalancesAtom.atom(), {
+          isLoaded: true,
+          balances:
+            side === 'long'
+              ? [
+                  {
+                    token: 0,
+                    coin: 'USDC',
+                    total: '147.9861',
+                    hold,
+                    entryNtl: '0',
+                  },
+                ]
+              : [
+                  {
+                    token: 1,
+                    coin: 'BTC',
+                    total: '0.00492',
+                    hold,
+                    entryNtl: '0',
+                  },
+                ],
+        });
+      const submit = () =>
+        result.current.current.placeSpotOrder({
+          assetId: 10_001,
+          expectedAccountAddress: accountAddress,
+          price: '30000',
+          formData: {
+            ...store.get(tradingFormAtom()),
+            type: 'limit',
+            side,
+            sizeInputMode: EPerpsSizeInputMode.SLIDER,
+            sizePercent: 50,
+            reviewedSize: '0.00246',
+          },
+        });
+      try {
+        await act(async () => {
+          funds('0');
+          await submit();
+          funds(side === 'long' ? '74.1961' : '0.00247');
+          await expect(submit()).rejects.toThrow(
+            ETranslations.target_market_data_changed__msg,
+          );
+        });
+        expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(1);
+        expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ sz: '0.00246', fromSpotSlider: true }),
+        );
+      } finally {
+        jotaiDefaultStore.set(spotBalancesAtom.atom(), previous);
+      }
+    },
+  );
+
+  it('uses the latest mid to check a reviewed market order without changing its slippage reference', async () => {
+    const asset = { assetId: 0, coin: 'BTC', universe: undefined };
+    jest
+      .spyOn(perpsActiveAssetAtom, 'get')
+      .mockResolvedValue({ ...asset, margin: undefined });
+    jest.spyOn(perpsActiveAssetCtxAtom, 'get').mockResolvedValue({
+      ...asset,
+      ctx: { ...formatAssetCtx(null), markPrice: '110', midPrice: '110' },
+    });
+    const capacity = {
+      assetId: 0,
+      coin: 'BTC',
+      accountAddress,
+      leverage: { type: 'cross' as const, value: 10 },
+      markPx: '110',
+      availableToTrade: ['10', '10'] as [string, string],
+    };
+    const read = jest.spyOn(perpsActiveAssetDataAtom, 'get');
+    read.mockResolvedValue({ ...capacity, maxTradeSzs: ['0.99', '2'] });
+    const { store, result } = setup();
+    store.set(activeTradeInstrumentAtom(), { mode: 'perp', ...asset });
+    mockSubmitSizedOrder.mockClear().mockResolvedValue({ status: 'ok' });
+    const submit = () =>
+      result.current.current.orderOpen({
+        assetId: 0,
+        expectedAccountAddress: accountAddress,
+        expectedSigner: pageSigner,
+        price: '100',
+        formData: {
+          ...store.get(tradingFormAtom()),
+          type: 'market',
+          side: 'long',
+          sizeInputMode: EPerpsSizeInputMode.SLIDER,
+          sizePercent: 50,
+          reviewedSize: '1',
+        },
+      });
+    await act(async () => {
+      await expect(submit()).rejects.toThrow();
+      expect(mockSubmitSizedOrder).not.toHaveBeenCalled();
+      read.mockResolvedValue({ ...capacity, maxTradeSzs: ['1', '2'] });
+      await submit();
+    });
+    expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ price: '100', size: '1' }),
+    );
+  });
+
   it.each([false, true])(
     'forwards plain/advanced TWAP parameters to background: %s',
     async (advanced) => {
@@ -3311,6 +3675,70 @@ describe('useHyperliquidActions.loadTwapData', () => {
         );
       }
       expect(failure === undefined).toBe(isSubmitted);
+    },
+  );
+
+  it.each([
+    ['long', ETriggerOrderType.TRIGGER_MARKET, '49995', '50005', undefined],
+    ['short', ETriggerOrderType.TRIGGER_LIMIT, '49995', '50005', undefined],
+    ['short', ETriggerOrderType.TRIGGER_MARKET, '50005', '49995', undefined],
+    ['long', ETriggerOrderType.TRIGGER_LIMIT, '50005', '49995', undefined],
+    ['long', ETriggerOrderType.TRIGGER_MARKET, '49995', '49997', 'sl'],
+    ['short', ETriggerOrderType.TRIGGER_LIMIT, '50005', '50004', 'sl'],
+  ] as const)(
+    'preserves the reviewed trigger direction for %s %s when mid moves %s to %s',
+    async (side, triggerOrderType, reviewedMid, midPrice, tpsl) => {
+      const asset = { coin: 'BTC', assetId: 0, universe: undefined };
+      jest.spyOn(tradingModeAtom, 'get').mockResolvedValue('perp');
+      jest.spyOn(spotActiveAssetAtom, 'get').mockResolvedValue({
+        coin: '',
+        assetId: undefined,
+        universe: undefined,
+      });
+      jest.spyOn(spotActiveAssetCtxAtom, 'get').mockResolvedValue(undefined);
+      jest
+        .spyOn(perpsActiveAssetAtom, 'get')
+        .mockResolvedValue({ ...asset, margin: undefined });
+      jest.spyOn(perpsActiveAssetCtxAtom, 'get').mockResolvedValue({
+        ...asset,
+        ctx: { ...formatAssetCtx(null), midPrice, markPrice: '50000' },
+      });
+      jest.spyOn(perpsActiveAssetDataAtom, 'get').mockResolvedValue(undefined);
+      const { store, result } = setup();
+      store.set(activeTradeInstrumentAtom(), { mode: 'perp', ...asset });
+      mockSubmitSizedOrder.mockClear().mockResolvedValue({ status: 'ok' });
+      await act(async () => {
+        const pending = result.current.current.submitOrder({
+          assetId: 0,
+          expectedAccountAddress: accountAddress,
+          expectedSigner: pageSigner,
+          price: reviewedMid,
+          formData: {
+            ...store.get(tradingFormAtom()),
+            orderMode: 'trigger',
+            side,
+            triggerOrderType,
+            sizeInputMode: EPerpsSizeInputMode.MANUAL,
+            size: '0.002',
+            triggerPrice: '50000',
+            executionPrice: '50001',
+            triggerReduceOnly: false,
+          },
+        });
+        if (!tpsl) {
+          await expect(pending).rejects.toThrow();
+          expect(mockSubmitSizedOrder).not.toHaveBeenCalled();
+          return;
+        }
+        await pending;
+        expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            tpsl,
+            isBuy: side === 'long',
+            size: '0.002',
+          }),
+        );
+      });
     },
   );
 
@@ -4379,4 +4807,319 @@ describe('position owner and foreground session', () => {
       platformEnv.isNative = native;
     }
   });
+});
+
+it.each([
+  {
+    before: '101000',
+    after: '99010',
+    sameBand: '99000',
+    value: '100',
+    expected: 3,
+  },
+  {
+    before: '99000',
+    after: '101000',
+    sameBand: '102000',
+    value: '10',
+    expected: 5,
+  },
+])(
+  'resolves the subscription for a saved $value tick across $before to $after without changing the preference',
+  ({ before, after, sameBand, value, expected }) => {
+    const store = createStore();
+    store.set(activeTradeInstrumentAtom(), {
+      coin: 'BTC',
+      mode: 'perp',
+      assetId: 0,
+      universe: {
+        name: 'BTC',
+        assetId: 0,
+        szDecimals: 5,
+        maxLeverage: 40,
+        marginTableId: 0,
+      },
+    });
+    const saved = { BTC: { value, nSigFigs: 4, mantissa: null } } as const;
+    store.set(orderBookTickOptionsAtom(), saved);
+    const updatePrice = (price: string) => {
+      store.set(perpsAllMidsAtom(), {
+        mids: { BTC: price },
+      } as unknown as HL.IWsAllMids);
+      return store.get(effectiveOrderBookTickOptionsAtom());
+    };
+    expect(updatePrice(before)).toBe(saved);
+    const book = {
+      coin: 'BTC',
+      time: Date.now(),
+      nSigFigs: 4,
+      mantissa: null,
+      levels: [[{ px: after, n: 1, sz: '1' }], []],
+    } satisfies HL.IBook;
+    store.set(l2BookAtom(), { ...book, isCachedSnapshot: true });
+    expect(store.get(effectiveOrderBookTickOptionsAtom())).toBe(saved);
+    store.set(l2BookAtom(), book);
+    expect(store.get(effectiveOrderBookTickOptionsAtom()).BTC).toEqual({
+      value,
+      nSigFigs: expected,
+      mantissa: null,
+    });
+    store.set(l2BookAtom(), { ...book, time: 1 });
+    expect(store.get(effectiveOrderBookTickOptionsAtom())).toBe(saved);
+    const crossed = updatePrice(after);
+    store.set(l2BookAtom(), null);
+    expect(crossed.BTC).toEqual({ value, nSigFigs: expected, mantissa: null });
+    expect(updatePrice(sameBand)).toBe(crossed);
+    expect(store.get(orderBookTickOptionsAtom())).toBe(saved);
+    expect(updatePrice(before)).toBe(saved);
+    store.set(perpsAllMidsAtom(), { mids: {} });
+    store.set(l2BookAtom(), { ...book, time: 1, isCachedSnapshot: true });
+    expect(store.get(effectiveOrderBookTickOptionsAtom())).toBe(saved);
+    store.set(l2BookAtom(), { ...book, time: 1 });
+    expect(store.get(effectiveOrderBookTickOptionsAtom()).BTC).toEqual(
+      crossed.BTC,
+    );
+  },
+);
+
+it('keeps a live price crossing when the fallback precision returns an old snapshot', async () => {
+  const store = createStore();
+  const { result } = renderHook(() => useHyperliquidActions(), {
+    wrapper: createWrapper(store),
+  });
+  store.set(activeTradeInstrumentAtom(), {
+    coin: 'BTC',
+    mode: 'perp',
+    assetId: 0,
+    universe: {
+      name: 'BTC',
+      assetId: 0,
+      szDecimals: 5,
+      maxLeverage: 40,
+      marginTableId: 0,
+    },
+  });
+  const saved = { BTC: { value: '20', nSigFigs: 5, mantissa: 2 } } as const;
+  store.set(orderBookTickOptionsAtom(), saved);
+  store.set(perpsAllMidsAtom(), { mids: { BTC: '101000' } });
+  const push = (book: HL.IBook & { isCachedSnapshot?: boolean }) =>
+    act(() => result.current.current.updateL2Book(book));
+  const cached = {
+    coin: 'BTC',
+    time: Date.now() - 100,
+    nSigFigs: null,
+    mantissa: null,
+    isCachedSnapshot: true,
+    levels: [[{ px: '101000', n: 1, sz: '1' }], []],
+  } satisfies HL.IBook & { isCachedSnapshot: boolean };
+  const live = {
+    coin: 'BTC',
+    time: Date.now(),
+    nSigFigs: 5,
+    mantissa: 2,
+    levels: [[{ px: '99010', n: 1, sz: '1' }], []],
+  } satisfies HL.IBook;
+  const current = () => store.get(effectiveOrderBookTickOptionsAtom()).BTC;
+  await push(cached);
+  expect(store.get(l2BookAtom())?.isCachedSnapshot).toBe(true);
+  await push(live);
+  const fallback = { value: '1', nSigFigs: null, mantissa: null };
+  expect(current()).toEqual(fallback);
+  await push(cached);
+  expect(current()).toEqual(fallback);
+  await push({ ...live, nSigFigs: null, mantissa: null });
+  expect(current()).toEqual(fallback);
+  await push({
+    ...live,
+    levels: cached.levels,
+    nSigFigs: null,
+    mantissa: null,
+  });
+  expect(current()).toEqual(saved.BTC);
+  expect(store.get(orderBookTickOptionsAtom())).toBe(saved);
+  // Once the mid agrees, another precision can hydrate as usual.
+  await push({ ...cached, nSigFigs: 5, mantissa: 2 });
+  expect(store.get(l2BookAtom())?.isCachedSnapshot).toBe(true);
+});
+
+describe('useHyperliquidActions.triggerOrder', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['short', '50000', '50000', '100', '0.01', '0.01', true, '0.005'],
+    ['short', '50000', '50000', '40', '0.01', '0.01', true, '0.02'],
+    ['short', '50000', '50000', '40', '0.03', undefined, true, '0.02'],
+    ['long', '49900', '50000', '100', undefined, '0.01', false, undefined],
+    ['long', '50000', '50000', '100', undefined, '0.01', false, undefined],
+    ['long', '50100', '50000', '100', undefined, '0.01', false, undefined],
+    ['long', undefined, undefined, '100', '0.01', '0.01', false, undefined],
+    ['short', undefined, undefined, '100', '0.01', '0.01', false, undefined],
+    ['long', '50000', '50050', '100', '0.01', '0.01', false, undefined],
+    ['short', '50000', '50000', '50', '0.01', '0.01', false, undefined],
+    ['long', '50000', '50000', '49.99', '0.01', undefined, false, undefined],
+    ['short', '50000', '50000', '0', '0.01', undefined, false, undefined],
+    ['short', '50000', '50050', '100', '0.01', '0.01', true, undefined],
+    ['long', '50000', '49950', '100', '0.01', '0.01', true, undefined],
+    ['long', '49999', '50000', '0', '0.02', '0.02', true, undefined],
+    ['short', '49900', '50050', '0', '0.02', '0.02', true, undefined],
+  ] as const)(
+    'checks %s trigger size with mark %s, mid %s, balance %s, review %s, expected %s reduction %s and position %s',
+    async (
+      side,
+      markPrice,
+      midPrice,
+      balance,
+      reviewedSize,
+      expected,
+      reduceOnly,
+      positionSize,
+    ) => {
+      const store = createStore();
+      setPageSigner();
+      const asset = { coin: 'BTC', assetId: 0 };
+      jest.spyOn(perpsActiveAssetAtom, 'get').mockResolvedValue({
+        ...asset,
+        universe: {
+          assetId: asset.assetId,
+          name: 'BTC',
+          szDecimals: 5,
+          maxLeverage: 40,
+          marginTableId: 0,
+        },
+        margin: undefined,
+      });
+      store.set(perpsAllMidsAtom(), { mids: { BTC: '50000' } });
+      jest.spyOn(perpsActiveAssetCtxAtom, 'get').mockResolvedValue(
+        markPrice && midPrice
+          ? {
+              ...asset,
+              ctx: { ...formatAssetCtx(null), midPrice, markPrice },
+            }
+          : undefined,
+      );
+      jest.spyOn(perpsActiveAssetDataAtom, 'get').mockResolvedValue({
+        ...asset,
+        accountAddress: '0xabcd',
+        markPx: '50000',
+        leverage: { type: 'cross', value: 10 },
+        maxTradeSzs: ['0.04', '0.04'],
+        availableToTrade: side === 'long' ? [balance, '1'] : ['1', balance],
+      });
+      if (positionSize) {
+        store.set(perpsActivePositionAtom(), {
+          accountAddress: '0xabcd',
+          activePositions: [
+            {
+              type: 'oneWay',
+              position: {
+                coin: 'BTC',
+                szi: positionSize,
+                leverage: { type: 'cross', value: 10 },
+                entryPx: '50000',
+                positionValue: '1000',
+                unrealizedPnl: '0',
+                returnOnEquity: '0',
+                marginUsed: '100',
+                liquidationPx: null,
+                maxLeverage: 40,
+                cumFunding: { allTime: '0', sinceOpen: '0', sinceChange: '0' },
+              },
+            },
+          ],
+        });
+      }
+      const { result } = renderHook(useHyperliquidActions, {
+        wrapper: createWrapper(store),
+      });
+      mockSubmitSizedOrder.mockClear().mockResolvedValue({ status: 'ok' });
+      await act(async () => {
+        const order = result.current.current.triggerOrder({
+          assetId: 0,
+          expectedAccountAddress: '0xabcd',
+          formData: {
+            ...store.get(tradingFormAtom()),
+            orderMode: 'trigger',
+            side,
+            reviewedSize,
+            price: '50000',
+            sizeInputMode: EPerpsSizeInputMode.SLIDER,
+            sizePercent: 50,
+            triggerOrderType: ETriggerOrderType.TRIGGER_MARKET,
+            triggerPrice: '49000',
+            triggerReduceOnly: reduceOnly,
+          },
+        });
+        if (!expected) {
+          await expect(order).rejects.toThrow();
+          expect(mockSubmitSizedOrder).not.toHaveBeenCalled();
+          return;
+        }
+        await order;
+        expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            size: expected,
+            triggerPx: '49000',
+            tpsl: side === 'long' ? 'tp' : 'sl',
+          }),
+        );
+      });
+    },
+  );
+
+  it.each([
+    ['short', ETriggerOrderType.TRIGGER_MARKET, '0', '50000', 'sl'],
+    ['long', ETriggerOrderType.TRIGGER_MARKET, '0', '50000', 'tp'],
+    ['short', ETriggerOrderType.TRIGGER_LIMIT, '0', '50000', 'sl'],
+    ['long', ETriggerOrderType.TRIGGER_LIMIT, '0', '50000', 'tp'],
+    ['short', ETriggerOrderType.TRIGGER_MARKET, '50000', '48000', 'sl'],
+    ['short', ETriggerOrderType.TRIGGER_MARKET, '0', '0', undefined],
+    ['short', ETriggerOrderType.TRIGGER_LIMIT, '0', '49000', undefined],
+  ] as const)(
+    'checks %s %s direction against BTC mid %s with allMids %s',
+    async (side, triggerOrderType, midPrice, btcMid, tpsl) => {
+      const store = createStore();
+      const asset = { coin: 'BTC', assetId: 0, universe: undefined };
+      jest.spyOn(perpsActiveAssetAtom, 'get').mockResolvedValue({
+        ...asset,
+        margin: undefined,
+      });
+      jest.spyOn(perpsActiveAssetCtxAtom, 'get').mockResolvedValue({
+        ...asset,
+        ctx: { ...formatAssetCtx(null), midPrice, markPrice: '48000' },
+      });
+      jest.spyOn(perpsActiveAssetDataAtom, 'get').mockResolvedValue(undefined);
+      store.set(perpsAllMidsAtom(), {
+        mids: { BTC: btcMid, 'xyz:BTC': '48000' },
+      });
+      const { result } = renderHook(useHyperliquidActions, {
+        wrapper: createWrapper(store),
+      });
+      mockSubmitSizedOrder.mockClear().mockResolvedValue({ status: 'ok' });
+      await act(async () => {
+        const order = result.current.current.triggerOrder({
+          assetId: 0,
+          formData: {
+            ...store.get(tradingFormAtom()),
+            orderMode: 'trigger',
+            side,
+            sizeInputMode: EPerpsSizeInputMode.MANUAL,
+            size: '0.002',
+            triggerOrderType,
+            triggerPrice: '49000',
+            executionPrice: '49000',
+            triggerReduceOnly: false,
+          },
+        });
+        if (!tpsl) {
+          await expect(order).rejects.toThrow();
+          expect(mockSubmitSizedOrder).not.toHaveBeenCalled();
+          return;
+        }
+        await order;
+        expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ tpsl, isBuy: side === 'long' }),
+        );
+      });
+    },
+  );
 });

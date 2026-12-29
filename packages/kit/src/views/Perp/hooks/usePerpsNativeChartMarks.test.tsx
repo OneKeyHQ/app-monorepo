@@ -72,6 +72,42 @@ function fill(dir: string, side: IFill['side'], tid: number): IFill {
   };
 }
 
+afterEach(() => jest.clearAllMocks());
+
+it('keeps marks for unrelated fills but applies matching fills in a mixed batch', async () => {
+  jest
+    .spyOn(backgroundApiProxy.serviceHyperliquid, 'loadTradesHistory')
+    .mockResolvedValueOnce([fill('Open Long', 'B', 1)]);
+  const { result } = renderHook(usePerpsNativeChartMarks, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <IntlProvider locale="en-US" messages={enMessages}>
+        <>{children}</>
+      </IntlProvider>
+    ),
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const original = result.current[0].props.marks;
+  const emit = (fills: IFill[]) => {
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.HyperliquidDataUpdate, {
+        type: EPerpsSubscriptionCategory.ACCOUNT,
+        subType: ESubscriptionType.USER_FILLS,
+        data: { user: mockAccountAddress, fills },
+      });
+    });
+  };
+  const btc = { ...fill('Open Long', 'B', 2), coin: 'BTC' };
+  emit([btc]);
+  expect(result.current[0].props.marks).toBe(original);
+  emit([btc, fill('Close Long', 'A', 3)]);
+  expect(result.current[0].props.marks.map((mark) => mark.label)).toEqual([
+    'B',
+    'S',
+  ]);
+});
+
 it('relocalizes loaded and live fills immediately without reloading history', async () => {
   let locale = 'en-US';
   let messages: Record<string, string> = enMessages;

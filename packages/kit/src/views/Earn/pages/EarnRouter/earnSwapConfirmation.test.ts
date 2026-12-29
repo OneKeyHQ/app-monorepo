@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { SimpleDbEntityEarnFunding } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarnFunding';
+import { BinanceSmartChainUSDT } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import {
@@ -2098,6 +2099,7 @@ describe('standalone Pay with', () => {
   async function openTransfer(options?: {
     conflictScopes?: string[];
     minimum: string;
+    quotedMinimum?: string;
     beforeSend: (amount: string) => Promise<boolean>;
   }) {
     const prepared = prepareSwapFixture();
@@ -2105,7 +2107,7 @@ describe('standalone Pay with', () => {
       ...prepared.buildRes.result,
       fromAmount: '1',
       toAmount: '4',
-      minToAmount: '3.95',
+      minToAmount: options?.quotedMinimum ?? '3.95',
       allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
     };
     mockCheckAllowance.mockResolvedValue({ isApproved: true });
@@ -2179,6 +2181,194 @@ describe('standalone Pay with', () => {
     await expect(payment.result).rejects.toThrow();
     expect(payment.onBroadcast).not.toHaveBeenCalled();
     expect((await mockFunding.getFunding(legacy))?.status).toBe('unknown');
+  });
+
+  it.each([
+    { minToAmount: undefined, toAmount: '1.20' },
+    { minToAmount: 'invalid', toAmount: '1.20' },
+    { minToAmount: ['1'], toAmount: '1.20' },
+    { minToAmount: { toString: null }, toAmount: '1.20' },
+    { minToAmount: '0.999999', toAmount: '1.20' },
+    { minToAmount: '1.21', toAmount: '1.20' },
+    { minToAmount: '1.2000009', toAmount: '1.2000001' },
+    { minToAmount: '1.12', toAmount: '1.31' },
+  ])(
+    'checks the best eligible Unitas bridge quote before funding instead of %j',
+    async (invalid) => {
+      const usdt = {
+        ...toToken,
+        networkId: 'evm--56',
+        symbol: 'USDT',
+        decimals: 18,
+        contractAddress: BinanceSmartChainUSDT,
+      };
+      const pair = {
+        fromTokenInfo: fromToken,
+        toTokenInfo: usdt,
+        fromAmount: '1',
+      };
+      const eligible = {
+        ...pair,
+        info: { provider: 'second', providerName: 'Second' },
+        toAmount: '1.11',
+        minToAmount: '1',
+      };
+      mockFetchQuote.mockImplementationOnce(async () => {
+        for (const candidate of [
+          {
+            ...pair,
+            ...invalid,
+            info: { provider: 'first', providerName: 'First' },
+          },
+          eligible,
+          {
+            ...eligible,
+            info: { provider: 'third', providerName: 'Third' },
+            toAmount: '1.06',
+          },
+        ]) {
+          emitQuoteEvent({
+            type: 'message',
+            data: JSON.stringify({ data: [candidate] }),
+            lastEventId: null,
+            url: '',
+          });
+        }
+        emitQuoteEvent({ type: 'done' });
+      });
+      const onQuote = jest.fn();
+      const beforeSend = jest.fn(async () => false);
+      await sendEarnTransfer({
+        account: payer,
+        toAccount: { ...payer, networkId: usdt.networkId },
+        fromToken,
+        toToken: usdt,
+        amount: '1',
+        transferLimits: {
+          minimumDeposit: '1',
+          precision: 6,
+          remainingCap: '1.30',
+        },
+        isCurrent: () => true,
+        currencyInfo: { id: 'usd', symbol: '$' },
+        onBroadcast: jest.fn(),
+        beforeSend,
+        onQuote,
+        navigateToConfirm: jest.fn(),
+      });
+      expect(beforeSend).toHaveBeenCalledTimes(1);
+      expect(beforeSend).toHaveBeenCalledWith('1', '1.11');
+      expect(onQuote).toHaveBeenCalledWith(expect.objectContaining(eligible));
+      expect(mockFetchQuote).toHaveBeenCalledTimes(1);
+      expect(mockBuildSwap).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { limited: false, nextMinimum: '1', expected: 'higher' },
+    { limited: true, nextMinimum: '1', expected: 'lower' },
+    { limited: true, nextMinimum: '1', expected: 'lower', sameProvider: true },
+    { limited: true, nextMinimum: '0.8', expected: 'higher' },
+  ])(
+    'ranks the latest quotes, retaining the estimate for a blocked transfer (%j)',
+    async ({ limited, nextMinimum, expected, sameProvider }) => {
+      const request = fetchEarnSwapQuote({
+        fromToken,
+        toToken,
+        amount: '1',
+        account: payer,
+        standalone: true,
+        transferLimits: limited
+          ? { minimumDeposit: '1', precision: 6 }
+          : undefined,
+      });
+      const pair = {
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '1',
+      };
+      const higher = {
+        ...pair,
+        info: { provider: 'higher', providerName: 'Higher' },
+        toAmount: '1.25',
+        minToAmount: '1.2',
+      };
+      const lower = {
+        ...pair,
+        info: {
+          provider: sameProvider ? 'higher' : 'lower',
+          providerName: 'Lower',
+        },
+        toAmount: '1.1',
+        minToAmount: nextMinimum,
+      };
+      for (const data of [[higher, lower], [{ ...higher, minToAmount: '' }]]) {
+        emitQuoteEvent({
+          type: 'message',
+          data: JSON.stringify({ data }),
+          lastEventId: null,
+          url: '',
+        });
+      }
+      emitQuoteEvent({ type: 'done' });
+      await expect(request).resolves.toMatchObject({
+        info: expected === 'higher' ? higher.info : lower.info,
+        minToAmount: expected === 'higher' ? '' : nextMinimum,
+      });
+    },
+  );
+
+  it.each([true, false])(
+    'discards a withdrawn route before selecting the next quote (alternative=%s)',
+    async (alternative) => {
+      const request = fetchEarnSwapQuote({
+        fromToken,
+        toToken,
+        amount: '1',
+        account: payer,
+        standalone: true,
+        transferLimits: { minimumDeposit: '1', precision: 6 },
+      });
+      const first = {
+        info: { provider: 'fast', providerName: 'Fast' },
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '1',
+        toAmount: '1.2',
+        minToAmount: '1.1',
+      };
+      const second = {
+        ...first,
+        info: { provider: 'safe', providerName: 'Safe' },
+        toAmount: '1.1',
+      };
+      for (const data of [
+        alternative ? [first, second] : [first],
+        [{ ...first, errorMessage: 'unavailable', toAmount: '0' }],
+      ]) {
+        emitQuoteEvent({
+          type: 'message',
+          data: JSON.stringify({ data }),
+          lastEventId: null,
+          url: '',
+        });
+      }
+      emitQuoteEvent({ type: 'done' });
+      if (alternative) {
+        await expect(request).resolves.toMatchObject(second);
+      } else {
+        await expect(request).rejects.toMatchObject({ reason: 'noRoute' });
+      }
+    },
+  );
+
+  it('keeps a missing built minimum distinct from an unchanged estimate', async () => {
+    const beforeSend = jest.fn(async (minimum: string) => Boolean(minimum));
+    await expect(
+      openTransfer({ quotedMinimum: '4', minimum: '', beforeSend }),
+    ).rejects.toThrow('Transfer did not open');
+    expect(beforeSend).toHaveBeenLastCalledWith('', '4');
+    expect(persistEarnSwapHistory).not.toHaveBeenCalled();
   });
 
   it('stops before confirmation when the built minimum no longer backs the loan (OK-69814)', async () => {

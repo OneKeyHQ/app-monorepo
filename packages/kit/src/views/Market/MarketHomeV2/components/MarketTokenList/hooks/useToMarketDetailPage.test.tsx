@@ -880,7 +880,6 @@ describe('useToDetailPage', () => {
     expect(preloadMarketDetailV2Page).toHaveBeenLastCalledWith({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: true,
       layout: 'mobile',
     });
     mockedPlatformEnv.isExtensionUiPopup = true;
@@ -1306,7 +1305,6 @@ describe('useToDetailPage', () => {
     expect(preloadMarketDetailV2Page).toHaveBeenLastCalledWith({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: false,
       layout: 'mobile',
     });
     mockedPlatformEnv.isExtensionUiPopup = true;

@@ -729,6 +729,7 @@ export interface IAppEventBusPayload {
     | { status: 'disconnected' | 'error' }
   );
   [EAppEventBusNames.PerpsWebSocketRecovered]: undefined;
+  [EAppEventBusNames.PerpsTradingUniverseUpdated]: undefined;
   [EAppEventBusNames.PerpsTvPriceScaleRefreshed]: {
     symbol: string;
     priceScale: number;

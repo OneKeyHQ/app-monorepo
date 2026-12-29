@@ -139,6 +139,7 @@ import {
 } from '../../utils/perpsMarketDataFreshness';
 import {
   type IPerpsOrderPanelEnableTradingMode,
+  getPerpsOrderPanelActivationReview,
   getPerpsOrderPanelPostEnableTradingResult,
   shouldBlockPerpsOrderPanelPreEnableTradingForMargin,
   shouldDisablePerpsOrderPanelTradingButton,
@@ -156,6 +157,7 @@ import {
 import { showEnableTradingStepsDialog } from './modals/EnableTradingStepsDialog';
 import { showOrderConfirmDialog } from './modals/OrderConfirmModal';
 
+import type { IUseOrderConfirmReturn } from '../../hooks/useOrderConfirm';
 import type { LayoutChangeEvent } from 'react-native';
 
 interface ITradingButtonGroupProps {
@@ -216,7 +218,7 @@ interface ISideButtonProps {
   isLiveStatusPending?: boolean;
   enableTradingModeOverride?: IPerpsOrderPanelEnableTradingMode;
   marketDataFreshness: IPerpsMarketDataFreshness;
-  handleConfirm: (overrideSide?: 'long' | 'short') => Promise<void>;
+  handleConfirm: IUseOrderConfirmReturn['handleConfirm'];
   onRequestSizeInputFocus?: () => void;
   minimumOrderActionRef?: MutableRefObject<
     ISizeInputMinimumOrderAction | undefined
@@ -232,9 +234,8 @@ interface ISideButtonProps {
 }
 
 const PERPS_WEBSOCKET_OPEN_READY_STATE = 1;
-const noopHandleConfirm: (
-  overrideSide?: 'long' | 'short',
-) => Promise<void> = async () => undefined;
+const noopHandleConfirm: ISideButtonProps['handleConfirm'] = async () =>
+  undefined;
 
 function hasPerpsOrderSizeInput(
   formData: Pick<ITradingFormData, 'sizeInputMode' | 'size' | 'sizePercent'>,
@@ -829,6 +830,7 @@ function SideButtonInternal({
     activePositionsValue,
     activeTradeInstrument,
     computedSizeForSide,
+    maxPositionSize: calculations.maxPositionSize,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -857,6 +859,7 @@ function SideButtonInternal({
     activePositionsValue,
     activeTradeInstrument,
     computedSizeForSide,
+    maxPositionSize: calculations.maxPositionSize,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -1564,7 +1567,48 @@ function SideButtonInternal({
       // wrongly raise the "minimum $10" toast and swallow the enable-trading
       // dialog. Running validation here covers both the just-enabled path and
       // accounts that can already trade.
-      const validationState = latestOrderPanelStateRef.current;
+      const submitState = latestOrderPanelStateRef.current;
+      const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
+        formData: submitState.formData,
+        side,
+        price: submitState.effectivePriceBN.toFixed(),
+      });
+      const showConfirmation = shouldShowOrderConfirm({
+        skipOrderConfirm: submitState.perpsCustomSettings.skipOrderConfirm,
+        aggressiveLimitPriceWarning,
+      });
+      const review =
+        shouldEnableTradingBeforeOrder && !showConfirmation
+          ? getPerpsOrderPanelActivationReview(
+              preEnableOrderPanelState,
+              submitState,
+              !submitState.isSpot &&
+                Boolean(getPerpTradeReduceOnly(submitState.formData)),
+            )
+          : undefined;
+      if (review?.blocked) {
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.target_market_data_changed__msg,
+          }),
+        });
+        return;
+      }
+      // Validate the same quantity that will be sent, at the latest price.
+      const validationState =
+        review?.reviewedSize === undefined
+          ? submitState
+          : {
+              ...submitState,
+              computedSizeForSide: preEnableOrderPanelState.computedSizeForSide,
+              isMinimumOrderNotMetForSide: isBelowMinimumOrderValue(
+                preEnableOrderPanelState.computedSizeForSide.multipliedBy(
+                  submitState.isTwapMode
+                    ? submitState.twapReferencePriceBN
+                    : submitState.effectivePriceBN,
+                ),
+              ),
+            };
       const localInvalidReason = validateOrderPanelState({
         orderPanelState: validationState,
         validationSide: side,
@@ -1580,7 +1624,6 @@ function SideButtonInternal({
         }
         return;
       }
-      const submitState = latestOrderPanelStateRef.current;
       const reduceOnly =
         !submitState.isSpot &&
         ((submitState.isScaleMode && submitState.formData.scaleReduceOnly) ||
@@ -1646,17 +1689,7 @@ function SideButtonInternal({
         });
       }
 
-      const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
-        formData: submitState.formData,
-        side,
-        price: submitState.effectivePriceBN.toFixed(),
-      });
-      if (
-        shouldShowOrderConfirm({
-          skipOrderConfirm: submitState.perpsCustomSettings.skipOrderConfirm,
-          aggressiveLimitPriceWarning,
-        })
-      ) {
+      if (showConfirmation) {
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
@@ -1666,7 +1699,7 @@ function SideButtonInternal({
           aggressiveLimitPriceWarning,
         });
       } else {
-        void handleConfirmRef.current(side);
+        void handleConfirmRef.current(side, review?.reviewedSize);
       }
     },
     1000,
@@ -2554,9 +2587,7 @@ const TradingButtonGroupConfirmRef = memo(
     handleConfirmRef,
     marketDataFreshness,
   }: {
-    handleConfirmRef: MutableRefObject<
-      (overrideSide?: 'long' | 'short') => Promise<void>
-    >;
+    handleConfirmRef: MutableRefObject<ISideButtonProps['handleConfirm']>;
     marketDataFreshness: IPerpsMarketDataFreshness;
   }) => {
     const { handleConfirm } = useOrderConfirmWithMarketDataFreshness({
@@ -2585,9 +2616,8 @@ function TradingButtonGroupLive({
   const tradingSide = useTradingFormSide();
   const marketDataFreshness = usePerpsOrderFormMarketDataFreshness();
   const liveHandleConfirmRef = useRef(noopHandleConfirm);
-  const handleConfirm = useCallback(
-    (overrideSide?: 'long' | 'short') =>
-      liveHandleConfirmRef.current(overrideSide),
+  const handleConfirm = useCallback<ISideButtonProps['handleConfirm']>(
+    (...args) => liveHandleConfirmRef.current(...args),
     [],
   );
   const isSpot = tradingMode === 'spot';

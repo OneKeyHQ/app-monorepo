@@ -60,6 +60,7 @@ import type {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   perpsActiveAccountAtom,
+  usePerpsAbstractionModeAtom,
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
@@ -79,6 +80,7 @@ import { EModalReceiveRoutes } from '@onekeyhq/shared/src/routes/receive';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
@@ -329,7 +331,8 @@ function DepositWithdrawContent({
   const [activeAccount] = usePerpsActiveAccountAtom();
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
   const [, setPerpsCustomSettings] = usePerpsCustomSettingsAtom();
-  const withdrawable = computedValue?.withdrawable ?? '';
+  const [mode] = usePerpsAbstractionModeAtom();
+  const withdrawable = computedValue?.availableUsdc ?? '';
   const [depositInputUnit, setDepositInputUnit] = useState<'token' | 'usd'>(
     'usd',
   );
@@ -514,7 +517,37 @@ function DepositWithdrawContent({
     cachedQuote: withdrawFeeQuoteCache[withdrawDestinationId],
     reserve: matchedWithdrawReserve,
   });
-  const isWithdrawDestinationReady = feeReady && !hasWithdrawAccountChanged;
+  // A missing mode can hide the entire spot balance, so recover it even
+  // when there is no amount the user could enter to trigger submission.
+  const modeAddress =
+    selectedAction === 'withdraw' &&
+    !hasWithdrawAccountChanged &&
+    (!mode?.mode ||
+      mode.source === 'cache' ||
+      mode.accountAddress?.toLowerCase() !==
+        selectedAccount.accountAddress?.toLowerCase())
+      ? selectedAccount.accountAddress
+      : undefined;
+  const { result: failedModeAddress, run: refreshMode } = usePromiseResult(
+    async () => {
+      if (!modeAddress) return undefined;
+      const confirmed = await backgroundApiProxy.serviceHyperliquid
+        .fetchUserAbstraction(modeAddress)
+        .catch((error: unknown) => {
+          const { errorName, errorCode } = getSafeErrorIdentifiers(error);
+          defaultLogger.app.error.log(
+            `Perps withdrawal mode refresh failed (${errorName ?? errorCode ?? 'unknown'})`,
+          );
+          return undefined;
+        });
+      return confirmed ? undefined : modeAddress;
+    },
+    [modeAddress],
+    { revalidateOnReconnect: Boolean(modeAddress) },
+  );
+  const modeFailed = Boolean(modeAddress && failedModeAddress === modeAddress);
+  const isWithdrawDestinationReady =
+    feeReady && !hasWithdrawAccountChanged && !modeAddress;
   const hasWithdrawReserveFetchFailed =
     needsWithdrawReserve &&
     Boolean(currentReserve) &&
@@ -1005,10 +1038,7 @@ function DepositWithdrawContent({
     currentPerpsDepositSelectedToken?.balanceParsed,
     currentPerpsDepositSelectedToken?.symbol,
   ]);
-  const hasCachedWithdrawableValue =
-    computedValue?.withdrawable !== undefined &&
-    computedValue?.withdrawable !== null &&
-    computedValue?.withdrawable !== '';
+  const hasCachedWithdrawableValue = withdrawable !== '';
   const shouldShowWithdrawableSkeleton =
     perpsAccountLoading?.selectAccountLoading && !hasCachedWithdrawableValue;
 
@@ -1775,8 +1805,11 @@ function DepositWithdrawContent({
     errorMessage: intl.formatMessage({
       id: ETranslations.global_unknown_error_retry_message,
     }),
-    routeFailed,
-    retryRoute: retryWithdrawRoute,
+    routeFailed: routeFailed || modeFailed,
+    retryRoute: async () => {
+      if (modeFailed) await refreshMode();
+      return retryWithdrawRoute();
+    },
     retryFee: feeFailed ? refreshWithdrawFee : undefined,
     retryReserve: hasWithdrawReserveFetchFailed
       ? refreshWithdrawReserve
