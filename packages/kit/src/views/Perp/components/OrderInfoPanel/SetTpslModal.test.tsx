@@ -11,7 +11,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { createStore } from 'jotai';
-import { IntlProvider } from 'react-intl';
+import { IntlProvider, createIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
 import { beginPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
@@ -22,7 +22,7 @@ import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk
 
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 
-import SetTpslModal from './SetTpslModal';
+import SetTpslModal, { showSetTpslDialog } from './SetTpslModal';
 
 const mockAccountAddress = '0x1111111111111111111111111111111111111111';
 let mockActiveOwner = mockAccountAddress;
@@ -42,6 +42,20 @@ const mockSetPositionTpsl = jest.fn();
 const mockEnsureTradingEnabled = jest.fn();
 const mockGetOrderSigner = jest.fn();
 const mockCancel = jest.fn();
+const mockShowDialog = jest.fn<
+  { close: () => void },
+  [{ renderContent: React.ReactElement; onCloseStart?: () => void }]
+>();
+const mockEvents = new EventTarget();
+const mockPress = jest.fn((press: () => void) => press());
+const mockNavigation = {
+  isFocused: jest.fn(() => true),
+  goBack: jest.fn(),
+  addListener: (name: string, listener: EventListener) => {
+    mockEvents.addEventListener(name, listener);
+    return () => mockEvents.removeEventListener(name, listener);
+  },
+};
 
 function mockContainer({ children }: PropsWithChildren) {
   return children;
@@ -77,6 +91,10 @@ jest.mock('react-native', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  Dialog: {
+    show: (props: Parameters<typeof mockShowDialog>[0]) =>
+      mockShowDialog(props),
+  },
   Page: Object.assign(mockContainer, {
     Header: () => null,
     Body: mockContainer,
@@ -113,7 +131,7 @@ jest.mock('@onekeyhq/components', () => ({
     <button
       type="button"
       disabled={disabled}
-      onClick={onPress}
+      onClick={() => onPress && mockPress(onPress)}
       style={{ height, minWidth }}
     >
       {children}
@@ -127,7 +145,7 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockRoute }),
-  useNavigation: () => ({ goBack: jest.fn() }),
+  useNavigation: () => mockNavigation,
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -210,7 +228,13 @@ jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
     />
   ),
 }));
-jest.mock('../PerpsSlider', () => ({ PerpsSlider: () => null }));
+jest.mock('../PerpsSlider', () => ({
+  PerpsSlider: ({ onChange }: { onChange: (value: number) => void }) => (
+    <button type="button" onClick={() => onChange(25)}>
+      25% size
+    </button>
+  ),
+}));
 
 function modalAtMid(
   mid: string | undefined,
@@ -514,6 +538,231 @@ describe('position TP/SL confirmation', () => {
     expect(Toast.error).toHaveBeenCalledWith({
       title: enMessages.active_trading_account_changed__msg,
     });
+  });
+
+  it('drops the pending quote as soon as dialog dismissal starts, before unmount', async () => {
+    const quote = Promise.withResolvers<string>();
+    mockReferencePrice.mockReturnValueOnce(quote.promise);
+    mockShowDialog.mockReturnValueOnce({ close: jest.fn() });
+    showSetTpslDialog({
+      ...mockRoute,
+      tradingUiMode: 'pro',
+      presetTpsl: 'tp',
+      presetTriggerPrice: '1840',
+      intl: createIntl({ locale: 'en', messages: enMessages }),
+    });
+    const [{ renderContent, onCloseStart }] = mockShowDialog.mock.calls[0];
+    render(
+      <IntlProvider locale="en" messages={enMessages}>
+        <mockMidPrice.Provider value={undefined}>
+          {renderContent}
+        </mockMidPrice.Provider>
+      </IntlProvider>,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+    });
+    expect(mockReferencePrice).toHaveBeenCalledWith('ETH');
+    await act(async () => {
+      onCloseStart?.();
+      quote.resolve('1830');
+    });
+    expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+  });
+
+  it.each(['beforeRemove', 'transitionStart', 'blur'])(
+    'handles %s when the live quote returns before page unmount',
+    async (event) => {
+      const quote = Promise.withResolvers<string>();
+      mockReferencePrice.mockReturnValueOnce(quote.promise);
+      mockRoute.tradingUiMode = 'simple';
+      const { rerender } = render(modalAtMid(undefined));
+      fireEvent.change(screen.getByPlaceholderText('TP Price'), {
+        target: { value: '1840' },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+      });
+      expect(mockReferencePrice).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        mockEvents.dispatchEvent(
+          new MessageEvent(event, { data: { closing: true } }),
+        );
+        rerender(modalAtMid('1830'));
+      });
+      await act(async () => {
+        quote.resolve('1830');
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(
+        event === 'blur' ? 1 : 0,
+      );
+    },
+  );
+
+  it.each([
+    ['TP Price', '1900', '0.5'],
+    ['SL Price', '1840', '0.5'],
+    ['Partial amount', '1840', '0.3'],
+    ['slider', '1840', '0.25'],
+    ['checkbox', '1840', '0'],
+  ])(
+    'requires a fresh confirmation only after editing %s while fetching a quote',
+    async (field, tp, size) => {
+      const quote = Promise.withResolvers<string>();
+      mockReferencePrice
+        .mockReturnValueOnce(quote.promise)
+        .mockResolvedValueOnce('1830');
+      render(modalAtMid(undefined));
+      fireEvent.change(screen.getByPlaceholderText('TP Price'), {
+        target: { value: '1840' },
+      });
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.change(screen.getByLabelText('Partial amount'), {
+        target: { value: '0.5' },
+      });
+      const submit = screen.getByRole<HTMLButtonElement>('button', {
+        name: 'Confirm Order',
+      });
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+      expect(mockReferencePrice).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        if (field === 'checkbox') fireEvent.click(screen.getByRole('checkbox'));
+        else if (field === 'slider')
+          fireEvent.click(screen.getByRole('button', { name: '25% size' }));
+        else if (field === 'Partial amount')
+          fireEvent.change(screen.getByLabelText(field), {
+            target: { value: size },
+          });
+        else
+          fireEvent.change(screen.getByPlaceholderText(field), {
+            target: { value: field === 'SL Price' ? '1780' : tp },
+          });
+      });
+      expect(submit.disabled).toBe(false);
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+      await act(async () => {
+        quote.resolve('1830');
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+      expect(mockSetPositionTpsl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tpTriggerPx: tp,
+          ...(field === 'SL Price' ? { slTriggerPx: '1780' } : {}),
+          positionSize: size,
+        }),
+      );
+    },
+  );
+
+  it.each(['close', 'edit'])(
+    'ignores a deferred button callback after %s',
+    async (action) => {
+      render(modalAtMid('1830'));
+      const input = screen.getByPlaceholderText('TP Price');
+      fireEvent.change(input, { target: { value: '1840' } });
+      const submit = screen.getByRole('button', { name: 'Confirm Order' });
+      // Button schedules its default handler for the next turn.
+      const tick = Promise.withResolvers<void>();
+      mockPress.mockImplementationOnce((press) => {
+        void tick.promise.then(press);
+      });
+      fireEvent.click(submit);
+      if (action === 'edit')
+        fireEvent.change(input, { target: { value: '1900' } });
+      else mockEvents.dispatchEvent(new Event('beforeRemove'));
+      await act(async () => {
+        tick.resolve();
+      });
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(
+        action === 'edit' ? 1 : 0,
+      );
+    },
+  );
+
+  it.each(['cover', 'cancel gesture', 'reopen'])(
+    'keeps the page usable after %s',
+    async (action) => {
+      const quote = Promise.withResolvers<string>();
+      mockReferencePrice
+        .mockReturnValueOnce(quote.promise)
+        .mockResolvedValueOnce('1830');
+      render(modalAtMid(undefined));
+      fireEvent.change(screen.getByPlaceholderText('TP Price'), {
+        target: { value: '1840' },
+      });
+      const submit = screen.getByRole('button', { name: 'Confirm Order' });
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+      mockNavigation.isFocused.mockReturnValueOnce(action !== 'cover');
+      await act(async () => {
+        mockEvents.dispatchEvent(
+          new MessageEvent('transitionStart', { data: { closing: true } }),
+        );
+        if (action === 'cancel gesture')
+          mockEvents.dispatchEvent(new Event('gestureCancel'));
+        if (action === 'reopen')
+          mockEvents.dispatchEvent(
+            new MessageEvent('transitionStart', { data: { closing: false } }),
+          );
+        quote.resolve('1830');
+      });
+      if (action !== 'cover') {
+        expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+        await act(async () => {
+          fireEvent.click(submit);
+        });
+      }
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([true, false])(
+    'closes only once after dispatch when a back gesture is cancelled: %s',
+    async (cancelled) => {
+      const sent = Promise.withResolvers<void>();
+      mockSetPositionTpsl.mockReturnValueOnce(sent.promise);
+      mockNavigation.goBack.mockClear();
+      render(modalAtMid('1830'));
+      fireEvent.change(screen.getByPlaceholderText('TP Price'), {
+        target: { value: '1840' },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        mockEvents.dispatchEvent(
+          new MessageEvent('transitionStart', { data: { closing: true } }),
+        );
+        if (cancelled) mockEvents.dispatchEvent(new Event('gestureCancel'));
+        sent.resolve();
+      });
+      expect(mockNavigation.goBack).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+    },
+  );
+
+  it('does not dispatch the previous draft after an edit during trading enablement', async () => {
+    const check = Promise.withResolvers<void>();
+    mockEnsureTradingEnabled.mockReturnValueOnce(check.promise);
+    render(modalAtMid('1830'));
+    const input = screen.getByPlaceholderText('TP Price');
+    fireEvent.change(input, { target: { value: '1840' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+    await act(async () => {
+      fireEvent.change(input, { target: { value: '1900' } });
+      check.resolve();
+    });
+    expect(mockSetPositionTpsl).not.toHaveBeenCalled();
   });
 
   it('only sends one position order when confirmation repeats before the quote returns', async () => {

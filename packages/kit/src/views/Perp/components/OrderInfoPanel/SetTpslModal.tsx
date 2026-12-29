@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { BigNumber } from 'bignumber.js';
@@ -16,6 +24,7 @@ import {
   YStack,
   getFontSize,
 } from '@onekeyhq/components';
+import type { StackNavigationProp } from '@onekeyhq/components/src/layouts/Navigation/StackNavigator';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import {
@@ -75,7 +84,26 @@ export type { ISetTpslParams };
 
 interface ISetTpslFormProps extends Omit<ISetTpslParams, 'isMobile'> {
   inPage?: boolean;
+  editorRef: React.RefObject<ITpslEditor>;
   onClose: () => void;
+}
+
+interface IPendingConfirmation {
+  dismissed?: boolean;
+  wake?: () => void;
+}
+
+interface ITpslEditor {
+  closing?: boolean;
+  pending?: IPendingConfirmation;
+}
+
+function dismissEditor(editor: ITpslEditor) {
+  editor.closing = true;
+  if (editor.pending) {
+    editor.pending.dismissed = true;
+    editor.pending.wake?.();
+  }
 }
 
 function getTriggerPriceErrors(
@@ -265,6 +293,7 @@ const SetTpslForm = memo(
     presetTriggerPrice,
     presetTpsl,
     inPage = false,
+    editorRef,
     onClose = () => {},
   }: ISetTpslFormProps) => {
     const intl = useIntl();
@@ -280,11 +309,10 @@ const SetTpslForm = memo(
     });
     const latestMidPriceRef = useRef(midPrice);
     latestMidPriceRef.current = midPrice;
-    const onMidRecovered = useRef<(() => void) | undefined>(undefined);
     const hasMidPrice = Boolean(midPrice);
     useEffect(() => {
-      if (hasMidPrice) onMidRecovered.current?.();
-    }, [hasMidPrice]);
+      if (hasMidPrice) editorRef.current.pending?.wake?.();
+    }, [editorRef, hasMidPrice]);
 
     const { activePositions, accountAddress: positionsOwner } =
       usePerpsAccountScopedPositionsState();
@@ -449,11 +477,30 @@ const SetTpslForm = memo(
         presetTriggerPrice && presetTpsl === 'sl' ? presetTriggerPrice : '',
       amount: '',
       percentage: 100,
+      configureAmount: false,
     }));
-    const [configureAmount, setConfigureAmount] = useState(false);
+    const { configureAmount } = formData;
+    // The button can deliver a press on the next turn. Invalidate its draft
+    // synchronously, including before the next render or the first await.
+    const latestForm = useRef(formData);
+    const updateForm = useCallback(
+      (changes: Partial<typeof formData>) => {
+        const current = latestForm.current;
+        if (
+          Object.entries(changes).every(
+            ([key, value]) => current[key as keyof typeof current] === value,
+          )
+        )
+          return;
+        latestForm.current = { ...current, ...changes };
+        setFormData(latestForm.current);
+        // Let the trader reconfirm without waiting for the old quote.
+        editorRef.current.pending?.wake?.();
+      },
+      [editorRef],
+    );
 
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const submittingRef = useRef(false);
     const displayName = useMemo(() => {
       if (!currentPosition) return '';
       const parsed = parseDexCoin(currentPosition.coin);
@@ -469,42 +516,22 @@ const SetTpslForm = memo(
       return formatHlSize(amount, szDecimals) || '0';
     }, [positionSize, formData.percentage, szDecimals]);
 
-    const handleTpslChange = useCallback(
-      (data: { tpPrice: string; slPrice: string }) => {
-        setFormData((prev) => ({ ...prev, ...data }));
-      },
-      [],
-    );
-
     const handlePercentageChange = useCallback(
       (percentage: number) => {
         const amount = positionSize.multipliedBy(percentage).dividedBy(100);
-        setFormData((prev) => ({
-          ...prev,
+        updateForm({
           percentage,
           amount: formatHlSize(amount, szDecimals) || '0',
-        }));
+        });
       },
-      [positionSize, szDecimals],
+      [positionSize, szDecimals, updateForm],
     );
 
     const handleAmountChange = useCallback(
       (value: string) => {
         const processedValue = value.replace(/。/g, '.');
-        if (processedValue === '') {
-          setFormData((prev) => ({
-            ...prev,
-            amount: '',
-            percentage: 0,
-          }));
-          return;
-        }
-        if (processedValue === '.') {
-          setFormData((prev) => ({
-            ...prev,
-            amount: processedValue,
-            percentage: 0,
-          }));
+        if (processedValue === '' || processedValue === '.') {
+          updateForm({ amount: processedValue, percentage: 0 });
           return;
         }
 
@@ -520,17 +547,16 @@ const SetTpslForm = memo(
           ? numericValue.dividedBy(positionSize).multipliedBy(100).toNumber()
           : 0;
 
-        setFormData((prev) => ({
-          ...prev,
+        updateForm({
           // The next keypad press builds on this text, including a trailing decimal.
           amount:
             platformEnv.isNative && !exceedsPosition
               ? processedValue
               : numericValue.toFixed(),
           percentage: Math.min(100, Math.max(0, percentage)),
-        }));
+        });
       },
-      [positionSize],
+      [positionSize, updateForm],
     );
 
     const draft = useMemo(
@@ -552,14 +578,27 @@ const SetTpslForm = memo(
       hasPositionTpslSubmission(draft) && !priceErrors.tp && !priceErrors.sl;
 
     const handleSubmit = useCallback(async () => {
-      if (submittingRef.current) return;
-      submittingRef.current = true;
+      const editor = editorRef.current;
+      if (
+        editor.pending ||
+        editor.closing ||
+        !isMounted.current ||
+        formData !== latestForm.current
+      )
+        return;
+      const pending: IPendingConfirmation = {};
+      editor.pending = pending;
+      const isCurrent = () =>
+        !pending.dismissed &&
+        isMounted.current &&
+        formData === latestForm.current &&
+        isPositionSessionCurrent();
       try {
         setIsSubmitting(true);
         const midAtPress = latestMidPriceRef.current;
         const signerAtPress = hyperliquidActions.current.getOrderSigner();
         await ensureTradingEnabled();
-        if (!isMounted.current || !isPositionSessionCurrent()) return;
+        if (!isCurrent()) return;
         // A position can belong to a different market than the trading form.
         // Prefer a live quote that arrived while fetching its reference price.
         let referencePrice: string | undefined;
@@ -574,12 +613,12 @@ const SetTpslForm = memo(
           let quote: { price: string | undefined } | undefined;
           do {
             const recovered = new Promise<undefined>((resolve) => {
-              onMidRecovered.current = () => resolve(undefined);
+              pending.wake = () => resolve(undefined);
             });
             quote = await Promise.race([recovered, request]);
+            if (!isCurrent()) return;
           } while (!quote && !latestMidPriceRef.current);
           referencePrice = quote?.price;
-          if (!isMounted.current || !isPositionSessionCurrent()) return;
         }
         // Recovery can finish during either await, even for the same address.
         if (!midAtPress || !midAfterCheck) {
@@ -676,24 +715,23 @@ const SetTpslForm = memo(
           tpTriggerPx: submission.tpTriggerPx,
           slTriggerPx: submission.slTriggerPx,
         });
-        onClose();
+        // A cancelled back gesture leaves the editor open for this receipt.
+        if (!editor.closing && isMounted.current) onClose();
       } catch (error) {
         console.error('SetTpslModal handleSubmit error:', error);
       } finally {
-        onMidRecovered.current = undefined;
-        submittingRef.current = false;
+        editor.pending = undefined;
         if (isMounted.current) setIsSubmitting(false);
       }
     }, [
       coin,
+      editorRef,
       isMounted,
       isPositionSessionCurrent,
       tradingUiMode,
       configureAmount,
-      formData.amount,
+      formData,
       calculatedAmount,
-      formData.tpPrice,
-      formData.slPrice,
       positionSize,
       assetId,
       isLongPosition,
@@ -792,7 +830,7 @@ const SetTpslForm = memo(
             tpsl={{ tpPrice: formData.tpPrice, slPrice: formData.slPrice }}
             tpError={priceErrors.tp}
             slError={priceErrors.sl}
-            onChange={handleTpslChange}
+            onChange={updateForm}
             amount={
               configureAmount
                 ? formData.amount || calculatedAmount
@@ -816,7 +854,9 @@ const SetTpslForm = memo(
             <Checkbox
               testID="perp-checkbox"
               value={configureAmount}
-              onChange={(checked) => setConfigureAmount(Boolean(checked))}
+              onChange={(checked) =>
+                updateForm({ configureAmount: Boolean(checked) })
+              }
               label={intl.formatMessage({
                 id: ETranslations.perp_tp_sl_partial_position,
               })}
@@ -899,7 +939,28 @@ function SetTpslModal() {
 
   const { coin, szDecimals, assetId, tradingUiMode, expectedAccountAddress } =
     route.params;
-  const navigation = useNavigation();
+  const navigation = useNavigation<StackNavigationProp<IModalPerpParamList>>();
+  const editorRef = useRef<ITpslEditor>({});
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    const remove = navigation.addListener('beforeRemove', (event) => {
+      if (!event.defaultPrevented) dismissEditor(editor);
+    });
+    // Native stacks also emit closing when another route covers this page.
+    // A back gesture starts while the page is still focused, before removal.
+    const transition = navigation.addListener('transitionStart', ({ data }) => {
+      if (!data.closing) editor.closing = false;
+      else if (navigation.isFocused()) dismissEditor(editor);
+    });
+    const cancel = navigation.addListener('gestureCancel', () => {
+      editor.closing = false;
+    });
+    return () => {
+      remove();
+      transition();
+      cancel();
+    };
+  }, [navigation]);
   const handleClose = useCallback(() => {
     navigation.goBack();
   }, [navigation]);
@@ -927,6 +988,7 @@ function SetTpslModal() {
                 szDecimals={szDecimals}
                 assetId={assetId}
                 inPage
+                editorRef={editorRef}
                 onClose={handleClose}
               />
             </PerpKeyboardAwareDialogContent>
@@ -948,7 +1010,9 @@ export function showSetTpslDialog({
   expectedAccountAddress,
   intl,
 }: ISetTpslParams & { intl: IntlShape }) {
+  const editorRef: React.RefObject<ITpslEditor> = { current: {} };
   const dialogInstance = Dialog.show({
+    onCloseStart: () => dismissEditor(editorRef.current),
     title: intl.formatMessage({
       id: ETranslations.perp_tp_sl_position,
     }),
@@ -966,6 +1030,7 @@ export function showSetTpslDialog({
             assetId={assetId}
             presetTriggerPrice={presetTriggerPrice}
             presetTpsl={presetTpsl}
+            editorRef={editorRef}
             onClose={() => {
               void dialogInstance.close();
             }}
