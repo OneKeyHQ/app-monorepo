@@ -547,7 +547,10 @@ export function DustSweepFilters({ desktop }: { desktop: boolean }) {
       alignItems="center"
       justifyContent="space-between"
     >
+      {/* Keep the chips and their labels under stable native parents when Stop re-enables touch. */}
       <XStack
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        collapsableChildren={platformEnv.isNativeAndroid ? false : undefined}
         gap="$1"
         cursor={selecting ? undefined : 'not-allowed'}
         pointerEvents={selecting ? 'auto' : 'none'}
