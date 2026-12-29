@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { Keyboard } from 'react-native';
@@ -31,6 +31,8 @@ import {
   parseSignedMessage,
 } from '../signedMessage';
 import { SignAndVerifyMessageTestIDs } from '../testIDs';
+
+import type { TextInputSelectionChangeEvent } from 'react-native';
 
 type IVerifyFormData = {
   message: string;
@@ -158,14 +160,39 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
   // Native onChange can update RHF before onChangeText. Use the rendered
   // value to identify the insertion, not the live form store.
   const watchedMessage = form.watch('message');
+  const selectionRef = useRef<
+    | {
+        key: keyof IVerifyFormData;
+        previous: string;
+        selection: { start: number; end: number };
+      }
+    | undefined
+  >(undefined);
   const pasteProps = (
     key: 'message' | 'address' | 'signature',
     previous: string,
   ) =>
     platformEnv.isNative
       ? {
+          onSelectionChange: ({
+            nativeEvent,
+          }: TextInputSelectionChangeEvent) => {
+            selectionRef.current = {
+              key,
+              previous,
+              selection: nativeEvent.selection,
+            };
+          },
           onChangeText: (value: string) => {
-            const fields = parseInsertedMessage(previous, value);
+            const edit = selectionRef.current;
+            selectionRef.current = undefined;
+            const fields = parseInsertedMessage(
+              previous,
+              value,
+              edit?.key === key && edit.previous === previous
+                ? edit.selection
+                : undefined,
+            );
             if (!fields) return value;
             fill(fields);
             // Form.Field forwards the return value to React Hook Form.

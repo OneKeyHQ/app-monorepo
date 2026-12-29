@@ -61,13 +61,27 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     onPasteText,
     onChangeText,
+    onSelectionChange,
   }: {
     testID: string;
     onPasteText?: (text: string) => boolean;
     onChangeText?: (text: string) => string;
+    onSelectionChange?: (event: {
+      nativeEvent: { selection: { start: number; end: number } };
+    }) => void;
   }) => (
     <textarea
       data-testid={testID}
+      onSelect={({ currentTarget }) =>
+        onSelectionChange?.({
+          nativeEvent: {
+            selection: {
+              start: currentTarget.selectionStart,
+              end: currentTarget.selectionEnd,
+            },
+          },
+        })
+      }
       onPaste={(event) => {
         if (onPasteText?.(event.clipboardData.getData('text/plain')))
           event.preventDefault();
@@ -109,6 +123,38 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.useRealTimers();
+});
+test('native edits inside a prefixed block keep other fields and the keyboard', () => {
+  mockNative = true;
+  render(<Harness />);
+  const input = screen.getByTestId('sign-verify-verify-message-input');
+  const previous = `Note: ${block}`;
+  act(() => form.setValue('message', previous));
+  fireEvent.change(input, { target: { value: previous.replace('one', 'on') } });
+  expect(form.getValues('address')).toBe('old');
+  expect(form.getValues('signature')).toBe('old');
+  expect(mockDismiss).not.toHaveBeenCalled();
+});
+test('native selection replacement can share both delimiters with the old text', () => {
+  mockNative = true;
+  render(<Harness />);
+  const input = screen.getByTestId<HTMLTextAreaElement>(
+    'sign-verify-verify-message-input',
+  );
+  const previous = formatSignedMessage({
+    ...fields,
+    message: 'longer previous message',
+    network: 'ETHEREUM',
+  });
+  act(() => form.setValue('message', previous));
+  input.value = previous;
+  input.focus();
+  input.setSelectionRange(0, previous.length);
+  fireEvent.select(input);
+  fireEvent.change(input, { target: { value: block } });
+  expect(form.getValues('message')).toBe(fields.message);
+  expect(form.getValues('address')).toBe(fields.address);
+  expect(mockDismiss).toHaveBeenCalledTimes(1);
 });
 describe.each([true, false])('native=%s', (native) => {
   test.each(['message', 'address', 'signature'])(

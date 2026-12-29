@@ -21,7 +21,10 @@ const signatureMarker = '-----BEGIN SIGNATURE-----';
 export function parseSignedMessage(text: string) {
   const trimmed = text.trim();
   if (!trimmed.startsWith('-----BEGIN ')) return undefined;
-  const lines = trimmed.replace(/\r\n?/g, '\n').split('\n');
+  // Copy all uses LF. Only undo CRLF conversion when the envelope uses it too.
+  const separator = /\r\n?|\n/.exec(trimmed)?.[0];
+  if (!separator) return undefined;
+  const lines = trimmed.split(separator);
   const network = begin.exec(lines[0])?.[1];
   const marker = lines.length - 4;
   if (
@@ -46,24 +49,39 @@ export function parseSignedMessage(text: string) {
   return { message, address, signature };
 }
 
-// RN exposes the resulting value, including any text outside the selection.
-export function parseInsertedMessage(previous: string, next: string) {
-  if (next.length === previous.length + 1 && next.startsWith(previous))
-    return undefined;
-  const start = next.indexOf('-----BEGIN ');
-  if (start < 0) return undefined;
-  const endMarker = ' SIGNED MESSAGE-----';
-  const end = next.lastIndexOf(endMarker) + endMarker.length;
-  if (end <= start) return undefined;
-  const prefix = next.slice(0, start).trimEnd();
-  const suffix = next.slice(end).trimStart();
-  if (
-    prefix.length + suffix.length > previous.length ||
-    !previous.startsWith(prefix) ||
-    !previous.endsWith(suffix)
+export function parseInsertedMessage(
+  previous: string,
+  next: string,
+  selection?: { start: number; end: number },
+) {
+  if (previous === next || !next.includes('-----BEGIN ')) return undefined;
+
+  // A replacement may share both delimiters with the selected text.
+  if (selection && selection.end <= previous.length) {
+    const { start, end } = selection;
+    const stop = next.length - (previous.length - end);
+    if (
+      start >= 0 &&
+      start <= end &&
+      start <= stop &&
+      next.startsWith(previous.slice(0, start)) &&
+      next.endsWith(previous.slice(end))
+    ) {
+      return parseSignedMessage(next.slice(start, stop));
+    }
+  }
+
+  // Without a matching native selection, only trust the changed span.
+  let left = 0;
+  const limit = Math.min(previous.length, next.length);
+  while (left < limit && previous[left] === next[left]) left += 1;
+  let right = 0;
+  while (
+    right < limit - left &&
+    previous[previous.length - 1 - right] === next[next.length - 1 - right]
   )
-    return undefined;
-  return parseSignedMessage(next.slice(start, end));
+    right += 1;
+  return parseSignedMessage(next.slice(left, next.length - right));
 }
 
 export function inferBitcoinFormat(signature: string, taproot: boolean) {

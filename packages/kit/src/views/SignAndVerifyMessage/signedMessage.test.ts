@@ -13,6 +13,20 @@ const fields = {
 const block = formatSignedMessage({ ...fields, network: 'BITCOIN' });
 
 describe('Copy all → Verify message', () => {
+  test.each([
+    'first\r\nsecond',
+    'first\rsecond',
+    '\r\nfirst\nsecond\r',
+    'last\r\n',
+  ])(
+    'preserves original carriage returns inside an LF envelope (%#)',
+    (message) => {
+      const original = { ...fields, message };
+      const text = formatSignedMessage({ ...original, network: 'ETHEREUM' });
+      expect(parseSignedMessage(text)).toEqual(original);
+      expect(parseInsertedMessage('', text)).toEqual(original);
+    },
+  );
   test.each(['BITCOIN', 'ETHEREUM', 'SOLANA'])(
     'preserves %s message bytes and trims only the other fields',
     (network) => {
@@ -50,12 +64,30 @@ describe('Copy all → Verify message', () => {
     ['old', `o${block}d`],
     ['old', `${block}old`],
     ['old', `old${block}`],
+    ['-----BEGIN ', `-----BEGIN ${block}`],
+    [
+      '-----BEGIN BITCOIN SIGNED MESSAGE-----\n',
+      `-----BEGIN BITCOIN SIGNED MESSAGE-----\n${block}`,
+    ],
+    ['x'.repeat(500), block],
   ])(
     'extracts a native insertion or selection replacement (%#)',
     (old, text) => {
       expect(parseInsertedMessage(old, text)).toEqual(fields);
     },
   );
+  test.each(['', 'x', 'other'])(
+    'ignores an edit inside an existing block (%#)',
+    (replacement) => {
+      const previous = `Note: ${block}`;
+      expect(
+        parseInsertedMessage(previous, previous.replace('first', replacement)),
+      ).toBeUndefined();
+    },
+  );
+  test('ignores deleting a prefix even if the remaining text is a complete block', () => {
+    expect(parseInsertedMessage(`Note: ${block}`, block)).toBeUndefined();
+  });
   test.each([26, 27, 42, 43])(
     'checks the compact signature header %i',
     (header) => {
