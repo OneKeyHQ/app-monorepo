@@ -75,6 +75,13 @@ export function useRewardsPortfolio({
   const walletScope = earnPortfolioAccountScope({ account, indexedAccountId });
   const scopeKey = JSON.stringify([walletScope, stage, networkIds]);
   const lastReadRef = useRef<IRewardsRead | undefined>(undefined);
+  const stageReadsRef = useRef<{
+    walletScope: string;
+    byScope: Map<string, IRewardsRead>;
+  }>({ walletScope, byScope: new Map() });
+  if (stageReadsRef.current.walletScope !== walletScope) {
+    stageReadsRef.current = { walletScope, byScope: new Map() };
+  }
   const readSequenceRef = useRef(0);
   // The scope the page is on, read as a request lands: a read of a scope
   // the page has since left must not stand in as the last read, or a
@@ -110,14 +117,25 @@ export function useRewardsPortfolio({
           readSequenceRef.current === readSequence
         ) {
           lastReadRef.current = read;
+          if (stageReadsRef.current.walletScope === walletScope) {
+            stageReadsRef.current.byScope.set(scopeKey, read);
+          }
         }
         return read;
       } catch {
         // Preserve this scope's last page on failure and mark it incomplete;
         // never substitute a previous account or filter's rewards.
-        const last = lastReadRef.current;
-        return last?.scopeKey === scopeKey && last.generation === generation
-          ? { ...last, failed: true }
+        let last: IRewardsRead | undefined;
+        if (
+          lastReadRef.current?.scopeKey === scopeKey &&
+          lastReadRef.current.generation === generation
+        ) {
+          last = lastReadRef.current;
+        } else if (stageReadsRef.current.walletScope === walletScope) {
+          last = stageReadsRef.current.byScope.get(scopeKey);
+        }
+        return last
+          ? { ...last, scopeKey, generation, failed: true }
           : { scopeKey, generation, failed: true };
       }
     },
@@ -128,6 +146,7 @@ export function useRewardsPortfolio({
       stage,
       networkIds,
       scopeKey,
+      walletScope,
       generation,
     ],
     {
@@ -140,30 +159,55 @@ export function useRewardsPortfolio({
 
   // A read of another scope is the previous scope's: the new one is on its
   // way, which the hook's own loading flag reports only a render later.
+  // Within the same wallet, reuse a previously completed first-page read for
+  // the target stage/filter so switching stage pills does not jump (OK-69085).
   const isScopeStale =
     result !== undefined &&
     (result.scopeKey !== scopeKey || result.generation !== generation);
-  const read =
+  const currentRead =
     result?.scopeKey === scopeKey && result.generation === generation
       ? result
       : undefined;
+  const cachedStageRead =
+    stageReadsRef.current.walletScope === walletScope
+      ? stageReadsRef.current.byScope.get(scopeKey)
+      : undefined;
+  const read = currentRead ?? cachedStageRead;
   const firstPage = read?.response;
   // The totals are the wallet's, whatever the stage and the network filter:
   // the last ones read for this wallet stand while another stage is on its
   // way. Taken from the stage on screen alone, the tab's figure fell to the
-  // positions' part and came back with every switch (QA 113)
+  // positions' part and came back with every switch (QA 113). Only live
+  // current reads advance totalsRef so reusing a cached stage list never
+  // rolls the wallet-wide header totals back to an older read (OK-69085).
   const totalsRef = useRef<
-    | { walletScope: string; totals: IEarnRewardsPortfolioResponse['totals'] }
+    | {
+        walletScope: string;
+        readSequence: number;
+        totals: IEarnRewardsPortfolioResponse['totals'];
+      }
     | undefined
   >(undefined);
-  if (firstPage?.totals && !read?.failed) {
-    totalsRef.current = { walletScope, totals: firstPage.totals };
+  if (
+    currentRead?.response?.totals &&
+    !currentRead.failed &&
+    (totalsRef.current?.walletScope !== walletScope ||
+      (currentRead.readSequence ?? 0) >= totalsRef.current.readSequence)
+  ) {
+    totalsRef.current = {
+      walletScope,
+      readSequence: currentRead.readSequence ?? 0,
+      totals: currentRead.response.totals,
+    };
   }
-  const totals =
-    firstPage?.totals ??
-    (totalsRef.current?.walletScope === walletScope
+  const latestWalletTotals =
+    totalsRef.current?.walletScope === walletScope
       ? totalsRef.current.totals
-      : undefined);
+      : undefined;
+  const totals =
+    (!currentRead?.failed ? currentRead?.response?.totals : undefined) ??
+    latestWalletTotals ??
+    firstPage?.totals;
 
   const [pagedRewards, setPagedRewards] = useState<IPagedRewards>();
   const [loadingMoreKey, setLoadingMoreKey] = useState<string>();
