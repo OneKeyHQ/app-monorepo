@@ -29,4 +29,7 @@ export const ApprovalManagementTestIDs = {
   // --- Bulk Revoke Page ---
   bulkRevokeConfirmBtn: 'approval-management-bulk-revoke-confirm-btn',
   bulkRevokeCancelRetryBtn: 'approval-management-bulk-revoke-cancel-retry-btn',
+  bulkRevokeResources: 'approval-management-bulk-revoke-resources',
+  bulkRevokeRentalSwitch: 'approval-management-bulk-revoke-rental-switch',
+  bulkRevokeSignInBtn: 'approval-management-bulk-revoke-sign-in-btn',
 } as const;

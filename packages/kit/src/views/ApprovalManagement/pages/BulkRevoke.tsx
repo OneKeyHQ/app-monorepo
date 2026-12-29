@@ -56,16 +56,20 @@ import {
   usePrimeFreeTrialUsage,
 } from '../../Prime/hooks/usePrimeFreeTrialUsage';
 import BulkRevokeItem from '../components/BulkRevokeItem';
+import BulkRevokeResources from '../components/BulkRevokeResources';
+import { useBulkRevokeResources } from '../hooks/useBulkRevokeResources';
 import { ApprovalManagementTestIDs } from '../testIDs';
 import {
   estimateRevokeTxFee,
   getRevokeFeeNative,
   getRevokeFillUpAmount,
   getRevokeGroupKey,
+  orderRevokeGroupRental,
   orderRevokeTxsByGroup,
   prepareRevokeGroup,
 } from '../utils/bulkRevokeUtils';
 
+import type { IRevokeGroupRental } from '../utils/bulkRevokeUtils';
 import type { RouteProp } from '@react-navigation/core';
 
 function getConfirmText({
@@ -159,6 +163,14 @@ function BulkRevoke() {
   );
   const isNotStarted = progressState === ERevokeProgressState.NotStarted;
 
+  // What the revokes of an account take together where they share its
+  // resources (TRON), and the one rental that pays for all of them.
+  const resources = useBulkRevokeResources({ unsignedTxs, isNotStarted });
+  const { isRentalEnabled, setResourceFee } = resources;
+  // What the rentals of this run cost: paid once for a group, on top of
+  // what each of its revokes pays.
+  const [rentalFeeFiat, setRentalFeeFiat] = useState('0');
+
   const [currentProcessIndex, setCurrentProcessIndex] = useState(0);
 
   const isAborted = useRef(false);
@@ -182,7 +194,7 @@ function BulkRevoke() {
       let _succeededTxCount = 0;
       let _skippedTxCount = 0;
       let _failedTxCount = 0;
-      let _totalFeeFiat = new BigNumber(0);
+      let _totalFeeFiat = new BigNumber(rentalFeeFiat);
 
       Object.values(revokeTxsStatusMap).forEach((status) => {
         if (status.status === ERevokeTxStatus.Succeeded) {
@@ -201,7 +213,7 @@ function BulkRevoke() {
         failedTxCount: _failedTxCount,
         totalFeeFiat: _totalFeeFiat.toFixed(),
       };
-    }, [revokeTxsStatusMap]);
+    }, [revokeTxsStatusMap, rentalFeeFiat]);
 
   const runRevokeLoop = useCallback(async () => {
     // The balance can't pay: this revoke fails with what to top up, and the
@@ -242,6 +254,10 @@ function BulkRevoke() {
     };
     // Per run: a retry prepares the groups it signs again.
     const preparedGroups = new Set<string>();
+    // The rental each group's revokes are signed with, and the groups whose
+    // rental could not be ordered, with what went wrong.
+    const groupRentals = new Map<string, IRevokeGroupRental>();
+    const failedGroups = new Map<string, string>();
     const nonceRequiredByNetwork = new Map<string, boolean>();
 
     for (let i = 0; i < unsignedTxs?.length; i += 1) {
@@ -275,6 +291,19 @@ function BulkRevoke() {
           }, accountId: ${tx.accountId ?? ''}`,
         );
       }
+
+      const groupKey = getRevokeGroupKey(tx);
+      const expiringRental = groupRentals.get(groupKey);
+      if (expiringRental && Date.now() >= expiringRental.validUntil) {
+        // The rented resources are no longer counted on: this revoke and the
+        // rest of its group pay for themselves again, from a balance that is
+        // read anew.
+        groupRentals.delete(groupKey);
+        delete networkStatusRef.current[tx.networkId];
+      }
+      // Set while the rental of the group is ordered and paid: a failure
+      // there stops the whole group.
+      let isOrderingRental = false;
 
       try {
         if (
@@ -330,6 +359,19 @@ function BulkRevoke() {
           continue;
         }
 
+        const groupFailure = failedGroups.get(groupKey);
+        if (!isUndefined(groupFailure)) {
+          // oxlint-disable-next-line no-loop-func
+          setRevokeTxsStatusMap((prev) => ({
+            ...prev,
+            [uuid]: {
+              status: ERevokeTxStatus.Skipped,
+              skippedReason: groupFailure,
+            },
+          }));
+          continue;
+        }
+
         setRevokeTxsStatusMap((prev) => ({
           ...prev,
           [uuid]: {
@@ -349,25 +391,29 @@ function BulkRevoke() {
           }
         }
 
-        const groupKey = getRevokeGroupKey(tx);
         if (!preparedGroups.has(groupKey)) {
-          // Once per run, also when this revoke is tried again after the
-          // device was interrupted.
-          preparedGroups.add(groupKey);
+          // Once per run, also when a revoke is tried again after the device
+          // was interrupted while signing it. A group whose rental payment
+          // was interrupted is not prepared yet, and is prepared again.
+          const groupTxs = unsignedTxs
+            .slice(i)
+            .filter((item) => getRevokeGroupKey(item) === groupKey);
+          const isRentalOn = isRentalEnabled(groupKey);
           const prepared = await prepareRevokeGroup({
             accountId: tx.accountId,
             networkId: tx.networkId,
-            unsignedTxs: unsignedTxs
-              .slice(i)
-              .filter((item) => getRevokeGroupKey(item) === groupKey),
+            unsignedTxs: groupTxs,
             nativeBalance:
               networkStatusRef.current[tx.networkId]?.nativeBalance,
             nonceRequired,
+            isRentalEnabled: isRentalOn,
           });
+          // Nothing is ordered for a run that was paused or left meanwhile.
           if (!(await waitUntilInProgress())) {
             break;
           }
           if (!prepared.isReady) {
+            preparedGroups.add(groupKey);
             failForInsufficientFunds({
               uuid,
               networkId: tx.networkId,
@@ -377,6 +423,29 @@ function BulkRevoke() {
                 networkStatusRef.current[tx.networkId]?.nativeSymbol,
             });
             continue;
+          }
+          if (prepared.resourceFee) {
+            setResourceFee(groupKey, prepared.resourceFee);
+          }
+          if (isRentalOn && prepared.resourceFee?.rental) {
+            isOrderingRental = true;
+            const groupRental = await orderRevokeGroupRental({
+              accountId: tx.accountId,
+              networkId: tx.networkId,
+              unsignedTxs: groupTxs,
+              resourceFee: prepared.resourceFee,
+            });
+            isOrderingRental = false;
+            if (groupRental) {
+              groupRentals.set(groupKey, groupRental);
+              setRentalFeeFiat((prev) =>
+                new BigNumber(prev).plus(groupRental.paidFiat).toFixed(),
+              );
+            }
+          }
+          preparedGroups.add(groupKey);
+          if (!(await waitUntilInProgress())) {
+            break;
           }
         }
 
@@ -416,7 +485,10 @@ function BulkRevoke() {
           accountAddress,
           unsignedTx: updatedTx,
         });
-        const feeNative = getRevokeFeeNative(feeResult);
+        // With the resources of its group rented, a revoke pays its part of
+        // what still burns. Its own estimate may not see them yet.
+        const rental = groupRentals.get(groupKey);
+        const feeNative = rental?.txFeeNative ?? getRevokeFeeNative(feeResult);
 
         const nativeBalance =
           networkStatusRef.current[tx.networkId]?.nativeBalance;
@@ -503,6 +575,7 @@ function BulkRevoke() {
             unsignedTxs: [updatedTx],
             feeInfos: [sendSelectedFeeInfo],
             transferPayload: undefined,
+            tronResourceRentalInfo: rental?.rentalInfo,
             freeTrialUsage: roundUsageId
               ? {
                   featureId: EPrimeFeatures.BulkRevoke,
@@ -538,9 +611,9 @@ function BulkRevoke() {
           [uuid]: {
             status: ERevokeTxStatus.Succeeded,
             txId,
-            feeBalance: feeResult.totalNativeForDisplay,
+            feeBalance: rental?.txFeeNative ?? feeResult.totalNativeForDisplay,
             feeSymbol: feeInfo.common.nativeSymbol,
-            feeFiat: feeResult.totalFiatForDisplay,
+            feeFiat: rental?.txFeeFiat ?? feeResult.totalFiatForDisplay,
           },
         }));
       } catch (error: unknown) {
@@ -624,6 +697,17 @@ function BulkRevoke() {
             };
           }
 
+          const failureReason =
+            (error as { data: { data: IOneKeyRpcError } }).data?.data?.res
+              ?.error?.message ??
+            (error as Error).message ??
+            error;
+          if (isOrderingRental) {
+            // Without the rental none of the group is signed: its revokes
+            // would burn what the rental was to save.
+            failedGroups.set(groupKey, failureReason);
+          }
+
           // oxlint-disable-next-line no-loop-func
           setRevokeTxsStatusMap((prev) => ({
             ...prev,
@@ -632,18 +716,14 @@ function BulkRevoke() {
                 (error as { code: number }).code ===
                 EResponseCode.insufficient_funds_for_tx_fee,
               status: ERevokeTxStatus.Failed,
-              skippedReason:
-                (error as { data: { data: IOneKeyRpcError } }).data?.data?.res
-                  ?.error?.message ??
-                (error as Error).message ??
-                error,
+              skippedReason: failureReason,
             },
           }));
         }
       }
     }
     setProgressState(ERevokeProgressState.Finished);
-  }, [unsignedTxs, waitUntilInProgress, intl]);
+  }, [unsignedTxs, waitUntilInProgress, intl, isRentalEnabled, setResourceFee]);
 
   usePromiseResult(async () => {
     if (isNotStarted) {
@@ -746,8 +826,11 @@ function BulkRevoke() {
   }, [currentProcessIndex, unsignedTxs, progressState]);
 
   // Nothing runs, and no free use is reserved, until the user presses start.
+  const { isLoading: isResourcesLoading } = resources;
   const handleStart = useCallback(async () => {
-    if (startingRef.current) {
+    // The free energy of a group may still be on its way: a start now could
+    // rent what is about to be delivered.
+    if (startingRef.current || isResourcesLoading) {
       return;
     }
     startingRef.current = true;
@@ -777,7 +860,7 @@ function BulkRevoke() {
       startingRef.current = false;
       setIsStarting(false);
     }
-  }, [startUsage, settleUsage, unsignedTxs]);
+  }, [startUsage, settleUsage, unsignedTxs, isResourcesLoading]);
 
   const handleOnConfirm = useCallback(() => {
     if (progressState === ERevokeProgressState.NotStarted) {
@@ -871,6 +954,7 @@ function BulkRevoke() {
     // The retried list is shorter than the finished one; the index from the
     // previous run must not outlive it.
     setCurrentProcessIndex(0);
+    setRentalFeeFiat('0');
     setUnsignedTxs((prev) =>
       prev.filter(
         (tx) =>
@@ -905,6 +989,13 @@ function BulkRevoke() {
       />
       <Page.Body>
         {renderBulkRevokeAlert()}
+        <BulkRevokeResources
+          groups={resources.groups}
+          isEditable={isNotStarted}
+          onRentalEnabledChange={resources.setRentalEnabled}
+          signIn={resources.signIn}
+          isSigningIn={resources.isSigningIn}
+        />
         {renderBulkRevokeList()}
       </Page.Body>
       <Page.Footer>
@@ -922,7 +1013,10 @@ function BulkRevoke() {
             intl,
             progressState,
           })}
-          confirmButtonProps={{ loading: isStarting, disabled: isStarting }}
+          confirmButtonProps={{
+            loading: isStarting,
+            disabled: isStarting || (isNotStarted && isResourcesLoading),
+          }}
           cancelButton={
             progressState === ERevokeProgressState.Finished &&
             skippedTxCount === 0 &&
