@@ -114,6 +114,12 @@ jest.mock('../../../Borrow/hooks/useUniversalBorrowWithdrawRepayHooks', () => ({
   parseBorrowEncodedTx: () => ({}),
 }));
 jest.mock('./useLoanRouterFacts', () => ({
+  createLoanReads: () =>
+    jest
+      .requireActual<typeof import('./useLoanRouterFacts')>(
+        './useLoanRouterFacts',
+      )
+      .createLoanReads(),
   canSupplyForLoan: jest.fn(),
   readLoanRoutePosition: jest.fn(),
 }));
@@ -2544,7 +2550,10 @@ it('rechecks a combined plan before building its supply and leaves a supply-only
       borrowAmount: '4',
     }),
   );
+  const reads = jest.mocked(readLoanRoutePosition).mock.calls[0][0].reads;
+  expect(reads).toBeDefined();
   expect(canSupplyForLoan).toHaveBeenCalledWith({
+    reads,
     route,
     accountId: plan.networkAccountId,
     expectedAccountAddress: plan.accountAddress,

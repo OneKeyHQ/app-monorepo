@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { parseBorrowReservesPayload } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
+
 import { useReserveAccountPosition } from './useReserveAccountPosition';
 
 const mockReserves = jest.fn<Promise<unknown>, [unknown]>();
@@ -34,13 +36,32 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   };
 });
 
+const title = { text: '0' };
+const emptyMarket = {
+  overview: { netWorth: title, netApy: title },
+  supplied: { suppliedBalance: { title }, suppliedApy: { title }, assets: [] },
+  borrowed: { borrowedBalance: { title }, borrowedApy: { title }, assets: [] },
+  supply: { assets: [] },
+  borrow: { assets: [] },
+};
+
+const supplied = (number: string) => ({
+  ...emptyMarket,
+  supplied: {
+    ...emptyMarket.supplied,
+    assets: [
+      {
+        reserveAddress: 'reserve',
+        token: { symbol: 'USDT' },
+        suppliedAmount: { number, title: { text: number }, description: title },
+      },
+    ],
+  },
+});
+
 it('rechecks the market for the new address and does not reuse the old position on failure', async () => {
   mockReserves.mockReset();
-  mockReserves.mockResolvedValueOnce({
-    supplied: {
-      assets: [{ reserveAddress: 'reserve', suppliedAmount: { number: '5' } }],
-    },
-  });
+  mockReserves.mockResolvedValueOnce(supplied('5'));
   mockReserves.mockRejectedValue(new Error('offline'));
   const initial = {
     accountId: 'same-id',
@@ -64,6 +85,91 @@ it('rechecks the market for the new address and does not reuse the old position 
     ),
   );
   expect(hook.result.current.isReady).toBe(false);
+  await waitFor(() => expect(hook.result.current.isError).toBe(true));
+  mockReserves.mockResolvedValueOnce(emptyMarket);
+  await act(async () => {
+    await hook.result.current.refresh();
+  });
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.isReady).toBe(true);
+  expect(mockReserves).toHaveBeenLastCalledWith(
+    expect.objectContaining({ expectedAccountAddress: '0xB' }),
+  );
+});
+
+it('does not cache a missing position payload as an empty account', async () => {
+  mockReserves.mockReset().mockResolvedValueOnce({});
+  const hook = renderHook(() =>
+    useReserveAccountPosition({
+      accountId: 'account',
+      accountAddress: '0xB',
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    }),
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(hook.result.current.isError).toBe(true);
+  expect(hook.result.current.isReady).toBe(false);
+});
+
+it('retries dropped debt rows and keeps the last complete position on refresh', async () => {
+  const market = (withTitle: boolean) =>
+    parseBorrowReservesPayload({
+      ...emptyMarket,
+      borrowed: {
+        ...emptyMarket.borrowed,
+        assets: [
+          {
+            reserveAddress: 'reserve',
+            token: { symbol: 'USDT' },
+            borrowedAmount: {
+              number: '3',
+              ...(withTitle && { title: { text: '3' } }),
+            },
+          },
+        ],
+      },
+    });
+  const incomplete = market(false);
+  expect(incomplete?.borrowed.hasDroppedAssets).toBe(true);
+  mockReserves
+    .mockReset()
+    .mockResolvedValueOnce(incomplete)
+    .mockResolvedValueOnce(market(true))
+    .mockResolvedValueOnce(incomplete)
+    .mockResolvedValueOnce(emptyMarket)
+    .mockResolvedValueOnce({ ...incomplete, supplied: supplied('5').supplied })
+    .mockResolvedValueOnce(supplied('5'));
+  const hook = renderHook(() =>
+    useReserveAccountPosition({
+      accountId: 'account',
+      accountAddress: '0xB',
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    }),
+  );
+  await waitFor(() => expect(hook.result.current.isError).toBe(true));
+  const refresh = () => act(async () => hook.result.current.refresh());
+  await refresh();
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.hasBorrowed).toBe(true);
+  await refresh();
+  expect(hook.result.current.hasMarketDebt).toBe(true);
+  expect(hook.result.current.borrowed?.balance.number).toBe('3');
+  await refresh();
+  expect(hook.result.current.hasMarketDebt).toBe(false);
+  expect(hook.result.current.isError).toBe(false);
+  await refresh();
+  expect(hook.result.current.isError).toBe(true);
+  await refresh();
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.hasSupplied).toBe(true);
 });
 
 it('reads nothing held, and is ready, when no account is selected', async () => {
@@ -118,7 +224,9 @@ it("returns this reserve's rows, the market's debt and its largest collateral", 
     ...extra,
   });
   mockReserves.mockReset().mockResolvedValue({
+    ...emptyMarket,
     supplied: {
+      ...emptyMarket.supplied,
       assets: [
         supply('reserve', 'USDC', '10', '10'),
         supply('weth', 'WETH', '1', '3000'),
@@ -127,6 +235,7 @@ it("returns this reserve's rows, the market's debt and its largest collateral", 
       ],
     },
     borrowed: {
+      ...emptyMarket.borrowed,
       assets: [
         {
           reserveAddress: 'usdt',
@@ -191,7 +300,11 @@ it('never offers the reserve itself as the collateral to borrow it against', asy
     },
   });
   mockReserves.mockReset().mockResolvedValue({
-    supplied: { assets: [asset('reserve', 'USDC', '5000')] },
+    ...emptyMarket,
+    supplied: {
+      ...emptyMarket.supplied,
+      assets: [asset('reserve', 'USDC', '5000')],
+    },
   });
   const hook = renderHook(() =>
     useReserveAccountPosition({
@@ -213,11 +326,6 @@ it('retains the newest successful position when an older refresh finishes later'
   let finishOld: (value: unknown) => void = () => undefined;
   const old = new Promise<unknown>((resolve) => {
     finishOld = resolve;
-  });
-  const supplied = (number: string) => ({
-    supplied: {
-      assets: [{ reserveAddress: 'reserve', suppliedAmount: { number } }],
-    },
   });
   mockReserves
     .mockReset()
