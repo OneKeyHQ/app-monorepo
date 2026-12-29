@@ -50,6 +50,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
@@ -61,6 +62,7 @@ import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
 import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
 import { FeaturedFooter } from '../components/FeaturedFooter';
+import { holdForceUpdateForDownload } from '../hooks/forceUpdateSurfaces';
 import {
   markPendingContactSupportHandoff,
   useForceUpdateContactSupport,
@@ -249,22 +251,21 @@ function useFeaturedCta({
         Transfer: async () => {
           void requestTransfer(status, updateIntent(appUpdateInfo));
           const release = acquireDeferredGuideBlocker();
+          // The dialog unmounts before the download route takes over.
+          const releaseLock = isLocked
+            ? holdForceUpdateForDownload()
+            : undefined;
           try {
             await closeDialog();
-          } catch (error) {
+            await timerUtils.wait(300);
+            navigation.pushModal(EModalRoutes.AppUpdateModal, {
+              screen: EAppUpdateRoutes.DownloadVerify,
+              params: { isForceUpdate: isLocked },
+            });
+          } finally {
+            releaseLock?.();
             release();
-            throw error;
           }
-          setTimeout(() => {
-            try {
-              navigation.pushModal(EModalRoutes.AppUpdateModal, {
-                screen: EAppUpdateRoutes.DownloadVerify,
-                params: { isForceUpdate: isLocked },
-              });
-            } finally {
-              release();
-            }
-          }, 300);
         },
       });
       return;
