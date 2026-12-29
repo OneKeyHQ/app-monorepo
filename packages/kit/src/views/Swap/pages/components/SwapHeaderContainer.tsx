@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -27,7 +27,7 @@ import {
   useSwapSelectFromTokenAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useSwapProJumpTokenAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -213,6 +213,20 @@ const SwapHeaderContainer = ({
   const isSwapProActive = Boolean(
     isSwapProCategory && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
   );
+  // The Trade header outlives the forms. Remember the settled order type
+  // independently of amount drafts, including changes from explicit routes.
+  const lastSwapOrderType = useRef(ESwapTabSwitchType.SWAP);
+  useLayoutEffect(() => {
+    const type = getVisibleSwapTabSwitchType(swapTypeSwitch);
+    if (
+      storeName === EJotaiContextStoreNames.swap &&
+      !isSwapProCategory &&
+      (type === ESwapTabSwitchType.SWAP || type === ESwapTabSwitchType.LIMIT)
+    ) {
+      lastSwapOrderType.current = type;
+    }
+  }, [isSwapProCategory, storeName, swapTypeSwitch]);
+
   const swapProEntryFromRef = useRef<ESwapProAnalyticsEnterFrom | undefined>(
     hasPendingSwapProEntry
       ? ESwapProAnalyticsEnterFrom.MARKET_DETAIL
@@ -308,8 +322,8 @@ const SwapHeaderContainer = ({
   const handleSwapTypeChange = useCallback(
     async (value: string | number) => {
       const newType =
-        value === ESwapTabSwitchType.BRIDGE
-          ? ESwapTabSwitchType.SWAP
+        value === ESwapTabSwitchType.SWAP || value === ESwapTabSwitchType.BRIDGE
+          ? lastSwapOrderType.current
           : (value as ESwapTabSwitchType);
       if (swapTypeSwitch === newType) return;
 

@@ -2672,8 +2672,7 @@ const SwapMainLoad = ({
     }
     return (
       <SwapSwapMbContainer
-        pageType={pageType ?? EPageType.modal}
-        swapTipsPageType={pageType}
+        pageType={pageType}
         onSelectToken={onSelectToken}
         fetchLoading={fetchLoading}
         onSelectPercentageStage={onSelectPercentageStage}

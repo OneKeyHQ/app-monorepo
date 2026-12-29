@@ -200,6 +200,95 @@ jest.mock('./SwapHeaderRightActionContainer', () => {
 });
 
 describe('SwapHeaderContainer', () => {
+  it('defaults to Market when Trade opens directly on Stocks', () => {
+    mockSwapTypeSwitch = ESwapTabSwitchType.STOCK;
+    const view = render(
+      <SwapHeaderContainer storeName={EJotaiContextStoreNames.swap} />,
+    );
+    fireEvent.click(view.getByTestId('swap-type-tab-swap'));
+    expect(mockSetParams).toHaveBeenCalledWith({
+      tab: 'swap',
+      swapPrefill: undefined,
+    });
+    expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[0]).toBe(
+      ESwapTabSwitchType.SWAP,
+    );
+  });
+
+  it.each([
+    [ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.SWAP],
+    [ESwapTabSwitchType.SWAP, ESwapTabSwitchType.LIMIT],
+  ])('honors an explicit %s entry over %s', async (requested, current) => {
+    mockSwapTypeSwitch = current;
+    render(
+      <SwapHeaderContainer
+        storeName={EJotaiContextStoreNames.swap}
+        defaultSwapType={requested}
+      />,
+    );
+    await waitFor(() =>
+      expect(mockSwapTypeSwitchAction).toHaveBeenCalledWith(
+        requested,
+        mockFromToken.networkId,
+      ),
+    );
+    expect(mockSetParams).not.toHaveBeenCalled();
+  });
+
+  it.each([ESwapTabSwitchType.STOCK, ESwapTabSwitchType.TWAP])(
+    'returns to the last Trade order type after %s even without an amount',
+    (otherTab) => {
+      const { SWAP, LIMIT } = ESwapTabSwitchType;
+      const header = (tab?: ESwapTabSwitchType) => (
+        <SwapHeaderContainer
+          storeName={EJotaiContextStoreNames.swap}
+          defaultSwapType={tab}
+          showSwapPro
+          hideRightActions
+        />
+      );
+      mockSwapTypeSwitch = SWAP;
+      const view = render(header());
+      const press = (tab: ESwapTabSwitchType) =>
+        fireEvent.click(view.getByTestId(`swap-type-tab-${tab}`));
+
+      mockSwapTypeSwitch = LIMIT;
+      view.rerender(header(LIMIT));
+      press(otherTab);
+      mockSwapTypeSwitch = otherTab;
+      view.rerender(header(otherTab));
+      press(SWAP);
+      expect(mockSetParams).toHaveBeenLastCalledWith({
+        tab: 'limit',
+        swapPrefill: undefined,
+      });
+      expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[0]).toBe(LIMIT);
+
+      // A new selection or an explicit Market entry supersedes Limit.
+      mockSwapTypeSwitch = SWAP;
+      view.rerender(header(SWAP));
+      press(otherTab);
+      mockSwapTypeSwitch = otherTab;
+      view.rerender(header(otherTab));
+      press(SWAP);
+      expect(mockSetParams).toHaveBeenLastCalledWith({
+        tab: 'swap',
+        swapPrefill: undefined,
+      });
+      expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[0]).toBe(SWAP);
+    },
+  );
+
+  it('keeps Limit when the active Swap & Bridge tab is pressed again', () => {
+    mockSwapTypeSwitch = ESwapTabSwitchType.LIMIT;
+    const view = render(
+      <SwapHeaderContainer storeName={EJotaiContextStoreNames.swap} />,
+    );
+    fireEvent.click(view.getByTestId('swap-type-tab-swap'));
+    expect(mockSetParams).not.toHaveBeenCalled();
+    expect(mockSwapTypeSwitchAction).not.toHaveBeenCalled();
+  });
+
   it('attributes a manual TWAP switch only after the tab is pressed', () => {
     const { getByTestId } = render(<SwapHeaderContainer hideRightActions />);
     expect(mockMarkTwapEntry).not.toHaveBeenCalled();
