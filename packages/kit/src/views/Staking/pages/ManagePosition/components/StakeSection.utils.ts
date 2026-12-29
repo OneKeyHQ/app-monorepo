@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import type { IBorrowApproveTarget } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition/types';
+import { BinanceSmartChainUSDT } from '@onekeyhq/shared/src/consts/addresses';
 import {
   EVM_ADDRESS,
   EVM_WORD,
@@ -49,6 +50,33 @@ export function resolveStakeInitialAllowanceTarget({
     spenderAddress,
     token,
   };
+}
+
+// Unitas USDu on BSC. A missing destination balance short-circuits the
+// service before its minimum and paused() checks. Never apply this exception
+// to another vault or another deposit token.
+export async function canFundUnitasUsdtVault({
+  readRpc,
+  vault,
+  token,
+}: {
+  readRpc: IEarnRpcRead;
+  vault?: string;
+  token?: IToken;
+}) {
+  if (
+    vault?.toLowerCase() !== '0xe9e8573bb351da16c6ee7ddac0cbc70b7f9784ae' ||
+    token?.address?.toLowerCase() !== BinanceSmartChainUSDT.toLowerCase() ||
+    token.decimals !== 18
+  )
+    return false;
+  const { Interface } = await import('@ethersproject/abi');
+  const contract = new Interface(['function paused() view returns (bool)']);
+  const result = await readRpc('eth_call', [
+    { to: vault, data: contract.encodeFunctionData('paused') },
+    'latest',
+  ]);
+  return result === `0x${'0'.repeat(64)}`;
 }
 
 // Spark's balance check runs before maxDeposit. Until the swap settles, the

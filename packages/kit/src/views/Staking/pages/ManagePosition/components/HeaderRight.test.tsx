@@ -13,6 +13,7 @@ import {
 import type { IHeaderRightViewProps } from './HeaderRight';
 
 let mockPendingCount = 0;
+let mockIsDesktopDesign = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => 'History' }),
@@ -21,6 +22,7 @@ jest.mock('@onekeyhq/components/src/actions/Tooltip', () => ({
   Tooltip: () => null,
 }));
 jest.mock('@onekeyhq/components', () => ({
+  useIsWebHorizontalLayout: () => mockIsDesktopDesign,
   XStack: ({
     children,
     enterStyle,
@@ -48,8 +50,8 @@ jest.mock('@onekeyhq/components', () => ({
       {icon === 'SliderHorOutline' ? 'Slippage' : icon}
     </button>
   ),
-  Button: ({ onPress }: { onPress?: () => void }) => (
-    <button type="button" onClick={onPress}>
+  Button: ({ mr, onPress }: { mr?: string; onPress?: () => void }) => (
+    <button type="button" data-mr={mr} onClick={onPress}>
       History button
     </button>
   ),
@@ -128,6 +130,40 @@ describe('manage header controls', () => {
     expect(
       screen.getAllByRole('button').map((button) => button.textContent),
     ).toEqual(['Slippage', 'Refresh']);
+  });
+});
+
+// OK-70464: on the detail page the word stopped 9 px short of the form's edge
+describe('the History button at the end of its line', () => {
+  const marginOf = () =>
+    screen.getByText('History button').getAttribute('data-mr');
+
+  afterEach(() => {
+    mockIsDesktopDesign = false;
+  });
+
+  it("keeps the button's own margin on the desktop design, last on the line", () => {
+    mockIsDesktopDesign = true;
+    render(<HeaderRightView {...viewProps} showHistory />);
+    expect(marginOf()).toBeNull();
+  });
+
+  it('keeps its distance from the refresh button after it', () => {
+    mockIsDesktopDesign = true;
+    render(
+      <HeaderRightView
+        {...viewProps}
+        showHistory
+        showQuoteRefresh
+        hasRefreshQuote
+      />,
+    );
+    expect(marginOf()).toBe('unset');
+  });
+
+  it('stays as it was on the phone', () => {
+    render(<HeaderRightView {...viewProps} showHistory />);
+    expect(marginOf()).toBe('unset');
   });
 });
 

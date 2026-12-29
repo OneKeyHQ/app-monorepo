@@ -502,6 +502,14 @@ describe('repay with collateral amount check', () => {
         .mockReset()
         .mockResolvedValue({ code: 0, data: { result: true, alerts: [] } });
       if (checkFails) {
+        mockConfirmation.mockRejectedValueOnce(
+          new OneKeyServerApiError({
+            code: 70_114,
+            message: 'Try another collateral asset',
+            httpStatusCode: 200,
+            autoToast: true,
+          }),
+        );
         mockCheckAmount.mockRejectedValueOnce(
           new OneKeyServerApiError({
             ...data,
@@ -516,6 +524,12 @@ describe('repay with collateral amount check', () => {
       fireEvent.change(input, { target: { value: '1' } });
       const reason = data.message || ETranslations.defi_action_unavailable__msg;
       expect(await screen.findByText(reason)).toBeTruthy();
+      if (checkFails) {
+        expect(
+          await screen.findByText('Try another collateral asset'),
+        ).toBeTruthy();
+        expect(screen.getAllByText(reason)).toHaveLength(1);
+      }
       expect(error.autoToast).toBe(false);
       expect(screen.queryByText(ETranslations.global_network_error)).toBeNull();
       expect(screen.queryByText('0')).toBeNull();
@@ -588,6 +602,56 @@ describe('repay with collateral amount check', () => {
     expect(repayButton().hasAttribute('disabled')).toBe(true);
   });
 
+  it('never shows a zero payment while waiting for the next quote', async () => {
+    await renderCollateralRepay(async () => ({
+      code: 0,
+      data: { result: true, alerts: [] },
+    }));
+    const pending = deferred<unknown>();
+    mockQuote.mockReturnValueOnce(pending.promise);
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '2' },
+    });
+    await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('0')).toBeNull();
+    expect(screen.queryByText('1 BTC = 2 USDC')).toBeNull();
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+    await act(async () =>
+      pending.resolve({ swapIn: '0.00044', fillPrice: '3' }),
+    );
+    expect(await screen.findByText('0.00044')).toBeTruthy();
+    expect(repayButton().hasAttribute('disabled')).toBe(false);
+  });
+
+  it('explains a failed preview without discarding a valid quote and recovers', async () => {
+    await renderCollateralRepay(async () => ({
+      code: 0,
+      data: { result: true, alerts: [] },
+    }));
+    const error = new OneKeyServerApiError({
+      code: 70_018,
+      message: getServerApiErrorMessage({}),
+      httpStatusCode: 200,
+      autoToast: true,
+    });
+    mockConfirmation.mockRejectedValueOnce(error);
+    const input = screen.getByLabelText('amount');
+    fireEvent.change(input, { target: { value: '2' } });
+    expect(
+      await screen.findByText(ETranslations.defi_action_unavailable__msg),
+    ).toBeTruthy();
+    expect(screen.getByText('1 BTC = 2 USDC')).toBeTruthy();
+    expect(error.autoToast).toBe(false);
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+    fireEvent.change(input, { target: { value: '3' } });
+    await waitFor(() =>
+      expect(repayButton().hasAttribute('disabled')).toBe(false),
+    );
+    expect(
+      screen.queryByText(ETranslations.defi_action_unavailable__msg),
+    ).toBeNull();
+  });
+
   it('lets a check that answered yes through', async () => {
     await renderCollateralRepay(async () => ({
       code: 0,
@@ -641,17 +705,25 @@ describe('repay with collateral amount check', () => {
     expect(repayButton().hasAttribute('disabled')).toBe(true);
   });
 
-  it('blocks the repay when the check answers no', async () => {
-    await renderCollateralRepay(async () => ({
-      code: 0,
-      data: { result: false, alerts: [] },
-    }));
-    await act(async () => undefined);
-    expect(repayButton().hasAttribute('disabled')).toBe(true);
-    expect(
-      screen.queryByText(ETranslations.global_an_error_occurred),
-    ).toBeNull();
-  });
+  it.each([
+    { alerts: [] },
+    { alerts: [{ type: 'warning', text: { text: '  ' } }] },
+  ])(
+    'explains a negative check without a readable alert %#',
+    async ({ alerts }) => {
+      await renderCollateralRepay(async () => ({
+        code: 0,
+        data: { result: false, alerts },
+      }));
+      expect(
+        await screen.findByText(ETranslations.defi_action_invalid_amount__msg),
+      ).toBeTruthy();
+      expect(repayButton().hasAttribute('disabled')).toBe(true);
+      expect(
+        screen.queryByText(ETranslations.global_an_error_occurred),
+      ).toBeNull();
+    },
+  );
 });
 
 describe('the amount box title (MANAGE-10)', () => {

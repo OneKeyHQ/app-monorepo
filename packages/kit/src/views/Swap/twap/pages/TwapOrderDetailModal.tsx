@@ -139,12 +139,16 @@ function TwapOrderDetailContent({
   const [swapNetworks] = useSwapNetworksAtom();
   const [, setListOrders] = useSwapTwapOrdersAtom();
   const [cancelOpen, setCancelOpen] = useState(false);
+  // Submission is recorded in the background before the detail view reads it.
+  // Only an applied order snapshot can release this guard, even after dismissal.
+  const [awaitingCancelSync, setAwaitingCancelSync] = useState(false);
   const [order, setOrder] = useState<ISwapTwapLocalOrder | undefined>(
     initialOrder,
   );
   const applyOrder = useCallback(
     (updated: ISwapTwapLocalOrder) => {
       setOrder((prev) => (isEqual(prev, updated) ? prev : updated));
+      setAwaitingCancelSync(false);
       // The list may resume offline after Done. Only update the opened row.
       setListOrders((rows) =>
         rows.map((row) => (row.id === updated.id ? updated : row)),
@@ -326,11 +330,15 @@ function TwapOrderDetailContent({
       Boolean(effectiveState && isSwapTwapOrderEnded(effectiveState.status)),
     [effectiveState],
   );
-  const isCancelPending = Boolean(order && isSwapTwapCancelling(order));
+  const isCancelPending =
+    !isEnded &&
+    (awaitingCancelSync || Boolean(order && isSwapTwapCancelling(order)));
 
-  const waitingForCancel = Boolean(
-    order?.cancelTxId && !order.manualCancel && (!isEnded || order.swapOrderId),
-  );
+  // Restart polling at submission even if an earlier funding read is stuck.
+  // Indexed orders may still need the cancellation result after settlement.
+  const waitingForCancel =
+    !order?.manualCancel &&
+    (isCancelPending || Boolean(order?.cancelTxId && order.swapOrderId));
   useEffect(() => {
     if (!isFocused || (isEnded && !waitingForCancel)) return;
     const delay = waitingForCancel && !isEnded ? 3000 : DETAIL_POLL_MS;
@@ -408,7 +416,7 @@ function TwapOrderDetailContent({
       : retainedAllowance;
   const getWarning = useCallback(
     (time: number) =>
-      order
+      order && !isCancelPending
         ? evaluateTwapNextPartWarning({
             order,
             walletBalance,
@@ -417,7 +425,13 @@ function TwapOrderDetailContent({
             nowMs: time,
           })
         : undefined,
-    [displayAllowance, displayRetainedAllowance, order, walletBalance],
+    [
+      displayAllowance,
+      displayRetainedAllowance,
+      isCancelPending,
+      order,
+      walletBalance,
+    ],
   );
   const nextPartWarning = useMemo(() => getWarning(nowMs), [getWarning, nowMs]);
   const seenDetail = useRef(false);
@@ -444,7 +458,10 @@ function TwapOrderDetailContent({
       logTwapOrderAction({
         action: 'warning',
         networkId,
-        reason: nextPartWarning.kind,
+        reason:
+          nextPartWarning.kind === 'balance'
+            ? 'insufficient balance'
+            : nextPartWarning.kind,
       });
     }
   }, [
@@ -931,6 +948,7 @@ function TwapOrderDetailContent({
             state={effectiveState}
             progress={progress}
             isEnded={isEnded}
+            isCancelPending={isCancelPending}
           />
 
           <YStack gap="$3">
@@ -1019,7 +1037,12 @@ function TwapOrderDetailContent({
               order={order}
               accountId={resolvedAccountId}
               canCancel={canCancel}
-              onOrderUpdated={loadOrderData}
+              isCancelPending={isCancelPending}
+              onSubmitted={() => {
+                setAwaitingCancelSync(true);
+                void loadOrderData();
+              }}
+              onSubmitError={loadOrderData}
               onDone={() => {
                 setCancelOpen(false);
                 if (routeNavigation.isFocused()) {

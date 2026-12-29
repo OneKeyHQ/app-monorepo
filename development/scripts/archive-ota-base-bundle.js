@@ -551,20 +551,49 @@ function fetchEasBuildRecord({
       '../../.github/tools/eas-cli/node_modules/eas-cli/bin/run',
     );
   if (!fs.existsSync(cli)) throw new Error(`Locked EAS CLI not found: ${cli}`);
-  const out = String(
-    execFileSyncImpl(
-      process.execPath,
-      [cli, 'build:view', String(buildId).trim(), '--json'],
-      {
-        cwd: path.resolve(__dirname, '../../apps/mobile'),
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    ) || '',
-  ).trim();
-  const idx = out.indexOf('{');
-  if (idx < 0) throw new Error('EAS build:view returned no JSON object');
-  return JSON.parse(out.slice(idx));
+  // build:view resolves Expo config before fetching the build. Use only the
+  // checked-in identity so archival never evaluates mobile plugins or installs
+  // the application. Stay inside the checkout for EAS VCS discovery.
+  const root = path.resolve(__dirname, '../..');
+  const { expo } = JSON.parse(
+    fs.readFileSync(path.join(root, 'apps/mobile/app.json'), 'utf8'),
+  );
+  const { name, owner, slug, version } = expo;
+  const projectId = expo.extra?.eas?.projectId;
+  if (!EAS_PROJECT_UUID_RE.test(projectId) || !owner || !slug) {
+    throw new Error(
+      'Missing static EAS project identity in apps/mobile/app.json',
+    );
+  }
+  const cwd = fs.mkdtempSync(path.join(root, '.ota-eas-view-'));
+  try {
+    fs.writeFileSync(
+      path.join(cwd, 'package.json'),
+      deterministicStringify({
+        name: 'ota-eas-view',
+        private: true,
+        version: '1.0.0',
+      }),
+    );
+    fs.writeFileSync(
+      path.join(cwd, 'app.json'),
+      deterministicStringify({
+        expo: { name, owner, slug, version, extra: { eas: { projectId } } },
+      }),
+    );
+    const out = String(
+      execFileSyncImpl(
+        process.execPath,
+        [path.resolve(cli), 'build:view', String(buildId).trim(), '--json'],
+        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      ) || '',
+    ).trim();
+    const idx = out.indexOf('{');
+    if (idx < 0) throw new Error('EAS build:view returned no JSON object');
+    return JSON.parse(out.slice(idx));
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 function finalizeArchive({
@@ -1179,31 +1208,8 @@ function archiveMobileBase({
         archivePath: resolvedArtifact,
         aapt2DumpText,
         execFileSyncImpl,
+        stageAssetDir: path.join(bundleStageDir, '.android-res'),
       });
-      // Stage ONLY whitelisted splitSafe PNGs for changed-PNG BSDiff (never DEX/native/manifests).
-      const stagedPngPaths = new Set();
-      for (const entry of Object.values(assetIndex.byLogicalPath || {})) {
-        if (
-          entry.splitSafe &&
-          entry.archiveEntry &&
-          entry.physicalPath?.toLowerCase().endsWith('.png') &&
-          !stagedPngPaths.has(entry.physicalPath)
-        ) {
-          stagedPngPaths.add(entry.physicalPath);
-          const pngBytes = execFileSyncImpl(
-            'unzip',
-            ['-p', resolvedArtifact, entry.archiveEntry],
-            { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] },
-          );
-          const pngDest = path.join(
-            bundleStageDir,
-            '.android-res',
-            entry.physicalPath,
-          );
-          fs.mkdirSync(path.dirname(pngDest), { recursive: true });
-          fs.writeFileSync(pngDest, pngBytes);
-        }
-      }
     }
     let hermesBytecodeVersion = null;
     for (const candidateRel of [
@@ -2550,6 +2556,7 @@ module.exports = {
   checkApprovalStillCurrent,
   computeDesktopRendererPackageSha256,
   extractMobileBaseMetadataFromArchive,
+  fetchEasBuildRecord,
   loadMobileReleaseApprovalRecord,
   mapAndroidAabEntryToMetadataKey,
   mapIosEntryToMetadataKey,

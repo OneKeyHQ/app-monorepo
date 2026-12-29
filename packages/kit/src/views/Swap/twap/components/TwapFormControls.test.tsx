@@ -245,6 +245,8 @@ jest.mock('@onekeyhq/components', () => {
     DashText: MockDashText,
     getFontSize: (token?: string) => (token === '$headingLg' ? 18 : 20),
     Select: MockSelect,
+    AnimatePresence: MockBox,
+    Badge: MockBox,
     SizableText: MockText,
     Stack: MockBox,
     XStack: MockBox,
@@ -252,6 +254,10 @@ jest.mock('@onekeyhq/components', () => {
     resetToRoute: jest.fn(),
   };
 });
+
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
+}));
 
 jest.mock('react-intl', () => {
   const { createIntl } =
@@ -269,6 +275,9 @@ jest.mock('react-intl', () => {
       ) => {
         if (id === 'swap_twap_price_protection__title') return mockMessages[id];
         if (
+          id === ETranslations.swap_fee_save_zero_onekey__msg ||
+          id === ETranslations.swap_fee_save ||
+          id === ETranslations.provider_ios_popover_onekey_fee ||
           id === ETranslations.global_switch ||
           id === ETranslations.provider_min_amount_required ||
           id === ETranslations.swap_twap_min_sell_per_part__desc ||
@@ -1500,6 +1509,96 @@ describe('TwapActionSection', () => {
     isNative: true,
   } as ISwapToken;
   const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+
+  it('shows only the current TWAP quote savings below the action', () => {
+    const quote = {
+      provider: 'TwapCow',
+      fromTokenInfo: usdc,
+      toTokenInfo: eth,
+      fromAmount: '10.00',
+      toAmount: '0.003',
+      quoteResultCtx: {
+        cowSwapFeeAmount: '66646',
+        cowTwap: {
+          numberOfParts: 2,
+          timeBetweenParts: 3600,
+          partSellAmount: '5000000',
+          totalSellAmount: '10000000',
+          minPartLimit: '1',
+          appDataHash: '',
+          fullAppData: '',
+        },
+      },
+      raw: { fee: { percentageFee: 0, costSavings: '1.23' } },
+    };
+    const props = {
+      fromToken: usdc,
+      toToken: eth,
+      fromAmount: '10',
+      quote,
+      quoteLoading: false,
+      quoteFeeStatus: 'ready' as const,
+      formError: ESwapTwapFormError.NONE,
+      onReviewPress: jest.fn(),
+    };
+    const view = render(<TwapActionSection {...props} />);
+    const text = '0 OneKey fee · Estimated savings on this trade: $1.23';
+    expect(screen.getByText(text)).toBeTruthy();
+    for (const change of [
+      { fromAmount: '' },
+      { fromAmount: '11' },
+      { toToken: usdc },
+      { quoteExpired: true },
+      { quoteLoading: true },
+      { quoteFeeStatus: 'refreshing' as const },
+      { quoteFeeStatus: undefined },
+      { formError: ESwapTwapFormError.PROTECTION_INVALID },
+      { formError: ESwapTwapFormError.PARTS_INVALID },
+      { formError: ESwapTwapFormError.INTERVAL_INVALID },
+      { quoteError: 'Network error' },
+      { quote: { ...quote, toAmount: '0' } },
+      { quote: { ...quote, toAmount: 'Infinity' } },
+      { quote: { ...quote, fromAmount: '0xa' } },
+      { quote: { ...quote, provider: 'SwapCow' } },
+      {
+        quote: {
+          ...quote,
+          raw: { fee: { percentageFee: 0.85, costSavings: '0' } },
+        },
+      },
+      { quote: { ...quote, errorMessage: 'failed' } },
+      { quote: { ...quote, quoteResultCtx: undefined } },
+      { quote: { ...quote, raw: {} } },
+      { quote: { ...quote, raw: { fee: { costSavings: '1.23' } } } },
+    ]) {
+      view.rerender(<TwapActionSection {...props} {...change} />);
+      expect(screen.queryByText(/Estimated savings|OneKey fee/)).toBeNull();
+    }
+    view.rerender(
+      <TwapActionSection
+        {...props}
+        toToken={{ ...eth, isNative: undefined }}
+      />,
+    );
+    expect(screen.getByText(text)).toBeTruthy();
+    for (const costSavings of ['0', undefined]) {
+      const noSavings = { fee: { percentageFee: 0, costSavings } };
+      view.rerender(
+        <TwapActionSection {...props} quote={{ ...quote, raw: noSavings }} />,
+      );
+      expect(screen.getByText('OneKey fee 0%')).toBeTruthy();
+      expect(screen.queryByText(/Estimated savings/)).toBeNull();
+    }
+    for (const raw of [
+      { fee: { percentageFee: 0.2, costSavings: '1.23' } },
+      { ...quote.raw, oneKeyFeeExtraInfo: { oneKeyFeeAmount: '1' } },
+    ]) {
+      view.rerender(<TwapActionSection {...props} quote={{ ...quote, raw }} />);
+      expect(
+        screen.getByText('Estimated savings on this trade: $1.23'),
+      ).toBeTruthy();
+    }
+  });
 
   it('waits for both tokens before counting an unsupported pair', () => {
     jest.useFakeTimers();

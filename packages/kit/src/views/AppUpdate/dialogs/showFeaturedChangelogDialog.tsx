@@ -56,6 +56,7 @@ import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
 import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import { useHelpLink } from '../../../hooks/useHelpLink';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
 import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
@@ -143,6 +144,7 @@ function useFeaturedCta({
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const { requestTransfer } = useDownloadPackage();
+  const helpLink = useHelpLink({ path: 'articles/11461166' });
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -165,26 +167,35 @@ function useFeaturedCta({
     [latestVersion, jsBundleVersion],
   );
   const previewAction = Machine.rules.PreviewAction({
+    extension: !!platformEnv.isExtension,
     shell: updateFileType === EUpdateFileType.appShell,
     store: !!storeUrl?.startsWith('https://'),
     source: !!(downloadUrl || jsBundle?.downloadUrl),
   });
-  const shouldOpenStore =
-    isPreInstall &&
-    Machine.act(previewAction, {
-      Store: () => true,
-      Ignore: () => false,
-      Transfer: () => false,
-    });
+  const preInstallLabelId = Machine.flow(
+    'PreviewAction',
+    {
+      extension: !!platformEnv.isExtension,
+      shell: updateFileType === EUpdateFileType.appShell,
+      store: !!storeUrl?.startsWith('https://'),
+      source: !!(downloadUrl || jsBundle?.downloadUrl),
+    },
+    {
+      Store: (): ETranslations => ETranslations.update_update_now,
+      HelpLink: (): ETranslations => ETranslations.update_manual_update,
+      Ignore: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+      Transfer: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+    },
+  );
 
   let ctaText =
     activeFeature?.ctaText ??
     intl.formatMessage({ id: ETranslations.global_done });
   if (isPreInstall) {
     ctaText = intl.formatMessage({
-      id: shouldOpenStore
-        ? ETranslations.update_update_now
-        : ETranslations.update_download_and_verify_text,
+      id: preInstallLabelId,
     });
   } else if (activeFeature?.ctaAction === 'next') {
     ctaText = intl.formatMessage({
@@ -228,6 +239,10 @@ function useFeaturedCta({
           }
           await closeIfUnlocked();
         },
+        HelpLink: async () => {
+          openUrlExternal(helpLink);
+          await closeIfUnlocked();
+        },
         Ignore: async () => {
           await closeIfUnlocked();
         },
@@ -266,6 +281,7 @@ function useFeaturedCta({
     status,
     appUpdateInfo,
     requestTransfer,
+    helpLink,
     navigation,
     closeDialog,
     activeFeature,

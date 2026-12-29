@@ -1817,6 +1817,24 @@ describe('getLoanSteps', () => {
     ]);
   });
 
+  it('previews a direct loan only with usable credit and no new supply', () => {
+    const empty = { hasCollateral: false, hasLoan: false, hasApproval: false };
+    const credit = { ...empty, emptyFormBorrowLimit: '0.06484' };
+    expect(getLoanSteps(credit)).toEqual(['borrow']);
+    expect(getLoanSteps({ ...credit, hasCollateral: true })).toEqual([
+      'supply',
+    ]);
+    expect(
+      getLoanSteps({ ...credit, hasCollateral: true, hasLoan: true }),
+    ).toEqual(['supply', 'borrow']);
+    for (const limit of ['0', '', 'NaN', undefined]) {
+      expect(getLoanSteps({ ...empty, emptyFormBorrowLimit: limit })).toEqual([
+        'supply',
+        'borrow',
+      ]);
+    }
+  });
+
   it('runs a supply alone in one step, after a swap or an approval', () => {
     expect(steps(true, false)).toEqual(['supply']);
     expect(steps(true, false, 'swap')).toEqual(['swap', 'supply']);

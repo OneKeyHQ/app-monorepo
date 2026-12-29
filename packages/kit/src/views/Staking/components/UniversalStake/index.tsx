@@ -1017,6 +1017,13 @@ export function UniversalStake({
     initialValue: preparationPolicy
       ? currentAllowance
       : (currentAllowance ?? '0'),
+    expectedAccountAddress: preparationPolicy ? taskAccountAddress : undefined,
+    refreshVersion: preparationPolicy
+      ? protocolInfo?.allowanceRefreshVersion
+      : undefined,
+    deferInitialRead: Boolean(
+      preparationPolicy && footerActionOverride?.loading,
+    ),
     refreshOnMount: Boolean(preparationPolicy),
     retryTrackingOnError: Boolean(preparationPolicy),
     approveType,

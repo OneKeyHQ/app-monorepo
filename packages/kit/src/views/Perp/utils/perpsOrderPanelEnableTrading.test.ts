@@ -1,7 +1,11 @@
+import BigNumber from 'bignumber.js';
+
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
+import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
+  getPerpsOrderPanelActivationReview,
   getPerpsOrderPanelEnableTradingModeByAccount,
   getPerpsOrderPanelEnableTradingSignatureCount,
   getPerpsOrderPanelEnableTradingSteps,
@@ -13,6 +17,141 @@ import {
   shouldShowPerpsOrderPanelTradingButtons,
   shouldSkipPerpsOrderPanelComputedSizeValidation,
 } from './perpsOrderPanelEnableTrading';
+
+describe('getPerpsOrderPanelActivationReview', () => {
+  const before = {
+    formData: {
+      orderMode: 'trigger' as const,
+      triggerPrice: '49000',
+      sizeInputMode: EPerpsSizeInputMode.SLIDER,
+      sizePercent: 50,
+    },
+    szDecimals: 5,
+    twapTriggerReferencePriceBN: new BigNumber(50_000),
+    computedSizeForSide: new BigNumber('0.002'),
+    midPriceBN: new BigNumber(50_000),
+  };
+
+  it.each(['0.004', '0.00099'])(
+    'keeps the pressed quantity for a fresh capacity check instead of %s',
+    (size) => {
+      const after = {
+        ...before,
+        computedSizeForSide: new BigNumber(size),
+        midPriceBN: new BigNumber(50_100),
+      };
+      expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+        reviewedSize: '0.002',
+      });
+      expect(getPerpsOrderPanelActivationReview(before, after, true)).toEqual(
+        {},
+      );
+    },
+  );
+
+  it.each([48_900, 49_000, 0, Number.NaN])(
+    'stops when the original trigger direction cannot be confirmed at %s',
+    (price) => {
+      const after = { ...before, midPriceBN: new BigNumber(price) };
+      expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+        blocked: true,
+      });
+    },
+  );
+
+  it('checks TWAP triggers against the mark even when the mid is unchanged', () => {
+    const order = {
+      ...before,
+      formData: {
+        ...before.formData,
+        orderMode: 'twap' as const,
+        twapTriggerPrice: '50500',
+      },
+    };
+    const after = {
+      ...order,
+      twapTriggerReferencePriceBN: new BigNumber(51_000),
+    };
+    expect(getPerpsOrderPanelActivationReview(order, after, false)).toEqual({
+      blocked: true,
+    });
+  });
+
+  it('stops a spot limit switched to market during activation, preserving an unchanged market order', () => {
+    const limit = {
+      ...before,
+      isSpot: true,
+      formData: {
+        ...before.formData,
+        orderMode: 'standard' as const,
+        type: 'limit' as const,
+      },
+    };
+    const market = {
+      ...limit,
+      formData: { ...limit.formData, type: 'market' as const },
+    };
+    expect(getPerpsOrderPanelActivationReview(limit, market, false)).toEqual({
+      blocked: true,
+    });
+    expect(getPerpsOrderPanelActivationReview(market, market, false)).toEqual(
+      {},
+    );
+  });
+
+  it('stops a capacity drop before the form is cleared and accepts the exact cap', () => {
+    expect(
+      getPerpsOrderPanelActivationReview(
+        before,
+        { ...before, maxPositionSize: 0.001_99 },
+        false,
+      ),
+    ).toEqual({ blocked: true });
+    expect(
+      getPerpsOrderPanelActivationReview(
+        before,
+        { ...before, maxPositionSize: 0.002 },
+        false,
+      ),
+    ).toEqual({ reviewedSize: '0.002' });
+  });
+
+  it('still checks edits and known trigger direction before a size is available', () => {
+    const initial = { ...before, computedSizeForSide: new BigNumber(0) };
+    const edited = {
+      ...before,
+      formData: { ...before.formData, sizePercent: 75 },
+    };
+    const crossed = { ...before, midPriceBN: new BigNumber(48_900) };
+    for (const after of [edited, crossed]) {
+      expect(getPerpsOrderPanelActivationReview(initial, after, false)).toEqual(
+        {
+          blocked: true,
+        },
+      );
+    }
+  });
+
+  it('does not reuse the old amount for an edited form or invent one at first activation', () => {
+    const after = {
+      ...before,
+      formData: { ...before.formData, sizePercent: 75 },
+    };
+    expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+      blocked: true,
+    });
+    expect(getPerpsOrderPanelActivationReview(before, after, true)).toEqual({
+      blocked: true,
+    });
+    expect(
+      getPerpsOrderPanelActivationReview(
+        { ...before, computedSizeForSide: new BigNumber(0) },
+        before,
+        false,
+      ),
+    ).toEqual({});
+  });
+});
 
 describe('getPerpsOrderPanelEnableTradingModeByAccount', () => {
   it('lets cached software accounts auto-enable from the order panel', () => {

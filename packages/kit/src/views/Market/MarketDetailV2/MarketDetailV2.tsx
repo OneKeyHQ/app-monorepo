@@ -104,6 +104,7 @@ import {
   useStockDetail,
 } from './hooks';
 import { MarketSimpleChartRangeChangeProvider } from './hooks/MarketSimpleChartRangeChangeContext';
+import { StockShareTitleQuoteProvider } from './hooks/StockShareTitleQuoteContext';
 import { useSyncMarketCurrentTokenLiveData } from './hooks/useAutoRefreshTokenDetail';
 import { useLegacyMarketAsset } from './hooks/useLegacyMarketAsset';
 import { useSwapStockBackTrip } from './hooks/useMarketDetailBackNavigation';
@@ -587,7 +588,6 @@ function MarketDetail({
       preloadMarketDetailV2BodyModules({
         layout: isDesktopLayout ? 'desktop' : 'mobile',
         includeHeavyModules: true,
-        isStockRoute,
       });
     if (!platformEnv.isNative) {
       preload();
@@ -919,17 +919,19 @@ function MarketDetailV2Content({
             initialNetworkId={initialNetworkId}
             initialTokenAddress={initialTokenAddress}
           >
-            <MarketSimpleChartRangeChangeProvider>
-              <MarketDetailAnalyticsProvider detailKind={detailKind}>
-                <MarketDetail
-                  {...props}
-                  isChartFullscreen={effectiveIsChartFullscreen}
-                  isTradingViewNative={isTradingViewNative}
-                  onChartSwitch={handleChartSwitch}
-                  onChartFullscreenChange={handleChartFullscreenChange}
-                />
-              </MarketDetailAnalyticsProvider>
-            </MarketSimpleChartRangeChangeProvider>
+            <StockShareTitleQuoteProvider>
+              <MarketSimpleChartRangeChangeProvider>
+                <MarketDetailAnalyticsProvider detailKind={detailKind}>
+                  <MarketDetail
+                    {...props}
+                    isChartFullscreen={effectiveIsChartFullscreen}
+                    isTradingViewNative={isTradingViewNative}
+                    onChartSwitch={handleChartSwitch}
+                    onChartFullscreenChange={handleChartFullscreenChange}
+                  />
+                </MarketDetailAnalyticsProvider>
+              </MarketSimpleChartRangeChangeProvider>
+            </StockShareTitleQuoteProvider>
           </StockDetailProvider>
         </MarketWatchListProviderMirrorV2>
       </AccountSelectorProviderMirror>

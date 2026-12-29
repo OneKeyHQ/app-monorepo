@@ -88,6 +88,7 @@ import {
   getCatalogDepositRoute,
   getCatalogDeposits,
   getCatalogMaturity,
+  getCatalogProviderName,
   getOfferRateLabel,
   isCatalogEntryAvailable,
   sortTokenOffers,
@@ -1168,8 +1169,17 @@ function TokenOffers({
                   />
                   <YStack flex={1} minWidth={0}>
                     <SizableText size="$bodyLgMedium" numberOfLines={1}>
-                      {lending.marketLabel}
+                      {lending.displayLabel ?? lending.marketLabel}
                     </SizableText>
+                    {lending.marketPair ? (
+                      <SizableText
+                        size="$bodySm"
+                        color="$textSubdued"
+                        numberOfLines={1}
+                      >
+                        {lending.marketPair}
+                      </SizableText>
+                    ) : null}
                   </YStack>
                 </XStack>
                 <WalletColumn column={COLUMNS.network}>
@@ -1215,7 +1225,7 @@ function TokenOffers({
           }
           const { item } = offer;
           const providerName = row.catalog
-            ? getEarnProviderDisplayName(item.provider.name)
+            ? getCatalogProviderName(item.provider.name)
             : (normalizeToEarnProvider(item.provider.name) ??
               item.provider.name);
           const rateLabel = getOfferRateLabel(offer);

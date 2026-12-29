@@ -53,6 +53,7 @@ export type IUnreadableSelfHealLogger = (params: {
  * Returns the recovered value, or null when the record was dropped / skipped.
  */
 export async function retryUnreadableStorageRead<T>({
+  entityName,
   read,
   shouldDelete,
   onDelete,
@@ -61,6 +62,7 @@ export async function retryUnreadableStorageRead<T>({
   wait = waitAsync,
   maxRetries = UNREADABLE_SELF_HEAL_MAX_RETRIES,
 }: {
+  entityName: string;
   read: () => Promise<T>;
   shouldDelete: () => boolean;
   onDelete: () => Promise<void>;
@@ -89,7 +91,7 @@ export async function retryUnreadableStorageRead<T>({
       log(withError({ phase: 'recovered', attempt: retryIndex + 1 }));
       return value;
     } catch (retryError) {
-      if (!isUnreadableStorageValueError(retryError)) {
+      if (!isUnreadableStorageValueError(retryError, entityName)) {
         throw retryError;
       }
       // Prefer the latest thrown message so wrapped/variants stay visible.

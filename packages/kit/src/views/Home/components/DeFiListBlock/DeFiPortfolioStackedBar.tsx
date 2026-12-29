@@ -1,7 +1,6 @@
 import { memo, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import {
   SizableText,
@@ -29,44 +28,22 @@ export type IDeFiPortfolioStackedBarProps = {
   onPressSlice?: (protocolKeys: string[]) => void;
 };
 
-const DEFAULT_HEIGHT = 16;
-/**
- * A one-pixel track seam keeps adjacent colors readable without turning
- * each segment into its own pill.
- */
-const DEFAULT_GAP = 1;
-
-/**
- * GitHub language-bar inspired chrome: one continuous shell, no inner
- * rounding, no raised slices.
- */
-const STACKED_BAR_SHELL_SHADOW =
-  'inset 0 0 0 1px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.28)';
+// Thin enough to leave the figure above it the page's lead
+const DEFAULT_HEIGHT = 8;
+/** The page shows between the colors, so each reads as its own share. */
+const DEFAULT_GAP = 2;
 
 /**
  * Chrome shared by all three states (loading / empty / loaded) so the
  * load → render transition has zero shape jump. Only the bar's
- * *contents* (skeleton shimmer / strong-neutral fill / segments) swap.
+ * *contents* (skeleton shimmer / neutral fill / segments) swap.
  * Border radius is excluded because Skeleton uses a different prop
  * name; each call site applies it explicitly.
  */
-const HAIRLINE_BORDER_WIDTH = StyleSheet?.hairlineWidth ?? 1;
-
 const STACKED_BAR_CHROME = {
   borderCurve: 'continuous',
   width: '100%',
   overflow: 'hidden',
-  '$platform-web': {
-    boxShadow: STACKED_BAR_SHELL_SHADOW,
-  },
-  '$platform-native': {
-    borderWidth: HAIRLINE_BORDER_WIDTH,
-    borderColor: '$borderSubdued',
-  },
-  '$theme-dark': {
-    borderWidth: HAIRLINE_BORDER_WIDTH,
-    borderColor: '$borderSubdued',
-  },
 } as const;
 
 const SEGMENT_OPACITY = 0.86;
@@ -179,14 +156,12 @@ function DeFiPortfolioStackedBar({
       <Stack
         testID="defi-stacked-bar-empty"
         height={height}
-        borderRadius="$2"
-        bg="$bgSubdued"
+        borderRadius="$full"
+        bg="$bgStrong"
         accessibilityRole="image"
         accessibilityLabel={allocationLabel}
         {...STACKED_BAR_CHROME}
-      >
-        <Stack flex={1} bg="$bgStrong" opacity={0.42} />
-      </Stack>
+      />
     );
   }
 
@@ -194,25 +169,24 @@ function DeFiPortfolioStackedBar({
     <YStack gap="$2" width="100%">
       <XStack
         height={height}
-        borderRadius="$2"
-        bg="$bgSubdued"
+        gap={gap}
+        borderRadius="$full"
         accessibilityRole="image"
         accessibilityLabel={buildA11yLabel(segments, allocationLabel)}
         {...STACKED_BAR_CHROME}
       >
-        {segments.map((seg, index) => {
+        {segments.map((seg) => {
           const handlePress = onPressSlice
             ? () => onPressSlice(seg.protocolKeys)
             : undefined;
           return (
             <XStack
               key={seg.key}
-              flexBasis={`${seg.flexBasis}%`}
-              flexGrow={0}
-              flexShrink={0}
+              flexBasis={0}
+              flexGrow={seg.flexBasis}
+              minWidth={seg.netWorth ? 1 : 0}
               alignItems="stretch"
             >
-              {index > 0 ? <Stack width={gap} flexShrink={0} /> : null}
               <Tooltip
                 triggerAsChild="except-style"
                 renderContent={renderTooltipContent(seg)}

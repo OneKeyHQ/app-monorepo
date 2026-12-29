@@ -574,6 +574,8 @@ export interface IUseEarnPortfolioReturn {
    * in the same render an account switch lands.
    */
   isSettled: boolean;
+  /** Wide home may have cached rows before the active reader has finished. */
+  hasSettledRead?: boolean;
   /** Airdrop endpoints can also report principal being withdrawn. */
   principalRead: 'pending' | IEarnPrincipalRead;
   refresh: (options?: IRefreshOptions) => Promise<void>;
@@ -668,8 +670,12 @@ export const useEarnPortfolio = ({
     hasCachedSnapshot ? accountScope : undefined,
   );
   useLayoutEffect(() => {
-    setSettledScope((scope) => (scope === accountScope ? scope : undefined));
-  }, [accountScope]);
+    // The wide reader can change positions without updating these cached rows.
+    // On reactivation the first render must wait for a new narrow read.
+    setSettledScope((scope) =>
+      syncOverview && scope === accountScope ? scope : undefined,
+    );
+  }, [accountScope, syncOverview]);
 
   const {
     investments,
@@ -1622,7 +1628,9 @@ export const useEarnPortfolio = ({
     isLoading,
     isSettled: displayScope === accountScope && settledScope === accountScope,
     principalRead:
-      displayScope === accountScope && principalSnapshot?.scope === accountScope
+      displayScope === accountScope &&
+      settledScope === accountScope &&
+      principalSnapshot?.scope === accountScope
         ? principalSnapshot.status
         : 'pending',
     refresh,

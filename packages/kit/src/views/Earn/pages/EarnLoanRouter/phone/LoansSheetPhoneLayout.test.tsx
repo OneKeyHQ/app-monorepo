@@ -132,6 +132,16 @@ describe('LoanPhoneMarketCard', () => {
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
+  it('does not repeat the LTV warning when the borrow box shows the deficit threshold', () => {
+    const item = itemOf({ kind: 'maxLtv' });
+    item.metrics.supplyThreshold = '10.00';
+    renderCard({ item });
+    expect(screen.queryByTestId('earn-loan-phone-market-reason')).toBeNull();
+    expect(
+      screen.getByText('Aave Core').parentElement?.getAttribute('data-opacity'),
+    ).toBe('0.6');
+  });
+
   it('keeps its room while the markets load (P437)', () => {
     renderCard({ isLoading: true });
     expect(screen.getByTestId('earn-loan-phone-market-loading')).toBeTruthy();

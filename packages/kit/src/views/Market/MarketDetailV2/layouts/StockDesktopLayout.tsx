@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -33,10 +32,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EWatchlistFrom } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketStockDetailInitialSection } from '@onekeyhq/shared/src/routes';
-import type {
-  IMarketAccountPortfolioDisplayItem,
-  IMarketStockInfo,
-} from '@onekeyhq/shared/types/marketV2';
+import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { MarketStarV2 } from '../../components/MarketStarV2';
@@ -54,10 +50,13 @@ import {
   STOCK_ANALYST_GAUGE_HEIGHT,
   STOCK_ANALYST_GAUGE_WIDTH,
   StockAnalystGauge,
+  StockAnalystGaugeIcon,
+  getStockAnalystGaugeReading,
   hasStockAnalystRatingsData,
   parseStockAnalystRatingCounts,
 } from '../components/StockAnalystGauge';
 import { StockFinancials } from '../components/StockFinancials/StockFinancials';
+import { StockShareTitleDesktop } from '../components/StockShareTitle/StockShareTitle';
 import {
   StockSimpleChart,
   StockSimpleChartTimeRangeSelect,
@@ -72,11 +71,14 @@ import {
   useMarketSimpleChartRangePriceChange,
 } from '../hooks/MarketSimpleChartRangeChangeContext';
 import { useStockDetail } from '../hooks/StockDetailContext';
+import { useStockShareTitleQuote } from '../hooks/StockShareTitleQuoteContext';
 import { useMarketDetailPositionTab } from '../hooks/useMarketDetailPositionTab';
 import { useMarketDetailTabMinHeight } from '../hooks/useMarketDetailTabMinHeight';
 import { useSelectedStockTokenTrading } from '../hooks/useSelectedStockTokenTrading';
+import { useStockHeaderStatus } from '../hooks/useStockHeaderStatus';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useTokenDetail } from '../hooks/useTokenDetail';
+import { resolveDisplayedPriceChange } from '../utils/displayedPriceChange';
 import {
   STAT_FALLBACK_VALUE,
   formatCurrencyStatValue,
@@ -85,11 +87,7 @@ import {
   formatPriceChangeDisplay,
   formatRatioValue,
 } from '../utils/statValue';
-import {
-  buildStockInfoFromPublicDetail,
-  formatDirectPercentValue,
-  formatStockAnalystConsensus,
-} from '../utils/stockPublicDataUtils';
+import { formatDirectPercentValue } from '../utils/stockPublicDataUtils';
 import { getStockTokenVariantActionIdentity } from '../utils/stockTokenVariant';
 
 import { MarketDesktopChartContainer } from './components/MarketDesktopChartContainer';
@@ -111,6 +109,7 @@ import {
   STOCK_DETAIL_HORIZONTAL_GUTTER,
 } from './stockDesktopLayoutConstants';
 
+import type { IStockAnalystGaugeTone } from '../components/StockAnalystGauge';
 import type { IMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 
 type IStockDetailTab = 'overview' | 'position';
@@ -265,13 +264,6 @@ function StockPageHeader({
   );
 }
 
-// The design shows the move with two decimals ("+$9.46") while the derived
-// figure carries full precision, so clamp for display — but only above one
-// cent, sub-cent moves keep the price formatter's adaptive precision.
-function roundPriceChangeForDisplay(value: BigNumber) {
-  return value.abs().gte(0.01) ? value.decimalPlaces(2) : value;
-}
-
 // Live headline price.
 function StockLivePrice({
   price,
@@ -325,7 +317,7 @@ function StockPriceHeader({
 }) {
   const intl = useIntl();
   const { tokenDetail } = useTokenDetail();
-  const { stockDetail, selectedTokenVariant } = useStockDetail();
+  const { stockDetail } = useStockDetail();
   const isSharePrice = priceMode === 'share';
   const price = isSharePrice ? stockDetail?.price : tokenDetail?.price;
   // The simple chart's selected range replaces the 24h move while it is drawn.
@@ -342,47 +334,38 @@ function StockPriceHeader({
   } else if (isSharePrice) {
     reportedPriceChangeValue = stockDetail?.priceChange24hValue;
   }
-  // Only the share feed reports the absolute move. Everywhere else it is
-  // derived from the percentage and the price shown next to it, so the two
-  // figures on the line can never disagree.
-  const priceChangeValue = useMemo(() => {
-    if (reportedPriceChangeValue) {
-      const reported = new BigNumber(reportedPriceChangeValue);
-      if (reported.isFinite()) {
-        return roundPriceChangeForDisplay(reported);
-      }
-    }
-    if (price === undefined || priceChangePercent === undefined) {
-      return undefined;
-    }
-    const priceBN = new BigNumber(price);
-    const percentBN = new BigNumber(priceChangePercent);
-    if (!priceBN.isFinite() || !percentBN.isFinite()) {
-      return undefined;
-    }
-    const ratio = percentBN.dividedBy(100).plus(1);
-    if (ratio.isZero() || !ratio.isFinite()) {
-      return undefined;
-    }
-    return roundPriceChangeForDisplay(priceBN.minus(priceBN.dividedBy(ratio)));
-  }, [price, priceChangePercent, reportedPriceChangeValue]);
+  const priceChangeValue = resolveDisplayedPriceChange({
+    price,
+    priceChangePercent,
+    reportedPriceChangeValue,
+  });
   const { color: priceChangeColor } =
     formatPriceChangeDisplay(priceChangePercent);
-  const stockStatus = useMemo<IMarketStockInfo | undefined>(() => {
-    if (!stockDetail) return tokenDetail?.stock;
-    // Combine the listing's market status with the selected token's metadata.
-    return buildStockInfoFromPublicDetail(stockDetail, {
-      source: tokenDetail?.stock?.source ?? selectedTokenVariant?.issuer,
-      isPaused:
-        tokenDetail?.stock?.isPaused ??
-        selectedTokenVariant?.tradingHours?.isPaused,
-    });
-  }, [stockDetail, tokenDetail?.stock, selectedTokenVariant]);
+  const stockStatus = useStockHeaderStatus();
   // The token price follows the token selected in the trade panel, so its
   // status does too: switching to a 24/5 token outside its hours reads closed.
   const tokenTrading = useSelectedStockTokenTrading(!isSharePrice);
 
   const changeValueText = priceChangeValue?.toFixed();
+  const shareTitleQuote = useStockShareTitleQuote();
+  const titleQuote = isSharePrice ? shareTitleQuote : undefined;
+  const renderPriceTooltip = (priceNode: ReactNode) => (
+    <MarketTooltipLabel
+      testID="stock-price-tooltip-trigger"
+      hovering
+      // Opening upward covers the price source toggle above the quote.
+      placement="bottom"
+      // The row baseline-aligns this figure with the change beside it.
+      alignSelf="baseline"
+      tooltip={intl.formatMessage({
+        id: isSharePrice
+          ? ETranslations.market_stock_price_underlying_tooltip
+          : ETranslations.market_token_price_onchain_tooltip,
+      })}
+    >
+      {priceNode}
+    </MarketTooltipLabel>
+  );
 
   return (
     <XStack
@@ -405,78 +388,79 @@ function StockPriceHeader({
         minWidth="min-content"
         gap="$2"
       >
-        <XStack
-          alignItems="baseline"
-          flexWrap="wrap"
-          columnGap="$3.5"
-          rowGap="$1.5"
-        >
-          <MarketTooltipLabel
-            testID="stock-price-tooltip-trigger"
-            hovering
-            // Opening upward covers the price source toggle above the quote.
-            placement="bottom"
-            // The row baseline-aligns this figure with the change beside it.
-            alignSelf="baseline"
-            tooltip={intl.formatMessage({
-              id: isSharePrice
-                ? ETranslations.market_stock_price_underlying_tooltip
-                : ETranslations.market_token_price_onchain_tooltip,
-            })}
-          >
-            <StockLivePrice
-              price={price}
-              priceMode={priceMode}
-              isSharePrice={isSharePrice}
-            />
-          </MarketTooltipLabel>
-          <XStack alignItems="baseline" flexShrink={0} gap="$1.5">
-            {changeValueText ? (
-              <NumberSizeableText
-                testID="stock-price-change-value"
-                size="$bodyLgMedium"
-                color={priceChangeColor}
-                formatter="price"
-                formatterOptions={{ currency: '$', showPlusMinusSigns: true }}
-              >
-                {changeValueText}
-              </NumberSizeableText>
-            ) : null}
-            <XStack alignItems="baseline">
-              {changeValueText ? (
-                <SizableText size="$bodyLgMedium" color={priceChangeColor}>
-                  (
-                </SizableText>
-              ) : null}
-              <PriceChangePercentage size="$bodyLgMedium">
-                {priceChangePercent ?? '--'}
-              </PriceChangePercentage>
-              {changeValueText ? (
-                <SizableText size="$bodyLgMedium" color={priceChangeColor}>
-                  )
-                </SizableText>
-              ) : null}
-            </XStack>
-            <SizableText
-              testID="stock-price-change-label"
-              // Figma 25227:67442: 10px from the change, past the row's 6px gap.
-              ml="$1"
-              size="$bodyLg"
-              color="$textSubdued"
+        {titleQuote ? (
+          <StockShareTitleDesktop
+            quote={titleQuote}
+            stock={stockStatus}
+            renderMainPrice={renderPriceTooltip}
+          />
+        ) : (
+          <>
+            <XStack
+              alignItems="baseline"
+              flexWrap="wrap"
+              columnGap="$3.5"
+              rowGap="$1.5"
             >
-              {intl.formatMessage({ id: priceChangeLabelId })}
-            </SizableText>
-          </XStack>
-        </XStack>
-        {/* With the token price shown, the chip reports the selected token's
-            own status. Token prices keep moving even while a 24/5 token is
-            closed, so only the share price reports when it last moved. */}
-        <StockMarketStatusBadge
-          stock={stockStatus}
-          variant="inline"
-          showLastUpdate={isSharePrice}
-          tokenTrading={tokenTrading}
-        />
+              {renderPriceTooltip(
+                <StockLivePrice
+                  price={price}
+                  priceMode={priceMode}
+                  isSharePrice={isSharePrice}
+                />,
+              )}
+              <XStack alignItems="baseline" flexShrink={0} gap="$1.5">
+                {changeValueText ? (
+                  <NumberSizeableText
+                    testID="stock-price-change-value"
+                    size="$bodyLgMedium"
+                    color={priceChangeColor}
+                    formatter="price"
+                    formatterOptions={{
+                      currency: '$',
+                      showPlusMinusSigns: true,
+                    }}
+                  >
+                    {changeValueText}
+                  </NumberSizeableText>
+                ) : null}
+                <XStack alignItems="baseline">
+                  {changeValueText ? (
+                    <SizableText size="$bodyLgMedium" color={priceChangeColor}>
+                      (
+                    </SizableText>
+                  ) : null}
+                  <PriceChangePercentage size="$bodyLgMedium">
+                    {priceChangePercent ?? '--'}
+                  </PriceChangePercentage>
+                  {changeValueText ? (
+                    <SizableText size="$bodyLgMedium" color={priceChangeColor}>
+                      )
+                    </SizableText>
+                  ) : null}
+                </XStack>
+                <SizableText
+                  testID="stock-price-change-label"
+                  // Figma 25227:67442: 10px from the change, past the row's 6px gap.
+                  ml="$1"
+                  size="$bodyLg"
+                  color="$textSubdued"
+                >
+                  {intl.formatMessage({ id: priceChangeLabelId })}
+                </SizableText>
+              </XStack>
+            </XStack>
+            {/* With the token price shown, the chip reports the selected token's
+                own status. Token prices keep moving even while a 24/5 token is
+                closed, so only the share price reports when it last moved. */}
+            <StockMarketStatusBadge
+              stock={stockStatus}
+              variant="inline"
+              showLastUpdate={isSharePrice}
+              tokenTrading={tokenTrading}
+            />
+          </>
+        )}
       </YStack>
 
       {/* Both options hug their label, per Figma 25476:89067: the widths this
@@ -1035,17 +1019,14 @@ const STOCK_ANALYST_DISTRIBUTION_MIN_WIDTH = 240;
 const STOCK_ANALYST_COMPACT_BAR_ROW_HEIGHT = 28;
 const STOCK_ANALYST_COMPACT_SUMMARY_SIZE = 56;
 
-// The provider sends a free-form string (see `formatStockAnalystConsensus`),
-// so match it the same way the label does.
-function getStockAnalystConsensusTone(consensus?: string) {
-  const normalized = consensus?.trim().toLowerCase();
-  if (normalized === 'buy' || normalized === 'strong buy') {
-    return { bg: '$bgSuccessSubdued', icon: '$iconSuccess' } as const;
+function getStockAnalystConsensusTone(tone?: IStockAnalystGaugeTone) {
+  if (tone === 'positive') {
+    return { bg: '$bgSuccessSubdued' } as const;
   }
-  if (normalized === 'sell' || normalized === 'strong sell') {
-    return { bg: '$bgCriticalSubdued', icon: '$iconCritical' } as const;
+  if (tone === 'negative') {
+    return { bg: '$bgCriticalSubdued' } as const;
   }
-  return { bg: '$bgSubdued', icon: '$iconSubdued' } as const;
+  return { bg: '$bgSubdued' } as const;
 }
 
 export function StockAnalystRatings({
@@ -1068,6 +1049,12 @@ export function StockAnalystRatings({
   const ratingCounts = useMemo(
     () => parseStockAnalystRatingCounts(stockDetail?.underlyingMeta),
     [stockDetail?.underlyingMeta],
+  );
+  // The compact tile has no dial, but its verdict is the one the dial would
+  // show, so both variants read the same consensus.
+  const consensusReading = useMemo(
+    () => getStockAnalystGaugeReading({ counts: ratingCounts, ratings }),
+    [ratingCounts, ratings],
   );
   const lastUpdatedText = ratings?.updatedAt
     ? formatDate(ratings.updatedAt, { hideTimeForever: true })
@@ -1101,7 +1088,9 @@ export function StockAnalystRatings({
   const distributionRows = [
     {
       key: 'buy',
-      label: intl.formatMessage({ id: ETranslations.global_buy }),
+      label: intl.formatMessage({
+        id: ETranslations.market_stock_rating_buy__title,
+      }),
       value: ratings?.buy,
       barColor: '$bgSuccessStrong',
     },
@@ -1115,7 +1104,9 @@ export function StockAnalystRatings({
     },
     {
       key: 'sell',
-      label: intl.formatMessage({ id: ETranslations.global_sell }),
+      label: intl.formatMessage({
+        id: ETranslations.market_stock_rating_sell__title,
+      }),
       value: ratings?.sell,
       barColor: '$bgCriticalStrong',
     },
@@ -1161,7 +1152,7 @@ export function StockAnalystRatings({
 
   let content: ReactNode;
   if (isCompact) {
-    const consensusTone = getStockAnalystConsensusTone(ratings?.consensus);
+    const consensusTone = getStockAnalystConsensusTone(consensusReading?.tone);
     content = isLoading ? (
       <XStack
         testID="stock-detail-analyst-ratings-skeleton"
@@ -1195,15 +1186,21 @@ export function StockAnalystRatings({
           bg={consensusTone.bg}
           alignItems="center"
           justifyContent="center"
+          gap="$0.5"
         >
-          <Icon name="SpeedOutline" size="$5" color={consensusTone.icon} />
+          <StockAnalystGaugeIcon
+            angle={consensusReading?.angle}
+            tone={consensusReading?.tone}
+          />
           <SizableText
             testID="stock-analyst-consensus"
             size="$headingSm"
             textAlign="center"
             numberOfLines={1}
           >
-            {formatStockAnalystConsensus({ intl, analystRatings: ratings })}
+            {consensusReading
+              ? intl.formatMessage({ id: consensusReading.labelId })
+              : STAT_FALLBACK_VALUE}
           </SizableText>
         </YStack>
         <YStack flex={1} justifyContent="center">

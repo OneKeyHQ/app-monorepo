@@ -75,6 +75,7 @@ jest.mock('@onekeyhq/components', () => {
     );
   };
   return {
+    useIsWebHorizontalLayout: () => !platformEnv.isNative,
     Button: ({
       children,
       onPress,
@@ -129,6 +130,9 @@ jest.mock('@onekeyhq/kit/src/components/LightweightChart', () => ({
     mockClearHoverWhenPrimaryMissing = clearHoverWhenPrimaryMissing;
     return <div>chart</div>;
   },
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
+  useThemeVariant: () => 'dark',
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useDeviceTimeZone', () => ({
   useDeviceTimeZone: () => 'UTC',

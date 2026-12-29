@@ -156,7 +156,7 @@ export function EarnPortfolioDesktopHeader({
     );
   }
   return (
-    <YStack px="$5" pt={isDesktopDesign ? '$4' : '$2'} pb="$6" gap="$2">
+    <YStack px="$5" pt={isDesktopDesign ? '$0' : '$2'} pb="$6" gap="$2">
       <XStack
         ai="center"
         gap="$1"

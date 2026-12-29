@@ -22,7 +22,6 @@ import type { IMarketPerpsToken } from './hooks/useMarketPerpsTokenList';
 interface IMobileMarketPerpsFlatListProps {
   selectedCategoryId: string;
   isTabActive?: boolean;
-  shouldSuppressItemPress?: () => boolean;
 }
 
 const EMPTY_DATA: IMarketPerpsToken[] = [];
@@ -30,7 +29,6 @@ const EMPTY_DATA: IMarketPerpsToken[] = [];
 function MobileMarketPerpsFlatListImpl({
   selectedCategoryId,
   isTabActive,
-  shouldSuppressItemPress,
 }: IMobileMarketPerpsFlatListProps) {
   const { navigateToPerps } = usePerpsNavigation();
   const intl = useIntl();
@@ -39,16 +37,6 @@ function MobileMarketPerpsFlatListImpl({
     selectedCategoryId,
     isTabActive,
   });
-
-  const handleTokenPress = useCallback(
-    (tokenName: string) => {
-      if (shouldSuppressItemPress?.()) {
-        return;
-      }
-      navigateToPerps(tokenName);
-    },
-    [navigateToPerps, shouldSuppressItemPress],
-  );
 
   const showSkeleton = Boolean(isLoading) && tokens.length === 0;
 
@@ -75,8 +63,8 @@ function MobileMarketPerpsFlatListImpl({
   const tabBarHeight = useScrollContentTabBarOffset();
 
   const handleWebItemPress = useCallback(
-    (item: IMarketPerpsToken) => handleTokenPress(item.name),
-    [handleTokenPress],
+    (item: IMarketPerpsToken) => navigateToPerps(item.name),
+    [navigateToPerps],
   );
   return (
     <WebMarketCompactList<IMarketPerpsToken>

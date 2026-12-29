@@ -1972,6 +1972,7 @@ describe('useSwapActions', () => {
         current.set(swapTwapPriceProtectionConfirmedAtom(), {
           orderKey: 'order',
           maxPercent: 40,
+          confirmedAtMs: 1_700_000_000_000,
         });
         current.set(swapTwapPriceProtectionEditedAtom(), !edited);
       });
@@ -13049,8 +13050,8 @@ describe('useSwapActions', () => {
       wrapper: Wrapper,
     });
 
-    await act(async () => {
-      await result.current.swapProLoadSupportNetworksTokenList(
+    const load = (retryMode?: ESwapTabSwitchType) =>
+      result.current.swapProLoadSupportNetworksTokenList(
         [
           { networkId: 'evm--1', name: 'Ethereum', symbol: 'ETH' },
           { networkId: 'evm--56', name: 'BNB Smart Chain', symbol: 'BNB' },
@@ -13058,19 +13059,45 @@ describe('useSwapActions', () => {
         'indexed-account',
         undefined,
         'usd',
-        { positionLoader: loadSwapProPositions },
+        {
+          positionLoader: loadSwapProPositions,
+          forceRefresh: !!retryMode,
+          retryMode,
+        },
       );
-    });
+    await act(async () => load());
 
     expect(
       store.get(swapProPositionsRuntimeDataAtom())[ownerKey],
     ).toMatchObject({
       status: 'error',
+      failedNetworkIds: ['evm--56'],
       tokens: [{ ...ethToken, fiatValue: '100' }],
     });
     expect(
       store.get(swapProPositionsCacheAtom()).byOwner[ownerKey],
     ).toBeUndefined();
+
+    const retry = createDeferred<ISwapToken[]>();
+    mockFetchSwapTokens.mockImplementation(() => retry.promise);
+    let pending: Promise<void> | undefined;
+    act(() => {
+      pending = load(ESwapTabSwitchType.LIMIT);
+    });
+    expect(
+      store.get(swapProPositionsRuntimeDataAtom())[ownerKey],
+    ).toMatchObject({
+      status: 'refreshing',
+      retryMode: ESwapTabSwitchType.LIMIT,
+      tokens: [{ ...ethToken, fiatValue: '100' }],
+    });
+    await act(async () => {
+      retry.resolve([]);
+      await pending;
+    });
+    const settled = store.get(swapProPositionsRuntimeDataAtom())[ownerKey];
+    expect(settled.status).toBe('success');
+    expect(settled.retryMode).toBeUndefined();
   });
 
   it('keeps the full runtime list while bounding the persisted last-good snapshot', async () => {

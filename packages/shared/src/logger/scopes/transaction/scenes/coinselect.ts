@@ -1,5 +1,6 @@
 import type { IEncodedTxAda } from '@onekeyhq/core/src/chains/ada/types';
 import { getErrorLabel } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import type { IAdaComposeTxPlanFailedLog } from '@onekeyhq/shared/src/utils/adaComposeTxPlanDiagnostics';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal } from '../../../base/decorators';
@@ -34,5 +35,10 @@ export class CoinSelectScene extends BaseScene {
       size: encodedTx.tx.rawTxHex?.length,
       signOnly: encodedTx.signOnly,
     };
+  }
+
+  @LogToLocal({ level: 'error' })
+  public adaComposeTxPlanFailed(params: IAdaComposeTxPlanFailedLog) {
+    return params;
   }
 }

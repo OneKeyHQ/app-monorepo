@@ -152,6 +152,7 @@ function getCapsuleMode(data: IAppUpdateInfo) {
       Download: () => visual,
       Verify: () => ({ ...visual, mode: 'verify' }),
       Ready: () => ({ ...visual, mode: 'ready', ready: true }),
+      Manual: () => ({ ...visual, mode: 'manual' }),
       SecurityError: () => ({ ...visual, mode: 'securityError' }),
       Error: () => ({ ...visual, mode: 'error' }),
       RetryDownload: () => ({ ...visual, retrying: true }),
@@ -164,11 +165,13 @@ export function UpdateCapsule({
   data,
   showUpdate,
   onWhatsNew,
+  onManualInstall,
   detailsOnly = false,
 }: {
   data: IAppUpdateInfo;
   showUpdate: boolean;
   onWhatsNew: () => void;
+  onManualInstall?: () => void;
   detailsOnly?: boolean;
 }) {
   const intl = useIntl();
@@ -569,6 +572,18 @@ export function UpdateCapsule({
             id: ETranslations.app_update_installs_on_quit__desc,
           })}
         </SizableText>
+      ) : null}
+      {detailsOnly && mode === 'manual' && onManualInstall ? (
+        <Button
+          testID="update-details-manual"
+          size="small"
+          variant="accent"
+          alignSelf="flex-start"
+          onPress={onManualInstall}
+          focusVisibleStyle={FOCUS_STYLE}
+        >
+          {intl.formatMessage({ id: ETranslations.update_manual_update })}
+        </Button>
       ) : null}
       {detailsOnly && isReady ? (
         <Button
