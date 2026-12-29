@@ -165,6 +165,10 @@ import {
 } from './libs/wcPayFrameEmbedding';
 import { shouldGrantMainWindowDevicePermission } from './libs/webUsbDeviceSelection';
 import { createWillAttachWebviewHandler } from './libs/webviewAttachGuard';
+import {
+  configureOverlaySessionPermissions,
+  configureWebviewSessionDeviceAndDownloadPolicy,
+} from './libs/webviewSessionPolicy';
 // Logger initialization (file rotation, sanitization, rate limiting)
 import './logger';
 import initProcess from './process';
@@ -1504,13 +1508,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   // desktop session needs its own deny handlers because Electron
   // defaults to granting permission requests when none are set
   // (https://www.electronjs.org/docs/latest/tutorial/security#5-handle-session-permission-requests-from-remote-content).
-  overlaySession.setPermissionCheckHandler(() => false);
-  overlaySession.setPermissionRequestHandler(
-    (_webContents, _permission, callback) => {
-      callback(false);
-    },
-  );
-  overlaySession.setDevicePermissionHandler(() => false);
+  configureOverlaySessionPermissions(overlaySession);
 
   // Prevents clicking on links to open new Windows
   app.removeAllListeners('web-contents-created');
@@ -1675,6 +1673,12 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   webviewSession.setPermissionCheckHandler((_webContents, permission) => {
     if (permission === 'media') return true;
     return WEBVIEW_ALLOWED_PERMISSIONS.has(permission);
+  });
+  configureWebviewSessionDeviceAndDownloadPolicy({
+    webviewSession,
+    onAutomaticDownloadBlocked: () => {
+      logger.info('[webview] automatic download blocked');
+    },
   });
 
   session.defaultSession.webRequest.onBeforeSendHeaders(
