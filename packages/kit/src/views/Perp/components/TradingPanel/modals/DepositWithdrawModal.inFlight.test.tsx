@@ -148,6 +148,7 @@ const quote = (orderId: string) => ({
   },
 });
 const mockFetchQuote = jest.fn(async () => quote('order-1'));
+const mockDepositButton = jest.fn<void, [string | null, boolean]>();
 const mockCancelQuote = jest.fn<Promise<void>, []>();
 const mockSaveHistory = jest.fn(async () => undefined);
 const sentOrderIds = () =>
@@ -238,6 +239,16 @@ jest.mock('@onekeyhq/components', () => {
       {
         type: 'button',
         'data-testid': props.testID,
+        // Record each commit, including states replaced by a passive effect.
+        ref: (node: HTMLButtonElement | null) => {
+          if (
+            node &&
+            (props.testID === 'perp-btn' ||
+              props.testID === 'perp-native-amount-cta')
+          ) {
+            mockDepositButton(node.textContent, node.disabled);
+          }
+        },
         // As the real button: a loading one takes no press.
         disabled: Boolean(props.disabled || props.loading),
         // The app reports a press that fails.
@@ -490,6 +501,41 @@ it('logs a failed withdrawal mode refresh without the account and lets the user 
 
 describe('a deposit through a swap', () => {
   beforeEach(() => useToken(ETH));
+
+  it.each([false, true])(
+    'keeps the button fetching from debounce to response and allows retry (native: %s)',
+    async (isNative) => {
+      platformEnv.isNative = isNative;
+      const form = await openForm();
+      const pending = createDeferred<ReturnType<typeof quote>>();
+      mockFetchQuote.mockReturnValueOnce(pending.promise);
+      mockDepositButton.mockClear();
+
+      await form.enterAmount('100');
+      expect(mockFetchQuote).toHaveBeenCalledTimes(1);
+      expect(mockDepositButton).toHaveBeenCalled();
+      for (const state of mockDepositButton.mock.calls) {
+        expect(state).toEqual([
+          ETranslations.swap_page_button_fetching_quotes,
+          true,
+        ]);
+      }
+
+      pending.reject(
+        new OneKeyError({
+          message: 'perp deposit quote cancel',
+          data: { cause: ESwapFetchCancelCause.SWAP_PERP_DEPOSIT_QUOTE_CANCEL },
+        }),
+      );
+      await settle();
+      expect(form.text()).toBe(ETranslations.swap_page_button_refresh_quotes);
+      await form.press();
+      expect(mockFetchQuote).toHaveBeenCalledTimes(2);
+      expect(mockSend).not.toHaveBeenCalled();
+      await form.press();
+      expect(sentOrderIds()).toEqual(['order-1']);
+    },
+  );
 
   it.each([
     ['built', 'page'],

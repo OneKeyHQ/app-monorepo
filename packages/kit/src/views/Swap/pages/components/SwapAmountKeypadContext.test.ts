@@ -104,6 +104,20 @@ it('a stale measurer leaving does not unregister the current one', () => {
   expect(second).toHaveBeenCalledTimes(1);
 });
 
+it('a stale form revealer leaving does not unregister the current one', () => {
+  const store = createSwapAmountKeypadStore();
+  const first = jest.fn();
+  const second = jest.fn();
+  const unregisterFirst = store.registerFormRevealer(first);
+  store.registerFormRevealer(second);
+
+  unregisterFirst();
+  store.revealForm();
+
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledTimes(1);
+});
+
 it('the slot button puts the raised keypad away as it acts, and leaves a lowered one alone', () => {
   const store = createSwapAmountKeypadStore();
 

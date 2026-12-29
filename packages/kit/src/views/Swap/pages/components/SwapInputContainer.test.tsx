@@ -24,7 +24,9 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  type ISwapKeypadSpacing,
   SwapAmountKeypadContext,
+  SwapKeypadFormContext,
   createSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
 import SwapInputContainer from './SwapInputContainer';
@@ -121,8 +123,15 @@ const mockUseXmrBalanceDetails = jest.fn((params: IMockBalanceDetailsParams) =>
 
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const Box = ({ children }: { children?: ReactNode }) =>
-    createElement('div', null, children);
+  const Box = ({
+    children,
+    pt,
+    pb,
+  }: {
+    children?: ReactNode;
+    pt?: string;
+    pb?: string;
+  }) => createElement('div', { 'data-pt': pt, 'data-pb': pb }, children);
   return { XStack: Box, YStack: Box, getFontSize: () => 20 };
 });
 // SwapHistoryTradeAgainContext imports the background API for its stock
@@ -1279,6 +1288,43 @@ function renderWithKeypad(direction: ESwapDirectionType, value = '') {
   );
 }
 
+it('reclaims 18pt from card padding only on the short phone form', () => {
+  const store = createSwapAmountKeypadStore();
+  const cards = (mode: ISwapKeypadSpacing) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapKeypadFormContext.Provider value={mode}>
+        {[ESwapDirectionType.FROM, ESwapDirectionType.TO].map((direction) => (
+          <SwapInputContainer
+            key={direction}
+            direction={direction}
+            amountValue=""
+            balance=""
+            onSelectToken={jest.fn()}
+          />
+        ))}
+      </SwapKeypadFormContext.Provider>
+    </SwapAmountKeypadContext.Provider>
+  );
+  const { container, rerender } = render(cards('normal'));
+  const padding = () =>
+    Array.from(container.children, (node) => [
+      node.getAttribute('data-pt'),
+      node.getAttribute('data-pb'),
+    ]);
+  for (const mode of ['normal', 'compact'] as const) {
+    rerender(cards(mode));
+    expect(padding()).toEqual([
+      ['$2', '$3.5'],
+      ['$2', '$1.5'],
+    ]);
+  }
+  rerender(cards('short'));
+  expect(padding()).toEqual([
+    [null, '$2.5'],
+    ['$2', '$0'],
+  ]);
+});
+
 it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
   const view = renderWithKeypad(ESwapDirectionType.FROM);
 
@@ -1296,6 +1342,49 @@ it('with the in-app keypad focusing the pay amount leaves the Android percentage
   act(() => mockLastInputProps?.onFocus?.());
 
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
+});
+
+it('reveals the scrolled phone form once on keypad focus and not on quote refresh or Limit', () => {
+  const store = createSwapAmountKeypadStore();
+  const reveal = jest.fn();
+  store.registerFormRevealer(reveal);
+  const renderPay = (value: string, inputLoading = false) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapInputContainer
+        direction={ESwapDirectionType.FROM}
+        amountValue={value}
+        inputLoading={inputLoading}
+        balance=""
+        onSelectToken={jest.fn()}
+      />
+    </SwapAmountKeypadContext.Provider>
+  );
+
+  const view = render(renderPay('10'));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // Quote refresh and redundant focus while already open do not scroll again.
+  view.rerender(renderPay('10', true));
+  view.rerender(renderPay('10', false));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // After blur, focusing again reveals once more.
+  act(() => mockLastInputProps?.onBlur?.());
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(2);
+  view.unmount();
+
+  // Limit uses the system keyboard instead of the in-app keypad.
+  mockSwapType = ESwapTabSwitchType.LIMIT;
+  try {
+    render(renderPay('10'));
+    act(() => mockLastInputProps?.onFocus?.());
+    expect(reveal).toHaveBeenCalledTimes(2);
+  } finally {
+    mockSwapType = ESwapTabSwitchType.SWAP;
+  }
 });
 
 it('with the in-app keypad each card names its amount for screen readers', () => {
