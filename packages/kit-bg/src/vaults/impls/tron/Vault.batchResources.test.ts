@@ -8,6 +8,7 @@ from the estimate of the whole batch, not from each tx on its own.
 */
 import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ETronResourceRentalPayType } from '@onekeyhq/shared/types/fee';
 
 import VaultTron from './Vault';
@@ -46,16 +47,20 @@ const common = {
 };
 
 // One batch answer: every tx takes 30,000 energy (100 sun each) and 345
-// bandwidth (1,000 sun each), against what the account has of both.
+// bandwidth (1,000 sun each), against what the account has of both. The
+// bandwidth the account has is reported as one sum of its staked and its
+// free pool, less what it used of them.
 function batchAnswer({
   txCount,
   availableEnergy = 0,
   coveredBandwidth = 0,
+  availableBandwidth = coveredBandwidth,
   quote,
 }: {
   txCount: number;
   availableEnergy?: number;
   coveredBandwidth?: number;
+  availableBandwidth?: number;
   quote?: Record<string, unknown>;
 }) {
   const requiredEnergy = 30_000 * txCount;
@@ -75,7 +80,12 @@ function batchAnswer({
         originalFee: requiredEnergy * 100 + requiredBandwidth * 1000,
         energyDeficit,
         bandwidthDeficit,
-        accountInfo: { energyTotal: availableEnergy, energyUsed: 0 },
+        accountInfo: {
+          energyTotal: availableEnergy,
+          energyUsed: 0,
+          netTotal: availableBandwidth + 100,
+          netUsed: 100,
+        },
         ...quote,
       },
     ],
@@ -169,6 +179,7 @@ describe('TRON free energy for txs that are signed together', () => {
   });
   afterEach(() => {
     jest.useRealTimers();
+    jest.restoreAllMocks();
   });
 
   // The claim waits a second for the energy to be delivered.
@@ -262,6 +273,9 @@ describe('TRON free energy for txs that are signed together', () => {
   ])(
     'judges the first tx as before when the batch estimate %s',
     async (_, answer) => {
+      jest
+        .spyOn(defaultLogger.approval.revoke, 'stepFailed')
+        .mockImplementation(() => ({}) as never);
       const short = buildVault({ member: memberInfo });
       short.batchEstimateFee.mockImplementation(answer);
       short.answerFirstTx(29_999);
@@ -287,6 +301,24 @@ describe('TRON free energy for txs that are signed together', () => {
       expect(covered.sendProxyRequestWithTrxRes).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps why the batch could not be estimated for the claim', async () => {
+    const stepFailed = jest
+      .spyOn(defaultLogger.approval.revoke, 'stepFailed')
+      .mockImplementation(() => ({}) as never);
+    const error = new Error('congested');
+    const { vault, batchEstimateFee, answerFirstTx } = buildVault({
+      member: memberInfo,
+    });
+    batchEstimateFee.mockRejectedValue(error);
+    answerFirstTx(30_000);
+
+    await claim(vault, { unsignedTxs: revokeTxs(3), estimateAsBatch: true });
+
+    expect(stepFailed.mock.calls).toEqual([
+      [{ step: 'batchEstimateForClaim', networkId, error }],
+    ]);
+  });
 
   it('offers the guest a sign-in for the batch, under its first tx', async () => {
     const { vault, batchEstimateFee, sendProxyRequestWithTrxRes } =
@@ -374,7 +406,9 @@ describe('VaultTron.estimateBatchResourceFee', () => {
     });
   });
 
-  it('reserves for all the bandwidth the account covered when that is more', async () => {
+  // A tx takes its bandwidth whole from one pool or burns for all of it, so
+  // the payment pushes at most its own size and one tx out of the cover.
+  it('reserves no more than the payment and one tx can push out of the cover', async () => {
     const { vault, batchEstimateFee } = buildVault();
     batchEstimateFee.mockResolvedValue(
       batchAnswer({ txCount: 4, coveredBandwidth: 1035, quote: trxQuote }),
@@ -382,7 +416,45 @@ describe('VaultTron.estimateBatchResourceFee', () => {
     const fee = await vault.estimateBatchResourceFee({
       unsignedTxs: revokeTxs(4),
     });
-    expect(fee?.rental?.paymentReserve).toBe('1.035');
+    // 350 + 345 bandwidth, not the 1,035 the account covered.
+    expect(fee?.rental?.paymentReserve).toBe('0.695');
+  });
+
+  // The balance check adds the reserve to what the rental costs: a reserve
+  // for bandwidth the account has would turn away a user who can pay.
+  it('keeps no reserve when the account has bandwidth to spare for the txs and the payment', async () => {
+    const { vault, batchEstimateFee } = buildVault();
+    // 690 for the txs, 350 for the payment, and room for a tx to fall short
+    // in the staked and in the free pool (2 x 350).
+    batchEstimateFee.mockResolvedValue(
+      batchAnswer({
+        txCount: 2,
+        coveredBandwidth: 690,
+        availableBandwidth: 1740,
+        quote: trxQuote,
+      }),
+    );
+    const fee = await vault.estimateBatchResourceFee({
+      unsignedTxs: revokeTxs(2),
+    });
+    expect(fee?.rental?.paymentReserve).toBe('0');
+  });
+
+  it('keeps the reserve when the bandwidth covers the txs and the payment only as one sum', async () => {
+    const { vault, batchEstimateFee } = buildVault();
+    // Split over two pools, 1,739 can still leave a tx short.
+    batchEstimateFee.mockResolvedValue(
+      batchAnswer({
+        txCount: 2,
+        coveredBandwidth: 690,
+        availableBandwidth: 1739,
+        quote: trxQuote,
+      }),
+    );
+    const fee = await vault.estimateBatchResourceFee({
+      unsignedTxs: revokeTxs(2),
+    });
+    expect(fee?.rental?.paymentReserve).toBe('0.69');
   });
 
   it('reads the rental paid in USDT without buying TRX on top', async () => {

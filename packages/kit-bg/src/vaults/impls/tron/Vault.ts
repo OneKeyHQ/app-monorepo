@@ -2101,9 +2101,32 @@ export default class Vault extends VaultBase {
       return fee;
     }
 
-    // The quote leaves out the bandwidth its own payment takes. With that
-    // gone the txs burn for the bandwidth the account covered for them, and
-    // with no bandwidth to take the payment burns for its own.
+    // The quote leaves out the bandwidth its own payment takes. A tx takes
+    // its bandwidth whole from the staked or the free pool, or burns for all
+    // of it. So the payment burns for its own, or takes it from a pool and
+    // pushes at most its size plus one tx out of the cover the quote counts
+    // on. Nothing is reserved when the account has bandwidth to spare for
+    // the txs and the payment. The estimate reports the two pools as one
+    // sum, so that takes room for the largest tx to fall short in each.
+    const paymentBandwidth = TRON_RENTAL_PAYMENT_BANDWIDTH;
+    const txBandwidth = Math.ceil(
+      summary.requiredBandwidth / unsignedTxs.length,
+    );
+    const availableBandwidth =
+      (summary.accountInfo?.netTotal ?? 0) -
+      (summary.accountInfo?.netUsed ?? 0);
+    const coveredBandwidth =
+      summary.requiredBandwidth - (summary.bandwidthDeficit ?? 0);
+    const reservedBandwidth =
+      availableBandwidth >=
+      summary.requiredBandwidth +
+        paymentBandwidth +
+        2 * Math.max(paymentBandwidth, txBandwidth)
+        ? 0
+        : Math.min(
+            Math.max(coveredBandwidth, paymentBandwidth),
+            paymentBandwidth + txBandwidth,
+          );
     const energyPrice = await this._getEnergyPrice();
     const bandwidthPrice = BigNumber.max(
       new BigNumber(summary.originalFee)
@@ -2111,10 +2134,8 @@ export default class Vault extends VaultBase {
         .div(summary.requiredBandwidth),
       0,
     );
-    const coveredBandwidth =
-      summary.requiredBandwidth - (summary.bandwidthDeficit ?? 0);
     const paymentReserve = bandwidthPrice
-      .times(Math.max(coveredBandwidth, TRON_RENTAL_PAYMENT_BANDWIDTH))
+      .times(reservedBandwidth)
       .shiftedBy(-common.nativeDecimals);
 
     fee.rental = {
@@ -2164,7 +2185,14 @@ export default class Vault extends VaultBase {
     // batch can't be estimated, the first tx is judged on its own, as before.
     const estimate =
       (estimateAsBatch
-        ? await this._estimateBatchFee(unsignedTxs).catch(() => undefined)
+        ? await this._estimateBatchFee(unsignedTxs).catch((error: unknown) => {
+            defaultLogger.approval.revoke.stepFailed({
+              step: 'batchEstimateForClaim',
+              networkId: this.networkId,
+              error,
+            });
+            return undefined;
+          })
         : undefined) ??
       (await this._estimateFirstTxFee({ encodedTx, accountAddress }));
 
