@@ -107,7 +107,7 @@ for each platform.
 
 Check `release-native-bundle` or `release-desktop-bundle` for the digest pulled
 from the pin on `x`. Look for **Verified … OTA diff** and the size ratio in
-the summary. For QA uploads, also check **Verify QA upload receipts**.
+the summary. For paired QA uploads, review the **Check QA bundle pairing** step.
 A missing or invalid pin can produce a successful full-only build.
 
 ## Trust Boundary & Enforced Controls
@@ -239,7 +239,7 @@ reports byte counts and reuse, patch and change counts. Ratios above 5%
 produce a warning because larger updates can legitimately exceed that size.
 Older checkouts without the verifier continue full-only.
 
-The isolated QA upload job checks the returned platform, SHA-256 and size
-against each downloaded ZIP. A pair must have distinct URLs and the same
-server-assigned version, which can differ from the CI bundle version.
-An invalid receipt fails the job after upload. Check the server before retrying.
+When a diff ZIP is present, the QA upload job checks that the full and diff
+bundles have distinct URLs and the same server-assigned version. This version
+can differ from the CI bundle version. If pairing fails, check the uploaded
+files on the server before retrying.

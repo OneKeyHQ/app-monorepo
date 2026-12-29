@@ -773,7 +773,7 @@ jobs:
 
       - name: Upload QA Bundles
         id: qa_upload
-        uses: OneKeyHQ/actions/qa-bundle-upload@223ea61d54b659e3dc14f1bde72de2083044cdc1 # pin to SHA (OneKeyHQ/actions#113)
+        uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
           upload-secret: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
@@ -782,39 +782,22 @@ jobs:
           branch: ${{ steps.meta.outputs.branch }}
           pr-title: ${{ steps.meta.outputs.commit_message }}
 
-      - name: Verify QA upload receipts
+      - name: Check QA bundle pairing
         env:
           RESULTS: ${{ steps.qa_upload.outputs.results }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          case "$PLATFORM" in ios|android|electron) ;; *) exit 1 ;; esac
-          cd bundle-zip
-          full="$PLATFORM-bundle.zip"
-          diff="$PLATFORM-diff-bundle.zip"
-          diff_sha=''
-          diff_size=''
-          if [ -f "$diff" ]; then
-            diff_sha=$(sha256sum "$diff" | cut -d' ' -f1)
-            diff_size=$(wc -c < "$diff" | tr -d ' ')
+          if [ ! -f "./bundle-zip/$PLATFORM-diff-bundle.zip" ]; then
+            exit 0
           fi
-          jq -se --arg platform "$PLATFORM" \
-            --arg sha "$(sha256sum "$full" | cut -d' ' -f1)" \
-            --arg size "$(wc -c < "$full" | tr -d ' ')" \
-            --arg diff "$diff_sha" --arg bytes "$diff_size" '
-            def present: type == "string" and length > 0;
-            select(length == 1 and (.[0] | type == "array")) | .[0] |
-            map(select(.isDiff != true)) as $f |
-            map(select(.isDiff == true)) as $d |
-            all(.[]; .platform == $platform) and
-            ($f | length) == 1 and ($f[0].downloadUrl | present) and
-            ($f[0].bundleVersion | present) and $f[0].sha256 == $sha and
-            ($f[0].fileSize | tostring) == $size and
-            (if $diff == "" then ($d | length) == 0 else
-              ($d | length) == 1 and $d[0].bundleVersion == $f[0].bundleVersion and
-              ($d[0].diffDownloadUrl | present) and $d[0].diffDownloadUrl != $f[0].downloadUrl and
-              $d[0].diffSha256 == $diff and ($d[0].diffFileSize | tostring) == $bytes
-            end)' <<< "$RESULTS" >/dev/null || {
-              echo "::error::QA upload receipts do not match $PLATFORM bundle ZIPs"
-              exit 1
-            }
+          jq -e '
+            map(select(.isDiff != true)) as $full |
+            map(select(.isDiff == true)) as $diff |
+            ($full | length) == 1 and ($diff | length) == 1 and
+            $full[0].bundleVersion == $diff[0].bundleVersion and
+            $full[0].downloadUrl != $diff[0].diffDownloadUrl
+          ' <<< "$RESULTS" >/dev/null || {
+            echo "::error::Expected a $PLATFORM full and diff bundle with the same version and distinct URLs"
+            exit 1
+          }

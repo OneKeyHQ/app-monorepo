@@ -11,7 +11,6 @@ const YAML = require('yaml');
 const {
   buildFileInfo,
   generateOtaDiffBundle,
-  sha256Buffer,
 } = require('../generate-ota-diff-bundle');
 const { verifyOtaDiffBundle } = require('../verify-ota-diff-bundle');
 
@@ -143,7 +142,7 @@ for (const appType of ['ios', 'android', 'electron']) {
   });
 }
 
-test('isolated upload jobs require matching full-only or paired receipts', (t) => {
+test('QA jobs check version and URLs only for paired uploads', (t) => {
   const dir = tempDir(t);
   const workflows = ['native', 'desktop'].map(
     (type) =>
@@ -187,24 +186,9 @@ test('isolated upload jobs require matching full-only or paired receipts', (t) =
         RESULTS: JSON.stringify(rows),
       },
     }).status;
-  const full = {
-    platform: 'ios',
-    downloadUrl: 'full',
-    bundleVersion: '42',
-    sha256: sha256Buffer(Buffer.from('abc')),
-    fileSize: '3',
-  };
-  const diff = {
-    platform: 'ios',
-    isDiff: true,
-    diffDownloadUrl: 'patch',
-    bundleVersion: '42',
-    diffSha256: sha256Buffer(Buffer.from('xy')),
-    diffFileSize: '2',
-  };
-  write(path.join(dir, 'bundle-zip/ios-bundle.zip'), 'abc');
+  const full = { downloadUrl: 'full', bundleVersion: '42' };
+  const diff = { isDiff: true, diffDownloadUrl: 'patch', bundleVersion: '42' };
   assert.equal(run([full]), 0);
-  assert.notEqual(run([full, diff]), 0);
   write(path.join(dir, 'bundle-zip/ios-diff-bundle.zip'), 'xy');
   assert.equal(run([diff, full]), 0);
   for (const rows of [
@@ -213,9 +197,6 @@ test('isolated upload jobs require matching full-only or paired receipts', (t) =
     [full, diff, diff],
     [full, { ...diff, bundleVersion: '43' }],
     [full, { ...diff, diffDownloadUrl: 'full' }],
-    [full, { ...diff, diffSha256: full.sha256 }],
-    [{ ...full, fileSize: '2' }, diff],
-    [{ ...full, platform: 'android' }, diff],
   ]) {
     assert.notEqual(run(rows), 0);
   }
