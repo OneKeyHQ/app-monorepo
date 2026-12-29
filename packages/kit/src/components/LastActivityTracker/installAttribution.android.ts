@@ -146,7 +146,10 @@ export function prefetchInstallInviteCode(): Promise<void> {
   return inviteCodeCaptureTask;
 }
 
-export async function reportInstallAttribution(): Promise<void> {
+export async function reportInstallAttribution(
+  _utilityEndpoint?: string,
+  installationId?: string,
+): Promise<void> {
   if (isGooglePlayMainRuntime()) {
     const { googlePlay, source } = await getStartupContext();
 
@@ -156,7 +159,7 @@ export async function reportInstallAttribution(): Promise<void> {
     // they settle side by side; the capture is usually already in flight from
     // the startup prefetch and is joined rather than started again.
     const [attributionResult] = await Promise.allSettled([
-      googlePlay.reportGooglePlayInstallAttribution(source),
+      googlePlay.reportGooglePlayInstallAttribution(source, installationId),
       prefetchInstallInviteCode(),
     ]);
 
@@ -184,4 +187,11 @@ export async function retryPendingInstallAttribution(): Promise<void> {
   await directContext.directInstall.retryPendingDirectInstallAttribution(
     directContext.source,
   );
+}
+
+export function retryAppleAdsInstallAttribution(
+  _utilityEndpoint: string,
+  _installationId: string,
+): Promise<void> {
+  return Promise.resolve();
 }
