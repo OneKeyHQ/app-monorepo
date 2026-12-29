@@ -162,6 +162,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   useDesktopForceOwner(
     enabled && !!platformEnv.isDesktop,
     getForceVersion(appUpdateInfo),
+    whenAppUnlocked,
   );
   const previousUpdate = useRef(appUpdateInfo);
   useEffect(() => {

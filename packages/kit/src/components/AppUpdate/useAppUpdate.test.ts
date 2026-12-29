@@ -265,7 +265,7 @@ jest.mock('@onekeyhq/components', () => {
       Body: () => null,
       Footer: jest.fn(() => null),
     }),
-    Dialog: { show: ds },
+    Dialog: { show: ds, confirm: ds },
     Toast: { error: te, loading: () => ({ close: jest.fn() }) },
     LottieView: () => null,
     YStack: ({ children }: any) => children,
@@ -377,7 +377,7 @@ jest.mock('../../hooks/usePromiseResult', () => ({
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [false],
-  appIsLocked: { get: async () => false },
+  appIsLocked: { get: jest.fn(async () => false) },
 }));
 jest.mock('./openDesktopUpdateDetails.desktop', () =>
   jest.requireMock('./openDesktopUpdateDetails'),
@@ -6701,6 +6701,124 @@ describe('desktop capsule routing in useAppUpdateInfo', () => {
       mockOpenFeatured.mockReset();
     },
   );
+
+  test.each(['unlock', 'withdraw', 'unmount', 'read failure'])(
+    'foreground takes over a failed menu request only for a live mandatory target (%s)',
+    async (outcome) => {
+      mockPlatformEnv.isDesktop = true;
+      const optional = {
+        ...desktopPackageInfo,
+        status: EAppUpdateStatus.notify,
+      };
+      const mandatory = { ...optional, updateStrategy: EUpdateStrategy.force };
+      setAtom(optional);
+      const {
+        useAppUpdateForegroundEffects,
+        __resetAppUpdateForegroundForTests,
+      } = jest.requireActual<typeof import('./AppUpdateForeground')>(
+        './AppUpdateForeground',
+      );
+      const { useDesktopUpdateMenu } = jest.requireActual<
+        typeof import('./useDesktopUpdateMenu.desktop')
+      >('./useDesktopUpdateMenu.desktop');
+      const { appIsLocked } = jest.requireMock<
+        typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock')
+      >('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock');
+      const details = jest.requireMock<
+        typeof import('./openDesktopUpdateDetails')
+      >('./openDesktopUpdateDetails');
+      __resetAppUpdateForegroundForTests();
+      const { result, rerender, unmount } = renderHook(() => {
+        useAppUpdateForegroundEffects(true);
+        return useDesktopUpdateMenu();
+      });
+      await act(async () => jest.runAllTimersAsync());
+      nav.pushFullModal.mockClear();
+      mockDialogShow.mockClear();
+      svc.fetchAppUpdateInfoByManual.mockImplementationOnce(async () => {
+        setAtom(mandatory);
+        return mandatory;
+      });
+      const entered = Promise.withResolvers<void>();
+      const dismissal = Promise.withResolvers<void>();
+      jest
+        .mocked(details.closeDesktopUpdateDetails)
+        .mockImplementationOnce(() => {
+          entered.resolve();
+          return dismissal.promise;
+        });
+      const unlock = Promise.withResolvers<void>();
+      mockWhenAppUnlocked.mockImplementationOnce(() => unlock.promise);
+      const done = result.current();
+      await entered.promise;
+      await act(async () => rerender());
+      if (outcome === 'read failure') {
+        svc.getUpdateInfo.mockRejectedValueOnce(new Error('menu read failed'));
+      } else {
+        jest.mocked(appIsLocked.get).mockResolvedValueOnce(true);
+      }
+      await act(async () => {
+        dismissal.resolve();
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).not.toHaveBeenCalled();
+      expect(mockDialogShow).not.toHaveBeenCalled();
+      if (outcome === 'withdraw') {
+        setAtom(optional);
+        rerender();
+      }
+      if (outcome === 'unmount') unmount();
+      await act(async () => {
+        unlock.resolve();
+        await jest.runAllTimersAsync();
+        await done;
+      });
+      expect(mockDialogShow).not.toHaveBeenCalled();
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(
+        outcome === 'unlock' || outcome === 'read failure' ? 1 : 0,
+      );
+      expect(mockGuideBlockers.size).toBe(0);
+    },
+  );
+
+  test('mandatory menu presentation read error reaches the check retry dialog', async () => {
+    mockPlatformEnv.isDesktop = true;
+    setAtom({ status: EAppUpdateStatus.done });
+    const mandatory = {
+      ...desktopPackageInfo,
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.force,
+    };
+    const { useDesktopUpdateMenu } = jest.requireActual<
+      typeof import('./useDesktopUpdateMenu.desktop')
+    >('./useDesktopUpdateMenu.desktop');
+    const details = jest.requireMock<
+      typeof import('./openDesktopUpdateDetails')
+    >('./openDesktopUpdateDetails');
+    const { result } = renderHook(() => useDesktopUpdateMenu());
+    svc.fetchAppUpdateInfoByManual.mockImplementationOnce(async () => {
+      setAtom(mandatory);
+      return mandatory;
+    });
+    jest
+      .mocked(details.closeDesktopUpdateDetails)
+      .mockImplementationOnce(async () => {
+        svc.getUpdateInfo.mockRejectedValueOnce(new Error('read failed'));
+      });
+    mockDialogShow.mockReturnValueOnce({ close: jest.fn() });
+    await act(async () => {
+      const done = result.current();
+      await jest.runAllTimersAsync();
+      await done;
+    });
+    expect(nav.pushFullModal).not.toHaveBeenCalled();
+    expect(mockDialogShow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onConfirm: expect.any(Function),
+        onConfirmText: expect.stringContaining('retry'),
+      }),
+    );
+  });
 
   test('failed retry handoff does not swallow a later assessment when the observer joins', async () => {
     mockPlatformEnv.isDesktop = true;

@@ -247,12 +247,15 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         {
           Preview: () => {
             if (version && canOpen) {
-              return presentDesktopForce(version, () =>
-                openPreview(
-                  true,
-                  { latestVersion: version, isForceUpdate: true },
-                  canOpen,
-                ),
+              return presentDesktopForce(
+                version,
+                () =>
+                  openPreview(
+                    true,
+                    { latestVersion: version, isForceUpdate: true },
+                    canOpen,
+                  ),
+                'menu',
               ).then(() => undefined);
             }
             const full = isFullModal || (snapshot !== undefined && force);

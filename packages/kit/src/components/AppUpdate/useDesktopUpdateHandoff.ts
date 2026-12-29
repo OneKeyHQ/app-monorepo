@@ -43,18 +43,35 @@ type IDownloadActions = Pick<
 
 // All desktop entry points share the renderer. Only the mounted foreground
 // observer can retain a successful presentation across separate requests.
-let foreground: { shown?: string } | undefined;
-const pending = new Map<string, Promise<boolean>>();
+type IForceOwner = {
+  shown?: string;
+  waitForUnlock: (signal: AbortSignal) => Promise<void>;
+  lifetime: AbortController;
+};
+let foreground: IForceOwner | undefined;
+type IForceSource = 'menu' | 'automatic';
+const pending = new Map<
+  string,
+  { source: IForceSource; result: Promise<boolean> }
+>();
 
-export function useDesktopForceOwner(enabled: boolean, version?: string) {
+export function useDesktopForceOwner(
+  enabled: boolean,
+  version: string | undefined,
+  waitForUnlock: IForceOwner['waitForUnlock'],
+) {
   useEffect(() => {
     if (!enabled) return undefined;
-    const owner: { shown?: string } = {};
+    const owner: IForceOwner = {
+      waitForUnlock,
+      lifetime: new AbortController(),
+    };
     foreground = owner;
     return () => {
+      owner.lifetime.abort();
       if (foreground === owner) foreground = undefined;
     };
-  }, [enabled]);
+  }, [enabled, waitForUnlock]);
   useEffect(() => {
     if (enabled && foreground && foreground.shown !== version)
       foreground.shown = undefined;
@@ -64,37 +81,57 @@ export function useDesktopForceOwner(enabled: boolean, version?: string) {
 export async function presentDesktopForce(
   version: string,
   present: (live: IAppUpdateInfo) => boolean | Promise<boolean>,
+  source: IForceSource = 'automatic',
 ) {
   const active = pending.get(version);
-  if (active) return active;
   const owner = foreground;
   const run = async () => {
+    // A menu guard can decline while the independent foreground request is
+    // still valid. Serialize that takeover and share only a successful menu.
+    if (active && (await active.result.catch(() => false))) return true;
     const release = acquireDeferredGuideBlocker();
     try {
-      // Always dismiss fallback details, including when assessment beats
-      // the atom observer. The target can change during dismissal.
       await closeDesktopUpdateDetails();
+      if (owner && source === 'automatic') {
+        await owner.waitForUnlock(owner.lifetime.signal);
+        if (owner.lifetime.signal.aborted) return false;
+      }
       const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-      if (getForceVersion(live) !== version) return false;
+      if (getForceVersion(live) !== version || owner?.lifetime.signal.aborted)
+        return false;
       if (owner?.shown === version) return true;
       const shown = await present(live);
       if (owner && shown) owner.shown = version;
       return shown;
-    } catch {
-      defaultLogger.update.app.log(
-        'desktopUpdateHandoff force-presentation-failed',
-      );
-      return false;
     } finally {
       release();
     }
   };
-  const result = run();
-  pending.set(version, result);
+  const request =
+    active && (source === 'menu' || active.source === 'automatic')
+      ? active
+      : { source, result: run() };
+  pending.set(version, request);
   try {
-    return await result;
+    return await request.result;
+  } catch (error) {
+    if (source === 'menu') {
+      // Avoid stacking the retry dialog above a successful foreground takeover.
+      const takeover = pending.get(version);
+      if (
+        takeover &&
+        takeover !== request &&
+        (await takeover.result.catch(() => false))
+      )
+        return true;
+      throw error;
+    }
+    defaultLogger.update.app.log(
+      'desktopUpdateHandoff force-presentation-failed',
+    );
+    return false;
   } finally {
-    pending.delete(version);
+    if (pending.get(version) === request) pending.delete(version);
   }
 }
 
