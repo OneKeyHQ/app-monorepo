@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { PropsWithChildren } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -20,6 +20,9 @@ let mockOuterTransitionChange: ((transitioning: boolean) => void) | undefined;
 let mockVisiblePagesChange: ((pages: number[]) => void) | undefined;
 const mockPlatformEnv = platformEnv;
 let mockDisplayHomePage = true;
+let mockActiveTab: { id: string; canGoBack: boolean } | undefined;
+let mockBackPress: (() => boolean) | undefined;
+const mockGoBackInTab = jest.fn();
 
 jest.mock('@react-navigation/core', () => ({
   useRoute: () => ({ params: mockRouteParams }),
@@ -28,6 +31,12 @@ jest.mock('react-freeze', () => ({
   Freeze: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('react-native', () => ({
+  BackHandler: {
+    addEventListener: (_name: string, onBackPress: () => boolean) => {
+      mockBackPress = onBackPress;
+      return { remove: jest.fn() };
+    },
+  },
   StyleSheet: { create: (styles: object) => styles },
   View: ({ children }: PropsWithChildren) => <div>{children}</div>,
 }));
@@ -170,12 +179,16 @@ jest.mock('../../hooks/useMobileBrowserChromeAnimation', () => () => ({
 }));
 jest.mock('../../hooks/useWebTabs', () => ({
   useWebTabs: () => ({ tabs: mockTabs }),
-  useActiveTabId: () => ({}),
-  useWebTabDataById: () => ({}),
+  useActiveTabId: () => ({ activeTabId: mockActiveTab?.id }),
+  useWebTabDataById: () => ({ tab: mockActiveTab }),
   useDisplayHomePageFlag: () => ({ displayHomePage: mockDisplayHomePage }),
 }));
 jest.mock('../../utils/explorerUtils', () => ({
   dismissWebviewKeyboard: jest.fn(),
+  goBackInTab: (id: string) => {
+    mockGoBackInTab(id);
+  },
+  webviewRefs: { 'test-tab': { innerRef: {} } },
 }));
 jest.mock('../../utils/screenshot', () => ({
   checkAndCreateFolder: jest.fn(),
@@ -207,6 +220,52 @@ describe('Browser.native Explore tab migration', () => {
     mockPlatformEnv.isNativeAndroid = false;
     mockDisplayHomePage = true;
     mockTabs.length = 0;
+    mockActiveTab = undefined;
+  });
+
+  it('goes back in the web tab on Android, and home when no page is left', async () => {
+    // Which handler the page uses is decided when its module loads.
+    const react = jest.requireActual<typeof import('react')>('react');
+    let AndroidBrowser = Browser;
+    jest.isolateModules(() => {
+      jest.doMock('react', () => react);
+      Object.assign(jest.requireMock('@onekeyhq/shared/src/platformEnv'), {
+        isNativeIOS: false,
+        isNativeAndroid: true,
+      });
+      AndroidBrowser =
+        jest.requireActual<typeof import('./Browser.native')>(
+          './Browser.native',
+        ).default;
+    });
+    jest.dontMock('react');
+    mockDisplayHomePage = false;
+    mockSelectedBrowserTab = ETranslations.global_browser;
+    mockTabs.push({ id: 'test-tab' });
+
+    const pressBack = (id: string, canGoBack: boolean) => {
+      mockActiveTab = { id, canGoBack };
+      const { unmount } = render(<AndroidBrowser />);
+      expect(mockBackPress?.()).toBe(true);
+      unmount();
+    };
+
+    pressBack('test-tab', true);
+    expect(mockGoBackInTab.mock.calls).toEqual([['test-tab']]);
+    pressBack('test-tab', false);
+    await waitFor(() =>
+      expect(mockActions.setDisplayHomePage.mock.calls).toEqual([[true]]),
+    );
+    // Opened again after a restart, and the web view is not there yet.
+    pressBack('saved-tab', true);
+    await waitFor(() =>
+      expect(mockActions.setDisplayHomePage.mock.calls).toEqual([
+        [true],
+        [true],
+      ]),
+    );
+    expect(mockGoBackInTab).toHaveBeenCalledTimes(1);
+    expect(mockActions.closeWebTab).not.toHaveBeenCalled();
   });
 
   it.each([
