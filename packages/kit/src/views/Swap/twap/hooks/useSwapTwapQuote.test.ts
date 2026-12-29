@@ -1183,6 +1183,7 @@ describe('useSwapTwapQuote', () => {
     mockRecipient = '0x99f0000000000000000000000000000000000002';
     rerender();
 
+    expect(result.current.quoteFeeStatus).toBe('ready');
     // Ready for review in the same render, in both copies of the schedule.
     const terms = { timeBetweenParts: 14_400, minPartLimit: minPartLimitAt(8) };
     expect(result.current.quote?.quoteResultCtx?.cowTwap).toMatchObject(terms);
@@ -1292,6 +1293,49 @@ describe('useSwapTwapQuote', () => {
     await flushQuoteDebounce();
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
   });
+
+  it.each([{ numberOfParts: 3 }, { timeBetweenParts: 7200 }])(
+    'hides the fee when the returned schedule differs from the request (%j)',
+    async (schedule) => {
+      mockFetchTwapQuote.mockImplementation(async (params) =>
+        buildScheduledQuote({ ...params, ...schedule }),
+      );
+      const { result } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      expect(result.current.quote?.quoteResultCtx?.cowTwap).toMatchObject(
+        schedule,
+      );
+      expect(result.current.quoteFeeStatus).toBeUndefined();
+    },
+  );
+
+  it.each(['Network error', ''])(
+    'hides old fees during a silent poll and after a failure (%s)',
+    async (message) => {
+      const next = Promise.withResolvers<ISwapTwapQuoteResult>();
+      mockFetchTwapQuote
+        .mockImplementationOnce(async (params) => ({
+          ...buildScheduledQuote(params),
+          errorMessage: '',
+        }))
+        .mockReturnValueOnce(next.promise);
+      const { result } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      expect(result.current.quoteFeeStatus).toBe('ready');
+      const previous = result.current.quote;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(result.current.quote).toBe(previous);
+      expect(result.current.quoteLoading).toBe(false);
+      expect(result.current.quoteFeeStatus).toBe('refreshing');
+      await act(async () => {
+        next.reject(new Error(message));
+      });
+      expect(result.current.quote).toBe(previous);
+      expect(result.current.quoteFeeStatus).toBeUndefined();
+    },
+  );
 
   it('ignores a manual refresh that lands after review paused quoting', async () => {
     mockFetchTwapQuote.mockImplementation(async (params) =>
