@@ -68,7 +68,10 @@ export interface ISendTwapDirectTransactionParams {
   encodedTx?: IEncodedTx;
   approveInfo?: IApproveInfo;
   wrappedInfo?: IWrappedInfo;
-  twapCancelOrderId?: string;
+  cancelAttempt?: {
+    orderId: string;
+    onSubmission: (txid: string) => void;
+  };
   wrapAttempt?: {
     uuid: string;
     onSubmission: (
@@ -132,7 +135,7 @@ export async function sendTwapDirectTransaction({
   approveInfo,
   wrappedInfo,
   wrapAttempt,
-  twapCancelOrderId,
+  cancelAttempt,
 }: ISendTwapDirectTransactionParams): Promise<ISendTwapDirectTransactionResult> {
   if (approveInfo || wrappedInfo) {
     await backgroundApiProxy.serviceSwap.assertTwapDirectTxAllowed?.({
@@ -221,7 +224,7 @@ export async function sendTwapDirectTransaction({
         accountId,
         unsignedTx: updatedUnsignedTx,
         signOnly: false,
-        ...(twapCancelOrderId && { twapCancelOrderId }),
+        ...(cancelAttempt && { twapCancelOrderId: cancelAttempt.orderId }),
         ...(wrapAttempt && {
           isTwapWrap: true,
           twapWrapReplayTxId,
@@ -258,6 +261,8 @@ export async function sendTwapDirectTransaction({
         throw error;
       });
     wrapAttempt?.onSubmission({ txid: signedTx.txid });
+    // The background has recorded the cancellation. History can take longer.
+    cancelAttempt?.onSubmission(signedTx.txid);
 
     await persistBroadcastedSendHistory({
       buildDecodedTx: () =>
