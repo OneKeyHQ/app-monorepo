@@ -1298,6 +1298,49 @@ it('with the in-app keypad focusing the pay amount leaves the Android percentage
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
 });
 
+it('reveals the scrolled phone form once on keypad focus and not on quote refresh or Limit', () => {
+  const store = createSwapAmountKeypadStore();
+  const reveal = jest.fn();
+  store.registerFormRevealer(reveal);
+  const renderPay = (value: string, inputLoading = false) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapInputContainer
+        direction={ESwapDirectionType.FROM}
+        amountValue={value}
+        inputLoading={inputLoading}
+        balance=""
+        onSelectToken={jest.fn()}
+      />
+    </SwapAmountKeypadContext.Provider>
+  );
+
+  const view = render(renderPay('10'));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // Quote refresh and redundant focus while already open do not scroll again.
+  view.rerender(renderPay('10', true));
+  view.rerender(renderPay('10', false));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // After blur, focusing again reveals once more.
+  act(() => mockLastInputProps?.onBlur?.());
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(2);
+  view.unmount();
+
+  // Limit uses the system keyboard instead of the in-app keypad.
+  mockSwapType = ESwapTabSwitchType.LIMIT;
+  try {
+    render(renderPay('10'));
+    act(() => mockLastInputProps?.onFocus?.());
+    expect(reveal).toHaveBeenCalledTimes(2);
+  } finally {
+    mockSwapType = ESwapTabSwitchType.SWAP;
+  }
+});
+
 it('with the in-app keypad each card names its amount for screen readers', () => {
   const pay = renderWithKeypad(ESwapDirectionType.FROM);
   expect(mockLastInputProps?.['aria-label']).toBe('swap_page.from');

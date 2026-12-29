@@ -673,6 +673,9 @@ const SwapInputContainer = ({
   const onFromInputFocus = () => {
     setPercentageInputStageShow(true);
     if (keypadApplies) {
+      if (!amountFocused) {
+        amountKeypadStore?.revealForm();
+      }
       setAmountFocused(true);
       return;
     }

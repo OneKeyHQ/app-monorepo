@@ -70,7 +70,6 @@ const RISE_MS = 250;
 const FALL_MS = 200;
 const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 const QUICK_STAGES = [25, 50, 100] as const;
-const PHONE_SWAP_QUICK_STAGES = [25, 50, 75, 100] as const;
 // The close key beside the page's button: round, as tall as the button
 const CLOSE_KEY_SIZE = 50;
 // The window's home indicator room: the keypad sits on the window's edge,
@@ -244,18 +243,15 @@ function KeypadGestureRoot({ children }: { children: ReactNode }) {
 // button once that takes their place
 function KeypadCloseKey({
   compact,
-  px,
   onPress,
 }: {
   compact?: boolean;
-  px?: '$2';
   onPress: () => void;
 }) {
   const intl = useIntl();
   return (
     <AmountKeypadShortcut
       compact={compact}
-      px={px}
       icon="KeyboardDownOutline"
       // No label after it to keep away from
       iconProps={{ mr: '$0' }}
@@ -327,8 +323,6 @@ function SwapAmountKeypadPanel({
       },
     ],
   }));
-  const quickStages = keepShortcuts ? PHONE_SWAP_QUICK_STAGES : QUICK_STAGES;
-  const shortcutPx = keepShortcuts ? '$2' : undefined;
 
   return (
     <OverlayView
@@ -402,11 +396,10 @@ function SwapAmountKeypadPanel({
                 }
                 shortcuts={
                   <>
-                    {quickStages.map((stage) => (
+                    {QUICK_STAGES.map((stage) => (
                       <AmountKeypadShortcut
                         key={stage}
                         compact
-                        px={shortcutPx}
                         testID={SwapTestIDs.amountShortcut(stage)}
                         disabled={stagesDisabled}
                         onPress={() => onSelectStage?.(stage)}
@@ -414,7 +407,7 @@ function SwapAmountKeypadPanel({
                         {`${stage}%`}
                       </AmountKeypadShortcut>
                     ))}
-                    <KeypadCloseKey compact px={shortcutPx} onPress={onClose} />
+                    <KeypadCloseKey compact onPress={onClose} />
                   </>
                 }
               >
@@ -446,7 +439,7 @@ function SwapAmountKeypadPanel({
 // 64pt while the page's button stays clear of them, shortened (down to 48pt,
 // or 40pt on a tablet) as they would cover it. The height is settled as the
 // keypad comes up and kept until it's put away. The single-column Swap form
-// makes room for all four percentage shortcuts and only adds a separate button
+// makes room for the percentage shortcuts and only adds a separate button
 // row above them on very short screens; other pages move their button into the
 // slot if the keys cover it from the start or after the page grows.
 export function SwapAmountKeypad({
@@ -519,7 +512,10 @@ export function SwapAmountKeypad({
   }, [slotActive, store]);
 
   useEffect(() => {
-    if (visible) store?.measureAction();
+    if (visible) {
+      store?.revealForm();
+      store?.measureAction();
+    }
   }, [store, visible]);
 
   const dismiss = editor?.blur ?? dismissKeyboard;

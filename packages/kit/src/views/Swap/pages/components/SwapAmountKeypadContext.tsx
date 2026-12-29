@@ -62,6 +62,7 @@ export function createSwapAmountKeypadStore() {
   let dismiss = dismissKeyboard;
   let payCardTouchStamp: number | undefined;
   let actionMeasurer: (() => void) | undefined;
+  let formRevealer: (() => void) | undefined;
   return {
     formButtonRef: createRef<IElement>(),
     getState: () => state,
@@ -116,6 +117,15 @@ export function createSwapAmountKeypadStore() {
       };
     },
     measureAction: () => actionMeasurer?.(),
+    // Restores a scrolled phone Swap form to its top when the keypad opens so
+    // collapsing the order selector never pulls the pay amount off screen.
+    registerFormRevealer: (reveal: () => void) => {
+      formRevealer = reveal;
+      return () => {
+        if (formRevealer === reveal) formRevealer = undefined;
+      };
+    },
+    revealForm: () => formRevealer?.(),
   };
 }
 

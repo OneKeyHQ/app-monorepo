@@ -178,10 +178,12 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   ),
   AmountKeypadShortcut: ({
     children,
+    px,
     testID,
     onPress,
     'aria-label': label,
   }: PropsWithChildren<{
+    px?: string;
     testID: string;
     onPress?: () => void;
     'aria-label'?: string;
@@ -189,6 +191,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
     <button
       type="button"
       data-testid={testID}
+      data-px={px}
       aria-label={label}
       onClick={onPress}
     >
@@ -432,16 +435,12 @@ test('lifts the single-column form above short keys without replacing percentage
   expect(store.getState().actionBottom).toBe(530);
   expect(screen.getByTestId('keypad-slot').dataset.compact).toBe('true');
   expect(store.getState().slotActive).toBe(false);
-  for (const label of [
-    '25%',
-    '50%',
-    '75%',
-    '100%',
-    'Review',
-    'Estimated savings',
-  ]) {
+  expect(screen.queryByText('75%')).toBeNull();
+  for (const label of ['25%', '50%', '100%', 'Review', 'Estimated savings']) {
     expect(screen.getByText(label)).toBeTruthy();
   }
+  expect(screen.getByText('25%').dataset.px).toBeUndefined();
+  expect(screen.getByLabelText('global.collapse').dataset.px).toBeUndefined();
   act(() => store.setState({ windowOffsetY: 22 }));
   expect(lift()).toBe(-8);
   rerender(page(false));
@@ -478,7 +477,8 @@ test('keeps the action and all shortcuts above the keys when the form cannot fit
   layout();
   expect(store.getState().slotActive).toBe(true);
   expect(screen.getByText('Review')).toBeTruthy();
-  for (const label of ['25%', '50%', '75%', '100%']) {
+  expect(screen.queryByText('75%')).toBeNull();
+  for (const label of ['25%', '50%', '100%']) {
     expect(screen.getByText(label)).toBeTruthy();
   }
   button.bottom = 320;
@@ -683,7 +683,7 @@ describe('once the keypad is up', () => {
     expect(blur).toHaveBeenCalledTimes(2);
   });
 
-  test('keeps settled height, four shortcuts and close key on the phone Swap form', () => {
+  test('keeps settled height, percentage shortcuts and close key on the phone Swap form', () => {
     const store = createSwapAmountKeypadStore();
     store.setState({ slotAction: <div>Review</div> });
     const blur = jest.fn();
@@ -720,7 +720,7 @@ describe('once the keypad is up', () => {
 
     expect(
       screen.getAllByRole('button').map((item) => item.textContent),
-    ).toEqual(['25%', '50%', '75%', '100%', '']);
+    ).toEqual(['25%', '50%', '100%', '']);
     fireEvent.click(screen.getByLabelText('global.collapse'));
     expect(blur).toHaveBeenCalledTimes(1);
 
@@ -731,7 +731,7 @@ describe('once the keypad is up', () => {
     expect(store.getState().slotActive).toBe(false);
     expect(screen.queryByText('Review')).toBeNull();
 
-    // Past the reclaimable room, the button joins above the four shortcuts and close key
+    // Past the reclaimable room, the button joins above the percentage shortcuts and close key
     button.bottom = 530;
     layout();
     expect(rowHeight()).toBe('48');
@@ -739,7 +739,7 @@ describe('once the keypad is up', () => {
     expect(screen.getByText('Review')).toBeTruthy();
     expect(
       screen.getAllByRole('button').map((item) => item.textContent),
-    ).toEqual(['25%', '50%', '75%', '100%', '']);
+    ).toEqual(['25%', '50%', '100%', '']);
     fireEvent.click(screen.getByLabelText('global.collapse'));
     expect(blur).toHaveBeenCalledTimes(2);
   });

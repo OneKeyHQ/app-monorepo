@@ -1,14 +1,19 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { act, render } from '@testing-library/react';
 
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
+import { createSwapAmountKeypadStore } from './SwapAmountKeypadContext';
 import SwapSwapMbContainer from './SwapSwapMbContainer';
 
 let mockRowLayout: ((event: unknown) => void) | undefined;
+let mockFormSectionLayout: ((event: unknown) => void) | undefined;
+let mockScrollHandler: ((event: unknown) => void) | undefined;
+const mockScrollTo = jest.fn();
+let mockKeypadStore = createSwapAmountKeypadStore();
 let mockTab = 'swap';
 let mockTablet = false;
 let mockOpenProviderList: (() => void) | undefined;
@@ -16,27 +21,66 @@ let mockListsLimitOrders: boolean | undefined;
 let mockRefreshesLimitOrders: boolean | undefined;
 let mockIsFocused = true;
 
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (!ref) return;
+  if (typeof ref === 'function') {
+    ref(value);
+  } else {
+    (ref as { current: T | null }).current = value;
+  }
+}
+
 function mockView(testID?: string) {
   return ({
     children,
     onLayout,
+    pt,
   }: {
     children?: ReactNode;
     onLayout?: (event: unknown) => void;
+    pt?: string | number;
   }) => {
     if (testID && onLayout) mockRowLayout = onLayout;
+    else if (pt === '$2.5' && onLayout) mockFormSectionLayout = onLayout;
     return <div data-testid={testID}>{children}</div>;
   };
 }
 
-jest.mock('@onekeyhq/components', () => ({
-  EPageType: { modal: 'modal' },
-  isNativeTablet: () => mockTablet,
-  Keyboard: { AwareScrollView: mockView() },
-  XStack: mockView('row'),
-  YStack: mockView(),
-  useScrollContentTabBarOffset: () => 0,
-}));
+jest.mock('@onekeyhq/components', () => {
+  const { forwardRef } = jest.requireActual<typeof import('react')>('react');
+  const AwareScrollView = forwardRef<
+    { scrollTo: (...args: unknown[]) => void },
+    { children?: ReactNode; onScroll?: (event: unknown) => void }
+  >(function MockAwareScrollView({ children, onScroll }, ref) {
+    mockScrollHandler = onScroll;
+    return (
+      <div
+        ref={(node) =>
+          assignRef(
+            ref,
+            node
+              ? {
+                  scrollTo: (...args: unknown[]) => {
+                    mockScrollTo(...args);
+                  },
+                }
+              : null,
+          )
+        }
+      >
+        {children}
+      </div>
+    );
+  });
+  return {
+    EPageType: { modal: 'modal' },
+    isNativeTablet: () => mockTablet,
+    Keyboard: { AwareScrollView },
+    XStack: mockView('row'),
+    YStack: mockView(),
+    useScrollContentTabBarOffset: () => 0,
+  };
+});
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [mockTab],
 }));
@@ -56,7 +100,10 @@ jest.mock('./SwapQuoteResult', () => ({
   },
 }));
 jest.mock('./SwapAmountKeypadContext', () => ({
-  useSwapAmountKeypadPane: () => ({ keypadStore: {} }),
+  ...jest.requireActual<typeof import('./SwapAmountKeypadContext')>(
+    './SwapAmountKeypadContext',
+  ),
+  useSwapAmountKeypadPane: () => ({ keypadStore: mockKeypadStore }),
 }));
 jest.mock('./SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryScrollToTop: () => undefined,
@@ -223,3 +270,108 @@ it.each([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.LIMIT])(
     expect(view.queryByTestId('keypad-form')).toBeNull();
   },
 );
+
+describe('restoring a scrolled phone form when opening the keypad', () => {
+  beforeEach(() => {
+    mockScrollTo.mockClear();
+    mockKeypadStore = createSwapAmountKeypadStore();
+    mockFormSectionLayout = undefined;
+    mockScrollHandler = undefined;
+  });
+
+  it.each([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE])(
+    'scrolls %s back to the form top and re-measures once scroll settles',
+    (tab) => {
+      const measure = jest.fn();
+      mockKeypadStore.registerActionMeasurer(measure);
+      const view = renderContainer(tab, null);
+      act(() => {
+        mockFormSectionLayout?.({ nativeEvent: { layout: { y: 0 } } });
+        mockScrollHandler?.({ nativeEvent: { contentOffset: { y: 44 } } });
+      });
+
+      act(() => mockKeypadStore.revealForm());
+      expect(mockScrollTo).toHaveBeenCalledTimes(1);
+      expect(mockScrollTo).toHaveBeenCalledWith({ y: 0, animated: false });
+
+      // Duplicate reveal on the same focus or quote refresh does not scroll again.
+      act(() => mockKeypadStore.revealForm());
+      view.rerender(
+        <SwapSwapMbContainer
+          {...({
+            alerts: { states: [] },
+            onOpenProviderList: openProviderList,
+            quoteLoading: true,
+          } as unknown as Parameters<typeof SwapSwapMbContainer>[0])}
+        />,
+      );
+      act(() => mockKeypadStore.revealForm());
+      expect(mockScrollTo).toHaveBeenCalledTimes(1);
+
+      // Native settling scroll re-measures the form button position.
+      act(() =>
+        mockScrollHandler?.({ nativeEvent: { contentOffset: { y: 0 } } }),
+      );
+      expect(measure).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps an above-form tips banner untouched when un-scrolled and stops at the form top when scrolled past it', () => {
+    renderContainer(ESwapTabSwitchType.SWAP, null);
+    act(() => {
+      mockFormSectionLayout?.({ nativeEvent: { layout: { y: 68 } } });
+      mockScrollHandler?.({ nativeEvent: { contentOffset: { y: 24 } } });
+    });
+
+    // Still above the form top: collapsing the selector cannot push pay off screen.
+    act(() => mockKeypadStore.revealForm());
+    expect(mockScrollTo).not.toHaveBeenCalled();
+
+    // Scrolled past the tips banner and into the selector: restores to form top (68), not 0.
+    act(() =>
+      mockScrollHandler?.({ nativeEvent: { contentOffset: { y: 112 } } }),
+    );
+    act(() => mockKeypadStore.revealForm());
+    expect(mockScrollTo).toHaveBeenCalledTimes(1);
+    expect(mockScrollTo).toHaveBeenCalledWith({ y: 68, animated: false });
+  });
+
+  it('does not scroll Limit, tablets, or unfolded dual-pane layouts', () => {
+    // Limit on phone
+    const view = renderContainer(ESwapTabSwitchType.LIMIT, null);
+    act(() =>
+      mockScrollHandler?.({ nativeEvent: { contentOffset: { y: 50 } } }),
+    );
+    act(() => mockKeypadStore.revealForm());
+    expect(mockScrollTo).not.toHaveBeenCalled();
+    view.unmount();
+
+    // Tablet
+    const tabletView = renderContainer(ESwapTabSwitchType.SWAP, TABLET_PANE);
+    act(() =>
+      mockScrollHandler?.({ nativeEvent: { contentOffset: { y: 50 } } }),
+    );
+    act(() => mockKeypadStore.revealForm());
+    expect(mockScrollTo).not.toHaveBeenCalled();
+    tabletView.unmount();
+
+    // Foldable unfolded (showPane === true at width 1200)
+    const foldable = renderContainer(ESwapTabSwitchType.SWAP, {
+      isEven: false,
+      isHidden: false,
+      topInset: 0,
+    });
+    act(() =>
+      mockScrollHandler?.({ nativeEvent: { contentOffset: { y: 50 } } }),
+    );
+    act(() => mockKeypadStore.revealForm());
+    expect(mockScrollTo).not.toHaveBeenCalled();
+
+    // Folding into single-column (width 360) enables scroll restoration.
+    act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 360 } } }));
+    act(() => mockKeypadStore.revealForm());
+    expect(mockScrollTo).toHaveBeenCalledTimes(1);
+    expect(mockScrollTo).toHaveBeenCalledWith({ y: 0, animated: false });
+    foldable.unmount();
+  });
+});

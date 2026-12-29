@@ -1755,23 +1755,35 @@ const SwapActionsState = ({
     [actionComponent, isPercentageStageDisabled, onSelectPercentageStage],
   );
 
-  return (
+  const privacyRegionNotice =
+    privacyRegionStatus === 'restricted' ? (
+      <PrivacyRegionNotice
+        feature="swap"
+        isChecking={privacyRegion.isChecking}
+        onRedetect={privacyRegion.redetect}
+      />
+    ) : null;
+
+  if (isDesktopModalPage) {
+    return (
+      <>
+        {privacyRegionNotice}
+        {desktopModalRecipientSection}
+        {desktopFooterComponent}
+      </>
+    );
+  }
+
+  // Keep one form-level variable gap when the restricted-region notice appears.
+  return keypadStore ? (
+    <Stack gap="$5">
+      {privacyRegionNotice}
+      {actionComponentCoverFooter}
+    </Stack>
+  ) : (
     <>
-      {privacyRegionStatus === 'restricted' ? (
-        <PrivacyRegionNotice
-          feature="swap"
-          isChecking={privacyRegion.isChecking}
-          onRedetect={privacyRegion.redetect}
-        />
-      ) : null}
-      {isDesktopModalPage ? (
-        <>
-          {desktopModalRecipientSection}
-          {desktopFooterComponent}
-        </>
-      ) : (
-        actionComponentCoverFooter
-      )}
+      {privacyRegionNotice}
+      {actionComponentCoverFooter}
     </>
   );
 };

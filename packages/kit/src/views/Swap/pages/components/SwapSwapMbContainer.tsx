@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   EPageType,
@@ -53,7 +53,11 @@ import {
 
 import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
-import type { LayoutChangeEvent } from 'react-native';
+import type {
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+} from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
 interface ISwapSwapMbContainerProps {
@@ -154,6 +158,11 @@ const SwapSwapMbContainer = ({
   const tabBarHeight = useScrollContentTabBarOffset();
   const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
+  const scrollMetricsRef = useRef({
+    offsetY: 0,
+    formTopY: 0,
+    pendingMeasure: false,
+  });
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const onSearchClickCallback = useCallback(() => {
@@ -183,6 +192,44 @@ const SwapSwapMbContainer = ({
   // amount and recipient draft stay mounted. Tablet modals
   // and embedded pages have no pane to identify them.
   const phoneForm = keypadStore && (pane ? !pane.isEven : !isNativeTablet());
+  const keypadFormEnabled = Boolean(phoneForm && !isLimitMode && !showPane);
+  useEffect(() => {
+    if (!keypadStore || !keypadFormEnabled) {
+      scrollMetricsRef.current.pendingMeasure = false;
+      return undefined;
+    }
+    return keypadStore.registerFormRevealer(() => {
+      const metrics = scrollMetricsRef.current;
+      if (metrics.offsetY <= metrics.formTopY || !scrollViewRef.current) {
+        return;
+      }
+      metrics.pendingMeasure = true;
+      metrics.offsetY = metrics.formTopY;
+      scrollViewRef.current.scrollTo({
+        y: metrics.formTopY,
+        animated: false,
+      });
+    });
+  }, [keypadFormEnabled, keypadStore]);
+  const handleFormSectionLayout = useCallback((event: LayoutChangeEvent) => {
+    scrollMetricsRef.current.formTopY = event.nativeEvent.layout.y ?? 0;
+  }, []);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offsetY = event.nativeEvent?.contentOffset?.y;
+      if (typeof offsetY !== 'number') return;
+      const metrics = scrollMetricsRef.current;
+      metrics.offsetY = offsetY;
+      if (!keypadFormEnabled || !keypadStore) return;
+      if (metrics.pendingMeasure || keypadStore.getState().motion?.visible) {
+        if (offsetY <= metrics.formTopY + 1) {
+          metrics.pendingMeasure = false;
+        }
+        keypadStore.measureAction();
+      }
+    },
+    [keypadFormEnabled, keypadStore],
+  );
   const orderType = hideOrderTypeSelect ? null : (
     <SwapOrderTypeSelect pageType={pageType} />
   );
@@ -209,10 +256,7 @@ const SwapSwapMbContainer = ({
   const formContent = (
     <>
       {phoneForm ? (
-        <SwapKeypadForm
-          enabled={!isLimitMode && !showPane}
-          orderType={orderType}
-        >
+        <SwapKeypadForm enabled={keypadFormEnabled} orderType={orderType}>
           {inputsAndActions}
         </SwapKeypadForm>
       ) : (
@@ -260,6 +304,8 @@ const SwapSwapMbContainer = ({
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      onScroll={handleScroll}
+      scrollEventThrottle={16}
       onScrollBeginDrag={keypadStore?.handleScrollBeginDrag}
       ref={scrollViewRef}
       showsVerticalScrollIndicator={false}
@@ -268,6 +314,7 @@ const SwapSwapMbContainer = ({
     >
       {pane?.topInset ? null : tips}
       <YStack
+        onLayout={handleFormSectionLayout}
         pt="$2.5"
         px="$5"
         gap="$5"
