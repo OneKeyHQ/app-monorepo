@@ -2763,7 +2763,7 @@ const StakeSectionContent = ({
   const isStakeAssetComing = isWaitingForStakeAsset;
   if (canPayWith && pay.hasError) {
     return (
-      <YStack>
+      <YStack px="$5">
         <EarnAccountMarketsError
           testID="earn-deposit-wallet-retry"
           onRetry={() => pay.refresh()}

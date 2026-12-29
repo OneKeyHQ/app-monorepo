@@ -2416,12 +2416,14 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   // The owner check failed: say so, with Retry, rather than turn for ever
   if (owner.hasError)
     return (
-      <EarnAccountMarketsError
-        testID="earn-deposit-owner-retry"
-        onRetry={async () => {
-          await owner.retry();
-        }}
-      />
+      <YStack px="$5">
+        <EarnAccountMarketsError
+          testID="earn-deposit-owner-retry"
+          onRetry={async () => {
+            await owner.retry();
+          }}
+        />
+      </YStack>
     );
   return <Spinner />;
 }
