@@ -53,6 +53,15 @@ let mockRecallProgress: IPerpsRecallProgress | null = null;
 let mockRecallEnded = false;
 let mockActivityCards: IActivityHubCampaign[] = [];
 const mockRecallRefresh = jest.fn();
+const mockRecallForceRefresh = jest.fn();
+const mockPrimeServiceLoggedIn = jest.fn<Promise<boolean>, []>();
+const mockConfirmPerpsRecall = jest.fn<
+  Promise<unknown>,
+  [{ activityId?: string }?]
+>();
+const mockLoginOneKeyId = jest.fn<Promise<void>, [unknown?]>();
+const mockToastError = jest.fn();
+const mockToastMessage = jest.fn();
 const mockVisibilityListeners = new Set<(visible: boolean) => void>();
 jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
   getCurrentVisibilityState: () => true,
@@ -86,8 +95,30 @@ jest.mock('../../views/Perp/hooks/usePerpsRecallProgress', () => ({
   usePerpsRecallProgress: () => ({
     progress: mockRecallProgress,
     hasEnded: mockRecallEnded,
+    isInvited:
+      mockRecallProgress?.status === 'invited' ||
+      mockRecallProgress?.joinStatus === 'invited',
     instanceId: 'test-instance',
     refresh: mockRecallRefresh,
+    forceRefresh: mockRecallForceRefresh,
+  }),
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    servicePrime: {
+      isLoggedIn: () => mockPrimeServiceLoggedIn(),
+    },
+    serviceReferralCode: {
+      confirmPerpsRecall: (params?: { activityId?: string }) =>
+        mockConfirmPerpsRecall(params),
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
+  useOneKeyAuth: () => ({
+    isLoggedIn: mockIsLoggedIn,
+    loginOneKeyId: (params?: unknown) => mockLoginOneKeyId(params),
   }),
 }));
 jest.mock('../../views/Perp/hooks/useActiveTradeDisplay', () => ({
@@ -142,8 +173,13 @@ function mockGetIntl() {
           '@onekeyhq/shared/src/locale/json/en_US.json',
         );
   const reusedKeys = new Set([
+    'device_stage_generic_error__title',
     'global.back',
+    'global.confirm',
     'global.learn_more',
+    'global.network_error',
+    'global.update_to_continue_desc_fallback',
+    'oauth_account_already_linked__title',
     'rebate.awaiting_payout',
     'referral.perps_trading_volume',
     'referral.total_reward',
@@ -286,6 +322,14 @@ jest.mock('@onekeyhq/components', () => {
       );
     },
     Divider: Primitive,
+    Toast: {
+      error: (...args: unknown[]) => {
+        mockToastError(...args);
+      },
+      message: (...args: unknown[]) => {
+        mockToastMessage(...args);
+      },
+    },
     SizableText: Primitive,
     Stack: Primitive,
     XStack: Primitive,
@@ -394,6 +438,7 @@ jest.mock(
   () => ({}),
 );
 
+import { PrimeLoginDialogCancelError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -825,6 +870,16 @@ describe('Perps recall activity integration', () => {
       showTradeMarks: true,
     });
     mockGtMd = false;
+    mockIsLoggedIn = true;
+    mockPrimeServiceLoggedIn.mockResolvedValue(true);
+    mockConfirmPerpsRecall.mockResolvedValue({
+      ok: true,
+      outcome: 'joined',
+      activityId: 'recall-1',
+      rosterId: 'roster-1',
+      joinStatus: 'joined',
+    });
+    mockLoginOneKeyId.mockResolvedValue(undefined);
     mockDarkTheme = false;
     platformEnv.isNative = false;
     platformEnv.isDesktop = false;
@@ -1887,4 +1942,222 @@ describe('Perps recall activity integration', () => {
       expect(getCampaignCard()).toBeTruthy();
     },
   );
+
+  it('prompts login when unauthenticated user clicks confirm and joins after login', async () => {
+    const invitedCopy = {
+      activityName: 'Welcome Back Phase 2',
+      sheetDescription: 'Click Confirm Join to start volume tracking.',
+      sheetFootnote: 'Only listed addresses are counted.',
+      confirmButton: 'Confirm Join',
+      loginGuide: 'Sign in to OneKey ID to confirm.',
+      joinedAccountLabel: 'Joined account:',
+      otherDeviceHint: 'Confirm on other devices separately.',
+      addressMergedHint: 'Previous campaign merged with this device.',
+    };
+    const invitedProgress: IPerpsRecallProgress = {
+      ...progress,
+      status: 'invited',
+      joinStatus: 'invited',
+      campaignType: 'recall_a',
+      title: '再交易 $400K USDC，获得 150 USDC',
+      volume: '0',
+      onekeyIdDisplay: null,
+      copy: invitedCopy,
+    };
+    const joinedAfterConfirm: IPerpsRecallProgress = {
+      ...invitedProgress,
+      status: 'running',
+      joinStatus: 'joined',
+      onekeyIdDisplay: 'ali***@example.com',
+    };
+
+    mockIsLoggedIn = false;
+    mockPrimeServiceLoggedIn.mockResolvedValue(false);
+    mockRecallProgress = invitedProgress;
+
+    const view = render(
+      <>
+        <PerpsRecallBanner />
+        <PerpsActivityCenterContent {...recallMenuProps} />
+      </>,
+    );
+    fireEvent.click(screen.getByTestId('perps-recall-banner'));
+    expect(mockDialogShow).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'Welcome Back Phase 2' }),
+    );
+    expect(
+      screen.getByTestId('activity-hub-detail-entry').textContent,
+    ).toContain('Welcome Back Phase 2');
+
+    const dialog = renderDialog();
+    expect(screen.getByTestId('perps-recall-target').textContent).toBe(
+      '$4,000',
+    );
+    expect(screen.getByTestId('perps-recall-details').textContent).toBe(
+      'Click Confirm Join to start volume tracking. Learn more',
+    );
+    expect(screen.getByTestId('perps-recall-footnote').textContent).toBe(
+      'Only listed addresses are counted.',
+    );
+    expect(screen.getByTestId('perps-recall-confirm-btn').textContent).toBe(
+      'Confirm Join',
+    );
+    expect(screen.getByTestId('perps-recall-login-guide').textContent).toBe(
+      'Sign in to OneKey ID to confirm.',
+    );
+
+    // Cancelling login must not call confirm or show error toast.
+    mockLoginOneKeyId.mockRejectedValueOnce(new PrimeLoginDialogCancelError());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recall-confirm-btn'));
+    });
+    expect(mockLoginOneKeyId).toHaveBeenCalledTimes(1);
+    expect(mockConfirmPerpsRecall).not.toHaveBeenCalled();
+    expect(mockToastError).not.toHaveBeenCalled();
+
+    // Completing login automatically triggers confirm and transitions in place.
+    mockLoginOneKeyId.mockImplementationOnce(async () => {
+      mockIsLoggedIn = true;
+      mockPrimeServiceLoggedIn.mockResolvedValue(true);
+    });
+    mockConfirmPerpsRecall.mockImplementationOnce(async () => {
+      mockRecallProgress = joinedAfterConfirm;
+      view.rerender(
+        <>
+          <PerpsRecallBanner />
+          <PerpsActivityCenterContent {...recallMenuProps} />
+        </>,
+      );
+      dialog.rerender(
+        <>{cloneElement(getDialog().renderContent as ReactElement)}</>,
+      );
+      return {
+        ok: true,
+        outcome: 'joined',
+        activityId: 'recall-1',
+        rosterId: 'roster-1',
+        joinStatus: 'joined',
+      };
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recall-confirm-btn'));
+    });
+    expect(mockConfirmPerpsRecall).toHaveBeenCalledWith({
+      activityId: 'recall-1',
+    });
+    expect(screen.getByTestId('perps-recall-joined-account').textContent).toBe(
+      'Joined account: ali***@example.com',
+    );
+    expect(
+      screen.getByTestId('perps-recall-other-device-hint').textContent,
+    ).toBe('Confirm on other devices separately.');
+    expect(screen.getByTestId('perps-recall-banner')).toBeTruthy();
+  });
+
+  it('shows merged address notice and rejection error toasts cleanly', async () => {
+    mockIsLoggedIn = true;
+    mockPrimeServiceLoggedIn.mockResolvedValue(true);
+    mockRecallProgress = {
+      ...progress,
+      status: 'invited',
+      joinStatus: 'invited',
+      copy: {
+        activityName: 'Welcome Back Phase 2',
+        sheetDescription: 'Join now',
+        sheetFootnote: null,
+        confirmButton: 'Confirm Join',
+        loginGuide: null,
+        joinedAccountLabel: 'Joined account:',
+        otherDeviceHint: 'Confirm on other devices separately.',
+        addressMergedHint: 'Merged into your existing campaign entry.',
+      },
+    };
+    render(<PerpsRecallBanner />);
+    fireEvent.click(screen.getByTestId('perps-recall-banner'));
+    const dialog = renderDialog();
+
+    mockConfirmPerpsRecall.mockResolvedValueOnce({
+      ok: false,
+      outcome: 'rejected',
+      reason: 'app_version_too_low',
+      minAppVersion: '5.20.0',
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recall-confirm-btn'));
+    });
+    expect(mockToastError).toHaveBeenCalledWith({
+      title:
+        'This content requires the latest version. Please update your app and try again.',
+    });
+
+    mockConfirmPerpsRecall.mockImplementationOnce(async () => {
+      mockRecallProgress = {
+        ...mockRecallProgress!,
+        status: 'running',
+        joinStatus: 'joined',
+        onekeyIdDisplay: 'ali***@example.com',
+        isAddressMerged: true,
+      };
+      return {
+        ok: true,
+        outcome: 'merged',
+        activityId: 'recall-1',
+        rosterId: 'roster-2',
+        mergedIntoRosterId: 'roster-1',
+        joinStatus: 'merged',
+      };
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recall-confirm-btn'));
+    });
+    dialog.rerender(
+      <>{cloneElement(getDialog().renderContent as ReactElement)}</>,
+    );
+    expect(mockToastMessage).toHaveBeenCalledWith({
+      title: 'Merged into your existing campaign entry.',
+    });
+    expect(screen.getByTestId('perps-recall-merged-hint').textContent).toBe(
+      'Merged into your existing campaign entry.',
+    );
+  });
+
+  it('suppresses duplicate network error toast for serialized autoToast errors while showing it for unflagged errors', async () => {
+    mockIsLoggedIn = true;
+    mockPrimeServiceLoggedIn.mockResolvedValue(true);
+    mockRecallProgress = {
+      ...progress,
+      status: 'invited',
+      joinStatus: 'invited',
+      copy: {
+        activityName: 'Welcome Back Phase 2',
+        sheetDescription: 'Join now',
+        sheetFootnote: null,
+        confirmButton: 'Confirm Join',
+        loginGuide: null,
+        joinedAccountLabel: 'Joined account:',
+        otherDeviceHint: 'Confirm on other devices separately.',
+        addressMergedHint: null,
+      },
+    };
+    render(<PerpsRecallBanner />);
+    fireEvent.click(screen.getByTestId('perps-recall-banner'));
+    renderDialog();
+
+    mockConfirmPerpsRecall.mockRejectedValueOnce(
+      Object.assign(new Error('OneKeyID login invalid'), { autoToast: true }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recall-confirm-btn'));
+    });
+    expect(mockToastError).not.toHaveBeenCalled();
+
+    mockConfirmPerpsRecall.mockRejectedValueOnce(new Error('ipc lost'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recall-confirm-btn'));
+    });
+    expect(mockToastError).toHaveBeenCalledWith({
+      title: 'Network error',
+    });
+  });
 });

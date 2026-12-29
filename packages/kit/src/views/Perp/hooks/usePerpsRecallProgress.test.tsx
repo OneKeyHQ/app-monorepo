@@ -8,7 +8,7 @@ import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/rec
 import { usePerpsRecallProgress } from './usePerpsRecallProgress';
 
 const mockFetch = jest
-  .fn<Promise<IPerpsRecallProgress | null>, []>()
+  .fn<Promise<IPerpsRecallProgress | null>, [unknown?]>()
   .mockResolvedValue(null);
 const mockDevSettings = {};
 let mockLocale = 'en-US';
@@ -35,7 +35,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceReferralCode: { fetchPerpsRecallProgress: () => mockFetch() },
+    serviceReferralCode: {
+      fetchPerpsRecallProgress: (options?: unknown) => mockFetch(options),
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -116,5 +118,22 @@ describe('recall account changes', () => {
     await act(async () => rerender());
     expect(result.current.progress).toBeNull();
     expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(result.current.isInvited).toBe(false);
+
+    mockSnapshot = {
+      ...mockSnapshot,
+      progress: {
+        ...progress,
+        status: 'invited',
+        joinStatus: 'invited',
+        current: { index: 0, target: '1000', remaining: '1000', reward: '10' },
+      },
+    };
+    await act(async () => rerender());
+    expect(result.current.isInvited).toBe(true);
+    await act(async () => {
+      await result.current.forceRefresh();
+    });
+    expect(mockFetch).toHaveBeenLastCalledWith({ force: true });
   });
 });

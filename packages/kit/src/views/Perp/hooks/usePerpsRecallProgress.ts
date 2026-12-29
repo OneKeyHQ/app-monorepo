@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -35,6 +35,13 @@ export function usePerpsRecallProgress() {
       undefinedResultIfError: true,
     },
   );
+  const forceRefresh = useCallback(
+    () =>
+      backgroundApiProxy.serviceReferralCode.fetchPerpsRecallProgress({
+        force: true,
+      }),
+    [],
+  );
 
   useEffect(
     () =>
@@ -67,6 +74,9 @@ export function usePerpsRecallProgress() {
   return {
     progress,
     refresh,
+    forceRefresh,
+    isInvited:
+      progress?.status === 'invited' || progress?.joinStatus === 'invited',
     hasEnded:
       progress?.activityStatus === 'ended' ||
       (deadline !== undefined && deadline <= now),

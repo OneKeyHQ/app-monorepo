@@ -6,7 +6,13 @@ import { ethers } from 'ethers';
 import { hashMessage } from '@onekeyhq/core/src/chains/evm/message';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  OneKeyErrorPrimeLoginExceedDeviceLimit,
+  OneKeyErrorPrimeLoginInvalidToken,
+  OneKeyErrorPrimeUserBanned,
+  OneKeyLocalError,
+  OneKeyServerApiError,
+} from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { buildLegacyWalletCreatedAtFallback } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
@@ -1890,6 +1896,184 @@ describe('ServiceReferralCode Perps recall progress', () => {
     await oldRequest;
     expect(snapshot.instanceId).toBe('another-instance');
     expect(snapshot.progress).toBeNull();
+  });
+
+  it('bypasses the 1-minute cache when force refresh is requested and accepts v2 invited state', async () => {
+    const { service } = createService();
+    const invited: IPerpsRecallProgress = {
+      ...progress,
+      status: 'invited',
+      campaignType: 'new_user_b',
+      joinStatus: 'invited',
+      rowStatus: 'invited',
+      joinDeadlineAt: '2030-01-20T00:00:00.000Z',
+    };
+    const joined: IPerpsRecallProgress = {
+      ...progress,
+      status: 'running',
+      campaignType: 'new_user_b',
+      joinStatus: 'joined',
+      rowStatus: 'running',
+      onekeyIdDisplay: 'ali***@example.com',
+    };
+    const get = jest
+      .fn()
+      .mockResolvedValueOnce({ status: 200, data: { code: 0, data: invited } })
+      .mockResolvedValueOnce({ status: 200, data: { code: 0, data: joined } });
+    mockRecallClient(get);
+
+    await expect(service.fetchPerpsRecallProgress()).resolves.toEqual(invited);
+    await expect(service.fetchPerpsRecallProgress()).resolves.toEqual(invited);
+    expect(get).toHaveBeenCalledTimes(1);
+
+    await expect(
+      service.fetchPerpsRecallProgress({ force: true }),
+    ).resolves.toEqual(joined);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(snapshot.progress).toEqual(joined);
+  });
+});
+
+describe('ServiceReferralCode.confirmPerpsRecall', () => {
+  const joinedProgress: IPerpsRecallProgress = {
+    title: 'Trade more to earn 150 USDC',
+    closable: true,
+    reopenAfterMinutes: 30,
+    blogUrl: 'https://onekey.so/blog/recall',
+    activityId: 'recall-v2',
+    activityStatus: 'running',
+    status: 'running',
+    volume: '0',
+    totalReward: '150',
+    earnedReward: '0',
+    topTarget: '4000',
+    current: { index: 0, target: '4000', remaining: '4000', reward: '150' },
+    deadline: '2030-01-29T00:00:00.000Z',
+    payoutStatus: 'pending',
+    paidAmount: null,
+    paidAt: null,
+    campaignType: 'recall_a',
+    joinStatus: 'joined',
+    rowStatus: 'running',
+    onekeyIdDisplay: 'ali***@example.com',
+  };
+
+  let snapshot: Awaited<ReturnType<typeof perpsRecallProgressAtom.get>>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    snapshot = {
+      instanceId: 'test-instance',
+      endpoint: 'https://test.onekey.so',
+      locale: 'en',
+      progress: null,
+    };
+    jest
+      .mocked(settingsPersistAtom.get)
+      .mockResolvedValue({ instanceId: 'test-instance' } as any);
+    jest
+      .mocked(perpsRecallProgressAtom.get)
+      .mockImplementation(async () => snapshot);
+    jest
+      .mocked(perpsRecallProgressAtom.set)
+      .mockImplementation(async (value) => {
+        snapshot = typeof value === 'function' ? value(snapshot) : value;
+      });
+  });
+
+  it('posts confirm with OneKey ID auth and force-refreshes progress on success', async () => {
+    const { service } = createService();
+    const confirmData = {
+      ok: true,
+      outcome: 'joined',
+      activityId: 'recall-v2',
+      rosterId: 'roster-1',
+      joinStatus: 'joined',
+      confirmedAt: '2030-01-16T00:00:00.000Z',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ status: 200, data: { code: 0, data: confirmData } });
+    const get = jest.fn().mockResolvedValue({
+      status: 200,
+      data: { code: 0, data: joinedProgress },
+    });
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+    jest.mocked(appApiClient.getBasicClient).mockResolvedValue({ get } as any);
+
+    await expect(
+      service.confirmPerpsRecall({ activityId: 'recall-v2' }),
+    ).resolves.toEqual(confirmData);
+    expect(post).toHaveBeenCalledWith('/rebate/v1/recall/confirm', {
+      activityId: 'recall-v2',
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(snapshot.progress).toEqual(joinedProgress);
+  });
+
+  it('force-refreshes progress when rejection indicates state or eligibility change', async () => {
+    const { service } = createService();
+    const rejectData = {
+      ok: false,
+      outcome: 'rejected',
+      reason: 'join_window_expired',
+      activityId: 'recall-v2',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ status: 200, data: { code: 0, data: rejectData } });
+    const get = jest.fn().mockResolvedValue({ status: 204, data: '' });
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+    jest.mocked(appApiClient.getBasicClient).mockResolvedValue({ get } as any);
+
+    await expect(
+      service.confirmPerpsRecall({ activityId: 'recall-v2' }),
+    ).resolves.toEqual(rejectData);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(snapshot.progress).toBeNull();
+  });
+
+  it('returns transient_error on network/non-Prime API/malformed failures and rethrows Prime session errors', async () => {
+    const { service } = createService();
+    const post = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockRejectedValueOnce(
+        new OneKeyServerApiError({ message: 'business error', code: 100_507 }),
+      )
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { code: 0, data: { bad: 1 } },
+      })
+      .mockRejectedValueOnce(new OneKeyErrorPrimeLoginInvalidToken())
+      .mockRejectedValueOnce(new OneKeyErrorPrimeLoginExceedDeviceLimit())
+      .mockRejectedValueOnce(new OneKeyErrorPrimeUserBanned());
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+
+    await expect(service.confirmPerpsRecall()).resolves.toEqual({
+      ok: false,
+      outcome: 'rejected',
+      reason: 'transient_error',
+    });
+    await expect(service.confirmPerpsRecall()).resolves.toEqual({
+      ok: false,
+      outcome: 'rejected',
+      reason: 'transient_error',
+    });
+    await expect(service.confirmPerpsRecall()).resolves.toEqual({
+      ok: false,
+      outcome: 'rejected',
+      reason: 'transient_error',
+    });
+    await expect(service.confirmPerpsRecall()).rejects.toThrow(
+      OneKeyErrorPrimeLoginInvalidToken,
+    );
+    await expect(service.confirmPerpsRecall()).rejects.toThrow(
+      OneKeyErrorPrimeLoginExceedDeviceLimit,
+    );
+    await expect(service.confirmPerpsRecall()).rejects.toThrow(
+      OneKeyErrorPrimeUserBanned,
+    );
   });
 });
 
