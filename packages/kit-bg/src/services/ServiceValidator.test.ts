@@ -1,10 +1,16 @@
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  InvalidAddress,
+  InvalidLightningPaymentRequest,
+  OneKeyLocalError,
+} from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   INVOICE,
   TESTNET_INVOICE,
 } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 import type { IAddressValidation } from '@onekeyhq/shared/types/address';
+
+import { vaultFactory } from '../vaults/factory';
 
 import ServiceValidator from './ServiceValidator';
 
@@ -18,7 +24,9 @@ jest.mock('./ServiceBase', () => ({
   __esModule: true,
   default: class {},
 }));
-jest.mock('../vaults/factory', () => ({ vaultFactory: {} }));
+jest.mock('../vaults/factory', () => ({
+  vaultFactory: { getChainOnlyVault: jest.fn() },
+}));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     addressInput: { validation: { failWithUnknownError: jest.fn() } },
@@ -455,6 +463,57 @@ describe('order of the local and the server address check', () => {
           },
         ],
       ]);
+    },
+  );
+
+  // Some vaults throw InvalidAddress instead of answering "not valid": that is
+  // a "no". Any other error means that the check failed. The Lightning vault
+  // throws one for an invoice it cannot confirm.
+  it.each([
+    ['InvalidAddress', 'evm--1', 'invalid', new InvalidAddress(), 0],
+    [
+      'another error',
+      'evm--1',
+      'unknown',
+      new OneKeyLocalError('no answer'),
+      1,
+    ],
+    [
+      'a Lightning error',
+      'lightning--0',
+      'unknown',
+      new InvalidLightningPaymentRequest(),
+      1,
+    ],
+  ])(
+    'vault throws %s on %s, server accepts: %s',
+    async (_, networkId, status, vaultError, requests) => {
+      jest.mocked(vaultFactory.getChainOnlyVault).mockResolvedValue({
+        validateAddress: async () => {
+          throw vaultError;
+        },
+      } as unknown as Awaited<
+        ReturnType<typeof vaultFactory.getChainOnlyVault>
+      >);
+      const serverValidateAddress = jest.fn(async () => ({
+        data: { data: { isValid: true } },
+      }));
+      const service = Object.assign(
+        new ServiceValidator({ backgroundApi: undefined }),
+        {
+          serverValidateAddress,
+          backgroundApi: {
+            serviceNetwork: { isCustomNetwork: async () => false },
+          },
+        },
+      );
+      await expect(
+        service.validateAddress({
+          networkId,
+          address: networkId === 'lightning--0' ? INVOICE : 'recipient',
+        }),
+      ).resolves.toBe(status);
+      expect(serverValidateAddress).toHaveBeenCalledTimes(requests);
     },
   );
 });

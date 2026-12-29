@@ -1,19 +1,25 @@
-// Chromium rejects reads with this message when a value's external blob file
-// is corrupted (e.g. crash mid-write); the record then stays unreadable
-// forever. Shared by all SimpleDB self-heal opt-ins (perp / localTokens /
-// localHistory). Keep UnknownError + message includes — NotReadableError and
-// UnknownError without this fragment cover transient IO where deleting would
-// lose recoverable data (OK-59997 / OK-61648).
+// A missing file may become available again. Only rebuild the two token
+// caches on that signature, even when it first appears during a retry.
+// Preserve the existing UnknownError policy for other entities.
 export const UNREADABLE_INDEXED_DB_VALUE_MESSAGE =
   'Failed to read large IndexedDB value';
 
-export function isUnreadableStorageValueError(error: unknown): boolean {
+export const MISSING_INDEXED_DB_RECORD_FILE_MESSAGE =
+  'Data lost due to missing file. Affected record should be considered irrecoverable';
+
+export function isUnreadableStorageValueError(
+  error: unknown,
+  entityName: string,
+): boolean {
   const { name, message } = (error ?? {}) as {
     name?: string;
     message?: string;
   };
   return (
-    name === 'UnknownError' &&
-    Boolean(message?.includes(UNREADABLE_INDEXED_DB_VALUE_MESSAGE))
+    (name === 'UnknownError' &&
+      Boolean(message?.includes(UNREADABLE_INDEXED_DB_VALUE_MESSAGE))) ||
+    ((entityName === 'aggregateToken' || entityName === 'localTokens') &&
+      name === 'NotReadableError' &&
+      Boolean(message?.includes(MISSING_INDEXED_DB_RECORD_FILE_MESSAGE)))
   );
 }

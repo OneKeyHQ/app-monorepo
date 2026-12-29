@@ -71,13 +71,21 @@ async function waitWithSignal(
   }
 }
 
+function resolveAbortCode(
+  abortCode?: EUpdateErrorCode | (() => EUpdateErrorCode),
+): EUpdateErrorCode {
+  if (typeof abortCode === 'function') return abortCode();
+  return abortCode ?? EUpdateErrorCode.timeout;
+}
+
 function throwIfAborted(
   signal: AbortSignal | undefined,
   step: TUpdateErrorStep,
+  abortCode?: EUpdateErrorCode | (() => EUpdateErrorCode),
 ): void {
   if (signal?.aborted) {
     throw createUpdateError({
-      code: EUpdateErrorCode.timeout,
+      code: resolveAbortCode(abortCode),
       step,
     });
   }
@@ -175,9 +183,12 @@ export interface IDownloadRetryOptions {
     | Result.TargetChanged
     | { refreshed: false; retryableError: IUpdateErrorDTO }
   >;
-  // Optional abort signal (e.g., from a foreground stage timeout) that stops
-  // any pending backoff/offline wait and prevents further attempts.
+  // Optional abort signal (e.g., from a foreground stage timeout or explicit
+  // transfer cancellation) that stops any pending backoff/offline wait and
+  // prevents further attempts.
   signal?: AbortSignal;
+  // Error code thrown when `signal` aborts (defaults to `timeout`).
+  abortCode?: EUpdateErrorCode | (() => EUpdateErrorCode);
   // Fallback update step stamped on untyped errors thrown by `operation`.
   step?: TUpdateErrorStep;
 }
@@ -192,7 +203,7 @@ export async function runDownloadWithRetry<T>(
   context: string,
   options: IDownloadRetryOptions = {},
 ): Promise<T> {
-  const { signal, step = 'download' } = options;
+  const { signal, abortCode, step = 'download' } = options;
   const budget = await options.getBudget?.();
   Machine.flow(
     'RequestBudget',
@@ -232,7 +243,7 @@ export async function runDownloadWithRetry<T>(
 
   async function wait(index: number) {
     await waitBeforeRetry(index, context, signal);
-    throwIfAborted(signal, step);
+    throwIfAborted(signal, step, abortCode);
     return Result.Elapsed as const;
   }
 
@@ -253,7 +264,7 @@ export async function runDownloadWithRetry<T>(
         attempt += 1;
         requestError = undefined;
         value = undefined;
-        throwIfAborted(signal, step);
+        throwIfAborted(signal, step, abortCode);
         const current = await options.recordAttempt?.();
         function exhausted() {
           last = new DownloadGaveUpError({
@@ -270,9 +281,11 @@ export async function runDownloadWithRetry<T>(
             Fail: exhausted,
             Stop: exhausted,
             Request: async () => {
-              throwIfAborted(signal, step);
+              throwIfAborted(signal, step, abortCode);
               try {
-                value = { data: await operation() };
+                const data = await operation();
+                throwIfAborted(signal, step, abortCode);
+                value = { data };
                 await options.resetBudget?.().catch(() => undefined);
                 return Result.Succeeded as const;
               } catch (e) {
@@ -280,7 +293,7 @@ export async function runDownloadWithRetry<T>(
                 cause = e;
                 last = createUpdateError(error);
                 if (error.code !== EUpdateErrorCode.cancelled)
-                  throwIfAborted(signal, step);
+                  throwIfAborted(signal, step, abortCode);
                 requestError = error;
                 return classify(error);
               }
@@ -293,7 +306,7 @@ export async function runDownloadWithRetry<T>(
         Result.Renew,
         {
           async onClearOldDownload() {
-            throwIfAborted(signal, step);
+            throwIfAborted(signal, step, abortCode);
             return (await options.clearOldDownload?.())
               ? Result.Rechecked
               : Result.Superseded;
@@ -301,7 +314,7 @@ export async function runDownloadWithRetry<T>(
           onWaitLink: () => wait(refreshAttempt),
           async onRequestLink() {
             refreshAttempt += 1;
-            throwIfAborted(signal, step);
+            throwIfAborted(signal, step, abortCode);
             let response;
             try {
               response = await options.refreshUrl?.();
@@ -325,7 +338,7 @@ export async function runDownloadWithRetry<T>(
                 },
               );
             }
-            throwIfAborted(signal, step);
+            throwIfAborted(signal, step, abortCode);
             if (typeof response === 'number') return response;
             if (response === true) return Result.Renewed;
             if (response) {
@@ -381,11 +394,14 @@ export async function runDownloadWithRetry<T>(
               return Result.Cancelled as const;
             },
             Abort: () => {
+              const code = resolveAbortCode(abortCode);
               last = createUpdateError({
-                code: EUpdateErrorCode.timeout,
+                code,
                 step,
               });
-              return Result.ActionFailed as const;
+              return code === EUpdateErrorCode.cancelled
+                ? (Result.Cancelled as const)
+                : (Result.ActionFailed as const);
             },
             Failure: () => (error ? classify(error) : Result.ActionFailed),
             Succeeded: () => Result.Succeeded as const,

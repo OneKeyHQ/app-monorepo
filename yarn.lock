@@ -10603,14 +10603,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/tla-decision-codegen@npm:6.9.0-30":
-  version: 6.9.0-30
-  resolution: "@onekeyfe/tla-decision-codegen@npm:6.9.0-30"
+"@onekeyfe/tla-decision-codegen@npm:6.9.0-35":
+  version: 6.9.0-35
+  resolution: "@onekeyfe/tla-decision-codegen@npm:6.9.0-35"
   dependencies:
     "@dagrejs/dagre": "npm:^3.1.5"
   bin:
     tla-decisions: lib/cli.js
-  checksum: 10/e6d15652833f8cbed040ebf3ddffc3e97822244e7a430a570f9744484538d23a76f3577223cddc23e412194cba800ae0e38c73968e668111172ecaa828c3f962
+  checksum: 10/1b756ceb217a7de600db57b74a94910bd7ab9ff2e17c21d7992a530c9348b1b50f295ec0895eda563403207801d7b41070306e0d6d4ed70632ff0ac129caba27
   languageName: node
   linkType: hard
 
@@ -10684,7 +10684,7 @@ __metadata:
     "@onekeyfe/hwk-trezor-connector-rn-ble": "npm:1.2.12-alpha.11"
     "@onekeyfe/hwk-trezor-connector-webusb": "npm:1.2.12-alpha.11"
     "@onekeyfe/onekey-cross-webview": "npm:2.2.80"
-    "@onekeyfe/tla-decision-codegen": "npm:6.9.0-30"
+    "@onekeyfe/tla-decision-codegen": "npm:6.9.0-35"
     "@open-wc/webpack-import-meta-loader": "npm:^0.4.7"
     "@pmmmwh/react-refresh-webpack-plugin": "npm:^0.5.11"
     "@polkadot/extension-inject": "npm:0.54.1"

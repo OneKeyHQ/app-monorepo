@@ -57,4 +57,8 @@ AdvanceFacts(f,s,e,a,o) == Assert(s = Start /\ a = e /\ o = "", "Only synchronou
 \* @event Launch 启动后处理
 \* @event Wait 等待更新完成
 \* @event WaitTask 等待任务完成通知
+\* @stage boot 冷启动门禁与首屏放行 | states: Boot,Presented | rules: Entry,Splash,LaunchEvents | summary: 锁屏/旅行模式/强更入口优先级裁决，以及启动屏（Splash）等待首页缓存或待安装任务的同步放行策略
+\* @scenario boot | Boot | ForceUpdate | 强更未完成且未锁屏/非旅行模式：冷启动直接进入强更拦截页
+\* @scenario boot | Boot | Lock | 钱包处于锁屏状态：锁屏优先级高于强更，防止锁屏前泄露或越权弹窗
+\* @scenario boot | Boot | WaitTask | 无首页缓存但存在待安装任务：保持启动屏等待任务完成通知
 ========================================================================
