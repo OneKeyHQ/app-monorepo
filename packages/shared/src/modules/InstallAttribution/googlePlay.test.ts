@@ -1,3 +1,4 @@
+/* cspell:ignore gbraid gclid wbraid */
 import {
   getInstallReferrerAsync,
   getInstallationTimeAsync,
@@ -89,6 +90,119 @@ describe('Google Play install attribution', () => {
     });
   });
 
+  it('reports mixed direct and encoded attribution fields', async () => {
+    getInstallReferrerMock.mockResolvedValue(
+      'gad_source=1&utm_source%3Donekey.so%26utm_campaign%3Ddownload_page',
+    );
+
+    await reportGooglePlayInstallAttribution();
+
+    expect(logAttributionMock).toHaveBeenCalledWith({
+      gadSource: '1',
+      utmCampaign: 'download_page',
+      utmSource: 'onekey.so',
+    });
+    expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
+  });
+
+  it.each([
+    'ref_code%3DABC123%26utm_source%3Dpartner%253Dreferral',
+    '?ref%5Fcode%3DABC123%26utm_source%3Dpartner%253Dreferral',
+    '%3Fref_code%3DABC123%26utm_source%3Dpartner%253Dreferral',
+  ])(
+    'preserves encoded attribution and invite fields with equals signs in values: %s',
+    (rawReferrer) => {
+      expect(parseGooglePlayInstallReferrer(rawReferrer)).toEqual({
+        utmSource: 'partner=referral',
+      });
+      expect(extractInviteCodeFromInstallReferrer(rawReferrer)).toBe('ABC123');
+    },
+  );
+
+  it.each([
+    {
+      channel: 'landing=partner',
+      utm_source: 'partner=referral',
+      ref_code: 'ABC123',
+    },
+    {
+      utm_source: 'partner=referral',
+      ref_code: 'ABC123',
+      channel: 'landing=partner',
+    },
+  ])(
+    'reads Utility query serialization in either field order: %o',
+    (fields) => {
+      const directQuery = new URLSearchParams(fields).toString();
+      const encodedQuery = new URLSearchParams({ referrer: directQuery })
+        .toString()
+        .slice('referrer='.length);
+
+      for (const referrer of [directQuery, encodedQuery]) {
+        expect(parseGooglePlayInstallReferrer(referrer)).toEqual({
+          utmSource: 'partner=referral',
+        });
+        expect(extractInviteCodeFromInstallReferrer(referrer)).toBe('ABC123');
+      }
+    },
+  );
+
+  it.each([
+    'custom%3Dname=value%26utm_source%3Dother%26ref_code%3DABC123',
+    'utm_source%3Dname=value%26utm_source%3Dother%26ref_code%3DABC123',
+    'channel%3Dlanding=partner%26utm_source%3Dother%26ref_code%3DABC123',
+  ])(
+    'keeps escaped fields out of Google Ads without changing invite capture: %s',
+    async (param) => {
+      const rawReferrer = `gad_source=1&${param}`;
+      getInstallReferrerMock.mockResolvedValue(rawReferrer);
+
+      await reportGooglePlayInstallAttribution();
+
+      expect(logAttributionMock).not.toHaveBeenCalled();
+      expect(markReportedMock).not.toHaveBeenCalled();
+      expect(extractInviteCodeFromInstallReferrer(rawReferrer)).toBe('ABC123');
+    },
+  );
+
+  it.each([
+    [
+      'ref_code%3DABC123%26utm_source%3Dpartner=referral',
+      'ref_code=ABC123&utm_source=partner',
+    ],
+    [
+      '%3Fref_code%3DABC123%26utm_source%3Dpartner=referral',
+      '?ref_code=ABC123&utm_source=partner',
+    ],
+  ])(
+    'retains the existing fallback for untagged referrers: %s',
+    async (rawReferrer, parameterName) => {
+      expect(
+        new URLSearchParams([[parameterName, 'referral']]).toString(),
+      ).toBe(rawReferrer);
+      getInstallReferrerMock.mockResolvedValue(rawReferrer);
+
+      await reportGooglePlayInstallAttribution();
+
+      expect(logAttributionMock).toHaveBeenCalledWith({
+        utmSource: 'partner=referral',
+      });
+      expect(extractInviteCodeFromInstallReferrer(rawReferrer)).toBe('ABC123');
+    },
+  );
+
+  it('keeps direct values and treats their encoded delimiters as literal text', () => {
+    expect(
+      parseGooglePlayInstallReferrer(
+        'gad_source=1&utm_source=direct&ignored=literal%26gclid%3Dother&utm_source%3Dencoded%26utm_campaign%3Ddownload_page',
+      ),
+    ).toEqual({
+      gadSource: '1',
+      utmCampaign: 'download_page',
+      utmSource: 'direct',
+    });
+  });
+
   it('ignores empty and not-set referrer values without relying on brackets', () => {
     expect(
       parseGooglePlayInstallReferrer(
@@ -113,6 +227,156 @@ describe('Google Play install attribution', () => {
       utmSource: 'onekey.so',
     });
     expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
+  });
+
+  it('logs Google Ads auto-tagged Play installs with gclid/gbraid/wbraid', async () => {
+    getInstallReferrerMock.mockResolvedValue(
+      'gclid=EAIaIQobChMI123&gbraid=0AAAAAD&wbraid=ClIKCA&gad_source=1',
+    );
+
+    await reportGooglePlayInstallAttribution(undefined, 'install-1');
+
+    expect(logAttributionMock).toHaveBeenCalledWith({
+      $insertId: expect.any(String),
+      $timestamp: expect.any(Number),
+      gadSource: '1',
+      gbraid: '0AAAAAD',
+      gclid: 'EAIaIQobChMI123',
+      wbraid: 'ClIKCA',
+    });
+    expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
+  });
+
+  it.each(['gclid', 'gbraid', 'wbraid'])(
+    'reports the full 129-character %s value',
+    async (key) => {
+      const id = `${'a'.repeat(128)}b`;
+      getInstallReferrerMock.mockResolvedValue(`${key}=${id}`);
+      await reportGooglePlayInstallAttribution(undefined, 'install-1');
+      expect(logAttributionMock).toHaveBeenCalledWith({
+        [key]: id,
+        $insertId: expect.any(String),
+        $timestamp: expect.any(Number),
+      });
+      expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
+    },
+  );
+
+  it.each(['gclid=click', 'gbraid=click&utm_source=google', 'wbraid=click'])(
+    'reuses the event identity after a failed marker write for %s',
+    async (referrer) => {
+      const installedAt = Date.now() - 60_000;
+      getInstallationTimeMock.mockResolvedValue(new Date(installedAt));
+      getInstallReferrerMock.mockResolvedValue(referrer);
+      markReportedMock.mockRejectedValueOnce(new Error('write failed'));
+      const report = (id: string) =>
+        reportGooglePlayInstallAttribution(undefined, id);
+
+      await expect(report('install-1')).rejects.toThrow('write failed');
+      await report('install-1');
+      const metadata = {
+        $insertId: `google_ads_install_attr:install-1:${installedAt}`,
+        $timestamp: installedAt,
+      };
+      for (const attempt of [1, 2]) {
+        expect(logAttributionMock).toHaveBeenNthCalledWith(
+          attempt,
+          expect.objectContaining(metadata),
+        );
+      }
+      await report('install-2');
+      expect(logAttributionMock).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          $insertId: `google_ads_install_attr:install-2:${installedAt}`,
+        }),
+      );
+    },
+  );
+
+  it('leaves an ad install pending when the instance ID is unavailable', async () => {
+    getInstallReferrerMock.mockResolvedValue('gclid=click');
+    await reportGooglePlayInstallAttribution();
+    expect(logAttributionMock).not.toHaveBeenCalled();
+    expect(markReportedMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps complete IDs up to the limit and discards truncated values', () => {
+    const id = 'a'.repeat(2048 - 'gclid='.length);
+    expect(parseGooglePlayInstallReferrer(`gclid=${id}&extra=1`)).toEqual({
+      gclid: id,
+    });
+    expect(parseGooglePlayInstallReferrer(`gclid=${id}b`)).toEqual({});
+    expect(parseGooglePlayInstallReferrer(`gbraid=ok&wbraid=${id}`)).toEqual({
+      gbraid: 'ok',
+    });
+    expect(
+      parseGooglePlayInstallReferrer(`gclid%3Dok%26gbraid%3D${id}`),
+    ).toEqual({ gclid: 'ok' });
+  });
+
+  it.each([2047, 2046])(
+    'reports a complete Google Ads source when an escape at offset %i is cut off',
+    async (offset) => {
+      const referrer = `${'gad_source=1&utm_source%3Dpartner%26extra%3D'.padEnd(
+        offset,
+        'x',
+      )}%2520`;
+      getInstallReferrerMock.mockResolvedValue(referrer);
+
+      await reportGooglePlayInstallAttribution(undefined, 'install-1');
+
+      expect(logAttributionMock).toHaveBeenCalledTimes(1);
+      expect(logAttributionMock).toHaveBeenCalledWith({
+        gadSource: '1',
+        utmSource: 'partner',
+      });
+      expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
+    },
+  );
+
+  it('keeps direct campaign precedence and ignores a truncated encoded click ID', () => {
+    const referrer = `${'gad_source=1&utm_source=direct&utm_source%3Dencoded%26utm_medium%3Dcpc%26gclid%3D'.padEnd(
+      2047,
+      'x',
+    )}%2520`;
+
+    expect(parseGooglePlayInstallReferrer(referrer)).toEqual({
+      gadSource: '1',
+      utmSource: 'direct',
+      utmMedium: 'cpc',
+    });
+  });
+
+  it('preserves the original invite and campaign truncation independently of ad IDs', () => {
+    const atLimit = (tail: string) => 'x'.repeat(2048 - tail.length) + tail;
+    expect(
+      extractInviteCodeFromInstallReferrer(`${atLimit('&ref_code=ABC')}123`),
+    ).toBe('ABC');
+    expect(
+      parseGooglePlayInstallReferrer(`${atLimit('&utm_source=abc')}def`),
+    ).toEqual({ utmSource: 'abc' });
+    expect(
+      parseGooglePlayInstallReferrer(
+        `${atLimit('&gclid=complete&utm_campaign=abc')}def`,
+      ),
+    ).toEqual({ gclid: 'complete', utmCampaign: 'abc' });
+  });
+
+  it('leaves the single-pass result intact without Google Ads tags', () => {
+    expect(
+      parseGooglePlayInstallReferrer(
+        'utm_source=direct&utm_campaign%3Dencoded',
+      ),
+    ).toEqual({ utmSource: 'direct' });
+  });
+
+  it('combines encoded ad IDs with a direct source without promoting nested click IDs', () => {
+    expect(
+      parseGooglePlayInstallReferrer(
+        'utm_source=direct&other=x%26gclid%3Dfake&gbraid%3Dreal',
+      ),
+    ).toEqual({ utmSource: 'direct', gbraid: 'real' });
   });
 
   it('does not mark attribution as reported when delivery fails', async () => {
