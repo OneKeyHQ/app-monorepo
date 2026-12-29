@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { Keyboard } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
@@ -20,11 +21,13 @@ jest.mock('@onekeyhq/components', () => ({
     children,
     'aria-hidden': hidden,
     ml,
+    pointerEvents,
   }: IChildren & {
     'aria-hidden'?: boolean;
     ml?: string;
+    pointerEvents?: 'auto' | 'none';
   }) => (
-    <div aria-hidden={hidden} style={{ marginLeft: ml }}>
+    <div aria-hidden={hidden} style={{ marginLeft: ml, pointerEvents }}>
       {children}
     </div>
   ),
@@ -139,8 +142,101 @@ describe('SlippageSettingDialog', () => {
       expect(screen.getByDisplayValue('0.5')).toBe(input);
       tap('Auto');
       expect(description?.getAttribute('aria-hidden')).toBe('false');
-      expect(screen.queryByText('0.5%')).toBeNull();
+      expect(screen.queryByRole('button', { name: '0.5%' })).toBeNull();
       expect(screen.getByDisplayValue('1')).toBeTruthy();
+    },
+  );
+
+  it.each([false, true])(
+    'keeps the editor attached while dismissing and remounts it to focus (compact=%s)',
+    (compact) => {
+      const dismiss = jest.mocked(Keyboard.dismiss);
+      dismiss.mockClear();
+      renderSheet(compact);
+      const editor = screen.getByRole('textbox');
+      expect(dismiss).not.toHaveBeenCalled();
+      dismiss.mockImplementationOnce(() => {
+        expect(screen.getByRole('textbox')).toBe(editor);
+        expect(editor.hasAttribute('disabled')).toBe(true);
+      });
+      tap('Auto');
+      expect(dismiss).toHaveBeenCalledTimes(1);
+      tap('Custom');
+      expect(screen.getByRole('textbox')).not.toBe(editor);
+      expect(screen.getByRole('textbox')).toBe(document.activeElement);
+    },
+  );
+
+  it.each([false, true])(
+    'ignores pending native edits after returning to Auto (compact=%s)',
+    (compact) => {
+      const onSave = renderSheet(compact);
+      edit('10');
+      act(() => {
+        tap('Auto');
+        edit('12');
+      });
+      expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(true);
+      edit('51');
+      expect(screen.getByDisplayValue('1')).toBeTruthy();
+      edit('12');
+      tap('Save');
+      expect(onSave).toHaveBeenCalledWith(
+        props.swapSlippage,
+        expect.any(Function),
+      );
+    },
+  );
+
+  it('keeps stacked presets mounted but inaccessible in Auto', () => {
+    render(
+      <SlippageSettingDialog {...props} sheetLayout={{ compact: false }} />,
+    );
+    const preset = screen.getByText('0.5%');
+    expect(screen.queryByRole('button', { name: '0.5%' })).toBeNull();
+    expect(
+      preset.closest<HTMLElement>('[aria-hidden="true"]')?.style.pointerEvents,
+    ).toBe('none');
+    fireEvent.click(preset);
+    expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(true);
+    tap('Custom');
+    expect(screen.getByRole('button', { name: '0.5%' })).toBe(preset);
+    tap('Auto');
+    expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('0.5%')).toBe(preset);
+    expect(screen.queryByRole('button', { name: '0.5%' })).toBeNull();
+  });
+
+  it.each([false, true])(
+    'honors the last selection when presses are batched (compact=%s)',
+    (compact) => {
+      const onSave = renderSheet(compact);
+      edit('51');
+      const editor = screen.getByRole('textbox');
+      editor.blur();
+      act(() => {
+        tap('Auto');
+        tap('Custom');
+      });
+      expect(screen.getByRole('textbox')).not.toBe(editor);
+      expect(screen.getByDisplayValue('1')).toBe(document.activeElement);
+      tap('Save');
+      expect(onSave).toHaveBeenLastCalledWith(
+        { key: ESwapSlippageSegmentKey.CUSTOM, value: 1 },
+        expect.any(Function),
+      );
+      tap('Auto');
+      const auto = screen.getByRole('textbox');
+      act(() => {
+        tap('Custom');
+        tap('Auto');
+      });
+      expect(screen.getByRole('textbox')).toBe(auto);
+      tap('Save');
+      expect(onSave).toHaveBeenLastCalledWith(
+        props.swapSlippage,
+        expect.any(Function),
+      );
     },
   );
 
@@ -206,7 +302,7 @@ describe('SlippageSettingDialog', () => {
       act(() => {
         jest.advanceTimersByTime(500);
       });
-      expect(screen.queryByText('0.5%')).toBeNull();
+      expect(screen.queryByRole('button', { name: '0.5%' })).toBeNull();
       expect(screen.getByDisplayValue('1')).toBeTruthy();
     } finally {
       jest.useRealTimers();

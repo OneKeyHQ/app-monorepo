@@ -1,4 +1,11 @@
-import { Fragment, memo, useMemo, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { debounce } from 'lodash';
@@ -26,7 +33,10 @@ import {
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
 import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
-import { SlippageInput } from './SlippageInput';
+import {
+  SlippageInput,
+  formatSlippageInputDisplayValue,
+} from './SlippageInput';
 
 const SlippageSettingDialog = ({
   swapSlippage,
@@ -45,6 +55,8 @@ const SlippageSettingDialog = ({
   sheetLayout?: { compact: boolean };
 }) => {
   const [swapSlippageStatus, setSwapSlippageStatus] = useState(swapSlippage);
+  // Presses and native text events can arrive before React commits the mode.
+  const requestedMode = useRef(swapSlippage.key);
   const compact = sheetLayout?.compact;
   // Short screens need the warning directly under the input, above Save.
   const stackPresets = sheetLayout && !compact;
@@ -57,6 +69,12 @@ const SlippageSettingDialog = ({
   }>();
   const handleSlippageChange = useMemo(() => {
     const update = (text: string) => {
+      if (
+        sheetLayout &&
+        requestedMode.current === ESwapSlippageSegmentKey.AUTO
+      ) {
+        return;
+      }
       const value = new BigNumber(text);
       if (
         value.isNaN() ||
@@ -95,44 +113,72 @@ const SlippageSettingDialog = ({
   }, [intl, sheetLayout]);
 
   const isCustom = swapSlippageStatus.key === ESwapSlippageSegmentKey.CUSTOM;
+  // Mount a fresh native editor for autoFocus, but keep it attached through
+  // the return to Auto so Android still has its window token for dismissal.
+  const [editorKey, setEditorKey] = useState(0);
+  const wasCustom = useRef(isCustom);
+  useLayoutEffect(() => {
+    if (sheetLayout && wasCustom.current && !isCustom) {
+      Keyboard.dismiss();
+    }
+    wasCustom.current = isCustom;
+  }, [isCustom, sheetLayout]);
   const input = (
     <SlippageInput
+      key={editorKey}
       swapSlippage={swapSlippageStatus}
       onChangeText={handleSlippageChange}
-      props={sheetLayout && edit ? { value: edit.text } : undefined}
+      props={
+        sheetLayout
+          ? {
+              autoScrollToTop: false,
+              value:
+                edit?.text ??
+                formatSlippageInputDisplayValue(swapSlippageStatus.value),
+            }
+          : undefined
+      }
       testID="swap-slippage-custom-input"
     />
   );
-  const presets = (
-    <XStack>
-      {swapSlippageCustomDefaultList.map((item: number, index: number) => (
-        <Fragment key={item}>
-          <Button
-            testID="slippage-setting-dialog-key-value-btn"
-            flex={stackPresets ? 1 : undefined}
-            variant="secondary"
-            size="medium"
-            borderTopRightRadius={index !== 2 ? 0 : '$2'}
-            borderBottomRightRadius={index !== 2 ? 0 : '$2'}
-            borderTopLeftRadius={index !== 0 ? 0 : '$2'}
-            borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
-            onPress={() => {
-              // A preset can equal the previous number while the typed text differs.
-              setEdit({ text: String(item) });
-              setSwapSlippageStatus({
-                key: ESwapSlippageSegmentKey.CUSTOM,
-                value: item,
-              });
-            }}
-          >{`${item}${
-            index === swapSlippageCustomDefaultList.length - 1 ? '  ' : ''
-          }%`}</Button>
-          {index !== swapSlippageCustomDefaultList.length - 1 ? (
-            <Divider vertical />
-          ) : null}
-        </Fragment>
-      ))}
-    </XStack>
+  const presets = useMemo(
+    () => (
+      <XStack>
+        {swapSlippageCustomDefaultList.map((item: number, index: number) => (
+          <Fragment key={item}>
+            <Button
+              testID="slippage-setting-dialog-key-value-btn"
+              flex={stackPresets ? 1 : undefined}
+              variant="secondary"
+              size="medium"
+              borderTopRightRadius={index !== 2 ? 0 : '$2'}
+              borderBottomRightRadius={index !== 2 ? 0 : '$2'}
+              borderTopLeftRadius={index !== 0 ? 0 : '$2'}
+              borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
+              onPress={() => {
+                if (
+                  stackPresets &&
+                  requestedMode.current === ESwapSlippageSegmentKey.AUTO
+                )
+                  return;
+                // A preset can equal the previous number while the typed text differs.
+                setEdit({ text: String(item) });
+                setSwapSlippageStatus({
+                  key: ESwapSlippageSegmentKey.CUSTOM,
+                  value: item,
+                });
+              }}
+            >{`${item}${
+              index === swapSlippageCustomDefaultList.length - 1 ? '  ' : ''
+            }%`}</Button>
+            {index !== swapSlippageCustomDefaultList.length - 1 ? (
+              <Divider vertical />
+            ) : null}
+          </Fragment>
+        ))}
+      </XStack>
+    ),
+    [stackPresets],
   );
   const warning =
     isCustom && edit?.message ? (
@@ -171,26 +217,24 @@ const SlippageSettingDialog = ({
         }))}
         onChange={(value) => {
           const keyValue = value as ESwapSlippageSegmentKey;
-          if (sheetLayout && keyValue === swapSlippageStatus.key) {
-            return;
-          }
-          if (sheetLayout && keyValue === ESwapSlippageSegmentKey.AUTO) {
-            setEdit(undefined);
-            Keyboard.dismiss();
+          const auto = keyValue === ESwapSlippageSegmentKey.AUTO;
+          if (sheetLayout) {
+            if (requestedMode.current === keyValue) return;
+            requestedMode.current = keyValue;
+            // Auto must keep the attached editor, even after batched presses.
+            setEditorKey(auto ? editorKey : editorKey + 1);
+            if (auto) setEdit(undefined);
           }
           setSwapSlippageStatus({
             key: keyValue,
-            value:
-              keyValue === ESwapSlippageSegmentKey.AUTO
-                ? autoValue
-                : swapSlippage.value,
+            value: auto ? autoValue : swapSlippage.value,
           });
         }}
       />
-      {isCustom ? (
+      {sheetLayout || isCustom ? (
         <XStack gap="$2.5">
           {input}
-          {stackPresets ? null : presets}
+          {isCustom && !stackPresets ? presets : null}
         </XStack>
       ) : (
         input
@@ -208,8 +252,17 @@ const SlippageSettingDialog = ({
           >
             {description}
           </YStack>
-          {isCustom && (stackPresets || warning) ? (
-            <YStack w="100%" flexShrink={0} ml="-100%" gap="$1">
+          {stackPresets || warning ? (
+            <YStack
+              w="100%"
+              flexShrink={0}
+              ml="-100%"
+              gap="$1"
+              opacity={isCustom ? 1 : 0}
+              collapsable={false}
+              pointerEvents={isCustom ? 'auto' : 'none'}
+              aria-hidden={!isCustom}
+            >
               {stackPresets ? presets : null}
               {warning}
             </YStack>
