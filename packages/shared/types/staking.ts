@@ -3025,6 +3025,8 @@ export interface IBorrowReserveItem {
     };
   };
   supplied: {
+    /** Set locally when parsing discarded an unusable deposit row. */
+    hasDroppedAssets?: true;
     suppliedBalance: {
       title: IEarnText;
     };
@@ -3087,6 +3089,8 @@ export interface IBorrowReserveItem {
       categories: string[];
       walletBalance: IBorrowBalance;
       canBeCollateral: boolean;
+      /** Account-specific maximum LTV, in percentage points. */
+      maxLtv?: string;
       liquidationLtv?: string;
       /** display text such as "$5.27B"; the server sends no number */
       reserveSize?: IEarnText;
@@ -3099,6 +3103,10 @@ export interface IBorrowReserveItem {
   };
   borrow: {
     alert?: IEarnAlert;
+    /** Market credit less weighted debt in USD, before the borrow buffer. */
+    netBorrowPowerUsd?: string;
+    /** Fraction already deducted from each asset's available balance. */
+    bufferRatio?: string;
     assets: {
       reserveAddress: string;
       token: IBorrowToken;
@@ -3168,6 +3176,7 @@ export interface IBorrowReserveDetail {
   utilizationRatio: string;
   liquidity: string;
   oraclePrice: string;
+  oraclePriceUsd?: string;
   platformBonus?: {
     icon: {
       icon: IKeyOfIcons;

@@ -93,6 +93,17 @@ export function useReserveAccountPosition({
       if (!enabled || !accountId || !accountAddress) {
         return { scopeKey, reserves: undefined };
       }
+      // A partial market can identify the reserve for sharing, but only a
+      // complete snapshot may supply balances or confirm an empty position.
+      const failedRead = (metadata?: IBorrowReserveItem) => ({
+        scopeKey,
+        reserves:
+          lastReadRef.current?.scopeKey === scopeKey
+            ? lastReadRef.current.reserves
+            : undefined,
+        metadata,
+        failed: true,
+      });
       try {
         const reserves = await read(scopeKey, () =>
           backgroundApiProxy.serviceStaking.getBorrowReserves({
@@ -103,19 +114,22 @@ export function useReserveAccountPosition({
             expectedAccountAddress: accountAddress,
           }),
         );
+        if (!isBorrowReservesPayloadUsable(reserves)) return failedRead();
+        if (
+          reserves.supplied.hasDroppedAssets ||
+          reserves.borrowed.hasDroppedAssets
+        ) {
+          return failedRead(reserves);
+        }
         if (
           currentScopeRef.current === scopeKey &&
           requestSequenceRef.current === sequence
         ) {
           lastReadRef.current = { scopeKey, reserves };
         }
-        return { scopeKey, reserves };
+        return { scopeKey, reserves, failed: false };
       } catch {
-        const kept =
-          lastReadRef.current?.scopeKey === scopeKey
-            ? lastReadRef.current.reserves
-            : undefined;
-        return { scopeKey, reserves: kept };
+        return failedRead();
       }
     },
     [
@@ -136,6 +150,13 @@ export function useReserveAccountPosition({
     (!accountId || (accountAddress && result.reserves)),
   );
   const reserves = isReady ? result?.reserves : undefined;
+  const tokenSource =
+    result?.scopeKey === scopeKey && 'metadata' in result
+      ? (result.metadata ?? reserves)
+      : reserves;
+  const isError = Boolean(
+    enabled && result?.scopeKey === scopeKey && result.failed,
+  );
 
   const position = useMemo(() => {
     const supplied = getBorrowAssetByReserveAddress({
@@ -182,8 +203,11 @@ export function useReserveAccountPosition({
       : undefined;
     return {
       reserveToken:
-        resolveTokenMetadata && isBorrowReservesPayloadUsable(reserves)
-          ? getBorrowReserveTokenByAddress({ reserves, reserveAddress })
+        resolveTokenMetadata && tokenSource
+          ? getBorrowReserveTokenByAddress({
+              reserves: tokenSource,
+              reserveAddress,
+            })
           : undefined,
       hasSupplied,
       hasBorrowed,
@@ -194,12 +218,12 @@ export function useReserveAccountPosition({
       ),
       marketCollateral,
     };
-  }, [reserveAddress, reserves, resolveTokenMetadata]);
+  }, [reserveAddress, reserves, resolveTokenMetadata, tokenSource]);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback(async () => {
     pending.clear();
-    return run({ alwaysSetState: true });
+    await run({ alwaysSetState: true });
   }, [pending, run]);
 
-  return { ...position, isReady, scopeKey, refresh };
+  return { ...position, isReady, isError, scopeKey, refresh };
 }

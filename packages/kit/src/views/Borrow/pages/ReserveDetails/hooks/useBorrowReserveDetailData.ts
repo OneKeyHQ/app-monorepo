@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
@@ -8,6 +8,8 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnAccount } from '@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { isBorrowReservesPayloadUsable } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
@@ -74,6 +76,7 @@ export function useBorrowReserveDetailData({
   const {
     earnAccount,
     refreshAccount,
+    isError: isAccountError,
     isLoading: isAccountLoading,
   } = useEarnAccount({
     networkId,
@@ -106,6 +109,9 @@ export function useBorrowReserveDetailData({
       : readAccount.address;
   }
   const readAccountId = accountAddress ? readAccount?.id : undefined;
+  const accountFailed = Boolean(
+    (normalizedAccountId || indexedAccountId) && isAccountError,
+  );
   // Still being looked up: the read waits, to be made once, with the account
   const isAccountPending = Boolean(
     (normalizedAccountId || indexedAccountId) &&
@@ -126,7 +132,6 @@ export function useBorrowReserveDetailData({
   // the same account that fails
   const { read: readDetail, pending } =
     usePendingReserveRead<IBorrowReserveDetail>();
-  const sequence = useRef(0);
   const lastReadRef = useRef<
     { details: IBorrowReserveDetail; scope: string } | undefined
   >(undefined);
@@ -136,29 +141,26 @@ export function useBorrowReserveDetailData({
     run,
   } = usePromiseResult(
     async () => {
-      sequence.current += 1;
-      const request = sequence.current;
-      if (isAccountPending) return undefined;
+      if (isAccountPending || accountFailed) return undefined;
       try {
-        const read = {
-          details: await readDetail(detailScope, () =>
-            backgroundApiProxy.serviceStaking.getBorrowReserveDetails({
-              networkId,
-              provider,
-              marketAddress,
-              reserveAddress,
-              ...(readAccountId
-                ? {
-                    accountId: readAccountId,
-                    expectedAccountAddress: accountAddress,
-                  }
-                : {}),
-            }),
-          ),
-          scope: detailScope,
-        };
-        if (sequence.current === request) lastReadRef.current = read;
-        return read;
+        const details = await readDetail(detailScope, () =>
+          backgroundApiProxy.serviceStaking.getBorrowReserveDetails({
+            networkId,
+            provider,
+            marketAddress,
+            reserveAddress,
+            ...(readAccountId
+              ? {
+                  accountId: readAccountId,
+                  expectedAccountAddress: accountAddress,
+                }
+              : {}),
+          }),
+        );
+        if (!details?.supply?.apyDetail || !details.borrow?.apyDetail) {
+          throw new OneKeyLocalError('Invalid Borrow reserve detail');
+        }
+        return { details, scope: detailScope };
       } catch {
         // A read that fails answers for its own scope: the page shows its
         // error with a way to read again. Left unanswered, the answer of the
@@ -179,19 +181,26 @@ export function useBorrowReserveDetailData({
       accountAddress,
       isAccountPending,
       readDetail,
+      accountFailed,
       detailScope,
     ],
     { watchLoading: true, revalidateOnFocus: true },
   );
 
-  const isDetailStale =
-    detailResult !== undefined && detailResult.scope !== detailScope;
-  const details = isDetailStale ? undefined : detailResult?.details;
+  const isDetailStale = detailResult?.scope !== detailScope;
+  const details =
+    accountFailed || isDetailStale ? undefined : detailResult?.details;
+  // Cache only the result accepted by usePromiseResult. An older request
+  // can still resolve after the account has changed.
+  useEffect(() => {
+    if (details) lastReadRef.current = { details, scope: detailScope };
+  }, [details, detailScope]);
 
   // On the redesigned page the verified position read already includes
   // the reserve token. Share links without a wallet still need a public read.
   const reserveTokenScopeKey =
     resolveTokenMetadata &&
+    !accountFailed &&
     (resolveTokenMetadata !== 'public-only' ||
       (!isAccountPending && !readAccountId))
       ? JSON.stringify([
@@ -222,7 +231,7 @@ export function useBorrowReserveDetailData({
 
         return {
           scopeKey: reserveTokenScopeKey,
-          token: reserves
+          token: isBorrowReservesPayloadUsable(reserves)
             ? getBorrowReserveTokenByAddress({
                 reserves,
                 reserveAddress,
@@ -248,8 +257,12 @@ export function useBorrowReserveDetailData({
 
   const refreshData = useCallback(async () => {
     pending.clear();
+    if (accountFailed) {
+      await refreshAccount();
+      return;
+    }
     await Promise.all([run(), refreshReserveToken()]);
-  }, [pending, refreshReserveToken, run]);
+  }, [accountFailed, pending, refreshAccount, refreshReserveToken, run]);
 
   const userInfo = useMemo<IBorrowReserveDetail['userInfo'] | undefined>(
     () => details?.userInfo,
@@ -264,9 +277,10 @@ export function useBorrowReserveDetailData({
     reserveToken,
     userInfo,
     isLoading:
-      (normalizedAccountId || indexedAccountId ? isAccountLoading : false) ||
-      isDetailLoading ||
-      isDetailStale,
+      !accountFailed &&
+      ((normalizedAccountId || indexedAccountId ? isAccountLoading : false) ||
+        isDetailLoading ||
+        isDetailStale),
     refreshData,
     refreshAccount,
   };

@@ -286,6 +286,7 @@ const ReserveDetailsPage = () => {
             logoURI={logoURI}
             onShare={isShareMetadataReady ? handleShare : undefined}
             position={positionBlock}
+            onRetryPosition={position.isError ? position.refresh : undefined}
           />
         </Stack>
         {isModalPage ? null : (

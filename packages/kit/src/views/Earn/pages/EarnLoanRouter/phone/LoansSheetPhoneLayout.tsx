@@ -74,17 +74,18 @@ export function LoanPhoneMarketCard({
   } else if (isLoanGain(rate)) {
     rateColor = '$textSuccess';
   }
-  // One card shows no Max LTV figure to turn red: every reason is a line
-  const blockText = block
-    ? getLoanBlockText({
-        block,
-        route,
-        currency,
-        earnCopy,
-        intl,
-        canCreateAddress: Boolean(item.facts?.createAddress),
-      })
-    : undefined;
+  // The borrow input already explains how much supply clears a deficit.
+  const blockText =
+    block && !(block.kind === 'maxLtv' && metrics.supplyThreshold)
+      ? getLoanBlockText({
+          block,
+          route,
+          currency,
+          earnCopy,
+          intl,
+          canCreateAddress: Boolean(item.facts?.createAddress),
+        })
+      : undefined;
   const isPressable = !disabled;
   return (
     <YStack

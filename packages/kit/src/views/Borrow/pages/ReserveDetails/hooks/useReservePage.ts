@@ -234,12 +234,6 @@ export function useReservePage() {
   // a window closing brings the page back into focus, and each read again
   // there; a transaction settling reads them once the history says so
   const { refresh: refreshPosition } = position;
-  const refreshData = useCallback(async () => {
-    await Promise.all([
-      refreshDetails(),
-      readsPositionToken && refreshPosition(),
-    ]);
-  }, [refreshDetails, refreshPosition, readsPositionToken]);
   const refreshAll = useCallback(() => {
     void refreshDetails();
     void refreshPosition();
@@ -501,7 +495,7 @@ export function useReservePage() {
     marketLabel,
     details,
     isLoading: isLoading ?? false,
-    refreshData,
+    refreshData: refreshAll,
     isModalPage,
     isShareMetadataReady,
     shareUrl,
