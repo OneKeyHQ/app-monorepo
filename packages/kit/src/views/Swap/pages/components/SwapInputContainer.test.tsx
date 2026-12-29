@@ -24,7 +24,9 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  type ISwapKeypadSpacing,
   SwapAmountKeypadContext,
+  SwapKeypadFormContext,
   createSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
 import SwapInputContainer from './SwapInputContainer';
@@ -121,8 +123,15 @@ const mockUseXmrBalanceDetails = jest.fn((params: IMockBalanceDetailsParams) =>
 
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const Box = ({ children }: { children?: ReactNode }) =>
-    createElement('div', null, children);
+  const Box = ({
+    children,
+    pt,
+    pb,
+  }: {
+    children?: ReactNode;
+    pt?: string;
+    pb?: string;
+  }) => createElement('div', { 'data-pt': pt, 'data-pb': pb }, children);
   return { XStack: Box, YStack: Box, getFontSize: () => 20 };
 });
 // SwapHistoryTradeAgainContext imports the background API for its stock
@@ -1278,6 +1287,43 @@ function renderWithKeypad(direction: ESwapDirectionType, value = '') {
     </SwapAmountKeypadContext.Provider>,
   );
 }
+
+it('reclaims 18pt from card padding only on the short phone form', () => {
+  const store = createSwapAmountKeypadStore();
+  const cards = (mode: ISwapKeypadSpacing) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapKeypadFormContext.Provider value={mode}>
+        {[ESwapDirectionType.FROM, ESwapDirectionType.TO].map((direction) => (
+          <SwapInputContainer
+            key={direction}
+            direction={direction}
+            amountValue=""
+            balance=""
+            onSelectToken={jest.fn()}
+          />
+        ))}
+      </SwapKeypadFormContext.Provider>
+    </SwapAmountKeypadContext.Provider>
+  );
+  const { container, rerender } = render(cards('normal'));
+  const padding = () =>
+    Array.from(container.children, (node) => [
+      node.getAttribute('data-pt'),
+      node.getAttribute('data-pb'),
+    ]);
+  for (const mode of ['normal', 'compact'] as const) {
+    rerender(cards(mode));
+    expect(padding()).toEqual([
+      ['$2', '$3.5'],
+      ['$2', '$1.5'],
+    ]);
+  }
+  rerender(cards('short'));
+  expect(padding()).toEqual([
+    [null, '$2.5'],
+    ['$2', '$0'],
+  ]);
+});
 
 it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
   const view = renderWithKeypad(ESwapDirectionType.FROM);

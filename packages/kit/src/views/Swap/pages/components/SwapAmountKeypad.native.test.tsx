@@ -537,18 +537,30 @@ test('keeps the form and keys still as savings appear, wrap and disappear', () =
     expect(mockBodyStyle?.().transform?.[0].translateY).toBeCloseTo(0);
     expect(rowHeight()).toBe(original);
   }
-  // A shorter window can still require tighter spacing, even without savings.
-  act(() => mockReportOffset?.({ x: 0, y: 12 }));
-  expect(Number(rowHeight())).toBeLessThan(Number(original));
-  expect(spacing()).toBe('compact');
-  button.bottom -= 16;
-  layout(button.bottom + 44);
-  expect(spacing()).toBe('compact');
-  act(() => store.setState({ windowOffsetY: 65 }));
-  expect(spacing()).toBe('short');
-  button.bottom = 326 - 46;
-  layout(326 + 44 - 46);
-  expect(spacing()).toBe('short');
+  // Report the compressed button again as savings appear and wrap.
+  const spare = 365 - (326 + 28 + 8);
+  const reportOffset = (y: number) =>
+    act(() => mockReportOffset?.({ x: 0, y }));
+  for (const [overflow, mode, saved, gap] of [
+    [4, 'compact', 16, '$3'],
+    [28, 'short', 46, '$1'],
+  ] as const) {
+    reportOffset(spare + overflow);
+    expect(Number(rowHeight())).toBeLessThan(Number(original));
+    button.bottom = 326 - saved;
+    for (const savingsHeight of [0, 28, 48, 0]) {
+      layout(button.bottom + savingsHeight);
+      expect(spacing()).toBe(mode);
+      expect(
+        screen
+          .getByTestId('spacing')
+          .closest('[data-form-gap]')
+          ?.getAttribute('data-form-gap'),
+      ).toBe(gap);
+      expect(store.getState().actionBottom).toBe(100 + 326 + 28);
+      expect(mockBodyStyle?.().transform?.[0].translateY).toBeCloseTo(0);
+    }
+  }
   rerender(page(false));
   expect(spacing()).toBe('normal');
 });
@@ -647,8 +659,8 @@ describe('once the keypad is up', () => {
     expect(screen.getByText('25%')).toBeTruthy();
     expect(store.getState().slotActive).toBe(false);
 
-    // A row that comes with the quote pushes it under the keys
-    act(() => store.setState({ actionBottom: 530 }));
+    // The Stocks incoming-funds row adds 32pt above the action.
+    act(() => store.setState({ actionBottom: 478 + 32 }));
     expect(screen.getByText('Review')).toBeTruthy();
     expect(screen.queryByText('25%')).toBeNull();
     expect(store.getState().slotActive).toBe(true);
