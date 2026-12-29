@@ -1,5 +1,5 @@
 // cspell:ignore rews
-import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/src/consts/perp';
+import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/src/consts/perpReferral';
 import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import { ERequestWalletTypeEnum } from '@onekeyhq/shared/types/account';
 import type {
@@ -260,10 +260,14 @@ export interface IHyperLiquidOrderRequestPayload {
 export class HyperLiquidScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public apiRequestFailure(params: IHyperLiquidApiFailureLogParams) {
+    const { endpoint, action } = params;
+    if (['setReferrer', 'userRole', 'referral'].includes(action)) {
+      return { endpoint, action };
+    }
     // Both requests and responses can identify the wallet in exported logs.
     return {
-      endpoint: params.endpoint,
-      action: params.action,
+      endpoint,
+      action,
       message: redactErrorMessageForLocalLog(params.message),
     };
   }

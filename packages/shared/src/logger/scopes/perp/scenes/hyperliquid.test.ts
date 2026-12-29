@@ -7,6 +7,26 @@ const accountAddress = '0x1111111111111111111111111111111111111111';
 const exchangeAccountAddress = '0x2222222222222222222222222222222222222222';
 
 describe('hyperliquid log payload', () => {
+  test.each(['setReferrer', 'userRole', 'referral'])(
+    'omits response text from %s API failure logs',
+    (action) => {
+      const scene = new HyperLiquidScene();
+      const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+      const endpoint = action === 'setReferrer' ? 'exchange' : 'info';
+      scene.apiRequestFailure({
+        endpoint,
+        action,
+        message: 'Referrer already set',
+        response: { user: accountAddress },
+      });
+      expect(emit).toHaveBeenCalledWith(
+        'apiRequestFailure',
+        [{ endpoint, action }],
+        [expect.objectContaining({ type: 'local', level: 'error' })],
+      );
+    },
+  );
+
   test('emits only referral metadata even if callers pass the old payload', () => {
     const scene = new HyperLiquidScene();
     const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});

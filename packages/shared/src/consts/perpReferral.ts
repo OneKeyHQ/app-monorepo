@@ -1,0 +1,1 @@
+export const HYPERLIQUID_REFERRAL_CODE = '1KREF';
