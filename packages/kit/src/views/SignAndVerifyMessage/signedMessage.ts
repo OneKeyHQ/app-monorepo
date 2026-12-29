@@ -31,6 +31,8 @@ export function parseSignedMessage(text: string) {
     !network ||
     marker < 2 ||
     lines[marker] !== signatureMarker ||
+    /[\r\n]/.test(lines[marker + 1]) ||
+    /[\r\n]/.test(lines[marker + 2]) ||
     lines[marker + 3] !== `-----END ${network} SIGNED MESSAGE-----`
   )
     return undefined;
@@ -81,7 +83,16 @@ export function parseInsertedMessage(
     previous[previous.length - 1 - right] === next[next.length - 1 - right]
   )
     right += 1;
-  return parseSignedMessage(next.slice(left, next.length - right));
+  const fields = parseSignedMessage(next.slice(left, next.length - right));
+  if (fields || left + right !== previous.length || !left) return fields;
+
+  // The common prefix can consume the opening dashes. Accept another
+  // insertion boundary only if removing the block restores the old text.
+  const start = next.lastIndexOf('-----BEGIN ', left - 1);
+  if (start < 0 || !next.endsWith(previous.slice(start))) return undefined;
+  return parseSignedMessage(
+    next.slice(start, start + (next.length - previous.length)),
+  );
 }
 
 export function inferBitcoinFormat(signature: string, taproot: boolean) {

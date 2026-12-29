@@ -57,6 +57,25 @@ describe('Copy all → Verify message', () => {
     expect(parseSignedMessage(text)).toBeUndefined();
     expect(parseInsertedMessage('', text)).toBeUndefined();
   });
+  test.each(['address', 'signature'])(
+    'rejects mixed line endings in the raw %s field',
+    (field) => {
+      const windows = block.replaceAll('\n', '\r\n');
+      for (const value of [
+        `${field}\nextra`,
+        `${field}\rextra`,
+        `\n${field}`,
+        `${field}\r`,
+      ]) {
+        const text = windows.replace(field, value);
+        expect(parseSignedMessage(text)).toBeUndefined();
+        expect(parseInsertedMessage('', text)).toBeUndefined();
+      }
+      expect(
+        parseSignedMessage(block.replace(field, `${field}\rextra`)),
+      ).toBeUndefined();
+    },
+  );
   test.each([
     ['', block],
     ['old', block],
@@ -64,6 +83,10 @@ describe('Copy all → Verify message', () => {
     ['old', `o${block}d`],
     ['old', `${block}old`],
     ['old', `old${block}`],
+    ['-note', `${block}-note`],
+    ['text---note', `text${block}---note`],
+    ['a--b', `a-${block}-b`],
+    ['-----BEGIN ', `${block}-----BEGIN `],
     ['-----BEGIN ', `-----BEGIN ${block}`],
     [
       '-----BEGIN BITCOIN SIGNED MESSAGE-----\n',
@@ -87,6 +110,9 @@ describe('Copy all → Verify message', () => {
   );
   test('ignores deleting a prefix even if the remaining text is a complete block', () => {
     expect(parseInsertedMessage(`Note: ${block}`, block)).toBeUndefined();
+  });
+  test('does not borrow a dash from the old text to complete a partial paste', () => {
+    expect(parseInsertedMessage('-note', `${block}note`)).toBeUndefined();
   });
   test.each([26, 27, 42, 43])(
     'checks the compact signature header %i',
