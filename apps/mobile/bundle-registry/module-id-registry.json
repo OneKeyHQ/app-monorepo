@@ -25600,6 +25600,7 @@
     "packages/kit/src/views/Earn/components/desktopHome/earnDesktopColorEase.ts": 11262,
     "packages/kit/src/views/Earn/components/desktopHome/earnDesktopHome.utils.ts": 22565,
     "packages/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy.ts": 9951,
+    "packages/kit/src/views/Earn/components/desktopHome/earnDesktopHomeSnapshotStore.ts": 5692,
     "packages/kit/src/views/Earn/components/desktopHome/earnDesktopLoans.utils.ts": 13947,
     "packages/kit/src/views/Earn/components/desktopHome/earnDesktopPressable.tsx": 8625,
     "packages/kit/src/views/Earn/components/desktopHome/earnDesktopWarm.ts": 10563,
