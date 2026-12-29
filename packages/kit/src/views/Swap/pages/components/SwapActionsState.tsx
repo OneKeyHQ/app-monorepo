@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -45,6 +46,7 @@ import {
   useSwapActions,
   useSwapDeferredQuoteAtom,
   useSwapFromTokenAmountAtom,
+  useSwapIncognitoModeSetting,
   useSwapLimitPriceUseRateAtom,
   useSwapManualSelectQuoteProvidersAtom,
   useSwapProviderSupportReceiveAddressAtom,
@@ -55,14 +57,11 @@ import {
   useSwapQuoteEventTotalCountAtom,
   useSwapQuoteIntervalCountAtom,
   useSwapQuoteListAtom,
-  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectedFromTokenMultiplierStatusAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapShouldRefreshQuoteAtom,
-  useSwapToAnotherAccountAddressAtom,
-  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
@@ -74,10 +73,7 @@ import {
   isSwapQuoteRequestForCurrentInput,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { shouldRedirectOnboardingToTravelMode } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
-import {
-  useSettingsAtom,
-  useSettingsPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -124,7 +120,6 @@ import {
   useSwapStockTopUpSourcePrewarm,
 } from '../../hooks/useSwapStockTopUp';
 import { SwapTestIDs } from '../../testIDs';
-import { buildSwapIncognitoSettingsUpdate } from '../../utils/incognitoSettings';
 import {
   SWAP_ACTION_CONTENT_EXIT_MS,
   SWAP_ACTION_CONTENT_EXIT_PX,
@@ -140,6 +135,8 @@ import { getSwapQuoteSavings } from '../../utils/swapQuoteSavings';
 
 import { SwapActionContentMotion } from './SwapActionContentMotion';
 import {
+  SWAP_KEYPAD_SPACING,
+  SwapKeypadFormContext,
   useSwapAmountKeypadSelector,
   useSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
@@ -487,7 +484,6 @@ const SwapActionsState = ({
   const [quoteEventTotalCount, setSwapQuoteEventTotalCount] =
     useSwapQuoteEventTotalCountAtom();
   const [, setSwapQuoteList] = useSwapQuoteListAtom();
-  const [swapToAnotherAccountAddress] = useSwapToAnotherAccountAddressAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
   const [fromMultiplierStatus] = useSwapSelectedFromTokenMultiplierStatusAtom();
@@ -529,10 +525,13 @@ const SwapActionsState = ({
   const [currentEventProviderKeys] = useSwapQuoteCurrentEventProviderKeysAtom();
   const [swapProviderSupportReceiveAddress] =
     useSwapProviderSupportReceiveAddressAtom();
-  const [{ swapIncognitoMode }, setSettings] = useSettingsAtom();
-  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
-  const [swapToAnotherAccountSwitchOn, , resetRecipient] =
-    useSwapToAnotherAccountSwitch();
+  const {
+    swapIncognitoMode,
+    setSwapIncognitoMode,
+    swapEnableRecipientAddress,
+    swapToAnotherAccountSwitchOn,
+    recipientAddress: swapRecipientAddress,
+  } = useSwapIncognitoModeSetting();
   const isPrivacyModeActive =
     swapIncognitoMode && isSwapOrBridgeQuoteType(swapTypeSwitch);
   const localPrivacyRegion = usePrivacyRegionCheck(
@@ -788,7 +787,7 @@ const SwapActionsState = ({
     accountInfo:
       recipientValidationAddressInfo.accountInfo ??
       recipientValidationAddressInfo.activeAccount,
-    address: swapToAnotherAccountAddress.address,
+    address: swapRecipientAddress,
     swapToAnotherAccountSwitchOn,
   });
   const {
@@ -1068,25 +1067,16 @@ const SwapActionsState = ({
 
   const applyIncognitoModeChange = useCallback(
     (value: boolean) => {
-      setSettings((settings) => {
-        if (settings.swapIncognitoMode === value) return settings;
-        const update = buildSwapIncognitoSettingsUpdate(settings, value);
-        return {
-          ...update,
-          swapToAnotherAccountSwitchOn: settings.swapToAnotherAccountSwitchOn,
-        };
-      });
+      setSwapIncognitoMode(value);
       cleanQuoteInterval();
       closeQuoteEvent(quoteActionLock.quoteRequestId);
       setSwapManualSelectQuoteProvider(undefined);
       setSwapQuoteEventTotalCount({ count: 0 });
       setSwapQuoteList([]);
 
-      if (!value && !swapEnableRecipientAddress) {
-        // Drop this window's hidden address even if another window owns the switch.
-        resetRecipient();
-        if (swapToAnotherAccountSwitchOn) return;
-      }
+      // When the recipient changes, wait for its address to refresh the quote.
+      if (!value && !swapEnableRecipientAddress && swapToAnotherAccountSwitchOn)
+        return;
 
       void quoteAction(
         swapSlippageRef.current,
@@ -1106,8 +1096,7 @@ const SwapActionsState = ({
       currentQuoteRes?.kind,
       quoteAction,
       quoteActionLock.quoteRequestId,
-      setSettings,
-      resetRecipient,
+      setSwapIncognitoMode,
       setSwapManualSelectQuoteProvider,
       setSwapQuoteEventTotalCount,
       setSwapQuoteList,
@@ -1423,32 +1412,40 @@ const SwapActionsState = ({
     actionContentKey,
     !!isActionDisabled,
   );
-  // The pay amount's keypad keeps clear of the button: it learns where the
-  // button ends on screen, and holds a copy of it where it can't (the page's
-  // own is hidden meanwhile)
-  const amountKeypadStore = useSwapAmountKeypadStore();
+  // The phone form measures through the button as a group. Elsewhere
+  // the button reports its own position to the keypad.
+  const keypadStore = useSwapAmountKeypadStore();
+  const keypadForm = useContext(SwapKeypadFormContext);
+  const amountKeypadStore = keypadForm ? undefined : keypadStore;
+  const { actionGap } = SWAP_KEYPAD_SPACING[keypadForm ?? 'normal'];
   const keypadSlotActive = useSwapAmountKeypadSelector(
-    amountKeypadStore,
+    keypadStore,
     (state) => state.slotActive,
   );
-  const actionButtonElement = useRef<IElement | null>(null);
+  const localActionButtonRef = useRef<IElement | null>(null);
+  const actionButtonElement =
+    keypadForm && keypadStore
+      ? keypadStore.formButtonRef
+      : localActionButtonRef;
   const setActionButtonElement = useCallback(
     (node: IElement | null) => {
       actionButtonRef(node as HTMLElement | null);
       actionButtonElement.current = node;
     },
-    [actionButtonRef],
+    [actionButtonElement, actionButtonRef],
   );
   const measureActionForKeypad = useCallback(() => {
     if (!amountKeypadStore) return;
     actionButtonElement.current?.measureInWindow((_x, y, _width, height) => {
       amountKeypadStore.setState({ actionBottom: Math.round(y + height) });
     });
-  }, [amountKeypadStore]);
-  useEffect(
-    () => amountKeypadStore?.registerActionMeasurer(measureActionForKeypad),
-    [amountKeypadStore, measureActionForKeypad],
-  );
+  }, [actionButtonElement, amountKeypadStore]);
+  useEffect(() => {
+    if (!amountKeypadStore) return undefined;
+    // Unfolding can hand measurement back without changing the button layout.
+    measureActionForKeypad();
+    return amountKeypadStore.registerActionMeasurer(measureActionForKeypad);
+  }, [amountKeypadStore, measureActionForKeypad]);
 
   const actionButtonChildren = useMemo(
     () =>
@@ -1510,13 +1507,13 @@ const SwapActionsState = ({
   // The copy speaks once an amount is typed, or when the button acts
   // rather than asks for one (Deposit to Trade)
   useEffect(() => {
-    if (!amountKeypadStore) return undefined;
-    amountKeypadStore.setState({
+    if (!keypadStore) return undefined;
+    keypadStore.setState({
       slotAction: (
         <Button
           testID={SwapTestIDs.keypadSlotAction}
           onPress={() => {
-            amountKeypadStore.lower();
+            keypadStore.lower();
             void onActionHandlerBefore();
           }}
           size="large"
@@ -1531,11 +1528,10 @@ const SwapActionsState = ({
       ),
       slotWanted: !isActionDisabled || Number(fromTokenAmount.value) > 0,
     });
-    return () =>
-      amountKeypadStore.setState({ slotAction: null, slotWanted: false });
+    return () => keypadStore.setState({ slotAction: null, slotWanted: false });
   }, [
     actionButtonChildren,
-    amountKeypadStore,
+    keypadStore,
     fromTokenAmount.value,
     isActionDisabled,
     onActionHandlerBefore,
@@ -1626,7 +1622,7 @@ const SwapActionsState = ({
 
     return (
       <Stack
-        gap="$4"
+        gap={actionGap}
         onLayout={amountKeypadStore ? measureActionForKeypad : undefined}
         {...(showRecipientInMetaRow
           ? {
@@ -1635,13 +1631,26 @@ const SwapActionsState = ({
             }
           : {})}
       >
-        {metaRow}
-        {incognitoRecipientInputComponent}
+        {/* Only one gap may change with the keypad spacing. A second
+            shrinking gap would invalidate the form's height compensation. */}
+        {keypadStore && metaRow ? (
+          <Stack gap="$4">
+            {metaRow}
+            {incognitoRecipientInputComponent}
+          </Stack>
+        ) : (
+          <>
+            {metaRow}
+            {incognitoRecipientInputComponent}
+          </>
+        )}
         {actionRowComponent}
       </Stack>
     );
   }, [
     actionRowComponent,
+    actionGap,
+    keypadStore,
     incognitoRecipientInputComponent,
     incognitoComponent,
     showRecipientInMetaRow,
@@ -1746,23 +1755,38 @@ const SwapActionsState = ({
     [actionComponent, isPercentageStageDisabled, onSelectPercentageStage],
   );
 
-  return (
+  const privacyRegionNotice =
+    privacyRegionStatus === 'restricted' ? (
+      <PrivacyRegionNotice
+        feature="swap"
+        isChecking={privacyRegion.isChecking}
+        onRedetect={privacyRegion.redetect}
+      />
+    ) : null;
+
+  if (isDesktopModalPage) {
+    return (
+      <>
+        {privacyRegionNotice}
+        {desktopModalRecipientSection}
+        {desktopFooterComponent}
+      </>
+    );
+  }
+
+  // Keep one form-level variable gap when the restricted-region notice appears.
+  return keypadStore ? (
+    <Stack
+      gap="$5"
+      onLayout={amountKeypadStore ? measureActionForKeypad : undefined}
+    >
+      {privacyRegionNotice}
+      {actionComponentCoverFooter}
+    </Stack>
+  ) : (
     <>
-      {privacyRegionStatus === 'restricted' ? (
-        <PrivacyRegionNotice
-          feature="swap"
-          isChecking={privacyRegion.isChecking}
-          onRedetect={privacyRegion.redetect}
-        />
-      ) : null}
-      {isDesktopModalPage ? (
-        <>
-          {desktopModalRecipientSection}
-          {desktopFooterComponent}
-        </>
-      ) : (
-        actionComponentCoverFooter
-      )}
+      {privacyRegionNotice}
+      {actionComponentCoverFooter}
     </>
   );
 };
