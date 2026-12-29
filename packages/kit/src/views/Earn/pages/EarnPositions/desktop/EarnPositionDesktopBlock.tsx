@@ -222,6 +222,7 @@ function SectionStrip({
   return (
     <XStack
       {...columns.inset}
+      {...columns.header}
       py="$2"
       mt={isFirst ? '$0' : '$2'}
       ai="center"

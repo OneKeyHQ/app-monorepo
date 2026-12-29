@@ -331,6 +331,7 @@ function WideHolding({
       <XStack
         h="$8"
         {...COLUMN.inset}
+        {...COLUMN.header}
         gap={PROTOCOL_TABLE_COLUMN_GAP}
         ai="center"
       >

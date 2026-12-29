@@ -16,9 +16,14 @@ export const PROTOCOL_TABLE_COLUMN_GAP = '$5' as const;
 // A fixed first column, so every table on a page starts its amounts at the
 // same x, with buttons or without
 const POSITION_COLUMN_WIDTH = 240;
-// The detail pages' figures: three columns, each $3 past the page's edges.
-// Less the gap, the first of them is the table's first column
-const COLUMN_UNDER_FIGURES = 'calc((100% + 24px) / 3 - 20px)' as const;
+const DETAIL_TABLE = {
+  inset: { px: '$2' },
+  header: { bg: '$bgSubdued', borderRadius: '$1' },
+} as const;
+// The second figure starts at (table width + 24px) / 3. The 8px left
+// inset covers 24px / 3, so restore both insets to the content width
+// before taking a third and subtracting the column gap.
+const COLUMN_UNDER_FIGURES = 'calc((100% + 16px) / 3 - 20px)' as const;
 // The amounts can be long and stacked; the value is a single number
 const BALANCE_FLEX = 1.5;
 const USD_FLEX = 1;
@@ -46,8 +51,9 @@ type IColumnProps = {
 };
 
 export type IPositionTableColumns = {
-  /** the room the strip and the rows keep at the right */
-  inset: { pr: number };
+  /** Shared by the header and its rows. Only detail tables have a shaded header. */
+  inset: { pr: number } | typeof DETAIL_TABLE.inset;
+  header?: typeof DETAIL_TABLE.header;
   /** the token and its name, and what is said of the row */
   first: IColumnProps;
   second: IColumnProps;
@@ -70,7 +76,7 @@ export function positionTableColumns({
   isUnderFigures?: boolean;
 }): IPositionTableColumns {
   return {
-    inset: { pr: endInset },
+    ...(isUnderFigures ? DETAIL_TABLE : { inset: { pr: endInset } }),
     first: {
       width: isUnderFigures ? COLUMN_UNDER_FIGURES : POSITION_COLUMN_WIDTH,
       flexShrink: 0,

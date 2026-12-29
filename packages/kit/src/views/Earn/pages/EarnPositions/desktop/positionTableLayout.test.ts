@@ -25,21 +25,19 @@ describe('the holding tables columns', () => {
     expect(withButtons.first.width).toBe(240);
   });
 
-  it("starts a detail page's amounts under the second of its figures", () => {
-    const { first, second, value, inset } = positionTableColumns({
-      hasActions: true,
-      isUnderFigures: true,
-    });
-    // The figures: three columns over the page's width and $3 past each edge.
-    // The gap after the first column makes up the rest
-    expect(first.width).toBe('calc((100% + 24px) / 3 - 20px)');
-    const inMyPortfolio = positionTableColumns({ hasActions: true });
-    expect({ second, value, inset }).toEqual({
-      second: inMyPortfolio.second,
-      value: inMyPortfolio.value,
-      inset: inMyPortfolio.inset,
-    });
-  });
+  it.each([true, false])(
+    'insets detail rows without moving amounts off the second figure (actions: %s)',
+    (hasActions) => {
+      const detail = positionTableColumns({ hasActions, isUnderFigures: true });
+      const portfolio = positionTableColumns({ hasActions });
+      expect(detail.inset).toEqual({ px: '$2' });
+      expect(detail.header).toEqual({ bg: '$bgSubdued', borderRadius: '$1' });
+      expect(detail.first.width).toBe('calc((100% + 16px) / 3 - 20px)');
+      expect(detail.second).toEqual(portfolio.second);
+      expect(detail.value).toEqual(portfolio.value);
+      expect(portfolio.header).toBeUndefined();
+    },
+  );
 
   it('starts on the edge of the titles above it, and keeps the chevron room of a total', () => {
     expect(positionTableColumns({ hasActions: true }).inset).toEqual({ pr: 0 });
