@@ -31,6 +31,7 @@ function useTestSwapStepsAtom() {
   return useContext(ReviewStateContext);
 }
 const mockSetAtom = jest.fn();
+let mockThemeName = 'light';
 const mockAtoms = {
   useSwapStepsAtom: useTestSwapStepsAtom,
   useSwapStepNetFeeLevelAtom: () => [
@@ -89,7 +90,9 @@ jest.mock('@onekeyhq/shared/src/locale', () => ({
   },
 }));
 jest.mock('./SwapReviewBackground', () => ({
-  SwapReviewVeil: () => <div data-testid="review-veil" />,
+  SwapReviewVeil: ({ isDark }: { isDark: boolean }) => (
+    <div data-testid="review-veil" data-dark={isDark} />
+  ),
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -222,14 +225,19 @@ jest.mock('@onekeyhq/components', () => {
       }) => <h1>{children ?? title}</h1>,
       Title: Container,
     },
-    DialogContainer: ({ renderContent }: { renderContent: ReactNode }) =>
+    DialogContainer: ({
       renderContent,
-    Theme: ({ name, children }: { name: string; children: ReactNode }) => (
-      <div data-testid="review-theme" data-theme={name}>
-        {children}
+      contentContainerProps,
+    }: {
+      renderContent: ReactNode;
+      contentContainerProps?: { bg: string };
+    }) => (
+      <div data-testid="review-sheet" data-bg={contentContainerProps?.bg}>
+        {renderContent}
       </div>
     ),
-    useThemeName: () => 'light',
+    Theme: Container,
+    useThemeName: () => mockThemeName,
     Divider: () => null,
     HeightTransition: Container,
     Icon: ({ name }: { name: string }) => <span data-testid={name} />,
@@ -324,6 +332,7 @@ const platform = require('@onekeyhq/shared/src/platformEnv').default as {
 describe('Swap and Bridge review presentation', () => {
   afterEach(() => {
     platform.isNative = false;
+    mockThemeName = 'light';
     jest.useRealTimers();
   });
 
@@ -335,6 +344,27 @@ describe('Swap and Bridge review presentation', () => {
     expect(getSwapReviewPresentation(false, 'body')).toEqual({
       renderContent: 'body',
     });
+  });
+
+  it('updates the private sheet and veil together without remounting the review', () => {
+    platform.isNative = true;
+    const { dialogContainer } = getSwapReviewPresentation(
+      true,
+      'Order details',
+    );
+    const ref = { current: null };
+    const { rerender } = render(dialogContainer?.({ ref }));
+    const sheet = screen.getByTestId('review-sheet');
+    const veil = screen.getByTestId('review-veil');
+    expect(sheet.dataset.bg).toBe('$bg');
+    expect(veil.dataset.dark).toBe('false');
+
+    mockThemeName = 'dark';
+    rerender(dialogContainer?.({ ref }));
+    expect(screen.getByTestId('review-sheet')).toBe(sheet);
+    expect(screen.getByTestId('review-veil')).toBe(veil);
+    expect(sheet.dataset.bg).toBe('#101010');
+    expect(veil.dataset.dark).toBe('true');
   });
 
   it.each([true, false])(
@@ -363,9 +393,7 @@ describe('Swap and Bridge review presentation', () => {
           !!heading.querySelector('[data-testid="AnonymousHiddenOutline"]'),
         ).toBe(isPrivate);
         expect(screen.queryByTestId('review-veil')).toBe(veil);
-        expect(screen.queryByTestId('review-theme')?.dataset.theme).toBe(
-          isPrivate ? 'dark' : undefined,
-        );
+        expect(veil?.dataset.dark).toBe(isPrivate ? 'false' : undefined);
       };
       expectReviewAppearance();
 

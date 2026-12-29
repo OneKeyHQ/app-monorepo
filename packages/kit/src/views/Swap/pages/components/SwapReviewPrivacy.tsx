@@ -12,7 +12,6 @@ import { useIntl } from 'react-intl';
 import {
   DialogContainer,
   type IDialogInstance,
-  Theme,
   useThemeName,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -24,13 +23,15 @@ const PrivateReviewContext = createContext<
   ((active: boolean) => void) | undefined
 >(undefined);
 
-const surface = {
+const lightSurface = {
   // Let the absolute veil fill the common parent of the header and content.
   position: 'static',
   // Dialog uses bg for the sheet and safe area. Keep the content above the veil clear.
-  bg: '#101010',
+  bg: '$bg',
   style: { backgroundColor: 'transparent' },
 } as const;
+
+const darkSurface = { ...lightSurface, bg: '#101010' } as const;
 
 function PrivateReviewDialog({
   dialogRef,
@@ -40,25 +41,24 @@ function PrivateReviewDialog({
   children: ReactNode;
 }) {
   const [active, setActive] = useState(true);
-  const theme = useThemeName();
+  const isDark = useThemeName() === 'dark';
+  const surface = isDark ? darkSurface : lightSurface;
   const intl = useIntl();
   return (
     <PrivateReviewContext.Provider value={setActive}>
-      <Theme name={active ? 'dark' : theme}>
-        <DialogContainer
-          ref={dialogRef}
-          title={intl.formatMessage({ id: ETranslations.global_review_order })}
-          showFooter={false}
-          contentContainerProps={active ? surface : undefined}
-          renderContent={
-            <>
-              {active ? <SwapReviewVeil /> : null}
-              {children}
-            </>
-          }
-          onClose={async () => undefined}
-        />
-      </Theme>
+      <DialogContainer
+        ref={dialogRef}
+        title={intl.formatMessage({ id: ETranslations.global_review_order })}
+        showFooter={false}
+        contentContainerProps={active ? surface : undefined}
+        renderContent={
+          <>
+            {active ? <SwapReviewVeil isDark={isDark} /> : null}
+            {children}
+          </>
+        }
+        onClose={async () => undefined}
+      />
     </PrivateReviewContext.Provider>
   );
 }
