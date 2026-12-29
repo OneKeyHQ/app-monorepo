@@ -52,9 +52,13 @@ jest.mock('@onekeyhq/components', () => {
     children?: ReactNode;
     testID?: string;
   }) => <div data-testid={testID}>{children}</div>;
-  const Text = ({ children }: { children?: ReactNode }) => (
-    <span>{children}</span>
-  );
+  const Text = ({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) => <span data-testid={testID}>{children}</span>;
   return {
     DashText: ({
       children,
@@ -402,5 +406,26 @@ describe('BulkRevokeResources', () => {
         .getByTestId(ApprovalManagementTestIDs.bulkRevokeSignInBtn)
         .getAttribute('data-loading'),
     ).toBe('true');
+  });
+
+  it('says what a group is short of, with what to top up', () => {
+    renderResources([
+      groupOf({ shortfall: { fillUpAmount: '7.76', symbol: 'TRX' } }),
+    ]);
+    expect(
+      screen.getByTestId(ApprovalManagementTestIDs.bulkRevokeShortfall)
+        .textContent,
+    ).toBe(
+      `${ETranslations.msg__str_is_required_for_network_fees_top_up_str_to_make_tx} ${JSON.stringify(
+        { symbol: 'TRX', amount: '7.76' },
+      )}`,
+    );
+  });
+
+  it('says nothing of a top-up for a group that can pay', () => {
+    renderResources([groupOf()]);
+    expect(
+      screen.queryByTestId(ApprovalManagementTestIDs.bulkRevokeShortfall),
+    ).toBeNull();
   });
 });

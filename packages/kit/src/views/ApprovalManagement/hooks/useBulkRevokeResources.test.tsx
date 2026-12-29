@@ -16,6 +16,7 @@ import { useBulkRevokeResources } from './useBulkRevokeResources';
 
 const mockPreActionsBeforeConfirm = jest.fn<Promise<unknown>, [unknown]>();
 const mockEstimateBatchResourceFee = jest.fn<Promise<unknown>, [unknown]>();
+const mockFetchTokensDetails = jest.fn<Promise<unknown>, [unknown]>();
 const mockLoginOneKeyId = jest.fn<Promise<unknown>, [unknown]>();
 const mockStepFailed = jest.fn<void, [unknown]>();
 let mockIsLoggedIn = false;
@@ -63,6 +64,10 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       // As the TRON vault has it.
       getVaultSettings: async () => ({ estimatedFeePollingInterval: 6 }),
     },
+    serviceToken: {
+      getNativeTokenAddress: async () => '',
+      fetchTokensDetails: (params: unknown) => mockFetchTokensDetails(params),
+    },
   },
 }));
 
@@ -103,6 +108,8 @@ beforeEach(() => {
   mockLoginOneKeyId.mockResolvedValue(undefined);
   mockPreActionsBeforeConfirm.mockResolvedValue(undefined);
   mockEstimateBatchResourceFee.mockResolvedValue(feeOf('10'));
+  // Unless a test says what the account holds, its balance is not read.
+  mockFetchTokensDetails.mockResolvedValue([]);
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -449,6 +456,123 @@ describe('useBulkRevokeResources', () => {
 
       expect(result.current.isLoading).toBe(false);
       expect(mockPreActionsBeforeConfirm).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // Known on opening, so it is said before the start rather than at the
+  // group's turn. The checks at its turn stay the last word.
+  describe('what a group is short of before the start', () => {
+    const holds = (balanceOf: (accountId: string) => string) =>
+      mockFetchTokensDetails.mockImplementation(async (params) => [
+        {
+          balanceParsed: balanceOf((params as { accountId: string }).accountId),
+        },
+      ]);
+    const SHORT_BY_7_76 = { fillUpAmount: '7.76', symbol: 'TRX' };
+
+    it('says what to top up, and holds the start when nothing else can be signed', async () => {
+      holds(() => '2.24');
+      const { result } = renderResources([
+        tx('a-1'),
+        tx('a-2'),
+        // None of its revokes is signed.
+        tx('w-1', 'watching--195--w'),
+      ]);
+      await flush();
+
+      expect(result.current.groups[0].shortfall).toEqual(SHORT_BY_7_76);
+      expect(result.current.startBlockedBy).toEqual(SHORT_BY_7_76);
+      expect(mockFetchTokensDetails).toHaveBeenCalledWith({
+        accountId: 'hd-1--a',
+        networkId: TRON,
+        contractList: [''],
+      });
+    });
+
+    it.each([
+      ['on another network', tx('evm-1', 'hd-1--evm', 'evm--1')],
+      ['of an account that can pay', tx('b-1', 'hd-1--b')],
+    ])('leaves the start open for a revoke %s', async (_, other) => {
+      holds((accountId) => (accountId === 'hd-1--a' ? '2.24' : '20'));
+      const { result } = renderResources([tx('a-1'), other]);
+      await flush();
+
+      expect(result.current.groups[0].shortfall).toEqual(SHORT_BY_7_76);
+      expect(result.current.startBlockedBy).toBeUndefined();
+    });
+
+    it('follows the rental switch', async () => {
+      // The rental takes 3 + 0.3 + 0.35 TRX. Without it the group burns 10.
+      mockEstimateBatchResourceFee.mockResolvedValue(feeWithRental('3'));
+      holds(() => '5');
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+      expect(result.current.groups[0].shortfall).toBeUndefined();
+      expect(result.current.startBlockedBy).toBeUndefined();
+
+      act(() => result.current.setRentalEnabled(GROUP_A, false));
+
+      expect(result.current.groups[0].shortfall).toEqual({
+        fillUpAmount: '5',
+        symbol: 'TRX',
+      });
+      expect(result.current.startBlockedBy).toEqual({
+        fillUpAmount: '5',
+        symbol: 'TRX',
+      });
+    });
+
+    it.each([
+      ['is not there', async () => []],
+      ['cannot be read', () => Promise.reject(new Error('offline'))],
+    ])('says nothing when the balance %s', async (_, read) => {
+      mockFetchTokensDetails.mockImplementation(read);
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+
+      expect(result.current.groups[0].resourceFee).toEqual(feeOf('10'));
+      expect(result.current.groups[0].shortfall).toBeUndefined();
+      expect(result.current.startBlockedBy).toBeUndefined();
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    it('opens the start once a later reading covers the group', async () => {
+      holds(() => '2.24');
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+      expect(result.current.startBlockedBy).toEqual(SHORT_BY_7_76);
+
+      holds(() => '20');
+      await afterSeconds(6);
+
+      expect(result.current.groups[0].shortfall).toBeUndefined();
+      expect(result.current.startBlockedBy).toBeUndefined();
+    });
+
+    it('stops holding the start when a later reading fails', async () => {
+      holds(() => '2.24');
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+
+      mockFetchTokensDetails.mockRejectedValue(new Error('offline'));
+      await afterSeconds(6);
+
+      expect(result.current.groups[0].shortfall).toBeUndefined();
+      expect(result.current.startBlockedBy).toBeUndefined();
+      expect(mockStepFailed).toHaveBeenCalledWith(
+        expect.objectContaining({ step: 'nativeBalanceForDisplay' }),
+      );
+    });
+
+    it('says nothing once the signing has started', async () => {
+      holds(() => '2.24');
+      const { result, rerender } = renderResources([tx('a-1')]);
+      await flush();
+
+      rerender({ isNotStarted: false });
+
+      expect(result.current.groups[0].shortfall).toBeUndefined();
+      expect(result.current.startBlockedBy).toBeUndefined();
     });
   });
 });

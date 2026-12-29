@@ -18,6 +18,7 @@ import { TRON_CLAIM_FAILED_MESSAGE } from '../../SignatureConfirm/components/TxF
 import {
   getRevokeGroupAcceptedRental,
   getRevokeGroupKey,
+  getRevokeGroupShortfall,
   isRevokeGroupSharingResources,
 } from '../utils/bulkRevokeUtils';
 
@@ -40,13 +41,47 @@ type IResourceGroupState = {
   claimedFor?: string;
   // Free energy is there for the account once its owner signs in.
   isClaimableAfterSignIn?: boolean;
+  // What the account holds to pay with, as last read. Unread, it stops
+  // nothing.
+  nativeBalance?: string;
 };
 
 export type IBulkRevokeResourceGroup = Omit<IResourceGroup, 'unsignedTxs'> &
   Pick<IResourceGroupState, 'resourceFee' | 'claimedOriginalFee'> & {
     isLoading: boolean;
     isRentalEnabled: boolean;
+    // What the group is short of, known before the signing starts.
+    shortfall?: ReturnType<typeof getRevokeGroupShortfall>;
   };
+
+// Read with each estimate, so that a top-up shows without leaving the page.
+async function readNativeBalance({
+  accountId,
+  networkId,
+}: {
+  accountId: string;
+  networkId: string;
+}) {
+  try {
+    const nativeTokenAddress =
+      await backgroundApiProxy.serviceToken.getNativeTokenAddress({
+        networkId,
+      });
+    const [native] = await backgroundApiProxy.serviceToken.fetchTokensDetails({
+      accountId,
+      networkId,
+      contractList: [nativeTokenAddress],
+    });
+    return native?.balanceParsed ?? undefined;
+  } catch (error) {
+    defaultLogger.approval.revoke.stepFailed({
+      step: 'nativeBalanceForDisplay',
+      networkId,
+      error,
+    });
+    return undefined;
+  }
+}
 
 // What the revokes of each group take together on a network where they share
 // their account's resources (TRON), as the page shows it before they are
@@ -142,20 +177,23 @@ export function useBulkRevokeResources({
         claimsRef.current.set(key, claiming);
       }
       const claim = await claiming;
-      const resourceFee = await backgroundApiProxy.serviceGas
-        .estimateBatchResourceFee({
-          accountId,
-          networkId,
-          unsignedTxs: groupTxs,
-        })
-        .catch((error: unknown) => {
-          defaultLogger.approval.revoke.stepFailed({
-            step: 'groupEstimateForDisplay',
+      const [resourceFee, nativeBalance] = await Promise.all([
+        backgroundApiProxy.serviceGas
+          .estimateBatchResourceFee({
+            accountId,
             networkId,
-            error,
-          });
-          return undefined;
-        });
+            unsignedTxs: groupTxs,
+          })
+          .catch((error: unknown) => {
+            defaultLogger.approval.revoke.stepFailed({
+              step: 'groupEstimateForDisplay',
+              networkId,
+              error,
+            });
+            return undefined;
+          }),
+        readNativeBalance({ accountId, networkId }),
+      ]);
       if (isLiveRef.current) {
         setStates((prev) => ({
           ...prev,
@@ -168,6 +206,7 @@ export function useBulkRevokeResources({
               : undefined,
             claimedFor: groupTxs.map(({ uuid }) => uuid).join(),
             isClaimableAfterSignIn: Boolean(claim?.tronResourceLoginTxUuid),
+            nativeBalance,
           },
         }));
       }
@@ -308,18 +347,48 @@ export function useBulkRevokeResources({
       (!isLoggedIn &&
         groups.some((group) => states[group.key]?.isClaimableAfterSignIn)));
 
-  return {
-    groups: groups.map(
-      ({ key, accountId, networkId }): IBulkRevokeResourceGroup => ({
+  const shownGroups = groups.map(
+    ({ key, accountId, networkId }): IBulkRevokeResourceGroup => {
+      const { resourceFee, nativeBalance } = states[key] ?? {};
+      const isRentalEnabled = !rentalDisabled[key];
+      return {
         key,
         accountId,
         networkId,
         isLoading: !states[key]?.isLoaded,
-        resourceFee: states[key]?.resourceFee,
+        resourceFee,
         claimedOriginalFee: states[key]?.claimedOriginalFee,
-        isRentalEnabled: !rentalDisabled[key],
-      }),
-    ),
+        isRentalEnabled,
+        // Worked out as at the group's turn, which keeps the last word.
+        shortfall:
+          isNotStarted && resourceFee
+            ? getRevokeGroupShortfall({
+                resourceFee,
+                isRentalEnabled,
+                nativeBalance,
+              })
+            : undefined,
+      };
+    },
+  );
+  // Nothing of the batch could be signed: every revoke is of a group that is
+  // short, or of a watched account. A revoke that may go ahead (another
+  // account, or a network that does not share resources) keeps the start
+  // open, and a short group then fails at its turn.
+  const shortGroups = shownGroups.filter((group) => group.shortfall);
+  const startBlockedBy = unsignedTxs.every(
+    (unsignedTx) =>
+      accountUtils.isWatchingAccount({
+        accountId: unsignedTx.accountId ?? '',
+      }) ||
+      shortGroups.some((group) => group.key === getRevokeGroupKey(unsignedTx)),
+  )
+    ? shortGroups[0]?.shortfall
+    : undefined;
+
+  return {
+    groups: shownGroups,
+    startBlockedBy,
     // The free energy is still on its way, at first or after a sign-in, or
     // the first estimate is: a start now could rent what is about to be
     // delivered.

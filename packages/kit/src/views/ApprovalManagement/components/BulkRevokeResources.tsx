@@ -82,7 +82,8 @@ function ResourceGroup({
   const intl = useIntl();
   const { gtMd } = useMedia();
   const [settings] = useSettingsPersistAtom();
-  const { key, resourceFee, isRentalEnabled, claimedOriginalFee } = group;
+  const { key, resourceFee, isRentalEnabled, claimedOriginalFee, shortfall } =
+    group;
   const toggleRental = useResourceRentalToggle(
     useCallback(
       (isEnabled: boolean) => onRentalEnabledChange(key, isEnabled),
@@ -205,6 +206,22 @@ function ResourceGroup({
           skeleton
         )}
       </ResourceRow>
+      {shortfall ? (
+        // In the words a revoke fails with at its turn, said before the start.
+        <SizableText
+          testID={ApprovalManagementTestIDs.bulkRevokeShortfall}
+          size="$bodyMd"
+          color="$textCritical"
+          py="$1.5"
+        >
+          {intl.formatMessage(
+            {
+              id: ETranslations.msg__str_is_required_for_network_fees_top_up_str_to_make_tx,
+            },
+            { symbol: shortfall.symbol, amount: shortfall.fillUpAmount },
+          )}
+        </SizableText>
+      ) : null}
     </YStack>
   );
 }

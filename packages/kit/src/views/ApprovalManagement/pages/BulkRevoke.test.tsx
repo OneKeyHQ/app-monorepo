@@ -345,18 +345,22 @@ jest.mock('@onekeyhq/components', () => {
   Page.FooterActions = ({
     cancelButton,
     children,
+    confirmButtonProps,
     onConfirm,
     onConfirmText,
   }: {
     cancelButton?: ReactNode;
     children?: ReactNode;
+    confirmButtonProps?: { disabled?: boolean };
     onConfirm?: () => void;
     onConfirmText?: string;
   }) => (
     <div>
       {children}
       {cancelButton}
+      {/* Says whether the page holds it back; a test may press it all the same. */}
       <button
+        aria-disabled={Boolean(confirmButtonProps?.disabled)}
         data-testid="page-footer-confirm"
         onClick={() => onConfirm?.()}
         type="button"
@@ -1282,6 +1286,9 @@ describe('BulkRevoke: a balance that cannot be read', () => {
   ])(
     'signs nothing on TRON when %s, also for a single revoke, and reads it again on a retry',
     async (_, read) => {
+      // On opening, where it only leaves the page with nothing to say, then
+      // at the revoke's turn and at its retry.
+      mockFetchTokensDetails.mockImplementationOnce(read);
       mockFetchTokensDetails.mockImplementationOnce(read);
       mockFetchTokensDetails.mockImplementationOnce(read);
       setFees({ 'tx-1': '4' });
@@ -1301,7 +1308,7 @@ describe('BulkRevoke: a balance that cannot be read', () => {
       // Still not there: the revoke stays failed and can be tried again.
       fireEvent.click(getCancelRetryButton());
       await waitFor(() =>
-        expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2),
+        expect(mockFetchTokensDetails).toHaveBeenCalledTimes(3),
       );
       await waitFor(() => expect(reasonOf('tx-1')).toBe(tryAgain));
       expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
@@ -1316,7 +1323,10 @@ describe('BulkRevoke: a balance that cannot be read', () => {
   );
 
   it('stops each revoke of a TRON group until the balance is read', async () => {
-    mockFetchTokensDetails.mockRejectedValueOnce(new Error('timeout'));
+    // On opening, and at the first revoke's turn.
+    mockFetchTokensDetails
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockRejectedValueOnce(new Error('timeout'));
     mockNativeBalances = { [TRON]: '20' };
     signEveryTx();
     mockRouteParams = {
@@ -1713,7 +1723,8 @@ describe('BulkRevoke: the energy of a TRON group', () => {
     expect(rentalsSignedWith()).toEqual([rentalInfo, undefined]);
     // The balance is read again, and each revoke is checked against its own
     // fee: 3 covers the 2 of the second revoke, the 1 left not the third.
-    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2);
+    // (The first of the three reads is the one on opening.)
+    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(3);
     expect(statusOf('tx-2')).toBe(ERevokeTxStatus.Succeeded);
     expect(statusOf('tx-3')).toBe(ERevokeTxStatus.Failed);
     expect(mockFormatMessage).toHaveBeenCalledWith(...topUpMessage('3'));
@@ -1755,6 +1766,8 @@ describe('BulkRevoke: the energy of a TRON group', () => {
     signEveryTx();
     mockRouteParams = { unsignedTxs: tronGroup('tx-1'), contractMap: {} };
     mockFetchTokensDetails
+      // On opening, and at the group's turn.
+      .mockResolvedValueOnce([{ balanceParsed: '6', info: { symbol: 'TRX' } }])
       .mockResolvedValueOnce([{ balanceParsed: '6', info: { symbol: 'TRX' } }])
       // What the account is left with once the rental is paid.
       .mockResolvedValueOnce([{ balanceParsed: '3', info: { symbol: 'TRX' } }]);
@@ -1763,7 +1776,7 @@ describe('BulkRevoke: the energy of a TRON group', () => {
 
     // Checked again as a revoke that burns for itself, against the balance
     // as it is now: 3 does not cover its 4.
-    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2);
+    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(3);
     expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
     expect(statusOf('tx-1')).toBe(ERevokeTxStatus.Failed);
     expect(mockFormatMessage).toHaveBeenCalledWith(...topUpMessage('1'));
@@ -2290,5 +2303,71 @@ describe('BulkRevoke: the energy of a TRON group', () => {
     expect(rentalsSignedWith()).toEqual([undefined]);
     expect(statusOf('evm-1')).toBe(ERevokeTxStatus.Succeeded);
     expect(statusOf('tron-1')).toBe(ERevokeTxStatus.Skipped);
+  });
+
+  // What a group burns is known on opening, so a balance that cannot pay for
+  // it is said before the start. The checks at its turn are as they were.
+  describe('a balance that is short before the start', () => {
+    const isStartHeld = () =>
+      getConfirmButton().getAttribute('aria-disabled') === 'true';
+    const SHORT_BY_7_76 = { fillUpAmount: '7.76', symbol: 'TRX' };
+    beforeEach(() => {
+      mockEstimateBatchResourceFee.mockResolvedValue(resourceFeeOf());
+      mockNativeBalances = { [TRON]: '2.24', [ETH]: '1' };
+    });
+
+    it('holds the start, and says so on it, when no revoke of the batch can be paid for', async () => {
+      mockRouteParams = {
+        unsignedTxs: tronGroup('tx-1', 'tx-2'),
+        contractMap: {},
+      };
+
+      await renderPage();
+      await waitFor(() => expect(isStartHeld()).toBe(true));
+
+      expect(shownGroup()?.shortfall).toEqual(SHORT_BY_7_76);
+      expect(getConfirmButton().textContent).toBe(
+        ETranslations.send_error_insufficient_balance,
+      );
+      expect(mockFormatMessage).toHaveBeenCalledWith(
+        { id: ETranslations.send_error_insufficient_balance },
+        { token: 'TRX' },
+      );
+      expect(mockStartUsage).not.toHaveBeenCalled();
+    });
+
+    it('leaves the start open when another revoke of the batch may go ahead', async () => {
+      mockRouteParams = {
+        unsignedTxs: [createTx('evm-1'), ...tronGroup('tx-1', 'tx-2')],
+        contractMap: {},
+      };
+
+      await renderPage();
+      await waitFor(() =>
+        expect(shownGroup()?.shortfall).toEqual(SHORT_BY_7_76),
+      );
+
+      expect(isStartHeld()).toBe(false);
+      expect(getConfirmButton().textContent).toBe(
+        ETranslations.global_bulk_revoke,
+      );
+    });
+
+    it('leaves the start open for a group that can pay', async () => {
+      mockNativeBalances = { [TRON]: '20' };
+      mockRouteParams = {
+        unsignedTxs: tronGroup('tx-1', 'tx-2'),
+        contractMap: {},
+      };
+
+      await renderPage();
+      await waitFor(() => expect(shownGroup()?.resourceFee).toBeDefined());
+
+      expect(shownGroup()?.shortfall).toBeUndefined();
+      expect(isStartHeld()).toBe(false);
+      expect(getConfirmButton().textContent).toBe(
+        ETranslations.global_bulk_revoke,
+      );
+    });
   });
 });

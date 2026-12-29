@@ -882,7 +882,7 @@ function BulkRevoke() {
   }, [currentProcessIndex, unsignedTxs, progressState]);
 
   // Nothing runs, and no free use is reserved, until the user presses start.
-  const { isLoading: isResourcesLoading } = resources;
+  const { isLoading: isResourcesLoading, startBlockedBy } = resources;
   const handleStart = useCallback(async () => {
     // The free energy of a group may still be on its way: a start now could
     // rent what is about to be delivered.
@@ -1068,13 +1068,24 @@ function BulkRevoke() {
               }
             : {})}
           onConfirm={handleOnConfirm}
-          onConfirmText={getConfirmText({
-            intl,
-            progressState,
-          })}
+          onConfirmText={
+            // No revoke of the batch can be paid for: said on the button, in
+            // the confirm page's words, and nothing is started.
+            startBlockedBy
+              ? intl.formatMessage(
+                  { id: ETranslations.send_error_insufficient_balance },
+                  { token: startBlockedBy.symbol },
+                )
+              : getConfirmText({
+                  intl,
+                  progressState,
+                })
+          }
           confirmButtonProps={{
             loading: isStarting,
-            disabled: isStarting || (isNotStarted && isResourcesLoading),
+            disabled:
+              isStarting ||
+              (isNotStarted && (isResourcesLoading || Boolean(startBlockedBy))),
           }}
           cancelButton={
             progressState === ERevokeProgressState.Finished &&
