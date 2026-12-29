@@ -125,6 +125,7 @@ import { PRIME_FREE_TRIAL_FEATURE_IDS } from '@onekeyhq/shared/types/prime/prime
 import { showApiEndpointDialog } from '../../../components/ApiEndpointDialog';
 import { SettingTestIDs } from '../../../testIDs';
 
+import { AppleAdsToken } from './AppleAdsToken';
 import { AutoJumpSetting } from './AutoJumpSetting';
 import { BundleCommitSearch } from './BundleCommitSearch';
 import { CpuWatchdogDevSettings } from './CpuWatchdogDevSettings';
@@ -1625,6 +1626,9 @@ const BaseDevSettingsSection = () => {
                       </SearchFilterItem>
                       <SearchFilterItem keywords="DeviceToken 设备令牌">
                         <DeviceToken />
+                      </SearchFilterItem>
+                      <SearchFilterItem keywords="Apple Ads Attribution Token">
+                        <AppleAdsToken />
                       </SearchFilterItem>
                       {platformEnv.isDesktop ? (
                         <>

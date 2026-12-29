@@ -36,6 +36,7 @@ import {
   useSwapRecipientAddressSetting,
   useSwapTwapRateInvertedAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { ITwapFormState } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapTwap';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -46,17 +47,20 @@ import {
   EOnboardingV2Routes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
   isTwapPartTooSmallMessage,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   SWAP_TWAP_MAX_PARTS,
   SWAP_TWAP_MAX_PROTECTION_PERCENT,
   SWAP_TWAP_MIN_PARTS,
   SWAP_TWAP_MIN_PROTECTION_PERCENT,
+  SWAP_TWAP_PROVIDER,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
@@ -74,6 +78,11 @@ import {
   SwapRecipientRow,
   useSwapRecipientLabels,
 } from '../../pages/components/SwapRecipientRow';
+import { SwapSavingsReveal } from '../../pages/components/SwapSavingsReveal';
+import {
+  getQuoteFeeDisplay,
+  isPositiveDecimal,
+} from '../../utils/swapQuoteSavings';
 import { type ITwapVisit, logTwapInteraction } from '../utils/twapAnalytics';
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
@@ -597,6 +606,7 @@ export const TwapActionSection = memo(function TwapActionSection({
   fromAmount,
   quote,
   quoteExpired,
+  quoteFeeStatus,
   quoteLoading,
   quoteError,
   formError,
@@ -608,6 +618,7 @@ export const TwapActionSection = memo(function TwapActionSection({
   fromAmount: string;
   quote?: ISwapTwapQuoteResult;
   quoteExpired?: boolean;
+  quoteFeeStatus?: 'ready' | 'refreshing';
   quoteLoading: boolean;
   quoteError?: string;
   formError: ESwapTwapFormError;
@@ -815,6 +826,66 @@ export const TwapActionSection = memo(function TwapActionSection({
   const isMinSellSizeError =
     Boolean(minimum) || isTwapPartTooSmallMessage(rawServerError);
 
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const savingsText = useMemo(() => {
+    if (
+      !fromToken ||
+      !toToken ||
+      fromToken.networkId !== toToken.networkId ||
+      !isPositiveDecimal(fromAmount) ||
+      !quote ||
+      quote.provider !== SWAP_TWAP_PROVIDER ||
+      !quote.quoteResultCtx?.cowTwap ||
+      quote.errorMessage ||
+      quoteError ||
+      quoteExpired ||
+      quoteFeeStatus !== 'ready' ||
+      formError === ESwapTwapFormError.PROTECTION_INVALID ||
+      formError === ESwapTwapFormError.PARTS_INVALID ||
+      formError === ESwapTwapFormError.INTERVAL_INVALID ||
+      quoteLoading ||
+      isMinSellSizeError ||
+      !isPositiveDecimal(quote.fromAmount) ||
+      !new BigNumber(quote.fromAmount).eq(fromAmount) ||
+      !isPositiveDecimal(quote.toAmount) ||
+      !equalTokenNoCaseSensitive({
+        token1: quote.shouldWrappedToken ?? fromToken,
+        token2: quote.fromTokenInfo,
+      }) ||
+      !equalTokenNoCaseSensitive({ token1: toToken, token2: quote.toTokenInfo })
+    ) {
+      return undefined;
+    }
+
+    const display = getQuoteFeeDisplay(quote.raw);
+    const savings = display?.savings;
+    if (!savings) {
+      // TwapCow can explicitly quote a zero rate without any savings.
+      // Show just that rate, never a fabricated fiat estimate.
+      return display?.zeroOneKeyFee
+        ? `${intl.formatMessage({ id: ETranslations.provider_ios_popover_onekey_fee })} 0%`
+        : undefined;
+    }
+    const fee = numberFormat(savings.costSavings, {
+      formatter: 'value',
+      formatterOptions: { currency: currencyInfo.symbol },
+    });
+    return intl.formatMessage({ id: savings.messageId }, { fee });
+  }, [
+    currencyInfo.symbol,
+    formError,
+    fromAmount,
+    fromToken,
+    intl,
+    isMinSellSizeError,
+    quote,
+    quoteError,
+    quoteExpired,
+    quoteFeeStatus,
+    quoteLoading,
+    toToken,
+  ]);
+
   return (
     <YStack gap="$3">
       {showRecipient && onOpenRecipientAddress ? (
@@ -845,17 +916,24 @@ export const TwapActionSection = memo(function TwapActionSection({
         />
       ) : null}
 
-      <Button
-        testID="swap-twap-review-btn"
-        variant="primary"
-        size="large"
-        borderRadius="$full"
-        disabled={ctaConfig.disabled}
-        loading={ctaConfig.loading}
-        onPress={ctaConfig.onPress}
-      >
-        {ctaConfig.label}
-      </Button>
+      <YStack gap="$2">
+        <Button
+          testID="swap-twap-review-btn"
+          variant="primary"
+          size="large"
+          borderRadius="$full"
+          disabled={ctaConfig.disabled}
+          loading={ctaConfig.loading}
+          onPress={ctaConfig.onPress}
+        >
+          {ctaConfig.label}
+        </Button>
+        <SwapSavingsReveal
+          text={savingsText}
+          refreshing={quoteFeeStatus === 'refreshing'}
+          desktopModal={false}
+        />
+      </YStack>
     </YStack>
   );
 });
