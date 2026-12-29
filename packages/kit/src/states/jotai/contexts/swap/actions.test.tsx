@@ -13601,6 +13601,98 @@ describe('Recent trades attribution', () => {
 });
 
 describe('TWAP tab transitions', () => {
+  function renderTabActions(
+    setup: Parameters<typeof createWrapperWithStore>[0],
+  ) {
+    const { store, Wrapper } = createWrapperWithStore(setup);
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    return { store, actions: result.current };
+  }
+
+  it.each([
+    ['unsupported', usdcToken, usdtToken],
+    ['cross-network', uniToken, usdtToken],
+  ] as const)(
+    'uses Limit defaults for a recalled %s pair',
+    async (_, fromToken, toToken) => {
+      const { store, actions } = renderTabActions((s) => {
+        s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
+      });
+      await act(async () => {
+        await actions.swapTypeSwitchAction(
+          ESwapTabSwitchType.LIMIT,
+          ethToken.networkId,
+          {
+            recalledLimitPair: { fromToken, toToken },
+          },
+        );
+      });
+      expect(store.get(swapSelectFromTokenAtom())?.symbol).toBe('WETH');
+      expect(store.get(swapSelectToTokenAtom())).toMatchObject({
+        networkId: ethToken.networkId,
+        symbol: 'USDC',
+      });
+    },
+  );
+
+  it('keeps an existing Limit amount draft ahead of a recalled pair', async () => {
+    const { SWAP, STOCK, LIMIT } = ESwapTabSwitchType;
+    const { store, actions } = renderTabActions((s) => {
+      s.set(swapTypeSwitchAtom(), SWAP);
+      s.set(swapSelectToTokenAtom(), uniToken);
+    });
+    await act(async () => {
+      await actions.swapTypeSwitchAction(LIMIT, ethToken.networkId);
+      store.set(swapFromTokenAmountAtom(), { value: '2', isInput: true });
+      await actions.swapTypeSwitchAction(STOCK, ethToken.networkId);
+      await actions.swapTypeSwitchAction(LIMIT, ethToken.networkId, {
+        recalledLimitPair: {
+          fromToken: uniToken,
+          toToken: { ...usdtToken, networkId: ethToken.networkId },
+        },
+      });
+    });
+    expect(store.get(swapSelectFromTokenAtom())?.symbol).toBe('WETH');
+    expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('2');
+  });
+
+  it.each([ESwapTabSwitchType.STOCK, ESwapTabSwitchType.TWAP])(
+    'recalls the selected Limit pair after %s even without an amount draft',
+    async (via) => {
+      const { SWAP, LIMIT } = ESwapTabSwitchType;
+      const { store, actions } = renderTabActions((s) => {
+        s.set(swapTypeSwitchAtom(), SWAP);
+        s.set(swapSelectToTokenAtom(), uniToken);
+      });
+      const { swapTypeSwitchAction } = actions;
+      await act(async () => {
+        await swapTypeSwitchAction(LIMIT, ethToken.networkId);
+        const fromToken = store.get(swapSelectFromTokenAtom());
+        expect(fromToken?.symbol).toBe('WETH');
+        expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+        if (!fromToken) throw new OneKeyLocalError('Missing Limit input');
+        await swapTypeSwitchAction(via, ethToken.networkId);
+        expect(store.get(swapInputAmountDraftsAtom())[LIMIT]).toBeUndefined();
+        if (via === ESwapTabSwitchType.TWAP) {
+          store.set(swapSelectToTokenAtom(), {
+            ...usdcToken,
+            networkId: ethToken.networkId,
+          });
+        }
+        await swapTypeSwitchAction(LIMIT, ethToken.networkId, {
+          recalledLimitPair: { fromToken, toToken: uniToken },
+        });
+      });
+      expect(store.get(swapSelectFromTokenAtom())?.symbol).toBe('WETH');
+      expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(store.get(swapToTokenAmountAtom()).value).toBe('');
+    },
+  );
+
   it.each([
     [ESwapTabSwitchType.TWAP, ESwapTabSwitchType.SWAP],
     [ESwapTabSwitchType.TWAP, ESwapTabSwitchType.STOCK],

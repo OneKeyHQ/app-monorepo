@@ -172,7 +172,6 @@ import { ESwapDirection } from '../../../Market/MarketDetailV2/components/SwapPa
 import { resolveMarketStockId } from '../../../Market/MarketDetailV2/utils/resolveIsStockToken';
 import TransactionLossNetworkFeeExceedDialog from '../../components/TransactionLossNetworkFeeExceedDialog';
 import { registerMarketSwapApprovalFlow } from '../../hooks/swapNavigationUtils';
-import { useLastSwapOrderType } from '../../hooks/useLastSwapOrderType';
 import { useMarketPresetSwapOverridesEffect } from '../../hooks/useMarketPresetSwapOverridesEffect';
 import {
   SwapFormSourceAccountContext,
@@ -203,6 +202,7 @@ import {
 } from '../../hooks/useSwapState';
 import { useSwapStockFunding } from '../../hooks/useSwapStockFunding';
 import { useSwapStockTopUpOnTarget } from '../../hooks/useSwapStockTopUp';
+import { useSwapTabSelection } from '../../hooks/useSwapTabSelection';
 import { useSwapTokenSelectorPreload } from '../../hooks/useSwapTokenSelectorPreload';
 import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
@@ -714,10 +714,12 @@ const SwapMainLoad = ({
   const focusSwapPro = useMemo(() => {
     return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
-  const lastSwapOrderTypeRef = useLastSwapOrderType(
+  const swapTabSelectionRef = useSwapTabSelection(
     storeName === EJotaiContextStoreNames.swap && !focusSwapPro
       ? swapTypeSwitch
       : undefined,
+    fromSelectTokenAtom,
+    toSelectTokenAtom,
   );
   const [marketPresetTokenContext, setMarketPresetTokenContext] = useState<
     IMarketPresetTokenContext | undefined
@@ -2526,7 +2528,7 @@ const SwapMainLoad = ({
           headerContent={
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
-                lastSwapOrderTypeRef={lastSwapOrderTypeRef}
+                swapTabSelectionRef={swapTabSelectionRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2602,7 +2604,7 @@ const SwapMainLoad = ({
             pageType !== EPageType.modal &&
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
-                lastSwapOrderTypeRef={lastSwapOrderTypeRef}
+                swapTabSelectionRef={swapTabSelectionRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2660,7 +2662,7 @@ const SwapMainLoad = ({
             pageType !== EPageType.modal &&
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
-                lastSwapOrderTypeRef={lastSwapOrderTypeRef}
+                swapTabSelectionRef={swapTabSelectionRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2750,7 +2752,7 @@ const SwapMainLoad = ({
     swapRecentTokenPairs,
     swapBridgeSupportNetworksFilterAllNet,
     storeName,
-    lastSwapOrderTypeRef,
+    swapTabSelectionRef,
     isWrapped,
     hideOrderTypeSelect,
     swapInitParams?.swapTabSwitchType,
@@ -2835,7 +2837,7 @@ const SwapMainLoad = ({
     }
     const header = (
       <SwapHeaderContainer
-        lastSwapOrderTypeRef={lastSwapOrderTypeRef}
+        swapTabSelectionRef={swapTabSelectionRef}
         storeName={storeName}
         pageType={pageType}
         defaultSwapType={
