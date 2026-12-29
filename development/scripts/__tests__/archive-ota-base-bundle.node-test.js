@@ -452,7 +452,7 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
     (s) => s.name === 'Pull Official OTA Base Bundle',
   );
   const desktopPullStep = desktopWf.jobs['release-desktop-bundle'].steps.find(
-    (s) => s.name === 'Pull Base Manifest and Generate Diff Bundle',
+    (s) => s.name === 'Pull Official OTA Base Bundle',
   );
   assert.ok(nativePullStep && desktopPullStep);
   for (const [label, step] of [
@@ -476,6 +476,7 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
       `${label} must run pull-pinned from the fetched trusted resolver`,
     );
     assert.match(script, /--trusted-ref x/);
+    assert.ok(script.includes('ONEKEY_OTA_BASE_DIR=$BASE_DIR'));
     assert.doesNotMatch(script, /base_manifest_digest/i);
     const syntax = spawnSync('bash', ['-n'], {
       input: script,
@@ -735,7 +736,7 @@ test('hot-update base pull steps ignore stale checkout_ref resolver and fall bac
       (s) => s.name === 'Pull Official OTA Base Bundle',
     );
     const desktopPullStep = desktopWf.jobs['release-desktop-bundle'].steps.find(
-      (s) => s.name === 'Pull Base Manifest and Generate Diff Bundle',
+      (s) => s.name === 'Pull Official OTA Base Bundle',
     );
     assert.ok(nativePullStep && desktopPullStep);
 

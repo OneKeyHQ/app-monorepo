@@ -611,16 +611,12 @@ jobs:
           set -euo pipefail
 
           BASE_DIR="${ONEKEY_OTA_BASE_DIR:-}"
-          if [ -z "$BASE_DIR" ] || [ ! -s "$BASE_DIR/base-metadata.json" ] || [ ! -d "$BASE_DIR/base-bundle" ]; then
+          if [ -z "$BASE_DIR" ]; then
             echo "No verified OTA base bundle staged in ONEKEY_OTA_BASE_DIR; continuing with full-only archive."
             exit 0
           fi
 
           TARGET_DIST_DIR="apps/mobile/out-dir-bundle/${PLATFORM}/dist"
-          if [ ! -f development/scripts/verify-ota-diff-bundle.js ]; then
-            echo "::warning::This checkout predates OTA diff verification. Continuing with full-only archive."
-            exit 0
-          fi
           DIFF_ZIP_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}-diff-bundle.zip"
           DIFF_ZIP_INFO_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}-diff-bundle.zip.info"
           DIFF_MANIFEST_INFO_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}.diff-manifest.json.info"
@@ -643,12 +639,8 @@ jobs:
           if [ -s "$BASE_DIR/base-asset-index.json" ]; then
             DIFF_GEN_ARGS+=(--base-asset-index-path "$BASE_DIR/base-asset-index.json")
           fi
-          if ! node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"; then
-            echo "::warning::Optional diff bundle generation failed for ${PLATFORM} ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
-            rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
-          else
-            node development/scripts/verify-ota-diff-bundle.js "$PLATFORM" "$BASE_DIR" apps/mobile/out-dir-bundle-zip
-          fi
+          node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"
+          node development/scripts/verify-ota-diff-bundle.js "$PLATFORM" "$BASE_DIR" apps/mobile/out-dir-bundle-zip
 
       - name: upload zips
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

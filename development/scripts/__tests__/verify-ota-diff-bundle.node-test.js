@@ -142,38 +142,72 @@ for (const appType of ['ios', 'android', 'electron']) {
   });
 }
 
+function bundleJobs(type) {
+  return YAML.parse(
+    fs.readFileSync(
+      path.join(
+        __dirname,
+        `../../../.github/workflows/release-${type}-bundle.yml`,
+      ),
+      'utf8',
+    ),
+  ).jobs;
+}
+
+for (const type of ['native', 'desktop']) {
+  test(`${type} requires successful diff generation and verification once a base is staged`, (t) => {
+    const dir = tempDir(t);
+    const steps = bundleJobs(type)[`release-${type}-bundle`].steps;
+    const index = steps.findIndex((step) =>
+      step.run?.includes('generate-ota-diff-bundle.js'),
+    );
+    const step = steps[index];
+    assert.ok(steps[index + 1].uses.startsWith('actions/upload-artifact@'));
+    assert.ok(!step['continue-on-error']);
+    const run = (baseDir = '') =>
+      spawnSync('bash', ['-c', step.run], {
+        cwd: dir,
+        env: {
+          PATH: process.env.PATH,
+          PLATFORM: 'ios',
+          ONEKEY_OTA_BASE_DIR: baseDir,
+          BUILD_APP_VERSION: '6.9.0',
+          BUILD_NUMBER: '100',
+          BUILD_BUNDLE_VERSION: '200',
+        },
+      }).status;
+    assert.equal(run(), 0);
+    const generator = path.join(
+      dir,
+      'development/scripts/generate-ota-diff-bundle.js',
+    );
+    const verifier = path.join(
+      dir,
+      'development/scripts/verify-ota-diff-bundle.js',
+    );
+    write(path.join(dir, 'base-metadata.json'), '{}');
+    fs.mkdirSync(path.join(dir, 'base-bundle'));
+    write(generator, 'process.exit(23)');
+    write(verifier, 'process.exit(0)');
+    assert.equal(run(dir), 23);
+    write(generator, 'process.exit(0)');
+    assert.equal(run(dir), 0);
+    write(verifier, 'process.exit(24)');
+    assert.equal(run(dir), 24);
+    fs.unlinkSync(verifier);
+    assert.notEqual(run(dir), 0);
+  });
+}
+
 test('QA jobs check version and URLs only for paired uploads', (t) => {
   const dir = tempDir(t);
-  const workflows = ['native', 'desktop'].map(
-    (type) =>
-      YAML.parse(
-        fs.readFileSync(
-          path.join(
-            __dirname,
-            `../../../.github/workflows/release-${type}-bundle.yml`,
-          ),
-          'utf8',
-        ),
-      ).jobs,
-  );
+  const workflows = ['native', 'desktop'].map(bundleJobs);
   const checks = workflows.map((jobs) => {
     const steps = jobs['qa-upload'].steps;
     const upload = steps.findIndex((step) => step.id === 'qa_upload');
     assert(upload >= 0);
     const check = steps[upload + 1];
     assert.match(check.env.RESULTS, /steps\.qa_upload\.outputs\.results/);
-    const build = Object.values(jobs).find((job) =>
-      job.steps?.some((step) =>
-        step.run?.includes('generate-ota-diff-bundle.js'),
-      ),
-    );
-    const verify = build.steps.findIndex((step) =>
-      step.run?.includes('verify-ota-diff-bundle.js'),
-    );
-    assert(
-      verify >= 0 &&
-        build.steps[verify + 1].uses.startsWith('actions/upload-artifact@'),
-    );
     return check.run;
   });
   assert.equal(checks[0], checks[1]);

@@ -441,7 +441,7 @@ jobs:
         with:
           version: 1.3.1
 
-      - name: Pull Base Manifest and Generate Diff Bundle
+      - name: Pull Official OTA Base Bundle
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -521,16 +521,24 @@ jobs:
             exit 0
           fi
 
-          if [ ! -f development/scripts/verify-ota-diff-bundle.js ]; then
-            echo "::warning::This checkout predates OTA diff verification. Continuing with full-only archive."
+          echo "ONEKEY_OTA_BASE_DIR=$BASE_DIR" >> "$GITHUB_ENV"
+
+      - name: Generate Diff Bundle
+        run: |
+          set -euo pipefail
+
+          BASE_DIR="${ONEKEY_OTA_BASE_DIR:-}"
+          if [ -z "$BASE_DIR" ]; then
+            echo "No verified OTA base bundle staged in ONEKEY_OTA_BASE_DIR; continuing with full-only archive."
             exit 0
           fi
+
           DIFF_ZIP_PATH="apps/desktop/bundle-zip/electron-diff-bundle.zip"
           DIFF_ZIP_INFO_PATH="apps/desktop/bundle-zip/electron-diff-bundle.json.info"
           DIFF_MANIFEST_INFO_PATH="apps/desktop/bundle-zip/electron.diff-manifest.json.info"
           DIFF_MANIFEST_PATH="apps/desktop/bundle-zip/diff-manifest.json"
 
-          if ! node development/scripts/generate-ota-diff-bundle.js \
+          node development/scripts/generate-ota-diff-bundle.js \
             --app-type electron \
             --app-version "$BUILD_APP_VERSION" \
             --base-app-version "$BUILD_APP_VERSION" \
@@ -542,12 +550,8 @@ jobs:
             --output-zip-path "$DIFF_ZIP_PATH" \
             --output-diff-zip-info-path "$DIFF_ZIP_INFO_PATH" \
             --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH" \
-            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"; then
-            echo "::warning::Optional diff bundle generation failed for desktop ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
-            rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
-          else
-            node development/scripts/verify-ota-diff-bundle.js electron "$BASE_DIR" apps/desktop/bundle-zip
-          fi
+            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"
+          node development/scripts/verify-ota-diff-bundle.js electron "$BASE_DIR" apps/desktop/bundle-zip
 
       - name: upload bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

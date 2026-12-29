@@ -232,12 +232,15 @@ the approved build identity and package digest. Android indexes only
 split-safe, allowlisted media and fonts staged under `base-bundle/.android-res`.
 Unknown or density-dependent resources travel in the diff when needed.
 
-For a generated diff, CI validates the four descriptors, checks the base
+Once CI stages a verified base, the platform must generate and verify a diff
+before uploading any bundle. Generation errors and checkouts missing either
+script fail the build. Full-only uploads remain available without a verified base.
+
+CI validates the four descriptors, checks the base
 metadata digest and reconstructs from the archived files alone. Any file
 or byte mismatch with the full ZIP stops artifact upload. The step summary
 reports byte counts and reuse, patch and change counts. Ratios above 5%
 produce a warning because larger updates can legitimately exceed that size.
-Older checkouts without the verifier continue full-only.
 
 When a diff ZIP is present, the QA upload job checks that the full and diff
 bundles have distinct URLs and the same server-assigned version. This version
