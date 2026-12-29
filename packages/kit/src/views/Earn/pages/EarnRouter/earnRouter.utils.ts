@@ -1172,20 +1172,33 @@ export function getEarnSwapSpender(
   return undefined;
 }
 
-// A quote this path can carry out: one on-chain swap of exactly this pair
-// and amount, settled by its own transaction. Signed orders settle later,
-// wraps aren't swaps
-export function isUsableEarnSwapQuote({
-  quote,
-  fromToken,
-  toToken,
-  amount,
-}: {
+type IEarnQuoteRequest = {
   quote: IFetchQuoteResult;
   fromToken: ISwapTokenBase;
   toToken: ISwapTokenBase;
   amount: string;
-}) {
+};
+
+export function matchesEarnQuoteRequest({
+  quote,
+  fromToken,
+  toToken,
+  amount,
+}: IEarnQuoteRequest) {
+  return (
+    !!quote.fromTokenInfo &&
+    !!quote.toTokenInfo &&
+    isSameSwapToken(quote.fromTokenInfo, fromToken) &&
+    isSameSwapToken(quote.toTokenInfo, toToken) &&
+    new BigNumber(quote.fromAmount ?? '').eq(amount)
+  );
+}
+
+// A quote this path can carry out: one on-chain swap of exactly this pair
+// and amount, settled by its own transaction. Signed orders settle later,
+// wraps aren't swaps
+export function isUsableEarnSwapQuote(request: IEarnQuoteRequest) {
+  const { quote, fromToken } = request;
   // EVM providers may supply the allowance target only when building the swap.
   if (
     networkUtils.isSolanaNetworkByNetworkId(fromToken.networkId) &&
@@ -1203,15 +1216,7 @@ export function isUsableEarnSwapQuote({
   ) {
     return false;
   }
-  if (
-    !quote.fromTokenInfo ||
-    !quote.toTokenInfo ||
-    !isSameSwapToken(quote.fromTokenInfo, fromToken) ||
-    !isSameSwapToken(quote.toTokenInfo, toToken)
-  ) {
-    return false;
-  }
-  return new BigNumber(quote.fromAmount ?? '').eq(amount);
+  return matchesEarnQuoteRequest(request);
 }
 
 /**
@@ -1420,6 +1425,48 @@ export function getEarnSwapDepositPreviewAmount(
   }
   const spendable = received.decimalPlaces(decimals, BigNumber.ROUND_DOWN);
   return spendable.gt(0) ? spendable.toFixed() : '';
+}
+
+export type IEarnVaultQuoteLimits = {
+  precision: number;
+  minimumDeposit?: string;
+  remainingCap?: string;
+};
+
+// Check the guaranteed output against the floor and the full estimate against
+// capacity. Use the same spendable amounts when ranking and before signing.
+export function checkEarnVaultQuote(
+  {
+    minToAmount,
+    toAmount,
+  }: Pick<IFetchQuoteResult, 'minToAmount' | 'toAmount'>,
+  { precision, minimumDeposit, remainingCap }: IEarnVaultQuoteLimits,
+) {
+  // Rounding to deposit precision can hide an inverted guarantee.
+  if (
+    minimumDeposit &&
+    (typeof minToAmount !== 'string' ||
+      typeof toAmount !== 'string' ||
+      new BigNumber(minToAmount).gt(toAmount))
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  const minimum = getEarnSwapDepositPreviewAmount(minToAmount, precision);
+  const amount = getEarnSwapDepositPreviewAmount(toAmount, precision);
+  if (minimum && minimumDeposit && new BigNumber(minimum).lt(minimumDeposit)) {
+    return { error: 'belowMinimum' as const };
+  }
+  if (
+    !minimum ||
+    !amount ||
+    new BigNumber(amount).lt(minimum) ||
+    (remainingCap !== undefined &&
+      (!new BigNumber(remainingCap).isFinite() ||
+        new BigNumber(amount).gt(remainingCap)))
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  return { amount };
 }
 
 /**

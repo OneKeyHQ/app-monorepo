@@ -5,6 +5,7 @@ import BigNumber from 'bignumber.js';
 import { RefreshControl, YStack, useThemeName } from '@onekeyhq/components';
 import type { ITabContainerRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -363,6 +364,8 @@ function BasicEarnHome({
   ]);
 
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  // The phone list can remount the model when it takes over scrolling.
+  const previousDesktopDesign = usePrevious(isEarnDesktopDesign);
   const prefetchEarnAvailableAssets = useCallback(async () => {
     if (isEarnDesktopDesign) return;
     const types = [
@@ -905,6 +908,7 @@ function BasicEarnHome({
         }
       >
         <EarnDesktopHome
+          previousDesktopDesign={previousDesktopDesign}
           portfolioData={portfolioData}
           displayTotalFiatValue={displayTotalFiatValue}
           displayEarnings24h={displayEarnings24h}

@@ -224,12 +224,13 @@ const installPackage: IInstallPackage = async (params) => {
 
 const prepareQuitInstall: NonNullable<
   IAppUpdate['prepareQuitInstall']
-> = async (params, expectedTarget) => {
+> = async (params, expectedTarget, options) => {
   if (!params) {
     await runUpdateOperation('install', () =>
       globalThis.desktopApiProxy.appUpdate.prepareQuitInstall(
         undefined,
         expectedTarget,
+        ...(options ? [options] : []),
       ),
     );
     return;
@@ -308,9 +309,9 @@ export const useDownloadProgressDetails = (scope?: IDownloadProgressScope) => {
 export const useDownloadProgress: IUseDownloadProgress = (scope) =>
   useDownloadProgressDetails(scope).percent;
 
-const clearPackage: IClearPackage = async () => {
+const clearPackage: IClearPackage = async (options) => {
   await runUpdateOperation('cleanup', () =>
-    globalThis.desktopApiProxy.appUpdate.clearUpdateCache(),
+    globalThis.desktopApiProxy.appUpdate.clearUpdateCache(options),
   );
 };
 

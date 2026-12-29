@@ -836,7 +836,12 @@ export function useEarnDesktopAccountMarkets({
                 backgroundApiProxy.serviceStaking.getBorrowHealthFactor(
                   marketParams,
                 );
-              const healthFactor = hasLoan
+              // Two Electron account scopes can await the same reserves while
+              // the selector settles. Only the live one needs a follow-up.
+              // Still verify external addresses below, even for retired reads.
+              const needsHealth =
+                hasLoan && (!platformEnv.isDesktop || isCurrent());
+              const healthFactor = needsHealth
                 ? await (
                     sharedKey
                       ? shareAsyncRead(

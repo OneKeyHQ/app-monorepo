@@ -1697,7 +1697,7 @@ export function useLoanPayWith({
           beforeSend: async (minimum, quoted) => {
             if (
               options?.beforeSend &&
-              !(await options.beforeSend(minimum, quoted))
+              !(await options.beforeSend(minimum || quoted || '0', quoted))
             )
               return false;
             return isSendCurrent() && !(await hasPriorSupply(conflictScopes));

@@ -8,6 +8,8 @@ export {
   isShowAppUpdateUIWhenUpdating,
   getUpdateReminderActionLabelId,
   isToolboxUpdateIndicatorRedundant,
+  renderSettingsVersionItem,
+  renderVersionNotice,
   useAppChangeLog,
   useAppUpdateInfo,
   useDownloadPackage,

@@ -201,8 +201,13 @@ jest.mock('react-native-pager-view', () => {
     ),
   };
 });
+jest.mock(
+  '@onekeyhq/kit/src/components/LightweightChart/hooks/useApyChartColors',
+  () => ({
+    useApyChartColors: () => ({ supply: {}, borrow: {}, lineWidth: 2 }),
+  }),
+);
 jest.mock('../hooks/useBorrowChartData', () => ({
-  useApyChartColors: () => ({ supply: {}, borrow: {}, lineWidth: 2 }),
   useTimePeriodOptions: () => [
     { label: 'Week', value: 'week' },
     { label: 'Month', value: 'month' },

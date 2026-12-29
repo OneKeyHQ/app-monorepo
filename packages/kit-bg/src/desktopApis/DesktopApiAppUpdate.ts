@@ -1,3 +1,4 @@
+// cspell:words HKCU HKLM LOCALAPPDATA
 import { execFileSync, spawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -397,11 +398,15 @@ class DesktopApiAppUpdate {
 
   private metadataGeneration = 0;
 
-  private cacheClearPromise?: Promise<void>;
+  private cacheClear?: { promise: Promise<void>; cancelIncoming: boolean };
 
   private macFeedServer?: http.Server;
 
-  private macStagedIdentity?: string;
+  private macStagedIdentity?: {
+    latestVersion: string;
+    downloadUrl: string;
+    checksumKey: string;
+  };
 
   private macInstallInProgress = false;
 
@@ -733,7 +738,10 @@ class DesktopApiAppUpdate {
       : { status: EAppUpdatePackageAvailabilityStatus.notPrepared };
   }
 
-  async clearUpdateCache(): Promise<void> {
+  async clearUpdateCache(options?: {
+    cancelIncoming?: boolean;
+  }): Promise<void> {
+    const cancelIncoming = !!options?.cancelIncoming;
     if (this.installInProgress || this.macStagedIdentity) {
       throw createUpdateError({
         code: EUpdateErrorCode.installFailed,
@@ -743,14 +751,15 @@ class DesktopApiAppUpdate {
     this.quitInstallParams = undefined;
     this.preparingQuitInstall = undefined;
     this.quitInstallGeneration += 1;
-    if (this.cacheClearPromise) {
+    if (this.cacheClear) {
+      if (cancelIncoming) this.cacheClear.cancelIncoming = true;
       try {
-        return await this.cacheClearPromise;
+        return await this.cacheClear.promise;
       } catch (error) {
         throw wrapAppUpdateOperationError(error, 'cleanup');
       }
     }
-    this.cacheClearPromise = (async () => {
+    const promise = (async () => {
       this.activeController?.abort();
       this.metadataGeneration += 1;
       this.metadataControllers.forEach((controller) => controller.abort());
@@ -787,12 +796,24 @@ class DesktopApiAppUpdate {
         // Ignore if legacy cache path is unavailable.
       }
     })();
+    this.cacheClear = { promise, cancelIncoming };
     try {
-      await this.cacheClearPromise;
+      await promise;
     } catch (error) {
       throw wrapAppUpdateOperationError(error, 'cleanup');
     } finally {
-      this.cacheClearPromise = undefined;
+      this.cacheClear = undefined;
+    }
+  }
+
+  // Routine cleanup may queue a fresh download. Settings withdraws the
+  // current transfer, including already queued calls waiting on that cleanup.
+  private async waitForCacheClear(step: 'download' | 'downloadASC') {
+    const clearing = this.cacheClear;
+    if (!clearing) return;
+    if (!clearing.cancelIncoming) await clearing.promise;
+    if (clearing.cancelIncoming) {
+      throw createUpdateError({ code: EUpdateErrorCode.cancelled, step });
     }
   }
 
@@ -848,7 +869,7 @@ class DesktopApiAppUpdate {
   private async downloadPackageInternal(
     params: IDesktopDownloadPackageParams,
   ): Promise<IUpdateDownloadedEvent | null> {
-    if (this.cacheClearPromise) await this.cacheClearPromise;
+    if (this.cacheClear) await this.waitForCacheClear('download');
     if (this.installInProgress) {
       throw createUpdateError({
         code: EUpdateErrorCode.installFailed,
@@ -934,8 +955,18 @@ class DesktopApiAppUpdate {
   }
 
   private async stageMacUpdate(record: ICacheRecord): Promise<void> {
-    const identity = `${record.version}:${getArtifactChecksumKey(record)}:${record.url}`;
-    if (this.macStagedIdentity === identity) return;
+    const identity = {
+      latestVersion: record.version,
+      downloadUrl: record.url,
+      checksumKey: getArtifactChecksumKey(record),
+    };
+    const staged = this.macStagedIdentity;
+    if (
+      staged?.latestVersion === identity.latestVersion &&
+      staged.downloadUrl === identity.downloadUrl &&
+      staged.checksumKey === identity.checksumKey
+    )
+      return;
     this.macFeedServer?.close();
     const user = 'autoupdater';
     const pass = crypto.randomBytes(48).toString('base64url');
@@ -1052,7 +1083,7 @@ class DesktopApiAppUpdate {
   private async downloadASCInternal(
     params: IInstallUpdateParams,
   ): Promise<boolean> {
-    if (this.cacheClearPromise) await this.cacheClearPromise;
+    if (this.cacheClear) await this.waitForCacheClear('downloadASC');
     if (this.installInProgress) {
       throw createUpdateError({
         code: EUpdateErrorCode.installFailed,
@@ -1252,6 +1283,17 @@ class DesktopApiAppUpdate {
     }
   }
 
+  private commitWindowsHandoff(buildNumber: string): void {
+    // The installer already owns the package, even if bookkeeping fails.
+    this.installHandoffStarted = true;
+    this.quitInstallParams = undefined;
+    try {
+      store.setUpdateBuildNumber(buildNumber);
+    } catch {
+      logger.warn('auto-updater', 'Failed to record update build number');
+    }
+  }
+
   private canAutoInstallAppImage(): boolean {
     const current = process.env.APPIMAGE;
     if (!current || !path.isAbsolute(current)) return false;
@@ -1269,7 +1311,7 @@ class DesktopApiAppUpdate {
     record: ICacheRecord,
     buildNumber: string,
     restart = true,
-  ): Promise<boolean> {
+  ): Promise<boolean | 'ManualRequired'> {
     const current = process.env.APPIMAGE;
     if (!this.canAutoInstallAppImage() || !current) {
       await this.manualInstallPackageInternal({
@@ -1277,7 +1319,7 @@ class DesktopApiAppUpdate {
         downloadUrl: record.url,
         latestVersion: record.version,
       });
-      return true;
+      return 'ManualRequired';
     }
     const oldName = path.basename(current);
     const destination =
@@ -1366,12 +1408,14 @@ class DesktopApiAppUpdate {
     }
   }
 
-  async installPackage(params: IInstallUpdateParams): Promise<boolean> {
+  async installPackage(
+    params: IInstallUpdateParams,
+  ): Promise<boolean | 'ManualRequired'> {
     if (this.installInProgress) return false;
     this.installInProgress = true;
     try {
       // Drain cache clearing/downloads before reading the package to install.
-      if (this.cacheClearPromise) await this.cacheClearPromise;
+      if (this.cacheClear) await this.cacheClear.promise;
       await this.activeDownload;
       this.metadataGeneration += 1;
       this.metadataControllers.forEach((controller) => controller.abort());
@@ -1406,7 +1450,7 @@ class DesktopApiAppUpdate {
     }
     this.installInProgress = true;
     try {
-      if (this.cacheClearPromise) await this.cacheClearPromise;
+      if (this.cacheClear) await this.cacheClear.promise;
       await this.activeDownload;
       this.metadataGeneration += 1;
       this.metadataControllers.forEach((controller) => controller.abort());
@@ -1431,14 +1475,9 @@ class DesktopApiAppUpdate {
       IInstallUpdateParams,
       'latestVersion' | 'downloadUrl'
     >,
+    options?: { forCacheClear?: boolean },
   ): Promise<void> {
     if (!params) {
-      if (this.installInProgress) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.installFailed,
-          step: 'install',
-        });
-      }
       const matches = (
         target?: Pick<IInstallUpdateParams, 'latestVersion' | 'downloadUrl'>,
       ) =>
@@ -1446,6 +1485,18 @@ class DesktopApiAppUpdate {
         (!expectedTarget ||
           (target.latestVersion === expectedTarget.latestVersion &&
             target.downloadUrl === expectedTarget.downloadUrl));
+      // Squirrel retains the staged update even if quitAndInstall throws.
+      if (
+        this.installInProgress ||
+        (this.macStagedIdentity &&
+          (options?.forCacheClear ||
+            (expectedTarget && matches(this.macStagedIdentity))))
+      ) {
+        throw createUpdateError({
+          code: EUpdateErrorCode.installFailed,
+          step: 'install',
+        });
+      }
       if (matches(this.quitInstallParams)) this.quitInstallParams = undefined;
       if (matches(this.preparingQuitInstall)) {
         this.preparingQuitInstall = undefined;
@@ -1478,7 +1529,10 @@ class DesktopApiAppUpdate {
       }
       await this.getInstallRecord(params);
       if (isAppImage && !this.canAutoInstallAppImage()) return;
-      if (this.quitInstallGeneration === generation)
+      if (
+        this.quitInstallGeneration === generation &&
+        !this.installHandoffStarted
+      )
         this.quitInstallParams = params;
     } catch (error) {
       throw wrapAppUpdateOperationError(error, 'install');
@@ -1519,11 +1573,14 @@ class DesktopApiAppUpdate {
         if (getWindowsInstallScope() !== 'currentUser') return false;
         fs.accessSync(path.dirname(process.execPath), fs.constants.W_OK);
         await this.launchWindowsInstaller(record, false);
-        store.setUpdateBuildNumber(params.buildNumber);
+        this.commitWindowsHandoff(params.buildNumber);
         return true;
       }
       if (isAppImage && this.canAutoInstallAppImage()) {
-        return await this.installAppImage(record, params.buildNumber, false);
+        return (
+          (await this.installAppImage(record, params.buildNumber, false)) ===
+          true
+        );
       }
       return false;
     } catch (error) {
@@ -1536,7 +1593,7 @@ class DesktopApiAppUpdate {
 
   private async installPackageLocked(
     params: IInstallUpdateParams,
-  ): Promise<boolean> {
+  ): Promise<boolean | 'ManualRequired'> {
     if (isStoreVersion) return false;
     if (
       isWin &&
@@ -1681,15 +1738,14 @@ class DesktopApiAppUpdate {
         }
         throw error;
       }
-      store.setUpdateBuildNumber(params.buildNumber);
-      this.quitInstallParams = undefined;
+      this.commitWindowsHandoff(params.buildNumber);
       app.quit();
-      this.installHandoffStarted = true;
       return true;
     }
     if (isAppImage) {
       if (
-        params.installSource === 'startup' &&
+        (params.installSource === 'startup' ||
+          params.installSource === 'quit') &&
         !this.canAutoInstallAppImage()
       ) {
         return false;
@@ -1701,7 +1757,7 @@ class DesktopApiAppUpdate {
       return false;
     }
     await this.manualInstallPackageInternal(params);
-    return true;
+    return 'ManualRequired';
   }
 
   async manualInstallPackage(params: IInstallUpdateParams): Promise<void> {

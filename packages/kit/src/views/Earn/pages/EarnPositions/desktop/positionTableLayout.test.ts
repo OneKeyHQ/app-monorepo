@@ -25,16 +25,24 @@ describe('the holding tables columns', () => {
     expect(withButtons.first.width).toBe(240);
   });
 
-  it('keeps the chevron room of the total above it, never less than the row inset', () => {
-    expect(positionTableColumns({ hasActions: true }).inset).toEqual({
-      pl: 8,
-      pr: 8,
-    });
+  it.each([true, false])(
+    'insets detail rows without moving amounts off the second figure (actions: %s)',
+    (hasActions) => {
+      const detail = positionTableColumns({ hasActions, isUnderFigures: true });
+      const portfolio = positionTableColumns({ hasActions });
+      expect(detail.inset).toEqual({ px: '$2' });
+      expect(detail.header).toEqual({ bg: '$bgSubdued', borderRadius: '$1' });
+      expect(detail.first.width).toBe('calc((100% + 16px) / 3 - 20px)');
+      expect(detail.second).toEqual(portfolio.second);
+      expect(detail.value).toEqual(portfolio.value);
+      expect(portfolio.header).toBeUndefined();
+    },
+  );
+
+  it('starts on the edge of the titles above it, and keeps the chevron room of a total', () => {
+    expect(positionTableColumns({ hasActions: true }).inset).toEqual({ pr: 0 });
     expect(
       positionTableColumns({ hasActions: true, endInset: 24 }).inset,
-    ).toEqual({ pl: 8, pr: 24 });
-    expect(
-      positionTableColumns({ hasActions: false, endInset: 0 }).inset.pr,
-    ).toBe(8);
+    ).toEqual({ pr: 24 });
   });
 });

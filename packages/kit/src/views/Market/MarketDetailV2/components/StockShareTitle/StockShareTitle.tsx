@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -57,19 +58,133 @@ function needsStatusRow(quote: IStockShareTitleQuote) {
   );
 }
 
-// The mobile title leaves the UTC offset out: every time is the viewer's own.
-function useClosedAtText(
-  quote: IStockShareTitleQuote,
-  options: { hideTimeZone?: boolean } = {},
-) {
+/** Takes the room of figures that are still loading, under a skeleton. */
+function PendingFigures({
+  testID,
+  height,
+  children,
+}: {
+  testID: string;
+  height: number;
+  children: ReactNode;
+}) {
+  return (
+    <Stack testID={testID}>
+      {/* Stand-in figures only measure the room, so nothing reads them out. */}
+      <Stack
+        opacity={0}
+        aria-hidden
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        {children}
+      </Stack>
+      <Stack
+        position="absolute"
+        top={0}
+        right={0}
+        bottom={0}
+        left={0}
+        justifyContent="center"
+      >
+        <Skeleton width="100%" height={height} />
+      </Stack>
+    </Stack>
+  );
+}
+
+/**
+ * `main` is only the quote's last price so far, and the daily closes may still
+ * replace it with the real close.
+ */
+function isMainPriceLoading(quote: IStockShareTitleQuote) {
+  return quote.isMainPending && !quote.isCloseConfirmed;
+}
+
+function isMainChangeLoading(quote: IStockShareTitleQuote) {
+  const { main, isMainPending } = quote;
+  return (
+    isMainPriceLoading(quote) ||
+    (isMainPending &&
+      main.priceChangeValue === undefined &&
+      main.priceChangePercent === undefined)
+  );
+}
+
+/**
+ * The close with a move to measure the room from while its own one loads. One
+ * percent of the price has as many digits as most daily moves.
+ */
+function getMainWithRoom(quote: IStockShareTitleQuote): IStockShareTitlePrice {
+  const { main } = quote;
+  return isMainChangeLoading(quote)
+    ? {
+        price: main.price,
+        priceChangeValue: String(Number(main.price) / 100),
+        priceChangePercent: '1',
+      }
+    : main;
+}
+
+function hasClosedAt({
+  main,
+  isMainPending,
+  isRegular,
+}: IStockShareTitleQuote) {
+  return !isRegular && (main.time !== undefined || isMainPending);
+}
+
+/**
+ * When the regular session closed. Every time is as long as any other, so one
+ * still loading is measured from a fixed one. The mobile title leaves the UTC
+ * offset out: every time is the viewer's own.
+ */
+function StockClosedAt({
+  quote,
+  isMobile,
+}: {
+  quote: IStockShareTitleQuote;
+  isMobile?: boolean;
+}) {
   const intl = useIntl();
   const { time } = quote.main;
-  return quote.isRegular || time === undefined
-    ? undefined
-    : intl.formatMessage(
+  if (!hasClosedAt(quote)) {
+    return null;
+  }
+  const isPending = time === undefined;
+  const text = (
+    <SizableText
+      testID={isPending ? undefined : 'stock-share-closed-at'}
+      size={isMobile ? '$bodySm' : '$bodyMd'}
+      color="$textSubdued"
+    >
+      {intl.formatMessage(
         { id: ETranslations.market_stock_closed_at__desc },
-        { time: formatStockTradeTime(time, options) },
-      );
+        { time: formatStockTradeTime(time ?? 0, { hideTimeZone: isMobile }) },
+      )}
+    </SizableText>
+  );
+  return isPending ? (
+    <PendingFigures testID="stock-share-closed-at-pending" height={12}>
+      {text}
+    </PendingFigures>
+  ) : (
+    text
+  );
+}
+
+/**
+ * Says what the time beside a price that is not live stands for: the last
+ * moment it moved. The close already says so in its own words. Desktop only:
+ * on mobile the words push the time onto a second line in most languages.
+ */
+function useLastUpdatedText() {
+  const intl = useIntl();
+  return useCallback(
+    (time: string) =>
+      `${intl.formatMessage({ id: ETranslations.market_last_updated })} ${time}`,
+    [intl],
+  );
 }
 
 /**
@@ -157,20 +272,26 @@ function StockRegularStatus({
   inlineSize: 'md' | 'sm';
 }) {
   const { time } = quote.main;
+  const getLastUpdatedText = useLastUpdatedText();
+  let timeText: string | undefined;
+  if (time !== undefined) {
+    timeText = formatStockTradeTime(time, {
+      hideDate: !quote.isHalted,
+      hideTimeZone: inlineSize === 'sm',
+    });
+    // A live price needs no such note: its time is now. The mobile line has
+    // no room for it.
+    if (quote.isHalted && inlineSize === 'md') {
+      timeText = getLastUpdatedText(timeText);
+    }
+  }
   return (
     <StockMarketStatusBadge
       stock={stock}
       variant="inline"
       inlineSize={inlineSize}
       showLastUpdate={false}
-      timeText={
-        time === undefined
-          ? undefined
-          : formatStockTradeTime(time, {
-              hideDate: !quote.isHalted,
-              hideTimeZone: inlineSize === 'sm',
-            })
-      }
+      timeText={timeText}
     />
   );
 }
@@ -243,6 +364,7 @@ function DesktopPriceColumn({
   isSolePrice,
   isCompact,
   isPending,
+  isChangePending,
   onLayout,
   onElement,
   renderPrice,
@@ -255,6 +377,8 @@ function DesktopPriceColumn({
   isCompact: boolean;
   /** Holds the room `value` takes without showing it. */
   isPending?: boolean;
+  /** Shows the price, and holds the room of its move. */
+  isChangePending?: boolean;
   onLayout: (event: LayoutChangeEvent) => void;
   onElement: (element: unknown) => void;
   renderPrice?: (price: ReactNode) => ReactNode;
@@ -273,6 +397,15 @@ function DesktopPriceColumn({
       price={value.price}
     />
   );
+  const change = (
+    <StockPriceChangeFigures
+      testID={isChangePending ? undefined : `${priceTestID}-change`}
+      size={isCompact ? '$bodyMdMedium' : '$bodyLgMedium'}
+      price={value.price}
+      priceChangeValue={value.priceChangeValue}
+      priceChangePercent={value.priceChangePercent}
+    />
+  );
   return (
     <YStack
       ref={onElement}
@@ -287,13 +420,16 @@ function DesktopPriceColumn({
           opacity={isPending ? 0 : 1}
         >
           {renderPrice ? renderPrice(price) : price}
-          <StockPriceChangeFigures
-            testID={`${priceTestID}-change`}
-            size={isCompact ? '$bodyMdMedium' : '$bodyLgMedium'}
-            price={value.price}
-            priceChangeValue={value.priceChangeValue}
-            priceChangePercent={value.priceChangePercent}
-          />
+          {isChangePending ? (
+            <PendingFigures
+              testID={`${priceTestID}-change-pending`}
+              height={isCompact ? 14 : 16}
+            >
+              {change}
+            </PendingFigures>
+          ) : (
+            change
+          )}
         </XStack>
         {isPending ? (
           <Stack
@@ -320,8 +456,9 @@ export function StockShareTitleDesktop({
 }: IStockShareTitleProps & {
   renderMainPrice: (price: ReactNode) => ReactNode;
 }) {
-  const closedAt = useClosedAtText(quote);
-  const { main } = quote;
+  const isClosedAtShown = hasClosedAt(quote);
+  const main = getMainWithRoom(quote);
+  const isMainLoading = isMainPriceLoading(quote);
   const latest = getVisibleLatest(quote);
   // While the newest trade loads, the close stands in for its width, so the
   // title keeps its size and height once the trade arrives.
@@ -335,6 +472,7 @@ export function StockShareTitleDesktop({
     textKey: `${getPriceTextKey(main)}|${second ? getPriceTextKey(second) : ''}`,
     columnGaps: DESKTOP_COLUMN_GAPS,
   });
+  const getLastUpdatedText = useLastUpdatedText();
   // One price always has room for the full size.
   const size = second ? twoPriceSize : 'full';
   const isCompact = size === 'compact';
@@ -355,13 +493,7 @@ export function StockShareTitleDesktop({
         <YStack gap="$3">
           <YStack gap="$0.5">
             <XStack>
-              {renderMainPrice(
-                <BaseMarketTokenPrice
-                  testID="stock-share-main-price"
-                  size="$heading3xl"
-                  price={main.price}
-                />,
-              )}
+              {renderMainPrice(<StockShareTitleMobilePrice quote={quote} />)}
             </XStack>
             <StockShareTitleMobileChange quote={quote} />
           </YStack>
@@ -376,12 +508,18 @@ export function StockShareTitleDesktop({
           >
             <DesktopPriceColumn
               value={main}
-              priceTestID="stock-share-main-price"
+              priceTestID={
+                isMainLoading
+                  ? 'stock-share-main-price-pending'
+                  : 'stock-share-main-price'
+              }
+              isPending={isMainLoading}
               isSolePrice={quote.isRegular || quote.isClosed}
               isCompact={isCompact}
+              isChangePending={!isMainLoading && isMainChangeLoading(quote)}
               onLayout={(event) => handleLayout('main', event)}
               onElement={(element) => setElement('main', element)}
-              renderPrice={renderMainPrice}
+              renderPrice={isMainLoading ? undefined : renderMainPrice}
             >
               {quote.isRegular ? (
                 <StockRegularStatus
@@ -390,15 +528,7 @@ export function StockShareTitleDesktop({
                   inlineSize="md"
                 />
               ) : null}
-              {closedAt && !hasStatusRow ? (
-                <SizableText
-                  testID="stock-share-closed-at"
-                  size="$bodyMd"
-                  color="$textSubdued"
-                >
-                  {closedAt}
-                </SizableText>
-              ) : null}
+              {hasStatusRow ? null : <StockClosedAt quote={quote} />}
             </DesktopPriceColumn>
             {second ? (
               <DesktopPriceColumn
@@ -419,9 +549,11 @@ export function StockShareTitleDesktop({
                     isHalted={quote.isHalted}
                     stock={stock}
                     inlineSize="md"
-                    timeText={formatStockTradeTime(latest.time, {
-                      hideDate: latest.isCurrent,
-                    })}
+                    timeText={getLastUpdatedText(
+                      formatStockTradeTime(latest.time, {
+                        hideDate: latest.isCurrent,
+                      }),
+                    )}
                   />
                 ) : (
                   <Stack height={20} justifyContent="center">
@@ -433,15 +565,9 @@ export function StockShareTitleDesktop({
           </XStack>
           {hasStatusRow ? (
             <XStack alignItems="center" gap="$2">
-              {closedAt ? (
+              {isClosedAtShown ? (
                 <>
-                  <SizableText
-                    testID="stock-share-closed-at"
-                    size="$bodyMd"
-                    color="$textSubdued"
-                  >
-                    {closedAt}
-                  </SizableText>
+                  <StockClosedAt quote={quote} />
                   <Stack width="$px" height={12} bg="$borderSubdued" />
                 </>
               ) : null}
@@ -462,31 +588,62 @@ export function StockShareTitleDesktop({
   );
 }
 
+/** The close, or the live price in regular trading, at the mobile title size. */
+export function StockShareTitleMobilePrice({
+  quote,
+}: {
+  quote: IStockShareTitleQuote;
+}) {
+  const isPending = isMainPriceLoading(quote);
+  const price = (
+    <BaseMarketTokenPrice
+      testID={isPending ? undefined : 'stock-share-main-price'}
+      size="$heading3xl"
+      price={quote.main.price}
+    />
+  );
+  return isPending ? (
+    // The row keeps the skeleton as wide as the price.
+    <XStack>
+      <PendingFigures testID="stock-share-main-price-pending" height={24}>
+        {price}
+      </PendingFigures>
+    </XStack>
+  ) : (
+    price
+  );
+}
+
 /** The close's own move and time, under the mobile title price. */
 export function StockShareTitleMobileChange({
   quote,
 }: {
   quote: IStockShareTitleQuote;
 }) {
-  const closedAt = useClosedAtText(quote, { hideTimeZone: true });
+  const main = getMainWithRoom(quote);
+  const isPending = isMainChangeLoading(quote);
+  const change = (
+    <StockPriceChangeFigures
+      testID={isPending ? undefined : 'stock-share-main-price-change'}
+      size="$bodyMdMedium"
+      price={main.price}
+      priceChangeValue={main.priceChangeValue}
+      priceChangePercent={main.priceChangePercent}
+    />
+  );
   return (
     <XStack minHeight={20} alignItems="baseline" columnGap="$2" flexWrap="wrap">
-      <StockPriceChangeFigures
-        testID="stock-share-main-price-change"
-        size="$bodyMdMedium"
-        price={quote.main.price}
-        priceChangeValue={quote.main.priceChangeValue}
-        priceChangePercent={quote.main.priceChangePercent}
-      />
-      {closedAt ? (
-        <SizableText
-          testID="stock-share-closed-at"
-          size="$bodySm"
-          color="$textSubdued"
+      {isPending ? (
+        <PendingFigures
+          testID="stock-share-main-price-change-pending"
+          height={14}
         >
-          {closedAt}
-        </SizableText>
-      ) : null}
+          {change}
+        </PendingFigures>
+      ) : (
+        change
+      )}
+      <StockClosedAt quote={quote} isMobile />
     </XStack>
   );
 }

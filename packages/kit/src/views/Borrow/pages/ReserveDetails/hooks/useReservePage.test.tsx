@@ -232,6 +232,22 @@ beforeEach(() => {
   }));
 });
 
+it('retries both failed reads from the page refresh button', () => {
+  const refreshDetails = jest.fn();
+  const refreshPosition = jest.fn();
+  mockUseBorrowReserveDetailData.mockReturnValue({
+    earnAccount: mockDetailEarnAccount,
+    details: undefined,
+    isLoading: false,
+    refreshData: refreshDetails,
+  });
+  mockPosition = { ...nothingHeld, isError: true, refresh: refreshPosition };
+  const { result } = renderHook(() => useReservePage());
+  act(() => result.current.refreshData());
+  expect(refreshDetails).toHaveBeenCalledTimes(1);
+  expect(refreshPosition).toHaveBeenCalledTimes(1);
+});
+
 it('goes back to the Loans window that opened it for Borrow, with no narrow foot (D360, P290, P291)', () => {
   mockRoute = {
     name: ETabEarnRoutes.BorrowReserveDetails,

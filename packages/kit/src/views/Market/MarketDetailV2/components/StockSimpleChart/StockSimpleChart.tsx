@@ -157,7 +157,7 @@ export function StockSimpleChart(props: IStockSimpleChartProps) {
       stockDetail={stockDetail}
       stockId={stockId}
       retainPreviousRange
-      retainOnRemount={platformEnv.isNative}
+      retainOnRemount={!platformEnv.isExtension}
     />
   );
 }
@@ -190,11 +190,14 @@ export function StockSimpleChartContent({
   stockDetail,
   stockId,
   shareTitleQuote,
+  isRangeChangeFlush,
   updateMarketDetail = false,
 }: IStockSimpleChartProps & {
   // The title's own share prices. With them the title stays on the quote, so
   // the chart reports the range move itself.
   shareTitleQuote?: IStockShareTitleQuote;
+  // Drops the range move's page inset where the chart has none to match.
+  isRangeChangeFlush?: boolean;
   updateMarketDetail?: boolean;
   retainPreviousRange?: boolean;
   retainOnRemount?: boolean;
@@ -1152,7 +1155,10 @@ export function StockSimpleChartContent({
         />
       ) : null}
       {titleQuote && rangeChange && !displayedSession ? (
-        <StockSimpleChartRangeChangeLabel change={rangeChange} />
+        <StockSimpleChartRangeChangeLabel
+          change={rangeChange}
+          isFlush={isRangeChangeFlush}
+        />
       ) : null}
       {placeholder}
     </Stack>

@@ -42,6 +42,7 @@ export const useHandleClaim = ({
       claimRequestType,
       isReward,
       stakingInfo,
+      onSubmitted,
       onSuccess,
       portfolioSymbol,
       portfolioRewardSymbol,
@@ -55,6 +56,7 @@ export const useHandleClaim = ({
       claimRequestType?: IEarnClaimType;
       isReward?: boolean;
       stakingInfo?: IStakingInfo;
+      onSubmitted?: () => Promise<void>;
       onSuccess?: () => void;
       portfolioSymbol?: string;
       portfolioRewardSymbol?: string;
@@ -90,6 +92,7 @@ export const useHandleClaim = ({
       if (isReward) {
         await handleUniversalClaim({
           taskAccountAddress,
+          onSubmitted,
           amount: claimAmount,
           symbol,
           provider,
@@ -141,6 +144,7 @@ export const useHandleClaim = ({
       ) {
         await handleUniversalClaim({
           taskAccountAddress,
+          onSubmitted,
           amount: claimAmount,
           symbol,
           provider,
@@ -176,6 +180,7 @@ export const useHandleClaim = ({
       }
       await handleUniversalClaim({
         taskAccountAddress,
+        onSubmitted,
         amount: claimAmount,
         symbol,
         provider,

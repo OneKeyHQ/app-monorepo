@@ -17,7 +17,6 @@ import {
   getSwapTwapOrderProgress,
   getSwapTwapProgressPercent,
   getSwapTwapTopUpAmount,
-  isSwapTwapCancelling,
   isSwapTwapProtectionPercentInRange,
   isTwapOrderAtomAmount,
   isValidTokenDecimals,
@@ -815,9 +814,9 @@ type ITwapStatusBadgeConfig = {
 
 export function getTwapOrderStatusBadgeConfig(
   status: ESwapTwapOrderStatus,
-  order?: ISwapTwapLocalOrder,
+  cancelling = false,
 ): ITwapStatusBadgeConfig {
-  if (order && isSwapTwapCancelling(order))
+  if (cancelling && status === ESwapTwapOrderStatus.OPEN)
     return {
       badgeType: 'default',
       labelKey: ETranslations.swap_history_status_cancelling,

@@ -9,6 +9,8 @@ import type {
   IMarketStockPublicDetail,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { StockShareTitleDesktop } from '../StockShareTitle/StockShareTitle';
+
 import { StockMobilePriceHeader } from './StockMobilePriceHeader';
 
 import type { IStockShareTitleQuote } from '../../utils/stockShareTitleQuote';
@@ -24,8 +26,13 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     minHeight,
-  }: PropsWithChildren<{ testID?: string; minHeight?: number }>) => (
-    <div data-testid={testID} style={{ minHeight }}>
+    'aria-hidden': ariaHidden,
+  }: PropsWithChildren<{
+    testID?: string;
+    minHeight?: number;
+    'aria-hidden'?: boolean;
+  }>) => (
+    <div data-testid={testID} aria-hidden={ariaHidden} style={{ minHeight }}>
       {children}
     </div>
   );
@@ -51,11 +58,20 @@ jest.mock('../../../components/PerpsBadges', () => ({
   StockMarketStatusBadge: ({
     stock,
     label,
+    timeText,
   }: {
     stock?: IMarketStockInfo;
     label?: ReactNode;
+    timeText?: string;
   }) =>
-    stock ? <button type="button">{label ?? 'Market closed'}</button> : null,
+    stock ? (
+      <>
+        <button type="button">{label ?? 'Market closed'}</button>
+        {timeText ? (
+          <span data-testid="stock-status-time">{timeText}</span>
+        ) : null}
+      </>
+    ) : null,
   StockSessionLabel: ({ session }: { session: string }) => (
     <span>{session}</span>
   ),
@@ -232,6 +248,7 @@ const SPLIT_QUOTE: IStockShareTitleQuote = {
   isClosed: false,
   isHalted: false,
   isCloseConfirmed: true,
+  isMainPending: false,
   isLatestPending: false,
 };
 
@@ -281,6 +298,28 @@ it('shows the last close and the newest trade of a share outside regular hours',
   expect(screen.getAllByText('Market closed')).toHaveLength(1);
 });
 
+it('says on desktop only that the time of the newest trade is its last update', () => {
+  const stock: IMarketStockInfo = {
+    subtitle: 'NVIDIA',
+    sourceLogoUri: '',
+    isOpen: true,
+  };
+  render(
+    <StockShareTitleDesktop
+      quote={SPLIT_QUOTE}
+      stock={stock}
+      renderMainPrice={(price) => price}
+    />,
+  );
+  expect(screen.getByTestId('stock-status-time').textContent).toMatch(
+    /^market\.last_updated \d{2}:\d{2} /,
+  );
+  // The close says what its own time is.
+  expect(screen.getByTestId('stock-share-closed-at').textContent).not.toContain(
+    'market.last_updated',
+  );
+});
+
 it('shows only the last close of a share while the market is closed', () => {
   mockPriceMode = 'share';
   mockStockDetail = { price: '141.44', marketStatus: { isOpen: false } };
@@ -304,6 +343,77 @@ it('holds the line of the newest trade while it loads', () => {
   render(<StockMobilePriceHeader />);
   expect(screen.getByTestId('stock-share-latest-row-pending')).toBeTruthy();
   expect(screen.queryByText('Market closed')).toBeNull();
+});
+
+it('holds the room of the move and the time of a close while they load', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '136.64', marketStatus: { isOpen: true } };
+  mockTitleQuote = {
+    ...SPLIT_QUOTE,
+    main: { price: '141.44' },
+    isMainPending: true,
+  };
+  const { rerender } = render(<StockMobilePriceHeader />);
+  const pendingIds = [
+    'stock-share-main-price-change-pending',
+    'stock-share-closed-at-pending',
+  ];
+  pendingIds.forEach((id) => {
+    // Screen readers skip the stand-in figures.
+    const standIn = screen.getByTestId(id).firstElementChild;
+    expect(standIn?.textContent).toBeTruthy();
+    expect(standIn?.getAttribute('aria-hidden')).toBe('true');
+  });
+  // The stand-ins are as long as the text that replaces them.
+  const standInLength = screen.getByTestId(pendingIds[1]).textContent?.length;
+  expect(screen.queryByTestId('stock-share-closed-at')).toBeNull();
+  expect(screen.getByTestId('stock-share-latest-row').textContent).toContain(
+    '136.64',
+  );
+
+  mockTitleQuote = SPLIT_QUOTE;
+  rerender(<StockMobilePriceHeader />);
+  pendingIds.forEach((id) => expect(screen.queryByTestId(id)).toBeNull());
+  expect(screen.getByTestId('stock-share-closed-at').textContent).toHaveLength(
+    standInLength ?? 0,
+  );
+
+  // Nothing is held once the closes turn out not to have them.
+  mockTitleQuote = { ...SPLIT_QUOTE, main: { price: '141.44' } };
+  rerender(<StockMobilePriceHeader />);
+  pendingIds.forEach((id) => expect(screen.queryByTestId(id)).toBeNull());
+  expect(screen.queryByTestId('stock-share-closed-at')).toBeNull();
+});
+
+it('covers a price that is not known to be the close until the closes load', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '139.9', marketStatus: { isOpen: true } };
+  const unconfirmed = {
+    ...SPLIT_QUOTE,
+    main: { price: '139.9', priceChangeValue: '-1.3' },
+    isCloseConfirmed: false,
+  };
+  mockTitleQuote = { ...unconfirmed, isMainPending: true };
+  const { rerender } = render(<StockMobilePriceHeader />);
+  expect(screen.getByTestId('stock-share-main-price-pending')).toBeTruthy();
+  expect(
+    screen.getByTestId('stock-share-main-price-change-pending'),
+  ).toBeTruthy();
+  expect(screen.queryByTestId('stock-share-main-price')).toBeNull();
+
+  mockTitleQuote = SPLIT_QUOTE;
+  rerender(<StockMobilePriceHeader />);
+  expect(screen.queryByTestId('stock-share-main-price-pending')).toBeNull();
+  expect(screen.getByTestId('stock-share-main-price').textContent).toBe(
+    '141.44',
+  );
+
+  // Without closes to wait for, the quote's own price is the best there is.
+  mockTitleQuote = { ...unconfirmed, isMainPending: false };
+  rerender(<StockMobilePriceHeader />);
+  expect(screen.getByTestId('stock-share-main-price').textContent).toBe(
+    '139.9',
+  );
 });
 
 it('names the session while nothing has traded in it', () => {
