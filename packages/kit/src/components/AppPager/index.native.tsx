@@ -95,8 +95,29 @@ export function AppPager({
   const nativeTabBarHeight = nativeTabBar?.items.length
     ? (nativeTabBar.style?.height ?? 44)
     : 0;
+  const controlsTabs =
+    nativeTabBar?.controlled &&
+    nativeTabBar.selectedKey === undefined &&
+    !onNativeTabPress;
+  const selectedKey = pages[controller.selectedIndex]?.key;
+  const { getCurrentIndex, setIndex } = controller;
+  const pendingTabKey = useRef<string | undefined>(undefined);
+  const selectNativeTab = useCallback<
+    NonNullable<IAppPagerProps['onNativeTabPress']>
+  >(
+    ({ nativeEvent: { key, position } }) => {
+      if (pages[position]?.key !== key) return;
+      // A second tap can return to the current page before the first
+      // transition settles. Ignore only a repeat of the latest target.
+      const target = pendingTabKey.current ?? pages[getCurrentIndex()]?.key;
+      if (target === key) return;
+      pendingTabKey.current = key;
+      setIndex(position);
+    },
+    [getCurrentIndex, pages, setIndex],
+  );
   const stickyHeaderHeight =
-    getStickyHeaderHeight?.(pages[controller.selectedIndex]?.key ?? '') ??
+    getStickyHeaderHeight?.(selectedKey ?? '') ??
     (renderTabBar ? measuredStickyHeaderHeight : nativeTabBarHeight);
   const resolvedHeaderHeight = renderHeader ? headerHeight : 0;
   const isLayoutReady =
@@ -154,8 +175,10 @@ export function AppPager({
           }
           pageRetentionDistance={pages.length}
           offscreenPageLimit={Math.max(1, pages.length - 1)}
-          nativeTabBar={nativeTabBar}
-          onNativeTabPress={onNativeTabPress}
+          nativeTabBar={
+            controlsTabs ? { ...nativeTabBar, selectedKey } : nativeTabBar
+          }
+          onNativeTabPress={controlsTabs ? selectNativeTab : onNativeTabPress}
           onNativeToolbarPress={onNativeToolbarPress}
           header={
             <View
@@ -192,19 +215,32 @@ export function AppPager({
               })}
             </View>
           }
-          onPageScroll={({ nativeEvent }) => {
-            if (followsPageScroll.current) {
-              controller.indexDecimal.value =
-                nativeEvent.position + nativeEvent.offset;
-            }
-          }}
-          onPageScrollStateChanged={({ nativeEvent }) => {
-            if (nativeEvent.pageScrollState === 'dragging') {
-              followsPageScroll.current = true;
-            }
-          }}
+          onPageScroll={
+            controlsTabs
+              ? undefined
+              : ({ nativeEvent }) => {
+                  if (followsPageScroll.current) {
+                    controller.indexDecimal.value =
+                      nativeEvent.position + nativeEvent.offset;
+                  }
+                }
+          }
+          onPageScrollStateChanged={
+            controlsTabs
+              ? undefined
+              : ({ nativeEvent }) => {
+                  if (nativeEvent.pageScrollState === 'dragging') {
+                    followsPageScroll.current = true;
+                  }
+                }
+          }
           onPageSelected={({ nativeEvent }) => {
             if (!pages[nativeEvent.position]) return;
+            if (controlsTabs) {
+              if (pendingTabKey.current === pages[nativeEvent.position].key)
+                pendingTabKey.current = undefined;
+              if (getCurrentIndex() === nativeEvent.position) return;
+            }
             onIndexChange?.(nativeEvent.position);
             controller.selectIndex(nativeEvent.position);
           }}
