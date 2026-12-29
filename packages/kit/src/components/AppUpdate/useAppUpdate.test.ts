@@ -1350,6 +1350,10 @@ describe('useDownloadPackage', () => {
       'replacement',
       'cancelled',
       'superseded',
+      'rerender',
+      'unmount',
+      'deactivate',
+      'replacedDuringCheck',
     ])(
       'manual desktop preflight rechecks a silent offer (%s)',
       async (scenario) => {
@@ -1359,10 +1363,13 @@ describe('useDownloadPackage', () => {
         } = require('./AppUpdateForeground');
         __resetAppUpdateForegroundForTests();
         mockPlatformEnv.isDesktop = true;
-        const view = renderHook(() => {
-          useAppUpdateForegroundEffects(true);
-          return useDownloadPackage();
-        });
+        const view = renderHook(
+          (enabled: boolean) => {
+            useAppUpdateForegroundEffects(enabled);
+            return useDownloadPackage();
+          },
+          { initialProps: true },
+        );
         await act(async () => {
           await jest.runAllTimersAsync();
         });
@@ -1400,6 +1407,15 @@ describe('useDownloadPackage', () => {
         if (scenario === 'ineligible') {
           svc.canDownloadCurrentTarget.mockResolvedValueOnce(false);
         }
+        const pending = [
+          'rerender',
+          'unmount',
+          'deactivate',
+          'replacedDuringCheck',
+        ].includes(scenario);
+        const admission = Promise.withResolvers<boolean>();
+        if (pending)
+          svc.canDownloadCurrentTarget.mockReturnValueOnce(admission.promise);
         await act(async () => {
           await view.result.current.downloadPackage({
             userInitiated: true,
@@ -1407,19 +1423,30 @@ describe('useDownloadPackage', () => {
           });
           await jest.runAllTimersAsync();
         });
-        view.unmount();
+        if (pending) {
+          expect(svc.canDownloadCurrentTarget).toHaveBeenCalledTimes(1);
+          if (scenario === 'unmount') view.unmount();
+          else if (scenario === 'replacedDuringCheck') setAtom(current);
+          else view.rerender(scenario !== 'deactivate');
+          await act(async () => {
+            admission.resolve(true);
+            await jest.runAllTimersAsync();
+          });
+        }
+        if (scenario !== 'unmount') view.unmount();
+        const started = scenario === 'enabled' || scenario === 'rerender';
         expect(svc.getEnableAutoDownloadAppUpdate).toHaveBeenCalledTimes(
           ['replacement', 'cancelled', 'superseded'].includes(scenario) ? 0 : 1,
         );
         expect(svc.canDownloadCurrentTarget).toHaveBeenCalledTimes(
-          scenario === 'enabled' || scenario === 'ineligible' ? 1 : 0,
+          pending || scenario === 'enabled' || scenario === 'ineligible'
+            ? 1
+            : 0,
         );
         expect(svc.verifyDesktopAppShellBeforeDownload).toHaveBeenCalledTimes(
-          scenario === 'enabled' ? 2 : 1,
+          started ? 2 : 1,
         );
-        expect(appUpd.downloadPackage).toHaveBeenCalledTimes(
-          scenario === 'enabled' ? 1 : 0,
-        );
+        expect(appUpd.downloadPackage).toHaveBeenCalledTimes(started ? 1 : 0);
       },
     );
 

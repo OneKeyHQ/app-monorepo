@@ -1266,6 +1266,21 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A strategy change can rerender the foreground while an intent waits for
+  // the transfer slot or consent. Only disable/unmount cancels that listener.
+  const transferActions = useRef({
+    downloadPackage,
+    onForceUpdate,
+    resumeTransfer,
+  });
+  useEffect(() => {
+    transferActions.current = {
+      downloadPackage,
+      onForceUpdate,
+      resumeTransfer,
+    };
+  }, [downloadPackage, onForceUpdate, resumeTransfer]);
+
   // The background emits intent. Only the foreground owns the native transfer.
   useEffect(() => {
     if (!enabled) return undefined;
@@ -1288,8 +1303,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           { recovery: !!step, force: !!payload.promptForce },
           {
             Resume: () =>
-              resumeTransfer(
-                onForceUpdate,
+              transferActions.current.resumeTransfer(
+                transferActions.current.onForceUpdate,
                 { step: step!, recoveryId: payload.recoveryId },
                 () => disposed,
               ),
@@ -1297,7 +1312,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               const capturedIntent = payload.intent;
               const showForce = (info: IAppUpdateInfo) => {
                 if (!disposed && capturedIntent && info.latestVersion) {
-                  onForceUpdate(
+                  transferActions.current.onForceUpdate(
                     info.latestVersion,
                     (live) =>
                       !disposed &&
@@ -1345,7 +1360,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               const info =
                 await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
               const start = () => {
-                if (!disposed) return downloadPackage(payload.intent);
+                if (!disposed)
+                  return transferActions.current.downloadPackage(
+                    payload.intent,
+                  );
                 return undefined;
               };
               await Machine.flow(
@@ -1405,7 +1423,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       disposed = true;
       appEventBus.off(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     };
-  }, [downloadPackage, enabled, onForceUpdate, resumeTransfer]);
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return undefined;
