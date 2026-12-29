@@ -202,6 +202,7 @@ function HomeTabs({
 }
 
 export function EarnDesktopHome({
+  previousDesktopDesign,
   portfolioData,
   displayTotalFiatValue,
   displayEarnings24h,
@@ -221,6 +222,7 @@ export function EarnDesktopHome({
   loansRequestAt,
   openCategoryRequest,
 }: {
+  previousDesktopDesign?: boolean;
   portfolioData: IUseEarnPortfolioReturn;
   displayTotalFiatValue?: string;
   displayEarnings24h?: string;
@@ -266,6 +268,7 @@ export function EarnDesktopHome({
     getEarnHomeLayout({ isDesktopDesign: isWideDesktop, isPhoneHome }) ===
     'phone';
   const model = useEarnHomeModel({
+    previousDesktopDesign,
     desktopCatalog: isWideDesktop,
     portfolioData,
     displayTotalFiatValue,
@@ -685,9 +688,7 @@ export function EarnDesktopHome({
       totalFiatValue={totalFiatValue}
       hasUnpricedPosition={hasUnavailableTotal}
       isValueUpdating={isValueUpdating}
-      hasPricedPrincipal={
-        (hasPricedPrincipal && !hasHeroReadError) || canShowPartialNetWorth
-      }
+      hasPricedPrincipal={hasPricedPrincipal}
       earnings24h={earnings24h}
       totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}
@@ -697,7 +698,7 @@ export function EarnDesktopHome({
       hasPositions={hasPositions}
       isEmptyPortfolio={isEmptyPortfolio}
       hasReadError={hasHeroReadError}
-      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
+      minHeight={hasBanner ? bannerCardHeight : undefined}
       onOpenPortfolio={onOpenPortfolio}
       onRefresh={onRefresh}
       rewards={rewardPills}
@@ -709,7 +710,7 @@ export function EarnDesktopHome({
       <PortfolioPendingTxsProvider value={pendingTxsValue}>
         {/* This controller stays mounted while the modal covers the home. */}
         <EarnDesktopGuideController guide={guideHome} />
-        <YStack px="$pagePadding" pt="$2" pb="$10">
+        <YStack px="$pagePadding" pt="$6" pb="$10">
           {/* Sections sit the same distance apart: from the last line of one to
             the title of the next is 48 px, here and before the tabs below */}
           <YStack gap="$8">
@@ -795,9 +796,9 @@ export function EarnDesktopHome({
               guide={guideHome}
             />
           </YStack>
-          {/* 28 px, plus the room under the "N more" line and over the tab
-            labels in their boxes, makes the same 48 px */}
-          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$7">
+          {/* 40 px, plus the room over the tab labels in their boxes, makes the
+            same 48 px */}
+          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$10">
             <HomeTabs
               value={tab}
               onChange={setTab}
@@ -859,7 +860,7 @@ export function EarnDesktopHome({
           {faqList.length || isFaqLoading ? (
             <YStack
               ref={faqRef}
-              gap="$3"
+              gap="$2"
               mt="$10"
               display={tab === 'earn' ? 'flex' : 'none'}
             >
