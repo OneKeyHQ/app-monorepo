@@ -196,16 +196,28 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-it('releases temporary depth after the collapsed route book resumes', async () => {
+it('releases temporary depth only when the collapsed route book catches up', async () => {
   mockCollapsed = true;
   mockReadBook.mockReturnValue(createBook(59_999));
   await advanceTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
+  const independent = createRawBook(60_009);
+  mockSubscribe.mockResolvedValueOnce({
+    book: independent,
+    receivedAt: Date.now(),
+  });
   const view = render(workspaceDepthChart());
   await advanceTime(0);
   expect(mockSubscribe).toHaveBeenCalledTimes(1);
 
+  expect(view.getByTestId('depth').textContent).toBe('60010');
   updateSharedBook({ ...createBook(60_009), nSigFigs: 4 });
   expect(mockUnsubscribe).not.toHaveBeenCalled();
+
+  updateSharedBook({ ...createBook(59_999), time: independent.time - 500 });
+  await advanceTime(PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS);
+  expect(view.getByTestId('depth').textContent).toBe('60010');
+  expect(mockUnsubscribe).not.toHaveBeenCalled();
+
   updateSharedBook(createBook(60_019));
   await advanceTime(PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS);
   expect(view.getByTestId('depth').textContent).toBe('60020');

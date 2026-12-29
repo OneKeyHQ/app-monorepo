@@ -191,17 +191,6 @@ export function usePerpDepthBook(
     needsIndependent ? PERPS_DEPTH_BOOK_OPTIONS : undefined,
   );
 
-  // Opening Depth with the sidebar collapsed restarts the route book.
-  // Release its temporary fallback only after a matching live snapshot arrives.
-  const resumeShared =
-    preferShared &&
-    sharedFresh &&
-    isReceivedAfterPause(shared, pausedReceiptSequence);
-  useEffect(() => {
-    if (resumeShared) setIndependentCoin(undefined);
-    else if (needsIndependent) setIndependentCoin(coin);
-  }, [coin, needsIndependent, resumeShared]);
-
   const independentFresh =
     independent?.status === 'ready' &&
     isPerpsL2BookInteractive({
@@ -209,6 +198,19 @@ export function usePerpDepthBook(
       bookReceivedAt: independent.book?.localReceivedAt,
       isCachedSnapshot: independent.book?.isCachedSnapshot,
     });
+
+  // Opening Depth with the sidebar collapsed restarts the route book.
+  // A newly received route snapshot may still predate the live fallback.
+  const resumeShared =
+    preferShared &&
+    sharedFresh &&
+    isReceivedAfterPause(shared, pausedReceiptSequence) &&
+    (!independentFresh || (shared?.time ?? 0) >= (independent.book?.time ?? 0));
+  useEffect(() => {
+    if (resumeShared) setIndependentCoin(undefined);
+    else if (needsIndependent) setIndependentCoin(coin);
+  }, [coin, needsIndependent, resumeShared]);
+
   let liveSource: 'independent' | 'shared' | undefined;
   let book: IDepthSnapshot | undefined;
   if (
