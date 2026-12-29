@@ -7,6 +7,20 @@ import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
 
 // USD.AI has a fixed cap, independent of the regular Swap auto setting.
 export const USD_AI_SWAP_MAX_SLIPPAGE_PERCENT = 1;
+export const USD_AI_QUOTE_DRIFT_TOLERANCE_BPS = 10;
+export const USD_AI_SWAP_QUOTE_EXPIRED_MESSAGE = 'USD.AI swap quote expired';
+
+export function isUSDaiSwapQuoteExpiredError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    message?: unknown;
+    data?: { usdAiReason?: unknown };
+  };
+  return (
+    candidate.data?.usdAiReason === 'quote_expired' ||
+    candidate.message === USD_AI_SWAP_QUOTE_EXPIRED_MESSAGE
+  );
+}
 
 export function getUSDaiSwapSlippage(
   quote: IFetchQuoteResult,
