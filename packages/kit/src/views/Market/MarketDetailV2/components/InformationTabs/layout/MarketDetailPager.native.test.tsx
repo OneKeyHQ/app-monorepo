@@ -39,6 +39,9 @@ type IMockNativePager = PropsWithChildren<{
     nativeEvent: { key: string; position: number };
   }) => void;
   onPageScroll?: unknown;
+  onPageScrollStateChanged?: (event: {
+    nativeEvent: { pageScrollState: 'dragging' | 'settling' | 'idle' };
+  }) => void;
   onPageSelected: (event: { nativeEvent: { position: number } }) => void;
 }>;
 let mockPager: IMockNativePager;
@@ -242,6 +245,107 @@ function Page({ name }: { name: string }) {
   );
 }
 
+function press(key: string, position: number) {
+  act(() => mockPager.onNativeTabPress?.({ nativeEvent: { position, key } }));
+}
+
+function emitSelected(position: number) {
+  // Native delivers the queued position to the current props after a rerender.
+  act(() => mockPager.onPageSelected({ nativeEvent: { position } }));
+}
+
+function scrollState(pageScrollState: 'dragging' | 'settling' | 'idle') {
+  act(() =>
+    mockPager.onPageScrollStateChanged?.({ nativeEvent: { pageScrollState } }),
+  );
+}
+
+function renderDynamicTabs(initialTabName: string, keys: string[]) {
+  const changed = jest.fn();
+  function Tab({ children }: PropsWithChildren<{ name: string }>) {
+    return children;
+  }
+  const pager = (tabKeys: string[]) => (
+    <MarketDetailPager
+      initialTabName={initialTabName}
+      nativeTabBar={{
+        controlled: true,
+        items: tabKeys.map((key) => ({ key, title: key })),
+      }}
+      renderHeader={() => null}
+      renderTabBar={() => <div>Columns</div>}
+      onTabChange={changed}
+    >
+      {tabKeys.map((key) => (
+        <Tab key={key} name={key}>
+          <Page name={key} />
+        </Tab>
+      ))}
+    </MarketDetailPager>
+  );
+  const { rerender } = render(pager(keys));
+  mockSetPage.mockClear();
+  return { changed, update: (next: string[]) => rerender(pager(next)) };
+}
+
+it('allows a new Position press after Financials disappears during the first press', () => {
+  const { changed, update } = renderDynamicTabs('financials', [
+    'overview',
+    'financials',
+    'portfolio',
+  ]);
+  mockSetPage.mockReturnValueOnce(false).mockReturnValueOnce(false);
+  press('portfolio', 2);
+  update(['overview', 'portfolio']);
+  emitSelected(2); // Late completion for the old position, now out of range.
+  emitSelected(0); // Reconciliation selected Overview.
+  expect(mockPager.nativeTabBar?.selectedKey).toBe('overview');
+  changed.mockClear();
+  press('portfolio', 1);
+  press('portfolio', 1);
+  expect(mockSetPage.mock.calls).toEqual([[2], [0], [1]]);
+  expect(mockPager.nativeTabBar?.selectedKey).toBe('portfolio');
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it.each(['swipe', 'press'])(
+  'ignores a late Liquidity swipe and accepts a fresh %s without a same-page callback',
+  (gesture) => {
+    const tabs = [
+      'overview',
+      'transactions',
+      'portfolio',
+      'liquidityPools',
+      'holders',
+    ];
+    const { changed, update } = renderDynamicTabs('portfolio', tabs);
+    scrollState('dragging');
+    scrollState('settling');
+    // ViewPager2 need not emit a selection when already on the requested page.
+    mockSetPage.mockReturnValueOnce(false);
+    update(tabs.filter((key) => key !== 'liquidityPools'));
+    expect(mockSetPage.mock.calls).toEqual([[2]]);
+    emitSelected(3);
+    scrollState('idle');
+    expect(mockPager.nativeTabBar?.selectedKey).toBe('portfolio');
+    // The preference and analytics both run from onTabChange.
+    expect(changed).not.toHaveBeenCalled();
+    if (gesture === 'swipe') {
+      scrollState('dragging');
+      scrollState('settling');
+      emitSelected(3);
+      scrollState('idle');
+    } else {
+      press('holders', 3);
+    }
+    expect(mockPager.nativeTabBar?.selectedKey).toBe('holders');
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledWith(
+      expect.objectContaining({ index: 3, tabName: 'holders' }),
+    );
+  },
+);
+
 it('controls native selection by key across title changes, stale presses and swipes', () => {
   const changed = jest.fn();
   function Tab({ children }: PropsWithChildren<{ name: string }>) {
@@ -277,8 +381,6 @@ it('controls native selection by key across title changes, stale presses and swi
     </MarketDetailPager>
   );
   const { rerender, getByTestId } = render(pager('Holders'));
-  const press = (key: string, position: number) =>
-    act(() => mockPager.onNativeTabPress?.({ nativeEvent: { position, key } }));
   mockSetPage.mockClear();
   expect(mockPager.nativeTabBar?.selectedKey).toBe('portfolio');
   expect(mockPager.onPageScroll).toBeUndefined();
@@ -295,7 +397,7 @@ it('controls native selection by key across title changes, stale presses and swi
   expect(holders.textContent).toBe('1');
   expect(mockSetPage).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenCalledTimes(1);
-  act(() => mockPager.onPageSelected({ nativeEvent: { position: 0 } }));
+  emitSelected(0);
   expect(mockPager.nativeTabBar?.selectedKey).toBe('overview');
   expect(mockPager.stickyHeaderHeight).toBe(45);
   expect(changed).toHaveBeenCalledTimes(2);

@@ -80,9 +80,20 @@ export function AppPager({
   const [hasViewport, setHasViewport] = useState(false);
   const theme = useTheme();
   const followsPageScroll = useRef(true);
-  const onBeforeCommand = useCallback((_index: number, animated: boolean) => {
-    followsPageScroll.current = animated;
-  }, []);
+  const controlsTabs =
+    nativeTabBar?.controlled &&
+    nativeTabBar.selectedKey === undefined &&
+    !onNativeTabPress;
+  const pendingTabKey = useRef<string | undefined>(undefined);
+  const onBeforeCommand = useCallback(
+    (index: number, animated: boolean) => {
+      followsPageScroll.current = animated;
+      // Reconciliation supersedes an in-flight press or swipe. Native reports
+      // only a position, which may now belong to a different page.
+      if (controlsTabs) pendingTabKey.current = pages[index]?.key;
+    },
+    [controlsTabs, pages],
+  );
   const controller = useAppPagerController({
     pages,
     pagerRef,
@@ -95,13 +106,8 @@ export function AppPager({
   const nativeTabBarHeight = nativeTabBar?.items.length
     ? (nativeTabBar.style?.height ?? 44)
     : 0;
-  const controlsTabs =
-    nativeTabBar?.controlled &&
-    nativeTabBar.selectedKey === undefined &&
-    !onNativeTabPress;
   const selectedKey = pages[controller.selectedIndex]?.key;
   const { getCurrentIndex, setIndex } = controller;
-  const pendingTabKey = useRef<string | undefined>(undefined);
   const selectNativeTab = useCallback<
     NonNullable<IAppPagerProps['onNativeTabPress']>
   >(
@@ -111,7 +117,6 @@ export function AppPager({
       // transition settles. Ignore only a repeat of the latest target.
       const target = pendingTabKey.current ?? pages[getCurrentIndex()]?.key;
       if (target === key) return;
-      pendingTabKey.current = key;
       setIndex(position);
     },
     [getCurrentIndex, pages, setIndex],
@@ -225,20 +230,24 @@ export function AppPager({
                   }
                 }
           }
-          onPageScrollStateChanged={
-            controlsTabs
-              ? undefined
-              : ({ nativeEvent }) => {
-                  if (nativeEvent.pageScrollState === 'dragging') {
-                    followsPageScroll.current = true;
-                  }
-                }
-          }
+          onPageScrollStateChanged={({ nativeEvent }) => {
+            if (nativeEvent.pageScrollState === 'dragging') {
+              // A same-page sync may not emit onPageSelected. A new drag
+              // owns the next selection even without that confirmation.
+              pendingTabKey.current = undefined;
+              followsPageScroll.current = true;
+            }
+          }}
           onPageSelected={({ nativeEvent }) => {
-            if (!pages[nativeEvent.position]) return;
+            const page = pages[nativeEvent.position];
+            if (!page) return;
             if (controlsTabs) {
-              if (pendingTabKey.current === pages[nativeEvent.position].key)
-                pendingTabKey.current = undefined;
+              if (
+                pendingTabKey.current !== undefined &&
+                pendingTabKey.current !== page.key
+              )
+                return;
+              pendingTabKey.current = undefined;
               if (getCurrentIndex() === nativeEvent.position) return;
             }
             onIndexChange?.(nativeEvent.position);
