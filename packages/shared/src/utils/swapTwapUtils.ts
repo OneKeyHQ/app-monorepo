@@ -944,7 +944,7 @@ function parseTwapEvent(frame: string) {
 // quote (or a zero-provider event), so each request owns its complete stream.
 export function parseSwapTwapQuoteEvents(
   raw: unknown,
-): ISwapTwapQuoteResult | undefined {
+): ISwapTwapQuoteResult | { errorMessage: string } | undefined {
   if (typeof raw !== 'string') {
     throw twapQuoteStreamError();
   }
@@ -954,8 +954,10 @@ export function parseSwapTwapQuoteEvents(
   }
   let noRoutes = false;
   let fallback: ISwapTwapQuoteResult | undefined;
+  let rejection: string | undefined;
   for (const frame of frames) {
     const event = parseTwapEvent(frame);
+    rejection ||= readString(event?.errorMessage)?.trim();
     if (event?.totalQuoteCount === 0) noRoutes = true;
     const items: unknown[] = Array.isArray(event?.data) ? event.data : [];
     for (const item of items) {
@@ -977,6 +979,8 @@ export function parseSwapTwapQuoteEvents(
       }
     }
   }
-  if (fallback || noRoutes) return fallback;
+  if (fallback) return fallback;
+  if (rejection) return { errorMessage: rejection };
+  if (noRoutes) return undefined;
   throw twapQuoteStreamError();
 }

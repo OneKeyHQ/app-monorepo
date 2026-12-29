@@ -6417,7 +6417,7 @@ export default class ServiceSwap extends ServiceBase {
     const requestQuote = async (
       sellToken: ISwapToken,
       allowNativeWrapPrompt: boolean,
-    ) => {
+    ): Promise<ISwapTwapQuoteResult | undefined> => {
       const options = {
         // The event stream does not use the standard { code, data } JSON envelope.
         autoHandleError: false,
@@ -6448,6 +6448,17 @@ export default class ServiceSwap extends ServiceBase {
       if (signal?.aborted) return undefined;
       const parsed = parseSwapTwapQuoteEvents(data);
       if (!parsed) return undefined;
+      // A stream rejection replaces the previous quote, even on a silent poll.
+      // Only a provider item can supply amounts or build-tx data.
+      if (!('provider' in parsed)) {
+        return {
+          provider: SWAP_TWAP_PROVIDER,
+          fromTokenInfo: withVerifiedTwapToken(sellToken),
+          toTokenInfo: withVerifiedTwapToken(toToken),
+          errorMessage: parsed.errorMessage,
+          raw: {},
+        };
+      }
       resolveVerifiedTwapSpender(
         sellToken.networkId,
         parsed.allowanceResult?.allowanceTarget,
