@@ -89,6 +89,7 @@ import type {
   IMarketFilterBarProps,
   IMarketHomeTabChangeHandler,
 } from '../types';
+import type { GestureResponderEvent } from 'react-native';
 import type {
   CollapsiblePagerNativeSubHeaderConfig,
   CollapsiblePagerNativeTabBarConfig,
@@ -620,7 +621,39 @@ function MobileLayoutComponent({
 
   const lastPagerDraggingAtRef = useRef(0);
   const lastPagerUserDragEndedAtRef = useRef(0);
-  const isPagerUserDraggingRef = useRef(false);
+  const pagerUserDragRef = useRef<'dragging' | 'settling' | null>(null);
+  const pagerSyncFrameRef = useRef<number | null>(null);
+  const cancelPagerSync = useCallback(() => {
+    if (pagerSyncFrameRef.current !== null) {
+      cancelAnimationFrame(pagerSyncFrameRef.current);
+      pagerSyncFrameRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelPagerSync, [cancelPagerSync]);
+
+  // A tap can interrupt ViewPager2's snap before its first frame, leaving
+  // it between pages in "dragging". Native swipes cancel the RN touch, but
+  // the interrupting tap ends normally. Let native settling win the frame.
+  const handlePagerTouchEnd = useCallback(
+    (event: GestureResponderEvent) => {
+      if (
+        pagerUserDragRef.current !== 'dragging' ||
+        event.nativeEvent.touches.length > 0
+      ) {
+        return;
+      }
+      cancelPagerSync();
+      const page = activeIndexRef.current;
+      const frame = requestAnimationFrame(() => {
+        if (pagerSyncFrameRef.current !== frame) return;
+        pagerSyncFrameRef.current = null;
+        // Only the resulting native idle event releases the press guard.
+        if (activeIndexRef.current === page) syncCurrentPage();
+      });
+      pagerSyncFrameRef.current = frame;
+    },
+    [activeIndexRef, cancelPagerSync, syncCurrentPage],
+  );
 
   useImperativeHandle(
     resolvedTabsRef,
@@ -724,7 +757,9 @@ function MobileLayoutComponent({
       const tabName = tabNames[index];
       if (!tabName) return;
       if (platformEnv.isNativeIOS) setVisibleTabName(tabName);
-      if (shouldHandleMarketPagerPageSelected(isPagerUserDraggingRef.current)) {
+      if (
+        shouldHandleMarketPagerPageSelected(pagerUserDragRef.current !== null)
+      ) {
         updateActivePage(index);
       }
     },
@@ -734,15 +769,20 @@ function MobileLayoutComponent({
   const handlePagerScrollStateChanged = useCallback(
     (event: CollapsiblePagerViewOnPageScrollStateChangedEvent) => {
       const { pageScrollState } = event.nativeEvent;
+      cancelPagerSync();
       if (pageScrollState === 'dragging') {
-        isPagerUserDraggingRef.current = true;
+        pagerUserDragRef.current = 'dragging';
         lastPagerDraggingAtRef.current = Date.now();
-      } else if (pageScrollState === 'idle' && isPagerUserDraggingRef.current) {
-        isPagerUserDraggingRef.current = false;
-        lastPagerUserDragEndedAtRef.current = Date.now();
+      } else if (pagerUserDragRef.current !== null) {
+        if (pageScrollState === 'idle') {
+          pagerUserDragRef.current = null;
+          lastPagerUserDragEndedAtRef.current = Date.now();
+        } else {
+          pagerUserDragRef.current = 'settling';
+        }
       }
     },
-    [],
+    [cancelPagerSync],
   );
 
   const shouldSuppressItemPress = useCallback(() => {
@@ -750,7 +790,7 @@ function MobileLayoutComponent({
     const dragElapsed = now - lastPagerDraggingAtRef.current;
     const idleElapsed = now - lastPagerUserDragEndedAtRef.current;
     return (
-      isPagerUserDraggingRef.current ||
+      pagerUserDragRef.current !== null ||
       (lastPagerDraggingAtRef.current > 0 &&
         dragElapsed < MARKET_TAB_ITEM_PRESS_DRAG_GUARD_MS) ||
       (lastPagerUserDragEndedAtRef.current > 0 &&
@@ -890,6 +930,12 @@ function MobileLayoutComponent({
           nativeSubHeader={nativeSubHeader}
           onNativeTabPress={handleNativeTabPress}
           onNativeSubHeaderPress={handleNativeSubHeaderPress}
+          onTouchStart={
+            platformEnv.isNativeAndroid ? cancelPagerSync : undefined
+          }
+          onTouchEnd={
+            platformEnv.isNativeAndroid ? handlePagerTouchEnd : undefined
+          }
           onPageSelected={handlePageSelected}
           onPageScrollStateChanged={handlePagerScrollStateChanged}
           header={
