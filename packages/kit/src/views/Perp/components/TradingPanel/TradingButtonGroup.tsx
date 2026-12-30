@@ -450,6 +450,7 @@ function logPerpTradeButtonClick({
   orderValue?: BigNumber;
 }) {
   defaultLogger.perp.common.perpTradeButtonClick({
+    tradingUiMode: 'pro',
     side,
     isTradingEnabled: canTrade,
     buttonState: getPerpTradeButtonState({ canTrade, activatedOk }),
@@ -1036,6 +1037,7 @@ function SideButtonInternal({
         }
       }
 
+      let twapTriggerAbove: boolean | undefined;
       if (latestIsTwapMode) {
         const duration = Number(latestFormData.twapDurationMinutes ?? 0);
         if (!isValidTwapDuration(duration)) {
@@ -1071,14 +1073,13 @@ function SideButtonInternal({
           szDecimals: latestSzDecimals,
           assetType: latestIsSpot ? 'spot' : 'perp',
         });
-        if (
-          rawTriggerPrice &&
-          (!triggerPrice ||
-            typeof getTwapTriggerAbove({
-              triggerPrice,
-              markPrice: latestTwapTriggerReferencePriceBN,
-            }) !== 'boolean')
-        ) {
+        if (triggerPrice) {
+          twapTriggerAbove = getTwapTriggerAbove({
+            triggerPrice,
+            markPrice: latestTwapTriggerReferencePriceBN,
+          });
+        }
+        if (rawTriggerPrice && twapTriggerAbove === undefined) {
           Toast.message({
             title: intl.formatMessage({
               id: ETranslations.perps_input_trigger_price,
@@ -1336,7 +1337,7 @@ function SideButtonInternal({
         }
       }
 
-      return undefined;
+      return { twapTriggerAbove };
     },
     [
       intl,
@@ -1609,17 +1610,17 @@ function SideButtonInternal({
                 ),
               ),
             };
-      const localInvalidReason = validateOrderPanelState({
+      const validation = validateOrderPanelState({
         orderPanelState: validationState,
         validationSide: side,
         shouldValidateBboPriceError: true,
       });
-      if (localInvalidReason) {
+      if (typeof validation === 'string') {
         if (!hasLoggedDeferredClick) {
           logTradeClick({
             orderPanelState: validationState,
             validationState: 'invalid',
-            localInvalidReason,
+            localInvalidReason: validation,
           });
         }
         return;
@@ -1693,6 +1694,7 @@ function SideButtonInternal({
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
+          expectedTwapTriggerAbove: validation.twapTriggerAbove,
           expectedAccountAddress:
             submitState.perpsAccount?.accountAddress ?? undefined,
           intl,

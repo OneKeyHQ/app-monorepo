@@ -166,13 +166,17 @@ export const FavoriteButton = memo(
   ({
     coin,
     isMobile,
+    size = 'small',
     iconSize,
+    iconScale,
     isSpot,
     isSidebar,
   }: {
     coin: string;
     isMobile?: boolean;
+    size?: 'small' | 'medium';
     iconSize?: string;
+    iconScale?: number;
     isSpot?: boolean;
     isSidebar?: boolean;
   }) => {
@@ -192,7 +196,7 @@ export const FavoriteButton = memo(
         testID="perp-already-favorite-icon-btn"
         icon={isFavorite ? 'StarSolid' : 'StarOutline'}
         variant="tertiary"
-        size="small"
+        size={size}
         {...(isSidebar && {
           cursor: 'pointer',
           hoverStyle: { bg: '$transparent' },
@@ -201,6 +205,7 @@ export const FavoriteButton = memo(
         iconProps={{
           color: isFavorite ? '$iconActive' : '$iconSubdued',
           size: iconSize ?? (isMobile ? '$5' : '$3'),
+          scale: iconScale,
         }}
         onPress={guardedToggle}
         stopPropagation

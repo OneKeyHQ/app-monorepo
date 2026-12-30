@@ -375,6 +375,41 @@ describe('CollateralSwitchCell settlement guard', () => {
     expect(handlers[0].props.position).toBe('relative');
   });
 
+  it('keeps both Android switch parents mounted as the preview ends', async () => {
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    const preview = createDeferred<{ canBeCollateral: boolean }>();
+    serviceMock.getBorrowTransactionConfirmation.mockReturnValueOnce(
+      preview.promise,
+    );
+    componentsMock.dialogShow.mockReturnValue({ close: jest.fn() });
+    const view = render(
+      <CollateralSwitchCell item={createSuppliedAsset(false)} eModeId={1} />,
+    );
+    const checkParents = (opacity: number) => {
+      const outer = view.UNSAFE_root.findByProps({ position: 'relative' });
+      const inner = outer.findByProps({ opacity });
+      expect(outer.props.collapsable).toBe(false);
+      expect(inner.props.collapsable).toBe(false);
+      expect(inner.findByProps({ testID: switchTestId }).props.disabled).toBe(
+        opacity === 0,
+      );
+    };
+
+    await act(async () => {
+      const { onChange } = getSwitch(view).props as { onChange: () => void };
+      onChange();
+      await flushMicrotasks();
+    });
+    checkParents(0);
+    await act(async () => {
+      preview.resolve({ canBeCollateral: true });
+      await flushMicrotasks();
+    });
+    checkParents(1);
+    expect(setCollateralMocks.setCollateral).not.toHaveBeenCalled();
+  });
+
   it('claims it on Android too, where the platform control may not', () => {
     jest.replaceProperty(platformEnv, 'isNative', true);
     jest.replaceProperty(platformEnv, 'isNativeIOS', false);

@@ -177,7 +177,7 @@ index 0000000..f67d58e
 +    }
 +}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
-index 07f73fd..65bd073 100644
+index 07f73fd..a535b5c 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
 @@ -14,6 +14,7 @@ import android.webkit.ConsoleMessage;
@@ -282,8 +282,17 @@ index 07f73fd..65bd073 100644
          final WebView newWebView = new WebView(view.getContext());
  
          if(mHasOnOpenWindowEvent) {
-@@ -146,15 +217,35 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+@@ -144,17 +215,34 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+ 
+     @Override
      public void onPermissionRequest(final PermissionRequest request) {
++        // OneKey patch: deny any unsanitized capture before touching pending camera state.
++        for (String resource : request.getResources()) {
++            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
++                request.deny();
++                return;
++            }
++        }
  
          grantedPermissions = new ArrayList<>();
 +        boolean hasMediaPermissionWhitelist =
@@ -295,19 +304,11 @@ index 07f73fd..65bd073 100644
          for (String requestedResource : request.getResources()) {
              String androidPermission = null;
  
-             if (requestedResource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+-            if (requestedResource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
 -                androidPermission = Manifest.permission.RECORD_AUDIO;
-+                if (!hasMediaPermissionWhitelist) {
-+                    androidPermission = Manifest.permission.RECORD_AUDIO;
-+                } else {
-+                    if (isWhitelistedMediaOrigin(requestingOrigin)) {
-+                        androidPermission = Manifest.permission.RECORD_AUDIO;
-+                    } else {
-+                        continue;
-+                    }
-+                }
-             } else if (requestedResource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+-            } else if (requestedResource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
 -                androidPermission = Manifest.permission.CAMERA;
++            if (requestedResource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
 +                if (!hasMediaPermissionWhitelist) {
 +                    androidPermission = Manifest.permission.CAMERA;
 +                } else {
@@ -320,15 +321,23 @@ index 07f73fd..65bd073 100644
              } else if(requestedResource.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
                  if (mAllowsProtectedMedia) {
                    grantedPermissions.add(requestedResource);
-@@ -369,4 +460,4 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
-     public void setHasOnOpenWindowEvent(boolean hasEvent) {
-       mHasOnOpenWindowEvent = hasEvent;
-     }
--}
-\ No newline at end of file
-+}
+@@ -278,13 +366,7 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+                 geolocationPermissionOrigin = null;
+             }
+ 
+-            if (permission.equals(Manifest.permission.RECORD_AUDIO)) {
+-                if (granted && grantedPermissions != null) {
+-                    grantedPermissions.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+-                }
+-                shouldAnswerToPermissionRequest = true;
+-            }
+-
++            // OneKey patch: this WebView never requests or grants RECORD_AUDIO.
+             if (permission.equals(Manifest.permission.CAMERA)) {
+                 if (granted && grantedPermissions != null) {
+                     grantedPermissions.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..d712b46 100644
+index 80c6803..c874505 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -361,7 +370,7 @@ index 80c6803..d712b46 100644
      protected @Nullable
      String messagingModuleName;
      protected @Nullable
-@@ -78,6 +86,259 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -78,6 +86,283 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected boolean hasScrollEvent = false;
      protected boolean nestedScrollEnabled = false;
      protected ProgressChangedFilter progressChangedFilter;
@@ -618,14 +627,42 @@ index 80c6803..d712b46 100644
 +        super.loadUrl(url, additionalHttpHeaders);
 +    }
 +
++    // OneKey patch: only the media policy runs in subframes, never the wallet bridge.
++    private static final String CAMERA_ONLY_SCRIPT =
++            "(function () {\n" +
++            "  function protect(proto, key, legacy) {\n" +
++            "    var original = proto && proto[key];\n" +
++            "    if (typeof original !== 'function') return;\n" +
++            "    proto[key] = function (constraints, success, failure) {\n" +
++            "      if (!constraints) return original.apply(this, arguments);\n" +
++            "      var video = constraints.video;\n" +
++            "      if (!video && constraints.audio) {\n" +
++            "        var error = new DOMException('Microphone access denied', 'NotAllowedError');\n" +
++            "        if (!legacy) return Promise.reject(error);\n" +
++            "        if (typeof failure === 'function') Promise.resolve().then(function () { failure(error); });\n" +
++            "        return;\n" +
++            "      }\n" +
++            "      var camera = { video: video, audio: false };\n" +
++            "      return legacy ? original.call(this, camera, success, failure) : original.call(this, camera);\n" +
++            "    };\n" +
++            "  }\n" +
++            "  protect(window.MediaDevices && MediaDevices.prototype, 'getUserMedia', false);\n" +
++            "  protect(Navigator.prototype, 'getUserMedia', true);\n" +
++            "  protect(Navigator.prototype, 'webkitGetUserMedia', true);\n" +
++            "})();\n";
++    private final boolean supportsDocumentStart;
  
      /**
       * WebView must be created with an context of the current activity
-@@ -87,10 +348,16 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -87,10 +372,20 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
       */
      public RNCWebView(ThemedReactContext reactContext) {
          super(reactContext);
 +        super.setWebViewClient(sSafeNoOpWebViewClient);
++        supportsDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
++        if (supportsDocumentStart) {
++            WebViewCompat.addDocumentStartJavaScript(this, CAMERA_ONLY_SCRIPT, Collections.singleton("*"));
++        }
          mMessagingJSModule = ((ThemedReactContext) this.getContext()).getReactApplicationContext().getJSModule(RNCWebViewMessagingModule.class);
          progressChangedFilter = new ProgressChangedFilter();
      }
@@ -638,7 +675,7 @@ index 80c6803..d712b46 100644
      public void setBasicAuthCredential(RNCBasicAuthCredential credential) {
          mRNCWebViewClient.setBasicAuthCredential(credential);
      }
-@@ -107,6 +374,22 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -107,6 +402,22 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          this.nestedScrollEnabled = nestedScrollEnabled;
      }
  
@@ -661,7 +698,7 @@ index 80c6803..d712b46 100644
      @Override
      public void onHostResume() {
          // do nothing
-@@ -253,7 +536,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -253,7 +564,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              this.bridgeListener = new WebViewCompat.WebMessageListener() {
                @Override
                public void onPostMessage(@NonNull WebView view, @NonNull WebMessageCompat message, @NonNull Uri sourceOrigin, boolean isMainFrame, @NonNull JavaScriptReplyProxy replyProxy) {
@@ -676,7 +713,7 @@ index 80c6803..d712b46 100644
                }
              };
              WebViewCompat.addWebMessageListener(
-@@ -264,6 +553,15 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -264,6 +581,15 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              );
            }
          } else {
@@ -692,7 +729,7 @@ index 80c6803..d712b46 100644
            if (fallbackBridge == null) {
              fallbackBridge = new RNCWebViewBridge(webView);
              addJavascriptInterface(fallbackBridge, JAVASCRIPT_INTERFACE);
-@@ -296,14 +594,41 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -296,23 +622,73 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      protected void evaluateJavascriptWithFallback(String script) {
@@ -736,7 +773,12 @@ index 80c6803..d712b46 100644
              injectJavascriptObject(); // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -312,7 +637,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+ 
+     public void callInjectedJavaScriptBeforeContentLoaded() {
++        // Older WebViews only support best-effort main-frame injection at page start.
++        if (!supportsDocumentStart && getSettings().getJavaScriptEnabled()) {
++            evaluateJavascriptWithFallback(CAMERA_ONLY_SCRIPT);
++        }
          if (getSettings().getJavaScriptEnabled() &&
                  injectedJSBeforeContentLoaded != null &&
                  !TextUtils.isEmpty(injectedJSBeforeContentLoaded)) {
@@ -764,7 +806,7 @@ index 80c6803..d712b46 100644
              injectJavascriptObject();  // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -325,6 +669,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -325,6 +701,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      public void onMessage(String message, String sourceUrl) {
@@ -778,7 +820,7 @@ index 80c6803..d712b46 100644
          ThemedReactContext reactContext = getThemedReactContext();
          RNCWebView mWebView = this;
  
-@@ -333,6 +684,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -333,6 +716,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              webView.post(new Runnable() {
                  @Override
                  public void run() {
@@ -788,7 +830,7 @@ index 80c6803..d712b46 100644
                      if (mRNCWebViewClient == null) {
                          return;
                      }
-@@ -406,16 +760,32 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -406,16 +792,32 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected void dispatchEvent(WebView webView, Event event) {
          ThemedReactContext reactContext = getThemedReactContext();
          int reactTag = RNCWebViewWrapper.getReactTagFromWebView(webView);
@@ -823,7 +865,7 @@ index 80c6803..d712b46 100644
          if (mWebChromeClient != null) {
              mWebChromeClient.onHideCustomView();
          }
-@@ -444,6 +814,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -444,6 +846,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
           */
          @JavascriptInterface
          public void postMessage(String message) {
@@ -1257,7 +1299,7 @@ index 1f6bbfd..39fddce 100644
  #if !TARGET_OS_OSX
  @property (nonatomic, assign) WKDataDetectorTypes dataDetectorTypes;
 diff --git a/node_modules/react-native-webview/apple/RNCWebViewImpl.m b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
-index 7f5c24d..80c7e82 100644
+index 7f5c24d..c7be63f 100644
 --- a/node_modules/react-native-webview/apple/RNCWebViewImpl.m
 +++ b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
 @@ -23,6 +23,61 @@
@@ -1644,10 +1686,15 @@ index 7f5c24d..80c7e82 100644
  }
  
  #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 150000 /* iOS 15 */
-@@ -1294,6 +1448,12 @@ - (void)                         webView:(WKWebView *)webView
+@@ -1294,6 +1448,17 @@ - (void)                         webView:(WKWebView *)webView
                          initiatedByFrame:(WKFrameInfo *)frame
                                      type:(WKMediaCaptureType)type
                           decisionHandler:(void (^)(WKPermissionDecision decision))decisionHandler {
++  // OneKey patch: never grant audio, even when the origin can use the camera.
++  if (type != WKMediaCaptureTypeCamera) {
++    decisionHandler(WKPermissionDecisionDeny);
++    return;
++  }
 +  if (_mediaPermissionWhitelistSet != nil) {
 +    NSString *requestingOrigin = OKCanonicalMediaPermissionOrigin(origin.protocol, origin.host, origin.port);
 +    decisionHandler(requestingOrigin != nil && [_mediaPermissionWhitelistSet containsObject:requestingOrigin]
@@ -1657,7 +1704,7 @@ index 7f5c24d..80c7e82 100644
    if (_mediaCapturePermissionGrantType == RNCWebViewPermissionGrantType_GrantIfSameHost_ElsePrompt || _mediaCapturePermissionGrantType == RNCWebViewPermissionGrantType_GrantIfSameHost_ElseDeny) {
      if ([origin.host isEqualToString:webView.URL.host]) {
        decisionHandler(WKPermissionDecisionGrant);
-@@ -1329,6 +1489,19 @@ - (void)                  webView:(WKWebView *)webView
+@@ -1329,6 +1494,19 @@ - (void)                  webView:(WKWebView *)webView
    decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
                    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler
  {
@@ -1677,7 +1724,7 @@ index 7f5c24d..80c7e82 100644
      static NSDictionary<NSNumber *, NSString *> *navigationTypes;
      static dispatch_once_t onceToken;
  
-@@ -1365,6 +1538,15 @@ - (void)                  webView:(WKWebView *)webView
+@@ -1365,6 +1543,15 @@ - (void)                  webView:(WKWebView *)webView
      if (_onShouldStartLoadWithRequest) {
          int lockIdentifier = [[RNCWebViewDecisionManager getInstance] setDecisionHandler: ^(BOOL shouldStart){
              dispatch_async(dispatch_get_main_queue(), ^{
@@ -1693,7 +1740,7 @@ index 7f5c24d..80c7e82 100644
                  if (!shouldStart) {
                      decisionHandler(WKNavigationActionPolicyCancel);
                      return;
-@@ -1426,6 +1608,7 @@ - (void)                  webView:(WKWebView *)webView
+@@ -1426,6 +1613,7 @@ - (void)                  webView:(WKWebView *)webView
   */
  - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView
  {
@@ -1701,7 +1748,7 @@ index 7f5c24d..80c7e82 100644
    RCTLogWarn(@"Webview Process Terminated");
    if (_onContentProcessDidTerminate) {
      NSMutableDictionary<NSString *, id> *event = [self baseEvent];
-@@ -1441,6 +1624,12 @@ - (void)                    webView:(WKWebView *)webView
+@@ -1441,6 +1629,12 @@ - (void)                    webView:(WKWebView *)webView
    decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse
                      decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler
  {
@@ -1714,7 +1761,7 @@ index 7f5c24d..80c7e82 100644
    WKNavigationResponsePolicy policy = WKNavigationResponsePolicyAllow;
    if ([navigationResponse.response isKindOfClass:[NSHTTPURLResponse class]]) {
      NSHTTPURLResponse *response = (NSHTTPURLResponse *)navigationResponse.response;
-@@ -1485,6 +1674,7 @@ - (void)               webView:(WKWebView *)webView
+@@ -1485,6 +1679,7 @@ - (void)               webView:(WKWebView *)webView
    didFailProvisionalNavigation:(WKNavigation *)navigation
                       withError:(NSError *)error
  {
@@ -1722,7 +1769,7 @@ index 7f5c24d..80c7e82 100644
    if (_onLoadingError) {
      if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) {
        // NSURLErrorCancelled is reported when a page has a redirect OR if you load
-@@ -1565,6 +1755,23 @@ -(void)appWillResignActive
+@@ -1565,6 +1760,23 @@ -(void)appWillResignActive
   * Called when the navigation is complete.
   * @see https://fburl.com/rtys6jlb
   */
@@ -1746,7 +1793,7 @@ index 7f5c24d..80c7e82 100644
  - (void)webView:(WKWebView *)webView
  didFinishNavigation:(WKNavigation *)navigation
  {
-@@ -1656,6 +1863,7 @@ - (void)setPullToRefreshEnabled:(BOOL)pullToRefreshEnabled
+@@ -1656,6 +1868,7 @@ - (void)setPullToRefreshEnabled:(BOOL)pullToRefreshEnabled
  
  - (void)stopLoading
  {
@@ -1754,6 +1801,42 @@ index 7f5c24d..80c7e82 100644
    [_webView stopLoading];
  }
  
+@@ -1830,6 +2043,35 @@ - (void)syncCookiesToWebView:(void (^)(void))completion {
+ 
+ - (void)resetupScripts:(WKWebViewConfiguration *)wkWebViewConfig {
+   [wkWebViewConfig.userContentController removeAllUserScripts];
++  // OneKey patch: WebKit can request system access before consulting WKUIDelegate.
++  // Keep this policy separate from the main-frame wallet bridge.
++  NSString *cameraOnlyScript =
++      @"(function () {\n"
++       "  function protect(proto, key, legacy) {\n"
++       "    var original = proto && proto[key];\n"
++       "    if (typeof original !== 'function') return;\n"
++       "    proto[key] = function (constraints, success, failure) {\n"
++       "      if (!constraints) return original.apply(this, arguments);\n"
++       "      var video = constraints.video;\n"
++       "      if (!video && constraints.audio) {\n"
++       "        var error = new DOMException('Microphone access denied', 'NotAllowedError');\n"
++       "        if (!legacy) return Promise.reject(error);\n"
++       "        if (typeof failure === 'function') Promise.resolve().then(function () { failure(error); });\n"
++       "        return;\n"
++       "      }\n"
++       "      var camera = { video: video, audio: false };\n"
++       "      return legacy ? original.call(this, camera, success, failure) : original.call(this, camera);\n"
++       "    };\n"
++       "  }\n"
++       "  protect(window.MediaDevices && MediaDevices.prototype, 'getUserMedia', false);\n"
++       "  protect(Navigator.prototype, 'getUserMedia', true);\n"
++       "  protect(Navigator.prototype, 'webkitGetUserMedia', true);\n"
++       "})();\n";
++  [wkWebViewConfig.userContentController addUserScript:[[WKUserScript alloc]
++      initWithSource:cameraOnlyScript
++      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
++      forMainFrameOnly:NO]];
++
+   [wkWebViewConfig.userContentController removeScriptMessageHandlerForName:MessageHandlerName];
+   if(self.enableApplePay){
+     if (self.postMessageScript){
 diff --git a/node_modules/react-native-webview/apple/RNCWebViewManager.mm b/node_modules/react-native-webview/apple/RNCWebViewManager.mm
 index f8f375f..914a5f1 100644
 --- a/node_modules/react-native-webview/apple/RNCWebViewManager.mm

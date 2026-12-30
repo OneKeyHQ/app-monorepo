@@ -50,10 +50,18 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
-import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
+import {
+  capsuleRouteFacts,
+  isForceUpdateStrategy,
+} from '../../../components/AppUpdate/updateStrategy';
+import {
+  getForceVersion,
+  useDesktopUpdateHandoff,
+} from '../../../components/AppUpdate/useDesktopUpdateHandoff';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useHelpLink } from '../../../hooks/useHelpLink';
@@ -61,6 +69,7 @@ import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
 import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
 import { FeaturedFooter } from '../components/FeaturedFooter';
+import { holdForceUpdateForDownload } from '../hooks/forceUpdateSurfaces';
 import {
   markPendingContactSupportHandoff,
   useForceUpdateContactSupport,
@@ -143,8 +152,13 @@ function useFeaturedCta({
   const navigation = useAppNavigation();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
-  const { requestTransfer } = useDownloadPackage();
   const helpLink = useHelpLink({ path: 'articles/11461166' });
+  const downloadActions = useDownloadPackage();
+  const { requestTransfer } = downloadActions;
+  const handoffDesktopUpdate = useDesktopUpdateHandoff(
+    navigation.pushFullModal,
+    downloadActions,
+  );
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -246,26 +260,36 @@ function useFeaturedCta({
         Ignore: async () => {
           await closeIfUnlocked();
         },
-        Transfer: async () => {
-          void requestTransfer(status, updateIntent(appUpdateInfo));
-          const release = acquireDeferredGuideBlocker();
-          try {
-            await closeDialog();
-          } catch (error) {
-            release();
-            throw error;
-          }
-          setTimeout(() => {
-            try {
-              navigation.pushModal(EModalRoutes.AppUpdateModal, {
-                screen: EAppUpdateRoutes.DownloadVerify,
-                params: { isForceUpdate: isLocked },
-              });
-            } finally {
-              release();
-            }
-          }, 300);
-        },
+        Transfer: () =>
+          Machine.flow(
+            'CapsuleRoute',
+            capsuleRouteFacts(appUpdateInfo, !!isLocked),
+            {
+              Capsule: () =>
+                handoffDesktopUpdate(appUpdateInfo, closeDialog, (descriptor) =>
+                  intl.formatMessage(descriptor),
+                ),
+              Standard: async () => {
+                void requestTransfer(status, updateIntent(appUpdateInfo));
+                const release = acquireDeferredGuideBlocker();
+                // The dialog unmounts before the download route takes over.
+                const releaseLock = isLocked
+                  ? holdForceUpdateForDownload()
+                  : undefined;
+                try {
+                  await closeDialog();
+                  await timerUtils.wait(300);
+                  navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                    screen: EAppUpdateRoutes.DownloadVerify,
+                    params: { isForceUpdate: isLocked },
+                  });
+                } finally {
+                  releaseLock?.();
+                  release();
+                }
+              },
+            },
+          ),
       });
       return;
     }
@@ -273,13 +297,15 @@ function useFeaturedCta({
     await closeDialog();
     setTimeout(() => dispatchFeatureCta(activeFeature), 300);
   }, [
+    appUpdateInfo,
+    intl,
     preview,
     isPreInstall,
     isLocked,
     previewAction,
     storeUrl,
     status,
-    appUpdateInfo,
+    handoffDesktopUpdate,
     requestTransfer,
     helpLink,
     navigation,
@@ -311,11 +337,16 @@ function FeaturedChangelogContent({
   isPreInstall,
   isLocked,
   onLockChange,
+  onMissingFeatures,
   closeDialog,
 }: {
   isPreInstall: boolean;
   isLocked: boolean;
   onLockChange?: (locked: boolean) => void;
+  onMissingFeatures: (
+    navigation: ReturnType<typeof useAppNavigation>,
+    hasContactedSupport: boolean,
+  ) => void;
   closeDialog: () => Promise<void>;
 }) {
   const intl = useIntl();
@@ -330,6 +361,7 @@ function FeaturedChangelogContent({
   const {
     updateInfo,
     isForceUpdate: isLiveLocked,
+    hasContactedSupport,
     handleContactSupport,
   } = useForceUpdateContactSupport({
     initialForceUpdate: isLocked,
@@ -420,6 +452,18 @@ function FeaturedChangelogContent({
     }
     return { height: carousel + footerHeight };
   });
+
+  useEffect(() => {
+    if (platformEnv.isDesktop && isPreInstall && !isPreview && !features.length)
+      onMissingFeatures(navigation, hasContactedSupport);
+  }, [
+    features.length,
+    hasContactedSupport,
+    isPreInstall,
+    isPreview,
+    navigation,
+    onMissingFeatures,
+  ]);
 
   if (!features.length) return null;
 
@@ -553,8 +597,39 @@ export function showFeaturedChangelogDialog(
   const instanceRef: { current: IDialogInstance | undefined } = {
     current: undefined,
   };
+  let closing = false;
   const closeDialog = async () => {
-    await instanceRef.current?.close({ flag: 'programmatic' });
+    closing = true;
+    try {
+      await instanceRef.current?.close({ flag: 'programmatic' });
+    } catch (error) {
+      closing = false;
+      throw error;
+    }
+  };
+  const onMissingFeatures = (
+    navigation: ReturnType<typeof useAppNavigation>,
+    hasContactedSupport: boolean,
+  ) => {
+    if (closing || !instanceRef.current?.isExist()) return;
+    // Refresh can remove the carousel. Replace an existing mandatory dialog
+    // before releasing its lock. A newly promoted offer belongs to the observer.
+    const live = jotaiDefaultStore.get(appUpdatePersistAtom.atom());
+    const version = isLocked && getForceVersion(live);
+    if (version) {
+      if (hasContactedSupport) markPendingContactSupportHandoff();
+      navigation.pushFullModal(EModalRoutes.AppUpdateModal, {
+        screen: EAppUpdateRoutes.UpdatePreview,
+        params: {
+          latestVersion: version,
+          isForceUpdate: true,
+          autoClose: true,
+        },
+      });
+    }
+    void closeDialog().catch(() => {
+      defaultLogger.update.app.log('featured-update empty-dialog-close-failed');
+    });
   };
 
   const dialogInstance = Dialog.show({
@@ -580,6 +655,7 @@ export function showFeaturedChangelogDialog(
             <FeaturedChangelogContent
               isPreInstall={isPreInstall}
               isLocked={isLocked}
+              onMissingFeatures={onMissingFeatures}
               onLockChange={(nextLocked) => {
                 isLockedRef.current = nextLocked;
                 dialogStore.set({ isLocked: nextLocked });
@@ -606,7 +682,9 @@ export function showFeaturedChangelogDialog(
         });
         if (!isPreInstall) {
           setTimeout(() => {
-            void backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfo(true);
+            void backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfo(true, {
+              background: true,
+            });
           }, 250);
         }
       }

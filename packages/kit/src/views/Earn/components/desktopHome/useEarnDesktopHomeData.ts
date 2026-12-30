@@ -38,6 +38,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
+import { splitPairPositions } from '../../../Borrow/borrowPairMarkets';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
 import { isBorrowReservesPayloadUsable } from '../../../Borrow/hooks/useBorrowReserves';
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
@@ -61,7 +62,9 @@ import type {
   IEarnDesktopWalletTokenGroup,
 } from './earnDesktopHome.utils';
 
-const MARKET_POLLING_INTERVAL = timerUtils.getTimeDurationMs({ minute: 3 });
+export const MARKET_POLLING_INTERVAL = timerUtils.getTimeDurationMs({
+  minute: 3,
+});
 const ACCOUNT_POLLING_INTERVAL = timerUtils.getTimeDurationMs({ minute: 1 });
 // No endpoint spans markets yet, so each market is asked on its own; a few at
 // a time keeps a page load from queueing every request at once
@@ -349,6 +352,7 @@ type IDesktopAccountMarketMemory = {
   lastVerifiedSequence: number;
   latestAttempt?: IEarnDesktopAccountMarket;
   latestAttemptSequence: number;
+  refreshStartedAt?: number;
 };
 const desktopAccountMarketsMemory = new Map<
   string,
@@ -434,6 +438,7 @@ function rememberDesktopAccountMarkets(
   scope: string,
   entries: IEarnDesktopAccountMarket[],
   sequence: number,
+  refreshStartedAt?: number,
 ) {
   let records = desktopAccountMarketsMemory.get(scope);
   if (!records) {
@@ -463,6 +468,7 @@ function rememberDesktopAccountMarkets(
     if (sequence > record.latestAttemptSequence) {
       record.latestAttempt = entry;
       record.latestAttemptSequence = sequence;
+      record.refreshStartedAt = refreshStartedAt;
     }
     if (
       !entry.accountDataUnavailable &&
@@ -586,10 +592,10 @@ export function useRememberedAccountMarket(
 }
 
 /**
- * The account's position in each market. No endpoint spans markets yet, so
- * this asks each market for the account on that market's network. Results are
- * tagged with the account they belong to, so a switch never shows the
- * previous account's loans.
+ * The account's position in each market, each of Morpho's pairs a market of its
+ * own. No endpoint spans markets yet, so this asks each entry of the list for
+ * the account on its network. Results are tagged with the account they belong
+ * to, so a switch never shows the previous account's loans.
  */
 export function useEarnDesktopAccountMarkets({
   sharedCurrency,
@@ -825,9 +831,12 @@ export function useEarnDesktopAccountMarkets({
                   ? lastGood()
                   : unverified();
               }
-              const hasLoan = reserves.borrowed.assets.some((asset) =>
-                hasPositiveBorrowBalance(asset.borrowedAmount),
-              );
+              // An entry of pairs carries each pair's own Health Factor
+              const hasLoan =
+                !reserves.pairs &&
+                reserves.borrowed.assets.some((asset) =>
+                  hasPositiveBorrowBalance(asset.borrowedAmount),
+                );
               const lastGoodHealthFactor = () =>
                 readLastVerified()?.healthFactor;
               // The server sometimes answers with an empty object; the market
@@ -918,7 +927,12 @@ export function useEarnDesktopAccountMarkets({
             !identityMismatch &&
             identityEpoch === (desktopAccountIdentityEpochs.get(scope) ?? 0)
           ) {
-            rememberDesktopAccountMarkets(scope, entries, desktopSequence);
+            rememberDesktopAccountMarkets(
+              scope,
+              entries,
+              desktopSequence,
+              refreshStartedAt,
+            );
           }
         } else {
           accountMarketsMemory.set(scope, answer);
@@ -982,7 +996,7 @@ export function useEarnDesktopAccountMarkets({
     }
   }
   // Every poll answers with new objects; equal positions keep the old ones
-  const entries = useContentStable(projectedEntries);
+  const entries = useContentStable(splitPairPositions(projectedEntries));
   const loans = useMemo(
     () =>
       entries.filter((entry) =>
@@ -1001,6 +1015,8 @@ export function useEarnDesktopAccountMarkets({
     // They must agree on when an earlier read became stale after settlement.
     if (platformEnv.isDesktop || sharedCurrency !== undefined)
       desktopAccountRefreshStarts.set(scope, performance.now());
+    // An explicit refresh can start while an ordinary poll is already loading.
+    if (platformEnv.isDesktop) notifyDesktopAccountMarkets(scope);
     return run({ alwaysSetState: true });
   }, [isScopeUnavailable, run, scope, sharedCurrency]);
 
@@ -1022,6 +1038,10 @@ export function useEarnDesktopAccountMarkets({
         entry.accountIdentityUnverified || entry.accountDataUnavailable,
     );
   const isLoaded = hasSettled && !hasUnavailableEntries;
+  const currentRefresh = platformEnv.isDesktop
+    ? desktopAccountRefreshStarts.get(scope)
+    : undefined;
+  const marketRecords = desktopAccountMarketsMemory.get(scope);
   return {
     entries,
     loans,
@@ -1030,12 +1050,21 @@ export function useEarnDesktopAccountMarkets({
     // Existing entries remain available while a changed market list loads.
     isLoaded,
     hasSettled,
+    // Home can refresh the shared markets while Portfolio stays mounted.
+    // Only the accepted snapshot for each market can restore Supply.
+    isRefreshPending:
+      currentRefresh !== undefined &&
+      markets.some(
+        (market) =>
+          marketRecords?.get(buildBorrowMarketKey(market))?.refreshStartedAt !==
+          currentRefresh,
+      ),
     // The guide can stay visible across polls for the same verified account
     // and market set. Transaction entry still requires the current generation.
     hasPositionSnapshot:
       matchesAccountMarkets &&
       result.requestGeneration !== undefined &&
-      entries.length === markets.length &&
+      projectedEntries.length === markets.length &&
       !hasUnavailableEntries,
     hasError: Boolean(
       isScopeUnavailable ||

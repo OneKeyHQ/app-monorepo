@@ -437,6 +437,9 @@ VerifyReceiptState(f) ==
        ELSE "pending"
 AutomaticMode(mode) == mode # "Unknown" /\ Decide("Mode",mode)[1] = "Preference"
 
+ManualChoice(status) == IF status = "notify" THEN "Start" ELSE IF status \in Failures \cup {"done"} THEN "Retry" ELSE "Ignore"
+Started(status) == status \notin {"notify","done"}
+
 MachineRules == [
   PostUpdateSurface |-> [f \in [standalone:BOOLEAN,panel:BOOLEAN,pushed:BOOLEAN] |->
     IF f.standalone \/ (f.panel /\ f.pushed) THEN "Defer" ELSE IF f.panel THEN "ReadApproval" ELSE "Continue"],
@@ -561,10 +564,14 @@ MachineRules == [
   RevisionPlan |-> [f \in [hold:BOOLEAN,preserve:BOOLEAN,relax:BOOLEAN] |->
     IF f.hold /\ f.relax THEN "Relax" ELSE IF f.hold \/ f.preserve THEN "Keep" ELSE "Publish"],
   RevokeQuit |-> [f \in [desktop:BOOLEAN,clear:BOOLEAN,url:BOOLEAN,revoked:BOOLEAN] |-> f.desktop /\ f.clear /\ f.url /\ ~f.revoked],
-  AutoPublish |-> [f \in [notify:BOOLEAN,download:BOOLEAN,background:BOOLEAN,forced:BOOLEAN] |->
-    IF ~f.notify THEN "Ignore"
-    ELSE IF f.download THEN "Download"
-    ELSE IF f.background /\ f.forced THEN "Force"
+  ReadyBundleSync |-> [f \in [readyUpgrade:BOOLEAN,update:BOOLEAN,blocked:BOOLEAN,wasForced:BOOLEAN,forced:BOOLEAN,auto:BOOLEAN,empty:BOOLEAN] |->
+    IF ~f.readyUpgrade \/ ~f.update \/ f.blocked THEN "Ignore"
+    ELSE IF f.forced /\ ~f.wasForced THEN "Promote"
+    ELSE IF ~f.forced /\ f.wasForced /\ f.auto /\ f.empty THEN "Restore"
+    ELSE "Ignore"],
+  AutoPublish |-> [f \in [notify:BOOLEAN,promoted:BOOLEAN,download:BOOLEAN,background:BOOLEAN,forced:BOOLEAN] |->
+    IF f.notify /\ f.download THEN "Download"
+    ELSE IF (f.notify \/ f.promoted) /\ f.background /\ f.forced THEN "Force"
     ELSE "Ignore"],
   GuardRevision |-> [f \in [same:BOOLEAN] |-> IF f.same THEN "Commit" ELSE "Discard"],
   PublicationResult |-> [f \in [event:{"Stored","Rejected","Manual","Force","Replaced"}] |->
@@ -575,8 +582,8 @@ MachineRules == [
   OfferMode |-> [f \in [mode:WireModes] |-> IF f.mode = "Unknown" THEN "Manual" ELSE f.mode],
   PreferenceResult |-> [f \in [enabled:BOOLEAN] |-> IF f.enabled THEN "Enabled" ELSE "AutoOff"],
   ChannelResult |-> [f \in [store:BOOLEAN,force:BOOLEAN] |-> IF ~f.store THEN "Direct" ELSE IF f.force THEN "ForcedStore" ELSE "Store"],
-  StartOffer |-> [f \in [shell:BOOLEAN,ready:BOOLEAN,prompted:BOOLEAN,update:BOOLEAN,rollback:BOOLEAN,notify:BOOLEAN,auto:BOOLEAN] |->
-    IF f.prompted \/ f.ready THEN "NoChange" ELSE IF f.update /\ (~f.auto \/ f.notify) THEN IF f.shell THEN "ShellNewer" ELSE "BundleNewer"
+  StartOffer |-> [f \in [shell:BOOLEAN,ready:BOOLEAN,prompted:BOOLEAN,update:BOOLEAN,rollback:BOOLEAN,notify:BOOLEAN,auto:BOOLEAN,retryForce:BOOLEAN] |->
+    IF f.prompted \/ (f.ready /\ ~f.retryForce) THEN "NoChange" ELSE IF f.update /\ (~f.auto \/ f.notify) THEN IF f.shell THEN "ShellNewer" ELSE "BundleNewer"
     ELSE IF f.rollback /\ f.notify THEN "BundleOlder" ELSE "NoChange"],
   Release |-> [f \in ReleaseFacts |-> ReleasePath(f)],
   DownloadRelease |-> [f \in ReleaseFacts |-> ReleasePath(f) = "ReadArtifact"],
@@ -600,7 +607,10 @@ MachineRules == [
       [] f.clock="Mismatch" -> "Mismatch" [] f.clock="Expired" -> "ReceiptExpired"
       [] f.clock \in {"Wait","Running"} -> "HandedOff" [] OTHER -> "Superseded"],
   TaskExit |-> [f \in [same:BOOLEAN,retry:BOOLEAN] |-> IF ~f.same THEN "Superseded" ELSE IF f.retry THEN "RetryScheduled" ELSE "Rejected"],
-  DesktopArtifact |-> [f \in [allowed:BOOLEAN,force:BOOLEAN] |-> IF f.allowed THEN "Continue" ELSE IF f.force THEN "Prompt" ELSE "Stop"],
+  DesktopArtifact |-> [f \in [allowed:BOOLEAN,force:BOOLEAN,changed:BOOLEAN,manualToSilent:BOOLEAN,sameArtifact:BOOLEAN] |->
+    IF f.force THEN "Prompt" ELSE IF ~f.allowed THEN "Stop"
+    ELSE IF ~f.changed THEN "Continue"
+    ELSE IF f.manualToSilent /\ f.sameArtifact THEN "RecheckAuto" ELSE "Stop"],
   PendingEvent |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
     IF f.aligned THEN "Aligned" ELSE IF ~f.sameBuild THEN "BuildChanged" ELSE IF ~f.retryDue THEN "NotDue" ELSE "PendingValid"],
   Startup |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
@@ -656,7 +666,8 @@ MachineRules == [
   RetainTask |-> [f \in [same:BOOLEAN,forced:BOOLEAN,rollback:BOOLEAN,consent:BOOLEAN] |->
     IF f.same /\ ~f.rollback /\ f.consent THEN "Retire"
     ELSE IF f.same /\ ~f.forced /\ ~f.rollback THEN "Retain" ELSE "Review"],
-  DropPending |-> [f \in [pending:BOOLEAN,same:BOOLEAN,publish:BOOLEAN] |-> f.pending /\ ~f.same /\ f.publish],
+  DropPending |-> [f \in [pending:BOOLEAN,same:BOOLEAN,publish:BOOLEAN,forceBundle:BOOLEAN] |->
+    f.pending /\ ((~f.same /\ f.publish) \/ (f.same /\ f.forceBundle))],
   ProbeBuiltin |-> [f \in [bundle:BOOLEAN,empty:BOOLEAN] |-> f.bundle \/ f.empty],
   Sync |-> [f \in [launch:BOOLEAN,forced:BOOLEAN,extension:BOOLEAN,hour:BOOLEAN,day:BOOLEAN] |->
     f.launch \/ f.forced \/ (IF f.extension THEN f.day ELSE f.hour)],
@@ -680,7 +691,8 @@ MachineRules == [
     ELSE IF f.aligned THEN "Complete"
     ELSE IF f.phase = "running" THEN IF f.stale THEN "Recover" ELSE "Running"
     ELSE IF f.shell /\ f.grace THEN "Wait" ELSE IF f.shell THEN "Interrupted" ELSE "Mismatch"],
-  ManualLaunch |-> [f \in [desktop:BOOLEAN,shell:BOOLEAN,manual:BOOLEAN] |-> f.desktop /\ f.shell /\ f.manual],
+  ProcessLaunch |-> [f \in [desktop:BOOLEAN,shell:BOOLEAN,manual:BOOLEAN,upgrade:BOOLEAN] |->
+    f.desktop /\ (IF f.shell THEN f.manual ELSE f.upgrade)],
   ProcessAdmission |-> [f \in [valid:BOOLEAN,fresh:BOOLEAN,attempted:BOOLEAN] |-> f.valid /\ ~f.fresh /\ ~f.attempted],
   TaskFailure |-> [f \in [code:Codes,interrupted:BOOLEAN,retryable:BOOLEAN] |->
     IF f.code = "PACKAGE_MISSING" THEN "Missing" ELSE IF f.interrupted \/ f.retryable THEN "Retry"
@@ -767,11 +779,39 @@ MachineRules == [
   QuitSource |-> [f \in [desktopShell:BOOLEAN,forced:BOOLEAN] |-> f.desktopShell /\ ~f.forced],
   UndoPrepare |-> [f \in [published:BOOLEAN,desktop:BOOLEAN,source:BOOLEAN] |-> ~f.published /\ f.desktop /\ f.source],
   LaunchRoute |-> [f \in [installed:BOOLEAN] |-> IF f.installed THEN "Completion" ELSE "Foreground"],
-  SyncPrompt |-> [f \in [status:Wire,forced:BOOLEAN,auto:BOOLEAN,update:BOOLEAN,host:BOOLEAN,prompted:BOOLEAN] |->
-    IF f.prompted \/ ~f.update THEN "Ignore" ELSE IF f.status \notin {"ready","done"} /\ f.forced THEN "Force"
+  SyncPrompt |-> [f \in [status:Wire,forced:BOOLEAN,auto:BOOLEAN,update:BOOLEAN,host:BOOLEAN,prompted:BOOLEAN,pendingForce:BOOLEAN] |->
+    IF f.prompted \/ ~f.update THEN "Ignore"
+    ELSE IF f.forced /\ f.status # "done" /\ (f.status # "ready" \/ f.pendingForce) THEN "Force"
     ELSE IF f.status = "notify" /\ ~f.auto /\ f.host THEN "Offer" ELSE "Ignore"],
   Reminder |-> [f \in [ready:BOOLEAN,bundle:BOOLEAN] |-> f.ready /\ f.bundle],
-  HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN] |-> f.desktop /\ f.bundle],
+  HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN,details:BOOLEAN] |-> f.desktop /\ (f.bundle \/ f.details)],
+  ToolboxDot |-> [f \in [needUpdate:BOOLEAN,visible:BOOLEAN,redundant:BOOLEAN,firmware:BOOLEAN,xfpMissing:BOOLEAN] |->
+    f.firmware \/ f.xfpMissing \/ (f.needUpdate /\ f.visible /\ ~f.redundant)],
+  StartedUpdate |-> [f \in [status:Wire] |-> Started(f.status)],
+  CapsuleRoute |-> [f \in [details:BOOLEAN,forced:BOOLEAN,preview:BOOLEAN,started:BOOLEAN] |->
+    IF f.details /\ ~f.forced /\ (~f.preview \/ f.started) THEN "Capsule" ELSE "Standard"],
+  CapsuleForce |-> [f \in [forced:BOOLEAN,open:BOOLEAN,shell:BOOLEAN,active:BOOLEAN,wasForced:BOOLEAN,replacing:BOOLEAN] |->
+    f.forced /\ (f.open \/ f.replacing \/ (f.shell /\ f.active /\ ~f.wasForced))],
+  CapsuleDialog |-> [f \in [locked:BOOLEAN,done:BOOLEAN,forced:BOOLEAN,manual:BOOLEAN,details:BOOLEAN] |->
+    IF f.locked \/ f.done THEN "Close" ELSE IF f.forced THEN "Force"
+    ELSE IF f.manual \/ f.details THEN "Display" ELSE "Close"],
+  CapsuleConfirm |-> [f \in [same:BOOLEAN,locked:BOOLEAN,notified:BOOLEAN,sameRelease:BOOLEAN,details:BOOLEAN,started:BOOLEAN] |->
+    IF f.locked THEN "Discard"
+    ELSE IF f.details /\ f.started /\ f.sameRelease /\ (f.notified \/ f.same) THEN "Details"
+    ELSE IF f.same THEN "Confirm" ELSE "Discard"],
+  CapsuleHandoff |-> [f \in [status:Wire,details:BOOLEAN,sameRelease:BOOLEAN,sameIntent:BOOLEAN,forced:BOOLEAN] |->
+    IF f.forced \/ ~f.sameRelease THEN "Reconcile"
+    ELSE IF ~f.details THEN "Discard"
+    ELSE IF ManualChoice(f.status) = "Ignore" THEN "Details"
+    ELSE IF ~f.sameIntent THEN IF Started(f.status) THEN "Details" ELSE "Discard"
+    ELSE "Download"],
+  CapsuleReplacement |-> [f \in [forced:BOOLEAN,changed:BOOLEAN,details:BOOLEAN,manual:BOOLEAN,notify:BOOLEAN,silent:BOOLEAN,autoDownload:BOOLEAN,advanced:BOOLEAN] |->
+    IF f.forced THEN "Force"
+    ELSE IF ~f.changed /\ f.details /\ f.advanced THEN "Details"
+    ELSE IF f.changed /\ f.details /\ f.notify /\ (f.manual \/ (f.silent /\ ~f.autoDownload)) THEN "Preview"
+    ELSE "Discard"],
+  CapsuleProgress |-> [f \in [forced:BOOLEAN,same:BOOLEAN,details:BOOLEAN,started:BOOLEAN] |->
+    IF f.forced THEN "Force" ELSE IF f.same /\ f.details /\ f.started THEN "Details" ELSE "Discard"],
 
   InspectStage |-> [f \in [same:BOOLEAN,done:BOOLEAN,ready:BOOLEAN,notify:BOOLEAN] |->
     f.same /\ ~f.done /\ ~f.ready /\ ~f.notify],
@@ -832,11 +872,13 @@ MachineRules == [
   VerifyReceipt |-> [f \in [row:{"download","signature","content"},status:Wire,code:Codes,step:ReceiptSteps,retrying:BOOLEAN] |->
     VerifyReceiptState(f)],
   HeaderSurface |-> [f \in [needUpdate:BOOLEAN,shell:BOOLEAN,mode:WireModes,
-                            ready:BOOLEAN,done:BOOLEAN,manualInstall:BOOLEAN,store:BOOLEAN,source:BOOLEAN,autoDownload:BOOLEAN] |->
-    LET capsule == f.shell /\ f.mode # "Force" /\ ~f.manualInstall /\ ~f.store /\ f.source
-        visible == VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready,f.manualInstall)
-    IN IF capsule \/ f.done THEN
-         IF capsule /\ f.needUpdate /\ (visible \/ (f.mode = "Silent" /\ ~f.autoDownload))
+                            status:Wire,store:BOOLEAN,source:BOOLEAN,autoDownload:BOOLEAN] |->
+    LET manual == f.status = "manualInstall"
+        capsule == f.shell /\ f.mode # "Force" /\ ~manual /\ ~f.store /\ f.source
+        visible == VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.status = "ready",manual)
+        silentCapsule == f.mode = "Silent" /\ (~f.autoDownload \/ Started(f.status))
+    IN IF capsule \/ f.status = "done" THEN
+         IF capsule /\ f.needUpdate /\ (visible \/ silentCapsule)
          THEN "CapsuleActive"
          ELSE "CapsuleIdle"
        ELSE IF f.needUpdate /\ visible THEN "Button"
@@ -848,8 +890,9 @@ MachineRules == [
   PreviewHelp |-> [f \in [forced:BOOLEAN] |-> f.forced],
   PreviewAction |-> [f \in [extension:BOOLEAN,shell:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
     IF f.extension THEN "HelpLink" ELSE IF f.shell /\ f.store THEN "Store" ELSE IF f.source THEN "Transfer" ELSE "Ignore"],
-  OpenUpdate |-> [f \in [status:Wire] |->
-    CASE f.status \in {"done","notify"} -> "Preview" [] f.status = "updateIncomplete" -> "Incomplete"
+  OpenUpdate |-> [f \in [status:Wire,forcedMenu:BOOLEAN] |->
+    IF f.forcedMenu THEN "Preview"
+    ELSE CASE f.status \in {"done","notify"} -> "Preview" [] f.status = "updateIncomplete" -> "Incomplete"
       [] f.status = "manualInstall" -> "Manual" [] OTHER -> "Details"],
   DirectUpdate |-> [f \in [status:Wire,bundle:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
     IF f.status = "updateIncomplete" THEN "Incomplete" ELSE IF f.status = "manualInstall" THEN "Manual"
@@ -917,8 +960,7 @@ MachineRules == [
   UnsafeReceipt |-> [f \in [code:Codes] |-> f.code \in Unsafe],
   Corrupt |-> [f \in [code:Codes] |-> f.code \in InvalidBytes],
   Receipt |-> [f \in [status:Wire,valid:BOOLEAN,unsafe:BOOLEAN,retryable:BOOLEAN] |-> ReceiptChoice(f)],
-  Manual |-> [f \in [status:Wire] |-> IF f.status = "notify" THEN "Start"
-    ELSE IF f.status \in Failures \cup {"done"} THEN "Retry" ELSE "Ignore"],
+  Manual |-> [f \in [status:Wire] |-> ManualChoice(f.status)],
   TrustedReceipt |-> [f \in [valid:BOOLEAN,unsafe:BOOLEAN] |-> f.valid /\ ~f.unsafe],
   TransferEntry |-> [f \in [status:Wire,manual:BOOLEAN,valid:BOOLEAN,retryable:BOOLEAN,entry:ChecksOnly \cup {"download"}] |->
     IF (f.entry \in ChecksOnly \/ (f.manual /\ f.status = "verifyASC")) /\ ~f.valid THEN "InvalidReceipt"
@@ -987,6 +1029,31 @@ MachineRules == [
 \* The CLI instantiates the policy. Make every check reachable from
 \* ValidDecision even when the model checker skips imported assumptions.
 PolicyChecks ==
+  /\ (\A f \in DOMAIN MachineRules.OpenUpdate :
+        f.forcedMenu => MachineRules.OpenUpdate[f] = "Preview")
+  /\ (\A f \in DOMAIN MachineRules.CapsuleRoute :
+        MachineRules.CapsuleRoute[f] = "Capsule" => f.details /\ ~f.forced /\ (f.preview => f.started))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleForce :
+        f.forced /\ (f.open \/ f.replacing \/ (f.active /\ f.shell /\ ~f.wasForced)) => MachineRules.CapsuleForce[f])
+  /\ (\A f \in DOMAIN MachineRules.ToolboxDot :
+        f.firmware \/ f.xfpMissing => MachineRules.ToolboxDot[f])
+  /\ (\A f \in DOMAIN MachineRules.CapsuleDialog :
+        MachineRules.CapsuleDialog[f] = "Display" => ~f.locked /\ ~f.done /\ ~f.forced /\ (f.manual \/ f.details))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleConfirm :
+        /\ (MachineRules.CapsuleConfirm[f] = "Details" => ~f.locked /\ f.sameRelease /\ f.details /\ f.started)
+        /\ (MachineRules.CapsuleConfirm[f] = "Confirm" => ~f.locked /\ f.same))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleHandoff :
+        /\ (MachineRules.CapsuleHandoff[f] = "Download" => f.sameRelease /\ f.sameIntent /\ f.details /\ ~f.forced)
+        /\ (~f.forced /\ f.details /\ f.sameRelease /\ ~f.sameIntent /\ Started(f.status) => MachineRules.CapsuleHandoff[f] = "Details")
+        /\ (f.forced => MachineRules.CapsuleHandoff[f] = "Reconcile"))
+  /\ (\A f \in DOMAIN MachineRules.CapsuleReplacement :
+        /\ (MachineRules.CapsuleReplacement[f] = "Details" <=> ~f.forced /\ ~f.changed /\ f.details /\ f.advanced)
+        /\ (MachineRules.CapsuleReplacement[f] = "Preview" => ~f.forced /\ f.changed /\ f.details /\ f.notify /\ (f.manual \/ (f.silent /\ ~f.autoDownload))))
+  /\ (\A f \in DOMAIN MachineRules.DesktopArtifact :
+        MachineRules.DesktopArtifact[f] = "Continue" => f.allowed /\ ~f.force /\ ~f.changed)
+  /\ (\A f \in DOMAIN MachineRules.DesktopArtifact :
+        MachineRules.DesktopArtifact[f] = "RecheckAuto" <=>
+          (f.allowed /\ ~f.force /\ f.changed /\ f.manualToSilent /\ f.sameArtifact))
   /\ (\A f \in DOMAIN MachineRules.LaunchSlot :
        /\ (MachineRules.LaunchSlot[f]="Wait" <=> f.lease /\ f.pending)
        /\ (MachineRules.LaunchSlot[f]="Acquire" <=> ~f.lease))
@@ -1096,7 +1163,8 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.CompletionGate :
         f.locked => MachineRules.CompletionGate[f] # "Finalize")
   /\ (\A f \in DOMAIN MachineRules.StartOffer :
-        (f.auto \/ ~f.update) /\ ~f.notify => MachineRules.StartOffer[f] = "NoChange")
+        /\ ((f.auto \/ ~f.update) /\ ~f.notify => MachineRules.StartOffer[f] = "NoChange")
+        /\ (f.ready /\ f.shell /\ f.retryForce /\ f.update /\ ~f.auto /\ ~f.prompted => MachineRules.StartOffer[f] = "ShellNewer"))
   /\ (\A f \in DOMAIN MachineRules.Desktop :
         MachineRules.Desktop[f] \in {"Reject","Control"} /\ (f.store => MachineRules.Desktop[f] = "Reject"))
   /\ (\A f \in DOMAIN MachineRules.DesktopCheck :
@@ -1106,7 +1174,8 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.ClearCache :
         (MachineRules.ClearCache[f] = "Keep") <=> f.staged)
   /\ (\A f \in DOMAIN MachineRules.SyncPrompt :
-        ~f.update => MachineRules.SyncPrompt[f] = "Ignore")
+        /\ (~f.update => MachineRules.SyncPrompt[f] = "Ignore")
+        /\ (f.status = "ready" /\ f.forced /\ f.pendingForce /\ f.update /\ ~f.prompted => MachineRules.SyncPrompt[f] = "Force"))
   /\ Decide("Confirm","ManualRequired") = <<"ManualInstall","EnterManual">>
   /\ (\A f \in DOMAIN MachineRules.HandoffOutcome :
         (MachineRules.HandoffOutcome[f] = "ManualRequired") <=> f.manual)
@@ -1114,16 +1183,28 @@ PolicyChecks ==
         Decide(MachineRules.WithdrawSeed[f],"Withdraw") = <<"Stopped","Retire">>)
   /\ (\A f \in DOMAIN MachineRules.FailureTimer :
         (MachineRules.FailureTimer[f] = "Freeze") <=> (f.downloading /\ f.terminal /\ f.exhausted))
+  /\ (\A f \in DOMAIN MachineRules.ReadyBundleSync :
+        /\ (MachineRules.ReadyBundleSync[f] = "Restore" => f.readyUpgrade /\ f.update /\ ~f.blocked /\ f.auto /\ f.empty /\ ~f.forced)
+        /\ (MachineRules.ReadyBundleSync[f] = "Promote" <=> f.readyUpgrade /\ f.update /\ ~f.blocked /\ f.forced /\ ~f.wasForced))
   /\ (\A f \in DOMAIN MachineRules.AutoPublish :
-        MachineRules.AutoPublish[f] # "Ignore" => f.notify /\ (f.download \/ (f.background /\ f.forced)))
+        /\ (MachineRules.AutoPublish[f] = "Download" => f.notify /\ f.download)
+        /\ (MachineRules.AutoPublish[f] = "Force" => (f.notify \/ f.promoted) /\ f.background /\ f.forced)
+        /\ (~f.notify /\ f.promoted /\ f.background /\ f.forced => MachineRules.AutoPublish[f] = "Force"))
+  /\ (\A f \in DOMAIN MachineRules.ProcessLaunch :
+        f.desktop /\ ~f.shell /\ f.upgrade => MachineRules.ProcessLaunch[f])
+  /\ (\A f \in DOMAIN MachineRules.DropPending :
+        f.pending /\ f.same => MachineRules.DropPending[f] = f.forceBundle)
   /\ (\A f \in DOMAIN MachineRules.PreviewAction :
         f.extension => MachineRules.PreviewAction[f] = "HelpLink")
   /\ (\A f \in DOMAIN MachineRules.VersionUpToDate :
         (MachineRules.VersionUpToDate[f] => ~f.hidden) /\
         ((~f.missing /\ (~f.sameApp \/ ~f.sameBundle)) => ~MachineRules.VersionUpToDate[f]))
   /\ (\A f \in DOMAIN MachineRules.HeaderSurface :
-        ((f.mode = "Seamless" /\ ~f.done /\ ~f.manualInstall) => MachineRules.HeaderSurface[f] \notin {"CapsuleActive","Button"}) /\
-        ((f.needUpdate /\ ~f.done /\ f.manualInstall) => MachineRules.HeaderSurface[f] = "Button"))
+        LET surface == MachineRules.HeaderSurface[f]
+        IN /\ ((f.mode = "Seamless" /\ f.status # "manualInstall") => surface \notin {"CapsuleActive","Button"})
+           /\ ((f.needUpdate /\ f.status = "manualInstall") => surface = "Button")
+           /\ ((f.mode = "Silent" /\ f.autoDownload /\ f.needUpdate /\ f.shell /\ ~f.store /\ f.source /\ f.status # "manualInstall")
+               => (surface = "CapsuleActive" <=> f.status \in Transfers \cup Failures \cup {"ready"})))
   /\ (\A f \in DOMAIN MachineRules.SettingsVersionItem :
         (f.needUpdate /\ f.manualInstall) => MachineRules.SettingsVersionItem[f] = "Upgrade")
   /\ (\A f \in DOMAIN MachineRules.Capsule :

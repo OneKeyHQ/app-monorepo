@@ -1,4 +1,12 @@
-import { memo, useMemo, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { debounce } from 'lodash';
@@ -9,6 +17,7 @@ import {
   Button,
   Dialog,
   Divider,
+  Keyboard,
   SegmentControl,
   SizableText,
   XStack,
@@ -23,18 +32,19 @@ import {
   swapSlippageWillFailMinValue,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
-import {
-  ESwapSlippageCustomStatus,
-  ESwapSlippageSegmentKey,
-} from '@onekeyhq/shared/types/swap/types';
+import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
-import { SlippageInput } from './SlippageInput';
+import {
+  SlippageInput,
+  formatSlippageInputDisplayValue,
+} from './SlippageInput';
 
 const SlippageSettingDialog = ({
   swapSlippage,
   onSave,
   autoValue,
   isMEV,
+  sheetLayout,
 }: {
   swapSlippage: ISwapSlippageSegmentItem;
   autoValue: number;
@@ -43,72 +53,138 @@ const SlippageSettingDialog = ({
     close: IDialogInstance['close'],
   ) => void;
   isMEV: boolean;
+  sheetLayout?: { compact: boolean };
 }) => {
-  const [swapSlippageStatus, setSwapSlippageStatus] = useState(swapSlippage);
   const intl = useIntl();
+  const compact = sheetLayout?.compact;
+  // Short screens need the warning directly under the input, above Save.
+  const stackPresets = sheetLayout && !compact;
+  const [{ slippage, edit, editorKey }, setForm] = useState<{
+    slippage: ISwapSlippageSegmentItem;
+    edit?: { text: string; invalid: boolean; message?: string };
+    editorKey: number;
+  }>({ slippage: swapSlippage, editorKey: 0 });
+  const isCustom = slippage.key === ESwapSlippageSegmentKey.CUSTOM;
 
-  const [customValueState, setCustomValueState] = useState<{
-    status: ESwapSlippageCustomStatus;
-    message: string;
-  }>({ status: ESwapSlippageCustomStatus.NORMAL, message: '' });
+  const applyValue = useCallback(
+    (text: string) => {
+      const value = new BigNumber(text);
+      const invalid =
+        value.isNaN() || value.isNegative() || value.gt(swapSlippageMaxValue);
+      let message: string | undefined;
+      if (invalid) {
+        message = intl.formatMessage({
+          id: ETranslations.slippage_tolerance_error_message,
+        });
+      } else if (value.lte(swapSlippageWillFailMinValue)) {
+        message = intl.formatMessage(
+          { id: ETranslations.slippage_tolerance_warning_message_2 },
+          { number: swapSlippageWillFailMinValue },
+        );
+      } else if (value.gte(swapSlippageWillAheadMinValue)) {
+        message = intl.formatMessage(
+          { id: ETranslations.slippage_tolerance_warning_message_1 },
+          { number: swapSlippageWillAheadMinValue },
+        );
+      }
+      setForm((prev) => {
+        // An edit can arrive after Auto was selected, even in the same batch.
+        if (sheetLayout && prev.slippage.key === ESwapSlippageSegmentKey.AUTO) {
+          return prev;
+        }
+        return {
+          ...prev,
+          slippage: invalid
+            ? prev.slippage
+            : { key: ESwapSlippageSegmentKey.CUSTOM, value: value.toNumber() },
+          edit: { text, invalid, message },
+        };
+      });
+    },
+    [intl, sheetLayout],
+  );
+  // The sheet must save the visible edit even if Save is tapped immediately.
   const handleSlippageChange = useMemo(
-    () =>
-      debounce((value: string) => {
-        const valueBN = new BigNumber(value);
-        if (
-          valueBN.isNaN() ||
-          valueBN.isNegative() ||
-          valueBN.gt(swapSlippageMaxValue)
-        ) {
-          setCustomValueState({
-            status: ESwapSlippageCustomStatus.ERROR,
-            message: intl.formatMessage({
-              id: ETranslations.slippage_tolerance_error_message,
-            }),
-          });
-          return;
-        }
-        setSwapSlippageStatus({
-          key: ESwapSlippageSegmentKey.CUSTOM,
-          value: valueBN.toNumber(),
-        });
-        if (valueBN.lte(swapSlippageWillFailMinValue)) {
-          setCustomValueState({
-            status: ESwapSlippageCustomStatus.WRONG,
-            message: intl.formatMessage(
-              {
-                id: ETranslations.slippage_tolerance_warning_message_2,
-              },
-              { number: swapSlippageWillFailMinValue },
-            ),
-          });
-          return;
-        }
-        if (valueBN.gte(swapSlippageWillAheadMinValue)) {
-          setCustomValueState({
-            status: ESwapSlippageCustomStatus.WRONG,
-            message: intl.formatMessage(
-              {
-                id: ETranslations.slippage_tolerance_warning_message_1,
-              },
-              { number: swapSlippageWillAheadMinValue },
-            ),
-          });
-          return;
-        }
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.NORMAL,
-          message: '',
-        });
-      }, 350),
-    [intl],
+    () => (sheetLayout ? applyValue : debounce(applyValue, 350)),
+    [applyValue, sheetLayout],
   );
 
+  const wasCustom = useRef(isCustom);
+  useLayoutEffect(() => {
+    if (sheetLayout && wasCustom.current && !isCustom) {
+      Keyboard.dismiss();
+    }
+    wasCustom.current = isCustom;
+  }, [isCustom, sheetLayout]);
+  const input = (
+    <SlippageInput
+      key={editorKey}
+      swapSlippage={slippage}
+      onChangeText={handleSlippageChange}
+      props={
+        sheetLayout
+          ? {
+              autoScrollToTop: false,
+              value:
+                edit?.text ?? formatSlippageInputDisplayValue(slippage.value),
+            }
+          : undefined
+      }
+      testID="swap-slippage-custom-input"
+    />
+  );
+  const presets = useMemo(
+    () => (
+      <XStack>
+        {swapSlippageCustomDefaultList.map((item, index, items) => {
+          const last = index === items.length - 1;
+          return (
+            <Fragment key={item}>
+              <Button
+                testID="slippage-setting-dialog-key-value-btn"
+                flex={stackPresets ? 1 : undefined}
+                variant="secondary"
+                size="medium"
+                borderTopRightRadius={last ? '$2' : 0}
+                borderBottomRightRadius={last ? '$2' : 0}
+                borderTopLeftRadius={index === 0 ? '$2' : 0}
+                borderBottomLeftRadius={index === 0 ? '$2' : 0}
+                onPress={() => applyValue(String(item))}
+              >{`${item}${last ? '  ' : ''}%`}</Button>
+              {last ? null : <Divider vertical />}
+            </Fragment>
+          );
+        })}
+      </XStack>
+    ),
+    [applyValue, stackPresets],
+  );
+  const warning =
+    isCustom && edit?.message ? (
+      <SizableText
+        size="$bodySmMedium"
+        color={edit.invalid ? '$textCritical' : '$textCaution'}
+      >
+        {edit.message}
+      </SizableText>
+    ) : null;
+
+  const description = (
+    <SizableText
+      size={compact ? '$bodySm' : '$bodyMd'}
+      color="$textSubdued"
+      minHeight={stackPresets ? '$10' : undefined}
+    >
+      {intl.formatMessage({ id: ETranslations.slippage_tolerance_description })}
+    </SizableText>
+  );
+  const details = isCustom ? warning : description;
+
   return (
-    <YStack gap="$4">
+    <YStack gap={compact ? '$2' : '$4'}>
       <SegmentControl
         fullWidth
-        value={swapSlippageStatus.key}
+        value={slippage.key}
         options={swapSlippageItems.map((item) => ({
           label: intl.formatMessage({
             id:
@@ -119,97 +195,73 @@ const SlippageSettingDialog = ({
           value: item.key,
         }))}
         onChange={(value) => {
-          const keyValue = value as ESwapSlippageSegmentKey;
-          setSwapSlippageStatus({
-            key: keyValue,
-            value:
-              keyValue === ESwapSlippageSegmentKey.AUTO
-                ? autoValue
-                : swapSlippage.value,
+          const key = value as ESwapSlippageSegmentKey;
+          const auto = key === ESwapSlippageSegmentKey.AUTO;
+          setForm((prev) => {
+            if (sheetLayout && prev.slippage.key === key) return prev;
+            return {
+              slippage: { key, value: auto ? autoValue : swapSlippage.value },
+              edit: sheetLayout ? undefined : prev.edit,
+              // Use the mounted key even if several presses batch together.
+              // Keep it to dismiss on Auto, remount for native autoFocus on Custom.
+              editorKey: sheetLayout && !auto ? editorKey + 1 : editorKey,
+            };
           });
         }}
       />
-      {swapSlippageStatus.key !== ESwapSlippageSegmentKey.CUSTOM ? (
-        <SlippageInput
-          swapSlippage={swapSlippageStatus}
-          onChangeText={handleSlippageChange}
-          testID="swap-slippage-custom-input"
-        />
-      ) : null}
-      {swapSlippageStatus.key === ESwapSlippageSegmentKey.CUSTOM ? (
+      {sheetLayout || isCustom ? (
         <XStack gap="$2.5">
-          <SlippageInput
-            swapSlippage={swapSlippageStatus}
-            onChangeText={handleSlippageChange}
-            testID="swap-slippage-custom-input"
-          />
-          <XStack>
-            {swapSlippageCustomDefaultList.map(
-              (item: number, index: number) => (
-                <>
-                  <Button
-                    testID="slippage-setting-dialog-key-value-btn"
-                    key={item}
-                    variant="secondary"
-                    size="medium"
-                    borderTopRightRadius={index !== 2 ? 0 : '$2'}
-                    borderBottomRightRadius={index !== 2 ? 0 : '$2'}
-                    borderTopLeftRadius={index !== 0 ? 0 : '$2'}
-                    borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
-                    onPress={() => {
-                      setCustomValueState({
-                        status: ESwapSlippageCustomStatus.NORMAL,
-                        message: '',
-                      });
-                      setSwapSlippageStatus({
-                        key: ESwapSlippageSegmentKey.CUSTOM,
-                        value: item,
-                      });
-                    }}
-                  >{`${item}${
-                    index === swapSlippageCustomDefaultList.length - 1
-                      ? '  '
-                      : ''
-                  }%`}</Button>
-                  {index !== swapSlippageCustomDefaultList.length - 1 ? (
-                    <Divider vertical />
-                  ) : null}
-                </>
-              ),
-            )}
-          </XStack>
+          {input}
+          {isCustom && !stackPresets ? presets : null}
         </XStack>
-      ) : null}
-      {swapSlippageStatus.key === ESwapSlippageSegmentKey.AUTO ? (
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({
-            id: ETranslations.slippage_tolerance_description,
-          })}
-        </SizableText>
-      ) : null}
-      {swapSlippageStatus.key !== ESwapSlippageSegmentKey.AUTO &&
-      customValueState.status !== ESwapSlippageCustomStatus.NORMAL ? (
-        <SizableText
-          size="$bodySmMedium"
-          color={
-            customValueState.status === ESwapSlippageCustomStatus.ERROR
-              ? '$textCritical'
-              : '$textCaution'
-          }
-        >
-          {customValueState.message}
-        </SizableText>
-      ) : null}
+      ) : (
+        input
+      )}
+      {sheetLayout ? (
+        // Overlap both full-width cells so Yoga reserves the taller height,
+        // including when the sheet opens directly in Custom.
+        <XStack>
+          <YStack
+            w="100%"
+            flexShrink={0}
+            opacity={isCustom ? 0 : 1}
+            pointerEvents="none"
+            aria-hidden={isCustom}
+          >
+            {description}
+          </YStack>
+          {stackPresets || warning ? (
+            <YStack
+              w="100%"
+              flexShrink={0}
+              ml="-100%"
+              gap="$1"
+              opacity={isCustom ? 1 : 0}
+              collapsable={false}
+              pointerEvents={isCustom ? 'auto' : 'none'}
+              aria-hidden={!isCustom}
+            >
+              {stackPresets ? presets : null}
+              {warning}
+            </YStack>
+          ) : null}
+        </XStack>
+      ) : (
+        details
+      )}
       {isMEV ? (
         <>
-          <Divider mt="$2" />
+          <Divider mt={compact ? '$0' : '$2'} />
           <YStack gap="$1">
             <SizableText size="$bodyLgMedium" color="$text">
               {intl.formatMessage({
                 id: ETranslations.mev_protection_label,
               })}
             </SizableText>
-            <SizableText size="$bodyMd" color="$textSubdued">
+            <SizableText
+              size={compact ? '$bodySm' : '$bodyMd'}
+              color="$textSubdued"
+            >
               {intl.formatMessage({
                 id: ETranslations.mev_protection_desc,
               })}
@@ -219,18 +271,17 @@ const SlippageSettingDialog = ({
       ) : null}
 
       <Dialog.Footer
+        footerProps={compact ? { pb: '$3' } : undefined}
         showCancelButton={false}
         onConfirmText={intl.formatMessage({
           id: ETranslations.slippage_tolerance_button_save,
         })}
         confirmButtonProps={{
           variant: 'primary',
-          disabled:
-            swapSlippageStatus.key === ESwapSlippageSegmentKey.CUSTOM &&
-            customValueState.status === ESwapSlippageCustomStatus.ERROR,
+          disabled: isCustom && !!edit?.invalid,
         }}
         onConfirm={({ close }) => {
-          onSave(swapSlippageStatus, close);
+          onSave(slippage, close);
         }}
       />
     </YStack>

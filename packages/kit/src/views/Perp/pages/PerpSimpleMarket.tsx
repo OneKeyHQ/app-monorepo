@@ -29,6 +29,7 @@ import {
   Skeleton,
   XStack,
   YStack,
+  useInGlassHeader,
   useInPageDialog,
   useIsModalPage,
   useTabSceneWindow,
@@ -79,6 +80,7 @@ import { SimpleValue } from '../components/Simple/SimpleValue';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
+import { usePerpsResumeSnapshot } from '../hooks/usePerpsResumeSnapshot';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
@@ -294,6 +296,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   coin,
   currentPosition,
   positionAccountAddress,
+  syncing,
   valid,
   submitting,
   simplePageBackground,
@@ -301,6 +304,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   coin: string;
   currentPosition: IPerpsAssetPosition | undefined;
   positionAccountAddress: string | undefined;
+  syncing: boolean;
   valid: boolean;
   submitting: boolean;
   simplePageBackground: ComponentProps<typeof YStack>['bg'];
@@ -309,6 +313,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   const [activeAccount] = usePerpsActiveAccountAtom();
   const navigation = useAppNavigation();
   const owner =
+    !syncing &&
     positionAccountAddress &&
     activeAccount.accountAddress?.toLowerCase() ===
       positionAccountAddress.toLowerCase()
@@ -319,12 +324,17 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   // buttons stay where they are.
   const tabBarSpace = useInPageTabBarSpace(true);
   const positionPending =
-    !currentPosition && Boolean(activeAccount.accountAddress) && !owner;
-  const order = (targetCoin: string, side: 'long' | 'short') =>
+    !syncing &&
+    !currentPosition &&
+    Boolean(activeAccount.accountAddress) &&
+    !owner;
+  const order = (targetCoin: string, side: 'long' | 'short') => {
+    if (syncing) return;
     navigation.push(EModalPerpRoutes.MobilePerpSimpleOrder, {
       coin: targetCoin,
       side,
     });
+  };
   return (
     <Page.Footer safeAreaBottomMode={isBesideList ? 'content' : 'container'}>
       <YStack bg={simplePageBackground}>
@@ -410,7 +420,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="accent"
-                disabled={submitting}
+                disabled={submitting || syncing}
                 onPress={() => order(coin, 'long')}
               >
                 {intl.formatMessage({ id: ETranslations.perp_trade_long })}
@@ -422,7 +432,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="destructive"
-                disabled={submitting}
+                disabled={submitting || syncing}
                 onPress={() => order(coin, 'short')}
               >
                 {intl.formatMessage({ id: ETranslations.perp_trade_short })}
@@ -619,7 +629,7 @@ const SimpleMarketMetrics = memo(function SimpleMarketMetrics({
   );
 });
 
-function SimpleMarketQuotes({
+const SimpleMarketQuotes = memo(function SimpleMarketQuotes({
   coin,
   assetId,
   valid,
@@ -757,12 +767,50 @@ function SimpleMarketQuotes({
       />
     </>
   );
-}
+});
 
 type ISimpleMarketRoute = RouteProp<
   IModalPerpParamList,
   EModalPerpRoutes.MobilePerpSimpleMarket
 >;
+
+function SimpleMarketHeaderActions({
+  coin,
+  onHistory,
+}: {
+  coin: string;
+  onHistory: () => void;
+}) {
+  const intl = useIntl();
+  const inGlassHeader = useInGlassHeader();
+  const size = inGlassHeader ? 'medium' : 'small';
+  const historyTitle = intl.formatMessage(
+    { id: ETranslations.perp_simple_coin_trade_history__title },
+    { coin: parseDexCoin(coin).displayName },
+  );
+
+  return (
+    <XStack alignItems="center" gap={inGlassHeader ? '$2.5' : '$5'}>
+      <HeaderIconButton
+        testID="perps-simple-history"
+        icon="ClockTimeHistoryOutline"
+        size={size}
+        iconSize="$6"
+        title={historyTitle}
+        accessibilityLabel={historyTitle}
+        onPress={onHistory}
+      />
+      {/* The star fills more of its viewBox than the home search icon.
+          Scale only the glyph so both buttons keep the same hit area. */}
+      <FavoriteButton
+        coin={coin}
+        size={size}
+        iconSize="$6"
+        iconScale={inGlassHeader ? 20 / 24 : undefined}
+      />
+    </XStack>
+  );
+}
 
 function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const theme = useTheme();
@@ -796,8 +844,11 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     route.params.coin,
     focused && isSimpleMode,
   );
+  const livePositions = usePerpsAccountScopedPositionsState();
+  const snapshot = usePerpsResumeSnapshot();
+  const resume = isSimpleMode ? snapshot : undefined;
   const { activePositions: positions, accountAddress: positionAccountAddress } =
-    usePerpsAccountScopedPositionsState();
+    resume ?? livePositions;
   const currentPosition = positions.find(
     (item) => item.position.coin === route.params.coin,
   );
@@ -882,34 +933,22 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   );
   const renderHeaderRight = useCallback(() => {
     const { coin } = route.params;
-    const historyTitle = intl.formatMessage(
-      { id: ETranslations.perp_simple_coin_trade_history__title },
-      { coin: parseDexCoin(coin).displayName },
-    );
     return (
-      <XStack alignItems="center" gap="$5">
-        <HeaderIconButton
-          testID="perps-simple-history"
-          icon="ClockTimeHistoryOutline"
-          size="small"
-          iconSize="$6"
-          title={historyTitle}
-          accessibilityLabel={historyTitle}
-          onPress={() =>
-            navigation.pushModal(EModalRoutes.PerpModal, {
-              screen: EModalPerpRoutes.PerpTradersHistoryList,
-              params: {
-                initialTab: 'Trades',
-                coin,
-                sourceSimpleMarketCoin: coin,
-              },
-            })
-          }
-        />
-        <FavoriteButton coin={coin} iconSize="$6" />
-      </XStack>
+      <SimpleMarketHeaderActions
+        coin={coin}
+        onHistory={() =>
+          navigation.pushModal(EModalRoutes.PerpModal, {
+            screen: EModalPerpRoutes.PerpTradersHistoryList,
+            params: {
+              initialTab: 'Trades',
+              coin,
+              sourceSimpleMarketCoin: coin,
+            },
+          })
+        }
+      />
     );
-  }, [intl, navigation, route.params]);
+  }, [navigation, route.params]);
   const renderHeaderLeft = useCallback(
     () =>
       isBesideList ? (
@@ -985,6 +1024,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
             assetId={valid ? instrument.assetId : undefined}
             position={currentPosition}
             positionAccountAddress={positionAccountAddress}
+            syncing={Boolean(resume)}
             entry={route.params}
             initialTab={route.params.initialPortfolioTab}
           />
@@ -1003,6 +1043,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
         coin={route.params.coin}
         currentPosition={currentPosition}
         positionAccountAddress={positionAccountAddress}
+        syncing={Boolean(resume)}
         valid={valid}
         submitting={submitting}
         simplePageBackground={simplePageBackground}

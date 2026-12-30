@@ -59,8 +59,17 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [{ mobileTradingMode: 'pro' }],
 }));
+const mockOptionClick = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { ui: { button: { click: jest.fn() } } },
+  defaultLogger: {
+    perp: {
+      common: {
+        perpTradingModeOptionClick: (params: unknown) =>
+          mockOptionClick(params),
+      },
+    },
+    ui: { button: { click: jest.fn() } },
+  },
 }));
 jest.mock('./TradingModeIllustration', () => ({
   TradingModeIllustration: ({ mode }: { mode: string }) => (
@@ -69,12 +78,15 @@ jest.mock('./TradingModeIllustration', () => ({
 }));
 
 beforeEach(() => {
+  jest.clearAllMocks();
   mockSubmitting = false;
 });
 
 it('previews the selected mode and applies it only once on confirmation', () => {
   const onSelect = jest.fn();
-  const view = render(<TradingModeOptions onSelect={onSelect} />);
+  const view = render(
+    <TradingModeOptions selectorId="selector" onSelect={onSelect} />,
+  );
   const simple = view.getByTestId('perps-mode-dialog-simple');
   const confirm = view.getByTestId('perps-mode-dialog-confirm');
   expect(view.getByTestId('preview').textContent).toBe('pro');
@@ -82,6 +94,11 @@ it('previews the selected mode and applies it only once on confirmation', () => 
   expect(simple.getAttribute('aria-checked')).toBe('true');
   expect(view.getByTestId('preview').textContent).toBe('simple');
   expect(onSelect).not.toHaveBeenCalled();
+  expect(mockOptionClick).toHaveBeenCalledWith({
+    selectorId: 'selector',
+    tradingUiMode: 'pro',
+    selectedMode: 'simple',
+  });
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   expect(onSelect.mock.calls).toEqual([['simple']]);
@@ -89,10 +106,14 @@ it('previews the selected mode and applies it only once on confirmation', () => 
 
 it('discards an unconfirmed selection when the dialog is dismissed', () => {
   const onSelect = jest.fn();
-  const first = render(<TradingModeOptions onSelect={onSelect} />);
+  const first = render(
+    <TradingModeOptions selectorId="selector" onSelect={onSelect} />,
+  );
   fireEvent.click(first.getByTestId('perps-mode-dialog-simple'));
   first.unmount();
-  const next = render(<TradingModeOptions onSelect={onSelect} />);
+  const next = render(
+    <TradingModeOptions selectorId="selector" onSelect={onSelect} />,
+  );
   expect(next.getByTestId('preview').textContent).toBe('pro');
   expect(onSelect).not.toHaveBeenCalled();
 });
@@ -100,7 +121,9 @@ it('discards an unconfirmed selection when the dialog is dismissed', () => {
 it('blocks both selection and confirmation while an order is pending', () => {
   mockSubmitting = true;
   const onSelect = jest.fn();
-  const view = render(<TradingModeOptions onSelect={onSelect} />);
+  const view = render(
+    <TradingModeOptions selectorId="selector" onSelect={onSelect} />,
+  );
   fireEvent.click(view.getByTestId('perps-mode-dialog-simple'));
   fireEvent.click(view.getByTestId('perps-mode-dialog-confirm'));
   expect(view.getByTestId('preview').textContent).toBe('pro');

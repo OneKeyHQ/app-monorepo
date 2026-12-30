@@ -182,7 +182,7 @@ export function useExtensionUpdatingFromExpandTab() {
   const actions = useFirmwareUpdateActions();
 
   useEffect(() => {
-    if (platformEnv.isExtensionUiPopup) {
+    if (platformEnv.isExtensionUiPopup || platformEnv.isExtensionUiSidePanel) {
       void actions.openChangeLogOfExtension(route.params);
       window.close();
     }

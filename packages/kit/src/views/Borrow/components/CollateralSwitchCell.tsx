@@ -741,6 +741,10 @@ export function CollateralSwitch({
       position="relative"
       ai="center"
       jc="center"
+      // Android 16, RN 0.88.0 (2026-12-30). When preview ends on exit, both
+      // onPress and opacity change. Pinning only the inner wrapper moved the
+      // addViewAt failure from the Switch to its wrapper. Retest both on RN upgrades.
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       // Keep the compact Switch's own hit target intact. The shared Switch
       // uses the platform control by default, matching Swap's privacy mode;
       // adding a padded halo here would put the target outside the parent on
@@ -756,7 +760,10 @@ export function CollateralSwitch({
             }
       }
     >
-      <Stack opacity={previewLoading ? 0 : 1}>
+      <Stack
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        opacity={previewLoading ? 0 : 1}
+      >
         <Switch
           testID={BorrowTestIDs.suppliedCollateralSwitch}
           value={value}

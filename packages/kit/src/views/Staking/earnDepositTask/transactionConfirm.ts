@@ -99,6 +99,14 @@ export function waitForEarnTransactionConfirm({
         onAbort();
         return true;
       });
+    const wrapAbortError = (error: unknown) => {
+      if (!(error instanceof BeforeSendAbortError)) return error;
+      return new BeforeSendAbortError(error.message, () => {
+        const handled = error.onAbort();
+        if (handled) onAbort();
+        return handled;
+      });
+    };
     const rollBack = () => {
       if (!sending) return;
       sending = false;
@@ -113,7 +121,20 @@ export function waitForEarnTransactionConfirm({
       ...params,
       onBeforePreActions: (...args) => {
         if (isStale()) throw closeStale();
-        return params.onBeforePreActions?.(...args);
+        try {
+          const result = params.onBeforePreActions?.(...args);
+          if (
+            result &&
+            typeof (result as Promise<unknown>).then === 'function'
+          ) {
+            return Promise.resolve(result).catch((error) => {
+              throw isStale() ? closeStale() : wrapAbortError(error);
+            });
+          }
+          return result;
+        } catch (error) {
+          throw isStale() ? closeStale() : wrapAbortError(error);
+        }
       },
       onPreActionsLifecycle: (event) => {
         preActions.record(event);
@@ -124,7 +145,7 @@ export function waitForEarnTransactionConfirm({
         try {
           await beforeSendGuard?.(sendParams);
         } catch (error) {
-          throw isStale() ? closeStale() : error;
+          throw isStale() ? closeStale() : wrapAbortError(error);
         }
         if (isStale() || (canSendNow && !canSendNow())) throw closeStale();
         try {

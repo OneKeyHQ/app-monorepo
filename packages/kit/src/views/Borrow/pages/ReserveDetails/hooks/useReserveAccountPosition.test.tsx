@@ -496,6 +496,60 @@ it('never offers the reserve itself as the collateral to borrow it against', asy
   expect(hook.result.current.marketCollateral).toBeUndefined();
 });
 
+it('starts a loan on the only collateral a market takes, supplied there or not', async () => {
+  const offer = (symbol: string, canBeCollateral: boolean) => ({
+    reserveAddress: symbol.toLowerCase(),
+    token: { symbol, address: `0x${symbol}` },
+    canBeCollateral,
+    walletBalance: { title, description: title },
+  });
+  const read = async (offers: unknown[]) => {
+    mockReserves.mockReset().mockResolvedValue({
+      ...emptyMarket,
+      supply: { assets: offers },
+    });
+    const hook = renderHook(() =>
+      useReserveAccountPosition({
+        accountId: 'same-id',
+        accountAddress: '0xA',
+        networkId: 'evm--8453',
+        provider: 'morpho-market',
+        marketAddress: '0xpair',
+        reserveAddress: 'usdc',
+      }),
+    );
+    await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+    return hook.result.current.marketCollateral;
+  };
+  // Morpho's cbBTC / USDC market lists the token it lends too
+  expect(await read([offer('USDC', false), offer('cbBTC', true)])).toEqual({
+    symbol: 'cbBTC',
+    reserveAddress: 'cbbtc',
+    contractAddress: '0xcbBTC',
+  });
+  expect(
+    await read([offer('WETH', true), offer('cbBTC', true)]),
+  ).toBeUndefined();
+  // Never pairs a reserve with itself or applies Morpho's fallback to Aave
+  expect(await read([offer('USDC', true)])).toBeUndefined();
+  mockReserves.mockReset().mockResolvedValue({
+    ...emptyMarket,
+    supply: { assets: [offer('cbBTC', true)] },
+  });
+  const aaveHook = renderHook(() =>
+    useReserveAccountPosition({
+      accountId: 'same-id',
+      accountAddress: '0xA',
+      networkId: 'evm--8453',
+      provider: 'aave',
+      marketAddress: '0xmarket',
+      reserveAddress: 'usdc',
+    }),
+  );
+  await waitFor(() => expect(aaveHook.result.current.isReady).toBe(true));
+  expect(aaveHook.result.current.marketCollateral).toBeUndefined();
+});
+
 it('retains the newest successful position when an older refresh finishes later', async () => {
   let finishOld: (value: unknown) => void = () => undefined;
   const old = new Promise<unknown>((resolve) => {

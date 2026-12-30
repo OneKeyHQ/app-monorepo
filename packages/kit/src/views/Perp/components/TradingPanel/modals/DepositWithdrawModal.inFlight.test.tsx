@@ -117,6 +117,9 @@ const mockService = (methods: object = {}) =>
   mockWithFallback(methods, async () => undefined);
 
 const mockAccount = mockStore(ACCOUNT_1);
+const mockWithdraw = jest.fn();
+let mockWithdrawReady = false;
+let mockPressKey: (key: string) => void;
 const mockFetchMode = jest.fn<Promise<string | undefined>, [string]>();
 const mockModeError = jest.fn<void, [string]>();
 const mockTokens = mockStore<object>({ tokens: {} });
@@ -295,13 +298,6 @@ jest.mock('@onekeyhq/components', () => {
     Box,
   );
 });
-jest.mock(
-  '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor',
-  () => ({
-    useAmountEditor: () => ({}),
-    useAmountEditSession: () => () => true,
-  }),
-);
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   get default() {
@@ -311,7 +307,15 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   perpsActiveAccountAtom: { get: async () => mockAccount.get() },
   usePerpsActiveAccountAtom: () => mockAccount.use(),
-  usePerpsAbstractionModeAtom: () => [undefined],
+  usePerpsAbstractionModeAtom: () => [
+    mockWithdrawReady
+      ? {
+          accountAddress: mockAccount.get().accountAddress,
+          mode: 'disabled',
+          source: 'live',
+        }
+      : undefined,
+  ],
   usePerpsDepositTokensAtom: () => mockTokens.use(),
   usePerpsDepositSendingAtom: () => mockSending.use(),
   usePerpsDepositOrderAtom: () => [{ orders: [] }, jest.fn()],
@@ -347,15 +351,28 @@ jest.mock(
   },
 );
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
-  AmountKeypadKeys: () => null,
+  AmountKeypadKeys: (props: { onKeyPress: typeof mockPressKey }) => {
+    mockPressKey = props.onKeyPress;
+    return null;
+  },
   AmountKeypadShortcut: () => null,
-  AmountKeypadPanel: (props: { showAction: boolean; action: ReactNode }) =>
-    props.showAction ? props.action : null,
+  AmountKeypadPanel: (props: {
+    showAction: boolean;
+    action: ReactNode;
+    children: ReactNode;
+  }) => (
+    <>
+      {props.children}
+      {props.showAction ? props.action : null}
+    </>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions',
-  () => ({ useHyperliquidActions: () => ({ current: {} }) }),
+  () => ({
+    useHyperliquidActions: () => ({ current: { withdraw: mockWithdraw } }),
+  }),
 );
 jest.mock('@onekeyhq/kit/src/views/Earn/earnWindowReturn', () => ({
   captureEarnWindowReturnOnSend: () => undefined,
@@ -384,6 +401,7 @@ jest.mock('./DepositTokenSelectionContent', () => ({}));
 jest.mock('./useUsdcWithdrawRouting', () => ({
   useUsdcWithdrawRouting: () => ({
     withdrawRoute: 'bridge',
+    isWithdrawRouteReady: mockWithdrawReady,
     withdrawDestinationId: 'arbitrum',
     withdrawDestinations: [],
     refreshWithdrawRoute: () => undefined,
@@ -466,6 +484,7 @@ beforeEach(() => {
   // The form logs a deposit that fails.
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   mockRouteParams = { actionType: 'deposit' };
+  mockWithdrawReady = false;
   mockAccount.set(ACCOUNT_1);
   mockFetchMode.mockReset().mockResolvedValue(undefined);
   mockSending.set([]);
@@ -483,6 +502,72 @@ afterEach(() => {
   platformEnv.isNative = false;
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+it.each([
+  ['address', { ...ACCOUNT_1, accountAddress: ACCOUNT_2.accountAddress }],
+  ['account ID', { ...ACCOUNT_2, accountAddress: ACCOUNT_1.accountAddress }],
+] as const)(
+  'starts a new withdrawal amount when the %s changes',
+  async (_, next) => {
+    platformEnv.isNative = true;
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawReady = true;
+    const form = await openForm();
+    await form.enterAmount('37');
+    act(() =>
+      mockAccount.set({
+        ...ACCOUNT_1,
+        accountAddress: ACCOUNT_1.accountAddress.toUpperCase(),
+      }),
+    );
+    await settle();
+    expect(form.amount()).toBe('37');
+
+    act(() => mockAccount.set(next));
+    await settle();
+    expect(form.amount()).toBe('');
+    await form.press();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+
+    await form.enterAmount('16');
+    await form.press();
+    expect(mockWithdraw).toHaveBeenCalledTimes(1);
+    expect(mockWithdraw).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userAccountId: next.accountId,
+        userAddress: next.accountAddress,
+        amount: '16',
+      }),
+    );
+  },
+);
+
+it('discards pending withdrawal keys when the account changes in the same render', async () => {
+  platformEnv.isNative = true;
+  mockRouteParams = { actionType: 'withdraw' };
+  mockWithdrawReady = true;
+  const form = await openForm();
+  const pressForFirstAccount = mockPressKey;
+  act(() => {
+    pressForFirstAccount('3');
+    mockAccount.set(ACCOUNT_2);
+  });
+  await settle();
+  expect(form.amount()).toBe('');
+  act(() => {
+    pressForFirstAccount('7');
+    mockPressKey('1');
+    mockPressKey('6');
+  });
+  expect(form.amount()).toBe('16');
+  await form.press();
+  expect(mockWithdraw).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userAccountId: ACCOUNT_2.accountId,
+      amount: '16',
+    }),
+  );
 });
 
 it('logs a failed withdrawal mode refresh without the account and lets the user retry', async () => {

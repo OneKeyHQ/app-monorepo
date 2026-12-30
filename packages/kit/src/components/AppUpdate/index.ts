@@ -3,6 +3,8 @@
 // imports now point here.
 
 export {
+  canShowDesktopPackageDetails,
+  isAppUpdateStarted,
   isAutoUpdateStrategy,
   isForceUpdateStrategy,
   isShowAppUpdateUIWhenUpdating,
@@ -24,3 +26,5 @@ export {
 } from './useAppUpdate';
 
 export { AppUpdateForeground } from './AppUpdateForeground';
+
+export { shouldShowToolboxDot } from './updateStrategy';

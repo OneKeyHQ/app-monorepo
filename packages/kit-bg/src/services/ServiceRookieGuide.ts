@@ -185,20 +185,14 @@ class ServiceRookieGuide extends ServiceBase {
       };
 
       defaultLogger.rookieGuide.guide.hyperliquidReferralResolved({
-        accountId,
-        indexedAccountId,
-        deriveType,
         eligible: result.eligible,
-        reason: result.reason,
-        address: result.address,
       });
 
       return result;
-    } catch (error) {
+    } catch {
       // Silent fail — errors here must not break the rest of the guide response
       defaultLogger.rookieGuide.guide.hyperliquidReferralResolved({
         skipped: 'catch_error',
-        catchError: (error as Error)?.message ?? String(error),
       });
       return undefined;
     }

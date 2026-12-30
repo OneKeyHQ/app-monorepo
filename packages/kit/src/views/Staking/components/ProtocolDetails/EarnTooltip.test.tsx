@@ -18,13 +18,15 @@ jest.mock('@onekeyhq/components', () => {
     Image: () => null,
     NumberSizeableText: Box,
     Popover: ({
+      title,
       renderTrigger,
       renderContent,
     }: {
+      title?: string;
       renderTrigger: ReactNode;
       renderContent: ReactNode;
     }) => (
-      <div data-testid="popover">
+      <div data-testid="popover" data-title={title}>
         {renderTrigger}
         {renderContent}
       </div>
@@ -85,5 +87,23 @@ describe('a tooltip the server sent with nothing in it', () => {
     );
     expect(screen.getByTestId('staking-icon-btn')).toBeTruthy();
     expect(screen.getByText('Base')).toBeTruthy();
+  });
+
+  it('uses title.text as the body when the server sends a text tooltip without description (OK-69015)', () => {
+    render(
+      <EarnTooltip
+        title="Est. receive"
+        tooltip={text({
+          title: {
+            text: 'These tokens represent your assets and earnings.',
+          },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('staking-icon-btn')).toBeTruthy();
+    expect(screen.getByTestId('popover').dataset.title).toBe('Est. receive');
+    expect(
+      screen.getByText('These tokens represent your assets and earnings.'),
+    ).toBeTruthy();
   });
 });

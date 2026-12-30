@@ -83,6 +83,7 @@ function DeriveTypeVisibleController({
       width={!usedVisible ? 0 : undefined}
       opacity={!usedVisible ? 0 : undefined}
       overflow={!usedVisible ? 'hidden' : undefined}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
     >
       {children({ visible, setVisible })}
     </Stack>

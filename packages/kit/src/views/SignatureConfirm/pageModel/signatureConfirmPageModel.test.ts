@@ -10,6 +10,7 @@ import {
 import type {
   IDisplayComponent,
   IDisplayComponentApprove,
+  IDisplayComponentInternalAssets,
   IDisplayComponentSimulation,
   IDisplayComponentToken,
   ISignatureConfirmDisplay,
@@ -25,6 +26,7 @@ import {
   findAddressTags,
   getLeadLines,
   getWalletSendPreview,
+  keepWalletSendPrice,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
 
@@ -180,6 +182,8 @@ function rowText(row: ISignatureConfirmPageRow) {
       return 'network';
     case 'rent':
       return `rent ${row.amount} ${row.symbol}`;
+    case 'refundableFee':
+      return `refundableFee ${row.amount} ${row.symbol}`;
     case 'address':
       return `${row.role} ${short(row.address)}${tagsText(row.tags)}`;
     case 'time':
@@ -1421,6 +1425,265 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(keepWalletSendTokenImage(contract, formToken)).toBe(contract);
   });
 
+  it("keeps the worth the wallet send's form showed where the app reads the request itself", () => {
+    // A network the parse request shows nothing for: the app's own decoder reads the send, and its line names no price.
+    const formToken = {
+      address: '',
+      decimals: 7,
+      isNative: true,
+      logoURI: 'coin.png',
+      name: 'Stellar',
+      symbol: 'XLM',
+    };
+    const networkId = 'stellar--mainnet';
+    const known = { networkId, tokenInfo: formToken, price: '0.25' };
+    const preview = buildWalletSendPreviewModel({
+      networkId,
+      tokenInfo: formToken,
+      amount: '4',
+      toAddress: OTHER,
+      price: known.price,
+    });
+    const read = (
+      asset: ISignatureConfirmPageAsset,
+    ): ISignatureConfirmPageModel => ({
+      ...preview,
+      hero: [{ kind: 'asset', asset }],
+    });
+    const priceOf = (model: ISignatureConfirmPageModel) => {
+      const line = model.hero[0];
+      if (line.kind !== 'asset') return undefined;
+      if (line.asset.type === EParseTxComponentType.InternalAssets) {
+        return line.asset.price;
+      }
+      if (line.asset.type === EParseTxComponentType.Token) {
+        return line.asset.token.price;
+      }
+      return undefined;
+    };
+    const internal = (
+      overrides?: Partial<IDisplayComponentInternalAssets>,
+    ): ISignatureConfirmPageAsset => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: '',
+      name: 'Stellar',
+      icon: 'coin.png',
+      symbol: 'XLM',
+      amount: '',
+      amountParsed: '4',
+      transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: '',
+      isNative: true,
+      ...overrides,
+    });
+    // The preview showed the worth; the read line goes on showing it.
+    expect(priceOf(preview)).toBe(0.25);
+    expect(priceOf(keepWalletSendPrice(read(internal()), known))).toBe('0.25');
+    // A chain's own coin can be named by its denomination, and a decoder can leave out which token it read.
+    expect(
+      priceOf(
+        keepWalletSendPrice(
+          read(internal({ tokenIdOnNetwork: 'basecoin' })),
+          known,
+        ),
+      ),
+    ).toBe('0.25');
+    expect(
+      priceOf(
+        keepWalletSendPrice(
+          read(internal({ tokenIdOnNetwork: undefined, isNative: undefined })),
+          known,
+        ),
+      ),
+    ).toBe('0.25');
+
+    // A token is the form's only at the form's address.
+    const formIssued = {
+      ...formToken,
+      address: 'USDC:GFORMISSUER',
+      isNative: false,
+      symbol: 'USDC',
+    };
+    const knownIssued = { networkId, tokenInfo: formIssued, price: '1' };
+    const issued = (tokenIdOnNetwork: string) =>
+      read(internal({ symbol: 'USDC', isNative: false, tokenIdOnNetwork }));
+    expect(
+      priceOf(keepWalletSendPrice(issued(formIssued.address), knownIssued)),
+    ).toBe('1');
+    const lookalike = issued('USDC:GOTHERISSUER');
+    expect(keepWalletSendPrice(lookalike, knownIssued)).toBe(lookalike);
+
+    // Nothing else takes the form's price: another asset, the coin beside a token of its symbol, an NFT.
+    const other = read(internal({ symbol: 'AQUA', isNative: false }));
+    expect(keepWalletSendPrice(other, known)).toBe(other);
+    const coin = read(internal({ symbol: 'USDC', isNative: true }));
+    expect(keepWalletSendPrice(coin, knownIssued)).toBe(coin);
+    const nft = read(internal({ isNFT: true }));
+    expect(keepWalletSendPrice(nft, known)).toBe(nft);
+    // A form that knew no price has none to keep.
+    const unpriced = read(internal());
+    for (const price of [undefined, '', '0', 'NaN']) {
+      expect(
+        keepWalletSendPrice(unpriced, {
+          networkId,
+          tokenInfo: formToken,
+          price,
+        }),
+      ).toBe(unpriced);
+    }
+    // A line the parse request read keeps what that request says of its price, with or without one.
+    const parsed = read({
+      type: EParseTxComponentType.Token,
+      label: '',
+      token: {
+        info: formToken,
+        balance: '0',
+        balanceParsed: '0',
+        fiatValue: '0',
+        price: 0,
+      },
+      amount: '4',
+      amountParsed: '4',
+      networkId: 'stellar--mainnet',
+      showNetwork: false,
+    });
+    expect(keepWalletSendPrice(parsed, known)).toBe(parsed);
+  });
+
+  describe("the wallet send form's price goes only to the line of the form's token", () => {
+    const line = (
+      overrides?: Partial<IDisplayComponentInternalAssets>,
+    ): ISignatureConfirmPageHero => ({
+      kind: 'asset',
+      asset: {
+        type: EParseTxComponentType.InternalAssets,
+        label: '',
+        name: '',
+        icon: '',
+        symbol: 'USDC',
+        amount: '',
+        amountParsed: '4',
+        transferDirection: ETransferDirection.Out,
+        ...overrides,
+      },
+    });
+    const token = (
+      overrides?: Partial<IDisplayComponentToken['token']['info']>,
+    ) => ({
+      address: CONTRACT,
+      decimals: 6,
+      isNative: false,
+      logoURI: '',
+      name: '',
+      symbol: 'USDC',
+      ...overrides,
+    });
+    // The price each line shows after the form's is kept, in the lines' order.
+    const pricesKept = (
+      known: Parameters<typeof keepWalletSendPrice>[1],
+      hero: ISignatureConfirmPageHero[],
+    ) => {
+      const preview = buildWalletSendPreviewModel({
+        networkId: known.networkId,
+        tokenInfo: known.tokenInfo,
+        amount: '4',
+        toAddress: OTHER,
+        price: known.price,
+      });
+      return keepWalletSendPrice({ ...preview, hero }, known).hero.map(
+        (shown) =>
+          shown.kind === 'asset' &&
+          shown.asset.type === EParseTxComponentType.InternalAssets
+            ? shown.asset.price
+            : undefined,
+      );
+    };
+
+    it('a token only at its address, never by its symbol alone', () => {
+      const known = { networkId: 'evm--1', tokenInfo: token(), price: '1' };
+      expect(
+        pricesKept(known, [
+          // The form's token, its address in another case: this network's addresses are the same in any case.
+          line({ tokenIdOnNetwork: CONTRACT.toLowerCase() }),
+          // Another issuer's token of the same symbol.
+          line({ tokenIdOnNetwork: OTHER }),
+          // Lines that name no address are no token's, whatever they are called.
+          line({ tokenIdOnNetwork: undefined }),
+          line({ tokenIdOnNetwork: '', isNative: false }),
+          // The network's coin, were it called the same and given the address.
+          line({ tokenIdOnNetwork: CONTRACT, isNative: true }),
+          // The same address on another network is another token.
+          line({ tokenIdOnNetwork: CONTRACT, networkId: 'evm--10' }),
+          // The coin that pays beside it.
+          line({ symbol: 'ETH', tokenIdOnNetwork: '', isNative: true }),
+        ]),
+      ).toEqual([
+        '1',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it("an address by its letters' case where the network tells addresses apart by it", () => {
+      const known = {
+        networkId: 'tron--0x2b6653dc',
+        tokenInfo: token({ address: 'TFormTokenAddressAbC' }),
+        price: '1',
+      };
+      expect(
+        pricesKept(known, [
+          line({ tokenIdOnNetwork: 'TFormTokenAddressAbC' }),
+          line({ tokenIdOnNetwork: 'TFORMTOKENADDRESSABC' }),
+          line({ tokenIdOnNetwork: 'tformtokenaddressabc' }),
+        ]),
+      ).toEqual(['1', undefined, undefined]);
+    });
+
+    it("the network's coin by the decoder's mark, and an unmarked line only where it names no other token", () => {
+      const coin = { networkId: 'evm--1', price: '3000' };
+      const known = {
+        ...coin,
+        tokenInfo: token({ address: '', isNative: true, symbol: 'ETH' }),
+      };
+      expect(
+        pricesKept(known, [
+          line({ symbol: 'ETH', tokenIdOnNetwork: '', isNative: true }),
+          // A decoder can leave out which token it read.
+          line({ symbol: 'ETH' }),
+          // A token named after the coin, at an address of its own.
+          line({ symbol: 'ETH', tokenIdOnNetwork: CONTRACT }),
+          line({ symbol: 'ETH', tokenIdOnNetwork: CONTRACT, isNative: false }),
+        ]),
+      ).toEqual(['3000', '3000', undefined, undefined]);
+
+      // A coin that goes by its denomination: an unmarked line is the coin at that denomination only.
+      const denominated = {
+        ...coin,
+        networkId: 'cosmos--testchain-1',
+        tokenInfo: token({
+          address: 'basecoin',
+          isNative: true,
+          symbol: 'COIN',
+        }),
+      };
+      expect(
+        pricesKept(denominated, [
+          line({ symbol: 'COIN', tokenIdOnNetwork: 'basecoin' }),
+          line({ symbol: 'COIN', tokenIdOnNetwork: 'ibc/OTHERCOIN' }),
+          line({
+            symbol: 'COIN',
+            tokenIdOnNetwork: 'ibc/OTHERCOIN',
+            isNative: true,
+          }),
+        ]),
+      ).toEqual(['3000', undefined, '3000']);
+    });
+  });
+
   it('leads a speed-up with the pending send, and a cancel with the send it stops', () => {
     const replace = (isCancel: boolean, withSend = true) =>
       summarize(
@@ -1713,6 +1976,155 @@ describe('buildSignatureConfirmPageModel', () => {
       'ltc1qf… 0.01 LTC',
       'ltc1qs… 0.02 LTC',
     ]);
+  });
+
+  describe('the coin a Jetton send attaches (OK-70349)', () => {
+    const OWN_ACCOUNT = 'UQOwnAccount';
+    const PAYEE = 'UQPayee';
+    const OWN_JETTON_WALLET = 'EQOwnJettonWallet';
+    const account = addressComponent(OWN_ACCOUNT, {
+      role: EParseTxComponentRole.Account,
+      label: 'Account address',
+    });
+    const usdt = (amountParsed: string): IDisplayComponent => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'Tether USD',
+      icon: '',
+      symbol: 'USD₮',
+      amount: '',
+      amountParsed,
+      isNFT: false,
+      transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: 'EQJettonMaster',
+      isNative: false,
+    });
+    const attached: IDisplayComponent = {
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'GRAM',
+      icon: '',
+      symbol: 'GRAM',
+      amount: '',
+      amountParsed: '0.05',
+      isNFT: false,
+      transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: '',
+      isNative: true,
+      isRefundableFee: true,
+    };
+    const to = (address: string) =>
+      addressComponent(address, { label: 'To', highlight: true });
+    const toOwnJettonWallet = (
+      extra: Parameters<typeof addressComponent>[1] = {},
+    ) =>
+      addressComponent(OWN_JETTON_WALLET, {
+        role: EParseTxComponentRole.RefundableFee,
+        label: 'To',
+        highlight: true,
+        ...extra,
+      });
+    // As the app reads the wallet's own send of 0.009 USD₮: the token to who is paid, and 0.05 of the coin to the
+    // sender's own Jetton wallet.
+    const send = [
+      account,
+      usdt('0.009'),
+      attached,
+      to(PAYEE),
+      toOwnJettonWallet(),
+    ];
+    const walletSend: Partial<ISignatureConfirmPageInput> = {
+      isLocalParsed: true,
+      parseType: 'send',
+      networkId: 'ton--mainnet',
+      accountAddress: OWN_ACCOUNT,
+      origin: undefined,
+      toAddress: undefined,
+      hasTxData: false,
+    };
+
+    it('says the token once, to who is paid, with the coin as a refundable fee under the network fee', () => {
+      const { hero, rows, recipients, more } = page(send, walletSend);
+      expect({ hero, rows, recipients, more }).toEqual({
+        hero: ['−0.009 USD₮'],
+        rows: [
+          'network',
+          'fee',
+          'refundableFee 0.05 GRAM',
+          'from',
+          'recipient UQPaye…',
+        ],
+        recipients: undefined,
+        more: [],
+      });
+    });
+
+    it('adds up what several Jetton sends in one transaction attach, each still by the address it goes to', () => {
+      const { hero, rows, recipients } = page(
+        [
+          account,
+          usdt('1'),
+          attached,
+          to('UQFirst'),
+          toOwnJettonWallet(),
+          usdt('2'),
+          attached,
+          to('UQSecond'),
+          toOwnJettonWallet(),
+        ],
+        walletSend,
+      );
+      expect({ hero, rows, recipients }).toEqual({
+        hero: ['−3 USD₮'],
+        rows: ['network', 'fee', 'refundableFee 0.1 GRAM', 'from'],
+        recipients: ['UQFirs… 1 USD₮', 'UQSeco… 2 USD₮'],
+      });
+    });
+
+    it('keeps a site’s request as it is read: the site picks what is attached', () => {
+      const { hero, rows, recipients } = page(send, {
+        ...walletSend,
+        origin: 'https://app.example.org',
+      });
+      expect({ hero, rows, recipients }).toEqual({
+        hero: ['−0.009 USD₮', '−0.05 GRAM'],
+        rows: ['network', 'fee', 'from'],
+        recipients: ['UQPaye… 0.009 USD₮', 'EQOwnJ… 0.05 GRAM'],
+      });
+    });
+
+    it('keeps the Jetton wallet on the page when the server flags it', () => {
+      const { hero, rows } = page(
+        [
+          account,
+          usdt('0.009'),
+          attached,
+          to(PAYEE),
+          toOwnJettonWallet({
+            tags: [{ value: 'Malicious', displayType: 'critical' }],
+          }),
+        ],
+        walletSend,
+      );
+      expect(hero).toEqual(['−0.009 USD₮']);
+      expect(rows).toEqual([
+        'network',
+        'fee',
+        'refundableFee 0.05 GRAM',
+        'from',
+        'recipient UQPaye…',
+        'recipient EQOwnJ… [Malicious!]',
+      ]);
+    });
+
+    it('leaves the coin as the amount sent when nothing else leaves with it', () => {
+      const { hero, rows } = page(
+        [account, attached, toOwnJettonWallet()],
+        walletSend,
+      );
+      expect(hero).toEqual(['−0.05 GRAM']);
+      expect(rows).toEqual(['network', 'fee', 'from', 'recipient EQOwnJ…']);
+    });
   });
 
   it('takes one row of a server reply as the account, by the name the server gives it: who is paid still shows', () => {

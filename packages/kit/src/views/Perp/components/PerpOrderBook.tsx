@@ -35,6 +35,7 @@ import {
   useConnectionStateAtom,
   useHyperliquidActions,
   usePerpsL2BookColdCacheAtom,
+  useTradeRouteViewStateAtom,
   useTradingFormAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import type {
@@ -84,7 +85,10 @@ import {
 import { usePerpsAccountDisplayState } from '../hooks/usePerpsAccountDisplayState';
 import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDisplay';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
-import { ORDER_BOOK_SUMMARY_HEIGHT } from '../layouts/perpLayoutUtils';
+import {
+  ORDER_BOOK_HORIZONTAL_DEFAULT_LEVELS,
+  ORDER_BOOK_SUMMARY_HEIGHT,
+} from '../layouts/perpLayoutUtils';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { useIsPerpTabInFront } from '../PerpTabLayout/perpTabLayoutState';
 import { shouldShowPerpsFirstDepositPrompt } from '../utils/enableTradingDialogConfirm';
@@ -629,13 +633,20 @@ export function PerpDepthChartContent({
 const PerpDepthBookBridge = memo(function PerpDepthBookBridge({
   instrument,
   onDisplay,
+  preferShared,
   pausedReceiptSequence,
 }: {
   instrument: IActiveTradeInstrument;
   onDisplay: (snapshot: IDepthBook) => void;
+  preferShared?: boolean;
   pausedReceiptSequence?: number;
 }) {
-  const depthBook = usePerpDepthBook(instrument, true, pausedReceiptSequence);
+  const depthBook = usePerpDepthBook(
+    instrument,
+    true,
+    pausedReceiptSequence,
+    preferShared,
+  );
   useLayoutEffect(() => onDisplay(depthBook), [depthBook, onDisplay]);
   return null;
 });
@@ -713,6 +724,7 @@ function PerpWorkspaceDepthChart({
   visible: boolean;
   showHeader?: boolean;
 }) {
+  const [{ desktopOrderBookCollapsed }] = useTradeRouteViewStateAtom();
   const [display, setDisplay] = useState<{
     snapshot: IDepthBook;
     pausedReceiptSequence?: number;
@@ -774,6 +786,7 @@ function PerpWorkspaceDepthChart({
         <PerpDepthBookBridge
           instrument={instrument}
           onDisplay={handleDisplay}
+          preferShared={visible && desktopOrderBookCollapsed}
           pausedReceiptSequence={display?.pausedReceiptSequence}
         />
       ) : null}
@@ -1049,7 +1062,7 @@ function PerpOrderBookSummary({
     'mobileHorizontal',
     book.bids,
     book.asks,
-    13,
+    ORDER_BOOK_HORIZONTAL_DEFAULT_LEVELS,
     tickOption,
     priceDecimals,
     sizeDecimals,
@@ -1074,6 +1087,7 @@ type IPerpOrderBookProps = {
   summaryMode?: 'live' | 'paused';
   readOnly?: boolean;
   maxLevelsPerSide?: number;
+  horizontalMaxLevelsPerSide?: number;
   initialOrderBookHeight?: number;
 };
 
@@ -1099,6 +1113,7 @@ export function PerpOrderBook({
 function PerpOrderBookLadder({
   entry,
   maxLevelsPerSide: propMaxLevelsPerSide,
+  horizontalMaxLevelsPerSide = ORDER_BOOK_HORIZONTAL_DEFAULT_LEVELS,
   initialOrderBookHeight,
   backgroundColor = '$bgApp',
   summaryMode,
@@ -1588,7 +1603,7 @@ function PerpOrderBookLadder({
         symbol={visibleL2Book.coin}
         bids={visibleL2Book.bids}
         asks={visibleL2Book.asks}
-        maxLevelsPerSide={13}
+        maxLevelsPerSide={horizontalMaxLevelsPerSide}
         selectedTickOption={selectedTickOption}
         onTickOptionChange={handleTickOptionChange}
         tickOptions={tickOptions}
@@ -1601,7 +1616,7 @@ function PerpOrderBookLadder({
         loadingNode={
           <DefaultLoadingNode
             variant="mobileHorizontal"
-            maxLevelsPerSide={13}
+            maxLevelsPerSide={horizontalMaxLevelsPerSide}
           />
         }
         style={{
@@ -1615,6 +1630,7 @@ function PerpOrderBookLadder({
     );
   }, [
     entry,
+    horizontalMaxLevelsPerSide,
     isMobileLayout,
     handleTickOptionChange,
     visibleL2Book,
@@ -1748,7 +1764,7 @@ function PerpOrderBookLadder({
             symbol={activeTradeInstrument.coin}
             bids={[]}
             asks={[]}
-            maxLevelsPerSide={13}
+            maxLevelsPerSide={horizontalMaxLevelsPerSide}
             selectedTickOption={selectedTickOption}
             onTickOptionChange={handleTickOptionChange}
             tickOptions={tickOptions}
@@ -1759,7 +1775,7 @@ function PerpOrderBookLadder({
             loadingNode={
               <DefaultLoadingNode
                 variant="mobileHorizontal"
-                maxLevelsPerSide={13}
+                maxLevelsPerSide={horizontalMaxLevelsPerSide}
               />
             }
             variant="mobileHorizontal"

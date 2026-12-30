@@ -50,16 +50,36 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { runAfterTokensDone } from '../../hooks/useRunAfterTokensDone';
 import { whenAppUnlocked } from '../../utils/passwordUtils';
-import { prepareFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
+import {
+  prepareFeaturedDialog,
+  prepareUpdatePreview,
+} from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { runFromSnapshot } from './commandClient';
+import {
+  isDesktopUpdateDetailsOpen,
+  openDesktopUpdateDetails,
+} from './openDesktopUpdateDetails';
 import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
 // applied via a pending install task on restart instead of a "ready" dialog.
 import { openUpdateStore, showUpdateDialogUI } from './updateDialogs';
 import { getInFlightDownloadPackage } from './updateMutex';
-import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
+import {
+  canShowDesktopPackageDetails,
+  capsuleRouteFacts,
+  isAppUpdateStarted,
+  isAutoUpdateStrategy,
+  isForceUpdateStrategy,
+} from './updateStrategy';
+import {
+  getForceVersion,
+  hasPendingDesktopForce,
+  presentDesktopForce,
+  useDesktopForceOwner,
+  useDesktopForceUpdateHandoff,
+} from './useDesktopUpdateHandoff';
 import {
   installReadyBundle,
   runWithInstallPackageLock,
@@ -102,6 +122,19 @@ export function consumeDesktopUpdateBanner(version: string) {
 }
 const LOG_ARCHIVE_CLEANUP_CUTOFF_MS = Date.now();
 
+function isReadyForcedBundle(info: IAppUpdateInfo) {
+  return (
+    info.status === EAppUpdateStatus.ready &&
+    isForceUpdateStrategy(info.updateStrategy) &&
+    !info.isRollbackTarget &&
+    getUpdateFileType(info) === EUpdateFileType.jsBundle
+  );
+}
+
+function canPromptForce(info: IAppUpdateInfo) {
+  return info.status === EAppUpdateStatus.notify || isReadyForcedBundle(info);
+}
+
 /**
  * OK-58962: on the extension every UI surface is its own page load, so a window
  * opened purely to host a DApp approval boots the same first-launch dispatch as
@@ -139,6 +172,41 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   const dialog = Dialog;
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const [isAppLocked] = useAppIsLockedAtom();
+  const handoffForce = useDesktopForceUpdateHandoff(navigation.pushFullModal);
+  useDesktopForceOwner(
+    enabled && !!platformEnv.isDesktop,
+    getForceVersion(appUpdateInfo),
+    whenAppUnlocked,
+  );
+  const previousUpdate = useRef(appUpdateInfo);
+  useEffect(() => {
+    if (!enabled || !platformEnv.isDesktop) return;
+    const previous = previousUpdate.current;
+    previousUpdate.current = appUpdateInfo;
+    const forceVersion = getForceVersion(appUpdateInfo);
+    // A store redirect may never admit a download or notify its caller.
+    Machine.flow(
+      'CapsuleForce',
+      {
+        forced: !!forceVersion,
+        open: isDesktopUpdateDetailsOpen(),
+        shell:
+          getUpdateFileType(previous) === EUpdateFileType.appShell &&
+          getUpdateFileType(appUpdateInfo) === EUpdateFileType.appShell,
+        active: previous.status !== EAppUpdateStatus.done,
+        wasForced: previous.updateStrategy === EUpdateStrategy.force,
+        replacing:
+          previous.latestVersion !== forceVersion &&
+          hasPendingDesktopForce(getForceVersion(previous)),
+      },
+      {
+        true: () => {
+          if (forceVersion) void handoffForce(forceVersion);
+        },
+        false: () => undefined,
+      },
+    );
+  }, [enabled, appUpdateInfo, handoffForce]);
   const lockedRef = useRef(isAppLocked);
   lockedRef.current = isAppLocked;
   useEffect(() => {
@@ -263,11 +331,18 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       scheduleUpdateUi(async () => {
         const snapshot =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        const showFeatured = await prepareFeaturedDialog(true, snapshot);
+        const showFeatured = await prepareUpdatePreview(
+          snapshot,
+          !!params?.isForceUpdate,
+        );
         const currentAppUpdateInfo =
           showFeatured || guard
             ? await backgroundApiProxy.serviceAppUpdate.getUpdateInfo()
             : snapshot;
+        const desktopForce =
+          platformEnv.isDesktop && params?.isForceUpdate
+            ? getForceVersion(currentAppUpdateInfo)
+            : undefined;
         await Machine.flow(
           'GuardRevision',
           {
@@ -277,33 +352,60 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           },
           {
             Discard: async () => undefined,
-            Commit: async () => {
-              if (showFeatured?.()) {
-                onPresented?.();
-                return;
-              }
-              const pushModal = isFull
-                ? navigation.pushFullModal
-                : navigation.pushModal;
-              pushModal(EModalRoutes.AppUpdateModal, {
-                screen: EAppUpdateRoutes.UpdatePreview,
-                params: {
-                  latestVersion:
-                    params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
-                  isForceUpdate:
-                    params?.isForceUpdate ??
-                    isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-                  autoClose: isFull,
-                  ...params,
+            Commit: async () =>
+              Machine.flow(
+                'CapsuleRoute',
+                capsuleRouteFacts(
+                  currentAppUpdateInfo,
+                  !!params?.isForceUpdate,
+                  currentAppUpdateInfo.status,
+                ),
+                {
+                  Capsule: async () => {
+                    if (
+                      await openDesktopUpdateDetails(currentAppUpdateInfo, {
+                        source: 'foreground',
+                        formatMessage: (descriptor) =>
+                          intl.formatMessage(descriptor),
+                        waitForOverlayExit: true,
+                      })
+                    )
+                      onPresented?.();
+                  },
+                  Standard: async () => {
+                    const show = (live: IAppUpdateInfo) => {
+                      if (!mounted.current || (guard && !guard(live)))
+                        return false;
+                      if (showFeatured?.()) return true;
+                      const pushModal = isFull
+                        ? navigation.pushFullModal
+                        : navigation.pushModal;
+                      pushModal(EModalRoutes.AppUpdateModal, {
+                        screen: EAppUpdateRoutes.UpdatePreview,
+                        params: {
+                          latestVersion:
+                            params?.latestVersion ?? live.latestVersion,
+                          isForceUpdate:
+                            params?.isForceUpdate ??
+                            isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+                          autoClose: isFull,
+                          ...params,
+                        },
+                      });
+                      return true;
+                    };
+                    const shown = desktopForce
+                      ? await presentDesktopForce(desktopForce, show)
+                      : show(currentAppUpdateInfo);
+                    if (shown) onPresented?.();
+                  },
                 },
-              });
-              onPresented?.();
-            },
+              ),
           },
         );
       }, 0);
     },
-    [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
+    [appUpdateInfo.updateStrategy, intl, navigation, scheduleUpdateUi],
   );
 
   const onForceUpdate = useCallback(
@@ -361,11 +463,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               live.storeUrl === owner.storeUrl,
           };
         };
-        const withPrompt = async (act: (live: IAppUpdateInfo) => void) => {
+        const withPrompt = async (
+          act: (live: IAppUpdateInfo) => void | Promise<void>,
+        ) => {
           const snapshot = await readPrompt();
           if (!snapshot) return;
           const { same, locked, live } = snapshot;
-          Machine.flow(
+          await Machine.flow(
             'PromptOwner',
             { same, locked },
             {
@@ -374,39 +478,84 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             },
           );
         };
-        const confirm = (live: IAppUpdateInfo) => {
-          defaultLogger.app.component.confirmedInUpdateDialog();
-          Machine.flow(
-            'ConfirmDialog',
-            {
-              extension: !!platformEnv.isExtension,
-              shell: getUpdateFileType(live) === EUpdateFileType.appShell,
-              store: !!live.storeUrl,
+        const readConfirmation = async () => {
+          const snapshot = await readPrompt();
+          if (!snapshot) return undefined;
+          const { live, same, locked } = snapshot;
+          return {
+            live,
+            facts: {
+              same,
+              locked,
+              notified: owner.status === EAppUpdateStatus.notify,
+              sameRelease:
+                mounted.current &&
+                presentationIntent(live) === presentationIntent(params),
+              details: canShowDesktopPackageDetails(live),
+              started: isAppUpdateStarted(live.status),
             },
-            {
-              Store: () => {
-                if (live.storeUrl) void openUpdateStore(live.storeUrl);
-              },
-              CheckLive: () =>
-                Machine.flow(
-                  'LivePage',
-                  { status: live.status },
-                  {
-                    Verified: () => {
-                      navigation.pushModal(EModalRoutes.AppUpdateModal, {
-                        screen: EAppUpdateRoutes.DownloadVerify,
-                        params: {
-                          isForceUpdate: isForceUpdateStrategy(
-                            live.updateStrategy,
-                          ),
-                        },
-                      });
-                    },
-                    Preview: () => toUpdatePreviewPage(isFull, live),
+          };
+        };
+        const confirm = async () => {
+          const snapshot = await readConfirmation();
+          if (!snapshot) return;
+          const { live, facts } = snapshot;
+          await Machine.flow('CapsuleConfirm', facts, {
+            Discard: () => undefined,
+            Details: async () => {
+              defaultLogger.app.component.confirmedInUpdateDialog();
+              await openDesktopUpdateDetails(live, {
+                source: 'foreground',
+                formatMessage: (descriptor) => intl.formatMessage(descriptor),
+                waitForOverlayExit: true,
+                canPresent: async () => {
+                  const current = await readConfirmation();
+                  return (
+                    !!current &&
+                    Machine.flow('CapsuleConfirm', current.facts, {
+                      Details: () => true,
+                      Discard: () => false,
+                      Confirm: () => false,
+                    })
+                  );
+                },
+              });
+            },
+            Confirm: () => {
+              defaultLogger.app.component.confirmedInUpdateDialog();
+              return Machine.flow(
+                'ConfirmDialog',
+                {
+                  extension: !!platformEnv.isExtension,
+                  shell: getUpdateFileType(live) === EUpdateFileType.appShell,
+                  store: !!live.storeUrl,
+                },
+                {
+                  Store: () => {
+                    if (live.storeUrl) void openUpdateStore(live.storeUrl);
                   },
-                ),
+                  CheckLive: () =>
+                    Machine.flow(
+                      'LivePage',
+                      { status: live.status },
+                      {
+                        Verified: () => {
+                          navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                            screen: EAppUpdateRoutes.DownloadVerify,
+                            params: {
+                              isForceUpdate: isForceUpdateStrategy(
+                                live.updateStrategy,
+                              ),
+                            },
+                          });
+                        },
+                        Preview: () => toUpdatePreviewPage(isFull, live),
+                      },
+                    ),
+                },
+              );
             },
-          );
+          });
         };
         await runFromSnapshot(PolicyState.Offer, PolicyEvent.Refresh, {
           onReadPrompt: async () => {
@@ -427,8 +576,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   !!current.storeUrl,
                 summary: current.summary ?? '',
                 lastUpdateDialogShownAt: current.lastUpdateDialogShownAt,
-                onConfirm: () =>
-                  scheduleUpdateUi(() => withPrompt(confirm), 120),
+                onConfirm: () => scheduleUpdateUi(confirm, 120),
               }),
             );
             return null;
@@ -473,11 +621,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // An open preview follows the live release. A queued preview is pinned to
     // its artifact, so a newer forced release must be allowed to replace it.
     let forcePreview: { intent: string; presented: boolean } | undefined;
+    const pendingDesktopForce = () =>
+      !!(platformEnv.isDesktop && forcePreview && !forcePreview.presented);
     const prompted = (current: IAppUpdateInfo) =>
       !!forcePreview &&
       (forcePreview.presented ||
         !isForceUpdateStrategy(current.updateStrategy) ||
-        forcePreview.intent === presentationIntent(current));
+        (!platformEnv.isDesktop &&
+          forcePreview.intent === presentationIntent(current)));
     let cancelled = false;
     const completion = new AbortController();
     let hasTriggeredUpdateCheck = false;
@@ -487,7 +638,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
 
     const force = (current: IAppUpdateInfo) => {
       if (cancelled || forcePreview?.presented) return;
-      const preview = { intent: presentationIntent(current), presented: false };
+      // A pending desktop request can still fail. Let the refreshed check
+      // retry the same guard and share only an actual presentation.
+      const intent = presentationIntent(current);
+      const preview =
+        forcePreview?.intent === intent
+          ? forcePreview
+          : { intent, presented: false };
       forcePreview = preview;
       onForceUpdate(
         current.latestVersion,
@@ -523,6 +680,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               ? {
                   response: release.response,
                   isNeedUpdate: !!release.isNeedUpdate,
+                  pendingForce:
+                    pendingDesktopForce() ||
+                    isReadyForcedBundle(release.response),
                   isRollback: !!release.isRollback,
                   shell: release.updateFileType === EUpdateFileType.appShell,
                   strategy:
@@ -591,6 +751,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 'SyncPrompt',
                 {
                   prompted: prompted(response),
+                  pendingForce:
+                    pendingDesktopForce() || isReadyForcedBundle(response),
                   status: response.status,
                   forced: isForceUpdateStrategy(response.updateStrategy),
                   auto: isAutoUpdateStrategy(updateStrategy),
@@ -960,7 +1122,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 Machine.flow(
                   'ColdReady',
                   {
-                    prompted: prompted(info),
+                    prompted: !!forcePreview,
                     silent: info.updateStrategy === EUpdateStrategy.silent,
                     seamless: info.updateStrategy === EUpdateStrategy.seamless,
                     bundle:
@@ -1120,6 +1282,21 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A strategy change can rerender the foreground while an intent waits for
+  // the transfer slot or consent. Only disable/unmount cancels that listener.
+  const transferActions = useRef({
+    downloadPackage,
+    onForceUpdate,
+    resumeTransfer,
+  });
+  useEffect(() => {
+    transferActions.current = {
+      downloadPackage,
+      onForceUpdate,
+      resumeTransfer,
+    };
+  }, [downloadPackage, onForceUpdate, resumeTransfer]);
+
   // The background emits intent. Only the foreground owns the native transfer.
   useEffect(() => {
     if (!enabled) return undefined;
@@ -1142,8 +1319,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           { recovery: !!step, force: !!payload.promptForce },
           {
             Resume: () =>
-              resumeTransfer(
-                onForceUpdate,
+              transferActions.current.resumeTransfer(
+                transferActions.current.onForceUpdate,
                 { step: step!, recoveryId: payload.recoveryId },
                 () => disposed,
               ),
@@ -1151,11 +1328,11 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               const capturedIntent = payload.intent;
               const showForce = (info: IAppUpdateInfo) => {
                 if (!disposed && capturedIntent && info.latestVersion) {
-                  onForceUpdate(
+                  transferActions.current.onForceUpdate(
                     info.latestVersion,
                     (live) =>
                       !disposed &&
-                      live.status === EAppUpdateStatus.notify &&
+                      canPromptForce(live) &&
                       updateIntent(live) === capturedIntent,
                   );
                 }
@@ -1174,9 +1351,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                       !disposed &&
                       !!capturedIntent &&
                       capturedIntent === updateIntent(info) &&
-                      info.status === EAppUpdateStatus.notify,
+                      canPromptForce(info),
                     release: {
                       response: info,
+                      pendingForce: isReadyForcedBundle(info),
                       isNeedUpdate: !!evaluation.shouldUpdate,
                       isRollback:
                         !!info.isRollbackTarget || !!evaluation.isRollback,
@@ -1199,7 +1377,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               const info =
                 await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
               const start = () => {
-                if (!disposed) return downloadPackage(payload.intent);
+                if (!disposed)
+                  return transferActions.current.downloadPackage(
+                    payload.intent,
+                  );
                 return undefined;
               };
               await Machine.flow(
@@ -1259,7 +1440,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       disposed = true;
       appEventBus.off(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     };
-  }, [downloadPackage, enabled, onForceUpdate, resumeTransfer]);
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return undefined;

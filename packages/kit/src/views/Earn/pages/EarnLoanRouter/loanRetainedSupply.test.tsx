@@ -94,6 +94,7 @@ let mockSelectorStorageReady = true;
 let mockMarketsLoaded = true;
 let mockMissingReserves = false;
 let mockReservesUnavailable = false;
+let mockMorphoEntry: unknown;
 let mockFactsLoaded = true;
 let mockHasFailedRoutes = false;
 let mockFactsCurrent = true;
@@ -381,7 +382,10 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: View,
     Skeleton: Object.assign(() => null, {
       BodyMd: () => null,
-      HeadingXl: () => null,
+      HeadingXl: () =>
+        React.createElement('span', {
+          'data-testid': 'loan-figure-placeholder',
+        }),
     }),
     Stack: View,
     XStack: View,
@@ -783,6 +787,7 @@ jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
         reserves: mockMissingReserves ? undefined : {},
         reservesUnavailable: mockReservesUnavailable,
       },
+      ...(mockMorphoEntry ? [mockMorphoEntry] : []),
     ],
     isLoaded: mockMarketsLoaded,
   }),
@@ -1039,6 +1044,8 @@ jest.mock('./useLoanRouterFacts', () => ({
       byRoute,
       trackingByRoute: new Map([['route', mockFacts]]),
       isLoaded: mockFactsLoaded,
+      isRoutePending: (key: string) =>
+        !byRoute.has(key) && !mockHasFailedRoutes,
       hasFailedRoutes: mockHasFailedRoutes,
       factsRevision: mockFactsRevision,
       nextFactsRevision: () => mockFactsRevision + 1,
@@ -1205,6 +1212,7 @@ beforeEach(() => {
   mockMarketsLoaded = true;
   mockMissingReserves = false;
   mockReservesUnavailable = false;
+  mockMorphoEntry = undefined;
   mockFactsLoaded = true;
   mockHasFailedRoutes = false;
   mockFactsCurrent = true;
@@ -3826,6 +3834,22 @@ it('reads the LTV red past Max LTV, whatever tone the health factor gives (LOANS
   expect(ltvTone()).toBe('green');
 });
 
+it('replaces pending market figures with Retry after a failed read', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockHasFacts = false;
+  mockFactsLoaded = false;
+  const view = render(<EarnLoanRouter />);
+  expect(
+    screen.getAllByTestId('loan-figure-placeholder').length,
+  ).toBeGreaterThan(0);
+  mockHasFailedRoutes = true;
+  mockFactsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.queryAllByTestId('loan-figure-placeholder')).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('loan-refresh-positions'));
+  expect(mockRefreshFacts).toHaveBeenCalledTimes(1);
+});
+
 // A read that failed says what it couldn't load, with its Retry (GLOBAL-08)
 it('names a failed read of the markets, with its Retry (GLOBAL-08)', () => {
   mockRun.fundedSupplyAmount = undefined;
@@ -3931,6 +3955,42 @@ it('reports a missing native reserves response as a read failure until the next 
   view.rerender(<EarnLoanRouter />);
   expect(notice()).toContain('Unavailable');
   expect(mockRunParams.mock.lastCall?.[0]).toMatchObject({ route: undefined });
+});
+
+it("says a Morpho row's pair is unavailable, not unread, once it isn't lent", () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockOpenedKey = 'morpho-market:evm--1:0xpair|0xeth|0xusdc';
+  const token = (symbol: string) => ({
+    symbol,
+    logoURI: '',
+    reserveAddress: `0x${symbol.toLowerCase()}`,
+  });
+  mockMorphoEntry = {
+    market: {
+      ...mockRoute.market,
+      provider: 'morpho-market',
+      marketAddress: '0xmorpho',
+      name: 'Morpho Market',
+    },
+    reserves: {
+      pairs: [
+        {
+          marketAddress: '0xpair',
+          marketName: 'ETH / USDC · 86%',
+          collateral: token('ETH'),
+          loan: token('USDC'),
+          canSupply: true,
+          canBorrow: false,
+          borrowApy: '4',
+          liquidationLtv: '86',
+        },
+      ],
+    },
+  };
+  render(<EarnLoanRouter />);
+  expect(screen.getByTestId('earn-loan-market-unavailable').textContent).toBe(
+    'Morpho · ETH / USDC · Unavailable',
+  );
 });
 
 it('restores the same market draft when the opened row returns without a switch', () => {

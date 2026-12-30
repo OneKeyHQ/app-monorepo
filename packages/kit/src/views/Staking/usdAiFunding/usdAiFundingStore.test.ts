@@ -2,9 +2,11 @@ import { createUSDaiFundingPlan } from './planner';
 import {
   buildUSDaiProgressSteps,
   buildUSDaiSwapRouteNodes,
+  deriveUSDaiFeeSummary,
   formatUSDaiSwapProviderLabel,
   getUSDaiProgress,
   isLifiSwapQuote,
+  isUSDaiRouteCProjectionDeterminate,
   usdAiGroup,
   usdAiScope,
 } from './usdAiFundingStore';
@@ -57,13 +59,52 @@ describe('usdAiFundingStore', () => {
     ]);
   });
 
-  it('maps Route C 3-step progress states from live funding record', () => {
+  it('maps Route C dynamic 3, 4 and 5-step progress states from live funding record and allowance preview', () => {
     const labels = {
       approve: 'Approve',
+      approveSwap: 'Approve and Swap',
       swap: 'Swap',
       mint: 'Mint',
       deposit: 'Deposit',
     };
+
+    // Unapproved preview -> 5 steps
+    expect(
+      buildUSDaiProgressSteps({
+        route: 'route_c_pyusd_mint',
+        isRunning: false,
+        approvals: { pyusd: 'required', usdAi: 'required' },
+        labels,
+      }).map((s) => [s.id, s.label, s.status]),
+    ).toEqual([
+      ['swap', '1. Swap', 'current'],
+      ['approve_pyusd', '2. Approve', 'waiting'],
+      ['mint_usdai', '3. Mint', 'waiting'],
+      ['approve_usdai', '4. Approve', 'waiting'],
+      ['stake', '5. Deposit', 'waiting'],
+    ]);
+
+    // PYUSD approved, USDai needs approval -> 4 steps
+    expect(
+      buildUSDaiProgressSteps({
+        route: 'route_c_pyusd_mint',
+        isRunning: false,
+        approvals: { pyusd: 'satisfied', usdAi: 'required' },
+        labels,
+      }).map((s) => s.label),
+    ).toEqual(['1. Swap', '2. Mint', '3. Approve', '4. Deposit']);
+
+    // Both PYUSD and USDai approved -> 3 steps
+    expect(
+      buildUSDaiProgressSteps({
+        route: 'route_c_pyusd_mint',
+        isRunning: false,
+        approvals: { pyusd: 'satisfied', usdAi: 'satisfied' },
+        labels,
+      }).map((s) => s.label),
+    ).toEqual(['1. Swap', '2. Mint', '3. Deposit']);
+
+    // Live run where PYUSD approval was skipped and mint is pending, USD.AI approval still required
     const record = createUSDaiFundingPlan({
       id: 'run-1',
       route: 'route_c_pyusd_mint',
@@ -81,18 +122,21 @@ describe('usdAiFundingStore', () => {
       route: 'route_c_pyusd_mint',
       record,
       isRunning: true,
+      approvals: { pyusd: 'required', usdAi: 'required' },
       labels,
     });
     expect(steps.map((s) => [s.label, s.status, s.isRunning])).toEqual([
       ['1. Swap', 'completed', false],
       ['2. Mint', 'current', true],
-      ['3. Deposit', 'waiting', false],
+      ['3. Approve', 'waiting', false],
+      ['4. Deposit', 'waiting', false],
     ]);
   });
 
-  it('maps Route A progress with and without swap approval', () => {
+  it('maps Route A as a single combined operation with or without swap approval', () => {
     const labels = {
       approve: 'Approve',
+      approveSwap: 'Approve and Swap',
       swap: 'Swap',
       mint: 'Mint',
       deposit: 'Deposit',
@@ -113,7 +157,7 @@ describe('usdAiFundingStore', () => {
         needsSwapApproval: true,
         labels,
       }).map((s) => s.label),
-    ).toEqual(['1. Approve', '2. Deposit']);
+    ).toEqual(['1. Approve and Swap']);
   });
 
   it('restores only the verified receipt in the same wallet, vault and network', () => {
@@ -192,5 +236,98 @@ describe('usdAiFundingStore', () => {
     expect(
       isLifiSwapQuote({ info: { provider: 'notlifi', providerName: 'LI.FI' } }),
     ).toBe(false);
+  });
+
+  it('synchronizes deriveUSDaiFeeSummary with buildUSDaiProgressSteps across new, resume and recheck stages', () => {
+    const identity = {
+      accountId: ACCOUNT,
+      networkId: ARBITRUM,
+      accountAddress: ADDRESS,
+      vault: VAULT,
+    };
+    const plan = createUSDaiFundingPlan({
+      ...identity,
+      id: 'fee-sync',
+      route: 'route_c_pyusd_mint',
+      amount: '10',
+    });
+    // Fresh Route C with satisfied approvals: no continuation approval
+    expect(
+      deriveUSDaiFeeSummary({
+        route: 'route_c_pyusd_mint',
+        approvals: { pyusd: 'satisfied', usdAi: 'satisfied' },
+      }),
+    ).toEqual({
+      needsContinuationApproval: false,
+      resumeFrom: undefined,
+    });
+
+    // Recheck on USD.AI approval (pending): Swap & Mint done -> resumeFrom 'USDai', needsContinuationApproval true
+    const mintScope = usdAiScope(plan, 'mint_usdai');
+    const approveRecheck = getUSDaiProgress(identity, [
+      {
+        scope: mintScope,
+        funding: { status: 'funded', txId: 'm1', receivedAmount: '9.98' },
+      },
+      {
+        scope: usdAiScope(plan, 'approve_usdai'),
+        funding: {
+          status: 'submitted',
+          txId: 'a1',
+          intentAmount: '9.98',
+          source: { scope: mintScope, txId: 'm1' },
+        },
+      },
+    ]);
+    expect(approveRecheck).toMatchObject({
+      kind: 'recheck',
+      workingAmount: '9.98',
+    });
+    expect(
+      deriveUSDaiFeeSummary({
+        route: 'route_c_pyusd_mint',
+        record: 'record' in approveRecheck ? approveRecheck.record : undefined,
+        approvals: { pyusd: 'satisfied', usdAi: 'satisfied' },
+      }),
+    ).toEqual({
+      needsContinuationApproval: true,
+      resumeFrom: 'USDai',
+    });
+
+    // Unconfirmed ('unknown') allowances remain indeterminate until either RPC or live step execution resolves them
+    expect(
+      isUSDaiRouteCProjectionDeterminate({
+        route: 'route_c_pyusd_mint',
+        approvals: { pyusd: 'unknown', usdAi: 'satisfied' },
+      }),
+    ).toBe(false);
+    expect(
+      deriveUSDaiFeeSummary({
+        route: 'route_c_pyusd_mint',
+        approvals: { pyusd: 'unknown', usdAi: 'unknown' },
+      }),
+    ).toEqual({
+      needsContinuationApproval: false,
+      resumeFrom: undefined,
+    });
+
+    // Once live execution skips PYUSD approval and starts USD.AI approval, projection becomes determinate even with 'unknown' preview
+    const liveRun = createUSDaiFundingPlan({
+      ...identity,
+      id: 'live-run',
+      route: 'route_c_pyusd_mint',
+      amount: '10',
+    });
+    liveRun.steps[0].status = 'confirmed';
+    liveRun.steps[1].status = 'skipped';
+    liveRun.steps[2].status = 'confirmed';
+    liveRun.steps[3].status = 'signing';
+    expect(
+      isUSDaiRouteCProjectionDeterminate({
+        route: 'route_c_pyusd_mint',
+        record: liveRun,
+        approvals: { pyusd: 'unknown', usdAi: 'unknown' },
+      }),
+    ).toBe(true);
   });
 });

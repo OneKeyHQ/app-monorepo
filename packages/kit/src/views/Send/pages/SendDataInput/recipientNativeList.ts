@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { useTheme } from '@onekeyhq/components';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useAccountSelectorNativeListThemeV2 } from '../../../AccountManagerStacks/pages/AccountSelectorStack/accountSelectorNativeListV2';
 
@@ -21,7 +22,9 @@ const AVATAR_SIZE = 32;
 // share of the title line.
 const KEPT_NAME_MAX_WIDTH_RATIO = 0.7;
 
-export function recipientBlockieVisual(address: string): LeadingVisual {
+export function recipientBlockieVisual(
+  address: string,
+): Extract<LeadingVisual, { kind: 'account' }> {
   const seed = address.replaceAll(':', '').toLowerCase();
   return {
     kind: 'account',
@@ -34,6 +37,45 @@ export function recipientBlockieVisual(address: string): LeadingVisual {
           contentFit: 'contain',
         }
       : undefined,
+  };
+}
+
+// The account avatar with its wallet at the corner, as the JS rows draw it.
+// A wallet drawn as an icon (a hidden wallet's lock) has no picture, and a
+// badge shows its fallback icon only in place of a picture that failed to
+// load, so here the badge names that icon as its own.
+export function recipientWalletBadgeVisual({
+  address,
+  walletVisual,
+  badgeBackground,
+}: {
+  address: string;
+  walletVisual: LeadingVisual | undefined;
+  badgeBackground: string;
+}): LeadingVisual {
+  const blockie = recipientBlockieVisual(address);
+  if (walletVisual?.kind !== 'wallet') return blockie;
+  const { image, fallbackIcon, fallbackText } = walletVisual;
+  const ownIcon = !image && !fallbackText ? fallbackIcon : undefined;
+  return {
+    ...blockie,
+    overlays: [
+      ...(walletVisual.overlays?.filter(
+        (overlay) => overlay.position === 'topLeft',
+      ) ?? []),
+      {
+        position: 'bottomRight',
+        size: 20,
+        padding: 2,
+        offset: 6,
+        backgroundColor: badgeBackground,
+        image,
+        fallbackIcon,
+        text: fallbackText,
+        name: ownIcon?.name,
+        tintColor: ownIcon?.tintColor,
+      },
+    ],
   };
 }
 
@@ -136,6 +178,20 @@ export function useRecipientNativeListTheme(): NativeListTheme {
     () => ({ ...accountSelectorTheme, rowHoverBackground: theme.bgHover.val }),
     [accountSelectorTheme, theme],
   );
+}
+
+/**
+ * The React key of a recipient list for the search it shows. Android's list
+ * keeps a row that stays in the list where it is on screen, so when a search
+ * puts name matches above that row, or writes the rows above it taller with
+ * full addresses, the top of the list is pushed off its start. The pager header
+ * is still open then, and those rows were drawn over the address input
+ * (OK-70577). A list keyed by the search starts every result at its top.
+ */
+export function recipientSearchListKey(
+  appliedSearch: string,
+): string | undefined {
+  return platformEnv.isNativeAndroid ? `search:${appliedSearch}` : undefined;
 }
 
 export function recipientSnapshot(

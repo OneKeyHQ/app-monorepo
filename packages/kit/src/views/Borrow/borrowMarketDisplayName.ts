@@ -1,4 +1,5 @@
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
 type IMarketNameParts = Pick<IBorrowMarketItem, 'name'>;
@@ -15,12 +16,13 @@ const dropTrailingGenericWords = (words: string[]) => {
 
 export const getBorrowMarketLabel = (market: IMarketNameParts) => {
   const words = dropTrailingGenericWords(
-    market.name.split(/\s+/).filter(Boolean),
+    // "cbBTC / USDC · 86%" reads without its dot
+    market.name.split(/\s+/).filter((word) => word && word !== '·'),
   );
   return words.join(' ') || market.name;
 };
 
-const MORPHO_MARKET_PROVIDER = 'morpho-market';
+export const MORPHO_MARKET_PROVIDER = EBorrowProviderEnum.MorphoMarket;
 
 /**
  * A market in a list of offers. Morpho names each market by its pair and LTV
@@ -34,10 +36,32 @@ export const getMarketOfferLabels = ({
 }: Pick<IBorrowMarketItem, 'provider' | 'name'>): {
   marketLabel: string;
   marketPair?: string;
-} =>
+} => {
+  if (provider === MORPHO_MARKET_PROVIDER) {
+    const label = getBorrowMarketLabel({ name });
+    return {
+      marketLabel: EEarnProviderEnum.Morpho,
+      ...(label.toLowerCase() !== EEarnProviderEnum.Morpho.toLowerCase()
+        ? { marketPair: name.replace(' · ', ' ') }
+        : {}),
+    };
+  }
+  return { marketLabel: getBorrowMarketLabel({ name }) };
+};
+
+/**
+ * The protocol a lending market is on, as Earn's positions name theirs: the
+ * server calls Morpho "morpho" for its vaults, "morpho-market" for its markets
+ */
+export const getMarketProtocol = ({
+  provider,
+}: Pick<IBorrowMarketItem, 'provider'>): { code: string; name: string } =>
   provider === MORPHO_MARKET_PROVIDER
     ? {
-        marketLabel: EEarnProviderEnum.Morpho,
-        marketPair: name.replace(' · ', ' '),
+        code: EEarnProviderEnum.Morpho.toLowerCase(),
+        name: EEarnProviderEnum.Morpho,
       }
-    : { marketLabel: getBorrowMarketLabel({ name }) };
+    : {
+        code: provider.toLowerCase(),
+        name: provider.charAt(0).toUpperCase() + provider.slice(1),
+      };

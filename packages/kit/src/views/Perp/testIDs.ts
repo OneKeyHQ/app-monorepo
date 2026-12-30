@@ -14,6 +14,8 @@ export const PerpTestIDs = {
   // -- Market selector --
   CollapseMarketSidebar: 'perp-collapse-market-sidebar',
   ExpandMarketSidebar: 'perp-expand-market-sidebar',
+  CollapseOrderBook: 'perp-collapse-order-book',
+  ExpandOrderBook: 'perp-expand-order-book',
   TokenSelector: 'perp-token-selector',
   TokenSelectorMobile: 'perp-token-selector-mobile',
   TokenSelectorSearch: 'perp-token-selector-search',

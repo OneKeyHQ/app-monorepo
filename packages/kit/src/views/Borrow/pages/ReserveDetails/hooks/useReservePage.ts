@@ -39,6 +39,7 @@ import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowMarketLabel } from '../../../borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../borrowMarketKey';
+import { findMarketEntry } from '../../../borrowPairMarkets';
 import { BorrowNavigation } from '../../../borrowUtils';
 import { resolveHealthFactorValueColor } from '../../../components/BorrowHealthFactorTooltip';
 import { isUnsupportedAaveNativeReserve } from '../../../components/borrowNativeReserve.utils';
@@ -154,8 +155,8 @@ export function useReservePage() {
     marketAddress,
   });
   const market = useMemo(
-    () => markets?.find((item) => buildBorrowMarketKey(item) === marketKey),
-    [marketKey, markets],
+    () => findMarketEntry(markets, { provider, networkId, marketAddress }),
+    [marketAddress, markets, networkId, provider],
   );
   const marketLabel = market ? getBorrowMarketLabel(market) : undefined;
 
@@ -311,10 +312,17 @@ export function useReservePage() {
     void shareText(shareUrl);
   }, [isShareMetadataReady, shareUrl, shareText]);
 
+  // Any market takes its collateral, but deposits of the token it lends only
+  // where Earn offers it
+  const canSupply =
+    details?.market?.canSupply !== false ||
+    Boolean(details?.supply?.canBeCollateral);
+
   const holding = useMemo<IReserveHolding>(
     () => ({
       hasSupplied: position.hasSupplied,
       hasBorrowed: position.hasBorrowed,
+      canSupply,
       canBorrow: Boolean(details?.borrow?.canBeBorrowed),
       // Rows for these reserves stay in the position tables, so the page is
       // reachable for them; a window would resolve the native reserve to the
@@ -326,6 +334,7 @@ export function useReservePage() {
       }),
     }),
     [
+      canSupply,
       details?.borrow?.canBeBorrowed,
       networkId,
       position.hasBorrowed,
@@ -337,7 +346,9 @@ export function useReservePage() {
 
   // The info tab the narrow page opens on (P290, P291), and the side its
   // foot holds, which follows the tab and stays on More (P293)
-  const initialTab: IBorrowReserveSide = routeTab ?? 'supply';
+  const initialTab: IBorrowReserveSide = !canSupply
+    ? 'borrow'
+    : (routeTab ?? 'supply');
   // Another reserve, or another tab asked for, in the same page starts over
   // on its own tab, as its tabs do
   const footScope = JSON.stringify([
@@ -351,7 +362,10 @@ export function useReservePage() {
     scope: string;
     side: IBorrowReserveSide;
   }>({ scope: footScope, side: initialTab });
-  const footSide = footState.scope === footScope ? footState.side : initialTab;
+  const rawFootSide =
+    footState.scope === footScope ? footState.side : initialTab;
+  const footSide: IBorrowReserveSide =
+    !canSupply && !position.hasSupplied ? 'borrow' : rawFootSide;
   const handleTabChange = useCallback(
     (tab: IReserveInfoTab) => {
       setFootState((last) => ({
@@ -508,6 +522,7 @@ export function useReservePage() {
     handleTabChange,
     footButtons,
     railSides,
+    canSupply,
     showsRail,
     showsFoot,
     handleAction,

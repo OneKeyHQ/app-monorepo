@@ -98,6 +98,7 @@ import {
 } from '../../../states/jotai/contexts/hyperliquid';
 import { capturePerpsInstrumentChangeGuard } from '../../../states/jotai/contexts/hyperliquid/actions';
 import {
+  getPerpsPositionSession,
   useEffectiveOrderBookTickOptionsAtom,
   usePerpsActiveAssetCtxColdCacheAtom,
 } from '../../../states/jotai/contexts/hyperliquid/atoms';
@@ -1053,6 +1054,7 @@ function WebSocketSubscriptionUpdate() {
           await backgroundApiProxy.serviceHyperliquidSubscription.setRouteSubscriptionState(
             {
               enableLedgerUpdates: subscriptionPlan.enableLedgerUpdates,
+              orderBookEnabled: subscriptionPlan.orderBookEnabled,
               routeStateVersion,
               spotAssetCtxsEnabled: subscriptionPlan.spotAssetCtxsEnabled,
               spotEnabled: subscriptionPlan.spotEnabled,
@@ -1102,6 +1104,7 @@ function WebSocketSubscriptionUpdate() {
     tradingMode,
     isInstrumentBackedBySubscriptionState,
     subscriptionPlan.enableLedgerUpdates,
+    subscriptionPlan.orderBookEnabled,
     subscriptionPlan.spotAssetCtxsEnabled,
     subscriptionPlan.spotEnabled,
     subscriptionPlan.subscriptionStateKey,
@@ -1469,9 +1472,11 @@ function AutoPauseSubscriptions() {
   const onFocusHandler = useCallback(
     async ({
       isFocus,
+      nativeResume,
       pauseDelay,
     }: {
       isFocus: boolean;
+      nativeResume?: boolean;
       pauseDelay?: number;
     }) => {
       if (lastFocusStateRef.current === isFocus && pauseDelay === undefined) {
@@ -1481,8 +1486,17 @@ function AutoPauseSubscriptions() {
 
       if (isFocus) {
         clearTimeout(pauseSubscriptionsTimerRef.current);
-        void backgroundApiProxy.serviceHyperliquidSubscription.enableSubscriptionsHandler();
-        void backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions();
+        if (nativeResume) {
+          // The provider's snapshot RPC can arrive after resume on the other JS thread.
+          void backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions(
+            {
+              positionSession: getPerpsPositionSession(),
+            },
+          );
+        } else {
+          void backgroundApiProxy.serviceHyperliquidSubscription.enableSubscriptionsHandler();
+          void backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions();
+        }
       } else {
         void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler();
         clearTimeout(pauseSubscriptionsTimerRef.current);
@@ -1531,8 +1545,9 @@ function AutoPauseSubscriptions() {
       if (state === 'background' && !backgrounded) {
         backgrounded = true;
         if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
-          // The socket can keep delivering frames while the native UI is suspended.
-          void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler();
+          void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler(
+            { nativeBackground: true },
+          );
         }
       } else if (state === 'active' && backgrounded) {
         backgrounded = false;
@@ -1541,7 +1556,7 @@ function AutoPauseSubscriptions() {
           (isFocusedRef.current || recoveredWhileBlurredRef.current)
         ) {
           lastFocusStateRef.current = false;
-          void onFocusHandler({ isFocus: true });
+          void onFocusHandler({ isFocus: true, nativeResume: true });
         }
       }
     });

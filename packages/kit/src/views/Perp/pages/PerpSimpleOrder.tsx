@@ -746,6 +746,7 @@ function SimpleOrderContent() {
                 setPerpsSettings((previous) => ({
                   ...previous,
                   mobileTradingMode: 'pro',
+                  mobileTradingModeSource: 'orderSettings',
                 }));
               }}
             >
@@ -966,7 +967,14 @@ function SimpleOrderContent() {
     if (!canSubmit || confirmDialogRef.current || directSubmitLock.current) {
       return;
     }
-    if (!getCurrentPerpsMarketDataFreshness().isReady) {
+    const { isReady } = getCurrentPerpsMarketDataFreshness();
+    // Count the click before confirmation without logging the order draft.
+    defaultLogger.perp.common.perpTradeButtonClick({
+      tradingUiMode: 'simple',
+      validationState: isReady ? 'valid' : 'invalid',
+      localInvalidReason: isReady ? undefined : 'marketDataUnavailable',
+    });
+    if (!isReady) {
       Toast.error({
         title: intl.formatMessage({ id: ETranslations.perp_offline }),
         message: intl.formatMessage({ id: ETranslations.perps_offline_moblie }),
