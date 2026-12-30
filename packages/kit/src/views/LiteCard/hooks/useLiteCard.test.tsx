@@ -4,6 +4,8 @@ import { renderHook, waitFor } from '@testing-library/react';
 
 import useLiteCard from './useLiteCard';
 
+import type { CardInfo } from '@onekeyfe/react-native-lite-card';
+
 jest.mock('./useLiteCard', () =>
   jest.requireActual<typeof import('./useLiteCard')>('./useLiteCard.tsx'),
 );
@@ -12,13 +14,7 @@ jest.mock('@onekeyhq/components', () => ({
   Toast: { success: jest.fn() },
 }));
 
-type ICard = {
-  cardVersion?: number;
-  serialNum: string;
-  hasBackup: boolean | null;
-  isNewCard: boolean;
-  pinRetryCount: number;
-};
+type ICard = NonNullable<CardInfo>;
 type IResult = {
   error: { code: number } | null;
   data: boolean | string | null;

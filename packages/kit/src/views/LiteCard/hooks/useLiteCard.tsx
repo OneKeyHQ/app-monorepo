@@ -48,7 +48,7 @@ function createFlowLogger(
 // Older binaries do not identify the card generation. Never request
 // overwrite on one of those binaries, even if Android reports no backup.
 function backupAction(card: NonNullable<CardInfo>) {
-  const version = 'cardVersion' in card ? card.cardVersion : undefined;
+  const version = card.cardVersion;
   if (version === 1) return card.isNewCard ? 'new' : 'overwrite';
   if (version !== 2) {
     return version === undefined && card.isNewCard && card.hasBackup === false
