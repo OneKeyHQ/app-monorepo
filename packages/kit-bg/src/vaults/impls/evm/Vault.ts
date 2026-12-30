@@ -1,3 +1,4 @@
+/* cspell:ignore Infini */
 import { defaultAbiCoder } from '@ethersproject/abi';
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import BigNumber from 'bignumber.js';
@@ -13,8 +14,6 @@ import {
   ethers,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import {
-  PQ_DEMO_GAS_LIMIT,
-  PQ_DEMO_MIN_GAS_LIMIT,
   isPQDemoEligiblePath,
   parseSepoliaPQTransfer,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
@@ -24,18 +23,18 @@ import { ON_CHAIN_SERVICE_BUSY_ERROR_CODE } from '@onekeyhq/core/src/chains/sol/
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import {
-  getPersistedPqDemoSettings,
-  setPersistedPqDemoSettings,
-} from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDemoSettingsStore';
+  PQ_DUAL_GAS,
+  quoteSepoliaGas,
+} from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqSepolia';
 import {
-  assertPQEvmProvider,
-  prepareSepoliaPQAccount,
-} from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDevnetManager';
+  PQ_PAYMENT_GAS,
+  PQ_SPONSOR,
+  sponsoredPayment,
+} from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqSponsored';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
-  PQ_SEPOLIA_CHAIN_ID,
+  PQ_PAYMENT_ADDRESS,
   PQ_SEPOLIA_NETWORK_ID,
-  getDefaultPQRpcUrl,
 } from '@onekeyhq/shared/src/config/pqDemo';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineConsts';
@@ -80,7 +79,6 @@ import type {
   IFeeInfoUnit,
   IServerEstimateFeeResponse,
 } from '@onekeyhq/shared/types/fee';
-import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import type {
   IServerFetchAccountHistoryDetailParams,
   IServerFetchAccountHistoryDetailResp,
@@ -169,6 +167,20 @@ import type {
 } from '../../types';
 import type { IJsonRpcRequest } from '@onekeyfe/cross-inpage-provider-types';
 import type { FailedAttemptError } from 'p-retry';
+
+function isSepoliaDualPayment(
+  tx: IEncodedTxEvm | undefined,
+  decoded: IDecodedTx,
+) {
+  return (
+    !!tx?.from &&
+    tx.from === decoded.signer &&
+    decoded.nonce === undefined &&
+    tx.data?.startsWith(
+      ethers.utils.id('execute(address,uint256,bytes,bytes)').slice(0, 10),
+    )
+  );
+}
 
 const enabledNFTNetworkIds = networkUtils.getEnabledNFTNetworkIds();
 
@@ -386,8 +398,12 @@ export default class Vault extends VaultBase {
       }
 
       if (isToContract || !checkIsEvmNativeTransfer({ tx: nativeTx })) {
+        const payment = unsignedTx.transfersInfo?.[0];
         const actionFromContract = await this._buildTxActionFromContract({
-          encodedTx,
+          encodedTx:
+            payment?.pqSigner && payment.pqAccountAddress
+              ? { ...encodedTx, from: payment.pqAccountAddress }
+              : encodedTx,
           transferPayload,
           swapApproveInfo:
             unsignedTx.isInternalSwap || approveInfo?.swapApproveRes
@@ -683,13 +699,14 @@ export default class Vault extends VaultBase {
       );
     }
 
+    const pqSigner = unsignedTx.transfersInfo?.[0]?.pqSigner;
     const decodedTx: IDecodedTx = {
       txid: '',
       owner: accountAddress,
-      signer: encodedTx.from ?? accountAddress,
+      signer: pqSigner?.address ?? encodedTx.from ?? accountAddress,
       to: encodedTx.to,
       isToContract,
-      nonce: Number(encodedTx.nonce) ?? 0,
+      nonce: pqSigner ? undefined : (Number(encodedTx.nonce) ?? 0),
       actions: finalActions,
       status: EDecodedTxStatus.Pending,
       networkId: this.networkId,
@@ -1809,6 +1826,32 @@ export default class Vault extends VaultBase {
     );
   }
 
+  override async buildHistoryTx(
+    params: Parameters<VaultBase['buildHistoryTx']>[0],
+  ) {
+    const outer = params.signedTx?.encodedTx as IEncodedTxEvm | undefined;
+    if (
+      this.networkId === PQ_SEPOLIA_NETWORK_ID &&
+      outer?.from &&
+      ((outer.from === PQ_SPONSOR && outer.to === PQ_PAYMENT_ADDRESS) ||
+        isSepoliaDualPayment(outer, params.decodedTx))
+    ) {
+      // Track the receipt by hash only. This nonce does not belong to the
+      // selected account and must never replace a pending wallet transfer.
+      return super.buildHistoryTx({
+        ...params,
+        isSigner: false,
+        decodedTx: {
+          ...params.decodedTx,
+          signer: outer.from,
+          nonce: undefined,
+          encodedTx: outer,
+        },
+      });
+    }
+    return super.buildHistoryTx(params);
+  }
+
   override async buildReplaceEncodedTx({
     decodedTx,
     replaceType,
@@ -1816,6 +1859,21 @@ export default class Vault extends VaultBase {
     decodedTx: IDecodedTx;
     replaceType: EReplaceTxType;
   }) {
+    if (
+      this.networkId === PQ_SEPOLIA_NETWORK_ID &&
+      (decodedTx.signer === PQ_SPONSOR ||
+        isSepoliaDualPayment(
+          decodedTx.encodedTx as IEncodedTxEvm | undefined,
+          decodedTx,
+        )) &&
+      decodedTx.nonce === undefined
+    ) {
+      throw new OneKeyLocalError(
+        decodedTx.signer === PQ_SPONSOR
+          ? 'Only the Sepolia sponsor can replace this payment'
+          : 'Cannot replace this Sepolia dual-signed payment',
+      );
+    }
     let encodedTxOrigin: IEncodedTxEvm | undefined;
     const { encodedTxEncrypted, nonce } = decodedTx;
     const encodedTx = decodedTx.encodedTx as IEncodedTxEvm;
@@ -2083,7 +2141,19 @@ export default class Vault extends VaultBase {
     unsignedTxs: IUnsignedTxPro[],
     confirmPrerequisites: boolean,
   ): Promise<ISendConfirmationPreparation> {
-    const unchanged = { unsignedTxs };
+    const unchanged = () => {
+      if (
+        unsignedTxs.some((item) =>
+          item.transfersInfo?.some(
+            (transferInfo) =>
+              transferInfo.pqDualSignRequested || transferInfo.pqSigner,
+          ),
+        )
+      ) {
+        throw new OneKeyLocalError('Check the Pro 2 Sepolia mUSDC transfer');
+      }
+      return { unsignedTxs };
+    };
     const [tx] = unsignedTxs;
     const info = tx?.transfersInfo?.[0];
     if (
@@ -2095,16 +2165,15 @@ export default class Vault extends VaultBase {
       tx.transfersInfo?.length !== 1 ||
       !info ||
       info.nftInfo ||
-      info.pqFunding ||
       !accountUtils.isHwWallet({ walletId: this.walletId })
     )
-      return unchanged;
+      return unchanged();
     const transfer = parseSepoliaPQTransfer(tx.encodedTx as IEncodedTxEvm);
-    if (!transfer) return unchanged;
+    if (!transfer) return unchanged();
     const device = await this.backgroundApi.serviceAccount.getWalletDeviceSafe({
       walletId: this.walletId,
     });
-    if (device?.deviceType !== EDeviceType.Pro2) return unchanged;
+    if (device?.deviceType !== EDeviceType.Pro2) return unchanged();
     // All Pro 2 builds use the same Sepolia route. Missing PQ support
     // must fail at the device, never silently turn a payment into an EOA send.
     const owner = await this.getAccountAddress();
@@ -2114,76 +2183,63 @@ export default class Vault extends VaultBase {
     ) {
       throw new OneKeyLocalError('Check the Pro 2 account before sending');
     }
-    const { deploymentsByChainId } = await getPersistedPqDemoSettings();
-    const key = `${PQ_SEPOLIA_CHAIN_ID}:${owner.toLowerCase()}`;
-    const saved =
-      deploymentsByChainId[key] ??
-      deploymentsByChainId[String(PQ_SEPOLIA_CHAIN_ID)];
-    const previous =
-      saved?.ownerAddress?.toLowerCase() === owner.toLowerCase()
-        ? saved.accountAddress
-        : undefined;
-    const { account, balance } = await prepareSepoliaPQAccount({
-      owner,
-      accountAddress: info.pqAccountAddress || previous,
-    });
-    if (account !== previous) {
-      await setPersistedPqDemoSettings({
-        deploymentsByChainId: {
-          ...deploymentsByChainId,
-          [key]: { ownerAddress: owner, accountAddress: account },
-        },
-      });
+    const payment = sponsoredPayment(transfer);
+    if (info.to.toLowerCase() !== payment.recipient.toLowerCase()) {
+      throw new OneKeyLocalError('Check the Sepolia payment recipient');
     }
-    if (transfer.recipientAddress.toLowerCase() === account.toLowerCase())
-      return unchanged;
-    const transfersInfo = [{ ...info, pqAccountAddress: account }];
-    const prepared = { unsignedTxs: [{ ...tx, transfersInfo }] };
-    if (!transfer.isNativeTransfer || balance.gte(transfer.amount))
-      return prepared;
-
-    const shortfall = ethers.BigNumber.from(transfer.amount).sub(balance);
-    const funding =
-      await this.backgroundApi.serviceSend.prepareSendConfirmUnsignedTx({
-        networkId: this.networkId,
-        accountId: this.accountId,
-        isInternalTransfer: true,
-        transfersInfo: [
+    if (info.pqDualSignRequested || info.pqSigner) {
+      if (
+        !info.pqDualSignRequested ||
+        transfer.isNativeTransfer ||
+        info.tokenInfo?.address?.toLowerCase() !==
+          payment.asset.toLowerCase() ||
+        info.tokenInfo?.decimals !== 6 ||
+        ethers.utils.parseUnits(info.amount, 6).toString() !== payment.amount
+      ) {
+        throw new OneKeyLocalError('Check the Sepolia mUSDC amount and token');
+      }
+      const snapshot =
+        await this.backgroundApi.serviceHardware.manageSepoliaQuantumAccount({
+          action: 'create',
+          accountId: this.accountId,
+          networkId: this.networkId,
+        });
+      if (!snapshot)
+        throw new OneKeyLocalError('Sepolia test account unavailable');
+      if (snapshot.history.some((item) => item.status === 'pending')) {
+        throw new OneKeyLocalError(
+          'Wait for the previous Sepolia payment to confirm',
+        );
+      }
+      // cspell:ignore musdc
+      if (ethers.utils.parseUnits(snapshot.musdc, 6).lt(payment.amount)) {
+        throw new OneKeyLocalError(
+          `Insufficient test mUSDC in ${snapshot.account}`,
+        );
+      }
+      const pqSigner = {
+        address: snapshot.owner,
+        balance: snapshot.gas,
+        ...(await quoteSepoliaGas()),
+      };
+      return {
+        unsignedTxs: [
           {
-            from: owner,
-            to: account,
-            amount: ethers.utils.formatEther(shortfall),
-            tokenInfo: info.tokenInfo,
-            pqFunding: true,
+            ...tx,
+            transfersInfo: [
+              { ...info, pqAccountAddress: snapshot.account, pqSigner },
+            ],
           },
         ],
-      });
-    // One review, two independent broadcasts. The payment is signed only
-    // after the funding receipt succeeds, using the live owner nonce.
-    if (funding.nonce === undefined) {
-      throw new OneKeyLocalError('Missing Sepolia funding nonce');
+      };
     }
-    const payment = await this.updateUnsignedTx({
-      unsignedTx: prepared.unsignedTxs[0],
-      nonceInfo: { nonce: funding.nonce + 1 },
-    });
-    return { unsignedTxs: [funding, payment] };
-  }
-
-  override async getSendPrerequisiteProgress(txid: string) {
-    if (this.networkId !== PQ_SEPOLIA_NETWORK_ID)
-      return super.getSendPrerequisiteProgress(txid);
-    const provider = await assertPQEvmProvider(
-      getDefaultPQRpcUrl(PQ_SEPOLIA_CHAIN_ID),
-      PQ_SEPOLIA_CHAIN_ID,
-    );
-    const receipt = await provider.getTransactionReceipt(txid);
-    if (!receipt) return { status: EOnChainHistoryTxStatus.Pending };
     return {
-      status:
-        receipt.status === 1
-          ? EOnChainHistoryTxStatus.Success
-          : EOnChainHistoryTxStatus.Failed,
+      unsignedTxs: [
+        {
+          ...tx,
+          transfersInfo: [{ ...info, pqAccountAddress: PQ_PAYMENT_ADDRESS }],
+        },
+      ],
     };
   }
 
@@ -2191,96 +2247,42 @@ export default class Vault extends VaultBase {
     params: IEstimateGasParams,
   ): Promise<IServerEstimateFeeResponse> {
     const tx = params.encodedTx as IEncodedTxEvm | undefined;
+    const signer = params.transfersInfo?.[0]?.pqSigner;
+    const gasLimit = signer ? PQ_DUAL_GAS : PQ_PAYMENT_GAS;
     if (
       this.networkId === PQ_SEPOLIA_NETWORK_ID &&
-      params.transfersInfo?.[0]?.pqAccountAddress &&
+      (signer ||
+        params.transfersInfo?.[0]?.pqAccountAddress === PQ_PAYMENT_ADDRESS) &&
       tx &&
       parseSepoliaPQTransfer(tx)
     ) {
-      let result: IServerEstimateFeeResponse;
-      try {
-        result = await super.estimateFee({
-          ...params,
-          transfersInfo: undefined,
-          gasAccountEnabled: false,
-        });
-      } catch {
-        const fallbackRpc = getDefaultPQRpcUrl(PQ_SEPOLIA_CHAIN_ID);
-        const network = await this.getNetwork();
-        const provider = new ethers.providers.JsonRpcProvider({
-          url: fallbackRpc,
-        });
-        const feeData = await provider.getFeeData();
-        const priorityWei =
-          feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas.gt(0)
-            ? feeData.maxPriorityFeePerGas
-            : ethers.utils.parseUnits('1', 'gwei');
-        const maxFeeWei =
-          feeData.maxFeePerGas && feeData.maxFeePerGas.gt(0)
-            ? feeData.maxFeePerGas
-            : (feeData.lastBaseFeePerGas?.mul(2).add(priorityWei) ??
-              ethers.utils.parseUnits('2', 'gwei'));
-        const baseWei = feeData.lastBaseFeePerGas ?? maxFeeWei.sub(priorityWei);
-        return {
+      // Only sponsored payments have zero user gas cost.
+      return {
+        data: {
           data: {
-            data: {
-              nativeSymbol: network.symbol || 'ETH',
-              nativeDecimals: network.decimals ?? 18,
-              nativeTokenPrice: { price: 0, price24h: 0 },
-              feeSymbol: network.feeMeta?.symbol || 'Gwei',
-              feeDecimals: network.feeMeta?.decimals ?? 9,
-              baseFee: ethers.utils.formatUnits(baseWei, 9),
-              isEIP1559: true,
-              gasEIP1559: [
-                {
-                  baseFeePerGas: ethers.utils.formatUnits(baseWei, 9),
-                  maxFeePerGas: ethers.utils.formatUnits(maxFeeWei, 9),
-                  maxPriorityFeePerGas: ethers.utils.formatUnits(
-                    priorityWei,
-                    9,
-                  ),
-                  gasLimit: String(PQ_DEMO_GAS_LIMIT),
-                  gasLimitForDisplay: String(PQ_DEMO_GAS_LIMIT),
-                },
-              ],
-            },
+            nativeSymbol: 'ETH',
+            nativeDecimals: 18,
+            nativeTokenPrice: { price: 0, price24h: 0 },
+            feeSymbol: 'Gwei',
+            feeDecimals: 9,
+            baseFee: '0',
+            isEIP1559: true,
+            gasEIP1559: [
+              {
+                baseFeePerGas: '0',
+                maxFeePerGas: signer
+                  ? ethers.utils.formatUnits(signer.maxFeePerGas, 9)
+                  : '0',
+                maxPriorityFeePerGas: signer
+                  ? ethers.utils.formatUnits(signer.maxPriorityFeePerGas, 9)
+                  : '0',
+                gasLimit,
+                gasLimitForDisplay: gasLimit,
+              },
+            ],
           },
-        } as unknown as IServerEstimateFeeResponse;
-      }
-      const quote = result.data.data;
-      if (quote.gasEIP1559?.length) {
-        quote.isEIP1559 = true;
-        quote.gasEIP1559 = quote.gasEIP1559.map((fee) => {
-          const limitBn = new BigNumber(fee.gasLimit || 0);
-          const bumpedLimit = limitBn.lt(PQ_DEMO_MIN_GAS_LIMIT)
-            ? String(PQ_DEMO_GAS_LIMIT)
-            : fee.gasLimit;
-          return {
-            ...fee,
-            gasLimit: bumpedLimit,
-            gasLimitForDisplay: bumpedLimit,
-          };
-        });
-      } else if (quote.gas?.length) {
-        quote.isEIP1559 = true;
-        quote.baseFee = quote.baseFee || quote.gas[0]?.gasPrice || '1';
-        quote.gasEIP1559 = quote.gas.map((fee) => {
-          const limitBn = new BigNumber(fee.gasLimit || 0);
-          const bumpedLimit = limitBn.lt(PQ_DEMO_MIN_GAS_LIMIT)
-            ? String(PQ_DEMO_GAS_LIMIT)
-            : fee.gasLimit;
-          const gasPrice = fee.gasPrice || '2';
-          const priority = BigNumber.min(gasPrice, '0.5').toFixed();
-          return {
-            baseFeePerGas: gasPrice,
-            maxFeePerGas: gasPrice,
-            maxPriorityFeePerGas: priority,
-            gasLimit: bumpedLimit,
-            gasLimitForDisplay: bumpedLimit,
-          };
-        });
-      }
-      return result;
+        },
+      } as unknown as IServerEstimateFeeResponse;
     }
 
     if (tx?.txType !== 4) return super.estimateFee(params);

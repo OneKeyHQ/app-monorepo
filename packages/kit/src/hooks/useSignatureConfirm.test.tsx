@@ -202,9 +202,16 @@ describe('useSignatureConfirm', () => {
     },
   );
 
-  it('opens one review for Sepolia funding and the PQ payment', async () => {
-    const pair = [{ uuid: 'fund' }, { uuid: 'pay' }] as IUnsignedTxPro[];
-    mockPrepareUnsignedTxs.mockResolvedValueOnce(pair);
+  it('opens one review with fixed fees for a sponsored Sepolia PQ payment', async () => {
+    const payment = [
+      {
+        uuid: 'pay',
+        transfersInfo: [
+          { from: '0x12', to: '0x34', amount: '1', pqAccountAddress: '0x56' },
+        ],
+      },
+    ] as IUnsignedTxPro[];
+    mockPrepareUnsignedTxs.mockResolvedValueOnce(payment);
     const { result } = renderHook(() =>
       useSignatureConfirm({
         accountId: 'account-id',
@@ -220,7 +227,8 @@ describe('useSignatureConfirm', () => {
       }),
     );
     expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(mockPush.mock.calls[0][1].unsignedTxs).toEqual(pair);
+    expect(mockPush.mock.calls[0][1].unsignedTxs).toEqual(payment);
+    expect(mockPush.mock.calls[0][1].feeInfoEditable).toBe(false);
     expect(mockPush.mock.calls[0][1].transactionStep).toBeUndefined();
     expect(mockWaitForPrerequisite).not.toHaveBeenCalled();
   });

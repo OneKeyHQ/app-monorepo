@@ -155,7 +155,6 @@ import {
   getWalletSendPreview,
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
-import { getPQFundingPair } from '../../pqTransfer';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import { TxConfirmState, useTxConfirmDecodedTxs } from './TxConfirmState';
@@ -194,6 +193,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     transactionStep,
     signOnly,
   } = route.params;
+  const pqPayment = unsignedTxs[0]?.transfersInfo?.[0];
 
   const {
     updateUnsignedTxs,
@@ -309,6 +309,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       // which would otherwise read as 0 and falsely trip the insufficient
       // native balance checks.
       const balance =
+        pqPayment?.pqSigner?.balance ??
         transferPayload?.selectedUtxoTotalAmount ??
         tokenResp?.[0]?.balanceParsed;
       const normalizedPrice = parsePositiveNativePrice(tokenResp?.[0]?.price);
@@ -330,6 +331,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       networkId,
       inscriptionProtectionState.localEnabled,
       inscriptionProtectionState.serverEnabled,
+      pqPayment?.pqSigner?.balance,
       transferPayload?.selectedUtxoTotalAmount,
     ],
   );
@@ -1086,13 +1088,9 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     }
   };
 
-  const pqPair = getPQFundingPair(networkId, unsignedTxs);
-  const pqPayment = pqPair?.payment ?? unsignedTxs[0]?.transfersInfo?.[0];
   usePreCheckTokenBalance({
     networkId,
-    pqOwnerAmount: pqPayment?.pqAccountAddress
-      ? (pqPair?.funding.amount ?? '0')
-      : undefined,
+    pqOwnerAmount: pqPayment?.pqAccountAddress ? '0' : undefined,
     transferPayload,
   });
 
@@ -1532,31 +1530,15 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
               {...confirmModal.headerProps}
             />
             <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
-              {pqPair ? (
-                <Notice
-                  mb="$3"
-                  type="warning"
-                  title={
-                    intl.locale.startsWith('zh')
-                      ? 'Sepolia · 充值和付款'
-                      : 'Sepolia · Fund and pay'
-                  }
-                  description={
-                    intl.locale.startsWith('zh')
-                      ? `1. 充值 ${pqPair.funding.amount} ETH 至 PQ 账户 ${pqPair.funding.to}\n2. 从 PQ 账户支付 ${pqPair.payment.amount} ETH 至 ${pqPair.payment.to}\n请在 Pro 2 上确认 3 次。充值到账后自动请求付款签名。若取消付款或付款失败，充值的 ETH 会留在 PQ 账户。`
-                      : `1. Fund your PQ account ${pqPair.funding.to} with ${pqPair.funding.amount} ETH.\n2. Pay ${pqPair.payment.amount} ETH from that account to ${pqPair.payment.to}.\nReview 3 signatures on Pro 2. Payment starts after funding confirms. If payment fails or you cancel, the ETH stays in your PQ account.`
-                  }
-                />
-              ) : null}
-              {!pqPair && pqPayment?.pqAccountAddress ? (
+              {pqPayment?.pqSigner ? (
                 <Notice
                   mb="$3"
                   type="info"
-                  title="Sepolia · Pro 2 PQ"
+                  title="Post-Quantum Signature · ECDSA + leanSPHINCS"
                   description={
                     intl.locale.startsWith('zh')
-                      ? `从 PQ 账户 ${pqPayment.pqAccountAddress} 付款。请通过 USB 连接 Pro 2 并确认两次签名。`
-                      : `Your PQ account sends the payment. Review both signatures on your Pro 2 over USB. Contract ${pqPayment.pqAccountAddress}`
+                      ? `Sepolia 测试账户 ${pqPayment.pqAccountAddress} 将转出 ${pqPayment.amount} mUSDC。签名地址 ${pqPayment.pqSigner.address} 支付 Gas。请在 Pro 2 上核对并确认双签。`
+                      : `Sepolia test account ${pqPayment.pqAccountAddress} sends ${pqPayment.amount} mUSDC. Signer ${pqPayment.pqSigner.address} pays gas. Review and confirm both signatures on Pro 2.`
                   }
                 />
               ) : null}

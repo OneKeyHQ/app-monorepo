@@ -2,44 +2,42 @@
 import { EDeviceType } from '@onekeyfe/hd-shared';
 
 import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
-import {
-  PQ_DEMO_ALGORITHM,
-  PQ_DEMO_GAS_LIMIT,
-  computePQTokenTransferData,
-} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
+import { computePQTokenTransferData } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import {
   PQ_SEPOLIA_NETWORK_ID,
+  PQ_PAYMENT_ADDRESS as account,
   getPqDemoPresetDeployment,
 } from '@onekeyhq/shared/src/config/pqDemo';
-import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 
+import { signSepoliaTransfer } from '../../../services/ServiceHardware/pqSepolia';
 import {
-  assertPQEvmProvider,
-  executeEvmPQDualSignTransaction,
-  prepareSepoliaPQAccount,
-} from '../../../services/ServiceHardware/pqDevnetManager';
+  PQ_PAYMENT_GAS,
+  PQ_SPONSOR,
+  signSponsoredPayment,
+} from '../../../services/ServiceHardware/pqSponsored';
 
 import { KeyringHardware } from './KeyringHardware';
 import VaultEvm from './Vault';
 
-jest.mock('../../../services/ServiceHardware/pqDemoSettingsStore', () => ({
-  getPersistedPqDemoSettings: jest.fn().mockResolvedValue({
-    enabled: false,
-    protocolMode: 'legacy_transfer',
-    deploymentsByChainId: {},
+jest.mock('../../../services/ServiceHardware/pqSepolia', () => ({
+  signSepoliaTransfer: jest.fn(),
+  PQ_DUAL_GAS: '700000',
+  quoteSepoliaGas: async () => ({
+    maxFeePerGas: '2000000000',
+    maxPriorityFeePerGas: '1000000000',
   }),
-  setPersistedPqDemoSettings: jest.fn(),
 }));
-jest.mock('../../../services/ServiceHardware/pqDevnetManager', () => ({
-  executeEvmPQDualSignTransaction: jest.fn(),
-  prepareSepoliaPQAccount: jest.fn(),
-  assertPQEvmProvider: jest.fn(),
+
+jest.mock('../../../services/ServiceHardware/pqSponsored', () => ({
+  ...jest.requireActual<
+    typeof import('../../../services/ServiceHardware/pqSponsored')
+  >('../../../services/ServiceHardware/pqSponsored'),
+  signSponsoredPayment: jest.fn(),
 }));
 
 const owner = '0x1111111111111111111111111111111111111111';
 const recipient = '0x2222222222222222222222222222222222222222';
-const account = '0x8888888888888888888888888888888888888888';
 const token = getPqDemoPresetDeployment(11_155_111)?.tokenAddress ?? '';
 const send = {
   isInternalTransfer: true,
@@ -63,6 +61,15 @@ const send = {
 } as IUnsignedTxPro;
 const path = "m/44'/60'/0'/0/0";
 const funding = jest.fn(async (params: object) => ({ ...params, nonce: 0 }));
+const testAccount = '0x3333333333333333333333333333333333333333';
+const signer = '0x4444444444444444444444444444444444444444';
+const manageSepoliaQuantumAccount = jest.fn(async () => ({
+  account: testAccount,
+  owner: signer,
+  musdc: '5',
+  gas: '0.01',
+  history: [],
+}));
 const makeVault = (
   networkId = PQ_SEPOLIA_NETWORK_ID,
   deviceType = EDeviceType.Pro2,
@@ -76,6 +83,7 @@ const makeVault = (
     getAccountPath: async () => path,
     backgroundApi: {
       serviceHardware: {
+        manageSepoliaQuantumAccount,
         getDeviceStateByWallet: async () => ({
           verification: { firmwareBuildId: build },
         }),
@@ -110,10 +118,6 @@ const sign = (tx: IUnsignedTxPro, chainId = '11155111') => {
 describe('Pro 2 Sepolia send', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.mocked(prepareSepoliaPQAccount).mockResolvedValue({
-      account,
-      balance: ethers.utils.parseEther('0.0004'),
-    });
     sdk.evmSignTransaction.mockResolvedValue({
       success: true,
       payload: {
@@ -127,62 +131,104 @@ describe('Pro 2 Sepolia send', () => {
     jest.restoreAllMocks();
   });
 
-  test('asks to fund only the shortfall, then signs the original ETH amount through the same account', async () => {
-    const vault = makeVault();
-    const first = await vault.prepareSendConfirmation([send], true);
+  test('prepares one sponsored ETH payment without a deposit', async () => {
+    const first = await makeVault().prepareSendConfirmation([send], true);
     expect(first.prerequisite).toBeUndefined();
-    expect(first.unsignedTxs).toHaveLength(2);
-    expect(first.unsignedTxs[1]).toMatchObject({
-      nonce: 1,
-      encodedTx: { nonce: 1 },
+    expect(first.unsignedTxs).toHaveLength(1);
+    expect(first.unsignedTxs[0].transfersInfo?.[0]).toMatchObject({
+      amount: '0.001',
+      to: recipient,
+      pqAccountAddress: account,
     });
-    expect(first.unsignedTxs[1].transfersInfo).toEqual([
+    await sign(first.unsignedTxs[0]);
+    expect(signSponsoredPayment).toHaveBeenCalledWith(
       expect.objectContaining({
-        amount: '0.001',
-        to: recipient,
-        pqAccountAddress: account,
-      }),
-    ]);
-    expect(first.unsignedTxs[0].transfersInfo).toEqual([
-      expect.objectContaining({
-        to: account,
-        amount: '0.0006',
-        pqFunding: true,
-      }),
-    ]);
-    expect(
-      first.unsignedTxs[0].transfersInfo?.[0].pqAccountAddress,
-    ).toBeUndefined();
-    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
-    jest.mocked(prepareSepoliaPQAccount).mockResolvedValue({
-      account,
-      balance: ethers.utils.parseEther('0.001'),
-    });
-    const ready = await vault.prepareSendConfirmation(
-      [{ ...send, transfersInfo: first.unsignedTxs[1].transfersInfo }],
-      true,
-    );
-    expect(ready.prerequisite).toBeUndefined();
-    expect(prepareSepoliaPQAccount).toHaveBeenLastCalledWith({
-      owner,
-      accountAddress: account,
-    });
-    expect(ready.unsignedTxs).toHaveLength(1);
-    await sign(first.unsignedTxs[1]);
-    expect(executeEvmPQDualSignTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        chainId: 11_155_111,
-        isNativeTransfer: true,
-        recipientAddress: recipient,
-        amount: '1000000000000000',
-        settings: {
-          protocolMode: 'pq_digest',
-          deploymentsByChainId: { '11155111': { accountAddress: account } },
-        },
+        transfer: expect.objectContaining({
+          isNativeTransfer: true,
+          recipientAddress: recipient,
+          amount: '1000000000000000',
+        }),
       }),
     );
-    expect(funding).toHaveBeenCalledTimes(1);
+    expect(funding).not.toHaveBeenCalled();
     expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
+  });
+
+  test('previews a desktop mUSDC send with the actual account and signer gas quote', async () => {
+    const tx = {
+      ...send,
+      encodedTx: {
+        from: owner,
+        to: token,
+        value: '0x0',
+        data: computePQTokenTransferData({ recipient, amount: '1500000' }),
+      },
+      transfersInfo: [
+        {
+          from: owner,
+          to: recipient,
+          amount: '1.5',
+          pqDualSignRequested: true,
+          tokenInfo: { isNative: false, address: token, decimals: 6 },
+        },
+      ],
+    } as IUnsignedTxPro;
+    const vault = makeVault();
+    await expect(vault.prepareSendConfirmation([tx], false)).rejects.toThrow(
+      'Check the Pro 2',
+    );
+    await expect(
+      makeVault('evm--1').prepareSendConfirmation([tx], true),
+    ).rejects.toThrow('Check the Pro 2');
+    await expect(
+      makeVault(undefined, EDeviceType.Pro).prepareSendConfirmation([tx], true),
+    ).rejects.toThrow('Check the Pro 2');
+    await expect(
+      vault.prepareSendConfirmation(
+        [{ ...tx, encodedTx: send.encodedTx }],
+        true,
+      ),
+    ).rejects.toThrow('amount and token');
+    expect(manageSepoliaQuantumAccount).not.toHaveBeenCalled();
+    const {
+      unsignedTxs: [prepared],
+    } = await vault.prepareSendConfirmation([tx], true);
+    expect(manageSepoliaQuantumAccount).toHaveBeenCalledWith({
+      action: 'create',
+      accountId: 'hw-1--0',
+      networkId: PQ_SEPOLIA_NETWORK_ID,
+    });
+    expect(prepared.transfersInfo?.[0]).toMatchObject({
+      pqAccountAddress: testAccount,
+      pqSigner: { address: signer, balance: '0.01' },
+    });
+    const fee = await vault.estimateFee({
+      encodedTx: prepared.encodedTx,
+      transfersInfo: prepared.transfersInfo,
+    } as never);
+    expect(fee.data.data.gasEIP1559?.[0]).toMatchObject({
+      gasLimit: '700000',
+      maxFeePerGas: '2.0',
+      maxPriorityFeePerGas: '1.0',
+    });
+    jest
+      .mocked(signSepoliaTransfer)
+      .mockRejectedValueOnce(new Error('User cancelled'));
+    await expect(sign(prepared)).rejects.toThrow('User cancelled');
+    expect(signSepoliaTransfer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        account: testAccount,
+        amount: '1.5',
+        units: '1500000',
+        recipient,
+      }),
+      { path, address: owner },
+      expect.any(Function),
+    );
+    await expect(sign(tx)).rejects.toThrow('Invalid Pro 2');
+    expect(signSponsoredPayment).not.toHaveBeenCalled();
+    expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
+    expect(funding).not.toHaveBeenCalled();
   });
 
   test('routes only preset mUSDC through PQ without an ETH deposit', async () => {
@@ -199,29 +245,27 @@ describe('Pro 2 Sepolia send', () => {
     const ready = await vault.prepareSendConfirmation([tx], true);
     expect(ready.prerequisite).toBeUndefined();
     await sign(ready.unsignedTxs[0]);
-    expect(executeEvmPQDualSignTransaction).toHaveBeenCalledWith(
+    expect(signSponsoredPayment).toHaveBeenCalledWith(
       expect.objectContaining({
-        isNativeTransfer: false,
-        tokenAddress: token,
-        recipientAddress: recipient,
-        amount: '1500000',
+        transfer: expect.objectContaining({
+          isNativeTransfer: false,
+          tokenAddress: token,
+          recipientAddress: recipient,
+          amount: '1500000',
+        }),
       }),
     );
     const other = { ...tx, encodedTx: { ...tx.encodedTx, to: owner } };
     expect(await vault.prepareSendConfirmation([other], true)).toEqual({
       unsignedTxs: [other],
     });
-    expect(prepareSepoliaPQAccount).toHaveBeenCalledTimes(1);
+    expect(funding).not.toHaveBeenCalled();
   });
 
   test.each(['unlisted', undefined])(
     'routes ETH and mUSDC self-transfers through PQ with build %s',
     async (build) => {
       const vault = makeVault(PQ_SEPOLIA_NETWORK_ID, EDeviceType.Pro2, build);
-      jest.mocked(prepareSepoliaPQAccount).mockResolvedValue({
-        account,
-        balance: ethers.utils.parseEther('0.001'),
-      });
       for (const encodedTx of [
         { ...(send.encodedTx as object), to: owner },
         {
@@ -255,47 +299,50 @@ describe('Pro 2 Sepolia send', () => {
         );
         await sign(unsignedTxs[0]);
       }
-      expect(executeEvmPQDualSignTransaction).toHaveBeenCalledTimes(2);
+      expect(signSponsoredPayment).toHaveBeenCalledTimes(2);
       expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
       expect(sdk.pqGetPublicKey).not.toHaveBeenCalled();
     },
   );
 
-  const topUp = {
-    ...send,
-    encodedTx: { ...(send.encodedTx as object), to: account },
-    transfersInfo: [
-      { from: owner, to: account, amount: '0.001', pqFunding: true },
-    ],
-  } as IUnsignedTxPro;
-
-  test('does not sign a deposit when the device cannot start a PQ session', async () => {
-    sdk.pqGetPublicKey.mockResolvedValueOnce({
-      success: false,
-      payload: { error: 'Unsupported PQ command' },
-    });
-    await expect(sign(topUp)).rejects.toThrow();
+  test('refuses stale V1 and wrong network payments without ECDSA fallback', async () => {
+    const marked = {
+      ...send,
+      transfersInfo: send.transfersInfo?.map((t) => ({
+        ...t,
+        pqAccountAddress: account,
+      })),
+    };
+    await expect(sign(marked, '1')).rejects.toThrow('Invalid Pro 2 PQ');
+    await expect(
+      sign({
+        ...marked,
+        transfersInfo: marked.transfersInfo?.map((t) => ({
+          ...t,
+          pqAccountAddress: owner,
+        })),
+      }),
+    ).rejects.toThrow('Invalid Pro 2 PQ');
     expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
-    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
   });
 
-  test('checks PQ support before funding without registering a throwaway key', async () => {
-    sdk.pqGetPublicKey.mockResolvedValueOnce({
-      success: true,
-      payload: {
-        algorithm: PQ_DEMO_ALGORITHM,
-        publicKey: `0x${'12'.repeat(40)}`,
-        sessionId: `0x${'34'.repeat(16)}`,
-      },
-    });
-    await sign(topUp);
-    expect(sdk.pqGetPublicKey).toHaveBeenCalledWith(
-      'PR2-01',
-      'dev-1',
-      expect.objectContaining({ keepSession: false }),
-    );
-    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(1);
-    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
+  test('refuses payments over the shared per-payment cap', async () => {
+    await expect(
+      makeVault().prepareSendConfirmation(
+        [
+          {
+            ...send,
+            encodedTx: {
+              from: owner,
+              to: recipient,
+              value: '1000000000000001',
+            },
+          },
+        ],
+        true,
+      ),
+    ).rejects.toThrow('0.001 ETH');
+    expect(funding).not.toHaveBeenCalled();
   });
 
   test('leaves mainnet, other hardware, calls and non-wallet sends unchanged', async () => {
@@ -336,16 +383,16 @@ describe('Pro 2 Sepolia send', () => {
       ],
       true,
     );
-    expect(prepareSepoliaPQAccount).not.toHaveBeenCalled();
+    expect(funding).not.toHaveBeenCalled();
     await sign(send, '1');
     await sign(send);
     expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(2);
-    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
+    expect(signSponsoredPayment).not.toHaveBeenCalled();
   });
 
   test('a failed PQ operation never falls back to ordinary signing', async () => {
     jest
-      .mocked(executeEvmPQDualSignTransaction)
+      .mocked(signSponsoredPayment)
       .mockRejectedValueOnce(new Error('session expired'));
     const marked = {
       ...send,
@@ -358,25 +405,59 @@ describe('Pro 2 Sepolia send', () => {
     expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
   });
 
-  test('waits for a successful receipt and reports reverted funding', async () => {
-    const getTransactionReceipt = jest
-      .fn()
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ status: 0 })
-      .mockResolvedValueOnce({ status: 1 });
-    jest
-      .mocked(assertPQEvmProvider)
-      .mockResolvedValue({ getTransactionReceipt } as never);
+  test('keeps the sponsor nonce out of wallet history and rejects replacement', async () => {
     const vault = makeVault();
-    for (const status of [
-      EOnChainHistoryTxStatus.Pending,
-      EOnChainHistoryTxStatus.Failed,
-      EOnChainHistoryTxStatus.Success,
-    ]) {
-      await expect(vault.getSendPrerequisiteProgress('0x01')).resolves.toEqual({
-        status,
-      });
-    }
+    const base = jest
+      .spyOn(Object.getPrototypeOf(VaultEvm.prototype), 'buildHistoryTx')
+      .mockResolvedValue({});
+    const outer = { from: PQ_SPONSOR, to: account, nonce: 17 };
+    await vault.buildHistoryTx({
+      isSigner: true,
+      signedTx: { encodedTx: outer },
+      decodedTx: { signer: owner, nonce: 3 },
+    } as never);
+    expect(base).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isSigner: false,
+        decodedTx: expect.objectContaining({
+          nonce: undefined,
+          signer: PQ_SPONSOR,
+          encodedTx: outer,
+        }),
+      }),
+    );
+    await expect(
+      vault.buildReplaceEncodedTx({
+        decodedTx: { signer: PQ_SPONSOR },
+      } as never),
+    ).rejects.toThrow('Only the Sepolia sponsor');
+  });
+
+  test('keeps the Sepolia dual-sign owner nonce out of the selected wallet', async () => {
+    const vault = makeVault();
+    const base = jest
+      .spyOn(Object.getPrototypeOf(VaultEvm.prototype), 'buildHistoryTx')
+      .mockResolvedValue({});
+    const outer = {
+      from: signer,
+      to: testAccount,
+      nonce: 17,
+      data: ethers.utils
+        .id('execute(address,uint256,bytes,bytes)')
+        .slice(0, 10),
+    };
+    const decodedTx = { owner, signer, nonce: undefined, encodedTx: outer };
+    await vault.buildHistoryTx({
+      isSigner: true,
+      signedTx: { encodedTx: outer },
+      decodedTx,
+    } as never);
+    expect(base).toHaveBeenCalledWith(
+      expect.objectContaining({ isSigner: false, decodedTx }),
+    );
+    await expect(
+      vault.buildReplaceEncodedTx({ decodedTx } as never),
+    ).rejects.toThrow('dual-signed');
   });
 
   test('limits PQ fee adjustment to the prepared payment', async () => {
@@ -395,9 +476,8 @@ describe('Pro 2 Sepolia send', () => {
       ...send,
       transfersInfo: [{ pqAccountAddress: account }],
     } as never);
-    expect(fee.data.data.gasEIP1559?.[0].gasLimit).toBe(
-      String(PQ_DEMO_GAS_LIMIT),
-    );
+    expect(fee.data.data.gasEIP1559?.[0].gasLimit).toBe(PQ_PAYMENT_GAS);
+    expect(fee.data.data.gasEIP1559?.[0].maxFeePerGas).toBe('0');
     const normal = await vault.estimateFee(send as never);
     expect(normal.data.data.gas?.[0].gasLimit).toBe('21000');
   });

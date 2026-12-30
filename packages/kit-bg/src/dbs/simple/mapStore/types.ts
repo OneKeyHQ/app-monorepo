@@ -6,6 +6,7 @@ export const KNOWN_MAP_STORE_NAMESPACES = [
   'earn-cache',
   'earn-extra',
   'pq-demo-settings',
+  'pq-sepolia',
   'trading-view-native-layouts',
   'transfer-recipients-cache',
 ] as const;

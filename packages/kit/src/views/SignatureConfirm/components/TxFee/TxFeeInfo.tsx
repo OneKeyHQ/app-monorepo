@@ -74,10 +74,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
-  PQ_DEMO_GAS_LIMIT,
-  PQ_SEPOLIA_NETWORK_ID,
-} from '@onekeyhq/shared/src/config/pqDemo';
-import {
   tronTokenAddressMainnet,
   tronTokenAddressTestnet,
 } from '@onekeyhq/shared/src/consts/chainConsts';
@@ -522,12 +518,7 @@ function TxFeeInfo(props: IProps) {
           };
         }
 
-        // The second unsigned transfer represents an execute call that
-        // cannot be simulated until funding and key registration are mined.
-        const pqFunding =
-          networkId === PQ_SEPOLIA_NETWORK_ID &&
-          unsignedTxs[0]?.transfersInfo?.[0]?.pqFunding;
-        if (isMultiTxs && !pqFunding) {
+        if (isMultiTxs) {
           const vs = await backgroundApiProxy.serviceNetwork.getVaultSettings({
             networkId,
           });
@@ -701,9 +692,7 @@ function TxFeeInfo(props: IProps) {
           transfersInfo: unsignedTxs[0].transfersInfo,
           lockedUserNonce,
           gasAccountEnabled:
-            !pqFunding &&
-            !gasAccountDisabledByScenario &&
-            !gasAccountTemporarilyDisabled,
+            !gasAccountDisabledByScenario && !gasAccountTemporarilyDisabled,
           scenario: gasAccountDisabledByScenario
             ? undefined
             : gasAccountScenario,
@@ -1783,13 +1772,6 @@ function TxFeeInfo(props: IProps) {
           }
         }
 
-        if (
-          isMultiTxs &&
-          networkId === PQ_SEPOLIA_NETWORK_ID &&
-          unsignedTx.transfersInfo?.[0]?.pqAccountAddress
-        ) {
-          specialGasLimit = String(PQ_DEMO_GAS_LIMIT);
-        }
         const baseSelectedFeeInfo = selectedFeeInfo ?? selectedFeeInfos[0];
 
         let txFeeInfo = {

@@ -26,6 +26,7 @@ import {
   PQ_DEMO_DEFAULT_RPC_URL,
   PQ_DEMO_NETWORK_ID,
   PQ_DEMO_NETWORK_NAME,
+  PQ_SEPOLIA_NETWORK_ID,
   getDefaultPQRpcUrl,
 } from '@onekeyhq/shared/src/config/pqDemo';
 import { BTC_FIRST_TAPROOT_PATH } from '@onekeyhq/shared/src/consts/chainConsts';
@@ -146,6 +147,7 @@ import {
   prepareDevnetEnvironment,
   resolveEffectiveRpcUrl,
 } from './pqDevnetManager';
+import { type IPQAccountRequest, sepoliaAccount } from './pqSepolia';
 import serviceHardwareUtils from './serviceHardwareUtils';
 import { mapThirdPartySearchTargetToSearchDevice } from './thirdPartyDeviceMapping';
 
@@ -6077,6 +6079,47 @@ class ServiceHardware extends ServiceBase {
     }
     await setPersistedPqDemoSettings(nextPatch);
     return status;
+  }
+
+  @backgroundMethod()
+  async manageSepoliaQuantumAccount(request: IPQAccountRequest) {
+    const { accountId, networkId } = request;
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (
+      networkId !== PQ_SEPOLIA_NETWORK_ID ||
+      !accountUtils.isHwWallet({ walletId })
+    ) {
+      throw new OneKeyLocalError('Select a Pro 2 account on Ethereum Sepolia');
+    }
+    const service = this.backgroundApi.serviceAccount;
+    const device = await service.getWalletDeviceSafe({ walletId });
+    if (device?.deviceType !== EDeviceType.Pro2) {
+      throw new OneKeyLocalError('Connect a Pro 2 using USB');
+    }
+    const source = await service.getAccount({ accountId, networkId });
+    return sepoliaAccount(request, source, async () => {
+      const { dbDevice, deviceCommonParams } = checkIsDefined(
+        await service.getWalletDeviceParams({
+          walletId,
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        }),
+      );
+      if (
+        !dbDevice.connectId ||
+        dbDevice.deviceId !== device.deviceId ||
+        dbDevice.deviceType !== EDeviceType.Pro2 ||
+        dbDevice.connectProtocol === 'V1'
+      ) {
+        throw new OneKeyLocalError('Check the Pro 2 USB connection');
+      }
+      const connectId = dbDevice.connectId;
+      return {
+        sdk: await this.getSDKInstance({ connectId }),
+        connectId,
+        deviceId: dbDevice.deviceId,
+        deviceCommonParams: deviceCommonParams ?? {},
+      };
+    });
   }
 
   @backgroundMethod()

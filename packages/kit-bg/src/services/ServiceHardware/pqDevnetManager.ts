@@ -2204,6 +2204,9 @@ export async function executeEvmPQDualSignTransaction({
     }
   }
 
+  const hostedSepolia =
+    plan.chainId === PQ_SEPOLIA_CHAIN_ID && !!plan.externalDeployerUrl;
+  const started = Date.now();
   const session = await convertDeviceResponse(async () =>
     sdk.evmPQCreateSession(connectId, deviceId, {
       path: plan.path,
@@ -2212,6 +2215,7 @@ export async function executeEvmPQDualSignTransaction({
       account: plan.account,
       token: plan.token,
       ...deviceCommonParams,
+      ...(hostedSepolia ? { keepSession: true } : {}),
     }),
   );
 
@@ -2246,6 +2250,38 @@ export async function executeEvmPQDualSignTransaction({
       relayerAddress: plan.deployerAddress,
     });
 
+    const transferData = computePQTokenTransferData({
+      recipient: effectiveRecipient,
+      amount: effectiveAmount,
+    });
+    if (hostedSepolia) {
+      const provider = await assertPQEvmProvider(plan.rpcUrl, plan.chainId);
+      const api = new ethers.utils.Interface(PQ_DEMO_LEAN_ACCOUNT_ABI);
+      const digest = computePQInnerDigest({
+        account: plan.account,
+        token: plan.token,
+        data: transferData,
+        accountNonce: plan.accountNonce,
+        chainId: plan.chainId,
+      });
+      const onChain = await provider.call({
+        to: plan.account,
+        data: api.encodeFunctionData('computeDigest', [
+          plan.token,
+          0,
+          transferData,
+          plan.accountNonce,
+        ]),
+      });
+      if (onChain !== digest)
+        throw new OneKeyLocalError('Sepolia PQ digest mismatch');
+      // Reserve 45 s for device review and signing within the 120 s session.
+      if (Date.now() - started >= 75_000) {
+        throw new OneKeyLocalError(
+          'PQ registration timed out. Start a new session.',
+        );
+      }
+    }
     const signed = await convertDeviceResponse(async () =>
       sdk.evmPQSignTransfer(connectId, deviceId, {
         path: plan.path,
@@ -2265,10 +2301,14 @@ export async function executeEvmPQDualSignTransaction({
     );
     sessionActive = false;
 
-    const transferData = computePQTokenTransferData({
-      recipient: effectiveRecipient,
-      amount: effectiveAmount,
-    });
+    if (
+      signed.algorithm !== PQ_DEMO_ALGORITHM ||
+      signed.owner.toLowerCase() !== hardwareOwner.toLowerCase() ||
+      assertPQFixedHexBytes(signed.sessionId, 16, 'signed.sessionId') !==
+        assertPQFixedHexBytes(session.sessionId, 16, 'session.sessionId')
+    ) {
+      throw new OneKeyLocalError('Unexpected PQ signing session');
+    }
     const executeData = computePQAccountExecuteData({
       token: plan.token,
       transferData,

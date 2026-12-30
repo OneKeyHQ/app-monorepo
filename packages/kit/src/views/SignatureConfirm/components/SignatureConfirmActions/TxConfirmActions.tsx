@@ -32,7 +32,6 @@ import type { IPageNavigationProp } from '@onekeyhq/components';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { waitForSendPrerequisite } from '@onekeyhq/kit/src/hooks/transactionConfirmationUtils';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
@@ -127,7 +126,6 @@ import {
   getGasAccountErrorEntryForError,
 } from '../../constants/gasAccountErrorCodes';
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
-import { getPQFundingPair } from '../../pqTransfer';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
 import {
@@ -1002,6 +1000,7 @@ function TxConfirmActions(props: IProps) {
       if (
         vaultSettings?.replaceTxEnabled &&
         newUnsignedTxs.length === 1 &&
+        !newUnsignedTxs[0].transfersInfo?.[0]?.pqAccountAddress &&
         !isNil(newUnsignedTxs[0].nonce)
       ) {
         const encodedTx = unsignedTxs[0].encodedTx as IEncodedTxEvm;
@@ -1150,27 +1149,21 @@ function TxConfirmActions(props: IProps) {
             cancelLateBroadcastObserverRef.current = undefined;
         };
       }
-      const pqPair = getPQFundingPair(networkId, newUnsignedTxs);
-      const feeInfos = sendSelectedFeeInfo?.feeInfos;
-      const send = (
-        txs: IUnsignedTxPro[],
-        fees: typeof feeInfos,
-        isFunding = false,
-      ) =>
-        backgroundApiProxy.serviceSend.batchSignAndSendTransaction({
+      const result =
+        await backgroundApiProxy.serviceSend.batchSignAndSendTransaction({
           accountId,
           networkId,
-          unsignedTxs: txs,
+          unsignedTxs: newUnsignedTxs,
           preserveBatchTxIds,
-          feeInfos: fees,
+          feeInfos: sendSelectedFeeInfo?.feeInfos,
           signOnly,
           devSignOnlyRequired: skipInsufficientBalanceCheck,
           sourceInfo,
           replaceTxInfo,
-          transferPayload: isFunding ? undefined : transferPayload,
+          transferPayload,
           sentTxsTrackingId,
           tronResourceRentalInfo,
-          gasAccountUiState: pqPair ? undefined : gasAccountUiState,
+          gasAccountUiState,
           gasAccountSubmitId: submitId,
           broadcastDeadline,
           reviewQuoteValidUntil,
@@ -1179,40 +1172,6 @@ function TxConfirmActions(props: IProps) {
           wcPayPreBroadcastRecord,
           useDefaultRpc: customRpcStatus?.useDefaultRpcOnce,
         });
-      if (unsignedTxs[0]?.transfersInfo?.[0]?.pqFunding) {
-        if (
-          !pqPair ||
-          signOnly ||
-          skipInsufficientBalanceCheck ||
-          feeInfos?.length !== 2
-        ) {
-          throw new OneKeyLocalError(
-            'Review the Sepolia funding and payment again',
-          );
-        }
-        // Keep both UUIDs and the tracking ID on retry so a recorded deposit
-        // is replayed locally. A broadcast alone does not fund the contract.
-        const [funding] = await send([newUnsignedTxs[0]], [feeInfos[0]], true);
-        const txid = funding?.signedTx.txid;
-        if (!txid)
-          throw new OneKeyLocalError('Missing Sepolia funding transaction ID');
-        const isCurrent = () => gasAccountSubmitIdRef.current === submitId;
-        if (
-          !isCurrent() ||
-          !(await waitForSendPrerequisite({
-            accountId,
-            networkId,
-            txid,
-            isCurrent,
-          })) ||
-          !isCurrent()
-        )
-          return;
-      }
-      // The send form, history link and recent recipient refer to the payment.
-      const result = pqPair
-        ? await send([newUnsignedTxs[1]], feeInfos?.slice(1))
-        : await send(newUnsignedTxs, feeInfos);
       if (observeLateBroadcast) {
         result.forEach(({ signedTx }) => {
           if (signedTx.uuid && signedTx.txid)
@@ -1251,8 +1210,7 @@ function TxConfirmActions(props: IProps) {
         if (gasAccountSubmitIdRef.current !== submitId) return;
       }
 
-      const transferInfo =
-        pqPair?.payment ?? newUnsignedTxs?.[0].transfersInfo?.[0];
+      const transferInfo = newUnsignedTxs?.[0].transfersInfo?.[0];
       const swapInfo = newUnsignedTxs?.[0].swapInfo;
       const stakingInfo = newUnsignedTxs?.[0].stakingInfo;
       const isTronNetwork = networkUtils.isTronNetworkByNetworkId(networkId);
@@ -1313,14 +1271,20 @@ function TxConfirmActions(props: IProps) {
       });
 
       successCommitted = true;
+      let submittedTitle = isFeeSponsored
+        ? intl.formatMessage({
+            id: ETranslations.wallet_gas_sponsored_transaction_submitted__msg,
+          })
+        : intl.formatMessage({
+            id: ETranslations.feedback_transaction_submitted,
+          });
+      if (transferInfo?.pqSigner) {
+        submittedTitle = intl.locale.startsWith('zh')
+          ? '双签已提交 · ECDSA + leanSPHINCS'
+          : 'Dual signature submitted · ECDSA + leanSPHINCS';
+      }
       Toast.success({
-        title: isFeeSponsored
-          ? intl.formatMessage({
-              id: ETranslations.wallet_gas_sponsored_transaction_submitted__msg,
-            })
-          : intl.formatMessage({
-              id: ETranslations.feedback_transaction_submitted,
-            }),
+        title: submittedTitle,
         icon: isFeeSponsored ? 'GiftSolid' : undefined,
       });
 

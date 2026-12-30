@@ -611,7 +611,9 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           transferPayload,
           signOnly,
           useFeeInTx,
-          feeInfoEditable,
+          feeInfoEditable: unsignedTxs[0]?.transfersInfo?.[0]?.pqAccountAddress
+            ? false
+            : feeInfoEditable,
           gasAccountScenario,
           ...(popStack !== undefined ? { popStack } : {}),
           ...(transactionStep ? { transactionStep } : {}),
