@@ -649,3 +649,48 @@ it('rolls back to the accepted middle preset after an early A-B-A echo and final
   await receive(recipient);
   expect(settings()).toEqual(recipient);
 });
+
+it('ignores a stale exact echo superseded by a newer accepted snapshot', async () => {
+  const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
+  await receive(initial);
+  openDialog();
+  const [first, second] = [delayWrite(), delayWrite()];
+  await press('0.5%');
+  await receive(buildSwapIncognitoSettingsUpdate(initial, true));
+  await press('0.1%');
+  await first(true);
+  await second(true);
+  await receive(sent(0));
+  await press('Recipient');
+  expectSaved('Custom', 0.1);
+  expect(sent()).toMatchObject({
+    swapEnableRecipientAddress: true,
+    swapIncognitoMode: true,
+  });
+  await receive(sent(1));
+  await receive(sent());
+  expect(settings()).toEqual(sent());
+});
+
+it.each([true, false])(
+  'keeps alternate-account switch on coalesced privacy-off after Recipient toggle (firstOk=%s)',
+  async (firstOk) => {
+    const initial = {
+      ...settings(),
+      swapEnableRecipientAddress: true,
+      swapIncognitoMode: true,
+      swapToAnotherAccountSwitchOn: true,
+    };
+    await receive(initial);
+    openDialog();
+    const [off, on] = [delayWrite(), delayWrite()];
+    await press('Recipient');
+    await press('Recipient');
+    if (!firstOk) await off(false);
+    const coalesced = buildSwapIncognitoSettingsUpdate(initial, false);
+    await receive(coalesced);
+    if (firstOk) await off(true);
+    await on(true);
+    expect(settings()).toEqual(coalesced);
+  },
+);

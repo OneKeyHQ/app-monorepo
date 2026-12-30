@@ -49,21 +49,30 @@ const matchesKeys = (
 const isPending = (state: IOptimisticAtomState, seq: number) =>
   state.pending.some((write) => write.seq === seq);
 
+function copyKeys(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+  keys: ReadonlyArray<string>,
+) {
+  const next = { ...target };
+  for (const key of keys) {
+    if (hasOwn(source, key)) next[key] = source[key];
+    else delete next[key];
+  }
+  return next;
+}
+
 function applyAcceptedWrites(
   state: IOptimisticAtomState,
   payload: Record<string, unknown>,
 ) {
-  let base: Record<string, unknown> | undefined;
+  let base = payload;
   for (const entry of state.unobserved) {
     if (!isPending(state, entry.seq)) {
-      base ??= { ...payload };
-      for (const key of entry.keys) {
-        if (hasOwn(entry.sentValue, key)) base[key] = entry.sentValue[key];
-        else delete base[key];
-      }
+      base = copyKeys(base, entry.sentValue, entry.keys);
     }
   }
-  return base ?? payload;
+  return base;
 }
 
 // A store reset can replace an idle atom while echoes are still outstanding.
@@ -92,13 +101,27 @@ function getExpectedValue(state: IOptimisticAtomState) {
 function applyBaseAndReplay(
   name: string,
   state: IOptimisticAtomState,
-  base: Record<string, unknown>,
+  payload: Record<string, unknown>,
 ): { ignore: true } | { ignore: false; payload: unknown } {
+  const base = applyAcceptedWrites(state, payload);
   state.authoritativeValue = base;
   let nextValue: unknown = base;
   for (const write of state.pending) {
     if (write.updater) {
       nextValue = write.updater(nextValue);
+      // Preserve bg keys when a pending write's sent keys already match
+      // payload (e.g. a coalesced Recipient off -> on round-trip).
+      if (
+        write.updater !== identity &&
+        write.keys &&
+        isPlainRecord(nextValue) &&
+        !matchesKeys(nextValue, payload, write.keys)
+      ) {
+        const entry = state.unobserved.find((e) => e.seq === write.seq);
+        if (entry && matchesKeys(payload, entry.sentValue, write.keys)) {
+          nextValue = copyKeys(nextValue, payload, write.keys);
+        }
+      }
       write.value = nextValue;
     }
   }
@@ -256,7 +279,14 @@ export function resolveBgEchoForOptimisticWrite(
     for (const write of state.pending) {
       if (write.seq <= seq) write.updater = identity;
     }
-    return applyBaseAndReplay(name, state, applyAcceptedWrites(state, payload));
+    // A later completed write supersedes this echo, unless the same snapshot
+    // could also be the last broadcast of a coalesced batch (A → B → A).
+    for (let i = state.unobserved.length - 1; i >= 0; i -= 1) {
+      const entry = state.unobserved[i];
+      if (isEqual(entry.sentValue, payload)) break;
+      if (!isPending(state, entry.seq)) return { ignore: true };
+    }
+    return applyBaseAndReplay(name, state, payload);
   }
 
   // The background can coalesce writes with changes to other fields. Confirm
@@ -292,5 +322,5 @@ export function resolveBgEchoForOptimisticWrite(
       write.updater = identity;
     }
   }
-  return applyBaseAndReplay(name, state, applyAcceptedWrites(state, payload));
+  return applyBaseAndReplay(name, state, payload);
 }
