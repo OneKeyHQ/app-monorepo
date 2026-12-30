@@ -438,6 +438,39 @@ describe.each(['Android', 'iOS', 'desktop'])(
       });
     }
 
+    it('keeps the migration modal underneath cloud backup and pops only onboarding on success', async () => {
+      const source = renderHook(() =>
+        useBackUpWallet({ walletId: 'hd-synthetic', returnToSource: true }),
+      );
+      await act(async () => {
+        await source.result.current.handleBackUpByCloud();
+      });
+      expect(mockNavigation.navigate).not.toHaveBeenCalled();
+      expect(mockRootNavigation.navigate).toHaveBeenCalledWith(
+        ERootRoutes.Onboarding,
+        expect.objectContaining({
+          params: expect.objectContaining({
+            screen: EOnboardingPagesV2.ICloudBackupDetails,
+            params: expect.objectContaining({ returnToSource: true }),
+          }),
+        }),
+      );
+      const detail = renderHook(() => useCloudBackup({ returnToSource: true }));
+      await act(async () => {
+        await detail.result.current.doBackup({ data });
+      });
+      expect(mockNavigation.popStack).not.toHaveBeenCalled();
+      expect(showCloudBackupPasswordDialog).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await jest
+          .mocked(showCloudBackupPasswordDialog)
+          .mock.calls[0][0].onSubmit('synthetic');
+      });
+      expect(service.backup).toHaveBeenCalledTimes(1);
+      expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+      expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    });
+
     it('preserves the wallet hook navigation plus 100ms handoff after the source unmounts', async () => {
       const source = renderHook(() =>
         useBackUpWallet({ walletId: 'synthetic-wallet' }),

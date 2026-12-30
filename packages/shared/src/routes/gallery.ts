@@ -80,4 +80,22 @@ export enum EGalleryRoutes {
   ComponentStorage = 'component-Storage',
   ComponentTrezorMultiTransport = 'component-TrezorMultiTransport',
   ComponentThirdPartyHardwareActions = 'component-ThirdPartyHardwareActions',
+  ComponentKeylessMigration = 'component-KeylessMigration',
 }
+
+export type IKeylessMigrationGalleryStep =
+  | 'step1'
+  | 'step2'
+  | 'step3'
+  | 'step4'
+  | 'step5'
+  | 'step6a'
+  | 'step6b'
+  | 'step7'
+  | 'step8';
+
+export type IKeylessMigrationGalleryParamList = {
+  [EGalleryRoutes.ComponentKeylessMigration]:
+    | { initialStep: IKeylessMigrationGalleryStep }
+    | undefined;
+};

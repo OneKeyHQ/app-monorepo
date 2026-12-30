@@ -3702,6 +3702,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       set,
       params: {
         wallet: IDBWallet;
+        useAllNetworks?: boolean;
         indexedAccount: IDBIndexedAccount | undefined;
         skipDeviceCancel?: boolean;
         hideCheckingDeviceLoading?: boolean;
@@ -3727,8 +3728,12 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       const selectedAccount = this.getSelectedAccount.call(set, {
         num: 0,
       });
-      const networkId = selectedAccount.networkId;
-      const deriveType = selectedAccount.deriveType;
+      const networkId = params.useAllNetworks
+        ? getNetworkIdsMap().onekeyall
+        : selectedAccount.networkId;
+      const deriveType = params.useAllNetworks
+        ? undefined
+        : selectedAccount.deriveType;
       // Multi-network fill = wallet creation, or add-account on the all-network
       // view. A specific-network (single) add keeps the per-app install prompt.
       const isAutoCreateMultiNetwork =

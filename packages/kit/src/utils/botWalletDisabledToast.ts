@@ -1,4 +1,5 @@
 import { Toast } from '@onekeyhq/components';
+import { getKeylessSunsetDisabledToastText } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
 // Centralized messages for "deactivated bot wallet" & "sunset keyless wallet"
@@ -25,42 +26,10 @@ const SCENE_TITLES: Record<IBotWalletDisabledScene, string> = {
   referral: '该钱包已停用，无法绑定邀请码',
 };
 
-const KEYLESS_SUNSET_SCENE_TITLES_ZH: Record<IBotWalletDisabledScene, string> =
-  {
-    copyAddress: 'Keyless 钱包即将下线，暂不支持复制地址，请尽快转移资产',
-    receive: 'Keyless 钱包即将下线，暂不支持接收资产，请尽快转移资产',
-    export: 'Keyless 钱包即将下线，不支持导出密钥，请通过转移资产迁出',
-    beReceiver: 'Keyless 钱包即将下线，无法作为接收地址',
-    addMoney: 'Keyless 钱包即将下线，暂不支持充值买币',
-    bulkCopy: 'Keyless 钱包即将下线，暂不支持批量复制地址',
-    referral: 'Keyless 钱包即将下线，暂不支持绑定邀请码',
-  };
-
-const KEYLESS_SUNSET_SCENE_TITLES_EN: Record<IBotWalletDisabledScene, string> =
-  {
-    copyAddress:
-      'Keyless wallet is being sunset. Copying addresses is disabled.',
-    receive: 'Keyless wallet is being sunset and can no longer receive assets.',
-    export:
-      'Keyless wallet is being sunset. Exporting keys is disabled; please transfer your assets out.',
-    beReceiver:
-      'Keyless wallet is being sunset and cannot be used as a recipient.',
-    addMoney: 'Keyless wallet is being sunset. Adding funds is disabled.',
-    bulkCopy:
-      'Keyless wallet is being sunset. Bulk copying addresses is disabled.',
-    referral:
-      'Keyless wallet is being sunset. Binding referral codes is disabled.',
-  };
-
 export function getKeylessSunsetDisabledMessage(
   scene: IBotWalletDisabledScene,
 ) {
-  const isChinese = (appLocale.getLocale() || '')
-    .toLowerCase()
-    .startsWith('zh');
-  return isChinese
-    ? KEYLESS_SUNSET_SCENE_TITLES_ZH[scene]
-    : KEYLESS_SUNSET_SCENE_TITLES_EN[scene];
+  return getKeylessSunsetDisabledToastText(scene, appLocale.getLocale());
 }
 
 export function showKeylessSunsetDisabledToast(scene: IBotWalletDisabledScene) {

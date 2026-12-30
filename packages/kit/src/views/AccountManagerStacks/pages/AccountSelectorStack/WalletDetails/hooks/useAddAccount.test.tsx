@@ -22,13 +22,24 @@ import { useAddAccount } from './useAddAccount';
 const mockPromptPasswordVerify = jest.fn<Promise<void>, []>();
 const mockResetToRoute = jest.fn<void, unknown[]>();
 const mockPushModal = jest.fn();
+const mockResetModal = jest.fn<void, []>();
+const mockUpdateSelected = jest.fn();
+const mockAddNetworks = jest.fn();
+const mockAddNext = jest.fn(async () => ({ indexedAccountId: 'hd-1--1' }));
 
 jest.mock('@onekeyhq/components', () => ({
+  resetAccountManagerStacksModal: () => mockResetModal(),
   resetToRoute: (...args: unknown[]) => mockResetToRoute(...args),
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceAccount: {
+      getWallet: async () => ({ id: 'hd-1' }),
+      generateWalletsMissingMetaWithUserInteraction: jest.fn(),
+      addHDNextIndexedAccount: () => mockAddNext(),
+      getIndexedAccountSafe: async () => ({ id: 'hd-1--1' }),
+    },
     servicePassword: { promptPasswordVerify: () => mockPromptPasswordVerify() },
   },
 }));
@@ -45,7 +56,14 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 }));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions',
-  () => ({ useAccountSelectorActions: () => ({}) }),
+  () => ({
+    useAccountSelectorActions: () => ({
+      current: {
+        updateSelectedAccountForHdOrHwAccount: mockUpdateSelected,
+        addDefaultNetworkAccounts: mockAddNetworks,
+      },
+    }),
+  }),
 );
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({}));
 
@@ -112,4 +130,40 @@ describe('useAddAccount password check', () => {
       screen: EOnboardingPages.ImportAddress,
     });
   });
+});
+
+describe('inline account creation', () => {
+  it.each([false, true])(
+    'refreshes the list without switching home or dismissing the modal (address failure: %s)',
+    async (failed) => {
+      const onCreated = jest.fn(async () => undefined);
+      const onAddingChange = jest.fn();
+      if (failed) mockAddNetworks.mockRejectedValueOnce(new Error('cancelled'));
+      const { result } = renderHook(() =>
+        useAddAccount({
+          num: 0,
+          isOthersUniversal: false,
+          focusedWalletInfo: undefined,
+          inline: { walletId: 'hd-1', onCreated, onAddingChange },
+        }),
+      );
+      const task = result.current.handleAddAccount();
+      if (failed) {
+        await expect(task).rejects.toThrow('cancelled');
+      } else {
+        await task;
+      }
+      expect(mockAddNetworks).toHaveBeenCalledWith(
+        expect.objectContaining({
+          wallet: { id: 'hd-1' },
+          indexedAccount: { id: 'hd-1--1' },
+          useAllNetworks: true,
+        }),
+      );
+      expect(onCreated).toHaveBeenCalledWith('hd-1--1');
+      expect(onAddingChange.mock.calls).toEqual([[true], [false]]);
+      expect(mockUpdateSelected).not.toHaveBeenCalled();
+      expect(mockResetModal).not.toHaveBeenCalled();
+    },
+  );
 });

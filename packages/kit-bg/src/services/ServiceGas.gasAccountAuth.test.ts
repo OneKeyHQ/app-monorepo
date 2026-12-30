@@ -177,6 +177,62 @@ describe('ServiceGas estimateFee member-dimension passthrough', () => {
     expect(result.gasAccountSkipReason).toBe('member_required');
     expect(result.gasAccountQuote?.identity?.ownerType).toBe('member');
   });
+
+  it('exempts keylessMigration scenario from global useGasAccountByDefault opt-out and forwards tronResourceRental', async () => {
+    const { service } = createService({ authToken: 'token-a' });
+    (settingsPersistAtom.get as unknown as jest.Mock).mockResolvedValue({
+      useGasAccountByDefault: false,
+    });
+    const vaultEstimateFee = jest.fn(async () => ({
+      data: {
+        data: {
+          isEIP1559: false,
+          feeDecimals: 6,
+          feeSymbol: 'TRX',
+          nativeDecimals: 6,
+          nativeSymbol: 'TRX',
+          baseFee: '0',
+          feeTron: [{ originalFee: 13_500_000 }],
+          tronResourceRental: { free: true },
+        },
+      },
+    }));
+    (vaultFactory.getVault as unknown as jest.Mock).mockResolvedValue({
+      estimateFee: vaultEstimateFee,
+    });
+
+    await service.estimateFee({
+      accountId,
+      networkId: 'tron--0x2b6653dc',
+      accountAddress: 'TSourceAddr',
+      encodedTx: {},
+      gasAccountEnabled: true,
+      scenario: 'send',
+    });
+    expect(vaultEstimateFee).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ gasAccountEnabled: false }),
+    );
+
+    const migrationResp = await service.estimateFee({
+      accountId,
+      networkId: 'tron--0x2b6653dc',
+      accountAddress: 'TSourceAddr',
+      encodedTx: {},
+      gasAccountEnabled: true,
+      scenario: 'keylessMigration',
+    });
+    expect(vaultEstimateFee).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        gasAccountEnabled: true,
+        scenario: 'keylessMigration',
+      }),
+    );
+    expect(
+      (migrationResp as { tronResourceRental?: unknown }).tronResourceRental,
+    ).toEqual({ free: true });
+  });
 });
 
 // MegaFuel sponsorship is retired and the client no longer restores the real

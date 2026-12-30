@@ -101,6 +101,10 @@ import {
   settingsPersistAtom,
   termsConsentPersistAtom,
 } from '../states/jotai/atoms/settings';
+import {
+  isKeylessSunsetPhase,
+  resolveKeylessSunsetConfig,
+} from '../utils/keylessSunset';
 
 import ServiceBase from './ServiceBase';
 import { KytIntroPromptClaimManager } from './ServiceSetting/kytIntroPromptClaim';
@@ -126,9 +130,6 @@ export type IAccountDerivationConfigItem = {
 const INSCRIPTION_PROTECTION_SETTING_KEY = 'BTC_INSCRIPTION_PROTECTION_ENABLED';
 const KEYLESS_SUNSET_CONFIG_SETTING_KEY = 'KEYLESS_SUNSET_CONFIG';
 const EARN_CLIENT_FEATURES_SETTING_KEY = 'EARN_CLIENT_FEATURES';
-const VALID_KEYLESS_SUNSET_PHASES = new Set<string>(
-  Object.values(EKeylessSunsetPhase),
-);
 const EARN_CLIENT_FEATURE_KEYS: IEarnClientFeature[] = [
   'portfolioEarnings',
   'sponsorEligibility',
@@ -155,14 +156,11 @@ export function parseKeylessSunsetConfig(
       phase?: unknown;
       sunsetTimestamp?: unknown;
     };
-    if (
-      typeof parsed?.phase !== 'string' ||
-      !VALID_KEYLESS_SUNSET_PHASES.has(parsed.phase)
-    ) {
+    if (!isKeylessSunsetPhase(parsed?.phase)) {
       return undefined;
     }
     const result: IKeylessSunsetConfig = {
-      phase: parsed.phase as EKeylessSunsetPhase,
+      phase: parsed.phase,
     };
     if (parsed.sunsetTimestamp !== undefined) {
       if (
@@ -794,23 +792,10 @@ class ServiceSetting extends ServiceBase {
       settingsPersistAtom.get(),
       devSettingsPersistAtom.get(),
     ]);
-    const persisted: IKeylessSunsetConfig = settings?.keylessSunsetConfig ?? {
-      phase: EKeylessSunsetPhase.Active,
-    };
-    const override = devSettings?.enabled
-      ? devSettings?.settings?.keylessSunsetPhaseOverride
-      : undefined;
-    if (
-      override &&
-      override !== 'remote' &&
-      VALID_KEYLESS_SUNSET_PHASES.has(override)
-    ) {
-      return {
-        ...persisted,
-        phase: override,
-      };
-    }
-    return persisted;
+    return resolveKeylessSunsetConfig(
+      settings?.keylessSunsetConfig,
+      devSettings,
+    );
   }
 
   private _fetchEarnClientFeatures = memoizee(

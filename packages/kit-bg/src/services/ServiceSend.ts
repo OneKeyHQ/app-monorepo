@@ -126,6 +126,12 @@ import {
   buildStageConfirmContentForMessage,
   buildStageConfirmContentForSignTx,
 } from './ServiceHardwareUI/deviceStageConfirmUtils';
+import {
+  MigrationInterrupted,
+  checkMigrationSend,
+  markMigrationUncertain,
+  willBroadcastMigration,
+} from './ServiceKeylessMigration/migrationSendGuard';
 
 import type { IBroadcastRecord } from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
 import type {
@@ -1032,20 +1038,29 @@ class ServiceSend extends ServiceBase {
     unsignedTx,
     signedTx,
     isSettled,
+    migrationRunId,
   }: {
     unsignedTx: IUnsignedTxPro;
     signedTx: ISignedTxPro;
     isSettled: boolean;
+    migrationRunId?: string;
   }) {
     if (!unsignedTx.uuid) {
       return;
     }
-    const sanitizedSignedTx = this.redactSignedTxForBroadcastStore(signedTx);
-    await this.broadcastRecords.updateRecord(unsignedTx.uuid, {
-      signedTx: sanitizedSignedTx,
-      isBroadcast: true,
-      ...(isSettled ? { isSettled: true } : {}),
-    });
+    try {
+      const sanitizedSignedTx = this.redactSignedTxForBroadcastStore(signedTx);
+      await this.broadcastRecords.updateRecord(unsignedTx.uuid, {
+        signedTx: sanitizedSignedTx,
+        isBroadcast: true,
+        ...(isSettled ? { isSettled: true } : {}),
+      });
+    } catch (error) {
+      // A failed local write does not undo node acceptance. Keep the original
+      // UUID for reconciliation, even if a subsequent Max amount changes.
+      markMigrationUncertain(migrationRunId);
+      throw error;
+    }
   }
 
   private async forgetBroadcastAttempt({
@@ -1084,7 +1099,9 @@ class ServiceSend extends ServiceBase {
   private async resolveBroadcastRecord({
     uuid,
     vault,
+    storedRecord,
   }: {
+    storedRecord?: IBroadcastRecord;
     uuid: string;
     vault: {
       checkSignedTxBroadcastStatus: (params: {
@@ -1094,7 +1111,8 @@ class ServiceSend extends ServiceBase {
       }) => Promise<ESignedTxBroadcastStatus>;
     };
   }): Promise<IBroadcastRecord | undefined> {
-    const record = await this.broadcastRecords.getRecord(uuid);
+    const record =
+      storedRecord ?? (await this.broadcastRecords.getRecord(uuid));
     if (!record) {
       return undefined;
     }
@@ -1164,6 +1182,43 @@ class ServiceSend extends ServiceBase {
     };
     await this.broadcastRecords.updateRecord(uuid, remaining);
     return { ...record, ...remaining };
+  }
+
+  // BG-only. A missing or expired record is not a verdict from the chain.
+  // A migration never signs or replays a payload while its fate is unknown.
+  async reconcileMigrationBroadcast({
+    uuid,
+    networkId,
+    accountId,
+  }: {
+    uuid: string;
+    networkId: string;
+    accountId: string;
+  }): Promise<{ status: ESignedTxBroadcastStatus; txid?: string }> {
+    const unknown = { status: ESignedTxBroadcastStatus.Unknown };
+    try {
+      const storedRecord = await this.broadcastRecords.getRecord(uuid);
+      if (
+        !storedRecord ||
+        storedRecord.networkId !== networkId ||
+        storedRecord.accountId !== accountId
+      )
+        return unknown;
+      const record = await this.resolveBroadcastRecord({
+        uuid,
+        storedRecord,
+        vault: await vaultFactory.getVault({ networkId, accountId }),
+      });
+      if (!record) return { status: ESignedTxBroadcastStatus.NotBroadcast };
+      if (record.isBroadcast)
+        return {
+          status: ESignedTxBroadcastStatus.Broadcast,
+          txid: record.signedTx.txid,
+        };
+    } catch {
+      // Keep the signed record for the next explicit retry.
+    }
+    return unknown;
   }
 
   // Settles an attempt that left the device without a verdict (OK-67090).
@@ -1432,6 +1487,7 @@ class ServiceSend extends ServiceBase {
     // between is read again as the last step before each dispatch. A request
     // already on its way is left to finish: its outcome is still recorded.
     const throwIfGasAccountSubmitCancelled = () => {
+      checkMigrationSend(params.migrationRunId);
       if (
         gasAccountSubmitId &&
         this.gasAccountSubmitAborters.get(gasAccountSubmitId)?.signal.aborted
@@ -1659,6 +1715,7 @@ class ServiceSend extends ServiceBase {
     params: ISendTxBaseParams &
       ISignTransactionParamsBase & {
         prefetchedCredentials?: ISignTransactionPrefetchedCredentials;
+        migrationRunId?: string;
         /** Request-local background state; never a main/bg shared object. */
         diagnosticSendState?: ISolanaSendDiagnosticState;
         /** DeviceStage confirm channel: the fee the caller already
@@ -1764,6 +1821,7 @@ class ServiceSend extends ServiceBase {
       const tx =
         await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
           async () => {
+            checkMigrationSend(params.migrationRunId);
             const signedTx = await vault.signTransaction({
               unsignedTx,
               password,
@@ -2133,6 +2191,9 @@ class ServiceSend extends ServiceBase {
         // newly signed or stored, goes out, and the call fails when the
         // developer setting no longer holds once the signature is back.
         devSignOnlyRequired?: IBatchSignTransactionParamsBase['devSignOnlyRequired'];
+        migrationRunId?: string;
+        // A local transfer that must not count a developer-only signature as a send.
+        requireBroadcast?: boolean;
         // Optional in-memory credentials collected once by a batch caller
         // (e.g. ServiceKeylessMigration) and scrubbed in its finally block.
         prefetchedCredentials?: ISignTransactionPrefetchedCredentials;
@@ -2308,6 +2369,10 @@ class ServiceSend extends ServiceBase {
         return { ...broadcastRecord.signedTx, isReplayedPayload: true };
       }
       if (broadcastRecord) {
+        if (params.migrationRunId) {
+          markMigrationUncertain(params.migrationRunId);
+          throw new OneKeyLocalError('Previous broadcast is unresolved.');
+        }
         hasEarlierAmbiguousAttempt = true;
         signedTxToRebroadcast = await this.takeSignedTxToRebroadcast({
           record: broadcastRecord,
@@ -2392,6 +2457,7 @@ class ServiceSend extends ServiceBase {
     }
 
     // A stored payload is sent again as it is; nothing new is signed.
+    checkMigrationSend(params.migrationRunId);
     const signedTx =
       signedTxToRebroadcast ??
       (await this.signTransaction({
@@ -2403,6 +2469,9 @@ class ServiceSend extends ServiceBase {
         signOnly, // external account should send tx here
         stageFeeInfo,
         preserveBatchTxIds,
+        ...(params.migrationRunId
+          ? { migrationRunId: params.migrationRunId }
+          : {}),
         prefetchedCredentials,
         ...(diagnostic ? { diagnosticSendState: diagnosticState } : {}),
       }).catch((error: unknown) => {
@@ -2417,6 +2486,7 @@ class ServiceSend extends ServiceBase {
         throw error;
       }));
 
+    checkMigrationSend(params.migrationRunId);
     if (
       isExternalAccount &&
       !signOnly &&
@@ -2489,6 +2559,13 @@ class ServiceSend extends ServiceBase {
     const broadcastSkipReason = alwaysSignOnlySendTxInDev
       ? 'alwaysSignOnlySendTx'
       : staticBroadcastSkipReason;
+    if (params.requireBroadcast && broadcastSkipReason && !isExternalAccount) {
+      throw new OneKeyLocalError({
+        message:
+          'Sign-only mode is enabled. The transaction was not broadcast.',
+        autoToast: false,
+      });
+    }
     const primeBroadcastDiagnosticContext = primeBroadcastDiagnosticBase
       ? {
           ...primeBroadcastDiagnosticBase,
@@ -2673,6 +2750,7 @@ class ServiceSend extends ServiceBase {
       const isSponsoredReview =
         isGasAccountSubmit && reviewQuoteValidUntil !== undefined;
       const broadcastOnce = async () => {
+        checkMigrationSend(params.migrationRunId);
         ensureBroadcastDeadline();
         if (isSwapReviewQuoteExpired()) {
           // A sponsor retry after an explicit admission refusal has not
@@ -2704,6 +2782,9 @@ class ServiceSend extends ServiceBase {
         });
         try {
           const result = await vault.broadcastTransaction({
+            ...(params.migrationRunId
+              ? { migrationRunId: params.migrationRunId }
+              : {}),
             accountId,
             networkId,
             accountAddress,
@@ -2728,6 +2809,7 @@ class ServiceSend extends ServiceBase {
           });
           return result;
         } catch (error) {
+          if (error instanceof MigrationInterrupted) throw error;
           // Only the local transport throws this before dispatch. A network
           // error still needs a verdict even if the user cancelled in flight.
           if (
@@ -2769,11 +2851,18 @@ class ServiceSend extends ServiceBase {
           });
           if (
             (unsignedTx.uuid || isSponsoredReview) &&
-            !(await vault.isSignedTxRejectedByBroadcast(error, {
-              useDefaultRpc,
-            }))
+            !(await vault
+              .isSignedTxRejectedByBroadcast(error, {
+                useDefaultRpc,
+              })
+              .catch((verificationError: unknown) => {
+                if (!params.migrationRunId) throw verificationError;
+                // The lookup itself failed. No definitive rejection was observed.
+                return false;
+              }))
           ) {
             hasAmbiguousAttemptThisSubmit = true;
+            markMigrationUncertain(params.migrationRunId);
           }
           throw error;
         }
@@ -2875,6 +2964,7 @@ class ServiceSend extends ServiceBase {
           shouldRetry: async (error) => {
             if (
               error instanceof InvoiceExpiredError ||
+              error instanceof MigrationInterrupted ||
               isLocallyCreatedSwapReviewQuoteExpiredError(error)
             ) {
               return false;
@@ -2893,6 +2983,8 @@ class ServiceSend extends ServiceBase {
       // Nor does a Gas Account submit cancelled by now (while it was being
       // signed) leave one: its retry loop refuses it before the first
       // request, so there is nothing to ask the chain about.
+      if (params.migrationRunId)
+        await willBroadcastMigration(params.migrationRunId);
       const undoAttempt =
         !vaultSettings.localWallet && !abortController?.signal.aborted
           ? await this.rememberBroadcastAttempt({
@@ -2909,8 +3001,9 @@ class ServiceSend extends ServiceBase {
         // may have been accepted even if the last one hit an expired
         // blockhash.
         if (
-          isGasAccountSubmit &&
-          error instanceof GasAccountSubmitCancelledError &&
+          (error instanceof MigrationInterrupted ||
+            (isGasAccountSubmit &&
+              error instanceof GasAccountSubmitCancelledError)) &&
           !hasAmbiguousAttemptThisSubmit
         ) {
           await undoAttempt?.();
@@ -2986,6 +3079,7 @@ class ServiceSend extends ServiceBase {
             unsignedTx,
             signedTx,
             isSettled: isSettledOnAccept,
+            migrationRunId: params.migrationRunId,
           });
           diagnosticState.status = 'succeeded';
           return {
@@ -2994,6 +3088,7 @@ class ServiceSend extends ServiceBase {
             ...(signedTxToRebroadcast ? { isReplayedPayload: true } : {}),
           };
         }
+        markMigrationUncertain(params.migrationRunId);
         throw new OneKeyLocalError('Broadcast transaction failed.');
       }
       const broadcastedTx = {
@@ -3005,6 +3100,7 @@ class ServiceSend extends ServiceBase {
         unsignedTx,
         signedTx: broadcastedTx,
         isSettled: isSettledOnAccept,
+        migrationRunId: params.migrationRunId,
       });
       if (vaultSettings.localWallet) {
         void this.backgroundApi.servicePrivacyChain

@@ -54,6 +54,8 @@ export interface IDialogFooterProps extends PropsWithChildren {
   onCancel?: () => void;
   /** Content rendered before the footer buttons, on the same row. */
   leadingContent?: ReactNode;
+  /** Inline content immediately before the confirm button. */
+  beforeConfirmContent?: ReactNode;
   /** Content rendered below the footer buttons */
   extraContent?: ReactNode;
 }

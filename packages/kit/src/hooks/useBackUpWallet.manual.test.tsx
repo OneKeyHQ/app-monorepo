@@ -5,6 +5,7 @@ import { useBackUpWallet } from './useBackUpWallet';
 
 import type { IDialogShowProps } from '../../../components/src/composite/Dialog/type';
 
+const mockOpenAboveSource = jest.fn();
 const mockNavigate = jest.fn();
 const mockOriginal = jest.fn<Promise<{ mnemonic: string }>, unknown[]>();
 const mockRecover = jest.fn(async () => ({
@@ -50,6 +51,9 @@ jest.mock('@onekeyhq/components', () => ({
   Toast: { error: jest.fn() },
   rootNavigationRef: {
     current: {
+      navigate: (...args: unknown[]) => {
+        mockOpenAboveSource(...args);
+      },
       getCurrentRoute: () => ({ key: 'wallet-detail' }),
       addListener: () => jest.fn(),
     },
@@ -197,3 +201,27 @@ it('can retry the same healthy backup action after original verification rejects
   await act(async () => hook.result.current.handleBackUpByPhrase());
   expect(mockNavigate).toHaveBeenCalledTimes(1);
 });
+
+it.each(['handleBackUpByPhrase', 'handleBackUpByKeyTag'] as const)(
+  'opens %s above the migration instead of resetting it',
+  async (method) => {
+    mockOriginal.mockResolvedValueOnce({
+      mnemonic: 'synthetic-encoded-result',
+    });
+    const hook = renderHook(() =>
+      useBackUpWallet({ walletId: 'hd-1', returnToSource: true }),
+    );
+    await act(async () => {
+      await hook.result.current[method]();
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockOpenAboveSource).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        params: expect.objectContaining({
+          params: expect.objectContaining({ walletId: 'hd-1' }),
+        }),
+      }),
+    );
+  },
+);

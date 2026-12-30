@@ -137,6 +137,7 @@ export type IOnboardingParamListV2 = {
   };
   [EOnboardingPagesV2.ICloudBackupDetails]: {
     backupTime: number;
+    returnToSource?: boolean;
     backupId?: string;
     actionType: 'backup' | 'restore';
     hideRestoreButton?: boolean;

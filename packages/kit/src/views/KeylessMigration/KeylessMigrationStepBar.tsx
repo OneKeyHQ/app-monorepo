@@ -1,6 +1,6 @@
 import { Stack, XStack } from '@onekeyhq/components';
 
-const TOTAL_STEPS = 7;
+const TOTAL_STEPS = 8;
 
 export function KeylessMigrationStepBar({
   currentStep,

@@ -216,6 +216,38 @@ describe('Dialog footer confirm button', () => {
     },
   );
 
+  it('updates an inline action between cancel and confirm without replacing either button', () => {
+    const contextValue: IDialogContextType = {
+      dialogInstance: {
+        close: jest.fn(),
+        ref: { current: undefined },
+        isExist: () => true,
+      },
+      footerRef: {},
+    };
+    const feesAction = <button type="button">Fees</button>;
+    const footer = (visible: boolean) => (
+      <DialogContext.Provider value={contextValue}>
+        <FooterAction
+          onCancelText="Back"
+          onConfirmText="Transfer"
+          beforeConfirmContent={visible ? feesAction : null}
+        />
+        <Footer showFooter={false} />
+      </DialogContext.Provider>
+    );
+    const { rerender } = render(footer(false));
+    const [cancel, confirm] = screen.getAllByRole('button');
+    rerender(footer(true));
+    expect(screen.getAllByRole('button')).toEqual([
+      cancel,
+      screen.getByText('Fees'),
+      confirm,
+    ]);
+    rerender(footer(false));
+    expect(screen.getAllByRole('button')).toEqual([cancel, confirm]);
+  });
+
   it('follows a form that registers after the footer mounted', () => {
     const { confirmButton, mountForm, getForm } = renderFooter();
     expect(confirmButton().disabled).toBe(true);

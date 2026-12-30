@@ -5,8 +5,10 @@ export const KEYLESS_MIGRATION_SUBSIDY_SCENARIO = 'keylessMigration' as const;
 export enum EKeylessMigrationPhase {
   Idle = 'idle',
   Scanning = 'scanning',
+  Estimating = 'estimating',
   Ready = 'ready',
   Executing = 'executing',
+  Paused = 'paused',
   Completed = 'completed',
   Cancelled = 'cancelled',
   Failed = 'failed',
@@ -14,15 +16,84 @@ export enum EKeylessMigrationPhase {
 
 export enum EKeylessMigrationItemStatus {
   Ready = 'ready',
+  FeeEstimateFailed = 'fee_estimate_failed',
+  NativeGasReserved = 'native_gas_reserved',
   InsufficientGas = 'insufficient_gas',
   UnsupportedTarget = 'unsupported_target',
+  /** A native sweep is waiting for the token transfers in its own account and network. */
+  Confirming = 'confirming',
   Building = 'building',
   Signing = 'signing',
   Broadcasting = 'broadcasting',
+  Signed = 'signed',
   Succeeded = 'succeeded',
   Skipped = 'skipped',
   Failed = 'failed',
 }
+
+export enum EKeylessMigrationConfirmationError {
+  Timeout = 'Token confirmation timed out',
+  Unavailable = 'Token confirmation unavailable',
+  BalanceUnavailable = 'Confirmed balance unavailable',
+  Reverted = 'Token transaction reverted',
+}
+
+export type IMigrationSweepHold =
+  | 'priorTokenTransferFailed'
+  | 'priorTokenPending'
+  | 'priorTokenUnavailable'
+  | 'priorTokenUnresolved'
+  | 'nativeBalanceUnavailable';
+
+export type IKeylessMigrationTargetIssue =
+  | 'incompatibleNetwork'
+  | 'missingTargetIndexedAccount'
+  | 'importedWalletAccountNotFound'
+  | 'skippedAutoCreateMissingAccounts'
+  | 'unavailableAfterDerivation';
+
+export type IMigrationFeeRisk = 'assetUnpriced' | 'feeUnpriced' | 'uneconomic';
+export type IMigrationFailure =
+  | IMigrationFeeRisk
+  | 'quote'
+  | 'subsidy'
+  | 'higher'
+  | 'balance'
+  | 'amountChanged'
+  | 'uncertain';
+export type IMigrationNativeCheck =
+  | 'omitted'
+  | 'failed'
+  | 'external'
+  | 'networkFee';
+
+export type IMigrationNativeReview = {
+  id: string;
+  send: IKeylessMigrationAssetItem[];
+  blocked: IKeylessMigrationAssetItem[];
+  reconciled?: IKeylessMigrationAssetItem[];
+  omitted: IKeylessMigrationAssetItem[];
+  failed: IKeylessMigrationAssetItem[];
+  required: IMigrationNativeCheck[];
+  feeEstimatedAt?: number;
+};
+
+export type IMigrationApprovedFeeCap = {
+  maxFeeNative: string;
+  sponsored: boolean;
+};
+
+export type IMigrationExecutionRequest = {
+  planId: string;
+  /** Correlates the review page with its own start. Never grants permission. */
+  startRequestId?: string;
+  selectedItemIds?: string[];
+  includeNativeGasSweep: boolean;
+  signOnly?: boolean;
+  approvedRiskIds?: string[];
+  approvedFeeCaps?: Record<string, IMigrationApprovedFeeCap>;
+  nativeConfirmation?: { reviewId: string; checks: IMigrationNativeCheck[] };
+};
 
 export type IKeylessMigrationAssetItem = {
   id: string;
@@ -31,6 +102,7 @@ export type IKeylessMigrationAssetItem = {
   networkLogoURI?: string;
   sourceWalletId: string;
   sourceIndexedAccountId?: string;
+  sourceDeriveLabel?: string;
   sourceAccountId: string;
   sourceAccountName: string;
   sourceAddress: string;
@@ -45,20 +117,38 @@ export type IKeylessMigrationAssetItem = {
   fiatValue: string;
   isNative: boolean;
   isNativeMaxSweep: boolean;
+  /** Review and submitted rows already contain the native amount after fees. */
+  isNetAmount?: boolean;
   targetWalletId?: string;
   targetAccountId?: string;
   targetAddress?: string;
   status: EKeylessMigrationItemStatus;
+  unsupportedTargetReason?: IKeylessMigrationTargetIssue;
   payer: IGasPayer;
   gasAccountQuote?: IGasAccountQuote;
   usesTronEnergySubsidy?: boolean;
   estimatedFeeNative?: string;
   estimatedFeeSymbol?: string;
   estimatedFeeFiat?: string;
+  fixedFeeNative?: string;
+  approvedMaxFeeNative?: string;
+  approvedMaxFeeFiat?: string;
+  approvedGrossBalance?: string;
+  feeEstimatedAt?: number;
+  // For display only. The fee before sponsorship can differ from the actual
+  // network charge (e.g. TRON energy), and never contributes to gas checks.
+  sponsoredFee?: { native: string; fiat?: string };
   // Populated ONLY when a chain has non-native token balance + insufficient
   // native gas + neither Gas Account nor TRON energy subsidy is available.
   requiredEmergencyNativeGasAmount?: string;
   txid?: string;
+  failureReason?: IMigrationFailure;
+  excludedFromRun?: boolean;
+  // The UI localizes planned skips separately from transaction errors.
+  nativeSkipReason?:
+    | 'keptByUser'
+    | IMigrationSweepHold
+    | 'nativeBalanceBelowFee';
   errorMessage?: string;
 };
 
@@ -92,10 +182,60 @@ export type IKeylessNonDirectHoldingsSummary = {
 
 export type IKeylessMigrationAccountOption = {
   id: string;
+  idHash?: string;
   name: string;
   addressPreview?: string;
   existingNetworkCount?: number;
+  cachedTotalFiatValueUsd?: string;
   isIndexedAccount: boolean;
+};
+
+export type IKeylessMigrationNetworkOption = {
+  id: string;
+  name: string;
+  shortName: string;
+  logoURI?: string;
+  enabledByDefault: boolean;
+  hasCachedBalance?: boolean;
+  cachedFiatValue?: string;
+};
+
+export type IKeylessMigrationFailedScan = {
+  accountId: string;
+  accountName: string;
+  networkId: string;
+  networkName: string;
+  errorMessage: string;
+};
+
+/** Account checks on the same network may be both unfinished and unsuccessful. */
+export type IKeylessMigrationNetworkIssue = {
+  networkId: string;
+  networkName: string;
+  networkLogoURI?: string;
+  failed: boolean;
+  remaining: boolean;
+};
+
+/** Display-only information outside the transaction queue. */
+export type IKeylessMigrationReview = {
+  networks: IKeylessMigrationNetworkIssue[];
+  holdings?: IKeylessNonDirectHoldingsSummary;
+  assets: Pick<
+    IKeylessMigrationAssetItem,
+    | 'id'
+    | 'networkId'
+    | 'networkName'
+    | 'networkLogoURI'
+    | 'sourceAccountName'
+    | 'sourceAddress'
+    | 'sourceDeriveLabel'
+    | 'symbol'
+    | 'balanceParsed'
+    | 'fiatValue'
+    | 'status'
+    | 'unsupportedTargetReason'
+  >[];
 };
 
 export type IKeylessMigrationScanResult = {
@@ -105,15 +245,28 @@ export type IKeylessMigrationScanResult = {
   nonDirectHoldings: IKeylessNonDirectHoldingsSummary;
   totalFiatValue: string;
   scannedAt: number;
+  isPartial?: boolean;
+  /** Unique positive-balance tokens excluded by risk filtering, across checked addresses. */
+  filteredRiskyCount?: number;
+  /** Processed account/network checks, including those in failedScans. */
+  scannedCount?: number;
+  scanTotalCount?: number;
+  failedScans?: IKeylessMigrationFailedScan[];
+  remainingNetworkIds?: string[];
+  networkIssues?: IKeylessMigrationNetworkIssue[];
 };
 
 export type IKeylessMigrationPlan = {
   planId: string;
   sourceWalletId: string;
   sourceWalletName: string;
+  sourceAccountCount?: number;
   targetWalletId: string;
   targetWalletName: string;
   targetIndexedAccountId?: string;
+  targetAccountId?: string;
+  targetAccountName?: string;
+  targetAccountIdHash?: string;
   chains: IKeylessMigrationChainPlan[];
   items: IKeylessMigrationAssetItem[];
   nonDirectHoldings: IKeylessNonDirectHoldingsSummary;
@@ -126,6 +279,17 @@ export type IKeylessMigrationPlan = {
   unsupportedChainCount: number;
   totalFiatValue: string;
   createdAt: number;
+  feeEstimatedAt?: number;
+  isFeeEstimated?: boolean;
+  excludedItemIds?: string[];
+  skipSubsidy?: boolean;
+  // Snapshots for display. Never a source of executable transfer data.
+  previousItems?: IKeylessMigrationAssetItem[];
+  feeChoices?: { id: string; checked: boolean }[];
+  /** Switching development modes can change the available fee budget. */
+  hasModeHistory?: boolean;
+  signOnly?: boolean;
+  retainedNative?: IKeylessMigrationAssetItem[];
 };
 
 export type IKeylessMigrationProgress = {
@@ -133,17 +297,36 @@ export type IKeylessMigrationProgress = {
   planId?: string;
   sourceWalletId?: string;
   targetWalletId?: string;
+  targetIndexedAccountId?: string;
+  /** Successful account/network checks across the entire scan. */
   scanScannedCount: number;
   scanTotalCount: number;
+  /** Checks still in flight or queued in this run, excluding other failures. */
+  scanPendingCount?: number;
+  scanCurrentAccountName?: string;
   scanCurrentNetworkName?: string;
+  /** During estimation, counts the selected assets, including failures and skips. */
   totalCount: number;
   completedCount: number;
   succeededCount: number;
   failedCount: number;
   skippedCount: number;
   currentItemId?: string;
+  /** Fee estimates in flight, in the order shown on the fee page. */
+  activeItemIds?: string[];
+  estimateId?: string;
+  /** Present only after the background verified this start request. */
+  authorizedRequestId?: string;
+  runItemIds?: string[];
+  reservedHintCounts?: { reason: 'unselected' | 'failed'; count: number }[];
+  retainedNative?: IKeylessMigrationAssetItem[];
   includeNativeGasSweep?: boolean;
+  /** This execution signs locally without broadcasting, including retries. */
+  signOnly?: boolean;
+  /** During estimation, only items already processed for this plan. */
   items: IKeylessMigrationAssetItem[];
+  /** Only present after execution ends. Never used for signing, counts or retries. */
+  review?: IKeylessMigrationReview;
   errorMessage?: string;
 };
 
@@ -152,4 +335,38 @@ export type IKeylessMigrationTargetRecipient = {
   accountId?: string;
   address?: string;
   unsupported: boolean;
+  unsupportedTargetReason?: IKeylessMigrationTargetIssue;
+};
+
+export type IKeylessMigrationWalletMissingAddresses = {
+  walletId: string;
+  walletName: string;
+  role: 'source' | 'target';
+  isHwWallet: boolean;
+  isQrWallet: boolean;
+  indexedAccountIds: string[];
+  missingAccountCount: number;
+  missingNetworkIds: string[];
+  missingPairCount: number;
+  // Available account/network/derivation pairs within this migration.
+  existingAddressCount: number;
+  selectedAccountCount?: number;
+  targetAccountId?: string;
+  accountName?: string;
+  accountIdHash?: string;
+};
+
+export type IKeylessMigrationMissingAddressesSummary = {
+  hasMissing: boolean;
+  source?: IKeylessMigrationWalletMissingAddresses;
+  target?: IKeylessMigrationWalletMissingAddresses;
+  totalMissingPairCount: number;
+};
+
+export type IKeylessMigrationCompleteWalletAddressesResult = {
+  walletId: string;
+  addedCount: number;
+  failedCount: number;
+  remainingMissingNetworkIds: string[];
+  errorMessage?: string;
 };

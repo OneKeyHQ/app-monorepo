@@ -67,7 +67,7 @@ export default function ICloudBackupDetails({
     doRestoreBackup,
     checkLoading,
     goToPageBackupList,
-  } = useCloudBackup();
+  } = useCloudBackup({ returnToSource: route.params?.returnToSource });
 
   const {
     result: loadResult,

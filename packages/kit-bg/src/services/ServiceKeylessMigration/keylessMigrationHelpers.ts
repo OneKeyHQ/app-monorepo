@@ -1,28 +1,94 @@
 import BigNumber from 'bignumber.js';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
-import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
+import type {
+  IEstimateFeeParams,
+  IFeeInfoUnit,
+} from '@onekeyhq/shared/types/fee';
 import {
   EKeylessMigrationItemStatus,
   type IKeylessMigrationAssetItem,
   type IKeylessMigrationChainPlan,
+  type IKeylessMigrationNetworkIssue,
+  type IKeylessMigrationPlan,
   type IKeylessMigrationProgress,
+  type IKeylessMigrationReview,
+  type IKeylessMigrationTargetRecipient,
   type IKeylessNonDirectHoldingsSummary,
 } from '@onekeyhq/shared/types/keylessMigration';
 
-// 15% safety buffer for emergency native gas top-up so volatile gas fees do not
-// leave the user short again right after topping up.
-export const EMERGENCY_NATIVE_GAS_SAFETY_MULTIPLIER = new BigNumber('1.15');
+export {
+  computeRequiredEmergencyNativeGasAmount,
+  EMERGENCY_NATIVE_GAS_SAFETY_MULTIPLIER,
+} from '@onekeyhq/shared/src/utils/keylessMigrationFunding';
+export const UTXO_MIN_DUST_BASE_UNITS = 546;
+const UTXO_NETWORK_PREFIXES = ['btc--', 'tbtc--', 'bch--', 'ltc--', 'neurai--'];
+const DOGE_NETWORK_PREFIX = 'doge--';
+const DOGE_MIN_DUST_NATIVE = new BigNumber('0.01');
+
+export function isUtxoMigrationNetwork(networkId?: string, hasFeeUtxo = false) {
+  if (hasFeeUtxo) return true;
+  if (!networkId) return false;
+  return (
+    networkId.startsWith(DOGE_NETWORK_PREFIX) ||
+    UTXO_NETWORK_PREFIXES.some((prefix) => networkId.startsWith(prefix))
+  );
+}
+
+// Read only the original preview for this plan. A newer scan of the same
+// wallet must not change a finished batch, even when retrying failed items.
+export function buildMigrationReview({
+  plan,
+  preview,
+  networkIssues = [],
+}: {
+  plan: IKeylessMigrationPlan;
+  preview?: IKeylessMigrationPlan;
+  networkIssues?: IKeylessMigrationNetworkIssue[];
+}): IKeylessMigrationReview | undefined {
+  const holdings = plan.nonDirectHoldings.hasAny
+    ? plan.nonDirectHoldings
+    : undefined;
+  const excluded = new Set(preview?.excludedItemIds);
+  const inPlan = new Set(plan.items.map((item) => item.id));
+  const assets: IKeylessMigrationReview['assets'] = [];
+  for (const item of preview?.items ?? []) {
+    if (
+      !inPlan.has(item.id) &&
+      (item.status === EKeylessMigrationItemStatus.UnsupportedTarget ||
+        excluded.has(item.id))
+    ) {
+      assets.push({
+        id: item.id,
+        networkId: item.networkId,
+        networkName: item.networkName,
+        networkLogoURI: item.networkLogoURI,
+        sourceAccountName: item.sourceAccountName,
+        sourceAddress: item.sourceAddress,
+        sourceDeriveLabel: item.sourceDeriveLabel,
+        symbol: item.symbol,
+        balanceParsed: item.balanceParsed,
+        fiatValue: item.fiatValue,
+        status: item.status,
+        unsupportedTargetReason: item.unsupportedTargetReason,
+      });
+    }
+  }
+  if (!assets.length && !networkIssues.length && !holdings) return undefined;
+  return { networks: networkIssues, assets, holdings };
+}
 
 export function buildKeylessMigrationGroupKey(params: {
   networkId: string;
   sourceAccountId: string;
+  sourceAddress: string;
 }): string {
-  return `${params.networkId}::${params.sourceAccountId}`;
+  return `${params.networkId}::${params.sourceAccountId}::${params.sourceAddress}`;
 }
 
 /**
- * Anti-deadlock ordering within the same `(networkId, sourceAccountId)` group:
+ * Anti-deadlock ordering within each source address on a network:
  * 1. All non-native tokens come first (sorted deterministically by fiat value desc, then symbol asc).
  * 2. The native gas token is ALWAYS placed last and flagged `isNativeMaxSweep: true`.
  */
@@ -48,9 +114,102 @@ export function sortChainMigrationItems(
     }));
 }
 
+// Preserve the original group order and native-last execution order in both
+// the preview and the executable plan. Only the quote queue is reordered.
+export function prepareMigrationChains({
+  sourceAssets,
+  targetWalletId,
+  recipients,
+  selectedItemIds,
+}: {
+  sourceAssets: IKeylessMigrationAssetItem[];
+  targetWalletId: string;
+  recipients: Record<string, IKeylessMigrationTargetRecipient>;
+  selectedItemIds?: Set<string>;
+}) {
+  const groups = new Map<string, IKeylessMigrationAssetItem[]>();
+  for (const asset of sourceAssets) {
+    const key = buildKeylessMigrationGroupKey(asset);
+    const group = groups.get(key) ?? [];
+    group.push(asset);
+    groups.set(key, group);
+  }
+  const chains: IKeylessMigrationChainPlan[] = [];
+  const nativeDecimals = new Map<string, number>();
+  for (const [groupKey, group] of groups) {
+    const selected = selectedItemIds
+      ? group.filter((item) => selectedItemIds.has(item.id))
+      : group;
+    if (!selected.length) {
+      // eslint-disable-next-line no-continue
+      continue;
+    }
+    const sortedItems = sortChainMigrationItems(selected);
+    const first = sortedItems[0];
+    // Unchecked native currency still funds token transfers.
+    const native = group.find((item) => item.isNative);
+    if (native) nativeDecimals.set(groupKey, native.decimals);
+    const recipient = recipients[first.networkId];
+    const unsupportedTarget =
+      !recipient || recipient.unsupported || !recipient.address;
+    const targetAccountId = unsupportedTarget ? undefined : recipient.accountId;
+    const targetAddress = unsupportedTarget ? undefined : recipient.address;
+    const items = sortedItems.map((item) => ({
+      ...item,
+      targetWalletId,
+      targetAccountId,
+      targetAddress,
+      status: unsupportedTarget
+        ? EKeylessMigrationItemStatus.UnsupportedTarget
+        : EKeylessMigrationItemStatus.Ready,
+      unsupportedTargetReason: unsupportedTarget
+        ? recipient?.unsupportedTargetReason
+        : undefined,
+      payer: 'user' as const,
+      estimatedFeeNative: undefined,
+      estimatedFeeSymbol: undefined,
+      estimatedFeeFiat: undefined,
+      fixedFeeNative: undefined,
+      approvedMaxFeeNative: undefined,
+      approvedMaxFeeFiat: undefined,
+      approvedGrossBalance: undefined,
+      feeEstimatedAt: undefined,
+      sponsoredFee: undefined,
+      requiredEmergencyNativeGasAmount: undefined,
+      gasAccountQuote: undefined,
+      usesTronEnergySubsidy: undefined,
+    }));
+    chains.push({
+      groupKey,
+      networkId: first.networkId,
+      networkName: first.networkName,
+      networkLogoURI: first.networkLogoURI,
+      sourceAccountId: first.sourceAccountId,
+      sourceAccountName: first.sourceAccountName,
+      sourceAddress: first.sourceAddress,
+      targetAccountId,
+      targetAddress,
+      nativeSymbol: native?.symbol ?? '',
+      nativeBalance: native?.balanceParsed ?? '0',
+      estimatedTotalGasNative: '0',
+      usesSubsidy: false,
+      insufficientGas: false,
+      unsupportedTarget,
+      items,
+    });
+  }
+  return { chains, nativeDecimals };
+}
+
 /**
- * Extracts a single fee preset unit from a `serviceGas.estimateFee` result
- * (prefers medium preset index 1 when multiple presets are returned, else 0).
+ * Extracts a single fee preset unit from a `serviceGas.estimateFee` result:
+ * - User-paid transfers (default): prefers the highest-priority (Fast) preset so
+ *   exit transfers confirm promptly, normalizing 5-tier EIP-1559 arrays via
+ *   `[r[0], r[2], r[4]]` and capping >3 non-5 arrays to index 2.
+ * - Sponsored Gas Account transfers (`options.sponsored === true`): picks the
+ *   standard sponsored tier (`arr[1] ?? arr[0]`, or `arr[2]` for 5-tier EIP-1559)
+ *   so fees stay within `gasAccountQuote.maxFee`.
+ * - Tron (`feeTron`): always uses `feeTron[0]` (standard/high order params pin index 0).
  */
 export function extractDefaultFeeInfoUnit(
   feeResult:
@@ -69,20 +228,34 @@ export function extractDefaultFeeInfoUnit(
         feeStarknet?: IFeeInfoUnit['feeStarknet'][];
       }
     | undefined,
+  options?: { sponsored?: boolean },
 ): IFeeInfoUnit | undefined {
   if (!feeResult?.common) {
     return undefined;
   }
+  const sponsored = Boolean(options?.sponsored);
   const pick = <T>(arr?: T[]): T | undefined => {
     if (!arr?.length) return undefined;
-    return arr[1] ?? arr[0];
+    if (sponsored) {
+      return arr[1] ?? arr[0];
+    }
+    return arr[arr.length - 1];
+  };
+  const pickEip1559 = <T>(arr?: T[]): T | undefined => {
+    if (!arr?.length) return undefined;
+    if (sponsored) {
+      if (arr.length === 5) return arr[2];
+      return arr[1] ?? arr[0];
+    }
+    if (arr.length === 5) return arr[4];
+    return arr[Math.min(arr.length, 3) - 1];
   };
   return {
     common: feeResult.common,
     gas: pick(feeResult.gas),
-    gasEIP1559: pick(feeResult.gasEIP1559),
+    gasEIP1559: pickEip1559(feeResult.gasEIP1559),
     feeUTXO: pick(feeResult.feeUTXO),
-    feeTron: pick(feeResult.feeTron),
+    feeTron: feeResult.feeTron?.[0],
     feeSol: pick(feeResult.feeSol),
     feeCkb: pick(feeResult.feeCkb),
     feeAlgo: pick(feeResult.feeAlgo),
@@ -93,55 +266,122 @@ export function extractDefaultFeeInfoUnit(
   };
 }
 
-export function estimateNativeFeeFromUnit(
-  feeInfoUnit: IFeeInfoUnit | undefined,
-): string {
-  if (!feeInfoUnit) {
-    return '0';
-  }
-  try {
-    const { totalNative } = calculateFeeForSend({
-      feeInfo: feeInfoUnit,
-      nativeTokenPrice: feeInfoUnit.common?.nativeTokenPrice ?? 0,
-    });
-    const bn = new BigNumber(totalNative);
-    return bn.isFinite() && bn.gt(0) ? bn.toFixed() : '0';
-  } catch {
-    return '0';
-  }
+function validFeeAmount(value: string | number | undefined) {
+  const amount = new BigNumber(value ?? '');
+  return amount.isFinite() && amount.gte(0);
 }
 
-/**
- * Computes the exact minimal emergency native gas amount needed to unblock
- * non-native token transfers when native balance < estimatedTotalGasNative and
- * neither Gas Account nor TRON energy subsidy is available.
- */
-export function computeRequiredEmergencyNativeGasAmount(params: {
-  estimatedTotalGasNative: string;
-  currentNativeBalance: string;
-  decimals?: number;
-}): string {
-  const estimated = new BigNumber(params.estimatedTotalGasNative || '0');
-  const current = new BigNumber(params.currentNativeBalance || '0');
-  const deficit = estimated.minus(current);
-  if (!deficit.isFinite() || deficit.lte(0)) {
-    return '0';
+// The shared display calculator normalizes NaN and missing presets to zero.
+// Validate its inputs first so a malformed response cannot authorize a sweep.
+function hasMigrationFeeQuote(
+  fee: IFeeInfoUnit,
+  txSize?: number,
+  estimateFeeParams?: IEstimateFeeParams,
+) {
+  const { common, gas, gasEIP1559, feeUTXO, feeStarknet } = fee;
+  if (
+    !Number.isInteger(common.feeDecimals) ||
+    common.feeDecimals < 0 ||
+    !Number.isInteger(common.nativeDecimals) ||
+    common.nativeDecimals < 0 ||
+    (common.baseFee !== undefined && !validFeeAmount(common.baseFee))
+  )
+    return false;
+  if (fee.feeAlgo) return validFeeAmount(fee.feeAlgo.baseFee);
+  if (fee.feeDot && !validFeeAmount(fee.feeDot.extraTipInDot)) return false;
+  if (gasEIP1559) {
+    return (
+      validFeeAmount(gasEIP1559.gasLimit) &&
+      new BigNumber(gasEIP1559.gasLimit).gt(0) &&
+      validFeeAmount(gasEIP1559.maxFeePerGas) &&
+      validFeeAmount(gasEIP1559.maxPriorityFeePerGas) &&
+      validFeeAmount(gasEIP1559.baseFeePerGas)
+    );
   }
-  const precision = Math.min(Math.max(params.decimals ?? 6, 2), 8);
-  return deficit
-    .multipliedBy(EMERGENCY_NATIVE_GAS_SAFETY_MULTIPLIER)
-    .decimalPlaces(precision, BigNumber.ROUND_CEIL)
-    .toFixed();
+  if (feeUTXO) {
+    return feeUTXO.feeValue !== undefined
+      ? validFeeAmount(feeUTXO.feeValue)
+      : validFeeAmount(feeUTXO.feeRate) && (txSize ?? 0) > 0;
+  }
+  if (fee.feeBudget) {
+    const budget = fee.feeBudget;
+    return (
+      validFeeAmount(budget.budget) &&
+      validFeeAmount(budget.gasPrice) &&
+      [
+        budget.computationCostBase,
+        budget.storageCost,
+        budget.storageRebate,
+      ].every((cost) => cost === undefined || validFeeAmount(cost))
+    );
+  }
+  if (gas) {
+    return (
+      validFeeAmount(gas.gasLimit) &&
+      new BigNumber(gas.gasLimit).gt(0) &&
+      validFeeAmount(gas.gasPrice)
+    );
+  }
+  if (fee.feeSol) {
+    const sol = estimateFeeParams?.estimateFeeParamsSol;
+    return (
+      !!sol &&
+      validFeeAmount(fee.feeSol.computeUnitPrice) &&
+      validFeeAmount(sol.baseFee) &&
+      validFeeAmount(sol.computeUnitLimit) &&
+      Number.isInteger(sol.computeUnitPriceDecimals)
+    );
+  }
+  if (fee.feeCkb)
+    return validFeeAmount(fee.feeCkb.feeRate) && (txSize ?? 0) > 0;
+  if (fee.feeNeoN3) {
+    const { networkFee, priorityFee, systemFee } = fee.feeNeoN3;
+    return [networkFee, priorityFee, systemFee].every(validFeeAmount);
+  }
+  if (feeStarknet) {
+    return (
+      [feeStarknet.l1Gas, feeStarknet.l1DataGas, feeStarknet.l2Gas].every(
+        (resource) =>
+          validFeeAmount(resource?.maxAmount) &&
+          validFeeAmount(resource?.maxPricePerUnit),
+      ) && validFeeAmount(feeStarknet.deployAccountFee ?? '0')
+    );
+  }
+  if (fee.feeTron) return validFeeAmount(fee.feeTron.originalFee);
+  return new BigNumber(common.baseFee ?? '0').gt(0);
+}
+
+export function estimateNativeFeeFromUnit(
+  feeInfo: IFeeInfoUnit | undefined,
+  txSize?: number,
+  estimateFeeParams?: IEstimateFeeParams,
+): string {
+  if (!feeInfo || !hasMigrationFeeQuote(feeInfo, txSize, estimateFeeParams)) {
+    throw new OneKeyLocalError('Missing or invalid migration fee quote');
+  }
+  const { totalNative } = calculateFeeForSend({
+    feeInfo,
+    txSize,
+    estimateFeeParams,
+    nativeTokenPrice: feeInfo.common.nativeTokenPrice ?? 0,
+  });
+  if (!validFeeAmount(totalNative)) {
+    throw new OneKeyLocalError('Invalid migration fee amount');
+  }
+  return new BigNumber(totalNative).toFixed();
 }
 
 /**
  * Recomputes max transferable native balance after deducting the estimated
- * native sweep transaction fee. Returns '0' if remaining balance is <= fee.
+ * native sweep transaction fee. Returns '0' if remaining balance is <= fee
+ * or below the UTXO dust threshold.
  */
 export function computeNativeMaxSweepAmount(params: {
   latestNativeBalance: string;
   estimatedFeeNative: string;
   decimals: number;
+  networkId?: string;
+  isUtxo?: boolean;
 }): string {
   const balance = new BigNumber(params.latestNativeBalance || '0');
   const fee = new BigNumber(params.estimatedFeeNative || '0');
@@ -149,9 +389,19 @@ export function computeNativeMaxSweepAmount(params: {
   if (!transferable.isFinite() || transferable.lte(0)) {
     return '0';
   }
-  return transferable
-    .decimalPlaces(Math.max(params.decimals, 0), BigNumber.ROUND_DOWN)
-    .toFixed();
+  const precision = Math.max(params.decimals, 0);
+  const rounded = transferable.decimalPlaces(precision, BigNumber.ROUND_DOWN);
+  if (!rounded.gt(0)) {
+    return '0';
+  }
+  if (params.networkId?.startsWith(DOGE_NETWORK_PREFIX)) {
+    if (rounded.lt(DOGE_MIN_DUST_NATIVE)) return '0';
+  } else if (isUtxoMigrationNetwork(params.networkId, Boolean(params.isUtxo))) {
+    if (rounded.shiftedBy(precision).lt(UTXO_MIN_DUST_BASE_UNITS)) {
+      return '0';
+    }
+  }
+  return rounded.toFixed();
 }
 
 export function createEmptyNonDirectHoldingsSummary(): IKeylessNonDirectHoldingsSummary {
@@ -166,6 +416,7 @@ export function createEmptyNonDirectHoldingsSummary(): IKeylessNonDirectHoldings
 
 export function summarizeProgressCounts(
   items: IKeylessMigrationAssetItem[],
+  options?: { estimating?: boolean },
 ): Pick<
   IKeylessMigrationProgress,
   | 'totalCount'
@@ -178,11 +429,24 @@ export function summarizeProgressCounts(
   let failedCount = 0;
   let skippedCount = 0;
   for (const item of items) {
-    if (item.status === EKeylessMigrationItemStatus.Succeeded) {
+    if (
+      item.status === EKeylessMigrationItemStatus.Succeeded ||
+      item.status === EKeylessMigrationItemStatus.Signed
+    ) {
       succeededCount += 1;
-    } else if (item.status === EKeylessMigrationItemStatus.Failed) {
+    } else if (
+      item.status === EKeylessMigrationItemStatus.Failed ||
+      (options?.estimating &&
+        item.status === EKeylessMigrationItemStatus.FeeEstimateFailed)
+    ) {
       failedCount += 1;
-    } else if (item.status === EKeylessMigrationItemStatus.Skipped) {
+    } else if (
+      item.status === EKeylessMigrationItemStatus.Skipped ||
+      item.status === EKeylessMigrationItemStatus.FeeEstimateFailed ||
+      item.status === EKeylessMigrationItemStatus.NativeGasReserved ||
+      item.status === EKeylessMigrationItemStatus.UnsupportedTarget ||
+      item.status === EKeylessMigrationItemStatus.InsufficientGas
+    ) {
       skippedCount += 1;
     }
   }

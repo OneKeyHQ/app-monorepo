@@ -11,6 +11,7 @@ import {
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { openKeylessMigrationGallery } from '@onekeyhq/kit/src/views/KeylessMigration/openKeylessMigrationGallery';
 import { useGalleryPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EGalleryRoutes } from '@onekeyhq/shared/src/routes';
@@ -72,8 +73,12 @@ const Index = () => {
               testID={`gallery-route-${item}`}
               drillIn
               onPress={() => {
-                // @ts-expect-error
-                navigation.navigate(item);
+                if (item === EGalleryRoutes.ComponentKeylessMigration) {
+                  openKeylessMigrationGallery();
+                } else {
+                  // @ts-expect-error
+                  navigation.navigate(item);
+                }
 
                 setGallery((v) => ({
                   ...v,

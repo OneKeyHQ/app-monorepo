@@ -404,17 +404,23 @@ export async function generateOutputs(
   }
   // An alert shows how severe it is by its icon alone, and may be there to say
   // that the network is gone, so these never wait for a download.
+  // Wallet avatar corner badges (Google/Apple/Bot) render on every wallet list
+  // open and should paint synchronously without a network round-trip.
   if (web)
     for (const name of [
+      'AppleBrand',
+      'BotIllus',
       'CheckRadioOutline',
       'ErrorOutline',
       'ErrorSolid',
+      'GoogleIllus',
       'InfoCircleOutline',
     ]) {
       const asset = outputs.get(
         path.join(outputRoot, 'web/assets', `${name}.svg`),
       );
-      inlineSymbols.push(`  ${name}: ${JSON.stringify(asset.trimEnd())},`);
+      if (asset && !inlineSymbols.some((line) => line.startsWith(`  ${name}:`)))
+        inlineSymbols.push(`  ${name}: ${JSON.stringify(asset.trimEnd())},`);
     }
   outputs.set(
     path.join(outputRoot, 'native/icons/manifest.json'),

@@ -37,11 +37,40 @@ it.each([
     let registry: typeof import('./basicModalSettingRouter').BasicModalSettingStack =
       [];
     jest.isolateModules(() => {
+      const { keylessMigrationGalleryRouter } = jest.requireActual<
+        typeof import('../../../routes/Modal/keylessMigrationGalleryRouter')
+      >('../../../routes/Modal/keylessMigrationGalleryRouter');
+      const { fullScreenPushRouterPathConfig } = jest.requireActual<
+        typeof import('../../../routes/routerPathConfig')
+      >('../../../routes/routerPathConfig');
+      const galleryPath = fullScreenPushRouterPathConfig.find(
+        (route) => route.name === 'KeylessMigrationGallery',
+      );
+      if (allowed) {
+        expect(keylessMigrationGalleryRouter).toMatchObject([
+          {
+            name: 'KeylessMigrationGallery',
+            children: [
+              {
+                name: 'component-KeylessMigration',
+                options: { headerShown: false },
+              },
+            ],
+          },
+        ]);
+        expect(galleryPath?.children).toEqual([
+          { name: 'component-KeylessMigration' },
+        ]);
+      } else {
+        expect(keylessMigrationGalleryRouter).toEqual([]);
+        expect(galleryPath).toBeUndefined();
+      }
       registry = jest.requireActual<typeof import('./basicModalSettingRouter')>(
         './basicModalSettingRouter',
       ).BasicModalSettingStack;
     });
     const names = registry.map(({ name }) => name);
+    expect(names).not.toContain('SettingDevKeylessMigrationGallery');
     for (const name of galleries) expect(names.includes(name)).toBe(allowed);
     expect(names).toContain(
       EModalSettingRoutes.SettingDevDesktopApiProxyTestModal,

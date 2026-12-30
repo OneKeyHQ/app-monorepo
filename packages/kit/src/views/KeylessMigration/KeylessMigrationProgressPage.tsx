@@ -1,290 +1,497 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useRoute } from '@react-navigation/native';
+import {
+  CommonActions,
+  useIsFocused,
+  useNavigation,
+  useRoute,
+} from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
-import {
-  Badge,
-  Button,
-  Icon,
-  Page,
-  ScrollView,
-  SizableText,
-  Spinner,
-  Toast,
-  XStack,
-  YStack,
-} from '@onekeyhq/components';
+import { Dialog, Page, Toast, usePreventRemove } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import { useKeylessMigrationProgressAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/keyless';
-import type {
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
   EAccountManagerStacksRoutes,
-  IAccountManagerStacksParamList,
+  type IAccountManagerStacksParamList,
 } from '@onekeyhq/shared/src/routes';
 import {
-  EKeylessMigrationItemStatus,
+  buildApprovedFeeCaps,
+  migrationFeeRisk,
+} from '@onekeyhq/shared/src/utils/keylessMigrationFees';
+import {
   EKeylessMigrationPhase,
+  type IKeylessMigrationAssetItem as IAsset,
+  type IKeylessMigrationProgress as IProgress,
 } from '@onekeyhq/shared/types/keylessMigration';
 
-import type { RouteProp } from '@react-navigation/native';
+import { KeylessMigrationCloseButton } from './KeylessMigrationCloseButton';
+import { isKeylessMigrationExitBypassed } from './KeylessMigrationExitPrevent';
+import { KeylessMigrationStepBar } from './KeylessMigrationStepBar';
+import { getKeylessMigrationCopy } from './keylessSunsetCopy';
+import { getTransferCopy } from './transfer/transferCopy';
+import { TransferProgress } from './transfer/TransferProgress';
+import {
+  reviewTokenSelection,
+  showNativeApproval,
+} from './transfer/TransferReview';
+
+import type { NavigationProp, RouteProp } from '@react-navigation/native';
 
 type IRouteProp = RouteProp<
   IAccountManagerStacksParamList,
   EAccountManagerStacksRoutes.KeylessMigrationProgress
 >;
 
+type IPreviewRoute = RouteProp<
+  IAccountManagerStacksParamList,
+  EAccountManagerStacksRoutes.KeylessMigrationPreview
+>;
+
+type IReviewStep =
+  | {
+      nativeConfirmation: NonNullable<
+        IPreviewRoute['params']['nativeConfirmation']
+      >;
+    }
+  | { retryAfterFeeChange: true };
+
 export function KeylessMigrationProgressPage() {
   const intl = useIntl();
-  const isZh = intl.locale.toLowerCase().startsWith('zh');
+  const copy = useMemo(
+    () => getKeylessMigrationCopy(intl.locale),
+    [intl.locale],
+  );
   const navigation = useAppNavigation();
+  const reactNavigation =
+    useNavigation<NavigationProp<IAccountManagerStacksParamList>>();
+  const isFocused = useIsFocused();
   const route = useRoute<IRouteProp>();
-  const { planId, targetWalletId, includeNativeGasSweep } = route.params;
+  const {
+    planId,
+    sourceWalletId,
+    sourceIndexedAccountIds,
+    targetWalletId,
+    targetIndexedAccountId,
+    includeNativeGasSweep,
+    remainingNetworkIds,
+    networkIds,
+  } = route.params;
 
-  const [progress] = useKeylessMigrationProgressAtom();
-  const accountSelectorActions = useAccountSelectorActions();
-  const startedRef = useRef(false);
-
+  const [snapshot] = useKeylessMigrationProgressAtom();
+  // The atom is shared across routes. A stale screen cannot inspect or
+  // resume another plan, even if it is still mounted during navigation.
+  const current = snapshot.planId === planId;
+  const signOnly = current
+    ? (snapshot.signOnly ?? route.params.signOnly !== false)
+    : true;
+  const progress: IProgress = current
+    ? { ...snapshot, signOnly }
+    : {
+        planId,
+        signOnly,
+        phase: EKeylessMigrationPhase.Failed,
+        errorMessage: copy.progress.batchInterrupted,
+        scanScannedCount: 0,
+        scanTotalCount: 0,
+        items: [],
+        completedCount: 0,
+        totalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        skippedCount: 0,
+      };
+  const [pausing, setPausing] = useState(false);
+  const labels = useMemo(() => getTransferCopy(intl.locale), [intl.locale]);
+  const [busy, setBusy] = useState(false);
+  const [preparingNative, setPreparingNative] = useState(false);
+  const reviewingNative = useRef(false);
+  const focusedRef = useRef(isFocused);
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
+    focusedRef.current = isFocused;
+    return () => {
+      focusedRef.current = false;
+    };
+  }, [isFocused]);
+  const isExitDialogOpenRef = useRef(false);
+  const [isExitConfirmed, setIsExitConfirmed] = useState(false);
+  const pendingRemoveActionRef = useRef<
+    | Readonly<{
+        type: string;
+        payload?: object | undefined;
+        source?: string | undefined;
+        target?: string | undefined;
+      }>
+    | undefined
+  >(undefined);
+  const pendingCloseWholeModalRef = useRef(false);
+
+  // Only a user action can start signing. Reopening a progress route just
+  // reads the current job, including when authorization was cancelled.
+  const execute = () => {
+    if (
+      progress.phase !== EKeylessMigrationPhase.Paused ||
+      progress.planId !== planId
+    )
+      return;
     void backgroundApiProxy.serviceKeylessMigration
       .executeMigrationPlan({
         planId,
-        includeNativeGasSweep,
+        includeNativeGasSweep:
+          progress.includeNativeGasSweep ?? includeNativeGasSweep,
+        selectedItemIds: progress.runItemIds,
+        signOnly: progress.signOnly ?? signOnly,
       })
-      .catch((error) => {
+      .catch((error) =>
         Toast.error({
-          title: isZh ? '批量转移中断' : 'Batch transfer interrupted',
+          title: copy.progress.batchInterrupted,
           message: error instanceof Error ? error.message : String(error),
-        });
-      });
-  }, [includeNativeGasSweep, isZh, planId]);
+        }),
+      );
+  };
 
   const isRunning = progress.phase === EKeylessMigrationPhase.Executing;
-  const isFinished =
-    progress.phase === EKeylessMigrationPhase.Completed ||
-    progress.phase === EKeylessMigrationPhase.Cancelled ||
-    progress.phase === EKeylessMigrationPhase.Failed;
-  const hasFailedItems = progress.failedCount > 0;
+  const isPaused = progress.phase === EKeylessMigrationPhase.Paused;
+  const isWaitingAuth =
+    progress.phase === EKeylessMigrationPhase.Ready ||
+    progress.phase === EKeylessMigrationPhase.Idle;
 
-  const handleRetryFailed = useCallback(async () => {
+  useEffect(() => {
+    if (!isRunning && !isWaitingAuth) setPausing(false);
+  }, [isRunning, isWaitingAuth]);
+
+  const handlePause = useCallback(async () => {
+    if (pausing) return;
+    setPausing(true);
     try {
-      await backgroundApiProxy.serviceKeylessMigration.retryFailedItems({
+      await backgroundApiProxy.serviceKeylessMigration.pauseMigration({
         planId,
-        includeNativeGasSweep,
       });
     } catch (error) {
+      setPausing(false);
       Toast.error({
-        title: isZh ? '重试失败' : 'Retry failed',
-        message: error instanceof Error ? error.message : String(error),
+        title: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [includeNativeGasSweep, isZh, planId]);
+  }, [pausing, planId]);
 
-  const handleSwitchToNewWallet = useCallback(async () => {
-    try {
-      const { accounts: indexedAccounts } =
-        await backgroundApiProxy.serviceAccount.getIndexedAccountsOfWallet({
-          walletId: targetWalletId,
-        });
-      const firstIndexedAccount = indexedAccounts?.[0];
-      await accountSelectorActions.current.updateSelectedAccountForHdOrHwAccount(
-        {
-          num: 0,
-          walletId: targetWalletId,
-          indexedAccountId: firstIndexedAccount?.id,
-        },
-      );
-      Toast.success({
-        title: isZh ? '已切换至新钱包' : 'Switched to new wallet',
-      });
+  // Guard browser / desktop window refresh or close while batch transfers are in flight.
+  useEffect(() => {
+    if (
+      (!isRunning && !isWaitingAuth) ||
+      !platformEnv.isRuntimeBrowser ||
+      platformEnv.isExtensionUiPopup
+    ) {
+      return;
+    }
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      void handlePause();
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isRunning, isWaitingAuth, handlePause]);
+
+  useEffect(() => {
+    if (!isExitConfirmed) {
+      return;
+    }
+    const shouldCloseWhole = pendingCloseWholeModalRef.current;
+    pendingCloseWholeModalRef.current = false;
+    const action = pendingRemoveActionRef.current;
+    pendingRemoveActionRef.current = undefined;
+    if (shouldCloseWhole) {
       navigation.popStack();
-    } catch (error) {
-      Toast.error({
-        title: isZh ? '切换钱包失败' : 'Failed to switch wallet',
-        message: error instanceof Error ? error.message : String(error),
-      });
+    } else if (action) {
+      reactNavigation.dispatch(action);
     }
-  }, [accountSelectorActions, isZh, navigation, targetWalletId]);
+    const timer = setTimeout(() => {
+      setIsExitConfirmed(false);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [isExitConfirmed, navigation, reactNavigation]);
 
-  const statusBadge = useMemo(
-    () => (status: EKeylessMigrationItemStatus) => {
-      switch (status) {
-        case EKeylessMigrationItemStatus.Succeeded:
-          return (
-            <Badge badgeType="success" badgeSize="sm">
-              {isZh ? '已发送' : 'Sent'}
-            </Badge>
-          );
-        case EKeylessMigrationItemStatus.Failed:
-          return (
-            <Badge badgeType="critical" badgeSize="sm">
-              {isZh ? '失败' : 'Failed'}
-            </Badge>
-          );
-        case EKeylessMigrationItemStatus.Skipped:
-          return (
-            <Badge badgeType="default" badgeSize="sm">
-              {isZh ? '已跳过' : 'Skipped'}
-            </Badge>
-          );
-        case EKeylessMigrationItemStatus.Building:
-        case EKeylessMigrationItemStatus.Signing:
-        case EKeylessMigrationItemStatus.Broadcasting:
-          return (
-            <Badge badgeType="info" badgeSize="sm">
-              {isZh ? '处理中' : 'Sending'}
-            </Badge>
-          );
-        default:
-          return (
-            <Badge badgeType="default" badgeSize="sm">
-              {isZh ? '等待中' : 'Pending'}
-            </Badge>
-          );
+  const handlePreventRemove = useCallback(
+    ({
+      data,
+    }: {
+      data: {
+        action: Readonly<{
+          type: string;
+          payload?: object | undefined;
+          source?: string | undefined;
+          target?: string | undefined;
+        }>;
+      };
+    }) => {
+      if (isKeylessMigrationExitBypassed()) {
+        pendingCloseWholeModalRef.current = true;
+        setIsExitConfirmed(true);
+        return;
       }
+      if (isExitDialogOpenRef.current) {
+        return;
+      }
+      isExitDialogOpenRef.current = true;
+      if (isRunning || isWaitingAuth) void handlePause();
+      Dialog.show({
+        tone: 'warning',
+        title: copy.exitConfirm.title,
+        description: copy.exitConfirm.description,
+        onConfirmText: copy.exitConfirm.continueText,
+        onCancelText: intl.formatMessage({ id: ETranslations.global_quit }),
+        cancelButtonProps: { variant: 'destructive' },
+        disableDrag: true,
+        dismissOnOverlayPress: false,
+        onCancel: async (close) => {
+          try {
+            defaultLogger.wallet.keylessMigration.flowExitedByUser({
+              stepOrPhase: 'executing',
+              planId,
+            });
+            await backgroundApiProxy.serviceKeylessMigration
+              .cancelMigration({ planId })
+              .catch(() => undefined);
+            isExitDialogOpenRef.current = false;
+            pendingRemoveActionRef.current = data.action;
+            setIsExitConfirmed(true);
+          } finally {
+            await close?.();
+          }
+        },
+        onClose: () => {
+          isExitDialogOpenRef.current = false;
+        },
+      });
     },
-    [isZh],
+    [copy.exitConfirm, intl, planId, isRunning, isWaitingAuth, handlePause],
   );
 
+  // The next screen can publish Ready while this route is animating out.
+  usePreventRemove(
+    isFocused && (isRunning || isPaused || isWaitingAuth) && !isExitConfirmed,
+    handlePreventRemove,
+  );
+  const showError = (error: unknown) =>
+    Toast.error({
+      title: copy.progress.retryFailed,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  const openReview = (step?: IReviewStep) => {
+    if (!focusedRef.current) return;
+    const preview = EAccountManagerStacksRoutes.KeylessMigrationPreview;
+    const { routes, index, key } = reactNavigation.getState();
+    const previous = routes.find(
+      (item, i): item is IPreviewRoute =>
+        i === index - 1 && item.name === preview,
+    );
+    const hasInventory =
+      previous &&
+      previous.params.planId === planId &&
+      !previous.params.nativeConfirmation;
+    if (hasInventory && !step) {
+      navigation.pop();
+      return;
+    }
+    const params: IPreviewRoute['params'] = {
+      planId,
+      sourceWalletId,
+      sourceIndexedAccountIds,
+      networkIds,
+      targetWalletId,
+      targetIndexedAccountId,
+      remainingNetworkIds,
+    };
+    const name =
+      step && 'retryAfterFeeChange' in step
+        ? EAccountManagerStacksRoutes.KeylessMigrationPreTransfer
+        : preview;
+    // Resuming an active batch can open the modal directly on Progress.
+    // Keep the full inventory underneath a native-only picker or a fee retry.
+    if (index === 0 && step) {
+      reactNavigation.dispatch({
+        ...CommonActions.reset({
+          index: 1,
+          routes: [
+            { name: preview, params },
+            { name, params: { ...params, ...step } },
+          ],
+        }),
+        target: key,
+      });
+      return;
+    }
+    navigation.replace(name, { ...params, ...step });
+  };
+
+  const handleRetryFailed = (items: IAsset[]) => {
+    if (busy || !items.length || !isFocused) return;
+    const ids = items.map((row) => row.id);
+    if (
+      items.some(
+        (row) =>
+          row.failureReason &&
+          [
+            'higher',
+            'subsidy',
+            'quote',
+            'balance',
+            'feeUnpriced',
+            'assetUnpriced',
+            'uneconomic',
+          ].includes(row.failureReason),
+      )
+    ) {
+      const dialog = Dialog.show({
+        title: labels.recheckTitle,
+        description: `${labels.count(ids.length)} · ${labels.recheckReason}`,
+        onConfirmText: labels.recheck,
+        onCancelText: labels.cancel,
+        onConfirm: async () => {
+          await dialog.close();
+          if (!focusedRef.current) return;
+          setBusy(true);
+          try {
+            await backgroundApiProxy.serviceKeylessMigration.selectMigrationItems(
+              {
+                planId,
+                selectedItemIds: ids,
+                signOnly,
+              },
+            );
+            openReview({ retryAfterFeeChange: true });
+          } catch (error) {
+            showError(error);
+          } finally {
+            setBusy(false);
+          }
+        },
+      });
+      return;
+    }
+    reviewTokenSelection(items, new Set(ids), labels, () => {
+      if (!focusedRef.current) return;
+      setBusy(true);
+      void backgroundApiProxy.serviceKeylessMigration
+        .retryFailedItems({
+          planId,
+          includeNativeGasSweep: false,
+          selectedItemIds: ids,
+          signOnly,
+          approvedRiskIds: items
+            .filter((row) => migrationFeeRisk(row))
+            .map((row) => row.id),
+          approvedFeeCaps: buildApprovedFeeCaps(items),
+        })
+        .catch(showError)
+        .finally(() => setBusy(false));
+    });
+  };
+  const handleNative = (items: IAsset[]) => {
+    if (busy || reviewingNative.current || !items.length || !isFocused) return;
+    const selectedItemIds = items.map((row) => row.id);
+    reviewingNative.current = true;
+    setPreparingNative(true);
+    setBusy(true);
+    void backgroundApiProxy.serviceKeylessMigration
+      .prepareMigrationNativeReview({
+        planId,
+        signOnly,
+        selectedItemIds,
+        risksOnly: true,
+      })
+      .then((review) => {
+        // All groups still waiting are explained in the reserved card.
+        if (
+          !focusedRef.current ||
+          !reviewingNative.current ||
+          !review.send.length
+        )
+          return;
+        showNativeApproval({
+          copy: labels,
+          review,
+          risksOnly: true,
+          onBack: () => openReview(),
+          onApprove: (checks) =>
+            openReview({ nativeConfirmation: { reviewId: review.id, checks } }),
+        });
+      })
+      .catch((error) => {
+        if (focusedRef.current && reviewingNative.current) showError(error);
+      })
+      .finally(() => {
+        reviewingNative.current = false;
+        setPreparingNative(false);
+        setBusy(false);
+      });
+  };
+
+  const activeTitle =
+    isRunning || isWaitingAuth ? labels.executing : labels.result;
   return (
     <Page scrollEnabled={false}>
       <Page.Header
-        title={isZh ? '资产转移进度' : 'Transfer Progress'}
-        headerRight={() => null}
+        title={isPaused ? labels.paused : activeTitle}
+        headerRight={() => (
+          <KeylessMigrationCloseButton
+            galleryStep="step8"
+            onRequestExit={() => {
+              if (reviewingNative.current) {
+                reviewingNative.current = false;
+                void backgroundApiProxy.serviceKeylessMigration
+                  .pauseMigration({ planId })
+                  .catch(() => undefined);
+              }
+              if (isRunning || isWaitingAuth) void handlePause();
+            }}
+            onBeforeExit={async () => {
+              if (isRunning || isPaused || isWaitingAuth || preparingNative) {
+                await backgroundApiProxy.serviceKeylessMigration
+                  .cancelMigration({ planId })
+                  .catch(() => undefined);
+              }
+              setIsExitConfirmed(true);
+            }}
+          />
+        )}
       />
-      <Page.Body>
-        <ScrollView flex={1} contentContainerStyle={{ padding: 20 }}>
-          <YStack gap="$4">
-            <YStack
-              p="$4"
-              borderRadius="$3"
-              bg="$bgSubdued"
-              borderWidth={1}
-              borderColor="$border"
-              alignItems="center"
-              gap="$2"
-              testID="keyless-migration-progress-summary"
-            >
-              {isRunning ? (
-                <Spinner size="large" />
-              ) : (
-                <Icon
-                  name={hasFailedItems ? 'ErrorOutline' : 'CheckRadioSolid'}
-                  size="$8"
-                  color={hasFailedItems ? '$iconCaution' : '$iconSuccess'}
-                />
-              )}
-              <SizableText size="$headingMd">
-                {(() => {
-                  if (isRunning) {
-                    return isZh
-                      ? `正在转移 (${progress.completedCount}/${progress.totalCount})`
-                      : `Transferring (${progress.completedCount}/${progress.totalCount})`;
-                  }
-                  if (hasFailedItems) {
-                    return isZh
-                      ? `转移完成，${progress.failedCount} 笔失败`
-                      : `Finished with ${progress.failedCount} failed`;
-                  }
-                  return isZh ? '资产转移已完成' : 'Asset Transfer Complete';
-                })()}
-              </SizableText>
-              <SizableText size="$bodySm" color="$textSubdued">
-                {isZh
-                  ? `成功 ${progress.succeededCount} · 失败 ${progress.failedCount} · 跳过 ${progress.skippedCount}`
-                  : `Succeeded ${progress.succeededCount} · Failed ${progress.failedCount} · Skipped ${progress.skippedCount}`}
-              </SizableText>
-            </YStack>
-
-            <YStack gap="$2.5">
-              {progress.items.map((item) => (
-                <YStack
-                  key={item.id}
-                  p="$3"
-                  borderRadius="$3"
-                  bg="$bgSubdued"
-                  borderWidth={1}
-                  borderColor="$border"
-                  gap="$1"
-                >
-                  <XStack alignItems="center" justifyContent="space-between">
-                    <YStack flex={1}>
-                      <SizableText size="$bodyMdMedium">
-                        {item.balanceParsed} {item.symbol}
-                      </SizableText>
-                      <SizableText size="$bodySm" color="$textSubdued">
-                        {item.networkName}
-                      </SizableText>
-                    </YStack>
-                    {statusBadge(item.status)}
-                  </XStack>
-                  {item.txid ? (
-                    <SizableText
-                      size="$bodySm"
-                      color="$textSubdued"
-                      numberOfLines={1}
-                    >
-                      Tx: {item.txid}
-                    </SizableText>
-                  ) : null}
-                  {item.errorMessage ? (
-                    <SizableText size="$bodySm" color="$textCritical">
-                      {item.errorMessage}
-                    </SizableText>
-                  ) : null}
-                </YStack>
-              ))}
-            </YStack>
-          </YStack>
-        </ScrollView>
-      </Page.Body>
-      <Page.Footer>
-        <YStack p="$4" gap="$2.5">
-          {isRunning ? (
-            <Button
-              variant="secondary"
-              size="large"
-              testID="keyless-migration-stop-btn"
-              onPress={() => {
-                void backgroundApiProxy.serviceKeylessMigration.cancelMigration(
-                  { planId },
-                );
-              }}
-            >
-              {isZh ? '停止后续队列' : 'Stop Remaining Queue'}
-            </Button>
-          ) : null}
-
-          {isFinished && hasFailedItems ? (
-            <Button
-              variant="secondary"
-              size="large"
-              testID="keyless-migration-retry-btn"
-              onPress={() => {
-                void handleRetryFailed();
-              }}
-            >
-              {isZh ? '重试失败项' : 'Retry Failed Items'}
-            </Button>
-          ) : null}
-
-          {isFinished ? (
-            <Button
-              variant="primary"
-              size="large"
-              testID="keyless-migration-switch-wallet-btn"
-              onPress={() => {
-                void handleSwitchToNewWallet();
-              }}
-            >
-              {isZh ? '切换至新钱包' : 'Switch to New Wallet'}
-            </Button>
-          ) : null}
-        </YStack>
-      </Page.Footer>
+      <KeylessMigrationStepBar currentStep={8} />
+      <TransferProgress
+        key={planId}
+        progress={progress}
+        pausing={pausing}
+        busy={busy}
+        preparingNative={preparingNative}
+        onPause={handlePause}
+        onResume={execute}
+        onRetry={handleRetryFailed}
+        onNative={handleNative}
+        onBack={() => openReview()}
+        remainingCount={remainingNetworkIds?.length ?? 0}
+        onScanRemaining={() => {
+          if (!remainingNetworkIds?.length) return;
+          navigation.replace(
+            EAccountManagerStacksRoutes.KeylessMigrationScanning,
+            {
+              sourceWalletId,
+              sourceIndexedAccountIds,
+              networkIds: remainingNetworkIds,
+              fullNetworkIds: networkIds,
+              scanRemainingOnly: true,
+              targetWalletId,
+              targetIndexedAccountId,
+            },
+          );
+        }}
+      />
     </Page>
   );
 }

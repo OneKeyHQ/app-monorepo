@@ -77,7 +77,7 @@ const { default: ServiceSetting, parseKeylessSunsetConfig } =
   require('./ServiceSetting') as typeof import('./ServiceSetting');
 
 function createService({
-  initialConfig = { phase: EKeylessSunsetPhase.Active },
+  initialConfig,
   devSettings = { enabled: false, settings: {} },
 }: {
   initialConfig?: IKeylessSunsetConfig;
@@ -212,6 +212,59 @@ describe('ServiceSetting keyless sunset config', () => {
     await service.fetchKeylessSunsetConfig();
     expect(mockSettingsPersistAtom.set).not.toHaveBeenCalled();
     expect(getConfigState().phase).toBe(EKeylessSunsetPhase.RecoveryOnly);
+  });
+
+  it.each([EKeylessSunsetPhase.RecoveryOnly, EKeylessSunsetPhase.Retired])(
+    'can force %s without a cached config or a working server',
+    async (phase) => {
+      const { service, get } = createService({
+        devSettings: {
+          enabled: true,
+          settings: { keylessSunsetPhaseOverride: phase },
+        },
+      });
+      await expect(service.getEffectiveKeylessSunsetConfig()).resolves.toEqual({
+        phase,
+      });
+      expect(get).not.toHaveBeenCalled();
+      get.mockRejectedValueOnce(new Error('Server setting unavailable'));
+      await service.fetchKeylessSunsetConfig();
+      await expect(service.getEffectiveKeylessSunsetConfig()).resolves.toEqual({
+        phase,
+      });
+      expect(mockSettingsPersistAtom.set).not.toHaveBeenCalled();
+    },
+  );
+
+  it('isolates forced phases from server dates and restores the latest server config on demand', async () => {
+    const { service, get } = createService({
+      devSettings: {
+        enabled: true,
+        settings: {
+          keylessSunsetPhaseOverride: EKeylessSunsetPhase.RecoveryOnly,
+        },
+      },
+      initialConfig: { phase: EKeylessSunsetPhase.Retired, sunsetTimestamp: 1 },
+    });
+    await expect(service.getEffectiveKeylessSunsetConfig()).resolves.toEqual({
+      phase: EKeylessSunsetPhase.RecoveryOnly,
+    });
+    get.mockResolvedValueOnce({
+      data: {
+        data: [{ key: 'KEYLESS_SUNSET_CONFIG', value: '{"phase":"active"}' }],
+      },
+    });
+    await service.fetchKeylessSunsetConfig();
+    await expect(service.getEffectiveKeylessSunsetConfig()).resolves.toEqual({
+      phase: EKeylessSunsetPhase.RecoveryOnly,
+    });
+    mockDevSettingsPersistAtom.get.mockResolvedValue({
+      enabled: true,
+      settings: { keylessSunsetPhaseOverride: 'remote' },
+    });
+    await expect(service.getEffectiveKeylessSunsetConfig()).resolves.toEqual({
+      phase: EKeylessSunsetPhase.Active,
+    });
   });
 
   it('applies devSettings override only when dev mode is enabled', async () => {

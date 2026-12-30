@@ -51,9 +51,29 @@ const KeylessMigrationTargetAccount = LazyLoadPage(
     import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationTargetAccountPage'),
 );
 
+const KeylessMigrationNetworks = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationNetworksPage'),
+);
+
+const KeylessMigrationAddressSetup = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationAddressSetupPage'),
+);
+
+const KeylessMigrationScanning = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationScanningPage'),
+);
+
 const KeylessMigrationPreview = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationPreviewPage'),
+);
+
+const KeylessMigrationPreTransfer = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationPreTransferPage'),
 );
 
 const KeylessMigrationProgress = LazyLoadPage(
@@ -117,21 +137,55 @@ export const AccountManagerStacks: IModalFlowNavigatorConfig<
   {
     name: EAccountManagerStacksRoutes.KeylessMigrationSourceAccounts,
     component: KeylessMigrationSourceAccounts,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
   },
   {
     name: EAccountManagerStacksRoutes.KeylessMigrationTargetSetup,
     component: KeylessMigrationTargetSetup,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
   },
   {
     name: EAccountManagerStacksRoutes.KeylessMigrationTargetAccount,
     component: KeylessMigrationTargetAccount,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
+  },
+  {
+    name: EAccountManagerStacksRoutes.KeylessMigrationNetworks,
+    component: KeylessMigrationNetworks,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
+  },
+  {
+    name: EAccountManagerStacksRoutes.KeylessMigrationAddressSetup,
+    component: KeylessMigrationAddressSetup,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
+  },
+  {
+    name: EAccountManagerStacksRoutes.KeylessMigrationScanning,
+    component: KeylessMigrationScanning,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
   },
   {
     name: EAccountManagerStacksRoutes.KeylessMigrationPreview,
     component: KeylessMigrationPreview,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
+  },
+  {
+    name: EAccountManagerStacksRoutes.KeylessMigrationPreTransfer,
+    component: KeylessMigrationPreTransfer,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
   },
   {
     name: EAccountManagerStacksRoutes.KeylessMigrationProgress,
     component: KeylessMigrationProgress,
+    dismissOnOverlayPress: false,
+    options: { gestureEnabled: false },
   },
 ];

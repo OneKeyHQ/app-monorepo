@@ -26,6 +26,7 @@ import {
   useActiveAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { shouldShowMnemonicBackupEntryForWallet } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
+import { getKeylessTransferAssetsLabel } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
 import { useOpenKeylessMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenKeylessMigration';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
@@ -226,11 +227,7 @@ function WalletEditButtonView({
           {showKeylessMigrationAction && wallet?.id ? (
             <ActionList.Item
               icon="ArrowTopRightOutline"
-              label={
-                intl.locale.toLowerCase().startsWith('zh')
-                  ? '转移全部资产'
-                  : 'Transfer All Assets'
-              }
+              label={getKeylessTransferAssetsLabel(intl.locale)}
               onClose={handleActionListClose}
               onPress={() => {
                 void openKeylessMigration({ sourceWalletId: wallet.id });

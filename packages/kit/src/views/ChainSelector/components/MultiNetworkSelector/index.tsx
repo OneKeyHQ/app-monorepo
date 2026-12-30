@@ -2,19 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import {
-  Checkbox,
-  Divider,
-  Empty,
-  type IPageScreenProps,
-  Notice,
-  Page,
-  SizableText,
-  Spinner,
-  Stack,
-} from '@onekeyhq/components';
-import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { type IPageScreenProps, Page } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   EChainSelectorPages,
@@ -22,8 +10,11 @@ import type {
   IMultiNetworkSelectorRouteParams,
 } from '@onekeyhq/shared/src/routes';
 
-import { useFuseSearch } from '../../hooks/useFuseSearch';
 import { useNetworkOptions } from '../../hooks/useNetworkOptions';
+
+import { MultiNetworkSelectorContent } from './MultiNetworkSelectorContent';
+
+export { MultiNetworkSelectorContent };
 
 export type IMultiNetworkSelectorProps = IMultiNetworkSelectorRouteParams;
 
@@ -47,7 +38,6 @@ export function MultiNetworkSelector({
   const [searchText, setSearchText] = useState('');
   const { networks, isLoading, hasError, retry } =
     useNetworkOptions(networkIds);
-  const fuseSearch = useFuseSearch(networks);
 
   const resolvedTitle =
     title ??
@@ -59,11 +49,6 @@ export function MultiNetworkSelector({
     intl.formatMessage({
       id: ETranslations.form_search_network_placeholder,
     });
-  const resolvedSelectAllLabel =
-    selectAllLabel ??
-    intl.formatMessage({
-      id: ETranslations.global_select_all,
-    });
   const resolvedCancelButtonText =
     cancelButtonText ??
     intl.formatMessage({
@@ -73,11 +58,6 @@ export function MultiNetworkSelector({
     confirmButtonText ??
     intl.formatMessage({
       id: ETranslations.global_confirm,
-    });
-  const resolvedEmptyText =
-    emptyText ??
-    intl.formatMessage({
-      id: ETranslations.global_no_results,
     });
 
   const networkOrderMap = useMemo(
@@ -96,41 +76,6 @@ export function MultiNetworkSelector({
     [networkOrderMap],
   );
 
-  const visibleNetworks = useMemo(() => {
-    const keyword = searchText.trim();
-
-    if (!keyword) {
-      return networks;
-    }
-
-    return fuseSearch(keyword);
-  }, [fuseSearch, networks, searchText]);
-
-  const visibleNetworkIds = useMemo(
-    () => visibleNetworks.map((network) => network.id),
-    [visibleNetworks],
-  );
-
-  const selectedVisibleNetworkCount = useMemo(
-    () =>
-      visibleNetworkIds.filter((networkId) =>
-        selectedNetworkIds.includes(networkId),
-      ).length,
-    [selectedNetworkIds, visibleNetworkIds],
-  );
-
-  const selectAllValue = useMemo(() => {
-    if (!visibleNetworkIds.length || selectedVisibleNetworkCount === 0) {
-      return false;
-    }
-
-    if (selectedVisibleNetworkCount === visibleNetworkIds.length) {
-      return true;
-    }
-
-    return 'indeterminate';
-  }, [selectedVisibleNetworkCount, visibleNetworkIds.length]);
-
   const handleToggle = useCallback(
     (networkId: string) => {
       setSelectedNetworkIds((prev) => {
@@ -144,25 +89,28 @@ export function MultiNetworkSelector({
     [sortSelectedNetworkIds],
   );
 
-  const handleToggleAll = useCallback(() => {
-    setSelectedNetworkIds((prev) => {
-      if (!visibleNetworkIds.length) {
-        return prev;
-      }
+  const handleToggleAllVisible = useCallback(
+    (visibleNetworkIds: string[]) => {
+      setSelectedNetworkIds((prev) => {
+        if (!visibleNetworkIds.length) {
+          return prev;
+        }
 
-      const isAllVisibleSelected = visibleNetworkIds.every((networkId) =>
-        prev.includes(networkId),
-      );
-
-      if (isAllVisibleSelected) {
-        return prev.filter(
-          (networkId) => !visibleNetworkIds.includes(networkId),
+        const isAllVisibleSelected = visibleNetworkIds.every((networkId) =>
+          prev.includes(networkId),
         );
-      }
 
-      return sortSelectedNetworkIds([...prev, ...visibleNetworkIds]);
-    });
-  }, [sortSelectedNetworkIds, visibleNetworkIds]);
+        if (isAllVisibleSelected) {
+          return prev.filter(
+            (networkId) => !visibleNetworkIds.includes(networkId),
+          );
+        }
+
+        return sortSelectedNetworkIds([...prev, ...visibleNetworkIds]);
+      });
+    },
+    [sortSelectedNetworkIds],
+  );
 
   const handleClose = useCallback((close: () => void) => {
     close();
@@ -206,99 +154,20 @@ export function MultiNetworkSelector({
         }}
       />
       <Page.Body bg="$bgApp">
-        <Stack flex={1} px="$5">
-          {isLoading ? (
-            <Stack flex={1} alignItems="center" justifyContent="center">
-              <Spinner size="large" />
-            </Stack>
-          ) : null}
-          {!isLoading && hasError ? (
-            <Empty
-              pt="$24"
-              icon="ErrorOutline"
-              title={intl.formatMessage({
-                id: ETranslations.global_an_error_occurred,
-              })}
-              description={intl.formatMessage({
-                id: ETranslations.global_an_error_occurred_desc,
-              })}
-              buttonProps={{
-                onPress: handleRetry,
-                children: intl.formatMessage({
-                  id: ETranslations.global_retry,
-                }),
-              }}
-            />
-          ) : null}
-          {!isLoading && !hasError ? (
-            <Stack gap="$4">
-              {topAlert ? <Notice type="info" title={topAlert.title} /> : null}
-              {visibleNetworks.length ? (
-                <Stack>
-                  <ListItem
-                    py="$2"
-                    px="$3"
-                    mx="$-3"
-                    title={resolvedSelectAllLabel}
-                    testID="multi-network-selector-select-all-item"
-                    onPress={handleToggleAll}
-                  >
-                    <Checkbox
-                      testID="multi-network-selector-select-all"
-                      value={selectAllValue}
-                      onChange={handleToggleAll}
-                      shouldStopPropagation
-                    />
-                  </ListItem>
-
-                  <Divider my="$5" />
-                  {visibleNetworks.map((network) => {
-                    const isSelected = selectedNetworkIds.includes(network.id);
-                    const subtitle = networkSubtitleMap?.[network.id];
-
-                    return (
-                      <ListItem
-                        key={network.id}
-                        py="$2"
-                        px="$3"
-                        mx="$-3"
-                        renderAvatar={
-                          <NetworkAvatarBase
-                            logoURI={network.logoURI}
-                            size="$8"
-                            networkName={network.name}
-                            isCustomNetwork={network.isCustomNetwork}
-                            isAllNetworks={network.isAllNetworks}
-                            allNetworksIconProps={{
-                              color: '$iconActive',
-                            }}
-                          />
-                        }
-                        title={network.name}
-                        subtitle={subtitle}
-                        testID={`multi-network-selector-item-${network.id}`}
-                        onPress={() => handleToggle(network.id)}
-                      >
-                        <Checkbox
-                          testID={`multi-network-selector-checkbox-${network.id}`}
-                          value={isSelected}
-                          onChange={() => handleToggle(network.id)}
-                          shouldStopPropagation
-                        />
-                      </ListItem>
-                    );
-                  })}
-                </Stack>
-              ) : (
-                <Stack py="$8" alignItems="center" justifyContent="center">
-                  <SizableText color="$textSubdued">
-                    {resolvedEmptyText}
-                  </SizableText>
-                </Stack>
-              )}
-            </Stack>
-          ) : null}
-        </Stack>
+        <MultiNetworkSelectorContent
+          networks={networks}
+          selectedNetworkIds={selectedNetworkIds}
+          searchText={searchText}
+          onToggleNetwork={handleToggle}
+          onToggleAllVisible={handleToggleAllVisible}
+          selectAllLabel={selectAllLabel}
+          networkSubtitleMap={networkSubtitleMap}
+          topAlert={topAlert}
+          isLoading={isLoading}
+          hasError={hasError}
+          onRetry={handleRetry}
+          emptyText={emptyText}
+        />
       </Page.Body>
       <Page.Footer>
         <Page.FooterActions

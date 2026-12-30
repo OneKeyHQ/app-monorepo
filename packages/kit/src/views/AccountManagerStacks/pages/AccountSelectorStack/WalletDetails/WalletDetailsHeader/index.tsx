@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -6,6 +6,8 @@ import { useIntl } from 'react-intl';
 import type { IYStackProps } from '@onekeyhq/components';
 import {
   Badge,
+  Dialog,
+  Icon,
   IconButton,
   SizableText,
   Stack,
@@ -33,12 +35,13 @@ import {
   WalletNotBackedUpBadge,
   WalletRenameButton,
 } from '@onekeyhq/kit/src/views/AccountManagerStacks/components/WalletRename';
+import { getKeylessSunsetCopy } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
+import { useOpenKeylessMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenKeylessMigration';
 import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { AccountManagerTestIDs } from '../testIDs';
 
@@ -96,6 +99,7 @@ export function WalletDetailsHeader({
 
   const isKeylessSunset = useKeylessWalletIsSunset();
   const keylessSunsetConfig = useKeylessSunsetConfig();
+  const { openKeylessMigration } = useOpenKeylessMigration();
   const isKeylessWallet = useMemo(
     () =>
       Boolean(
@@ -105,21 +109,38 @@ export function WalletDetailsHeader({
       ),
     [wallet],
   );
-  const keylessSunsetLabel = useMemo(() => {
+  const keylessSunsetCopy = useMemo(() => {
     if (!isKeylessSunset || !isKeylessWallet) {
       return undefined;
     }
-    const isZh = (intl.locale || '').toLowerCase().startsWith('zh');
-    if (keylessSunsetConfig?.phase === EKeylessSunsetPhase.Retired) {
-      return isZh ? '已下线' : 'Retired';
-    }
-    return isZh ? '即将下线' : 'Sunsetting';
+    return getKeylessSunsetCopy({
+      locale: intl.locale,
+      phase: keylessSunsetConfig?.phase,
+      sunsetTimestamp: keylessSunsetConfig?.sunsetTimestamp,
+    });
   }, [
     intl.locale,
     isKeylessSunset,
     isKeylessWallet,
     keylessSunsetConfig?.phase,
+    keylessSunsetConfig?.sunsetTimestamp,
   ]);
+
+  const handleOpenKeylessSunsetDialog = useCallback(() => {
+    if (!keylessSunsetCopy || !wallet?.id) {
+      return;
+    }
+    const sourceWalletId = wallet.id;
+    Dialog.confirm({
+      icon: 'ErrorOutline',
+      title: keylessSunsetCopy.title,
+      description: keylessSunsetCopy.description,
+      onConfirmText: keylessSunsetCopy.transferButtonText,
+      onConfirm: () => {
+        void openKeylessMigration({ sourceWalletId });
+      },
+    });
+  }, [keylessSunsetCopy, openKeylessMigration, wallet?.id]);
 
   const firmwareType = useMemo(() => {
     return wallet?.firmwareTypeAtCreated;
@@ -188,15 +209,35 @@ export function WalletDetailsHeader({
                 credentialId={wallet.id}
                 compact
                 fallback={
-                  keylessSunsetLabel ? (
+                  keylessSunsetCopy ? (
                     <Badge
                       testID="wallet-keyless-sunset-badge"
+                      render={
+                        <button
+                          type="button"
+                          aria-label={keylessSunsetCopy.badgeLabel}
+                        />
+                      }
+                      accessible
+                      accessibilityLabel={keylessSunsetCopy.badgeLabel}
+                      accessibilityRole="button"
                       badgeSize="sm"
                       badgeType="warning"
+                      borderWidth={0}
                       alignSelf="flex-start"
                       ml="$1.5"
+                      gap="$1"
+                      cursor="pointer"
+                      focusable
+                      pressStyle={{ opacity: 0.8 }}
+                      onPress={handleOpenKeylessSunsetDialog}
                     >
-                      <Badge.Text>{keylessSunsetLabel}</Badge.Text>
+                      <Badge.Text>{keylessSunsetCopy.badgeLabel}</Badge.Text>
+                      <Icon
+                        name="ChevronRightSmallOutline"
+                        size="$3.5"
+                        color="$iconCaution"
+                      />
                     </Badge>
                   ) : (
                     <WalletNotBackedUpBadge

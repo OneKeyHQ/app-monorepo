@@ -53,6 +53,7 @@ import { WalletAddressModalRouter } from '../../views/WalletAddress/router';
 import { WalletConnectPayModalRouter } from '../../views/WalletConnectPay/router';
 import { ModalWebViewStack } from '../../views/WebView/router';
 
+import { keylessMigrationGalleryRouter } from './keylessMigrationGalleryRouter';
 import { ModalMainStack } from './Main';
 
 const onboardingRouterConfig = {
@@ -307,6 +308,7 @@ export const fullScreenPushRouterConfig: IModalRootNavigatorConfig<EFullScreenPu
       name: EFullScreenPushRoutes.ActionCenter,
       children: ActionCenterRouter,
     },
+    ...keylessMigrationGalleryRouter,
   ];
 
 export const onboardingRouterV2Config: IModalRootNavigatorConfig<EOnboardingV2Routes>[] =

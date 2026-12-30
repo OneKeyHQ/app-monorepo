@@ -2,6 +2,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EAppUpdateRoutes,
   EDAppConnectionModal,
+  EGalleryRoutes,
   EModalFirmwareUpdateRoutes,
   EModalReferFriendsRoutes,
   EModalRewardCenterRoutes,
@@ -210,6 +211,14 @@ export const fullScreenPushRouterPathConfig: IRoutePathConfig[] = [
     name: EFullScreenPushRoutes.ActionCenter,
     children: [route({ name: EActionCenterPages.ActionCenter })],
   }),
+  ...(process.env.NODE_ENV !== 'production' && platformEnv.isDev
+    ? [
+        route({
+          name: EFullScreenPushRoutes.KeylessMigrationGallery,
+          children: [route({ name: EGalleryRoutes.ComponentKeylessMigration })],
+        }),
+      ]
+    : []),
 ];
 
 export const onboardingRouterV2PathConfig: IRoutePathConfig[] = [

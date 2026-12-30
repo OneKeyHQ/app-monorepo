@@ -33,6 +33,7 @@ import { ListItem } from '../../../components/ListItem';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useUserWalletProfile } from '../../../hooks/useUserWalletProfile';
+import { getLegacyKeylessRestoreCopy } from '../../KeylessMigration/keylessSunsetCopy';
 import useLiteCard from '../../LiteCard/hooks/useLiteCard';
 import {
   OnboardingHeading,
@@ -83,28 +84,6 @@ function getLocalBackupRestoreCopy(locale?: string) {
       'A local wallet backup was found on this device. Confirming will import the local backup data and restart the app. You will still need your original wallet password to unlock it.',
     confirm: 'Restore',
     error: 'Failed to restore from local backup',
-  };
-}
-
-function getLegacyKeylessRestoreCopy(locale?: string) {
-  const isChinese = (locale || '').toLowerCase().startsWith('zh');
-  if (isChinese) {
-    return {
-      button: '恢复旧版 Keyless 钱包',
-      title: '恢复旧版 Keyless 钱包',
-      description:
-        'Keyless 钱包功能即将下线，仅支持恢复已创建的旧版 Keyless 钱包以便转移资产。请选择之前使用的登录方式：',
-      google: '使用 Google 账号恢复',
-      apple: '使用 Apple 账号恢复',
-    };
-  }
-  return {
-    button: 'Restore Legacy Keyless Wallet',
-    title: 'Restore Legacy Keyless Wallet',
-    description:
-      'Keyless wallet is being sunset. You can only restore an existing Keyless wallet to migrate your assets. Choose your original sign-in provider:',
-    google: 'Restore with Google',
-    apple: 'Restore with Apple',
   };
 }
 
@@ -496,7 +475,9 @@ function CreateOrImportWallet() {
     isLoading,
     disabled,
   }: IImportOption) => {
-    const isPrimary = HIGHEST_PRIORITY_KEYS.has(key);
+    const isPrimary =
+      HIGHEST_PRIORITY_KEYS.has(key) ||
+      (highestPriorityOptions.length === 0 && MEDIUM_PRIORITY_KEYS.has(key));
     return (
       <OnboardingIconButton
         key={key}

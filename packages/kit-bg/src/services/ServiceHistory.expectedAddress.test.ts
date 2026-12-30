@@ -33,6 +33,30 @@ function setup(address: string) {
 
 beforeEach(() => jest.resetAllMocks());
 
+it('keeps polling errors and local logging controls out of the console and the history request', async () => {
+  const { service, fetchDetail } = setup('AddressA');
+  fetchDetail.mockRejectedValueOnce(
+    new OneKeyLocalError('Account request failed'),
+  );
+  const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    await expect(
+      service.fetchTxDetails({
+        accountId: 'account',
+        networkId: 'sol--101',
+        txid: 'tx',
+        expectedAccountAddress: 'AddressA',
+        suppressErrorLog: true,
+      }),
+    ).resolves.toBeNull();
+    expect(fetchDetail).toHaveBeenCalledTimes(1);
+    expect(fetchDetail.mock.calls[0][0]).not.toHaveProperty('suppressErrorLog');
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
 it('does not query a different address despite the original address being restored later', async () => {
   const { service, getAddress, fetchDetail } = setup('0xbbb');
   const request = service.fetchTxDetails({

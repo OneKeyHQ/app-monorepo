@@ -1,23 +1,33 @@
 import { useIntl } from 'react-intl';
 
-import { Icon, Stack } from '@onekeyhq/components';
-import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import type {
   IDBDevice,
   IDBWallet,
 } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
+import { AddListItem } from '../../../components/AddListItem';
 import { AccountManagerTestIDs } from '../../../testIDs';
 
-import { useAddAccount } from './hooks/useAddAccount';
+import {
+  type IInlineAccountCreation,
+  useAddAccount,
+} from './hooks/useAddAccount';
 
 export function AccountSelectorAddAccountButton({
   num,
   isOthersUniversal,
   focusedWalletInfo,
+  inline,
+  isAdding,
+  subtitle,
 }: {
+  inline?: IInlineAccountCreation;
+  isAdding?: boolean;
+  subtitle?: string;
   num: number;
   isOthersUniversal: boolean;
   focusedWalletInfo:
@@ -32,28 +42,42 @@ export function AccountSelectorAddAccountButton({
     num,
     isOthersUniversal,
     focusedWalletInfo,
+    inline,
   });
 
   return (
-    <ListItem
+    <AddListItem
       testID={AccountManagerTestIDs.accountAddAccount}
+      subtitle={subtitle}
+      isLoading={isAdding}
       onPress={handleAddAccount}
+      title={intl.formatMessage({
+        id: platformEnv.isWebDappMode
+          ? ETranslations.onboarding_connect_external_wallet
+          : ETranslations.global_add_account,
+      })}
+    />
+  );
+}
+
+export function InlineAddAccountButton({
+  isAdding,
+  subtitle,
+  ...inline
+}: IInlineAccountCreation & { isAdding: boolean; subtitle?: string }) {
+  return (
+    <AccountSelectorProviderMirror
+      enabledNum={[0]}
+      config={{ sceneName: EAccountSelectorSceneName.home, sceneUrl: '' }}
     >
-      <Stack bg="$bgStrong" borderRadius="$2" p="$1" borderCurve="continuous">
-        <Icon name="PlusSmallOutline" />
-      </Stack>
-      {/* Add account */}
-      <ListItem.Text
-        userSelect="none"
-        primary={intl.formatMessage({
-          id: platformEnv.isWebDappMode
-            ? ETranslations.onboarding_connect_external_wallet
-            : ETranslations.global_add_account,
-        })}
-        primaryTextProps={{
-          color: '$textSubdued',
-        }}
+      <AccountSelectorAddAccountButton
+        num={0}
+        isOthersUniversal={false}
+        focusedWalletInfo={undefined}
+        subtitle={subtitle}
+        isAdding={isAdding}
+        inline={inline}
       />
-    </ListItem>
+    </AccountSelectorProviderMirror>
   );
 }

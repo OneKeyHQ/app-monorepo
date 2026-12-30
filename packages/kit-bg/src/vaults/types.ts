@@ -908,6 +908,7 @@ export interface IUpdateUnsignedTxParams {
   tronResourceRentalInfo?: ITronResourceRentalInfo;
 }
 export interface IBroadcastTransactionParams {
+  migrationRunId?: string;
   accountId: string;
   networkId: string;
   accountAddress: string;

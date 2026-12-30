@@ -134,6 +134,8 @@ import type { ITransferPayload } from '../vaults/types';
 // eslint-disable-next-line import-js/order, import/first
 import { vaultFactory } from '../vaults/factory';
 // eslint-disable-next-line import-js/order, import/first
+import { withMigrationGuard } from './ServiceKeylessMigration/migrationSendGuard';
+// eslint-disable-next-line import-js/order, import/first
 import ServiceSend from './ServiceSend';
 
 const accountId = 'hd-1--0';
@@ -396,6 +398,189 @@ function createDeferred<T>() {
   });
   return { promise, reject, resolve };
 }
+
+describe('migration dispatch boundaries', () => {
+  test.each([
+    'broadcast',
+    'notBroadcast',
+    'unknown',
+    'missing',
+    'wrongAccount',
+    'offline',
+  ])(
+    'reconciles a migration payload without exposing its bytes (%s)',
+    async (status) => {
+      const { service, vault, backgroundApi } = makeService();
+      const uuid = 'migration';
+      const record = {
+        uuid,
+        networkId,
+        accountId: status === 'wrongAccount' ? 'other' : accountId,
+        signedTx: { ...signedTx, txid: 'original' },
+        isBroadcast: false,
+        isSettled: false,
+        attemptedAt: 1,
+      };
+      const broadcastRecords = {
+        getRecord: jest
+          .fn()
+          .mockResolvedValue(status === 'missing' ? undefined : record),
+        updateRecord: jest.fn(),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      if (status === 'offline')
+        vault.checkSignedTxBroadcastStatus.mockRejectedValue(
+          new Error('offline'),
+        );
+      else vault.checkSignedTxBroadcastStatus.mockResolvedValue(status);
+      const result = await service.reconcileMigrationBroadcast({
+        uuid,
+        networkId,
+        accountId,
+      });
+      if (status === 'broadcast')
+        expect(result).toEqual({ status, txid: 'original' });
+      else
+        expect(result).toEqual({
+          status: status === 'notBroadcast' ? 'notBroadcast' : 'unknown',
+        });
+      expect(broadcastRecords.deleteRecord).toHaveBeenCalledTimes(
+        status === 'notBroadcast' ? 1 : 0,
+      );
+      expect(vault.signTransaction).not.toHaveBeenCalled();
+      expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+    },
+  );
+  test.each([false, true])(
+    'flags only an unresolved migration submission for manual reconciliation (refused %s)',
+    async (refused) => {
+      const { service, vault, backgroundApi } = makeService();
+      const onUncertain = jest.fn();
+      const broadcastRecords = {
+        getRecord: jest.fn(),
+        upsertRecord: jest.fn(),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      vault.isSignedTxRejectedByBroadcast.mockResolvedValue(refused);
+      vault.broadcastTransaction.mockRejectedValue(
+        new Error('network unavailable'),
+      );
+      await expect(
+        withMigrationGuard(
+          {
+            isStopped: () => false,
+            beforeBroadcast: async () => {},
+            onUncertain,
+          },
+          async (migrationRunId) =>
+            service.signAndSendTransaction({
+              accountId,
+              networkId,
+              unsignedTx: { ...unsignedTx, uuid: 'migration' },
+              migrationRunId,
+              signOnly: false,
+            }),
+        ),
+      ).rejects.toThrow();
+      expect(onUncertain).toHaveBeenCalledTimes(refused ? 0 : 1);
+    },
+  );
+  test.each(['storing an accepted receipt', 'checking a rejection'])(
+    'protects the original attempt after a failure while %s',
+    async (stage) => {
+      const { service, vault, backgroundApi } = makeService();
+      const onUncertain = jest.fn();
+      const records = {
+        getRecord: jest.fn(),
+        upsertRecord: jest.fn(),
+        updateRecord: jest.fn().mockRejectedValue(new Error('write failed')),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords: records });
+      if (stage === 'checking a rejection') {
+        vault.broadcastTransaction.mockRejectedValue(
+          new Error('lost response'),
+        );
+        vault.isSignedTxRejectedByBroadcast.mockRejectedValue(
+          new Error('RPC unavailable'),
+        );
+      }
+      await expect(
+        withMigrationGuard(
+          {
+            isStopped: () => false,
+            beforeBroadcast: async () => {},
+            onUncertain,
+          },
+          async (migrationRunId) =>
+            service.signAndSendTransaction({
+              accountId,
+              networkId,
+              unsignedTx: { ...unsignedTx, uuid: 'migration' },
+              signOnly: false,
+              migrationRunId,
+            }),
+        ),
+      ).rejects.toThrow();
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+      expect(onUncertain).toHaveBeenCalledTimes(1);
+      expect(records.deleteRecord).not.toHaveBeenCalled();
+    },
+  );
+  test.each([
+    'beforeSign',
+    'afterSign',
+    'beforeBroadcast',
+    'beforeRetry',
+  ] as const)('does not dispatch after a stop at %s', async (stage) => {
+    const { service, vault, backgroundApi } = makeService();
+    let stopped = false;
+    if (stage === 'beforeSign')
+      backgroundApi.serviceBinanceDeposit.assertSigningPayload.mockImplementationOnce(
+        async () => {
+          stopped = true;
+        },
+      );
+    if (stage === 'afterSign')
+      vault.signTransaction.mockImplementationOnce(async () => {
+        stopped = true;
+        return signedTx;
+      });
+    if (stage === 'beforeRetry') {
+      vault.checkShouldRetryBroadcastTx.mockResolvedValueOnce(true);
+      vault.broadcastTransaction.mockImplementationOnce(async () => {
+        stopped = true;
+        throw new OneKeyLocalError('busy');
+      });
+    }
+    await expect(
+      withMigrationGuard(
+        {
+          isStopped: () => stopped,
+          beforeBroadcast: async () => {
+            if (stage === 'beforeBroadcast') stopped = true;
+          },
+        },
+        async (migrationRunId) =>
+          service.signAndSendTransaction({
+            accountId,
+            networkId,
+            unsignedTx,
+            signOnly: false,
+            migrationRunId,
+          }),
+      ),
+    ).rejects.toThrow('Migration authorization');
+    expect(vault.signTransaction).toHaveBeenCalledTimes(
+      stage === 'beforeSign' ? 0 : 1,
+    );
+    expect(vault.broadcastTransaction).toHaveBeenCalledTimes(
+      stage === 'beforeRetry' ? 1 : 0,
+    );
+  });
+});
 
 describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
   afterEach(() => {
@@ -1125,6 +1310,41 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     expect(vault.signTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ unsignedTx: refreshedUnsignedTx }),
     );
+  });
+
+  test('signs a migration request without reaching the broadcast boundary', async () => {
+    const { service, vault, backgroundApi } = makeService();
+    await service.signAndSendTransaction({
+      accountId,
+      networkId,
+      unsignedTx,
+      signOnly: true,
+    });
+    expect(
+      backgroundApi.serviceBinanceDeposit.assertSigningPayload,
+    ).toHaveBeenCalledTimes(1);
+    expect(vault.signTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ unsignedTx, signOnly: true }),
+    );
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('does not treat developer sign-only as a successful transfer when a broadcast is required', async () => {
+    const { service, vault, backgroundApi } = makeService();
+    backgroundApi.serviceDevSetting.getDevSetting.mockResolvedValueOnce({
+      enabled: true,
+      settings: { alwaysSignOnlySendTx: true },
+    });
+    await expect(
+      service.signAndSendTransaction({
+        accountId,
+        networkId,
+        unsignedTx,
+        signOnly: false,
+        requireBroadcast: true,
+      }),
+    ).rejects.toThrow('not broadcast');
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
   });
 
   test('leaves a sign-only tx untouched before signing', async () => {

@@ -60,6 +60,62 @@ const bullets: ReadonlyArray<{
   },
 ];
 
+function getSeedPhraseSidebarCopy(locale?: string): {
+  tagline: string;
+  bullets: ReadonlyArray<{
+    icon: IKeyOfIcons;
+    title: string;
+    description: string;
+  }>;
+} {
+  const isZh = (locale || '').toLowerCase().startsWith('zh');
+  if (isZh) {
+    return {
+      tagline: '创建由助记词保护的自托管钱包',
+      bullets: [
+        {
+          icon: 'LightningOutline',
+          title: '完全自托管',
+          description: '由你独自掌握助记词，完全掌控钱包与链上资产',
+        },
+        {
+          icon: 'CubeOutline',
+          title: '本地加密保护',
+          description: '助记词仅在本地设备加密存储，不会上传至服务器',
+        },
+        {
+          icon: 'RenewOutline',
+          title: '随时通用恢复',
+          description: '可在 OneKey 或任意兼容钱包中通过助记词随时恢复',
+        },
+      ],
+    };
+  }
+  return {
+    tagline: 'Create a self-custody wallet secured by a recovery phrase',
+    bullets: [
+      {
+        icon: 'LightningOutline',
+        title: 'Full self-custody',
+        description:
+          'You hold the recovery phrase and have full control over your assets',
+      },
+      {
+        icon: 'CubeOutline',
+        title: 'Local security',
+        description:
+          'Your recovery phrase is encrypted locally and never leaves your device',
+      },
+      {
+        icon: 'RenewOutline',
+        title: 'Universal recovery',
+        description:
+          'Restore access anytime in OneKey or any compatible wallet',
+      },
+    ],
+  };
+}
+
 function CreateNewWallet() {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -126,6 +182,25 @@ function CreateNewWallet() {
     enableKeylessWalletLoading || loadingProvider !== null;
 
   const { md } = useMedia();
+  const seedPhraseSidebarCopy = getSeedPhraseSidebarCopy(intl.locale);
+  const sidebarTagline = isKeylessWalletEnabled
+    ? intl.formatMessage({
+        id: ETranslations.onboarding_keyless_tagline,
+      })
+    : seedPhraseSidebarCopy.tagline;
+  const sidebarBullets = isKeylessWalletEnabled
+    ? bullets.map((item) => ({
+        key: item.titleId,
+        icon: item.icon,
+        title: intl.formatMessage({ id: item.titleId }),
+        description: intl.formatMessage({ id: item.descriptionId }),
+      }))
+    : seedPhraseSidebarCopy.bullets.map((item) => ({
+        key: item.title,
+        icon: item.icon,
+        title: item.title,
+        description: item.description,
+      }));
 
   const actions = (
     <YStack
@@ -175,6 +250,7 @@ function CreateNewWallet() {
           {!md && isKeylessWalletEnabled ? <OnboardingOrDivider /> : null}
           <OnboardingIconButton
             testID={OnboardingTestIDs.createNewWalletSeedPhraseBtn}
+            variant={isKeylessWalletEnabled ? 'secondary' : 'primary'}
             icon="SecretPhraseOutline"
             onPress={handleCreateSeedPhraseWallet}
           >
@@ -211,38 +287,30 @@ function CreateNewWallet() {
           mt: -40,
         }}
       >
-        {isKeylessWalletEnabled ? (
-          <OnboardingSidebar $md={{ pt: '$5', pb: '$5' }}>
-            {md ? null : <OnboardingIconBadge icon="WalletCryptoSolid" />}
-            <YStack gap="$6">
-              <SizableText size="$headingMd">
-                {intl.formatMessage({
-                  id: ETranslations.onboarding_keyless_tagline,
-                })}
-              </SizableText>
-              {bullets.map((item) => (
-                <XStack key={item.titleId} gap="$5" alignItems="flex-start">
-                  {md ? (
-                    <Icon
-                      name={item.icon}
-                      color="$iconSubdued"
-                      size="$6"
-                      flexShrink={0}
-                    />
-                  ) : null}
-                  <YStack flex={1} gap="$1">
-                    <SizableText size="$bodyLgMedium">
-                      {intl.formatMessage({ id: item.titleId })}
-                    </SizableText>
-                    <SizableText size="$bodyLg" color="$textSubdued">
-                      {intl.formatMessage({ id: item.descriptionId })}
-                    </SizableText>
-                  </YStack>
-                </XStack>
-              ))}
-            </YStack>
-          </OnboardingSidebar>
-        ) : null}
+        <OnboardingSidebar $md={{ pt: '$5', pb: '$5' }}>
+          {md ? null : <OnboardingIconBadge icon="WalletCryptoSolid" />}
+          <YStack gap="$6">
+            <SizableText size="$headingMd">{sidebarTagline}</SizableText>
+            {sidebarBullets.map((item) => (
+              <XStack key={item.key} gap="$5" alignItems="flex-start">
+                {md ? (
+                  <Icon
+                    name={item.icon}
+                    color="$iconSubdued"
+                    size="$6"
+                    flexShrink={0}
+                  />
+                ) : null}
+                <YStack flex={1} gap="$1">
+                  <SizableText size="$bodyLgMedium">{item.title}</SizableText>
+                  <SizableText size="$bodyLg" color="$textSubdued">
+                    {item.description}
+                  </SizableText>
+                </YStack>
+              </XStack>
+            ))}
+          </YStack>
+        </OnboardingSidebar>
         {md ? null : actions}
       </YStack>
     </OnboardingPage>

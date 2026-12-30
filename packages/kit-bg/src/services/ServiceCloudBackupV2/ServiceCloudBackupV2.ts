@@ -271,7 +271,8 @@ class ServiceCloudBackupV2 extends ServiceBase {
       return true;
     }
     if (platformEnv.isDesktop && platformEnv.isDesktopMac) {
-      return true;
+      // OneKeyBackupProvider.desktop uses EmptyBackupProvider in development.
+      return !platformEnv.isDev;
     }
     return false;
   }

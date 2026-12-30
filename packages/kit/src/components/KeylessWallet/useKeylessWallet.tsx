@@ -15,7 +15,6 @@ import {
   useDevSettingsPersistAtom,
   useKeylessLastCancelVerifyPinTimeAtom,
   useKeylessPinConfirmStatusAtom,
-  useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { devSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
@@ -35,7 +34,6 @@ import {
 } from '@onekeyhq/shared/src/keylessWallet/keylessWalletTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import {
   EOnboardingPagesV2,
@@ -46,10 +44,7 @@ import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
 import { shouldClearKeylessOAuthSessionAfterError } from '@onekeyhq/shared/src/utils/keylessOAuthSessionUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import {
-  EKeylessSunsetPhase,
-  type IKeylessSunsetConfig,
-} from '@onekeyhq/shared/types/setting';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
@@ -80,54 +75,19 @@ import {
   getPromotedSameEmailAccountStatusAfterAutoRetryRateLimit,
   isKeylessSameEmailAutoRetryRateLimitError,
 } from './sameEmailAccountStatusUtils';
+import {
+  useKeylessSunsetConfig,
+  useKeylessWalletCreationIsEnabled,
+} from './useKeylessSunset';
 
 import type { IKeylessSameEmailAccountStatus } from './sameEmailAccountStatusUtils';
 
-export function useKeylessSunsetConfig(): IKeylessSunsetConfig {
-  const [settings] = useSettingsPersistAtom();
-  const [devSettings] = useDevSettingsPersistAtom();
-  const persisted: IKeylessSunsetConfig = settings?.keylessSunsetConfig ?? {
-    phase: EKeylessSunsetPhase.Active,
-  };
-  const override = devSettings?.enabled
-    ? devSettings?.settings?.keylessSunsetPhaseOverride
-    : undefined;
-  if (
-    override === EKeylessSunsetPhase.Active ||
-    override === EKeylessSunsetPhase.RecoveryOnly ||
-    override === EKeylessSunsetPhase.Retired
-  ) {
-    return {
-      ...persisted,
-      phase: override,
-    };
-  }
-  return persisted;
-}
-
-export function useKeylessWalletIsSunset(): boolean {
-  const { phase } = useKeylessSunsetConfig();
-  return (
-    phase === EKeylessSunsetPhase.RecoveryOnly ||
-    phase === EKeylessSunsetPhase.Retired
-  );
-}
-
-export function useKeylessWalletCreationIsEnabled(): boolean {
-  const { phase } = useKeylessSunsetConfig();
-  return (
-    !platformEnv.isNativeIOSMacCatalyst && phase === EKeylessSunsetPhase.Active
-  );
-}
-
-export function useKeylessWalletRecoveryIsEnabled(): boolean {
-  const { phase } = useKeylessSunsetConfig();
-  return (
-    !platformEnv.isNativeIOSMacCatalyst &&
-    (phase === EKeylessSunsetPhase.Active ||
-      phase === EKeylessSunsetPhase.RecoveryOnly)
-  );
-}
+export {
+  useKeylessSunsetConfig,
+  useKeylessWalletCreationIsEnabled,
+  useKeylessWalletIsSunset,
+  useKeylessWalletRecoveryIsEnabled,
+} from './useKeylessSunset';
 
 export function useKeylessWalletFeatureIsEnabled(): boolean {
   return useKeylessWalletCreationIsEnabled();

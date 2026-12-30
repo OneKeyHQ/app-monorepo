@@ -11,10 +11,12 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { useBackUpWallet } from '../../hooks/useBackUpWallet';
+import { useIsMounted } from '../../hooks/useIsMounted';
 
 type IWalletBackupOptions = {
   wallet: IDBWallet | undefined;
-  onSelected?: () => void;
+  onSelected?: (method: 'cloud' | 'phrase' | 'lite' | 'keyTag') => void;
+  returnToSource?: boolean;
   onClose?: () => void;
   hideLiteCard?: boolean;
   hideKeyTag?: boolean;
@@ -26,6 +28,7 @@ type IWalletBackupOptions = {
 export function useWalletBackupActionList({
   wallet,
   onSelected,
+  returnToSource,
   onClose,
   hideLiteCard,
   hideKeyTag,
@@ -37,6 +40,7 @@ export function useWalletBackupActionList({
 > {
   const intl = useIntl();
   const liteBackupInFlight = useRef(false);
+  const mounted = useIsMounted();
 
   const {
     handleBackUpByPhrase,
@@ -45,7 +49,11 @@ export function useWalletBackupActionList({
     handleBackUpByCloud,
     supportCloudBackup,
     cloudBackupFeatureInfo,
-  } = useBackUpWallet({ walletId: wallet?.id ?? '' });
+  } = useBackUpWallet({
+    walletId: wallet?.id ?? '',
+    returnToSource,
+    sourceWallet: returnToSource ? wallet : undefined,
+  });
 
   return {
     title: intl.formatMessage({ id: ETranslations.global_backup }),
@@ -60,7 +68,7 @@ export function useWalletBackupActionList({
             icon: cloudBackupFeatureInfo?.icon as IKeyOfIcons,
             onPress: async () => {
               void handleBackUpByCloud();
-              onSelected?.();
+              onSelected?.('cloud');
             },
             onClose,
           }
@@ -72,7 +80,7 @@ export function useWalletBackupActionList({
         icon: 'SignatureOutline' as IKeyOfIcons,
         onPress: () => {
           void handleBackUpByPhrase();
-          onSelected?.();
+          onSelected?.('phrase');
         },
         onClose,
       },
@@ -89,7 +97,8 @@ export function useWalletBackupActionList({
             // Keep the operation owner mounted after the child menu closes.
             const complete = () => {
               liteBackupInFlight.current = false;
-              onSelected?.();
+              if (returnToSource && !mounted.current) return;
+              onSelected?.('lite');
               onClose?.();
             };
             void handleBackUpByLiteCard().then(complete, complete);
@@ -102,7 +111,7 @@ export function useWalletBackupActionList({
         icon: 'OnekeyKeytagOutline' as IKeyOfIcons,
         onPress: () => {
           void handleBackUpByKeyTag();
-          onSelected?.();
+          onSelected?.('keyTag');
         },
         onClose,
       },
