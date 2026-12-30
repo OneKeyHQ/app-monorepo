@@ -326,6 +326,72 @@ it('keeps a named card with its Retry for a market that failed, after the pickab
   expect(onRetryFailed).toHaveBeenCalledTimes(1);
 });
 
+// OK-70493
+describe("one of Morpho's markets", () => {
+  const morpho = {
+    ...failedMarket,
+    networkId: 'evm--8453',
+    provider: 'morpho-market',
+    name: 'cbBTC / USDC · 86%',
+  } as IBorrowMarketItem;
+
+  it('says which market it is under the protocol, loaded or not', () => {
+    render(
+      <LoanRouteList
+        items={[
+          {
+            route: {
+              ...route,
+              marketLabel: 'Morpho',
+              marketPair: 'cbBTC / USDC 86%',
+            } as ILoanRoute,
+            // Compared with other tokens, the pair and its limit still show
+            pairLabel: 'cbBTC / USDC',
+            metrics: {} as ILoanRouteMetrics,
+          },
+        ]}
+        isLoading={false}
+        isSettled
+        currency="usd"
+        emptyText=""
+        onSelect={jest.fn()}
+        failedMarkets={[morpho]}
+        onRetryFailed={jest.fn(async () => undefined)}
+      />,
+    );
+    expect(screen.getAllByText('Morpho')).toHaveLength(2);
+    expect(screen.getAllByText('cbBTC / USDC 86%')).toHaveLength(2);
+    expect(screen.queryByText('cbBTC / USDC')).toBeNull();
+  });
+});
+
+it('holds a place for each market still on its way, after the ones that are in', () => {
+  const view = (comingCount: number, isLoaded: boolean) => (
+    <LoanRouteList
+      items={isLoaded ? [{ route, metrics: {} as ILoanRouteMetrics }] : []}
+      isLoading={!isLoaded}
+      comingCount={comingCount}
+      isSettled
+      currency="usd"
+      emptyText="No market"
+      onSelect={jest.fn()}
+    />
+  );
+  const { container, rerender } = render(view(1, false));
+  const countCards = () =>
+    container.querySelectorAll('[data-bg="$bgSubdued"]').length;
+  expect(countCards()).toBe(1);
+  rerender(view(2, true));
+  expect(countCards()).toBe(3);
+  expect(
+    screen
+      .getByTestId('earn-loan-routes')
+      .querySelectorAll('[data-bg="$bgSubdued"]'),
+  ).toHaveLength(1);
+  rerender(view(0, true));
+  expect(countCards()).toBe(1);
+});
+
 it('shows the failed cards in place of "no market" when no market loaded the pair', () => {
   render(
     <LoanRouteList

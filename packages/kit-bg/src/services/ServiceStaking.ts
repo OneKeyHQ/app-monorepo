@@ -5699,6 +5699,22 @@ class ServiceStaking extends ServiceBase {
   }
 
   @backgroundMethod()
+  borrowBuildMorphoAuthorizationTransaction(params: {
+    networkId: string;
+    provider: string;
+    marketAddress: string;
+    reserveAddress: string;
+    accountId: string;
+    expectedAccountAddress?: string;
+    action: 'borrow' | 'withdraw';
+    amount: string;
+  }) {
+    return loadBorrowActionServiceUtils().then((utils) =>
+      utils.borrowBuildMorphoAuthorizationTransaction(this, params),
+    );
+  }
+
+  @backgroundMethod()
   borrowBuildRepayTransaction(params: {
     networkId: string;
     provider: string;

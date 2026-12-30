@@ -110,6 +110,7 @@ function ClaimGroup({
   pendingClaimIds,
   showItemClaim,
 }: IClaimGroupProps) {
+  if (!group.items.length) return null;
   return (
     <YStack>
       {group.title ? (
@@ -187,11 +188,18 @@ type IUnclaimableGroupProps = {
 };
 
 function UnclaimableGroup({ group }: IUnclaimableGroupProps) {
+  const intl = useIntl();
+  if (!group.items.length) return null;
+  const heading =
+    group.title ??
+    (group.items.some((item) => !item.button?.data?.link)
+      ? { text: intl.formatMessage({ id: ETranslations.global_pending }) }
+      : undefined);
   return (
     <YStack>
-      {group.title ? (
+      {heading ? (
         <EarnText
-          text={group.title}
+          text={heading}
           size="$bodyMd"
           color="$textSubdued"
           mb="$2"

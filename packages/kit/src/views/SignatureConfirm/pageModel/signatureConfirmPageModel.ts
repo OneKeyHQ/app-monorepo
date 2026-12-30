@@ -122,6 +122,8 @@ export type ISignatureConfirmPageRow =
   | { kind: 'network'; networkId: string }
   | { kind: 'fee' }
   | { kind: 'rent'; amount: string; symbol: string }
+  // The coin the wallet's own token send attaches to pay the token's contracts, which return what they don't use.
+  | { kind: 'refundableFee'; amount: string; symbol: string }
   | { kind: 'from' }
   | {
       kind: 'address';
@@ -642,11 +644,75 @@ export function buildTxValueLine({
   };
 }
 
+function isRefundableFee(
+  component: IDisplayComponent,
+): component is IDisplayComponentInternalAssets {
+  return (
+    component.type === EParseTxComponentType.InternalAssets &&
+    Boolean(component.isRefundableFee) &&
+    component.transferDirection === ETransferDirection.Out
+  );
+}
+
+// The wallet's own token send can attach some of the network's coin to pay the token's contracts, which return what they
+// don't use (a TON Jetton send attaches it to the sender's own Jetton wallet). The app reads it as a second amount sent
+// to a second address, which would lay a send to one address out as a send to several. It is a row under the network
+// fee instead, and the address paid nothing else is left out unless the server flags it. A site's request keeps both as
+// they are read: there the site picks the amount.
+function takeRefundableFees(
+  input: ISignatureConfirmPageInput,
+  components: IDisplayComponent[],
+): { components: IDisplayComponent[]; fees: ISignatureConfirmPageRow[] } {
+  const fees =
+    input.kind === 'transaction' &&
+    !input.origin &&
+    input.isLocalParsed &&
+    input.parseType === 'send'
+      ? components.filter(isRefundableFee)
+      : [];
+  const rest = components.filter(
+    (component) =>
+      !isRefundableFee(component) &&
+      !(
+        component.type === EParseTxComponentType.Address &&
+        component.role === EParseTxComponentRole.RefundableFee &&
+        !isFlaggedAddress({ tags: toTags(component) })
+      ),
+  );
+  // It is the fee of what the send moves: with nothing else leaving, it stays the amount sent.
+  const hasOtherOutflow = rest.some(
+    (component) =>
+      component.type === EParseTxComponentType.InternalAssets &&
+      component.transferDirection === ETransferDirection.Out,
+  );
+  if (!fees.length || !hasOtherOutflow) {
+    return { components, fees: [] };
+  }
+  const totals = new Map<string, BigNumber>();
+  for (const fee of fees) {
+    totals.set(
+      fee.symbol,
+      (totals.get(fee.symbol) ?? new BigNumber(0)).plus(fee.amountParsed),
+    );
+  }
+  return {
+    components: rest,
+    fees: Array.from(totals, ([symbol, amount]) => ({
+      kind: 'refundableFee' as const,
+      amount: amount.toFixed(),
+      symbol,
+    })),
+  };
+}
+
 export function buildSignatureConfirmPageModel(
   input: ISignatureConfirmPageInput,
 ): ISignatureConfirmPageModel {
   const { kind, display, parseType } = input;
-  const components = display?.components ?? [];
+  const { components, fees: refundableFees } = takeRefundableFees(
+    input,
+    display?.components ?? [],
+  );
   const isTransaction = kind === 'transaction';
   const isDescribedSignature =
     !isTransaction &&
@@ -1140,6 +1206,7 @@ export function buildSignatureConfirmPageModel(
     ...orderTimes,
     ...(isTransaction ? [{ kind: 'fee' as const }] : []),
     ...rents,
+    ...refundableFees,
     { kind: 'from' },
     ...counterparts,
     ...approvalTimes,

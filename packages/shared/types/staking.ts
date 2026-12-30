@@ -1025,13 +1025,14 @@ export interface IEarnRewardClaimGroup {
 }
 
 export interface IEarnBorrowUnclaimableReward {
-  title: IEarnText;
+  title?: IEarnText;
   items: {
     id: string;
+    fiatValue?: string;
     title: IEarnText;
-    description: IEarnText;
+    description?: IEarnText;
     token: IBorrowToken;
-    button: IEarnLinkActionIcon;
+    button?: IEarnLinkActionIcon;
   }[];
 }
 
@@ -2026,6 +2027,7 @@ export enum EBorrowActionsEnum {
 export enum EBorrowProviderEnum {
   Kamino = 'kamino',
   Aave = 'aave',
+  MorphoMarket = 'morpho-market',
 }
 
 export type IStakeProtocolListItem = {
@@ -2962,10 +2964,26 @@ export interface IBorrowEstimateFee {
   sponsor?: IEarnSponsorInfo;
 }
 
+/**
+ * What Morpho still needs allowed before an action: its router to spend the
+ * token, or to act for the account in every market on the network
+ */
+export type IBorrowCheckApproval =
+  | { type: 'approve'; spender: string; token: string; amount: string }
+  | { type: 'authorize'; spender: string };
+
 export interface IBorrowCheckAmount {
   result: boolean;
   alerts: ICheckAmountAlert[];
   riskOfLiquidationAlert?: boolean;
+  /** Morpho only */
+  quote?: {
+    approvals?: IBorrowCheckApproval[];
+    /** With repayAll: the most the repayment may take, in the loan token */
+    maxRepayAssets?: string;
+    /** With repayAll: how long that holds, a time in seconds */
+    deadline?: number;
+  };
 }
 
 export interface IBorrowAlertButton {
@@ -2981,7 +2999,35 @@ export interface IBorrowAlert {
   buttons?: IBorrowAlertButton[];
 }
 
+export interface IBorrowReservePairToken {
+  reserveAddress: string;
+  symbol: string;
+  logoURI: string;
+}
+
+/** One market of a protocol whose markets are a pair each (Morpho) */
+export interface IBorrowReservePair {
+  marketAddress: string;
+  /** "cbBTC / USDC · 86%" */
+  marketName: string;
+  collateral: IBorrowReservePairToken;
+  loan: IBorrowReservePairToken;
+  /** Whether Earn takes deposits of the loan token here */
+  canSupply: boolean;
+  /** Whether it lends against the collateral */
+  canBorrow: boolean;
+  borrowApy: string;
+  liquidationLtv: string;
+  /** With an account that owes in the market */
+  healthFactorDetail?: IBorrowHealthFactor['healthFactor'];
+}
+
 export interface IBorrowReserveItem {
+  /**
+   * Set on an entry that stands for a protocol's every market on a network:
+   * the markets it lists. The account's rows then name theirs
+   */
+  pairs?: IBorrowReservePair[];
   alerts?: IBorrowAlert[];
   overview: {
     netWorth: IEarnText;
@@ -3038,6 +3084,8 @@ export interface IBorrowReserveItem {
       title: IEarnText;
     };
     assets: {
+      /** The pair's market, on an entry that lists `pairs` */
+      marketAddress?: string;
       reserveAddress: string;
       token: IBorrowToken;
       apyDetail: IBorrowApy;
@@ -3067,6 +3115,8 @@ export interface IBorrowReserveItem {
     };
     borrowPowerUsed?: string;
     assets: {
+      /** The pair's market, on an entry that lists `pairs` */
+      marketAddress?: string;
       reserveAddress: string;
       token: IBorrowToken;
       apyDetail: IBorrowApy;
@@ -3172,6 +3222,8 @@ export interface IBorrowReserveDetailRisk {
 }
 
 export interface IBorrowReserveDetail {
+  /** Morpho only: the market the reserve is in */
+  market?: Pick<IBorrowReservePair, 'canSupply'>;
   reserveSize: string;
   utilizationRatio: string;
   liquidity: string;

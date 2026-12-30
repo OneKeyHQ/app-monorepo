@@ -6,9 +6,12 @@ import type {
 
 import {
   buildLoanPairs,
+  foldLeadPairRows,
   loanPairMatchesSearch,
   pickWalletLoanPairs,
 } from './earnDesktopLoans.utils';
+
+import type { IEarnDesktopLoanPair } from './earnDesktopHome.utils';
 
 const market = (provider: string, networkId: string, name: string) =>
   ({
@@ -215,6 +218,89 @@ describe('loan pair rows', () => {
     // cbBTC has its own row; WBTC's doesn't answer for it
     expect(loanPairMatchesSearch(wbtcEth, 'cbbtc')).toBe(false);
   });
+});
+
+describe('foldLeadPairRows (OK-70493)', () => {
+  const row = (
+    provider: string,
+    networkId: string,
+    name: string,
+    [collateral, borrow] = ['cbBTC', 'USDC'],
+  ) =>
+    ({
+      key: name,
+      market: market(provider, networkId, name),
+      collateral: { symbol: collateral },
+      borrow: { symbol: borrow },
+    }) as unknown as IEarnDesktopLoanPair;
+  const morphoBase = row('morpho-market', 'evm--8453', 'cbBTC / USDC · 86%');
+  const morphoEthereum = row('morpho-market', 'evm--1', 'cbBTC / USDC · 77%');
+  const core = row('aave', 'evm--1', 'Aave Core Instance');
+  const otherPairs = [
+    row('aave', 'evm--1', 'Aave Core USDT', ['cbBTC', 'USDT']),
+    row('aave', 'evm--1', 'Aave Core WBTC', ['WBTC', 'USDC']),
+  ];
+  const keysOf = ({ rows, folded }: ReturnType<typeof foldLeadPairRows>) => ({
+    rows: rows.map((item) => item.key),
+    folded: folded.map((item) => item.key),
+  });
+
+  it("takes out the pair's other markets, Morpho's elsewhere included, and nothing else", () => {
+    expect(
+      keysOf(
+        foldLeadPairRows({
+          rows: [core, ...otherPairs, morphoEthereum, morphoBase],
+          query: {},
+          isComplete: true,
+        }),
+      ),
+    ).toEqual({
+      rows: ['Aave Core USDT', 'Aave Core WBTC', 'cbBTC / USDC · 86%'],
+      folded: ['Aave Core Instance', 'cbBTC / USDC · 77%'],
+    });
+  });
+
+  it('leaves the rows as they are once the lead is known not to be there', () => {
+    const rows = [core, ...otherPairs, morphoEthereum];
+    const result = foldLeadPairRows({ rows, query: {}, isComplete: true });
+    expect(result.rows).toBe(rows);
+    expect(result.folded).toEqual([]);
+  });
+
+  it.each([
+    ['any network', {}, true],
+    ['Base among the networks', { networkIds: ['evm--1', 'evm--8453'] }, true],
+    ['another network', { networkIds: ['evm--1'] }, false],
+    [
+      'a wallet with cbBTC on Base',
+      {
+        supplyTokenIds: [
+          'evm--8453:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf',
+        ],
+      },
+      true,
+    ],
+    [
+      'a wallet with cbBTC on Ethereum alone',
+      {
+        supplyTokenIds: ['evm--1:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf'],
+      },
+      false,
+    ],
+    ['a search for the token', { keyword: 'cbBTC' }, true],
+    ["a search for the other market's name", { keyword: 'aave' }, false],
+  ])(
+    'tells from the question whether the lead is still to come: %s',
+    (_, query, isHeld) => {
+      expect(
+        keysOf(foldLeadPairRows({ rows: [core], query, isComplete: false })),
+      ).toEqual(
+        isHeld
+          ? { rows: [], folded: ['Aave Core Instance'] }
+          : { rows: ['Aave Core Instance'], folded: [] },
+      );
+    },
+  );
 });
 
 describe('loan pairs a market lists itself (B15)', () => {

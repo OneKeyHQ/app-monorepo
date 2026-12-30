@@ -87,6 +87,7 @@ import {
   getEarnSwapSpender,
   getEarnUnsupportedOrderKind,
   isEarnBridge,
+  isOmittedEarnQuoteMinToAmount,
   isUsableEarnSwapQuote,
   matchesEarnQuoteDiagnostic,
   matchesEarnQuoteRequest,
@@ -1077,15 +1078,32 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('noRoute');
   }
   // Confirmation prefers the build's slippage over the requested value.
-  const buildRes = usdAiRoute
-    ? {
-        ...response,
-        result: {
-          ...response.result,
-          slippage: getUSDaiSwapSlippage(quote, response.result.slippage),
-        },
-      }
-    : response;
+  let buildRes = response;
+  if (usdAiRoute) {
+    buildRes = {
+      ...response,
+      result: {
+        ...response.result,
+        slippage: getUSDaiSwapSlippage(quote, response.result.slippage),
+      },
+    };
+  } else if (
+    slippageOverride === undefined &&
+    isOmittedEarnQuoteMinToAmount(response.result.minToAmount) &&
+    !isOmittedEarnQuoteMinToAmount(quote.minToAmount) &&
+    typeof quote.minToAmount === 'string' &&
+    new BigNumber(quote.minToAmount).lte(response.result.toAmount ?? '')
+  ) {
+    // Preserve the quoted guarantee when build-tx omits minToAmount, matching
+    // Swap's mergeMarketBuildResultWithQuote behavior.
+    buildRes = {
+      ...response,
+      result: {
+        ...response.result,
+        minToAmount: quote.minToAmount,
+      },
+    };
+  }
   const approvalQuote =
     buildRes.result.allowanceResult || buildRes.result.approvedInfo
       ? buildRes.result
