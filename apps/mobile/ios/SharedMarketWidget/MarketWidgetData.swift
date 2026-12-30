@@ -697,7 +697,7 @@ struct MarketWidgetStore {
           throw MarketWidgetError.invalidProfile
         }
         let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot)
-          + draftAssets
+          + MarketWidgetAsset.defaults + draftAssets
           + storedLockScreenAssets(filename: "lock-screen-catalog-v1.json").filter { $0.kind == .stock }
           + (previous?.assets ?? []) + (previous?.asset.map { [$0] } ?? [])
         canonicalAssets = try requested.map { requested in
@@ -751,7 +751,8 @@ struct MarketWidgetStore {
       .flatMap { $0.assets ?? $0.asset.map { [$0] } ?? [] }
     let bound = instance.flatMap(instanceSettings(for:))
     let pinned = bound?.assets ?? bound?.asset.map { [$0] } ?? []
-    let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot) + saved + pinned + previous + searchCandidates
+    let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot) + MarketWidgetAsset.defaults
+      + saved + pinned + previous + searchCandidates
       + storedLockScreenAssets(filename: "lock-screen-catalog-v1.json")
     let proposed = try input.assets.map { asset in
       guard let canonical = candidates.first(where: { $0.id == asset.id }) else { throw MarketWidgetError.invalidProfile }
@@ -794,11 +795,12 @@ struct MarketWidgetStore {
       }
       let selected = storedLockScreenAssets(filename: "lock-screen-assets-v1.json")
       let candidates = storedLockScreenAssets(filename: "lock-screen-catalog-v1.json")
-      let desktop = settings.flatMap { settings -> [MarketWidgetAsset] in
-        if let assets = settings.assets { return assets }
-        guard settings.source == .hot else { return [] }
-        return settings.kind == .single ? settings.asset.map { [$0] } ?? [] : Array(hot.prefix(3))
+      // The coins each widget shows; the editor prefills and permits exactly these.
+      let shown = settings.map { settings in
+        resolvedDesktopAssets(kind: settings.kind, settings: settings,
+          availableAssets: { $0 == .hot ? hot : configuration.assets }).assets
       }
+      let desktop = shown.flatMap { $0 }
       let permitted = Set((configuration.assets + catalog + savedHotSelections()
         + rawProfiles.filter { $0.source == .hot }.compactMap(\.asset) + desktop + selected).map(\.id))
       func index(_ assets: [MarketWidgetAsset]) -> [String: MarketWidgetAsset] {
@@ -824,10 +826,11 @@ struct MarketWidgetStore {
         if let asset = profile.asset { enriched.asset = enrich(asset) }
         return enriched
       }
-      let enrichedSettings = settings.map { saved -> MarketWidgetProfile in
+      let enrichedSettings = zip(settings, shown).map { saved, shown -> MarketWidgetProfile in
         var settings = saved
         if let asset = settings.asset { settings.asset = enrich(asset) }
-        settings.assets = settings.assets?.map(enrich)
+        // Prefill a list with the coins its widget is showing, pinned or not.
+        settings.assets = settings.kind == .list ? shown.map(enrich) : settings.assets?.map(enrich)
         return settings
       }
       state = MarketWidgetEditorState(profiles: profiles, settings: enrichedSettings,
@@ -977,6 +980,8 @@ struct MarketWidgetStore {
                                     availableAssets: (MarketWidgetSource) -> [MarketWidgetAsset]) -> (assets: [MarketWidgetAsset], unavailable: Bool) {
     let source = settings?.source ?? .hot
     if let pinned = settings?.assets { return (pinned, false) }
+    // A list nobody has edited shows the fixed mainstream coins; the hot ranking only feeds the picker.
+    if kind == .list, source == .hot { return (MarketWidgetAsset.defaults, false) }
     let selected = settings?.asset
     let available = availableAssets(source)
     let resolved: [MarketWidgetAsset]
@@ -1021,10 +1026,10 @@ struct MarketWidgetStore {
 
   func quoteSnapshot(for asset: MarketWidgetAsset, fallback: MarketWidgetQuote?,
                      mode: MarketWidgetChartMode, at now: Date) -> MarketWidgetQuoteSnapshot {
-    if asset.kind == .stock { return .init(mode: mode, detail: fallback, appQuote: nil) }
     guard permitsRequests(for: asset) else { return .init(mode: mode, detail: nil, appQuote: nil) }
     let cached = quote(for: asset, now: now, allowLegacy: true)
     let detail = fallback?.merging(cached, at: now) ?? cached
+    if asset.kind == .stock { return .init(mode: mode, detail: detail, appQuote: nil) }
     var appQuote = storedQuote(for: asset, mode: mode)
     if mode == .pro, let proFallbackAt = detail?.proFallbackAt,
        let observedAt = appQuote?.fetchedAt, proFallbackAt >= observedAt {
@@ -1373,5 +1378,6 @@ private struct MarketWidgetLockScreenAssets: Codable {
 
 enum MarketWidgetError: Error {
   case invalidConfiguration, storageUnavailable, invalidQuote, invalidResponse
+  case transientHTTPStatus(Int)
   case invalidProfile, profileNotFound, profileLimitReached, privacyMasked
 }

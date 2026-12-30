@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  type ReactNode,
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react';
 
 import { isString } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -62,6 +71,8 @@ import { usePerpLatestTrade } from '../../hooks/usePerpLatestTrade';
 import { usePerpMarketForeground } from '../../hooks/usePerpMarketForeground';
 import { useShowPortfolio } from '../../hooks/useShowPortfolio';
 import { useSpotMetaMaps } from '../../hooks/useSpotMetaMaps';
+import { useIsPerpTabInFront } from '../../PerpTabLayout/perpTabLayoutState';
+import { getFundingRateTextColor } from '../../utils/styleUtils';
 import { PerpTokenSelector } from '../TokenSelector/PerpTokenSelector';
 import { FavoriteButton } from '../TokenSelector/PerpTokenSelectorRow';
 
@@ -730,8 +741,31 @@ function TickerBarSpotContract() {
   );
 }
 
-function TickerBarFundingRateCountdown() {
-  const countdown = useFundingCountdown();
+const FundingCountdownContext = createContext('00:00');
+
+// Share one tick across the trigger and tooltip without re-rendering the rate table.
+function FundingCountdownProvider({
+  children,
+  isLoading,
+}: {
+  children: ReactNode;
+  isLoading: boolean;
+}) {
+  const isTabInFront = useIsPerpTabInFront();
+  const countdown = useFundingCountdown(undefined, {
+    enabled: isTabInFront && !isLoading,
+  });
+  return (
+    <FundingCountdownContext.Provider value={countdown}>
+      {children}
+    </FundingCountdownContext.Provider>
+  );
+}
+
+function TickerBarFundingRateCountdown({ inTooltip }: { inTooltip?: boolean }) {
+  const countdown = useContext(FundingCountdownContext);
+  if (inTooltip) return `(${countdown})`;
+
   return (
     <DebugRenderTracker
       name="TickerBarFundingRateCountdown"
@@ -754,7 +788,6 @@ const TickerBarFundingRateView = memo(
     weeklyFundingRate,
     monthlyFundingRate,
     annualizedFundingRate,
-    countdown,
     isLoading,
   }: {
     fundingRate: number;
@@ -764,10 +797,10 @@ const TickerBarFundingRateView = memo(
     weeklyFundingRate: string;
     monthlyFundingRate: string;
     annualizedFundingRate: string;
-    countdown: string;
     isLoading: boolean;
   }) => {
     const intl = useIntl();
+    const fundingColor = getFundingRateTextColor(fundingRate);
     const { showPortfolio: showFundingAnalysis } = useShowPortfolio({
       initialChartType: 'funding',
     });
@@ -800,7 +833,7 @@ const TickerBarFundingRateView = memo(
                   <XStack alignItems="baseline" gap="$2">
                     <DashText
                       {...TICKER_BAR_STAT_VALUE_TEXT_PROPS}
-                      color={fundingRate >= 0 ? '$green11' : '$red11'}
+                      color={fundingColor}
                       dashThickness={0.5}
                       dashSpacing={0}
                       cursor="help"
@@ -840,13 +873,10 @@ const TickerBarFundingRateView = memo(
                               })}
                             </SizableText>
                             <SizableText size="$bodySm" color="$textSubdued">
-                              ({countdown})
+                              <TickerBarFundingRateCountdown inTooltip />
                             </SizableText>
                           </XStack>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {hourlyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -859,10 +889,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_daily,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {dailyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -875,10 +902,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_weekly,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {weeklyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -891,10 +915,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_monthly,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {monthlyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -907,10 +928,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_annually,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {annualizedFundingRate}%
                           </SizableText>
                         </XStack>
@@ -1021,21 +1039,21 @@ function TickerBarFundingRate() {
   const weeklyFundingRate = (fundingRate * 100 * 24 * 7).toFixed(4);
   const monthlyFundingRate = (fundingRate * 100 * 24 * 30).toFixed(4);
   const annualizedFundingRate = (fundingRate * 100 * 24 * 365).toFixed(4);
-  const countdown = useFundingCountdown();
   const isLoading = useTickerBarIsLoading();
 
   return (
-    <TickerBarFundingRateView
-      fundingRate={fundingRate}
-      fundingRatePercent={fundingRatePercent}
-      hourlyFundingRate={hourlyFundingRate}
-      dailyFundingRate={dailyFundingRate}
-      weeklyFundingRate={weeklyFundingRate}
-      monthlyFundingRate={monthlyFundingRate}
-      annualizedFundingRate={annualizedFundingRate}
-      countdown={countdown}
-      isLoading={isLoading}
-    />
+    <FundingCountdownProvider isLoading={isLoading}>
+      <TickerBarFundingRateView
+        fundingRate={fundingRate}
+        fundingRatePercent={fundingRatePercent}
+        hourlyFundingRate={hourlyFundingRate}
+        dailyFundingRate={dailyFundingRate}
+        weeklyFundingRate={weeklyFundingRate}
+        monthlyFundingRate={monthlyFundingRate}
+        annualizedFundingRate={annualizedFundingRate}
+        isLoading={isLoading}
+      />
+    </FundingCountdownProvider>
   );
 }
 

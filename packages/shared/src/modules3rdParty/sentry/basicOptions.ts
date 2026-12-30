@@ -2,8 +2,11 @@ import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import wordLists from 'bip39/src/wordlists/english.json';
 
 import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/consts/primeRouteConsts';
+import { PROTOCOLS_SUPPORTED_TO_OPEN } from '@onekeyhq/shared/src/consts/urlProtocolConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { checkPrivateKey } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';
 import {
@@ -16,21 +19,6 @@ import type { BrowserOptions, Stacktrace } from '@sentry/browser';
 export { navigationIntegration } from './navigationIntegration';
 
 // cspell:ignore Sanitizable
-
-// Check for common private key formats
-const PRIVATE_KEY_PATTERNS = [
-  /^0x[a-fA-F0-9]{64}$/, // Ethereum private key (hex with 0x prefix)
-  /^[a-fA-F0-9]{64}$/, // Raw 32-byte hex private key
-  /^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}$/, // Bitcoin WIF format
-  /^[a-fA-F0-9]{128}$/, // 64-byte extended key hex
-];
-
-const checkPrivateKey = (text: string): boolean => {
-  if (typeof text !== 'string' || text.length < 50) {
-    return false;
-  }
-  return PRIVATE_KEY_PATTERNS.some((pattern) => pattern.test(text));
-};
 
 const lazyLoadWordSet = memoizee(() => new Set(wordLists));
 
@@ -145,6 +133,7 @@ export interface ISentrySanitizableEvent {
     }[];
   };
   breadcrumbs?: {
+    type?: string;
     category?: string;
     level?: string;
     message?: string;
@@ -201,6 +190,104 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
       from: redactSensitiveNavigationUrl(breadcrumb.data.from),
       to: redactSensitiveNavigationUrl(breadcrumb.data.to),
     },
+  };
+};
+
+// Request breadcrumbs keep the request URL, and other breadcrumbs can keep the
+// address of a web page, such as a page opened in the desktop Discovery
+// browser. Its query can hold what the user typed into a search field (a
+// pasted recovery phrase or private key), a wallet address and xpub or a
+// transaction ID, its path can hold an address or an ID, and finer rules for
+// single parameters kept missing another encoding or scheme. As in the request
+// log, such a URL keeps only its scheme, host and port, and on the OneKey API
+// the first three parts of its path. The app's own pages (app:///, file:,
+// extension pages, relative routes and route names) stay as they are. A query
+// or fragment kept in a field of its own beside the URL, as Node's fetch in the
+// desktop main process records them, is dropped from every breadcrumb.
+const REQUEST_BREADCRUMB_CATEGORIES = new Set(['xhr', 'fetch', 'electron.net']);
+const BREADCRUMB_URL_FIELDS = ['url', 'from', 'to'] as const;
+const BREADCRUMB_URL_PART_FIELDS = new Set(['http.query', 'http.fragment']);
+// The schemes of a page a Discovery tab or webview can be at (blob: and about:
+// among them), so a scheme added to PROTOCOLS_SUPPORTED_TO_OPEN is covered too.
+const WEB_PAGE_URL_PROTOCOLS = new Set<string>([
+  'http:',
+  'https:',
+  ...PROTOCOLS_SUPPORTED_TO_OPEN,
+]);
+
+const isWebPageUrl = (value: string) => {
+  const protocol = uriUtils.safeParseURL(value)?.protocol;
+  return protocol !== undefined && WEB_PAGE_URL_PROTOCOLS.has(protocol);
+};
+
+export const sanitizeBreadcrumbUrls = <
+  T extends {
+    type?: string;
+    category?: string;
+    data?: Record<string, unknown>;
+  },
+>(
+  breadcrumb: T,
+): T => {
+  const { data } = breadcrumb;
+  if (!data) {
+    return breadcrumb;
+  }
+  const isRequest =
+    breadcrumb.type === 'http' ||
+    REQUEST_BREADCRUMB_CATEGORIES.has(breadcrumb.category ?? '');
+  let sanitizedData: Record<string, unknown> | undefined;
+  for (const field of BREADCRUMB_URL_FIELDS) {
+    const value = data[field];
+    if (
+      typeof value === 'string' &&
+      ((isRequest && field === 'url') || isWebPageUrl(value))
+    ) {
+      const sanitizedValue = uriUtils.sanitizeUrlForRequestLog(value);
+      if (sanitizedValue !== value) {
+        sanitizedData = { ...(sanitizedData ?? data), [field]: sanitizedValue };
+      }
+    }
+  }
+  if (Object.keys(data).some((key) => BREADCRUMB_URL_PART_FIELDS.has(key))) {
+    sanitizedData = Object.fromEntries(
+      Object.entries(sanitizedData ?? data).filter(
+        ([key]) => !BREADCRUMB_URL_PART_FIELDS.has(key),
+      ),
+    );
+  }
+  return sanitizedData ? { ...breadcrumb, data: sanitizedData } : breadcrumb;
+};
+
+// A token selector's lookup by contract address sends 32-byte hex as the
+// contract address of this request, and such text may be a private key.
+export const TOKEN_DETAIL_REQUEST_PATH = '/swap/v1/token/detail';
+const HEX_64_CONTRACT_ADDRESS_PARAM =
+  /((?:^|[?&])contractAddress=)(?:0x)?[0-9a-f]{64}(?=[&#]|$)/giu;
+
+export const sanitizeSensitiveHttpBreadcrumb = <
+  T extends { category?: string; data?: Record<string, unknown> },
+>(
+  breadcrumb: T,
+): T => {
+  const { data } = breadcrumb;
+  if (
+    typeof data?.url !== 'string' ||
+    !data.url.includes(TOKEN_DETAIL_REQUEST_PATH)
+  ) {
+    return breadcrumb;
+  }
+  // The query is part of the URL, or a field of its own beside it.
+  return {
+    ...breadcrumb,
+    data: Object.fromEntries(
+      Object.entries(data).map(([key, value]) => [
+        key,
+        typeof value === 'string'
+          ? value.replace(HEX_64_CONTRACT_ADDRESS_PARAM, '$1****')
+          : value,
+      ]),
+    ),
   };
 };
 
@@ -522,11 +609,18 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   if (shouldSkipSentry) {
     return null;
   }
-  // Filter out duplicate error messages
   if (Array.isArray(event.breadcrumbs)) {
-    event.breadcrumbs = event.breadcrumbs.filter(
-      (e) => e.category !== 'sentry.event' && e.level !== 'error',
-    );
+    event.breadcrumbs = event.breadcrumbs
+      // Filter out duplicate error messages and Lightning invoice decode URLs
+      .filter(
+        (e) =>
+          e.category !== 'sentry.event' &&
+          e.level !== 'error' &&
+          !/\/invoices\/decode\//i.test(
+            `${String(e.data?.url ?? '')} ${e.message ?? ''}`,
+          ),
+      )
+      .map(sanitizeBreadcrumbUrls);
   }
   return event;
 };
@@ -542,6 +636,7 @@ export const buildBasicOptions = ({
   const lastMasIpcReport = new Map<string, number>();
   return {
     enabled: true,
+    sendDefaultPii: false,
     maxBreadcrumbs: 100,
     // Performance tracing/profiling disabled: in the long-lived renderer the
     // browser/idle-span tracing leaks unboundedly (heap snapshots show ~300K
@@ -579,6 +674,8 @@ export const buildBasicOptions = ({
       lastMasIpcReport.set(key, now);
       return sanitized;
     },
+    beforeBreadcrumb: (breadcrumb) =>
+      sanitizeSensitiveHttpBreadcrumb(breadcrumb),
   } satisfies BrowserOptions;
 };
 

@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 
 import {
   HeaderScrollGestureWrapper,
@@ -9,6 +8,7 @@ import {
   SizableText,
   XStack,
   YStack,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
 import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
@@ -18,6 +18,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { useActiveTradeDisplay } from '../hooks/useActiveTradeDisplay';
 import { usePerpsNativeChartMetadata } from '../hooks/usePerpsNativeChartMetadata';
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
 import { PerpTestIDs } from '../testIDs';
 
 const MOBILE_CHART_MAX_HEIGHT = 250;
@@ -50,6 +51,7 @@ function PerpMobileChartContent({
   showCloseControl?: boolean;
 }) {
   const metadata = usePerpsNativeChartMetadata();
+  const isTabInFront = useContext(PerpTabInFrontContext);
   const [mountedCoin, setMountedCoin] = useState<string | undefined>();
 
   useEffect(() => {
@@ -129,6 +131,7 @@ function PerpMobileChartContent({
             <TradingViewNative
               {...metadata}
               key={chartCoin}
+              active={isTabInFront}
               testID={PerpTestIDs.MobileChart}
               source={chartSource}
               storageNamespace="perps"
@@ -151,7 +154,7 @@ function PerpMobileChartContent({
 }
 
 function useMobileChartHeight(bottomOffset = 0) {
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight } = useTabSceneWindow();
   return Math.max(
     MOBILE_CHART_MIN_HEIGHT,
     Math.min(
@@ -162,7 +165,7 @@ function useMobileChartHeight(bottomOffset = 0) {
 }
 
 function useMobileBottomChartLayout(bottomOffset = 0) {
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight } = useTabSceneWindow();
   const overlayHeight = Math.max(
     MOBILE_CHART_MIN_HEIGHT + MOBILE_CHART_FOOTER_SPACING,
     Math.min(

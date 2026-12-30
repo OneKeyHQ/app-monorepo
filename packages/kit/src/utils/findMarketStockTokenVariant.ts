@@ -16,7 +16,11 @@ export async function findMarketStockTokenVariant({
   let resolvedStockId = stockId?.trim();
   let stock: IMarketStockPublicItem | undefined;
   if (!resolvedStockId) {
-    const result = await market.searchMarketStocks({ query: contractAddress });
+    const result = await market.searchMarketStocks({
+      query: contractAddress,
+      // The token's own contract address, not typed text.
+      allowHex64Query: true,
+    });
     stock = result.items.length === 1 ? result.items[0] : undefined;
     resolvedStockId = stock?.stockId?.trim();
     if (!resolvedStockId) {

@@ -48,6 +48,9 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'buildWebsiteIconUrl',
     'fetchDiscoveryHomePageData',
     'getBookmarkData',
+    // Checks only the format of typed browser text: no storage, network or
+    // wallet access. Browser web searches wait for it.
+    'isWalletSecretSearchInput',
   ]),
   serviceHyperliquid: new Set([
     'cancelPendingActiveAssetChange',
@@ -145,6 +148,7 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'fetchSpeedSwapConfig',
     'fetchSwapTokenDetails',
     'fetchSwapTokens',
+    'fetchSwapTokensByHex64Contract',
     'fetchSwapTips',
     'getSwapProviderManager',
     'markAllSwapHistoryPreviewRead',

@@ -15,6 +15,7 @@ import {
 
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type { IDBExternalAccount } from '../../dbs/local/types';
+import type { IExternalSignGuard } from '../../vaults/types';
 import type { IEngineEvents, SessionTypes } from '@walletconnect/types';
 import type {
   ConnectParams,
@@ -68,7 +69,9 @@ export class WalletConnectDappSideProvider extends UniversalProvider {
     wcChain,
     expiry,
     account,
+    externalSignGuard,
   }: {
+    externalSignGuard?: IExternalSignGuard;
     args: RequestArguments;
     wcChain: string;
     expiry?: number | undefined;
@@ -85,37 +88,41 @@ export class WalletConnectDappSideProvider extends UniversalProvider {
       ...Object.values(COSMOS_SIGNING_METHODS),
       ...Object.values(ALGO_SIGNING_METHODS),
     ];
+    let openWalletTimer: ReturnType<typeof setTimeout> | undefined;
     let fallbackSdkSavedDeeplink: { href: string; name: string } | undefined;
-    if (
-      platformEnv.isNative &&
-      account &&
-      shouldCallDeepLinkMethod.includes(args.method)
-    ) {
-      fallbackSdkSavedDeeplink =
-        await StorageUtilCore.getWalletConnectDeepLink();
-
-      if (fallbackSdkSavedDeeplink) {
-        // disable sdk default deeplink handler by remove storage
-        await StorageUtilCore.removeWalletConnectDeepLink();
-
-        this.backgroundApi.serviceWalletConnect.dappSide.openNativeWalletAppByDeepLink(
-          {
-            account,
-            fallbackSdkSavedDeeplink,
-            delay: 2000, // wait request message send done by websocket
-          },
-        );
-      }
-    }
     try {
-      const result = await super.request<T>(args, wcChain, expiry);
-      return result;
+      if (
+        platformEnv.isNative &&
+        account &&
+        shouldCallDeepLinkMethod.includes(args.method)
+      ) {
+        const savedDeepLink = await StorageUtilCore.getWalletConnectDeepLink();
+        if (savedDeepLink) {
+          // A stale request must not change the next request's deep link.
+          externalSignGuard?.assertActive();
+          await StorageUtilCore.removeWalletConnectDeepLink();
+          fallbackSdkSavedDeeplink = savedDeepLink;
+
+          externalSignGuard?.assertActive();
+          openWalletTimer =
+            this.backgroundApi.serviceWalletConnect.dappSide.openNativeWalletAppByDeepLink(
+              {
+                account,
+                fallbackSdkSavedDeeplink,
+                delay: 2000, // wait request message send done by websocket
+              },
+            );
+        }
+      }
+      externalSignGuard?.assertActive();
+      const request = super.request<T>(args, wcChain, expiry);
+      return await (externalSignGuard
+        ? Promise.race([request, externalSignGuard.interrupted])
+        : request);
     } finally {
+      if (externalSignGuard && openWalletTimer !== undefined)
+        clearTimeout(openWalletTimer);
       if (fallbackSdkSavedDeeplink) {
-        console.log(
-          'StorageUtilCore.setWalletConnectDeepLink',
-          fallbackSdkSavedDeeplink,
-        );
         StorageUtilCore.setWalletConnectDeepLink(fallbackSdkSavedDeeplink);
       }
     }

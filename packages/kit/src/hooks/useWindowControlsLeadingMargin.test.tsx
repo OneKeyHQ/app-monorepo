@@ -9,8 +9,8 @@ let mockWindowLeft = 100;
 let mockDimensions = { width: 800, height: 1100 };
 let mockMeasureCount = 0;
 
-jest.mock('react-native', () => ({
-  useWindowDimensions: () => mockDimensions,
+jest.mock('@onekeyhq/components', () => ({
+  useTabSceneWindow: () => mockDimensions,
 }));
 jest.mock('@onekeyhq/shared/src/modules/WindowControlsInsets', () => ({
   useWindowControlsLeadingOffset: (padding: number) =>

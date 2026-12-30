@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -30,26 +30,15 @@ const PASSPHRASE_GUIDE_URL =
 
 export function PassphraseIntro({
   onContinue,
-  resetSignal,
-  keepShortcutDefault = true,
+  keepShortcut,
+  onKeepShortcutChange,
 }: {
   /** The one exit, carrying the wallet-list shortcut choice with it. */
   onContinue?: (options: { keepShortcut: boolean }) => void;
-  /** Fresh-visit signal, the app inputs' own: parked presenters bump it
-   * per activation to stand in for a remount's clean slate. */
-  resetSignal?: number;
-  /**
-   * Where the switch starts — the person's remembered choice, fed by the
-   * integration layer. Without it a parked card re-opened ON would hand
-   * Continue an ON to commit, silently overwriting a stored OFF.
-   */
-  keepShortcutDefault?: boolean;
+  keepShortcut: boolean;
+  onKeepShortcutChange: (next: boolean) => void;
 }) {
   const intl = useIntl();
-  const [keepShortcut, setKeepShortcut] = useState(keepShortcutDefault);
-  useEffect(() => {
-    setKeepShortcut(keepShortcutDefault);
-  }, [resetSignal, keepShortcutDefault]);
   const handleContinue = useCallback(() => {
     onContinue?.({ keepShortcut });
   }, [keepShortcut, onContinue]);
@@ -99,7 +88,7 @@ export function PassphraseIntro({
           id: ETranslations.device_stage_passphrase_shortcut__title,
         })}
         value={keepShortcut}
-        onChange={setKeepShortcut}
+        onChange={onKeepShortcutChange}
       />
       {onContinue ? (
         <Button

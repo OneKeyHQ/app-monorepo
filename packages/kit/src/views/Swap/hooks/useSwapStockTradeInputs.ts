@@ -861,15 +861,14 @@ export function useSwapStockAmountInputState({
     settingsPersistAtom.currencyInfo.symbol;
   const onAmountChange = useCallback(
     (value: string) => {
-      if (
-        validateAmountInput(
-          value,
-          getSwapDisplayDecimals(
-            amountInputToken?.decimals,
-            amountInputToken?.balanceMultiplier,
-          ),
-        )
-      ) {
+      const valid = validateAmountInput(
+        value,
+        getSwapDisplayDecimals(
+          amountInputToken?.decimals,
+          amountInputToken?.balanceMultiplier,
+        ),
+      );
+      if (valid) {
         setSwapAlerts({
           quoteId: '',
           states: [],
@@ -879,6 +878,7 @@ export function useSwapStockAmountInputState({
           isInput: true,
         });
       }
+      return valid;
     },
     [
       amountInputToken?.decimals,

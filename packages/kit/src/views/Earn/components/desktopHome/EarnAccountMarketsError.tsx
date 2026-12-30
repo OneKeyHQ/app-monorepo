@@ -1,35 +1,33 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Button, SizableText, XStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { EarnEmptyFrame } from '../EarnListEmptyState';
+import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 
 /**
- * A read that failed, with Retry. Given a ghost (the rows it would have
- * filled), it stands in the list's frame as an empty list does; otherwise
- * it is one line
+ * A read that failed, with Retry: one line where what it would have filled
+ * stands. It says the same wherever it stands, so two reads that failed on
+ * one page do not look like two kinds of failure (OK-69806)
  */
 export function EarnAccountMarketsError({
   onRetry,
   isRetrying,
   details,
   title,
-  ghost,
   testID = 'earn-account-markets-retry',
 }: {
   onRetry: () => Promise<void>;
   isRetrying?: boolean;
   details?: string;
-  /** What could not be read; "Failed" by default */
+  /** What could not be read; "Unable to load" by default */
   title?: string;
-  ghost?: ReactNode;
   testID?: string;
 }) {
   const intl = useIntl();
+  const earnCopy = useEarnDesktopHomeCopy();
   const [pending, setPending] = useState(false);
   const retry = async () => {
     setPending(true);
@@ -39,29 +37,21 @@ export function EarnAccountMarketsError({
       setPending(false);
     }
   };
-  const message = `${title ?? intl.formatMessage({ id: ETranslations.global_failed })}${details ? ` · ${details}` : ''}`;
-  const retryButton = (
-    <Button
-      testID={testID}
-      loading={pending || isRetrying}
-      size="small"
-      variant="secondary"
-      onPress={retry}
-    >
-      {intl.formatMessage({ id: ETranslations.global_retry })}
-    </Button>
-  );
-  if (ghost) {
-    return (
-      <EarnEmptyFrame ghost={ghost} title={message} action={retryButton} />
-    );
-  }
+  const message = `${title ?? earnCopy.loadFailed}${details ? ` · ${details}` : ''}`;
   return (
     <XStack ai="center" gap="$3" flexWrap="wrap" py="$3">
       <SizableText size="$bodyMd" color="$textSubdued">
         {message}
       </SizableText>
-      {retryButton}
+      <Button
+        testID={testID}
+        loading={pending || isRetrying}
+        size="small"
+        variant="secondary"
+        onPress={retry}
+      >
+        {intl.formatMessage({ id: ETranslations.global_retry })}
+      </Button>
     </XStack>
   );
 }

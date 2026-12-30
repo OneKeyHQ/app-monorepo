@@ -29,7 +29,8 @@ const client = () =>
   createMessengerClient({
     appId: 'test',
     assertCurrent: async () => {},
-    getIdentity: async () => ({ token: 'test-jwt', language: 'en' }),
+    getIdentity: async () => ({ token: 'test-jwt' }),
+    getLanguage: () => 'en',
     loadVisitor: async () => undefined,
     saveVisitor: async () => {},
     onUnread: () => {},
@@ -134,7 +135,8 @@ it('drops an expired anonymous session from memory and storage before refreshing
   const api = createMessengerClient({
     appId: 'test',
     assertCurrent: async () => {},
-    getIdentity: async () => ({ language: 'en' }),
+    getIdentity: async () => ({}),
+    getLanguage: () => 'en',
     loadVisitor: async () => visitor,
     saveVisitor,
     onUnread: () => {},
@@ -199,7 +201,8 @@ it('keeps the visitor of a pending boot provisional, so no other call talks as i
   const api = createMessengerClient({
     appId: 'test',
     assertCurrent: async () => {},
-    getIdentity: async () => ({ language: 'en' }),
+    getIdentity: async () => ({}),
+    getLanguage: () => 'en',
     loadVisitor: async () => stored,
     saveVisitor: async () => {},
     onUnread: () => {},
@@ -260,4 +263,123 @@ it('keeps the visitor of a pending boot provisional, so no other call talks as i
       .map(([url]) => new URL(url).pathname)
       .toSorted(),
   ).toEqual(['/messenger/web/conversations', '/messenger/web/home']);
+});
+
+describe('after a language change', () => {
+  const visitor = {
+    anonymousId: 'own-visitor',
+    anonymousSession: 'own-session',
+    expiresAt: 9_999_999_999_000,
+  };
+  const sent = () =>
+    fetchMock.mock.calls.map(([url, options]) => {
+      const body = new URLSearchParams(String(options?.body));
+      const user = JSON.parse(body.get('user_data') || '{}') as {
+        language_override: string;
+        anonymous_id: string;
+      };
+      return {
+        path: new URL(url).pathname.replace('/messenger/web/', ''),
+        language: user.language_override,
+        visitor: user.anonymous_id,
+      };
+    });
+  let language: string;
+  const create = () =>
+    createMessengerClient({
+      appId: 'test',
+      assertCurrent: async () => {},
+      getIdentity: async () => ({}),
+      getLanguage: () => language,
+      loadVisitor: async () => visitor,
+      saveVisitor: async () => {},
+      onUnread: () => {},
+    });
+  const pong = () =>
+    new Response(
+      JSON.stringify({
+        user: { id: 'own', anonymous_id: visitor.anonymousId },
+        anonymous_session: visitor.anonymousSession,
+        session_expiry: visitor.expiresAt / 1000,
+        cards: [],
+      }),
+    );
+  beforeEach(() => {
+    language = 'zh-CN';
+    fetchMock.mockImplementation(async () => pong());
+  });
+
+  it('asks for the new language as the same visitor, on a new session object', async () => {
+    const messenger = create();
+    await messenger.boot();
+    const chinese = messenger.api;
+    await chinese.getHome();
+    language = 'en';
+    expect(messenger.getLanguage()).toBe('zh-CN');
+    await messenger.boot();
+    expect(messenger.getLanguage()).toBe('en');
+    expect(messenger.api).not.toBe(chinese);
+    await messenger.api.getHome();
+    // A screen that still holds the previous object keeps working.
+    await chinese.refreshUnread();
+    expect(sent()).toEqual([
+      { path: 'ping', language: 'zh-CN', visitor: 'own-visitor' },
+      { path: 'home', language: 'zh-CN', visitor: 'own-visitor' },
+      { path: 'ping', language: 'en', visitor: 'own-visitor' },
+      { path: 'home', language: 'en', visitor: 'own-visitor' },
+      { path: 'conversations/unread', language: 'en', visitor: 'own-visitor' },
+    ]);
+  });
+
+  it('does not settle for a boot that started in the previous language', async () => {
+    const messenger = create();
+    let releasePing!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((done) => {
+          releasePing = done;
+        }),
+    );
+    const booting = messenger.boot();
+    await new Promise<void>((done) => setImmediate(done));
+    language = 'en';
+    const home = messenger.api.getHome();
+    releasePing(pong());
+    await Promise.all([booting, home]);
+    expect(sent()).toEqual([
+      { path: 'ping', language: 'zh-CN', visitor: 'own-visitor' },
+      { path: 'ping', language: 'en', visitor: 'own-visitor' },
+      { path: 'home', language: 'en', visitor: 'own-visitor' },
+    ]);
+  });
+
+  it('waits for a boot in another language when the app has switched back meanwhile', async () => {
+    const messenger = create();
+    await messenger.boot();
+    let releasePing!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((done) => {
+          releasePing = done;
+        }),
+    );
+    language = 'en';
+    const switching = messenger.boot();
+    await new Promise<void>((done) => setImmediate(done));
+    language = 'zh-CN';
+    const back = messenger.boot().then(() => messenger.api);
+    await new Promise<void>((done) => setImmediate(done));
+    releasePing(pong());
+    await switching;
+    // The session handed out is the one that stays current.
+    expect(await back).toBe(messenger.api);
+    expect(messenger.getLanguage()).toBe('zh-CN');
+    await messenger.api.getHome();
+    expect(sent().map((request) => [request.path, request.language])).toEqual([
+      ['ping', 'zh-CN'],
+      ['ping', 'en'],
+      ['ping', 'zh-CN'],
+      ['home', 'zh-CN'],
+    ]);
+  });
 });

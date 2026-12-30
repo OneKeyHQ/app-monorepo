@@ -186,6 +186,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
+      isPerpsInvite: true,
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
     });
@@ -194,6 +195,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     expect(mockedTakeAcceptInvitePrefetch).toHaveBeenCalledWith('R7EKUT');
     expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
       referralCode: 'R7EKUT',
+      isPerpsInvite: true,
       prefetched: PREFETCHED,
     });
     expect(navigation.reset).toHaveBeenCalledWith({
@@ -218,6 +220,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
+      isPerpsInvite: false,
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
     });
@@ -233,6 +236,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
       referralCode: 'R7EKUT',
+      isPerpsInvite: false,
       prefetched: PREFETCHED,
     });
     expect(navigation.reset).toHaveBeenCalledWith({
@@ -263,6 +267,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     try {
       await openReferralAcceptInviteWithGuard({
         code: 'R7EKUT',
+        isPerpsInvite: true,
         navigation: asAppNavigation(createNavigation()),
         shouldContinue: () => true,
       });
@@ -278,6 +283,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     expect(mockedTakeAcceptInvitePrefetch).toHaveBeenCalledTimes(2);
     expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
       referralCode: 'R7EKUT',
+      isPerpsInvite: true,
       prefetched: fresh,
     });
   });
@@ -298,6 +304,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     try {
       await openReferralAcceptInviteWithGuard({
         code: 'R7EKUT',
+        isPerpsInvite: true,
         navigation: asAppNavigation(createNavigation()),
         shouldContinue: () => true,
       });
@@ -333,6 +340,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
+      isPerpsInvite: true,
       navigation: asAppNavigation(staleNavigation),
       shouldContinue: () => true,
     });
@@ -347,6 +355,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     expect(rootNavigationRef.current.dispatch).toHaveBeenCalledTimes(1);
     expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
       referralCode: 'R7EKUT',
+      isPerpsInvite: true,
       prefetched: PREFETCHED,
     });
 
@@ -378,6 +387,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     const result = openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
+      isPerpsInvite: true,
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
     });
@@ -401,6 +411,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
+      isPerpsInvite: true,
       navigation: asAppNavigation(navigation),
       shouldContinue: () => isActive,
     });
@@ -416,6 +427,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
+      isPerpsInvite: true,
       navigation: asAppNavigation(navigation),
       shouldContinue: () => false,
     });
@@ -457,6 +469,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
       await openReferralAcceptInviteWithGuard({
         code: 'R7EKUT',
+        isPerpsInvite: true,
         navigation: asAppNavigation(navigation),
         shouldContinue: () => isLandingMounted,
       });

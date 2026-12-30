@@ -1,8 +1,7 @@
-import { useWindowDimensions } from 'react-native';
-
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useMedia } from './useStyle';
+import { useTabSceneWindow } from './useTabSceneWindow';
 
 // Overlay presentation follows the window width alone, the same on every
 // platform (see "Adaptive presentation by window width" in the
@@ -25,7 +24,7 @@ export function getOverlayWidthClass(width: number): IOverlayWidthClass {
 
 function useNativeOverlayWidthClass(): IOverlayWidthClass {
   // Native media is clamped to a phone's short side, so read the window.
-  const { width } = useWindowDimensions();
+  const { width } = useTabSceneWindow();
   return getOverlayWidthClass(width);
 }
 

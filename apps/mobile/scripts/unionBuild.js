@@ -23,7 +23,6 @@
  *     --assets-dest out-dir-bundle/ios/assets
  */
 
-const { spawn } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 
@@ -37,6 +36,10 @@ const saveAssets = require(
   ),
 ).default;
 
+const {
+  compileHbcWithOptionalBaseOptimizationAsync,
+  loadVerifiedHermesBaseContext,
+} = require('../../../development/scripts/ota-hermes-optimize');
 const {
   forbiddenInStartup,
   promotedSegments,
@@ -127,6 +130,7 @@ const bgEntry = path.resolve(mobileDirPath, 'background.ts');
 // longer matches what the native split-bundle-loader verifies at load time
 // (3.0.23+ enforces per-segment hash check; before then the mismatch was
 // tolerated and went unnoticed).
+
 const HERMES_PLATFORM_DIR =
   process.platform === 'linux' ? 'linux64-bin' : 'osx-bin';
 const HERMES_COMMAND = path.join(
@@ -135,34 +139,6 @@ const HERMES_COMMAND = path.join(
   HERMES_PLATFORM_DIR,
   'hermesc',
 );
-
-function runHermescAsync({ outPath, inputPath }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      HERMES_COMMAND,
-      [
-        '-O',
-        '-emit-binary',
-        '-output-source-map',
-        `-out=${outPath}`,
-        inputPath,
-      ],
-      { stdio: 'inherit' },
-    );
-    child.on('error', reject);
-    child.on('exit', (code, signal) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(
-          new Error(
-            `hermesc failed for ${inputPath} (code=${code}, signal=${signal})`,
-          ),
-        );
-      }
-    });
-  });
-}
 
 async function runWithConcurrencyLocal(tasks, concurrency) {
   const results = [];
@@ -211,6 +187,7 @@ function resolveSegmentIoPaths(segRelativePath) {
  * .seg.hbc on disk and skips its own hermesc call.
  */
 async function compileEmittedSegmentsAndRewriteSha256({
+  platform,
   mainManifest,
   backgroundManifest,
 }) {
@@ -237,13 +214,33 @@ async function compileEmittedSegmentsAndRewriteSha256({
   const relativePaths = [...entriesByRelativePath.keys()];
   if (relativePaths.length === 0) return;
 
+  const baseContext = loadVerifiedHermesBaseContext({
+    platform,
+    hermescPath: HERMES_COMMAND,
+  });
+  let reusedUnchangedCount = 0;
+  let deltaOptimizedCount = 0;
+  let savedPatchBytes = 0;
+
   const concurrency = parseInt(
     process.env.SEGMENT_BUILD_CONCURRENCY || '4',
     10,
   );
   const tasks = relativePaths.map((segRelativePath) => async () => {
     const { jsPath, hbcPath } = resolveSegmentIoPaths(segRelativePath);
-    await runHermescAsync({ inputPath: jsPath, outPath: hbcPath });
+    const compileResult = await compileHbcWithOptionalBaseOptimizationAsync({
+      hermescPath: HERMES_COMMAND,
+      inputPath: jsPath,
+      outPath: hbcPath,
+      logicalKey: segRelativePath,
+      baseContext,
+    });
+    if (compileResult.reusedUnchanged) {
+      reusedUnchangedCount += 1;
+    } else if (compileResult.optimized) {
+      deltaOptimizedCount += 1;
+      savedPatchBytes += compileResult.savedPatchBytes || 0;
+    }
     const hbcBytes = fs.readFileSync(hbcPath);
     const hbcSha = sha256(hbcBytes);
     const hbcSize = hbcBytes.length;
@@ -254,12 +251,16 @@ async function compileEmittedSegmentsAndRewriteSha256({
   });
 
   console.log(
-    `[unionBuild] Compiling ${relativePaths.length} segment(s) to .seg.hbc and rewriting manifest sha256 (concurrency=${concurrency})`,
+    `[unionBuild] Compiling ${relativePaths.length} segment(s) to .seg.hbc and rewriting manifest sha256 (concurrency=${concurrency}, hermesBaseOpt=${baseContext.enabled})`,
   );
   const hermescStart = Date.now();
   await runWithConcurrencyLocal(tasks, concurrency);
   console.log(
-    `[unionBuild] Segment hermesc done in ${((Date.now() - hermescStart) / 1000).toFixed(1)}s`,
+    `[unionBuild] Segment hermesc done in ${((Date.now() - hermescStart) / 1000).toFixed(1)}s${
+      baseContext.enabled
+        ? ` (reusedUnchanged=${reusedUnchangedCount}, deltaOptimized=${deltaOptimizedCount}, savedPatchBytes=${savedPatchBytes})`
+        : ''
+    }`,
   );
 }
 
@@ -1433,6 +1434,7 @@ async function writeBundle({
 }
 
 async function writeSegments({
+  platform = 'ios',
   mainRuntime,
   backgroundRuntime,
   segmentIdMap,
@@ -1909,6 +1911,7 @@ async function writeSegments({
   // build time the same.
   if (!reportOnly) {
     await compileEmittedSegmentsAndRewriteSha256({
+      platform,
       mainManifest,
       backgroundManifest,
     });
@@ -2280,6 +2283,7 @@ async function main() {
       mergedManifest,
       reportSegmentModules,
     } = await writeSegments({
+      platform: args.platform,
       mainRuntime: {
         graph: mainGraph,
         serializedEntries: mainSerializedEntries,

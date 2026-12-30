@@ -24,8 +24,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IModalNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { intercomMessageBlocks } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerModels';
@@ -38,10 +36,7 @@ import type {
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import { uploadIntercomImage } from '@onekeyhq/shared/src/modules3rdParty/intercom/upload';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type {
-  IIntercomParamList,
-  IIntercomSupportRoute,
-} from '@onekeyhq/shared/src/routes/intercom';
+import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom';
 import { formatRelativeDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   getKeyboardEventKey,
@@ -60,6 +55,7 @@ import {
 } from '../components/SupportPrimeNote';
 import { SupportSessionBoundary } from '../components/SupportSessionBoundary';
 import { useSupportAutoScroll } from '../hooks/useSupportAutoScroll';
+import { useSupportNavigation } from '../hooks/useSupportNavigation';
 import { useSupportResource } from '../hooks/useSupportResource';
 import { cleanSupportImage, pickSupportImage } from '../utils/pickSupportImage';
 
@@ -395,8 +391,7 @@ function SupportConversationContent({
   onCreated: (id: string) => void;
 }) {
   const intl = useIntl();
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const navigation = useSupportNavigation();
   const isPrime = useSupportIsPrime();
   const [conversationId, setConversationId] = useState(route.conversationId);
   const load = useCallback(async () => {
@@ -516,35 +511,35 @@ function SupportConversationContent({
       headerLoading ? (
         <XStack
           testID="support-chat-header-skeleton"
-          gap="$1.5"
+          gap="$2.5"
           alignItems="center"
         >
-          {conversationId ? <Skeleton w={20} h={20} radius="round" /> : null}
+          {conversationId ? <Skeleton w={28} h={28} radius="round" /> : null}
           <Skeleton.HeadingMd />
         </XStack>
       ) : (
-        // Centered as a whole, like the bar's own titles: the name with its
-        // avatars on one line, the subtitle centered under it.
-        <YStack alignItems="center" maxWidth={240}>
-          <XStack gap="$1.5" alignItems="center" maxWidth="100%">
-            {headerAvatars?.length ? (
-              <SupportAvatars avatars={headerAvatars} size={20} />
-            ) : null}
-            <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
+        // The avatars first, then the name with the subtitle under it, both
+        // starting at the same edge. The iOS bar centers this block as a whole;
+        // elsewhere it starts after the back button (OK-69644).
+        <XStack gap="$2.5" alignItems="center" maxWidth={240}>
+          {headerAvatars?.length ? (
+            <SupportAvatars avatars={headerAvatars} size={28} />
+          ) : null}
+          <YStack flexShrink={1}>
+            <SizableText size="$headingMd" numberOfLines={1}>
               {header?.title || 'OneKey'}
             </SizableText>
-          </XStack>
-          {header?.subtitle ? (
-            <SizableText
-              size="$bodySm"
-              color="$textSubdued"
-              textAlign="center"
-              numberOfLines={1}
-            >
-              {header.subtitle}
-            </SizableText>
-          ) : null}
-        </YStack>
+            {header?.subtitle ? (
+              <SizableText
+                size="$bodySm"
+                color="$textSubdued"
+                numberOfLines={1}
+              >
+                {header.subtitle}
+              </SizableText>
+            ) : null}
+          </YStack>
+        </XStack>
       ),
     [conversationId, header, headerAvatars, headerLoading],
   );

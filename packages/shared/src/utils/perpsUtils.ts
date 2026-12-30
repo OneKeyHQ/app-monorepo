@@ -1405,6 +1405,15 @@ function calculateProfitLoss(params: IProfitLossParams): string {
     : `${currency}${formattedAmount}`;
 }
 
+export function getPerpPriceChangePercent(
+  change: BigNumber,
+  previousPrice: BigNumber,
+): number {
+  return previousPrice.isZero()
+    ? 0
+    : change.dividedBy(previousPrice).multipliedBy(100).toNumber();
+}
+
 function formatAssetCtx(
   assetCtx: IWsActiveAssetCtx['ctx'] | null,
 ): IPerpsFormattedAssetCtx {
@@ -1428,9 +1437,10 @@ function formatAssetCtx(
   const change24hBN = markPriceBN.minus(prevDayPriceBN);
 
   const change24h = change24hBN.toFixed(priceDecimals);
-  const change24hPercent = prevDayPriceBN.isZero()
-    ? 0
-    : change24hBN.dividedBy(prevDayPriceBN).multipliedBy(100).toNumber();
+  const change24hPercent = getPerpPriceChangePercent(
+    change24hBN,
+    prevDayPriceBN,
+  );
 
   ctx.change24h = change24h;
   ctx.change24hPercent = change24hPercent;
@@ -1475,6 +1485,7 @@ interface ITradingSizeContext {
   price?: string;
   markPrice?: string;
   maxSize?: BigNumber.Value | null;
+  // Standalone triggers use the side's quote balance instead of a size at mark.
   availableToTrade?: Array<number | string>;
   maxTradeSzs?: Array<number | string>;
   leverageValue?: number | string | null;
@@ -1621,6 +1632,7 @@ const computeMaxTradeSize = ({
   price,
   markPrice,
   maxSize,
+  availableToTrade,
   maxTradeSzs,
   leverageValue,
   fallbackLeverage,
@@ -1641,28 +1653,22 @@ const computeMaxTradeSize = ({
     return new BigNumber(0);
   }
 
-  const leverageCandidate = leverageValue ?? fallbackLeverage ?? 1;
-  const leverageBN = new BigNumber(leverageCandidate);
-  const leverageSafe =
-    leverageBN.isFinite() && leverageBN.gt(0) ? leverageBN : new BigNumber(1);
-
   const index = side === 'long' ? 0 : 1;
-  const maxTradeSz = new BigNumber(maxTradeSzs?.[index] ?? 0);
-  const markPriceBN = new BigNumber(markPrice ?? 0);
-
-  if (!maxTradeSz.gt(0) || !markPriceBN.gt(0)) {
-    return new BigNumber(0);
+  // Convert to quote value once. A round trip through leverage or mark can
+  // lose a lot just before the final floor, even at exactly full capacity.
+  let notional: BigNumber;
+  if (availableToTrade) {
+    const balance = new BigNumber(availableToTrade[index] ?? 0);
+    const leverage = new BigNumber(leverageValue ?? fallbackLeverage ?? 1);
+    if (!balance.gt(0) || !leverage.gt(0)) return new BigNumber(0);
+    notional = balance.multipliedBy(leverage);
+  } else {
+    const maxTradeSz = new BigNumber(maxTradeSzs?.[index] ?? 0);
+    const markPriceBN = new BigNumber(markPrice ?? 0);
+    if (!maxTradeSz.gt(0) || !markPriceBN.gt(0)) return new BigNumber(0);
+    notional = maxTradeSz.multipliedBy(markPriceBN);
   }
-
-  // availableMargin = maxTradeSzs[side] * markPx / leverage
-  const availableMargin = maxTradeSz
-    .multipliedBy(markPriceBN)
-    .dividedBy(leverageSafe);
-
-  // maxTokens = availableMargin * leverage / effectivePrice
-  const maxTokens = availableMargin
-    .multipliedBy(leverageSafe)
-    .dividedBy(effectivePrice);
+  const maxTokens = notional.dividedBy(effectivePrice);
 
   if (!maxTokens.isFinite() || maxTokens.lte(0)) {
     return new BigNumber(0);
@@ -1680,6 +1686,7 @@ const resolveTradingSizeBN = ({
   price,
   markPrice,
   maxSize,
+  availableToTrade,
   maxTradeSzs,
   leverageValue,
   fallbackLeverage,
@@ -1704,6 +1711,7 @@ const resolveTradingSizeBN = ({
     price,
     markPrice,
     maxSize,
+    availableToTrade,
     maxTradeSzs,
     leverageValue,
     fallbackLeverage,

@@ -23,6 +23,8 @@ import type { GestureType } from 'react-native-gesture-handler';
 const mockLockAsync = jest.fn<Promise<void>, [string]>(async () => undefined);
 const mockAppStateSubscriptionRemove = jest.fn();
 const mockIsSpanning = jest.fn(() => false);
+const mockIsNativeTablet = jest.fn(() => false);
+const mockIsDualScreenDevice = jest.fn(() => false);
 const mockStatusBarEntry = { hidden: true };
 const mockPushStatusBarEntry = jest.fn<
   typeof mockStatusBarEntry,
@@ -30,6 +32,7 @@ const mockPushStatusBarEntry = jest.fn<
 >(() => mockStatusBarEntry);
 const mockPopStatusBarEntry = jest.fn<void, [typeof mockStatusBarEntry]>();
 const mockWindowDimensions = { height: 844, width: 390 };
+const mockPlatform = { Version: 36 };
 const mockRootState: { index: number; routes: { name: ERootRoutes }[] } = {
   index: 0,
   routes: [{ name: ERootRoutes.TradingViewNativeFullscreen }],
@@ -48,6 +51,8 @@ let mockAppStateChangeHandler:
 // Jest maps every components import to one module, the context's own path
 // included, so the mock carries the context as well.
 jest.mock('@onekeyhq/components', () => ({
+  useTabSceneWindow: () => mockWindowDimensions,
+  isNativeTablet: () => mockIsNativeTablet(),
   HeaderScrollGestureContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext({ gestures: [], excludeStartEdgeWidth: 0 }),
@@ -82,13 +87,15 @@ jest.mock('react-native', () => ({
   Dimensions: {
     get: () => mockWindowDimensions,
   },
+  get Platform() {
+    return mockPlatform;
+  },
   StatusBar: {
     pushStackEntry: (props: { hidden?: boolean }) =>
       mockPushStatusBarEntry(props),
     popStackEntry: (entry: typeof mockStatusBarEntry) =>
       mockPopStatusBarEntry(entry),
   },
-  useWindowDimensions: () => mockWindowDimensions,
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -104,6 +111,7 @@ jest.mock('react-native-reanimated', () => {
 
 jest.mock('@onekeyhq/shared/src/modules/DualScreenInfo', () => ({
   isSpanning: () => mockIsSpanning(),
+  isDualScreenDevice: () => mockIsDualScreenDevice(),
 }));
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -160,8 +168,11 @@ describe('TradingViewNative screen orientation', () => {
     platformEnv.isNativeIOS = false;
     platformEnv.isNativeIOSPad = false;
     mockIsSpanning.mockReturnValue(false);
+    mockIsNativeTablet.mockReturnValue(false);
+    mockIsDualScreenDevice.mockReturnValue(false);
     mockWindowDimensions.height = 844;
     mockWindowDimensions.width = 390;
+    mockPlatform.Version = 36;
     mockRootState.index = 0;
     mockRootState.routes = [{ name: ERootRoutes.TradingViewNativeFullscreen }];
     mockInsets.top = 24;
@@ -734,9 +745,66 @@ describe('TradingViewNative screen orientation', () => {
     expect(isTransientWindowRotationActive()).toBe(false);
   });
 
+  // Android 16 and later ignores the landscape lock on these screens.
+  it.each([
+    ['tablet', { width: 800, height: 1280 }, { isTablet: true }],
+    [
+      'tablet window in split screen',
+      { width: 420, height: 1280 },
+      { isTablet: true },
+    ],
+    ['large window', { width: 673, height: 841 }, { isTablet: false }],
+  ])('fills an upright %s as it is held', async (_name, size, { isTablet }) => {
+    const handleFullscreenChange = jest.fn();
+    mockIsNativeTablet.mockReturnValue(isTablet);
+    Object.assign(mockWindowDimensions, size);
+
+    const { unmount } = render(
+      <TradingViewNative
+        source={source}
+        onNativeChartFullscreenChange={handleFullscreenChange}
+      />,
+    );
+    requestFullscreen(true);
+    expect(mockTransition?.isLandscapeLayout).toBe(false);
+    reportLayerReady();
+    await waitFor(() => {
+      expect(handleFullscreenChange).toHaveBeenCalledWith(true);
+    });
+    expect(mockLockAsync).not.toHaveBeenCalled();
+    expect(isTransientWindowRotationActive()).toBe(false);
+
+    // Leaving full screen keeps the window free to turn with the device.
+    unmount();
+    expect(mockLockAsync).toHaveBeenLastCalledWith('DEFAULT');
+  });
+
+  it('turns a tablet to landscape and back where Android honors the lock', async () => {
+    mockPlatform.Version = 35;
+    mockIsNativeTablet.mockReturnValue(true);
+    Object.assign(mockWindowDimensions, { width: 800, height: 1280 });
+
+    const { unmount } = render(
+      <TradingViewNative
+        source={source}
+        onNativeChartFullscreenChange={jest.fn()}
+      />,
+    );
+    requestFullscreen(true);
+    expect(mockTransition?.isLandscapeLayout).toBe(true);
+    reportLayerReady();
+    expect(mockLockAsync).toHaveBeenLastCalledWith('LANDSCAPE');
+
+    // The app stays upright there, so it must not be left free to turn.
+    unmount();
+    expect(mockLockAsync).toHaveBeenLastCalledWith('PORTRAIT_UP');
+  });
+
   it('locks a folded Android portrait window to landscape', async () => {
     const handleFullscreenChange = jest.fn();
     mockIsSpanning.mockReturnValue(false);
+    mockIsNativeTablet.mockReturnValue(true);
+    mockIsDualScreenDevice.mockReturnValue(true);
     mockWindowDimensions.height = 844;
     mockWindowDimensions.width = 390;
 

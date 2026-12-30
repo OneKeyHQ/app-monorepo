@@ -67,6 +67,13 @@ export type ICloudPublicAccountSnapshot = {
   };
 };
 
+export type ICloudPublicAccountSnapshotV4Shell = {
+  schema: 'onekey-public-account';
+  version: 4;
+  capabilities: ['wallet-accounts-v4'];
+  z: string;
+};
+
 export type ICloudPublicAccountSnapshotResult = {
   appliedSnapshotIds: string[];
   added: number;

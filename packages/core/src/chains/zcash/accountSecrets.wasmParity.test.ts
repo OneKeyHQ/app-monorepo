@@ -203,6 +203,66 @@ describe('Zcash account keys: TS derivation vs installed keys WASM', () => {
     }
   });
 
+  it('enforces NU8 mainnet transaction policy and builds V6 NU8 transparent transactions', () => {
+    const NU8_MAINNET = 3_685_000;
+    expect(JSON.parse(keys.transactionPolicy(NU8_MAINNET - 20))).toMatchObject({
+      expiryHeight: NU8_MAINNET - 1,
+    });
+    expect(JSON.parse(keys.transactionPolicy(NU8_MAINNET - 5))).toMatchObject({
+      expiryHeight: null,
+    });
+    expect(JSON.parse(keys.transactionPolicy(NU8_MAINNET))).toMatchObject({
+      expiryHeight: NU8_MAINNET + 120,
+    });
+
+    const secrets = deriveZcashAccountSecrets({ seed, accountIndex: 0 });
+    try {
+      const hash = Buffer.from(
+        bs58check.decode(GOLDEN_ACCOUNT_0.transparentAddress),
+      )
+        .subarray(2)
+        .toString('hex');
+      const outpoint = { txid: '22'.repeat(32), vout: 0 };
+      const request = JSON.stringify({
+        network: 'main',
+        accountIndex: 0,
+        targetHeight: NU8_MAINNET,
+        expiryHeight: NU8_MAINNET + 120,
+        utxos: [
+          {
+            ...outpoint,
+            valueZat: '100000',
+            scriptPubKey: `76a914${hash}88ac`,
+            isCoinbase: false,
+            confirmations: 1,
+            derivationPath: "m/44'/133'/0'/0/0",
+          },
+        ],
+        selectedOutpoints: [outpoint],
+        recipients: [{ address: GOLDEN_ACCOUNT_0.transparentAddress }],
+        sendMax: true,
+      });
+      const built = JSON.parse(
+        keys.transparentTxBuildWithAccountXprv(
+          request,
+          bs58check.encode(Buffer.from(secrets.accountXprvHex, 'hex')),
+        ),
+      ) as { txid: string; rawTx: string };
+      expect(built.txid).toMatch(/^[0-9a-f]{64}$/);
+      // V6 header (0x8000_0006), V6 version group id (0xD884_B698), NU8 branch id (0x42E1_3092) in LE.
+      expect(built.rawTx.slice(0, 24)).toBe('0600008098b684d89230e142');
+      expect(
+        keys.transparentTxCreateWithAccountXpub(
+          request,
+          secrets.accountXpub,
+          'ab'.repeat(32),
+        ).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      secrets.orchardSk.fill(0);
+    }
+  });
+
   it('rejects account keys that do not match the requested account', () => {
     const secrets = deriveZcashAccountSecrets({ seed, accountIndex: 1 });
     try {

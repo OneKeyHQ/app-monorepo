@@ -13,17 +13,43 @@ import { useEffect, useState } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import {
+  SwapFromTokenHighlightContext,
+  createSwapFromTokenHighlight,
+} from '@onekeyhq/kit/src/components/SwapFromTokenHighlight';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
-import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapDirectionType,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 
 import {
+  type ISwapKeypadSpacing,
   SwapAmountKeypadContext,
+  SwapKeypadFormContext,
   createSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
 import SwapInputContainer from './SwapInputContainer';
 
 import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceOwnerUtils';
 
+let mockKeypadEditor:
+  | import('@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor').IAmountEditor
+  | undefined;
+let mockKeypadStagesDisabled: boolean | undefined;
+jest.mock('./SwapAmountKeypad', () => ({
+  SwapAmountKeypad: ({
+    editor,
+    stagesDisabled,
+  }: {
+    editor?: typeof mockKeypadEditor;
+    stagesDisabled?: boolean;
+  }) => {
+    mockKeypadEditor = editor;
+    mockKeypadStagesDisabled = stagesDisabled;
+    return null;
+  },
+}));
 const mockFocus = jest.fn();
 let mockRouteFocused = true;
 type IMockTokenState =
@@ -53,10 +79,16 @@ const mockDefaultAddressInfo: IMockAddressInfo = {
 let mockAddressInfo = mockDefaultAddressInfo;
 let mockVerifiedBalance: string | undefined;
 let mockFromToken: ISwapToken | undefined;
+let mockSwapType = ESwapTabSwitchType.SWAP;
 let mockFromAmount = '';
 let mockSourceLoading = false;
 let mockFromBalance = '';
 let mockFromBalanceOwnerAddress: string | undefined;
+// The raw balance the row would read from the selected token, the display
+// cache or the balance atom.
+let mockRowRawBalance = '';
+let mockMultiplierStatus: 'ready' | 'checking' | 'failed' = 'ready';
+let mockFromMultiplierStatus: 'ready' | 'checking' | 'failed' = 'ready';
 const mockBalanceDetailsPress = jest.fn();
 type IMockBalanceDetailsParams = {
   enabled: boolean;
@@ -65,14 +97,19 @@ type IMockBalanceDetailsParams = {
   balance?: string;
 };
 type IMockInputProps = {
+  onSelectionChange?: (event: {
+    nativeEvent: { selection: { start: number; end: number } };
+  }) => void;
   loading?: boolean;
   ref?: { current: unknown };
   inputAccessoryViewID?: string;
   showSoftInputOnFocus?: boolean;
+  disableKeyboardShortcuts?: boolean;
   'aria-label'?: string;
   onFocus?: () => void;
   onBlur?: () => void;
 };
+let mockFieldEditor: typeof mockKeypadEditor;
 let mockLastInputProps: IMockInputProps | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
 const mockSetInAppNotification = jest.fn<
@@ -86,8 +123,15 @@ const mockUseXmrBalanceDetails = jest.fn((params: IMockBalanceDetailsParams) =>
 
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const Box = ({ children }: { children?: ReactNode }) =>
-    createElement('div', null, children);
+  const Box = ({
+    children,
+    pt,
+    pb,
+  }: {
+    children?: ReactNode;
+    pt?: string;
+    pb?: string;
+  }) => createElement('div', { 'data-pt': pt, 'data-pb': pb }, children);
   return { XStack: Box, YStack: Box, getFontSize: () => 20 };
 });
 // SwapHistoryTradeAgainContext imports the background API for its stock
@@ -105,15 +149,24 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   return {
     AmountInput: ({
       balanceHelperProps,
+      balanceLeading,
       balanceProps,
       hasError,
+      keypad,
       inputProps,
       tokenSelectorTriggerProps,
       value,
     }: {
+      balanceLeading?: ReactNode;
       balanceHelperProps?: { onPress?: () => void };
-      balanceProps?: { onPress?: () => void; testID?: string; value?: string };
+      balanceProps?: {
+        loading?: boolean;
+        onPress?: () => void;
+        testID?: string;
+        value?: string;
+      };
       hasError?: boolean;
+      keypad?: { editor: typeof mockKeypadEditor };
       inputProps?: IMockInputProps;
       tokenSelectorTriggerProps?: {
         'aria-label'?: string;
@@ -125,8 +178,14 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
     }) => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
       // container passes through inputProps.
+      mockFieldEditor = keypad?.editor;
       mockLastInputProps = inputProps;
       React.useLayoutEffect(() => {
+        if (keypad?.editor)
+          keypad.editor.fieldRef.current = {
+            focus: mockFocus,
+            blur: jest.fn(),
+          };
         if (inputProps?.ref) {
           inputProps.ref.current = { focus: mockFocus };
         }
@@ -140,6 +199,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
             'data-testid': 'amount',
             'data-has-error': Boolean(hasError),
             'data-balance': balanceProps?.value,
+            'data-balance-loading': Boolean(balanceProps?.loading),
             'data-accessory-id': inputProps?.inputAccessoryViewID,
             'data-selector-label': tokenSelectorTriggerProps?.['aria-label'],
             'data-selector-loading': Boolean(
@@ -154,6 +214,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
           },
           value,
         ),
+        balanceLeading,
         balanceHelperProps
           ? React.createElement('button', {
               type: 'button',
@@ -195,6 +256,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [undefined],
   useSwapSelectedFromTokenBalanceAtom: () => [mockFromBalance],
+  useSwapSelectedFromTokenMultiplierStatusAtom: () => [
+    mockFromMultiplierStatus,
+  ],
   useSwapSelectedTokenBalanceMetaAtom: () => [
     {
       from: {
@@ -204,10 +268,10 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
       },
     },
   ],
-  useSwapSelectedTokenMultiplierStatusAtom: () => ['ready'],
+  useSwapSelectedTokenMultiplierStatusAtom: () => [mockMultiplierStatus],
   useSwapSelectedTokensColdStartContextAtom: () => [undefined],
   useSwapStockFundingSourceLoadingAtom: () => [mockSourceLoading],
-  useSwapTypeSwitchAtom: () => ['swap'],
+  useSwapTypeSwitchAtom: () => [mockSwapType],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
@@ -233,6 +297,7 @@ jest.mock('@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils', () => ({
   buildSwapSelectedTokensColdStartAccountKey: () => 'k',
 }));
 jest.mock('@onekeyhq/shared/src/utils/tokenUtils', () => ({
+  ...jest.requireActual<object>('@onekeyhq/shared/src/utils/tokenUtils'),
   checkWrappedTokenPair: () => false,
 }));
 jest.mock('../../components/SwapRateDifferenceText', () => ({
@@ -301,19 +366,21 @@ jest.mock('../../hooks/useSwapXmrBalanceDetails', () => ({
 jest.mock('../../utils/swapBalanceDisplayCacheUtils', () => ({
   resolveSwapBalanceDisplayAccountKey: () => 'k',
   resolveSwapBalanceDisplayCacheEntry: () => undefined,
-  resolveSwapInputDisplayBalance: () => '',
+  resolveSwapInputDisplayBalance: () => mockRowRawBalance,
 }));
-jest.mock('../../utils/swapBalanceOwnerUtils', () => ({
-  buildSwapBalanceAccountIdentity: () => undefined,
-  resolveVerifiedSwapBalance: (params: IResolveVerifiedSwapBalanceParams) =>
-    params.isSourceAccountUnresolved === undefined
-      ? mockVerifiedBalance
-      : jest
-          .requireActual<typeof import('../../utils/swapBalanceOwnerUtils')>(
-            '../../utils/swapBalanceOwnerUtils',
-          )
-          .resolveVerifiedSwapBalance(params),
-}));
+jest.mock('../../utils/swapBalanceOwnerUtils', () => {
+  const actual = jest.requireActual<
+    typeof import('../../utils/swapBalanceOwnerUtils')
+  >('../../utils/swapBalanceOwnerUtils');
+  return {
+    buildSwapBalanceAccountIdentity: () => undefined,
+    isSwapBalanceScaleUnknown: actual.isSwapBalanceScaleUnknown,
+    resolveVerifiedSwapBalance: (params: IResolveVerifiedSwapBalanceParams) =>
+      params.isSourceAccountUnresolved === undefined
+        ? mockVerifiedBalance
+        : actual.resolveVerifiedSwapBalance(params),
+  };
+});
 jest.mock('../../utils/swapDepositActionUtils', () => ({
   isSwapBalanceLoadedZero: () => false,
 }));
@@ -328,10 +395,33 @@ jest.mock('./SwapInputActions', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   return {
     __esModule: true,
-    default: ({ showActionBuy }: { showActionBuy: boolean }) =>
-      showActionBuy
-        ? createElement('button', { 'data-testid': 'top-up' })
-        : null,
+    default: ({
+      showActionBuy,
+      showPercentageInput,
+      percentageInputDisabled,
+      isTwap,
+    }: {
+      showActionBuy: boolean;
+      showPercentageInput?: boolean;
+      percentageInputDisabled?: boolean;
+      isTwap?: boolean;
+    }) =>
+      createElement(
+        'div',
+        null,
+        showPercentageInput
+          ? createElement('button', {
+              'data-testid': 'percentage-actions',
+              'data-disabled': String(Boolean(percentageInputDisabled)),
+            })
+          : null,
+        showActionBuy
+          ? createElement('button', {
+              'data-testid': 'top-up',
+              'data-twap': isTwap,
+            })
+          : null,
+      ),
   };
 });
 
@@ -371,10 +461,15 @@ beforeEach(() => {
   mockAddressInfo = mockDefaultAddressInfo;
   mockVerifiedBalance = undefined;
   mockFromToken = undefined;
+  mockSwapType = ESwapTabSwitchType.SWAP;
   mockFromAmount = '';
   mockSourceLoading = false;
   mockFromBalance = '';
   mockFromBalanceOwnerAddress = undefined;
+  mockRowRawBalance = '';
+  mockMultiplierStatus = 'ready';
+  mockFromMultiplierStatus = 'ready';
+  mockKeypadStagesDisabled = undefined;
   mockBalanceDetailsPress.mockClear();
   mockUseXmrBalanceDetails.mockClear();
   mockLastInputProps = undefined;
@@ -383,6 +478,223 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.useRealTimers();
+});
+
+it('keeps a static outline for 600ms when the moving edge is unavailable', () => {
+  const token = {
+    networkId: 'sol--101',
+    contractAddress: '',
+    isNative: true,
+    symbol: 'SOL',
+    decimals: 9,
+  };
+  const highlight = createSwapFromTokenHighlight(token);
+  const view = render(<>{highlight(token, token, true)}</>);
+  const ring = view.getByTestId('swap-from-token-highlight');
+  const edge = view.getByTestId('swap-from-token-edge');
+  const animate = jest.fn();
+  Object.assign(ring, { animate });
+  Object.assign(edge, { animate: undefined });
+  act(() => {
+    jest.advanceTimersByTime(130);
+  });
+  expect(ring.style.opacity).toBe('0.8');
+  expect(edge.style.opacity).toBe('0');
+  expect(animate).not.toHaveBeenCalled();
+  act(() => {
+    jest.advanceTimersByTime(600);
+  });
+  expect(ring.style.opacity).toBe('0');
+});
+
+describe('home From token highlight', () => {
+  const token = {
+    networkId: 'sol--101',
+    contractAddress: 'Mint',
+    symbol: 'USDC',
+    decimals: 6,
+  };
+
+  it('softens the neutral outline when switching to dark mode', () => {
+    const highlight = createSwapFromTokenHighlight(token);
+    const view = render(<>{highlight(token, token)}</>);
+    const ring = view.getByTestId('swap-from-token-highlight');
+    expect(ring.style.boxShadow).toContain('var(--borderActive) 56%');
+    view.rerender(<>{highlight(token, token, true)}</>);
+    expect(ring.style.boxShadow).toContain('var(--borderActive) 44%');
+  });
+
+  function advance(ms: number) {
+    act(() => {
+      jest.advanceTimersByTime(ms);
+    });
+  }
+
+  function renderFrom() {
+    const highlight = createSwapFromTokenHighlight(token);
+    const card = (intent = highlight) => (
+      <SwapFromTokenHighlightContext.Provider value={intent}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={mockFromToken}
+          amountValue=""
+          balance=""
+          onSelectToken={jest.fn()}
+        />
+      </SwapFromTokenHighlightContext.Provider>
+    );
+    const view = render(card());
+    const outline = () => view.queryByTestId('swap-from-token-highlight');
+    const cancel = jest.fn();
+    const animate = jest.fn(() => ({ cancel }));
+    const cancelEdge = jest.fn();
+    const moveEdge = jest.fn(() => ({ cancel: cancelEdge }));
+    const attach = () => {
+      const ring = view.getByTestId('swap-from-token-highlight');
+      Object.assign(ring, { animate });
+      Object.assign(view.getByTestId('swap-from-token-edge'), {
+        animate: moveEdge,
+      });
+    };
+    const update = (intent = highlight) => {
+      view.rerender(card(intent));
+      if (outline()) attach();
+    };
+    const match = () => {
+      mockFromTokenState = { status: 'ready', token };
+      mockFromToken = token;
+      update();
+    };
+    return {
+      view,
+      update,
+      match,
+      outline,
+      animate,
+      moveEdge,
+      cancel,
+      cancelEdge,
+    };
+  }
+
+  function expectNoInputSideEffects() {
+    expect(mockFocus).not.toHaveBeenCalled();
+    expect(mockLoadSwapSelectTokenDetail).not.toHaveBeenCalled();
+  }
+
+  it('waits for both selected and displayed tokens to match', () => {
+    const { update, match, outline } = renderFrom();
+    expect(outline()).toBeNull();
+    mockFromTokenState = { status: 'ready', token };
+    mockFromToken = { ...token, networkId: 'evm--1' };
+    update();
+    expect(outline()).toBeNull();
+    mockFromToken = token;
+    mockFromTokenState = {
+      status: 'ready',
+      token: { ...token, contractAddress: 'mint' },
+    };
+    update();
+    expect(outline()).toBeNull();
+    match();
+    expect(outline()).not.toBeNull();
+    expectNoInputSideEffects();
+  });
+
+  it('does not replay after reversing a pair before the outline starts', () => {
+    const { match, update, animate, moveEdge } = renderFrom();
+    match();
+    advance(90);
+    mockFromToken = undefined;
+    update();
+    advance(1000);
+    mockFromToken = token;
+    update();
+    advance(200);
+    expect(animate).not.toHaveBeenCalled();
+    expect(moveEdge).not.toHaveBeenCalled();
+    expectNoInputSideEffects();
+  });
+
+  it('coalesces pending handoffs into one outline and moving edge', () => {
+    const { match, update, animate, moveEdge } = renderFrom();
+    match();
+    update(createSwapFromTokenHighlight(token));
+    advance(200);
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ offset: 0.15, opacity: 0.53 }),
+        { offset: 1, opacity: 0 },
+      ]),
+      expect.objectContaining({ duration: 600 }),
+    );
+    expect(moveEdge).toHaveBeenCalledTimes(1);
+    expect(moveEdge).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ offset: 0, maskPosition: '-162% 50%' }),
+        expect.objectContaining({ offset: 0.54, maskPosition: '221% 50%' }),
+        expect.objectContaining({ offset: 0.65, maskPosition: '221% 50%' }),
+        expect.objectContaining({ offset: 1, opacity: 0 }),
+      ]),
+      expect.objectContaining({ duration: 600 }),
+    );
+    expectNoInputSideEffects();
+  });
+
+  it('preserves feedback across refreshes and replays only on a new press', () => {
+    const { match, update, outline, animate, moveEdge, cancel, cancelEdge } =
+      renderFrom();
+    match();
+    advance(200);
+    mockFromToken = { ...token, price: '1' };
+    update();
+    advance(800);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(cancelEdge).not.toHaveBeenCalled();
+    expect(moveEdge).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledTimes(1);
+    mockFromToken = undefined;
+    update();
+    expect(outline()).toBeNull();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancelEdge).toHaveBeenCalledTimes(1);
+    mockFromToken = token;
+    update();
+    advance(200);
+    expect(animate).toHaveBeenCalledTimes(1);
+    update(createSwapFromTokenHighlight(token));
+    advance(200);
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(moveEdge).toHaveBeenCalledTimes(2);
+    expectNoInputSideEffects();
+  });
+
+  it('honors reduced motion even with animation support and clears the static timer on unmount', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+    Object.defineProperty(globalThis, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+      }),
+    });
+    try {
+      const { view, match, animate, moveEdge } = renderFrom();
+      match();
+      const ring = view.getByTestId('swap-from-token-highlight');
+      advance(130);
+      expect(ring.style.opacity).toBe('0.8');
+      expect(animate).not.toHaveBeenCalled();
+      expect(moveEdge).not.toHaveBeenCalled();
+      view.unmount();
+      expect(ring.style.opacity).toBe('0');
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'matchMedia', original);
+      else Reflect.deleteProperty(globalThis, 'matchMedia');
+    }
+    expectNoInputSideEffects();
+  });
 });
 
 it('control: with no amount the pay input is focused 350ms after the page gains focus', () => {
@@ -646,6 +958,41 @@ it('XMR can use Max from the balance row and 100% from the keyboard', () => {
   expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
 });
 
+it.each([false, true])(
+  'identifies a TWAP form top up with keypad=%s',
+  (keypad) => {
+    mockSwapType = ESwapTabSwitchType.TWAP;
+    mockFromToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      symbol: 'ETH',
+      decimals: 18,
+      isNative: true,
+    };
+    mockAddressInfo = {
+      ...mockDefaultAddressInfo,
+      networkId: 'evm--1',
+      accountInfo: { account: { id: 'account' } },
+    };
+    mockFromAmount = '2';
+    mockFromBalance = '1';
+    mockFromBalanceOwnerAddress = mockAddressInfo.address;
+    const keypadStore = keypad ? createSwapAmountKeypadStore() : undefined;
+    const view = render(
+      <SwapAmountKeypadContext.Provider value={keypadStore}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={mockFromToken}
+          amountValue={mockFromAmount}
+          balance={mockFromBalance}
+          onSelectToken={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>,
+    );
+    expect(view.getByTestId('top-up').getAttribute('data-twap')).toBe('true');
+  },
+);
+
 it('uses the selected BTC address for the balance, Top up and percentage controls', () => {
   mockFromToken = {
     networkId: 'btc--0',
@@ -714,6 +1061,163 @@ it('uses the selected BTC address for the balance, Top up and percentage control
   expect(view.queryByTestId('swap-balance-refresh-button')).toBeNull();
 });
 
+describe('a Solana token picked from the selector', () => {
+  // The selector item: a balance, and no multiplier to read it with.
+  const pickedToken: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: 'scaled-mint',
+    symbol: 'AAPLx',
+    decimals: 8,
+  };
+  const onBalanceMaxPress = jest.fn();
+  const renderRow = (token: ISwapToken, amountValue = '1') => (
+    <SwapInputContainer
+      direction={ESwapDirectionType.FROM}
+      token={token}
+      amountValue={amountValue}
+      balance=""
+      onSelectToken={jest.fn()}
+      onBalanceMaxPress={onBalanceMaxPress}
+    />
+  );
+  beforeEach(() => {
+    onBalanceMaxPress.mockClear();
+    mockFromToken = pickedToken;
+    mockRowRawBalance = '15';
+    mockMultiplierStatus = 'checking';
+    mockFromMultiplierStatus = 'checking';
+  });
+
+  it('shows no balance number, Max, or active percentage stages until Wallet answers, then enables all at once even while TO is still checking', () => {
+    const view = render(renderRow(pickedToken));
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBeNull();
+    expect(amount.getAttribute('data-balance-loading')).toBe('true');
+    expect(view.queryByTestId('swap-max-button')).toBeNull();
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('true');
+    expect(
+      view.getByTestId('keyboard-stages').getAttribute('data-disabled'),
+    ).toBe('true');
+
+    // Wallet's answer lands as one step: raw balance and multiplier. Even if
+    // the receiving token's multiplier check is still 'checking', FROM Max and
+    // percentage stages are immediately enabled.
+    mockRowRawBalance = '10';
+    mockFromMultiplierStatus = 'ready';
+    const confirmedFrom = { ...pickedToken, balanceMultiplier: '1.5' };
+    mockFromToken = confirmedFrom;
+    view.rerender(renderRow(confirmedFrom));
+    expect(amount.getAttribute('data-balance')).toBe('15');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('false');
+    expect(
+      view.getByTestId('keyboard-stages').getAttribute('data-disabled'),
+    ).toBe('false');
+    view.getByTestId('swap-max-button').click();
+    expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('enables keypad percentage stages (mobile 100% Max) once FROM multiplier is ready while pair status is checking', () => {
+    const store = createSwapAmountKeypadStore();
+    const view = render(
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={pickedToken}
+          amountValue=""
+          balance=""
+          onSelectToken={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>,
+    );
+    expect(mockKeypadStagesDisabled).toBe(true);
+
+    const confirmedFrom = { ...pickedToken, balanceMultiplier: '1' };
+    mockFromToken = confirmedFrom;
+    mockFromMultiplierStatus = 'ready';
+    view.rerender(
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={confirmedFrom}
+          amountValue=""
+          balance=""
+          onSelectToken={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>,
+    );
+    expect(mockKeypadStagesDisabled).toBe(false);
+  });
+
+  it('blocks non-snapshotted percentage stages while FROM itself is re-verifying an old multiplier, while keeping Max intact', () => {
+    const confirmedFrom = { ...pickedToken, balanceMultiplier: '1.5' };
+    mockFromToken = confirmedFrom;
+    mockFromMultiplierStatus = 'checking';
+    const view = render(renderRow(confirmedFrom));
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBe('22.5');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+    expect(view.getByTestId('swap-max-button')).toBeTruthy();
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('true');
+
+    mockFromMultiplierStatus = 'ready';
+    view.rerender(renderRow(confirmedFrom));
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('false');
+  });
+
+  it('offers a retry instead of a number once the FROM lookup has failed', () => {
+    mockMultiplierStatus = 'failed';
+    mockFromMultiplierStatus = 'failed';
+    const view = render(renderRow(pickedToken));
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBe('--');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+    expect(view.queryByTestId('swap-max-button')).toBeNull();
+    view.getByTestId('swap-balance-refresh-button').click();
+    expect(mockLoadSwapSelectTokenDetail).toHaveBeenCalledWith(
+      ESwapDirectionType.FROM,
+      mockAddressInfo,
+      true,
+    );
+  });
+
+  it('control: the To row, which has no Max, keeps its number during the check', () => {
+    const view = render(
+      <SwapInputContainer
+        direction={ESwapDirectionType.TO}
+        token={pickedToken}
+        amountValue=""
+        balance=""
+        onSelectToken={jest.fn()}
+      />,
+    );
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBe('15');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+  });
+
+  it('control: an EVM token shows the selector balance and Max at once', () => {
+    const evmPicked = { ...pickedToken, networkId: 'evm--1', symbol: 'USDC' };
+    mockFromToken = evmPicked;
+    mockFromMultiplierStatus = 'ready';
+    const view = render(renderRow(evmPicked));
+    expect(view.getByTestId('amount').getAttribute('data-balance')).toBe('15');
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('false');
+    view.getByTestId('swap-max-button').click();
+    expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
+  });
+});
+
 it('focusing the pay amount raises the Android percentage bar and blur lowers it', () => {
   renderAmount(ESwapDirectionType.FROM);
   const lastFlag = () =>
@@ -758,13 +1262,25 @@ it('a pay amount that unmounts unfocused leaves the percentage bar flag alone', 
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
 });
 
-function renderWithKeypad(direction: ESwapDirectionType) {
+it('edits the pay amount at the selection reported by the native input', () => {
+  renderWithKeypad(ESwapDirectionType.FROM, '12345');
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
+  act(() => mockFieldEditor?.onSelection({ value: '12345', start: 2, end: 3 }));
+  let result;
+  act(() => {
+    result = mockKeypadEditor?.applyKey('12345', '9');
+  });
+  expect(result).toEqual({ status: 'accepted', value: '12945' });
+});
+
+function renderWithKeypad(direction: ESwapDirectionType, value = '') {
   const store = createSwapAmountKeypadStore();
   return render(
     <SwapAmountKeypadContext.Provider value={store}>
       <SwapInputContainer
         direction={direction}
-        amountValue=""
+        amountValue={value}
         balance=""
         onSelectToken={jest.fn()}
       />
@@ -772,10 +1288,48 @@ function renderWithKeypad(direction: ESwapDirectionType) {
   );
 }
 
+it('reclaims 18pt from card padding only on the short phone form', () => {
+  const store = createSwapAmountKeypadStore();
+  const cards = (mode: ISwapKeypadSpacing) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapKeypadFormContext.Provider value={mode}>
+        {[ESwapDirectionType.FROM, ESwapDirectionType.TO].map((direction) => (
+          <SwapInputContainer
+            key={direction}
+            direction={direction}
+            amountValue=""
+            balance=""
+            onSelectToken={jest.fn()}
+          />
+        ))}
+      </SwapKeypadFormContext.Provider>
+    </SwapAmountKeypadContext.Provider>
+  );
+  const { container, rerender } = render(cards('normal'));
+  const padding = () =>
+    Array.from(container.children, (node) => [
+      node.getAttribute('data-pt'),
+      node.getAttribute('data-pb'),
+    ]);
+  for (const mode of ['normal', 'compact'] as const) {
+    rerender(cards(mode));
+    expect(padding()).toEqual([
+      ['$2', '$3.5'],
+      ['$2', '$1.5'],
+    ]);
+  }
+  rerender(cards('short'));
+  expect(padding()).toEqual([
+    [null, '$2.5'],
+    ['$2', '$0'],
+  ]);
+});
+
 it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
   const view = renderWithKeypad(ESwapDirectionType.FROM);
 
-  expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+  expect(mockFieldEditor).toBeDefined();
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
   expect(view.queryByTestId('keyboard-stages')).toBeNull();
   expect(
     view.getByTestId('amount').getAttribute('data-accessory-id'),
@@ -790,6 +1344,49 @@ it('with the in-app keypad focusing the pay amount leaves the Android percentage
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
 });
 
+it('reveals the scrolled phone form once on keypad focus and not on quote refresh or Limit', () => {
+  const store = createSwapAmountKeypadStore();
+  const reveal = jest.fn();
+  store.registerFormRevealer(reveal);
+  const renderPay = (value: string, inputLoading = false) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapInputContainer
+        direction={ESwapDirectionType.FROM}
+        amountValue={value}
+        inputLoading={inputLoading}
+        balance=""
+        onSelectToken={jest.fn()}
+      />
+    </SwapAmountKeypadContext.Provider>
+  );
+
+  const view = render(renderPay('10'));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // Quote refresh and redundant focus while already open do not scroll again.
+  view.rerender(renderPay('10', true));
+  view.rerender(renderPay('10', false));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // After blur, focusing again reveals once more.
+  act(() => mockLastInputProps?.onBlur?.());
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(2);
+  view.unmount();
+
+  // Limit uses the system keyboard instead of the in-app keypad.
+  mockSwapType = ESwapTabSwitchType.LIMIT;
+  try {
+    render(renderPay('10'));
+    act(() => mockLastInputProps?.onFocus?.());
+    expect(reveal).toHaveBeenCalledTimes(2);
+  } finally {
+    mockSwapType = ESwapTabSwitchType.SWAP;
+  }
+});
+
 it('with the in-app keypad each card names its amount for screen readers', () => {
   const pay = renderWithKeypad(ESwapDirectionType.FROM);
   expect(mockLastInputProps?.['aria-label']).toBe('swap_page.from');
@@ -798,6 +1395,7 @@ it('with the in-app keypad each card names its amount for screen readers', () =>
   renderWithKeypad(ESwapDirectionType.TO);
   expect(mockLastInputProps?.['aria-label']).toBe('swap_page.to');
   expect(mockLastInputProps?.showSoftInputOnFocus).toBeUndefined();
+  expect(mockLastInputProps?.disableKeyboardShortcuts).toBeUndefined();
 });
 
 describe('funding entry looking up its pay token', () => {

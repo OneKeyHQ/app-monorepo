@@ -9,6 +9,7 @@ import {
   usePerpsActiveAssetAtom,
   usePerpsActiveAssetCtxMidPriceBySource,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatPriceToSignificantDigits } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
@@ -72,6 +73,10 @@ export function usePerpsMidPrice({
     },
     [actions, coin, requestedSzDecimals],
     {
+      // Native position rows (the only `display` callers) skip route-focus
+      // tracking: every focus change would re-render each row before a page
+      // can dismiss. The precision lookup is cached per coin.
+      checkIsFocused: !platformEnv.isNative || source !== 'display',
       undefinedResultIfError: true,
     },
   );

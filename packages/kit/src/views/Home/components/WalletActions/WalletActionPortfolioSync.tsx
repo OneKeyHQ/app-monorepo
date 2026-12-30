@@ -2,11 +2,13 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList, runAfterActionListClose } from '@onekeyhq/components';
+import { runAfterActionListClose } from '@onekeyhq/components';
 import { usePortfolioSyncUiStateAtom } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { HomeTestIDs } from '../../testIDs';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionPortfolioSync({
   onClose,
@@ -29,7 +31,7 @@ export function WalletActionPortfolioSync({
   }
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       testID={HomeTestIDs.portfolioUpdateAction}
       trackID="wallet-action-update-portfolio"
       icon="OnekeyDeviceCustom"

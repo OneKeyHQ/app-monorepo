@@ -44,7 +44,10 @@ import { isUnsupportedAaveNativeReserve } from '../../components/borrowNativeRes
 import { useBorrowMarkets } from '../../hooks/useBorrowMarkets';
 
 import { DetailsPart } from './components/DetailsPart';
-import { useBorrowReserveDetailData } from './hooks/useBorrowReserveDetailData';
+import {
+  useBorrowReserveDetailData,
+  useReserveAccountScope,
+} from './hooks/useBorrowReserveDetailData';
 import { useReservePage } from './hooks/useReservePage';
 import { ReserveDetailsPhone } from './phone/ReserveDetailsPhone';
 
@@ -79,20 +82,26 @@ const LegacyReserveDetailsPage = () => {
     indexedAccountId,
   } = route.params;
 
+  const { scopedAccountId, scopedIndexedAccountId } = useReserveAccountScope({
+    isModalPage,
+    routeAccountId,
+    routeIndexedAccountId: indexedAccountId,
+  });
+
   const { earnAccount, details, reserveToken, isLoading, refreshData } =
     useBorrowReserveDetailData({
-      accountId: routeAccountId,
+      accountId: scopedAccountId,
       networkId,
-      indexedAccountId,
+      indexedAccountId: scopedIndexedAccountId,
       provider,
       marketAddress,
       reserveAddress,
       resolveTokenMetadata: !routeLogoURI,
     });
 
-  const accountId = earnAccount?.account?.id || routeAccountId || '';
+  const accountId = earnAccount?.account?.id || scopedAccountId || '';
   const formIndexedAccountId =
-    earnAccount?.account?.indexedAccountId ?? indexedAccountId;
+    earnAccount?.account?.indexedAccountId ?? scopedIndexedAccountId;
   const symbol = reserveToken?.symbol || routeSymbol;
   const logoURI = reserveToken?.logoURI || routeLogoURI;
   const isShareMetadataReady = Boolean(routeLogoURI || reserveToken?.logoURI);

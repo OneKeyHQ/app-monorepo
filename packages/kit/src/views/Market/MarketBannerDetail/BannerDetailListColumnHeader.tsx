@@ -18,6 +18,7 @@ export function resolveBannerDetailColumnMode(
   return 'compact';
 }
 
+const ICON_COLUMN_WIDTH = 46;
 const BANNER_SORT_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 } as const;
 
 function getBannerSortIconName(sortType?: IBannerDetailSortType) {
@@ -36,22 +37,33 @@ export function BannerDetailListColumnHeader({
   change24hColumnTitle,
   onChangeSortPress,
   columnMode = 'compact',
+  isAboveNativeRows,
 }: {
   primaryColumnTitle: string;
   changeSortType?: IBannerDetailSortType;
   change24hColumnTitle: string;
   onChangeSortPress: () => void;
   columnMode?: IBannerDetailColumnMode;
+  // Native rows share out the width beside the token's icon, React rows count
+  // the icon into the name column.
+  isAboveNativeRows?: boolean;
 }) {
   const intl = useIntl();
   const changeSortIconName = getBannerSortIconName(changeSortType);
 
   if (columnMode !== 'compact') {
     return (
-      <XStack key="table" px="$5" py="$2" gap="$2" ai="center">
+      <XStack
+        key="table"
+        pl={isAboveNativeRows ? 20 + ICON_COLUMN_WIDTH : '$5'}
+        pr="$5"
+        py="$2"
+        gap="$2"
+        ai="center"
+      >
         <XStack flex={2} minWidth={0}>
           <SizableText
-            pl={46}
+            pl={isAboveNativeRows ? 0 : ICON_COLUMN_WIDTH}
             color="$textSubdued"
             size="$bodySmMedium"
             numberOfLines={1}

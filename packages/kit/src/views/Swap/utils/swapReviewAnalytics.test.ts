@@ -216,6 +216,21 @@ describe('swap review analytics lifecycle', () => {
     }
   });
 
+  it('excludes dialog mount and body render from the time spent on a tip', () => {
+    const { session, logger, at } = createHarness();
+    at(120);
+    session.tipShown();
+    at(500);
+    session.tipShown();
+    at(5120);
+    session.tipContinued();
+    at(5150);
+    session.open({ ...openParams, swapType: 'TWAP' });
+    expect(logger.swapReviewOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ openDelayMs: 5150, tipWaitMs: 5000 }),
+    );
+  });
+
   it('omits the trade entry when the review has no source', () => {
     const { session } = createHarness();
     expect(session.context('quote-0')).toStrictEqual({

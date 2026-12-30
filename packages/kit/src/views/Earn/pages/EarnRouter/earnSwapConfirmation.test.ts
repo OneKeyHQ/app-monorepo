@@ -1,14 +1,17 @@
 import 'fake-indexeddb/auto';
+import { createIntl } from 'react-intl';
 
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { SimpleDbEntityEarnFunding } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarnFunding';
+import { BinanceSmartChainUSDT } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { LOCALE_LOADERS } from '@onekeyhq/shared/src/locale/localeLoaders';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
 import type {
@@ -31,6 +34,7 @@ import type {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { getEarnFunding } from './earnFundingRegistry';
+import { buildEarnSwapToken, listPayTokens } from './earnRouter.utils';
 import {
   confirmEarnSwap,
   fetchEarnSwapQuote,
@@ -970,6 +974,153 @@ it.each<[string, ISwapToken]>([
   },
 );
 
+it.each(['payer', 'receiver'])(
+  'refuses a scaled bridge %s before requesting a quote (OK-69814)',
+  async (side) => {
+    mockFetchQuote.mockRejectedValueOnce(
+      new OneKeyLocalError('unexpected quote'),
+    );
+    await expect(
+      fetchEarnSwapQuote({
+        fromToken: {
+          ...fromToken,
+          balanceMultiplier: side === 'payer' ? '1.5' : '1',
+        },
+        toToken: {
+          ...toToken,
+          networkId: 'evm--56',
+          balanceMultiplier: side === 'receiver' ? '1.5' : '1',
+        },
+        account: payer,
+        toAccount: { ...payer, networkId: 'evm--56' },
+        amount: '1',
+        standalone: true,
+      }),
+    ).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(mockFetchQuote).not.toHaveBeenCalled();
+  },
+);
+
+it('rejects a standalone payer scaled only on the wallet fiat snapshot (OK-69814)', async () => {
+  const networkId = 'sol--101';
+  const [holding] = listPayTokens({
+    depositSymbol: 'USDG',
+    group: {
+      networkId,
+      tokens: [
+        {
+          $key: 'xstock',
+          networkId,
+          symbol: 'TSLAx',
+          name: 'TSLAx',
+          address: 'ScaledMint',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: {
+        xstock: {
+          balance: '2000000',
+          balanceParsed: '2',
+          fiatValue: '900',
+          price: 300,
+          currency: 'usd',
+          balanceMultiplier: '1.5',
+        },
+      },
+    },
+  });
+  expect(holding.amount).toBe('3');
+  mockFetchQuote.mockRejectedValueOnce(
+    new OneKeyLocalError('unexpected quote'),
+  );
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: buildEarnSwapToken({ networkId, token: holding.token }),
+      toToken: {
+        ...toToken,
+        networkId,
+        contractAddress: 'USDGmint',
+        isNative: false,
+      },
+      amount: holding.amount,
+      account: { ...payer, networkId },
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  expect(mockFetchQuote).not.toHaveBeenCalled();
+});
+
+it('quotes a standalone same-network swap into a non-EVM contract token while rejecting native or scaled outputs (OK-69814)', async () => {
+  const solFrom: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: '',
+    isNative: true,
+    symbol: 'SOL',
+    name: 'Solana',
+    decimals: 9,
+  };
+  const solUsdg: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+    isNative: false,
+    symbol: 'USDG',
+    name: 'Global Dollar',
+    decimals: 6,
+  };
+  const solPayer = {
+    accountId: 'hd-1--sol',
+    networkId: 'sol--101',
+    address: '5UCR1uEB52',
+  };
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: {
+        ...solUsdg,
+        contractAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        symbol: 'USDC',
+      },
+      toToken: solFrom,
+      amount: '1',
+      account: solPayer,
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: { ...solFrom, balanceMultiplier: '1.2' },
+      toToken: solUsdg,
+      amount: '1',
+      account: solPayer,
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  expect(mockFetchQuote).not.toHaveBeenCalled();
+
+  const quotePromise = fetchEarnSwapQuote({
+    fromToken: solFrom,
+    toToken: solUsdg,
+    amount: '0.03901829',
+    account: solPayer,
+    standalone: true,
+  });
+  const best = {
+    info: { provider: 'jupiter', providerName: 'Jupiter' },
+    fromTokenInfo: solFrom,
+    toTokenInfo: solUsdg,
+    fromAmount: '0.03901829',
+    toAmount: '2.41',
+  };
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ data: [best] }),
+    lastEventId: null,
+    url: '',
+  });
+  emitQuoteEvent({ type: 'done' });
+  await expect(quotePromise).resolves.toMatchObject(best);
+});
+
 it('takes the same EVM funding hash in another casing as the one it recorded', async () => {
   const { confirm, prepared, reservation, onAccepted, result } =
     startConfirmation();
@@ -1341,6 +1492,252 @@ it('does not overwrite an earlier stream error with a later zero count', async (
     url: '',
   });
   await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
+});
+
+describe('Earn deposit provider diagnostics', () => {
+  const usdt = {
+    ...fromToken,
+    symbol: 'USDT',
+    decimals: 6,
+  };
+  const steth = {
+    ...toToken,
+    symbol: 'stETH',
+    decimals: 18,
+  };
+  const row = (provider: string, extra: Record<string, unknown> = {}) => ({
+    info: {
+      provider,
+      providerName: provider,
+    },
+    fromTokenInfo: usdt,
+    toTokenInfo: steth,
+    ...extra,
+  });
+  const send = (data: unknown[]) => {
+    emitQuoteEvent({
+      type: 'message',
+      data: JSON.stringify({ data }),
+      lastEventId: null,
+      url: '',
+    });
+  };
+  const finish = () => {
+    emitQuoteEvent({ type: 'done' });
+  };
+  const setup = async (amount: string, locale: 'en-US' | 'zh-CN' = 'zh-CN') => {
+    const intl = createIntl({
+      locale,
+      messages: await LOCALE_LOADERS[locale](),
+    });
+    return {
+      request: fetchEarnSwapQuote({
+        fromToken: usdt,
+        toToken: steth,
+        account: payer,
+        amount,
+        distinguishQuoteErrors: true,
+        depositQuoteIntl: intl,
+      }),
+    };
+  };
+  const signed = (amount = '22') =>
+    row('cow', {
+      fromAmount: amount,
+      toAmount: '0.0143',
+      swapShouldSignedData: {
+        unSignedInfo: {
+          origin: 'fixture',
+          scope: 'fixture',
+          signedType: 'ETH_SIGN_TYPED_DATA_V4',
+        },
+      },
+    });
+  const usable = (amount = '22') =>
+    row('dex', {
+      fromAmount: amount,
+      toAmount: '0.014',
+    });
+
+  it('preserves a limit-only row without fromAmount', async () => {
+    const { request } = await setup('3');
+    send([row('okx', { limit: { min: '5.004679' } })]);
+    finish();
+    await expect(request).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.004679',
+        value: '5.004679',
+        source: 'structured',
+      },
+    });
+  });
+
+  it.each([
+    ['zh-CN', '最低金额要求 5.004679 USDT'],
+    ['en-US', 'Min amount requires 5.004679 USDT'],
+  ] as const)(
+    'recognizes the provider minimum in %s',
+    async (locale, errorMessage) => {
+      const { request } = await setup('3', locale);
+      send([row('cow', { errorMessage })]);
+      finish();
+      await expect(request).rejects.toMatchObject({
+        reason: 'unsupported',
+        quoteIssue: {
+          kind: 'limit',
+          side: 'min',
+          value: '5.004679',
+          source: 'providerText',
+        },
+      });
+    },
+  );
+
+  it('picks the lowest actionable minimum across routes and prefers executable quotes', async () => {
+    const { request } = await setup('3');
+    send([row('a', { limit: { min: '20' } })]);
+    send([row('b', { limit: { min: '5.004679' } })]);
+    send([row('c', { limit: { min: '10' } })]);
+    finish();
+    await expect(request).rejects.toMatchObject({
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        value: '5.004679',
+      },
+    });
+
+    const { request: withUsable } = await setup('22');
+    send([signed(), row('limited', { limit: { min: '50' } })]);
+    send([usable()]);
+    finish();
+    await expect(withUsable).resolves.toMatchObject({
+      info: { provider: 'dex' },
+      fromAmount: '22',
+    });
+  });
+
+  it('reports a signed-order-only quote distinctly from an empty route', async () => {
+    const { request } = await setup('22');
+    send([signed()]);
+    send([row('other', { errorMessage: 'unavailable' })]);
+    finish();
+    await expect(request).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'signedOrderUnsupported',
+      },
+    });
+  });
+
+  it('does not turn arbitrary provider text or interrupted streams into a minimum', async () => {
+    const { request } = await setup('3');
+    send([row('cow', { errorMessage: 'provider unavailable' })]);
+    finish();
+    await expect(request).rejects.toMatchObject({ reason: 'unknown' });
+
+    const { request: interrupted } = await setup('3');
+    send([row('a', { limit: { min: '5' } })]);
+    emitQuoteEvent({
+      type: 'error',
+      message: 'disconnected',
+      xhrState: 0,
+      xhrStatus: 0,
+    });
+    await expect(interrupted).rejects.toMatchObject({ reason: 'unknown' });
+  });
+
+  it('evicts a superseded quote when the same route later reports a binding limit while preserving sibling named routes', async () => {
+    const onBest = jest.fn();
+    const intl = createIntl({
+      locale: 'en-US',
+      messages: await LOCALE_LOADERS['en-US'](),
+    });
+    const superseded = fetchEarnSwapQuote({
+      fromToken: usdt,
+      toToken: steth,
+      account: payer,
+      amount: '3',
+      distinguishQuoteErrors: true,
+      depositQuoteIntl: intl,
+      onBest,
+    });
+    send([
+      row('routeA', { fromAmount: '3', toAmount: '10' }),
+      row('routeB', { fromAmount: '3', toAmount: '9' }),
+    ]);
+    expect(onBest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        info: expect.objectContaining({ provider: 'routeA' }),
+        toAmount: '10',
+      }),
+    );
+    send([
+      row('routeA', {
+        fromAmount: '3',
+        toAmount: '8',
+        limit: { min: '5' },
+      }),
+    ]);
+    expect(onBest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        info: expect.objectContaining({ provider: 'routeB' }),
+        toAmount: '9',
+      }),
+    );
+    finish();
+    await expect(superseded).resolves.toMatchObject({
+      info: { provider: 'routeB' },
+      toAmount: '9',
+    });
+
+    // When the sole usable route withdraws via a binding limit, finish surfaces the limit issue
+    const { request: soleWithdrawn } = await setup('3', 'en-US');
+    send([row('routeA', { fromAmount: '3', toAmount: '10' })]);
+    send([
+      row('routeA', {
+        fromAmount: '3',
+        toAmount: '8',
+        limit: { min: '5' },
+      }),
+    ]);
+    finish();
+    await expect(soleWithdrawn).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        value: '5',
+      },
+    });
+
+    // Another named route under the same provider key survives a sibling route's limit
+    const { request: multiRoute } = await setup('3', 'en-US');
+    send([
+      {
+        ...row('agg', { fromAmount: '3', toAmount: '9.5' }),
+        info: { provider: 'agg', providerName: 'agg-fast' },
+      },
+    ]);
+    send([
+      {
+        ...row('agg', {
+          fromAmount: '3',
+          toAmount: '8',
+          limit: { min: '5' },
+        }),
+        info: { provider: 'agg', providerName: 'agg-deep' },
+      },
+    ]);
+    finish();
+    await expect(multiRoute).resolves.toMatchObject({
+      info: { provider: 'agg', providerName: 'agg-fast' },
+      toAmount: '9.5',
+    });
+  });
 });
 
 it('releases a setup failure without claiming a possible broadcast', async () => {
@@ -1947,16 +2344,24 @@ describe('standalone Pay with', () => {
         ).getEarnFunding,
       );
   });
-  async function openTransfer() {
+  async function openTransfer(options?: {
+    conflictScopes?: string[];
+    minimum: string;
+    quotedMinimum?: string;
+    beforeSend: (amount: string) => Promise<boolean>;
+  }) {
     const prepared = prepareSwapFixture();
     const quote = {
       ...prepared.buildRes.result,
       fromAmount: '1',
       toAmount: '4',
+      minToAmount: options?.quotedMinimum ?? '3.95',
       allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
     };
     mockCheckAllowance.mockResolvedValue({ isApproved: true });
-    mockBuildSwap.mockResolvedValue({ result: quote });
+    mockBuildSwap.mockResolvedValue({
+      result: options ? { ...quote, minToAmount: options.minimum } : quote,
+    });
     jest
       .mocked(buildMarketExecutionPayload)
       .mockResolvedValue(prepared.execution);
@@ -1981,6 +2386,8 @@ describe('standalone Pay with', () => {
       isCurrent,
       currencyInfo: { id: 'usd', symbol: '$' },
       onBroadcast,
+      beforeSend: options?.beforeSend,
+      conflictScopes: options?.conflictScopes,
       navigateToConfirm: async (callbacks) => opened.resolve(callbacks),
     });
     const confirm = await Promise.race([
@@ -1991,6 +2398,235 @@ describe('standalone Pay with', () => {
     ]);
     return { confirm, result, onBroadcast, isCurrent, prepared };
   }
+
+  it('blocks a payment if another tab claims the WETH supply during confirmation (OK-70213)', async () => {
+    const reserve = (address: string) =>
+      JSON.stringify([
+        'loan-operation',
+        'supply',
+        payer.accountId,
+        'evm--1',
+        payer.address,
+        'aave',
+        '0xmarket',
+        address,
+      ]);
+    const legacy = reserve('0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2');
+    const payment = await openTransfer({
+      minimum: '3.95',
+      beforeSend: async () => true,
+      conflictScopes: [reserve(''), legacy],
+    });
+    const prior = await mockFunding.changeFunding(legacy, {
+      type: 'claim',
+      attemptId: 'old-tab',
+      intentAmount: '1',
+    });
+    expect(prior.applied).toBe(true);
+    await expectClosesPage(
+      payment.confirm.onBeforeSend?.(swapSend(payment.prepared)),
+    );
+    await expect(payment.result).rejects.toThrow();
+    expect(payment.onBroadcast).not.toHaveBeenCalled();
+    expect((await mockFunding.getFunding(legacy))?.status).toBe('unknown');
+  });
+
+  it.each([
+    { minToAmount: undefined, toAmount: '1.20' },
+    { minToAmount: 'invalid', toAmount: '1.20' },
+    { minToAmount: ['1'], toAmount: '1.20' },
+    { minToAmount: { toString: null }, toAmount: '1.20' },
+    { minToAmount: '0.999999', toAmount: '1.20' },
+    { minToAmount: '1.21', toAmount: '1.20' },
+    { minToAmount: '1.2000009', toAmount: '1.2000001' },
+    { minToAmount: '1.12', toAmount: '1.31' },
+  ])(
+    'checks the best eligible Unitas bridge quote before funding instead of %j',
+    async (invalid) => {
+      const usdt = {
+        ...toToken,
+        networkId: 'evm--56',
+        symbol: 'USDT',
+        decimals: 18,
+        contractAddress: BinanceSmartChainUSDT,
+      };
+      const pair = {
+        fromTokenInfo: fromToken,
+        toTokenInfo: usdt,
+        fromAmount: '1',
+      };
+      const eligible = {
+        ...pair,
+        info: { provider: 'second', providerName: 'Second' },
+        toAmount: '1.11',
+        minToAmount: '1',
+      };
+      mockFetchQuote.mockImplementationOnce(async () => {
+        for (const candidate of [
+          {
+            ...pair,
+            ...invalid,
+            info: { provider: 'first', providerName: 'First' },
+          },
+          eligible,
+          {
+            ...eligible,
+            info: { provider: 'third', providerName: 'Third' },
+            toAmount: '1.06',
+          },
+        ]) {
+          emitQuoteEvent({
+            type: 'message',
+            data: JSON.stringify({ data: [candidate] }),
+            lastEventId: null,
+            url: '',
+          });
+        }
+        emitQuoteEvent({ type: 'done' });
+      });
+      const onQuote = jest.fn();
+      const beforeSend = jest.fn(async () => false);
+      await sendEarnTransfer({
+        account: payer,
+        toAccount: { ...payer, networkId: usdt.networkId },
+        fromToken,
+        toToken: usdt,
+        amount: '1',
+        transferLimits: {
+          minimumDeposit: '1',
+          precision: 6,
+          remainingCap: '1.30',
+        },
+        isCurrent: () => true,
+        currencyInfo: { id: 'usd', symbol: '$' },
+        onBroadcast: jest.fn(),
+        beforeSend,
+        onQuote,
+        navigateToConfirm: jest.fn(),
+      });
+      expect(beforeSend).toHaveBeenCalledTimes(1);
+      expect(beforeSend).toHaveBeenCalledWith('1', '1.11');
+      expect(onQuote).toHaveBeenCalledWith(expect.objectContaining(eligible));
+      expect(mockFetchQuote).toHaveBeenCalledTimes(1);
+      expect(mockBuildSwap).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { limited: false, nextMinimum: '1', expected: 'higher' },
+    { limited: true, nextMinimum: '1', expected: 'lower' },
+    { limited: true, nextMinimum: '1', expected: 'lower', sameProvider: true },
+    { limited: true, nextMinimum: '0.8', expected: 'higher' },
+  ])(
+    'ranks the latest quotes, retaining the estimate for a blocked transfer (%j)',
+    async ({ limited, nextMinimum, expected, sameProvider }) => {
+      const request = fetchEarnSwapQuote({
+        fromToken,
+        toToken,
+        amount: '1',
+        account: payer,
+        standalone: true,
+        transferLimits: limited
+          ? { minimumDeposit: '1', precision: 6 }
+          : undefined,
+      });
+      const pair = {
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '1',
+      };
+      const higher = {
+        ...pair,
+        info: { provider: 'higher', providerName: 'Higher' },
+        toAmount: '1.25',
+        minToAmount: '1.2',
+      };
+      const lower = {
+        ...pair,
+        info: {
+          provider: sameProvider ? 'higher' : 'lower',
+          providerName: 'Lower',
+        },
+        toAmount: '1.1',
+        minToAmount: nextMinimum,
+      };
+      for (const data of [[higher, lower], [{ ...higher, minToAmount: '' }]]) {
+        emitQuoteEvent({
+          type: 'message',
+          data: JSON.stringify({ data }),
+          lastEventId: null,
+          url: '',
+        });
+      }
+      emitQuoteEvent({ type: 'done' });
+      await expect(request).resolves.toMatchObject({
+        info: expected === 'higher' ? higher.info : lower.info,
+        minToAmount: expected === 'higher' ? '' : nextMinimum,
+      });
+    },
+  );
+
+  it.each([true, false])(
+    'discards a withdrawn route before selecting the next quote (alternative=%s)',
+    async (alternative) => {
+      const request = fetchEarnSwapQuote({
+        fromToken,
+        toToken,
+        amount: '1',
+        account: payer,
+        standalone: true,
+        transferLimits: { minimumDeposit: '1', precision: 6 },
+      });
+      const first = {
+        info: { provider: 'fast', providerName: 'Fast' },
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '1',
+        toAmount: '1.2',
+        minToAmount: '1.1',
+      };
+      const second = {
+        ...first,
+        info: { provider: 'safe', providerName: 'Safe' },
+        toAmount: '1.1',
+      };
+      for (const data of [
+        alternative ? [first, second] : [first],
+        [{ ...first, errorMessage: 'unavailable', toAmount: '0' }],
+      ]) {
+        emitQuoteEvent({
+          type: 'message',
+          data: JSON.stringify({ data }),
+          lastEventId: null,
+          url: '',
+        });
+      }
+      emitQuoteEvent({ type: 'done' });
+      if (alternative) {
+        await expect(request).resolves.toMatchObject(second);
+      } else {
+        await expect(request).rejects.toMatchObject({ reason: 'noRoute' });
+      }
+    },
+  );
+
+  it('keeps a missing built minimum distinct from an unchanged estimate', async () => {
+    const beforeSend = jest.fn(async (minimum: string) => Boolean(minimum));
+    await expect(
+      openTransfer({ quotedMinimum: '4', minimum: '', beforeSend }),
+    ).rejects.toThrow('Transfer did not open');
+    expect(beforeSend).toHaveBeenLastCalledWith('', '4');
+    expect(persistEarnSwapHistory).not.toHaveBeenCalled();
+  });
+
+  it('stops before confirmation when the built minimum no longer backs the loan (OK-69814)', async () => {
+    const beforeSend = jest.fn(async (amount: string) => Number(amount) >= 3.9);
+    await expect(openTransfer({ minimum: '3.7', beforeSend })).rejects.toThrow(
+      'Transfer did not open',
+    );
+    expect(beforeSend).toHaveBeenLastCalledWith('3.7', '4');
+    expect(persistEarnSwapHistory).not.toHaveBeenCalled();
+  });
 
   it('does not open a new payment after an ambiguous send and close', async () => {
     const first = await openTransfer();
@@ -2080,6 +2716,7 @@ describe('standalone Pay with', () => {
       ]);
       await expect(result).resolves.toBe(!cancelled);
       expect(onBroadcast).toHaveBeenCalledTimes(1);
+      expect(onBroadcast).toHaveBeenCalledWith(fact.txid);
       expect(persistEarnSwapHistory).toHaveBeenCalledTimes(1);
       expect(persistEarnSwapHistory).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -347,6 +347,62 @@ it('does not restore expired cached rows on a new mount', async () => {
   expect(result.current.trades).toHaveLength(0);
 });
 
+it('does not show expired rows on the first activation of an offline pre-mounted page', async () => {
+  snapshot.mockResolvedValueOnce(trades(1, 30));
+  const first = renderHook(() => usePerpPublicTrades(coin, true));
+  await act(async () => watch.mock.calls.at(-1)?.[0].onStatus?.('connected'));
+  first.unmount();
+  watch.mockClear();
+
+  const { result, rerender } = renderHook(
+    ({ active }) => usePerpPublicTrades(coin, active),
+    { initialProps: { active: false } },
+  );
+  expect(result.current.trades).toHaveLength(0);
+  expect(watch).not.toHaveBeenCalled();
+
+  act(() => jest.advanceTimersByTime(5 * 60_000));
+  snapshot.mockRejectedValueOnce(new Error('offline'));
+  rerender({ active: true });
+  expect(result.current.trades).toHaveLength(0);
+  await act(async () => {
+    watch.mock.calls.at(-1)?.[0].onStatus?.('failed');
+    jest.advanceTimersByTime(1000);
+  });
+  expect(result.current.isError).toBe(true);
+  expect(result.current.trades).toHaveLength(0);
+});
+
+it('reads the latest valid cache for the first active market and retains rows across a pause', async () => {
+  snapshot.mockResolvedValueOnce(trades(1, 30));
+  const first = renderHook(() => usePerpPublicTrades(coin, true));
+  await act(async () => watch.mock.calls.at(-1)?.[0].onStatus?.('connected'));
+  first.unmount();
+
+  const { result, rerender } = renderHook(
+    ({ market, active }) => usePerpPublicTrades(market, active),
+    { initialProps: { market: `xyz:${coin}`, active: false } },
+  );
+  rerender({ market: coin, active: false });
+  expect(result.current.trades).toHaveLength(0);
+  snapshot.mockResolvedValueOnce(trades(31, 30));
+  const second = renderHook(() => usePerpPublicTrades(coin, true));
+  await act(async () => watch.mock.calls.at(-1)?.[0].onStatus?.('connected'));
+  second.unmount();
+
+  rerender({ market: coin, active: true });
+  expect(result.current.trades[0]?.tid).toBe(60);
+  const rows = result.current.trades;
+  rerender({ market: coin, active: false });
+  act(() => jest.advanceTimersByTime(5 * 60_000));
+  rerender({ market: coin, active: true });
+  expect(result.current.trades).toBe(rows);
+
+  rerender({ market: `xyz:${coin}`, active: false });
+  rerender({ market: `xyz:${coin}`, active: true });
+  expect(result.current.trades).toHaveLength(0);
+});
+
 it('expires cached rows on time after an identical retained replay and a failed snapshot', async () => {
   snapshot.mockResolvedValueOnce(trades(1, 30));
   const first = renderHook(() => usePerpPublicTrades(coin, true));

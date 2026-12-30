@@ -19,6 +19,7 @@ import type { IAppUpdateInfo } from '../../appUpdate';
 
 jest.mock('@onekeyfe/react-native-bundle-update', () => ({
   ReactNativeBundleUpdate: {
+    downloadBundle: jest.fn(),
     installBundle: jest.fn(),
     setCurrentUpdateBundleData: jest.fn(),
     clearBundle: jest.fn(),
@@ -458,5 +459,44 @@ describe('native bundle install concurrency', () => {
       BundleUpdate.installBundle(nextTarget),
     ).resolves.toBeUndefined();
     expect(installBundle).toHaveBeenCalledTimes(2);
+  });
+
+  test('downloadBundle preserves undefined diff fields when native falls back to full archive', async () => {
+    const downloadBundleSpy = jest
+      .spyOn(ReactNativeBundleUpdate, 'downloadBundle')
+      .mockResolvedValueOnce({
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        latestVersion: '6.9.0',
+        bundleVersion: '20260101',
+        sha256: 'a'.repeat(64),
+      });
+
+    const result = await BundleUpdate.downloadBundle({
+      downloadUrl: 'https://cdn.onekey.so/full.zip',
+      latestVersion: '6.9.0',
+      bundleVersion: '20260101',
+      fileSize: 4096,
+      sha256: 'a'.repeat(64),
+      signature: 'full-sig',
+      diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+      diffFileSize: 512,
+      diffSha256: 'b'.repeat(64),
+      diffSignature: 'diff-sig',
+    });
+
+    expect(downloadBundleSpy).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      downloadUrl: 'https://cdn.onekey.so/full.zip',
+      latestVersion: '6.9.0',
+      bundleVersion: '20260101',
+      fileSize: 4096,
+      sha256: 'a'.repeat(64),
+      signature: 'full-sig',
+      diffDownloadUrl: undefined,
+      diffFileSize: undefined,
+      diffSha256: undefined,
+      diffSignature: undefined,
+    });
+    downloadBundleSpy.mockRestore();
   });
 });

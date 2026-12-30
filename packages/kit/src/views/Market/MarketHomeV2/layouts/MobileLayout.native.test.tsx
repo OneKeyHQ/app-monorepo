@@ -36,7 +36,11 @@ type IMockListContainerProps = {
   emptyScrollContentMinHeight?: number;
 };
 
+type IPagerState = 'dragging' | 'settling' | 'idle';
+
 type IMockPagerProps = {
+  onTouchStart?: () => void;
+  onTouchEnd?: (event: { nativeEvent: { touches: unknown[] } }) => void;
   children?: ReactNode;
   header?: ReactNode;
   headerHeight: number;
@@ -58,7 +62,7 @@ type IMockPagerProps = {
   ) => void;
   onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
   onPageScrollStateChanged?: (event: {
-    nativeEvent: { pageScrollState: 'dragging' | 'idle' };
+    nativeEvent: { pageScrollState: IPagerState };
   }) => void;
   onNativeTabPress: (event: CollapsiblePagerViewOnNativeTabPressEvent) => void;
 };
@@ -70,6 +74,7 @@ type IMockCategorySelectorProps = {
 };
 
 let mockStickyHeaderLayout: ((event: IMockLayoutEvent) => void) | undefined;
+let mockSuppressPress: (() => boolean) | undefined;
 let mockTrendingListContainerProps: IMockListContainerProps | undefined;
 let mockWatchlistContainerProps: IMockListContainerProps | undefined;
 const mockControllerInputs: Array<
@@ -115,6 +120,10 @@ const mockNativeSelections = {
   stocks: '',
   topCoins: '',
 };
+const mockNativeActivityState: Record<
+  string,
+  { isTabActive?: boolean; isRouteFocused?: boolean }
+> = {};
 
 const mockSpotTabItems = [
   { categoryId: 'trending', tabName: 'Trending' },
@@ -134,7 +143,7 @@ const mockTabsLogic = {
   isTabSelectionInFlight: () => mockSelectionInFlight,
 };
 const mockTheme = Object.fromEntries(
-  ['bgApp', 'bgActive', 'text', 'textSubdued'].map((key) => [
+  ['bgApp', 'bgActive', 'text', 'textSubdued', 'borderActive'].map((key) => [
     key,
     { val: '#000000' },
   ]),
@@ -182,21 +191,31 @@ jest.mock('@onekeyhq/components', () => ({
     bold: 'Inter-Bold',
   },
   IconButton: () => null,
-  Tabs: { TabBar: () => null },
+  getFontSize: (size: string) => (size === '$headingSm' ? 14 : 16),
+  getTokenValue: (token: string) => Number(token.slice(1)) * 4,
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   YStack: ({
     children,
     pt,
     bg,
+    borderBottomWidth,
+    height,
     onLayout,
   }: PropsWithChildren<{
     pt?: number;
     bg?: string;
+    borderBottomWidth?: string;
+    height?: number;
     onLayout?: (event: IMockLayoutEvent) => void;
   }>) => {
     if (onLayout) mockStickyHeaderLayout = onLayout;
     return (
-      <div data-padding-top={pt} data-background={bg}>
+      <div
+        data-padding-top={pt}
+        data-background={bg}
+        data-divider={borderBottomWidth}
+        data-height={height}
+      >
         {children}
       </div>
     );
@@ -288,44 +307,69 @@ jest.mock('../components/MarketFilterBarSmall', () => ({
   MarketFilterBarSmall: () => null,
 }));
 jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
-  MobileMarketNativePerpsList: () => null,
+  MobileMarketNativePerpsList: ({ isTabActive }: { isTabActive?: boolean }) => {
+    mockNativeActivityState.perps = { isTabActive };
+    return null;
+  },
   MobileMarketNativeStockList: ({
     selectedCategoryId,
+    isTabActive,
   }: {
     selectedCategoryId: string;
+    isTabActive?: boolean;
   }) => {
     mockNativeSelections.stocks = selectedCategoryId;
+    mockNativeActivityState.stocks = { isTabActive };
     return null;
   },
   MobileMarketNativeTokenList: ({
     listContainerProps,
     selectedCategory,
+    shouldSuppressItemPress,
+    isTabActive,
+    isRouteFocused,
   }: {
     listContainerProps: IMockListContainerProps;
     selectedCategory: string;
+    shouldSuppressItemPress?: () => boolean;
+    isTabActive?: boolean;
+    isRouteFocused?: boolean;
   }) => {
     if (selectedCategory === 'trending') {
       mockTrendingListContainerProps = listContainerProps;
+      mockSuppressPress = shouldSuppressItemPress;
     }
+    mockNativeActivityState[`spot:${selectedCategory}`] = {
+      isTabActive,
+      isRouteFocused,
+    };
     return null;
   },
   MobileMarketNativeTopCoinsList: ({
     selectedCategoryId,
+    isTabActive,
   }: {
     selectedCategoryId: string;
+    isTabActive?: boolean;
   }) => {
     mockNativeSelections.topCoins = selectedCategoryId;
+    mockNativeActivityState.topCoins = { isTabActive };
     return null;
   },
   MobileMarketNativeWatchlist: ({
     selectedFilter,
     listContainerProps,
+    isTabActive,
+    isRouteFocused,
   }: {
     selectedFilter: string;
     listContainerProps: IMockListContainerProps;
+    isTabActive?: boolean;
+    isRouteFocused?: boolean;
   }) => {
     mockWatchlistContainerProps = listContainerProps;
     mockNativeSelections.watchlist = selectedFilter;
+    mockNativeActivityState.watchlist = { isTabActive, isRouteFocused };
     return null;
   },
 }));
@@ -416,6 +460,7 @@ beforeEach(() => {
   mockHighlightsLoading = false;
   mockStickyHeaderLayout = undefined;
   mockTrendingListContainerProps = undefined;
+  mockSuppressPress = undefined;
   mockWatchlistContainerProps = undefined;
   mockCategorySelectorProps = undefined;
   mockSelection = { tab: 'trending' };
@@ -436,6 +481,109 @@ function pressNativeTab(key: string) {
     } as CollapsiblePagerViewOnNativeTabPressEvent);
   });
 }
+
+describe('market row presses after an interrupted pager snap', () => {
+  function scrollState(pageScrollState: IPagerState) {
+    mockPagerProps?.onPageScrollStateChanged?.({
+      nativeEvent: { pageScrollState },
+    });
+  }
+
+  function interruptSnap() {
+    scrollState('dragging');
+    scrollState('settling');
+    // A tap interrupts the snap before its first frame. No idle follows.
+    mockPagerProps?.onTouchStart?.();
+    scrollState('dragging');
+    mockPagerProps?.onTouchEnd?.({ nativeEvent: { touches: [] } });
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    mockTabsLogic.selectedTabName = 'Trending';
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('realigns Trending and waits for native idle before allowing a fresh press', () => {
+    renderLayout();
+    interruptSnap();
+    interruptSnap();
+    expect(mockSuppressPress?.()).toBe(true);
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledTimes(1);
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledWith(1);
+    expect(mockHandleTabChange).not.toHaveBeenCalled();
+    expect(mockSuppressPress?.()).toBe(true);
+
+    scrollState('settling');
+    scrollState('idle');
+    expect(mockSuppressPress?.()).toBe(true);
+    act(() => jest.advanceTimersByTime(200));
+    expect(mockSuppressPress?.()).toBe(false);
+  });
+
+  it.each(['dragging', 'settling', 'idle'] as const)(
+    'drops the pending snap when the pager reports %s',
+    (state) => {
+      renderLayout();
+      interruptSnap();
+      scrollState(state);
+      act(() => jest.advanceTimersByTime(1000));
+      expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+      expect(mockSuppressPress?.()).toBe(state !== 'idle');
+    },
+  );
+
+  it('does not interrupt a multi-touch gesture or a settling page', () => {
+    renderLayout();
+    scrollState('dragging');
+    mockPagerProps?.onTouchEnd?.({ nativeEvent: { touches: [{}] } });
+    act(() => jest.advanceTimersByTime(1000));
+    scrollState('settling');
+    mockPagerProps?.onTouchEnd?.({ nativeEvent: { touches: [] } });
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+    expect(mockSuppressPress?.()).toBe(true);
+  });
+
+  it('cancels a pending snap on unmount', () => {
+    const { unmount } = renderLayout();
+    interruptSnap();
+    unmount();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('leaves a new touch and a subsequent tab selection alone', () => {
+    renderLayout();
+    interruptSnap();
+    mockPagerProps?.onTouchStart?.();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+    interruptSnap();
+    pressNativeTab('Perps');
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledTimes(1);
+    expect(mockSetPageWithoutAnimation).toHaveBeenCalledWith(4);
+  });
+
+  it('keeps the iOS drag guard until idle without forcing a page command', () => {
+    jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', false);
+    renderLayout();
+    interruptSnap();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockSetPageWithoutAnimation).not.toHaveBeenCalled();
+    expect(mockSuppressPress?.()).toBe(true);
+    scrollState('idle');
+    act(() => jest.advanceTimersByTime(200));
+    expect(mockSuppressPress?.()).toBe(false);
+  });
+});
 
 describe('native market home tab presses', () => {
   it.each([
@@ -677,9 +825,26 @@ it('keeps Market tabs opaque when native scroll edge support is available', () =
   );
   expect(mockPagerProps?.topScrollEdgeEffect).toBeUndefined();
   expect(mockPagerProps?.externalTopOverlayTag).toBeUndefined();
-  expect(mockPagerProps?.nativeTabBar?.style?.backgroundColor).toBe(
-    mockTheme.bgApp.val,
+  expect(mockPagerProps?.nativeTabBar?.style).toMatchObject({
+    backgroundColor: 'transparent',
+    contentPaddingHorizontal: 12,
+    itemPaddingHorizontal: 8,
+    itemSpacing: 0,
+    fontSize: 14,
+    fontFamily: 'Inter-SemiBold',
+    indicatorHeight: 1.5,
+    indicatorBottom: 1,
+  });
+  const tabSlot = container.querySelector(
+    '[data-background="$bgApp"][data-divider="$px"]',
   );
+  expect(tabSlot?.getAttribute('data-height')).toBe('44');
+  expect(tabSlot?.childElementCount).toBe(0);
+  expect(mockPagerProps?.nativeTabBar?.items[0]).toMatchObject({
+    key: 'Favorites',
+    accessibilityLabel: 'Favorites',
+    testID: 'market-native-tab-0',
+  });
   const backgrounds = Array.from(
     container.querySelectorAll('[data-background]'),
     (node) => node.getAttribute('data-background'),
@@ -959,4 +1124,53 @@ it('keeps Android empty Favorites scrollable without a header-sized blank area',
   });
   expect(mockWatchlistContainerProps?.emptyContentPaddingTop).toBe(16);
   expect(mockWatchlistContainerProps?.emptyScrollContentMinHeight).toBe(569);
+});
+
+it('forwards isTabActive only to the active pager tab and propagates isRouteFocused (OK-62112)', () => {
+  Object.keys(mockNativeActivityState).forEach((key) => {
+    delete mockNativeActivityState[key];
+  });
+  const view = render(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      isFocused
+    />,
+  );
+
+  // Favorites is the initial active tab; sibling mounted Trending tab is inactive.
+  expect(mockNativeActivityState.watchlist).toEqual({
+    isTabActive: true,
+    isRouteFocused: true,
+  });
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: false,
+    isRouteFocused: true,
+  });
+
+  // Switching to Trending via native tab press activates Trending and deactivates Favorites.
+  pressNativeTab('Trending');
+  expect(mockNativeActivityState.watchlist).toEqual({
+    isTabActive: false,
+    isRouteFocused: true,
+  });
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: true,
+    isRouteFocused: true,
+  });
+
+  // Leaving Market route sets isRouteFocused=false while keeping active tab state.
+  view.rerender(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      isFocused={false}
+    />,
+  );
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: true,
+    isRouteFocused: false,
+  });
 });

@@ -6,7 +6,16 @@ struct MarketWidgetRow: Identifiable {
   let asset: MarketWidgetAsset
   let quote: MarketWidgetQuote?
   let failed: Bool
+  let preservedTransientFallback: Bool
+  init(asset: MarketWidgetAsset, quote: MarketWidgetQuote?, failed: Bool,
+       preservedTransientFallback: Bool = false) {
+    self.asset = asset
+    self.quote = quote
+    self.failed = failed
+    self.preservedTransientFallback = preservedTransientFallback
+  }
   var id: String { asset.id }
+  var needsRetry: Bool { quote == nil || (failed && !preservedTransientFallback) }
   var priceDate: Date? { quote.map { $0.priceUpdatedAt ?? $0.fetchedAt } }
 
   func cacheDate(at date: Date) -> Date? {
@@ -27,9 +36,12 @@ struct MarketWidgetRow: Identifiable {
 struct MarketWidgetTimelineQuotes {
   let base: MarketWidgetEntry
   let quotes: [MarketWidgetQuoteSnapshot]
+  let transientFallbackAssetIDs: Set<String>
 
-  init(base: MarketWidgetEntry, store: MarketWidgetStore) {
+  init(base: MarketWidgetEntry, store: MarketWidgetStore,
+       transientFallbackAssetIDs: Set<String> = []) {
     self.base = base
+    self.transientFallbackAssetIDs = transientFallbackAssetIDs
     let mode = store.chartMode()
     let captured = base.rows.map { row in
       store.quoteSnapshot(for: row.asset, fallback: row.quote, mode: mode, at: base.date)
@@ -39,6 +51,17 @@ struct MarketWidgetTimelineQuotes {
 
   var appQuoteExpiryDates: Set<Date> {
     Set(quotes.compactMap(\.appQuoteExpiresAt).filter { $0 > base.date })
+  }
+
+  var transientFallbackExpiryDates: Set<Date> {
+    var dates = Set<Date>()
+    for (row, snapshot) in zip(base.rows, quotes) where transientFallbackAssetIDs.contains(row.id) {
+      for quote in [snapshot.detail, snapshot.appQuote].compactMap({ $0 }) {
+        let cutoff = quote.fetchedAt.addingTimeInterval(MarketWidgetEntry.transientFallbackMaxAge)
+        if cutoff > base.date { dates.insert(cutoff) }
+      }
+    }
+    return dates
   }
 
   var detailRows: [MarketWidgetRow] {
@@ -52,8 +75,12 @@ struct MarketWidgetTimelineQuotes {
     entry.date = date
     entry.rows = zip(base.rows, quotes).map { row, snapshot in
       let quote = snapshot.quote(at: date)
-      return MarketWidgetRow(asset: row.asset, quote: quote,
-        failed: row.failed && (preservingRefreshFailure || quote?.chartMode == nil))
+      let failed = row.failed && (preservingRefreshFailure || quote?.chartMode == nil)
+      let preserved = failed && preservingRefreshFailure
+        && transientFallbackAssetIDs.contains(row.id)
+        && MarketWidgetEntry.isFreshFallbackQuote(quote, at: date)
+      return MarketWidgetRow(asset: row.asset, quote: quote, failed: failed,
+        preservedTransientFallback: preserved)
     }
     return entry
   }
@@ -170,9 +197,23 @@ struct MarketWidgetEntry: TimelineEntry {
     return result.usingChartMode(in: store)
   }
 
-  static func homeTimeline(_ base: MarketWidgetEntry, store: MarketWidgetStore) -> Timeline<MarketWidgetEntry> {
-    let quotes = MarketWidgetTimelineQuotes(base: base, store: store)
+  /// Scheduled WidgetKit timelines fire every 15 minutes, so a quote from the prior cycle is
+  /// just over 15 minutes old at wake time. Allow one missed cycle (30 minutes) for transient
+  /// non-offline errors while still degrading to retryState once older or explicitly offline.
+  static let transientFallbackMaxAge: TimeInterval = 2 * MarketWidgetRow.lockScreenFreshnessInterval
+
+  static func isFreshFallbackQuote(_ quote: MarketWidgetQuote?, at now: Date) -> Bool {
+    guard let quote else { return false }
+    let age = now.timeIntervalSince(quote.fetchedAt)
+    return age >= -60 && age < transientFallbackMaxAge
+  }
+
+  static func homeTimeline(_ base: MarketWidgetEntry, store: MarketWidgetStore,
+                           transientFallbackAssetIDs: Set<String> = []) -> Timeline<MarketWidgetEntry> {
+    let quotes = MarketWidgetTimelineQuotes(base: base, store: store,
+      transientFallbackAssetIDs: transientFallbackAssetIDs)
     var dates = quotes.appQuoteExpiryDates
+    dates.formUnion(quotes.transientFallbackExpiryDates)
     dates.insert(base.date)
     for row in quotes.detailRows + quotes.entry(at: base.date).rows {
       if let expiry = row.quote?.fetchedAt.addingTimeInterval(MarketWidgetRow.lockScreenFreshnessInterval), expiry > base.date {
@@ -193,15 +234,11 @@ struct MarketWidgetEntry: TimelineEntry {
       MarketWidgetDiagnostics.event("timeline.started", ["surface": "home", "kind": isWatchlist ? "list" : "single"])
       defer { MarketWidgetDiagnostics.event("timeline.completed", ["durationMs": Int(Date().timeIntervalSince(started) * 1000)]) }
       let kind: MarketWidgetKind = isWatchlist ? .list : .single
-      let initial = store.selection(kind: kind, instanceID: instanceID)
-      // Single-coin settings are fixed, including the initial BTC default.
-      if isWatchlist, initial.profile?.assets == nil, initial.source == .hot, initial.configuration.map({ $0.privacyMasked != true }) == true {
-        _ = try? await service.trending(locale: initial.configuration?.locale ?? "en-US")
-      }
+      // Widget contents never follow the hot ranking: unedited widgets show fixed defaults.
       let selection = store.selection(kind: kind, instanceID: instanceID)
       let isManualRefresh = store.consumeManualRefresh(kind: kind, instanceID: instanceID)
       let snapshot = entry(selection: selection, isWatchlist: isWatchlist, store: store)
-      let rows = await withTaskGroup(of: (Int, MarketWidgetRow).self) { group in
+      let results = await withTaskGroup(of: (Int, MarketWidgetRow, Bool).self) { group in
         for (index, row) in snapshot.rows.enumerated() {
           group.addTask {
             do {
@@ -210,17 +247,25 @@ struct MarketWidgetEntry: TimelineEntry {
               if isManualRefresh {
                 store.clearAppQuotes(for: row.asset, olderThan: quote.fetchedAt)
               }
-              return (index, MarketWidgetRow(asset: row.asset, quote: quote, failed: false))
+              return (index, MarketWidgetRow(asset: row.asset, quote: quote, failed: false), false)
             } catch {
-              MarketWidgetDiagnostics.event("timeline.quote_fallback", error: error)
-              return (index, MarketWidgetRow(asset: row.asset, quote: row.quote?.withFreshChart(), failed: true))
+              let fallback = row.quote?.withFreshChart()
+              let isTransient = MarketWidgetService.isTransientRefreshError(error)
+              MarketWidgetDiagnostics.event("timeline.quote_fallback", [
+                "assetKind": row.asset.kind.rawValue,
+                "isManualRefresh": isManualRefresh,
+                "transient": isTransient,
+              ], error: error)
+              return (index, MarketWidgetRow(asset: row.asset, quote: fallback, failed: true), isTransient)
             }
           }
         }
-        var results: [(Int, MarketWidgetRow)] = []
-        for await result in group { results.append(result) }
-        return results.sorted { $0.0 < $1.0 }.map(\.1)
+        var collected: [(Int, MarketWidgetRow, Bool)] = []
+        for await result in group { collected.append(result) }
+        return collected.sorted { $0.0 < $1.0 }
       }
+      let rows = results.map(\.1)
+      var transientFallbackAssetIDs = Set(results.compactMap { $0.2 ? $0.1.id : nil })
       // Settings and privacy can change while a quote is pending in another process.
       let current = store.selection(kind: kind, instanceID: instanceID)
       var base = snapshot
@@ -229,8 +274,9 @@ struct MarketWidgetEntry: TimelineEntry {
         base.rows = rows
       } else {
         base = entry(selection: current, isWatchlist: isWatchlist, store: store)
+        transientFallbackAssetIDs = []
       }
-      return homeTimeline(base, store: store)
+      return homeTimeline(base, store: store, transientFallbackAssetIDs: transientFallbackAssetIDs)
     }
   }
 }

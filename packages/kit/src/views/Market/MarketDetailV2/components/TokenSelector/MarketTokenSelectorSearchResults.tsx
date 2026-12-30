@@ -18,8 +18,12 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
 import { MarketStockStar } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockStar';
-import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
+import {
+  isMarketStockAlwaysOpen,
+  parseMarketStockNumber,
+} from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import type { IMarketToken } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenData';
 import {
   applyMarketSectionPreview,
@@ -51,6 +55,8 @@ import {
   TOKEN_SELECTOR_SHOW_MORE_HEIGHT,
   TOKEN_SELECTOR_STAR_COLUMN_WIDTH,
   TOKEN_SELECTOR_TABLE_PADDING,
+  TOKEN_SELECTOR_TRADE_COLUMN_WIDTH,
+  TOKEN_SELECTOR_TRADE_NAME_COLUMN_WIDTH,
   convertSearchTokenToMarketToken,
 } from './constants';
 import { MarketStockSelectorTable } from './MarketStockSelectorList';
@@ -443,9 +449,14 @@ const StockSearchRow = memo(
             />
             <YStack flex={1} minWidth={0} gap="$1" justifyContent="center">
               {/* The company name leads; the ticker follows the tags below. */}
-              <SizableText size="$headingSm" numberOfLines={1}>
-                {lines.title}
-              </SizableText>
+              <XStack alignItems="center" gap="$1" minWidth={0}>
+                <SizableText size="$headingSm" numberOfLines={1} flexShrink={1}>
+                  {lines.title}
+                </SizableText>
+                {isMarketStockAlwaysOpen(item) ? (
+                  <MarketStockAlwaysOpenIcon />
+                ) : null}
+              </XStack>
               <XStack height={16} alignItems="center" gap="$1.5" minWidth={0}>
                 {marketTags.map((tag) => (
                   <Badge
@@ -622,15 +633,31 @@ export function MarketSearchTokenSection({
   onShowMore,
   onPress,
   headerBg,
+  showTradeButton,
 }: {
   items: IMarketSearchResultToken[];
   showMore: boolean;
   onShowMore: () => void;
   onPress: (item: IMarketSearchResultToken) => void;
   headerBg?: '$bg' | '$bgApp';
+  // Ends each row with a trade button, for a contract address search.
+  showTradeButton?: boolean;
 }) {
   const intl = useIntl();
-  const headerCells = useSearchTokenHeaderCells();
+  const metricCells = useSearchTokenHeaderCells();
+  const headerCells = useMemo(
+    () =>
+      showTradeButton
+        ? [
+            ...metricCells,
+            { key: 'trade', width: TOKEN_SELECTOR_TRADE_COLUMN_WIDTH },
+          ]
+        : metricCells,
+    [metricCells, showTradeButton],
+  );
+  const nameColumnWidth = showTradeButton
+    ? TOKEN_SELECTOR_TRADE_NAME_COLUMN_WIDTH
+    : TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH;
   return (
     <YStack>
       <MarketSearchSectionTitle
@@ -645,7 +672,7 @@ export function MarketSearchTokenSection({
             bg={headerBg}
             nameTitle={intl.formatMessage({ id: ETranslations.global_name })}
             cells={headerCells}
-            nameColumnWidth={TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH}
+            nameColumnWidth={nameColumnWidth}
           />
           {items.map((item) => (
             <MarketTokenSelectorRow
@@ -654,7 +681,8 @@ export function MarketSearchTokenSection({
               onPress={onPress as (item: IMarketToken) => void}
               subtitleVariant="nameAddress"
               columns={SEARCH_TOKEN_COLUMNS}
-              nameColumnWidth={TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH}
+              nameColumnWidth={nameColumnWidth}
+              showTradeButton={showTradeButton}
             />
           ))}
         </YStack>

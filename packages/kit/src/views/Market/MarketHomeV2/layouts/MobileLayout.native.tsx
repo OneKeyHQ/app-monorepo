@@ -21,16 +21,17 @@ import {
   useScrollContentTabBarOffset,
   useTheme,
 } from '@onekeyhq/components';
-import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
-import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { useTabBarHeight } from '@onekeyhq/components/src/layouts/Page/hooks';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
+import { MOBILE_TRADING_TAB_BAR_PROPS } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
+import { useTradingTabStyle } from '@onekeyhq/kit/src/components/useTradingTabStyle';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { MARKET_TAB_INSET } from '../../components/MarketMobileTabs';
 import {
   MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT,
   MarketHighlightStrip,
@@ -88,6 +89,7 @@ import type {
   IMarketFilterBarProps,
   IMarketHomeTabChangeHandler,
 } from '../types';
+import type { GestureResponderEvent } from 'react-native';
 import type {
   CollapsiblePagerNativeSubHeaderConfig,
   CollapsiblePagerNativeTabBarConfig,
@@ -96,7 +98,6 @@ import type {
   CollapsiblePagerViewOnPageScrollStateChangedEvent,
   CollapsiblePagerViewOnPageSelectedEvent,
 } from 'react-native-pager-view';
-import type { SharedValue } from 'react-native-reanimated';
 
 interface IMobileLayoutProps {
   filterBarProps: IMarketFilterBarProps;
@@ -197,19 +198,11 @@ function getMarketHomeTabBarLayout(
 
 interface IMarketHomeTabBarProps {
   layout: ReturnType<typeof getMarketHomeTabBarLayout>;
-  tabNames: string[];
-  focusedTab: SharedValue<string>;
-  onTabPress: (name: string) => void;
-  useNativeTabBar: boolean;
   useNativeCategorySubHeader: boolean;
 }
 
 function MarketHomeTabBar({
   layout,
-  tabNames,
-  focusedTab,
-  onTabPress,
-  useNativeTabBar,
   useNativeCategorySubHeader,
 }: IMarketHomeTabBarProps) {
   const ctx = useContext(TabBarDynamicContext)!;
@@ -317,19 +310,11 @@ function MarketHomeTabBar({
 
   return (
     <YStack pointerEvents="box-none" bg="$bgApp">
-      <YStack bg="$bgApp" height={MARKET_TAB_BAR_HEIGHT}>
-        {useNativeTabBar ? null : (
-          <TabBar
-            focusedTab={focusedTab}
-            tabNames={tabNames}
-            onTabPress={onTabPress}
-            scrollable
-            keepFocusedTabVisible
-            directTabPressAnimation
-            directTabPressAnimationMode="instant"
-          />
-        )}
-      </YStack>
+      <YStack
+        {...MOBILE_TRADING_TAB_BAR_PROPS}
+        height={MARKET_TAB_BAR_HEIGHT}
+        flexShrink={0}
+      />
       {secondaryHeaderHeight > 0 ? (
         <YStack
           height={secondaryHeaderHeight}
@@ -447,7 +432,6 @@ function MobileLayoutComponent({
   const {
     initialIndex,
     selectedIndexRef: activeIndexRef,
-    focusedTab,
     focusedName: activeTabName,
     selectIndex: updateActivePage,
     jumpToTab,
@@ -463,35 +447,18 @@ function MobileLayoutComponent({
       ? visibleTabName
       : activeTabName || tabNames[0] || '';
   const theme = useTheme();
-  const nativeTabBar = useMemo<CollapsiblePagerNativeTabBarConfig | undefined>(
-    () =>
-      platformEnv.isNative
-        ? {
-            items: tabNames.map((name, index) => ({
-              key: name,
-              title: name,
-              accessibilityLabel: name,
-              testID: `market-native-tab-${index}`,
-            })),
-            style: {
-              height: MARKET_TAB_BAR_HEIGHT,
-              // Native tab buttons pad their label 8pt on each side, so a 12pt
-              // bar inset puts the first label on the 20pt edge the chips and
-              // column headers use.
-              contentPaddingHorizontal: 12,
-              itemSpacing: 8,
-              fontSize: 16,
-              fontFamily: BRAND_FONT_NATIVE_FAMILY.medium,
-              backgroundColor: theme.bgApp.val,
-              activeTextColor: theme.text.val,
-              inactiveTextColor: theme.textSubdued.val,
-              indicatorColor: theme.text.val,
-              indicatorHeight: 2,
-              indicatorBottom: 0,
-            },
-          }
-        : undefined,
-    [tabNames, theme.bgApp.val, theme.text.val, theme.textSubdued.val],
+  const tabStyle = useTradingTabStyle(MARKET_TAB_BAR_HEIGHT, MARKET_TAB_INSET);
+  const nativeTabBar = useMemo<CollapsiblePagerNativeTabBarConfig>(
+    () => ({
+      items: tabNames.map((name, index) => ({
+        key: name,
+        title: name,
+        accessibilityLabel: name,
+        testID: `market-native-tab-${index}`,
+      })),
+      style: tabStyle,
+    }),
+    [tabNames, tabStyle],
   );
   const {
     bannerList,
@@ -654,7 +621,39 @@ function MobileLayoutComponent({
 
   const lastPagerDraggingAtRef = useRef(0);
   const lastPagerUserDragEndedAtRef = useRef(0);
-  const isPagerUserDraggingRef = useRef(false);
+  const pagerUserDragRef = useRef<'dragging' | 'settling' | null>(null);
+  const pagerSyncFrameRef = useRef<number | null>(null);
+  const cancelPagerSync = useCallback(() => {
+    if (pagerSyncFrameRef.current !== null) {
+      cancelAnimationFrame(pagerSyncFrameRef.current);
+      pagerSyncFrameRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelPagerSync, [cancelPagerSync]);
+
+  // A tap can interrupt ViewPager2's snap before its first frame, leaving
+  // it between pages in "dragging". Native swipes cancel the RN touch, but
+  // the interrupting tap ends normally. Let native settling win the frame.
+  const handlePagerTouchEnd = useCallback(
+    (event: GestureResponderEvent) => {
+      if (
+        pagerUserDragRef.current !== 'dragging' ||
+        event.nativeEvent.touches.length > 0
+      ) {
+        return;
+      }
+      cancelPagerSync();
+      const page = activeIndexRef.current;
+      const frame = requestAnimationFrame(() => {
+        if (pagerSyncFrameRef.current !== frame) return;
+        pagerSyncFrameRef.current = null;
+        // Only the resulting native idle event releases the press guard.
+        if (activeIndexRef.current === page) syncCurrentPage();
+      });
+      pagerSyncFrameRef.current = frame;
+    },
+    [activeIndexRef, cancelPagerSync, syncCurrentPage],
+  );
 
   useImperativeHandle(
     resolvedTabsRef,
@@ -758,7 +757,9 @@ function MobileLayoutComponent({
       const tabName = tabNames[index];
       if (!tabName) return;
       if (platformEnv.isNativeIOS) setVisibleTabName(tabName);
-      if (shouldHandleMarketPagerPageSelected(isPagerUserDraggingRef.current)) {
+      if (
+        shouldHandleMarketPagerPageSelected(pagerUserDragRef.current !== null)
+      ) {
         updateActivePage(index);
       }
     },
@@ -768,15 +769,20 @@ function MobileLayoutComponent({
   const handlePagerScrollStateChanged = useCallback(
     (event: CollapsiblePagerViewOnPageScrollStateChangedEvent) => {
       const { pageScrollState } = event.nativeEvent;
+      cancelPagerSync();
       if (pageScrollState === 'dragging') {
-        isPagerUserDraggingRef.current = true;
+        pagerUserDragRef.current = 'dragging';
         lastPagerDraggingAtRef.current = Date.now();
-      } else if (pageScrollState === 'idle' && isPagerUserDraggingRef.current) {
-        isPagerUserDraggingRef.current = false;
-        lastPagerUserDragEndedAtRef.current = Date.now();
+      } else if (pagerUserDragRef.current !== null) {
+        if (pageScrollState === 'idle') {
+          pagerUserDragRef.current = null;
+          lastPagerUserDragEndedAtRef.current = Date.now();
+        } else {
+          pagerUserDragRef.current = 'settling';
+        }
       }
     },
-    [],
+    [cancelPagerSync],
   );
 
   const shouldSuppressItemPress = useCallback(() => {
@@ -784,7 +790,7 @@ function MobileLayoutComponent({
     const dragElapsed = now - lastPagerDraggingAtRef.current;
     const idleElapsed = now - lastPagerUserDragEndedAtRef.current;
     return (
-      isPagerUserDraggingRef.current ||
+      pagerUserDragRef.current !== null ||
       (lastPagerDraggingAtRef.current > 0 &&
         dragElapsed < MARKET_TAB_ITEM_PRESS_DRAG_GUARD_MS) ||
       (lastPagerUserDragEndedAtRef.current > 0 &&
@@ -867,7 +873,7 @@ function MobileLayoutComponent({
   const getListContainerProps = useMemo(() => {
     const availableHeight = pagerHeight - contentPaddingBottom;
     const createListContainerProps = (pageStickyHeaderHeight: number) => ({
-      // The native pager already offsets the empty ScrollView below its headers.
+      // The native pager already offsets the empty scroller below its headers.
       emptyContentPaddingTop: 16,
       paddingBottom: contentPaddingBottom,
       emptyContentHeight: Math.max(0, availableHeight - pageStickyHeaderHeight),
@@ -924,6 +930,12 @@ function MobileLayoutComponent({
           nativeSubHeader={nativeSubHeader}
           onNativeTabPress={handleNativeTabPress}
           onNativeSubHeaderPress={handleNativeSubHeaderPress}
+          onTouchStart={
+            platformEnv.isNativeAndroid ? cancelPagerSync : undefined
+          }
+          onTouchEnd={
+            platformEnv.isNativeAndroid ? handlePagerTouchEnd : undefined
+          }
           onPageSelected={handlePageSelected}
           onPageScrollStateChanged={handlePagerScrollStateChanged}
           header={
@@ -954,10 +966,6 @@ function MobileLayoutComponent({
             >
               <MarketHomeTabBar
                 layout={tabBarLayout}
-                tabNames={tabNames}
-                focusedTab={focusedTab}
-                onTabPress={handleTabPress}
-                useNativeTabBar={Boolean(nativeTabBar)}
                 useNativeCategorySubHeader={Boolean(nativeSubHeader)}
               />
             </YStack>
@@ -968,6 +976,10 @@ function MobileLayoutComponent({
               <MobileMarketNativeWatchlist
                 dataCacheRef={marketWatchlistDataCacheRef}
                 selectedFilter={watchlistFilter}
+                isTabActive={
+                  (activeTabName || tabNames[0] || '') === watchlistTabName
+                }
+                isRouteFocused={isFocused}
                 onEmptyStateChange={setWatchlistShowsEmptyState}
                 listContainerProps={getListContainerProps(watchlistTabName)}
                 shouldSuppressItemPress={shouldSuppressItemPress}
@@ -980,12 +992,15 @@ function MobileLayoutComponent({
               item.categoryId,
             );
             const listContainerProps = getListContainerProps(item.tabName);
+            const isCurrentTabActive =
+              (activeTabName || tabNames[0] || '') === item.tabName;
             let content;
             if (item.categoryId === MARKET_TOP_COINS_CATEGORY_ID) {
               content = (
                 <MobileMarketNativeTopCoinsList
                   dataCacheRef={topCoinsDataCacheRef}
                   selectedCategoryId={selectedTopCoinsCategoryId}
+                  isTabActive={isCurrentTabActive}
                   listContainerProps={listContainerProps}
                   shouldSuppressItemPress={shouldSuppressItemPress}
                 />
@@ -994,6 +1009,7 @@ function MobileLayoutComponent({
               content = (
                 <MobileMarketNativeStockList
                   selectedCategoryId={selectedStockCategoryId}
+                  isTabActive={isCurrentTabActive}
                   listContainerProps={listContainerProps}
                   shouldSuppressItemPress={shouldSuppressItemPress}
                 />
@@ -1004,6 +1020,8 @@ function MobileLayoutComponent({
                   networkId={selectedNetworkId}
                   selectedCategory={item.categoryId}
                   timeRange={filterBarProps.timeRange}
+                  isTabActive={isCurrentTabActive}
+                  isRouteFocused={isFocused}
                   listContainerProps={listContainerProps}
                   onStockDataChange={handleStockDataChange}
                   shouldSuppressItemPress={shouldSuppressItemPress}
@@ -1021,6 +1039,9 @@ function MobileLayoutComponent({
               <MobileMarketNativePerpsList
                 dataCacheRef={perpsDataCacheRef}
                 selectedCategoryId={selectedCategoryId}
+                isTabActive={
+                  (activeTabName || tabNames[0] || '') === perpsTabName
+                }
                 listContainerProps={getListContainerProps(perpsTabName)}
                 shouldSuppressItemPress={shouldSuppressItemPress}
               />

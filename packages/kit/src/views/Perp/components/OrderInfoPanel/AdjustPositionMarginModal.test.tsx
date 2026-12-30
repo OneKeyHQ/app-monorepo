@@ -157,9 +157,11 @@ jest.mock('../../PerpsProviderMirror', () => ({
 }));
 
 jest.mock('../PerpKeyboardAwareDialogContent', () => ({
-  PerpKeyboardAwareDialogContent: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="perp-keyboard-aware-content">{children}</div>
-  ),
+  PerpKeyboardAwareDialogContent: ({
+    children,
+  }: {
+    children: (actionPinned: boolean) => ReactNode;
+  }) => <div data-testid="perp-keyboard-aware-content">{children(false)}</div>,
 }));
 
 jest.mock('../TradingGuardWrapper', () => ({
@@ -172,10 +174,18 @@ jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
   TradingFormInput: ({
     value,
     onChange,
+    keypadShortcuts,
   }: {
     value: string;
     onChange: (next: string) => void;
-  }) => <input value={value} onChange={(e) => onChange(e.target.value)} />,
+    keypadShortcuts?: unknown[];
+  }) => (
+    <input
+      value={value}
+      data-shortcut-count={keypadShortcuts?.length ?? 0}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
 }));
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -257,7 +267,7 @@ describe('AdjustPositionMarginModal', () => {
     }
   });
 
-  it('uses page dialog only on iOS and keeps desktop, web, and Android global', () => {
+  it('uses page dialog only on iOS and keeps desktop, web, and Android global', async () => {
     const pageDialogShow = jest.fn<
       {
         close: jest.Mock;
@@ -300,6 +310,7 @@ describe('AdjustPositionMarginModal', () => {
     env.isNativeAndroid = false;
     env.isNativeIOS = true;
     showAdjustPositionMarginDialog({
+      tradingUiMode: 'simple',
       coin: 'BTC',
       expectedAccountAddress: accountAddress,
       dialog: pageDialog,
@@ -309,9 +320,20 @@ describe('AdjustPositionMarginModal', () => {
     expect(pageDialogShow.mock.calls[0]?.[0]?.sheetDragArea).toBeUndefined();
     expect(mockDialogShow).toHaveBeenCalledTimes(2);
 
-    const { getByTestId } = render(
-      <>{pageDialogShow.mock.calls[0]?.[0]?.renderContent}</>,
-    );
-    expect(getByTestId('perp-keyboard-aware-content')).toBeTruthy();
+    mockPositionVisible = true;
+    try {
+      const { findByTestId, getByRole } = render(
+        <>{pageDialogShow.mock.calls[0]?.[0]?.renderContent}</>,
+      );
+      expect(await findByTestId('perp-keyboard-aware-content')).toBeTruthy();
+      const amount = getByRole('textbox');
+      expect(amount.dataset.shortcutCount).toBe('0');
+      fireEvent.change(amount, { target: { value: '2' } });
+      expect(amount.dataset.shortcutCount).toBe('0');
+      expect(getByRole('button').hasAttribute('disabled')).toBe(false);
+      expect(mockUpdateMargin).not.toHaveBeenCalled();
+    } finally {
+      mockPositionVisible = false;
+    }
   });
 });

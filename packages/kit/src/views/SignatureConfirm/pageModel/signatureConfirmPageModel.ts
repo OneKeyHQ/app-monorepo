@@ -330,7 +330,7 @@ type IAddressPlace =
     }
   | { place: 'contract' };
 
-function isSameAddress(a: string | undefined, b: string | undefined) {
+export function isSameAddress(a: string | undefined, b: string | undefined) {
   if (!a || !b) {
     return false;
   }
@@ -361,7 +361,11 @@ function toTags(
 }
 
 // An address the server flags, red or amber, is never folded under Show more.
-function isFlagged({ tags }: { tags: ISignatureConfirmPageTag[] }) {
+export function isFlaggedAddress({
+  tags,
+}: {
+  tags: ISignatureConfirmPageTag[];
+}) {
   return tags.some(({ tone }) => tone !== 'neutral');
 }
 
@@ -672,6 +676,7 @@ export function buildSignatureConfirmPageModel(
     ? components.filter(
         (component) =>
           component.type === EParseTxComponentType.Address &&
+          component.role !== EParseTxComponentRole.Account &&
           !isSameAddress(component.address, input.accountAddress),
       ).length
     : 0;
@@ -871,9 +876,11 @@ export function buildSignatureConfirmPageModel(
         }
         break;
       case EParseTxComponentType.Address: {
+        // The row the app adds for the account says so itself; a server's is told by its address.
         const isAccount: boolean =
           !accountSeen &&
-          isSameAddress(component.address, input.accountAddress);
+          (component.role === EParseTxComponentRole.Account ||
+            isSameAddress(component.address, input.accountAddress));
         accountSeen = accountSeen || isAccount;
         const placed = placeAddress(component, input, isAccount);
         if (
@@ -899,7 +906,7 @@ export function buildSignatureConfirmPageModel(
             isNavigable: row.isNavigable,
           });
         } else if (placed.place === 'contract') {
-          (isFlagged(row) ? flaggedContracts : contracts).push({
+          (isFlaggedAddress(row) ? flaggedContracts : contracts).push({
             ...row,
             role: 'contract',
           });

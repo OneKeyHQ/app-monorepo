@@ -35,6 +35,7 @@ describe('native market detail layout', () => {
         {...props}
         isLayoutPending
         isInitialContentPending
+        isTokenDetailRequestPending
       />,
     );
 
@@ -42,6 +43,7 @@ describe('native market detail layout', () => {
       expect.objectContaining({
         isLayoutPending: true,
         isInitialContentPending: true,
+        isTokenDetailRequestPending: true,
       }),
     );
   });

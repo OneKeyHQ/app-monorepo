@@ -115,6 +115,7 @@ import type {
   IEarnTransactionTaskPreparation,
 } from '../../Earn/tasks/transactionTaskController';
 import type { IClaimConversionParams } from '../components/ClaimConversionDialog';
+import type { IServerExecutedOrderDepositOptions } from '../components/ServerExecutedOrderDialog';
 import type { IStakeFundingGuard } from '../earnDepositTask/fundedStakeConfirmation';
 import type { IDepositTask, IDepositTaskState } from '../earnDepositTask/state';
 import type {
@@ -322,6 +323,7 @@ const handleServerExecutedOrder = async ({
   isResultCurrent,
   provider,
   vault,
+  depositOptions,
 }: {
   orderId: string;
   networkId: string;
@@ -333,6 +335,7 @@ const handleServerExecutedOrder = async ({
   isResultCurrent?: () => boolean;
   onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
   onFail?: IModalSendParamList['SendConfirm']['onFail'];
+  depositOptions?: IServerExecutedOrderDepositOptions;
 }) => {
   const trackDetachedOrder = () => {
     void backgroundApiProxy.serviceStaking
@@ -354,11 +357,20 @@ const handleServerExecutedOrder = async ({
     trackDetachedOrder();
     return false;
   }
-  const order = await showServerExecutedOrderDialog({
-    orderId,
-    networkId,
-    accountId,
-  });
+  const order = await (depositOptions
+    ? showServerExecutedOrderDialog(
+        {
+          orderId,
+          networkId,
+          accountId,
+        },
+        depositOptions,
+      )
+    : showServerExecutedOrderDialog({
+        orderId,
+        networkId,
+        accountId,
+      }));
   const isResultStillCurrent = isResultCurrent ?? isCurrent;
   if (isResultStillCurrent && !isResultStillCurrent()) {
     trackDetachedOrder();
@@ -381,12 +393,8 @@ const handleServerExecutedOrder = async ({
   return true;
 };
 
-const runClaimConversion = async (
-  params: IClaimConversionParams,
-  isCurrent: () => boolean,
-) => {
+const runClaimConversion = async (params: IClaimConversionParams) => {
   const module = await import('../components/ClaimConversionDialog');
-  if (!isCurrent()) return 'dismissed' as const;
   return module.runClaimConversion(params);
 };
 
@@ -582,6 +590,7 @@ export function useUniversalStake({
       // Stakefish specific param
       validatorPublicKey,
       utm,
+      serverOrderDialogOptions,
     }: {
       amount: string;
       symbol: string;
@@ -642,6 +651,7 @@ export function useUniversalStake({
       validatorPublicKey?: string;
       // Campaign attribution, forwarded to the server unchanged
       utm?: IEarnUtmParams;
+      serverOrderDialogOptions?: IServerExecutedOrderDepositOptions;
     }) => {
       const lifetime = lifetimeRef.current;
       const isSendOwnerCurrent = () =>
@@ -1640,6 +1650,7 @@ export function useUniversalStake({
               intl,
               isCurrent: () => isOperationCurrent(),
               isResultCurrent: () => isResultOwnerCurrent(),
+              depositOptions: serverOrderDialogOptions,
               onSuccess: async (data) => {
                 if (isResultOwnerCurrent()) {
                   await notifyStakeSuccess(data);
@@ -3807,6 +3818,7 @@ export function useUniversalClaim({
       stakingInfo,
       claimApprove,
       claimFollowUp,
+      onConversionUnconfirmed,
       taskAccountAddress,
       onSubmitted,
       onSuccess,
@@ -3831,6 +3843,8 @@ export function useUniversalClaim({
       claimApprove?: IClaimApproveInfo;
       /** Server-executed step that follows the claim, from the claimable list. */
       claimFollowUp?: IClaimFollowUpInfo;
+      /** A direct conversion may have executed without returning an order. */
+      onConversionUnconfirmed?: () => void;
       onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
       onFail?: IModalSendParamList['SendConfirm']['onFail'];
       portfolioSymbol?: string;
@@ -4004,6 +4018,7 @@ export function useUniversalClaim({
         const claimRequest = {
           networkId,
           accountId,
+          expectedAccountAddress: accountAddress,
           symbol,
           provider,
           amount: normalizedAmount,
@@ -4013,28 +4028,42 @@ export function useUniversalClaim({
         };
         if (!isCurrent()) return false;
         if (claimFollowUp && claimFollowUp.identity === identity) {
+          const owner = { accountId, networkId, accountAddress };
+          if (!(await isTaskAccountCurrent(owner)) || !isResultCurrent())
+            return false;
+          const outcome = await runClaimConversion({
+            intl,
+            isCurrent: isResultCurrent,
+            request: { ...claimRequest, identity: claimFollowUp.identity },
+            symbol,
+            amount: normalizedAmount,
+          });
           if (
-            !(await isTaskAccountCurrent({
-              accountId,
-              networkId,
-              accountAddress,
-            }))
+            outcome === 'failed' ||
+            outcome === 'accountChanged' ||
+            !isResultCurrent()
           )
             return false;
-          const outcome = await runClaimConversion(
-            {
-              intl,
-              request: { ...claimRequest, identity: claimFollowUp.identity },
-              symbol,
-              amount: normalizedAmount,
-              withClaimStep: false,
+          // An imported account can change address without changing its ID
+          // while a result notice is open.
+          const sameAddress = await isTaskAccountCurrent(owner).catch(
+            (error: unknown) => {
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'verifyConversionOwner', networkId },
+                error,
+              );
+              return undefined;
             },
-            isCurrent,
           );
-          if (outcome !== 'failed' && isResultCurrent()) {
-            await Promise.resolve(onSuccess?.([]));
+          if (!isResultCurrent() || sameAddress === false) return false;
+          // Dismissal ends the UI wait only. Keep the current option disabled
+          // until a fresh claim list establishes whether it can be retried.
+          if (!sameAddress || outcome !== 'success') {
+            onConversionUnconfirmed?.();
+            return false;
           }
-          return outcome !== 'failed' && isCurrent();
+          await Promise.resolve(onSuccess?.([]));
+          return isCurrent();
         }
         const followUpIdentity = claimFollowUp?.identity;
         let serverClaimResult: boolean | undefined;
@@ -4072,16 +4101,8 @@ export function useUniversalClaim({
           try {
             const stakeTx =
               await backgroundApiProxy.serviceStaking.buildClaimTransaction({
-                networkId,
-                accountId,
-                expectedAccountAddress: accountAddress,
-                symbol,
-                provider,
-                amount: normalizedAmount,
+                ...claimRequest,
                 identity,
-                claimTokenAddress,
-                claimType,
-                vault,
               });
             claimOwnerPublicKey = stakeTx.claimOwnerPublicKey;
             if (!stakeTx.tx) {
@@ -4253,16 +4274,13 @@ export function useUniversalClaim({
             if (confirmationClosed || !isResultCurrent()) return;
             if (!confirmationClosed && isResultCurrent()) {
               if (followUpIdentity) {
-                await runClaimConversion(
-                  {
-                    intl,
-                    request: { ...claimRequest, identity: followUpIdentity },
-                    symbol,
-                    amount: normalizedAmount,
-                    withClaimStep: true,
-                  },
-                  isResultCurrent,
-                );
+                await runClaimConversion({
+                  intl,
+                  isCurrent: isResultCurrent,
+                  request: { ...claimRequest, identity: followUpIdentity },
+                  symbol,
+                  amount: normalizedAmount,
+                });
               }
               if (isResultCurrent()) await Promise.resolve(onSuccess?.(data));
             }

@@ -62,6 +62,7 @@ jest.mock('@react-navigation/native', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   rootNavigationRef: {
     get current() {
       return mockNavigation;

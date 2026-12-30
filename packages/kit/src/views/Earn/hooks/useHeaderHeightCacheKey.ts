@@ -1,4 +1,4 @@
-import { useWindowDimensions } from 'react-native';
+import { useTabSceneWindow } from '@onekeyhq/components';
 
 /**
  * Identifies the window shape a remembered header height belongs to.
@@ -13,6 +13,6 @@ import { useWindowDimensions } from 'react-native';
  * and keeps running under its jsdom tests.
  */
 export function useHeaderHeightCacheKey(): string {
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useTabSceneWindow();
   return `${Math.round(width)}x${Math.round(height)}`;
 }

@@ -1,0 +1,889 @@
+name: release-ota-base-archive
+
+# Protected archival workflow that publishes official OTA base manifests
+# (`base-metadata.json` + `base-release.json` + `base-bundle.tar.gz` + optional
+# `base-asset-index.json`) to GHCR using content/build-scoped tags and opens or
+# idempotently updates a single-file digest-pin PR to `x` for
+# `.github/ota-base-manifests/v<appVersion>-<platform>.json` (requiring human
+# CODEOWNERS approval; never auto-merged).
+#
+# Triggers:
+#   1. `push` to protected branches `x` or `release/*` modifying
+#      `.github/ota-base-approvals/v<appVersion>-<platform>.json` (explicit
+#      formal release confirmation merged via PR + CODEOWNERS review for ios,
+#      android, or desktop). Never auto-triggered by daily-build,
+#      daily-build-dev, or release-desktop-all build completion alone.
+#   2. `workflow_dispatch` for manual retry or dry-run verification.
+#
+# Separation of privilege:
+#   - ONLY the live `archive-base` job (restricted to protected release branches
+#     `x` / `release/*` inside approval environment `ota-base-archive-publish`)
+#     grants `GITHUB_TOKEN` `packages: write` for ORAS push to GHCR and mints a
+#     dedicated GitHub App installation token (scoped strictly to
+#     `contents: write` + `pull-requests: write` on this repo) to create or
+#     update the digest-pin PR to `x` with GitHub-signed commits and real PR CI
+#     triggering (required because `can_approve_pull_request_reviews=false`
+#     blocks `GITHUB_TOKEN` PR creation).
+#   - `resolve-targets` and `archive-base-dry-run` run read-only with zero
+#     secrets and no publish environment.
+#   - `archive-mobile-dry-run` runs mobile dry-runs strictly on protected
+#     release branches with `packages: read` and `EXPO_TOKEN`, passing
+#     `--dry-run` to the archival script.
+#   - Daily / QA / hot-update workflows (`release-native-bundle.yml`,
+#     `release-desktop-bundle.yml`) remain strictly read-only (`packages: read`),
+#     fetch the resolver script from `x`, and pull ONLY by immutable `@sha256:`
+#     digest from the CODEOWNERS-reviewed record on `x`.
+
+on:
+  push:
+    branches:
+      - x
+      - 'release/*'
+    paths:
+      - '.github/ota-base-approvals/v*.json'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform for official OTA base manifest archival'
+        required: true
+        type: choice
+        options:
+          - ios
+          - android
+          - desktop
+      app_version:
+        description: 'Official release semver app version (must be >= 6.8.0, e.g. 6.9.0)'
+        required: true
+        type: string
+      source_commit:
+        description: 'Exact 40-char git commit SHA that produced the shipped release shell'
+        required: true
+        type: string
+      build_number:
+        description: 'Release build number / versionCode (optional for extra provenance verification)'
+        required: false
+        type: string
+        default: ''
+      eas_build_id:
+        description: 'Approved EAS production-store build ID (required when platform is ios or android)'
+        required: false
+        type: string
+        default: ''
+      expected_eas_project:
+        description: 'Optional owner-qualified EAS project fullName (@owner/slug) or project UUID to verify against eas build:view (defaults to apps/mobile/app.json)'
+        required: false
+        type: string
+        default: ''
+      desktop_release_run_id:
+        description: 'Approved release-desktop-all GitHub Actions run ID (required when platform is desktop)'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Verify and hash artifact without pushing to GHCR or opening a pin PR'
+        required: false
+        type: boolean
+        default: false
+      skip_pin_pr:
+        description: 'Skip automatic digest-pin PR creation to x (manual fallback only; default: false)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: >-
+    ota-base-archive-${{
+      github.event_name == 'workflow_dispatch'
+      && format('{0}-{1}-{2}', inputs.platform, inputs.app_version, inputs.dry_run && 'dry-run' || 'live')
+      || format('push-{0}-{1}', github.ref, github.sha)
+    }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reject-unprotected-ref:
+    if: >-
+      ${{
+        (github.event_name == 'push' || !inputs.dry_run || inputs.platform != 'desktop') &&
+        (!github.ref_protected || !(github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/')))
+      }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Fail closed on unprotected ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          PLATFORM: ${{ inputs.platform || 'auto' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          echo "::error::Refusing OTA base archival (event=${EVENT_NAME}, platform=${PLATFORM}, dry_run=${DRY_RUN}) on disallowed or unprotected ref '${GITHUB_REF}'. Only protected release branches x or release/* (never tags or hotfix/*) are allowed."
+          exit 1
+
+  archive-base-dry-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && inputs.platform == 'desktop' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      packages: read
+    steps:
+      - name: Validate inputs
+        env:
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::source_commit must be a 40-char hex SHA"
+            exit 1
+          fi
+          if [[ -n "$BUILD_NUMBER" && ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::build_number must be numeric"
+            exit 1
+          fi
+          if [[ ! "$DESKTOP_RELEASE_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::desktop_release_run_id must be a numeric workflow run ID for desktop base archival"
+            exit 1
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      - name: Verify and download approved desktop release renderer artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          set -euo pipefail
+          VERIFIED_JSON="$(node development/scripts/archive-ota-base-bundle.js verify-desktop-run \
+            --run-id "$DESKTOP_RELEASE_RUN_ID" \
+            --source-commit "$SOURCE_COMMIT" \
+            --repo "$GITHUB_REPOSITORY")"
+          echo "$VERIFIED_JSON"
+          read -r RENDERER_ARTIFACT_ID RENDERER_DIGEST PROV_ARTIFACT_ID PROV_DIGEST < <(
+            node - "$VERIFIED_JSON" <<'NODE'
+            const v = JSON.parse(process.argv[2]);
+            process.stdout.write(
+              `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
+            );
+          NODE
+          )
+          download_and_verify() {
+            local artifact_id="$1"
+            local expected_digest="$2"
+            local dest_dir="$3"
+            local zip_path="${RUNNER_TEMP}/artifact-${artifact_id}.zip"
+            rm -rf "$zip_path" "$dest_dir"
+            mkdir -p "$dest_dir"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            if [[ "$expected_digest" != "-" ]]; then
+              local expected_hex="${expected_digest#sha256:}"
+              local actual_hex
+              actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
+              if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
+                echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
+                exit 1
+              fi
+            fi
+            unzip -qo "$zip_path" -d "$dest_dir"
+            rm -f "$zip_path"
+          }
+          download_and_verify "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "${RUNNER_TEMP}/desktop-renderer-archive"
+          download_and_verify "$PROV_ARTIFACT_ID" "$PROV_DIGEST" "${RUNNER_TEMP}/desktop-renderer-provenance"
+
+      - name: Dry-run verify desktop official OTA base
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
+          PROV_PATH="${RUNNER_TEMP}/desktop-renderer-provenance/desktop-renderer-provenance.json"
+          RENDERER_DIR="$OUT_DIR"
+          if [ -d "$OUT_DIR/apps/desktop/app/build" ]; then
+            RENDERER_DIR="$OUT_DIR/apps/desktop/app/build"
+          fi
+          ARGS=(
+            desktop
+            --app-version "$APP_VERSION"
+            --renderer-dir "$RENDERER_DIR"
+            --provenance-path "$PROV_PATH"
+            --require-protected-provenance
+            --build-id "gh-run-${DESKTOP_RELEASE_RUN_ID}"
+            --source-commit "$SOURCE_COMMIT"
+            --dry-run
+          )
+          if [ -n "$BUILD_NUMBER" ]; then
+            ARGS+=(--build-number "$BUILD_NUMBER")
+          fi
+          RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
+          echo "$RESULT"
+          {
+            echo "### Official OTA Base Archival Dry-Run (desktop $APP_VERSION)"
+            echo '```json'
+            echo "$RESULT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  archive-mobile-dry-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && (inputs.platform == 'ios' || inputs.platform == 'android') && github.ref_protected && (github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    steps:
+      - name: Enforce protected release branch for mobile dry-run
+        env:
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/x|refs/heads/release/*)
+              echo "Approved protected release branch for mobile OTA base dry-run: $GITHUB_REF"
+              ;;
+            *)
+              echo "::error::Mobile OTA base dry-run with EXPO_TOKEN is only allowed from protected branches x or release/* (never tags; got $GITHUB_REF)."
+              exit 1
+              ;;
+          esac
+
+      - name: Validate inputs
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          EAS_BUILD_ID: ${{ inputs.eas_build_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::app_version must be a strict semver X.Y.Z string (got '$APP_VERSION')"
+            exit 1
+          fi
+          if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::source_commit must be a 40-char hex SHA"
+            exit 1
+          fi
+          if [[ -n "$BUILD_NUMBER" && ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::build_number must be numeric"
+            exit 1
+          fi
+          if [[ -z "$EAS_BUILD_ID" ]]; then
+            echo "::error::eas_build_id is required for mobile base dry-run"
+            exit 1
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      - name: Install locked EAS CLI
+        working-directory: .github/tools/eas-cli
+        run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
+
+      - name: Dry-run verify mobile official OTA base from approved EAS production-store build
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+          APP_VERSION: ${{ inputs.app_version }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          EAS_BUILD_ID: ${{ inputs.eas_build_id }}
+          EXPECTED_EAS_PROJECT: ${{ inputs.expected_eas_project }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN secret is required to inspect the approved EAS build"
+            exit 1
+          fi
+          ARGS=(
+            mobile
+            --platform "$PLATFORM"
+            --app-version "$APP_VERSION"
+            --build-id "$EAS_BUILD_ID"
+            --source-commit "$SOURCE_COMMIT"
+            --dry-run
+          )
+          if [ -n "$BUILD_NUMBER" ]; then
+            ARGS+=(--build-number "$BUILD_NUMBER")
+          fi
+          if [ -n "$EXPECTED_EAS_PROJECT" ]; then
+            ARGS+=(--expected-project "$EXPECTED_EAS_PROJECT")
+          fi
+          APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
+          if [ -f "$APPROVAL_RECORD_PATH" ] && [ ! -L "$APPROVAL_RECORD_PATH" ] && git ls-files --error-unmatch "$APPROVAL_RECORD_PATH" >/dev/null 2>&1; then
+            DRY_RUN_RECORD_STATE="$(node -e '
+              const fs = require("node:fs");
+              const [recordPath, requestedBuildId] = process.argv.slice(1);
+              let parsed;
+              try {
+                parsed = JSON.parse(fs.readFileSync(recordPath, "utf8"));
+              } catch (err) {
+                console.error(`::error::Checked-in approval record ${recordPath} is unreadable or invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+                process.exit(1);
+              }
+              const recordBuildId = typeof parsed?.buildId === "string" ? parsed.buildId.trim() : "";
+              if (!recordBuildId) {
+                console.error(`::error::Checked-in approval record ${recordPath} is missing a valid non-empty buildId`);
+                process.exit(1);
+              }
+              const trimmedRequested = String(requestedBuildId || "").trim();
+              process.stdout.write(JSON.stringify({ recordBuildId, matches: recordBuildId === trimmedRequested }));
+            ' "$APPROVAL_RECORD_PATH" "$EAS_BUILD_ID")"
+            RECORD_MATCHES="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).matches))' "$DRY_RUN_RECORD_STATE")"
+            RECORD_BUILD_ID="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).recordBuildId)' "$DRY_RUN_RECORD_STATE")"
+            if [ "$RECORD_MATCHES" = "true" ]; then
+              echo "Validating checked-in mobile release approval record: $APPROVAL_RECORD_PATH"
+              ARGS+=(--approval-record-path "$APPROVAL_RECORD_PATH")
+            else
+              echo "::notice::Checked-in approval record at ${APPROVAL_RECORD_PATH} targets superseded buildId '${RECORD_BUILD_ID}' (requested '$(node -p 'process.argv[1].trim()' -- "$EAS_BUILD_ID")'); dry-run will compute packageSha256 for the replacement build only. Live publication still requires merging an updated reviewed approval record."
+            fi
+          else
+            echo "::notice::No checked-in approval record at ${APPROVAL_RECORD_PATH} yet; dry-run will compute packageSha256 only. Live publication requires merging a reviewed approval record at that path."
+          fi
+          RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
+          echo "$RESULT"
+          {
+            echo "### Official OTA Base Archival Dry-Run ($PLATFORM $APP_VERSION)"
+            echo '```json'
+            echo "$RESULT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  resolve-targets:
+    if: >-
+      ${{
+        (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) &&
+        github.ref_protected &&
+        (github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/'))
+      }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      has_targets: ${{ steps.resolve.outputs.has_targets }}
+      targets: ${{ steps.resolve.outputs.targets }}
+    steps:
+      - name: Checkout Source Code
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      - name: Resolve archival target matrix
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before || '' }}
+          PUSH_AFTER: ${{ github.sha }}
+          INPUT_PLATFORM: ${{ inputs.platform || '' }}
+          INPUT_APP_VERSION: ${{ inputs.app_version || '' }}
+          INPUT_SOURCE_COMMIT: ${{ inputs.source_commit || '' }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number || '' }}
+          INPUT_EAS_BUILD_ID: ${{ inputs.eas_build_id || '' }}
+          INPUT_EXPECTED_EAS_PROJECT: ${{ inputs.expected_eas_project || '' }}
+          INPUT_DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id || '' }}
+          INPUT_SKIP_PIN_PR: ${{ inputs.skip_pin_pr && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGETS_JSON="$(node -e '
+              const target = {
+                platform: process.env.INPUT_PLATFORM,
+                app_version: process.env.INPUT_APP_VERSION,
+                source_commit: process.env.INPUT_SOURCE_COMMIT,
+                build_number: process.env.INPUT_BUILD_NUMBER || "",
+                eas_build_id: process.env.INPUT_EAS_BUILD_ID || "",
+                expected_eas_project: process.env.INPUT_EXPECTED_EAS_PROJECT || "",
+                desktop_release_run_id: process.env.INPUT_DESKTOP_RELEASE_RUN_ID || "",
+                approval_record_path: "",
+                trigger_source: "workflow_dispatch",
+                skip_pin_pr: process.env.INPUT_SKIP_PIN_PR || "false",
+              };
+              process.stdout.write(JSON.stringify([target]));
+            ')"
+            echo "has_targets=true" >> "$GITHUB_OUTPUT"
+            printf 'targets<<OTA_TARGETS_EOF\n%s\nOTA_TARGETS_EOF\n' "$TARGETS_JSON" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES=""
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          if [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$PUSH_BEFORE" != "$ZERO_SHA" ]; then
+            if ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              if ! git fetch --no-tags --depth=1 origin "$PUSH_BEFORE" >/dev/null 2>&1; then
+                echo "::error::Failed to fetch push base commit ${PUSH_BEFORE} to resolve changed OTA approval records (refusing silent fallback that could drop merge commits). Re-run this job to retry."
+                exit 1
+              fi
+            fi
+            CHANGED_FILES="$(git diff --name-only --no-renames --diff-filter=AM "$PUSH_BEFORE" "$PUSH_AFTER" -- '.github/ota-base-approvals/')"
+          elif [ "$PUSH_BEFORE" = "$ZERO_SHA" ]; then
+            if [ "${GITHUB_REF:-}" = "refs/heads/x" ]; then
+              echo "::error::Unexpected zero before SHA on protected branch refs/heads/x; refusing to scan full history."
+              exit 1
+            fi
+            if ! git cat-file -e "refs/remotes/origin/x^{commit}" 2>/dev/null; then
+              if ! git fetch --no-tags origin x:refs/remotes/origin/x >/dev/null 2>&1; then
+                echo "::error::Failed to fetch origin/x to determine newly added OTA approval records on new branch ${GITHUB_REF:-}; refusing to re-archive historical approvals."
+                exit 1
+              fi
+            fi
+            if ! MERGE_BASE="$(git merge-base refs/remotes/origin/x "$PUSH_AFTER" 2>/dev/null)"; then
+              if ! git fetch --no-tags --unshallow origin >/dev/null 2>&1 || ! MERGE_BASE="$(git merge-base refs/remotes/origin/x "$PUSH_AFTER" 2>/dev/null)"; then
+                echo "::error::Failed to compute merge-base against origin/x for new branch ${GITHUB_REF:-}; refusing to re-archive historical approvals."
+                exit 1
+              fi
+            fi
+            CHANGED_FILES="$(git diff --name-only --no-renames --diff-filter=AM "$MERGE_BASE" "$PUSH_AFTER" -- '.github/ota-base-approvals/')"
+          else
+            echo "::error::Invalid github.event.before SHA '${PUSH_BEFORE}' for push event; refusing to resolve OTA approval targets."
+            exit 1
+          fi
+
+          FILES_JSON="$(CHANGED_FILES="$CHANGED_FILES" node -e '
+            const files = String(process.env.CHANGED_FILES || "")
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean);
+            process.stdout.write(JSON.stringify(files));
+          ')"
+          TARGETS_JSON="$(node development/scripts/archive-ota-base-bundle.js resolve-approval-targets --files-json "$FILES_JSON")"
+          TARGET_COUNT="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).length))' "$TARGETS_JSON")"
+          echo "Resolved ${TARGET_COUNT} official OTA base approval target(s) from push ${PUSH_AFTER}: ${TARGETS_JSON}"
+          if [ "$TARGET_COUNT" -gt 0 ]; then
+            echo "has_targets=true" >> "$GITHUB_OUTPUT"
+            printf 'targets<<OTA_TARGETS_EOF\n%s\nOTA_TARGETS_EOF\n' "$TARGETS_JSON" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_targets=false" >> "$GITHUB_OUTPUT"
+            echo "targets=[]" >> "$GITHUB_OUTPUT"
+          fi
+
+  archive-base:
+    needs: [resolve-targets]
+    if: ${{ needs.resolve-targets.outputs.has_targets == 'true' && github.ref_protected && (github.ref == 'refs/heads/x' || startsWith(github.ref, 'refs/heads/release/')) }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve-targets.outputs.targets) }}
+    concurrency:
+      group: ota-base-archive-live-${{ matrix.platform }}-${{ matrix.app_version }}
+      cancel-in-progress: false
+    environment: ota-base-archive-publish
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      pull-requests: read
+      packages: write
+    steps:
+      - name: Enforce protected release branch for live GHCR archival
+        env:
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/x|refs/heads/release/*)
+              echo "Approved protected release branch for official OTA base archival: $GITHUB_REF"
+              ;;
+            *)
+              echo "::error::Official OTA base archival with GHCR write is only allowed from protected branches x or release/* (never tags or hotfix/*; got $GITHUB_REF). Dispatch from x or release/* and specify source_commit / desktop_release_run_id."
+              exit 1
+              ;;
+          esac
+
+      - name: Validate target inputs
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          APP_VERSION: ${{ matrix.app_version }}
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+          BUILD_NUMBER: ${{ matrix.build_number }}
+          EAS_BUILD_ID: ${{ matrix.eas_build_id }}
+          DESKTOP_RELEASE_RUN_ID: ${{ matrix.desktop_release_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::app_version must be a strict semver X.Y.Z string (got '$APP_VERSION')"
+            exit 1
+          fi
+          if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::source_commit must be a 40-char hex SHA"
+            exit 1
+          fi
+          if [[ -n "$BUILD_NUMBER" && ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::build_number must be numeric"
+            exit 1
+          fi
+          if [[ "$PLATFORM" == "ios" || "$PLATFORM" == "android" ]]; then
+            if [[ -z "$EAS_BUILD_ID" ]]; then
+              echo "::error::eas_build_id is required for mobile base archival"
+              exit 1
+            fi
+          elif [[ "$PLATFORM" == "desktop" ]]; then
+            if [[ ! "$DESKTOP_RELEASE_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::desktop_release_run_id must be a numeric workflow run ID for desktop base archival"
+              exit 1
+            fi
+          else
+            echo "::error::Unsupported platform: $PLATFORM"
+            exit 1
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      - name: Check live protected branch approval currency
+        id: approval-currency
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+          APP_VERSION: ${{ matrix.app_version }}
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+          EAS_BUILD_ID: ${{ matrix.eas_build_id }}
+          DESKTOP_RELEASE_RUN_ID: ${{ matrix.desktop_release_run_id }}
+          TRIGGER_SOURCE: ${{ matrix.trigger_source }}
+        run: |
+          set -euo pipefail
+          APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
+          CHECK_ARGS=(
+            check-approval-current
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$GITHUB_REF"
+            --approval-record-path "$APPROVAL_RECORD_PATH"
+            --source-commit "$SOURCE_COMMIT"
+          )
+          if [ "$PLATFORM" = "desktop" ]; then
+            CHECK_ARGS+=(--run-id "$DESKTOP_RELEASE_RUN_ID")
+          else
+            CHECK_ARGS+=(--build-id "$EAS_BUILD_ID")
+          fi
+          if [ -f "$APPROVAL_RECORD_PATH" ] && [ ! -L "$APPROVAL_RECORD_PATH" ]; then
+            EXPECTED_PACKAGE_SHA256="$(node -e '
+              const fs = require("fs");
+              const rec = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              process.stdout.write(String(rec.packageSha256 || rec.rendererPackageSha256 || "").trim());
+            ' "$APPROVAL_RECORD_PATH")"
+            if [ -n "$EXPECTED_PACKAGE_SHA256" ]; then
+              CHECK_ARGS+=(--package-sha256 "$EXPECTED_PACKAGE_SHA256")
+            fi
+          fi
+          STATUS_JSON="$(node development/scripts/archive-ota-base-bundle.js "${CHECK_ARGS[@]}")"
+          echo "$STATUS_JSON"
+          IS_CURRENT="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).current))' "$STATUS_JSON")"
+          REASON="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).reason || ""))' "$STATUS_JSON")"
+          if [ "$IS_CURRENT" = "true" ]; then
+            echo "superseded=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$TRIGGER_SOURCE" = "push" ]; then
+            echo "::notice::Skipping superseded OTA base archival (${PLATFORM} ${APP_VERSION}): ${REASON}"
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Official OTA Base Archival Skipped (Superseded: ${PLATFORM} ${APP_VERSION})"
+              echo "- **Reason**: ${REASON}"
+              echo "- **Action**: No GHCR push or digest-pin PR update performed."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error::Live OTA base archival rejected (${PLATFORM} ${APP_VERSION}): ${REASON}. Merge or update the CODEOWNERS-reviewed approval record at ${APPROVAL_RECORD_PATH} on ${GITHUB_REF} before running live archival."
+          exit 1
+
+      - name: Install ORAS
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' }}
+        uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
+        with:
+          version: 1.3.1
+
+      - name: Install locked EAS CLI
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && (matrix.platform == 'ios' || matrix.platform == 'android') }}
+        working-directory: .github/tools/eas-cli
+        run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
+
+      - name: Verify protected release approval record
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+          APP_VERSION: ${{ matrix.app_version }}
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+        run: |
+          set -euo pipefail
+          APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
+          if [ ! -f "$APPROVAL_RECORD_PATH" ] || [ -L "$APPROVAL_RECORD_PATH" ]; then
+            echo "::error::Live OTA base publication rejected (${PLATFORM} ${APP_VERSION}): missing reviewed release approval record at ${APPROVAL_RECORD_PATH} on protected branch ${GITHUB_REF}. Run dry_run=true first, then merge a PR reviewed by @OneKeyHQ/big-fe-reviewer adding ${APPROVAL_RECORD_PATH}."
+            exit 1
+          fi
+          if ! git ls-files --error-unmatch "$APPROVAL_RECORD_PATH" >/dev/null 2>&1; then
+            echo "::error::Live OTA base publication rejected: ${APPROVAL_RECORD_PATH} is not tracked in git on protected branch ${GITHUB_REF}."
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain -- "$APPROVAL_RECORD_PATH")" ]; then
+            echo "::error::Live OTA base publication rejected: ${APPROVAL_RECORD_PATH} has uncommitted modifications."
+            exit 1
+          fi
+          node development/scripts/archive-ota-base-bundle.js verify-approval \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$GITHUB_REF" \
+            --head-sha "$GITHUB_SHA" \
+            --source-commit "$SOURCE_COMMIT" \
+            --approval-record-path "$APPROVAL_RECORD_PATH"
+
+      - name: Log in to GHCR
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Archive mobile official OTA base from approved EAS production-store build
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && (matrix.platform == 'ios' || matrix.platform == 'android') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+          APP_VERSION: ${{ matrix.app_version }}
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+          BUILD_NUMBER: ${{ matrix.build_number }}
+          EAS_BUILD_ID: ${{ matrix.eas_build_id }}
+          EXPECTED_EAS_PROJECT: ${{ matrix.expected_eas_project }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN secret is required to inspect the approved EAS build"
+            exit 1
+          fi
+          APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
+          ARGS=(
+            mobile
+            --platform "$PLATFORM"
+            --app-version "$APP_VERSION"
+            --build-id "$EAS_BUILD_ID"
+            --source-commit "$SOURCE_COMMIT"
+            --approval-record-path "$APPROVAL_RECORD_PATH"
+            --require-approval-record
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$GITHUB_REF"
+          )
+          if [ -n "$BUILD_NUMBER" ]; then
+            ARGS+=(--build-number "$BUILD_NUMBER")
+          fi
+          if [ -n "$EXPECTED_EAS_PROJECT" ]; then
+            ARGS+=(--expected-project "$EXPECTED_EAS_PROJECT")
+          fi
+          RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
+          printf '%s\n' "$RESULT" > "${RUNNER_TEMP}/ota-archive-result.json"
+          echo "$RESULT"
+          PINNED_RECORD_PATH="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pinnedRecordPath || ""))' "$RESULT")"
+          MANIFEST_DIGEST="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).manifestDigest || ""))' "$RESULT")"
+          PINNED_RECORD_JSON="$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).pinnedRecord, null, 2))' "$RESULT")"
+          {
+            echo "### Official OTA Base Archival ($PLATFORM $APP_VERSION)"
+            echo "- **Immutable OCI Manifest Digest**: \`${MANIFEST_DIGEST}\`"
+            echo "- **Repository Pin Path (commit via PR reviewed by CODEOWNERS to \`x\`)**: \`${PINNED_RECORD_PATH}\`"
+            echo ""
+            echo "#### Ready-to-Commit Pinned Record (\`${PINNED_RECORD_PATH}\`)"
+            echo '```json'
+            echo "$PINNED_RECORD_JSON"
+            echo '```'
+            echo ""
+            echo "<details><summary>Full archival output</summary>"
+            echo ""
+            echo '```json'
+            echo "$RESULT"
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify and download approved desktop release renderer artifact
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.platform == 'desktop' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESKTOP_RELEASE_RUN_ID: ${{ matrix.desktop_release_run_id }}
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+        run: |
+          set -euo pipefail
+          VERIFIED_JSON="$(node development/scripts/archive-ota-base-bundle.js verify-desktop-run \
+            --run-id "$DESKTOP_RELEASE_RUN_ID" \
+            --source-commit "$SOURCE_COMMIT" \
+            --repo "$GITHUB_REPOSITORY")"
+          echo "$VERIFIED_JSON"
+          read -r RENDERER_ARTIFACT_ID RENDERER_DIGEST PROV_ARTIFACT_ID PROV_DIGEST < <(
+            node - "$VERIFIED_JSON" <<'NODE'
+            const v = JSON.parse(process.argv[2]);
+            process.stdout.write(
+              `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
+            );
+          NODE
+          )
+          download_and_verify() {
+            local artifact_id="$1"
+            local expected_digest="$2"
+            local dest_dir="$3"
+            local zip_path="${RUNNER_TEMP}/artifact-${artifact_id}.zip"
+            rm -rf "$zip_path" "$dest_dir"
+            mkdir -p "$dest_dir"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            if [[ "$expected_digest" != "-" ]]; then
+              local expected_hex="${expected_digest#sha256:}"
+              local actual_hex
+              actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
+              if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
+                echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
+                exit 1
+              fi
+            fi
+            unzip -qo "$zip_path" -d "$dest_dir"
+            rm -f "$zip_path"
+          }
+          download_and_verify "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "${RUNNER_TEMP}/desktop-renderer-archive"
+          download_and_verify "$PROV_ARTIFACT_ID" "$PROV_DIGEST" "${RUNNER_TEMP}/desktop-renderer-provenance"
+
+      - name: Archive desktop official OTA base from verified release renderer
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.platform == 'desktop' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ matrix.app_version }}
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+          BUILD_NUMBER: ${{ matrix.build_number }}
+          DESKTOP_RELEASE_RUN_ID: ${{ matrix.desktop_release_run_id }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
+          PROV_PATH="${RUNNER_TEMP}/desktop-renderer-provenance/desktop-renderer-provenance.json"
+          RENDERER_DIR="$OUT_DIR"
+          if [ -d "$OUT_DIR/apps/desktop/app/build" ]; then
+            RENDERER_DIR="$OUT_DIR/apps/desktop/app/build"
+          fi
+          APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-desktop.json"
+          ARGS=(
+            desktop
+            --app-version "$APP_VERSION"
+            --renderer-dir "$RENDERER_DIR"
+            --provenance-path "$PROV_PATH"
+            --require-protected-provenance
+            --build-id "gh-run-${DESKTOP_RELEASE_RUN_ID}"
+            --source-commit "$SOURCE_COMMIT"
+            --approval-record-path "$APPROVAL_RECORD_PATH"
+            --require-approval-record
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$GITHUB_REF"
+          )
+          if [ -n "$BUILD_NUMBER" ]; then
+            ARGS+=(--build-number "$BUILD_NUMBER")
+          fi
+          RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
+          printf '%s\n' "$RESULT" > "${RUNNER_TEMP}/ota-archive-result.json"
+          echo "$RESULT"
+          PINNED_RECORD_PATH="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pinnedRecordPath || ""))' "$RESULT")"
+          MANIFEST_DIGEST="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).manifestDigest || ""))' "$RESULT")"
+          PINNED_RECORD_JSON="$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).pinnedRecord, null, 2))' "$RESULT")"
+          {
+            echo "### Official OTA Base Archival (desktop $APP_VERSION)"
+            echo "- **Immutable OCI Manifest Digest**: \`${MANIFEST_DIGEST}\`"
+            echo "- **Repository Pin Path (commit via PR reviewed by CODEOWNERS to \`x\`)**: \`${PINNED_RECORD_PATH}\`"
+            echo ""
+            echo "#### Ready-to-Commit Pinned Record (\`${PINNED_RECORD_PATH}\`)"
+            echo '```json'
+            echo "$PINNED_RECORD_JSON"
+            echo '```'
+            echo ""
+            echo "<details><summary>Full archival output</summary>"
+            echo ""
+            echo '```json'
+            echo "$RESULT"
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check OTA base pin PR GitHub App configuration
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.skip_pin_pr != 'true' }}
+        env:
+          HAS_CLIENT_ID: ${{ vars.OTA_BASE_PIN_PR_APP_CLIENT_ID != '' }}
+          HAS_PRIVATE_KEY: ${{ secrets.OTA_BASE_PIN_PR_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_CLIENT_ID" != "true" ] || [ "$HAS_PRIVATE_KEY" != "true" ]; then
+            echo "::error::Cannot open automated OTA base digest-pin PR: environment 'ota-base-archive-publish' is missing vars.OTA_BASE_PIN_PR_APP_CLIENT_ID and/or secrets.OTA_BASE_PIN_PR_APP_PRIVATE_KEY. Default GITHUB_TOKEN cannot create PRs (can_approve_pull_request_reviews=false) or trigger required PR CI checks. Configure a dedicated GitHub App installed on ${GITHUB_REPOSITORY} with minimal permissions (Contents: Read and write, Pull requests: Read and write), then re-run this job (GHCR archival is idempotent). The archived pinnedRecord JSON is printed in the step summary above."
+            exit 1
+          fi
+
+      - name: Mint dedicated GitHub App token for digest-pin PR
+        id: pin-pr-app-token
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.skip_pin_pr != 'true' }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.OTA_BASE_PIN_PR_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OTA_BASE_PIN_PR_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Create or idempotently update OTA base digest-pin PR to x
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.skip_pin_pr != 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.pin-pr-app-token.outputs.token }}
+          PLATFORM: ${{ matrix.platform }}
+          APP_VERSION: ${{ matrix.app_version }}
+          TRIGGER_SOURCE: ${{ matrix.trigger_source }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
+          PR_RESULT="$(node development/scripts/ota-base-pin-pr.js sync \
+            --repo "$GITHUB_REPOSITORY" \
+            --result-path "${RUNNER_TEMP}/ota-archive-result.json" \
+            --approval-ref "$GITHUB_REF" \
+            --approval-record-path "$APPROVAL_RECORD_PATH" \
+            --workflow-run-url "$WORKFLOW_RUN_URL" \
+            --trigger-source "$TRIGGER_SOURCE")"
+          echo "$PR_RESULT"
+          PR_STATUS="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).status || ""))' "$PR_RESULT")"
+          PR_URL="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).prUrl || ""))' "$PR_RESULT")"
+          PR_REASON="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).reason || ""))' "$PR_RESULT")"
+          {
+            echo "### Automated Digest-Pin PR Sync"
+            echo "- **Status**: \`${PR_STATUS}\`"
+            if [ -n "$PR_REASON" ]; then
+              echo "- **Reason**: ${PR_REASON}"
+            fi
+            if [ -n "$PR_URL" ]; then
+              echo "- **Pull Request (requires human \`@OneKeyHQ/big-fe-reviewer\` CODEOWNERS approval; never auto-merged)**: ${PR_URL}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

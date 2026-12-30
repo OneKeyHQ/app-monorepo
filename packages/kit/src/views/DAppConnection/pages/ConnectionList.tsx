@@ -43,7 +43,12 @@ function ConnectionListEmpty() {
 
 const { serviceDApp } = backgroundApiProxy;
 
-function ConnectionList() {
+function ConnectionList({
+  centerEmpty = false,
+}: {
+  // Set by the iPad settings pane, which is as tall as the desktop one.
+  centerEmpty?: boolean;
+}) {
   const intl = useIntl();
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const renderHeaderTitle = useCallback(
@@ -103,6 +108,10 @@ function ConnectionList() {
   );
 
   const { handleAccountInfoChanged } = useShouldUpdateConnectedAccount();
+  // Desktop already centers the empty state; on native only the settings
+  // pane asks for it. Phones keep it at the top of their sheet.
+  const centerNativeEmpty =
+    platformEnv.isNative && centerEmpty && !showDiagnostics && !data.length;
 
   return (
     <Page testID={DAppConnectionTestIDs.ConnectionList}>
@@ -117,6 +126,7 @@ function ConnectionList() {
         <ListView
           contentContainerStyle={{
             flex: platformEnv.isNative || showDiagnostics ? undefined : 1,
+            flexGrow: centerNativeEmpty ? 1 : undefined,
             pb: '$10',
           }}
           estimatedItemSize={199}

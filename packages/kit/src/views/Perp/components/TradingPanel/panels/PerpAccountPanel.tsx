@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
+import { useIsPerpsAccountSelectionResolved } from '../../../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsAccountSummaryLabels } from '../../../hooks/usePerpsAccountSummaryLabels';
 import { useShowDepositWithdrawModal } from '../../../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../../../hooks/useShowPortfolio';
@@ -141,6 +142,7 @@ function PerpAccountMMRView() {
 }
 
 function PerpAccountPanel() {
+  const selectionResolved = useIsPerpsAccountSelectionResolved();
   const [accountSummary] = usePerpsActiveAccountSummaryAtom();
   const [computedValue] = usePerpsComputedAccountValueAtom();
   const [selectedAccount] = usePerpsActiveAccountAtom();
@@ -214,6 +216,9 @@ function PerpAccountPanel() {
     ),
     [intl],
   );
+
+  // On return from Home the previous account may still be bound.
+  if (userAddress && !selectionResolved) return null;
 
   const content = (
     <YStack flex={1} gap="$4" px="$4" pb="$4">

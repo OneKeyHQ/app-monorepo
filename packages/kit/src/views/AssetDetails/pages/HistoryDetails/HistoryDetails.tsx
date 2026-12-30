@@ -32,6 +32,7 @@ import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeab
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import {
   MAX_DISPLAYED_TRANSFERS,
+  formatIndexedHistoryTitle,
   formatTransferOverflowLabel,
 } from '@onekeyhq/kit/src/components/TxAction/consts';
 import { SpeedUpAction } from '@onekeyhq/kit/src/components/TxHistoryListView/SpeedUpAction';
@@ -97,12 +98,15 @@ import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetail
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryFeeDisplayValues } from '@onekeyhq/shared/src/utils/historyFeeUtils';
 import {
+  buildAddressMapInfoKey,
   convertHistoryTxFiatCurrency,
   getHistoryNativeSymbol,
   getHistoryTxDetailInfo,
+  getUtxoHistoryOwnAddress,
   hasIndexedTokenTransfers,
   setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainEndpointFlow,
@@ -139,7 +143,10 @@ import {
 
 import { getHistoryTxMeta } from '../../utils';
 
-import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
+import {
+  HistoryAddressInfo,
+  HistoryDetailsLayout,
+} from './components/HistoryDetailsLayout';
 import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
 import { getTronResourceUsage } from './components/TronTxMeta';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
@@ -438,9 +445,7 @@ function NotificationAccountInfo({
       <Divider mx="$5" />
       <InfoItemGroup>
         <InfoItem
-          label={intl.formatMessage({
-            id: ETranslations.history_notification_receiver_label,
-          })}
+          label={intl.formatMessage({ id: ETranslations.global_account })}
           renderContent={notificationAccountAddress}
           compact
           description={
@@ -502,7 +507,10 @@ function HistoryDetails() {
     !isLocalWalletHistory && hasIndexedTokenTransfers(routeHistoryTx);
   const historyTxParam = useMemo(
     () =>
-      routeHistoryTx && (refreshTransfer || routeHistoryTx.fiatCurrency)
+      routeHistoryTx &&
+      (refreshTransfer ||
+        routeHistoryTx.fiatCurrency ||
+        routeHistoryTx.feeFiatCurrency)
         ? convertHistoryTxFiatCurrency({
             tx: routeHistoryTx,
             targetCurrency: requestCurrency,
@@ -924,17 +932,17 @@ function HistoryDetails() {
       return '';
     }
     const { decodedTx } = historyTx;
-    const sends = decodedTx.actions[0]?.assetTransfer?.sends;
-    const receives = decodedTx.actions[0]?.assetTransfer?.receives;
+    const action = decodedTx.actions[0];
+    const sends = action?.assetTransfer?.sends;
+    const receives = action?.assetTransfer?.receives;
     const operation = getStarknetHistoryOperationTitle(decodedTx.extraInfo, {
       isReceive: isEmpty(sends) && !isEmpty(receives),
     });
     if (operation) {
       return formatMockMessage(intl, operation);
     }
-    const label = historyTx.decodedTx.payload?.label;
-    let title = label;
-    const type = historyTx.decodedTx.payload?.type;
+    const { label, type } = decodedTx.payload ?? {};
+    let title: string | undefined;
 
     if (isSendToSelf) {
       title = intl.formatMessage({ id: ETranslations.global_send });
@@ -957,10 +965,15 @@ function HistoryDetails() {
       (!historyTx.isLocalCreated ||
         decodedTx.status !== EDecodedTxStatus.Pending)
     ) {
-      title = label;
+      title =
+        formatIndexedHistoryTitle({
+          history: historyTx,
+          action,
+          intl,
+          directionTitle: title,
+        }) ?? label;
     }
-
-    const action = decodedTx.actions[0];
+    title ??= label;
 
     // Same fallbacks the history list item uses, so the row and its details
     // page never disagree on the action type.
@@ -1212,8 +1225,12 @@ function HistoryDetails() {
   // The tx's status as both layouts show it; read at render time, so the confirming subtitle follows the clock.
   const resolveTxStatus = useCallback(() => {
     let status = txDetails?.status ?? historyTx?.decodedTx.status;
+    // The detail API answers Pending for a hash it does not know. A drop the
+    // wallet verified outranks that placeholder: a local wallet's own record,
+    // or one the vault checked against the chain (isFinal). A replaced tx is
+    // dropped without that check and keeps the answer of the API.
     if (
-      isLocalWalletHistory &&
+      (isLocalWalletHistory || historyTx?.decodedTx.isFinal) &&
       status === EOnChainHistoryTxStatus.Pending &&
       historyTx?.decodedTx.status === EDecodedTxStatus.Dropped
     )
@@ -1249,6 +1266,7 @@ function HistoryDetails() {
     return { key, color, isConfirming, subtitle, badgeId };
   }, [
     isLocalWalletHistory,
+    historyTx?.decodedTx.isFinal,
     historyTx?.decodedTx.status,
     historyTx?.decodedTx.updatedAt,
     historyTx?.decodedTx.createdAt,
@@ -1971,9 +1989,76 @@ function HistoryDetails() {
   const isReceived =
     heroDirections.length > 0 &&
     heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
+  // A Bitcoin account's own row names the address this transaction used, not the account's current receive address
+  // (OK-69498). Only Bitcoin, where the wallet can tell its own addresses; other networks keep the account's address.
+  const ownUtxoAddressRead = useMemo(
+    () =>
+      networkUtils.isBTCNetwork(networkId) && historyTx
+        ? getUtxoHistoryOwnAddress({
+            decodedTx: historyTx.decodedTx,
+            isReceived,
+          })
+        : undefined,
+    [historyTx, isReceived, networkId],
+  );
+  // The history server marks which side is the account's, so an address it names is shown and copied under the
+  // account's name only once the wallet's own data says it is the account's. Until then, or if it doesn't, the row
+  // names the account alone. Only the address the wallet holds for this account on this network counts as its own at
+  // a glance: never one the page was opened with (a notification supplies that one), nor data still held for an
+  // earlier account. A check answers for the account, network and address it was asked about, and no other.
+  const walletAccountAddress =
+    account?.id === accountId && network?.id === networkId
+      ? account.address
+      : undefined;
+  const ownUtxoAddressKey = [accountId, networkId, ownUtxoAddressRead].join(
+    '|',
+  );
+  const { result: ownUtxoAddressChecked, run: recheckOwnUtxoAddress } =
+    usePromiseResult(
+      async () => {
+        if (!ownUtxoAddressRead) return undefined;
+        if (ownUtxoAddressRead === walletAccountAddress) {
+          return ownUtxoAddressKey;
+        }
+        // A check that fails says no.
+        const owned = await backgroundApiProxy.serviceFreshAddress
+          .isBtcAccountAddress({
+            accountId,
+            networkId,
+            address: ownUtxoAddressRead,
+          })
+          .catch(() => false);
+        return owned ? ownUtxoAddressKey : undefined;
+      },
+      [
+        ownUtxoAddressRead,
+        ownUtxoAddressKey,
+        walletAccountAddress,
+        accountId,
+        networkId,
+      ],
+      // A sync that lands while the page is hidden or the wallet is locked is checked when the page comes back.
+      { revalidateOnFocus: true },
+    );
+  // An address the wallet hadn't synced yet when the page opened is checked again once it has.
+  useEffect(() => {
+    const recheck = () => {
+      void recheckOwnUtxoAddress();
+    };
+    appEventBus.on(EAppEventBusNames.BtcFreshAddressUpdated, recheck);
+    return () => {
+      appEventBus.off(EAppEventBusNames.BtcFreshAddressUpdated, recheck);
+    };
+  }, [recheckOwnUtxoAddress]);
+  const ownUtxoAddress =
+    ownUtxoAddressRead &&
+    ownUtxoAddressRead !== walletAccountAddress &&
+    ownUtxoAddressChecked !== ownUtxoAddressKey
+      ? null
+      : ownUtxoAddressRead;
   const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
@@ -2135,7 +2220,7 @@ function HistoryDetails() {
         let description: ReactNode;
         if (endpoint.isPublic) {
           description = (
-            <AddressInfo
+            <HistoryAddressInfo
               address={endpoint.address}
               networkId={networkId}
               accountId={accountId}
@@ -2214,7 +2299,7 @@ function HistoryDetails() {
           }),
           text: account?.name ?? '',
           description: (
-            <AddressInfo
+            <HistoryAddressInfo
               address={account?.addressDetail?.normalizedAddress ?? ''}
               accountId={accountId}
               networkId={networkId}
@@ -2242,7 +2327,7 @@ function HistoryDetails() {
     }
     const { from, to, swapReceivedAddress, swapReceivedNetworkId } = transfer;
     const describe = (address: string, addressNetworkId: string) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
@@ -2278,6 +2363,7 @@ function HistoryDetails() {
           id: ETranslations.swap_history_detail_received_address,
         }),
         address: swapReceivedAddress,
+        networkId: receivedNetworkId,
         hasExplorer: receivedNetworkId === networkId,
         description: describe(swapReceivedAddress, receivedNetworkId),
       });
@@ -2542,11 +2628,19 @@ function HistoryDetails() {
           newLayoutSwapEndpoints ??
           newLayoutLightningEndpoints
         }
-        ownLabel={intl.formatMessage({
-          id: isReceived ? ETranslations.global_to : ETranslations.global_from,
-        })}
+        isReceived={isReceived}
+        // An account since removed has no name to show.
+        isFromNotification={Boolean(notificationAccountId && account)}
+        ownAddress={ownUtxoAddress}
+        // A red or amber badge stands under the address.
+        isFlaggedAddress={(address, addressNetworkId = networkId) => {
+          const badge =
+            addressMap?.[
+              buildAddressMapInfoKey({ address, networkId: addressNetworkId })
+            ];
+          return badge?.type === 'critical' || badge?.type === 'warning';
+        }}
         txid={txid}
-        notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={
           vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
         }

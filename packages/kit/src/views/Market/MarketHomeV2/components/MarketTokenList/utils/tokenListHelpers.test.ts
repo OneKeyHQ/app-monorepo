@@ -4,6 +4,7 @@ import { calcSwapProSliderAmount } from '@onekeyhq/kit/src/views/Swap/utils/swap
 
 import {
   calculateMarketTokenLivePriceChange,
+  getMarketToken24hQuote,
   getNativeTokenInfo,
   getStockMarketCapValue,
   getStockPeRatioValue,
@@ -452,6 +453,105 @@ describe('market home live price change', () => {
         priceChangeBasePrice: 0,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('market home 24h quote for the detail preview', () => {
+  const apiItem = {
+    address: '0x390a684ef9cade28a7ad0dfa61ab1eb3842618c4',
+    name: 'Token',
+    symbol: 'TOKEN',
+    decimals: 18,
+    price: '12',
+    priceChange1hPercent: '-4',
+    priceChange24hPercent: '50',
+    price1hAgo: '12.5',
+    price24hAgo: '8',
+    volume1h: '100',
+    volume24h: '9000',
+  };
+  const options = {
+    chainId: 'evm--1',
+    networkLogoUri: '',
+    timeRange: '1h' as const,
+  };
+
+  test('keeps the 24h quote beside the selected time range metrics', () => {
+    const token = transformApiItemToToken(apiItem, options);
+
+    expect(token.change24h).toBe(-4);
+    expect(token.turnover).toBe(100);
+    expect(token).toMatchObject({
+      metricsTimeRange: '1h',
+      priceChange24hPercent: 50,
+      price24hAgo: 8,
+      volume24h: 9000,
+    });
+  });
+
+  test('reads the 24h figures of a row listed under a shorter time range', () => {
+    const token = transformApiItemToToken(apiItem, options);
+
+    expect(getMarketToken24hQuote(token)).toEqual({
+      change24h: 50,
+      turnover: 9000,
+    });
+  });
+
+  test('measures the live price against the 24h base price', () => {
+    const token = transformApiItemToToken(apiItem, options);
+
+    expect(getMarketToken24hQuote({ ...token, price: 10 })).toEqual({
+      change24h: 25,
+      turnover: 9000,
+    });
+  });
+
+  test('uses the list percentage when the 24h base price is missing', () => {
+    const token = transformApiItemToToken(
+      { ...apiItem, price24hAgo: undefined },
+      options,
+    );
+
+    expect(getMarketToken24hQuote(token).change24h).toBe(50);
+  });
+
+  test('gives no 24h figure when the list has none, not the range metric', () => {
+    const token = transformApiItemToToken(
+      {
+        ...apiItem,
+        priceChange24hPercent: '-',
+        price24hAgo: undefined,
+        volume24h: undefined,
+      },
+      options,
+    );
+
+    expect(token.change24h).toBe(-4);
+    expect(token.turnover).toBe(100);
+    expect(getMarketToken24hQuote(token)).toEqual({
+      change24h: undefined,
+      turnover: undefined,
+    });
+  });
+
+  test('treats a row without a time range as the 24h range', () => {
+    const token = transformApiItemToToken(apiItem, {
+      chainId: 'evm--1',
+      networkLogoUri: '',
+    });
+
+    expect(token.metricsTimeRange).toBe('24h');
+    expect(getMarketToken24hQuote(token)).toEqual({
+      change24h: 50,
+      turnover: 9000,
+    });
+  });
+
+  test('passes through rows built outside the token list transform', () => {
+    expect(
+      getMarketToken24hQuote({ price: 1, change24h: 3, turnover: 7 }),
+    ).toEqual({ change24h: 3, turnover: 7 });
   });
 });
 

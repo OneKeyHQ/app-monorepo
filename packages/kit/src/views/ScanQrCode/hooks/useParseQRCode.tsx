@@ -48,7 +48,10 @@ import {
 import { EOnboardingV2Routes } from '@onekeyhq/shared/src/routes/onboardingv2';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { hasLightningUriScheme } from '@onekeyhq/shared/src/utils/lnUrlUtils';
+import {
+  hasLightningUriScheme,
+  isLnurlCode,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EQRCodeHandlerType } from '@onekeyhq/shared/types/qrCode';
 import type { IToken } from '@onekeyhq/shared/types/token';
@@ -272,12 +275,19 @@ export async function parseQRCodeWithDeps(
         screen: EModalSettingRoutes.SettingProtectModal,
       });
       break;
-    case EQRCodeHandlerType.UPDATE_PREVIEW:
+    case EQRCodeHandlerType.UPDATE_PREVIEW: {
       await closeScanPage();
-      navigation.pushModal(EModalRoutes.AppUpdateModal, {
-        screen: EAppUpdateRoutes.UpdatePreview,
-      });
+      const { openUpdatePreviewLink } =
+        await import('../../../components/AppUpdate/openDesktopUpdateDetails');
+      await openUpdatePreviewLink(
+        (descriptor) => intl.formatMessage(descriptor),
+        () =>
+          navigation.pushModal(EModalRoutes.AppUpdateModal, {
+            screen: EAppUpdateRoutes.UpdatePreview,
+          }),
+      );
       break;
+    }
     case EQRCodeHandlerType.FEATURED_CHANGELOG_PREVIEW: {
       // Ops-only Featured Changelog preview (dashboard-generated QR). Route
       // to the preview page instead of the raw Info/Copy fallback dialog.
@@ -517,6 +527,14 @@ export async function parseQRCodeWithDeps(
     default: {
       if (defaultHandler) {
         defaultHandler(value);
+      } else if (hasLightningUriScheme(value) || isLnurlCode(value.trim())) {
+        if (await closeScanPage(true)) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.send_invalid_lightning_payment_request,
+            }),
+          });
+        }
       } else {
         await closeScanPage();
         showCopyDialog(value);

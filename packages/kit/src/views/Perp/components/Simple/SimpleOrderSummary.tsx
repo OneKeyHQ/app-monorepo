@@ -27,6 +27,7 @@ import { simplePrice } from '../../utils/simpleDisplay';
 
 import { SimpleLeverageBadge } from './SimpleLeverageBadge';
 import { NativeOrderVisibilityContext } from './SimpleOrderList';
+import { SimpleSideLabel } from './SimpleSideLabel';
 import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
 import { SimpleValue } from './SimpleValue';
 
@@ -127,16 +128,6 @@ export function SimpleOrderSummary({
     'Take Profit Market': ETranslations.perp_order_tp_market,
     'Take Profit Limit': ETranslations.perp_order_tp_limit,
   };
-  let sideLabel =
-    side === 'B'
-      ? ETranslations.perp_trade_long
-      : ETranslations.perp_trade_short;
-  if (reduceOnly) {
-    sideLabel =
-      side === 'B'
-        ? ETranslations.perp_order_close_short
-        : ETranslations.perp_order_close_long;
-  }
   const typeLabel = typeLabels[orderType];
   const isFocused = useIsFocused();
   const [layout, setLayout] = useState<LayoutRectangle>();
@@ -215,12 +206,7 @@ export function SimpleOrderSummary({
               flex={1}
               minWidth={0}
             >
-              <SizableText
-                size="$bodySm"
-                color={side === 'B' ? '$textSuccess' : '$textCritical'}
-              >
-                {intl.formatMessage({ id: sideLabel })}
-              </SizableText>
+              <SimpleSideLabel side={side} reduceOnly={reduceOnly} />
               <SizableText size="$bodySm" color="$textDisabled">
                 |
               </SizableText>

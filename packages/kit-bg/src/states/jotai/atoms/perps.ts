@@ -33,6 +33,10 @@ import {
   DEFAULT_USDC_WITHDRAW_DESTINATION_ID,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IUsdcWithdrawDestinationId } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import type {
+  IPerpsTradingUiModeOrigin,
+  IPerpsTradingUiModeSwitchSource,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 import type { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import {
   type ITradingViewNativeChartSettings,
@@ -166,6 +170,7 @@ export type IPerpsActiveAccountSummaryAtom =
       totalRawUsd: string | undefined;
       withdrawable: string | undefined;
       usdcWithdrawable?: string;
+      isDisplayCache?: boolean;
       totalUnrealizedPnl: string | undefined;
     }
   | undefined;
@@ -230,9 +235,6 @@ export function getPerpsAccountDisplaySnapshotEntry({
   maxAgeMs?: number;
 }) {
   const now = Date.now();
-  const entries = Object.values(snapshot?.entries ?? {})
-    .filter((entry) => now - entry.updatedAt <= maxAgeMs)
-    .toSorted((a, b) => b.updatedAt - a.updatedAt);
   const normalizedAddress = accountAddress?.toLowerCase();
   const matchesRequestedAccount = (
     entry: IPerpsAccountDisplaySnapshotEntry,
@@ -268,6 +270,14 @@ export function getPerpsAccountDisplaySnapshotEntry({
     }
   }
 
+  // A connected wallet can change its address in place under the same id.
+  if (accountId && accountUtils.isExternalAccount({ accountId })) {
+    return undefined;
+  }
+
+  const entries = Object.values(snapshot?.entries ?? {})
+    .filter((entry) => now - entry.updatedAt <= maxAgeMs)
+    .toSorted((a, b) => b.updatedAt - a.updatedAt);
   const accountEntry = entries.find((entry) => {
     if (!indexedAccountId && !accountId) {
       return false;
@@ -398,6 +408,7 @@ export const { target: perpsSpotBalancesAtom, use: usePerpsSpotBalancesAtom } =
     | {
         accountAddress: IHex | undefined;
         balances: ISpotBalanceItem[];
+        isDisplayCache?: boolean;
         spotTotalUsd: string | undefined;
         spotTokenTotalUsd?: string;
       }
@@ -803,11 +814,7 @@ export const {
   },
 });
 
-// Precise readiness flags for the Perps account display surface. Unlike
-// perpsAccountLoadingInfoAtom (whose selectAccountLoading is a fixed 300ms
-// timer) these reflect actual per-atom data presence and address alignment,
-// so account-value cache hits become "ready" the moment hydrate populates the
-// atoms. Trading status still requires live statusInfo.
+// Hydrated account values can be displayed before live trading status arrives.
 export interface IPerpsAccountDisplayReadyAtom {
   accountResolved: boolean;
   summaryReady: boolean;
@@ -828,9 +835,6 @@ export const {
     const computedValue = get(perpsComputedAccountValueAtom.atom());
 
     const activeAddress = account?.accountAddress?.toLowerCase() ?? null;
-    // accountResolved tracks the existing 300ms timer so consumers that
-    // depend on the legacy "selection settled" notion can opt in to this
-    // atom without changing semantics.
     const accountResolved = !loading.selectAccountLoading;
 
     // Summary is "ready" when we have a finalized accountValue for the
@@ -974,12 +978,28 @@ export function usePerpsActiveAssetCtxMidPriceBySource(
 }
 
 export type IPerpsActiveAssetDataAtom = IPerpsActiveAssetData | undefined;
+export const { target: perpsActiveAssetDataAtom } =
+  globalAtom<IPerpsActiveAssetDataAtom>({
+    name: EAtomNames.perpsActiveAssetDataAtom,
+    initialValue: undefined,
+  });
+
+// Account, asset and WebSocket data can arrive independently in each runtime.
 export const {
-  target: perpsActiveAssetDataAtom,
+  target: perpsScopedActiveAssetDataAtom,
   use: usePerpsActiveAssetDataAtom,
-} = globalAtom<IPerpsActiveAssetDataAtom>({
-  name: EAtomNames.perpsActiveAssetDataAtom,
-  initialValue: undefined,
+} = globalAtomComputedR<IPerpsActiveAssetDataAtom>({
+  read: (get) => {
+    const data = get(perpsActiveAssetDataAtom.atom());
+    if (!data?.coin || data.coin !== get(perpsActiveAssetAtom.atom()).coin) {
+      return undefined;
+    }
+    const address = get(perpsActiveAccountAtom.atom()).accountAddress;
+    return address &&
+      data.accountAddress?.toLowerCase() === address.toLowerCase()
+      ? data
+      : undefined;
+  },
 });
 
 // activeAssetData is pushed with every mark price change (markPx,
@@ -994,7 +1014,7 @@ export const {
   use: usePerpsActiveAssetAvailableToTradeAtom,
 } = globalAtomComputedR<IPerpsActiveAssetAvailableToTrade>({
   read: (get) => {
-    const next = get(perpsActiveAssetDataAtom.atom())?.availableToTrade;
+    const next = get(perpsScopedActiveAssetDataAtom.atom())?.availableToTrade;
     const prev = lastPerpsActiveAssetAvailableToTrade;
     if (
       next &&
@@ -1012,7 +1032,7 @@ export const {
 const twapMarkPriceAtom = globalAtomComputedR<string | undefined>({
   read: (get) =>
     get(perpsActiveAssetCtxAtom.atom())?.ctx?.markPrice ??
-    get(perpsActiveAssetDataAtom.atom())?.markPx,
+    get(perpsScopedActiveAssetDataAtom.atom())?.markPx,
 });
 const disabledTwapMarkPriceAtom = globalAtomComputedR<string | undefined>({
   read: () => undefined,
@@ -1197,6 +1217,22 @@ export const { target: perpsDepositOrderAtom, use: usePerpsDepositOrderAtom } =
     },
   });
 
+export interface IPerpsDepositSending {
+  id: string;
+  // Lowercase
+  receiverAddress: string;
+  startedAt: number;
+}
+
+// Deposits that are being signed or sent. Not persisted: a restart ends them.
+export const {
+  target: perpsDepositSendingAtom,
+  use: usePerpsDepositSendingAtom,
+} = globalAtom<IPerpsDepositSending[]>({
+  name: EAtomNames.perpsDepositSendingAtom,
+  initialValue: [],
+});
+
 // Unifold executions still in flight after the deposit modal closed. The bg
 // fetch loop keeps polling these and fires the standard perps deposit toast on
 // terminal status; entries age out after 48h (the server keeps reconciling —
@@ -1335,6 +1371,9 @@ export interface IPerpsCustomSettings {
     Record<'add' | 'tpsl' | 'close' | 'reverse', boolean>
   >;
   mobileTradingMode?: 'simple' | 'pro';
+  // Keep the initial cohort when the user changes modes. Older choices have no known origin.
+  mobileTradingModeOrigin?: IPerpsTradingUiModeOrigin;
+  mobileTradingModeSource?: IPerpsTradingUiModeSwitchSource;
   skipOrderConfirm: boolean;
   showTradeMarks: boolean;
   animateNewOrderBookLevels?: boolean;
@@ -1344,15 +1383,9 @@ export interface IPerpsCustomSettings {
   showLiquidationLine?: boolean;
   // Unset means enabled.
   enableChartQuickOrder?: boolean;
-  // Liquidation map on the chart. Off unless switched on, and only offered
-  // in dev mode while it draws mock data.
+  // Liquidation map on the chart. Off unless switched on.
   showLiquidationMap?: boolean;
   liquidationMapSettings?: IPerpsLiquidationMapSettings;
-  // The provider's publishable key (`pk_…`) the user entered for the map. It
-  // is public by design and bound to the page origins registered for it; a
-  // secret key (`sk_…`) is never stored. With it the web app draws the live
-  // map instead of sample data.
-  liquidationMapPublishableKey?: string;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   simpleMarketChartMode?: 'line' | 'candles';

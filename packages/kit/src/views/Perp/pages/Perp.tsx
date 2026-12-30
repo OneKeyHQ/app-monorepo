@@ -5,22 +5,21 @@ import { useIntl } from 'react-intl';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import {
-  ESplitViewType,
   Page,
   SizableText,
   Stack,
   XStack,
   YStack,
-  useIsSplitView,
   useMedia,
   useSafeAreaInsets,
-  useSplitViewType,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
-import { TabletHomeContainer } from '@onekeyhq/kit/src/components/TabletHomeContainer';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { usePerpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
+import {
+  usePerpsSavedTradingUiMode,
+  usePerpsTradingUiMode,
+} from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import {
   useAccountIsAutoCreatingAtom,
   useIndexedAccountAddressCreationStateAtom,
@@ -29,19 +28,23 @@ import {
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountStatusAtom,
   usePerpsComputedAccountValueAtom,
+  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { DOWNLOAD_MOBILE_APP_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { FLOAT_NAV_BAR_Z_INDEX } from '@onekeyhq/shared/src/consts/zIndexConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { consumePerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
-import type { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/type';
+import type {
+  EPerpPageEnterSource,
+  IPerpTradingModeAnalytics,
+} from '@onekeyhq/shared/src/logger/scopes/perp/type';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
-import { LazyLoadPage } from '../../../components/LazyLoadPage';
 import { LazyPageContainer } from '../../../components/LazyPageContainer';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import { useNativePerpFeatureGuard } from '../../../hooks/usePerpFeatureGuard';
@@ -56,9 +59,13 @@ import {
 import { PerpsHeaderRight } from '../components/TradingPanel/components/PerpsHeaderRight';
 import { resetPerpsRecallImpressions } from '../hooks/usePerpsRecallEntry';
 import { PerpDesktopLayout } from '../layouts/PerpDesktopLayout';
-import { PerpMobileLayout } from '../layouts/PerpMobileLayout';
+import {
+  PerpMobileLayout,
+  PerpMobilePagerLayout,
+} from '../layouts/PerpMobilePagerLayout';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { useIsPerpPairOverOtherTab } from '../PerpTabLayout/perpTabLayoutState';
 import { PerpSimpleLayout } from '../router/simplePerpPages';
 import { PerpTestIDs } from '../testIDs';
 import {
@@ -70,23 +77,26 @@ import {
 import { buildPerpAccountStatusAnalyticsParams } from '../utils/perpAccountStatusAnalytics';
 import { preloadPerpsDepositSelectTokenModal } from '../utils/preloadPerpsDepositSelectTokenModal';
 import { preloadPerpsDepositWithdrawModal } from '../utils/preloadPerpsDepositWithdrawModal';
-import {
-  loadPerpsMobileMarketPage,
-  preloadPerpsMobileMarketPage,
-} from '../utils/preloadPerpsMobileMarketPage';
+import { preloadPerpsMobileMarketPage } from '../utils/preloadPerpsMobileMarketPage';
 import { preloadPerpsMobileTokenSelectorPage } from '../utils/preloadPerpsTokenSelector';
 
 import { ExtPerp, shouldOpenExpandExtPerp } from './ExtPerp';
 
 import type { LayoutChangeEvent } from 'react-native';
 
-// MobilePerpMarket is already an async-loaded route via router/index.ts
-// (its own segment). Importing it sync from here would pull that segment's
-// shared sub-components (PerpCandles / PerpOrderBook / PerpTokenSelectorRow)
-// across the seg:Perp ↔ seg:MobilePerpMarket boundary and break the
-// split-bundle integrity check. Lazy-load here too so the edge stays async.
-const MobilePerpMarketInline = LazyLoadPage(loadPerpsMobileMarketPage);
 const PERP_NATIVE_HEADER_TOP_OFFSET = 20;
+
+// Pro mode on iOS/Android uses the pager layout; a dev setting keeps the
+// scroll layout available for comparison and as a fallback.
+function PerpNativeProLayout() {
+  const [devSettings] = useDevSettingsPersistAtom();
+  return devSettings.enabled &&
+    devSettings.settings?.usePerpsLegacyMobileLayout ? (
+    <PerpMobileLayout />
+  ) : (
+    <PerpMobilePagerLayout />
+  );
+}
 
 function PerpLayout() {
   const { gtMd } = useMedia();
@@ -96,7 +106,7 @@ function PerpLayout() {
   return (
     <PerpsMobileMode>
       {(mode) =>
-        mode === 'simple' ? <PerpSimpleLayout /> : <PerpMobileLayout />
+        mode === 'simple' ? <PerpSimpleLayout /> : <PerpNativeProLayout />
       }
     </PerpsMobileMode>
   );
@@ -112,7 +122,8 @@ function PerpBodyContent() {
 }
 
 function PerpAnalyticsTracker() {
-  const isFocused = useIsFocused();
+  const isPairOverOtherTab = useIsPerpPairOverOtherTab();
+  const isFocused = useIsFocused() || isPairOverOtherTab;
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const [accountIsAutoCreating] = useAccountIsAutoCreatingAtom();
   const [indexedAccountAddressCreationState] =
@@ -122,36 +133,58 @@ function PerpAnalyticsTracker() {
   const [computedAccountValue] = usePerpsComputedAccountValueAtom();
   const [positionsState] = usePerpsActivePositionAtom();
   const [abstractionMode] = usePerpsAbstractionModeAtom();
-  const walletTypeRef = useRef(activePerpsAccount.walletType);
-  walletTypeRef.current = activePerpsAccount.walletType;
+  const tradingUiMode = usePerpsSavedTradingUiMode();
+  const [{ mobileTradingModeOrigin, mobileTradingModeSource }] =
+    usePerpsCustomSettingsAtom();
   const firedRef = useRef(false);
   const trackedAccountSnapshotsRef = useRef(new Set<string>());
   const [pageSession, setPageSession] = useState<{
     source: EPerpPageEnterSource;
   }>();
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!firedRef.current) {
-        firedRef.current = true;
-        trackedAccountSnapshotsRef.current.clear();
-        const source = consumePerpPageEnterSource();
-        setPageSession({ source });
-        defaultLogger.perp.common.perpPageView({
-          source,
-          walletType: walletTypeRef.current ?? 'unknown',
-        });
-      }
-      return () => {
-        firedRef.current = false;
-        resetPerpsRecallImpressions();
-      };
-    }, []),
+  const startPageSession = useCallback(() => {
+    if (!firedRef.current) {
+      firedRef.current = true;
+      trackedAccountSnapshotsRef.current.clear();
+      const source = consumePerpPageEnterSource();
+      setPageSession({ source });
+    }
+    return () => {
+      firedRef.current = false;
+      // The next visit has a source of its own, which its events wait for.
+      setPageSession(undefined);
+      resetPerpsRecallImpressions();
+    };
+  }, []);
+  useFocusEffect(startPageSession);
+  useEffect(
+    () => (isPairOverOtherTab ? startPageSession() : undefined),
+    [isPairOverOtherTab, startPageSession],
   );
 
+  // A mode change during a visit must not create another page view.
+  const reportedSession = useRef<typeof pageSession>(undefined);
   useEffect(() => {
-    if (!isFocused || !pageSession) {
+    if (!isFocused || !pageSession || !tradingUiMode) {
       return;
+    }
+    const origin = platformEnv.isNative
+      ? (mobileTradingModeOrigin ?? 'saved')
+      : 'platformDefault';
+    const modeInfo: IPerpTradingModeAnalytics = {
+      tradingUiMode,
+      tradingUiModeOrigin: origin,
+      tradingUiModeSource: platformEnv.isNative
+        ? (mobileTradingModeSource ?? origin)
+        : origin,
+    };
+    if (reportedSession.current !== pageSession) {
+      reportedSession.current = pageSession;
+      defaultLogger.perp.common.perpPageView({
+        source: pageSession.source,
+        walletType: activePerpsAccount.walletType ?? 'unknown',
+        ...modeInfo,
+      });
     }
     if (
       !activePerpsAccount.accountAddress &&
@@ -188,7 +221,7 @@ function PerpAnalyticsTracker() {
       return;
     }
     trackedAccountSnapshotsRef.current.add(accountKey);
-    defaultLogger.perp.common.perpAccountStatus(params);
+    defaultLogger.perp.common.perpAccountStatus({ ...params, ...modeInfo });
   }, [
     abstractionMode,
     activePerpsAccount.accountAddress,
@@ -200,6 +233,9 @@ function PerpAnalyticsTracker() {
     computedAccountValue,
     isFocused,
     indexedAccountAddressCreationState?.indexedAccountId,
+    mobileTradingModeOrigin,
+    mobileTradingModeSource,
+    tradingUiMode,
     pageSession,
     perpsAccountStatus,
     positionsState,
@@ -367,35 +403,16 @@ function ExtPerpNull() {
 
 export default function Perp() {
   const canRenderPerp = useNativePerpFeatureGuard();
-  const splitViewType = useSplitViewType();
-  const isLandscape = useIsSplitView();
-  const isFocused = useIsFocused();
 
   if (!canRenderPerp) {
     return shouldOpenExpandExtPerp ? <ExtPerpNull /> : null;
   }
 
-  // In the dual-pane layout the right (SUB) pane would otherwise render the
-  // generic OneKey-logo placeholder from TabletHomeContainer. Fill it with
-  // the chart detail directly so the trading form on the left always sits
-  // beside the active pair's K-line — no navigation, no modal.
-  //
-  // SUB router uses `lazy: false`, so every tab root pre-mounts. Without the
-  // `isFocused` guard MobilePerpMarketWithProvider would boot TradingView, set
-  // up the perps mirror store, and emit `HideTabBar=true` in the background
-  // whenever the user has another tab focused on the SUB pane. Only render
-  // the chart when this tab is actually the active SUB tab.
-  if (splitViewType === ESplitViewType.SUB && isLandscape) {
-    return isFocused ? <MobilePerpMarketInline /> : null;
-  }
-
   return (
-    <TabletHomeContainer>
-      <PerpsAccountSelectorProviderMirror perfDebugName="perp-route">
-        <PerpsProviderMirror>
-          <PerpView />
-        </PerpsProviderMirror>
-      </PerpsAccountSelectorProviderMirror>
-    </TabletHomeContainer>
+    <PerpsAccountSelectorProviderMirror perfDebugName="perp-route">
+      <PerpsProviderMirror>
+        <PerpView />
+      </PerpsProviderMirror>
+    </PerpsAccountSelectorProviderMirror>
   );
 }

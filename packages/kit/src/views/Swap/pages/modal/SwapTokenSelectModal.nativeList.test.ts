@@ -83,7 +83,7 @@ describe('Swap NativeList row adapter', () => {
       const [row] = rows(built.snapshot);
       const padding = row?.style?.horizontalPadding;
       const contentInset = built.snapshot.layout?.contentPaddingHorizontal ?? 0;
-      if (isNativeIOS && !isDesktopSelector) {
+      if (isNativeIOS) {
         // The native default retains a 12pt leading inset while allowing the
         // trailing action to use its own inset.
         expect(padding).toBeUndefined();
@@ -92,6 +92,10 @@ describe('Swap NativeList row adapter', () => {
         expect(padding).toBe(12);
       }
       expect(contentInset).toBe(8);
+      // Without it iOS cuts a long name off mid-letter
+      const truncate = isNativeIOS ? 'tail' : undefined;
+      expect(row?.style?.title?.truncate).toBe(truncate);
+      expect(row?.style?.subtitle?.truncate).toBe(truncate);
       const section = built.snapshot.rows.find(
         (item) => item.type === 'sectionHeader',
       );
@@ -510,6 +514,25 @@ describe('Swap NativeList row adapter', () => {
       expect(firstMember).not.toHaveProperty('leadingAction');
       expect(lastMember).not.toHaveProperty('leadingAction');
       expect(firstMember?.style?.leadingInset).toBe(64);
+    });
+
+    it("keeps the star column of a native list clear for a group's tokens", () => {
+      // The native list has no inset for a row: an unseen icon takes the place
+      // of the star, and a tap on it is one on the row.
+      const restore = jest.replaceProperty(platformEnv, 'isNative', true);
+      const starred = build(true, {
+        favoriteStarColor: '#111111',
+        structuralTransitionId: 'favorite-group:1',
+      });
+      const plain = build(true);
+      restore.restore();
+
+      const unseen = { actionKey: 'press', tintColor: '#00000000' };
+      const [groupRow, firstMember, lastMember] = rows(starred.snapshot);
+      expect(groupRow?.leadingAction?.actionKey).toBe('unfavorite');
+      expect(firstMember?.leadingAction).toMatchObject(unseen);
+      expect(lastMember?.leadingAction).toMatchObject(unseen);
+      expect(rows(plain.snapshot)[1]).not.toHaveProperty('leadingAction');
     });
 
     it('says what it holds under the pointer while closed', () => {

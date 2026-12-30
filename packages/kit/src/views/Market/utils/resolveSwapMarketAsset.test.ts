@@ -215,6 +215,13 @@ describe('resolveSwapMarketAsset', () => {
     expect(mockDetail).toHaveBeenCalledWith(
       expect.objectContaining({ assetId: 'tether' }),
     );
+    // The lookup is by the token's own contract address, which may be 32-byte
+    // hex: search must not withhold it as a private key.
+    expect(mockSearch).toHaveBeenCalledWith('0xusdt', {
+      autoHandleError: false,
+      resolveNativeAssetId: false,
+      allowHex64Query: true,
+    });
   });
 
   it.each(['candidate', 'category'])(
@@ -360,6 +367,7 @@ describe('resolveSwapMarketAsset', () => {
     expect(mockSearch).toHaveBeenCalledWith('ETH', {
       autoHandleError: false,
       resolveNativeAssetId: false,
+      allowHex64Query: false,
     });
     expect(mockDetail).toHaveBeenCalledTimes(1);
     expect(mockDetail.mock.calls[0]?.[0].assetId).toBe('ether');

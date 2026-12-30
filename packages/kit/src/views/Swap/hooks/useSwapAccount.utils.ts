@@ -6,6 +6,7 @@ import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
   ESwapDirectionType,
   ESwapTabSwitchType,
+  type ISwapInitParams,
 } from '@onekeyhq/shared/types/swap/types';
 
 import type { IAccountSelectorActiveAccountInfo } from '../../../states/jotai/contexts/accountSelector';
@@ -145,12 +146,28 @@ type IGetSwapRecipientActionStateParams = {
   providerSupportReceiveAddress?: boolean;
 };
 
+export function matchesTwapFundingAccount(
+  account: INetworkAccount | undefined,
+  target: NonNullable<
+    NonNullable<ISwapInitParams['stockFunding']>['twapTarget']
+  >,
+) {
+  return (
+    !!target.address &&
+    account?.id === target.accountId &&
+    account.addressDetail?.networkId === target.networkId &&
+    equalsIgnoreCase(account.addressDetail.address, target.address)
+  );
+}
+
 export async function resolveSwapTargetNetworkAccount<TAccount>({
   getDeriveType,
   getNetworkAccount,
+  isMissingAccount,
 }: {
   getDeriveType: () => Promise<IAccountDeriveTypes>;
   getNetworkAccount: (deriveType: IAccountDeriveTypes) => Promise<TAccount>;
+  isMissingAccount?: (error: unknown) => boolean;
 }) {
   let deriveType: IAccountDeriveTypes;
   try {
@@ -164,7 +181,8 @@ export async function resolveSwapTargetNetworkAccount<TAccount>({
       account: await getNetworkAccount(deriveType),
       deriveType,
     };
-  } catch {
+  } catch (error) {
+    if (isMissingAccount && !isMissingAccount(error)) throw error;
     return {
       account: undefined,
       deriveType,

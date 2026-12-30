@@ -252,7 +252,7 @@ async function serializeWithInstalledSdk(snapshot: NativeListSnapshot) {
   const packageDir = path.dirname(
     nodeRequire.resolve('@onekeyfe/react-native-native-list/package.json'),
   );
-  const validatorPath = path.join(packageDir, 'lib/module/validation.js');
+  const validatorPath = path.join(packageDir, 'lib/module/transform.js');
   const script = `
     const { pathToFileURL } = await import('node:url');
     globalThis.__DEV__ = true;

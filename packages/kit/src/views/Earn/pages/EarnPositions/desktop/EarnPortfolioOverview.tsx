@@ -3,7 +3,8 @@ import { useMemo } from 'react';
 import { YStack } from '@onekeyhq/components';
 import { buildValueShares } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHome.utils';
 import type { IEarnDesktopShareToken } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHome.utils';
-import { ProtocolSplit } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnDesktopProtocolSplit';
+import { DeFiPortfolioStackedBar } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/DeFiPortfolioStackedBar';
+import { buildPortfolioSlicesFromEntries } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/DeFiPortfolioStats';
 
 import type { IEarnProtocolView } from '../mobile/earnPositionModel';
 
@@ -72,13 +73,9 @@ export function usePortfolioValueShares(protocols: IEarnProtocolView[]) {
 }
 
 /**
- * The wide layout's allocation overview over the positions shown, from one
- * protocol with a value up ("Morpho 100%", D173): the home hero's split bar
- * (lightness steps, whole percents, the rest as "N more"). Each protocol counts what its card's header reads,
- * so the bar and the cards agree. The wallet DeFi Portfolio's protocol tiles
- * stood under it until 11-12: every protocol's value is in its card's header
- * right below, and the tiles listed by network what the bar lists by
- * protocol.
+ * The wide layout's allocation overview over the positions shown, reusing the
+ * Home DeFi Tab's DeFiPortfolioStackedBar (Top-5 >= 3%, 1-decimal percents,
+ * Others tail, and optional protocol click-to-focus).
  */
 export function EarnPortfolioOverview({
   protocols,
@@ -89,18 +86,30 @@ export function EarnPortfolioOverview({
   /** a share of the bar: its protocol's cards across networks */
   onOpenSplitProtocols?: (protocolKeys: string[]) => void;
 }) {
-  const shares = usePortfolioValueShares(protocols);
+  const slices = useMemo(
+    () =>
+      buildPortfolioSlicesFromEntries(
+        protocols
+          .filter((protocol) => protocol.value.value > 0)
+          .map((protocol) => ({
+            key: protocol.protocol.toLowerCase(),
+            label: protocol.name,
+            netWorth: protocol.value.value,
+            networkIds: protocol.networkId ? [protocol.networkId] : [],
+          })),
+      ).slices,
+    [protocols],
+  );
 
   // Nothing valued yet (a first deposit still landing, D174): no bar
-  if (shares.top.length === 0) {
+  if (slices.length === 0) {
     return null;
   }
   return (
     <YStack px="$5" userSelect="none">
-      <ProtocolSplit
-        shares={shares}
-        onOpenProtocols={onOpenSplitProtocols}
-        portfolio
+      <DeFiPortfolioStackedBar
+        slices={slices}
+        onPressSlice={onOpenSplitProtocols}
       />
     </YStack>
   );

@@ -6,6 +6,10 @@ on:
       check:
         required: true
         type: string
+      jest_shard_total:
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,6 +30,7 @@ jobs:
       - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           CI_FAILURE_CHECK: ${{ inputs.check }}
+          JEST_SHARD_TOTAL: ${{ inputs.jest_shard_total }}
         with:
           script: |
             const {

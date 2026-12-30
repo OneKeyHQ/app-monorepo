@@ -831,12 +831,9 @@ describe('CloudSyncFlowManagerWallet', () => {
         expect(update).toHaveBeenCalledWith(
           expect.objectContaining({ walletId: secondWallet.id }),
         );
-        expect(updateSyncItem).toHaveBeenCalledTimes(2);
+        expect(updateSyncItem).toHaveBeenCalledTimes(1);
         expect(updateSyncItem).toHaveBeenCalledWith(
-          expect.objectContaining({ ids: [firstKey.key] }),
-        );
-        expect(updateSyncItem).toHaveBeenCalledWith(
-          expect.objectContaining({ ids: [secondKey.key] }),
+          expect.objectContaining({ ids: [firstKey.key, secondKey.key] }),
         );
       } finally {
         jest.restoreAllMocks();

@@ -18,8 +18,8 @@ jest.mock('@onekeyhq/components', () => {
     testID?: string;
   }) => <div data-testid={testID}>{children}</div>;
   return {
-    Accordion: Box,
     Button: Box,
+    HeightTransition: Box,
     Stack: Box,
     XStack: Box,
     YStack: Box,
@@ -104,8 +104,9 @@ it('writes a fixed-rate holding as its symbol alone, under no Asset label (D100)
   expect(screen.getByText('USDC')).toBeTruthy();
   expect(screen.getByText('8.10%')).toBeTruthy();
   expect(screen.queryByText('defi.fixed_rate')).toBeNull();
-  // The other columns keep their labels; the token's has none
-  expect(screen.getByText('global.network')).toBeTruthy();
+  // These are wallet networks, not the protocol networks in the catalog.
+  expect(screen.getByText('network_found_assets_on_networks')).toBeTruthy();
+  expect(screen.queryByText('global.network')).toBeNull();
   expect(screen.queryByText('global.asset')).toBeNull();
 });
 
@@ -118,6 +119,14 @@ it('writes no yearly line where the balance or the rate earns nothing a year', (
   for (const row of [
     { ...fixedRateRow, offers: [{ ...best, apr: 0 }] },
     { ...fixedRateRow, fiatValueUsd: '0' },
+    // A recommendation moved to points or a rate not known (OK-68935)
+    {
+      ...fixedRateRow,
+      recommendation: {
+        item: { annualEarningsFiatValue: '0' },
+        currency: 'usd',
+      },
+    },
   ] as IEarnDesktopHoldRow[]) {
     view.rerender(<EarnDesktopHoldCard rows={[row]} onOpenRow={jest.fn()} />);
     expect(screen.queryByText('≈')).toBeNull();

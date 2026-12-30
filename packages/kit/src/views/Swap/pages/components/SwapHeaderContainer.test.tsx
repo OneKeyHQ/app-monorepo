@@ -14,6 +14,9 @@ import {
   ESwapTabSwitchType,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { useSwapTabSelection } from '../../hooks/useSwapTabSelection';
+import { getSwapTopTabType } from '../../utils/swapTypeUtils';
+
 import SwapHeaderContainer from './SwapHeaderContainer';
 
 type IStockKLineVisibilityCase = {
@@ -65,6 +68,7 @@ const mockProToken: ISwapToken = {
 let mockAccountNetworkId = mockProToken.networkId;
 let mockSwapTypeSwitch: ESwapTabSwitchType = ESwapTabSwitchType.LIMIT;
 let mockWindowControlsOffset = 0;
+let mockWideLayout = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -124,7 +128,7 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Container,
     Stack: Container,
     XStack: Container,
-    useMedia: () => ({ gtLg: false }),
+    useMedia: () => ({ gtLg: mockWideLayout }),
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({
@@ -177,6 +181,12 @@ jest.mock('../../hooks/useSwapAccount', () => ({
 jest.mock('../../hooks/useSwapProTokenCarry', () => ({
   useSwapProTokenCarryOptions: () => mockSwapProTokenCarryOptions,
 }));
+const mockMarkTwapEntry = jest.fn();
+jest.mock('./SwapHistoryTradeAgainContext', () => ({
+  useSwapHistoryTradeAgainHandler: () => ({
+    twapEntry: { mark: mockMarkTwapEntry },
+  }),
+}));
 jest.mock('./SwapHeaderRightActionContainer', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   return ({
@@ -193,7 +203,165 @@ jest.mock('./SwapHeaderRightActionContainer', () => {
     });
 });
 
+const wethToken = {
+  ...mockProToken,
+  contractAddress: '0xweth',
+  symbol: 'WETH',
+};
+
+function TradeHeader({
+  tab,
+  toToken,
+}: {
+  tab?: ESwapTabSwitchType;
+  toToken?: ISwapToken;
+}) {
+  const swapTabSelectionRef = useSwapTabSelection(
+    mockSwapTypeSwitch,
+    wethToken,
+    toToken,
+  );
+  // In the expanded extension each form mounts its own header.
+  const formKey = mockWideLayout
+    ? getSwapTopTabType(mockSwapTypeSwitch)
+    : undefined;
+  return (
+    <SwapHeaderContainer
+      key={formKey}
+      swapTabSelectionRef={swapTabSelectionRef}
+      storeName={EJotaiContextStoreNames.swap}
+      defaultSwapType={tab}
+      showSwapPro={platformEnv.isNative}
+      hideRightActions
+    />
+  );
+}
+
 describe('SwapHeaderContainer', () => {
+  beforeEach(() => {
+    platformEnv.isNative = true;
+    jest.clearAllMocks();
+    mockAccountNetworkId = mockProToken.networkId;
+    mockSwapTypeSwitch = ESwapTabSwitchType.LIMIT;
+    mockSwapTypeSwitchAction.mockResolvedValue(mockFromToken);
+    mockUpdateSelectedAccountNetwork.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    platformEnv.isNative = false;
+    mockWideLayout = false;
+  });
+
+  it('defaults to Market when a new Trade instance opens on Stocks', () => {
+    mockSwapTypeSwitch = ESwapTabSwitchType.LIMIT;
+    const previous = render(<TradeHeader />);
+    previous.unmount();
+    mockSwapTypeSwitch = ESwapTabSwitchType.STOCK;
+    const view = render(<TradeHeader />);
+    fireEvent.click(view.getByTestId('swap-type-tab-swap'));
+    expect(mockSetParams).toHaveBeenCalledWith({
+      tab: 'swap',
+      swapPrefill: undefined,
+    });
+    expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[0]).toBe(
+      ESwapTabSwitchType.SWAP,
+    );
+  });
+
+  it.each([
+    [ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.SWAP],
+    [ESwapTabSwitchType.SWAP, ESwapTabSwitchType.LIMIT],
+  ])('honors an explicit %s entry over %s', async (requested, current) => {
+    mockSwapTypeSwitch = current;
+    render(<TradeHeader tab={requested} />);
+    await waitFor(() =>
+      expect(mockSwapTypeSwitchAction).toHaveBeenCalledWith(
+        requested,
+        mockFromToken.networkId,
+      ),
+    );
+    expect(mockSetParams).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['native', ESwapTabSwitchType.STOCK],
+    ['native', ESwapTabSwitchType.TWAP],
+    ['expanded extension', ESwapTabSwitchType.STOCK],
+    ['expanded extension', ESwapTabSwitchType.TWAP],
+  ] as const)(
+    'returns to the last Trade order type on %s after %s with empty amounts',
+    (layout, otherTab) => {
+      const { SWAP, LIMIT } = ESwapTabSwitchType;
+      mockWideLayout = layout === 'expanded extension';
+      platformEnv.isNative = !mockWideLayout;
+      const header = (tab?: ESwapTabSwitchType) => (
+        <TradeHeader tab={tab} toToken={mockProToken} />
+      );
+      mockSwapTypeSwitch = SWAP;
+      const view = render(header());
+      const press = (tab: ESwapTabSwitchType) =>
+        fireEvent.click(view.getByTestId(`swap-type-tab-${tab}`));
+
+      mockSwapTypeSwitch = LIMIT;
+      view.rerender(header(LIMIT));
+      press(otherTab);
+      mockSwapTypeSwitch = otherTab;
+      view.rerender(header(otherTab));
+      press(SWAP);
+      expect(mockSetParams).toHaveBeenLastCalledWith({
+        tab: 'limit',
+        swapPrefill: undefined,
+      });
+      expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[0]).toBe(LIMIT);
+      expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[2]).toMatchObject({
+        recalledLimitPair: { fromToken: wethToken, toToken: mockProToken },
+      });
+
+      // A new selection or an explicit Market entry supersedes Limit.
+      mockSwapTypeSwitch = SWAP;
+      view.rerender(header(SWAP));
+      press(otherTab);
+      mockSwapTypeSwitch = otherTab;
+      view.rerender(header(otherTab));
+      press(SWAP);
+      expect(mockSetParams).toHaveBeenLastCalledWith({
+        tab: 'swap',
+        swapPrefill: undefined,
+      });
+      expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[0]).toBe(SWAP);
+      expect(
+        mockSwapTypeSwitchAction.mock.calls.at(-1)?.[2],
+      ).not.toHaveProperty('recalledLimitPair');
+    },
+  );
+
+  it('does not bring a cleared Limit pair back from Stocks', () => {
+    mockSwapTypeSwitch = ESwapTabSwitchType.LIMIT;
+    const view = render(<TradeHeader toToken={mockProToken} />);
+    view.rerender(<TradeHeader />);
+    mockSwapTypeSwitch = ESwapTabSwitchType.STOCK;
+    view.rerender(<TradeHeader tab={mockSwapTypeSwitch} />);
+    fireEvent.click(view.getByTestId('swap-type-tab-swap'));
+    expect(mockSwapTypeSwitchAction.mock.calls.at(-1)?.[2]).not.toHaveProperty(
+      'recalledLimitPair',
+    );
+  });
+
+  it('keeps Limit when the active Swap & Bridge tab is pressed again', () => {
+    mockSwapTypeSwitch = ESwapTabSwitchType.LIMIT;
+    const view = render(<TradeHeader />);
+    fireEvent.click(view.getByTestId('swap-type-tab-swap'));
+    expect(mockSetParams).not.toHaveBeenCalled();
+    expect(mockSwapTypeSwitchAction).not.toHaveBeenCalled();
+  });
+
+  it('attributes a manual TWAP switch only after the tab is pressed', () => {
+    const { getByTestId } = render(<SwapHeaderContainer hideRightActions />);
+    expect(mockMarkTwapEntry).not.toHaveBeenCalled();
+    fireEvent.click(getByTestId(`swap-type-tab-${ESwapTabSwitchType.TWAP}`));
+    expect(mockMarkTwapEntry).toHaveBeenCalledWith('tab');
+  });
+
   it.each([ESwapSource.WALLET_HOME_TOKEN_LIST, ESwapSource.TOKEN_DETAIL])(
     'leaves imported asset defaults to the init owner for %s',
     async (enterFrom) => {
@@ -336,19 +504,6 @@ describe('SwapHeaderContainer', () => {
       ).toBe(EJotaiContextStoreNames.marketSwap);
     },
   );
-
-  beforeEach(() => {
-    platformEnv.isNative = true;
-    jest.clearAllMocks();
-    mockAccountNetworkId = mockProToken.networkId;
-    mockSwapTypeSwitch = ESwapTabSwitchType.LIMIT;
-    mockSwapTypeSwitchAction.mockResolvedValue(mockFromToken);
-    mockUpdateSelectedAccountNetwork.mockResolvedValue(undefined);
-  });
-
-  afterEach(() => {
-    platformEnv.isNative = false;
-  });
 
   it.each([
     { label: 'wallet home', source: ESwapSource.WALLET_HOME },

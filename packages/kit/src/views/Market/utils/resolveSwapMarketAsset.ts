@@ -34,6 +34,8 @@ export async function resolveSwapMarketAsset(
         serviceMarket.searchV2Token(search, {
           autoHandleError: false,
           resolveNativeAssetId: false,
+          // The token's own contract address, not typed text.
+          allowHex64Query: !token.isNative,
         }),
         2000,
       ).catch(() => [])

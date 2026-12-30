@@ -13,11 +13,12 @@ import {
   SizableText,
   Skeleton,
   Stack,
+  Tooltip,
   XStack,
   YStack,
   useMedia,
 } from '@onekeyhq/components';
-import type { ISelectItem } from '@onekeyhq/components';
+import type { ISelectItem, ITooltipRef } from '@onekeyhq/components';
 import { preloadImages } from '@onekeyhq/components/src/primitives/Image/preload';
 import { s } from '@onekeyhq/components/src/utils/scale';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -36,6 +37,7 @@ import { preloadEarnLoanRouter } from '../../../Staking/router';
 import { EarnNavigation } from '../../earnUtils';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { EARN_ASSET_CLASS_ORDER } from '../../pages/EarnAssetSelect/earnAssetSelect.utils';
+import { EarnEmptyFrame } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
 import { NetworkFilterPill } from '../NetworkFilterPill';
 
@@ -54,11 +56,12 @@ import {
   pickWalletLoanPairs,
 } from './earnDesktopLoans.utils';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
-import { buildKeyboardPressProps } from './earnDesktopPressable';
 import {
-  EarnDesktopEmptyPlaceholder,
-  EarnDesktopSearchEmpty,
-} from './EarnDesktopSearchEmpty';
+  EarnDesktopSurfaceProvider,
+  SurfaceToken,
+  buildKeyboardPressProps,
+} from './earnDesktopPressable';
+import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { EarnDesktopYourLoans } from './EarnDesktopYourLoans';
@@ -78,7 +81,6 @@ import type { IEarnDesktopYourLoansProps } from './EarnDesktopYourLoans';
 // The labels and rows share columns, with the Earn table's gap between them
 const ROW_GAP = '$3';
 const ROW_HEIGHT = 56;
-const DESKTOP_WIDE_ROW_HEIGHT = 60;
 const PAGE_SIZE = 20;
 const column = (
   flex: number,
@@ -131,8 +133,6 @@ const PINNED_HEADER = {
   zIndex: 1,
   bg: '$bgApp',
 } as const;
-// What the search's miss draws: the rows fade out above the words
-const GHOST_MASK = 'linear-gradient(180deg, #000 10%, transparent 100%)';
 
 export type IEarnLoanAssetFilter = 'all' | 'wallet' | IEarnDesktopLoanAssetType;
 
@@ -365,6 +365,45 @@ function PairIcons({ pair }: { pair: IEarnDesktopLoanPair }) {
   );
 }
 
+// A market as the Earn table's options show theirs: a square logo with the
+// network on its corner, named where it is pointed at
+function MarketLogo({
+  market,
+  isHovered = false,
+  tooltipRef,
+}: {
+  market: IBorrowMarketItem;
+  tooltipRef?: React.RefObject<ITooltipRef>;
+  // The row under it: the ring around the network follows its color
+  isHovered?: boolean;
+}) {
+  const logo = (
+    <Stack role="img" aria-label={market.network?.name}>
+      <SurfaceToken
+        size="md"
+        borderRadius="$2"
+        tokenImageUri={market.logoURI}
+        networkId={market.networkId}
+      />
+    </Stack>
+  );
+  return (
+    <EarnDesktopSurfaceProvider value={isHovered ? '$gray3' : '$bgApp'}>
+      {market.network?.name ? (
+        <Tooltip
+          ref={tooltipRef}
+          dismissOnBackPress={!!tooltipRef}
+          placement="top"
+          renderContent={market.network.name}
+          renderTrigger={logo}
+        />
+      ) : (
+        logo
+      )}
+    </EarnDesktopSurfaceProvider>
+  );
+}
+
 // The Loans router's modal and the navigator it opens in, loaded as a row is
 // pointed at, so its first open doesn't wait for them. A failure is left to
 // the open, which loads them again
@@ -390,6 +429,13 @@ function BasicPairRow({
   const reduceMotion = useReducedMotion();
   const [isHovered, setIsHovered] = useState(false);
   const { collateral, borrow, market } = pair;
+  const networkHint = useRef<ITooltipRef>({
+    openTooltip: () => Promise.resolve(),
+    closeTooltip: () => Promise.resolve(),
+  });
+  // The row is the single keyboard stop. Keep pointer hover on the logo.
+  const showNetworkHint =
+    isWide && platformEnv.isRuntimeBrowser && market.network?.name;
   const onPress = () => onOpenPair(pair);
   const narrowChevron = hidesChevron ? null : (
     <Icon
@@ -403,7 +449,7 @@ function BasicPairRow({
     <ListItem
       testID={`earn-desktop-loan-${pair.key}`}
       role="button"
-      minHeight={isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT}
+      minHeight={ROW_HEIGHT}
       gap={ROW_GAP}
       userSelect="none"
       onPress={onPress}
@@ -414,6 +460,21 @@ function BasicPairRow({
       onHoverOut={() => setIsHovered(false)}
       {...(reduceMotion ? undefined : HOVER_MOTION)}
       {...buildKeyboardPressProps(onPress)}
+      {...(showNetworkHint
+        ? {
+            onFocus: (event) => {
+              if (
+                event.target === event.currentTarget &&
+                document.activeElement?.matches(':focus-visible')
+              ) {
+                void networkHint.current.openTooltip();
+              }
+            },
+            onBlur: () => {
+              void networkHint.current?.closeTooltip();
+            },
+          }
+        : undefined)}
     >
       {isWide ? (
         <>
@@ -430,28 +491,23 @@ function BasicPairRow({
             </SizableText>
           </XStack>
           <XStack {...COLUMNS.market} ai="center" gap="$3">
-            <Token size="md" tokenImageUri={market.logoURI} />
-            <YStack flex={1} minWidth={0}>
-              <SizableText size="$bodyMdMedium" numberOfLines={1}>
-                {pair.marketLabel}
-              </SizableText>
-              <SizableText
-                size="$bodySm"
-                color="$textSubdued"
-                numberOfLines={1}
-              >
-                {market.network?.name}
-              </SizableText>
-            </YStack>
+            <MarketLogo
+              market={market}
+              isHovered={isHovered}
+              tooltipRef={networkHint}
+            />
+            <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
+              {pair.marketLabel}
+            </SizableText>
           </XStack>
           {/* The parts of Net APY in the body's weight, the sum stands out */}
           <Stack {...COLUMNS.supply}>
-            <SizableText size="$bodyMd" numberOfLines={1}>
+            <SizableText size="$bodyLg" numberOfLines={1}>
               {formatRate(collateral.apy)}
             </SizableText>
           </Stack>
           <Stack {...COLUMNS.borrowApy}>
-            <SizableText size="$bodyMd" numberOfLines={1}>
+            <SizableText size="$bodyLg" numberOfLines={1}>
               {formatRate(borrow.apy)}
             </SizableText>
           </Stack>
@@ -563,113 +619,10 @@ export function useEarnDesktopLoanPairs(
 }
 
 /**
- * The table's rows as faint shapes in their own columns, for a list with no
- * row to show
- */
-function PairGhostRows({
-  isWide,
-  hidesChevron = false,
-}: {
-  isWide: boolean;
-  hidesChevron?: boolean;
-}) {
-  return (
-    <>
-      {[0, 1, 2].map((index) => (
-        <ListItem
-          key={index}
-          minHeight={isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT}
-          gap={ROW_GAP}
-        >
-          {isWide ? (
-            <>
-              <XStack {...COLUMNS.collateral} ai="center" gap="$3">
-                <EarnDesktopEmptyPlaceholder width={32} height={32} />
-                <EarnDesktopEmptyPlaceholder width={[44, 35, 40][index]} />
-              </XStack>
-              <XStack {...COLUMNS.borrow} ai="center" gap="$3">
-                <EarnDesktopEmptyPlaceholder width={32} height={32} />
-                <EarnDesktopEmptyPlaceholder width={[48, 38, 43][index]} />
-              </XStack>
-              <XStack {...COLUMNS.market} ai="center" gap="$3">
-                <EarnDesktopEmptyPlaceholder width={24} height={24} />
-                <EarnDesktopEmptyPlaceholder width={[72, 58, 65][index]} />
-              </XStack>
-              <Stack {...COLUMNS.supply}>
-                <EarnDesktopEmptyPlaceholder width={44} />
-              </Stack>
-              <Stack {...COLUMNS.borrowApy}>
-                <EarnDesktopEmptyPlaceholder width={44} />
-              </Stack>
-            </>
-          ) : (
-            <XStack flex={1} ai="center" gap="$3">
-              <EarnDesktopEmptyPlaceholder width={32} height={32} />
-              <EarnDesktopEmptyPlaceholder width={64} />
-            </XStack>
-          )}
-          <Stack {...(isWide ? COLUMNS.net : { flexShrink: 0 })}>
-            <EarnDesktopEmptyPlaceholder width={48} />
-          </Stack>
-          {hidesChevron ? null : (
-            <Stack
-              w={isWide ? ACTION_COLUMN_WIDTH : '$5'}
-              flexShrink={0}
-              ai="flex-end"
-            >
-              <EarnDesktopEmptyPlaceholder
-                width={isWide ? 64 : 16}
-                height={isWide ? 28 : 16}
-              />
-            </Stack>
-          )}
-        </ListItem>
-      ))}
-    </>
-  );
-}
-
-/**
- * A list with no row to show keeps its frame (doc 3.8): its rows fade out as
- * faint shapes, then what happened and, where it helps, what to do
- */
-function LoansGhostFrame({
-  isWide,
-  hidesChevron,
-  testID,
-  children,
-}: {
-  isWide: boolean;
-  hidesChevron?: boolean;
-  testID: string;
-  children: ReactNode;
-}) {
-  return (
-    <YStack testID={testID}>
-      <YStack
-        pointerEvents="none"
-        aria-hidden
-        style={
-          platformEnv.isNative
-            ? undefined
-            : { WebkitMaskImage: GHOST_MASK, maskImage: GHOST_MASK }
-        }
-      >
-        <PairGhostRows isWide={isWide} hidesChevron={hidesChevron} />
-      </YStack>
-      <YStack ai="center" pt="$1" pb="$8" gap="$3">
-        {children}
-      </YStack>
-    </YStack>
-  );
-}
-// The phone home's Loans section keeps the same frame
-export const EarnDesktopLoansGhostFrame = LoansGhostFrame;
-
-/**
  * A market whose reserves didn't load keeps a row in the list (GLOBAL-08):
- * its name where its pairs' market shows, the figures' faint shapes, what
- * failed and Retry, which reads every market that failed again
+ * its name where its pairs' market shows, what failed and Retry, which reads
+ * every market that failed again. Its other columns stay empty: grey figures
+ * are what a row shows while it loads
  */
 function FailedMarketRow({
   market,
@@ -697,12 +650,13 @@ function FailedMarketRow({
       ai="center"
       gap="$3"
     >
-      <Token size="md" tokenImageUri={market.logoURI} />
+      {isWide ? (
+        <MarketLogo market={market} />
+      ) : (
+        <Token size="md" tokenImageUri={market.logoURI} />
+      )}
       <YStack flex={1} minWidth={0}>
-        <SizableText
-          size={isWide ? '$bodyMdMedium' : '$bodyLgMedium'}
-          numberOfLines={1}
-        >
+        <SizableText size="$bodyLgMedium" numberOfLines={1}>
           {getBorrowMarketLabel(market)}
         </SizableText>
         <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
@@ -725,29 +679,17 @@ function FailedMarketRow({
   return (
     <ListItem
       testID={`earn-desktop-loans-failed-${buildBorrowMarketKey(market)}`}
-      minHeight={isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT}
+      minHeight={ROW_HEIGHT}
       gap={ROW_GAP}
     >
       {isWide ? (
         <>
-          <XStack {...COLUMNS.collateral} ai="center" gap="$3">
-            <EarnDesktopEmptyPlaceholder width={32} height={32} />
-            <EarnDesktopEmptyPlaceholder width={44} />
-          </XStack>
-          <XStack {...COLUMNS.borrow} ai="center" gap="$3">
-            <EarnDesktopEmptyPlaceholder width={32} height={32} />
-            <EarnDesktopEmptyPlaceholder width={48} />
-          </XStack>
+          <Stack {...COLUMNS.collateral} />
+          <Stack {...COLUMNS.borrow} />
           {name}
-          <Stack {...COLUMNS.supply}>
-            <EarnDesktopEmptyPlaceholder width={44} />
-          </Stack>
-          <Stack {...COLUMNS.borrowApy}>
-            <EarnDesktopEmptyPlaceholder width={44} />
-          </Stack>
-          <Stack {...COLUMNS.net}>
-            <EarnDesktopEmptyPlaceholder width={48} />
-          </Stack>
+          <Stack {...COLUMNS.supply} />
+          <Stack {...COLUMNS.borrowApy} />
+          <Stack {...COLUMNS.net} />
           <XStack w={ACTION_COLUMN_WIDTH} flexShrink={0} jc="flex-end">
             {retryButton}
           </XStack>
@@ -1241,25 +1183,21 @@ function BorrowTable({
       <>
         {failedRows}
         {errors.length || !failedRows.length ? (
-          <LoansGhostFrame isWide={isWide} testID="earn-desktop-loans-failed">
+          <YStack testID="earn-desktop-loans-failed" px="$5">
             {errors.length ? (
               errors
             ) : (
-              <SizableText size="$bodyMd" color="$textSubdued">
+              <SizableText size="$bodyMd" color="$textSubdued" py="$3">
                 {earnCopy.loadFailed}
               </SizableText>
             )}
-          </LoansGhostFrame>
+          </YStack>
         ) : null}
       </>
     );
   } else if (isLoading) {
     body = Array.from({ length: 6 }).map((_, index) => (
-      <ListItem
-        key={index}
-        minHeight={isWide ? DESKTOP_WIDE_ROW_HEIGHT : ROW_HEIGHT}
-        gap={ROW_GAP}
-      >
+      <ListItem key={index} minHeight={ROW_HEIGHT} gap={ROW_GAP}>
         <XStack flex={1} ai="center" gap="$3">
           <Skeleton w="$8" h="$8" radius="round" />
           <Skeleton w={120} h={18} borderRadius="$2" />
@@ -1274,33 +1212,30 @@ function BorrowTable({
         kind="pairs"
         testID="earn-desktop-loans-clear-search"
         onClear={clearSearch}
-      >
-        <PairGhostRows isWide={isWide} />
-      </EarnDesktopSearchEmpty>
+      />
     );
   } else if (!rows.length) {
     // No pairs at all is missing data, not a filter's miss
+    const isMiss = isFiltered && (legacy ? legacy.pairs.length > 0 : canReset);
     body = (
-      <LoansGhostFrame isWide={isWide} testID="earn-desktop-loans-empty">
-        <SizableText size="$headingMd" textAlign="center">
-          {intl.formatMessage({
-            id:
-              isFiltered && (legacy ? legacy.pairs.length > 0 : canReset)
-                ? ETranslations.global_search_no_results_title
-                : ETranslations.global_no_data,
-          })}
-        </SizableText>
-        {canReset ? (
-          <Button
-            testID="earn-desktop-loans-reset-filters"
-            size="small"
-            variant="secondary"
-            onPress={handleResetFilters}
-          >
-            {intl.formatMessage({ id: ETranslations.global_reset })}
-          </Button>
-        ) : null}
-      </LoansGhostFrame>
+      <EarnEmptyFrame
+        testID="earn-desktop-loans-empty"
+        kind={isMiss ? 'miss' : 'empty'}
+        title={intl.formatMessage({
+          id: isMiss
+            ? ETranslations.global_search_no_results_title
+            : ETranslations.global_no_data,
+        })}
+        action={
+          canReset
+            ? {
+                testID: 'earn-desktop-loans-reset-filters',
+                label: intl.formatMessage({ id: ETranslations.global_reset }),
+                onPress: handleResetFilters,
+              }
+            : undefined
+        }
+      />
     );
   } else {
     body = (

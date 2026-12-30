@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import Animated, {
   interpolateColor,
   useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
 } from 'react-native-reanimated';
 
 import {
@@ -10,7 +12,7 @@ import {
   Icon,
   ScrollView,
   SizableText,
-  Spinner,
+  Skeleton,
   XStack,
   getSharedButtonStyles,
   useTheme,
@@ -29,6 +31,7 @@ function CategoryTab({
   tab,
   index,
   indexDecimal,
+  progressIds,
   selected,
   tabHeight,
   onLayout,
@@ -37,6 +40,7 @@ function CategoryTab({
   tab: ICategoryTab;
   index: number;
   indexDecimal: SharedValue<number>;
+  progressIds: SharedValue<string[]>;
   selected: boolean;
   tabHeight: number;
   onLayout: (event: LayoutChangeEvent) => void;
@@ -58,29 +62,35 @@ function CategoryTab({
   }
   const inactiveText = theme.text.val;
   const activeText = theme.textInverse.val;
-  // Follow the pager's progress, including cancelled swipes, without waiting
-  // for the selected category's React render after the transition settles.
+  const { tabId } = tab;
+  // Read both shared values directly so the UI thread subscribes to changes
+  // in either the scroll position or the native page order.
+  const offset = useDerivedValue(() => {
+    if (index < 0 || progressIds.value[index] !== tabId)
+      return selected ? 0 : 1;
+    return indexDecimal.value - index;
+  });
   const backgroundStyle = useAnimatedStyle(() => ({
     backgroundColor: isStar
       ? inactiveBackground
       : interpolateColor(
-          indexDecimal.value,
-          [index - 1, index, index + 1],
+          offset.value,
+          [-1, 0, 1],
           [inactiveBackground, activeBackground, inactiveBackground],
         ),
   }));
   const textStyle = useAnimatedStyle(() => ({
     color: interpolateColor(
-      indexDecimal.value,
-      [index - 1, index, index + 1],
+      offset.value,
+      [-1, 0, 1],
       [inactiveText, activeText, inactiveText],
     ),
   }));
   const starStyle = useAnimatedStyle(() => ({
-    opacity: Math.max(0, 1 - Math.abs(indexDecimal.value - index)),
+    opacity: Math.max(0, 1 - Math.abs(offset.value)),
   }));
   const inactiveStarStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(1, Math.abs(indexDecimal.value - index)),
+    opacity: Math.min(1, Math.abs(offset.value)),
   }));
 
   return (
@@ -134,8 +144,11 @@ function CategoryTab({
   );
 }
 
-export function SimpleMarketCategories({
+// The pager re-renders its sticky header on every parent update; these props
+// rarely change, so skip the redundant renders.
+export const SimpleMarketCategories = memo(function SimpleMarketCategories({
   tabs,
+  progressPageIds,
   selectedId,
   isLoading = false,
   onSelect,
@@ -143,11 +156,17 @@ export function SimpleMarketCategories({
 }: {
   indexDecimal: SharedValue<number>;
   tabs: { tabId: string; name: string }[];
+  progressPageIds?: string[];
   selectedId: string;
   isLoading?: boolean;
   onSelect: (tabId: string) => void;
 }) {
   const [tabHeight, setTabHeight] = useState(32);
+  const progressIds = useSharedValue<string[]>([]);
+  useEffect(() => {
+    // The parent reconciles indexDecimal in its layout effect.
+    progressIds.value = progressPageIds ?? tabs.map(({ tabId }) => tabId);
+  }, [progressIds, progressPageIds, tabs]);
   const firstTextTabId = tabs.find((tab) => tab.tabId !== 'favorites')?.tabId;
   const scrollRef = useRef<IScrollViewRef>(null);
   const layouts = useRef(new Map<string, { x: number; width: number }>());
@@ -181,10 +200,15 @@ export function SimpleMarketCategories({
   );
   const handleSelect = useCallback(
     (tabId: string) => {
+      defaultLogger.perp.common.perpSimpleMarketCategoryClick({
+        tradingUiMode: 'simple',
+        tab: tabId,
+        previousTab: selectedId,
+      });
       onSelect(tabId);
       revealTab(tabId, true);
     },
-    [onSelect, revealTab],
+    [onSelect, revealTab, selectedId],
   );
   useEffect(revealSelected, [revealSelected]);
 
@@ -206,8 +230,9 @@ export function SimpleMarketCategories({
           <CategoryTab
             key={tab.tabId}
             tab={tab}
-            index={index}
+            index={progressPageIds ? progressPageIds.indexOf(tab.tabId) : index}
             indexDecimal={indexDecimal}
+            progressIds={progressIds}
             selected={selectedId === tab.tabId}
             tabHeight={tabHeight}
             onSelect={handleSelect}
@@ -224,9 +249,13 @@ export function SimpleMarketCategories({
           />
         ))}
         {isLoading ? (
-          <Spinner testID="perps-simple-categories-loading" />
+          <XStack testID="perps-simple-categories-loading" gap="$3">
+            <Skeleton width="$14" height={tabHeight} radius="round" />
+            <Skeleton width="$16" height={tabHeight} radius="round" />
+            <Skeleton width="$12" height={tabHeight} radius="round" />
+          </XStack>
         ) : null}
       </XStack>
     </ScrollView>
   );
-}
+});

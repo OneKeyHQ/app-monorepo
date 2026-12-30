@@ -86,6 +86,8 @@ export type IInputProps = {
   autoScrollTopDelayMs?: number;
   allowSecureTextEye?: boolean;
   containerProps?: IGroupProps;
+  // Return true to handle a web paste before a single-line input strips newlines.
+  onPasteText?: (text: string) => boolean;
   onPaste?: (event: IPasteEventParams) => void;
   onChangeText?: ((text: string) => string | void) | undefined;
   onSecureTextEntryChange?: (secureTextEntry: boolean) => void;
@@ -213,17 +215,27 @@ export const useOnWebPaste = platformEnv.isNative
   : (
       inputRef: RefObject<TextInputInstance | null> | null,
       onPaste?: (event: IPasteEventParams) => void,
+      onPasteText?: IInputProps['onPasteText'],
     ) => {
       useEffect(() => {
         if (!platformEnv.isNative && inputRef?.current && onPaste) {
           const handleWebPaste = (event: {
             type: 'paste';
+            preventDefault(): void;
             clipboardData: {
               items: DataTransferItem[];
+              getData(type: string): string;
             };
           }) => {
             if (event.type === 'paste') {
               const clipboardData = event.clipboardData;
+              if (
+                clipboardData &&
+                onPasteText?.(clipboardData.getData('text/plain'))
+              ) {
+                event.preventDefault();
+                return;
+              }
               if (clipboardData && clipboardData.items.length > 0) {
                 const items: IPasteEventPayload = [];
                 const promises: Promise<void>[] = [];
@@ -257,7 +269,7 @@ export const useOnWebPaste = platformEnv.isNative
             inputElement.removeEventListener('paste', handleWebPaste as any);
           };
         }
-      }, [inputRef, onPaste]);
+      }, [inputRef, onPaste, onPasteText]);
     };
 
 function BaseInput(
@@ -288,6 +300,7 @@ function BaseInput(
     onFocus,
     value,
     onPaste: onPasteProps,
+    onPasteText,
     onChangeText,
     keyboardType,
     InputComponentStyle,
@@ -448,7 +461,7 @@ function BaseInput(
     onSecureTextEntryChange,
   ]);
 
-  useOnWebPaste(inputRef, onPaste);
+  useOnWebPaste(inputRef, onPaste, onPasteText);
 
   useAutoScrollToTop(inputRef, autoScrollTopDelayMs, autoScrollToTop);
 

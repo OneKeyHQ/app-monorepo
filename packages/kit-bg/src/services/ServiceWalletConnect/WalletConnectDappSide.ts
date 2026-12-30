@@ -415,7 +415,7 @@ export class WalletConnectDappSide {
     if (!platformEnv.isNative) {
       return;
     }
-    setTimeout(async () => {
+    return setTimeout(async () => {
       // TODO how to check this account is connected by deeplink redirect at same device,
       //      but not qrcode scan from another device
       // StorageUtil.setDeepLinkWallet()   StorageUtil.removeDeepLinkWallet()

@@ -1,5 +1,11 @@
 import type { RefObject } from 'react';
-import { useImperativeHandle, useMemo, useState } from 'react';
+import {
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -11,6 +17,7 @@ import {
   YStack,
   useTheme,
 } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
 import type { ITradingViewNativeLiquidationMapHover } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -39,23 +46,35 @@ export interface IPerpLiquidationMapCardHandle {
 }
 
 const CARD_WIDTH = 264;
+// The four lines of the dense card fit in this width in every language.
+const DENSE_CARD_MIN_WIDTH = 204;
+// Its height with the time on a line of its own, where the title fills one.
+const DENSE_CARD_MAX_HEIGHT = 110;
 const EDGE_INSET = 8;
 const PRICE_GAP = 40;
 
 function getCardPosition(
   hover: ITradingViewNativeLiquidationMapHover,
   height: number,
+  minWidth: number,
 ) {
-  const { pane, anchor, side } = hover;
-  const width = pane
-    ? Math.min(CARD_WIDTH, Math.max(0, pane.right - pane.left - 2 * EDGE_INSET))
-    : CARD_WIDTH;
+  const { pane, chart = pane, anchor, side } = hover;
+  const width =
+    pane && chart
+      ? Math.min(
+          CARD_WIDTH,
+          Math.max(minWidth, pane.right - pane.left - 2 * EDGE_INSET),
+          chart.right - chart.left - 2 * EDGE_INSET,
+        )
+      : CARD_WIDTH;
   const left = side === 'right' ? anchor.x - width - 16 : anchor.x + 16;
   let top = anchor.y - height / 2;
-  if (!pane) return { left, top, width };
+  if (!pane || !chart) return { left, top, width };
 
-  const min = pane.top + EDGE_INSET;
-  const max = pane.bottom - EDGE_INSET - height;
+  // Over the other panes where the price pane alone is too low for the card.
+  const rows = pane.bottom - pane.top < height + 2 * EDGE_INSET ? chart : pane;
+  const min = rows.top + EDGE_INSET;
+  const max = rows.bottom - EDGE_INSET - height;
   top = Math.max(min, Math.min(top, max));
   // Leave room for the latest candle and its trade markers when possible.
   const price = pane.priceY;
@@ -72,8 +91,11 @@ function getCardPosition(
   return {
     width,
     left: Math.max(
-      pane.left + EDGE_INSET,
-      Math.min(left, pane.right - width - EDGE_INSET),
+      chart.left + EDGE_INSET,
+      Math.min(
+        Math.max(left, pane.left + EDGE_INSET),
+        pane.right - width - EDGE_INSET,
+      ),
     ),
     top,
   };
@@ -106,7 +128,13 @@ function SnapshotTime({
   );
 }
 
-function SideComparison({ data }: { data: IPerpLiquidationMapCardData }) {
+function SideComparison({
+  data,
+  isDense,
+}: {
+  data: IPerpLiquidationMapCardData;
+  isDense: boolean;
+}) {
   const intl = useIntl();
   const theme = useTheme();
   const { mirror, cumulativeUsd, side } = data;
@@ -119,7 +147,11 @@ function SideComparison({ data }: { data: IPerpLiquidationMapCardData }) {
   const roundedShortShare = Math.round(shortShare);
   return (
     <YStack gap="$2">
-      <XStack alignItems="center" gap="$1.5">
+      <XStack
+        alignItems="center"
+        gap="$1.5"
+        display={isDense ? 'none' : 'flex'}
+      >
         <SizableText
           size="$bodySmMedium"
           color="$bgAccent"
@@ -156,7 +188,7 @@ function SideComparison({ data }: { data: IPerpLiquidationMapCardData }) {
       <XStack
         alignItems="center"
         justifyContent="space-between"
-        gap="$2"
+        gap={isDense ? '$1' : '$2'}
         flexWrap="wrap"
       >
         <SizableText size="$bodySmMedium" fontVariant={TABULAR_NUMS}>
@@ -191,22 +223,51 @@ function CardContent({
 }) {
   const intl = useIntl();
   const { bucket, distancePercent, side } = data;
+  const cardRef = useRef<IElement>(null);
   const [height, setHeight] = useState(196);
-  if (!bucket || !side) return null;
+  // Its height with all labels, which differs by language, bar and width.
+  const [full, setFull] = useState({ data, height: 0 });
+  const area = hover.chart ?? hover.pane;
+  const room = area ? area.bottom - area.top - 2 * EDGE_INSET : Infinity;
+  const isDense = full.data === data && room < full.height;
+  // As many whole lines as fit, 18 px each, in the lowest charts of all.
+  const lines = isDense ? Math.floor((room - 12) / 18) : Infinity;
+  // Before paint, so a card too tall for its chart never shows.
+  useLayoutEffect(() => {
+    const measured = (cardRef.current as HTMLElement | null)?.offsetHeight;
+    if (!measured) return;
+    setHeight(measured);
+    if (!isDense) setFull({ data, height: measured });
+  }, [data, hover, isDense]);
+  const [distanceWrapped, setDistanceWrapped] = useState(false);
+  // The amount is on the second line.
+  if (!bucket || !side || lines < 2) return null;
   const isLong = side === 'long';
   const color = isLong ? longColor : shortColor;
-  const position = getCardPosition(hover, height);
+  const position = getCardPosition(
+    hover,
+    height,
+    isDense ? DENSE_CARD_MIN_WIDTH : 0,
+  );
   const compact =
     position.width < CARD_WIDTH ||
     (hover.pane && hover.pane.bottom - hover.pane.top < 260);
+  const amountSize = compact ? '$headingMd' : '$headingLg';
+  const renderLabel = (id: ETranslations) =>
+    isDense ? null : (
+      <SizableText size="$bodyXs" color="$textSubdued">
+        {intl.formatMessage({ id })}
+      </SizableText>
+    );
   return (
     <YStack
+      ref={cardRef}
       testID={PerpTestIDs.LiquidationMapCard}
       position="fixed"
       {...position}
-      onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
       zIndex={10}
-      p={compact ? '$3' : '$5'}
+      px={compact ? '$3' : '$5'}
+      py={compact ? '$3' : '$4'}
       gap={compact ? '$2' : '$4'}
       borderRadius="$4"
       borderCurve="continuous"
@@ -215,6 +276,15 @@ function CardContent({
       borderColor="$borderSubdued"
       elevation={10}
       pointerEvents="none"
+      {...(isDense
+        ? {
+            gap: '$0.5',
+            maxHeight: room,
+            overflow: 'hidden',
+            px: '$2.5',
+            py: '$1.5',
+          }
+        : null)}
     >
       <YStack gap={compact ? '$1' : '$2'}>
         <XStack
@@ -222,10 +292,14 @@ function CardContent({
           justifyContent="space-between"
           gap="$2"
           flexWrap="wrap"
+          // One line, so a second one with the time is left out.
+          {...(isDense && room < DENSE_CARD_MAX_HEIGHT
+            ? { height: '$4', overflow: 'hidden' }
+            : null)}
         >
           <XStack alignItems="center" gap="$1.5">
             <YStack width={6} height={6} borderRadius="$full" bg={color} />
-            <SizableText size="$headingXs">
+            <SizableText size="$headingXs" textTransform="none">
               {intl.formatMessage({
                 id: isLong
                   ? ETranslations.perp_liquidation_map_long__title
@@ -233,11 +307,14 @@ function CardContent({
               })}
             </SizableText>
           </XStack>
-          {snapshot ? <SnapshotTime snapshot={snapshot} /> : null}
+          {snapshot ? (
+            // A new snapshot starts with the time now, not that of a last tick.
+            <SnapshotTime key={snapshot.snapshotId} snapshot={snapshot} />
+          ) : null}
         </XStack>
         <XStack alignItems="baseline" gap="$2.5" flexWrap="wrap">
           <SizableText
-            size={compact ? '$headingMd' : '$headingLg'}
+            size={isDense ? '$bodySmMedium' : amountSize}
             fontVariant={TABULAR_NUMS}
           >
             {formatPerpLiquidationMapUsd(bucket.notionalUsd)}
@@ -261,22 +338,24 @@ function CardContent({
         alignItems="flex-end"
         gap="$2"
         flexWrap="wrap"
+        display={lines < 3 ? 'none' : 'flex'}
       >
         <YStack gap="$1">
-          <SizableText size="$bodyXs" color="$textSubdued">
-            {intl.formatMessage({
-              id: ETranslations.market_drawing_tool_price_range__title,
-            })}
-          </SizableText>
+          {renderLabel(ETranslations.market_drawing_tool_price_range__title)}
           <SizableText size="$bodySmMedium" fontVariant={TABULAR_NUMS}>
             {`${formatPerpLiquidationMapPrice(data.priceLow)} – ${formatPerpLiquidationMapPrice(data.priceHigh)}`}
           </SizableText>
         </YStack>
         {distancePercent === undefined ? null : (
-          <YStack gap="$1" alignItems="flex-end">
-            <SizableText size="$bodyXs" color="$textSubdued">
-              {intl.formatMessage({ id: ETranslations.limit_price_trigger })}
-            </SizableText>
+          <YStack
+            gap="$1"
+            alignItems={distanceWrapped ? 'flex-start' : 'flex-end'}
+            onLayout={({ nativeEvent: { layout } }) => {
+              // With space-between, the second column starts at x=0 only on its own line.
+              setDistanceWrapped(layout.x === 0);
+            }}
+          >
+            {renderLabel(ETranslations.limit_price_trigger)}
             <SizableText
               size="$bodySmMedium"
               fontVariant={TABULAR_NUMS}
@@ -287,7 +366,7 @@ function CardContent({
           </YStack>
         )}
       </XStack>
-      <SideComparison data={data} />
+      {lines < 4 ? null : <SideComparison data={data} isDense={isDense} />}
     </YStack>
   );
 }

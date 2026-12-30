@@ -3,9 +3,12 @@ import type { ComponentProps } from 'react';
 
 import { render } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { NativeBottomTabView } from './NativeBottomTabView';
 
 type IBottomTabsProps = {
+  getSceneStyle: (props: { route: { key: string } }) => unknown[];
   onTabDoublePress: (index: number, didScrollToTop?: boolean) => void;
 };
 
@@ -31,6 +34,7 @@ jest.mock('@react-navigation/native', () => {
 jest.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles },
   View: () => null,
+  useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
 jest.mock('../../../primitives', () => ({
   Spinner: () => null,
@@ -68,7 +72,7 @@ function createState(stackIndex: number) {
   } as unknown as IViewProps['state'];
 }
 
-function renderTabView(stackIndex: number) {
+function renderTabView(stackIndex: number, tabBarHidden?: boolean) {
   const navigation = createNavigation();
   const state = createState(stackIndex);
   const tabNavigation = navigation as unknown as IViewProps['navigation'];
@@ -77,12 +81,39 @@ function renderTabView(stackIndex: number) {
       state={state}
       navigation={tabNavigation}
       descriptors={emptyDescriptors}
+      tabBarHidden={tabBarHidden}
     />,
   );
   expect(latestBottomTabsProps).toBeDefined();
   const { onTabDoublePress } = latestBottomTabsProps as IBottomTabsProps;
   return { navigation, onTabDoublePress };
 }
+
+describe('the size of a tab', () => {
+  const WINDOW = { width: 390, height: 844 };
+  const FOLLOWS_NATIVE = { width: '100%', height: '100%' };
+  const FRONT = 'Discovery-key';
+
+  it.each([
+    { isIPad: true, tabBarHidden: false, key: FRONT, size: WINDOW },
+    { isIPad: true, tabBarHidden: true, key: FRONT, size: FOLLOWS_NATIVE },
+    { isIPad: true, tabBarHidden: true, key: 'behind', size: WINDOW },
+    { isIPad: false, tabBarHidden: false, key: FRONT, size: {} },
+    { isIPad: false, tabBarHidden: true, key: 'behind', size: FOLLOWS_NATIVE },
+  ])(
+    'iPad=$isIPad, hidden tab bar=$tabBarHidden, $key',
+    ({ isIPad, tabBarHidden, key, size }) => {
+      const iPad = jest.replaceProperty(platformEnv, 'isNativeIOSPad', isIPad);
+      try {
+        renderTabView(0, tabBarHidden);
+        const styles = latestBottomTabsProps?.getSceneStyle({ route: { key } });
+        expect(Object.assign({}, ...(styles ?? []))).toEqual(size);
+      } finally {
+        iPad.restore();
+      }
+    },
+  );
+});
 
 describe('NativeBottomTabView double press', () => {
   beforeEach(() => {

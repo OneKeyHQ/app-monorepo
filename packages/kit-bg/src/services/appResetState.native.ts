@@ -9,6 +9,8 @@ import type {
 export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const KEY = 'pending';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
+const INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY =
+  'suppress-install-attribution-after-reset';
 
 let store: ReturnType<typeof createMMKV> | undefined;
 
@@ -86,6 +88,25 @@ export async function consumeAppRecoveryTestFault(
   if (control.getBoolean(fault) !== true) return false;
   control.remove(fault);
   return true;
+}
+
+// Pure non-identifying boolean suppression flag (no identifiers, no timestamps)
+// persisted until OS uninstalls the app so reset is never miscounted as a fresh
+// installation even across interrupted boots or failed storage writes.
+export async function markInstallAttributionSuppressedAfterReset(): Promise<void> {
+  getStore().set(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY, true);
+}
+
+// Fail-closed, read-only boolean check for both current reset suppression and
+// residual reset-control keys (boolean presence only — never reads or returns
+// marker payloads; propagates storage errors so callers fail closed).
+export async function hasInstallAttributionResetSuppression(): Promise<boolean> {
+  const control = getStore();
+  return (
+    control.getBoolean(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY) === true ||
+    control.contains(KEY) ||
+    control.contains(PRIVACY_CLEANUP_KEY)
+  );
 }
 
 // Native reset diagnostics use the existing file logger.

@@ -84,6 +84,10 @@ jest.mock('../../../Staking/components/ProtocolDisplayShared', () => ({
   ProtocolImage: () => null,
 }));
 jest.mock('./EarnLoanAssetLogos', () => ({ EarnLoanAssetLogos: () => null }));
+jest.mock('../EarnListEmptyState', () => ({
+  // A grey figure, which reads as a card still loading
+  EarnEmptyPlaceholder: () => <div data-testid="earn-empty-placeholder" />,
+}));
 jest.mock('./EarnTickingTotal', () => ({ ASTERISK_DROP: 0.16 }));
 jest.mock('./earnDesktopPressable', () => ({
   buildKeyboardPressProps: () => ({}),
@@ -175,6 +179,8 @@ it('shows retry instead of a spinner when a market read has failed', async () =>
   expect(
     screen.getByTestId('earn-desktop-your-loan-failed').textContent,
   ).toContain('Unable to load');
+  // No grey figures in it: grey is a card on its way
+  expect(screen.queryAllByTestId('earn-empty-placeholder')).toHaveLength(0);
   await act(async () => {
     fireEvent.click(screen.getByRole('button'));
   });
@@ -215,6 +221,7 @@ it('names the market a failed card stands for, once', () => {
   expect(screen.getAllByTestId('earn-desktop-your-loan-failed')).toHaveLength(
     1,
   );
+  expect(screen.queryAllByTestId('earn-empty-placeholder')).toHaveLength(0);
   expect(screen.getAllByRole('button')).toHaveLength(1);
 });
 

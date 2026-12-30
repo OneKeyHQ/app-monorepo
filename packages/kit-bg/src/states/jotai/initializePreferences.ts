@@ -14,18 +14,17 @@ export function initializePreferences(
 ) {
   const perpsKey = buildJotaiStorageKey(EAtomNames.perpsCustomSettingsAtom);
   const settingsKey = buildJotaiStorageKey(EAtomNames.settingsPersistAtom);
-  // Only fresh/reset native clients start in Easy mode. Preserve upgrades and choices.
-  // Populate the preloaded map only; jotaiInit persists the full merged value
-  // once during the batch hydration pass, avoiding a partial-record write.
-  if (
-    platformEnv.isNative &&
-    !isRestoredClient &&
-    isNil(storage.get(settingsKey)) &&
-    isNil(storage.get(perpsKey))
-  ) {
-    const preferences: Partial<IPerpsCustomSettings> = {
-      mobileTradingMode: 'simple',
-    };
-    storage.set(perpsKey, preferences);
-  }
+  if (!platformEnv.isNative) return;
+  const existing = storage.get(perpsKey) as
+    | Partial<IPerpsCustomSettings>
+    | undefined;
+  // A saved mode predating analytics has unknown provenance. Never infer it from the mode.
+  if (!isNil(existing?.mobileTradingMode)) return;
+  const fresh =
+    !isRestoredClient && isNil(storage.get(settingsKey)) && isNil(existing);
+  // jotaiInit merges and persists the full settings record during hydration.
+  const preferences: Partial<IPerpsCustomSettings> = fresh
+    ? { mobileTradingMode: 'simple', mobileTradingModeOrigin: 'freshDefault' }
+    : { ...existing, mobileTradingModeOrigin: 'upgradeDefault' };
+  storage.set(perpsKey, preferences);
 }

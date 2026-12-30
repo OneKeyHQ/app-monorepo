@@ -2,7 +2,7 @@
 
 import type { ComponentProps, ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { buildBorrowMarketKey } from '@onekeyhq/shared/src/utils/borrowMarketKey';
 
@@ -107,6 +107,18 @@ jest.mock('@onekeyhq/components', () => {
     Skeleton: () => null,
     SizableText: Box,
     Stack: Box,
+    Tooltip: ({
+      renderTrigger,
+      renderContent,
+    }: {
+      renderTrigger: ReactNode;
+      renderContent: ReactNode;
+    }) => (
+      <div>
+        {renderTrigger}
+        <span data-testid="tooltip">{renderContent}</span>
+      </div>
+    ),
     XStack: Box,
     YStack: Box,
     useMedia: () => ({ gtMd: mockIsWide }),
@@ -136,9 +148,18 @@ jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
   }) => <div data-testid={testID}>{children}</div>,
 }));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
-  NetworkAvatar: () => null,
+  NetworkAvatar: ({ networkId }: { networkId: string }) => (
+    <i data-network={networkId} />
+  ),
 }));
-jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({
+  Token: ({ cornerBadge }: { cornerBadge?: ReactNode }) => (
+    <div>{cornerBadge}</div>
+  ),
+}));
+jest.mock('./useEarnDesktopSurfaces', () => ({
+  useEarnDesktopSurfaces: () => ({ rest: '$bgSubdued' }),
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({}));
 jest.mock('@onekeyhq/kit/src/routes/LazyRootNavigators', () => ({}));
 jest.mock('../../../Staking/router', () => ({}));
@@ -165,8 +186,35 @@ jest.mock('../NetworkFilterControl', () => ({
     </select>
   ),
 }));
+jest.mock('../EarnListEmptyState', () => ({
+  // A grey figure, which reads as a row still loading
+  EarnEmptyPlaceholder: () => <div data-testid="earn-empty-placeholder" />,
+  EarnEmptyFrame: ({
+    testID,
+    kind,
+    title,
+    action,
+  }: {
+    testID?: string;
+    kind?: string;
+    title: string;
+    action?: { testID?: string; label: string; onPress?: () => void };
+  }) => (
+    <div data-testid={testID} data-kind={kind}>
+      {title}
+      {action ? (
+        <button
+          type="button"
+          data-testid={action.testID}
+          onClick={action.onPress}
+        >
+          {action.label}
+        </button>
+      ) : null}
+    </div>
+  ),
+}));
 jest.mock('./EarnDesktopSearchEmpty', () => ({
-  EarnDesktopEmptyPlaceholder: () => null,
   EarnDesktopSearchEmpty: ({
     onClear,
     testID,
@@ -324,6 +372,15 @@ it('keeps all market pairs usable after a cold wallet failure and retries only f
   expect(screen.getByText('Aave Ethereum')).toBeTruthy();
 });
 
+// OK-70461
+it("puts a market's network on its logo, named only where it is pointed at", () => {
+  render(<EarnDesktopBorrowTab {...baseProps} />);
+  const row = within(screen.getByTestId('earn-desktop-loan-eth-usdc'));
+  expect(row.getByText('Aave Ethereum')).toBeTruthy();
+  expect(row.getByTestId('tooltip').textContent).toBe('evm--1');
+  expect(row.getAllByText('evm--1')).toHaveLength(1);
+});
+
 it('retains successful public rows, scopes reserve failures by network and leaves the account retry independent', async () => {
   const retryFailedReserves = jest.fn(async () => undefined);
   const retryAccount = jest.fn(async () => undefined);
@@ -459,8 +516,10 @@ it('resets the pickers to the list as it opens, the table keeping its header', (
   });
   expect(screen.getByTestId('earn-desktop-loan-usdc-eth')).toBeTruthy();
   fireEvent.change(getCollateral(), { target: { value: 'eth' } });
-  // Nothing matches: the header stays over the rows' shapes
-  expect(screen.getByTestId('earn-desktop-loans-empty')).toBeTruthy();
+  // Nothing matches: the header stays over the miss
+  expect(screen.getByTestId('earn-desktop-loans-empty').dataset.kind).toBe(
+    'miss',
+  );
   expect(screen.getByTestId('earn-desktop-loans-sort-net')).toBeTruthy();
   expect(screen.getByText('global.search_no_results_title')).toBeTruthy();
   fireEvent.click(screen.getByTestId('earn-desktop-loans-reset-filters'));
@@ -473,7 +532,10 @@ it('resets the pickers to the list as it opens, the table keeping its header', (
 it('offers no Reset where it would change nothing', () => {
   jest.mocked(buildLoanPairs).mockReturnValue([usdcEth]);
   render(<EarnDesktopBorrowTab {...baseProps} />);
-  expect(screen.getByTestId('earn-desktop-loans-empty')).toBeTruthy();
+  // The pickers as they open leave no pair: a miss with nothing to reset
+  expect(screen.getByTestId('earn-desktop-loans-empty').dataset.kind).toBe(
+    'miss',
+  );
   expect(screen.getByTestId('earn-desktop-loans-sort-net')).toBeTruthy();
   expect(screen.queryByTestId('earn-desktop-loans-reset-filters')).toBeNull();
 });
@@ -530,6 +592,8 @@ it('names a failed source inside the table, under its header, beside the rows th
   );
   expect(failedRow.contains(retry)).toBe(true);
   expect(failedRow.textContent).toContain('Aave Optimism');
+  // Its other columns stay empty: grey figures are a row on its way
+  expect(screen.queryAllByTestId('earn-empty-placeholder')).toHaveLength(0);
   for (const before of [
     getCollateral(),
     screen.getByTestId('earn-desktop-loans-header'),

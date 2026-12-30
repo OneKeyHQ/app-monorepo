@@ -12,6 +12,7 @@ import {
   useUpdateEffect,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useActiveTradeInstrumentAtom,
@@ -36,7 +37,6 @@ import {
   usePerpTradesHistoryViewAllUrl,
 } from '../../../hooks/usePerpOrderInfoPanel';
 import { useShareTradeHistory } from '../../../hooks/useShareTradeHistory';
-import { PerpMobileEmptyState } from '../Components/PerpMobileEmptyState';
 import {
   type ITradeHistoryFilters,
   filterTradeHistory,
@@ -378,8 +378,7 @@ function PerpTradesHistoryList({
       renderRow={renderTradesHistoryRow}
       ListEmptyComponent={
         isMobile ? (
-          <PerpMobileEmptyState
-            contentOffsetY={-96}
+          <MobileTradingTabEmpty
             title={intl.formatMessage({
               id: hasActiveFilter
                 ? ETranslations.global_search_no_results_title

@@ -198,6 +198,8 @@ export type IAccountHistoryTx = {
   // by older app versions) have an unknown fiat currency and are shown as
   // stored.
   fiatCurrency?: string;
+  // A local fee can have a different source currency from the transfer quote.
+  feeFiatCurrency?: string;
 
   displayStatus?: EDecodedTxStatus;
   displayStatusSource?: 'privateSendOrder';

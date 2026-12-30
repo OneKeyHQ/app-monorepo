@@ -35,10 +35,11 @@ let mockRowModel: {
   row: { key: string; type: string; description?: string };
 };
 const mockBuildHistoryActivityRow = jest.fn(
-  (_params: { hideValue: boolean; tableLayout?: boolean }) => mockRowModel,
+  (_params: { hideValue: boolean; tableLayout?: boolean; isUTXO?: boolean }) =>
+    mockRowModel,
 );
 const mockGetVaultSettings = jest.fn<
-  Promise<{ hideFeeInfoInHistoryList: boolean }>,
+  Promise<{ hideFeeInfoInHistoryList: boolean; isUtxo?: boolean }>,
   unknown[]
 >();
 const mockGetNativeToken = jest.fn<
@@ -280,6 +281,59 @@ it('renders an undated private transaction without a section header or a spacer'
   ]);
 });
 
+it('draws a line between the Web table rows of a day, none under its last', () => {
+  mockIsNative = false;
+  mockBuildHistoryActivityRow.mockImplementation(
+    (params) =>
+      ({
+        address: '',
+        descriptionPrefix: '',
+        row: {
+          key: (params as unknown as { history: IAccountHistoryTx }).history.id,
+          type: 'activity',
+        },
+      }) as typeof mockRowModel,
+  );
+  try {
+    const tx = (id: string, createdAt?: number) =>
+      ({
+        ...history,
+        id,
+        decodedTx: { ...history.decodedTx, createdAt },
+      }) as IAccountHistoryTx;
+    // Two undated rows, then a day of one: the undated pair has no header.
+    const data = [tx('u1'), tx('u2'), tx('d1', 1000)];
+    const lines = () =>
+      mockSnapshot.rows.map((row) =>
+        row.type === 'activity' ? `${row.key}:${String(row.separator)}` : 'H',
+      );
+    const { rerender } = render(
+      <NativeHistoryList
+        {...baseProps}
+        data={data}
+        hideUndatedHeaders
+        tableLayout
+      />,
+    );
+    expect(lines()).toEqual(['u1:true', 'u2:false', 'H', 'd1:false']);
+    // Same text edge as the token rows: 12px padding, 40px icon, 12px gap.
+    expect(mockSnapshot.listStyle).toEqual({ separator: { inset: 64 } });
+
+    rerender(
+      <NativeHistoryList
+        {...baseProps}
+        data={data}
+        hideUndatedHeaders
+        tableLayout={false}
+      />,
+    );
+    expect(lines()).toEqual(['u1:false', 'u2:false', 'H', 'd1:false']);
+    expect(mockSnapshot.listStyle).toBeUndefined();
+  } finally {
+    mockBuildHistoryActivityRow.mockImplementation(() => mockRowModel);
+  }
+});
+
 it('switches native rows at the root width without remounting the list', () => {
   const { rerender } = render(<NativeHistoryList {...baseProps} />);
   const rowLayout = () =>
@@ -502,6 +556,41 @@ it('keeps the fee visible when the list remounts for a filter change', async () 
     />,
   );
   expect(fee()?.hidden).toBe(false);
+});
+
+// OK-69560: a Bitcoin row read as a two-sided transfer (both legs, no fee) until the vault settings came back, on
+// every filter change. The remount draws it as a UTXO transfer from its first frame.
+it('draws UTXO rows as UTXO from the first frame of a filter remount', async () => {
+  mockGetVaultSettings.mockResolvedValue({
+    hideFeeInfoInHistoryList: false,
+    isUtxo: true,
+  });
+  const props = {
+    ...baseProps,
+    data: [
+      {
+        ...history,
+        decodedTx: { ...history.decodedTx, accountId: 'utxo-remount' },
+      },
+    ],
+    tableLayout: true,
+  } as IHomeHistoryListViewProps;
+  const first = render(<NativeHistoryList {...props} />);
+  await act(async () => {});
+  expect(mockBuildHistoryActivityRow.mock.lastCall?.[0].isUTXO).toBe(true);
+  first.unmount();
+
+  mockBuildHistoryActivityRow.mockClear();
+  mockGetVaultSettings.mockImplementation(() => new Promise(() => {}));
+  mockGetNativeToken.mockImplementation(() => new Promise(() => {}));
+  render(
+    <NativeHistoryList
+      {...props}
+      key="filtered"
+      frozenTopIdentityKey="test-owner|filter:token"
+    />,
+  );
+  expect(mockBuildHistoryActivityRow.mock.calls[0]?.[0].isUTXO).toBe(true);
 });
 
 function feeTableProps(accountId: string) {

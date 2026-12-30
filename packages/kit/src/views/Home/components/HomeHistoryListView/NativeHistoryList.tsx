@@ -16,6 +16,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { EmptySearch } from '@onekeyhq/kit/src/components/Empty';
 import { EmptyHistory } from '@onekeyhq/kit/src/components/Empty/EmptyHistory';
 import { HistoryLoadingView } from '@onekeyhq/kit/src/components/Loading';
+import { TOKEN_ROW_TEXT_INSET } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayoutShared';
 import { ListFooterComponent } from '@onekeyhq/kit/src/components/TxHistoryListView';
 import TxHistoryAddressInfo from '@onekeyhq/kit/src/components/TxHistoryListView/TxHistoryAddressInfo';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -657,7 +658,7 @@ export function NativeHistoryList(
         }
         return [
           ...headers,
-          ...section.data.map((history): ActivityRow => {
+          ...section.data.map((history, index): ActivityRow => {
             const model = models.get(history.id);
             if (!model)
               throw new OneKeyLocalError('Missing native history row model');
@@ -797,6 +798,13 @@ export function NativeHistoryList(
             }
             return {
               ...model.row,
+              // Web tables draw a line between the rows of a day, as the
+              // Spot token rows do; none under its last row, where a date
+              // header or the end of the list follows.
+              separator:
+                !platformEnv.isNative &&
+                tableLayout &&
+                index < section.data.length - 1,
               hideLeading: showIcon ? undefined : true,
               height,
               style: showIcon
@@ -909,6 +917,11 @@ export function NativeHistoryList(
       },
       rows,
       theme,
+      // History rows share the token rows' geometry, so their lines start at
+      // the same text edge (and end at the content edge, web index.css).
+      ...(!platformEnv.isNative && tableLayout
+        ? { listStyle: { separator: { inset: TOKEN_ROW_TEXT_INSET } } }
+        : undefined),
       capabilities: {
         pullToRefresh: refreshEnabled,
         refreshing: refreshEnabled && refreshing,
@@ -925,6 +938,7 @@ export function NativeHistoryList(
       rows,
       generation,
       theme,
+      tableLayout,
       bottom,
       webContentPadding,
       refreshing,

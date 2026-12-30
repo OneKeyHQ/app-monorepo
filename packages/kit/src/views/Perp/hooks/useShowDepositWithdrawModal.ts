@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo } from 'react';
 
+import {
+  useEnclosingOverlayLevel,
+  useOverlayPageScope,
+} from '@onekeyfe/react-native-native-overlay';
 import { useIntl } from 'react-intl';
 
 import { useInTabDialog, useMedia } from '@onekeyhq/components';
@@ -121,6 +125,11 @@ export function useShowDepositWithdrawModal(
   const navigation = useAppNavigation();
   const { gtMd } = useMedia();
   const dialogInTab = useInTabDialog();
+  const { hostKey, ownerKey } = useOverlayPageScope();
+  const enclosingOverlay = useEnclosingOverlayLevel();
+  // A page sheet would sit underneath an already open global dialog.
+  const depositMenuPage =
+    hostKey && ownerKey && !enclosingOverlay ? dialogInTab : undefined;
   const [activeAccount] = usePerpsActiveAccountAtom();
   const isDepositDisabled = useMemo(
     () => isUnifoldDepositAccountDisabled(activeAccount.accountId),
@@ -217,6 +226,7 @@ export function useShowDepositWithdrawModal(
         walletType: selectedAccount.walletType ?? 'unknown',
       };
       showPerpsUnifoldDepositMenuDialog({
+        dialogInTab: depositMenuPage,
         intl,
         walletName,
         showTrackerAction: false,
@@ -282,6 +292,7 @@ export function useShowDepositWithdrawModal(
     [
       getLatestDepositDisabled,
       openDepositWithdrawForm,
+      depositMenuPage,
       entrySource,
       tradingUiMode,
       gtMd,

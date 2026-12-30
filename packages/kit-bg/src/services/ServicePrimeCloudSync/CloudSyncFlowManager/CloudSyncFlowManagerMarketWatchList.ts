@@ -15,6 +15,8 @@ import type {
   ICloudSyncTargetMarketWatchList,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
+import { buildMinimalMarketWatchListTombstone } from '../cloudSyncPayloadSanitizer';
+
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
 import type { IDBCloudSyncItem, IDBDevice } from '../../../dbs/local/types';
@@ -50,11 +52,18 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
   override async buildSyncPayload({
     target,
     _callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetMarketWatchList;
     _callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadMarketWatchList> {
     const { watchListItem } = target;
+    if (isDeleted) {
+      return Promise.resolve(
+        buildMinimalMarketWatchListTombstone(watchListItem),
+      );
+    }
     return Promise.resolve(cloneDeep(watchListItem));
   }
 

@@ -13,7 +13,7 @@ import type { MutableRefObject } from 'react';
 import { useFocusEffect } from '@react-navigation/core';
 import { CanceledError } from 'axios';
 import { useIntl } from 'react-intl';
-import { I18nManager, useWindowDimensions } from 'react-native';
+import { I18nManager } from 'react-native';
 
 import {
   DelayedFreeze,
@@ -29,6 +29,8 @@ import {
   useNetInfo,
   useSafeAreaInsets,
   useScrollContentTabBarOffset,
+  useTabContainerWidth,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
@@ -36,7 +38,6 @@ import { fs, s } from '@onekeyhq/components/src/utils/scale';
 import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   WALLET_TYPE_HD,
@@ -679,7 +680,7 @@ function BaseHomePageView({
   // sticky tab bar. Native alerts belong to the collapsible header and move
   // away with the rest of its content.
   const homeHeaderLayout = useHomeHeaderLayout();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale } = useTabSceneWindow();
   const availableWidth = useTabContainerWidth();
   const safeAreaInsets = useSafeAreaInsets();
   const { isInternetReachable } = useNetInfo();

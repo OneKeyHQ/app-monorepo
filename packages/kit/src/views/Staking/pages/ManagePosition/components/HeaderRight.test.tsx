@@ -13,6 +13,7 @@ import {
 import type { IHeaderRightViewProps } from './HeaderRight';
 
 let mockPendingCount = 0;
+let mockIsDesktopDesign = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => 'History' }),
@@ -21,7 +22,14 @@ jest.mock('@onekeyhq/components/src/actions/Tooltip', () => ({
   Tooltip: () => null,
 }));
 jest.mock('@onekeyhq/components', () => ({
-  XStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  useIsWebHorizontalLayout: () => mockIsDesktopDesign,
+  XStack: ({
+    children,
+    enterStyle,
+  }: {
+    children?: ReactNode;
+    enterStyle?: { opacity: number };
+  }) => <div data-enter-opacity={enterStyle?.opacity}>{children}</div>,
   IconButton: ({
     icon,
     disabled,
@@ -42,8 +50,8 @@ jest.mock('@onekeyhq/components', () => ({
       {icon === 'SliderHorOutline' ? 'Slippage' : icon}
     </button>
   ),
-  Button: ({ onPress }: { onPress?: () => void }) => (
-    <button type="button" onClick={onPress}>
+  Button: ({ mr, onPress }: { mr?: string; onPress?: () => void }) => (
+    <button type="button" data-mr={mr} onClick={onPress}>
       History button
     </button>
   ),
@@ -125,9 +133,73 @@ describe('manage header controls', () => {
   });
 });
 
+// OK-70464: on the detail page the word stopped 9 px short of the form's edge
+describe('the History button at the end of its line', () => {
+  const marginOf = () =>
+    screen.getByText('History button').getAttribute('data-mr');
+
+  afterEach(() => {
+    mockIsDesktopDesign = false;
+  });
+
+  it("keeps the button's own margin on the desktop design, last on the line", () => {
+    mockIsDesktopDesign = true;
+    render(<HeaderRightView {...viewProps} showHistory />);
+    expect(marginOf()).toBeNull();
+  });
+
+  it('keeps its distance from the refresh button after it', () => {
+    mockIsDesktopDesign = true;
+    render(
+      <HeaderRightView
+        {...viewProps}
+        showHistory
+        showQuoteRefresh
+        hasRefreshQuote
+      />,
+    );
+    expect(marginOf()).toBe('unset');
+  });
+
+  it('stays as it was on the phone', () => {
+    render(<HeaderRightView {...viewProps} showHistory />);
+    expect(marginOf()).toBe('unset');
+  });
+});
+
 describe('history clock (EARN-22, MANAGE-04)', () => {
   beforeEach(() => {
     mockPendingCount = 0;
+  });
+
+  it('keeps the desktop picker clock visible through a protocol remount', () => {
+    const openNext = jest.fn();
+    const { rerender } = render(
+      <HeaderRightView
+        key="loading"
+        {...LOADING_HEADER_CONTROLS}
+        historyIconOnly
+        isDesktopOfferPicker
+      />,
+    );
+    const clock = () => screen.getByRole('button');
+    expect(clock().closest('[data-enter-opacity="0"]')).toBeNull();
+    expect(clock().getAttribute('aria-disabled')).toBe('true');
+    rerender(
+      <HeaderRightView
+        key="next"
+        {...viewProps}
+        showHistory
+        onHistory={openNext}
+        historyIconOnly
+        isDesktopOfferPicker
+      />,
+    );
+    expect(clock().closest('[data-enter-opacity="0"]')).toBeNull();
+    fireEvent.click(clock());
+    expect(openNext).toHaveBeenCalledTimes(1);
+    rerender(<HeaderRightView {...viewProps} showHistory historyIconOnly />);
+    expect(clock().closest('[data-enter-opacity="0"]')).toBeTruthy();
   });
 
   it("keeps the Earn window's clock when transactions are pending", () => {

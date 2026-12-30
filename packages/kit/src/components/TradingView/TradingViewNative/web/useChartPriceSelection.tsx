@@ -3,6 +3,7 @@ import type { MouseEvent, PointerEvent, RefObject } from 'react';
 
 import { useTheme } from '@onekeyhq/components';
 
+import { TRADING_VIEW_NATIVE_PRICE_BUTTON_REACH } from '../chartConstants';
 import { getTradingViewNativePriceAtY } from '../utils/chartLayout';
 
 import type { IDrawingProjection } from '../drawings/model';
@@ -184,7 +185,8 @@ export function useChartPriceSelection({
       return;
     }
     control.style.display = CONTROL_DISPLAY;
-    control.style.left = `${Math.max(0, right - 24)}px`;
+    const left = right - TRADING_VIEW_NATIVE_PRICE_BUTTON_REACH;
+    control.style.left = `${Math.max(0, left)}px`;
     control.style.top = `${Math.max(0, point.y - 11)}px`;
   }, [projectionRef, rightInset]);
   const onPointerMove = useCallback(

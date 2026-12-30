@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { YStack } from '@onekeyhq/components';
 
 import { StockEventsSection } from '../../layouts/components/StockEventsSection';
@@ -9,7 +11,7 @@ import {
 } from '../../layouts/StockDesktopLayout';
 import { STOCK_DETAIL_HORIZONTAL_GUTTER } from '../../layouts/stockDesktopLayoutConstants';
 
-export function StockMobileOverview() {
+function StockMobileOverviewBase() {
   return (
     <YStack>
       <YStack px={STOCK_DETAIL_HORIZONTAL_GUTTER} pt="$8" pb="$6">
@@ -22,3 +24,5 @@ export function StockMobileOverview() {
     </YStack>
   );
 }
+
+export const StockMobileOverview = memo(StockMobileOverviewBase);

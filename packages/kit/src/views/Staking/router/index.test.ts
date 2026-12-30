@@ -123,6 +123,36 @@ describe('ManagePosition window size', () => {
   });
 });
 
+describe('Pay with opening size', () => {
+  it.each([
+    [{ acrossNetworks: true }, EARN_PAY_WITH_PICKER_ACROSS_WIDTH],
+    [
+      { acrossNetworks: true, usdAiOnly: true },
+      EARN_PAY_WITH_PICKER_SIZE.width,
+    ],
+    [{ acrossNetworks: false }, EARN_PAY_WITH_PICKER_SIZE.width],
+  ] as const)(
+    'sets the initial width before mounting the picker for %j',
+    (params, width) => {
+      expect(
+        getRouteSize(EModalStakingRoutes.EarnPayWithTokenSelect, params),
+      ).toEqual({
+        modalContentMaxWidth: width,
+        modalContentMaxHeight: EARN_PAY_WITH_PICKER_SIZE.height,
+      });
+    },
+  );
+
+  it('keeps the compact width on native even for a cross-network payment', () => {
+    platformEnv.isNative = true;
+    expect(
+      getRouteSize(EModalStakingRoutes.EarnPayWithTokenSelect, {
+        acrossNetworks: true,
+      }).modalContentMaxWidth,
+    ).toBe(EARN_PAY_WITH_PICKER_SIZE.width);
+  });
+});
+
 describe('Pay with risk reminder size', () => {
   it('takes the wide picker width off native, at the picker height', () => {
     expect(

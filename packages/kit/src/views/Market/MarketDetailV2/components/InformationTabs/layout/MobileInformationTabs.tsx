@@ -10,9 +10,16 @@ import {
   Tab,
   XStack,
   YStack,
+  getTokenValue,
 } from '@onekeyhq/components';
-import { TabBar, TabBarItem } from '@onekeyhq/components/src/composite/TabBar';
+import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import type { IAppPagerTabBarProps } from '@onekeyhq/kit/src/components/AppPager/types';
+import { MOBILE_TRADING_TAB_BAR_PROPS } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
+import { useTradingTabStyle } from '@onekeyhq/kit/src/components/useTradingTabStyle';
+import {
+  MARKET_TAB_INSET,
+  MarketMobileTabs,
+} from '@onekeyhq/kit/src/views/Market/components/MarketMobileTabs';
 import { isHoldersTabSupported } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -52,28 +59,31 @@ import { StickyHeader } from './StickyHeader';
 
 import type { IMarketMobileDetailKind } from '../../../utils/marketMobileDetailKind';
 
+const MARKET_DETAIL_TAB_BAR_HEIGHT = 45;
+
 function getStickyHeaderHeight(tabKey: string) {
   // Reserve the destination's column header before the native pager displays its list.
   return tabKey === 'transactions' ||
     tabKey === 'portfolio' ||
     tabKey === 'holders'
-    ? 89
-    : 45;
+    ? MARKET_DETAIL_TAB_BAR_HEIGHT + 44
+    : MARKET_DETAIL_TAB_BAR_HEIGHT;
 }
 
-function MobileInformationTabsHeader({
+function WebInformationTabsHeader({
   holdersTabLabel,
   holdersTabName,
   detailKind,
-  showTrendingOverview,
-  ...props
+  tabNames,
+  indexDecimal,
+  focusedTab,
+  onTabPress,
 }: IAppPagerTabBarProps & {
   holdersTabLabel: string;
   holdersTabName: string;
   detailKind: IMarketMobileDetailKind;
-  showTrendingOverview: boolean;
 }) {
-  const { focusedTab, onTabPress } = props;
+  const { focusedName } = useAppPager();
 
   const handleTabPress = useCallback(
     (tabName: string) => {
@@ -85,35 +95,22 @@ function MobileInformationTabsHeader({
     },
     [focusedTab, onTabPress],
   );
-  const renderTabBarItem = useCallback(
-    (itemProps: React.ComponentProps<typeof TabBarItem>, index: number) => (
-      <TabBarItem
-        key={itemProps.name}
-        {...itemProps}
-        testID={`market-detail-information-tab-${index}`}
-        label={
-          itemProps.name === holdersTabName ? holdersTabLabel : itemProps.name
-        }
-      />
-    ),
-    [holdersTabLabel, holdersTabName],
-  );
-
   return (
     <YStack
       bg="$bgApp"
       pointerEvents="box-none"
-      {...(!platformEnv.isNative
-        ? { position: 'sticky', top: 0, zIndex: 10 }
-        : undefined)}
+      position="sticky"
+      top={0}
+      zIndex={10}
     >
-      <TabBar
-        {...props}
-        scrollable={showTrendingOverview}
-        keepFocusedTabVisible={showTrendingOverview}
-        textSize={showTrendingOverview ? '$bodyLgMedium' : '$bodyMdMedium'}
+      <MarketMobileTabs
+        height={MARKET_DETAIL_TAB_BAR_HEIGHT}
+        tabNames={tabNames}
+        indexDecimal={indexDecimal}
+        selectedTab={focusedName}
+        testIDPrefix="market-detail-information-tab"
+        getLabel={(name) => (name === holdersTabName ? holdersTabLabel : name)}
         onTabPress={handleTabPress}
-        renderItem={renderTabBarItem}
       />
       <StickyHeader detailKind={detailKind} />
     </YStack>
@@ -122,11 +119,11 @@ function MobileInformationTabsHeader({
 
 // Stands in for the tab bar, its column header and the first rows while the
 // token's network is unknown, using the same line boxes so nothing moves when
-// the real tabs mount. Tab items are 44pt tall with a $pagePadding gap.
+// the real tabs mount.
 function PendingInformationTabs() {
   return (
     <YStack bg="$bgApp">
-      <XStack h={44} pl="$5" gap="$5" ai="center">
+      <XStack h={MARKET_DETAIL_TAB_BAR_HEIGHT} pl="$5" gap="$4" ai="center">
         <Skeleton width="$20" height={18} borderRadius="$1" />
         <Skeleton width="$18" height={18} borderRadius="$1" />
         <Skeleton width="$16" height={18} borderRadius="$1" />
@@ -225,7 +222,6 @@ export function MobileInformationTabs({
     const portfolioTab = (
       <Tab
         key="portfolio"
-        startMounted={platformEnv.isNativeAndroid}
         name={intl.formatMessage({
           id: ETranslations.dexmarket_details_myposition,
         })}
@@ -386,23 +382,61 @@ export function MobileInformationTabs({
   });
   const handleTabChange = useCallback(
     (data: { index: number; tabName: string }) => {
-      recordTabChange(data.tabName === positionTabName);
+      recordTabChange(tabKeys[data.index] === 'portfolio');
       trackTabChange(data);
     },
-    [positionTabName, recordTabChange, trackTabChange],
+    [tabKeys, recordTabChange, trackTabChange],
   );
 
+  const tabStyle = useTradingTabStyle(
+    MARKET_DETAIL_TAB_BAR_HEIGHT,
+    MARKET_TAB_INSET,
+  );
+  const nativeTabBar = useMemo(() => {
+    if (!platformEnv.isNative) return undefined;
+    return {
+      controlled: true,
+      style: {
+        ...tabStyle,
+        // Match the old label's trailing padding and center it above the
+        // 1.5pt underline and 1pt divider, within the same 45pt touch target.
+        itemSpacing: getTokenValue('$0.5', 'space'),
+        labelOffsetY: -1.25,
+      },
+      items: tabs.map((tab, index) => {
+        const key = String(tab.key);
+        const title = key === 'holders' ? holdersTabLabel : tab.props.name;
+        return {
+          key,
+          title,
+          accessibilityLabel: title,
+          testID: `market-detail-information-tab-${index}`,
+        };
+      }),
+    };
+  }, [holdersTabLabel, tabStyle, tabs]);
+
   const renderTabBar = useCallback(
-    (props: IAppPagerTabBarProps) => (
-      <MobileInformationTabsHeader
-        {...props}
-        holdersTabName={holdersTabName}
-        holdersTabLabel={holdersTabLabel}
-        detailKind={detailKind}
-        showTrendingOverview={showTrendingOverview}
-      />
-    ),
-    [detailKind, holdersTabLabel, holdersTabName, showTrendingOverview],
+    (props: IAppPagerTabBarProps) =>
+      platformEnv.isNative ? (
+        <YStack bg="$bgApp" pointerEvents="box-none">
+          {/* Native overlays the sticky slot. Keep its divider above the table columns. */}
+          <YStack
+            {...MOBILE_TRADING_TAB_BAR_PROPS}
+            height={MARKET_DETAIL_TAB_BAR_HEIGHT}
+            pointerEvents="none"
+          />
+          <StickyHeader detailKind={detailKind} />
+        </YStack>
+      ) : (
+        <WebInformationTabsHeader
+          {...props}
+          holdersTabName={holdersTabName}
+          holdersTabLabel={holdersTabLabel}
+          detailKind={detailKind}
+        />
+      ),
+    [detailKind, holdersTabLabel, holdersTabName],
   );
 
   // Reset pager offsets when switching tokens. Stock network
@@ -413,7 +447,9 @@ export function MobileInformationTabs({
       : `${networkId}:${tokenAddress}:${isNative ? 'native' : 'token'}`;
   const tabsKey = useMemo(
     () =>
-      detailKind === 'stock' ? tokenKey : `${tokenKey}:${tabKeys.join('-')}`,
+      platformEnv.isNative || detailKind === 'stock'
+        ? tokenKey
+        : `${tokenKey}:${tabKeys.join('-')}`,
     [detailKind, tabKeys, tokenKey],
   );
 
@@ -429,7 +465,7 @@ export function MobileInformationTabs({
   }
 
   const initialStickyHeight = getStickyHeaderHeight(
-    preferPosition ? 'portfolio' : 'overview',
+    preferPosition ? 'portfolio' : tabKeys[0],
   );
   return (
     <HoldersLayoutProvider>
@@ -445,6 +481,7 @@ export function MobileInformationTabs({
         scrollEnabled={scrollEnabled}
         renderHeader={renderHeader}
         renderTabBar={renderTabBar}
+        nativeTabBar={nativeTabBar}
         // Opens on My position when that was the last tab picked on any detail
         // page; read once when the tabs mount.
         initialTabName={preferPosition ? positionTabName : undefined}

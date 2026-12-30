@@ -19,7 +19,11 @@ import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
-import { parseMarketStockNumber } from '../MarketStockList/utils';
+import { buildMarketStockAlwaysOpenBadge } from '../MarketStockList/alwaysOpenBadge';
+import {
+  isMarketStockAlwaysOpen,
+  parseMarketStockNumber,
+} from '../MarketStockList/utils';
 import {
   getMarketWatchlistRowKind,
   getStockListingLines,
@@ -59,6 +63,17 @@ function tokenBadges(
       actionKey: 'token-tags',
       accessibilityLabel: item.stock.title || item.stock.subtitle,
     });
+  }
+  if (
+    getMarketWatchlistRowKind(item) === 'stock' &&
+    isMarketStockAlwaysOpen({ variants: item.stockVariants })
+  ) {
+    badges.push(
+      buildMarketStockAlwaysOpenBadge({
+        key: toMarketRowKey(`${marketTokenKey(item)}:always-open`),
+        tintColor: presentation.successIconColor ?? presentation.theme.positive,
+      }),
+    );
   }
   if (item.communityRecognized) {
     badges.push({
@@ -246,6 +261,16 @@ export function buildStockMarketRow({
     // Compact rows show no volume: it is the shares' own trading, not the
     // tokenized variants traded in the app.
     title: lines.title,
+    // The 24/7 mark follows the name; a long name truncates before it.
+    badges: isMarketStockAlwaysOpen(item)
+      ? [
+          buildMarketStockAlwaysOpenBadge({
+            key: toMarketRowKey(`${item.stockId}:always-open`),
+            tintColor:
+              presentation.successIconColor ?? presentation.theme.positive,
+          }),
+        ]
+      : undefined,
     subtitle: lines.subtitle,
     price: price.text,
     priceSegments: price.textSegments,

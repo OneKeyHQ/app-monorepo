@@ -12,7 +12,7 @@ import type {
 } from '@onekeyhq/shared/types/prime/identityExitTypes';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
-import { useKeylessSunsetConfig } from '../KeylessWallet/useKeylessWallet';
+import { useKeylessSunsetConfig } from '../KeylessWallet/useKeylessSunset';
 
 import {
   getOneKeyIdLogoutDialogContent,

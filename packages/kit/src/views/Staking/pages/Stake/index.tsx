@@ -366,9 +366,12 @@ function BasicStakePage() {
     effectiveStakeTokenInfo?.token.address,
   ].join(':');
 
+  const formReadsAllowance =
+    earnProtocol.getLegacyApprovalGuardPolicy() === 'etherfi';
   const { result: allowanceResult } = usePromiseResult(
     async () => {
       if (
+        formReadsAllowance ||
         !effectiveApproveType ||
         !approveSpenderAddress ||
         !effectiveStakeTokenInfo?.token?.address ||
@@ -394,6 +397,7 @@ function BasicStakePage() {
     },
     [
       allowanceScopeKey,
+      formReadsAllowance,
       accountId,
       networkId,
       providerName,
@@ -408,7 +412,7 @@ function BasicStakePage() {
   );
 
   const selectedTokenAllowance =
-    allowanceResult?.scopeKey === allowanceScopeKey
+    !formReadsAllowance && allowanceResult?.scopeKey === allowanceScopeKey
       ? allowanceResult?.allowanceParsed
       : undefined;
 

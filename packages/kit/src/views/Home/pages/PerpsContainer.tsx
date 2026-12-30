@@ -15,8 +15,9 @@ import {
   Stack,
   XStack,
   YStack,
+  getIsInPageTwoColumn,
+  isNativeTablet,
   rootNavigationRef,
-  useIsSplitMainActive,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
@@ -41,6 +42,7 @@ import {
 import { useMarketPerpsTokenList } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { isSpotHoldingVisible } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/utils';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
+import { openPerpPairBesideList } from '@onekeyhq/kit/src/views/Perp/PerpTabLayout/perpTabLayoutState';
 import {
   perpsCustomSettingsAtom,
   perpsPendingInfoPanelTabAtom,
@@ -72,6 +74,7 @@ import {
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
   type INumberFormatProps,
@@ -182,6 +185,11 @@ function useEnsureHomePerpsAccount() {
     activeAccount: { account, indexedAccount, wallet },
   } = useActiveAccount({ num: 0 });
 
+  const externalAddress =
+    account?.id && accountUtils.isExternalAccount({ accountId: account.id })
+      ? account.address?.toLowerCase()
+      : undefined;
+
   return useCallback(
     async (isCurrent?: () => boolean) => {
       if (!account?.id && !indexedAccount?.id) {
@@ -192,14 +200,22 @@ function useEnsureHomePerpsAccount() {
           networkId: PERPS_NETWORK_ID,
         });
       if (isCurrent && !isCurrent()) return undefined;
-      return backgroundApiProxy.serviceHyperliquid.changeActivePerpsAccount({
-        indexedAccountId: indexedAccount?.id ?? null,
-        accountId: account?.id ?? null,
-        walletId: wallet?.id ?? null,
-        deriveType: deriveType ?? 'default',
-      });
+      const bound =
+        await backgroundApiProxy.serviceHyperliquid.changeActivePerpsAccount({
+          indexedAccountId: indexedAccount?.id ?? null,
+          accountId: account?.id ?? null,
+          walletId: wallet?.id ?? null,
+          deriveType: deriveType ?? 'default',
+        });
+      if (
+        externalAddress &&
+        bound?.accountAddress?.toLowerCase() !== externalAddress
+      ) {
+        return undefined;
+      }
+      return bound;
     },
-    [account?.id, indexedAccount?.id, wallet?.id],
+    [account?.id, indexedAccount?.id, wallet?.id, externalAddress],
   );
 }
 
@@ -208,11 +224,6 @@ let homePerpsNavigationInFlight = false;
 
 function useOpenPerpAsset() {
   const navigation = useAppNavigation();
-  const splitMain = useIsSplitMainActive();
-  const splitMainRef = useRef(splitMain);
-  useLayoutEffect(() => {
-    splitMainRef.current = splitMain;
-  }, [splitMain]);
   const { isFocused, addListener } = useNavigation();
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
   const generation = useRef(0);
@@ -291,12 +302,17 @@ function useOpenPerpAsset() {
             if (!isCurrent()) return;
           }
           setPerpPageEnterSource(EPerpPageEnterSource.Home);
-          navigation.switchTab(ETabRoutes.Perp);
+          // On a phone the simple mode's pair is a modal of its own, which
+          // opens over this tab: closing it returns here.
+          const staysOnTab =
+            coin && simple && mode === 'perp' && !isNativeTablet();
+          if (!staysOnTab) navigation.switchTab(ETabRoutes.Perp);
           navigationCommitted = true;
           if (coin && simple && mode === 'spot') {
             await perpsCustomSettingsAtom.set((previous) => ({
               ...previous,
               mobileTradingMode: 'pro',
+              mobileTradingModeSource: 'spotEntry',
             }));
             defaultLogger.perp.common.perpTradingModeSwitch({
               fromMode: 'simple',
@@ -322,26 +338,25 @@ function useOpenPerpAsset() {
             }, 0);
           }
           if (simple && mode === 'perp') {
-            const details = {
-              screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-              params: {
-                coin,
-                ...(infoPanelTab === 'Positions'
-                  ? { initialPortfolioTab: 'positions' as const }
-                  : {}),
-              },
-            } as const;
-            if (splitMainRef.current) {
-              rootNavigationRef.current?.navigate(ERootRoutes.Main, {
-                screen: ETabRoutes.Perp,
-                params: { ...details, initial: false },
-              });
+            const params = {
+              coin,
+              ...(infoPanelTab === 'Positions'
+                ? { initialPortfolioTab: 'positions' as const }
+                : {}),
+            };
+            if (getIsInPageTwoColumn()) {
+              openPerpPairBesideList(params);
             } else {
-              navigation.pushModal(EModalRoutes.PerpModal, details);
+              navigation.pushModal(EModalRoutes.PerpModal, {
+                screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+                params,
+              });
             }
             return;
           }
-          if (platformEnv.isNative && openMarket) {
+          // A tablet in landscape: the Perps tab already shows the chart beside the
+          // form, so no chart page is pushed over it.
+          if (platformEnv.isNative && openMarket && !getIsInPageTwoColumn()) {
             // Only complete the delayed stack push while still on the Perps tab.
             setTimeout(() => {
               if (
@@ -1042,12 +1057,27 @@ function PerpsDepositButton({
   const { showDepositWithdrawModal } = useShowDepositWithdrawModal('home');
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
 
+  const { isFocused } = useNavigation();
+  const current = useRef<typeof ensureHomePerpsAccount | null>(null);
+  useLayoutEffect(() => {
+    current.current = ensureHomePerpsAccount;
+    return () => {
+      current.current = null;
+    };
+  }, [ensureHomePerpsAccount]);
+
   const handleDeposit = useCallback(async () => {
     if (!canDeposit || isDepositDisabled) {
       return;
     }
-    const activePerpsAccount = await ensureHomePerpsAccount();
-    if (!activePerpsAccount?.accountId || !activePerpsAccount.accountAddress) {
+    const isCurrent = () =>
+      isFocused() && current.current === ensureHomePerpsAccount;
+    const activePerpsAccount = await ensureHomePerpsAccount(isCurrent);
+    if (
+      !isCurrent() ||
+      !activePerpsAccount?.accountId ||
+      !activePerpsAccount.accountAddress
+    ) {
       return;
     }
     await showDepositWithdrawModal('deposit');
@@ -1055,6 +1085,7 @@ function PerpsDepositButton({
     canDeposit,
     ensureHomePerpsAccount,
     isDepositDisabled,
+    isFocused,
     showDepositWithdrawModal,
   ]);
 

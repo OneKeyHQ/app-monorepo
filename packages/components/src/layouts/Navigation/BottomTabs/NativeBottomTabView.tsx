@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/naming-convention */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import BottomTabs from '@onekeyfe/react-native-bottom-tabs';
@@ -12,13 +12,22 @@ import {
   type TabNavigationState,
 } from '@react-navigation/native';
 import { StyleSheet, View } from 'react-native';
+import {
+  SafeAreaFrameContext,
+  SafeAreaInsetsContext,
+  useSafeAreaFrame,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { TabSceneWindowContext } from '../../../hooks/useTabSceneWindow';
 import { Spinner, Stack } from '../../../primitives';
 import { BottomTabBarVerticalContext } from '../../Page/BottomTabBarVisibilityContext';
 
 import { TabSceneContext } from './TabSceneContext';
+import { useTabSceneWindows } from './useTabSceneWindows';
 
 import type {
   NativeBottomTabDescriptorMap,
@@ -125,6 +134,31 @@ function SceneWithActivationPlaceholder({
   );
 }
 
+// iPad only. A tab that still waits for its turn (see useTabSceneWindows) keeps
+// what it rendered last, with the safe area of that window: the same elements
+// again, which React skips.
+function HeldScene({
+  isHeld,
+  children,
+}: {
+  isHeld: boolean;
+  children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  const frame = useSafeAreaFrame();
+  const latest = { children, insets, frame };
+  const sceneRef = useRef(latest);
+  if (!isHeld) sceneRef.current = latest;
+  const scene = sceneRef.current;
+  return (
+    <SafeAreaFrameContext.Provider value={scene.frame}>
+      <SafeAreaInsetsContext.Provider value={scene.insets}>
+        {scene.children}
+      </SafeAreaInsetsContext.Provider>
+    </SafeAreaFrameContext.Provider>
+  );
+}
+
 export function NativeBottomTabView({
   state,
   navigation,
@@ -143,9 +177,17 @@ export function NativeBottomTabView({
     },
     [onTabBarPlacementChange],
   );
-  const [activatedRouteKeys, setActivatedRouteKeys] = useState<string[]>(() => {
-    const focusedRouteKey = state.routes[state.index]?.key;
-    return focusedRouteKey ? [focusedRouteKey] : [];
+  const focusedKey = state.routes[state.index]?.key;
+  const [activatedRouteKeys, setActivatedRouteKeys] = useState<string[]>(() =>
+    focusedKey ? [focusedKey] : [],
+  );
+  const routeKeys = useMemo(
+    () => state.routes.map((route) => route.key),
+    [state.routes],
+  );
+  const { getSceneWindow, getSceneSize, isSceneLate } = useTabSceneWindows({
+    routeKeys,
+    focusedKey,
   });
   const handleSceneActivated = useCallback((focusedRouteKey: string) => {
     setActivatedRouteKeys((current) =>
@@ -155,27 +197,38 @@ export function NativeBottomTabView({
     );
   }, []);
   const renderScene = useCallback(
-    ({ route }: { route: Route<string> }) => (
-      <SceneWithActivationPlaceholder
-        routeKey={route.key}
-        routeName={route.name}
-        focused={state.routes[state.index]?.key === route.key}
-        preloaded={Boolean(state.preloadedRouteKeys?.includes(route.key))}
-        activated={activatedRouteKeys.includes(route.key)}
-        onActivated={handleSceneActivated}
-      >
-        <NavigationMetaContext.Provider value={NATIVE_TABS_NAVIGATION_META}>
-          {descriptors[route.key]?.render()}
-        </NavigationMetaContext.Provider>
-      </SceneWithActivationPlaceholder>
-    ),
+    ({ route }: { route: Route<string> }) => {
+      const sceneWindow = getSceneWindow(route.key);
+      const scene = (
+        <SceneWithActivationPlaceholder
+          routeKey={route.key}
+          routeName={route.name}
+          focused={focusedKey === route.key}
+          preloaded={Boolean(state.preloadedRouteKeys?.includes(route.key))}
+          activated={activatedRouteKeys.includes(route.key)}
+          onActivated={handleSceneActivated}
+        >
+          <NavigationMetaContext.Provider value={NATIVE_TABS_NAVIGATION_META}>
+            <TabSceneWindowContext.Provider value={sceneWindow}>
+              {descriptors[route.key]?.render()}
+            </TabSceneWindowContext.Provider>
+          </NavigationMetaContext.Provider>
+        </SceneWithActivationPlaceholder>
+      );
+      return platformEnv.isNativeIOSPad ? (
+        <HeldScene isHeld={isSceneLate(route.key)}>{scene}</HeldScene>
+      ) : (
+        scene
+      );
+    },
     [
       activatedRouteKeys,
       descriptors,
+      focusedKey,
+      getSceneWindow,
       handleSceneActivated,
-      state.index,
+      isSceneLate,
       state.preloadedRouteKeys,
-      state.routes,
     ],
   );
   const renderLazyPlaceholder = useCallback(() => <SceneLoadingView />, []);
@@ -271,8 +324,14 @@ export function NativeBottomTabView({
       // Hidden-tab scenes follow the native holder through bar changes and
       // rotation without waiting for JS to receive its new dimensions.
       tabBarHidden ? styles.hiddenTabBarScene : undefined,
+      // On iPad the tab in front takes the size of a resized window together
+      // with its new layout, not once the native side reports it, and the tabs
+      // behind it wait for their turn.
+      tabBarHidden && route.key === focusedKey
+        ? undefined
+        : getSceneSize(route.key),
     ],
-    [descriptors, tabBarHidden],
+    [descriptors, focusedKey, getSceneSize, tabBarHidden],
   );
   const onTabDoublePress = useCallback(
     (index: number, didScrollToTop?: boolean) => {

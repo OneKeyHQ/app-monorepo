@@ -42,7 +42,10 @@ import { useTransferView } from '@onekeyhq/kit/src/views/KeylessMigration/transf
 import { requestMigrationSubsidyChoice } from '@onekeyhq/kit/src/views/KeylessMigration/useMigrationSubsidy';
 import { usePreviewSelection } from '@onekeyhq/kit/src/views/KeylessMigration/usePreviewSelection';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
-import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
+import {
+  getRetiredPresetNetwork,
+  presetNetworksMap,
+} from '@onekeyhq/shared/src/config/presetNetworks';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
@@ -520,7 +523,7 @@ const MOCK_CHAIN_UNSUPPORTED = withGalleryDetails({
   groupKey: 'cosmos--juno-1::acc0',
   networkId: 'cosmos--juno-1',
   networkName: 'Juno',
-  networkLogoURI: presetNetworksMap.juno?.logoURI,
+  networkLogoURI: getRetiredPresetNetwork('cosmos--juno-1')?.logoURI,
   sourceAccountId: 'acc0-juno',
   sourceAccountName: 'Account #1',
   sourceAddress: 'juno1demoaddress',
@@ -1283,10 +1286,7 @@ export function KeylessMigrationGallery() {
         networks,
         assets: withReview
           ? [
-              {
-                ...MOCK_CHAIN_UNSUPPORTED.items[0],
-                networkLogoURI: presetNetworksMap.juno?.logoURI,
-              },
+              MOCK_CHAIN_UNSUPPORTED.items[0],
               {
                 id: 'review-sol',
                 networkId: 'sol--101',

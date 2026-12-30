@@ -26,6 +26,20 @@ export type ILightweightChartReferenceLineStyle =
   | 'large-dashed'
   | 'sparse-dotted';
 
+export type IChartZoneLabel = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+};
+
+export interface ILightweightChartPriceZone {
+  price: number;
+  side: 'above' | 'below';
+  color: string;
+  axisLabelColor?: string;
+}
+
 export interface ILightweightChartReferenceLine {
   price: number;
   color: string;
@@ -35,12 +49,20 @@ export interface ILightweightChartReferenceLine {
   // Drawn on the plot beside the axis label, on the line's own color. Only
   // shown together with `axisLabelVisible`.
   title?: string;
+  // An alternative to the axis title, placed in a clear stretch of the line.
+  inlineLabel?: { text: string; color: string; backgroundColor: string };
   // Axis label colors. Default to the line color with a contrasting text.
   axisLabelColor?: string;
   axisLabelTextColor?: string;
   // Extends the price autoscale so the line stays on screen even when the
   // series never reaches it (e.g. a gap open away from the previous close).
   includeInAutoscale?: boolean;
+  // Shade and label the hovered/scrubbed side up to the series tail.
+  hoverZone?: {
+    side: ILightweightChartPriceZone['side'];
+    label: string;
+    labelColor: string;
+  };
 }
 
 export interface ILightweightChartHistogramOptions {
@@ -60,6 +82,14 @@ export interface ILightweightChartTheme {
   bottomColor: string;
 }
 
+// A stretch of the chart's own time scale, from one point's time to another's.
+// Used by the dotted-area series to fill that stretch with a gradient instead
+// of the dot pattern.
+export interface ILightweightChartAreaRange {
+  from: number;
+  to: number;
+}
+
 export type ILightweightChartData = SingleValueData & { color?: string };
 // A point without a value is a gap in the overlay line; see
 // buildSecondaryLineSeries for how the line is kept from bridging it.
@@ -69,7 +99,20 @@ export type ILightweightChartTime = UTCTimestamp;
 export type ILightweightSecondaryLineChart = [number, number | null][];
 
 export interface ILightweightChartNativeScrubOptions {
-  labels: Record<string, { time: string; price?: string }>;
+  // `session` is an optional row between the time and the price, drawn in
+  // `sessionColor` (the time color when omitted). `sessionWidth` is its
+  // measured width, filled in by the native chart so the card can widen.
+  labels: Record<
+    string,
+    {
+      time: string;
+      session?: string;
+      sessionColor?: string;
+      sessionWidth?: number;
+      price?: string;
+      priceWidth?: number;
+    }
+  >;
   backgroundColor: string;
   borderColor: string;
   textColor: string;
@@ -100,6 +143,9 @@ export interface ILightweightChartConfig {
   crosshairVertLineColor?: string;
   crosshairVertLineStyle?: number;
   patternColor?: string;
+  // `dotted-area` series only; see ILightweightChartProps.gradientAreaRanges.
+  gradientAreaRanges?: ILightweightChartAreaRange[];
+  dottedAreaGradientTopColor?: string;
   pulseLastPointColor?: string;
   priceFormatter?: (price: number) => string;
   priceTickFormatter?: (prices: number[]) => string[];
@@ -119,6 +165,7 @@ export interface ILightweightChartConfig {
   baselineOptions?: BaselineSeriesPartialOptions;
   histogramOptions?: ILightweightChartHistogramOptions;
   referenceLine?: ILightweightChartReferenceLine;
+  priceZone?: ILightweightChartPriceZone;
   showLastValue?: boolean;
   showLastValuePriceLine?: boolean;
   lastValueLabelColor?: string;
@@ -129,6 +176,8 @@ export interface ILightweightChartConfig {
   timeZone?: string;
   locale?: string;
   hideCrosshairPriceLabel?: boolean;
+  // Native only. Size each badge to the actual glyphs instead of reserving digit slots.
+  compactPriceAxis?: boolean;
   pulseLastPoint?: boolean;
   nativeScrubOptions?: ILightweightChartNativeScrubOptions;
   notifyOnHover?: boolean;
@@ -167,6 +216,14 @@ export interface ILightweightChartProps {
   // Reserve the axis before labels are measured so the plot
   // width does not shift during the first chart paint.
   priceScaleMinimumWidth?: number;
+  // Width of the time axis, excluding the price scale.
+  onPlotWidthChange?: (width: number) => void;
+  // Native only: the first frame with a line is drawn, with its time. A
+  // handler set after that is told about the next frame, but not one that
+  // replaces another.
+  onChartDrawn?: (drawnAt: number) => void;
+  // Reserve equal space for every character, including decimal points and ellipses.
+  monospaceAxis?: boolean;
   // Opt in to right-aligned tick labels at the outer edge of the price axis.
   priceScaleLabelAlign?: 'left' | 'right';
   // Crosshair vertical line overrides. Left unset the chart keeps its default
@@ -179,6 +236,14 @@ export interface ILightweightChartProps {
   // line itself is tinted differently (e.g. a dimmed tail). Defaults to
   // `lineColor`.
   patternColor?: string;
+  // `dotted-area` series only. Given (even empty), the area gets a vertical
+  // gradient: these stretches of the chart's time scale go from `topColor` to
+  // `bottomColor` with no dots, and the rest go from
+  // `dottedAreaGradientTopColor` to `bottomColor` under the dots. Omitted, the
+  // area is the dot pattern alone.
+  gradientAreaRanges?: ILightweightChartAreaRange[];
+  // Top of the gradient under the dots; defaults to `bottomColor` (none).
+  dottedAreaGradientTopColor?: string;
   // Color of the `pulseLastPoint` overlay. Defaults to `lineColor`; set it when
   // the line is dimmed but the live marker should stay at full strength.
   pulseLastPointColor?: string;
@@ -202,6 +267,8 @@ export interface ILightweightChartProps {
   baselineOptions?: BaselineSeriesPartialOptions;
   histogramOptions?: ILightweightChartHistogramOptions;
   referenceLine?: ILightweightChartReferenceLine;
+  // Dotted areas. The boundary may lie outside the visible scale.
+  priceZone?: ILightweightChartPriceZone;
   showLastValue?: boolean;
   // Defaults to `showLastValue`. Pass false to keep the last-value axis label
   // while dropping the dashed price line it normally comes with.
@@ -220,6 +287,8 @@ export interface ILightweightChartProps {
   // Native only. Keeps the default axis hover label unless a chart
   // with its own tooltip explicitly opts out.
   hideCrosshairPriceLabel?: boolean;
+  // Native only. Size each badge to the actual glyphs instead of reserving digit slots.
+  compactPriceAxis?: boolean;
   // When true, overlays an animated "breathing" dot on the last data point to
   // signal the chart is live. Toggling it does not recreate the chart; the
   // native renderer draws the same dot inside its canvas.
@@ -235,6 +304,7 @@ export interface ILightweightChartProps {
     time?: number;
     price?: number;
     secondaryPrice?: number;
+    zoneLabels?: IChartZoneLabel[];
     x?: number;
     y?: number;
   }) => void;

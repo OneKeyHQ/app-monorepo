@@ -11,6 +11,7 @@ import {
   ESwitchSize,
   Icon,
   IconButton,
+  Image,
   Popover,
   ScrollView,
   SearchBar,
@@ -384,6 +385,103 @@ export function HistoryTypeFilter() {
 
 // ---- Token
 
+// "All" shows what it covers, as a folder does: the list's first four tokens
+// in a 2×2 tile, an empty circle in each slot without one, so the tile looks
+// the same however many tokens there are. `lg` fills the token page's 40pt
+// icon slot; `sm` matches the menu rows' 20pt logos.
+const ALL_TOKENS_TILE = {
+  lg: { tile: 40, slot: 16, pad: 3, gap: 2, radius: '$3' },
+  sm: { tile: 20, slot: 8, pad: 1.5, gap: 1, radius: '$2' },
+} as const;
+
+export function AllTokensIcon({
+  tokens,
+  size = 'lg',
+}: {
+  tokens: IHistoryFilterToken[];
+  size?: keyof typeof ALL_TOKENS_TILE;
+}) {
+  const m = ALL_TOKENS_TILE[size];
+  return (
+    <XStack
+      w={m.tile}
+      h={m.tile}
+      p={m.pad}
+      gap={m.gap}
+      flexWrap="wrap"
+      alignContent="flex-start"
+      flexShrink={0}
+      borderRadius={m.radius}
+      bg="$bgStrong"
+      aria-hidden
+    >
+      {[0, 1, 2, 3].map((slot) => {
+        const token = tokens[slot];
+        const empty = (
+          <Stack
+            key={`empty-${slot}`}
+            w={m.slot}
+            h={m.slot}
+            borderRadius="$full"
+            bg="$neutral3"
+          />
+        );
+        if (!token) return empty;
+        // Token draws nothing below 16; the menu's 8s are bare images.
+        return size === 'lg' ? (
+          <Token
+            key={token.key}
+            size="xxs"
+            symbol={token.symbol}
+            tokenImageUri={token.icon}
+          />
+        ) : (
+          <Image
+            key={token.key}
+            size={m.slot}
+            borderRadius="$full"
+            src={token.icon}
+            fallback={empty}
+          />
+        );
+      })}
+    </XStack>
+  );
+}
+
+// "All" laid out as a token row: its tile where their logos are, its name
+// where the symbols are.
+function AllTokensRow({
+  tokens,
+  selected,
+  onPress,
+}: {
+  tokens: IHistoryFilterToken[];
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <ListItem
+      {...PICK_ROW}
+      // The row only stops text selection for a plain-text title.
+      userSelect="none"
+      testID="history-filter-token-all"
+      onPress={onPress}
+      {...pressableButtonProps(onPress)}
+      aria-pressed={selected}
+    >
+      <MenuCheck selected={selected} />
+      <AllTokensIcon tokens={tokens} size="sm" />
+      <XStack flex={1} minWidth={0} alignItems="center" pl="$2">
+        <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
+          {intl.formatMessage({ id: ETranslations.global_all })}
+        </SizableText>
+      </XStack>
+    </ListItem>
+  );
+}
+
 function TokenRow({
   token,
   selected,
@@ -393,8 +491,9 @@ function TokenRow({
   selected: boolean;
   onPress: () => void;
 }) {
-  // One line like every other menu row, so names start where "All" does; the
-  // icon sits on the right.
+  // One line like every other menu row, the logo before the name as on the
+  // token page: it takes the labels' line (the search text's), and names
+  // start where "All" does.
   return (
     <ListItem
       {...PICK_ROW}
@@ -406,7 +505,13 @@ function TokenRow({
       aria-pressed={selected}
     >
       <MenuCheck selected={selected} />
-      <XStack flex={1} minWidth={0} alignItems="center" gap="$2" pr="$3">
+      <Token
+        size="xs"
+        symbol={token.symbol}
+        tokenImageUri={token.icon}
+        networkImageUri={token.networkLogoURI}
+      />
+      <XStack flex={1} minWidth={0} alignItems="center" gap="$2" pl="$2">
         <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
           {token.symbol}
         </SizableText>
@@ -419,12 +524,6 @@ function TokenRow({
           {token.networkName ?? ''}
         </SizableText>
       </XStack>
-      <Token
-        size="xs"
-        symbol={token.symbol}
-        tokenImageUri={token.icon}
-        networkImageUri={token.networkLogoURI}
-      />
     </ListItem>
   );
 }
@@ -470,10 +569,9 @@ function TokenMenu({ closePopover }: { closePopover: () => void }) {
       </XStack>
       <ScrollView maxHeight={360}>
         {q ? null : (
-          <MenuItem
-            label={intl.formatMessage({ id: ETranslations.global_all })}
+          <AllTokensRow
+            tokens={tokens}
             selected={!tokenKey}
-            testID="history-filter-token-all"
             onPress={() => pick(undefined)}
           />
         )}

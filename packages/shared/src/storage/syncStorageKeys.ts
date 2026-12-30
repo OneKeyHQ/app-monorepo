@@ -11,6 +11,7 @@ export enum EAppSyncStorageKeys {
   onekey_dev_settings_recent_items = 'onekey_dev_settings_recent_items',
   onekey_db_perf_monitor = 'onekey_db_perf_monitor',
   onekey_developer_mode_enabled = 'onekey_developer_mode_enabled',
+  onekey_update_launch = 'onekey_update_launch',
   onekey_pending_install_task = 'onekey_pending_install_task',
   // Written by bg from the real wallet count, read by main on cold start to
   // pick the first route without waiting for bg (OK-46368).
@@ -40,6 +41,8 @@ export enum EAppSyncStorageKeys {
   onekey_onramper_pay_zone_height = 'onekey_onramper_pay_zone_height',
   // Desktop Earn home guide (demo): each account's step progress
   onekey_earn_desktop_guide_v1 = 'onekey_earn_desktop_guide_v1',
+  // Desktop Earn home per-account snapshot for protocol split & Hold-to-Earn
+  onekey_earn_desktop_home_snapshot_v1 = 'onekey_earn_desktop_home_snapshot_v1',
 }
 
 // Dev setting keys stored in the separate 'onekey-app-dev-setting' MMKV instance,

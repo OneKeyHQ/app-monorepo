@@ -71,7 +71,9 @@ import {
   APP_RESET_CONTROL_NAME,
   beginAppResetSummary,
   broadcastAppReset,
+  hasInstallAttributionResetSuppression,
   listenForAppReset,
+  markInstallAttributionSuppressedAfterReset,
   readAppResetMarker,
   readWalletConnectResetState,
   runWithAppResetLock,
@@ -376,6 +378,7 @@ class ServiceApp extends ServiceBase {
         await clearNativeJotaiStorageForReset();
       });
       await runCleanup('firstLaunchState', async () => {
+        await this.markInstallAttributionSuppressedForReset();
         if (!(await resetFirstLaunchState())) {
           throw new OneKeyLocalError(
             'Failed to reset native first-launch state',
@@ -1246,6 +1249,12 @@ class ServiceApp extends ServiceBase {
   }
 
   @backgroundMethod()
+  async hasInstallAttributionResetSuppression(): Promise<boolean> {
+    await this.startupResetCheckPromise;
+    return hasInstallAttributionResetSuppression();
+  }
+
+  @backgroundMethod()
   async cancelInterruptedAppReset(operationId: string): Promise<boolean> {
     return runWithAppResetLock(async () => {
       if ((await readAppResetMarker())?.operationId !== operationId) {
@@ -1337,7 +1346,18 @@ class ServiceApp extends ServiceBase {
     };
   }
 
+  private async markInstallAttributionSuppressedForReset(): Promise<void> {
+    try {
+      await markInstallAttributionSuppressedAfterReset();
+    } catch {
+      // Best-effort: never block or fail app reset.
+    }
+  }
+
   private async finishAppReset(log: IResetStageLogger) {
+    if (platformEnv.isNative) {
+      await this.markInstallAttributionSuppressedForReset();
+    }
     await this.runResetStage(log, 'clearResetMarker', () =>
       writeAppResetMarker(),
     );

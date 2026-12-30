@@ -16,6 +16,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -31,30 +32,49 @@ import {
   getAppDecimalSeparator,
   keyStartsNewAmount,
 } from './amountKeypadRules';
+import { useKeypadFitOnceUp } from './useKeypadFitOnceUp';
 
 import type {
   IAmountKeypadActivation,
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
-import type { IAmountKeypadKey } from './amountKeypadRules';
+import type {
+  IAmountKeypadAction,
+  IAmountKeypadKey,
+} from './amountKeypadRules';
 import type { LayoutChangeEvent } from 'react-native';
+
+// A page opening: its slide in, with the footer and the amount card laid out
+const PAGE_SETTLE_MS = 500;
 
 // Fits the keypad to the page's room: full 64pt rows while the amount area
 // (measured through onAmountAreaLayout) keeps minAmountRoom, shorter rows
 // down to 48pt as the page runs out of room, so the amount is never pushed
 // out. The room is the area's own height, not what's in it, so the keys
-// don't move while the amount is typed.
+// don't move while the amount is typed. Once the page has settled the rows
+// stay as they are: a notice that shows up later takes the amount's room, and
+// the page scrolls if it has to.
 export function useAmountKeypadFit({
   minAmountRoom,
+  isKeypadShown = true,
 }: {
+  // Buy's review step has no keypad and isn't measured: the rows are settled
+  // again as the keypad comes back
+  isKeypadShown?: boolean;
   minAmountRoom: number;
 }) {
   const [rowHeight, setRowHeight] = useState<number>(
     AMOUNT_KEYPAD_KEY_HEIGHT.default,
   );
+  const [isMeasured, setIsMeasured] = useState(false);
+  const keptRowHeight = useKeypadFitOnceUp({
+    fit: rowHeight,
+    isUp: isMeasured && isKeypadShown,
+    settleMs: PAGE_SETTLE_MS,
+  });
   // The rows the measured layout was drawn with
-  const drawnRowHeight = useRef(rowHeight);
-  drawnRowHeight.current = rowHeight;
+  const drawnRowHeight = useRef(keptRowHeight);
+  drawnRowHeight.current = keptRowHeight;
   const roomAtFullHeight = useRef<number | undefined>(undefined);
   const refit = useCallback(() => {
     if (roomAtFullHeight.current === undefined) return;
@@ -71,13 +91,20 @@ export function useAmountKeypadFit({
         event.nativeEvent.layout.height -
         AMOUNT_KEYPAD_ROWS.length *
           (AMOUNT_KEYPAD_KEY_HEIGHT.default - drawnRowHeight.current);
+      setIsMeasured(true);
       refit();
     },
     [refit],
   );
   useEffect(refit, [refit]);
-  return { keypadSize: rowHeight as IAmountKeypadSize, onAmountAreaLayout };
+  return {
+    keypadSize: keptRowHeight as IAmountKeypadSize,
+    onAmountAreaLayout,
+  };
 }
+
+// Room the keys keep under their last row, on top of the window's inset
+export const AMOUNT_KEYPAD_BOTTOM_ROOM = platformEnv.isNativeAndroid ? 12 : 0;
 
 export type IAmountKeypadKeysProps = {
   // A key the finger took. Return false only when the value refused it and
@@ -144,7 +171,7 @@ function BasicAmountKeypadKeys({
     <YStack
       testID={testID}
       opacity={disabled ? 0.4 : 1}
-      pb={platformEnv.isNativeAndroid ? '$3' : '$0'}
+      pb={AMOUNT_KEYPAD_BOTTOM_ROOM}
     >
       {AMOUNT_KEYPAD_ROWS.map((row) => (
         // The keys' 4pt inset lines their surfaces up with the content edge
@@ -193,9 +220,11 @@ export type IAmountKeypadProps = {
   // defaultValue) to let the keypad keep the amount itself.
   value?: string;
   defaultValue?: string;
+  editor?: Pick<IAmountEditor, 'applyKey' | 'decimalSelected'>;
   // Every edit made on the keypad, the long-press clear ('') included. A
   // controlled parent takes the value as sent: the keypad has checked it.
-  onChange?: (value: string) => void;
+  // Explicit false rejects the edit before the caret and pending value advance.
+  onChange?: (value: string) => void | boolean;
   // Digits allowed after the decimal point; 0 leaves the decimal key out
   maxDecimals?: number;
   // A key the amount can't take; the keypad has already played a warning
@@ -218,6 +247,7 @@ export type IAmountKeypadProps = {
 function BasicAmountKeypad({
   value: valueProp,
   defaultValue = '',
+  editor,
   onChange,
   maxDecimals,
   onReject,
@@ -252,8 +282,8 @@ function BasicAmountKeypad({
   // next render build on each other
   const latestValue = useRef(current);
   latestValue.current = current;
-  const latest = useRef({ maxDecimals, onChange, onReject });
-  latest.current = { maxDecimals, onChange, onReject };
+  const latest = useRef({ value, maxDecimals, editor, onChange, onReject });
+  latest.current = { value, maxDecimals, editor, onChange, onReject };
   const pendingAnnouncement = useRef(false);
   // Renders again after a key, so the dimmed keys follow what was typed
   // before a parent that shows it late does
@@ -261,22 +291,29 @@ function BasicAmountKeypad({
 
   const commit = useCallback(
     (next: string) => {
+      if (latest.current.onChange?.(next) === false) return false;
       latestValue.current = next;
       if (isControlled) {
         awaitingEcho.current.push(next);
         rerender();
       } else setInnerValue(next);
-      latest.current.onChange?.(next);
       pendingAnnouncement.current = true;
+      return true;
     },
     [isControlled],
   );
 
   const press = useCallback(
-    (key: IAmountKeypadKey) => {
-      const result = applyAmountKey(latestValue.current, key, {
-        maxDecimals: latest.current.maxDecimals,
-      });
+    (key: IAmountKeypadAction) => {
+      const { editor: activeEditor, maxDecimals: precision } = latest.current;
+      // The editor owns pending edits from every input surface. Identify
+      // this overlay by the rendered value, not its last local key.
+      const result = activeEditor
+        ? activeEditor.applyKey(latest.current.value, key, {
+            maxDecimals: precision,
+            accept: commit,
+          })
+        : applyAmountKey(latestValue.current, key, { maxDecimals: precision });
       // The finger was heard even when the amount stays as it is
       if (result.status === 'unchanged') return true;
       if (result.status === 'rejected') {
@@ -284,15 +321,15 @@ function BasicAmountKeypad({
         latest.current.onReject?.();
         return false;
       }
-      commit(result.value);
-      return true;
+      return activeEditor ? true : commit(result.value);
     },
     [commit],
   );
 
   const clear = useCallback(() => {
-    if (latestValue.current) commit('');
-  }, [commit]);
+    // The next edit can arrive before the form echoes the empty amount.
+    press('clear');
+  }, [press]);
 
   useEffect(() => {
     if (!pendingAnnouncement.current || !accessibilityAnnouncement) return;
@@ -317,7 +354,9 @@ function BasicAmountKeypad({
       onKeyPress={press}
       onClear={clear}
       hasDecimal={
-        current.includes('.') && !keyStartsNewAmount(current, maxDecimals)
+        !editor?.decimalSelected &&
+        current.includes('.') &&
+        !keyStartsNewAmount(current, maxDecimals)
       }
       isEmpty={current === ''}
       showDecimal={maxDecimals !== 0}

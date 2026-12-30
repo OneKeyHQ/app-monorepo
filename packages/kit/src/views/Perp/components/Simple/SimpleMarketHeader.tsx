@@ -39,6 +39,12 @@ export function SimpleMarketHeader({
 }) {
   const { displayName, dexLabel } = parseDexCoin(coin);
   const showPrice = priceVisibility?.visible ?? true;
+  // A phone's header starts beside the back button. An iPad's is much wider
+  // than the title, which sits in the middle of it.
+  const isCentered = platformEnv.isNativeIOSPad;
+  // Start the quote at the title's leading edge, clear of the icon. Its
+  // width must not shift the centered token group when the quote appears.
+  const isPriceOutOfFlow = isCentered && Boolean(priceVisibility);
   let transition: '0ms' | 'quick' | undefined;
   let titleOffset: number | undefined;
   let priceOffset: number | undefined;
@@ -55,6 +61,7 @@ export function SimpleMarketHeader({
       alignItems="center"
       gap="$2"
       onPress={onPress}
+      justifyContent={isCentered ? 'center' : undefined}
     >
       <Token
         size="md"
@@ -100,6 +107,13 @@ export function SimpleMarketHeader({
           pointerEvents={priceVisibility ? 'none' : undefined}
           accessibilityElementsHidden={!showPrice}
           importantForAccessibility={showPrice ? 'auto' : 'no-hide-descendants'}
+          {...(isPriceOutOfFlow
+            ? {
+                alignSelf: 'flex-start',
+                mr: -width,
+                maxWidth: width / 2,
+              }
+            : undefined)}
         >
           <SizableText
             key={`${coin}-price`}

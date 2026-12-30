@@ -341,6 +341,139 @@ describe('Home native history financial display parity', () => {
       '****',
     ]);
   });
+  it.each([false, true])(
+    'translates cached generic contract titles in the current locale (table: %s)',
+    (tableLayout) => {
+      const tx = history([], []);
+      tx.isLocalCreated = false;
+      const label = '合约交互';
+      tx.decodedTx.payload = {
+        type: '' as EOnChainHistoryTxType,
+        value: '0',
+        label,
+      };
+      tx.decodedTx.actions = [
+        {
+          type: EDecodedTxActionType.UNKNOWN,
+          unknownAction: { from: 'a', to: 'b', label },
+        },
+      ];
+      const english = createIntl({ locale: 'en-US', messages: enCatalog });
+      const result = buildHistoryActivityRow({
+        history: tx,
+        tableLayout,
+        isUTXO: false,
+        hideValue: false,
+        currency: '$',
+        intl: english,
+      });
+      expect(result.row.title).toBe('Contract interaction');
+      tx.isLocalCreated = true;
+      expect(row(tx, tableLayout).title).toBe(label);
+    },
+  );
+
+  it.each([
+    [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+    [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    ['', '接收', ETranslations.global_receive],
+    ['Transfer', '接收', ETranslations.global_receive],
+    ['BatchTransfer', 'Batch transfer', 'Batch transfer'],
+  ])(
+    'localizes indexed transfers and preserves business labels (%s)',
+    (type, label, expected) => {
+      const receive = expected === ETranslations.global_receive;
+      const tx = receive
+        ? history([], [transfer('1')])
+        : history([transfer('1')], []);
+      tx.isLocalCreated = false;
+      tx.decodedTx.payload = {
+        type: type as EOnChainHistoryTxType,
+        label,
+        value: '1',
+      };
+      tx.decodedTx.actions[0].assetTransfer!.label = label;
+      expect(row(tx).title).toBe(expected);
+    },
+  );
+
+  it.each([
+    ['', '合约交互', ETranslations.transaction__contract_interaction],
+    ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
+    [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+    ['Deposit', 'Deposit', 'Deposit'],
+  ])(
+    'resolves cached mixed-direction titles without changing the amounts (%s)',
+    (type, label, expected) => {
+      const tx = history([transfer('1')], [transfer('2')]);
+      tx.isLocalCreated = false;
+      tx.decodedTx.payload = {
+        type: type as EOnChainHistoryTxType,
+        label,
+        value: '0',
+      };
+      tx.decodedTx.actions[0].assetTransfer!.label = label;
+      const result = row(tx, true, false);
+      expect(result.title).toBe(expected);
+      expect(result.amounts).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+    [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
+    ['Deposit', 'Deposit', 'Deposit'],
+  ])(
+    'localizes indexed calls without transfers (%s)',
+    (type, label, expected) => {
+      const tx = history([], []);
+      tx.isLocalCreated = false;
+      tx.decodedTx.payload = {
+        type: type as EOnChainHistoryTxType,
+        label,
+        value: '0',
+      };
+      const functionCall = {
+        from: 'a',
+        to: 'b',
+        functionName: label,
+        args: [],
+      };
+      tx.decodedTx.actions = [
+        { type: EDecodedTxActionType.FUNCTION_CALL, functionCall },
+      ];
+      expect(row(tx, false).title).toBe(expected);
+      functionCall.functionName = 'claimRewards';
+      expect(row(tx, false).title).toBe('claimRewards');
+    },
+  );
+
+  it('uses the current approval title for a cached authorization', () => {
+    const tx = history([], []);
+    tx.isLocalCreated = false;
+    const label = '授权';
+    tx.decodedTx.payload = {
+      type: EOnChainHistoryTxType.Approve,
+      value: '0',
+      label,
+    };
+    tx.decodedTx.actions = [
+      {
+        type: EDecodedTxActionType.TOKEN_APPROVE,
+        tokenApprove: {
+          amount: '1',
+          symbol: 'ABC',
+          name: 'ABC',
+          spender: 'b',
+          label,
+        },
+      },
+    ] as typeof tx.decodedTx.actions;
+    expect(row(tx).title).toBe(ETranslations.global_approve);
+  });
+
   it('retains the document fallback for unknown transaction actions', () => {
     const tx = history([], []);
     tx.decodedTx.actions = [

@@ -2,18 +2,27 @@ import { createElement } from 'react';
 
 import type {
   IModalFlowNavigatorConfig,
+  IStackNavigationOptions,
   ITabSubNavigatorConfig,
 } from '@onekeyhq/components';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
 import {
+  createListScreen,
+  getListScreenOptions,
+} from '../../../components/InPageTwoColumn/listScreen';
+import {
   LazyLoadPage,
   LazyLoadRootTabPage,
 } from '../../../components/LazyLoadPage';
 import { RootTabLoadingFallback } from '../../../routes/Tab/RootTabLoadingFallback';
+import { usePerpsSavedTradingUiMode } from '../hooks/usePerpsTradingUiMode';
 import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
+import { PerpProColumns } from '../PerpTabLayout/PerpProColumns';
+import { getPerpPairScreenOptions } from '../PerpTabLayout/perpTabLayoutState';
 import {
   getLoadedPerpsDepositSelectTokenModal,
   loadPerpsDepositSelectTokenModal,
@@ -27,6 +36,7 @@ import {
 import {
   MobilePerpSimpleMarketPage,
   MobilePerpSimpleOrderPage,
+  PerpSimpleLayout,
 } from './simplePerpPages';
 
 const PerpTradersHistoryList = LazyLoadPage(
@@ -37,10 +47,25 @@ const PerpTradeHistoryDetails = LazyLoadPage(
   () => import('../components/OrderInfoPanel/PerpTradeHistoryDetails'),
 );
 
-const PagePerp = LazyLoadRootTabPage(
-  () => import('../pages/Perp'),
+export const PagePerp = LazyLoadRootTabPage(
+  () => {
+    // Warm the saved native layout in parallel with the tab, before its body mounts.
+    void isPerpsSimpleModeEnabled()
+      .then((simple) => (simple ? PerpSimpleLayout.preload() : undefined))
+      .catch(() => undefined);
+    return import('../pages/Perp');
+  },
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Perp }),
 );
+
+// The tab's layout draws the home of the simple mode only.
+function TabletPerpScreen() {
+  return usePerpsSavedTradingUiMode() === 'simple'
+    ? null
+    : createElement(PerpProColumns, null, createElement(PagePerp));
+}
+// As in the modal stack below.
+const orderScreenOptions: IStackNavigationOptions = { gestureEnabled: false };
 
 const MobileTokenSelectorLazyPage = LazyLoadPage(
   loadPerpsMobileTokenSelectorPage,
@@ -98,15 +123,18 @@ export const perpRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     rewrite: '/',
     name: ETabRoutes.Perp,
-    component: PagePerp,
+    component: createListScreen(PagePerp, TabletPerpScreen),
+    options: getListScreenOptions,
   },
   {
     name: EModalPerpRoutes.MobilePerpSimpleMarket,
     component: MobilePerpSimpleMarketPage,
+    options: getPerpPairScreenOptions,
   },
   {
     name: EModalPerpRoutes.MobilePerpSimpleOrder,
     component: MobilePerpSimpleOrderPage,
+    options: orderScreenOptions,
   },
   {
     name: EModalPerpRoutes.MobilePerpMarket,

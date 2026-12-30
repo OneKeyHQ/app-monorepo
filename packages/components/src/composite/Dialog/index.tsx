@@ -1243,6 +1243,7 @@ export type IDialogLoadingProps = {
   title?: string;
   description?: string;
   showExitButton?: boolean;
+  disableSystemClose?: boolean;
   overlayPage?: IDialogShowProps['overlayPage'];
 };
 function dialogLoading(props: IDialogLoadingProps) {

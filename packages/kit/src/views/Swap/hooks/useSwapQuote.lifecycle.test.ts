@@ -32,6 +32,7 @@ import {
   getSwapQuoteInputScope,
   hasSwapQuoteAllowanceMismatch,
 } from '../../../states/jotai/contexts/swap/quoteProgress';
+import { buildSwapMaxAmountSnapshot } from '../utils/swapAmountUtils';
 
 import { useSwapQuote } from './useSwapQuote';
 
@@ -321,7 +322,11 @@ const routeMock = (
 ).__swapQuoteGetCurrentRouteMock;
 const focusMock = jest.mocked(useRouteIsFocused);
 const lockFixture = globalThis as unknown as { __swapQuoteLocked: boolean };
-type IQuoteAmount = { value: string; isInput: boolean };
+type IQuoteAmount = {
+  value: string;
+  isInput: boolean;
+  maxAmountSnapshot?: ReturnType<typeof buildSwapMaxAmountSnapshot>;
+};
 type IQuoteAmountUpdate =
   | IQuoteAmount
   | ((amount: IQuoteAmount) => IQuoteAmount);
@@ -353,6 +358,7 @@ const tokenFixture = globalThis as unknown as {
   __swapQuoteMultiplierStatus?: 'checking' | 'ready';
 };
 type ISwapQuoteAddressInfoFixture = {
+  isAddressInfoReady?: boolean;
   address?: string;
   networkId?: string;
   accountInfo?: { account?: { id: string } };
@@ -423,6 +429,7 @@ describe.each([false, true])(
       jest.mocked(useDebounce).mockImplementation((value) => value);
       Object.assign(platformEnv, { isNative });
       Object.assign(addressInfo, {
+        isAddressInfoReady: true,
         address: undefined,
         networkId: undefined,
         accountInfo: undefined,
@@ -745,6 +752,42 @@ describe.each([false, true])(
         },
       );
     }
+
+    it('waits for the restored Limit Max account before checking the snapshot', () => {
+      typeFixture.__swapQuoteType = ESwapTabSwitchType.LIMIT;
+      tokenFixture.__swapQuoteFromToken = approvedTrade.fromToken;
+      tokenFixture.__swapQuoteToToken = approvedTrade.toToken;
+      const maxAmountSnapshot = buildSwapMaxAmountSnapshot({
+        token: approvedTrade.fromToken,
+        rawAmount: '2',
+        accountId: 'limit-account',
+        accountAddress: 'limit-address',
+      });
+      amountFixture.__swapQuoteFromAmount = {
+        value: '2',
+        isInput: true,
+        maxAmountSnapshot,
+      };
+      addressInfo.isAddressInfoReady = false;
+      const { result, rerender } = renderHook(() => {
+        useSwapQuote();
+        return useSwapActions().current;
+      });
+      const requestQuote = jest.mocked(result.current.quoteAction);
+      expect(requestQuote).not.toHaveBeenCalled();
+
+      Object.assign(addressInfo, {
+        isAddressInfoReady: true,
+        address: 'limit-address',
+        networkId: approvedTrade.fromToken.networkId,
+        accountInfo: { account: { id: 'limit-account' } },
+      });
+      rerender(undefined);
+      expect(requestQuote.mock.calls[0]?.slice(1, 3)).toEqual([
+        'limit-address',
+        'limit-account',
+      ]);
+    });
 
     it('waits for the imported BTC source before the first quote request', () => {
       tokenFixture.__swapQuoteFromToken = {

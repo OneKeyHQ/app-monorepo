@@ -30,6 +30,7 @@ import {
 import type { IColorTokens, IKeyOfIcons } from '@onekeyhq/components';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { useUSMarketTradingHours } from '@onekeyhq/kit/src/hooks/useUSMarketTradingHours';
+import { STOCK_TRADING_SESSION_COLORS } from '@onekeyhq/kit/src/utils/stockTradingSessionPresentation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -97,8 +98,9 @@ function formatCountdownDuration(
   return [major, minor].filter(Boolean).join(' ');
 }
 
-// `accent` / `accentBg` mirror the market-status chip of the same state
-// (PerpsBadges STOCK_MARKET_STATUS_CHIPS) so the panel and the chip that
+// `accent` is the session's shared text color (STOCK_TRADING_SESSION_COLORS)
+// and `accentBg` mirrors the market-status chip of the same state
+// (PerpsBadges STOCK_MARKET_STATUS_CHIPS), so the panel and the chip that
 // opens it share one color per session; `solid` is the same hue's step 9,
 // for the timeline segment and the "Now" tag.
 const SESSION_META: Record<
@@ -116,7 +118,7 @@ const SESSION_META: Record<
   [EUSMarketSessionKey.PreMarket]: {
     icon: 'SunriseOutline',
     titleId: ETranslations.trading_hours_pre_market,
-    accent: '$orange11',
+    accent: STOCK_TRADING_SESSION_COLORS.preMarket,
     accentBg: '$orange3',
     solid: '$orange9',
     onSolid: '$textInverse',
@@ -124,7 +126,7 @@ const SESSION_META: Record<
   [EUSMarketSessionKey.Regular]: {
     icon: 'SunOutline',
     titleId: ETranslations.trading_hours_regular_market,
-    accent: '$iconSuccess',
+    accent: STOCK_TRADING_SESSION_COLORS.regular,
     accentBg: '$bgSuccess',
     solid: '$bgSuccessStrong',
     onSolid: '$textInverse',
@@ -132,9 +134,7 @@ const SESSION_META: Record<
   [EUSMarketSessionKey.PostMarket]: {
     icon: 'SunDownOutline',
     titleId: ETranslations.trading_hours_post_market,
-    // `$iconInfo` drops to a dimmer step in dark mode; the chip uses
-    // `$textInfo`, so the panel does too.
-    accent: '$textInfo',
+    accent: STOCK_TRADING_SESSION_COLORS.postMarket,
     accentBg: '$bgInfo',
     solid: '$bgInfoStrong',
     onSolid: '$textInverse',
@@ -142,7 +142,7 @@ const SESSION_META: Record<
   [EUSMarketSessionKey.Overnight]: {
     icon: 'MoonOutline',
     titleId: ETranslations.trading_hours_overnight,
-    accent: '$purple11',
+    accent: STOCK_TRADING_SESSION_COLORS.overnight,
     accentBg: '$purple3',
     solid: '$purple9',
     // `$purple9` is the same in both themes, so the inverse text that
@@ -152,7 +152,7 @@ const SESSION_META: Record<
   closed: {
     icon: 'ClockSnoozeOutline',
     titleId: ETranslations.trading_hours_market_closed,
-    accent: '$textSubdued',
+    accent: STOCK_TRADING_SESSION_COLORS.closed,
     accentBg: '$bgSubdued',
     solid: '$bgStrong',
     onSolid: '$text',

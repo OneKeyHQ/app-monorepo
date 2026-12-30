@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
-import { Dimensions, ScrollView } from 'react-native';
+import { Dimensions } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
 
 import {
@@ -35,6 +35,7 @@ import {
   useWatchlistContextMenus,
   withContextMenu,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
+import { SelectedMarketRowContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useSelectedMarketRow';
 import {
   useMarketWatchListV2Atom,
   useRefreshWatchListV2OnEvents,
@@ -43,7 +44,6 @@ import {
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -62,12 +62,14 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
+import { marketSelectedRowKeyStore } from '../../../MarketTabLayout/marketTabLayoutState';
 import { MarketTestIDs } from '../../../testIDs';
 import { useMarketPerpsTokenList } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { MarketRecommendList } from '../MarketRecommendList';
 import { useMarketStockList } from '../MarketStockList/hooks/useMarketStockList';
 import { useToMarketStockDetailPage } from '../MarketStockList/hooks/useToMarketStockDetailPage';
 import { InlineActionBar } from '../MarketTokenList/components/InlineActionBar';
+import { useMobileMarketTokenListLiveQuotes } from '../MarketTokenList/hooks/useMarketHomeTokenListWebSocket';
 import { useMarketTokenList } from '../MarketTokenList/hooks/useMarketTokenList';
 import {
   type IMarketWatchlistDataCache,
@@ -109,7 +111,6 @@ function prewarmTokenDetail(item: IMarketToken) {
   void preloadMarketDetailV2Page({
     includeBodyModules: !platformEnv.isNative || platformEnv.isNativeIOSPad,
     includeHeavyModules: true,
-    isStockRoute: Boolean(resolveMarketStockId(item)),
     layout: 'mobile',
   });
   prewarmMarketTokenImages(item);
@@ -242,6 +243,8 @@ export type IMobileMarketNativeTokenListProps = ISharedListProps & {
   selectedCategory?: string;
   stockCategory?: string;
   timeRange?: IMarketTimeRangeValue;
+  isTabActive?: boolean;
+  isRouteFocused?: boolean;
   onStockDataChange?: (categoryId: string, isStockData: boolean) => void;
 };
 
@@ -250,6 +253,8 @@ function MobileMarketNativeTokenListImpl({
   selectedCategory,
   stockCategory,
   timeRange,
+  isTabActive = true,
+  isRouteFocused = false,
   onStockDataChange,
   listContainerProps,
   onColumnModeChange,
@@ -272,10 +277,16 @@ function MobileMarketNativeTokenListImpl({
     type: selectedCategory,
     category: stockCategory,
     timeRange,
+    isTabActive,
   });
+  const { data: liveData, onVisibleRangeChanged } =
+    useMobileMarketTokenListLiveQuotes({
+      tokens: result.data,
+      enabled: Boolean(isRouteFocused && isTabActive),
+    });
   const isStockData = useMemo(
-    () => shouldUseStockMetadataColumnsForTokens(result.data),
-    [result.data],
+    () => shouldUseStockMetadataColumnsForTokens(liveData),
+    [liveData],
   );
   useEffect(() => {
     if (selectedCategory) {
@@ -287,7 +298,7 @@ function MobileMarketNativeTokenListImpl({
   const { getContextMenu } = favoriteMenu;
   const rows = useMemo(
     () =>
-      result.data.map((item) =>
+      liveData.map((item) =>
         withContextMenu(
           buildTokenMarketRow({
             item,
@@ -298,11 +309,11 @@ function MobileMarketNativeTokenListImpl({
           getContextMenu(tokenToFavoriteMenuTarget(item)),
         ),
       ),
-    [getContextMenu, isFavoriteMenuOn, presentation, result.data],
+    [getContextMenu, isFavoriteMenuOn, liveData, presentation],
   );
   const itemsByKey = useMemo(
-    () => new Map(result.data.map((item) => [marketTokenKey(item), item])),
-    [result.data],
+    () => new Map(liveData.map((item) => [marketTokenKey(item), item])),
+    [liveData],
   );
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
   const handleRowAction = useCallback(
@@ -328,6 +339,7 @@ function MobileMarketNativeTokenListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketDetailPage({
           ...item,
           tokenAddress: item.address,
@@ -378,6 +390,7 @@ function MobileMarketNativeTokenListImpl({
         emptyContentHeight={listContainerProps.emptyContentHeight}
         onRowAction={handleRowAction}
         onActionAnchorInvalidated={onTokenListAnchorInvalidated}
+        onVisibleRangeChanged={onVisibleRangeChanged}
         onEndReached={() => {
           if (
             result.canLoadMore &&
@@ -401,6 +414,8 @@ export const MobileMarketNativeTokenList = memo(
 export type IMobileMarketNativeWatchlistProps = ISharedListProps & {
   selectedFilter?: IWatchlistFilterType;
   dataCacheRef?: RefObject<IMarketWatchlistDataCache | undefined>;
+  isTabActive?: boolean;
+  isRouteFocused?: boolean;
   // Reports whether the list renders its empty state, so the owning layout
   // can hide the watchlist sub-header in step with the list body.
   onEmptyStateChange?: (showsEmptyState: boolean) => void;
@@ -409,6 +424,8 @@ export type IMobileMarketNativeWatchlistProps = ISharedListProps & {
 function MobileMarketNativeWatchlistImpl({
   selectedFilter = DEFAULT_WATCHLIST_FILTER,
   dataCacheRef,
+  isTabActive = true,
+  isRouteFocused = false,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -433,8 +450,9 @@ function MobileMarketNativeWatchlistImpl({
   useRefreshWatchListV2OnEvents(actions);
 
   useEffect(() => {
+    if (!watchlistState.isMounted) return;
     void backgroundApiProxy.serviceMarketV2.reconcilePerpsFavorites();
-  }, []);
+  }, [watchlistState.isMounted]);
 
   const watchlist = useMemo(
     () => watchlistState.data || [],
@@ -445,6 +463,7 @@ function MobileMarketNativeWatchlistImpl({
     isWatchlistReady: watchlistState.isMounted,
     pageSize: 999,
     dataCacheRef,
+    isTabActive,
   });
   const { showsEmptyState } = result;
   useEffect(() => {
@@ -454,10 +473,20 @@ function MobileMarketNativeWatchlistImpl({
 
   const filteredGroups = useWatchlistFilteredGroups(result.data);
   const filteredData = filteredGroups[selectedFilter];
+  const { data: liveFilteredData, onVisibleRangeChanged } =
+    useMobileMarketTokenListLiveQuotes({
+      tokens: filteredData,
+      enabled: Boolean(
+        isRouteFocused &&
+        isTabActive &&
+        watchlistState.isMounted &&
+        !showsEmptyState,
+      ),
+    });
   const contextMenus = useWatchlistContextMenus();
   const rows = useMemo(
     () =>
-      filteredData.map((item, index) =>
+      liveFilteredData.map((item, index) =>
         withContextMenu(
           buildTokenMarketRow({
             item,
@@ -469,11 +498,11 @@ function MobileMarketNativeWatchlistImpl({
           index === 0 ? contextMenus?.remove : contextMenus?.moveToTopOrRemove,
         ),
       ),
-    [contextMenus, filteredData, presentation],
+    [contextMenus, liveFilteredData, presentation],
   );
   const itemsByKey = useMemo(
-    () => new Map(filteredData.map((item) => [marketTokenKey(item), item])),
-    [filteredData],
+    () => new Map(liveFilteredData.map((item) => [marketTokenKey(item), item])),
+    [liveFilteredData],
   );
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
 
@@ -606,7 +635,7 @@ function MobileMarketNativeWatchlistImpl({
           event.anchor,
         );
       } else if (event.actionKey === 'watchlist-menu') {
-        showContextMenu(item, filteredData.indexOf(item), event.anchor);
+        showContextMenu(item, liveFilteredData.indexOf(item), event.anchor);
       } else if (event.actionKey === WATCHLIST_MOVE_TO_TOP_ACTION) {
         void moveToTop(item);
       } else if (event.actionKey === WATCHLIST_REMOVE_ACTION) {
@@ -618,6 +647,7 @@ function MobileMarketNativeWatchlistImpl({
         if (item.perpsCoin) {
           navigateToPerps(item.perpsCoin);
         } else {
+          marketSelectedRowKeyStore.set(event.rowKey);
           void toMarketDetailPage({
             ...item,
             tokenAddress: item.address,
@@ -630,8 +660,8 @@ function MobileMarketNativeWatchlistImpl({
     },
     [
       badgeInfo,
-      filteredData,
       itemsByKey,
+      liveFilteredData,
       moveToTop,
       navigateToPerps,
       removeFromWatchlist,
@@ -678,39 +708,27 @@ function MobileMarketNativeWatchlistImpl({
   );
 
   const showSkeleton = Boolean(result.isLoading) && result.data.length === 0;
+  // Pager pages must not use React Native's ScrollView. The pager makes
+  // horizontal ScrollViews in its header wait for its vertical drag gesture,
+  // that link cannot be removed, and Fabric recycles the native view into the
+  // next ScrollView, whose one-finger vertical drags would then never start.
   if (!watchlistState.isMounted) {
-    return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
+    return <NativeScroller style={NATIVE_LIST_STYLE.fill} />;
   }
   if (showsEmptyState) {
-    const recommendations = (
-      <Stack alignItems="center">
-        <MarketRecommendList
-          maxSize={8}
-          recommendedTokens={recommendedTokens}
-        />
-      </Stack>
-    );
-    if (isNativeAndroid) {
-      return (
-        <NativeScroller
-          style={NATIVE_LIST_STYLE.fill}
-          testID="market-favorites-empty-scroll"
-          contentContainerStyle={emptyScrollContentContainerStyle}
-        >
-          {recommendations}
-        </NativeScroller>
-      );
-    }
     return (
-      <ScrollView
+      <NativeScroller
         style={NATIVE_LIST_STYLE.fill}
-        nestedScrollEnabled
-        contentInsetAdjustmentBehavior="never"
         testID="market-favorites-empty-scroll"
         contentContainerStyle={emptyScrollContentContainerStyle}
       >
-        {recommendations}
-      </ScrollView>
+        <Stack alignItems="center">
+          <MarketRecommendList
+            maxSize={8}
+            recommendedTokens={recommendedTokens}
+          />
+        </Stack>
+      </NativeScroller>
     );
   }
 
@@ -732,6 +750,7 @@ function MobileMarketNativeWatchlistImpl({
         testID={MarketTestIDs.watchList}
         onRowAction={handleRowAction}
         onActionAnchorInvalidated={onActionAnchorInvalidated}
+        onVisibleRangeChanged={onVisibleRangeChanged}
       />
       <NativeMarketBadgeInfo info={badgeInfo.info} onClose={badgeInfo.close} />
     </Stack>
@@ -744,10 +763,12 @@ export const MobileMarketNativeWatchlist = memo(
 
 export type IMobileMarketNativeStockListProps = ISharedListProps & {
   selectedCategoryId: string;
+  isTabActive?: boolean;
 };
 
 function MobileMarketNativeStockListImpl({
   selectedCategoryId,
+  isTabActive,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -763,6 +784,7 @@ function MobileMarketNativeStockListImpl({
   });
   const result = useMarketStockList({
     category: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
+    isTabActive,
   });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
   const favoriteMenu = useMarketFavoriteMenu(listRef);
@@ -806,13 +828,13 @@ function MobileMarketNativeStockListImpl({
           includeBodyModules:
             !platformEnv.isNative || platformEnv.isNativeIOSPad,
           includeHeavyModules: true,
-          isStockRoute: true,
           layout: 'mobile',
         });
       } else if (
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketStockDetailPage(item);
       }
     },
@@ -870,11 +892,13 @@ export const MobileMarketNativeStockList = memo(
 export type IMobileMarketNativeTopCoinsListProps = ISharedListProps & {
   dataCacheRef: RefObject<IMarketTopCoinsDataCache | undefined>;
   selectedCategoryId: string;
+  isTabActive?: boolean;
 };
 
 function MobileMarketNativeTopCoinsListImpl({
   dataCacheRef,
   selectedCategoryId,
+  isTabActive,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -885,7 +909,11 @@ function MobileMarketNativeTopCoinsListImpl({
     labelVolumeSubtitle: true,
   });
   const { data, handleItemPress, isLoading, isError, refresh } =
-    useMarketTopCoins({ categoryId: selectedCategoryId, dataCacheRef });
+    useMarketTopCoins({
+      categoryId: selectedCategoryId,
+      dataCacheRef,
+      isTabActive,
+    });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
   const favoriteMenu = useMarketFavoriteMenu(listRef);
   const { getContextMenu } = favoriteMenu;
@@ -920,6 +948,7 @@ function MobileMarketNativeTopCoinsListImpl({
         return;
       }
       if (event.actionKey === 'open-detail' && !shouldSuppressItemPress?.()) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void handleItemPress(item);
       }
     },
@@ -958,11 +987,13 @@ export const MobileMarketNativeTopCoinsList = memo(
 export type IMobileMarketNativePerpsListProps = ISharedListProps & {
   dataCacheRef: RefObject<IMarketPerpsDataCache | undefined>;
   selectedCategoryId: string;
+  isTabActive?: boolean;
 };
 
 function MobileMarketNativePerpsListImpl({
   dataCacheRef,
   selectedCategoryId,
+  isTabActive,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -972,19 +1003,24 @@ function MobileMarketNativePerpsListImpl({
   const { tokens, isLoading, isError, refresh } = useMarketPerpsTokenList({
     dataCacheRef,
     selectedCategoryId,
+    isTabActive,
   });
+  // A contract opens in the Perps tab, never beside this list. Its row key can
+  // be the same as that of a stock that is open here.
   return (
-    <NativePerpsMarketList
-      favorites={favorites}
-      tokens={tokens}
-      isLoading={Boolean(isLoading)}
-      isError={isError}
-      retry={refresh}
-      onOpen={navigateToPerps}
-      listContainerProps={listContainerProps}
-      onColumnModeChange={onColumnModeChange}
-      shouldSuppressItemPress={shouldSuppressItemPress}
-    />
+    <SelectedMarketRowContext.Provider value={undefined}>
+      <NativePerpsMarketList
+        favorites={favorites}
+        tokens={tokens}
+        isLoading={Boolean(isLoading)}
+        isError={isError}
+        retry={refresh}
+        onOpen={navigateToPerps}
+        listContainerProps={listContainerProps}
+        onColumnModeChange={onColumnModeChange}
+        shouldSuppressItemPress={shouldSuppressItemPress}
+      />
+    </SelectedMarketRowContext.Provider>
   );
 }
 

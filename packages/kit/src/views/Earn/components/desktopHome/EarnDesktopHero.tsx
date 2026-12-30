@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -28,16 +29,14 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { DeFiPortfolioStackedBar } from '../../../Home/components/DeFiListBlock/DeFiPortfolioStackedBar';
 import { EarnTestIDs } from '../../testIDs';
 import { EarnAccountTotalEarnedLine } from '../EarnTotalEarned/EarnAccountTotalEarned';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
+import { buildEarnHeroPortfolioSlices } from './earnDesktopHome.utils';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
-import {
-  ProtocolSplit,
-  ProtocolSplitSkeleton,
-  SkeletonLine,
-} from './EarnDesktopProtocolSplit';
+import { SkeletonLine } from './EarnDesktopProtocolSplit';
 import { EarnDesktopRewardPillsSkeleton } from './EarnDesktopRewardPills';
 import { warmEarnPositions } from './earnDesktopWarm';
 import {
@@ -47,6 +46,7 @@ import {
 import { TotalValue } from './EarnTickingTotal';
 
 import type { IEarnDesktopShares } from './earnDesktopHome.utils';
+import type { IPortfolioSlice } from '../../../Home/components/DeFiListBlock/DeFiPortfolioStats';
 import type { IEarnAccountTotalEarned } from '../../hooks/usePortfolioEarnings';
 
 // The wallet home's balance size, with the same line height. A total too long
@@ -78,6 +78,7 @@ const REWARDS_EASE = ['smooth', { duration: REWARDS_EASE_MS }] as [
   'smooth',
   { duration: number },
 ];
+const EMPTY_PORTFOLIO_SLICES: IPortfolioSlice[] = [];
 // Whether an account had rewards to claim when its hero last loaded: while
 // it loads again, their row keeps its place unless they are known to be none
 const hadRewardsByAccount = new Map<string, boolean>();
@@ -154,6 +155,7 @@ function BasicEarnDesktopHero({
   totalEarned,
   isTotalEarnedPaused,
   shares,
+  cachedShares,
   isLoading,
   isRefreshing,
   hasPositions,
@@ -179,6 +181,8 @@ function BasicEarnDesktopHero({
   /** Total earned stands still while the page is off screen */
   isTotalEarnedPaused?: boolean;
   shares: IEarnDesktopShares;
+  /** Last complete protocol split for this desktop account, reused while loading or on partial read failure */
+  cachedShares?: IEarnDesktopShares;
   /** Until every source has answered for this account once */
   isLoading: boolean;
   isRefreshing?: boolean;
@@ -190,7 +194,7 @@ function BasicEarnDesktopHero({
    * figure is missing, and the error with Retry sits under it
    */
   hasReadError?: boolean;
-  /** The banner card's shortest height, when the banner sits beside */
+  /** The banner card's height, when the banner sits beside */
   minHeight?: number;
   onOpenPortfolio: () => void;
   /** The page's refresh, the one pulling down runs on the phone */
@@ -286,24 +290,39 @@ function BasicEarnDesktopHero({
         isHidden={isHidden}
       />
     );
+  const portfolioSlices = useMemo(
+    () => buildEarnHeroPortfolioSlices(shares),
+    [shares],
+  );
+  const cachedPortfolioSlices = useMemo(
+    () =>
+      cachedShares
+        ? buildEarnHeroPortfolioSlices(cachedShares)
+        : EMPTY_PORTFOLIO_SLICES,
+    [cachedShares],
+  );
   let split: ReactNode = null;
-  if (hidesSplit) {
+  if (hidesSplit || isEmptyPortfolio) {
     split = null;
   } else if (isEstimateLoading) {
-    split = <ProtocolSplitSkeleton />;
+    split = cachedPortfolioSlices.length ? (
+      <DeFiPortfolioStackedBar slices={cachedPortfolioSlices} />
+    ) : (
+      <DeFiPortfolioStackedBar slices={EMPTY_PORTFOLIO_SLICES} isLoading />
+    );
   } else if (hasIncompleteValue && earnings24h === undefined) {
-    // A read that failed: the split of a part would pass for the whole
-    split = null;
-  } else if (isEmptyPortfolio) {
-    split = <YStack h={10} borderRadius={5} bg="$neutral4" />;
-  } else if (shares.top.length) {
-    // The home's split answers hover only (D100): My portfolio's opens
-    split = <ProtocolSplit shares={shares} />;
+    // A read that failed: keep the last complete split when available;
+    // otherwise omit rather than passing a partial read for the whole
+    split = cachedPortfolioSlices.length ? (
+      <DeFiPortfolioStackedBar slices={cachedPortfolioSlices} />
+    ) : null;
+  } else if (portfolioSlices.length) {
+    split = <DeFiPortfolioStackedBar slices={portfolioSlices} />;
   }
 
   return (
-    // Never shorter than the banner beside it: without positions the buttons
-    // then sit on the banner's bottom edge instead of above an empty gap
+    // As tall as the banner beside it, so both start and end together: the
+    // label on its top edge, the split's legend on its bottom edge
     <YStack
       flex={1}
       minWidth={0}
@@ -333,7 +352,14 @@ function BasicEarnDesktopHero({
       <YStack gap="$2">
         {/* The eye hides and shows values the way pressing the wallet home
             balance does */}
-        <XStack ai="center" gap="$1">
+        {/* My portfolio's label row (EarnPortfolioDesktopHeader), so the total
+            stays where it is when it is opened */}
+        <XStack
+          ai="center"
+          gap="$1"
+          h={hidesSplit ? undefined : 30}
+          mb={hidesSplit ? undefined : '$-1'}
+        >
           <SizableText
             size="$bodyLgMedium"
             color="$textSubdued"
@@ -341,7 +367,7 @@ function BasicEarnDesktopHero({
           >
             {label}
           </SizableText>
-          <YStack my="$-1">
+          <YStack my={hidesSplit ? '$-1' : undefined}>
             <IconButton
               testID="earn-desktop-hide-value"
               // Without it the button swallows every key, Tab included

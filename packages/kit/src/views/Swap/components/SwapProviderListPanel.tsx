@@ -6,12 +6,10 @@ import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import {
-  Button,
   Empty,
   Icon,
   LottieView,
   ScrollView,
-  Select,
   SizableText,
   Skeleton,
   Stack,
@@ -22,6 +20,7 @@ import {
   useSwapFromTokenAmountAtom,
   useSwapManualSelectQuoteProvidersAtom,
   useSwapProviderSortAtom,
+  useSwapQuoteActionLockAtom,
   useSwapQuoteCurrentEventProviderKeysAtom,
   useSwapQuoteCurrentEventReceivedCountAtom,
   useSwapQuoteCurrentSelectAtom,
@@ -40,6 +39,7 @@ import {
   getSwapQuoteEventProgressTotalCount,
   hasSwapQuoteEventTotalCount,
   hasSwapZeroProviderQuoteEvent,
+  isSameSwapQuoteAmountValue,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import {
   useSettingsAtom,
@@ -47,7 +47,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { ESwapProviderSort } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapTabSwitchType,
   type IFetchQuoteResult,
@@ -61,12 +61,17 @@ import { getSwapRawInputAmount } from '../utils/swapAmountUtils';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  SWAP_PANEL_ALL_ROWS_WEB_STYLE,
 } from '../utils/swapDesktopCardShadow';
-import {
-  getSwapQuoteLimitError,
-  isSwapQuoteAvailable,
-} from '../utils/swapErrorUtils';
+import { getSwapQuoteLimitError } from '../utils/swapErrorUtils';
 
+import { SwapPreQuoteIntro } from './SwapPreQuoteIntro';
+import {
+  SWAP_PROVIDER_LIST_DATA_SET,
+  SwapProviderSortSelect,
+  SwapUnavailableProvidersHeader,
+  useSwapProviderGroups,
+} from './SwapProviderGroups';
 import SwapProviderListItem from './SwapProviderListItem';
 import SwapRefreshButton from './SwapRefreshButton';
 
@@ -77,6 +82,9 @@ interface ISwapProviderListPanelProps {
   // instead of the desktop min/max, and uses the form cards' radius, paddings
   // and label size so the two columns line up.
   compact?: boolean;
+  // Compact, with no border or side padding: the panel's title and cards
+  // line up with the page's columns (a tablet in landscape).
+  borderless?: boolean;
 }
 
 // No halo in compact mode. On iOS a shadow on a view without a background is
@@ -87,6 +95,23 @@ const SWAP_PROVIDER_PANEL_COMPACT_PROPS = {
   maxHeight: undefined,
   borderRadius: '$3',
   backgroundColor: '$bgApp',
+} as const;
+
+// The desktop columns are a grid; the compact panel shows on native only,
+// outside it. The intro takes the form card's row, so the two are as tall as
+// each other; the list runs past the form through all the rows.
+const INTRO_FRAME_WEB_STYLE = {
+  ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  gridRow: '1',
+  // The form card's height without recent trades or history, where the
+  // intro's flow rows are fully spread: a taller form only adds empty room.
+  maxHeight: 456,
+} as const;
+const LIST_FRAME_WEB_STYLE = {
+  ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  ...SWAP_PANEL_ALL_ROWS_WEB_STYLE,
+  // Limit max height to viewport height minus some spacing
+  maxHeight: 'calc(100vh - 200px)',
 } as const;
 
 // Animated wrapper for each provider item
@@ -158,7 +183,8 @@ const AnimatedSkeletonItem = memo(({ index }: { index: number }) => (
       borderWidth={StyleSheet.hairlineWidth}
       borderColor="$borderSubdued"
     >
-      <Skeleton height={102} radius="square" />
+      {/* Match the web quote body and fee row so loading keeps the group in place. */}
+      <Skeleton height={102} $platform-web={{ height: 108 }} radius="square" />
     </Stack>
   </MotiView>
 ));
@@ -185,12 +211,6 @@ const SWAP_PANEL_TITLE_IDS = [
 ] as const;
 
 const swapPanelStyles = StyleSheet.create({
-  title: {
-    fontSize: 32,
-    fontWeight: '900',
-    lineHeight: 38,
-    letterSpacing: -0.5,
-  },
   compactTitle: {
     fontSize: 24,
     fontWeight: '900',
@@ -235,8 +255,10 @@ const SwapProviderListPanel = ({
   refreshAction,
   hasXmrQuoteAddresses,
   compact,
+  borderless,
 }: ISwapProviderListPanelProps) => {
   const intl = useIntl();
+  const compactInsetX = borderless ? '$0' : '$3.5';
   const [swapSortedList] = useSwapSortedQuoteListAtom();
   const [fromTokenAmount] = useSwapFromTokenAmountAtom();
   const [toTokenAmount] = useSwapToTokenAmountAtom();
@@ -261,6 +283,7 @@ const SwapProviderListPanel = ({
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [quoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
   const [quoteEventCompleted] = useSwapQuoteEventCompletedAtom();
+  const [quoteRequest] = useSwapQuoteActionLockAtom();
   const [currentEventReceivedCount] =
     useSwapQuoteCurrentEventReceivedCountAtom();
   const [currentEventProviderKeys] = useSwapQuoteCurrentEventProviderKeysAtom();
@@ -286,10 +309,10 @@ const SwapProviderListPanel = ({
   // Track if this is first load vs refresh
   const hadPreviousQuotesRef = useRef(false);
   // Track quote context changes to reset cache
-  const quoteInputAmount =
-    fromTokenAmount.isInput || !toTokenAmount.isInput
-      ? fromTokenAmount.value
-      : toTokenAmount.value;
+  const isFromInput = fromTokenAmount.isInput || !toTokenAmount.isInput;
+  const quoteInputAmount = isFromInput
+    ? fromTokenAmount.value
+    : toTokenAmount.value;
   const prevQuoteContextKeyRef = useRef('');
   const currentQuoteContextKey = `${swapTypeSwitch}-${
     fromToken?.networkId ?? ''
@@ -396,84 +419,63 @@ const SwapProviderListPanel = ({
     prevProviderKeysRef.current = currentProviderKeys;
   }
 
-  const onSelectSortChange = useCallback(
-    (value: ESwapProviderSort) => {
-      setProviderSort(value);
-    },
-    [setProviderSort],
+  // A draft edit can precede both the next request and its loading flag.
+  const requestAmount = isFromInput
+    ? quoteRequest?.fromTokenAmount
+    : quoteRequest?.toTokenAmount;
+  const hasCurrentResult =
+    !isLoading &&
+    quoteEventCompleted &&
+    quoteRequest.type === swapTypeSwitch &&
+    requestAmount !== undefined &&
+    isSameSwapQuoteAmountValue({
+      currentAmount: quoteInputAmount,
+      requestAmount,
+    }) &&
+    equalTokenNoCaseSensitive({
+      token1: quoteRequest.fromToken,
+      token2: fromToken,
+    }) &&
+    equalTokenNoCaseSensitive({
+      token1: quoteRequest.toToken,
+      token2: toToken,
+    });
+  const { availableList, unavailableList, unavailable } = useSwapProviderGroups(
+    displayList,
+    rawFromTokenAmount,
+    currentQuoteContextKey,
+    !hasCurrentResult,
   );
 
-  const swapProviderSortSelectItems = useMemo(
-    () => [
-      {
-        label: intl.formatMessage({ id: ETranslations.provider_recommend }),
-        value: ESwapProviderSort.RECOMMENDED,
-      },
-      {
-        label: intl.formatMessage({ id: ETranslations.provider_sort_item_gas }),
-        value: ESwapProviderSort.GAS_FEE,
-      },
-      {
-        label: intl.formatMessage({
-          id: ETranslations.provider_sort_item_swap_duration,
-        }),
-        value: ESwapProviderSort.SWAP_DURATION,
-      },
-      {
-        label: intl.formatMessage({
-          id: ETranslations.provider_sort_item_received,
-        }),
-        value: ESwapProviderSort.RECEIVED,
-      },
-    ],
-    [intl],
-  );
-
-  const availableList = useMemo(
-    () =>
-      displayList.filter((item) =>
-        isSwapQuoteAvailable(item, rawFromTokenAmount),
-      ),
-    [displayList, rawFromTokenAmount],
-  );
-
-  const unavailableList = useMemo(
-    () =>
-      displayList.filter(
-        (item) => !isSwapQuoteAvailable(item, rawFromTokenAmount),
-      ),
-    [displayList, rawFromTokenAmount],
-  );
+  // Keep the user's position while the unavailable group is open.
+  const selectedScrollIndex =
+    !isLoading &&
+    selectedProviderInfo &&
+    (!unavailable.expanded || unavailableList.length === 0)
+      ? availableList.findIndex(
+          (item) =>
+            item.info.provider === selectedProviderInfo.provider &&
+            item.info.providerName === selectedProviderInfo.providerName,
+        )
+      : -1;
 
   // Auto-scroll to selected provider when loading completes (OK-49778)
   useEffect(() => {
     const wasLoading = prevIsLoadingRef.current;
     prevIsLoadingRef.current = isLoading;
 
-    // Only scroll when loading just completed (transition from loading to not loading)
-    if (
-      wasLoading &&
-      !isLoading &&
-      selectedProviderInfo &&
-      availableList.length > 0
-    ) {
-      const selectedIndex = availableList.findIndex(
-        (item) =>
-          item.info.provider === selectedProviderInfo.provider &&
-          item.info.providerName === selectedProviderInfo.providerName,
-      );
-
-      if (selectedIndex > 0 && scrollViewRef.current) {
-        // Estimate item height: ~120px per item (including padding and margins)
-        const estimatedItemHeight = 120;
-        const scrollY = selectedIndex * estimatedItemHeight;
-        // Add a small delay to ensure the list is rendered
-        setTimeout(() => {
-          scrollViewRef.current?.scrollTo({ y: scrollY, animated: true });
-        }, 100);
-      }
+    if (!wasLoading || selectedScrollIndex <= 0 || !scrollViewRef.current) {
+      return undefined;
     }
-  }, [isLoading, selectedProviderInfo, availableList]);
+
+    const estimatedItemHeight = 120;
+    const scrollY = selectedScrollIndex * estimatedItemHeight;
+    // Wait for the list to render.
+    const timer = setTimeout(() => {
+      scrollViewRef.current?.scrollTo({ y: scrollY, animated: true });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [currentQuoteContextKey, isLoading, selectedScrollIndex]);
 
   const onSelectQuote = useCallback(
     (item: IFetchQuoteResult) => {
@@ -486,15 +488,16 @@ const SwapProviderListPanel = ({
     [setSwapManualSelect, selectedProviderInfo?.provider],
   );
 
+  const firstUnavailable = unavailableList[0];
   const renderItem = useCallback(
-    (item: IFetchQuoteResult) => {
-      const hasLimitError = !!getSwapQuoteLimitError({
-        limit: item.limit,
-        fromTokenAmount: rawFromTokenAmount,
-      });
-      // Preserve the existing Swap interaction for limited providers.
+    (item: IFetchQuoteResult, isUnavailable: boolean) => {
+      // Amount-limited quotes remain selectable even when dimmed.
       const disabled =
-        !hasLimitError && !isSwapQuoteAvailable(item, rawFromTokenAmount);
+        isUnavailable &&
+        !getSwapQuoteLimitError({
+          limit: item.limit,
+          fromTokenAmount: rawFromTokenAmount,
+        });
       const itemKey = buildSwapQuoteProviderKey(item);
       const isNewItem = isNewItemRef.current.has(itemKey);
       const selected = Boolean(
@@ -516,13 +519,10 @@ const SwapProviderListPanel = ({
           isNewItem={isNewItem}
         >
           <SwapProviderListItem
-            onPress={
-              !disabled
-                ? () => {
-                    onSelectQuote(item);
-                  }
-                : undefined
+            ref={
+              item === firstUnavailable ? unavailable.firstItemRef : undefined
             }
+            onPress={disabled ? undefined : () => onSelectQuote(item)}
             selected={selected}
             autoOpenRoute={autoOpenRoute}
             autoOpenRouteTrigger={autoOpenRouteTrigger}
@@ -532,12 +532,14 @@ const SwapProviderListPanel = ({
             toToken={toToken}
             providerResult={item}
             currencySymbol={settingsPersist.currencyInfo.symbol}
-            disabled={disabled}
+            isUnavailable={isUnavailable}
           />
         </AnimatedProviderItem>
       );
     },
     [
+      firstUnavailable,
+      unavailable.firstItemRef,
       fromToken,
       fromTokenAmount,
       rawFromTokenAmount,
@@ -565,12 +567,13 @@ const SwapProviderListPanel = ({
     [intl],
   );
 
+  // Compact only: the desktop panel shows SwapPreQuoteIntro instead.
   const renderInitialState = useCallback(
     () => (
       <XStack
         overflow="hidden"
-        px={compact ? '$5' : '$10'}
-        py={compact ? '$5' : '$12'}
+        px={borderless ? '$0' : '$5'}
+        py="$5"
         gap="$4"
         justifyContent="space-between"
       >
@@ -582,9 +585,7 @@ const SwapProviderListPanel = ({
               <SizableText
                 key={id}
                 color="$text"
-                style={
-                  compact ? swapPanelStyles.compactTitle : swapPanelStyles.title
-                }
+                style={swapPanelStyles.compactTitle}
                 $platform-web={{
                   // @ts-ignore
                   WebkitTextStroke: '0.3px currentColor',
@@ -638,7 +639,7 @@ const SwapProviderListPanel = ({
         </YStack>
       </XStack>
     ),
-    [compact, intl],
+    [borderless, intl],
   );
 
   const hasFromAndToToken = fromToken && toToken;
@@ -733,10 +734,15 @@ const SwapProviderListPanel = ({
           transition={{ type: 'timing', duration: 150 } as any}
           exitTransition={{ type: 'timing', duration: 0 } as any}
         >
-          <YStack px={compact ? '$3.5' : '$5'} pb={compact ? '$2' : '$5'}>
+          <YStack
+            px={compact ? compactInsetX : '$5'}
+            pb={compact ? '$2' : '$5'}
+          >
             {/* Available Providers */}
             {availableList.length > 0 ? (
-              <YStack>{availableList.map((item) => renderItem(item))}</YStack>
+              <YStack>
+                {availableList.map((item) => renderItem(item, false))}
+              </YStack>
             ) : null}
 
             {/* Skeleton placeholders for providers not yet received */}
@@ -755,7 +761,16 @@ const SwapProviderListPanel = ({
 
             {/* Unavailable Providers */}
             {unavailableList.length > 0 ? (
-              <YStack>
+              <YStack
+                onLayout={({ nativeEvent: { layout } }) => {
+                  if (unavailable.consumeNativeReveal?.()) {
+                    scrollViewRef.current?.scrollTo({
+                      y: layout.y,
+                      animated: true,
+                    });
+                  }
+                }}
+              >
                 <MotiView
                   from={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -766,19 +781,15 @@ const SwapProviderListPanel = ({
                     } as any
                   }
                 >
-                  <SizableText
-                    size="$bodySmMedium"
-                    color="$textSubdued"
-                    px="$1"
-                    pt="$3"
-                    pb="$1"
-                  >
-                    {intl.formatMessage({
-                      id: ETranslations.provider_unavailable,
-                    })}
-                  </SizableText>
+                  <SwapUnavailableProvidersHeader
+                    size="small"
+                    expanded={unavailable.expanded}
+                    onPress={unavailable.toggle}
+                  />
                 </MotiView>
-                {unavailableList.map((item) => renderItem(item))}
+                {unavailable.expanded
+                  ? unavailableList.map((item) => renderItem(item, true))
+                  : null}
               </YStack>
             ) : null}
           </YStack>
@@ -795,25 +806,28 @@ const SwapProviderListPanel = ({
     </AnimatePresence>
   );
 
+  // Before a quote the desktop card explains Swap, in the list's frame.
+  const showIntro = !shouldShowContent && !compact;
+  const frameWebStyle = showIntro
+    ? INTRO_FRAME_WEB_STYLE
+    : LIST_FRAME_WEB_STYLE;
+
   return (
     <YStack
-      minHeight={480}
+      position="relative"
+      minHeight={showIntro ? undefined : 480}
       maxHeight={820}
       borderRadius="$6"
-      borderWidth={1}
+      borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
-      elevationAndroid="$1"
-      $platform-web={{
-        ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
-        // Limit max height to viewport height minus some spacing
-        maxHeight: 'calc(100vh - 200px)',
-      }}
+      elevationAndroid={compact ? undefined : '$1'}
+      $platform-web={compact ? undefined : frameWebStyle}
       style={compact ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
       {...(compact ? SWAP_PROVIDER_PANEL_COMPACT_PROPS : undefined)}
     >
       {shouldShowContent ? (
         <XStack
-          px={compact ? '$3.5' : '$6'}
+          px={compact ? compactInsetX : '$6'}
           pt={compact ? '$2.5' : '$6'}
           pb={compact ? '$0' : '$3'}
           alignItems="center"
@@ -837,36 +851,18 @@ const SwapProviderListPanel = ({
       ) : null}
 
       {/* Sort Selector */}
-      {shouldShowContent && hasQuotes ? (
-        <XStack px={compact ? '$3.5' : '$5'} pt={compact ? '$2' : '$3'}>
-          <Select
-            testID="swap-select"
-            title={intl.formatMessage({
-              id: ETranslations.provider_sort_title,
-            })}
-            items={swapProviderSortSelectItems}
-            onChange={onSelectSortChange}
-            value={providerSort}
-            renderTrigger={({ value, label, placeholder }) => (
-              <Button
-                testID="swap-btn"
-                alignSelf="flex-start"
-                variant="tertiary"
-                size="small"
-                icon="FilterSortSolid"
-                iconAfter="ChevronDownSmallOutline"
-              >
-                <SizableText size="$bodySm">
-                  {value ? label : placeholder}
-                </SizableText>
-              </Button>
-            )}
+      {shouldShowContent && availableList.length > 0 ? (
+        <XStack px={compact ? compactInsetX : '$5'} pt={compact ? '$2' : '$3'}>
+          <SwapProviderSortSelect
+            size="small"
+            sort={providerSort}
+            onChange={setProviderSort}
           />
         </XStack>
       ) : null}
 
       {/* Initial state - no tokens/amount selected - rendered outside ScrollView */}
-      {!shouldShowContent ? (
+      {!shouldShowContent && compact ? (
         <Stack flex={1} justifyContent="center">
           {renderInitialState()}
         </Stack>
@@ -877,6 +873,7 @@ const SwapProviderListPanel = ({
         <ScrollView
           flex={1}
           ref={scrollViewRef as any}
+          dataSet={SWAP_PROVIDER_LIST_DATA_SET}
           nestedScrollEnabled
           // Beside the form on an unfolded phone the keyboard can be open; a
           // tap on a provider must select it, not only dismiss the keyboard.
@@ -885,6 +882,9 @@ const SwapProviderListPanel = ({
           {contentArea}
         </ScrollView>
       ) : null}
+
+      {/* Last, so it lies over the quotes while they push it out. */}
+      {compact ? null : <SwapPreQuoteIntro shown={showIntro} />}
     </YStack>
   );
 };

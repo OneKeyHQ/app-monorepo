@@ -374,9 +374,9 @@ describe("the phone home's Earn tab (P400, P466 to P477)", () => {
     act(() => mockControls.props?.onNetworksChange([]));
     act(() => mockControls.props?.onSearchTextChange('zzz'));
     expect(rowKeys()).toEqual([]);
-    expect(
-      screen.getByText('earn_search_no_tokens_match__title:zzz'),
-    ).toBeTruthy();
+    const title = screen.getByText('global.search_no_results_title');
+    act(() => mockControls.props?.onSearchTextChange('zzzz'));
+    expect(screen.getByText('global.search_no_results_title')).toBe(title);
     fireEvent.click(screen.getByTestId('earn-phone-clear-search'));
     expect(rowKeys()).toHaveLength(3);
   });
@@ -411,7 +411,7 @@ describe("the phone home's Earn tab (P400, P466 to P477)", () => {
     expect(screen.getByTestId('controls')).toBeTruthy();
   });
 
-  it('fails in its frame with Retry, reading the lists again (P192)', () => {
+  it('says a list that could not be read in one line with Retry, reading the lists again (P192)', () => {
     const onRetryCatalog = jest.fn(async () => undefined);
     const model = buildModel({ trendingAssets: [] });
     const view = render(
@@ -421,8 +421,10 @@ describe("the phone home's Earn tab (P400, P466 to P477)", () => {
         onRetryCatalog={onRetryCatalog}
       />,
     );
-    expect(screen.getByTestId('earn-phone-list-failed')).toBeTruthy();
-    expect(screen.getByText('load-failed')).toBeTruthy();
+    // The line every failed read has, alone: no rows of a list on its way
+    const failed = screen.getByTestId('earn-phone-list-failed');
+    expect(failed.children).toHaveLength(1);
+    expect(screen.queryByTestId('earn-phone-list-skeleton')).toBeNull();
     fireEvent.click(screen.getByTestId('earn-phone-list-retry'));
     expect(onRetryCatalog).toHaveBeenCalledTimes(1);
     // Without its own retry the shared catalog's

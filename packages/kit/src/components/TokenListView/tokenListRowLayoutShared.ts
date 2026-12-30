@@ -42,6 +42,14 @@ export function getTokenRowIconSize(gtMd: boolean): number {
 export const TOKEN_ROW_HORIZONTAL_PADDING = 12;
 export const TOKEN_ROW_LEADING_GAP = 12;
 
+// Where the text of a desktop / web home table row starts: the padding, the
+// 40px icon and its gap. The lines between home token rows, the footer rows
+// under them and history rows (same geometry) start here.
+export const TOKEN_ROW_TEXT_INSET =
+  TOKEN_ROW_HORIZONTAL_PADDING +
+  TOKEN_ROW_ICON_SIZE_COMPACT +
+  TOKEN_ROW_LEADING_GAP;
+
 // Leading icon of the footer rows under the list (low-value and risk assets).
 // It takes the token icon's box and gap so the footer text starts where the
 // token names do. The numbers are raw on purpose: the rows are laid out
@@ -64,23 +72,23 @@ type ITokenTableColumnWeight = 1 | 2 | 3;
 export type ITokenTableColumnWeights = {
   asset: ITokenTableColumnWeight;
   balance: ITokenTableColumnWeight;
-  price: ITokenTableColumnWeight;
   // Empty column in front of the trailing swap button.
   swapSpacer?: ITokenTableColumnWeight;
 };
 
-// Four equal columns: the asset with its icon, the two numbers, and the one
-// that ends in the swap button (three without it). NativeList only accepts
-// weights of 1 to 3 and keeps the icon and the button outside the weighted
-// columns, so on native tablets the first and last columns come out wider by
-// the icon and the button; web home rows, the only table with Swap there, get
-// exact quarters from index.css. The header must use the same weights to stay
-// aligned.
+// No price column: the asset with its icon takes half the row, and the
+// holdings and the column that ends in the swap button a quarter each (the
+// holdings a third without the button). NativeList only accepts weights of 1
+// to 3 and keeps the icon and the button outside the weighted columns, so on
+// native tablets the first and last columns come out wider by the icon and
+// the button. Web home rows, the only table with Swap there, don't follow
+// these weights: index.css splits them into exact thirds. The header must use
+// the same weights to stay aligned.
 export function getTokenTableColumnWeights(
   withSwapAction: boolean | undefined,
 ): ITokenTableColumnWeights {
-  if (!withSwapAction) return { asset: 1, balance: 1, price: 1 };
-  return { asset: 1, balance: 1, price: 1, swapSpacer: 1 };
+  if (!withSwapAction) return { asset: 2, balance: 1 };
+  return { asset: 2, balance: 1, swapSpacer: 1 };
 }
 
 // Row box style handed to NativeList as `style.container`; undefined keeps

@@ -106,14 +106,19 @@ export function HistoryFilterBar() {
       </YStack>
       {pinned && portalTarget ? (
         <HistoryFilterStickyPortal target={portalTarget}>
-          <YStack
-            ref={pinnedRef}
-            py="$2"
-            bg="$bgApp"
-            borderBottomWidth={StyleSheet.hairlineWidth}
-            borderBottomColor="$borderSubdued"
-          >
-            <HistoryFilterRow />
+          <YStack ref={pinnedRef} bg="$bgApp">
+            <YStack py="$2">
+              <HistoryFilterRow />
+            </YStack>
+            {/* The line under the pinned row spans the content, from the
+                first chip to the search's end like the rows' own lines, not
+                the page's padding around it. */}
+            <Stack
+              aria-hidden
+              mx="$pagePadding"
+              h={StyleSheet.hairlineWidth}
+              bg="$borderSubdued"
+            />
           </YStack>
         </HistoryFilterStickyPortal>
       ) : null}

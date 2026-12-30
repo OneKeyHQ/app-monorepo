@@ -54,7 +54,8 @@ it('allows desktop Earn popular tokens to be selected by keyboard once', () => {
     <SwapPopularTokenGroup
       tokens={[token]}
       onSelectToken={onSelectToken}
-      variant="earnDesktop"
+      variant="desktop"
+      enableKeyboard
     />,
   );
   const button = screen.getByRole('button', { name: 'USDC' });

@@ -2,7 +2,12 @@ import BigNumber from 'bignumber.js';
 
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
-import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import {
+  getStockFundingStablecoinFamily,
+  isStockPayTokenSymbol,
+} from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
+import { isValidTokenDecimals } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ISwapInitParams,
@@ -17,6 +22,13 @@ import { resolveSwapMaxAmountWithGasReserve } from './swapAmountUtils';
 
 import type { ISwapStockFundingAccount } from './swapStockFundedNetworks';
 
+function hasStockFundingAccount(account: ISwapStockFundingAccount) {
+  return Boolean(
+    account.accountKey &&
+    (account.indexedAccountId || account.otherWalletTypeAccountId),
+  );
+}
+
 // Bridging takes a fee out of what arrives. Asking for exactly the missing
 // amount would land a few cents short of the order the user typed.
 const STOCK_FUNDING_AMOUNT_BUFFER = 1.02;
@@ -27,19 +39,19 @@ const STOCK_FUNDING_AMOUNT_BUFFER = 1.02;
 export function buildSwapStockFundingAmount({
   amount,
   balance,
+  usdPrice = '1',
 }: {
   amount?: string;
   balance?: string;
+  usdPrice?: string;
 }) {
   if (!amount || !balance) return undefined;
-  const amountBN = new BigNumber(amount);
   const balanceBN = new BigNumber(balance);
-  if (!amountBN.isFinite() || !balanceBN.isFinite() || balanceBN.lt(0)) {
-    return undefined;
-  }
-  const missing = amountBN.minus(balanceBN);
-  if (!missing.gt(0)) return undefined;
-  return missing
+  const missing = new BigNumber(amount).minus(balanceBN);
+  if (balanceBN.lt(0) || !missing.gt(0)) return undefined;
+  const usd = missing.times(usdPrice);
+  if (!usd.isFinite() || !usd.gt(0)) return undefined;
+  return usd
     .times(STOCK_FUNDING_AMOUNT_BUFFER)
     .decimalPlaces(2, BigNumber.ROUND_UP)
     .toFixed();
@@ -48,46 +60,65 @@ export function buildSwapStockFundingAmount({
 // A native amount longer than this reads as noise in the From field.
 const STOCK_FUNDING_NATIVE_PREFILL_DECIMALS = 6;
 
-// The requested amount, held to what the funding source actually has. It is
-// asked for in the pay token, a stable coin: another stable coin fills it one
-// for one, a native token at its price and never into what it keeps for fees.
+// Divide in whole source units to avoid rounding an intermediate token amount.
+const WholeSourceUnits = BigNumber.clone({
+  DECIMAL_PLACES: 0,
+  ROUNDING_MODE: BigNumber.ROUND_UP,
+});
+
+function getFundingUsdPrice(
+  token: Pick<ISwapToken, 'isNative' | 'symbol'>,
+  price?: string,
+) {
+  const value = new BigNumber(price ?? '');
+  if (value.isFinite() && value.gt(0)) return price;
+  return !token.isNative && getStockFundingStablecoinFamily(token.symbol)
+    ? '1'
+    : undefined;
+}
+
+// TWAP requests and native sources are valued in USD. Stock entries with a
+// non-native source already request its amount in token units.
 export function resolveSwapStockFundingPrefill({
   amount,
   sourceBalance,
-  native,
+  pricedSource,
+  reserveGas,
 }: {
   amount?: string;
   sourceBalance?: string;
-  native?: { price?: string; decimals: number; reserveGas?: number };
+  pricedSource?: Pick<ISwapToken, 'price' | 'decimals' | 'isNative' | 'symbol'>;
+  reserveGas?: number;
 }) {
   const amountBN = new BigNumber(amount ?? '');
   if (!amountBN.isFinite() || !amountBN.gt(0)) return undefined;
   const balanceBN = new BigNumber(sourceBalance ?? '');
-  if (!native) {
+  if (!pricedSource) {
     if (balanceBN.isFinite() && balanceBN.gt(0) && balanceBN.lt(amountBN)) {
       return balanceBN.toFixed();
     }
     return amountBN.toFixed();
   }
-  const price = new BigNumber(native.price ?? '');
-  if (!price.isFinite() || !price.gt(0) || !balanceBN.isFinite()) {
+  const { isNative } = pricedSource;
+  if (!isValidTokenDecimals(pricedSource.decimals)) return undefined;
+  const price = getFundingUsdPrice(pricedSource, pricedSource.price);
+  if (!price || !balanceBN.isFinite()) {
     return undefined;
   }
-  const decimals = Math.min(
-    native.decimals,
-    STOCK_FUNDING_NATIVE_PREFILL_DECIMALS,
-  );
-  const { maxAmount } = resolveSwapMaxAmountWithGasReserve({
-    balance: balanceBN,
-    reserveGas: native.reserveGas,
-    decimals,
-  });
+  const decimals = isNative
+    ? Math.min(pricedSource.decimals, STOCK_FUNDING_NATIVE_PREFILL_DECIMALS)
+    : pricedSource.decimals;
+  const maxAmount = isNative
+    ? resolveSwapMaxAmountWithGasReserve({
+        balance: balanceBN,
+        reserveGas,
+        decimals,
+      }).maxAmount
+    : balanceBN.decimalPlaces(decimals, BigNumber.ROUND_DOWN);
   // Nothing spendable: the swap's own insufficient balance state says so.
   if (!maxAmount.gt(0)) return undefined;
-  return BigNumber.min(
-    amountBN.div(price).decimalPlaces(decimals, BigNumber.ROUND_UP),
-    maxAmount,
-  ).toFixed();
+  const units = new WholeSourceUnits(amountBN).shiftedBy(decimals).div(price);
+  return BigNumber.min(units.shiftedBy(-decimals), maxAmount).toFixed();
 }
 
 // What the deposit page needs to offer a swap into the pay token: only a
@@ -115,8 +146,7 @@ export function buildSwapStockTopUpRequest({
     payToken.isNative ||
     !buyToken?.isStock ||
     !isStockPayTokenSymbol(payToken.symbol) ||
-    !account.accountKey ||
-    (!account.indexedAccountId && !account.otherWalletTypeAccountId)
+    !hasStockFundingAccount(account)
   ) {
     return undefined;
   }
@@ -124,6 +154,38 @@ export function buildSwapStockTopUpRequest({
   return {
     stockFunding: account,
     payToken,
+    ...(fromAmount ? { fromAmount } : {}),
+  };
+}
+
+export function buildSwapTwapTopUpRequest({
+  account,
+  payToken,
+  buyToken,
+  deficit,
+  pendingAmount,
+  payTokenUsdPrice,
+}: {
+  account: ISwapStockFundingAccount;
+  payToken: ISwapToken;
+  buyToken: ISwapToken;
+  // The order shortfall uses confirmed funds. Pending transfers only reduce the prefill.
+  deficit?: string;
+  pendingAmount?: string;
+  payTokenUsdPrice?: string;
+}): IReceiveStockTopUpParams | undefined {
+  if (payToken.isNative || !hasStockFundingAccount(account)) {
+    return undefined;
+  }
+  const fromAmount = buildSwapStockFundingAmount({
+    amount: deficit,
+    balance: pendingAmount ?? '0',
+    usdPrice: getFundingUsdPrice(payToken, payTokenUsdPrice) ?? '',
+  });
+  return {
+    stockFunding: account,
+    payToken,
+    buyToken,
     ...(fromAmount ? { fromAmount } : {}),
   };
 }
@@ -140,15 +202,19 @@ export function isSwapStockTopUpOnTarget({
   params,
   swapType,
   toToken,
+  toAddress,
   recipient,
 }: {
   params?: ISwapInitParams;
   swapType: ESwapTabSwitchType;
   toToken?: ISwapToken;
+  toAddress?: string;
   recipient: { enabled?: boolean; address?: string };
 }) {
   if (!params?.stockFundingTopUp) return true;
   if (!params.importToToken) return false;
+  const target = params.stockFunding?.twapTarget;
+  if (target && !equalsIgnoreCase(toAddress, target.address)) return false;
   // The funding swap starts with the recipient switch off; an address picked
   // since may send the pay token to another wallet.
   if (recipient.address && recipient.enabled !== false) return false;
@@ -179,6 +245,7 @@ export function buildSwapStockTopUpRoute({
       params: {
         stockFunding: request.stockFunding,
         stockFundingTopUp: true,
+        stockFundingBuyToken: request.buyToken,
         importAccountKey: request.stockFunding.accountKey,
         importToToken: request.payToken,
         swapTabSwitchType: ESwapTabSwitchType.SWAP,

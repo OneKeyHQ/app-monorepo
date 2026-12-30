@@ -1,9 +1,17 @@
 import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  isSwapTwapOrderEnded,
+  sanitizeSwapTwapOrderImageUris,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
+import { withWebEntityLock } from '../base/SimpleDbEntityBase';
 import { createTableStore } from '../tableStore/createTableStore';
 
 import type { ITableStore } from '../tableStore/types';
@@ -21,7 +29,8 @@ export interface ISwapTwapOrderRow {
 }
 
 const swapTwapOrdersTableStore = createTableStore<ISwapTwapOrderRow>({
-  tableName: 'swap_twap_orders',
+  // v1 was never released. It may hold orders whose tokens were not checked.
+  tableName: 'swap_twap_orders_v2',
   primaryKey: 'id',
   columns: {
     id: 'TEXT',
@@ -36,15 +45,29 @@ const swapTwapOrdersTableStore = createTableStore<ISwapTwapOrderRow>({
 });
 
 function toOrderRow(order: ISwapTwapLocalOrder): ISwapTwapOrderRow {
+  const sanitized = sanitizeSwapTwapOrderImageUris(order);
   return {
-    id: order.id,
-    networkId: order.networkId,
-    userAddressLower: order.userAddress.toLowerCase(),
-    createdAt: order.createdAt,
-    updatedAt: order.lastStateUpdatedAt ?? order.createdAt,
-    payloadJson: JSON.stringify(order),
+    id: sanitized.id,
+    networkId: sanitized.networkId,
+    userAddressLower: sanitized.userAddress.toLowerCase(),
+    createdAt: sanitized.createdAt,
+    updatedAt: sanitized.lastStateUpdatedAt ?? sanitized.createdAt,
+    payloadJson: JSON.stringify(sanitized),
   };
 }
+
+// Older snapshots stored SDK statuses. Keep the wire validator strict.
+const legacyParentStatuses = new Map<string, ESwapTwapOrderStatus>([
+  ['open', ESwapTwapOrderStatus.OPEN],
+  ['filled', ESwapTwapOrderStatus.FILLED],
+  ['partially_filled', ESwapTwapOrderStatus.PARTIALLY_FILLED],
+  ['cancelled', ESwapTwapOrderStatus.CANCELLED],
+]);
+const legacyPartStatuses = new Map<string, ESwapTwapPartStatus>([
+  ['filled', ESwapTwapPartStatus.FILLED],
+  ['skipped', ESwapTwapPartStatus.SKIPPED],
+  ['cancelled', ESwapTwapPartStatus.CANCELLED],
+]);
 
 function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
   try {
@@ -58,7 +81,17 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
     ) {
       return undefined;
     }
-    return parsed as ISwapTwapLocalOrder;
+    const state = parsed.lastState;
+    if (state) {
+      state.status = legacyParentStatuses.get(state.status) ?? state.status;
+      state.parts = Array.isArray(state.parts)
+        ? state.parts.filter((part) => typeof part?.status === 'string')
+        : [];
+      for (const part of state.parts) {
+        part.status = legacyPartStatuses.get(part.status) ?? part.status;
+      }
+    }
+    return sanitizeSwapTwapOrderImageUris(parsed as ISwapTwapLocalOrder);
   } catch {
     return undefined;
   }
@@ -110,9 +143,22 @@ export class SimpleDbEntitySwapTwapOrders {
     return row ? fromOrderRow(row) : undefined;
   }
 
+  // IndexedDB reads and writes are separate operations. A different Web tab
+  // may be polling while a signed cancellation is being saved.
+  private write<T>(operation: () => Promise<T>) {
+    return withWebEntityLock('swap_twap_orders_v2', () =>
+      this.mutex.runExclusive(operation),
+    );
+  }
+
   @backgroundMethod()
-  async upsertOrder(order: ISwapTwapLocalOrder): Promise<void> {
-    await this.mutex.runExclusive(async () => {
+  async upsertOrder(
+    order: ISwapTwapLocalOrder,
+    options?: { onlyIfMissing: boolean },
+  ): Promise<void> {
+    await this.write(async () => {
+      if (options?.onlyIfMissing && (await this.store.getById(order.id)))
+        return;
       await this.store.upsertMany([toOrderRow(order)]);
       const total = await this.store.count();
       if (total > swapTwapOrdersMaxSize) {
@@ -147,7 +193,7 @@ export class SimpleDbEntitySwapTwapOrders {
           existing: ISwapTwapLocalOrder,
         ) => Partial<Omit<ISwapTwapLocalOrder, 'id'>> | undefined),
   ): Promise<ISwapTwapLocalOrder | undefined> {
-    return this.mutex.runExclusive(async () => {
+    return this.write(async () => {
       const existingRow = await this.store.getById(id);
       const existing = existingRow ? fromOrderRow(existingRow) : undefined;
       if (!existing) {
@@ -158,11 +204,11 @@ export class SimpleDbEntitySwapTwapOrders {
       if (!resolvedPatch) {
         return existing;
       }
-      const updated: ISwapTwapLocalOrder = {
+      const updated = sanitizeSwapTwapOrderImageUris({
         ...existing,
         ...resolvedPatch,
         id: existing.id,
-      };
+      });
       await this.store.upsertMany([toOrderRow(updated)]);
       return updated;
     });
@@ -170,14 +216,14 @@ export class SimpleDbEntitySwapTwapOrders {
 
   @backgroundMethod()
   async deleteOrder(id: string): Promise<void> {
-    await this.mutex.runExclusive(async () => {
+    await this.write(async () => {
       await this.store.deleteById(id);
     });
   }
 
   @backgroundMethod()
   async clear(): Promise<void> {
-    await this.mutex.runExclusive(async () => {
+    await this.write(async () => {
       await this.store.clear();
     });
   }

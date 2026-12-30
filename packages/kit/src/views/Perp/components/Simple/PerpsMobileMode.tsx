@@ -1,10 +1,4 @@
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -23,14 +17,14 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsSimpleDraftAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
-  perpsCustomSettingsAtom,
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { globalJotaiStorageReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/jotaiStorage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
+import { usePerpsSavedTradingUiMode } from '../../hooks/usePerpsTradingUiMode';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 
 import { TradingModeOptions } from './TradingModeOptions';
@@ -46,32 +40,18 @@ export function PerpsMobileMode({
 }: {
   children: (mode: 'simple' | 'pro') => ReactNode;
 }) {
-  const [settings] = usePerpsCustomSettingsAtom();
-  const [hydrated, setHydrated] = useState(
-    () => globalJotaiStorageReadyHandler.isReady,
-  );
-  useEffect(() => {
-    if (hydrated) return;
-    let active = true;
-    void perpsCustomSettingsAtom.ready().then(() => {
-      if (active) setHydrated(true);
-    });
-    return () => {
-      active = false;
-    };
-  }, [hydrated]);
+  const mode = usePerpsSavedTradingUiMode();
   const scope = useSimpleScope();
   const [draft, setDraft] = usePerpsSimpleDraftAtom();
   useEffect(() => {
     if (draft && draft.scope !== scope) void setDraft(undefined);
   }, [draft, scope, setDraft]);
-  if (!hydrated)
+  if (!mode)
     return (
       <YStack flex={1} alignItems="center" justifyContent="center">
         <Spinner />
       </YStack>
     );
-  const mode = settings.mobileTradingMode ?? 'pro';
   return <YStack flex={1}>{children(mode)}</YStack>;
 }
 
@@ -84,7 +64,7 @@ export function PerpsMobileModeSelector() {
     undefined,
   );
   const select = useCallback(
-    (mode: 'simple' | 'pro') => {
+    (mode: 'simple' | 'pro', selectorId: string) => {
       void dialogRef.current?.close();
       const fromMode = settings.mobileTradingMode ?? 'pro';
       if (fromMode !== mode) {
@@ -92,19 +72,26 @@ export function PerpsMobileModeSelector() {
           fromMode,
           toMode: mode,
           source: 'modeSelector',
+          selectorId,
         });
       }
       setSettings((prev) =>
         prev.mobileTradingMode === mode
           ? prev
-          : { ...prev, mobileTradingMode: mode },
+          : {
+              ...prev,
+              mobileTradingMode: mode,
+              mobileTradingModeSource: 'modeSelector',
+            },
       );
     },
     [setSettings, settings.mobileTradingMode],
   );
   const open = useCallback(() => {
     if (disabled || dialogRef.current) return;
+    const selectorId = generateUUID();
     defaultLogger.perp.common.perpTradingModeSelectorOpen({
+      selectorId,
       tradingUiMode: settings.mobileTradingMode ?? 'pro',
     });
     dialogRef.current = Dialog.show({
@@ -114,7 +101,10 @@ export function PerpsMobileModeSelector() {
       contentContainerProps: { px: '$0', pb: '$2' },
       renderContent: (
         <PerpsProviderMirror>
-          <TradingModeOptions onSelect={select} />
+          <TradingModeOptions
+            selectorId={selectorId}
+            onSelect={(mode) => select(mode, selectorId)}
+          />
         </PerpsProviderMirror>
       ),
       onClose: () => {

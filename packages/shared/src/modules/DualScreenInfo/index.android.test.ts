@@ -1,11 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
 
-import {
-  setSplitViewLayoutDisabled,
-  useDualScreenWidth,
-  useIsSpanningInDualScreen,
-} from './index.android';
+import { useDualScreenWidth, useIsSpanningInDualScreen } from './index.android';
 
 let mockSpanning = false;
 let mockWindow = { width: 412, height: 800 };
@@ -65,7 +61,6 @@ beforeEach(() => {
   mockSpanning = false;
   mockWindow = { width: 412, height: 800 };
   mockScreen = { ...mockWindow };
-  setSplitViewLayoutDisabled(false);
 });
 
 it('updates when native spanning arrives after the dimension event', () => {
@@ -73,7 +68,7 @@ it('updates when native spanning arrives after the dimension event', () => {
   setDimensions(840, 700);
   expect(result.current).toEqual({ spanning: false, width: 840 });
   setSpanning(true);
-  expect(result.current).toEqual({ spanning: true, width: 420 });
+  expect(result.current).toEqual({ spanning: true, width: 840 });
 
   setDimensions(412, 800);
   setSpanning(false);
@@ -86,7 +81,7 @@ it('updates when dimensions arrive after native spanning, across repeated folds'
     setSpanning(true);
     expect(result.current.spanning).toBe(false);
     setDimensions(840, 700);
-    expect(result.current).toEqual({ spanning: true, width: 420 });
+    expect(result.current).toEqual({ spanning: true, width: 840 });
     setSpanning(false);
     expect(result.current.spanning).toBe(false);
     setDimensions(412, 800);
@@ -94,12 +89,8 @@ it('updates when dimensions arrive after native spanning, across repeated folds'
   }
 });
 
-it('keeps the single-pane width override and removes subscriptions on unmount', () => {
-  const { result, unmount } = renderHook(useFoldableLayout);
-  setDimensions(840, 700);
-  setSpanning(true);
-  act(() => setSplitViewLayoutDisabled(true));
-  expect(result.current).toEqual({ spanning: true, width: 840 });
+it('removes subscriptions on unmount', () => {
+  const { unmount } = renderHook(useFoldableLayout);
   unmount();
   expect(mockDimensionListeners.size).toBe(0);
   expect(mockSpanningListeners.size).toBe(0);

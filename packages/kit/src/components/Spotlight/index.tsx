@@ -48,7 +48,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
-import { useSplitViewDetailOffset } from '../../provider/Container/TableSplitViewContainer/SplitViewDetailOffsetContext';
 
 import { useSpotlightAnchorVisibility } from './useSpotlightAnchorVisibility';
 
@@ -152,15 +151,9 @@ function SpotlightContent({
   const [props, setProps] = useState(initProps);
   const usePortalCoordinates =
     platformEnv.isNative && props.alignCardToAnchorEnd;
-  // Track pane changes for measurement; the overlay itself spans the window.
-  const detailOffset = useSplitViewDetailOffset();
-  const portalStartOffset =
-    platformEnv.isNativeAndroid && usePortalCoordinates ? detailOffset : 0;
   const portalRef = useRef<IElement | null>(null);
   const portalMeasureRequest = useRef(0);
-  const [portalFrame, setPortalFrame] = useState<
-    IFloatingPosition & { startOffset: number }
-  >();
+  const [portalFrame, setPortalFrame] = useState<IFloatingPosition>();
   const [floatingPosition, setFloatingPosition] = useState<IFloatingPosition>({
     x: 0,
     y: 0,
@@ -290,9 +283,7 @@ function SpotlightContent({
     !(deferUntilIdle && isGuideBlocked) &&
     anchorWindowOffsetReady;
   const hasPortalLayout =
-    !usePortalCoordinates ||
-    ((portalFrame?.width ?? 0) > 0 &&
-      portalFrame?.startOffset === portalStartOffset);
+    !usePortalCoordinates || (portalFrame?.width ?? 0) > 0;
   const portalX = usePortalCoordinates ? (portalFrame?.x ?? 0) : 0;
   const portalY = usePortalCoordinates ? (portalFrame?.y ?? 0) : 0;
   const portalWidth = usePortalCoordinates
@@ -325,14 +316,13 @@ function SpotlightContent({
         previous?.x === x &&
         previous?.y === y &&
         previous?.width === width &&
-        previous?.height === height &&
-        previous?.startOffset === portalStartOffset
+        previous?.height === height
           ? previous
-          : { x, y, width, height, startOffset: portalStartOffset },
+          : { x, y, width, height },
       );
       measureTriggerInWindow();
     });
-  }, [measureTriggerInWindow, usePortalCoordinates, portalStartOffset]);
+  }, [measureTriggerInWindow, usePortalCoordinates]);
 
   useLayoutEffect(() => {
     if (shouldMeasurePortal) {
@@ -341,13 +331,7 @@ function SpotlightContent({
     return () => {
       portalMeasureRequest.current += 1;
     };
-  }, [
-    shouldMeasurePortal,
-    measurePortalInWindow,
-    windowHeight,
-    windowWidth,
-    portalStartOffset,
-  ]);
+  }, [shouldMeasurePortal, measurePortalInWindow, windowHeight, windowWidth]);
 
   if (platformEnv.isDev && !isRendered) {
     console.error(
@@ -366,7 +350,7 @@ function SpotlightContent({
 
     if (alignCardToAnchorEnd) {
       const edgePadding = getTokenValue('$2', 'space');
-      // Native portals can occupy a split-view pane instead of the whole window.
+      // A native portal can be narrower than the window.
       const minLeft = Math.max(0, safeAreaLeft - portalX) + edgePadding;
       const maxRight =
         Math.min(portalWidth, windowWidth - safeAreaRight - portalX) -

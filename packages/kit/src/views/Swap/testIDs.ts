@@ -6,6 +6,7 @@ export const SwapTestIDs = {
   // Token selection
   fromTokenSelector: 'swap-from-token-selector',
   toTokenSelector: 'swap-to-token-selector',
+  tokenSelectorSeeAll: 'swap-token-selector-see-all',
   switchTokensButton: 'swap-switch-tokens-button',
 
   // Amount
@@ -16,6 +17,7 @@ export const SwapTestIDs = {
   balanceDetailsButton: 'swap-balance-details-button',
   amountKeypad: 'swap-amount-keypad',
   amountShortcut: (stage: number) => `swap-amount-shortcut-${stage}`,
+  amountKeypadClose: 'swap-amount-keypad-close',
   // The page's button, copied into the keypad where the keys would cover it
   keypadSlotAction: 'swap-keypad-slot-action',
 
@@ -34,6 +36,7 @@ export const SwapTestIDs = {
   slippageCustomInput: 'swap-slippage-custom-input',
 
   // Provider
+  unavailableProvidersToggle: 'swap-unavailable-providers-toggle',
   providerSelector: 'swap-provider-selector',
   quoteDetailsToggle: 'swap-quote-details-toggle',
   providerItem: (name: string) => `swap-provider-${name}`,

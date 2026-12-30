@@ -752,6 +752,72 @@ class ServiceFreshAddress extends ServiceBase {
     return { total, items };
   }
 
+  // Whether an address is the account's by the wallet's own data: its stored address, or an address that re-derives
+  // from the account's xpub at a path the wallet keeps for it (gap-scanned, custom and claimed ones on the account, and
+  // the fresh receive and change lists). What a history server marks as the account's is not enough on its own: the
+  // history details show and copy that address under the account's name.
+  @backgroundMethod()
+  async isBtcAccountAddress({
+    accountId,
+    networkId,
+    address,
+  }: {
+    accountId: string;
+    networkId: string;
+    address: string;
+  }): Promise<boolean> {
+    if (!address || !networkUtils.isBTCNetwork(networkId)) return false;
+    const dbAccount = (await this.backgroundApi.serviceAccount.getDBAccountSafe(
+      {
+        accountId,
+      },
+    )) as IDBUtxoAccount | undefined;
+    if (!dbAccount) return false;
+    if (address === dbAccount.address) return true;
+    // The fresh lists are cached under the xpub of the account's address type, which Taproot accounts from older apps
+    // lack. Those have no lists, and the paths kept on the account still count.
+    const context = await this.resolveBtcAddressContext({
+      accountId,
+      networkId,
+      dbAccount,
+    });
+    const freshAddresses = context?.freshAddresses;
+    const paths = [
+      ...[
+        dbAccount.addresses,
+        dbAccount.customAddresses,
+        dbAccount.findAddresses,
+      ].flatMap((kept) =>
+        Object.entries(kept ?? {})
+          .filter(([, keptAddress]) => keptAddress === address)
+          .map(([relPath]) => `${dbAccount.path}/${relPath}`),
+      ),
+      ...[
+        freshAddresses?.fresh?.used,
+        freshAddresses?.fresh?.unused,
+        freshAddresses?.change?.used,
+        freshAddresses?.change?.unused,
+      ]
+        .flatMap((items) => items ?? [])
+        .filter(
+          (item) =>
+            !!item.path && (item.address === address || item.name === address),
+        )
+        .map((item) => item.path),
+    ];
+    if (!paths.length) return false;
+    try {
+      const vault = (await vaultFactory.getVault({
+        networkId,
+        accountId,
+      })) as VaultBtc;
+      const derived = await vault.deriveAddressesByPaths({ dbAccount, paths });
+      return paths.some((path) => derived[path] === address);
+    } catch {
+      return false;
+    }
+  }
+
   @backgroundMethod()
   async getAccountNameFromFreshAddress({
     address,

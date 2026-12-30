@@ -136,8 +136,8 @@ describe('TokenListHeader table geometry', () => {
       px: '12',
       leadingWidth: '32',
       columnGap: '12',
-      columnCount: 4,
-      columnWeights: ['1', '1', '1', '1'],
+      columnCount: 3,
+      columnWeights: ['2', '1', '1'],
       assetInset: '-44',
       swapPlaceholderPx: '11',
     });
@@ -155,8 +155,8 @@ describe('TokenListHeader table geometry', () => {
   it('drops the swap placeholder when rows have no swap action', () => {
     render(<TokenListHeader tableLayout />);
     expect(readHeaderGeometry()).toMatchObject({
-      columnCount: 3,
-      columnWeights: ['1', '1', '1'],
+      columnCount: 2,
+      columnWeights: ['2', '1'],
       swapPlaceholderPx: undefined,
     });
   });
@@ -170,8 +170,8 @@ describe('TokenListHeader table geometry', () => {
       px: undefined,
       leadingWidth: '44',
       columnGap: '8',
-      columnCount: 4,
-      columnWeights: ['1', '1', '1', '1'],
+      columnCount: 3,
+      columnWeights: ['2', '1', '1'],
       assetInset: '-52',
       swapPlaceholderPx: '11',
     });

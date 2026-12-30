@@ -13,7 +13,6 @@ import {
   useShortcuts,
 } from '@onekeyhq/components';
 import { DelayedRender } from '@onekeyhq/components/src/hocs/DelayedRender';
-import { TabletHomeContainer } from '@onekeyhq/kit/src/components/TabletHomeContainer';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { HYPER_LIQUID_ORIGIN } from '@onekeyhq/shared/src/consts/perp';
 import {
@@ -96,6 +95,9 @@ function WebviewPerpTradeView() {
         firedRef.current = true;
         defaultLogger.perp.common.perpPageView({
           source: consumePerpPageEnterSource(),
+          tradingUiMode: 'pro',
+          tradingUiModeOrigin: 'platformDefault',
+          tradingUiModeSource: 'platformDefault',
           walletType: walletTypeRef.current ?? 'unknown',
         });
       }
@@ -341,17 +343,15 @@ const PageWebviewPerpTrade = () => {
   }
 
   return (
-    <TabletHomeContainer>
-      <AccountSelectorProviderMirror
-        config={{
-          sceneName: EAccountSelectorSceneName.home,
-          sceneUrl: '',
-        }}
-        enabledNum={[0]}
-      >
-        <PageWebviewPerpTradeView />
-      </AccountSelectorProviderMirror>
-    </TabletHomeContainer>
+    <AccountSelectorProviderMirror
+      config={{
+        sceneName: EAccountSelectorSceneName.home,
+        sceneUrl: '',
+      }}
+      enabledNum={[0]}
+    >
+      <PageWebviewPerpTradeView />
+    </AccountSelectorProviderMirror>
   );
 };
 

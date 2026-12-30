@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
 
-import { ESplitViewType, useSplitViewType } from '@onekeyhq/components';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
   EAppEventBusNames,
@@ -109,7 +108,6 @@ function ReplayWalletConnectEvent({
 }
 
 function WalletConnectModalGate() {
-  const splitViewType = useSplitViewType();
   const payload = useSyncExternalStore(
     subscribePendingPayload,
     getPendingPayload,
@@ -123,7 +121,7 @@ function WalletConnectModalGate() {
   );
   const suspended = Boolean(platformEnv.isNative && proposalOpen);
 
-  if (splitViewType === ESplitViewType.MAIN || !payload) return null;
+  if (!payload) return null;
 
   const content = (
     <Suspense fallback={null}>

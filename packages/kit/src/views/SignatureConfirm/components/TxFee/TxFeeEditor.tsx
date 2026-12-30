@@ -36,6 +36,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { getEip7702RevocationMinGas } from '@onekeyhq/shared/src/utils/evmUtils';
 import {
   calculateCkbTotalFee,
   calculateNeoN3TotalFee,
@@ -46,6 +47,7 @@ import {
   calculateTotalFeeNative,
   getStarknetFeeForBudget,
 } from '@onekeyhq/shared/src/utils/feeUtils';
+import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { ALGO_TX_MIN_FEE } from '@onekeyhq/shared/types/algo';
 import type {
@@ -248,8 +250,12 @@ function TxFeeEditor(props: IProps) {
     onSaveChange,
     onSaved,
   } = props;
-  const minimumGasLimit = unsignedTxs[0]?.revokeDelegation
-    ? BigNumber.max(46_000, requestedMinimumGasLimit ?? 0).toFixed()
+  const isRevocation = !!unsignedTxs[0]?.revokeDelegation;
+  const minimumGasLimit = isRevocation
+    ? BigNumber.max(
+        getEip7702RevocationMinGas(parseNetworkId({ networkId }).chainId),
+        requestedMinimumGasLimit ?? 0,
+      ).toFixed()
     : requestedMinimumGasLimit;
   const isRowsLayout = layout === 'rows';
   // Today's dialog keeps its words: a minimum reads "greater than", and a value at 0 or less only turns its field red.
@@ -714,7 +720,7 @@ function TxFeeEditor(props: IProps) {
     (value: string) => {
       const gasLimit = new BigNumber(value || 0);
 
-      if (vaultSettings?.gasLimitValidationEnabled) {
+      if (vaultSettings?.gasLimitValidationEnabled && !isRevocation) {
         if (gasLimit.isNaN() || gasLimit.isLessThan(DEFAULT_GAS_LIMIT_MIN)) {
           return intl.formatMessage(
             { id: atLeastMessageId },
@@ -744,6 +750,7 @@ function TxFeeEditor(props: IProps) {
     [
       atLeastMessageId,
       intl,
+      isRevocation,
       minimumGasLimit,
       vaultSettings?.gasLimitValidationEnabled,
     ],

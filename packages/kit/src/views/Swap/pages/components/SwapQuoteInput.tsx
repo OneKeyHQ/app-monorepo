@@ -6,7 +6,6 @@ import { IconButton, Stack, YStack, useTheme } from '@onekeyhq/components';
 import { s } from '@onekeyhq/components/src/utils/scale';
 import {
   useSwapActions,
-  useSwapFromTokenAmountAtom,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectTokenDetailFetchingAtom,
@@ -40,6 +39,7 @@ const SWAP_CARDS_GAP = s(8);
 const KEYPAD_ARROW_SIZE = 44;
 
 interface ISwapQuoteInputProps {
+  fromAmount: string;
   selectLoading?: boolean;
   onSelectToken: (type: ESwapDirectionType) => void;
   onSelectPercentageStage?: (stage: number) => void;
@@ -48,13 +48,13 @@ interface ISwapQuoteInputProps {
 }
 
 const SwapQuoteInput = ({
+  fromAmount,
   onSelectToken,
   selectLoading,
   onBalanceMaxPress,
   onSelectPercentageStage,
   autoFocusFromInput,
 }: ISwapQuoteInputProps) => {
-  const [fromInputAmount] = useSwapFromTokenAmountAtom();
   const [toInputAmount] = useSwapToTokenAmountAtom();
   const { isQuotePresentationLoading } = useSwapQuoteProgressState();
   const [fromToken] = useSwapSelectFromTokenAtom();
@@ -89,23 +89,23 @@ const SwapQuoteInput = ({
         inputLoading={isQuotePresentationLoading}
         selectTokenLoading={selectLoading}
         onAmountChange={(value) => {
-          if (
-            validateAmountInput(
-              value,
-              getSwapDisplayDecimals(
-                fromToken?.decimals,
-                fromToken?.balanceMultiplier,
-              ),
-            )
-          ) {
+          const valid = validateAmountInput(
+            value,
+            getSwapDisplayDecimals(
+              fromToken?.decimals,
+              fromToken?.balanceMultiplier,
+            ),
+          );
+          if (valid) {
             setSwapUserInputAmount(ESwapDirectionType.FROM, {
               value,
               isInput: true,
             });
           }
+          return valid;
         }}
         onSelectPercentageStage={onSelectPercentageStage}
-        amountValue={fromInputAmount.value}
+        amountValue={fromAmount}
         onBalanceMaxPress={onBalanceMaxPress}
         onSelectToken={onSelectToken}
         balance={fromTokenBalance}

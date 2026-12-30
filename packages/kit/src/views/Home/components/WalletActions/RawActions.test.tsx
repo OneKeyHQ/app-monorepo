@@ -8,6 +8,8 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 
+let mockOnOpenChange: ((isOpen: boolean) => void) | undefined;
+
 jest.mock('@onekeyhq/components', () => {
   // Model Tamagui: a `disabled` element never fires its press handler. Both the
   // mobile card and the desktop pill render as buttons so a jsdom `disabled`
@@ -47,9 +49,16 @@ jest.mock('@onekeyhq/components', () => {
 
   return {
     ActionList: Object.assign(
-      ({ renderTrigger }: { renderTrigger?: React.ReactNode }) => (
-        <div>{renderTrigger}</div>
-      ),
+      ({
+        renderTrigger,
+        onOpenChange,
+      }: {
+        renderTrigger?: React.ReactNode;
+        onOpenChange?: (isOpen: boolean) => void;
+      }) => {
+        mockOnOpenChange = onOpenChange;
+        return <div>{renderTrigger}</div>;
+      },
       { Item: Passthrough, show: jest.fn() },
     ),
     Button: makePressable('button'),
@@ -113,6 +122,31 @@ describe('ActionItem disabled state', () => {
 
     fireEvent.click(getByKind(container, 'stack'));
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('RawActions.More opening report', () => {
+  it('reports each opening once, with or without onOpenChange(true)', () => {
+    const onOpen = jest.fn();
+    const { container } = render(
+      <RawActions.More
+        renderItems={() => null}
+        testID="more"
+        iconOnly
+        onOpen={onOpen}
+      />,
+    );
+    const trigger = getByKind(container, 'icon-button');
+
+    // Sheet: only the press and the close are heard.
+    fireEvent.click(trigger);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    mockOnOpenChange?.(false);
+
+    // Popover: the press and the popover both report.
+    fireEvent.click(trigger);
+    mockOnOpenChange?.(true);
+    expect(onOpen).toHaveBeenCalledTimes(2);
   });
 });
 

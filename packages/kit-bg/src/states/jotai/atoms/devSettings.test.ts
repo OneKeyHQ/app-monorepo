@@ -1,6 +1,7 @@
 import {
   devSettingsPersistAtom,
   firmwareUpdateDevSettingsPersistAtom,
+  getDevSettingsMarketChartEarlyRequestEnabled,
   getDevSettingsNewConfirmLayout,
   getDevSettingsSkipInsufficientBalanceCheck,
   getDevSettingsSwapGasAccountApproveSequenceEnabled,
@@ -89,6 +90,33 @@ describe('getDevSettingsNewConfirmLayout', () => {
         settings: { legacyConfirmLayout: true },
       }),
     ).toBe(true);
+  });
+});
+
+describe('getDevSettingsMarketChartEarlyRequestEnabled', () => {
+  const disabled = { disableMarketChartEarlyRequest: true };
+
+  it.each([
+    ['is on by default', { enabled: false }, true],
+    [
+      'is on by default in developer mode',
+      { enabled: true, settings: {} },
+      true,
+    ],
+    [
+      'can be turned off in developer mode',
+      { enabled: true, settings: disabled },
+      false,
+    ],
+    [
+      'ignores the setting outside developer mode',
+      { enabled: false, settings: disabled },
+      true,
+    ],
+  ])('%s', (_name, devSettings, isEnabled) => {
+    expect(getDevSettingsMarketChartEarlyRequestEnabled(devSettings)).toBe(
+      isEnabled,
+    );
   });
 });
 

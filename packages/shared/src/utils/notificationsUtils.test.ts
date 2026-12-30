@@ -466,6 +466,50 @@ describe('legacy notification clicks from native background', () => {
     platformEnv.isWeb = originalIsWeb;
   });
 
+  it.each(['account lookup', 'tab transition'])(
+    'stops a notification when a force update appears during %s',
+    async (stage) => {
+      const dispatch = jest.fn();
+      const navigate = jest.fn();
+      const routes = [{ name: ERootRoutes.Main }, { name: ERootRoutes.Modal }];
+      appGlobals.$navigationRef = {
+        current: { dispatch, navigate, getRootState: () => ({ routes }) },
+      } as never;
+      let blocked = false;
+      const unregister = registerNotificationPageNavigationProcessor(
+        jest.fn(),
+        undefined,
+        undefined,
+        () => !blocked,
+      );
+      try {
+        const pending = navigateToNotificationDetailByLocalParams({
+          payload: {
+            screen: ERootRoutes.Main,
+            params: {
+              screen: ETabRoutes.Market,
+              networkId: 'selected-network',
+            },
+          },
+          localParams: {},
+          getEarnAccount: async () => {
+            blocked = stage === 'account lookup';
+            return null;
+          },
+        });
+        await Promise.resolve();
+        blocked = true;
+        await expect(pending).resolves.toBe(false);
+        expect(dispatch).toHaveBeenCalledTimes(
+          stage === 'account lookup' ? 0 : 1,
+        );
+        expect(navigate).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+    },
+  );
+
   it('logs the clicked notification mode and payload presence before routing', async () => {
     platformEnv.isNative = false;
     platformEnv.isNativeBackgroundThread = false;
@@ -802,7 +846,9 @@ describe('legacy notification clicks from native background', () => {
         current: { dispatch, getState: jest.fn(() => ({ routes: [] })) },
       } as never;
       platformEnv.isNativeBackgroundThread = false;
-      let processing: Promise<void> | undefined;
+      let processing:
+        | ReturnType<typeof navigateToNotificationDetailByLocalParams>
+        | undefined;
       const unregister = registerNotificationPageNavigationProcessor(
         ({ payload, navigationAction }) => {
           processing = navigateToNotificationDetailByLocalParams({
@@ -1678,8 +1724,6 @@ describe('navigateToNotificationDetailByLocalParams (Native Market & Discovery r
   }));
   const getEarnAccountMock = jest.fn(async () => null);
   const originalNavigationRef = appGlobals.$navigationRef;
-  const originalTabletMainViewNavigationRef =
-    appGlobals.$tabletMainViewNavigationRef;
   const originalIsNative = platformEnv.isNative;
 
   beforeEach(() => {
@@ -1687,7 +1731,6 @@ describe('navigateToNotificationDetailByLocalParams (Native Market & Discovery r
     jest.useFakeTimers();
     platformEnv.isNative = true;
     (timerUtils.wait as jest.Mock).mockResolvedValue(undefined);
-    appGlobals.$tabletMainViewNavigationRef = undefined as never;
     appGlobals.$navigationRef = {
       current: {
         navigate: navigateMock,
@@ -1701,8 +1744,6 @@ describe('navigateToNotificationDetailByLocalParams (Native Market & Discovery r
     jest.useRealTimers();
     platformEnv.isNative = originalIsNative;
     appGlobals.$navigationRef = originalNavigationRef;
-    appGlobals.$tabletMainViewNavigationRef =
-      originalTabletMainViewNavigationRef;
   });
 
   it('keeps ETabRoutes.Market payloads on the standalone Market tab on native', async () => {

@@ -298,6 +298,35 @@ describe('opened from the deposit page of a stock buy', () => {
   });
 });
 
+describe('TWAP top-up in source units', () => {
+  it.each([
+    ['EURC', '1.20', '1000', 6, '85'],
+    ['EURC', '1.20', '52', 6, '52'],
+    ['EURC', '1.21', '1000', 2, '84.3'],
+    ['DAI', '0.99561', '1000', 18, '102.449754421912194535'],
+    ['EURC', undefined, '1000', 6, ''],
+    ['USDC.e', undefined, '1000', 6, '102'],
+  ] as const)(
+    'fills %s at USD price %s with balance %s and %i decimals',
+    async (symbol, price, balanceParsed, decimals, expected) => {
+      const source = { ...fromToken, symbol, price, balanceParsed, decimals };
+      const topUp = {
+        ...params,
+        stockFundingTopUp: true,
+        stockFundingBuyToken: { ...toToken, symbol: 'WETH' },
+        fromAmount: '102',
+      };
+      mockFetchTopUp.mockResolvedValue(source);
+      renderHook(() => useSwapStockFunding(topUp));
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(source),
+      );
+      expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe(expected);
+      expect(mockReserveGas).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('pay side while the source is looked up', () => {
   const loading = () => mockStore.get(swapStockFundingSourceLoadingAtom());
 

@@ -36,9 +36,10 @@ import {
 } from '../MarketListCell';
 import { MarketVariantLogoGroup } from '../MarketVariantLogoGroup';
 
+import { MarketStockAlwaysOpenIcon } from './MarketStockAlwaysOpenIcon';
 import { MarketStockStar } from './MarketStockStar';
 import { StockSparkline } from './StockSparkline';
-import { parseMarketStockNumber } from './utils';
+import { isMarketStockAlwaysOpen, parseMarketStockNumber } from './utils';
 
 const EMPTY_VALUE = '--';
 
@@ -237,18 +238,24 @@ export function useMarketStockColumns({
                 gap={compact ? '$1' : undefined}
                 justifyContent="center"
               >
-                <SizableText
-                  size={compact ? '$headingSm' : '$bodyLgMedium'}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
-                  {
-                    formatMarketStockListingLines({
-                      name: record.name,
-                      ticker: record.symbol,
-                    }).title
-                  }
-                </SizableText>
+                <XStack alignItems="center" gap="$1" minWidth={0}>
+                  <SizableText
+                    size={compact ? '$headingSm' : '$bodyLgMedium'}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    flexShrink={1}
+                  >
+                    {
+                      formatMarketStockListingLines({
+                        name: record.name,
+                        ticker: record.symbol,
+                      }).title
+                    }
+                  </SizableText>
+                  {isMarketStockAlwaysOpen(record) ? (
+                    <MarketStockAlwaysOpenIcon />
+                  ) : null}
+                </XStack>
                 <MarketHoverRevealLine
                   lineHeight={
                     compact
@@ -288,17 +295,19 @@ export function useMarketStockColumns({
           </XStack>
         ),
         renderSkeleton: () => (
-          <XStack alignItems="center" gap={compact ? '$1.5' : 14}>
-            <Skeleton width={24} height={16} />
-            <Skeleton
-              width={compact ? 20 : 40}
-              height={compact ? 20 : 40}
-              borderRadius="$full"
-            />
-            <YStack gap="$1">
-              <Skeleton width={64} height={16} />
-              <Skeleton width={96} height={14} />
-            </YStack>
+          <XStack alignItems="center" gap={MARKET_LIST_STAR_SLOT_TO_LOGO_GAP}>
+            <Skeleton width={MARKET_LIST_STAR_SLOT_WIDTH} height={16} />
+            <XStack alignItems="center" gap={compact ? '$3' : 14}>
+              <Skeleton
+                width={compact ? 20 : 40}
+                height={compact ? 20 : 40}
+                borderRadius="$full"
+              />
+              <YStack gap="$1">
+                <Skeleton width={64} height={16} />
+                <Skeleton width={96} height={14} />
+              </YStack>
+            </XStack>
           </XStack>
         ),
       },

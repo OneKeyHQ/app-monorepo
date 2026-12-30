@@ -38,6 +38,8 @@ import {
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 
+import { readLaidOutWidth } from './laidOutWidth';
+
 import type {
   Control,
   FieldValues,
@@ -242,7 +244,7 @@ function ColumnLabel({
   const reportWidth = useCallback(() => {
     const element = ref.current as HTMLElement | null;
     if (!platformEnv.isNative && element) {
-      report(keyRef.current, element.offsetWidth);
+      report(keyRef.current, readLaidOutWidth(element));
     }
   }, [report]);
   // Read before the first frame, so no value shows where it then leaves.
@@ -305,6 +307,10 @@ export function SignatureConfirmRow({
   const valueArea = column
     ? ({ flex: 1, minWidth: 0 } as const)
     : ({ flexShrink: 1 } as const);
+  // An address has the room from its label to the row's end, whatever its own width, for the names under it: in an area
+  // only as wide as they are, a phone breaks the last one off on a rounding (OK-69830).
+  const wholeValueArea =
+    isValueWhole && !column ? ({ flexGrow: 1 } as const) : undefined;
   // A row that opens something and has no value of its own (Data) ends in its mark, as on the phone, rather than leaving
   // it where a value would start.
   const pressedValueArea = hasValue
@@ -312,7 +318,7 @@ export function SignatureConfirmRow({
     : ({ flex: 1 } as const);
   const value = (
     <YStack
-      {...(onPress ? pressedValueArea : valueArea)}
+      {...(onPress ? pressedValueArea : { ...valueArea, ...wholeValueArea })}
       alignItems={column ? 'flex-start' : 'flex-end'}
       gap="$1"
     >

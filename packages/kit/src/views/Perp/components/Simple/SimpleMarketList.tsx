@@ -1,7 +1,6 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import { useIntl } from 'react-intl';
 import { View } from 'react-native';
 import {
   CollapsiblePagerView,
@@ -10,7 +9,7 @@ import {
 import Animated, { useEvent } from 'react-native-reanimated';
 
 import {
-  Spinner,
+  XStack,
   YStack,
   useScrollContentTabBarOffset,
   useTheme,
@@ -20,7 +19,6 @@ import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsM
 import type { IPerpsMarketRowItem } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useSimpleMarketAssetCtxs } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getDexIndexByAssetId,
@@ -53,20 +51,39 @@ type IMarketPageProps = {
   favorites: ReturnType<typeof useSimpleMarketFavorites>;
   category: IMarketCategory;
   isSelected: boolean;
-  pendingQuoteText: string;
+  deferRows: boolean;
   swipeRevision?: number;
   onOpen: (coin: string) => void;
   tokenSearchAliases?: ITokenSearchAliases;
-  emptyState: ReactElement;
+  emptyState?: ReactElement;
   refreshing: boolean;
   onRefresh: () => void;
 };
+
+// Native loading rows are 56pt. Match the actual 72pt market rows instead.
+const MarketSkeleton = memo(function MarketSkeleton() {
+  return (
+    <YStack>
+      {Array.from({ length: 10 }, (_, index) => (
+        <XStack key={index} height={72} alignItems="center" gap="$3">
+          <YStack width={32} height={32} borderRadius="$full" bg="$neutral4" />
+          <YStack flex={1} gap="$2">
+            <YStack width="$16" height="$4" borderRadius="$1" bg="$neutral4" />
+            <YStack width="$12" height="$3" borderRadius="$1" bg="$neutral4" />
+          </YStack>
+          <YStack width="$20" height="$4" borderRadius="$1" bg="$neutral4" />
+          <YStack width="$16" height="$8" borderRadius="$2" bg="$neutral4" />
+        </XStack>
+      ))}
+    </YStack>
+  );
+});
 
 const SimpleMarketPage = memo(function SimpleMarketPage({
   favorites,
   category,
   isSelected,
-  pendingQuoteText,
+  deferRows,
   swipeRevision,
   onOpen,
   tokenSearchAliases,
@@ -77,11 +94,13 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   const tabOffset = useScrollContentTabBarOffset();
   const theme = useTheme();
   const themeVariant = useThemeVariant();
-  const contexts = useSimpleMarketAssetCtxs(isSelected);
+  const contexts = useSimpleMarketAssetCtxs(isSelected && !deferRows);
+  const markets = deferRows ? undefined : category.markets;
+  const pending = !markets || !emptyState;
   // Keep identity and formatted quotes for unchanged contracts between feed ticks.
   const quoteReaders = useMemo(
     () =>
-      category.markets.map((market) => {
+      markets?.map((market) => {
         const dex = getDexIndexByAssetId(market.assetId);
         const index = toCtxIndex(market.assetId, dex);
         const identity = {
@@ -110,10 +129,10 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
           return token;
         };
       }),
-    [category.markets, tokenSearchAliases],
+    [markets, tokenSearchAliases],
   );
   const tokens = useMemo(
-    () => quoteReaders.map((read) => read(contexts, isSelected)),
+    () => quoteReaders?.map((read) => read(contexts, isSelected)) ?? [],
     [quoteReaders, contexts, isSelected],
   );
   return (
@@ -121,7 +140,7 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
       favorites={favorites}
       tokens={tokens}
       pendingQuoteText={
-        isSelected || (swipeRevision ?? 0) > 0 ? pendingQuoteText : undefined
+        isSelected || (swipeRevision ?? 0) > 0 ? '- -' : undefined
       }
       onMoveFavoriteToTop={
         category.id === 'favorites' ? favorites.moveToTop : undefined
@@ -129,8 +148,11 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
       onOpen={onOpen}
       listContainerProps={{ paddingBottom: (tabOffset ?? 0) + 16 }}
       listEmpty={
-        <YStack mx="$5" py="$2">
-          {emptyState}
+        <YStack mx="$5" py={pending ? '$0' : '$2'}>
+          {pending && (isSelected || swipeRevision !== undefined) ? (
+            <MarketSkeleton />
+          ) : null}
+          {pending ? null : emptyState}
         </YStack>
       }
       testID={`perps-simple-market-list-${category.id}`}
@@ -145,8 +167,10 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
 
 type ISimpleMarketListProps = {
   favorites: IMarketPageProps['favorites'];
-  overview: ReactElement;
+  hasShownHome: boolean;
+  renderOverview: (preview: boolean) => ReactElement;
   categories: IMarketCategory[];
+  categoriesPending: boolean;
   selectedCategoryId: string;
   onOpen: IMarketPageProps['onOpen'];
   tokenSearchAliases?: ITokenSearchAliases;
@@ -154,8 +178,9 @@ type ISimpleMarketListProps = {
   renderCategories: (
     onSelect: (tabId: string) => void,
     indexDecimal: SharedValue<number>,
+    progressPageIds?: string[],
   ) => ReactElement;
-  emptyState: ReactElement;
+  emptyState?: ReactElement;
   onCategoryChange: (tabId: string) => void;
   refreshing: boolean;
   onRefresh: () => void;
@@ -163,8 +188,10 @@ type ISimpleMarketListProps = {
 
 export function SimpleMarketList({
   favorites,
-  overview,
+  hasShownHome,
+  renderOverview,
   categories,
+  categoriesPending,
   selectedCategoryId,
   onOpen,
   tokenSearchAliases,
@@ -175,10 +202,6 @@ export function SimpleMarketList({
   refreshing,
   onRefresh,
 }: ISimpleMarketListProps) {
-  const intl = useIntl();
-  const pendingQuoteText = intl.formatMessage({
-    id: ETranslations.tray_loading_title,
-  });
   const pagerRef = useRef<CollapsiblePagerView>(null);
   const [overviewHeight, setOverviewHeight] = useState<number | null>(null);
   const [categoriesHeight, setCategoriesHeight] = useState<number | null>(null);
@@ -187,13 +210,39 @@ export function SimpleMarketList({
   const isLayoutReady =
     hasViewport && overviewHeight !== null && categoriesHeight !== null;
   const isPagerVisible = !platformEnv.isNative || isLayoutReady;
+  const canBuildRows = isPagerVisible && isHomeFocused && !!emptyState;
+  const [builtPages, setBuiltPages] = useState(() => new Set<string>());
   const themeVariant = useThemeVariant();
-  const pages = useMemo(
-    () => categories.map(({ id }) => ({ key: id, name: id })),
-    [categories],
+  // iOS accepts initialPage until its first command. Keep it independent
+  // of swipes, but let the first server response move the selected slot.
+  const initialPage = useRef<{ index: number; pending: boolean } | undefined>(
+    undefined,
   );
-  // Tap commands switch immediately; swipe progress still follows the native
-  // pager. The controller preserves identity when server categories change.
+  const swipe = useRef<
+    { categories: IMarketCategory[]; tappedKey?: string } | undefined
+  >(undefined);
+  // UIKit retains the old numeric slot until idle. Keep its rows attached
+  // until we know which category the swipe landed on.
+  const pagerCategories = swipe.current?.categories ?? categories;
+  const progressPageIds = useMemo(
+    () => pagerCategories.map(({ id }) => id),
+    [pagerCategories],
+  );
+  const pages = useMemo(
+    () => progressPageIds.map((id) => ({ key: id, name: id })),
+    [progressPageIds],
+  );
+  const pageOrder = platformEnv.isNativeIOS
+    ? JSON.stringify(progressPageIds)
+    : undefined;
+  const pendingSync = useRef<
+    | {
+        key: string;
+        order: string;
+        frame?: number;
+      }
+    | undefined
+  >(undefined);
   const controller = useAppPagerController({
     pages,
     initialTabName: selectedCategoryId,
@@ -201,8 +250,109 @@ export function SimpleMarketList({
     animationEnabled: false,
     removedPageFallback: { tabName: 'perps' },
     onSelectionChange: ({ tabName }) => onCategoryChange(tabName),
+    onBeforeCommand: (index, _, reason) => {
+      if (pageOrder === undefined || !pagerRef.current) return;
+      if (initialPage.current && !swipe.current)
+        initialPage.current.pending = false;
+      if (reason === 'sync') return;
+      // Ordinary taps already target mounted slots.
+      if (reason === 'command' && !pendingSync.current) {
+        return;
+      }
+      // A reorder can land after idle but before the tap reaches UIKit.
+      // Rebase the outstanding selection until a gesture or native ack replaces it.
+      const requested =
+        reason === 'reconcile' && pendingSync.current
+          ? pendingSync.current.key
+          : pages[index].key;
+      pendingSync.current = {
+        key: progressPageIds.includes(requested) ? requested : 'perps',
+        order: pageOrder,
+      };
+      // A reorder with no size change won't emit a layout event.
+      scheduleSync();
+    },
   });
-  const { jumpToTab, indexDecimal } = controller;
+  const { jumpToTab, selectIndex, indexDecimal, selectedIndex } = controller;
+  if (hasShownHome) {
+    initialPage.current ??= {
+      index: selectedIndex,
+      pending: !!platformEnv.isNativeIOS && categoriesPending,
+    };
+    if (initialPage.current.pending && !categoriesPending && !swipe.current) {
+      initialPage.current.index = selectedIndex;
+      initialPage.current.pending = false;
+    }
+  }
+  const selectCategory = useCallback(
+    (id: string) => {
+      if (swipe.current) {
+        swipe.current.tappedKey = id;
+        return;
+      }
+      if (initialPage.current?.pending && !swipeRevision) {
+        const index = pages.findIndex(({ key }) => key === id);
+        if (index < 0) return;
+        initialPage.current.index = index;
+        indexDecimal.value = index;
+        selectIndex(index);
+        return;
+      }
+      jumpToTab(id);
+    },
+    [indexDecimal, jumpToTab, pages, selectIndex, swipeRevision],
+  );
+
+  // Fabric layout can precede UIKit's deferred slot rebuild. Coalesce the
+  // layout callbacks and wait for selection acknowledgement, not dispatch.
+  function scheduleSync() {
+    const pending = pendingSync.current;
+    if (
+      !pending ||
+      pending.order !== pageOrder ||
+      swipe.current ||
+      pending.frame !== undefined
+    ) {
+      return;
+    }
+    pending.frame = requestAnimationFrame(() => {
+      pending.frame = undefined;
+      if (
+        pendingSync.current !== pending ||
+        !pagerRef.current ||
+        swipe.current
+      ) {
+        return;
+      }
+      controller.syncCurrentPage(
+        pages.findIndex(({ key }) => key === pending.key),
+      );
+    });
+  }
+  // Build the selected list first, then one more distance per frame. Already
+  // rendered categories keep their rows when a tap moves the center.
+  useEffect(() => {
+    if (!platformEnv.isNative || !canBuildRows) return;
+    const distances = pages.map(({ key }, index) =>
+      builtPages.has(key) ? Infinity : Math.abs(index - selectedIndex),
+    );
+    const nearest = Math.min(...distances);
+    if (!Number.isFinite(nearest)) return;
+    const frame = requestAnimationFrame(() => {
+      setBuiltPages(
+        new Set(
+          pages
+            .filter(
+              (_, index) =>
+                distances[index] === nearest || distances[index] === Infinity,
+            )
+            .map(({ key }) => key),
+        ),
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [builtPages, canBuildRows, pages, selectedIndex]);
+
   // Native colors track the gesture on the UI thread, even while market data
   // is updating on the JS thread. Web supplies progress from its DOM pager.
   const nativePageScroll = useEvent<
@@ -221,7 +371,11 @@ export function SimpleMarketList({
     [indexDecimal],
   );
 
-  const pager = (
+  const overview = useMemo(
+    () => (hasShownHome ? renderOverview(false) : null),
+    [hasShownHome, renderOverview],
+  );
+  const pager = hasShownHome && (
     <AnimatedMarketPager
       ref={pagerRef}
       testID="perps-simple-market-pager"
@@ -232,7 +386,7 @@ export function SimpleMarketList({
       importantForAccessibility={
         isPagerVisible ? 'auto' : 'no-hide-descendants'
       }
-      initialPage={controller.initialIndex}
+      initialPage={initialPage.current?.index ?? selectedIndex}
       scrollEnabled={!platformEnv.isNative || isLayoutReady}
       onLayout={({ nativeEvent }) => {
         if (nativeEvent.layout.width > 0 && nativeEvent.layout.height > 0) {
@@ -241,7 +395,7 @@ export function SimpleMarketList({
       }}
       // Keep scroller ownership stable while switching categories, as the Home
       // pager does. Recreating a page also reattaches the shared native header.
-      pageRetentionDistance={categories.length}
+      pageRetentionDistance={pagerCategories.length}
       {...(platformEnv.isNative
         ? {
             nestedScrollEnabled: true,
@@ -264,18 +418,25 @@ export function SimpleMarketList({
           collapsable={false}
           flexShrink={0}
           bg={themeVariant === 'light' ? '$bgSubdued' : '$bgApp'}
-          // Measure independently of the pager slot's previous height.
+          // Clip late positions to the old inset until the sticky bar moves.
+          height={overviewHeight ?? undefined}
+          overflow="hidden"
           style={{ position: 'absolute', top: 0, left: 0, right: 0 }}
-          onLayout={({ nativeEvent }) => {
-            // Moving the native header must not replace the last measured content
-            // height with an empty layout and reset the shared header offset.
-            const height = Math.ceil(nativeEvent.layout.height);
-            if (Number.isFinite(height) && height > 0) {
-              setOverviewHeight(height);
-            }
-          }}
         >
-          {overview}
+          <YStack
+            collapsable={false}
+            flexShrink={0}
+            onLayout={({ nativeEvent }) => {
+              // Moving the native header must not replace the last measured content
+              // height with an empty layout and reset the shared header offset.
+              const height = Math.ceil(nativeEvent.layout.height);
+              if (Number.isFinite(height) && height > 0) {
+                setOverviewHeight(height);
+              }
+            }}
+          >
+            {overview}
+          </YStack>
         </YStack>
       }
       stickyHeader={
@@ -297,7 +458,11 @@ export function SimpleMarketList({
             }
           }}
         >
-          {renderCategories(jumpToTab, indexDecimal)}
+          {renderCategories(
+            selectCategory,
+            indexDecimal,
+            pagerCategories !== categories ? progressPageIds : undefined,
+          )}
         </YStack>
       }
       onPageScroll={
@@ -307,24 +472,61 @@ export function SimpleMarketList({
           : handlePageScroll
       }
       onPageSelected={({ nativeEvent }) => {
-        if (categories[nativeEvent.position]) {
-          controller.selectIndex(nativeEvent.position);
+        const pending = pendingSync.current;
+        if (swipe.current?.tappedKey) return;
+        const id = pagerCategories[nativeEvent.position]?.id;
+        const index = pages.findIndex(({ key }) => key === id);
+        if (index < 0 || !id) return;
+        if (pending) {
+          if (swipe.current) pending.key = id;
+          else if (pending.key !== id) return;
+          else pendingSync.current = undefined;
         }
+        controller.selectIndex(index);
       }}
       onPageScrollStateChanged={({ nativeEvent }) => {
+        if (nativeEvent.pageScrollState === 'idle' && swipe.current) {
+          const { tappedKey } = swipe.current;
+          swipe.current = undefined;
+          if (pagerCategories !== categories) {
+            setSwipeRevision((revision) => revision + 1);
+          }
+          if (tappedKey && pageOrder !== undefined) {
+            pendingSync.current = {
+              key: categories.some(({ id }) => id === tappedKey)
+                ? tappedKey
+                : 'perps',
+              order: pageOrder,
+            };
+          }
+          scheduleSync();
+        }
         if (nativeEvent.pageScrollState === 'dragging') {
+          if (platformEnv.isNativeIOS) {
+            // A newer drag supersedes a tap but still uses the original slots.
+            swipe.current = { categories: pagerCategories };
+          }
           // Refresh the neighboring snapshots in case quotes arrived after mount.
           setSwipeRevision((revision) => revision + 1);
         }
       }}
     >
-      {categories.map((category, index) => (
-        <View key={category.id} collapsable={false} style={LIST_STYLE}>
+      {pagerCategories.map((category, index) => (
+        <View
+          key={category.id}
+          collapsable={false}
+          style={LIST_STYLE}
+          onLayout={platformEnv.isNativeIOS ? scheduleSync : undefined}
+        >
           <SimpleMarketPage
             favorites={favorites}
             category={category}
             isSelected={isHomeFocused && category.id === controller.focusedName}
-            pendingQuoteText={pendingQuoteText}
+            deferRows={
+              !!platformEnv.isNative &&
+              !builtPages.has(category.id) &&
+              (builtPages.size === 0 || index !== selectedIndex)
+            }
             swipeRevision={
               isHomeFocused && Math.abs(index - controller.selectedIndex) === 1
                 ? swipeRevision
@@ -346,13 +548,15 @@ export function SimpleMarketList({
       {pager}
       {!isPagerVisible ? (
         <YStack
+          testID="perps-simple-home-preview"
           position="absolute"
           inset={0}
-          alignItems="center"
-          justifyContent="center"
+          overflow="hidden"
           pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
         >
-          <Spinner size="large" testID="perps-simple-market-list-loading" />
+          {renderOverview(true)}
         </YStack>
       ) : null}
     </>

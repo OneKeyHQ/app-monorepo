@@ -13,11 +13,17 @@ import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUt
 import { getOrderBookSizeDisplaySymbol } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
+import {
+  ORDER_BOOK_HORIZONTAL_SIDE_RATIO_HEIGHT,
+  ORDER_BOOK_SIDE_RATIO_GAP,
+} from '../../layouts/perpLayoutUtils';
+
+import { ORDER_BOOK_HORIZONTAL_ROW_HEIGHT } from './AnimatedDepthBlock.shared';
+
 import type { IOrderBookVariant } from './types';
 
 const loadingNumberFont = platformEnv.isNative ? '$monoRegular' : '$body';
 
-const MOBILE_HORIZONTAL_ROW_HEIGHT = 24;
 const MOBILE_VERTICAL_ROW_HEIGHT = 20;
 const MOBILE_VERTICAL_SPREAD_ROW_HEIGHT = 60;
 const MOBILE_VERTICAL_EMPTY_ROW_COUNT = 7;
@@ -59,7 +65,7 @@ function MobileVerticalEmptyRow({
 
 function MobileHorizontalEmptyRow() {
   return (
-    <XStack h={MOBILE_HORIZONTAL_ROW_HEIGHT} gap="$1" alignItems="center">
+    <XStack h={ORDER_BOOK_HORIZONTAL_ROW_HEIGHT} gap="$1" alignItems="center">
       <XStack flex={1} px="$1" justifyContent="space-between">
         <SizableText
           fontSize={12}
@@ -141,7 +147,11 @@ export function DefaultLoadingNode({
     );
 
     return (
-      <YStack flex={1} w="100%" gap={1} p="0">
+      <YStack
+        flex={1}
+        w="100%"
+        pt={ORDER_BOOK_HORIZONTAL_SIDE_RATIO_HEIGHT + ORDER_BOOK_SIDE_RATIO_GAP}
+      >
         {mobileHorizontalEmptyRowIndexes.map((index) => (
           <MobileHorizontalEmptyRow key={index} />
         ))}

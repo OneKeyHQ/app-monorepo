@@ -198,7 +198,7 @@ function updateModalStack(
   rootState: NavigationState | undefined,
 ) {
   const activeRoutes = rootState?.routes.slice(0, rootState.index + 1) ?? [];
-  const hasModalRoute = activeRoutes.some(isModalRootRoute);
+  const firstModalKey = activeRoutes.find(isModalRootRoute)?.key;
   stack.entries.forEach((entry, key) => {
     const { screen, backdrop, stackedBackdrop, disableScale, instant, flat } =
       entry;
@@ -227,10 +227,10 @@ function updateModalStack(
       return;
     }
     if (backdrop) {
-      if (instant && hidden && !hasModalRoute) {
+      if (instant && hidden) {
         setOpacityAtOnce(backdrop, '0');
       } else {
-        backdrop.style.opacity = hasModalRoute ? '1' : '0';
+        backdrop.style.opacity = firstModalKey === key ? '1' : '0';
       }
     }
     if (stackedBackdrop) {
@@ -389,7 +389,8 @@ function WebModalNavigator({
     () => getModalAnimationStack(getRootState),
     [getRootState],
   );
-  const rootRoutes = getRootState?.().routes;
+  const root = getRootState?.();
+  const rootRoutes = root?.routes.slice(0, root.index + 1);
   const firstModalKey = rootRoutes?.find(isModalRootRoute)?.key;
   const modalScreenRef = useRef<HTMLElement | null>(null);
   const backdropRef = useRef<HTMLElement | null>(null);
@@ -452,7 +453,20 @@ function WebModalNavigator({
   // none of them needs a flag of its own
   const stackBackdrop =
     ownStackBackdrop ?? (isUnderDimmed ? 'separate' : undefined);
-  const disableStackAnimation = !!stackBackdrop;
+  // StackView keeps a popped card mounted for its exit. A header update can
+  // re-render it after its route is gone. Keep the backdrop and geometry
+  // committed for this card until it unmounts or a new first modal takes over.
+  const exiting =
+    ownRootIndex < 0 ? animationStack.entries.get(rootRouteKey) : undefined;
+  const hasBackdrop = firstModalKey
+    ? firstModalKey === rootRouteKey
+    : !!exiting?.backdrop;
+  const hasStackedBackdrop =
+    media.gtMd &&
+    (exiting
+      ? !!exiting.stackedBackdrop
+      : !!firstModalKey && !hasBackdrop && stackBackdrop === 'separate');
+  const disableStackAnimation = exiting?.flat ?? !!stackBackdrop;
   const hasCustomContentSize =
     !!descriptor.options.modalContentMaxHeight ||
     !!descriptor.options.modalContentMaxWidth;
@@ -510,8 +524,9 @@ function WebModalNavigator({
     disableEnterScaleAnimation,
     disableStackAnimation,
     dimsWhenCovered,
-    firstModalKey,
     getRootState,
+    hasBackdrop,
+    hasStackedBackdrop,
     media.gtMd,
     rootNavigation,
     rootRouteKey,
@@ -725,7 +740,7 @@ function WebModalNavigator({
               platformEnv.isNative ? undefined : onPageContainerPressOut
             }
           >
-            {firstModalKey === rootRouteKey ? (
+            {hasBackdrop ? (
               <YStack
                 testID={backdropId}
                 ref={backdropRefCallback}
@@ -746,10 +761,7 @@ function WebModalNavigator({
               </YStack>
             ) : null}
 
-            {firstModalKey &&
-            firstModalKey !== rootRouteKey &&
-            media.gtMd &&
-            stackBackdrop === 'separate' ? (
+            {hasStackedBackdrop ? (
               <YStack
                 fullscreen
                 pointerEvents="none"

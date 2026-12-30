@@ -98,7 +98,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
-  ESplitViewType: { UNKNOWN: 'UNKNOWN' },
+  getIsInPageTwoColumn: () => false,
+  isNativeTablet: () => false,
   rootNavigationRef: {
     current: {
       getRootState: (): unknown => mockGetRootState() as unknown,
@@ -110,7 +111,6 @@ jest.mock('@onekeyhq/components', () => ({
   switchTabAsync: (route: unknown) => mockSwitchTabAsync(route),
   useIsModalPage: () => mockIsModalPage,
   useMedia: () => ({ gtLg: true }),
-  useSplitViewType: () => 'UNKNOWN',
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
@@ -128,7 +128,6 @@ jest.mock(
 
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: {
-    CleanTokenDetailInTabletDetailView: 'CleanTokenDetailInTabletDetailView',
     HideTabBar: 'HideTabBar',
   },
   appEventBus: { emit: jest.fn() },

@@ -2,7 +2,7 @@
 
 import type { ComponentType, ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -76,7 +76,9 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Badge: Object.assign(Wrapper, { Text: Wrapper }),
     Button: Wrapper,
-    Icon: () => null,
+    Icon: ({ accessibilityLabel }: { accessibilityLabel?: string }) => (
+      <span aria-label={accessibilityLabel} />
+    ),
     NumberSizeableText: Wrapper,
     ScrollView: Wrapper,
     SearchBar: ({
@@ -355,12 +357,53 @@ describe('SwapStockTickerSelector', () => {
     expect(screen.queryByTestId('swap-stock-ticker-load-more')).toBeNull();
   });
 
-  it('renders listing market tags alongside the stock name', () => {
+  it('leads list rows with the company name and puts tags beside the ticker', () => {
     mockListResult.items = [{ ...mockStock, tags: ['US'] }];
     render(<SwapStockTickerSelector />);
 
-    expect(screen.getByText('US')).toBeTruthy();
-    expect(screen.getByText(mockStock.name)).toBeTruthy();
+    const row = screen.getByTestId('swap-stock-ticker-AAPL');
+    const text = row.textContent ?? '';
+    expect(text.indexOf('Apple')).toBeLessThan(text.indexOf('US'));
+    expect(text.indexOf('US')).toBeLessThan(text.indexOf('AAPL'));
+  });
+
+  it('marks a stock with 24/7 when an issuer other than Ondo lists it', () => {
+    mockListResult.items = [
+      { ...mockStock, variants: [{ tokenId: 'aapl-x', issuer: 'xStocks' }] },
+      {
+        ...mockStock,
+        stockId: 'TMO',
+        variants: [{ tokenId: 'tmo-ondo', issuer: 'Ondo' }],
+      },
+    ];
+    render(<SwapStockTickerSelector />);
+
+    expect(
+      within(screen.getByTestId('swap-stock-ticker-AAPL')).getByLabelText(
+        '24/7',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId('swap-stock-ticker-TMO')).queryByLabelText(
+        '24/7',
+      ),
+    ).toBeNull();
+  });
+
+  it('uses the ticker as the list row title when the stock has no name', () => {
+    mockListResult.items = [{ ...mockStock, name: ' ' }];
+    render(<SwapStockTickerSelector />);
+
+    expect(screen.getAllByText('AAPL')).toHaveLength(1);
+  });
+
+  it('leads the header with the company name over the ticker', () => {
+    mockHeaderOnly = true;
+    render(<SwapStockTickerSelector />);
+
+    const header = screen.getByTestId('swap-stock-market-token-header');
+    const text = header.textContent ?? '';
+    expect(text.indexOf('Apple')).toBeLessThan(text.indexOf('AAPL'));
   });
 
   it('starts selecting the debounced search result before closing', async () => {

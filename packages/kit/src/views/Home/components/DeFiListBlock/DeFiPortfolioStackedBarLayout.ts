@@ -4,8 +4,7 @@ import type { IPortfolioSlice } from './DeFiPortfolioStats';
 
 export type IStackedBarSegment = {
   key: string;
-  /** 0..100. Used as `flexBasis: ${flexBasis}%` by the renderer; also
-   * the source of truth for the tooltip's one-decimal percent string. */
+  /** Share of the width left after gaps, also used for the tooltip percent. */
   flexBasis: number;
   colorToken: string;
   /** Display label shared with the tooltip, e.g. "12.7%". */
@@ -17,6 +16,8 @@ export type IStackedBarSegment = {
   /** Network IDs the protocol spans. Tooltip surfaces multi-chain
    * logos when length > 1; transparent in single-chain contexts. */
   networkIds: string[];
+  /** Underlying protocol keys represented by this segment. */
+  protocolKeys: string[];
 };
 
 export function buildStackedBarSegments(
@@ -30,5 +31,6 @@ export function buildStackedBarSegments(
     sliceLabel: s.label,
     netWorth: s.netWorth,
     networkIds: s.networkIds,
+    protocolKeys: s.protocolKeys ?? [s.key],
   }));
 }

@@ -6,12 +6,15 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { TradingViewNativeMultiChartLayoutSelect } from '../TradingViewNative/multiChart/TradingViewNativeMultiChartLayoutSelect';
+
 import {
   TradingViewChartControls,
   TradingViewChartModeSelect,
   TradingViewChartModeSelectContext,
 } from './TradingViewChartControls';
 import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
+import { TradingViewDesktopHeaderActionsContext } from './TradingViewDesktopHeaderActionsContext';
 import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 
 const mockWorkspaceSelect = {
@@ -46,18 +49,32 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => ({
   Icon: () => null,
   IconButton: ({
+    hotKey,
+    hoverStyle,
+    iconSize,
     onPress,
     testID,
     title,
   }: {
+    hotKey?: boolean;
+    hoverStyle?: { bg?: string };
+    iconSize?: string;
     onPress?: () => void;
     testID?: string;
     title?: string;
   }) => (
-    <button data-testid={testID} onClick={onPress} type="button">
+    <button
+      data-testid={testID}
+      data-hot-key={hotKey}
+      data-hover-bg={hoverStyle?.bg}
+      data-icon-size={iconSize}
+      onClick={onPress}
+      type="button"
+    >
       {title}
     </button>
   ),
+  Popover: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
   ScrollView: ({
     children,
     testID,
@@ -113,6 +130,7 @@ jest.mock('@onekeyhq/components', () => ({
     minHeight,
     mr,
     pb,
+    pr,
     pt,
     py,
     testID,
@@ -128,6 +146,7 @@ jest.mock('@onekeyhq/components', () => ({
     minHeight?: number;
     mr?: number;
     pb?: string;
+    pr?: string;
     pt?: string;
     py?: string;
     testID?: string;
@@ -143,6 +162,7 @@ jest.mock('@onekeyhq/components', () => ({
       data-justify-content={justifyContent}
       data-min-height={minHeight}
       data-pb={pb}
+      data-pr={pr}
       data-pt={pt}
       data-py={py}
       data-testid={testID}
@@ -522,7 +542,7 @@ describe('TradingView chart controls', () => {
       });
     };
 
-    // A tablet split-view pane leaves room beside the trailing tools.
+    // A tablet column leaves room beside the trailing tools.
     layoutIntervalArea(480);
     expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -813,5 +833,216 @@ describe('TradingView chart controls', () => {
       </TradingViewDesktopChartToolsContext.Provider>,
     );
     expect(screen.getByTestId('host-chart-tools')).toBeTruthy();
+  });
+});
+
+const renderInHostHeader = (actions: ReactNode) => (
+  <div data-testid="host-header">{actions}</div>
+);
+const renderNoHostHeaderActions = () => null;
+const mockRenderInHostHeader = jest.fn(renderInHostHeader);
+
+describe('view actions in a host header', () => {
+  const TRAILING_CONTROLS = (
+    <>
+      <button data-testid="host-floating-window" type="button">
+        Floating window
+      </button>
+      <button data-testid="host-split-layout" type="button">
+        Split layout
+      </button>
+    </>
+  );
+  const DESKTOP_PROPS: ComponentProps<typeof TradingViewChartControls> = {
+    ...BASE_PROPS,
+    chartMode: 'native',
+    layoutMode: 'desktop',
+    onChartSwitch: jest.fn(),
+    onFullscreenToggle: jest.fn(),
+    trailingControl: TRAILING_CONTROLS,
+  };
+  // The row's separators, drawn by the mocked Stack at this height.
+  const countSeparators = () =>
+    screen
+      .getByTestId('trading-view-desktop-toolbar')
+      .querySelectorAll('[data-height="$6"]').length;
+
+  it('moves the expand toggle and the trailing controls into the header, in the row order', () => {
+    const { unmount } = render(<TradingViewChartControls {...DESKTOP_PROPS} />);
+    // Without a host they end the row after the chart switch.
+    const toolbar = screen.getByTestId('trading-view-desktop-toolbar');
+    expect(
+      toolbar.contains(
+        screen.getByTestId('trading-view-native-fullscreen-toggle'),
+      ),
+    ).toBe(true);
+    expect(toolbar.contains(screen.getByTestId('host-split-layout'))).toBe(
+      true,
+    );
+    expect(countSeparators()).toBe(1);
+    unmount();
+
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        <TradingViewChartControls {...DESKTOP_PROPS} />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    const header = screen.getByTestId('host-header');
+    const actions = [
+      'trading-view-native-fullscreen-toggle',
+      'host-floating-window',
+      'host-split-layout',
+    ].map((testID) => screen.getByTestId(testID));
+    actions.forEach((action) => {
+      expect(header.contains(action)).toBe(true);
+      expect(
+        screen.getByTestId('trading-view-desktop-toolbar').contains(action),
+      ).toBe(false);
+    });
+    expect(
+      Array.from(header.querySelectorAll('button')).map((item) =>
+        item.getAttribute('data-testid'),
+      ),
+    ).toEqual([
+      'trading-view-native-fullscreen-toggle',
+      'host-floating-window',
+      'host-split-layout',
+    ]);
+    // The chart switch stays and ends the row without a separator after it.
+    expect(
+      screen
+        .getByTestId('trading-view-desktop-toolbar')
+        .contains(screen.getByTestId('trading-view-chart-switch-trigger')),
+    ).toBe(true);
+    expect(countSeparators()).toBe(0);
+  });
+
+  it('matches the header actions and leaves room outside the trailing switch hover background', () => {
+    const controls = (
+      <TradingViewChartControls
+        {...DESKTOP_PROPS}
+        trailingControl={
+          <TradingViewNativeMultiChartLayoutSelect
+            preset="1"
+            sync={{
+              symbol: false,
+              interval: false,
+              crosshair: false,
+              time: false,
+              dateRange: false,
+            }}
+            onChange={jest.fn()}
+            onSyncChange={jest.fn()}
+          />
+        }
+      />
+    );
+    const { rerender } = render(controls);
+    const rightInset = () =>
+      screen.getByTestId('trading-view-chart-controls').getAttribute('data-pr');
+    const switchPadding = () =>
+      screen
+        .getByTestId('trading-view-chart-switch-trigger')
+        .getAttribute('data-pr');
+    expect(rightInset()).toBe('$4');
+    expect(switchPadding()).toBe('$3');
+    rerender(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        {controls}
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(rightInset()).toBe('$1.5');
+    expect(switchPadding()).toBe('$1.5');
+    const expand = screen.getByTestId('trading-view-native-fullscreen-toggle');
+    const layout = screen.getByTestId(
+      'trading-view-multi-chart-layout-trigger',
+    );
+    expect(layout.tagName).toBe('BUTTON');
+    expect(layout.dataset.hotKey).toBe('true');
+    expect(layout.dataset.iconSize).toBe(expand.dataset.iconSize);
+    expect(layout.dataset.hoverBg).toBe(expand.dataset.hoverBg);
+  });
+
+  it('still expands from the header', () => {
+    const handleFullscreenToggle = jest.fn();
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        <TradingViewChartControls
+          {...DESKTOP_PROPS}
+          onFullscreenToggle={handleFullscreenToggle}
+        />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    fireEvent.click(
+      screen.getByTestId('trading-view-native-fullscreen-toggle'),
+    );
+    expect(handleFullscreenToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows nothing of them while the header hides them', () => {
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderNoHostHeaderActions}
+      >
+        <TradingViewChartControls {...DESKTOP_PROPS} />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(
+      screen.queryByTestId('trading-view-native-fullscreen-toggle'),
+    ).toBeNull();
+    expect(screen.queryByTestId('host-floating-window')).toBeNull();
+    expect(
+      screen.getByTestId('trading-view-chart-switch-trigger'),
+    ).toBeTruthy();
+  });
+
+  it('keeps the header actions when the row has nothing else to show', () => {
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleControls={false}
+          hasVisibleIntervalSelector={false}
+          onFullscreenToggle={jest.fn()}
+        />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(screen.queryByTestId('trading-view-chart-controls')).toBeNull();
+    expect(
+      screen
+        .getByTestId('host-header')
+        .contains(screen.getByTestId('trading-view-native-fullscreen-toggle')),
+    ).toBe(true);
+  });
+
+  it('leaves the mobile row as it is', () => {
+    mockRenderInHostHeader.mockClear();
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={mockRenderInHostHeader}
+      >
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="mobile"
+          onFullscreenToggle={jest.fn()}
+        />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(mockRenderInHostHeader).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('host-header')).toBeNull();
+    expect(
+      screen
+        .getByTestId('trading-view-chart-controls')
+        .contains(screen.getByTestId('trading-view-native-fullscreen-toggle')),
+    ).toBe(true);
   });
 });

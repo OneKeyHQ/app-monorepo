@@ -26,6 +26,10 @@ import {
   webviewRefs,
 } from '@onekeyhq/kit/src/views/Discovery/utils/explorerUtils';
 import {
+  getWebPageOriginTab,
+  showOpenedWebPage,
+} from '@onekeyhq/kit/src/views/Discovery/utils/webPageTrip';
+import {
   devSettingsPersistAtom,
   settingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -81,6 +85,11 @@ type IOpenWebSiteParams = {
   tabId?: string;
   webSite?: IMatchDAppItemType['webSite'];
   dApp?: IMatchDAppItemType['dApp'];
+  isLinkOpen?: IMatchDAppItemType['isLinkOpen'];
+  // Closing the page on a phone goes back to the tab it was opened from. Off
+  // for a notification, which opens it over whatever tab is shown.
+  shouldReturnToOrigin?: boolean;
+  shouldContinue?: () => boolean;
 };
 
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
@@ -178,6 +187,49 @@ function isLocalhostUrlAllowedInDAppBrowser() {
     devSettings.settings?.allowLocalhostUrlInDAppBrowser,
   );
   return result;
+}
+
+// Whether `gotoSite` checks this input for a wallet credential before it opens
+// it: a web search, which it opens for anything that is not a URL, and text
+// with a localhost host that the user typed or submitted, which it opens as a
+// page. A link the app or a page opens, such as a bookmark, a history entry or
+// a page's navigation, is no typed text, so only a web search is checked there.
+export function shouldCheckBrowserInput(
+  input: string,
+  options?: { isLinkOpen?: boolean },
+): boolean {
+  const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
+  const isLocalhost = uriUtils.isLocalhostUrl(input);
+  if (isLocalhost && !options?.isLinkOpen) {
+    return true;
+  }
+  return (
+    // A blocked local URL is kept as it is, to show the block page.
+    (allowLocalhostUrl || !isLocalhost) &&
+    uriUtils.isWebSearchInput(input, { allowLocalhostUrl })
+  );
+}
+
+// The input of each tab that is waiting for its credential check. An entry
+// lives only while its check runs: a later `gotoSite` call for the tab removes
+// it, so the input does not replace what that call opened, and the check
+// removes its own entry when it answers.
+const pendingInputChecks = new Map<string, object>();
+
+async function isInputWithheld(tabKey: string, input: string) {
+  const check = {};
+  pendingInputChecks.set(tabKey, check);
+  try {
+    const isWalletSecret =
+      await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+        input,
+      );
+    return isWalletSecret || pendingInputChecks.get(tabKey) !== check;
+  } finally {
+    if (pendingInputChecks.get(tabKey) === check) {
+      pendingInputChecks.delete(tabKey);
+    }
+  }
 }
 
 function normalizeWebNavigationUrlForComparison(
@@ -1158,11 +1210,24 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         siteMode,
         isNewWindow,
         isInPlace,
+        isLinkOpen,
       }: IGotoSiteFnParams,
     ) => {
       if (url) {
         if (parseReferralLandingUrl(url)) {
           handleDeepLinkUrl({ url });
+          return false;
+        }
+
+        // A wallet credential is not opened, neither as a web search, which
+        // the search engine would receive, nor as a localhost page. Input of
+        // this tab still being checked is replaced by this call.
+        const tabKey = id ?? '';
+        pendingInputChecks.delete(tabKey);
+        if (
+          shouldCheckBrowserInput(url, { isLinkOpen }) &&
+          (await isInputWithheld(tabKey, url))
+        ) {
           return false;
         }
 
@@ -1256,7 +1321,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       _,
       set,
-      { dApp, webSite, isNewWindow, tabId }: IMatchDAppItemType,
+      { dApp, webSite, isNewWindow, tabId, isLinkOpen }: IMatchDAppItemType,
     ) => {
       if (webSite) {
         let favicon: string | undefined;
@@ -1275,6 +1340,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           title: webSite.title,
           favicon,
           isNewWindow,
+          isLinkOpen,
         });
       }
       if (dApp) {
@@ -1285,6 +1351,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dAppId: dApp.dappId,
           favicon: dApp.logo || dApp.originLogo,
           isNewWindow,
+          isLinkOpen,
         });
       }
     },
@@ -1294,7 +1361,15 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       get,
       set,
-      { useCurrentWindow, tabId, webSite, dApp }: IOpenWebSiteParams,
+      {
+        useCurrentWindow,
+        tabId,
+        webSite,
+        dApp,
+        isLinkOpen,
+        shouldReturnToOrigin = true,
+        shouldContinue,
+      }: IOpenWebSiteParams,
       awaitOpen: boolean,
     ) => {
       const url = dApp?.url ?? webSite?.url;
@@ -1332,6 +1407,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
       const openDApp = async () => {
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
+        if (shouldContinue?.() === false) return false;
         if (!isBrowserDataReady) {
           if (awaitOpen) {
             throw new OneKeyLocalError('Notification browser is not ready');
@@ -1357,12 +1433,41 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dApp,
           isNewWindow,
           tabId,
+          isLinkOpen,
         });
         if (opened) {
           this.setDisplayHomePage.call(set, false);
         }
         return opened;
       };
+
+      const selectBrowserInDiscovery = () => {
+        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
+          tab: ETranslations.global_browser,
+          openUrl: true,
+          shouldConsumePendingUrl: false,
+        });
+      };
+
+      const originTab = shouldReturnToOrigin
+        ? getWebPageOriginTab()
+        : undefined;
+      if (originTab) {
+        // Staying on the tab only dismisses the overlay, on its own for the
+        // reason given below. Discover is shown once the page is open in it,
+        // so that its home does not flash first.
+        await switchTabAsync(originTab);
+        clearPendingDiscoveryUrl();
+        void backgroundApiProxy.serviceSetting.setSelectedBrowserTab(
+          ETranslations.global_browser,
+        );
+        const opened = await openDApp();
+        if (opened) {
+          await showOpenedWebPage(get(activeTabIdAtom()) ?? '');
+          selectBrowserInDiscovery();
+        }
+        return opened;
+      }
 
       if (needsSwitchTab) {
         const targetTab = platformEnv.isDesktop
@@ -1374,12 +1479,17 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           // tab first, then reveal MultiTabBrowser to avoid a visible flash of
           // the old active tab.
           const opened = await openDApp();
+          if (shouldContinue?.() === false) return false;
           if (opened) {
             appEventBus.emit(
               EAppEventBusNames.ClearSavedBrowserActiveTab,
               undefined,
             );
-            await switchTabAsync(targetTab);
+            if (shouldContinue) {
+              await switchTabAsync(targetTab, { shouldContinue });
+            } else {
+              await switchTabAsync(targetTab);
+            }
           }
           return opened;
         }
@@ -1395,11 +1505,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       // Also pop inner pages and select the browser sub-tab when already there.
       if (platformEnv.isNative) {
         clearPendingDiscoveryUrl();
-        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-          tab: ETranslations.global_browser,
-          openUrl: true,
-          shouldConsumePendingUrl: false,
-        });
+        selectBrowserInDiscovery();
       }
       return openDApp();
     },
@@ -1416,6 +1522,37 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
   handleOpenWebSiteAndWait = contextAtomMethod(
     (_, set, params: IOpenWebSiteParams) =>
       this.openWebSite.call(set, params, true),
+  );
+
+  // The web view of Android reports a page once it has opened it, so only the
+  // tab has to follow. Loading the page again can add it to the history twice,
+  // and one back then stays on the same page.
+  private followAndroidWebView = contextAtomMethod(
+    async (_, set, { id, pageUrl }: { id: string; pageUrl: string }) => {
+      // Like `gotoSite`, drop a search in the short check before it opens.
+      pendingInputChecks.delete(id);
+      // A page such as about:blank gives the tab no address.
+      if (!/^https?:/i.test(pageUrl)) {
+        return;
+      }
+      const options = {
+        allowLocalhostUrl: isLocalhostUrlAllowedInDAppBrowser(),
+      };
+      // `validateUrl` turns a host it does not know into a web search.
+      const url = uriUtils.isWebSearchInput(pageUrl, options)
+        ? pageUrl
+        : uriUtils.validateUrl(pageUrl, options);
+      this.setWebTabData.call(set, { id, url });
+
+      const bookmarks = await this.getBookmarkData.call(set);
+      // The tab can be on another page by now.
+      if (this.getWebTabById.call(set, id)?.url === url) {
+        this.setWebTabData.call(set, {
+          id,
+          isBookmark: bookmarks.some((item) => item.url.includes(url)),
+        });
+      }
+    },
   );
 
   onNavigation = contextAtomMethod(
@@ -1484,7 +1621,11 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       }
 
       if (isValidNewUrl) {
-        const lastNav = lastNavigationFlags[tab.id];
+        // Android loads nothing here, so there is no loop to stop. Without the
+        // report the tab would not know if there is a page to go back to.
+        const lastNav = platformEnv.isNativeAndroid
+          ? undefined
+          : lastNavigationFlags[tab.id];
         if (lastNav && now - lastNav < 500) {
           return;
         }
@@ -1498,7 +1639,12 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
         // Only call gotoSite for real navigation, not SPA route changes
         // SPA route changes typically have loading: false and navigationType: "other"
-        if (loading) {
+        if (loading && platformEnv.isNativeAndroid) {
+          void this.followAndroidWebView.call(set, {
+            id: tab.id,
+            pageUrl: url,
+          });
+        } else if (loading) {
           void this.gotoSite.call(set, {
             url,
             title,
@@ -1506,6 +1652,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
             isNewWindow,
             isInPlace,
             id: tab.id,
+            isLinkOpen: true,
           });
         }
       }

@@ -664,7 +664,12 @@ function ProtocolChipStripBase({
         bg="$bgApp"
         position="relative"
         borderBottomWidth={StyleSheet.hairlineWidth}
-        borderBottomColor="$borderSubdued"
+        // On web the line is drawn below, inset to the content like the rows'
+        // own lines instead of running into the page's padding; the border
+        // stays, clear, so the strip keeps its height.
+        borderBottomColor={
+          platformEnv.isNative ? '$borderSubdued' : '$transparent'
+        }
         py={STRIP_PADDING_Y}
         onLayout={(e) => onHeightChange?.(e.nativeEvent.layout.height)}
       >
@@ -705,6 +710,17 @@ function ProtocolChipStripBase({
               visible={showRightArrow}
               onPress={handleScrollRight}
             />
+            <Stack
+              aria-hidden
+              pointerEvents="none"
+              position="absolute"
+              left={0}
+              right={0}
+              bottom={-StyleSheet.hairlineWidth}
+              px="$pagePadding"
+            >
+              <Stack h={StyleSheet.hairlineWidth} bg="$borderSubdued" />
+            </Stack>
           </>
         ) : null}
       </YStack>

@@ -31,6 +31,17 @@ if (harnessOutputFile) {
   if (app?.isPackaged) {
     delete process.env.ELECTRON_IS_DEV;
   }
+  // Initialize the non-resettable Desktop first-launch marker synchronously
+  // BEFORE `./app` loads store.ts or Chromium creates userData files.
+  // Never throw here so startup cannot be blocked.
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { initDesktopFirstLaunch } =
+      require('./libs/firstLaunch') as typeof import('./libs/firstLaunch');
+    initDesktopFirstLaunch();
+  } catch {
+    // Best-effort: fail closed to false without affecting app launch.
+  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require('./app');
 }

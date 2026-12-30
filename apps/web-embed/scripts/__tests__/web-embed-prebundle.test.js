@@ -1,4 +1,4 @@
-/* cspell:words POSTBUILD prebundle */
+/* cspell:words POSTBUILD prebundle linkpath onwarn */
 
 const { execFile, spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -736,8 +736,8 @@ describe('web-embed-prebundle', () => {
     ).toThrow('Archive exceeds extraction limits');
   });
 
-  it('writes a verified receipt on a cold restore', async () => {
-    const sourceDirectory = path.join(temporaryDirectory, 'source');
+  async function prepareRestore({ unsafe = false } = {}) {
+    const sourceDirectory = path.join(temporaryDirectory, 'source/web-embed');
     const releaseDirectory = path.join(temporaryDirectory, 'release');
     const outputDirectory = path.join(temporaryDirectory, 'cold/web-build');
     const receiptPath = path.join(
@@ -749,14 +749,17 @@ describe('web-embed-prebundle', () => {
     const sourceFile = path.join(sourceDirectory, 'index.html');
     fs.writeFileSync(sourceFile, '<html>restored</html>');
     const archivePath = path.join(releaseDirectory, ARCHIVE_NAME);
-    await tar.create.asyncFile(
-      {
-        cwd: sourceDirectory,
-        file: archivePath,
-        gzip: true,
-        prefix: 'web-embed',
-      },
-      ['index.html'],
+    const entries = ['web-embed/index.html'];
+    if (unsafe) {
+      fs.writeFileSync(
+        path.join(sourceDirectory, '../unexpected.txt'),
+        'outside web-embed',
+      );
+      entries.push('unexpected.txt');
+    }
+    await tar.create(
+      { cwd: path.dirname(sourceDirectory), file: archivePath, gzip: true },
+      entries,
     );
 
     const archive = fs.readFileSync(archivePath);
@@ -864,14 +867,14 @@ describe('web-embed-prebundle', () => {
       const digest = url.pathname.split('/').at(-1);
       const attempt = (blobAttempts.get(digest) || 0) + 1;
       blobAttempts.set(digest, attempt);
-      if (digest === archiveDigest && attempt === 1) {
+      if (!unsafe && digest === archiveDigest && attempt === 1) {
         throw Object.assign(new TypeError('terminated'), {
           cause: Object.assign(new Error('connection reset'), {
             code: 'ECONNRESET',
           }),
         });
       }
-      if (digest === attestationDigest && attempt === 1) {
+      if (!unsafe && digest === attestationDigest && attempt === 1) {
         return new Response('service unavailable', { status: 503 });
       }
       const bytes = blobs.get(digest);
@@ -886,6 +889,42 @@ describe('web-embed-prebundle', () => {
       }
       callback(new Error(`Unexpected command: ${command}`));
     });
+
+    return {
+      fetchImpl,
+      outputDirectory,
+      receiptPath,
+      manifest,
+      ociDigest,
+      immutableReference,
+    };
+  }
+
+  it('rejects an unexpected archive entry and cleans up the partial restore', async () => {
+    const { fetchImpl, outputDirectory, receiptPath } = await prepareRestore({
+      unsafe: true,
+    });
+    const parent = path.dirname(outputDirectory);
+    fs.mkdirSync(outputDirectory, { recursive: true });
+    const existing = path.join(outputDirectory, 'index.html');
+    fs.writeFileSync(existing, 'previous build');
+    await expect(
+      restoreRelease({ fetchImpl, outputDirectory, receiptPath }),
+    ).rejects.toThrow('Unsafe archive entry: unexpected.txt');
+    expect(fs.readFileSync(existing, 'utf8')).toBe('previous build');
+    expect(fs.existsSync(receiptPath)).toBe(false);
+    expect(fs.readdirSync(parent)).toEqual([path.basename(outputDirectory)]);
+  }, 15_000);
+
+  it('writes a verified receipt on a cold restore', async () => {
+    const {
+      fetchImpl,
+      outputDirectory,
+      receiptPath,
+      manifest,
+      ociDigest,
+      immutableReference,
+    } = await prepareRestore();
 
     expect(fs.existsSync(outputDirectory)).toBe(false);
     expect(fs.existsSync(receiptPath)).toBe(false);
@@ -920,4 +959,79 @@ describe('web-embed-prebundle', () => {
       reference: immutableReference,
     });
   }, 15_000);
+
+  function writeRawTar(file, entries) {
+    const blocks = [];
+    for (const entry of entries) {
+      const body = Buffer.from(entry.body || '');
+      const header = new tar.Header({
+        path: entry.path,
+        type: entry.type,
+        linkpath: entry.linkpath,
+        mode: entry.type === 'Directory' ? 0o755 : 0o644,
+        size: body.length,
+      });
+      header.encode();
+      blocks.push(Buffer.from(header.block), body);
+      blocks.push(Buffer.alloc((512 - (body.length % 512)) % 512));
+    }
+    blocks.push(Buffer.alloc(1024));
+    fs.writeFileSync(file, Buffer.concat(blocks));
+  }
+
+  it('completes async extraction for a link to its ancestor (CVE-2026-140251)', async () => {
+    const archive = path.join(temporaryDirectory, 'deadlock.tar');
+    const extractDir = path.join(temporaryDirectory, 'extract');
+    fs.mkdirSync(extractDir);
+    writeRawTar(archive, [
+      { path: 'a', type: 'Directory' },
+      { path: 'a/b', type: 'Link', linkpath: 'a' },
+      { path: 'after.txt', type: 'File', body: 'after' },
+    ]);
+
+    let timeoutId;
+    try {
+      await Promise.race([
+        tar.extract({ cwd: extractDir, file: archive, onwarn: () => {} }),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error('Async tar extraction deadlocked')),
+            2000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+    expect(fs.readFileSync(path.join(extractDir, 'after.txt'), 'utf8')).toBe(
+      'after',
+    );
+  });
+
+  it('keeps a chained symlink target inside the extraction root (CVE-2026-140249)', async () => {
+    const archive = path.join(temporaryDirectory, 'escape.tar');
+    const extractDir = path.join(temporaryDirectory, 'extract');
+    fs.mkdirSync(extractDir);
+    fs.writeFileSync(path.join(temporaryDirectory, 'marker.txt'), 'outside');
+    writeRawTar(archive, [
+      { path: 'x', type: 'Directory' },
+      { path: 'x/marker.txt', type: 'File', body: 'inside' },
+      { path: 'x/y', type: 'SymbolicLink', linkpath: '..' },
+      { path: 'l', type: 'SymbolicLink', linkpath: 'x/y/../marker.txt' },
+    ]);
+    await tar.extract({ cwd: extractDir, file: archive, onwarn: () => {} });
+
+    const link = path.join(extractDir, 'l');
+    if (fs.existsSync(link)) {
+      const root = fs.realpathSync(extractDir);
+      expect(fs.realpathSync(link).startsWith(`${root}${path.sep}`)).toBe(true);
+      expect(fs.readFileSync(link, 'utf8')).toBe('inside');
+    }
+    expect(
+      fs.readFileSync(path.join(temporaryDirectory, 'marker.txt'), 'utf8'),
+    ).toBe('outside');
+    expect(fs.readFileSync(path.join(extractDir, 'x/marker.txt'), 'utf8')).toBe(
+      'inside',
+    );
+  });
 });

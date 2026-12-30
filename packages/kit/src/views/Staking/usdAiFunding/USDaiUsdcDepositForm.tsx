@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -21,7 +22,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
@@ -37,17 +38,20 @@ import {
 import { ArbitrumSUSDai } from '@onekeyhq/shared/src/consts/addresses';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { useReportEarnFormRunning } from '../../Earn/pages/EarnRouter/earnFormRunning';
-import { EarnFormFooter } from '../components/EarnFormFooter';
+import {
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '../components/EarnFormFooter';
 import {
   type IManagePageV2ReceiveInputConfig,
   ManagePageV2ReceiveInput,
 } from '../components/ManagePageV2ReceiveInput';
 import { EarnSwapRoute } from '../components/ProtocolDetails/EarnSwapRoute';
-import { StakeTaskProgress } from '../components/StakeProgress';
 import {
   StakingAmountInput,
   useOnBlurAmountValue,
@@ -61,14 +65,20 @@ import {
   evaluateUSDaiSwapLiquidityRisk,
 } from './planner';
 import {
+  type IUSDaiApprovalPreview,
+  type TUSDaiApprovalRequirement,
   buildUSDaiProgressSteps,
+  buildUSDaiRewardDisplayValues,
   buildUSDaiSwapRouteNodes,
+  deriveUSDaiFeeSummary,
+  isUSDaiRouteCProjectionDeterminate,
 } from './usdAiFundingStore';
-import { USDaiNetworkFees } from './USDaiNetworkFees';
+import { USDaiNetworkFees, USDaiStepProgress } from './USDaiNetworkFees';
 import {
   type IUSDaiFundingSuccess,
   type TUSDaiRoutePreference,
   useUSDaiFundingExecution,
+  useUSDaiResumeApprovals,
   useUSDaiTokenMetadata,
   useUSDaiUsdcQuote,
 } from './useUSDaiFundingExecution';
@@ -160,18 +170,28 @@ export function USDaiUsdcDepositForm({
     usdAiLogoURI: depositTokenLogoURI,
   });
 
+  const handleFundingSuccess = useCallback(
+    (result: IUSDaiFundingSuccess) => {
+      if (!isPaymentIntentCurrent()) return;
+      setTypedAmount('');
+      onSuccess?.(result);
+    },
+    [isPaymentIntentCurrent, onSuccess],
+  );
+
   const execution = useUSDaiFundingExecution({
     accountId,
     accountAddress,
     networkId,
     vault,
     logos: tokenMeta.logos,
+    protocolLogoURI,
     isPaymentIntentCurrent,
     currencyInfo,
     beforeSwap,
     validateStakeAmount,
     isDisabled,
-    onSuccess,
+    onSuccess: handleFundingSuccess,
   });
 
   useReportEarnFormRunning(execution.isRunning);
@@ -186,6 +206,9 @@ export function USDaiUsdcDepositForm({
   const amount = getTypedAmountValue(displayAmount);
   const amountBN = useMemo(() => new BigNumber(amount || '0'), [amount]);
   const hasAmount = amountBN.isFinite() && amountBN.gt(0);
+  const exceedsUsdcPrecision = (amountBN.decimalPlaces() ?? 0) > 6;
+  const showSwapDetails =
+    (hasAmount && !exceedsUsdcPrecision) || hasRecovery || execution.isRunning;
   const balanceBN = useMemo(
     () => new BigNumber(payToken.amount || '0'),
     [payToken.amount],
@@ -203,25 +226,50 @@ export function USDaiUsdcDepositForm({
     amount,
     preferredRoute,
     logos: tokenMeta.logos,
+    currencyId: currencyInfo.id,
+    locale: intl.locale ?? '',
+    quoteRevision: execution.quoteRevision,
     enabled:
       !isDisabled &&
       !hasRecovery &&
       Boolean(accountId && accountAddress && networkId),
   });
 
+  const resumeApprovals = useUSDaiResumeApprovals({
+    accountId,
+    accountAddress,
+    networkId,
+    progress,
+    resumeAmount,
+    enabled:
+      !isDisabled &&
+      !execution.isRunning &&
+      hasRecovery &&
+      Boolean(accountId && accountAddress && networkId),
+  });
+
   const effectiveRoute = hasRecovery
     ? progress.record.route
     : quote.activeRoute;
+  const isCheckingRecoveryApprovals =
+    hasRecovery &&
+    !execution.isRunning &&
+    effectiveRoute === 'route_c_pyusd_mint' &&
+    resumeApprovals === undefined;
+  const isCheckingRecovery = checkingBalance || isCheckingRecoveryApprovals;
   const locked = execution.isRunning || Boolean(isDisabled) || !accountAddress;
   const isLocked = locked || hasRecovery;
+  const { clearError: clearExecutionError } = execution;
   const onChangeAmount = useCallback(
     (next: string) => {
       if (isLocked || (next !== '' && !validateAmountInputForStaking(next, 6)))
-        return;
+        return false;
+      clearExecutionError?.();
       setTypedAmount(next);
       onAmountChange?.(next);
+      return true;
     },
-    [isLocked, onAmountChange],
+    [clearExecutionError, isLocked, onAmountChange],
   );
 
   const onBlurAmount = useOnBlurAmountValue(typedAmount, onChangeAmount);
@@ -234,15 +282,30 @@ export function USDaiUsdcDepositForm({
         .dividedBy(100)
         .decimalPlaces(6, BigNumber.ROUND_DOWN)
         .toFixed();
+      clearExecutionError?.();
       setTypedAmount(next);
       onAmountChange?.(next);
     },
-    [balanceBN, isLocked, onAmountChange],
+    [balanceBN, clearExecutionError, isLocked, onAmountChange],
   );
 
   const handleMax = useCallback(() => {
     handleSelectPercentage(100);
   }, [handleSelectPercentage]);
+
+  // Typed as every deposit form's amount (UniversalStake)
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'usdai-usdc-amount',
+    value: displayAmount,
+    onChange: onChangeAmount,
+    maxDecimals: 6,
+    balance: payToken.amount,
+    onSelectStage: handleSelectPercentage,
+    tokenSymbol: payToken.token.symbol || 'USDC',
+    disabled: isLocked,
+  });
 
   const payFiatUsd = useMemo(() => {
     if (!hasAmount) return '0';
@@ -324,27 +387,111 @@ export function USDaiUsdcDepositForm({
     ],
   );
 
+  const isKnownApproval = (
+    value: TUSDaiApprovalRequirement | undefined,
+  ): value is 'required' | 'satisfied' =>
+    value === 'required' || value === 'satisfied';
+  const approvalScopeKey = `${accountId}|${networkId}|${accountAddress}|${vault}`;
+  const liveApprovals = hasRecovery ? resumeApprovals : quote.approvals;
+  const liveNeedsSwapApproval = !hasRecovery && quote.needsSwapApproval;
+  const runningProjectionSnapshotRef = useRef<{
+    scopeKey: string;
+    approvals: IUSDaiApprovalPreview | undefined;
+    needsSwapApproval: boolean;
+  }>({
+    scopeKey: '',
+    approvals: undefined,
+    needsSwapApproval: false,
+  });
+  if (
+    !execution.isRunning ||
+    runningProjectionSnapshotRef.current.scopeKey !== approvalScopeKey
+  ) {
+    runningProjectionSnapshotRef.current = {
+      scopeKey: approvalScopeKey,
+      approvals: liveApprovals,
+      needsSwapApproval: liveNeedsSwapApproval,
+    };
+  } else {
+    const prevApprovals = runningProjectionSnapshotRef.current.approvals;
+    const runningQuoteApprovals = !hasRecovery ? quote.approvals : undefined;
+    const nextPyusd = isKnownApproval(runningQuoteApprovals?.pyusd)
+      ? runningQuoteApprovals.pyusd
+      : prevApprovals?.pyusd;
+    const nextUsdAi = isKnownApproval(runningQuoteApprovals?.usdAi)
+      ? runningQuoteApprovals.usdAi
+      : prevApprovals?.usdAi;
+    const mergedApprovals =
+      prevApprovals &&
+      prevApprovals.pyusd === nextPyusd &&
+      prevApprovals.usdAi === nextUsdAi
+        ? prevApprovals
+        : { pyusd: nextPyusd, usdAi: nextUsdAi };
+    runningProjectionSnapshotRef.current = {
+      scopeKey: approvalScopeKey,
+      approvals: mergedApprovals,
+      needsSwapApproval:
+        liveNeedsSwapApproval ||
+        runningProjectionSnapshotRef.current.needsSwapApproval,
+    };
+  }
+  const runningSnapshot = runningProjectionSnapshotRef.current;
+  const effectiveApprovals = execution.isRunning
+    ? runningSnapshot.approvals
+    : liveApprovals;
+  const effectiveNeedsSwapApproval = execution.isRunning
+    ? runningSnapshot.needsSwapApproval
+    : liveNeedsSwapApproval;
+  const isRouteCDeterminate = isUSDaiRouteCProjectionDeterminate({
+    route: effectiveRoute,
+    record: execution.persistedRecord,
+    approvals: effectiveApprovals,
+  });
+  let isProjectionReady = isRouteCDeterminate;
+  if (!execution.isRunning) {
+    if (hasRecovery) {
+      isProjectionReady = !isCheckingRecovery && isRouteCDeterminate;
+    } else if (effectiveRoute === 'route_c_pyusd_mint') {
+      isProjectionReady = !quote.isQuoting && isRouteCDeterminate;
+    }
+  }
+  const feeStage = useMemo(
+    () =>
+      deriveUSDaiFeeSummary({
+        route: effectiveRoute,
+        record: execution.persistedRecord,
+        approvals: effectiveApprovals,
+      }),
+    [effectiveApprovals, effectiveRoute, execution.persistedRecord],
+  );
+  const approveAndSwapLabel = intl.formatMessage({
+    id: ETranslations.swap_page_approve_and_swap,
+  });
   const progressSteps = useMemo(
     () =>
       buildUSDaiProgressSteps({
         route: effectiveRoute,
         record: execution.persistedRecord,
         isRunning: execution.isRunning,
-        needsSwapApproval: quote.needsSwapApproval,
+        needsSwapApproval: effectiveNeedsSwapApproval,
+        approvals: effectiveApprovals,
         labels: {
           approve: intl.formatMessage({ id: ETranslations.global_approve }),
+          approveSwap: approveAndSwapLabel,
           swap: intl.formatMessage({ id: ETranslations.global_swap }),
           mint: mintLabel,
           deposit: depositLabel,
         },
       }),
     [
+      approveAndSwapLabel,
+      depositLabel,
+      effectiveApprovals,
+      effectiveNeedsSwapApproval,
       effectiveRoute,
       execution.isRunning,
       execution.persistedRecord,
       intl,
-      quote.needsSwapApproval,
-      depositLabel,
       mintLabel,
     ],
   );
@@ -408,63 +555,136 @@ export function USDaiUsdcDepositForm({
 
   const handleToggleRoute = useCallback(() => {
     if (isLocked) return;
+    clearExecutionError?.();
     setPreferredRoute((prev) => {
       const current = prev === 'auto' ? quote.activeRoute : prev;
       return current === 'route_a_direct_susdai'
         ? 'route_c_pyusd_mint'
         : 'route_a_direct_susdai';
     });
-  }, [isLocked, quote.activeRoute]);
+  }, [clearExecutionError, isLocked, quote.activeRoute]);
 
+  const prevInitialAmountRef = useRef(initialAmount);
   useEffect(() => {
-    if (initialAmount !== undefined) setTypedAmount(initialAmount);
-  }, [initialAmount]);
+    if (prevInitialAmountRef.current !== initialAmount) {
+      prevInitialAmountRef.current = initialAmount;
+      clearExecutionError?.();
+      if (initialAmount !== undefined) setTypedAmount(initialAmount);
+    }
+  }, [clearExecutionError, initialAmount]);
 
-  const rewardRows = useMemo(
-    () => quote.confirmation?.rewards ?? [],
-    [quote.confirmation?.rewards],
+  const rewardValues = useMemo(
+    () =>
+      buildUSDaiRewardDisplayValues(quote.confirmation?.rewards, !hasAmount),
+    [hasAmount, quote.confirmation?.rewards],
   );
-  const rewardSummaryText = useMemo(() => {
-    if (!hasAmount) return '0 USDai';
-    if (!rewardRows.length) return '–';
-    return rewardRows
-      .map((row) => row.title?.text?.trim())
-      .filter(Boolean)
-      .join(' + ');
-  }, [hasAmount, rewardRows]);
-
-  const totalRewardFiatText = useMemo(() => {
-    if (!hasAmount || !rewardRows.length) return undefined;
-    const parts = rewardRows
-      .map((row) => row.description?.text?.trim())
-      .filter(Boolean);
-    return parts.length === 1 ? parts[0] : undefined;
-  }, [hasAmount, rewardRows]);
+  const rewardLabel = useMemo(() => {
+    const serverLabel = quote.confirmation?.title?.text?.trim();
+    if (serverLabel && !/annual rewards/i.test(serverLabel)) {
+      return serverLabel;
+    }
+    return intl.formatMessage({
+      id: ETranslations.earn_est_annual_rewards__title,
+    });
+  }, [intl, quote.confirmation?.title?.text]);
 
   const isConfirmDisabled =
     locked ||
-    checkingBalance ||
+    isCheckingRecovery ||
     progress?.kind === 'blocked' ||
     (progress?.kind === 'new' &&
       (!hasAmount ||
         isInsufficient ||
         quote.isQuoting ||
         !quote.activeSwapQuote ||
-        (amountBN.decimalPlaces() ?? 0) > 6));
+        exceedsUsdcPrecision));
   const handleConfirm = () => {
     if (!isConfirmDisabled)
-      void execution.execute({ route: effectiveRoute, amount });
+      void execution.execute({
+        route: effectiveRoute,
+        amount,
+        previewToAmount: !hasRecovery
+          ? quote.activeSwapQuote?.toAmount
+          : undefined,
+      });
   };
-  const retryOrDeposit =
-    progress?.kind === 'new'
-      ? ETranslations.earn_deposit
-      : ETranslations.global_retry;
-  const confirmText = intl.formatMessage({
-    id:
-      progress?.kind === 'resume' && resumeAmount
-        ? ETranslations.global_resume
-        : retryOrDeposit,
-  });
+  const requiresCombinedApproveSwap =
+    progress?.kind === 'new' &&
+    effectiveRoute === 'route_a_direct_susdai' &&
+    hasAmount &&
+    !isInsufficient &&
+    !exceedsUsdcPrecision &&
+    Boolean(quote.activeSwapQuote) &&
+    quote.needsSwapApproval;
+  let confirmLabelId = ETranslations.global_retry;
+  if (progress?.kind === 'resume' && resumeAmount) {
+    confirmLabelId = ETranslations.global_resume;
+  } else if (requiresCombinedApproveSwap) {
+    confirmLabelId = ETranslations.swap_page_approve_and_swap;
+  } else if (progress?.kind === 'new') {
+    confirmLabelId = ETranslations.earn_deposit;
+  }
+  const confirmText = intl.formatMessage({ id: confirmLabelId });
+  const normalizedAmount = hasAmount ? amountBN.toFixed() : '';
+  let isExecutionErrorCurrent = false;
+  if (execution.errorCode || execution.errorMessage) {
+    if (!execution.errorScope) {
+      isExecutionErrorCurrent = hasRecovery || hasAmount;
+    } else if (execution.errorScope.mode === 'recovery') {
+      if (hasRecovery) {
+        const recoveryInitial = new BigNumber(
+          progress.record.initialAmount || '0',
+        );
+        const normalizedRecoveryAmount =
+          recoveryInitial.isFinite() && recoveryInitial.gt(0)
+            ? recoveryInitial.toFixed()
+            : '';
+        const currentRecoveryTxId =
+          'row' in progress && 'txId' in progress.row.funding
+            ? progress.row.funding.txId
+            : undefined;
+        const matchesRecoveryTxId =
+          !execution.errorScope.txId ||
+          currentRecoveryTxId === execution.errorScope.txId;
+        isExecutionErrorCurrent =
+          matchesRecoveryTxId &&
+          progress.record.route === execution.errorScope.route &&
+          (!execution.errorScope.amount ||
+            normalizedRecoveryAmount === execution.errorScope.amount);
+      } else if (execution.errorScope.fromRecheck) {
+        isExecutionErrorCurrent = progress?.kind !== 'blocked';
+      } else if (execution.errorScope.transitionedFromNew) {
+        isExecutionErrorCurrent =
+          hasAmount &&
+          execution.errorScope.amount === normalizedAmount &&
+          effectiveRoute === execution.errorScope.route;
+      }
+    } else if (
+      !hasRecovery &&
+      hasAmount &&
+      execution.errorScope.amount === normalizedAmount
+    ) {
+      if (preferredRoute === 'auto') {
+        isExecutionErrorCurrent =
+          quote.isQuoting || effectiveRoute === execution.errorScope.route;
+      } else {
+        isExecutionErrorCurrent = preferredRoute === execution.errorScope.route;
+      }
+    }
+  }
+  let executionNoticeTitle: string | undefined;
+  if (isExecutionErrorCurrent) {
+    executionNoticeTitle = execution.errorMessage;
+    if (execution.errorCode === 'expired') {
+      executionNoticeTitle = intl.formatMessage({
+        id: ETranslations.buy_error_quote_expired__msg,
+      });
+    } else if (execution.errorCode === 'noRoute') {
+      executionNoticeTitle = intl.formatMessage({
+        id: ETranslations.swap_page_alert_no_provider_supports_trade,
+      });
+    }
+  }
 
   const recoveryTitle = () => {
     if (progress?.kind !== 'resume' || resumeAmount === undefined)
@@ -479,42 +699,46 @@ export function USDaiUsdcDepositForm({
   };
 
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <YStack testID="usdai-usdc-deposit-form" gap="$4">
         {offerSwitch}
         <YStack gap="$2" position="relative">
-          <StakingAmountInput
-            title={intl.formatMessage({ id: ETranslations.send_amount })}
-            disabled={isLocked}
-            hasError={isInsufficient}
-            value={displayAmount}
-            onChange={onChangeAmount}
-            onBlur={onBlurAmount}
-            tokenSelectorTriggerProps={{
-              selectedTokenImageUri: tokenMeta.logos.usdc,
-              selectedTokenSymbol: payToken.token.symbol || 'USDC',
-              selectedNetworkImageUri: network?.logoURI,
-              ...payWithTrigger,
-              disabled: isLocked || payWithTrigger?.disabled || !onOpenPayWith,
-              onPress: isLocked ? undefined : onOpenPayWith,
-            }}
-            balanceProps={{
-              value: payToken.amount,
-              onPress: isLocked || balanceBN.lte(0) ? undefined : handleMax,
-            }}
-            inputProps={{
-              testID: 'usdai-usdc-amount',
-              placeholder: '0',
-              autoFocus: !isLocked,
-            }}
-            valueProps={{
-              value: payFiat,
-              currency: currencyInfo.symbol,
-            }}
-            enableMaxAmount={!isLocked && balanceBN.gt(0)}
-            onSelectPercentageStage={handleSelectPercentage}
-            onRefreshBalance={onRefreshBalance}
-          />
+          {amountKeypad.renderAmountBox(
+            <StakingAmountInput
+              title={intl.formatMessage({ id: ETranslations.send_amount })}
+              disabled={isLocked}
+              hasError={isInsufficient}
+              value={displayAmount}
+              onChange={onChangeAmount}
+              onBlur={onBlurAmount}
+              tokenSelectorTriggerProps={{
+                selectedTokenImageUri: tokenMeta.logos.usdc,
+                selectedTokenSymbol: payToken.token.symbol || 'USDC',
+                selectedNetworkImageUri: network?.logoURI,
+                ...payWithTrigger,
+                disabled:
+                  isLocked || payWithTrigger?.disabled || !onOpenPayWith,
+                onPress: isLocked ? undefined : onOpenPayWith,
+              }}
+              balanceProps={{
+                value: payToken.amount,
+                onPress: isLocked || balanceBN.lte(0) ? undefined : handleMax,
+              }}
+              inputProps={{
+                testID: 'usdai-usdc-amount',
+                placeholder: '0',
+                autoFocus: !isLocked,
+              }}
+              valueProps={{
+                value: payFiat,
+                currency: currencyInfo.symbol,
+              }}
+              enableMaxAmount={!isLocked && balanceBN.gt(0)}
+              onSelectPercentageStage={handleSelectPercentage}
+              onRefreshBalance={onRefreshBalance}
+              {...amountKeypad.inputProps}
+            />,
+          )}
 
           <Stack
             alignSelf="center"
@@ -603,11 +827,11 @@ export function USDaiUsdcDepositForm({
           />
         ) : null}
 
-        {execution.errorMessage ? (
+        {executionNoticeTitle ? (
           <Notice
             testID="usdai-usdc-execution-error"
             type="critical"
-            title={execution.errorMessage}
+            title={executionNoticeTitle}
           />
         ) : null}
 
@@ -619,74 +843,93 @@ export function USDaiUsdcDepositForm({
           py="$5"
           gap="$4"
         >
-          <YStack gap="$1.5">
+          <YStack gap="$1.5" testID="usdai-annual-rewards">
             <SizableText size="$bodyMd" color="$textSubdued">
-              {quote.confirmation?.title?.text ||
-                intl.formatMessage({
-                  id: ETranslations.earn_est_annual_rewards__title,
-                })}
+              {rewardLabel}
             </SizableText>
-            <XStack ai="center" gap="$1.5" flexWrap="wrap">
-              <SizableText size="$bodyLgMedium" color="$text">
-                {rewardSummaryText}
-              </SizableText>
-              {totalRewardFiatText ? (
-                <SizableText size="$bodyLgMedium" color="$textSubdued">
-                  {totalRewardFiatText}
+            {hasAmount && rewardValues.length > 0 ? (
+              <YStack gap="$1">
+                {rewardValues.map((item, index) => (
+                  <XStack
+                    key={`${item.main}-${index}`}
+                    ai="center"
+                    gap="$1.5"
+                    flexWrap="wrap"
+                  >
+                    <SizableText size="$bodyLgMedium" color="$text">
+                      {item.main}
+                    </SizableText>
+                    {item.suffix ? (
+                      <SizableText size="$bodyLgMedium" color="$textSubdued">
+                        {item.suffix}
+                      </SizableText>
+                    ) : null}
+                  </XStack>
+                ))}
+              </YStack>
+            ) : (
+              <XStack ai="center" gap="$1.5" flexWrap="wrap">
+                <SizableText size="$bodyLgMedium" color="$text">
+                  {hasAmount ? '–' : '0 USDai'}
                 </SizableText>
-              ) : null}
-            </XStack>
+              </XStack>
+            )}
           </YStack>
 
           <Divider />
 
           <YStack gap="$3.5">
-            <XStack
-              role="button"
-              cursor="pointer"
-              ai="center"
-              jc="space-between"
-              onPress={() => setDetailsExpanded((prev) => !prev)}
-              testID="usdai-usdc-details-toggle"
-            >
-              <XStack ai="center" gap="$1.5">
-                <Token
-                  size="xs"
-                  borderRadius="$1"
-                  tokenImageUri={protocolLogoURI || tokenMeta.logos.usdAi}
-                />
-                <SizableText size="$bodyMdMedium" color="$text">
-                  USD.AI
-                </SizableText>
+            {showSwapDetails ? (
+              <XStack
+                role="button"
+                cursor="pointer"
+                ai="center"
+                jc="space-between"
+                onPress={() => setDetailsExpanded((prev) => !prev)}
+                testID="usdai-usdc-details-toggle"
+              >
+                <XStack ai="center" gap="$1.5">
+                  <Token
+                    size="xs"
+                    borderRadius="$1"
+                    tokenImageUri={protocolLogoURI || tokenMeta.logos.usdAi}
+                  />
+                  <SizableText size="$bodyMdMedium" color="$text">
+                    USD.AI
+                  </SizableText>
+                </XStack>
+                <XStack ai="center" gap="$1">
+                  <SizableText size="$bodyMd" color="$textSubdued">
+                    {intl.formatMessage({ id: ETranslations.global_details })}
+                  </SizableText>
+                  <Icon
+                    name={
+                      detailsExpanded
+                        ? 'ChevronTopSmallSolid'
+                        : 'ChevronDownSmallSolid'
+                    }
+                    size="$5"
+                    color="$iconSubdued"
+                  />
+                </XStack>
               </XStack>
-              <XStack ai="center" gap="$1">
-                <SizableText size="$bodyMd" color="$textSubdued">
-                  {intl.formatMessage({ id: ETranslations.global_details })}
-                </SizableText>
-                <Icon
-                  name={
-                    detailsExpanded
-                      ? 'ChevronTopSmallSolid'
-                      : 'ChevronDownSmallSolid'
-                  }
-                  size="$5"
-                  color="$iconSubdued"
-                />
-              </XStack>
-            </XStack>
+            ) : null}
 
-            {detailsExpanded ? (
+            {showSwapDetails && detailsExpanded ? (
               <YStack gap="$2.5">
-                <USDaiNetworkFees
-                  swapFee={quote.estimatedFeeFiat}
-                  currency={currencyInfo.symbol}
-                  route={effectiveRoute}
-                  needsSwapApproval={quote.needsSwapApproval}
-                  resumeFrom={
-                    progress?.kind === 'resume' ? progress.symbol : undefined
-                  }
-                  mintLabel={mintLabel}
-                />
+                {isProjectionReady ? (
+                  <USDaiNetworkFees
+                    swapFee={quote.estimatedFeeFiat}
+                    currency={currencyInfo.symbol}
+                    route={effectiveRoute}
+                    needsSwapApproval={effectiveNeedsSwapApproval}
+                    needsContinuationApproval={
+                      feeStage.needsContinuationApproval
+                    }
+                    resumeFrom={feeStage.resumeFrom}
+                    mintLabel={mintLabel}
+                  />
+                ) : null}
 
                 <XStack ai="center" jc="space-between">
                   <SizableText size="$bodySm" color="$textSubdued">
@@ -756,25 +999,24 @@ export function USDaiUsdcDepositForm({
 
       <EarnFormFooter
         isInModalContext={Boolean(isInModalContext)}
-        progress={<StakeTaskProgress steps={progressSteps} />}
+        animateProgress={false}
+        progress={
+          showSwapDetails && isProjectionReady && progressSteps.length > 1 ? (
+            <USDaiStepProgress steps={progressSteps} />
+          ) : undefined
+        }
         confirmText={confirmText}
         confirmButtonProps={{
           testID: 'usdai-usdc-deposit-submit',
           onPress: handleConfirm,
           loading:
             execution.isRunning ||
-            checkingBalance ||
+            isCheckingRecovery ||
             (hasAmount && quote.isQuoting),
           disabled: isConfirmDisabled,
         }}
-        keyboardStage={
-          <PercentageStageOnKeyboard
-            onSelectPercentageStage={
-              isLocked ? undefined : handleSelectPercentage
-            }
-            reserveSpaceUntilKeyboardShown={!isLocked}
-          />
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </StakingFormWrapper>
   );

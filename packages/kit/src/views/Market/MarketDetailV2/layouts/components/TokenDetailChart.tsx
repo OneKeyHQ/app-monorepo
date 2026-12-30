@@ -25,6 +25,7 @@ import {
   StockSimpleChart,
   TOKEN_SIMPLE_CHART_RANGES,
 } from '../../components/StockSimpleChart';
+import { useTokenDetail } from '../../hooks/useTokenDetail';
 
 import { MarketDesktopChartContainer } from './MarketDesktopChartContainer';
 import { MarketDetailProChartControls } from './MarketDetailProChartControls';
@@ -124,9 +125,33 @@ function TokenDetailChartBase({
   onEnterChartFullscreen: () => void;
 }) {
   const intl = useIntl();
+  const { isNative, networkId, tokenAddress } = useTokenDetail();
   const [{ mode }, setChartDisplayMode] =
     useMarketDetailChartDisplayModePersistAtom();
-  const [range, setRange] = useState<IStockSimpleChartRange>('1D');
+  const tokenSelectionKey = `${marketAssetId ?? ''}|${networkId}|${tokenAddress}|${String(isNative)}`;
+  const [selectionState, setSelectionState] = useState<{
+    isExplicit: boolean;
+    key: string;
+    range: IStockSimpleChartRange;
+  }>(() => ({
+    isExplicit: false,
+    key: tokenSelectionKey,
+    range: '1D',
+  }));
+  const range =
+    selectionState.key === tokenSelectionKey ? selectionState.range : '1D';
+  const allowAutoFallback =
+    selectionState.key !== tokenSelectionKey || !selectionState.isExplicit;
+  const selectRange = useCallback(
+    (nextRange: IStockSimpleChartRange) => {
+      setSelectionState({
+        isExplicit: true,
+        key: tokenSelectionKey,
+        range: nextRange,
+      });
+    },
+    [tokenSelectionKey],
+  );
   const chartAnalytics = useMarketDetailChartAnalytics();
   const isSimpleMode = mode === 'simple' && !isChartFullscreen;
   const handleModeChange = useCallback(
@@ -201,7 +226,7 @@ function TokenDetailChartBase({
                     variant={range === item ? 'secondary' : 'tertiary'}
                     borderRadius="$full"
                     onPress={() => {
-                      setRange(item);
+                      selectRange(item);
                       chartAnalytics?.onSimpleChartRangeSelect(range, item);
                     }}
                   >
@@ -238,10 +263,12 @@ function TokenDetailChartBase({
         {isSimpleMode ? (
           <StockSimpleChart
             active={active}
+            allowAutoFallback={allowAutoFallback}
             marketAssetId={marketAssetId}
             range={range}
             priceMode="token"
             priceScaleFormat="full"
+            onRangeFallback={selectRange}
           />
         ) : (
           <>

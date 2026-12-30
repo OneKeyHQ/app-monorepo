@@ -129,6 +129,7 @@ import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 import { showApiEndpointDialog } from '../../../components/ApiEndpointDialog';
 import { SettingTestIDs } from '../../../testIDs';
 
+import { AppleAdsToken } from './AppleAdsToken';
 import { AutoJumpSetting } from './AutoJumpSetting';
 import { BundleCommitSearch } from './BundleCommitSearch';
 import { CpuWatchdogDevSettings } from './CpuWatchdogDevSettings';
@@ -1279,8 +1280,7 @@ const BaseDevSettingsSection = () => {
         key: 'navigation',
         title: 'Navigation Diagnostics',
         description: 'Navigation rootState tabNavigator 排查',
-        keywords:
-          'navigation rootstate rootnavigationref tabletmainviewnavigationref tabnavigator router',
+        keywords: 'navigation rootstate rootnavigationref tabnavigator router',
       },
       {
         key: 'data',
@@ -1679,6 +1679,9 @@ const BaseDevSettingsSection = () => {
                       </SearchFilterItem>
                       <SearchFilterItem keywords="DeviceToken 设备令牌">
                         <DeviceToken />
+                      </SearchFilterItem>
+                      <SearchFilterItem keywords="Apple Ads Attribution Token">
+                        <AppleAdsToken />
                       </SearchFilterItem>
                       {platformEnv.isDesktop ? (
                         <>
@@ -2384,6 +2387,16 @@ const BaseDevSettingsSection = () => {
                       </SectionFieldItem>
 
                       <SectionFieldItem
+                        icon="CreditCardOutline"
+                        name="usePerpsLegacyMobileLayout"
+                        title="Perps 专业模式和详情页使用旧版滚动布局"
+                        subtitle="关闭分页器布局（专业模式的可折叠头部和持仓/委托/资产左右滑动，详情页的图表/信息/数据左右滑动），回到旧的滚动布局，仅 iOS/Android"
+                        searchKeywords="Perps pager layout legacy scroll 分页 布局 持仓 委托 详情"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+
+                      <SectionFieldItem
                         icon="QrCodeOutline"
                         name="unifoldUseTestDestination"
                         title="Unifold 充值改用 Arbitrum USDC 目的地（测试用）"
@@ -2904,6 +2917,16 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      {platformEnv.isNative ? (
+                        <SectionFieldItem
+                          icon="TradeOutline"
+                          name="disableMarketChartEarlyRequest"
+                          title="关闭 Market 图表提前请求"
+                          subtitle="打开详情页时由图表自己发首次请求，用于对比日志 detailChartShown 的耗时"
+                        >
+                          <Switch size={ESwitchSize.small} />
+                        </SectionFieldItem>
+                      ) : null}
                       <SectionFieldItem
                         icon="BrowserOutline"
                         name="allowLocalhostUrlInDAppBrowser"

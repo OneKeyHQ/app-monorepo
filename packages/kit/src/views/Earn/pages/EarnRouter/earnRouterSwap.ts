@@ -2,8 +2,10 @@ import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { buildSwapQuoteProviderKey } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { checkSwapLatestBalanceSufficient } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
+import { buildCustomSlippageQuoteResultCtx } from '@onekeyhq/kit/src/views/Swap/utils/swapReviewState';
 import type {
   IUSDaiSwapRequest,
   IVerifiedUSDaiSwap,
@@ -15,14 +17,17 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { isReceiptFinalized } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   USD_AI_SWAP_MAX_SLIPPAGE_PERCENT,
   getUSDaiSwapSlippage,
+  isUSDaiSwapQuoteExpiredError,
 } from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
 import type {
   IEarnFundingState,
@@ -44,7 +49,10 @@ import type {
   ISwapQuoteEventPayload,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
-import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
+import type {
+  IBroadcastAcceptedFact,
+  ISendTxOnSuccessData,
+} from '@onekeyhq/shared/types/tx';
 
 import { resolveEarnFundingTxOutcome } from '../../tasks/earnFundingTxOutcome';
 import {
@@ -70,16 +78,33 @@ import {
   readEarnTxReceipt,
 } from './earnFundingTxReaders';
 import {
+  canVerifyEarnBridgeAmounts,
+  canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
+  checkEarnVaultQuote,
   getEarnSwapSlippage,
   getEarnSwapSpender,
+  getEarnUnsupportedOrderKind,
   isEarnBridge,
   isUsableEarnSwapQuote,
+  matchesEarnQuoteDiagnostic,
+  matchesEarnQuoteRequest,
+  readEarnSwapQuoteLimit,
 } from './earnRouter.utils';
 import { getEarnSwapSettlement } from './earnSwapSettlement';
 
 import type { reserveEarnFunding } from './earnFundingRegistry';
+import type {
+  IEarnSwapLimitIssue,
+  IEarnSwapQuoteIssue,
+  IEarnVaultQuoteLimits,
+} from './earnRouter.utils';
+import type {
+  IEarnSwapFallbackConfirmRequest,
+  IEarnSwapReviewDialogOptions,
+} from './EarnSwapReviewDialog';
+import type { IntlShape } from 'react-intl';
 
 // Paying with another token on a provider that takes only its own: a real
 // swap through the app's swap service, then the provider's own deposit form
@@ -100,9 +125,16 @@ export type IEarnSwapReason =
 export class EarnSwapError extends OneKeyLocalError {
   reason: IEarnSwapReason;
 
-  constructor(reason: IEarnSwapReason, message?: string) {
+  quoteIssue?: IEarnSwapQuoteIssue;
+
+  constructor(
+    reason: IEarnSwapReason,
+    message?: string,
+    quoteIssue?: IEarnSwapQuoteIssue,
+  ) {
     super(message ?? reason);
     this.reason = reason;
+    this.quoteIssue = quoteIssue;
   }
 }
 
@@ -114,6 +146,86 @@ export type IEarnSwapAccount = {
 
 const QUOTE_TIMEOUT_MS = 15_000;
 const PREPARATION_VALIDITY_MS = 60_000;
+
+export function readEarnProviderMinimum({
+  intl,
+  message,
+  fromToken,
+  amount,
+}: {
+  intl: IntlShape;
+  message: unknown;
+  fromToken: ISwapToken;
+  amount: string;
+}): IEarnSwapLimitIssue | undefined {
+  if (
+    typeof message !== 'string' ||
+    message.length > 256 ||
+    !fromToken.symbol ||
+    !tokenRebaseUtils.equalBalanceMultipliers(fromToken.balanceMultiplier, '1')
+  ) {
+    return undefined;
+  }
+  const marker = '__earn_min_amount__';
+  const template = intl.formatMessage(
+    { id: ETranslations.provider_min_amount_required },
+    { amount: marker, token: fromToken.symbol },
+  );
+  const parts = template.split(marker);
+  if (parts.length !== 2) return undefined;
+  const [prefix, suffix] = parts;
+  if (
+    !message.startsWith(prefix) ||
+    !message.endsWith(suffix) ||
+    message.length <= prefix.length + suffix.length
+  ) {
+    return undefined;
+  }
+  const value = message.slice(prefix.length, message.length - suffix.length);
+  const result = readEarnSwapQuoteLimit({
+    limit: { min: value },
+    amount,
+    decimals: fromToken.decimals,
+    source: 'providerText',
+  });
+  if (!result || result === 'invalid') return undefined;
+  return result.side === 'min' ? result : undefined;
+}
+
+export function selectEarnSwapQuoteIssue(
+  issues: Iterable<IEarnSwapQuoteIssue>,
+  amount: string,
+): IEarnSwapQuoteIssue | undefined {
+  const input = new BigNumber(amount);
+  let wrap: IEarnSwapQuoteIssue | undefined;
+  let selected: IEarnSwapLimitIssue | undefined;
+  let selectedDistance: BigNumber | undefined;
+
+  for (const issue of issues) {
+    if (issue.kind === 'signedOrderUnsupported') {
+      return issue;
+    }
+    if (issue.kind === 'wrapUnsupported') {
+      wrap = issue;
+    } else {
+      const distance = new BigNumber(issue.value).minus(input).abs();
+      const preferMin = selected?.side === 'max' && issue.side === 'min';
+      const preferStructured =
+        selected?.side === issue.side &&
+        selected.source === 'providerText' &&
+        issue.source === 'structured';
+      if (
+        !selectedDistance ||
+        distance.lt(selectedDistance) ||
+        (distance.eq(selectedDistance) && (preferMin || preferStructured))
+      ) {
+        selected = issue;
+        selectedDistance = distance;
+      }
+    }
+  }
+  return wrap ?? selected;
+}
 
 /**
  * Asks the swap service for the pair and keeps the best quote it can carry
@@ -129,9 +241,12 @@ export function fetchEarnSwapQuote({
   signal,
   onBest,
   distinguishQuoteErrors,
+  depositQuoteIntl,
   acceptQuote,
+  transferLimits,
   source = ESwapQuoteSource.EARN,
   usdAiRoute,
+  standalone = false,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -144,19 +259,34 @@ export function fetchEarnSwapQuote({
   signal?: AbortSignal;
   onBest?: (quote: IFetchQuoteResult) => void;
   distinguishQuoteErrors?: boolean;
+  depositQuoteIntl?: IntlShape;
   acceptQuote?: (quote: IFetchQuoteResult) => boolean;
+  transferLimits?: IEarnVaultQuoteLimits;
   source?: ESwapQuoteSource;
   usdAiRoute?: IUSDaiSwapRequest['route'];
+  // True when the swap settles as its own order through Swap history and
+  // balance arrival (12-10), rather than chaining directly from an EVM receipt
+  standalone?: boolean;
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
-  // A same-network swap funds the next step only with an output its receipt
-  // can prove; any other would stop after the swap, before the deposit
+  // A combined same-network swap funds the next step only with an output its
+  // receipt can prove; a standalone two-step swap checks balance arrival
+  const canVerifySameNetworkOutput = standalone
+    ? !tokenRebaseUtils.isScalingBalanceMultiplier(
+        fromToken.balanceMultiplier,
+      ) &&
+      canVerifyEarnStandaloneSwapOutput({
+        payNetworkId: fromToken.networkId,
+        token: toToken,
+      })
+    : canVerifyEarnSwapOutput({
+        payNetworkId: fromToken.networkId,
+        token: toToken,
+      });
   if (
-    !isBridge &&
-    !canVerifyEarnSwapOutput({
-      payNetworkId: fromToken.networkId,
-      token: toToken,
-    })
+    isBridge
+      ? !canVerifyEarnBridgeAmounts(fromToken, toToken)
+      : !canVerifySameNetworkOutput
   ) {
     return Promise.reject(new EarnSwapError('unsupported'));
   }
@@ -164,12 +294,37 @@ export function fetchEarnSwapQuote({
   const quoteRequestId = `earn-swap-${generateUUID()}`;
   return new Promise((resolve, reject) => {
     const quotes = new Map<string, IFetchQuoteResult>();
+    const quoteIssues = new Map<string, IEarnSwapQuoteIssue>();
     let isDone = false;
     let best: IFetchQuoteResult | undefined;
     let quoteHadError = false;
     let receivedQuoteResults = false;
     const finishRef: { current: (error?: Error) => void } = {
       current: () => undefined,
+    };
+    const finishQuoteResults = (end: 'done' | 'close' | 'empty') => {
+      if (best) {
+        finishRef.current();
+        return;
+      }
+      if (!distinguishQuoteErrors) {
+        finishRef.current();
+        return;
+      }
+      if (end === 'close') {
+        finishRef.current(new EarnSwapError('unknown'));
+        return;
+      }
+      const issue = selectEarnSwapQuoteIssue(quoteIssues.values(), amount);
+      if (issue) {
+        finishRef.current(new EarnSwapError('unsupported', undefined, issue));
+        return;
+      }
+      if (quoteHadError || (end === 'done' && !receivedQuoteResults)) {
+        finishRef.current(new EarnSwapError('unknown'));
+        return;
+      }
+      finishRef.current();
     };
     const abort = () => finishRef.current(new EarnSwapError('cancelled'));
     const listener = (event: ISwapQuoteEventPayload) => {
@@ -185,16 +340,11 @@ export function fetchEarnSwapQuote({
         return;
       }
       if (event.type === 'done' || event.type === 'close') {
+        const end = event.type;
         // The last quotes can trail the done event by a tick
-        void Promise.resolve().then(() =>
-          finishRef.current(
-            distinguishQuoteErrors &&
-              !best &&
-              (quoteHadError || !receivedQuoteResults || event.type === 'close')
-              ? new EarnSwapError('unknown')
-              : undefined,
-          ),
-        );
+        void Promise.resolve().then(() => {
+          finishQuoteResults(end);
+        });
         return;
       }
       if (event.type !== 'message') {
@@ -209,11 +359,7 @@ export function fetchEarnSwapQuote({
           if (distinguishQuoteErrors) return;
         }
         if ('totalQuoteCount' in payload && payload.totalQuoteCount === 0) {
-          finishRef.current(
-            distinguishQuoteErrors && quoteHadError && !best
-              ? new EarnSwapError('unknown')
-              : undefined,
-          );
+          finishQuoteResults('empty');
           return;
         }
         if ('data' in payload && Array.isArray(payload.data)) {
@@ -229,21 +375,106 @@ export function fetchEarnSwapQuote({
               quoteHadError = true;
               return;
             }
-            if (quote.errorMessage) quoteHadError = true;
+            if (quote?.errorMessage) quoteHadError = true;
+            if (!quote?.info?.provider) return;
+            const routeKey = buildSwapQuoteProviderKey(quote);
+            // A provider can return several named routes in one stream.
+            const key = transferLimits ? routeKey : quote.info.provider;
+            const request = { quote, fromToken, toToken, amount };
             if (
-              quote.info?.provider &&
-              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount }) &&
+              isUsableEarnSwapQuote(request) &&
               (acceptQuote?.(quote) ?? true)
             ) {
-              quotes.set(quote.info.provider, quote);
+              quotes.set(key, quote);
+              quoteIssues.delete(routeKey);
+              return;
+            }
+            const stored = quotes.get(key);
+            const evictSupersededRoute = () => {
+              if (stored && buildSwapQuoteProviderKey(stored) === routeKey) {
+                quotes.delete(key);
+              }
+            };
+            if (transferLimits && stored && matchesEarnQuoteRequest(request)) {
+              // A withdrawal of this route supersedes its last usable quote.
+              quotes.delete(key);
+            }
+            if (!matchesEarnQuoteDiagnostic(request)) {
+              return;
+            }
+            let limit: ReturnType<typeof readEarnSwapQuoteLimit>;
+            if (typeof fromToken.decimals === 'number') {
+              limit = readEarnSwapQuoteLimit({
+                limit: quote.limit,
+                amount,
+                decimals: fromToken.decimals,
+              });
+            } else if (quote.limit !== undefined) {
+              limit = 'invalid';
+            }
+            if (limit === 'invalid') {
+              evictSupersededRoute();
+              if (depositQuoteIntl) {
+                quoteIssues.delete(routeKey);
+                quoteHadError = true;
+              }
+              return;
+            }
+            if (limit) {
+              evictSupersededRoute();
+              if (depositQuoteIntl) {
+                quoteIssues.set(routeKey, limit);
+              }
+              return;
+            }
+            if (!depositQuoteIntl) {
+              return;
+            }
+            quoteIssues.delete(routeKey);
+            if (quote.limit === undefined && quote.errorMessage) {
+              const minimum = readEarnProviderMinimum({
+                intl: depositQuoteIntl,
+                message: quote.errorMessage,
+                fromToken,
+                amount,
+              });
+              if (minimum) {
+                evictSupersededRoute();
+                quoteIssues.set(routeKey, minimum);
+              }
+              return;
+            }
+            const toAmount = new BigNumber(quote.toAmount ?? '');
+            if (
+              quote.errorMessage ||
+              !matchesEarnQuoteRequest(request) ||
+              !toAmount.isFinite() ||
+              !toAmount.gt(0)
+            ) {
+              return;
+            }
+            const kind = getEarnUnsupportedOrderKind(quote);
+            if (kind) {
+              quoteIssues.set(routeKey, { kind });
             }
           });
-          const [top] = sortSwapQuotes([...quotes.values()], {
-            fromTokenAmount: amount,
-          });
-          if (top && top !== best) {
+          const candidates = [...quotes.values()];
+          // Rank the latest quote per route. If none qualify, keep the
+          // original estimate so the vault can explain why payment is blocked.
+          const eligible = transferLimits
+            ? candidates.filter(
+                (item) => !checkEarnVaultQuote(item, transferLimits).error,
+              )
+            : candidates;
+          const [top] = sortSwapQuotes(
+            eligible.length ? eligible : candidates,
+            {
+              fromTokenAmount: amount,
+            },
+          );
+          if (top !== best) {
             best = top;
-            onBest?.(top);
+            if (top) onBest?.(top);
           }
         }
       } catch {
@@ -400,7 +631,7 @@ async function assertEarnSwapAccounts(
 // Both standalone and combined payments must still belong to this form
 // after the asynchronous account reads, including on a confirmation retry.
 function createEarnSwapSendGuard(
-  prepared: IEarnSwapPrepared,
+  getPrepared: () => IEarnSwapPrepared,
   isCurrent: () => boolean,
   onAbort: (error: unknown) => void,
 ) {
@@ -414,10 +645,11 @@ function createEarnSwapSendGuard(
     );
   const assertSendable = async () => {
     try {
+      const current = getPrepared();
       if (!isCurrent()) throw new EarnSwapError('cancelled');
-      await assertEarnSwapAccounts(prepared.payer, prepared.receiver);
+      await assertEarnSwapAccounts(current.payer, current.receiver);
       if (!isCurrent()) throw new EarnSwapError('cancelled');
-      if (Date.now() >= prepared.validUntil) throw new EarnSwapError('expired');
+      if (Date.now() >= current.validUntil) throw new EarnSwapError('expired');
     } catch (error) {
       throw closeWith(error);
     }
@@ -433,7 +665,7 @@ function createEarnSwapSendGuard(
  * transaction.
  */
 export function confirmEarnSwap({
-  prepared,
+  prepared: initialPrepared,
   reservation,
   fundingKey,
   isCurrent,
@@ -442,7 +674,9 @@ export function confirmEarnSwap({
   navigateToConfirm,
   onAccepted,
   onConfirmationEnd,
-  swapRecovery,
+  swapRecovery: initialSwapRecovery,
+  reviewDialog,
+  onPreparedChange,
 }: {
   prepared: IEarnSwapPrepared;
   reservation: NonNullable<ReturnType<typeof reserveEarnFunding>>;
@@ -456,8 +690,12 @@ export function confirmEarnSwap({
   onConfirmationEnd?: () => void;
   onAccepted: (txId: string, sent?: ISendTxOnSuccessData) => Promise<void>;
   swapRecovery?: IEarnSwapRecovery;
+  reviewDialog?: IEarnSwapReviewDialogOptions;
+  onPreparedChange?: (nextPrepared: IEarnSwapPrepared) => void;
 }) {
   return new Promise<ISendTxOnSuccessData | undefined>((resolve, reject) => {
+    let activePrepared = initialPrepared;
+    let activeSwapRecovery = initialSwapRecovery;
     let settled = false;
     // The swap's own send is under way
     let sendObserved = false;
@@ -467,6 +705,7 @@ export function confirmEarnSwap({
     let claim: Promise<void> | undefined;
     let cancellation: Promise<void> | undefined;
     let accepted: { txId: string; saved: Promise<void> } | undefined;
+    let acceptedSent: ISendTxOnSuccessData | undefined;
     let swapTxId: string | undefined;
     // The page is closing: nothing more is sent from it
     let ending = false;
@@ -488,7 +727,7 @@ export function confirmEarnSwap({
       reject(error);
     };
     const startClaim = () => {
-      claim ??= reservation.markUnknown(swapRecovery, swapTxId);
+      claim ??= reservation.markUnknown(activeSwapRecovery, swapTxId);
       return claim;
     };
     // Nothing was sent: the claim goes, and the form is free at once
@@ -516,7 +755,7 @@ export function confirmEarnSwap({
       reservation.abandon();
     };
     const sameSwapTxId = (first: string, second: string) =>
-      networkUtils.isEvmNetwork({ networkId: prepared.payer.networkId })
+      networkUtils.isEvmNetwork({ networkId: activePrepared.payer.networkId })
         ? first.toLowerCase() === second.toLowerCase()
         : first === second;
     const accept = (txId: string, sent?: ISendTxOnSuccessData) => {
@@ -530,9 +769,12 @@ export function confirmEarnSwap({
         return accepted.saved;
       }
       sendObserved = true;
+      if (sent) {
+        acceptedSent = sent;
+      }
       const saved = (async () => {
         await startClaim();
-        const nonce = getEarnFundingNonce(prepared.payer, sent);
+        const nonce = getEarnFundingNonce(activePrepared.payer, sent);
         await (nonce === undefined
           ? reservation.markSubmitted(txId)
           : reservation.markSubmitted(txId, { nonce }));
@@ -560,7 +802,7 @@ export function confirmEarnSwap({
     }
     const failSafely = (error: unknown) => end(() => fail(error));
     const { closeWith, assertSendable } = createEarnSwapSendGuard(
-      prepared,
+      () => activePrepared,
       canConfirm,
       failSafely,
     );
@@ -569,118 +811,202 @@ export function confirmEarnSwap({
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
-    void navigateToConfirm({
-      isInternalSwap: true,
-      preserveBatchTxIds: true,
-      encodedTx: prepared.execution.encodedTx,
-      transfersInfo: prepared.execution.transferInfo
-        ? [prepared.execution.transferInfo]
-        : undefined,
-      approvesInfo: prepared.approvesInfo.length
-        ? prepared.approvesInfo
-        : undefined,
-      swapInfo: prepared.execution.swapInfo,
-      isNavigationCurrent: canConfirm,
-      reviewQuoteValidUntil: prepared.validUntil,
-      onBeforePreActions: assertSendable,
-      onBeforeSend: async (params) => {
-        await assertSendable();
-        const txs = params?.unsignedTxs ?? [];
-        const swapTx = txs.at(-1);
-        // An approval confirmed by itself: only the swap's own send is claimed
-        const deskTransfer =
-          prepared.execution.transferInfo && txs.length === 1;
-        if (
-          !swapTx ||
-          swapTx.approveInfo ||
-          (!swapTx.swapInfo && !deskTransfer)
-        ) {
-          if (
-            prepared.verifiedUSDaiSwap ||
-            (swapRecovery && !txs.every((tx) => tx.approveInfo))
-          )
-            throw closeWith(new EarnSwapError('unsupported'));
-          return;
-        }
-        const uuids = txs.map((tx) => tx.uuid);
-        const uuid =
-          swapTx.uuid?.trim() &&
-          uuids.every(Boolean) &&
-          new Set(uuids).size === uuids.length
-            ? swapTx.uuid
-            : undefined;
-        try {
-          if (swapRecovery && (!uuid || (claim && uuid !== swapTxId)))
-            throw new EarnSwapError('unknown');
-          swapTxId = uuid;
-          if (prepared.verifiedUSDaiSwap) {
-            await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
-              verified: prepared.verifiedUSDaiSwap,
-              approvalCount: prepared.approvesInfo.length,
-              unsignedTxs: txs,
-            });
-            await assertSendable();
-          }
-          await startClaim();
-        } catch (error) {
-          if (error instanceof BeforeSendAbortError) throw error;
-          throw closeWith(error);
-        }
-        await assertSendable();
-        sendObserved = true;
-      },
-      onSuccess: (data) => {
-        const swaps = data.filter(
-          (item) =>
-            !item.approveInfo &&
-            item.signedTx.txid &&
-            (item.signedTx.swapInfo || prepared.approvesInfo.length === 0),
-        );
-        if (swaps.length === 1) {
-          const [sent] = swaps;
-          void accept(sent.signedTx.txid, sent).then(() => finish(sent), fail);
-        } else {
-          uncertain = true;
-          void letGo().then(() => finish(), fail);
-        }
-      },
-      onLateBroadcastAccepted: async (fact) => {
-        if (
-          fact.accountId !== prepared.payer.accountId ||
-          fact.networkId !== prepared.payer.networkId ||
-          !fact.txid.trim() ||
-          // An approval's hash is not the swap's
-          !(
-            (swapTxId && fact.uuid === swapTxId) ||
-            (!swapRecovery && !swapTxId && prepared.approvesInfo.length === 0)
-          )
+    const handleLateBroadcastAccepted = async (
+      fact: IBroadcastAcceptedFact,
+    ) => {
+      if (
+        fact.accountId !== activePrepared.payer.accountId ||
+        fact.networkId !== activePrepared.payer.networkId ||
+        !fact.txid.trim() ||
+        // An approval's hash is not the swap's
+        !(
+          (swapTxId && fact.uuid === swapTxId) ||
+          (!activeSwapRecovery &&
+            !swapTxId &&
+            activePrepared.approvesInfo.length === 0)
         )
-          return;
-        uncertain = true;
-        await accept(fact.txid).then(() => finish(), fail);
-      },
-      onFail: failSafely,
-      // The page stays open after a failed send and owns the retry. A send
-      // that may be out is let go only when the page closes
-      onConfirmationFail: () => {
-        // An approval that failed on a page of its own sent no swap
-        if (accepted || !sendObserved) return;
-        sendObserved = false;
-        uncertain = true;
-      },
-      onSafePreSendFail: () => {
-        if (accepted) return;
-        sendObserved = false;
-      },
-      onCancel: () => {
-        if (!accepted) cancel();
-      },
-    })
-      .then(() => {
-        if (!canTrack() || (!sendObserved && !uncertain && !canConfirm()))
-          cancel();
+      )
+        return;
+      uncertain = true;
+      await accept(fact.txid).then(() => finish(), fail);
+    };
+    const launchTxConfirm = (fallback?: IEarnSwapFallbackConfirmRequest) => {
+      const approvesInfo =
+        fallback && 'approvesInfo' in fallback
+          ? fallback.approvesInfo
+          : activePrepared.approvesInfo;
+      const lockFeeEditor = Boolean(
+        fallback?.feeInfo || fallback?.feeInfos?.length,
+      );
+      void navigateToConfirm({
+        isInternalSwap: true,
+        preserveBatchTxIds: true,
+        encodedTx: activePrepared.execution.encodedTx,
+        transfersInfo: activePrepared.execution.transferInfo
+          ? [activePrepared.execution.transferInfo]
+          : undefined,
+        approvesInfo: approvesInfo?.length ? approvesInfo : undefined,
+        swapInfo: activePrepared.execution.swapInfo,
+        feeInfo: fallback?.feeInfo,
+        feeInfos: fallback?.feeInfos,
+        useFeeInTx: lockFeeEditor ? true : undefined,
+        feeInfoEditable: lockFeeEditor ? false : undefined,
+        isNavigationCurrent: canConfirm,
+        reviewQuoteValidUntil: activePrepared.validUntil,
+        onBeforePreActions: assertSendable,
+        onBeforeSend: async (params) => {
+          await assertSendable();
+          const txs = params?.unsignedTxs ?? [];
+          const swapTx = txs.at(-1);
+          // An approval confirmed by itself: only the swap's own send is claimed
+          const deskTransfer =
+            activePrepared.execution.transferInfo && txs.length === 1;
+          if (
+            !swapTx ||
+            swapTx.approveInfo ||
+            (!swapTx.swapInfo && !deskTransfer)
+          ) {
+            if (
+              activePrepared.verifiedUSDaiSwap ||
+              (activeSwapRecovery && !txs.every((tx) => tx.approveInfo))
+            )
+              throw closeWith(new EarnSwapError('unsupported'));
+            return;
+          }
+          const uuids = txs.map((tx) => tx.uuid);
+          const uuid =
+            swapTx.uuid?.trim() &&
+            uuids.every(Boolean) &&
+            new Set(uuids).size === uuids.length
+              ? swapTx.uuid
+              : undefined;
+          try {
+            if (activeSwapRecovery && (!uuid || (claim && uuid !== swapTxId)))
+              throw new EarnSwapError('unknown');
+            swapTxId = uuid;
+            if (activePrepared.verifiedUSDaiSwap) {
+              await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
+                verified: activePrepared.verifiedUSDaiSwap,
+                approvalCount: activePrepared.approvesInfo.length,
+                unsignedTxs: txs,
+              });
+              await assertSendable();
+            }
+            await startClaim();
+          } catch (error) {
+            if (error instanceof BeforeSendAbortError) throw error;
+            throw closeWith(error);
+          }
+          await assertSendable();
+          sendObserved = true;
+        },
+        onSuccess: (data) => {
+          const swaps = data.filter(
+            (item) =>
+              !item.approveInfo &&
+              item.signedTx.txid &&
+              (item.signedTx.swapInfo ||
+                activePrepared.approvesInfo.length === 0),
+          );
+          if (swaps.length === 1) {
+            const [sent] = swaps;
+            void accept(sent.signedTx.txid, sent).then(
+              () => finish(sent),
+              fail,
+            );
+          } else {
+            uncertain = true;
+            void letGo().then(() => finish(), fail);
+          }
+        },
+        onLateBroadcastAccepted: handleLateBroadcastAccepted,
+        onFail: failSafely,
+        // The page stays open after a failed send and owns the retry. A send
+        // that may be out is let go only when the page closes
+        onConfirmationFail: () => {
+          // An approval that failed on a page of its own sent no swap
+          if (accepted || !sendObserved) return;
+          sendObserved = false;
+          uncertain = true;
+        },
+        onSafePreSendFail: () => {
+          if (accepted) return;
+          sendObserved = false;
+        },
+        onCancel: () => {
+          if (!accepted) cancel();
+        },
       })
-      .catch(failSafely);
+        .then(() => {
+          if (!canTrack() || (!sendObserved && !uncertain && !canConfirm()))
+            cancel();
+        })
+        .catch(failSafely);
+    };
+
+    if (reviewDialog && !activePrepared.verifiedUSDaiSwap) {
+      void import('./EarnSwapReviewDialog')
+        .then(async ({ openEarnSwapReviewConfirm }) => {
+          if (!canConfirm()) {
+            cancel();
+            return;
+          }
+          await openEarnSwapReviewConfirm({
+            prepared: activePrepared,
+            options: reviewDialog,
+            signal,
+            canOpen: canConfirm,
+            assertSendable,
+            onPreparedUpdated: (nextPrepared, nextSwapRecovery) => {
+              activePrepared = nextPrepared;
+              if (nextSwapRecovery) {
+                activeSwapRecovery = nextSwapRecovery;
+              }
+              onPreparedChange?.(nextPrepared);
+            },
+            onBeforeSwapSend: async (uuid) => {
+              const normalizedUuid = uuid?.trim() ? uuid : undefined;
+              if (
+                activeSwapRecovery &&
+                (!normalizedUuid || (claim && normalizedUuid !== swapTxId))
+              ) {
+                throw closeWith(new EarnSwapError('unknown'));
+              }
+              swapTxId = normalizedUuid;
+              await startClaim();
+              await assertSendable();
+              sendObserved = true;
+            },
+            onSwapSent: async (txId, sent) => {
+              await accept(txId, sent);
+            },
+            onLateBroadcastAccepted: handleLateBroadcastAccepted,
+            onUncertainSwapSend: () => {
+              if (accepted) return;
+              sendObserved = false;
+              uncertain = true;
+            },
+            onSafePreSendFail: () => {
+              if (accepted) return;
+              sendObserved = false;
+            },
+            onFallbackToTxConfirm: async (fallbackRequest) => {
+              launchTxConfirm(fallbackRequest);
+            },
+            onDialogClosed: () => {
+              if (accepted) {
+                void accepted.saved.then(() => finish(acceptedSent), fail);
+                return;
+              }
+              cancel();
+            },
+          });
+        })
+        .catch(failSafely);
+      return;
+    }
+
+    launchTxConfirm();
   });
 }
 
@@ -695,6 +1021,7 @@ export async function prepareEarnSwap({
   allowsDeskOrder = false,
   source = ESwapQuoteSource.EARN,
   usdAiRoute,
+  slippageOverride,
 }: {
   usdAiRoute?: IUSDaiSwapRequest['route'];
   source?: ESwapQuoteSource;
@@ -711,6 +1038,7 @@ export async function prepareEarnSwap({
   // then deposited on the user's own press, takes one as Swap's page does
   // (12-11)
   allowsDeskOrder?: boolean;
+  slippageOverride?: number;
 }): Promise<IEarnSwapPrepared> {
   const validUntil = Date.now() + PREPARATION_VALIDITY_MS;
   const isBridge = isEarnBridge({ fromToken, toToken });
@@ -725,7 +1053,7 @@ export async function prepareEarnSwap({
   await assertEarnSwapAccounts(account, receiver);
   const slippage = usdAiRoute
     ? getUSDaiSwapSlippage(quote)
-    : getEarnSwapSlippage(quote);
+    : (slippageOverride ?? getEarnSwapSlippage(quote));
   const response = await backgroundApiProxy.serviceSwap.fetchBuildTx({
     fromToken,
     toToken,
@@ -736,7 +1064,10 @@ export async function prepareEarnSwap({
     receivingAddress: receiver.address,
     slippagePercentage: slippage,
     accountId: account.accountId,
-    quoteResultCtx: quote.quoteResultCtx,
+    quoteResultCtx:
+      slippageOverride !== undefined && !usdAiRoute
+        ? buildCustomSlippageQuoteResultCtx(quote.quoteResultCtx)
+        : quote.quoteResultCtx,
     source,
     protocol: EProtocolOfExchange.SWAP,
     kind: ESwapQuoteKind.SELL,
@@ -868,16 +1199,23 @@ export async function prepareEarnSwap({
     };
   }
   const verifiedUSDaiSwap = usdAiRoute
-    ? await backgroundApiProxy.serviceSwap.verifyUSDaiSwap({
-        route: usdAiRoute,
-        accountId: account.accountId,
-        networkId: account.networkId,
-        owner: account.address,
-        amount,
-        quote,
-        build: response.result,
-        encodedTx: execution.encodedTx,
-      })
+    ? await backgroundApiProxy.serviceSwap
+        .verifyUSDaiSwap({
+          route: usdAiRoute,
+          accountId: account.accountId,
+          networkId: account.networkId,
+          owner: account.address,
+          amount,
+          quote,
+          build: response.result,
+          encodedTx: execution.encodedTx,
+        })
+        .catch((error: unknown) => {
+          if (isUSDaiSwapQuoteExpiredError(error)) {
+            throw new EarnSwapError('expired');
+          }
+          throw error;
+        })
     : undefined;
   if (verifiedUSDaiSwap) {
     // The verified debit already includes all USDC fee legs. Local decoding
@@ -1357,14 +1695,18 @@ export async function reconcileEarnSwapFunding({
       }
     }
   }
+  // A provider may rename the history row. Only follow it on the source
+  // network; the wallet's own hash still determines the receipt below.
   let history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
     txId: sourceTxId,
+    replacementNetworkId: account.networkId,
   });
   // History moves a replaced swap's entry along to the newest hash
   for (const { txId: replacedBy } of replacements.toReversed()) {
     if (history) break;
     history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
       txId: replacedBy,
+      replacementNetworkId: account.networkId,
     });
   }
   if (
@@ -1389,6 +1731,7 @@ export async function reconcileEarnSwapFunding({
     if (!restored) return current;
     history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
       txId: current.txId,
+      replacementNetworkId: account.networkId,
     });
   }
   if (

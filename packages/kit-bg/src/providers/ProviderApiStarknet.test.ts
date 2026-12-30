@@ -1,3 +1,4 @@
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { EMessageTypesStarknet } from '@onekeyhq/shared/types/message';
 
@@ -111,6 +112,27 @@ describe('ProviderApiStarknet', () => {
     await expect(
       provider.wallet_deploymentData(req as never),
     ).rejects.toMatchObject({ code: 115 });
+  });
+
+  it.each([
+    'wallet_requestAccounts',
+    'wallet_switchStarknetChain',
+    'wallet_deploymentData',
+    'wallet_addInvokeTransaction',
+    'wallet_signTypedData',
+  ] as const)('logs the ID and the method of %s', async (method) => {
+    const log = jest.spyOn(defaultLogger.discovery.dapp, 'dappRequest');
+    const { provider } = createProvider(true);
+    const data = { id: 1, method, params: { chainId: 'REQUEST-TEXT' } };
+
+    await provider[method]({ ...req, id: 31, data } as never).catch(
+      () => undefined,
+    );
+
+    expect(log.mock.results.map(({ value }) => value as unknown)).toEqual([
+      [{ id: 31, ...req, method }],
+    ]);
+    log.mockRestore();
   });
 
   it('respects silent_mode in wallet_requestAccounts without prompting', async () => {

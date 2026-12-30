@@ -786,7 +786,6 @@ class ServiceBatchCreateAccount extends ServiceBase {
       getNetworkIdsMap().ada, // too slow
       getNetworkIdsMap().lightning, // network connection required
       getNetworkIdsMap().tlightning,
-      getNetworkIdsMap().dnx, // not support hd
     ];
     if (accountUtils.isHwWallet({ walletId })) {
       excludeNetworkIds = [

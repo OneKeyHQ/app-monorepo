@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/shared/src/hardware/hardwareCloudSyncError';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isSameServiceBaseURL } from '@onekeyhq/shared/src/request/helpers/serviceRequestUrl';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils, {
   resolveBeforeTimeout,
 } from '@onekeyhq/shared/src/utils/timerUtils';
@@ -41,9 +42,18 @@ import {
 import cloudSyncItemBuilder from '../ServicePrimeCloudSync/cloudSyncItemBuilder';
 import keylessCloudSyncUtils from '../ServicePrimeCloudSync/keylessCloudSyncUtils';
 import {
-  normalizePublicAccountSnapshotRecord,
+  getLocalPublicAccountWalletMatchKey,
   publicAccountIdentityEqual,
+  publicAccountSnapshotToAccount,
 } from '../ServicePrimeCloudSync/publicAccountSnapshot';
+import {
+  type IParsedAccountSnapshotOrV4Record,
+  WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  buildWalletAccountsV4AccountKeyFromAccount,
+  isWalletAccountsV4Tombstone,
+  parseAccountSnapshotOrV4Record,
+  walletAccountsV4EntryToSnapshot,
+} from '../ServicePrimeCloudSync/walletAccountsV4';
 
 import {
   createHardwareCloudSyncDataError,
@@ -64,6 +74,7 @@ import type {
 import type ServiceKeylessCloudSync from './ServiceKeylessCloudSync';
 import type { RealmSchemaCloudSyncItem } from '../../dbs/local/realm/schemas/RealmSchemaCloudSyncItem';
 import type {
+  IDBAccount,
   IDBCloudSyncItem,
   IDBDevice,
   IDBSetWalletNameAndAvatarParams,
@@ -736,7 +747,7 @@ export async function commitVerifiedWalletCaches(
 type IVerifiedAccountRotation = {
   previous: IDBCloudSyncItem;
   incoming: IDBCloudSyncItem;
-  snapshot: ReturnType<typeof normalizePublicAccountSnapshotRecord>['snapshot'];
+  parsed: IParsedAccountSnapshotOrV4Record;
 };
 
 // The caller alone supplies history from the verified current hardware
@@ -769,6 +780,11 @@ async function* prepareVerifiedAccountRotations({
   for (const [id, row] of remote) {
     if (!isCurrent()) return;
     const previous = old.get(id);
+    const maxRotationWireLength = previous?.rawKey?.startsWith(
+      WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+    )
+      ? 2 * 1024 * 1024
+      : 64 * 1024;
     if (
       !previous ||
       row?.dataType !== EPrimeCloudSyncDataType.Account ||
@@ -777,7 +793,7 @@ async function* prepareVerifiedAccountRotations({
       row.dataTimestamp !== previous.dataTime ||
       typeof row.data !== 'string' ||
       !row.data ||
-      row.data.length > 64 * 1024
+      row.data.length > maxRotationWireLength
     )
       // eslint-disable-next-line no-continue
       continue;
@@ -809,10 +825,9 @@ async function* prepareVerifiedAccountRotations({
         item: { ...incoming },
         syncCredential,
       });
-      const { rawKey, snapshot } =
-        normalizePublicAccountSnapshotRecord(rawDataJson);
-      if (rawKey === previous.rawKey && isCurrent())
-        candidates.push({ incoming, previous, snapshot });
+      const parsed = parseAccountSnapshotOrV4Record(rawDataJson);
+      if (parsed.rawKey === previous.rawKey && isCurrent())
+        candidates.push({ incoming, previous, parsed });
     } catch {
       // Leave malformed, legacy, or unauthenticated candidates untouched.
     }
@@ -842,91 +857,224 @@ async function commitVerifiedAccountRotations(
         tx,
         name: ELocalDBStoreNames.Wallet,
       });
+      const verifyWalletOwnership = async (
+        wallet: IDBWallet,
+        kind: 'hd' | 'hardware' | 'qr',
+      ): Promise<boolean> => {
+        if (kind === 'hardware') {
+          if (!wallet.associatedDevice) return false;
+          const {
+            records: [device],
+          } = await localDb.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.Device,
+            ids: [wallet.associatedDevice],
+          });
+          if (!device) return false;
+          try {
+            const settings = JSON.parse(device.settingsRaw || '{}') as {
+              vendor?: EHardwareVendor;
+            };
+            return Boolean(
+              settings &&
+              typeof settings === 'object' &&
+              !Array.isArray(settings) &&
+              (settings.vendor ?? EHardwareVendor.onekey) ===
+                EHardwareVendor.onekey,
+            );
+          } catch {
+            return false;
+          }
+        }
+        if (kind === 'hd') {
+          const {
+            records: [credential],
+          } = await localDb.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.Credential,
+            ids: [wallet.id],
+          });
+          return Boolean(credential?.credential);
+        }
+        return true;
+      };
       const adopt = async ({
         previous,
         incoming,
-        snapshot,
+        parsed,
       }: IVerifiedAccountRotation) => {
         current();
-        const projections = localDb.getPublicAccountSnapshotAccountProjections(
-          snapshot,
-          wallets,
-        );
-        if (
-          !projections.size ||
-          (snapshot.wallet.kind !== 'hardware' && projections.size !== 1)
-        )
-          return;
-        for (const { wallet, expected } of projections.values()) {
-          if (snapshot.wallet.kind === 'hardware') {
-            if (!wallet.associatedDevice) return;
-            const {
-              records: [device],
-            } = await localDb.txGetRecordsByIds({
-              tx,
-              name: ELocalDBStoreNames.Device,
-              ids: [wallet.associatedDevice],
-            });
-            if (!device) return;
-            try {
-              const settings = JSON.parse(device.settingsRaw || '{}') as {
-                vendor?: EHardwareVendor;
-              };
-              if (
-                !settings ||
-                typeof settings !== 'object' ||
-                Array.isArray(settings) ||
-                (settings.vendor ?? EHardwareVendor.onekey) !==
-                  EHardwareVendor.onekey
-              )
-                return;
-            } catch {
-              return;
-            }
-          } else {
-            const {
-              records: [credential],
-            } = await localDb.txGetRecordsByIds({
-              tx,
-              name: ELocalDBStoreNames.Credential,
-              ids: [wallet.id],
-            });
-            if (!credential?.credential) return;
-          }
-          current();
-          const indexedId = expected.indexedAccountId;
-          if (!indexedId) return;
-          const {
-            records: [account],
-          } = await localDb.txGetRecordsByIds({
-            tx,
-            name: ELocalDBStoreNames.Account,
-            ids: [expected.id],
-          });
-          const {
-            records: [indexed],
-          } = await localDb.txGetRecordsByIds({
-            tx,
-            name: ELocalDBStoreNames.IndexedAccount,
-            ids: [indexedId],
-          });
+        if (parsed.kind === 'v4') {
+          const matchingWallets = wallets.filter(
+            (wallet): wallet is IDBWallet =>
+              Boolean(
+                wallet &&
+                !wallet.isTemp &&
+                getLocalPublicAccountWalletMatchKey(wallet) ===
+                  parsed.keyInfo.walletMatchKey,
+              ),
+          );
           if (
-            !account ||
-            account.indexedAccountId !== indexedId ||
-            indexed?.walletId !== wallet.id ||
-            indexed.index !== expected.pathIndex ||
-            account.name !== expected.name ||
-            (indexed.name && indexed.name !== expected.name) ||
-            !publicAccountIdentityEqual(
-              {
-                ...account,
-                createAtNetwork: account.createAtNetwork ?? undefined,
-                relPath: account.relPath ?? undefined,
-              },
-              expected,
-            )
+            !matchingWallets.length ||
+            (parsed.bundle.w.kind !== 'hardware' &&
+              matchingWallets.length !== 1)
           )
             return;
+          const liveEntries = Object.values(parsed.bundle.a).filter(
+            (entry) => !isWalletAccountsV4Tombstone(entry),
+          );
+          const tombstoneKeys = new Set(
+            Object.entries(parsed.bundle.a)
+              .filter(([, entry]) => isWalletAccountsV4Tombstone(entry))
+              .map(([key]) => key),
+          );
+          let allTxAccounts: (IDBAccount | undefined)[] | undefined;
+          if (tombstoneKeys.size) {
+            const { records } = await localDb.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.Account,
+            });
+            allTxAccounts = records;
+          }
+          for (const wallet of matchingWallets) {
+            if (!(await verifyWalletOwnership(wallet, parsed.bundle.w.kind)))
+              return;
+            if (tombstoneKeys.size && allTxAccounts) {
+              for (const acc of allTxAccounts) {
+                if (
+                  acc &&
+                  accountUtils.getWalletIdFromAccountId({
+                    accountId: acc.id,
+                  }) === wallet.id
+                ) {
+                  const accKey =
+                    buildWalletAccountsV4AccountKeyFromAccount(acc);
+                  if (accKey && tombstoneKeys.has(accKey)) return;
+                }
+              }
+            }
+            if (parsed.bundle.ia) {
+              for (const [idxStr, iaEntry] of Object.entries(
+                parsed.bundle.ia,
+              )) {
+                current();
+                const index = Number(idxStr);
+                if (Number.isSafeInteger(index) && index >= 0) {
+                  const indexedId = accountUtils.buildIndexedAccountId({
+                    walletId: wallet.id,
+                    index,
+                  });
+                  const {
+                    records: [indexed],
+                  } = await localDb.txGetRecordsByIds({
+                    tx,
+                    name: ELocalDBStoreNames.IndexedAccount,
+                    ids: [indexedId],
+                  });
+                  if (isWalletAccountsV4Tombstone(iaEntry)) {
+                    if (indexed) return;
+                  } else if (!indexed || indexed.name !== iaEntry.n) {
+                    return;
+                  }
+                }
+              }
+            }
+            for (const entry of liveEntries) {
+              current();
+              let expected: ReturnType<typeof publicAccountSnapshotToAccount>;
+              try {
+                const snap = walletAccountsV4EntryToSnapshot(
+                  parsed.bundle.w,
+                  entry,
+                );
+                expected = publicAccountSnapshotToAccount(snap, wallet.id);
+              } catch {
+                return;
+              }
+              const indexedId = expected.indexedAccountId;
+              if (!indexedId) return;
+              const {
+                records: [account],
+              } = await localDb.txGetRecordsByIds({
+                tx,
+                name: ELocalDBStoreNames.Account,
+                ids: [expected.id],
+              });
+              const {
+                records: [indexed],
+              } = await localDb.txGetRecordsByIds({
+                tx,
+                name: ELocalDBStoreNames.IndexedAccount,
+                ids: [indexedId],
+              });
+              if (
+                !account ||
+                account.indexedAccountId !== indexedId ||
+                indexed?.walletId !== wallet.id ||
+                indexed.index !== expected.pathIndex ||
+                account.name !== expected.name ||
+                !publicAccountIdentityEqual(
+                  {
+                    ...account,
+                    createAtNetwork: account.createAtNetwork ?? undefined,
+                    relPath: account.relPath ?? undefined,
+                  },
+                  expected,
+                )
+              )
+                return;
+            }
+          }
+        } else {
+          const { snapshot } = parsed;
+          const projections =
+            localDb.getPublicAccountSnapshotAccountProjections(
+              snapshot,
+              wallets,
+            );
+          if (
+            !projections.size ||
+            (snapshot.wallet.kind !== 'hardware' && projections.size !== 1)
+          )
+            return;
+          for (const { wallet, expected } of projections.values()) {
+            if (!(await verifyWalletOwnership(wallet, snapshot.wallet.kind)))
+              return;
+            current();
+            const indexedId = expected.indexedAccountId;
+            if (!indexedId) return;
+            const {
+              records: [account],
+            } = await localDb.txGetRecordsByIds({
+              tx,
+              name: ELocalDBStoreNames.Account,
+              ids: [expected.id],
+            });
+            const {
+              records: [indexed],
+            } = await localDb.txGetRecordsByIds({
+              tx,
+              name: ELocalDBStoreNames.IndexedAccount,
+              ids: [indexedId],
+            });
+            if (
+              !account ||
+              account.indexedAccountId !== indexedId ||
+              indexed?.walletId !== wallet.id ||
+              indexed.index !== expected.pathIndex ||
+              account.name !== expected.name ||
+              (indexed.name && indexed.name !== expected.name) ||
+              !publicAccountIdentityEqual(
+                {
+                  ...account,
+                  createAtNetwork: account.createAtNetwork ?? undefined,
+                  relPath: account.relPath ?? undefined,
+                },
+                expected,
+              )
+            )
+              return;
+          }
         }
 
         const {

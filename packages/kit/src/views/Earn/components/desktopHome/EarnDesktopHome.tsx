@@ -32,6 +32,11 @@ import {
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 import { EarnDesktopGuideController } from './EarnDesktopGuideController';
 import { EarnDesktopHero } from './EarnDesktopHero';
+import {
+  earnDesktopHomeSnapshotStore,
+  getEarnDesktopHomeSnapshotScope,
+  useEarnDesktopHomeSnapshot,
+} from './earnDesktopHomeSnapshotStore';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 import { EarnDesktopRewardPills } from './EarnDesktopRewardPills';
 import { EarnDesktopTiles } from './EarnDesktopTiles';
@@ -111,6 +116,8 @@ function HomeTab({
         onPreload(value);
       }}
       onHoverOut={() => setIsHovered(false)}
+      onFocus={() => onPreload(value)}
+      onPressIn={() => onPreload(value)}
       onPress={onPress}
       onLayout={(event) =>
         onPlace(value, {
@@ -200,6 +207,7 @@ function HomeTabs({
 }
 
 export function EarnDesktopHome({
+  previousDesktopDesign,
   portfolioData,
   displayTotalFiatValue,
   displayEarnings24h,
@@ -219,6 +227,7 @@ export function EarnDesktopHome({
   loansRequestAt,
   openCategoryRequest,
 }: {
+  previousDesktopDesign?: boolean;
   portfolioData: IUseEarnPortfolioReturn;
   displayTotalFiatValue?: string;
   displayEarnings24h?: string;
@@ -264,6 +273,7 @@ export function EarnDesktopHome({
     getEarnHomeLayout({ isDesktopDesign: isWideDesktop, isPhoneHome }) ===
     'phone';
   const model = useEarnHomeModel({
+    previousDesktopDesign,
     desktopCatalog: isWideDesktop,
     portfolioData,
     displayTotalFiatValue,
@@ -308,6 +318,7 @@ export function EarnDesktopHome({
     hasPrincipalError,
     hasUnavailableTotal,
     hasPricedPrincipal,
+    canShowPartialNetWorth,
     isValueUpdating,
     isEmptyPortfolio,
     arePositionsSettled,
@@ -329,28 +340,15 @@ export function EarnDesktopHome({
   });
 
   const [tab, setTab] = useState<IHomeTab>('earn');
-  // Earn mounts with the page, Loans once its markets are in and the page
-  // has a quiet moment, or the first time it's pointed at or chosen if that
-  // comes sooner. Mounted hidden, it reads its rows' logos ahead, so they
-  // paint in its first frame. A mounted tab stays and hides while the other
-  // shows, so switching back costs a display change instead of building
-  // fifty rows again
+  // Earn mounts with the page; Loans mounts the first time its tab is pointed
+  // at, focused, pressed, or selected so cold start does not build a hidden
+  // twenty-row table and preload off-screen logos on the main thread. Once
+  // mounted, a tab stays and hides while the other shows so switching back
+  // costs only a display change.
   const [isLoansMounted, setIsLoansMounted] = useState(false);
   if (tab === 'loans' && !isLoansMounted) {
     setIsLoansMounted(true);
   }
-  useEffect(() => {
-    if (
-      !isActive ||
-      (!isWideDesktop && !isMarketsLoaded) ||
-      isLoansMounted ||
-      typeof requestIdleCallback !== 'function'
-    ) {
-      return undefined;
-    }
-    const idleId = requestIdleCallback(() => setIsLoansMounted(true));
-    return () => cancelIdleCallback(idleId);
-  }, [isActive, isWideDesktop, isLoansMounted, isMarketsLoaded]);
   const handlePreloadTab = useCallback((value: IHomeTab) => {
     if (value === 'loans') {
       setIsLoansMounted(true);
@@ -447,14 +445,19 @@ export function EarnDesktopHome({
     loansRequestAt,
   ]);
   // A link that asked for one kind of token opens the Earn tab on it, the
-  // other filters let go
+  // other filters let go. Compare all comes back to the list its window
+  // opened over: the tab keeps the row open there in place, or shows the
+  // list (OK-69081)
   const handleOpenCategory = useCallback(
     (request: IEarnDesktopHomeCategoryRequest) => {
       setTab('earn');
-      setCategoryRequest({ category: request.category, at: request.at });
-      scrollToBrowse();
+      setCategoryRequest({
+        category: request.category,
+        at: request.at,
+        keepsPlace: true,
+      });
     },
-    [scrollToBrowse],
+    [],
   );
   useEarnHomeCategoryRequest({
     // The phone design's home opens the kind's list itself
@@ -519,19 +522,130 @@ export function EarnDesktopHome({
     [claimableRewards, onOpenRewards, rewardsReadOnly],
   );
 
-  const hasHoldError = Boolean(hold.failedSymbols?.length);
+  const desktopSnapshotScope =
+    isWideDesktop && model.hasCurrentDesktopOwner && !hasNoWallet
+      ? getEarnDesktopHomeSnapshotScope({
+          accountId: model.activeAccount.account?.id,
+          indexedAccountId:
+            model.activeAccount.account?.indexedAccountId ||
+            model.activeAccount.indexedAccount?.id,
+          accountMarketsScope: accountMarkets.accountScope,
+          currencyId: model.currencyId,
+        })
+      : '';
+  const cachedHomeSnapshot = useEarnDesktopHomeSnapshot(desktopSnapshotScope);
+  const isCompleteHeroValuation =
+    Boolean(desktopSnapshotScope) &&
+    !isBalanceLoading &&
+    !isValueUpdating &&
+    !hasUnavailableTotal &&
+    !hasHeroReadError &&
+    earnings24h !== undefined;
+  const isHoldDisplayReady = hold.isLoaded && !hold.isDisplayUnavailable;
+
+  useEffect(() => {
+    if (!desktopSnapshotScope) return;
+    if (isEmptyPortfolio) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: false,
+        shares: null,
+        holdRows: [],
+      });
+      return;
+    }
+    if (isCompleteHeroValuation && hasPositions) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: true,
+        shares,
+      });
+    }
+  }, [
+    desktopSnapshotScope,
+    hasPositions,
+    isCompleteHeroValuation,
+    isEmptyPortfolio,
+    shares,
+  ]);
+
+  useEffect(() => {
+    if (!desktopSnapshotScope || isEmptyPortfolio || !isHoldDisplayReady) {
+      return;
+    }
+    if (hasPositions) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: true,
+        holdRows: hold.rows,
+      });
+    }
+  }, [
+    desktopSnapshotScope,
+    hasPositions,
+    hold.rows,
+    isEmptyPortfolio,
+    isHoldDisplayReady,
+  ]);
+
+  const isConfirmedOrCachedEmpty =
+    hasNoWallet ||
+    isEmptyPortfolio ||
+    (!hasPositions &&
+      !arePositionsSettled &&
+      cachedHomeSnapshot?.hasPositions === false);
+  const effectiveDesktopHasPositions =
+    !isConfirmedOrCachedEmpty &&
+    (hasPositions || cachedHomeSnapshot?.hasPositions === true);
+
+  const cachedReadOnlyHoldRows = useMemo(
+    () =>
+      cachedHomeSnapshot?.holdRows?.map((row) =>
+        row.offersUnavailable ? row : { ...row, offersUnavailable: true },
+      ),
+    [cachedHomeSnapshot?.holdRows],
+  );
+
+  let desktopHoldRows = hold.rows;
+  let desktopTilesLoading = false;
+  if (isConfirmedOrCachedEmpty) {
+    desktopHoldRows = [];
+    desktopTilesLoading = false;
+  } else if (!effectiveDesktopHasPositions && !arePositionsSettled) {
+    desktopHoldRows = [];
+    desktopTilesLoading = true;
+  } else if (isHoldDisplayReady) {
+    desktopHoldRows = hold.rows;
+    desktopTilesLoading = false;
+  } else if (cachedReadOnlyHoldRows !== undefined) {
+    desktopHoldRows = cachedReadOnlyHoldRows;
+    desktopTilesLoading = false;
+  } else if (hold.isDisplayUnavailable) {
+    desktopHoldRows = [];
+    desktopTilesLoading = false;
+  } else {
+    desktopHoldRows = [];
+    desktopTilesLoading = true;
+  }
+
+  const hasHoldError =
+    !(isWideDesktop && isConfirmedOrCachedEmpty) &&
+    Boolean(hold.failedSymbols?.length);
+  // One Retry for one read (OK-69806): on a wide screen the Earn tab's list
+  // says the tokens it is missing and reads them again itself, as the phone
+  // home's list does, so this line leaves them to it while that list is in
+  // view. Under the Loans tab nothing else says them
+  const saysAssetError =
+    hasAssetError && !(isWideDesktop && hasMissingAssetError && tab === 'earn');
   const assetError =
-    hasAssetError || hasHoldError ? (
+    saysAssetError || hasHoldError ? (
       <EarnAccountMarketsError
         testID="earn-assets-retry"
         details={isWideDesktop ? undefined : hold.failedSymbols?.join(', ')}
         onRetry={async () => {
           await Promise.all([
-            ...(hasAssetError ? [retryAssets()] : []),
+            ...(saysAssetError ? [retryAssets()] : []),
             ...(hasHoldError ? [hold.retry()] : []),
           ]);
         }}
-        isRetrying={isRetryingAssets || hold.isRetrying}
+        isRetrying={(saysAssetError && isRetryingAssets) || hold.isRetrying}
       />
     ) : null;
   // A failed read of the hero's own figures says so wherever it leaves them
@@ -543,6 +657,13 @@ export function EarnDesktopHome({
       (!canShowPortfolioValue || !onRefresh)) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
+        title={
+          canShowPartialNetWorth
+            ? intl.formatMessage({
+                id: ETranslations.subsidy_records_partial__msg,
+              })
+            : undefined
+        }
         onRetry={async () => {
           await Promise.all([
             ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
@@ -682,12 +803,13 @@ export function EarnDesktopHome({
       totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}
       shares={shares}
+      cachedShares={!isEmptyPortfolio ? cachedHomeSnapshot?.shares : undefined}
       isLoading={isBalanceLoading}
       isRefreshing={isRefreshing}
       hasPositions={hasPositions}
       isEmptyPortfolio={isEmptyPortfolio}
       hasReadError={hasHeroReadError}
-      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
+      minHeight={hasBanner ? bannerCardHeight : undefined}
       onOpenPortfolio={onOpenPortfolio}
       onRefresh={onRefresh}
       rewards={rewardPills}
@@ -699,7 +821,7 @@ export function EarnDesktopHome({
       <PortfolioPendingTxsProvider value={pendingTxsValue}>
         {/* This controller stays mounted while the modal covers the home. */}
         <EarnDesktopGuideController guide={guideHome} />
-        <YStack px="$pagePadding" pt="$2" pb="$10">
+        <YStack px="$pagePadding" pt="$6" pb="$10">
           {/* Sections sit the same distance apart: from the last line of one to
             the title of the next is 48 px, here and before the tabs below */}
           <YStack gap="$8">
@@ -766,12 +888,9 @@ export function EarnDesktopHome({
               isActive={isActive}
               refreshGeneration={model.refreshGeneration}
               catalogRows={catalogRows}
-              holdRows={hold.rows}
-              hasPositions={hasPositions}
-              isLoading={
-                !hasNoWallet &&
-                (!hold.isLoaded || (!hold.rows.length && !arePositionsSettled))
-              }
+              holdRows={desktopHoldRows}
+              hasPositions={effectiveDesktopHasPositions}
+              isLoading={desktopTilesLoading}
               trendingAssets={trendingAssets}
               fixedRateAssets={fixedRateAssets}
               isTrendingLoading={isAssetsLoading}
@@ -785,9 +904,9 @@ export function EarnDesktopHome({
               guide={guideHome}
             />
           </YStack>
-          {/* 28 px, plus the room under the "N more" line and over the tab
-            labels in their boxes, makes the same 48 px */}
-          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$7">
+          {/* 40 px, plus the room over the tab labels in their boxes, makes the
+            same 48 px */}
+          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$10">
             <HomeTabs
               value={tab}
               onChange={setTab}
@@ -818,6 +937,7 @@ export function EarnDesktopHome({
                 isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}
                 categoryRequest={categoryRequest}
+                onShowList={scrollToBrowse}
               />
             </YStack>
             {isLoansMounted ? (
@@ -848,7 +968,7 @@ export function EarnDesktopHome({
           {faqList.length || isFaqLoading ? (
             <YStack
               ref={faqRef}
-              gap="$3"
+              gap="$2"
               mt="$10"
               display={tab === 'earn' ? 'flex' : 'none'}
             >

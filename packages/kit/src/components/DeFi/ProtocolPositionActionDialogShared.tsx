@@ -69,7 +69,7 @@ const DEFI_ACTION_HERO_MIN_HEIGHT = 128;
 
 // Cap the typed-amount font to the percentage hero's $heading5xl (40px) so the
 // two heroes read as one, and so a short amount can't grow past the reserved
-// height (SendAutoSizeAmountInput otherwise ramps up to ~84px on desktop).
+// height (AutoSizeAmountInput otherwise ramps up to ~84px on desktop).
 const MANUAL_AMOUNT_INPUT_MAX_FONT_SIZE = 40;
 const PERCENT_INPUT_HORIZONTAL_OVERFLOW = 12;
 const resolveActionTxAmount = resolveDeFiActionTxAmount as (params: {

@@ -43,8 +43,7 @@ const IP_TABLE_CONNECTION_INFO_TIMEOUT_MS = 300;
 
 const getShareModule = async () => {
   if (!platformEnv.isNative) return null;
-  return (await import('@onekeyhq/shared/src/modules3rdParty/expo-sharing'))
-    .default;
+  return (await import('@onekeyhq/shared/src/modules3rdParty/sharing')).default;
 };
 
 const logIpTableConnectionInfo = async () => {
@@ -87,16 +86,25 @@ const prepareNativeLogExport = async () => {
 export const exportLogs = async (filename: string) => {
   await prepareNativeLogExport();
   const logFilePath = await utils.getLogFilePath(filename);
-  console.log('logFilePath', logFilePath);
   const Share = await getShareModule();
   if (!Share) return;
-  await Share.shareAsync(logFilePath, {
-    dialogTitle: 'OneKey Logs',
-    mimeType: 'application/zip',
-    UTI: 'public.zip-archive',
-  }).catch(() => {
-    /** ignore */
-  });
+  try {
+    await Share.shareAsync(logFilePath, {
+      dialogTitle: 'OneKey Logs',
+      mimeType: 'application/zip',
+      UTI: 'public.zip-archive',
+    });
+  } catch {
+    defaultLogger.app.error.log('[Log Export] Native share handoff failed');
+  } finally {
+    // The native share module stages a separate copy. The cleanup helper
+    // only removes generated ZIP archives, preserving the raw log fallback.
+    await utils.removeLogFilePath(logFilePath).catch(() => {
+      defaultLogger.app.error.log(
+        '[Log Export] Temporary archive cleanup failed',
+      );
+    });
+  }
 };
 
 export const collectLogDigest = async (

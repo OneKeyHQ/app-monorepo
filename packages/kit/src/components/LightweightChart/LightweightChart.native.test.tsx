@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
 import { act, render, renderHook } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -27,6 +28,8 @@ const mockLoadData = jest.fn<Promise<object>, [string]>();
 const mockLoadedFace = {};
 const mockFont = {
   getTypeface: () => ({}),
+  getGlyphIDs: () => [1],
+  getGlyphWidths: () => [6.6],
   measureText: (text: string) => ({ width: text.length * 6 }),
 };
 const mockSelectFont = jest.fn<
@@ -35,6 +38,10 @@ const mockSelectFont = jest.fn<
 >(() => ({ ...mockFont }));
 const mockResources = jest.fn(() => ({}));
 const mockPan = jest.fn();
+const mockCanvas = jest.fn();
+const mockCancelAnimation = jest.fn();
+const mockWithRepeat = jest.fn<number, unknown[]>(() => 0);
+const mockWithTiming = jest.fn<number, unknown[]>(() => 0);
 const mockSkiaFont = jest.fn((typeface: object | undefined) => {
   if (!typeface)
     throw new OneKeyLocalError('Value is undefined, expected an Object');
@@ -63,6 +70,7 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('react-native', () => ({
   Image: { resolveAssetSource: () => ({ uri: 'brand.ttf' }) },
   StyleSheet: {
+    create: <T extends Record<string, unknown>>(styles: T) => styles,
     absoluteFill: {
       position: 'absolute',
       top: 0,
@@ -70,6 +78,27 @@ jest.mock('react-native', () => ({
       right: 0,
       bottom: 0,
     },
+  },
+  View: ({
+    children,
+    style,
+    testID,
+  }: {
+    children?: ReactNode;
+    style?: Record<string, unknown> | Record<string, unknown>[];
+    testID?: string;
+  }) => {
+    const mergedStyle = Array.isArray(style)
+      ? Object.assign({}, ...style)
+      : (style ?? {});
+    return (
+      <div
+        data-testid={testID}
+        data-direction={mergedStyle.direction as string | undefined}
+      >
+        {children}
+      </div>
+    );
   },
 }));
 jest.mock('react-native-gesture-handler', () => ({
@@ -107,6 +136,17 @@ jest.mock('react-native-reanimated', () => {
   let reads: Map<IValue, unknown> | undefined;
   const React = jest.requireActual<typeof import('react')>('react');
   return {
+    __esModule: true,
+    default: {
+      View: ({
+        children,
+        testID,
+      }: {
+        children?: ReactNode;
+        testID?: string;
+      }) => <div data-testid={testID}>{children}</div>,
+    },
+    useAnimatedStyle: (get: () => unknown) => get(),
     useSharedValue: (initial: unknown) => {
       const ref = React.useRef(initial);
       return React.useMemo(() => {
@@ -172,9 +212,11 @@ jest.mock('react-native-reanimated', () => {
         };
       }, [prepare, react]);
     },
-    cancelAnimation: jest.fn(),
-    withRepeat: () => 0,
-    withTiming: () => 0,
+    cancelAnimation: (...args: unknown[]) => {
+      mockCancelAnimation(...args);
+    },
+    withRepeat: (...args: unknown[]) => mockWithRepeat(...args),
+    withTiming: (...args: unknown[]) => mockWithTiming(...args),
   };
 });
 jest.mock(
@@ -193,11 +235,10 @@ jest.mock(
   }),
 );
 jest.mock('@shopify/react-native-skia', () => ({
-  Canvas: ({ children, testID }: { children: ReactNode; testID: string }) => (
-    <div data-testid={testID}>{children}</div>
-  ),
-  Circle: () => null,
-  Group: ({ children }: { children: ReactNode }) => children,
+  Canvas: ({ children, testID }: { children: ReactNode; testID: string }) => {
+    mockCanvas(testID);
+    return <div data-testid={testID}>{children}</div>;
+  },
   Picture: ({ picture }: { picture: { value: unknown } }) => {
     mockPictures.push(picture);
     void picture.value;
@@ -236,13 +277,35 @@ jest.mock('./hooks/useChartConfig', () => ({
     data,
     secondaryLineData,
     locale,
+    seriesType,
+    priceZone,
+    priceFormatter,
+    showLastValue,
+    referenceLine,
+    lineColor,
+    secondaryLineColor,
   }: Pick<
     ILightweightChartProps,
-    'data' | 'secondaryLineData' | 'locale'
+    | 'data'
+    | 'secondaryLineData'
+    | 'locale'
+    | 'seriesType'
+    | 'priceZone'
+    | 'priceFormatter'
+    | 'showLastValue'
+    | 'referenceLine'
+    | 'lineColor'
+    | 'secondaryLineColor'
   >) => ({
     locale,
+    seriesType,
+    priceZone,
+    priceFormatter,
+    showLastValue,
+    referenceLine,
+    secondaryLineColor,
     theme: {
-      lineColor: '#0a5',
+      lineColor: lineColor ?? '#0a5',
       topColor: '#0a5333',
       bottomColor: 'transparent',
       textSubduedColor: '#666',
@@ -420,6 +483,102 @@ it('keeps the fallback on failure, shares the pending font and reuses it immedia
   expect(mockLoadData).toHaveBeenCalledTimes(2);
 });
 
+it.each([true, false])(
+  'sizes both badges for the wider label including the ellipsis (mono loaded=%s)',
+  (loaded) => {
+    mockTypeface = loaded ? {} : null;
+    if (!loaded) {
+      mockSelectFont.mockImplementationOnce(() => ({
+        ...mockFont,
+        measureText: (text: string) => ({
+          x: 0,
+          width: text.length * 6 + (text.includes('…') ? 7 : 0),
+        }),
+      }));
+    }
+    render(
+      <LightweightChart
+        data={[
+          [100, 99],
+          [200, 100],
+        ]}
+        height={280}
+        compactPriceAxis
+        monospaceAxis
+        showLastValue
+        referenceLine={{ price: 99.5, color: '#666', axisLabelVisible: true }}
+        priceFormatter={(value) =>
+          value === 99.5 ? '99.52…' : value.toFixed(2)
+        }
+      />,
+    );
+    const badges = mockDraws.flatMap(({ commands }) =>
+      commands.flatMap((c) =>
+        c.kind === 'rect' &&
+        ['referenceLabel', 'lastLabel'].includes(c.customPaintId ?? '')
+          ? [c.width]
+          : [],
+      ),
+    );
+    expect(badges).toEqual(loaded ? [48, 48] : [51, 51]);
+  },
+);
+
+it('reserves fallback axis width for off-scale priceZone bounds before monospace loads', () => {
+  mockTypeface = null;
+  mockSelectFont.mockImplementationOnce(() => ({
+    ...mockFont,
+    measureText: (text: string) => ({
+      x: 0,
+      width: text.length * 6 + (text.includes('…') ? 7 : 0),
+    }),
+  }));
+  render(
+    <LightweightChart
+      data={[
+        [100, 99],
+        [200, 100],
+      ]}
+      height={280}
+      compactPriceAxis
+      monospaceAxis
+      showLastValue
+      priceZone={{ price: 80.5, side: 'below', color: '#666' }}
+      priceFormatter={(value) => (value === 80.5 ? '80.52…' : value.toFixed(2))}
+    />,
+  );
+  const lastBadge = mockDraws
+    .flatMap(({ commands }) => commands)
+    .find((c) => c.kind === 'rect' && c.customPaintId === 'lastLabel');
+  expect((lastBadge as { width: number } | undefined)?.width).toBe(51);
+});
+
+it('loads the monospace axis independently and resets typeface while switching faces', async () => {
+  const { useChartTypeface } = jest.requireActual<
+    typeof import('./native/useChartTypeface')
+  >('./native/useChartTypeface');
+  let resolveMono: (value: object) => void = () => undefined;
+  mockLoadData.mockImplementationOnce(
+    () =>
+      new Promise<object>((resolve) => {
+        resolveMono = resolve;
+      }),
+  );
+  const chart = renderHook(
+    ({ mono }: { mono: boolean }) => useChartTypeface(mono),
+    { initialProps: { mono: false } },
+  );
+  expect(chart.result.current).toBe(mockLoadedFace);
+  chart.rerender({ mono: true });
+  expect(chart.result.current).toBeNull();
+  await act(async () => resolveMono({}));
+  expect(chart.result.current).toBe(mockLoadedFace);
+  chart.unmount();
+  const next = renderHook(() => useChartTypeface(true));
+  expect(next.result.current).toBe(mockLoadedFace);
+  expect(mockLoadData).toHaveBeenCalledTimes(1);
+});
+
 it('reuses fonts, resources and gestures across quote updates with the same glyphs', () => {
   const options: NonNullable<ILightweightChartProps['nativeScrubOptions']> = {
     labels: { 100: { time: '10:00', price: '$12.12' } },
@@ -488,4 +647,243 @@ it('reuses fonts, resources and gestures across quote updates with the same glyp
     }),
   );
   expect(mockResources).toHaveBeenCalledTimes(resourceCalls + 3);
+});
+
+it('reports the current plot width when a protection label moves off scale', () => {
+  const reportWidth = jest.fn();
+  const chart = (offScale: boolean) => (
+    <LightweightChart
+      data={chartData}
+      seriesType="dotted-area"
+      height={offScale ? 372 : 390}
+      priceZone={{ price: offScale ? 0.1 : 1, side: 'below', color: '#888' }}
+      onPlotWidthChange={offScale ? reportWidth : undefined}
+    />
+  );
+  const view = render(chart(false));
+  view.rerender(chart(true));
+  expect(reportWidth).toHaveBeenCalledWith(expect.any(Number));
+  expect(reportWidth.mock.calls[0][0]).toBeGreaterThan(0);
+  view.rerender(chart(true));
+  expect(reportWidth).toHaveBeenCalledTimes(1);
+  view.rerender(chart(false));
+  view.rerender(chart(true));
+  expect(reportWidth).toHaveBeenCalledTimes(2);
+});
+
+it('reports a line drawn without a handler to the first one it gets', () => {
+  const frames: (() => void)[] = [];
+  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) =>
+    frames.push(() => callback(0));
+  try {
+    const chart = (onChartDrawn?: (drawnAt: number) => void) => (
+      <LightweightChart
+        data={chartData}
+        height={280}
+        onChartDrawn={onChartDrawn}
+      />
+    );
+    const { rerender } = render(chart());
+    flush();
+    expect(frames).toHaveLength(0);
+    const onChartDrawn = jest.fn();
+    rerender(chart(onChartDrawn));
+    flush();
+    frames.forEach((run) => run());
+    expect(onChartDrawn).toHaveBeenCalledTimes(1);
+    // A handler that replaces it is not told again.
+    rerender(chart(jest.fn()));
+    flush();
+    expect(frames).toHaveLength(1);
+  } finally {
+    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+  }
+});
+
+it('reports the frame after its first line is drawn, once', () => {
+  const frames: (() => void)[] = [];
+  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) =>
+    frames.push(() => callback(0));
+  jest.spyOn(Date, 'now').mockReturnValue(1234);
+  try {
+    const onChartDrawn = jest.fn();
+    const chart = (data: typeof chartData) => (
+      <LightweightChart data={data} height={280} onChartDrawn={onChartDrawn} />
+    );
+    const { rerender } = render(chart([]));
+    flush();
+    expect(frames).toHaveLength(0);
+    rerender(chart(chartData));
+    flush();
+    expect(onChartDrawn).not.toHaveBeenCalled();
+    frames.forEach((run) => run());
+    expect(onChartDrawn.mock.calls).toEqual([[1234]]);
+    rerender(chart([...chartData]));
+    flush();
+    expect(frames).toHaveLength(1);
+  } finally {
+    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+    jest.restoreAllMocks();
+  }
+});
+
+it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tooltip for long prices, and reports plot width', () => {
+  const onPlotWidthChange = jest.fn();
+  const options: NonNullable<ILightweightChartProps['nativeScrubOptions']> = {
+    labels: {
+      100: { time: '10:00', price: '0.00071242792' },
+      200: { time: '11:00', price: '0.00064209796' },
+    },
+    backgroundColor: '#fff',
+    borderColor: '#ddd',
+    textColor: '#000',
+    timeColor: '#888',
+    largePrice: true,
+  };
+  render(
+    <LightweightChart
+      data={[
+        [100, 1],
+        [200, 2],
+      ]}
+      secondaryLineData={[
+        [100, 1],
+        [200, 2],
+      ]}
+      seriesType="dotted-area"
+      showPriceScale
+      height={280}
+      lineColor="rgba(0, 180, 0, 0.35)"
+      secondaryLineColor="#00b400"
+      priceZone={{ price: 1.5, side: 'below', color: '#888888' }}
+      referenceLine={{
+        price: 1.5,
+        color: '#888888',
+        lineStyle: 'dashed',
+        axisLabelVisible: true,
+        includeInAutoscale: true,
+        inlineLabel: {
+          text: '汇率保护',
+          color: '#666',
+          backgroundColor: '#eee',
+        },
+        hoverZone: {
+          side: 'below',
+          label: '低于此汇率不成交',
+          labelColor: '#666666',
+        },
+      }}
+      nativeScrubOptions={options}
+      onPlotWidthChange={onPlotWidthChange}
+    />,
+  );
+  expect(onPlotWidthChange).toHaveBeenCalledWith(expect.any(Number));
+  expect(onPlotWidthChange.mock.calls[0][0]).toBeGreaterThan(0);
+  expect(mockSelectFont).toHaveBeenCalledWith(
+    expect.objectContaining({
+      requiredText: expect.stringContaining('低于此汇率不成交'),
+    }),
+  );
+  const [base, overlay] = mockPictures.slice(-2);
+  const baseCommands = mockDraws.at(-2)?.commands ?? [];
+  expect(baseCommands).toContainEqual(
+    expect.objectContaining({ kind: 'polyline', customPaintId: 'primaryZone' }),
+  );
+  expect(baseCommands).toContainEqual(
+    expect.objectContaining({
+      kind: 'polyline',
+      customPaintId: 'secondaryZone',
+    }),
+  );
+  expect(baseCommands).toContainEqual(
+    expect.objectContaining({
+      kind: 'text',
+      text: '汇率保护',
+      font: 'tradingLineLabel',
+    }),
+  );
+  // Scrub inside the lower no-fill zone (y near bottom of 280px plot).
+  act(() => mockGestureHandlers.start({ x: 80, y: 210 }));
+  void base.value;
+  const duringScrubBase = mockDraws.at(-1)?.commands ?? [];
+  expect(
+    duringScrubBase.some((c) => c.kind === 'text' && c.text === '汇率保护'),
+  ).toBe(false);
+  expect(
+    duringScrubBase.some(
+      (c) =>
+        c.kind === 'polyline' &&
+        (c.customPaintId === 'secondary' ||
+          c.customPaintId === 'secondaryZone'),
+    ),
+  ).toBe(false);
+  void overlay.value;
+  const scrubCommands = mockDraws.at(-1)?.commands ?? [];
+  expect(scrubCommands).toContainEqual(
+    expect.objectContaining({ kind: 'rect', customPaintId: 'hoverZoneFill' }),
+  );
+  expect(scrubCommands).toContainEqual(
+    expect.objectContaining({
+      kind: 'text',
+      customPaintId: 'hoverZoneLabel',
+      text: '低于此汇率不成交',
+    }),
+  );
+  const tooltipRect = scrubCommands.find(
+    (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+  );
+  expect(tooltipRect).toBeTruthy();
+  expect((tooltipRect as { width: number }).width).toBeGreaterThanOrEqual(120);
+});
+
+function createMockNavigation() {
+  const listeners: Record<string, Set<() => void>> = {
+    focus: new Set(),
+    blur: new Set(),
+  };
+  let focused = true;
+  const navigation = {
+    isFocused: () => focused,
+    addListener: (event: 'focus' | 'blur', callback: () => void) => {
+      listeners[event].add(callback);
+      return () => listeners[event].delete(callback);
+    },
+  };
+  return {
+    navigation: navigation as never,
+    setFocused: (next: boolean) => {
+      focused = next;
+      const event = next ? 'focus' : 'blur';
+      listeners[event].forEach((callback) => callback());
+    },
+  };
+}
+
+it('renders pulseLastPoint without a second Skia Canvas and pauses animation on route blur', () => {
+  const { navigation, setFocused } = createMockNavigation();
+  const { getByTestId } = render(
+    <NavigationContext.Provider value={navigation}>
+      <LightweightChart data={chartData} height={280} pulseLastPoint />
+    </NavigationContext.Provider>,
+  );
+
+  const pulseClip = getByTestId('lightweight-chart-pulse');
+  expect(pulseClip).toBeTruthy();
+  expect(pulseClip.getAttribute('data-direction')).toBe('ltr');
+  expect(pulseClip.parentElement?.getAttribute('data-direction')).toBe('ltr');
+  expect(mockCanvas).toHaveBeenCalledWith('lightweight-chart-skia');
+  expect(mockCanvas).not.toHaveBeenCalledWith('lightweight-chart-pulse');
+  expect(mockWithRepeat).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    setFocused(false);
+  });
+  expect(mockCancelAnimation).toHaveBeenCalled();
+
+  act(() => {
+    setFocused(true);
+  });
+  expect(mockWithRepeat).toHaveBeenCalledTimes(2);
 });

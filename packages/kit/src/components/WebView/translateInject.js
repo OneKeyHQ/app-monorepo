@@ -155,8 +155,9 @@
   // WeakSet<Node> — nodes mutated by us, skip in MutationObserver
   const mutatedNodes = new WeakSet();
 
-  // WeakMap<Element, Set<Node>> — groups text nodes by parent for IO
-  const elementNodesMap = new WeakMap();
+  // WeakMap<Element, Set<Node>> — groups text nodes by parent for IO.
+  // An entry means intersectionObs observes the element, see stopTranslation().
+  let elementNodesMap = new WeakMap();
 
   let idCounter = 0;
   let translationCache = {};
@@ -226,7 +227,8 @@
     const data = nodeStorage.get(node);
     if (!data) return;
     if (data.originalText !== null) {
-      mutatedNodes.add(node);
+      // Not marked in mutatedNodes: no observer runs here to take the mark
+      // off, and the next one would skip the page's first change to the text.
       node.nodeValue = data.originalText;
     }
     nodeStorage.delete(node);
@@ -709,6 +711,9 @@
             setTimeout(cb, 200);
           };
         schedule(function () {
+          // Stopped meanwhile: registering the nodes now would hide them from
+          // the next start.
+          if (!isTranslating) return;
           for (let k = 0; k < newElements.length; k += 1) {
             if (newElements[k].isConnected) {
               const nodes = collectTextNodes(newElements[k]);
@@ -761,6 +766,9 @@
       intersectionObs.disconnect();
       intersectionObs = null;
     }
+    // Kept, the next start on this document would take the elements not
+    // scrolled to yet for observed ones and never translate them.
+    elementNodesMap = new WeakMap();
     pendingBatch = [];
     if (batchTimer) {
       clearTimeout(batchTimer);

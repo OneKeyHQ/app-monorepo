@@ -123,6 +123,19 @@ describe('TradingViewNative source resolver', () => {
     expect(getTradingViewNativeSourceKey(source)).toBe('market:evm--1:0xabc');
   });
 
+  it('folds the case of hex addresses but not of Move names', () => {
+    const getKey = (tokenAddress: string) =>
+      getTradingViewNativeMarketTokenKey({
+        networkId: 'sui--mainnet',
+        tokenAddress,
+      });
+    expect(getKey('0xAb::pool::LP<0xCd::usdc::USDC>')).toBe(
+      'market:sui--mainnet:0xab::pool::LP<0xcd::usdc::USDC>',
+    );
+    // Another case of a name is another token.
+    expect(getKey('0xab::pool::USD')).not.toBe(getKey('0xab::pool::Usd'));
+  });
+
   it('keeps a CoinGecko fallback hint inside the Market source', () => {
     const source = getTradingViewNativeSource({
       fallbackCoinGeckoId: ' bitcoin ',

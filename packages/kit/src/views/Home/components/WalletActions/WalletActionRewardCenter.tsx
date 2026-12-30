@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -10,6 +9,8 @@ import {
   EModalRewardCenterRoutes,
   EModalRoutes,
 } from '@onekeyhq/shared/src/routes';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionRewardCenter({ onClose }: { onClose: () => void }) {
   const intl = useIntl();
@@ -32,7 +33,7 @@ export function WalletActionRewardCenter({ onClose }: { onClose: () => void }) {
   }, [navigation, account?.id, network?.id, wallet?.id, onClose]);
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-reward-center"
       icon="GiftOutline"
       label={intl.formatMessage({

@@ -10,19 +10,17 @@ import type { CSSProperties } from 'react';
 
 import { Allotment } from 'allotment';
 import 'allotment/dist/style.css';
-import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
 import {
-  IconButton,
   Stack,
   XStack,
   YStack,
   useMedia,
   useTheme,
 } from '@onekeyhq/components';
+import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsLayoutStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import { FavoritesBar } from '../components/FavoritesBar/FavoritesBar.web';
@@ -32,6 +30,7 @@ import {
 } from '../components/MarketDetail/PerpMarketWorkspacePanel';
 import { PerpOrderInfoPanel } from '../components/OrderInfoPanel/PerpOrderInfoPanel';
 import { PerpNetworkAlert } from '../components/PerpNetworkAlert';
+import { PerpSidebarToggle } from '../components/PerpSidebarToggle';
 import { PerpsRecallBanner } from '../components/PerpsRecallBanner';
 import { PerpTips } from '../components/PerpTips';
 import { PerpTickerBarDesktop } from '../components/TickerBar/PerpTickerBarDesktop';
@@ -55,7 +54,6 @@ import {
 import type { AllotmentHandle } from 'allotment';
 
 function PerpDesktopLayout() {
-  const intl = useIntl();
   const { gtXl, gt2xl } = useMedia();
   const theme = useTheme();
   const { width: viewportWidth, height: viewportHeight } =
@@ -89,8 +87,18 @@ function PerpDesktopLayout() {
       marketSidebarCollapsed: !prev.marketSidebarCollapsed,
     }));
   }, [setLayoutState]);
-  const showOrderBook =
-    gtXl && !chartExpanded && (layoutState.orderBook?.visible ?? true);
+  const supportsOrderBook = gtXl && !chartExpanded;
+  const orderBookCollapsed = layoutState.orderBook?.visible === false;
+  const actions = useHyperliquidActions();
+  useEffect(() => {
+    // Below this breakpoint the workspace tab needs the same book.
+    if (!gtXl || !orderBookCollapsed) return;
+    const { setTradeRouteViewState } = actions.current;
+    setTradeRouteViewState({ desktopOrderBookCollapsed: true });
+    return () => {
+      setTradeRouteViewState({ desktopOrderBookCollapsed: false });
+    };
+  }, [actions, gtXl, orderBookCollapsed]);
   const chartSplitSizes = useMemo(
     () =>
       getPerpDesktopChartSplitSizes({
@@ -187,9 +195,6 @@ function PerpDesktopLayout() {
     );
   }, []);
 
-  const expandSidebarLabel = intl.formatMessage({
-    id: ETranslations.shortcut_show_sidebar,
-  });
   const marketPanel = (
     <XStack h="100%" overflow="hidden">
       {supportsTickerSidebar ? (
@@ -211,16 +216,19 @@ function PerpDesktopLayout() {
         <PerpMarketWorkspacePanel
           headerLeading={
             supportsTickerSidebar && sidebarCollapsed ? (
-              <IconButton
-                testID={PerpTestIDs.ExpandMarketSidebar}
-                icon="SidebarRightArrowCustom"
-                size="small"
-                variant="tertiary"
-                alignSelf="center"
-                title={expandSidebarLabel}
-                tooltipProps={{ triggerAsChild: 'except-style' }}
-                accessibilityLabel={expandSidebarLabel}
+              <PerpSidebarToggle
+                panel="market"
+                collapsed
                 onPress={toggleTickerSidebar}
+              />
+            ) : undefined
+          }
+          headerTrailing={
+            supportsOrderBook && orderBookCollapsed ? (
+              <PerpSidebarToggle
+                panel="orderBook"
+                collapsed
+                onPress={toggleOrderBook}
               />
             ) : undefined
           }
@@ -239,43 +247,11 @@ function PerpDesktopLayout() {
             cursor={desktopSplitCursor}
           />
         ) : null}
-
-        <Stack
-          display={gtXl && !chartExpanded ? 'flex' : 'none'}
-          position="absolute"
-          top="50%"
-          right={showOrderBook ? -4 : 3.5}
-          zIndex={2}
-          marginTop={-2}
-        >
-          <IconButton
-            testID="perp-icon-btn"
-            icon={
-              showOrderBook ? 'ChevronRightSmallSolid' : 'ChevronLeftSmallSolid'
-            }
-            size="small"
-            variant="tertiary"
-            bg="$bg"
-            borderWidth="$px"
-            borderColor="$borderSubdued"
-            borderRadius="$1"
-            p="$0"
-            h={30}
-            w={16}
-            cursor="default"
-            hoverStyle={{
-              borderColor: '$border',
-            }}
-            pressStyle={{
-              borderColor: '$border',
-            }}
-            onPress={toggleOrderBook}
-          />
-        </Stack>
       </YStack>
 
-      {showOrderBook ? (
+      {supportsOrderBook ? (
         <YStack
+          display={orderBookCollapsed ? 'none' : 'flex'}
           borderLeftWidth="$px"
           borderLeftColor="$borderSubdued"
           w={
@@ -287,6 +263,10 @@ function PerpDesktopLayout() {
           overflow="hidden"
         >
           <PerpDesktopOrderBookPanel
+            collapsed={orderBookCollapsed}
+            headerLeading={
+              <PerpSidebarToggle panel="orderBook" onPress={toggleOrderBook} />
+            }
             initialOrderBookHeight={
               chartSplitSizes[0] - layout.panelHeaderHeight
             }
@@ -309,7 +289,7 @@ function PerpDesktopLayout() {
       }}
     >
       <YStack flex={1}>
-        <PerpOrderInfoPanel />
+        <PerpOrderInfoPanel isVisible={!chartExpanded} />
       </YStack>
     </XStack>
   );

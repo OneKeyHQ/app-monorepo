@@ -26,14 +26,19 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useDownloadPackage } from '@onekeyhq/kit/src/components/AppUpdate';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/settings';
 import {
   EAppUpdateStatus,
   EUpdateFileType,
+  EUpdateStrategy,
   getAppUpdateProgressScope,
   getUpdateFileType,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -55,6 +60,8 @@ import {
   hasBlockingUpdateOverlay,
   registerUpdateDetailsHost,
 } from '../../AppUpdate/updateDetailsHost';
+import { presentationIntent } from '../../AppUpdate/updateStrategy';
+import { useDesktopForceUpdateHandoff } from '../../AppUpdate/useDesktopUpdateHandoff';
 import { HEADER_WIDE_MEDIA_KEY } from '../headerLayout';
 
 import { UpdateVerifyReceipt } from './UpdateVerifyReceipt';
@@ -126,66 +133,71 @@ function DownloadCircle({ percent }: { percent: number }) {
   );
 }
 
-type ICapsuleMode = 'download' | 'verify' | 'ready' | 'securityError' | 'error';
-
-function getCapsuleMode(data: IAppUpdateInfo): ICapsuleMode {
-  if (data.status === EAppUpdateStatus.ready) return 'ready';
-  if (
-    data.status === EAppUpdateStatus.downloadASC ||
-    data.status === EAppUpdateStatus.verifyASC ||
-    data.status === EAppUpdateStatus.verifyPackage
-  )
-    return 'verify';
-  if (
-    data.status === EAppUpdateStatus.failed ||
-    data.status === EAppUpdateStatus.downloadASCFailed ||
-    data.status === EAppUpdateStatus.verifyASCFailed ||
-    data.status === EAppUpdateStatus.verifyPackageFailed ||
-    data.status === EAppUpdateStatus.downloadPackageFailed ||
-    data.status === EAppUpdateStatus.updateIncomplete
-  ) {
-    if (
-      (data.updateError?.code === EUpdateErrorCode.integrityFailed ||
-        data.updateError?.code === EUpdateErrorCode.securityRejected) &&
-      getUpdateFileType(data) === EUpdateFileType.appShell
-    ) {
-      return 'securityError';
-    }
-    if (
-      (data.status === EAppUpdateStatus.downloadPackageFailed ||
-        data.status === EAppUpdateStatus.downloadASCFailed ||
-        data.status === EAppUpdateStatus.verifyASCFailed ||
-        data.status === EAppUpdateStatus.verifyPackageFailed) &&
-      !data.downloadRetryExhausted &&
-      data.updateError &&
-      isRetryableUpdateError(data.updateError)
-    ) {
-      return data.status === EAppUpdateStatus.downloadPackageFailed
-        ? 'download'
-        : 'verify';
-    }
-    return 'error';
-  }
-  return 'download';
+function getCapsuleMode(data: IAppUpdateInfo) {
+  const visual = {
+    mode: 'download',
+    offer: false,
+    ready: false,
+    retrying: false,
+  };
+  return Machine.flow(
+    'Capsule',
+    {
+      status: data.status,
+      shell: getUpdateFileType(data) === EUpdateFileType.appShell,
+      integrity:
+        data.updateError?.code === EUpdateErrorCode.integrityFailed ||
+        data.updateError?.code === EUpdateErrorCode.securityRejected,
+      exhausted: !!data.downloadRetryExhausted,
+      retryable: !!data.updateError && isRetryableUpdateError(data.updateError),
+    },
+    {
+      Offer: () => ({ ...visual, offer: true }),
+      Download: () => visual,
+      Verify: () => ({ ...visual, mode: 'verify' }),
+      Ready: () => ({ ...visual, mode: 'ready', ready: true }),
+      Manual: () => ({ ...visual, mode: 'manual' }),
+      SecurityError: () => ({ ...visual, mode: 'securityError' }),
+      Error: () => ({ ...visual, mode: 'error' }),
+      RetryDownload: () => ({ ...visual, retrying: true }),
+      RetryVerify: () => ({ ...visual, mode: 'verify', retrying: true }),
+    },
+  );
 }
 
 export function UpdateCapsule({
   data,
   showUpdate,
   onWhatsNew,
+  onManualInstall,
   detailsOnly = false,
 }: {
   data: IAppUpdateInfo;
   showUpdate: boolean;
   onWhatsNew: () => void;
+  onManualInstall?: () => void;
   detailsOnly?: boolean;
 }) {
   const intl = useIntl();
   const anchorId = useId();
   const isRouteFocused = useRouteIsFocused();
+  const navigation = useAppNavigation();
+  const onForceUpdate = useDesktopForceUpdateHandoff(navigation.pushFullModal);
+  const [{ enableAutoDownloadAppUpdate }] = useSettingsPersistAtom();
+  const needsManualDownload =
+    data.status === EAppUpdateStatus.notify &&
+    (data.updateStrategy === EUpdateStrategy.manual ||
+      enableAutoDownloadAppUpdate === false);
   const reducedMotion = useReducedMotion();
   const wide = useMedia()[HEADER_WIDE_MEDIA_KEY];
-  const [open, setOpen] = useState(false);
+  // Keep details open as one package progresses, never across a replacement.
+  const release = presentationIntent(data);
+  const [openFor, setOpenFor] = useState<string>();
+  const open = openFor === release;
+  const setOpen = useCallback(
+    (next: boolean) => setOpenFor(next ? release : undefined),
+    [release],
+  );
   const [busy, setBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -201,10 +213,9 @@ export function UpdateCapsule({
   const notifyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const previousStatus = useRef(data.status);
+  const previousOffer = useRef<string | undefined>(undefined);
   const keyboardStarting = useRef(false);
-  const { downloadPackage, downloadASC, verifyASC, installPackage } =
-    useDownloadPackage();
+  const { downloadPackage, installPackage } = useDownloadPackage();
   const progressScope = useMemo(
     () =>
       getAppUpdateProgressScope({
@@ -215,7 +226,13 @@ export function UpdateCapsule({
   );
   const progress = useDownloadProgressDetails(progressScope);
   const { percent } = progress;
-  const mode = getCapsuleMode(data);
+  const {
+    mode,
+    ready: isReady,
+    retrying: isRetrying,
+    offer,
+  } = getCapsuleMode(data);
+  const intent = updateIntent(data);
 
   const isVisibleHost = useCallback(() => {
     const host = document.getElementById(anchorId);
@@ -273,7 +290,7 @@ export function UpdateCapsule({
 
   useEffect(() => {
     if (detailsOnly) return;
-    return registerUpdateDetailsHost((target) => {
+    return registerUpdateDetailsHost((target, shouldOpen) => {
       if (
         target.latestVersion !== data.latestVersion ||
         target.jsBundleVersion !== data.jsBundleVersion ||
@@ -290,22 +307,31 @@ export function UpdateCapsule({
         return true;
       }
       if (hasBlockingUpdateOverlay()) return false;
-      const button = document
-        .getElementById(anchorId)
-        ?.querySelector<HTMLButtonElement>(
-          '[data-testid="header-update-details"]',
-        );
-      if (!button || button.disabled || button.inert) return false;
+      const selector = shouldOpen
+        ? '[data-testid="header-update-details"]'
+        : '[data-testid="header-update-details"], [data-testid="header-update-button"]';
+      const anchor = document.getElementById(anchorId);
+      const button = anchor?.matches(selector)
+        ? anchor
+        : anchor?.querySelector<HTMLButtonElement>(selector);
+      if (
+        !(button instanceof HTMLButtonElement) ||
+        button.disabled ||
+        button.inert
+      )
+        return false;
       const rect = button.getBoundingClientRect();
       const topButton = document
         .elementFromPoint(
           rect.left + rect.width / 2,
           rect.top + rect.height / 2,
         )
-        ?.closest('[data-testid="header-update-details"]');
+        ?.closest(selector);
       if (topButton !== button) return false;
-      button.focus();
-      setOpen(true);
+      if (shouldOpen) {
+        button.focus();
+        setOpen(true);
+      }
       return true;
     });
   }, [
@@ -315,23 +341,21 @@ export function UpdateCapsule({
     detailsOnly,
     isVisibleHost,
     open,
+    setOpen,
     showUpdate,
   ]);
 
   useEffect(() => {
-    if (!isRouteFocused) setOpen(false);
-  }, [isRouteFocused]);
+    if (!isRouteFocused || !showUpdate || offer || !open) setOpenFor(undefined);
+  }, [isRouteFocused, showUpdate, offer, open]);
 
+  const visibleOffer = showUpdate && offer && !detailsOnly && !visibleCompleted;
   useEffect(() => {
-    if (
-      previousStatus.current === EAppUpdateStatus.notify &&
-      data.status !== EAppUpdateStatus.notify
-    ) {
+    if (previousOffer.current === release && !offer && showUpdate) {
       setLeavingNotify(true);
       clearTimeout(notifyTimer.current);
       notifyTimer.current = setTimeout(() => setLeavingNotify(false), 100);
       if (keyboardStarting.current) {
-        keyboardStarting.current = false;
         requestAnimationFrame(() => {
           document
             .getElementById(anchorId)
@@ -342,8 +366,9 @@ export function UpdateCapsule({
         });
       }
     }
-    previousStatus.current = data.status;
-  }, [anchorId, data.status]);
+    if (!visibleOffer) keyboardStarting.current = false;
+    previousOffer.current = visibleOffer ? release : undefined;
+  }, [anchorId, offer, release, showUpdate, visibleOffer]);
 
   const showBusy = useCallback(() => {
     if (detailsOnly) {
@@ -358,35 +383,55 @@ export function UpdateCapsule({
     setBusy(true);
     clearTimeout(busyTimer.current);
     busyTimer.current = setTimeout(() => setBusy(false), 3000);
-  }, [detailsOnly, intl]);
+  }, [detailsOnly, intl, setOpen]);
 
+  const withRestartGate = useCallback(
+    (proceed: () => Promise<void>) =>
+      Machine.flow(
+        'RestartGate',
+        {
+          source: 'Capsule',
+          desktop: true,
+          forced: data.updateStrategy === EUpdateStrategy.force,
+        },
+        {
+          Allow: proceed,
+          Probe: async () => {
+            const allowed =
+              await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate();
+            await Machine.flow(
+              'RestartProbe',
+              { allowed },
+              { Proceed: proceed, Busy: showBusy },
+            );
+          },
+        },
+      ),
+    [data.updateStrategy, showBusy],
+  );
   const restart = useCallback(async () => {
     if (restarting) return;
-    if (!(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())) {
-      showBusy();
-      return;
-    }
     setRestarting(true);
     try {
-      await installPackage(
-        () => {},
-        () => {},
-        { userInitiated: true, installSource: 'capsule' },
+      await withRestartGate(() =>
+        installPackage(
+          () => {},
+          () => {},
+          { userInitiated: true, installSource: 'capsule', intent },
+        ),
       );
     } finally {
       setRestarting(false);
     }
-  }, [installPackage, restarting, showBusy]);
+  }, [installPackage, restarting, withRestartGate, intent]);
 
   const moveToApplications = useCallback(async () => {
     if (moving) return;
-    if (!(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())) {
-      showBusy();
-      return;
-    }
     setMoving(true);
     try {
-      await globalThis.desktopApiProxy.appUpdate.moveToApplicationsFolder();
+      await withRestartGate(async () => {
+        await globalThis.desktopApiProxy.appUpdate.moveToApplicationsFolder();
+      });
     } catch {
       Toast.error({
         title: intl.formatMessage({
@@ -396,7 +441,7 @@ export function UpdateCapsule({
     } finally {
       setMoving(false);
     }
-  }, [intl, moving, showBusy]);
+  }, [intl, moving, withRestartGate]);
 
   const retryInFlight = useRef(false);
   const retry = useCallback(async () => {
@@ -405,58 +450,11 @@ export function UpdateCapsule({
     // interleaving points where a second click would otherwise pass the guard.
     retryInFlight.current = true;
     try {
-      const isInvalidVerifyAscArtifact =
-        data.updateError?.code === EUpdateErrorCode.integrityFailed ||
-        data.updateError?.code === EUpdateErrorCode.securityRejected ||
-        data.updateError?.code === EUpdateErrorCode.incompatible ||
-        data.updateError?.code === EUpdateErrorCode.packageMissing;
-      if (data.status !== EAppUpdateStatus.notify) {
-        const preserveArtifact =
-          data.status === EAppUpdateStatus.downloadASCFailed ||
-          (data.status === EAppUpdateStatus.verifyASCFailed &&
-            !isInvalidVerifyAscArtifact);
-        await backgroundApiProxy.serviceAppUpdate
-          .prepareUserUpdateRetry?.({ preserveArtifact })
-          .catch(() => undefined);
-      }
-      // Enforce hard target safety gates (https://, non-store, BOOT_FAILED)
-      // after clearing user-retryable freeze/exhaustion state.
-      if (
-        !(await backgroundApiProxy.serviceAppUpdate.canDownloadCurrentTarget())
-      ) {
-        return;
-      }
-      switch (data.status) {
-        case EAppUpdateStatus.downloadASCFailed:
-          // Installer is already on disk; only the ASC fetch failed. Resuming
-          // downloadPackage() would clear downloadedEvent and re-download the
-          // whole installer.
-          await downloadASC();
-          break;
-        case EAppUpdateStatus.verifyASCFailed:
-          if (isInvalidVerifyAscArtifact) {
-            await downloadPackage({ userInitiated: true });
-          } else {
-            await verifyASC();
-          }
-          break;
-        case EAppUpdateStatus.notify:
-          await downloadPackage();
-          break;
-        default:
-          await downloadPackage({ userInitiated: true });
-          break;
-      }
+      await downloadPackage({ userInitiated: true, intent, onForceUpdate });
     } finally {
       retryInFlight.current = false;
     }
-  }, [
-    data.status,
-    data.updateError?.code,
-    downloadASC,
-    downloadPackage,
-    verifyASC,
-  ]);
+  }, [downloadPackage, intent, onForceUpdate]);
 
   const startDownload = useCallback(async () => {
     setStarting(true);
@@ -470,7 +468,7 @@ export function UpdateCapsule({
   const closeAndShowWhatsNew = useCallback(() => {
     setOpen(false);
     onWhatsNew();
-  }, [onWhatsNew]);
+  }, [onWhatsNew, setOpen]);
 
   const showCompletedWhatsNew = useCallback(() => {
     if (completedVersion) consumeDesktopUpdateBanner(completedVersion);
@@ -478,17 +476,7 @@ export function UpdateCapsule({
     onWhatsNew();
   }, [completedVersion, onWhatsNew]);
 
-  const isReady = mode === 'ready';
   const isError = mode === 'error' || mode === 'securityError';
-  const isRetrying =
-    !isError &&
-    Boolean(data.updateError && isRetryableUpdateError(data.updateError)) &&
-    [
-      EAppUpdateStatus.downloadPackageFailed,
-      EAppUpdateStatus.downloadASCFailed,
-      EAppUpdateStatus.verifyASCFailed,
-      EAppUpdateStatus.verifyPackageFailed,
-    ].includes(data.status);
   const detailsLabel = intl.formatMessage({
     id: ETranslations.app_update_details__title,
   });
@@ -611,6 +599,30 @@ export function UpdateCapsule({
           })}
         </SizableText>
       ) : null}
+      {detailsOnly && needsManualDownload ? (
+        <Button
+          testID="update-details-download"
+          size="small"
+          variant="accent"
+          alignSelf="flex-start"
+          loading={starting}
+          onPress={() => void startDownload()}
+        >
+          {intl.formatMessage({ id: ETranslations.global_update })}
+        </Button>
+      ) : null}
+      {detailsOnly && mode === 'manual' && onManualInstall ? (
+        <Button
+          testID="update-details-manual"
+          size="small"
+          variant="accent"
+          alignSelf="flex-start"
+          onPress={onManualInstall}
+          focusVisibleStyle={FOCUS_STYLE}
+        >
+          {intl.formatMessage({ id: ETranslations.update_manual_update })}
+        </Button>
+      ) : null}
       {detailsOnly && isReady ? (
         <Button
           testID="update-details-restart"
@@ -656,29 +668,39 @@ export function UpdateCapsule({
               {errorDescription}
             </SizableText>
           ) : null}
-          {data.updateError?.code === EUpdateErrorCode.installLocation ? (
-            <Button
-              testID="header-update-move-to-applications"
-              size="small"
-              variant="secondary"
-              alignSelf="flex-start"
-              disabled={moving}
-              onPress={() => void moveToApplications()}
-            >
-              {intl.formatMessage({
-                id: ETranslations.app_update_move_to_applications__action,
-              })}
-            </Button>
-          ) : (
-            <Button
-              testID="header-update-retry"
-              size="small"
-              variant="secondary"
-              alignSelf="flex-start"
-              onPress={() => void retry()}
-            >
-              {intl.formatMessage({ id: ETranslations.global_retry })}
-            </Button>
+          {Machine.flow(
+            'CapsuleRecovery',
+            {
+              location:
+                data.updateError?.code === EUpdateErrorCode.installLocation,
+            },
+            {
+              Move: () => (
+                <Button
+                  testID="header-update-move-to-applications"
+                  size="small"
+                  variant="secondary"
+                  alignSelf="flex-start"
+                  disabled={moving}
+                  onPress={() => void moveToApplications()}
+                >
+                  {intl.formatMessage({
+                    id: ETranslations.app_update_move_to_applications__action,
+                  })}
+                </Button>
+              ),
+              Retry: () => (
+                <Button
+                  testID="header-update-retry"
+                  size="small"
+                  variant="secondary"
+                  alignSelf="flex-start"
+                  onPress={() => void retry()}
+                >
+                  {intl.formatMessage({ id: ETranslations.global_retry })}
+                </Button>
+              ),
+            },
           )}
         </YStack>
       ) : null}
@@ -749,7 +771,7 @@ export function UpdateCapsule({
       />
     );
 
-  if (data.status === EAppUpdateStatus.notify) {
+  if (offer) {
     const updateLabel = intl.formatMessage({ id: ETranslations.global_update });
     const triggerProps = {
       id: anchorId,
@@ -914,6 +936,7 @@ export function UpdateCapsule({
       {leavingNotify ? (
         <Button
           testID="header-update-notify-exit"
+          pointerEvents="none"
           variant="accent"
           position="absolute"
           right={0}

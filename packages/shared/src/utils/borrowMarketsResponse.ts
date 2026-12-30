@@ -210,11 +210,16 @@ export function parseBorrowReservesPayload(
       return undefined;
     }
     const amountKey = ASSET_AMOUNT_KEYS[section];
+    const usable = assets
+      .map((entry) => withAmountDescription(entry, amountKey))
+      .filter((entry) => isAssetUsable(entry, amountKey));
     payload[section] = {
       ...list,
-      assets: assets
-        .map((entry) => withAmountDescription(entry, amountKey))
-        .filter((entry) => isAssetUsable(entry, amountKey)),
+      assets: usable,
+      ...((section === 'borrowed' || section === 'supplied') &&
+      usable.length !== assets.length
+        ? { hasDroppedAssets: true }
+        : {}),
     };
   }
   return isBorrowReservesPayloadUsable(payload) ? payload : undefined;

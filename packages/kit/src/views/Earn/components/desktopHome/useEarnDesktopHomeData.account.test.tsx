@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { parseBorrowReservesPayload } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
 import { createDesktopBorrowMarketsStore } from './desktopBorrowMarketsStore';
@@ -121,9 +122,6 @@ jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
   getCurrentVisibilityState: () => true,
   onVisibilityStateChange: () => () => undefined,
 }));
-jest.mock('../../../Borrow/hooks/useBorrowReserves', () => ({
-  isBorrowReservesPayloadUsable: (value: unknown) => Boolean(value),
-}));
 
 const market = {
   provider: 'aave',
@@ -146,11 +144,32 @@ function externalAccount(selected: number) {
   };
 }
 
-function loan(amount: string) {
-  return {
-    borrowed: { assets: [{ borrowedAmount: { amount } }] },
-    supplied: { assets: [] },
-  };
+function loan(amount?: string, extraDebts: unknown[] = []) {
+  const zero = { title: { text: '0' } };
+  const assets = amount
+    ? [
+        {
+          reserveAddress: '0xusdc',
+          token: { symbol: 'USDC' },
+          borrowedAmount: {
+            amount,
+            fiatValue: amount,
+            title: { text: amount },
+          },
+        },
+      ]
+    : [];
+  return parseBorrowReservesPayload({
+    overview: { netWorth: zero.title, netApy: zero.title },
+    supplied: { suppliedBalance: zero, suppliedApy: zero, assets: [] },
+    borrowed: {
+      borrowedBalance: zero,
+      borrowedApy: zero,
+      assets: [...assets, ...extraDebts],
+    },
+    supply: { assets: [] },
+    borrow: { assets: [] },
+  });
 }
 
 function deferred<T>() {
@@ -284,6 +303,48 @@ it('does not let an obsolete public reserves request replace the last accepted v
     expect(view.result.current.markets[0]?.reserves).toEqual(loan('2')),
   );
 });
+
+it.each([undefined, '5'])(
+  'withholds the account snapshot when parsing drops a debt, keeping any valid debt (%s) until retry',
+  async (retained) => {
+    const debt = {
+      reserveAddress: '0xdai',
+      token: {},
+      borrowedAmount: { amount: '40', fiatValue: '40', title: { text: '40' } },
+    };
+    const retry = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan(retained, [debt]))
+      .mockReturnValueOnce(retry.promise);
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.hasSettled).toBe(true));
+    expect(view.result.current.hasPositionSnapshot).toBe(false);
+    expect(view.result.current.hasError).toBe(true);
+    expect(
+      view.result.current.entries[0].reserves?.borrowed.assets,
+    ).toHaveLength(retained ? 1 : 0);
+
+    act(() => {
+      void view.result.current.refresh();
+    });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(view.result.current.hasError).toBe(true);
+    await act(async () => {
+      retry.resolve(loan(retained, [{ ...debt, token: { symbol: 'DAI' } }]));
+    });
+    expect(view.result.current.hasPositionSnapshot).toBe(true);
+    expect(view.result.current.hasError).toBe(false);
+    expect(view.result.current.loans[0].reserves?.borrowed.assets).toHaveLength(
+      retained ? 2 : 1,
+    );
+  },
+);
 
 it('keeps the last desktop loan visible but reports a failed refresh until it recovers', async () => {
   mockGetBorrowReserves
@@ -1857,6 +1918,41 @@ it('refreshes the new account after retained effects reconnect and rejects a lat
       .amount,
   ).toBe('2');
   view.unmount();
+});
+
+it('only reads health for the current Electron scope when two scopes await the same reserves', async () => {
+  const desktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves.mockReturnValue(pending.promise);
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: true,
+        sharedCurrency: 'usd',
+      }),
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    // The selector resolves the DB account after selecting the network account.
+    mockDbAccountImpl = 'evm';
+    view.rerender();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(mockGetBorrowReserves.mock.calls[0]).toEqual(
+      mockGetBorrowReserves.mock.calls[1],
+    );
+    await act(async () => {
+      pending.resolve(loan('3'));
+      await pending.promise;
+    });
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(mockGetBorrowHealthFactor).toHaveBeenCalledTimes(1);
+    await act(async () => view.result.current.refresh());
+    expect(mockGetBorrowHealthFactor).toHaveBeenCalledTimes(2);
+  } finally {
+    platformEnv.isDesktop = desktop;
+  }
 });
 
 it('reuses wide account reserves between home and portfolio until explicit refresh or currency change', async () => {

@@ -66,6 +66,7 @@ final class MarketWidgetEditorSession {
         List<MarketWidgetData.Asset> candidates = MarketWidgetStore.availableAssets(context, MarketWidgetStore.WATCHLIST);
         candidates.addAll(MarketWidgetStore.availableAssets(context, MarketWidgetStore.HOT));
         candidates.addAll(MarketWidgetStore.assets(context, session.widgetId, session.single));
+        candidates.addAll(MarketWidgetStore.defaultAssets(false));
         candidates.addAll(session.trustedAssets());
         LinkedHashMap<String, MarketWidgetData.Asset> retained = new LinkedHashMap<>();
         for (int index = 0; index < visible.length(); index++) {

@@ -1,4 +1,6 @@
 import type { IEncodedTxAda } from '@onekeyhq/core/src/chains/ada/types';
+import { getErrorLabel } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import type { IAdaComposeTxPlanFailedLog } from '@onekeyhq/shared/src/utils/adaComposeTxPlanDiagnostics';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal } from '../../../base/decorators';
@@ -11,25 +13,32 @@ export class CoinSelectScene extends BaseScene {
   @LogToLocal()
   public coinSelectFailed(params: ICoinSelectParams, error?: Error) {
     return {
-      utxos: params.utxos,
-      outputs: params.outputs,
+      utxos: params.utxos.length,
+      outputs: params.outputs.length,
       feeRate: params.feeRate,
       network: params.network,
-      changeAddress: params.changeAddress,
       txType: params.txType,
       baseFee: params.baseFee,
       dustThreshold: params.dustThreshold,
-      error: error
-        ? {
-            message: error.message,
-            stack: error.stack,
-          }
-        : undefined,
+      // The library gives most reasons as a code like NOT-ENOUGH-FUNDS.
+      error: /^[A-Z-]+$/.test(error?.message ?? '')
+        ? error?.message
+        : getErrorLabel(error),
     };
   }
 
   @LogToLocal()
   public adaEncodedTx(encodedTx: IEncodedTxAda) {
-    return encodedTx;
+    return {
+      inputs: encodedTx.inputs.length,
+      outputs: encodedTx.outputs.length,
+      size: encodedTx.tx.rawTxHex?.length,
+      signOnly: encodedTx.signOnly,
+    };
+  }
+
+  @LogToLocal({ level: 'error' })
+  public adaComposeTxPlanFailed(params: IAdaComposeTxPlanFailedLog) {
+    return params;
   }
 }

@@ -18,6 +18,7 @@ import { EarnListEmptyState } from '../../../components/EarnListEmptyState';
 import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
 import { EarnTestIDs } from '../../../testIDs';
 import { GroupRow, useGroupExpansion } from '../mobile/GroupRow';
+import { prioritizeAtRiskPositions } from '../mobile/myPortfolio.utils';
 import { withSentDepositCards } from '../mobile/sentDeposits.utils';
 import { useRepeatedProtocolNetworkNames } from '../mobile/useRepeatedProtocolNetworkNames';
 import { useCardFocus, useFocusRequestOnce } from '../useCardFocus';
@@ -41,9 +42,10 @@ function EmptyDesktopPortfolio({
 }) {
   const intl = useIntl();
   return (
-    <YStack testID="earn-desktop-portfolio-empty" mt="$4">
+    // On the page's edges, as the split and the cards it stands for
+    <YStack testID="earn-desktop-portfolio-empty" mt="$4" mx="$5">
       <Stack h={22} jc="center" aria-hidden pointerEvents="none">
-        <Stack h={10} borderRadius="$full" bg="$bgStrong" />
+        <Stack h="$2" borderRadius="$full" bg="$bgStrong" />
       </Stack>
       <YStack
         testID="earn-desktop-portfolio-empty-cards"
@@ -174,7 +176,10 @@ function BasicDeFiAssetsDesktopTab({
     },
   );
   const cards = useMemo(
-    () => withSentDepositCards(protocols, sentDepositCards),
+    () =>
+      prioritizeAtRiskPositions(
+        withSentDepositCards(protocols, sentDepositCards),
+      ),
     [protocols, sentDepositCards],
   );
   const networkNames = useRepeatedProtocolNetworkNames(cards);
@@ -186,7 +191,7 @@ function BasicDeFiAssetsDesktopTab({
   const handleOpenSplitProtocols = useCallback(
     (protocolKeys: string[]) =>
       scrollToCards(
-        protocols
+        prioritizeAtRiskPositions(protocols)
           .filter((protocol) =>
             protocolKeys.includes(protocol.protocol.toLowerCase()),
           )
@@ -241,8 +246,7 @@ function BasicDeFiAssetsDesktopTab({
         />
       );
     } else {
-      // The list's ghost rows and one line, as every Earn list's empty
-      // state (GLOBAL-09), not the old illustration
+      // As every Earn list's empty state (GLOBAL-09)
       placeholder = (
         <EarnListEmptyState
           isFiltered={isNetworkFiltered}

@@ -12,7 +12,6 @@ import {
 } from '@onekeyhq/components';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 
@@ -20,6 +19,7 @@ import { buildTokenMarketRow } from '../MarketNativeList/marketNativeListRows';
 import { WebMarketCompactList } from '../MarketNativeList/WebMarketCompactList';
 
 import { TokenListSkeleton } from './components/TokenListSkeleton';
+import { useMobileMarketTokenListLiveQuotes } from './hooks/useMarketHomeTokenListWebSocket';
 import { useMarketTokenList } from './hooks/useMarketTokenList';
 import { useToDetailPage } from './hooks/useToMarketDetailPage';
 import { shouldUseStockMetadataColumnsForTokens } from './utils/tokenListHelpers';
@@ -32,8 +32,9 @@ interface IMobileMarketTokenFlatListProps {
   selectedCategory?: string;
   stockCategory?: string;
   timeRange?: IMarketTimeRangeValue;
+  isTabActive?: boolean;
+  enableWebSocket?: boolean;
   onStockDataChange?: (categoryId: string, isStockData: boolean) => void;
-  shouldSuppressItemPress?: () => boolean;
 }
 
 const EMPTY_DATA: IMarketToken[] = [];
@@ -43,8 +44,9 @@ function MobileMarketTokenFlatListBase({
   selectedCategory,
   stockCategory,
   timeRange,
+  isTabActive = true,
+  enableWebSocket = false,
   onStockDataChange,
-  shouldSuppressItemPress,
 }: IMobileMarketTokenFlatListProps) {
   const intl = useIntl();
   const toMarketDetailPage = useToDetailPage({
@@ -54,7 +56,7 @@ function MobileMarketTokenFlatListBase({
 
   // Data management
   const {
-    data,
+    data: rawData,
     isLoading,
     isLoadingMore,
     isLoadMoreError,
@@ -71,6 +73,11 @@ function MobileMarketTokenFlatListBase({
     type: selectedCategory,
     category: stockCategory,
     timeRange,
+    isTabActive,
+  });
+  const { data, onVisibleRangeChanged } = useMobileMarketTokenListLiveQuotes({
+    tokens: rawData,
+    enabled: Boolean(enableWebSocket && isTabActive),
   });
 
   const isStockData = useMemo(
@@ -182,7 +189,6 @@ function MobileMarketTokenFlatListBase({
   const tabBarHeight = useScrollContentTabBarOffset();
   const handleWebItemPress = useCallback(
     (item: IMarketToken) => {
-      if (shouldSuppressItemPress?.()) return;
       void toMarketDetailPage({
         ...item,
         symbol: item.symbol,
@@ -191,13 +197,12 @@ function MobileMarketTokenFlatListBase({
         isNative: item.isNative,
       });
     },
-    [shouldSuppressItemPress, toMarketDetailPage],
+    [toMarketDetailPage],
   );
   const handleWebPressIn = useCallback((item: IMarketToken) => {
     void preloadMarketDetailV2Page({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: Boolean(resolveMarketStockId(item)),
       layout: 'mobile',
     });
     prewarmMarketTokenImages(item);
@@ -209,6 +214,7 @@ function MobileMarketTokenFlatListBase({
       onPress={handleWebItemPress}
       onPressIn={handleWebPressIn}
       onEndReached={handleEndReached}
+      onVisibleRangeChanged={onVisibleRangeChanged}
       empty={ListEmptyComponent}
       footer={ListFooterComponent}
       contentPaddingBottom={tabBarHeight}

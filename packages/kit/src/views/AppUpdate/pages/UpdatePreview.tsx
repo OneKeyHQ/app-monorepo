@@ -66,6 +66,7 @@ function UpdatePreview({
 
   const { updateInfo, isForceUpdate, handleContactSupport } =
     useForceUpdateContactSupport({
+      routeKey: route.key,
       initialForceUpdate: isForceUpdateParam,
       onInitialRemoteResponse: handleInitialRemoteResponse,
     });

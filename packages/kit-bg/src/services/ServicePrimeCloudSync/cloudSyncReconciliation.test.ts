@@ -1,5 +1,6 @@
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import type {
   ICloudSyncReconciliationAdapter,
@@ -12,6 +13,8 @@ import type {
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
 import {
+  CLOUD_SYNC_RECONCILIATION_DEFAULT_LIMITS,
+  classifyManualReconciliationTransport,
   measureCloudSyncReconciliationSummary,
   runCloudSyncReconciliation,
 } from './cloudSyncReconciliation';
@@ -785,5 +788,28 @@ describe('bounded Cloud reconciliation with full summaries', () => {
     expect(measureCloudSyncReconciliationSummary(summary)).toEqual(
       measureCloudSyncReconciliationSummary([...summary].toReversed()),
     );
+  });
+
+  test('uses relaxed 30s/60s legacy check timeout defaults and classifies timeout errors as network-unavailable', () => {
+    expect(CLOUD_SYNC_RECONCILIATION_DEFAULT_LIMITS.requestTimeoutMs).toBe(
+      30_000,
+    );
+    expect(CLOUD_SYNC_RECONCILIATION_DEFAULT_LIMITS.maxDurationMs).toBe(60_000);
+    expect(
+      classifyManualReconciliationTransport({ code: 'ECONNABORTED' }),
+    ).toBe('network-unavailable');
+    expect(classifyManualReconciliationTransport({ code: 'ETIMEDOUT' })).toBe(
+      'network-unavailable',
+    );
+    expect(
+      classifyManualReconciliationTransport({
+        className: EOneKeyErrorClassNames.AxiosNetworkError,
+      }),
+    ).toBe('network-unavailable');
+    expect(
+      classifyManualReconciliationTransport(
+        new OneKeyLocalError('Cloud reconciliation request timed out'),
+      ),
+    ).toBe('network-unavailable');
   });
 });

@@ -3,24 +3,30 @@ import BigNumber from 'bignumber.js';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
+import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnCatalogItem,
   IEarnCatalogOffer,
   IEarnHolding,
 } from '@onekeyhq/shared/types/earn/desktopCatalog';
+import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
+import { getMarketOfferLabels } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
+import { canEarnHoldingPayFor } from '../../protocols';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
+import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
 
 import type {
   IEarnDesktopHoldOffer,
   IEarnDesktopHoldRow,
   IEarnDesktopTokenOffer,
 } from './earnDesktopHome.utils';
+import type { IEarnDesktopSortState } from './EarnDesktopSortLabel';
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
 
 export type ICatalogNetworks = Map<string, { name: string; logoURI: string }>;
@@ -109,6 +115,70 @@ export function isCatalogEntryAvailable(offer: IEarnCatalogOffer) {
   );
 }
 
+/**
+ * An option closed to deposits whose positions are still taken out (Lido,
+ * Babylon). The catalog says so in the offer's actions, the protocols list in
+ * its group. A catalog offer closed for another reason (paused, a region) is
+ * put in that group too (asDesktopOffer), so for those the group says nothing
+ * (OK-69151)
+ */
+export function isWithdrawOnlyOffer(offer: {
+  item: { provider: Pick<IStakeProtocolListItem['provider'], 'group'> };
+  catalogOffer?: Pick<IEarnCatalogOffer, 'actions'>;
+}) {
+  return offer.catalogOffer
+    ? offer.catalogOffer.actions.includes('withdrawOnly')
+    : offer.item.provider.group === EStakeProtocolGroupEnum.WithdrawOnly;
+}
+
+/**
+ * What an offer's rate cell says in place of its rate: Redeemable, or
+ * Withdrawal only for one closed to deposits (OK-69151)
+ */
+export function getOfferRateLabel(
+  offer: IEarnDesktopTokenOffer,
+): 'redeem' | 'withdrawOnly' | undefined {
+  if (offer.kind !== 'protocol') {
+    return undefined;
+  }
+  if (offer.item.aprInfo?.button?.type === 'redeem') {
+    return 'redeem';
+  }
+  return isWithdrawOnlyOffer(offer) ? 'withdrawOnly' : undefined;
+}
+
+/**
+ * A token's offers in the order its picked header asks for. By rate, an offer
+ * that says something in place of its rate comes after the rates shown,
+ * either way
+ */
+export function sortTokenOffers(
+  offers: IEarnDesktopTokenOffer[],
+  { key, direction }: IEarnDesktopSortState<'apr' | 'tvl'>,
+  isCatalog: boolean,
+) {
+  const hidesRate = (offer: IEarnDesktopTokenOffer) =>
+    key === 'apr' && getOfferRateLabel(offer) !== undefined;
+  if (isCatalog) {
+    const value = (offer: IEarnDesktopTokenOffer) => {
+      if (hidesRate(offer)) {
+        return undefined;
+      }
+      return key === 'apr'
+        ? catalogRateValue(offer.catalogOffer?.rate)
+        : offer.catalogOffer?.tvlFiatValue;
+    };
+    return offers.toSorted((a, b) =>
+      compareCatalogValues(value(a), value(b), direction === 'desc'),
+    );
+  }
+  const sign = direction === 'desc' ? -1 : 1;
+  return offers.toSorted(
+    (a, b) =>
+      Number(hidesRate(a)) - Number(hidesRate(b)) || sign * (a[key] - b[key]),
+  );
+}
+
 function asDesktopOffer(
   offer: IEarnCatalogOffer,
   asset: Pick<IEarnHolding, 'symbol' | 'logoURI' | 'assetId' | 'category'>,
@@ -140,6 +210,8 @@ function asDesktopOffer(
       name: offer.marketName,
       network,
     };
+    const { marketLabel: displayLabel, marketPair } =
+      getMarketOfferLabels(market);
     return {
       ...common,
       kind: 'lending',
@@ -148,6 +220,8 @@ function asDesktopOffer(
         key: offer.offerId,
         market,
         marketLabel: offer.marketName,
+        displayLabel,
+        marketPair,
         reserveAddress: offer.reserveAddress,
         symbol,
         logoURI: token.logoURI ?? asset.logoURI,
@@ -202,6 +276,13 @@ function asDesktopOffer(
   };
   return { ...common, kind: 'protocol', isFixedRate: fixed, item };
 }
+// Keep the desktop spelling out of the phone protocol search and route names.
+export function getCatalogProviderName(provider: string, label?: string) {
+  const name = getEarnProviderDisplayName(provider);
+  if (name === EEarnProviderEnum.EtherFi) return 'ether.fi';
+  return label || name;
+}
+
 export function getCatalogMaturity(offer?: IEarnCatalogOffer) {
   return offer?.kind === 'protocol' && offer.maturityAt
     ? formatDate(new Date(offer.maturityAt), { hideTimeForever: true })
@@ -253,12 +334,65 @@ export function projectCatalog(
     ),
   };
 }
+// A holding's recommendation moved to an offer it can pay for: that offer's
+// rate, and what the balance earns a year at it. Points or a rate not known
+// write no percentage and earn no figure a year
+function recommendOffer(
+  item: IEarnHolding,
+  offer: IEarnHolding['protocols'][number],
+): IEarnHolding {
+  const rate = offer.rate?.kind === 'points' ? undefined : offer.rate?.value;
+  return {
+    ...item,
+    preferredOfferId: offer.offerId,
+    apy: rate ?? '0',
+    aprInfo: offer.aprInfo ?? {
+      normal: {
+        text: rate === undefined ? '—' : `${new BigNumber(rate).toFixed(2)}%`,
+      },
+    },
+    annualEarningsFiatValue:
+      getEarnYearlyEstimate({
+        fiatValue: item.balanceFiatValue,
+        apr: Number(rate ?? 0),
+      }) ?? '0',
+  };
+}
+
 export function projectHolding(
   item: IEarnHolding,
   currency: string,
-): IEarnDesktopHoldRow {
+): IEarnDesktopHoldRow | undefined {
+  const preferred = item.protocols.find(
+    (o) => o.offerId === item.preferredOfferId,
+  );
+  if (!preferred) throw new OneKeyLocalError('Missing preferred holding offer');
+  // The row recommends an offer the token pays for from where it is held: the
+  // server's, else the best rate that can be paid. Where none can, the token
+  // has no row (OK-68935)
+  const heldNetworkIds = item.networks.map((network) => network.networkId);
+  const recommended = canEarnHoldingPayFor(preferred, heldNetworkIds)
+    ? preferred
+    : item.protocols
+        .filter((o) => !o.disable && canEarnHoldingPayFor(o, heldNetworkIds))
+        .toSorted((a, b) =>
+          compareCatalogValues(
+            catalogRateValue(a.rate),
+            catalogRateValue(b.rate),
+            true,
+          ),
+        )[0];
+  if (!recommended) return undefined;
+  const recommendation =
+    recommended === preferred ? item : recommendOffer(item, recommended);
+  // A recommendation moved leads the offers: the row takes its bonus mark
+  // from the first one
+  const protocols =
+    recommended === preferred
+      ? item.protocols
+      : [recommended, ...item.protocols.filter((o) => o !== recommended)];
   const networks = new Map<string, { name: string; logoURI: string }>();
-  const offers = item.protocols.map((offer) =>
+  const offers = protocols.map((offer) =>
     asDesktopOffer(
       offer,
       item,
@@ -267,27 +401,23 @@ export function projectHolding(
       currency,
     ),
   );
-  const preferred = item.protocols.find(
-    (o) => o.offerId === item.preferredOfferId,
-  );
-  if (!preferred) throw new OneKeyLocalError('Missing preferred holding offer');
   return {
     key: item.assetId,
-    asset: getCatalogAsset(item),
+    asset: getCatalogAsset(recommendation),
     offers,
-    recommendation: { item, currency },
+    recommendation: { item: recommendation, currency },
     amount: item.balance,
     fiatValueUsd: currency.toLowerCase() === 'usd' ? item.balanceFiatValue : '',
-    networkIds: item.networks.map((network) => network.networkId),
+    networkIds: heldNetworkIds,
     token: {
       $key: item.assetId,
-      networkId: preferred.networkId,
-      decimals: preferred.token.decimals,
+      networkId: recommended.networkId,
+      decimals: recommended.token.decimals,
       symbol: item.symbol,
       name: item.symbol,
       logoURI: item.logoURI,
-      address: preferred.token.address,
-      isNative: preferred.token.address === '',
+      address: recommended.token.address,
+      isNative: recommended.token.address === '',
     },
   };
 }

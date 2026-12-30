@@ -3,13 +3,27 @@
 import type { ReactNode } from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { createStore } from 'jotai';
+import { Provider, createStore } from 'jotai';
 
-import { ProviderJotaiContextHyperliquid } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  ProviderJotaiContextHyperliquid,
+  perpsAllAssetCtxsAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { spotAssetCtxsMapAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
+import type {
+  IPerpsAssetCtx,
+  IPerpsUniverse,
+  ISpotUniverse,
+} from '@onekeyhq/shared/types/hyperliquid';
 
-import { usePerpTokenSelector } from './usePerpTokenSelector';
+import {
+  usePerpTokenSelector,
+  useTokenSelectorListQuotes,
+  useTokenSelectorSpotQuotes,
+} from './usePerpTokenSelector';
+
+import type { ITokenSelectorListItem } from '../components/TokenSelector/PerpTokenSelector';
 
 const mockGetTradingUniverse = jest.fn<
   Promise<{ universesByDex: IPerpsUniverse[][] }>,
@@ -152,4 +166,109 @@ describe('usePerpTokenSelector', () => {
       expect(second.result.current.assetsByDex[0]).toHaveLength(3);
     });
   });
+});
+
+function createQuoteFeeds() {
+  const store = createStore();
+  const PerpsProvider = createWrapper(store);
+  return {
+    wrapper: ({ children }: { children?: ReactNode }) => (
+      <Provider store={store}>
+        <PerpsProvider>{children}</PerpsProvider>
+      </Provider>
+    ),
+    spot: (markPx: string) =>
+      act(() => {
+        store.set(spotAssetCtxsMapAtom.atom(), { '@1': { markPx } });
+      }),
+    perp: (markPx: string) =>
+      act(() => {
+        store.set(perpsAllAssetCtxsAtom(), {
+          assetCtxsByDex: [[{ markPx } as IPerpsAssetCtx]],
+        });
+      }),
+  };
+}
+
+it('only updates for the markets represented by the native rows', () => {
+  const feeds = createQuoteFeeds();
+  const perp = { dexIndex: 0, index: 0 };
+  const spot = {
+    dexIndex: -1,
+    index: 0,
+    spotUniverse: { name: '@1' } as ISpotUniverse,
+  };
+  const { result, rerender } = renderHook(
+    (items: ITokenSelectorListItem[]) => useTokenSelectorListQuotes(items),
+    { wrapper: feeds.wrapper, initialProps: [perp] },
+  );
+  const initial = result.current;
+  feeds.spot('1');
+  expect(result.current).toBe(initial);
+  feeds.perp('2');
+  expect(result.current.assetCtxsByDex?.[0][0].markPx).toBe('2');
+
+  rerender([spot]);
+  const spotOnly = result.current;
+  expect(spotOnly.spotPriceMap['@1'].markPx).toBe('1');
+  feeds.perp('3');
+  expect(result.current).toBe(spotOnly);
+  feeds.spot('4');
+  expect(result.current.spotPriceMap['@1'].markPx).toBe('4');
+
+  rerender([perp, spot]);
+  feeds.perp('5');
+  expect(result.current.assetCtxsByDex?.[0][0].markPx).toBe('5');
+  feeds.spot('6');
+  expect(result.current.spotPriceMap['@1'].markPx).toBe('6');
+
+  rerender([]);
+  const empty = result.current;
+  feeds.spot('7');
+  feeds.perp('8');
+  expect(result.current).toBe(empty);
+});
+
+it('pauses retained pages and reads current quotes on preview', () => {
+  const feeds = createQuoteFeeds();
+  const items = [
+    { dexIndex: 0, index: 0 },
+    { dexIndex: -1, index: 0, spotUniverse: { name: '@1' } as ISpotUniverse },
+  ];
+  const { result, rerender } = renderHook(
+    (visible: boolean) => useTokenSelectorListQuotes(items, visible),
+    { wrapper: feeds.wrapper, initialProps: false },
+  );
+  const hidden = result.current;
+  feeds.spot('1');
+  feeds.perp('2');
+  expect(result.current).toBe(hidden);
+  rerender(true);
+  expect(result.current.spotPriceMap['@1'].markPx).toBe('1');
+  expect(result.current.assetCtxsByDex?.[0][0].markPx).toBe('2');
+  rerender(false);
+  const paused = result.current;
+  feeds.spot('3');
+  feeds.perp('4');
+  expect(result.current).toBe(paused);
+});
+
+it('hydrates spot sorting once and reads fresh prices on demand', () => {
+  const feeds = createQuoteFeeds();
+  const { result, rerender } = renderHook(
+    (mode: 'initial' | 'off') => useTokenSelectorSpotQuotes(mode),
+    { wrapper: feeds.wrapper, initialProps: 'initial' as 'initial' | 'off' },
+  );
+  feeds.spot('1');
+  expect(result.current['@1'].markPx).toBe('1');
+  feeds.spot('2');
+  expect(result.current['@1'].markPx).toBe('1');
+  rerender('initial');
+  expect(result.current['@1'].markPx).toBe('2');
+  rerender('off');
+  const inactive = result.current;
+  feeds.spot('3');
+  expect(result.current).toBe(inactive);
+  rerender('initial');
+  expect(result.current['@1'].markPx).toBe('3');
 });

@@ -27,6 +27,7 @@ import type {
   NativeListRef,
   NativeListSnapshot,
   RowActionEvent,
+  VisibleRangeChangedEvent,
 } from '@onekeyfe/react-native-native-list';
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -88,6 +89,7 @@ export function WebMarketCompactList<T>({
   onLongPress,
   onScrollBegin,
   onEndReached,
+  onVisibleRangeChanged,
   empty,
   footer,
   contentPaddingTop = 0,
@@ -108,6 +110,7 @@ export function WebMarketCompactList<T>({
   ) => void;
   onScrollBegin?: () => void;
   onEndReached?: () => boolean | void;
+  onVisibleRangeChanged?: (event: VisibleRangeChangedEvent) => void;
   empty?: ReactNode;
   footer?: ReactNode;
   contentPaddingTop?: number;
@@ -158,6 +161,7 @@ export function WebMarketCompactList<T>({
       providerAccessibilityLabel: intl.formatMessage({
         id: ETranslations.swap_history_detail_provider,
       }),
+      successIconColor: theme.iconSuccess.val,
       positiveBackground: theme.bgAccent.val,
       negativeBackground: theme.bgCriticalStrong.val,
       neutralBackground: theme.neutral9.val,
@@ -397,6 +401,7 @@ export function WebMarketCompactList<T>({
           listEmpty={empty}
           listFooter={footerNode}
           onRowAction={handleAction}
+          onVisibleRangeChanged={onVisibleRangeChanged}
           onActionAnchorInvalidated={(event) => {
             setHelp(undefined);
             if (event.reason !== 'pointerLeave') onScrollBegin?.();

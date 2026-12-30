@@ -157,6 +157,8 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
             input: routeAddress,
             searchTypes: [EUniversalSearchType.Address],
             includeAllNetworks: true,
+            // The address of an account link, not typed text.
+            allowHex64Address: true,
           });
         const firstAddressItemPayload =
           result?.[EUniversalSearchType.Address]?.items?.[0]?.payload;

@@ -147,6 +147,7 @@ export const usePortfolioAction = ({
       claimRequestType,
       stakedSymbol,
       rewardSymbol,
+      onSubmitted,
     }: {
       actionIcon: IEarnClaimActionIcon;
       token?: {
@@ -157,6 +158,7 @@ export const usePortfolioAction = ({
       claimRequestType?: IEarnClaimType;
       stakedSymbol?: string;
       rewardSymbol?: string;
+      onSubmitted?: () => Promise<void>;
     }) => {
       setLoading(true);
       try {
@@ -215,6 +217,7 @@ export const usePortfolioAction = ({
           portfolioSymbol: stakedSymbol || token?.info.symbol,
           // For airdrops, also pass rewardSymbol to filter the correct airdrop asset
           portfolioRewardSymbol: rewardSymbol,
+          onSubmitted,
           onSuccess,
         });
       } finally {
@@ -391,6 +394,7 @@ export const usePortfolioAction = ({
       indexedAccountId: actionIndexedAccountId,
       stakedSymbol,
       rewardSymbol,
+      onSubmitted,
     }: {
       actionIcon: IEarnActionIcon | IEarnClaimWithKycActionIcon;
       token?: {
@@ -402,6 +406,7 @@ export const usePortfolioAction = ({
       indexedAccountId?: string;
       stakedSymbol?: string;
       rewardSymbol?: string;
+      onSubmitted?: () => Promise<void>;
     }) => {
       if (!earnAccountId) return;
       switch (actionIcon.type) {
@@ -413,6 +418,7 @@ export const usePortfolioAction = ({
             token,
             rewardTokenAddress,
             claimRequestType,
+            onSubmitted,
             stakedSymbol,
             rewardSymbol,
           });
@@ -447,6 +453,7 @@ export const usePortfolioAction = ({
   );
 
   return {
+    earnAccountId,
     loading: loading || isResolvingAccount,
     accountResolutionFailed,
     accountUnavailable: !accountId && !indexedAccountId,

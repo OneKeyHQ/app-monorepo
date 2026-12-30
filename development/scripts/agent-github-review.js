@@ -14,6 +14,7 @@ function commentFields() {
                 login
               }
               authorAssociation
+              originalCommit { oid }
               createdAt`;
 }
 
@@ -362,7 +363,103 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
   };
 }
 
+function buildDiffFromPullFiles(pullFiles) {
+  const chunks = [];
+  for (const entry of pullFiles) {
+    const file = entry?.filename;
+    if (/[\r\n]/.test(file) || /[\r\n]/.test(entry?.previous_filename)) {
+      throw new Error('Cannot reconstruct a diff header for a multiline path.');
+    }
+    if (file) {
+      const oldPath =
+        entry.status === 'added'
+          ? '/dev/null'
+          : `a/${entry.previous_filename || file}`;
+      const newPath = entry.status === 'removed' ? '/dev/null' : `b/${file}`;
+      chunks.push(`diff --git a/${file} b/${file}`);
+      chunks.push(`--- ${oldPath}`);
+      chunks.push(`+++ ${newPath}`);
+      if (typeof entry.patch === 'string' && entry.patch.trim()) {
+        chunks.push(entry.patch);
+      }
+    }
+  }
+  return chunks.join('\n');
+}
+
+function assertCompletePullFiles(pullFiles, expectedFileCount) {
+  if (
+    Number.isInteger(expectedFileCount) &&
+    pullFiles.length !== expectedFileCount
+  ) {
+    throw new Error(
+      'Incomplete review context: paginated PR files count mismatch.',
+    );
+  }
+  for (const { filename, patch, additions, deletions } of pullFiles) {
+    // GitHub returns bare hunks without file headers. Binary files and pure
+    // renames can legitimately have zero changed lines and no patch.
+    let added = 0;
+    let deleted = 0;
+    for (const line of (patch || '').split('\n')) {
+      if (line.startsWith('+')) added += 1;
+      if (line.startsWith('-')) deleted += 1;
+    }
+    if (added !== additions || deleted !== deletions) {
+      throw new Error(
+        `Incomplete review context: missing or truncated patch for ${filename}`,
+      );
+    }
+  }
+}
+
+function collectPullDiff(
+  gh,
+  repository,
+  pr,
+  initialFiles,
+  { requireComplete = false, expectedFileCount } = {},
+) {
+  let diffText = '';
+  let files = initialFiles;
+  try {
+    diffText = gh(['pr', 'diff', pr, '--repo', repository]);
+  } catch (error) {
+    // Log only fixed categories, since subprocess errors can contain response bodies or arguments.
+    const notAcceptable =
+      error?.status === 406 ||
+      /^(?:gh: )?(?:[^\r\n]*\(HTTP 406\)\s*$|HTTP 406:)/m.test(
+        String(error?.stderr || ''),
+      );
+    let category = 'direct_diff_failed';
+    if (notAcceptable) category = 'http_406';
+    else if (error?.code === 'ENOBUFS') category = 'buffer_limit';
+    process.stderr.write(
+      `[review-context] pr diff failed (${category}); falling back to paginated PR files.\n`,
+    );
+    const pages = JSON.parse(
+      gh([
+        'api',
+        '--paginate',
+        '--slurp',
+        `repos/${repository}/pulls/${pr}/files?per_page=100`,
+      ]),
+    );
+    const pullFiles = pages.flat();
+    if (requireComplete) assertCompletePullFiles(pullFiles, expectedFileCount);
+    diffText = buildDiffFromPullFiles(pullFiles);
+    files = pullFiles.map(({ filename, status, additions, deletions }) => ({
+      path: filename,
+      status,
+      additions,
+      deletions,
+    }));
+  }
+  return { files, diffText };
+}
+
 module.exports = {
+  collectPullDiff,
   fetchReviewThreads,
   getThreads,
   latestComment,

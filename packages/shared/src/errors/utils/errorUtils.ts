@@ -1,5 +1,6 @@
 import { errorCodes } from '@onekeyfe/cross-inpage-provider-errors';
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
+import { HardwareErrorCode as ThirdPartyHwErrorCode } from '@onekeyfe/hwk-adapter-core';
 import { isObject, isString, isUndefined, omitBy } from 'lodash';
 
 import type { ETranslationsMock } from '@onekeyhq/shared/src/locale';
@@ -289,6 +290,18 @@ export function isRequestCanceledError(error: unknown): boolean {
   );
 }
 
+// Names an error by its class, its code and the key of its text, never by its
+// message.
+export function getErrorLabel(error: unknown): string {
+  const { className, name, code, key } = (error ?? {}) as Partial<IOneKeyError>;
+  return (
+    [className || name, code, key]
+      .map((part) => String(part ?? ''))
+      .filter((part) => /^[\w.-]{1,80}$/.test(part))
+      .join(':') || typeof error
+  );
+}
+
 // WalletConnect's own code for "User rejected."
 const WALLET_CONNECT_USER_REJECTED_CODE = 5000;
 
@@ -299,6 +312,13 @@ export function isExternalWalletRejection(error: unknown): boolean {
   return (
     code === errorCodes.provider.userRejectedRequest ||
     code === WALLET_CONNECT_USER_REJECTED_CODE
+  );
+}
+
+function isDeviceSignCancellationCode(code: unknown) {
+  return (
+    code === HardwareErrorCode.ActionCancelled ||
+    code === ThirdPartyHwErrorCode.UserRejected
   );
 }
 
@@ -318,8 +338,8 @@ export function isLocalSignCancellation(error: unknown): boolean {
     e.className === EOneKeyErrorClassNames.UnknownHardwareError;
   return (
     isHardwareError &&
-    (e.code === HardwareErrorCode.ActionCancelled ||
-      e.payload?.code === HardwareErrorCode.ActionCancelled)
+    (isDeviceSignCancellationCode(e.code) ||
+      isDeviceSignCancellationCode(e.payload?.code))
   );
 }
 
@@ -332,6 +352,7 @@ export function isWalletSignRejection(error: unknown): boolean {
 const errorUtils = {
   autoPrintErrorIgnore,
   isRequestCanceledError,
+  getErrorLabel,
   isExternalWalletRejection,
   isLocalSignCancellation,
   isWalletSignRejection,

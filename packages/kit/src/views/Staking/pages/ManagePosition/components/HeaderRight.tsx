@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import { Button, IconButton, XStack } from '@onekeyhq/components';
 import { Tooltip } from '@onekeyhq/components/src/actions/Tooltip';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useStakingPendingTxs } from '@onekeyhq/kit/src/views/Earn/hooks/useStakingPendingTxs';
 import { RefreshCooldownButton } from '@onekeyhq/kit/src/views/Staking/components/RefreshCooldownButton';
 import { PendingIndicator } from '@onekeyhq/kit/src/views/Staking/components/StakingActivityIndicator';
@@ -35,6 +36,7 @@ export type IHeaderRightViewProps = {
   // History by its icon alone, its word on hover, as the Swap page's
   // header keeps its controls (the Earn window)
   historyIconOnly?: boolean;
+  isDesktopOfferPicker?: boolean;
   eagerHistoryTooltip?: boolean;
 };
 
@@ -66,9 +68,12 @@ export function HeaderRightView({
   onOpenSlippage,
   onRefreshQuote,
   historyIconOnly,
+  isDesktopOfferPicker,
   eagerHistoryTooltip = false,
 }: IHeaderRightViewProps) {
   const intl = useIntl();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const showsRefresh = Boolean(showQuoteRefresh && hasRefreshQuote);
   const historyLabel =
     historyText || intl.formatMessage({ id: ETranslations.global_history });
   const historyIcon = (
@@ -101,16 +106,17 @@ export function HeaderRightView({
   // transactions too (T9)
   const showsClock =
     Boolean(historyIconOnly) && (showHistory || pendingCount > 0);
-  // Figma order: Slippage → History → Refresh. They come with the form's
-  // data, after the frame that holds its place: they fade in, as the
-  // figures that come later do
+  // The picker remounts its header when the protocol changes. Its clock
+  // is already visible in the loading header, so don't fade it in again.
   return (
     <XStack
       ai="center"
       gap="$3.5"
       transition="quick"
       animateOnly={ANIMATE_ONLY_OPACITY}
-      enterStyle={HEADER_CONTROLS_ENTER}
+      enterStyle={
+        isDesktopOfferPicker && showsClock ? undefined : HEADER_CONTROLS_ENTER
+      }
     >
       {showPendleControls ? (
         <IconButton
@@ -129,7 +135,11 @@ export function HeaderRightView({
         <Button
           testID="staking-has-content-btn"
           h="$8"
-          mr="unset"
+          // Last on the desktop line, its word ends at the content's edge: the
+          // tertiary button's own margin takes its padding back
+          {...(isEarnDesktopDesign && !showsRefresh
+            ? undefined
+            : { mr: 'unset' })}
           variant="tertiary"
           icon="ClockTimeHistoryOutline"
           size="small"
@@ -138,7 +148,7 @@ export function HeaderRightView({
           {historyText}
         </Button>
       ) : null}
-      {showQuoteRefresh && hasRefreshQuote ? (
+      {showsRefresh ? (
         <RefreshCooldownButton
           onPress={onRefreshQuote}
           loading={refreshLoading}

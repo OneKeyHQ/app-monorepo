@@ -10,7 +10,14 @@ import {
   GOOGLE_LOGO_URL,
   SEARCH_ITEM_ID,
 } from '@onekeyhq/shared/src/consts/discovery';
-import { IMPL_EVM, IMPL_NEAR } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  IMPL_APTOS,
+  IMPL_BFC,
+  IMPL_EVM,
+  IMPL_NEAR,
+  IMPL_STARKNET,
+  IMPL_SUI,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -26,6 +33,7 @@ import {
   isPerpsUniverseCacheComplete,
 } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import { matchesTokenSearchAlias } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import {
   PROMISE_CONCURRENCY_LIMIT,
   promiseAllSettledEnhanced,
@@ -57,6 +65,7 @@ import type {
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { mayBeLocalWalletAddress } from '../vaults/localWallet/isLocalWalletNetwork';
 import { getVaultSettings } from '../vaults/settings';
 
@@ -75,6 +84,15 @@ const UNIVERSAL_SEARCH_STOCK_LIMIT = 10;
 // Server accepts 1-100 chars for `keyword` and 1-50 for `limit`.
 const HELP_CENTER_SEARCH_KEYWORD_MAX_LENGTH = 100;
 const HELP_CENTER_SEARCH_LIMIT = 20;
+// The chain types whose local address check takes bare 32-byte hex, in the
+// order of their rows. Starknet takes only a value that fits a felt.
+const HEX64_ADDRESS_IMPLS = [
+  IMPL_APTOS,
+  IMPL_NEAR,
+  IMPL_SUI,
+  IMPL_BFC,
+  IMPL_STARKNET,
+];
 
 @backgroundClass()
 class ServiceUniversalSearch extends ServiceBase {
@@ -218,6 +236,7 @@ class ServiceUniversalSearch extends ServiceBase {
     tokenListCacheMap,
     aggregateTokenListCacheMap,
     includeAllNetworks,
+    allowHex64Address,
   }: {
     input: string;
     networkId?: string;
@@ -231,6 +250,10 @@ class ServiceUniversalSearch extends ServiceBase {
     // callers that infer a network (address-only account links), not for
     // search suggestions.
     includeAllNetworks?: boolean;
+    // For an address that code supplies (an account link), never for typed
+    // text: a 32-byte hex input is then checked as an address, not withheld as
+    // a private key.
+    allowHex64Address?: boolean;
   }): Promise<IUniversalSearchBatchResult> {
     const result: IUniversalSearchBatchResult = {};
     const promiseResults = await Promise.allSettled([
@@ -239,6 +262,7 @@ class ServiceUniversalSearch extends ServiceBase {
             input,
             networkId,
             includeAllNetworks,
+            allowHex64Address,
           })
         : Promise.resolve([]),
       searchTypes.includes(EUniversalSearchType.V2MarketToken)
@@ -629,10 +653,12 @@ class ServiceUniversalSearch extends ServiceBase {
     input,
     networkId,
     includeAllNetworks,
+    allowHex64Address,
   }: {
     input: string;
     networkId?: string;
     includeAllNetworks?: boolean;
+    allowHex64Address?: boolean;
   }): Promise<IUniversalSearchSingleResult> {
     const { serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
@@ -662,6 +688,7 @@ class ServiceUniversalSearch extends ServiceBase {
           ? await serviceValidator.validateAddressBatch({
               networkIdList,
               accountAddress: trimmedInput,
+              allowHex64Address,
             })
           : undefined;
         if (batchValidateResult?.isValid) {
@@ -731,7 +758,7 @@ class ServiceUniversalSearch extends ServiceBase {
 
     const items: IUniversalSearchResultItem[] = [];
     // Deduplicate by address + impl combination
-    // (e.g., same Polkadot address valid on hydration, bifrost-ksm, bifrost, asset-hub should show once)
+    // (e.g., same Polkadot address valid on hydration, bifrost, asset-hub should show once)
     const processedAddressImplKeys = new Set<string>();
     for (const [index, validNetworkId] of networkIds.entries()) {
       const validation = validations[index];
@@ -1144,10 +1171,6 @@ class ServiceUniversalSearch extends ServiceBase {
     });
     const sortedItems = this.sortAddressResults(items, currentNetwork);
 
-    console.log('[universalSearchOfAddress] externalItems: ', {
-      items: sortedItems,
-    });
-
     return { items: sortedItems } as IUniversalSearchSingleResult;
   }
 
@@ -1155,12 +1178,29 @@ class ServiceUniversalSearch extends ServiceBase {
   async searchUrlAccount({
     input,
     networkId,
+    isHex64AddressLookup,
   }: {
     input: string;
     networkId?: string;
+    // Set by a press on "Look up by address" in universal search, never while
+    // text is typed: bare 32-byte hex is then checked as an address on the
+    // device, by the chain types that take that format. Nothing is sent.
+    isHex64AddressLookup?: boolean;
   }): Promise<IUniversalSearchSingleResult> {
-    const { serviceValidator } = this.backgroundApi;
+    const { serviceNetwork, serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
+    if (isHex64AddressLookup && isHex64KeyFormat(trimmedInput)) {
+      const { networks } = await serviceNetwork.getAllNetworks();
+      const networkIds = HEX64_ADDRESS_IMPLS.flatMap((impl) =>
+        networks.filter((item) => item.impl === impl).map((item) => item.id),
+      );
+      // Lower case is the spelling each of these checks takes.
+      return this.findExternalAddresses({
+        input: trimmedInput.toLowerCase(),
+        networkId,
+        batchValidateResult: { networkIds },
+      });
+    }
 
     // Step 1: Get indexed networks and batch validate
     const networkIdList = await this.getUniversalValidateNetworkIds({
@@ -1593,6 +1633,9 @@ class ServiceUniversalSearch extends ServiceBase {
   }: {
     input: string;
   }): Promise<IUniversalSearchPerpResult> {
+    if (isWalletSecretSearchInput(input)) {
+      return { items: [] };
+    }
     return this.universalSearchOfPerpCached(input);
   }
 
@@ -1658,6 +1701,10 @@ class ServiceUniversalSearch extends ServiceBase {
   }: {
     input: string;
   }): Promise<IUniversalSearchHelpCenterResult> {
+    // Checked before the cut below, which would leave part of a phrase.
+    if (isWalletSecretSearchInput(input)) {
+      return { items: [] };
+    }
     let keyword = input.trim().slice(0, HELP_CENTER_SEARCH_KEYWORD_MAX_LENGTH);
     // A cut through a surrogate pair leaves a lone half that URL encoding
     // rejects.
@@ -1687,20 +1734,23 @@ class ServiceUniversalSearch extends ServiceBase {
       searchResult?.filter((item) => item.isExactUrl) || [];
     const otherResults = searchResult?.filter((item) => !item.isExactUrl) || [];
 
-    // Add Google search item if there is input
-    const googleSearchDapp = input.trim()
-      ? {
-          dappId: SEARCH_ITEM_ID,
-          name: `${appLocale.intl.formatMessage({
-            id: ETranslations.explore_search_placeholder,
-          })} "${input}"`,
-          url: uriUtils.buildGoogleSearchUrl(input),
-          logo: GOOGLE_LOGO_URL,
-          description: '',
-          networkIds: [],
-          tags: [],
-        }
-      : null;
+    // Add Google search item if there is input. A wallet credential gets no
+    // such row: pressing it saves the typed text to recent searches and opens
+    // a web search with it.
+    const googleSearchDapp =
+      input.trim() && !isWalletSecretSearchInput(input)
+        ? {
+            dappId: SEARCH_ITEM_ID,
+            name: `${appLocale.intl.formatMessage({
+              id: ETranslations.explore_search_placeholder,
+            })} "${input}"`,
+            url: uriUtils.buildGoogleSearchUrl(input),
+            logo: GOOGLE_LOGO_URL,
+            description: '',
+            networkIds: [],
+            tags: [],
+          }
+        : null;
 
     // Format results into universal search format
     const allDapps = [

@@ -3,6 +3,8 @@ import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import { useApyChartColors } from '@onekeyhq/kit/src/components/LightweightChart/hooks/useApyChartColors';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type { ColorTokens } from '@tamagui/core';
@@ -17,7 +19,7 @@ export const CHART_HEIGHT = 280;
 export const BASE_TIMESTAMP = 1_000_000_000;
 export const UTILIZATION_RANGE = 1_000_000;
 
-// Theme colors for chart series
+// The phone's own colors for the two lines
 export const INTEREST_RATE_CHART_COLORS = {
   supply: {
     line: '#008347D6',
@@ -30,6 +32,13 @@ export const INTEREST_RATE_CHART_COLORS = {
     bottom: '#DA8A0000',
   },
 } as const;
+
+/** The desktop design draws the model in the rate charts' colors above it */
+export function useInterestRateChartColors() {
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const apyChartColors = useApyChartColors();
+  return isEarnDesktopDesign ? apyChartColors : INTEREST_RATE_CHART_COLORS;
+}
 
 // ============================================================================
 // Utility Functions
@@ -170,13 +179,14 @@ export function InterestRateModelLegend({
   supplyApyLabel,
   currentUtilizationLabel,
 }: IInterestRateModelLegendProps) {
+  const colors = useInterestRateChartColors();
   return (
     <XStack gap="$3" ai="center">
       <XStack ai="center" gap="$1">
         <Icon
           name="CirclePlaceholderOnSolid"
           size="$1.5"
-          color={INTEREST_RATE_CHART_COLORS.supply.line as ColorTokens}
+          color={colors.supply.line as ColorTokens}
         />
         <SizableText size="$bodySm" color="$textSubdued">
           {supplyApyLabel}
@@ -186,7 +196,7 @@ export function InterestRateModelLegend({
         <Icon
           name="CirclePlaceholderOnSolid"
           size="$1.5"
-          color={INTEREST_RATE_CHART_COLORS.borrow.line as ColorTokens}
+          color={colors.borrow.line as ColorTokens}
         />
         <SizableText size="$bodySm" color="$textSubdued">
           {borrowApyLabel}

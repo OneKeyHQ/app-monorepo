@@ -1,3 +1,5 @@
+import type { IReferralBindMessageMismatch } from '@onekeyhq/shared/src/referralCode/bindMessageUtils';
+
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
@@ -170,7 +172,6 @@ export class PageScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public referralBindingCompleted(params: {
     referralCode: string;
-    address: string;
     networkId: string;
     source?: IReferralBindSource;
   }) {
@@ -244,6 +245,16 @@ export class PageScene extends BaseScene {
     source?: IReferralBindSource;
     errorType: IReferralBindErrorType;
     serverMessageId?: string;
+  }) {
+    return params;
+  }
+
+  // The bind message is not the expected text, so the user is asked to confirm
+  // it. The reason is all this may carry: no message, address or code.
+  @LogToServer()
+  @LogToLocal({ level: 'info' })
+  public referralBindMessageMismatch(params: {
+    reason: IReferralBindMessageMismatch;
   }) {
     return params;
   }

@@ -13,7 +13,10 @@ import type {
   ICloudSyncReconciliationContract,
   ICloudSyncReconciliationRequest,
 } from './cloudSyncReconciliation';
-import type { ICloudPublicAccountSnapshot } from './publicAccountSnapshot';
+import type {
+  ICloudPublicAccountSnapshot,
+  ICloudPublicAccountSnapshotV4Shell,
+} from './publicAccountSnapshot';
 import type { IServerNetwork } from '..';
 import type { EPrimeCloudSyncDataType } from '../../src/consts/primeConsts';
 import type { IAvatarInfo } from '../../src/utils/emojiUtils';
@@ -411,7 +414,9 @@ export type ICloudSyncPayloadBotWallet = {
 export type ICloudSyncPayloadAccount = {
   name: string;
   accountId: string;
-  publicAccountSnapshot?: ICloudPublicAccountSnapshot;
+  publicAccountSnapshot?:
+    | ICloudPublicAccountSnapshot
+    | ICloudPublicAccountSnapshotV4Shell;
 };
 export type ICloudSyncPayloadIndexedAccount = {
   name: string;

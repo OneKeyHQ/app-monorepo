@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+// cspell:words tokenholder
 
 import type { ComponentType, ReactElement, ReactNode } from 'react';
 
@@ -28,12 +29,16 @@ jest.mock('@onekeyhq/components', () => {
     onPress,
     onLayout,
     height,
+    width,
+    hotKey,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
     onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
     height?: number;
+    width?: number | string;
+    hotKey?: boolean;
   }) => {
     // jsdom has no layout, so a view reports a fixed height once mounted.
     useEffect(() => {
@@ -42,29 +47,47 @@ jest.mock('@onekeyhq/components', () => {
       });
     }, [onLayout]);
     return onPress ? (
-      <button type="button" data-testid={testID} onClick={onPress}>
+      <button
+        type="button"
+        data-testid={testID}
+        data-hot-key={hotKey ? 'true' : undefined}
+        onClick={onPress}
+      >
         {children}
       </button>
     ) : (
-      <div data-testid={testID} data-height={height}>
+      <div
+        data-testid={testID}
+        data-height={height}
+        data-width={width !== undefined ? String(width) : undefined}
+        data-hot-key={hotKey ? 'true' : undefined}
+      >
         {children}
       </div>
     );
   };
   return {
+    Button: Stack,
     Icon: Stack,
     IconButton: Stack,
     InteractiveIcon: Stack,
     SizableText: Stack,
     Stack,
+    Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => (
+      <>{renderTrigger}</>
+    ),
     XStack: Stack,
     YStack: Stack,
     ScrollView: Stack,
     Popover: ({
       title,
+      nativeSheetPageHeight,
+      renderTrigger,
       renderContent,
     }: {
       title: ReactNode;
+      nativeSheetPageHeight?: number;
+      renderTrigger?: ReactNode;
       renderContent: ReactElement | ComponentType;
     }) => {
       let content: ReactNode = renderContent as ReactElement;
@@ -74,7 +97,13 @@ jest.mock('@onekeyhq/components', () => {
       }
       return (
         <>
-          <div data-testid="popover-title">{title}</div>
+          {renderTrigger}
+          <div
+            data-testid="popover-title"
+            data-page-height={nativeSheetPageHeight}
+          >
+            {title}
+          </div>
           {content}
         </>
       );
@@ -129,6 +158,41 @@ jest.mock('@onekeyhq/kit/src/components/StockTokenDividend', () => ({
     symbol?: string;
     issuer: string;
   }) => `${symbol ?? ''} · ${issuer}`,
+}));
+jest.mock('@onekeyhq/kit/src/components/StockTokenProtections', () => ({
+  hasStockTokenholderProtections: (protections?: { type: string }[]) =>
+    Boolean(protections?.length),
+  StockTokenProtectionsRow: ({
+    protections,
+    onOpen,
+  }: {
+    protections?: { type: string }[];
+    onOpen?: () => void;
+  }) =>
+    protections?.length ? (
+      <button
+        type="button"
+        data-testid="stocks-tokenholder-protections-row"
+        onClick={onOpen}
+      >
+        {protections.length} items
+      </button>
+    ) : null,
+  StockTokenProtectionsContent: ({
+    showHeading,
+    onBack,
+  }: {
+    showHeading?: boolean;
+    onBack?: () => void;
+  }) => (
+    <div data-testid="tokenholder-protections-content">
+      {showHeading ? (
+        <button type="button" data-testid="protections-back" onClick={onBack}>
+          heading
+        </button>
+      ) : null}
+    </div>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
@@ -206,8 +270,7 @@ describe('StockTokenInfoPopover dividends page', () => {
     fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
     expect(screen.queryByTestId('stock-token-info-content')).toBeNull();
     expect(screen.getByTestId('corporate-action-content')).toBeTruthy();
-    // The sheet header keeps one line, the title and its back button, so the
-    // sheet does not change height; the token line opens the page instead.
+    // Keep the title and back button in the header, with the token below.
     expect(screen.getByTestId('popover-title').textContent).toBe(
       'stock_dividends_splits__title',
     );
@@ -215,16 +278,20 @@ describe('StockTokenInfoPopover dividends page', () => {
       screen.getByTestId('stock-token-info-corporate-actions-subtitle')
         .textContent,
     ).toBe('AAPLon · ondo');
-    // A longer dividends page scrolls inside the details page height rather
-    // than resizing the sheet.
+    // Only the transparent frame keeps the details height, not the card.
+    expect(
+      screen.getByTestId('popover-title').getAttribute('data-page-height'),
+    ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
     expect(
       screen
         .getByTestId('stock-token-info-corporate-actions')
         .getAttribute('data-height'),
-    ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
+    ).toBeNull();
     expect(screen.queryByTestId('content-back')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('stock-token-info-back'));
+    const backButton = screen.getByTestId('stock-token-info-back');
+    expect(backButton.getAttribute('data-hot-key')).toBe('true');
+    fireEvent.click(backButton);
     expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
     expect(screen.getByTestId('popover-title').textContent).toBe(
       'trade_stocks.token_details',
@@ -249,6 +316,128 @@ describe('StockTokenInfoPopover dividends page', () => {
         .getAttribute('data-height'),
     ).toBeNull();
     fireEvent.click(screen.getByTestId('content-back'));
+    expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+  });
+});
+
+describe('StockTokenInfoPopover tokenholder protections page', () => {
+  const variantWithProtections: IMarketStockTokenVariant = {
+    ...variant,
+    tokenholderProtections: [
+      { type: 'real_asset_backing' },
+      {
+        type: 'proof_of_reserves',
+        url: 'https://defi.xstocks.fi/proof-of-reserves',
+      },
+    ],
+  };
+
+  it('hides the protections row when the variant has no protections', () => {
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variant,
+      stockId: 'AAPL',
+    });
+    render(<StockTokenInfoPopover label="$319.97" />);
+    expect(
+      screen.queryByTestId('stocks-tokenholder-protections-row'),
+    ).toBeNull();
+  });
+
+  it('pushes the protections page into the compact sheet and goes back', () => {
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variantWithProtections,
+      stockId: 'AAPL',
+    });
+    render(<StockTokenInfoPopover label="$319.97" />);
+
+    expect(
+      screen.getByTestId('stocks-tokenholder-protections-row').textContent,
+    ).toBe('2 items');
+    fireEvent.click(screen.getByTestId('stocks-tokenholder-protections-row'));
+    expect(screen.queryByTestId('stock-token-info-content')).toBeNull();
+    expect(screen.getByTestId('tokenholder-protections-content')).toBeTruthy();
+    expect(screen.getByTestId('popover-title').textContent).toBe(
+      'stock_tokenholder_protections__title',
+    );
+    expect(
+      screen
+        .getByTestId('stock-token-info-protections')
+        .getAttribute('data-height'),
+    ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
+    expect(
+      screen
+        .getByTestId('stock-token-info-protections')
+        .getAttribute('data-width'),
+    ).toBe('100%');
+    expect(screen.queryByTestId('protections-back')).toBeNull();
+
+    const backButton = screen.getByTestId('stock-token-info-back');
+    expect(backButton.getAttribute('data-hot-key')).toBe('true');
+    fireEvent.click(backButton);
+    expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+    expect(screen.getByTestId('popover-title').textContent).toBe(
+      'trade_stocks.token_details',
+    );
+  });
+
+  it('gives the protections page its own heading in the anchored panel', () => {
+    mockOverlayWidthClass.mockReturnValue('expanded');
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variantWithProtections,
+      stockId: 'AAPL',
+    });
+    render(<StockTokenInfoPopover label="$319.97" />);
+
+    fireEvent.click(screen.getByTestId('stocks-tokenholder-protections-row'));
+    expect(
+      screen
+        .getByTestId('stock-token-info-protections')
+        .getAttribute('data-height'),
+    ).toBeNull();
+    expect(
+      screen
+        .getByTestId('stock-token-info-protections')
+        .getAttribute('data-width'),
+    ).toBe('344');
+    fireEvent.click(screen.getByTestId('protections-back'));
+    expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+  });
+
+  it('supports an icon-only trigger when no price label is provided', () => {
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variantWithProtections,
+      stockId: 'AAPL',
+    });
+    const { rerender } = render(<StockTokenInfoPopover />);
+    const trigger = screen.getByTestId('stock-token-info-trigger');
+    expect(trigger.textContent).toBe('');
+    expect(trigger.getAttribute('data-hot-key')).toBe('true');
+
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: undefined as unknown as IMarketStockTokenVariant,
+      stockId: 'AAPL',
+    });
+    rerender(<StockTokenInfoPopover />);
+    expect(
+      screen.getByTestId('stock-token-info-trigger-disabled').textContent,
+    ).toBe('');
+  });
+
+  it('returns to the info page if the selected variant loses protections', () => {
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variantWithProtections,
+      stockId: 'AAPL',
+    });
+    const { rerender } = render(<StockTokenInfoPopover label="$319.97" />);
+
+    fireEvent.click(screen.getByTestId('stocks-tokenholder-protections-row'));
+    expect(screen.getByTestId('tokenholder-protections-content')).toBeTruthy();
+
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variant,
+      stockId: 'AAPL',
+    });
+    rerender(<StockTokenInfoPopover label="$319.97" />);
     expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
   });
 });

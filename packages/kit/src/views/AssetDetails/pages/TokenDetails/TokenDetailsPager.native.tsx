@@ -191,6 +191,7 @@ export function TokenDetailsPaginationObserver(_props: {
   enabled: boolean;
   hasMore?: boolean;
   isLoadingMore?: boolean;
+  pageFailed?: boolean;
   progressKey: string;
   onEndReached?: () => void | Promise<void>;
   onEndReachedThreshold?: number;

@@ -38,7 +38,10 @@ export function useEarnDesktopScrollPin() {
   const stopRef = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => stopRef.current?.(), []);
   return useCallback(
-    (target: IElement | null | undefined, durationMs: number = PIN_MS) => {
+    (
+      target: IElement | HTMLElement | null | undefined,
+      durationMs: number = PIN_MS,
+    ) => {
       stopRef.current?.();
       if (
         typeof HTMLElement === 'undefined' ||

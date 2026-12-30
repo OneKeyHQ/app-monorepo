@@ -427,6 +427,9 @@ class ServiceSignatureConfirm extends ServiceBase {
           address: requiresPrivacyReview ? r[0].signer : accountAddress,
           showAccountName:
             networkUtils.isLightningNetworkByNetworkId(networkId),
+          // Named as the account, so no page has to match its address against the transaction's signer to tell it
+          // from who is paid: a Lightning transaction names no signer, and its account row read as a second recipient.
+          role: EParseTxComponentRole.Account,
         }),
       );
 

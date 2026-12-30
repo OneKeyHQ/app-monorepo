@@ -399,13 +399,21 @@ class ProviderApiWalletConnect {
         request,
         error,
       );
+      const { code, message } = (error ?? {}) as {
+        code?: number;
+        message?: string;
+      };
       response = {
         id,
         jsonrpc: '2.0',
-        error: await walletConnectClient.getSdkErrorLazy(
-          'USER_REJECTED',
-          (error as Error)?.message,
-        ),
+        // Invalid is what the wallet made of the request, not the user's answer.
+        error:
+          code === errorCodes.rpc.invalidParams
+            ? { code, message: message ?? '' }
+            : await walletConnectClient.getSdkErrorLazy(
+                'USER_REJECTED',
+                message,
+              ),
       };
     }
     // A transport failure cannot change the outcome of an executed request.

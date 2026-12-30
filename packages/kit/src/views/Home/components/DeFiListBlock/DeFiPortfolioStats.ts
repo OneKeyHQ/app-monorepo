@@ -31,6 +31,15 @@ export type IPortfolioSlice = {
   percent: number;
   colorToken: string;
   networkIds: string[];
+  /** Underlying protocol keys represented by this slice (`[key]` for Top-N, tail keys for `Others`). */
+  protocolKeys?: string[];
+};
+
+export type IPortfolioProtocolEntry = {
+  key: string;
+  label: string;
+  netWorth: number;
+  networkIds?: string[];
 };
 
 export type IPortfolioStats = {
@@ -125,35 +134,36 @@ export function distributePercents(values: number[]): number[] {
   return tenths.map((t) => t / 10);
 }
 
-export function buildPortfolioStats(
-  input: IBuildPortfolioStatsInput,
+export function buildPortfolioSlicesFromEntries(
+  entries: IPortfolioProtocolEntry[],
 ): IPortfolioStats {
-  const { protocols, protocolMap, getNetWorth } = input;
-  if (!protocols || protocols.length === 0) {
+  if (!entries || entries.length === 0) {
     return { total: 0, slices: [] };
   }
 
   // Aggregate same protocol across networks. All Networks mode lists an
   // entry per (protocol, network); the bar's semantic unit is "protocol",
-  // so collapse by `protocol.protocol` slug and sum netWorth.
+  // so collapse by `entry.key` slug and sum netWorth.
   const aggregateMap = new Map<string, IAggregatedProtocol>();
-  protocols.forEach((p, index) => {
-    const existing = aggregateMap.get(p.protocol);
-    const rawNetWorth = getNetWorth(p);
-    const netWorth = Number.isFinite(rawNetWorth) ? rawNetWorth : 0;
+  entries.forEach((entry, index) => {
+    const existing = aggregateMap.get(entry.key);
+    const netWorth = Number.isFinite(entry.netWorth) ? entry.netWorth : 0;
+    const incomingNetworkIds = (entry.networkIds ?? []).filter(Boolean);
     if (existing) {
       existing.netWorth += netWorth;
       existing.exposure = Math.abs(existing.netWorth);
-      if (p.networkId && !existing.networkIds.includes(p.networkId)) {
-        existing.networkIds.push(p.networkId);
+      for (const networkId of incomingNetworkIds) {
+        if (!existing.networkIds.includes(networkId)) {
+          existing.networkIds.push(networkId);
+        }
       }
     } else {
-      aggregateMap.set(p.protocol, {
-        slug: p.protocol,
-        label: resolveLabel(p, protocolMap),
+      aggregateMap.set(entry.key, {
+        slug: entry.key,
+        label: entry.label,
         netWorth,
         exposure: Math.abs(netWorth),
-        networkIds: p.networkId ? [p.networkId] : [],
+        networkIds: Array.from(new Set(incomingNetworkIds)),
         firstIndex: index,
       });
     }
@@ -223,6 +233,7 @@ export function buildPortfolioStats(
       PORTFOLIO_PALETTE_TOKENS[rank] ??
       PORTFOLIO_PALETTE_TOKENS[PORTFOLIO_PALETTE_TOKENS.length - 1],
     networkIds: entry.networkIds,
+    protocolKeys: [entry.slug],
   }));
 
   if (includesOthers) {
@@ -233,8 +244,28 @@ export function buildPortfolioStats(
       percent: distributedPercents[distributedPercents.length - 1],
       colorToken: PORTFOLIO_OTHERS_TOKEN,
       networkIds: [],
+      protocolKeys: tailEntries
+        .filter((entry) => entry.exposure > 0)
+        .map((entry) => entry.slug),
     });
   }
 
   return { total, slices };
+}
+
+export function buildPortfolioStats(
+  input: IBuildPortfolioStatsInput,
+): IPortfolioStats {
+  const { protocols, protocolMap, getNetWorth } = input;
+  if (!protocols || protocols.length === 0) {
+    return { total: 0, slices: [] };
+  }
+  return buildPortfolioSlicesFromEntries(
+    protocols.map((p) => ({
+      key: p.protocol,
+      label: resolveLabel(p, protocolMap),
+      netWorth: getNetWorth(p),
+      networkIds: p.networkId ? [p.networkId] : [],
+    })),
+  );
 }

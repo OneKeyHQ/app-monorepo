@@ -9,7 +9,10 @@ import {
 import { LazyLoadRootTabPage } from '../../../components/LazyLoadPage';
 import { earnLazyPageFallback } from '../../../views/Earn/components/EarnLazyPageFallback';
 
-import { DiscoveryMarketRouteRedirect } from './DiscoveryMarketRouteRedirect';
+import {
+  DiscoveryMarketDetail,
+  DiscoveryMarketRouteRedirect,
+} from './DiscoveryMarketRouteRedirect';
 
 const Browser = LazyLoadRootTabPage(
   () => import('../../../views/Discovery/pages/Browser/Browser'),
@@ -141,7 +144,7 @@ export const discoveryRouters: ITabSubNavigatorConfig<any, any>[] = [
     headerShown: !platformEnv.isNative,
   },
   // Borrow pages live in the Discovery stack on native; legacy Market sub-routes
-  // redirect to the standalone Market tab stack.
+  // redirect to the standalone Market tab stack, unless search opened them here.
   ...(platformEnv.isNative
     ? [
         {
@@ -161,12 +164,12 @@ export const discoveryRouters: ITabSubNavigatorConfig<any, any>[] = [
         },
         {
           name: ETabMarketRoutes.MarketDetailV2,
-          component: DiscoveryMarketRouteRedirect,
+          component: DiscoveryMarketDetail,
           headerShown: false,
         },
         {
           name: ETabMarketRoutes.MarketStockDetail,
-          component: DiscoveryMarketRouteRedirect,
+          component: DiscoveryMarketDetail,
           headerShown: false,
         },
         {

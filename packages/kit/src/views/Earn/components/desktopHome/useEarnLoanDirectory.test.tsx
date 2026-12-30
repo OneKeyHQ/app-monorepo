@@ -196,6 +196,61 @@ it('keeps rows on a failed refresh and retries the first page with its filters',
   expect(result.current.rows.map((row) => row.key)).toEqual(['fresh']);
 });
 
+// One first page, read by the preview over the tabs and by the table on its
+// default filters: a Retry in one left the other on its error
+it.each(['preview', 'list'] as const)(
+  'brings both readers of the first page back from one Retry in the %s',
+  async (retriedIn) => {
+    mockGetPairs.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => ({
+      preview: useEarnLoanPreview(true, 3),
+      list: useEarnLoanDirectory({ walletNetworkGroups: [] }),
+    }));
+    await waitFor(() => {
+      expect(result.current.preview.hasError).toBe(true);
+      expect(result.current.list.hasError).toBe(true);
+    });
+    mockGetPairs.mockReset();
+    mockGetPairs.mockResolvedValue(response(['back']));
+    await act(async () => result.current[retriedIn].retry());
+    await waitFor(() =>
+      expect(result.current.list.rows.map((row) => row.key)).toEqual(['back']),
+    );
+    expect(result.current.list.hasError).toBe(false);
+    expect(result.current.preview.hasError).toBe(false);
+    expect(result.current.preview.loans.map((loan) => loan.key)).toEqual([
+      'back',
+    ]);
+    // Each asks the service, which sends the one request for both
+    expect(mockGetPairs.mock.calls).toEqual([[initial], [initial]]);
+  },
+);
+
+it('leaves a table on other filters to its own Retry', async () => {
+  mockGetPairs.mockRejectedValue(new Error('offline'));
+  const { result } = renderHook(() => ({
+    preview: useEarnLoanPreview(true, 3),
+    list: useEarnLoanDirectory({ walletNetworkGroups: [] }),
+  }));
+  await waitFor(() => expect(result.current.list.hasError).toBe(true));
+  act(() => result.current.list.pickCollateral('eth'));
+  await waitFor(() =>
+    expect(mockGetPairs).toHaveBeenLastCalledWith({
+      ...initial,
+      supplyAssetTypes: ['eth'],
+    }),
+  );
+  await waitFor(() => {
+    expect(result.current.list.hasError).toBe(true);
+    expect(result.current.preview.hasError).toBe(true);
+  });
+  mockGetPairs.mockReset();
+  mockGetPairs.mockResolvedValue(response(['back']));
+  await act(async () => result.current.preview.retry());
+  expect(mockGetPairs.mock.calls).toEqual([[initial]]);
+  expect(result.current.list.hasError).toBe(true);
+});
+
 it('ignores superseded category requests, scopes networks and searches on the server', async () => {
   let finish: ((value: IEarnLoanPairs) => void) | undefined;
   mockGetPairs
@@ -285,4 +340,44 @@ it('uses only positive wallet token identities and never sends an unfiltered wal
       ],
     }),
   );
+});
+
+it('keeps availableNetworkIds and networkPairCounts stable while switching network filters (OK-70091)', async () => {
+  const pendingNetwork = Promise.withResolvers<IEarnLoanPairs>();
+  const pendingAll = Promise.withResolvers<IEarnLoanPairs>();
+  mockGetPairs
+    .mockResolvedValueOnce(response(['all-1']))
+    .mockReturnValueOnce(pendingNetwork.promise)
+    .mockReturnValueOnce(pendingAll.promise);
+
+  const { result } = renderHook(() =>
+    useEarnLoanDirectory({ walletNetworkGroups: [] }),
+  );
+  await waitFor(() =>
+    expect(result.current.availableNetworkIds).toEqual(['evm--1', 'sol--101']),
+  );
+  const initialIdsRef = result.current.availableNetworkIds;
+
+  act(() => result.current.selectNetworks(['evm--1']));
+  expect(result.current.isLoading).toBe(true);
+  expect(result.current.availableNetworkIds).toEqual(['evm--1', 'sol--101']);
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
+  expect(result.current.networkPairCounts).toEqual({
+    'evm--1': 51,
+    'sol--101': 3,
+  });
+
+  await act(async () => {
+    pendingNetwork.resolve(response(['eth-1']));
+  });
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
+
+  act(() => result.current.selectNetworks([]));
+  expect(result.current.isLoading).toBe(true);
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
+
+  await act(async () => {
+    pendingAll.resolve(response(['all-2']));
+  });
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
 });

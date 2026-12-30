@@ -11,8 +11,8 @@ export const WIDE_MOBILE_MAX_PREFERRED_INTERVAL_COUNT =
   COMPACT_MOBILE_MAX_PREFERRED_INTERVAL_COUNT;
 // Space beside the trailing chart tools that fits six regular interval
 // segments plus the More trigger in every locale (the longest labels, such as
-// Russian, need about 400pt). Phone toolbars stay below it; tablet split-view
-// panes and full-width tablet windows reach it.
+// Russian, need about 400pt). Phone toolbars stay below it; tablet columns
+// and full-width tablet windows reach it.
 export const WIDE_MOBILE_INTERVAL_AREA_MIN_WIDTH = 420;
 export const INTERVAL_GRID_COLUMN_COUNT = 4;
 

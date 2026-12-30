@@ -10,25 +10,31 @@ import {
 
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { noop } from 'lodash';
-import {
-  AppState,
-  Dimensions,
-  StatusBar,
-  useWindowDimensions,
-} from 'react-native';
+import { AppState, Dimensions, Platform, StatusBar } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { rootNavigationRef, useBackSwipeEdgeWidth } from '@onekeyhq/components';
+import {
+  isNativeTablet,
+  rootNavigationRef,
+  useBackSwipeEdgeWidth,
+  useTabSceneWindow,
+} from '@onekeyhq/components';
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
-import { isSpanning } from '@onekeyhq/shared/src/modules/DualScreenInfo';
+import {
+  isDualScreenDevice,
+  isSpanning,
+} from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { acquireTransientWindowRotation } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 
 import { TradingViewNativeContainer } from './TradingViewNativeContainer';
 import { TradingViewNativeFullscreenTransitionContext } from './TradingViewNativeFullscreenTransitionContext';
-import { shouldHideTradingViewNativeStatusBar } from './utils/fullscreenLayout';
+import {
+  isTradingViewNativePhoneWindow,
+  shouldHideTradingViewNativeStatusBar,
+} from './utils/fullscreenLayout';
 
 import type { ITradingViewNativeFullscreenTransition } from './TradingViewNativeFullscreenTransitionContext';
 import type { ITradingViewNativeProps } from './types';
@@ -45,6 +51,7 @@ const WINDOW_ROTATION_SETTLE_MS = 300;
 // End the rotation anyway if the window stays landscape after the session,
 // e.g. one that ignores the portrait lock.
 const WINDOW_ROTATION_RETURN_TIMEOUT_MS = 2000;
+const ANDROID_16_API_LEVEL = 36;
 
 interface IFullscreenSession {
   isRevealing: boolean;
@@ -71,6 +78,16 @@ function shouldUseCurrentAndroidWindowForFullscreen() {
     return true;
   }
   const { height, width } = Dimensions.get('window');
+  // Android 16 and later ignores the landscape lock on a large screen, so a
+  // chart laid out for it would run off the window. A tablet there fills its
+  // window as held, in split screen too; a folded foldable still turns.
+  if (
+    Number(Platform.Version) >= ANDROID_16_API_LEVEL &&
+    ((isNativeTablet() && !isDualScreenDevice()) ||
+      !isTradingViewNativePhoneWindow({ height, width }))
+  ) {
+    return true;
+  }
   return width > height;
 }
 
@@ -123,7 +140,7 @@ export function TradingViewNative(props: ITradingViewNativeProps) {
   // Shows and hides the layer on the UI thread, without waiting for a commit.
   const layerOpacity = useSharedValue(0);
   const revealOnLandscape = useSharedValue(false);
-  const { height, width } = useWindowDimensions();
+  const { height, width } = useTabSceneWindow();
   const { top: topInset } = useSafeAreaInsets();
   const isStatusBarHidden = shouldHideTradingViewNativeStatusBar({
     height,

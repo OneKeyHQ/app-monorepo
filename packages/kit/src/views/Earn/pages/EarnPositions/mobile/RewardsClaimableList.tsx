@@ -200,16 +200,16 @@ export function RewardsClaimableList({
     { initResult: undefined, undefinedResultIfError: true },
   );
 
+  if (isLoading) {
+    return (
+      <Stack ai="center" py="$8">
+        <Spinner size="large" />
+      </Stack>
+    );
+  }
+
   if (groups.length === 0) {
-    if (isLoading) {
-      return (
-        <Stack ai="center" py="$8">
-          <Spinner size="large" />
-        </Stack>
-      );
-    }
     if (isUnavailable) return null;
-    // The list's shape stays (dev-doc §3.8)
     return <PortfolioListEmpty title={emptyTitle} />;
   }
 

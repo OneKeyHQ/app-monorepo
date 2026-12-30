@@ -308,7 +308,11 @@ export function useHistoryFilteredList(
       ListEmptyComponent = (
         <HistoryFilterEmpty
           scopeStart={scopeStart}
-          recentOnly={isAllNetworks}
+          // With nothing older left to load, the answer ends as the list itself
+          // does: recent activity only, the block explorer for the rest. Some
+          // networks' history keeps only weeks (Kaspa's, 14 days), and a bare
+          // "no results" read as no activity at all (OK-69641).
+          recentOnly={isAllNetworks || !onLoadMore}
           onLoadMore={onLoadMore}
           isLoadingMore={loadingMore}
         />

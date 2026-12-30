@@ -15,10 +15,13 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IQuoteTip, ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { safelyLogSwapEvent } from '../utils/safelyLogSwapEvent';
+
 const COUNTDOWN_SECONDS = 5;
 
 interface IPreSwapTipInfoProps {
   quoteShowTip: IQuoteTip;
+  isTwap?: boolean;
   onConfirm: () => void;
   onCancel?: () => void;
   fromToken?: ISwapToken;
@@ -29,6 +32,7 @@ interface IPreSwapTipInfoProps {
 
 const PreSwapTipInfo = ({
   quoteShowTip,
+  isTwap,
   onConfirm,
   onCancel,
   fromToken,
@@ -54,16 +58,17 @@ const PreSwapTipInfo = ({
 
   const buildEventParams = useCallback(
     (isChecked: boolean) => ({
+      ...(isTwap ? { swapType: 'TWAP' as const } : {}),
       checked: quoteShowTip.showCheckbox ? isChecked : undefined,
       fromTokenSymbol: fromToken?.symbol ?? '',
-      fromTokenAmount: fromAmount,
-      fromTokenFiatValue: fromToken?.fiatValue ?? '',
+      fromTokenAmount: isTwap ? undefined : fromAmount,
+      fromTokenFiatValue: isTwap ? undefined : (fromToken?.fiatValue ?? ''),
       fromChainNetworkId: fromToken?.networkId ?? '',
       toTokenSymbol: toToken?.symbol ?? '',
-      toTokenAmount: toAmount,
-      toTokenFiatValue: toToken?.fiatValue ?? '',
+      toTokenAmount: isTwap ? undefined : toAmount,
+      toTokenFiatValue: isTwap ? undefined : (toToken?.fiatValue ?? ''),
       toChainNetworkId: toToken?.networkId ?? '',
-      valueDropPercent: quoteShowTip.title ?? '',
+      valueDropPercent: isTwap ? undefined : (quoteShowTip.title ?? ''),
     }),
     [
       fromToken,
@@ -71,6 +76,7 @@ const PreSwapTipInfo = ({
       fromAmount,
       toAmount,
       quoteShowTip.title,
+      isTwap,
       quoteShowTip.showCheckbox,
     ],
   );
@@ -110,15 +116,19 @@ const PreSwapTipInfo = ({
   }, [quoteShowTip.link]);
 
   const handleConfirm = useCallback(() => {
-    defaultLogger.swap.valueDropTip.valueDropTipContinue(
-      buildEventParams(checked),
+    safelyLogSwapEvent(() =>
+      defaultLogger.swap.valueDropTip.valueDropTipContinue(
+        buildEventParams(checked),
+      ),
     );
     onConfirm();
   }, [buildEventParams, checked, onConfirm]);
 
   const handleCancel = useCallback(() => {
-    defaultLogger.swap.valueDropTip.valueDropTipCancel(
-      buildEventParams(checked),
+    safelyLogSwapEvent(() =>
+      defaultLogger.swap.valueDropTip.valueDropTipCancel(
+        buildEventParams(checked),
+      ),
     );
     onCancel?.();
   }, [buildEventParams, checked, onCancel]);

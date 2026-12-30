@@ -241,13 +241,17 @@ describe('DesktopApiFirmwareArtifact URL admission', () => {
     const artifact = Buffer.from('firmware artifact');
     const expectedSha256 = createHash('sha256').update(artifact).digest('hex');
     const partialPaths: string[] = [];
-    const adapterWithStream = adapter as unknown as {
-      streamResponseToFile(
-        input: Parameters<DesktopApiFirmwareArtifact['download']>[0],
-        partialPath: string,
-        resumeOffset: number,
-      ): Promise<void>;
-    };
+    const adapterWithStream = (
+      adapter as unknown as {
+        firmwareArtifact: {
+          streamResponseToFile(
+            input: Parameters<DesktopApiFirmwareArtifact['download']>[0],
+            partialPath: string,
+            resumeOffset: number,
+          ): Promise<void>;
+        };
+      }
+    ).firmwareArtifact;
     jest
       .spyOn(adapterWithStream, 'streamResponseToFile')
       .mockImplementation(async (_input, partialPath) => {
@@ -310,13 +314,17 @@ describe('DesktopApiFirmwareArtifact URL admission', () => {
     const artifact = Buffer.from('complete firmware artifact');
     const actualSha256 = createHash('sha256').update(artifact).digest('hex');
     const resumeOffsets: number[] = [];
-    const adapterWithStream = adapter as unknown as {
-      streamResponseToFile(
-        input: Parameters<DesktopApiFirmwareArtifact['download']>[0],
-        targetPath: string,
-        resumeOffset: number,
-      ): Promise<void>;
-    };
+    const adapterWithStream = (
+      adapter as unknown as {
+        firmwareArtifact: {
+          streamResponseToFile(
+            input: Parameters<DesktopApiFirmwareArtifact['download']>[0],
+            targetPath: string,
+            resumeOffset: number,
+          ): Promise<void>;
+        };
+      }
+    ).firmwareArtifact;
     jest
       .spyOn(adapterWithStream, 'streamResponseToFile')
       .mockImplementation(async (_input, targetPath, resumeOffset) => {
@@ -397,13 +405,17 @@ describe('DesktopApiFirmwareArtifact URL admission', () => {
       .digest('hex');
     const transactionId = 'fwtx:00000000-0000-4000-8000-000000000010';
     const { leaseRef } = await adapter.createLease(transactionId);
-    const adapterWithStream = adapter as unknown as {
-      streamResponseToFile(
-        input: Parameters<DesktopApiFirmwareArtifact['download']>[0],
-        targetPath: string,
-        resumeOffset: number,
-      ): Promise<void>;
-    };
+    const adapterWithStream = (
+      adapter as unknown as {
+        firmwareArtifact: {
+          streamResponseToFile(
+            input: Parameters<DesktopApiFirmwareArtifact['download']>[0],
+            targetPath: string,
+            resumeOffset: number,
+          ): Promise<void>;
+        };
+      }
+    ).firmwareArtifact;
     jest
       .spyOn(adapterWithStream, 'streamResponseToFile')
       .mockImplementation(async (_input, targetPath) => {

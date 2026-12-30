@@ -8,6 +8,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import {
   type IPerpsActiveTwapOrder,
   useActiveTradeInstrumentAtom,
@@ -30,6 +31,7 @@ import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk
 
 import { usePerpsAccountScopedActiveTwapOrders } from '../../../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../../../hooks/usePerpsAccountScopedCacheAddress';
+import { useIsPerpTabInFront } from '../../../PerpTabLayout/perpTabLayoutState';
 import {
   getPerpsAccountScopedListData,
   isPerpsAccountScopedDataReady,
@@ -40,7 +42,6 @@ import { MobileOpenOrdersListHeader } from '../Components/MobileOpenOrdersListHe
 import { MobileTwapOpenOrdersRow } from '../Components/MobileTwapOpenOrdersRow';
 import { OpenOrdersRow } from '../Components/OpenOrdersRow';
 import { OrderInfoSubTabs } from '../Components/OrderInfoSubTabs';
-import { PerpMobileEmptyState } from '../Components/PerpMobileEmptyState';
 import { useOpenOrderActions } from '../hooks/useOpenOrderActions';
 import { canChasePerpsOrder } from '../utils';
 
@@ -50,6 +51,7 @@ import { shouldRenderMobileOpenOrdersNativeTree } from './mobileOpenOrdersVisibi
 interface IPerpOpenOrdersListProps {
   isMobile?: boolean;
   isPanelActive?: boolean;
+  keepMounted?: boolean;
   disableListScroll?: boolean;
 }
 
@@ -63,6 +65,12 @@ type IOpenOrdersDisplayRow =
       type: 'twap';
       order: IPerpsActiveTwapOrder;
     };
+
+function getMobileOrderKey(item: IOpenOrdersDisplayRow) {
+  return item.type === 'twap'
+    ? `twap:${item.order.twapId}`
+    : `order:${item.order.oid}`;
+}
 
 function useOpenOrdersColumnsConfig({
   actionColumnWidth,
@@ -189,9 +197,11 @@ function useOpenOrdersColumnsConfig({
 function PerpOpenOrdersList({
   isMobile,
   isPanelActive,
+  keepMounted,
   disableListScroll,
 }: IPerpOpenOrdersListProps) {
   const intl = useIntl();
+  const isTabInFront = useIsPerpTabInFront();
   const [tradeRouteViewState] = useTradeRouteViewStateAtom();
   const [activeOpenOrdersSubTab, setActiveOpenOrdersSubTab] =
     useState<IOpenOrdersSubTab>(
@@ -420,6 +430,7 @@ function PerpOpenOrdersList({
       });
       return (
         <MobileTwapOpenOrdersRow
+          isPanelActive={isTabInFront && isPanelActive !== false}
           order={item.order}
           status={status}
           activatedAt={
@@ -475,7 +486,7 @@ function PerpOpenOrdersList({
     </YStack>
   ) : null;
   const listEmptyComponent = isMobile ? (
-    <PerpMobileEmptyState
+    <MobileTradingTabEmpty
       title={intl.formatMessage({ id: ETranslations.perp_open_order_empty })}
     />
   ) : undefined;
@@ -488,6 +499,7 @@ function PerpOpenOrdersList({
   );
 
   if (
+    !keepMounted &&
     !shouldRenderMobileOpenOrdersNativeTree({
       isNative: Boolean(platformEnv.isNative),
       isMobile,
@@ -551,6 +563,7 @@ function PerpOpenOrdersList({
         columns={columnsConfig}
         minTableWidth={totalMinWidth}
         data={displayRows}
+        keyExtractor={isMobile ? getMobileOrderKey : undefined}
         isMobile={isMobile}
         renderRow={renderOrderRow}
         listLoading={listLoading}

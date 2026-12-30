@@ -13,7 +13,6 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -22,19 +21,25 @@ import { BorrowInfoSectionSkeleton } from '@onekeyhq/kit/src/views/Borrow/compon
 import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
+import { isEarnWideDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
 import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
+import {
+  EarnActionSkeleton,
+  EarnSummarySkeleton,
+} from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnWindowSkeleton';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnUtmParams,
   IStakeProtocolListItem,
 } from '@onekeyhq/shared/types/staking';
 
+import { EarnColumnActions } from '../../../components/EarnColumnActions';
 import {
+  EarnFormActionPlacementContext,
   EarnFormFooter,
   useIsEarnActionInline,
 } from '../../../components/EarnFormFooter';
@@ -178,11 +183,13 @@ export const ManageSectionShell = ({
   hidesTabLine,
   rewardTokens,
   initialAmount,
+  showApyDetail,
 }: {
   type: EManagePositionType;
   // The amount the form will open with: the Earn window's own, typed in
   // the last protocol's form
   initialAmount?: string;
+  showApyDetail?: boolean;
   // The tokens the offer's rewards come in, as last read: the result holds a
   // line for each, as the form will
   rewardTokens?: string[];
@@ -295,14 +302,17 @@ export const ManageSectionShell = ({
     return undefined;
   }, [activeIndex, type]);
 
-  // The loaded layout has gap $1.5 between the type switcher and the content;
-  // reproduce it here so the tab-to-input spacing does not jump on load.
-  const reserveKeyboardAccessorySpace = type === EManagePositionType.Staking;
-
   const showsTabLine =
     !hidesTabLine &&
     !(isInModalContext && liftsHeaderControls && tabLabels.length === 1);
-  const shellAction = (
+  const columnPending =
+    typeof useContext(EarnFormActionPlacementContext) === 'number' &&
+    depositOnly;
+  const shellAction = columnPending ? (
+    <EarnColumnActions>
+      <EarnActionSkeleton />
+    </EarnColumnActions>
+  ) : (
     <EarnFormFooter
       isInModalContext={Boolean(isInModalContext)}
       confirmText={confirmLabel}
@@ -310,16 +320,11 @@ export const ManageSectionShell = ({
         testID: 'earn-manage-shell-confirm',
         disabled: true,
       }}
-      keyboardStage={
-        platformEnv.isNativeIOSPhone ? null : (
-          <PercentageStageOnKeyboard
-            reserveSpaceUntilKeyboardShown={reserveKeyboardAccessorySpace}
-          />
-        )
-      }
     />
   );
 
+  // The loaded layout has gap $1.5 between the type switcher and the content;
+  // reproduce it here so the tab-to-input spacing does not jump on load.
   return (
     <YStack gap={isInModalContext ? undefined : '$1.5'}>
       {showsTabLine ? (
@@ -484,7 +489,8 @@ export const ManageSectionShell = ({
           </XStack>
         ) : null}
 
-        {isEarnDepositForm ? (
+        {columnPending ? <EarnSummarySkeleton /> : null}
+        {!columnPending && isEarnDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.estAnnualRewards,
@@ -519,7 +525,7 @@ export const ManageSectionShell = ({
             }
           />
         ) : null}
-        {isPendleDepositForm ? (
+        {!columnPending && isPendleDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.atMaturityYouGet,
@@ -534,7 +540,11 @@ export const ManageSectionShell = ({
           />
         ) : null}
         {!hasProtocolSwitch && borrowAction && !isEarnDepositForm ? (
-          <BorrowInfoSectionSkeleton action={borrowAction} />
+          <BorrowInfoSectionSkeleton
+            action={borrowAction}
+            amountValue={initialAmount ?? ''}
+            showApyDetail={showApyDetail}
+          />
         ) : null}
 
         {/* The loading form's button where the loaded form's will be: under
@@ -1144,7 +1154,11 @@ export function ManagePositionContent({
     );
   }
 
-  if (isLoading && !managePageData) {
+  // A new offer invalidates the old data during render, before the load
+  // effect runs. Keep the picker's inactive clock in place for that frame.
+  const isSwitchingOffer =
+    isStaleData && depositOnly && offerSwitch && isEarnWideDesktopDesign();
+  if ((isLoading || isSwitchingOffer) && !managePageData) {
     if (isSpecialManage) {
       return (
         <SpecialManageSectionShell
@@ -1176,6 +1190,7 @@ export function ManagePositionContent({
         hasProtocolSwitch={Boolean(stakeProtocolSwitchConfig)}
         isInModalContext={isInModalContext}
         initialAmount={initialAmount}
+        showApyDetail={showApyDetail}
       />
     );
   }

@@ -38,7 +38,7 @@ import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountAvatar } from '@onekeyhq/kit/src/components/AccountAvatar';
 import { addressTypeTooltipMap } from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorItem';
-import { useKeylessWalletIsSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessWalletIsSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -1729,12 +1729,14 @@ function RecipientQuickSelect({
     onListedAddressesChange?.(listedAddresses);
   }, [listedAddresses, onListedAddressesChange]);
 
-  // Set of tabs that should appear (excludes hideTabs and Lightning hidden tabs)
+  // BOLT11 invoices are single-use. Keep the form but hide all recipient lists.
   const visibleTabKeys = useMemo<IRecipientQuickSelectTab[]>(() => {
-    const isLightning = networkUtils.isLightningNetworkByNetworkId(networkId);
-    const all: IRecipientQuickSelectTab[] = isLightning
-      ? ['recent']
-      : ['recent', 'account', 'addressBook'];
+    if (networkUtils.isLightningNetworkByNetworkId(networkId)) return [];
+    const all: IRecipientQuickSelectTab[] = [
+      'recent',
+      'account',
+      'addressBook',
+    ];
     return hideTabs?.length ? all.filter((t) => !hideTabs.includes(t)) : all;
   }, [hideTabs, networkId]);
 

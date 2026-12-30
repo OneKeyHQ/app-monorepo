@@ -2,17 +2,20 @@
 
 import { renderHook } from '@testing-library/react';
 
-import { Dialog, resetAboveMainRoute } from '@onekeyhq/components';
+import { Dialog, Toast, resetAboveMainRoute } from '@onekeyhq/components';
 import {
   OneKeyErrorScanQrCodeCancel,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
+  EAppUpdateRoutes,
+  EModalRoutes,
   ERootRoutes,
   EScanQrCodeModalPages,
   type IScanQrCodeModalParamList,
 } from '@onekeyhq/shared/src/routes';
+import { LNURL } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { EQRCodeHandlerType } from '@onekeyhq/shared/types/qrCode';
@@ -124,6 +127,44 @@ beforeEach(() => {
   mockGetRootState.mockReset();
   mockPushUrlAccountPage.mockReset();
 });
+
+it('keeps the update preview route on non-desktop platforms', async () => {
+  mockParse.mockResolvedValueOnce({
+    type: EQRCodeHandlerType.UPDATE_PREVIEW,
+    data: {},
+  });
+  await parseQRCodeWithDeps(
+    'https://app.onekey.so/modal/update/preview',
+    { autoExecuteParsedAction: true },
+    {
+      ...deps,
+      navigation: { ...deps.navigation, pushModal: mockPushModal },
+    },
+  );
+  expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
+    screen: EAppUpdateRoutes.UpdatePreview,
+  });
+});
+
+it.each([
+  LNURL,
+  'lightning:alice@example.com',
+  'lnurlw://example.com/withdraw',
+])(
+  'shows invoice guidance for an unsupported payment code %s',
+  async (value) => {
+    mockParse.mockResolvedValueOnce({
+      type: EQRCodeHandlerType.UNKNOWN,
+      raw: value,
+    });
+    await parseQRCodeWithDeps(value, { autoExecuteParsedAction: true }, deps);
+    expect(Toast.error).toHaveBeenCalledWith({
+      title: ETranslations.send_invalid_lightning_payment_request,
+    });
+    expect(Dialog.confirm).not.toHaveBeenCalled();
+    expect(mockPushModal).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   [false, EQRCodeHandlerType.LIGHTNING_NETWORK],

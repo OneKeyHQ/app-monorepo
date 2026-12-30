@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import type { useTradingViewNativeIndicatorSettings } from '../useTradingViewNativeSettings';
 
@@ -25,6 +25,8 @@ export interface ITradingViewNativeMultiChartDrawingTools {
   /** One collapse state for the column, whichever chart's tools it shows. */
   isCollapsed: boolean;
   onCollapsedChange: (isCollapsed: boolean) => void;
+  /** Whether the column's toggle stands on this panel's chart. */
+  isToggleOver: boolean;
   /**
    * The width the panel's chart gains when the column collapses: what its
    * tracks take of the column, and nothing while they are held at the minimum
@@ -44,6 +46,11 @@ export interface ITradingViewNativeMultiChartMaximize {
   toggle: () => void;
 }
 
+/** The pointer over a divider, null once it left the divider or drags it. */
+export type ITradingViewNativeDividerPointerListener = (
+  pointer: { clientX: number; clientY: number } | null,
+) => void;
+
 export interface ITradingViewNativeMultiChartControlsSlot {
   /**
    * Places the chart's controls row. The grid shows one row above all panels,
@@ -58,6 +65,11 @@ export interface ITradingViewNativeMultiChartControlsSlot {
   renderIntervalControl: (control: ReactNode) => ReactNode;
   drawingTools: ITradingViewNativeMultiChartDrawingTools;
   /**
+   * Called as the pointer moves over a divider. It takes the pointer from the
+   * edges of the charts beside it, which can still show what is under it.
+   */
+  dividerPointerListeners?: Set<ITradingViewNativeDividerPointerListener>;
+  /**
    * Maximizing the panel, from the chart's corner button or a double click on
    * its plot. Absent while the grid shows a single chart.
    */
@@ -67,3 +79,8 @@ export interface ITradingViewNativeMultiChartControlsSlot {
 // Set around every split-view panel, the first one included.
 export const TradingViewNativeMultiChartControlsContext =
   createContext<ITradingViewNativeMultiChartControlsSlot | null>(null);
+
+// A control the host lays over the right edge of its charts, on whichever
+// panel is there. A chart measures it as it draws: what it docks there gives way.
+export const TradingViewNativeEdgeControlContext =
+  createContext<RefObject<HTMLElement | null> | null>(null);

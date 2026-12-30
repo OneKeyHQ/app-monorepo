@@ -23,6 +23,7 @@ import type { IElement, IInputProps, IInputRef } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/views/Swap/components/PercentageStageOnKeyboard';
 import SwapPercentageStageBadge from '@onekeyhq/kit/src/views/Swap/components/SwapPercentageStageBadge';
@@ -94,6 +95,7 @@ function useHoldAutoFocus(
 // grey bars and back (QA 054). Its token and balance wait only when the next
 // form pays with another token
 export type IEarnAmountBoxCarry = {
+  nativeNetworkId?: string;
   title: string;
   tokenSymbol?: string;
   tokenImageUri?: string;
@@ -160,6 +162,7 @@ export function StakingAmountInput({
   activeStage,
   hideStages,
   inAppKeypad,
+  keypad,
   onKeypadFocusChange,
   ...props
 }: IAmountInputFormItemProps & {
@@ -337,7 +340,8 @@ export function StakingAmountInput({
     [],
   );
   useEffect(() => {
-    if (!inAppKeypad || !platformEnv.isNativeAndroid) return undefined;
+    if (keypad || !inAppKeypad || !platformEnv.isNativeAndroid)
+      return undefined;
     let refocus: ReturnType<typeof TextInput.State.currentlyFocusedInput>;
     const subscriptions = [
       AppState.addEventListener('blur', () => {
@@ -363,7 +367,7 @@ export function StakingAmountInput({
       }),
     ];
     return () => subscriptions.forEach((subscription) => subscription.remove());
-  }, [inAppKeypad]);
+  }, [inAppKeypad, keypad]);
   useEffect(() => {
     if (!platformEnv.isNativeAndroid) return undefined;
     if (disabled) onAmountFocusChangeRef.current?.(inputId, false);
@@ -376,9 +380,11 @@ export function StakingAmountInput({
     platformEnv.isNativeIOSPhone &&
     usePercentageKeyboardAccessory &&
     !inAppKeypad;
+  // Without percentages there is no accessory at all: iOS counts even an empty
+  // one as part of the keyboard, by the safe area under it
   const accessoryViewID = usePercentageAccessory
     ? `${stakingInputAccessoryViewID}-${inputId}`
-    : stakingInputAccessoryViewID;
+    : undefined;
   const inputRef = useRef<IInputRef>(null);
   const shouldAutoFocusOnMount = useRef(inputProps?.autoFocus);
   const didAutoFocus = useRef(false);
@@ -417,7 +423,7 @@ export function StakingAmountInput({
   }, [inputId]);
 
   const onFromInputBlur = useCallback(
-    (e: BlurEvent) => {
+    (e?: BlurEvent) => {
       blurredAtRef.current = performance.now();
       inputFocusedRef.current = false;
       if (platformEnv.isNativeAndroid) {
@@ -498,10 +504,18 @@ export function StakingAmountInput({
         </AnimatePresence>
       </XStack>
       <AmountInput
+        keypad={
+          keypad
+            ? { ...keypad, onFocus: onFromInputFocus, onBlur: onFromInputBlur }
+            : undefined
+        }
         borderRadius="$0"
         borderWidth="$0"
         inputProps={{
           ...inputProps,
+          // The in-app keypad waits for a tap on the amount, so a form opens
+          // with its rows, its steps and its button in view (OK-70031)
+          ...(inAppKeypad ? { autoFocus: false } : null),
           ...(usePercentageAccessory
             ? { ref: inputRef, autoFocus: false }
             : {}),
@@ -511,9 +525,9 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
-          ...(inAppKeypad
+          ...(inAppKeypad && !keypad
             ? {
-                showSoftInputOnFocus: false,
+                ...AMOUNT_KEYPAD_INPUT_PROPS,
                 onSelectionChange: (
                   event: Parameters<
                     NonNullable<IInputProps['onSelectionChange']>
@@ -537,22 +551,18 @@ export function StakingAmountInput({
         hideMaxLabel={inAppKeypad || props.hideMaxLabel}
         balanceProps={balanceProps}
         onChange={(val: string) => {
-          if (disabled) return;
-          props.onChange?.(val);
+          if (disabled) return false;
+          return props.onChange?.(val);
         }}
       />
       {bottomContent}
-      {platformEnv.isNativeIOS ? (
+      {usePercentageAccessory ? (
         <InputAccessoryView nativeID={accessoryViewID}>
-          {usePercentageAccessory ? (
-            <PercentageStageOnKeyboard
-              onSelectPercentageStage={
-                disabled ? undefined : onSelectPercentageStage
-              }
-            />
-          ) : (
-            <SizableText h="$0" />
-          )}
+          <PercentageStageOnKeyboard
+            onSelectPercentageStage={
+              disabled ? undefined : onSelectPercentageStage
+            }
+          />
         </InputAccessoryView>
       ) : null}
     </YStack>

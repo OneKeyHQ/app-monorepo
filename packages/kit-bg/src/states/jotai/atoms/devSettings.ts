@@ -120,6 +120,9 @@ export interface IDevSettings {
   // Show the Web-only Account Selector React Context inspector.
   showAccountSelectorMirrorInspector?: boolean;
   showPerpsRenderStats?: boolean;
+  // Use the scroll layouts instead of the pagers for Perps Pro and the Perps
+  // market detail on iOS/Android.
+  usePerpsLegacyMobileLayout?: boolean;
   // Route Unifold deposits to the Arbitrum USDC destination instead of
   // HyperCore, so the whole deposit pipeline can be exercised for source-chain
   // gas only (funds settle back into the user's own wallet). Dev builds only —
@@ -191,6 +194,10 @@ export interface IDevSettings {
   // (OK-68612). The request is on by default while dev mode is enabled and is
   // never made outside it.
   disableSwapGasAccountApproveSequence?: boolean;
+  // Let the Market detail chart send its first request itself instead of with
+  // the tap that opens the page, to compare the two on one build. iOS and
+  // Android only; only honored while dev mode is enabled.
+  disableMarketChartEarlyRequest?: boolean;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -263,6 +270,15 @@ export function getDevSettingsSwapGasAccountApproveSequenceEnabled(
     return false;
   }
   return devSettings.settings?.disableSwapGasAccountApproveSequence !== true;
+}
+
+// Everyone gets the early request; a developer can turn it off to compare.
+export function getDevSettingsMarketChartEarlyRequestEnabled(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  return !(
+    devSettings.enabled && devSettings.settings?.disableMarketChartEarlyRequest
+  );
 }
 
 export const {

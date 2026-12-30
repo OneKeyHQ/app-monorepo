@@ -836,7 +836,12 @@ export function useEarnDesktopAccountMarkets({
                 backgroundApiProxy.serviceStaking.getBorrowHealthFactor(
                   marketParams,
                 );
-              const healthFactor = hasLoan
+              // Two Electron account scopes can await the same reserves while
+              // the selector settles. Only the live one needs a follow-up.
+              // Still verify external addresses below, even for retired reads.
+              const needsHealth =
+                hasLoan && (!platformEnv.isDesktop || isCurrent());
+              const healthFactor = needsHealth
                 ? await (
                     sharedKey
                       ? shareAsyncRead(
@@ -1005,9 +1010,17 @@ export function useEarnDesktopAccountMarkets({
     matchesAccountMarkets &&
     (!isEarnDesktopDesignPlatform() ||
       result.requestGeneration === requestScope);
-  const hasUnavailableEntries = entries.some(
-    (entry) => entry.accountIdentityUnverified || entry.accountDataUnavailable,
+  // A retry still displays the previous rows. Don't count a missing debt
+  // as zero while waiting for a complete replacement.
+  const hasDroppedDebt = entries.some(
+    (entry) => entry.reserves?.borrowed.hasDroppedAssets,
   );
+  const hasUnavailableEntries =
+    hasDroppedDebt ||
+    entries.some(
+      (entry) =>
+        entry.accountIdentityUnverified || entry.accountDataUnavailable,
+    );
   const isLoaded = hasSettled && !hasUnavailableEntries;
   return {
     entries,
@@ -1025,7 +1038,9 @@ export function useEarnDesktopAccountMarkets({
       entries.length === markets.length &&
       !hasUnavailableEntries,
     hasError: Boolean(
-      isScopeUnavailable || (hasSettled && !isLoaded && !isLoading),
+      isScopeUnavailable ||
+      hasDroppedDebt ||
+      (hasSettled && !isLoaded && !isLoading),
     ),
     refresh,
   };

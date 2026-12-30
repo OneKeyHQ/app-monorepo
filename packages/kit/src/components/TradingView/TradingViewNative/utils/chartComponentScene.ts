@@ -64,6 +64,8 @@ const CURRENT_PRICE_LABEL_ID = 'system.currentPriceLabel';
 interface ITradingViewNativeChartComponentCommandLayers {
   currentPriceLabelTop?: number;
   priceLabelTops: Record<string, number>;
+  /** Of the lines that reserve their price's place on the axis. */
+  reservedPriceLabelTops: number[];
   priceLabelCommands: ITradingViewNativeChartSceneCommand[];
   textLabelCommands: ITradingViewNativeChartSceneCommand[];
   hitRegions: ITradingViewNativeReferenceLineHitRegion[];
@@ -136,6 +138,7 @@ function appendTradingLineLabelCommands({
   lineRects,
   maxX,
   measureTextWidth,
+  shorterTitlesPrefix,
 }: {
   compact: boolean;
   priceAxisFontSize: number;
@@ -151,6 +154,7 @@ function appendTradingLineLabelCommands({
     text: string,
     font: ITradingViewNativeChartSceneFont,
   ) => number;
+  shorterTitlesPrefix?: string;
 }) {
   'worklet';
 
@@ -208,8 +212,22 @@ function appendTradingLineLabelCommands({
 
   const preferredCancelWidth = interactive && cancelable ? labelHeight : 0;
   const minimumTitleWidth = labelPadding * 2 + dragHandleWidth;
+  // Cut short, a text can read as another one, `$4.6M` as `$4.6`: of the
+  // texts a label was given, the first that fits whole is the one shown, and
+  // none where no text fits. A label with a title alone keeps it, cut.
+  const { shorterTitles = [] } = label;
+  const prefixedTitles = shorterTitlesPrefix
+    ? shorterTitles.map((candidate) => `${shorterTitlesPrefix}${candidate}`)
+    : [];
+  const text = [title, ...prefixedTitles, ...shorterTitles].find(
+    (candidate) =>
+      !label.shorterTitles ||
+      measureTextWidth(candidate, labelFont) + minimumTitleWidth <=
+        maxX - CHART_HORIZONTAL_PADDING,
+  );
+  if (text === undefined) return;
   const preferredTitleWidth =
-    measureTextWidth(title, labelFont) + minimumTitleWidth;
+    measureTextWidth(text, labelFont) + minimumTitleWidth;
   const preferredQuantityWidth = label.quantity
     ? measureTextWidth(label.quantity.text, labelFont) + labelPadding * 2
     : 0;
@@ -275,7 +293,7 @@ function appendTradingLineLabelCommands({
       paint: 'axisText',
       customPaintId: bodyTextPaintId,
       font: labelFont,
-      text: title,
+      text,
       centerInk: compact,
       x: compact
         ? left + preferredTitleWidth / 2
@@ -461,6 +479,7 @@ export function appendTradingViewNativeChartComponentCommands({
   const hitRegions: ITradingViewNativeReferenceLineHitRegion[] = [];
   const lineHitRegions: ITradingViewNativeReferenceLineHitRegion[] = [];
   const lineRects: ITradingViewNativeChartSceneRect[] = [];
+  const reservedPriceLabelTops: number[] = [];
   const drawingLabels = drawings.flatMap((drawing, renderIndex) => {
     const point = drawing.points[0];
     if (
@@ -621,6 +640,9 @@ export function appendTradingViewNativeChartComponentCommands({
     const canCancel = interactive && cancelable;
     const canDrag = interactive && draggable && !pending;
     const labelTop = labelTops[component.id] ?? priceLayout.labelTop;
+    if (component.props.reservesPriceLabel) {
+      reservedPriceLabelTops.push(labelTop);
+    }
     const priceLabel = formatTradingViewNativePriceTick(
       anchor.price,
       4,
@@ -694,6 +716,7 @@ export function appendTradingViewNativeChartComponentCommands({
     const cancelButtonWidth = canCancel ? PRICE_LABEL_HEIGHT : 0;
 
     if (label) {
+      const withoutPriceAxis = showYAxis ? undefined : label.withoutPriceAxis;
       appendTradingLineLabelCommands({
         compact,
         priceAxisFontSize,
@@ -704,8 +727,12 @@ export function appendTradingViewNativeChartComponentCommands({
         hitRegions,
         labelTop: tradingLabelTops[component.id] ?? priceLayout.labelTop,
         lineRects,
-        maxX: priceLabelLeft - REFERENCE_LINE_LABEL_SEPARATOR_WIDTH,
+        maxX:
+          priceLabelLeft -
+          REFERENCE_LINE_LABEL_SEPARATOR_WIDTH -
+          (withoutPriceAxis?.endInset ?? 0),
         measureTextWidth,
+        shorterTitlesPrefix: withoutPriceAxis?.prefix,
       });
     }
 
@@ -899,6 +926,7 @@ export function appendTradingViewNativeChartComponentCommands({
   return {
     currentPriceLabelTop,
     priceLabelTops: labelTops,
+    reservedPriceLabelTops,
     priceLabelCommands,
     textLabelCommands,
     hitRegions: [...lineHitRegions, ...hitRegions],

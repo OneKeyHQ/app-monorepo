@@ -16,6 +16,7 @@ const {
   buildZipOutputAssetPath,
   cleanBundleOutput,
   cleanupSourceMapsUnder,
+  compileHbcWithOptionalBaseOptimizationSync,
   composeSourceMaps,
   copyDebugIdToSourceMap,
   copyModuleIdMapToPlatformDist,
@@ -26,6 +27,7 @@ const {
   generateMetadataJson,
   getSegmentsDir,
   indexFilePath,
+  loadVerifiedHermesBaseContext,
   log,
   runReactNativeBundle,
   runUnionBuild,
@@ -69,19 +71,19 @@ const buildIOSBundle = async () => {
     bundlePath: buildIOSOutputAssetPath('main.jsbundle'),
   });
 
-  log('build ios bundle hbc');
-  execFileSync(
-    HERMES_COMMAND,
-    [
-      '-O',
-      '-emit-binary',
-      '-output-source-map',
-      `-out=${buildIOSOutputAssetPath('main.jsbundle.hbc')}`,
-      buildIOSOutputAssetPath('main.jsbundle'),
-    ],
-    { stdio: 'inherit' },
-  );
-  log('build ios bundle hbc done');
+  const hermesBaseContext = loadVerifiedHermesBaseContext({
+    platform: 'ios',
+    hermescPath: HERMES_COMMAND,
+  });
+  log(`build ios bundle hbc (hermesBaseOpt=${hermesBaseContext.enabled})`);
+  const mainCompile = compileHbcWithOptionalBaseOptimizationSync({
+    hermescPath: HERMES_COMMAND,
+    inputPath: buildIOSOutputAssetPath('main.jsbundle'),
+    outPath: buildIOSOutputAssetPath('main.jsbundle.hbc'),
+    logicalKey: 'main.jsbundle.hbc',
+    baseContext: hermesBaseContext,
+  });
+  log(`build ios bundle hbc done (mode=${mainCompile.mode})`);
 
   log('build ios main bundle: rename packager source map');
   fs.moveSync(
@@ -119,18 +121,16 @@ const buildIOSBundle = async () => {
     const commonBundleMapPath = buildIOSOutputAssetPath('common.jsbundle.map');
 
     log('build ios common bundle compress to hbc');
-    execFileSync(
-      HERMES_COMMAND,
-      [
-        '-O',
-        '-emit-binary',
-        '-output-source-map',
-        `-out=${commonBundleHbcPath}`,
-        commonBundleJsPath,
-      ],
-      { stdio: 'inherit' },
+    const commonCompile = compileHbcWithOptionalBaseOptimizationSync({
+      hermescPath: HERMES_COMMAND,
+      inputPath: commonBundleJsPath,
+      outPath: commonBundleHbcPath,
+      logicalKey: 'common.bundle',
+      baseContext: hermesBaseContext,
+    });
+    log(
+      `build ios common bundle compress to hbc done (mode=${commonCompile.mode})`,
     );
-    log('build ios common bundle compress to hbc done');
 
     // The union build writes the source map directly to common.jsbundle.map;
     // rename it to .packager.map so we can compose with the hermesc map.
@@ -160,6 +160,7 @@ const buildIOSBundle = async () => {
       platform: 'ios',
       buildOutputAssetPath: buildIOSOutputAssetPath,
       assetsOutputPath: buildIOSOutputAssetPath('assets'),
+      hermesBaseContext,
     });
   } else {
     assertSplitBundleOutputs({
@@ -182,18 +183,16 @@ const buildIOSBundle = async () => {
     );
 
     log('build ios background bundle compress to hbc');
-    execFileSync(
-      HERMES_COMMAND,
-      [
-        '-O',
-        '-emit-binary',
-        '-output-source-map',
-        `-out=${backgroundBundleHbcPath}`,
-        backgroundBundleJsPath,
-      ],
-      { stdio: 'inherit' },
+    const bgCompile = compileHbcWithOptionalBaseOptimizationSync({
+      hermescPath: HERMES_COMMAND,
+      inputPath: backgroundBundleJsPath,
+      outPath: backgroundBundleHbcPath,
+      logicalKey: 'background.bundle',
+      baseContext: hermesBaseContext,
+    });
+    log(
+      `build ios background bundle compress to hbc done (mode=${bgCompile.mode})`,
     );
-    log('build ios background bundle compress to hbc done');
 
     composeSourceMaps({
       packagerMapPath: backgroundBundlePackagerMapPath,
@@ -221,6 +220,7 @@ const buildIOSBundle = async () => {
   await buildSegments({
     platform: 'ios',
     buildOutputAssetPath: buildIOSOutputAssetPath,
+    hermesBaseContext,
   });
 
   // Build background segments (Phase 3)
@@ -229,6 +229,7 @@ const buildIOSBundle = async () => {
     buildOutputAssetPath: buildIOSOutputAssetPath,
     inputDir: getSegmentsDir('background'),
     outputSubdir: 'segments-background',
+    hermesBaseContext,
   });
 
   // Single batch upload of every .hbc/.bundle/.jsbundle + sibling .map under

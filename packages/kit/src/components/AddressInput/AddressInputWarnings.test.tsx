@@ -117,6 +117,20 @@ describe('AddressInputWarnings', () => {
     expect(mockRenderedButtons).toContain(ADD_TO_ADDRESS_BOOK);
   });
 
+  it('does not offer the address book for a recipient of unknown status', () => {
+    renderTransferredAddress({
+      addressInteractionStatus: EAddressInteractionStatus.UNKNOWN,
+    });
+
+    expect(mockRenderedButtons).not.toContain(ADD_TO_ADDRESS_BOOK);
+  });
+
+  it('does not offer the address book for an address already saved', () => {
+    renderTransferredAddress({ addressBookId: 'saved-item' });
+
+    expect(mockRenderedButtons).not.toContain(ADD_TO_ADDRESS_BOOK);
+  });
+
   it('does not offer the address book for an address flagged as similar', () => {
     renderTransferredAddress({
       similarAddress: '0x96223d67518AAedcBed163098fA4BC3fa2384F4f',

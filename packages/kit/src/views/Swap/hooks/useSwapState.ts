@@ -83,11 +83,13 @@ import {
   isSwapQuoteInputAmountValid,
   isSwapQuoteManualRefreshRequired,
   isSwapQuotePairMatched,
+  isSwapQuoteProvenForCurrentRequest,
   isSwapQuoteRequestForCurrentInput,
   isSwapZeroProviderQuoteCompleted,
   selectSwapPreviousActionableQuote,
   shouldOfferSwapQuoteRefresh,
   shouldShowSwapQuoteActionLoading,
+  shouldShowSwapQuoteLimitWarning,
   shouldShowSwapQuoteRequestLoading,
 } from '../../../states/jotai/contexts/swap/quoteProgress';
 import { buildSwapBatchTransferType } from '../utils/buildSwapReviewState';
@@ -108,6 +110,7 @@ import {
   shouldOfferSwapDepositAction,
   shouldReportSwapStockSellShortfall,
 } from '../utils/swapDepositActionUtils';
+import { getSwapQuoteLimitError } from '../utils/swapErrorUtils';
 import {
   isCurrentSwapAccountNetworkUnsupportedAlert,
   shouldAllowSwapNoConnectWalletWarning,
@@ -651,16 +654,44 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     shouldRefreshQuote,
     quoteRequestMatchesCurrentInput,
   });
+  // A limit-only response can omit fromAmount. Use the settled request to
+  // identify the input instead of offering a refresh for the missing amount.
+  const provenQuoteLimitError =
+    isSwapOrBridgeQuote &&
+    hasValidQuoteInput &&
+    !quoteResultPairNoMatch &&
+    quoteCurrentSelect?.limit &&
+    isSwapQuoteProvenForCurrentRequest({
+      quote: quoteCurrentSelect,
+      quoteEventTotalCount,
+      quoteLoading,
+      quoteEventFetching,
+      quoteActionLocked: quoteActionLock.actionLock,
+      requestMatchesCurrentInput: quoteRequestMatchesCurrentInput,
+    })
+      ? getSwapQuoteLimitError({
+          limit: quoteCurrentSelect.limit,
+          fromTokenAmount: rawFromAmount,
+          fromTokenSymbol: fromToken?.symbol,
+          fromTokenBalanceMultiplier: fromToken?.balanceMultiplier,
+        })
+      : undefined;
+  const hasUsableActionableQuote = hasActionableQuote && !provenQuoteLimitError;
   const canRefreshQuoteFromAction = shouldOfferSwapQuoteRefresh({
     hasValidQuoteInput,
     isRefreshQuote,
+    isQuoteEventInterrupted:
+      Boolean(quoteEventTotalCount.interrupted) &&
+      quoteEventCompleted &&
+      !hasUsableActionableQuote &&
+      quoteRequestMatchesCurrentInput,
     quoteResultNoMatch,
     quoteResultNoMatchDebounced: quoteResultNoMatchDebounce,
     quoteLoading,
     quoteEventFetching,
   });
   const isQuoteReadinessLoading = shouldShowSwapQuoteActionLoading({
-    hasActionableQuote,
+    hasActionableQuote: hasUsableActionableQuote,
     isWaitingActionableQuote,
     isQuoteEventSettlingForAction,
     isWaitingAutoSlippage,
@@ -699,7 +730,8 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
   const isQuoteRequestLoading = Boolean(
     shouldShowSwapQuoteRequestLoading({
       swapType: swapTypeSwitchValue,
-      hasCurrentActionableQuote: hasActionableQuote && !quoteResultNoMatch,
+      hasCurrentActionableQuote:
+        hasUsableActionableQuote && !quoteResultNoMatch,
       hasValidInput: hasValidQuoteInput,
       isQuoteRequestStarting,
       quoteEventCompleted,
@@ -710,6 +742,15 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       quoteResultNoMatch &&
       !quoteResultNoMatchDebounce),
   );
+  const quoteLimitError =
+    provenQuoteLimitError &&
+    shouldShowSwapQuoteLimitWarning({
+      quoteEventInterrupted: quoteEventTotalCount.interrupted,
+      quoteEventCompleted,
+      quoteEventFetching,
+    })
+      ? provenQuoteLimitError
+      : undefined;
   const isQuoteActionLoading = Boolean(
     hasXmrQuoteAddresses &&
     !noConnectWallet &&
@@ -717,6 +758,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     !hasError &&
     !noProviderSupportsTrade &&
     !minimumDisplayAmount &&
+    !quoteLimitError &&
     (isQuoteReadinessLoading || isQuoteRequestLoading),
   );
   const shouldOfferQuoteRefreshAction =
@@ -724,6 +766,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     hasXmrQuoteAddresses &&
     !xmrFeeInsufficient &&
     !isQuoteActionLoading &&
+    !quoteLimitError &&
     !noProviderSupportsTrade;
   const createAddressAction = useMemo(
     () =>
@@ -920,6 +963,17 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
           { number: minimumDisplayAmount, symbol: fromToken?.symbol ?? '' },
         );
         infoRes.disable = true;
+      } else if (quoteLimitError) {
+        infoRes.label =
+          quoteLimitError.key === ETranslations.provider_min_amount_required
+            ? intl.formatMessage({
+                id: ETranslations.dust_swap_amount_too_small,
+              })
+            : intl.formatMessage(
+                { id: quoteLimitError.key },
+                quoteLimitError.values,
+              );
+        infoRes.disable = true;
       }
 
       // Keep the disabled "no provider supports trade" state instead of
@@ -1065,6 +1119,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     depositOfferKey,
     hasError,
     minimumDisplayAmount,
+    quoteLimitError,
     hasCurrentAccountNetworkUnsupportedError,
     quoteCurrentSelect,
     alerts.states,

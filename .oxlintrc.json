@@ -1049,8 +1049,7 @@
     },
     {
       "files": [
-        "packages/kit-bg/src/services/ServiceAppUpdate.ts",
-        "packages/kit-bg/src/services/servicePendingInstallTask.ts"
+        "packages/kit-bg/src/services/appUpdateStorage.ts"
       ],
       "rules": {
         "onekey/no-direct-app-update-atom-write": "off"
@@ -1130,6 +1129,7 @@
   "globals": {},
   // Ignore patterns matching .eslintrc.js ignorePatterns
   "ignorePatterns": [
+    "packages/shared/src/appUpdate/formal/generated/**",
     "*.wasm.bin",
     ".worktree/**",
     ".claude/worktrees/**",

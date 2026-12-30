@@ -69,7 +69,6 @@ jest.mock('@onekeyhq/components', () => ({
   resetAboveMainRoute: () => {
     mockResetAboveMainRoute();
   },
-  useSplitMainView: () => false,
   rootNavigationRef: {
     current: {
       getRootState: () => mockRootState,

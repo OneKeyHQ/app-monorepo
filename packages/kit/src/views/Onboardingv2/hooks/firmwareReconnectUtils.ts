@@ -8,17 +8,67 @@ type IFirmwareSearchDevice = SearchDevice & {
   features?: IOneKeyDeviceFeatures;
 };
 
-function isMeaningfulIdentifier(value: string | null | undefined) {
-  return Boolean(value && !/^0+$/.test(value));
+// Chromium Web Bluetooth generates case-sensitive Base64 device IDs,
+// so only native/desktop BLE transports with hex/UUID/MAC locators may case-fold.
+const BLE_CASE_INSENSITIVE_LOCATOR_REGEX =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|[0-9a-f]{12,32})$/i;
+
+function isCaseInsensitiveBleCommType(
+  commType: SearchDevice['commType'] | null | undefined,
+) {
+  return commType === 'ble' || commType === 'electron-ble';
+}
+
+function isCaseInsensitiveBleLocator(value: string) {
+  return (
+    BLE_CASE_INSENSITIVE_LOCATOR_REGEX.test(value) &&
+    !/^0+$/.test(value.replace(/[-:]/g, ''))
+  );
+}
+
+function normalizeIdentifier(value: string | null | undefined) {
+  const trimmed = value?.trim();
+  return trimmed && !/^0+$/.test(trimmed) ? trimmed : undefined;
 }
 
 function getDeviceIdentifiers(device: SearchDevice) {
-  return [
-    device.serialNo,
-    device.deviceId,
-    device.uuid,
-    device.connectId,
-  ].filter(isMeaningfulIdentifier) as string[];
+  return [device.serialNo, device.deviceId, device.uuid, device.connectId]
+    .map(normalizeIdentifier)
+    .filter((value): value is string => Boolean(value));
+}
+
+export function isSameBleConnectId(
+  deviceA: Pick<SearchDevice, 'connectId' | 'commType'>,
+  deviceB: Pick<SearchDevice, 'connectId' | 'commType'>,
+) {
+  if (
+    !isCaseInsensitiveBleCommType(deviceA.commType) ||
+    deviceA.commType !== deviceB.commType
+  ) {
+    return false;
+  }
+  const connectIdA = normalizeIdentifier(deviceA.connectId);
+  const connectIdB = normalizeIdentifier(deviceB.connectId);
+  return Boolean(
+    connectIdA &&
+    connectIdB &&
+    isCaseInsensitiveBleLocator(connectIdA) &&
+    isCaseInsensitiveBleLocator(connectIdB) &&
+    connectIdA.toLowerCase() === connectIdB.toLowerCase(),
+  );
+}
+
+function hasMatchingDeviceIdentifier(
+  previousDevice: SearchDevice,
+  device: SearchDevice,
+  previousIdentifiers = new Set(getDeviceIdentifiers(previousDevice)),
+) {
+  return (
+    isSameBleConnectId(previousDevice, device) ||
+    getDeviceIdentifiers(device).some((identifier) =>
+      previousIdentifiers.has(identifier),
+    )
+  );
 }
 
 function isBootloaderDevice(device: IFirmwareSearchDevice) {
@@ -45,13 +95,11 @@ export function selectFirmwareReconnectDevice({
   allowBootloaderRecovery?: boolean;
 }) {
   const availableDevices = (devices as IFirmwareSearchDevice[]).filter(
-    (device) => Boolean(device.connectId),
+    (device) => Boolean(device.connectId?.trim()),
   );
   const previousIdentifiers = new Set(getDeviceIdentifiers(previousDevice));
   const hasMatchingIdentifier = (device: SearchDevice) =>
-    getDeviceIdentifiers(device).some((identifier) =>
-      previousIdentifiers.has(identifier),
-    );
+    hasMatchingDeviceIdentifier(previousDevice, device, previousIdentifiers);
   const hasSameTransport = (device: SearchDevice) =>
     device.commType === previousDevice.commType;
   const hasSameDeviceType = (device: SearchDevice) =>
@@ -101,16 +149,18 @@ export async function resolveFirmwareReconnectDevice({
     devices,
     allowBootloaderRecovery,
   });
-  if (!device?.connectId) {
+  if (!device?.connectId?.trim()) {
     throw new OneKeyLocalError('Firmware device was not uniquely identified');
   }
 
   onConnectId?.(device.connectId);
   const features = await getFeatures(device.connectId);
+  const previousDeviceId = normalizeIdentifier(previousDevice.deviceId);
+  const featuresDeviceId = normalizeIdentifier(features.device_id);
   if (
-    isMeaningfulIdentifier(previousDevice.deviceId) &&
-    isMeaningfulIdentifier(features.device_id) &&
-    previousDevice.deviceId !== features.device_id
+    previousDeviceId &&
+    featuresDeviceId &&
+    previousDeviceId !== featuresDeviceId
   ) {
     throw new OneKeyLocalError(
       'Firmware device identity changed after reconnect',
@@ -125,12 +175,14 @@ export async function resolveFirmwareReconnectDevice({
     // model/transport fallback for those, but reject conflicting real identities.
     const previousIdentifiers = new Set(getDeviceIdentifiers(previousDevice));
     const deviceIdentifiers = getDeviceIdentifiers(device);
-    const matchesSearchIdentity = deviceIdentifiers.some((identifier) =>
-      previousIdentifiers.has(identifier),
+    const matchesSearchIdentity = hasMatchingDeviceIdentifier(
+      previousDevice,
+      device,
+      previousIdentifiers,
     );
-    const matchesFeatureIdentity =
-      isMeaningfulIdentifier(previousDevice.deviceId) &&
-      previousDevice.deviceId === features.device_id;
+    const matchesFeatureIdentity = Boolean(
+      previousDeviceId && previousDeviceId === featuresDeviceId,
+    );
     if (
       previousIdentifiers.size &&
       deviceIdentifiers.length &&

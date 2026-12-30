@@ -10,7 +10,9 @@ import {
   COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
   EVM_NATIVE_TOKEN_ADDRESS,
+  VERIFIED_COW_TWAP_NETWORK_IDS,
   assertTwapCreateTxMatchesQuote,
+  assertTwapMinPartLimitInRange,
   assertTwapRemoveTx,
   buildSwapTwapOrderId,
   computeComposableCowOrderHash,
@@ -20,6 +22,7 @@ import {
   resolveVerifiedTwapSpender,
   resolveVerifiedTwapWrappedToken,
 } from './swapTwapContract';
+import { matchesTwapPartUid } from './swapTwapProof';
 
 const iface = new Interface([
   'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
@@ -398,6 +401,81 @@ describe('swapTwapContract', () => {
     ).toThrow('order identity mismatch');
   });
 
+  test('only invalidates verified parts of this exact Shed schedule', () => {
+    const plan = decodeTwapStaticInput(encodeStaticInput());
+    const hash = computeComposableCowOrderHash({
+      twapSalt: SALT,
+      twapStaticInput: encodeStaticInput(),
+    });
+    const identity = { funder: USER, owner: SHED, salt: SALT, authEpoch: '0' };
+    // Fixed CoW order vectors (independently packed with viem). The third
+    // digest has the right terms but a validity window outside this schedule.
+    const first =
+      '0xa7359660b8aeee60e94a8e44c54f69ae02c7217eb3fa7bd6e56e0b6d38d3caad49c42cd9f2d5c46844d499ab8eccaaa594312a0a6b190c0f';
+    const second =
+      '0x3210f0405f52bebe69681f3192a2a2424b64bb630c54c5ec08b9bfb734f1fde549c42cd9f2d5c46844d499ab8eccaaa594312a0a6b191a1f';
+    const outside =
+      '0xcd5d223b1a5d7e02556b93ef1ac7ab340dc131043589581704f49fef9f71fcef49c42cd9f2d5c46844d499ab8eccaaa594312a0a6b19606f';
+    const settlement = new Interface([
+      'function invalidateOrder(bytes orderUid)',
+    ]);
+    const call = (target: string, callData: string) => ({
+      target,
+      value: 0,
+      callData,
+      allowFailure: false,
+      isDelegateCall: false,
+    });
+    const revoke = call(
+      COMPOSABLE_COW_POLLER_ADDRESS,
+      revokeIface.encodeFunctionData('revokeFromShed', [
+        COW_TWAP_HANDLER_ADDRESS,
+        USER,
+        SHED,
+        SALT,
+        0,
+      ]),
+    );
+    const remove = call(
+      COMPOSABLE_COW_ADDRESS,
+      iface.encodeFunctionData('remove', [hash]),
+    );
+    const invalidate = (uid: string) =>
+      call(
+        '0x9008D19f58AAbD9eD0D60971565AA8510560ab41',
+        settlement.encodeFunctionData('invalidateOrder', [uid]),
+      );
+    const verify = (calls: ReturnType<typeof call>[], networkId = 'evm--1') =>
+      assertTwapRemoveTx(
+        {
+          to: SHED,
+          value: '0',
+          data: shedIface.encodeFunctionData('trustedExecuteHooks', [calls]),
+        },
+        hash,
+        {
+          ...identity,
+          isPartUid: (uid) => matchesTwapPartUid(uid, plan, networkId, SHED),
+        },
+      );
+    const valid = [revoke, remove, invalidate(first)];
+    expect(() => verify(valid)).not.toThrow();
+    expect(() => verify([...valid, invalidate(second)])).not.toThrow();
+    expect(() => verify(valid, 'evm--8453')).toThrow();
+    for (const bad of [
+      [...valid, invalidate(first)],
+      [revoke, remove, invalidate(outside)],
+      [revoke, remove, invalidate(first.replace('0xa7', '0xb7'))],
+      [revoke, remove, invalidate(first.slice(0, -2))],
+      [revoke, remove, { ...invalidate(first), target: BUY }],
+      [revoke, remove, { ...invalidate(first), allowFailure: true }],
+      [revoke, remove, { ...invalidate(first), isDelegateCall: true }],
+      [revoke, remove, { ...invalidate(first), value: 1 }],
+      [revoke, invalidate(first), remove],
+    ])
+      expect(() => verify(bad)).toThrow();
+  });
+
   test('remove tx must call ComposableCoW.remove with the expected tuple order hash', () => {
     const expectedHash = computeComposableCowOrderHash({
       twapSalt: SALT,
@@ -583,6 +661,18 @@ describe('swapTwapContract', () => {
         decimals: 18,
       }),
     ).toThrow('unexpected wrapper contract');
+    // The quote may name the wrapper, but not its precision.
+    [...VERIFIED_COW_TWAP_NETWORK_IDS].forEach((networkId) => {
+      const { contractAddress } = resolveVerifiedTwapWrappedToken(networkId);
+      expect(
+        resolveVerifiedTwapWrappedToken(networkId, {
+          networkId,
+          contractAddress,
+          symbol: 'WETH',
+          decimals: 20,
+        }).decimals,
+      ).toBe(18);
+    });
 
     expect(() =>
       assertTwapCreateTxMatchesQuote({
@@ -603,4 +693,62 @@ describe('swapTwapContract', () => {
       }),
     ).toBe('evm--1:0xabcd:0x1234');
   });
+});
+
+describe('assertTwapMinPartLimitInRange', () => {
+  // 1392.917562 USDC quoted for 6 parts is 232.152927 per part.
+  const check =
+    (
+      minPartLimit: string,
+      priceProtectionPercent: number,
+      toAmount = '1392.917562',
+    ) =>
+    () =>
+      assertTwapMinPartLimitInRange({
+        cowTwap: { ...cowTwap, numberOfParts: 6, minPartLimit },
+        toAmount,
+        toDecimals: 6,
+        priceProtectionPercent,
+      });
+
+  it.each([
+    ['the minimum at 0.01%', '232129712', 0.01],
+    ['the minimum at 0.1%', '231920775', 0.1],
+    ['the minimum at 5%', '220545281', 5],
+    ['the minimum at 50%', '116076464', 50],
+    ['the minimum at 90%', '23215293', 90],
+    ['the minimum at 99.99%', '23216', 99.99],
+    ['a stricter minimum', '231920775', 5],
+    ['the full quoted amount', '232152927', 5],
+  ])('accepts %s', (_, minPartLimit, percent) => {
+    expect(check(minPartLimit, percent)).not.toThrow();
+  });
+
+  it.each([
+    ['no minimum', '0', 5],
+    ['one atom below the reviewed protection', '220545280', 5],
+    ['the minimum of a weaker protection', '116076464', 5],
+    ['more than the quoted amount', '232152928', 5],
+    ['not a number', 'NaN', 5],
+    ['an unknown protection', '220545281', Number.NaN],
+    ['one atom below the minimum at 99.99%', '23215', 99.99],
+    ['a protection above 99.99%', '23216', 99.991],
+    ['100% even with a positive minimum', '1', 100],
+    ['one atom below the minimum at 0.01%', '232129711', 0.01],
+    ['a protection below 0.01%', '232152927', 0.009],
+    ['zero protection', '232152927', 0],
+  ])('rejects %s', (_, minPartLimit, percent) => {
+    expect(check(minPartLimit, percent)).toThrow('minimum out of range');
+  });
+
+  it.each(['', '0', 'NaN'])(
+    'rejects any minimum when the quoted amount is %p',
+    (toAmount) => {
+      ['0', '1', '220545281'].forEach((minPartLimit) => {
+        expect(check(minPartLimit, 5, toAmount)).toThrow(
+          'minimum out of range',
+        );
+      });
+    },
+  );
 });

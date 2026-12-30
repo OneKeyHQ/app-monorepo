@@ -2,18 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import {
-  RefreshControl,
-  YStack,
-  useMedia,
-  useThemeName,
-} from '@onekeyhq/components';
+import { RefreshControl, YStack, useThemeName } from '@onekeyhq/components';
 import type { ITabContainerRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -33,7 +28,6 @@ import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { AccountSelectorProviderMirror } from '../../components/AccountSelector';
 import { LazyPageContainer } from '../../components/LazyPageContainer';
-import { TabPageHeader } from '../../components/TabPageHeader';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { useAppRoute } from '../../hooks/useAppRoute';
 import useListenTabFocusState from '../../hooks/useListenTabFocusState';
@@ -98,7 +92,6 @@ function BasicEarnHome({
   bannerAutoPlayEnabled = true,
   overrideDefaultTab,
   tabsRef,
-  useSwipePager,
 }: {
   showHeader?: boolean;
   /** Owns data fetching: only the committed tab requests. */
@@ -114,11 +107,9 @@ function BasicEarnHome({
   bannerAutoPlayEnabled?: boolean;
   overrideDefaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
-  useSwipePager?: boolean;
 }) {
   const route = useAppRoute<ITabEarnParamList, ETabEarnRoutes.EarnHome>();
   const actions = useEarnActions();
-  const media = useMedia();
 
   const { isFetchingBlockResult, refreshBlockResult, blockResult } =
     useBlockRegion();
@@ -373,6 +364,8 @@ function BasicEarnHome({
   ]);
 
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  // The phone list can remount the model when it takes over scrolling.
+  const previousDesktopDesign = usePrevious(isEarnDesktopDesign);
   const prefetchEarnAvailableAssets = useCallback(async () => {
     if (isEarnDesktopDesign) return;
     const types = [
@@ -713,20 +706,6 @@ function BasicEarnHome({
 
   useListenTabFocusState(earnFocusTabRoutes, handleListenTabFocusState);
 
-  // Compensating swipe for hosts with no outer pager. Gating happens at the
-  // call site, not here — see the prop below.
-  const handleHeaderHorizontalSwipe = useCallback(
-    (direction: 'left' | 'right') => {
-      if (direction === 'left') {
-        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-          tab: ETranslations.global_browser,
-          switchType: 'swipe',
-        });
-      }
-    },
-    [],
-  );
-
   const handleOpenBorrowHome = useCallback(() => {
     BorrowNavigation.pushToBorrowHome(navigation);
   }, [navigation]);
@@ -859,20 +838,8 @@ function BasicEarnHome({
   // Web, desktop and the extension get the desktop home at every width; it
   // lays itself out in one column below 768px. The native apps keep theirs.
   if (platformEnv.isNative) {
-    // OK-60606: withholding the handler is what matters, not making it a
-    // no-op. HeaderScrollGestureWrapper only builds its horizontal pan when a
-    // handler exists, and that pan is Race'd rather than Simultaneous with the
-    // native gesture (simultaneousWithNativeGesture defaults to false) and
-    // cancels child touches — so it claims the drag and blocks the pager
-    // underneath. With a handler present but inert, the header swallowed
-    // swipes in both directions; with it absent, horizontal drags fall through
-    // to OuterTabPagerView, which already reaches Market and Browser on its
-    // own. Hosts without an outer pager still get the compensating switch.
-    const headerHorizontalSwipe = useSwipePager
-      ? undefined
-      : handleHeaderHorizontalSwipe;
     const isContentShown = (isVisible ?? showContent) !== false;
-    const keepHiddenLayout = Boolean(platformEnv.isNativeIOS && useSwipePager);
+    const keepHiddenLayout = Boolean(platformEnv.isNativeIOS);
     return (
       <YStack flex={1}>
         {homeLayout === 'phone' ? (
@@ -893,7 +860,6 @@ function BasicEarnHome({
             onRetryCatalog={handleRetryEarnCatalog}
             onOpenPortfolio={handleOpenPortfolio}
             onOpenLoans={handleOpenBorrowHome}
-            onHeaderHorizontalSwipe={headerHorizontalSwipe}
             onRegisterRefresh={handleRegisterDesktopRefresh}
             onRegisterBorrowRefresh={handleRegisterBorrowRefresh}
             onBorrowNetworksChange={handleBorrowNetworksChange}
@@ -917,25 +883,8 @@ function BasicEarnHome({
             onOpenPortfolio={handleOpenPortfolio}
             onOpenTokens={handleOpenTokens}
             onOpenProtocols={handleOpenAllProtocols}
-            onHeaderHorizontalSwipe={headerHorizontalSwipe}
           />
         )}
-
-        {showHeader && showContent && (useSwipePager || media.md) ? (
-          <YStack
-            position="absolute"
-            top={-20}
-            left={0}
-            bg="$bgApp"
-            pt="$5"
-            width="100%"
-          >
-            <TabPageHeader
-              sceneName={EAccountSelectorSceneName.home}
-              tabRoute={ETabRoutes.Earn}
-            />
-          </YStack>
-        ) : null}
       </YStack>
     );
   }
@@ -959,6 +908,7 @@ function BasicEarnHome({
         }
       >
         <EarnDesktopHome
+          previousDesktopDesign={previousDesktopDesign}
           portfolioData={portfolioData}
           displayTotalFiatValue={displayTotalFiatValue}
           displayEarnings24h={displayEarnings24h}
@@ -990,7 +940,6 @@ export function EarnHomeWithProvider({
   bannerAutoPlayEnabled = true,
   defaultTab,
   tabsRef,
-  useSwipePager,
 }: {
   showHeader?: boolean;
   showContent?: boolean;
@@ -998,7 +947,6 @@ export function EarnHomeWithProvider({
   bannerAutoPlayEnabled?: boolean;
   defaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
-  useSwipePager?: boolean;
 }) {
   return (
     <AccountSelectorProviderMirror
@@ -1016,7 +964,6 @@ export function EarnHomeWithProvider({
           bannerAutoPlayEnabled={bannerAutoPlayEnabled}
           overrideDefaultTab={defaultTab}
           tabsRef={tabsRef}
-          useSwipePager={useSwipePager}
         />
       </EarnProviderMirror>
     </AccountSelectorProviderMirror>

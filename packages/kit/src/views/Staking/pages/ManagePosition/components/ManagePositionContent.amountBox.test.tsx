@@ -7,9 +7,14 @@ import { render } from '@testing-library/react';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
+import { EarnFormActionPlacementContext } from '../../../components/EarnFormFooter';
 import { EarnAmountBoxCarryContext } from '../../../components/StakingAmountInput';
 
-import { ManageSectionShell } from './ManagePositionContent';
+import { LOADING_HEADER_CONTROLS } from './HeaderRight';
+import {
+  ManagePositionContent,
+  ManageSectionShell,
+} from './ManagePositionContent';
 
 import type { IEarnAmountBoxCarry } from '../../../components/StakingAmountInput';
 
@@ -19,8 +24,14 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => {
-  function Box({ children }: { children?: ReactNode }) {
-    return <div>{children}</div>;
+  function Box({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) {
+    return <div data-testid={testID}>{children}</div>;
   }
   const Skeleton = Object.assign(() => <i data-testid="skeleton" />, {
     HeadingMd: () => null,
@@ -46,7 +57,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock(
   '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger',
-  () => ({ useAccountSelectorTrigger: jest.fn() }),
+  () => ({ useAccountSelectorTrigger: () => ({}) }),
 );
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -59,7 +70,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   default: jest.fn(),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
-  usePromiseResult: jest.fn(),
+  usePromiseResult: () => ({}),
 }));
 jest.mock('@onekeyhq/kit/src/views/Borrow/borrowUtils', () => ({
   BorrowNavigation: {},
@@ -94,9 +105,12 @@ jest.mock(
   () => ({ getBorrowDoneInfo: jest.fn() }),
 );
 jest.mock('@onekeyhq/kit/src/views/Earn/protocols', () => ({
-  getEarnProtocol: jest.fn(),
+  getEarnProtocol: () => ({ getStakePresentation: () => ({}) }),
 }));
 jest.mock('../../../components/EarnFormFooter', () => ({
+  EarnFormActionPlacementContext: jest
+    .requireActual<typeof import('react')>('react')
+    .createContext('footer'),
   EarnFormFooter: () => null,
   useIsEarnActionInline: () => false,
 }));
@@ -133,7 +147,7 @@ jest.mock('../hooks/useManagePage', () => {
   >('@onekeyhq/shared/types/staking');
   return {
     EManagePositionType: staking.EManagePositionType,
-    useManagePage: jest.fn(),
+    useManagePage: () => ({ isStaleData: true, isLoading: false }),
   };
 });
 jest.mock('../hooks/useManagePage.utils', () => ({
@@ -186,6 +200,21 @@ beforeEach(() => {
 // QA 054: each switch of protocol in the Earn window turned the amount box
 // into grey bars until the next form had loaded
 describe('the loading form’s amount box', () => {
+  it('keeps the token and replaces pending figures and the action only in columns', () => {
+    const form = shell({ box: { current: LAST_BOX }, keepsToken: true });
+    const view = render(
+      <EarnFormActionPlacementContext.Provider value={400}>
+        {form}
+      </EarnFormActionPlacementContext.Provider>,
+    );
+    expect(view.getByTestId('amount-box')).toBeTruthy();
+    expect(view.getByTestId('earn-loading-summary')).toBeTruthy();
+    expect(view.getByTestId('earn-loading-action')).toBeTruthy();
+    view.rerender(form);
+    expect(view.queryByTestId('earn-loading-summary')).toBeNull();
+    expect(view.queryByTestId('earn-loading-action')).toBeNull();
+  });
+
   it('is grey bars the first time, with no box to keep', () => {
     const view = render(shell(null));
     expect(view.queryByTestId('amount-box')).toBeNull();
@@ -242,4 +271,29 @@ describe('the loading form’s amount box', () => {
     view.rerender(shell(carry, { depositOnly: false, defaultTab: 'withdraw' }));
     expect(view.queryByTestId('amount-box')).toBeNull();
   });
+});
+
+const SWITCH_CARRY = { box: { current: LAST_BOX }, keepsToken: true };
+
+it('keeps the desktop clock in place before the new offer starts loading', () => {
+  const onHeaderRightChange = jest.fn();
+  const view = render(
+    <EarnAmountBoxCarryContext.Provider value={SWITCH_CARRY}>
+      <ManagePositionContent
+        networkId="evm--1"
+        symbol="ETH"
+        provider="Stakefish"
+        accountId="account-1"
+        isInModalContext
+        depositOnly
+        payWith={{ preferSymbol: 'USDT' }}
+        offerSwitch={<div />}
+        onHeaderRightChange={onHeaderRightChange}
+      />
+    </EarnAmountBoxCarryContext.Provider>,
+  );
+  expect(onHeaderRightChange).toHaveBeenLastCalledWith(LOADING_HEADER_CONTROLS);
+  expect(view.getByTestId('amount-box')).toBeTruthy();
+  view.unmount();
+  expect(onHeaderRightChange).toHaveBeenLastCalledWith(null);
 });

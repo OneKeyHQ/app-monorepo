@@ -223,6 +223,22 @@ describe("the picked card's layer (QA 12-10)", () => {
     mockThemeVariant = 'light';
   });
 
+  it('keeps an unavailable offer visibly selected on the active surface', () => {
+    render(
+      <EarnOfferOptionCard
+        testID="card"
+        offer={offer}
+        isSelected
+        accountWarning="No account on Solana"
+        onSelect={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId('card').getAttribute('data-bg')).toBe(
+      '$bgActive',
+    );
+    expect(screen.getByText('No account on Solana')).toBeTruthy();
+  });
+
   it('is white inside its line in the light theme, a step up in the dark', () => {
     const view = render(
       <EarnOfferOptionCard

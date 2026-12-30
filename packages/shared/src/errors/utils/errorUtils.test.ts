@@ -1,14 +1,19 @@
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
+import { HardwareErrorCode as ThirdPartyHwErrorCode } from '@onekeyfe/hwk-adapter-core';
 import { CanceledError } from 'axios';
 
+import { ETranslations } from '../../locale';
 import { PasswordPromptDialogCancel } from '../errors/appErrors';
 import {
   OneKeyHardwareError,
   UserCancel,
   UserCancelFromOutside,
 } from '../errors/hardwareErrors';
+import { OneKeyLocalError } from '../errors/localError';
+import { ThirdPartyUserRejected } from '../errors/thirdPartyHardwareErrors';
 
 import {
+  getErrorLabel,
   isExternalWalletRejection,
   isLocalSignCancellation,
   isRequestCanceledError,
@@ -42,6 +47,45 @@ describe('OneKey ID failure server log marker', () => {
 
     expect(error.data).toBe(42);
     expect(wasOneKeyIdFailureServerLogged(error)).toBe(false);
+  });
+});
+
+describe('getErrorLabel', () => {
+  it.each([
+    [
+      'an app error',
+      Object.assign(new Error('INPUT-TEXT is not an address'), {
+        className: 'OneKeyLocalError',
+        code: -99_999,
+        key: ETranslations.send_engine_incorrect_address,
+      }),
+      `OneKeyLocalError:-99999:${ETranslations.send_engine_incorrect_address}`,
+    ],
+    ['a plain error', new TypeError('INPUT-TEXT is not iterable'), 'TypeError'],
+    [
+      'an error rebuilt from its serialized RPC form',
+      toPlainErrorObject(
+        Object.assign(new Error('INPUT-TEXT'), { code: 'ERR_NETWORK' }),
+      ),
+      'Error:ERR_NETWORK',
+    ],
+    [
+      'fields that hold a text',
+      { name: 'INPUT-TEXT of a site', code: 'INPUT-TEXT, too', key: 'a:b' },
+      'object',
+    ],
+    ['a thrown text', 'INPUT-TEXT', 'string'],
+    ['nothing', undefined, 'undefined'],
+    ['null', null, 'object'],
+  ])('names %s without its message', (_, error, label) => {
+    expect(getErrorLabel(error)).toBe(label);
+  });
+
+  it('keeps an error rebuilt from its serialized RPC form recognizable', () => {
+    const error = new OneKeyLocalError('INPUT-TEXT');
+
+    expect(getErrorLabel(toPlainErrorObject(error))).toBe(getErrorLabel(error));
+    expect(getErrorLabel(error)).toBe('OneKeyLocalError:-99999:onekey_error');
   });
 });
 
@@ -84,6 +128,10 @@ describe('wallet sign rejection', () => {
       new PasswordPromptDialogCancel(),
       new UserCancelFromOutside(),
       new UserCancel(),
+      new ThirdPartyUserRejected(),
+      new OneKeyHardwareError({
+        payload: { code: ThirdPartyHwErrorCode.UserRejected },
+      }),
       new OneKeyHardwareError({
         payload: { code: HardwareErrorCode.ActionCancelled },
       }),
@@ -112,6 +160,9 @@ describe('wallet sign rejection', () => {
     // The cancel code alone, without a hardware error, says nothing
     expect(
       isWalletSignRejection({ code: HardwareErrorCode.ActionCancelled }),
+    ).toBe(false);
+    expect(
+      isLocalSignCancellation({ code: ThirdPartyHwErrorCode.UserRejected }),
     ).toBe(false);
     expect(isWalletSignRejection(undefined)).toBe(false);
     expect(isWalletSignRejection('cancelled')).toBe(false);

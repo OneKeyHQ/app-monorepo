@@ -23,6 +23,9 @@ export enum EParseTxComponentType {
 
 export enum EParseTxComponentRole {
   SwapReceiver = 'swapReceiver',
+  // The account that signs. The app says so for the row it adds itself: its address need not be the transaction's
+  // signer (a Lightning account signs with no address of its own).
+  Account = 'account',
 }
 
 export enum EParseTxType {

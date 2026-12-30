@@ -18,6 +18,7 @@ import type {
   TickMarkFormatter,
 } from 'lightweight-charts';
 
+const MONO_FONT_WEB_FAMILY = '"GeistMono-Regular", monospace';
 // cspell:disable-next-line
 const CHART_FONT_FAMILY = `${BRAND_FONT_WEB_FAMILY}, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
 
@@ -249,6 +250,7 @@ export function createChartOptions(
   // line below.
   crosshairVertLine?: { color?: string; style?: number },
   timeScaleRightOffsetPixels?: number,
+  monospaceAxis = false,
 ): DeepPartial<ChartOptions> {
   const priceScaleOptions = {
     visible: showPriceScale,
@@ -278,7 +280,7 @@ export function createChartOptions(
       background: { color: theme.bgColor },
       textColor: theme.textSubduedColor,
       fontSize: fontSize ?? 12,
-      fontFamily: CHART_FONT_FAMILY,
+      fontFamily: monospaceAxis ? MONO_FONT_WEB_FAMILY : CHART_FONT_FAMILY,
       attributionLogo: false,
     },
     crosshair: {

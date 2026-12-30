@@ -25,6 +25,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ERootRoutes,
+  ETabRoutes,
   type IInviteRewardRouteParams,
 } from '@onekeyhq/shared/src/routes';
 import {
@@ -37,6 +38,9 @@ import {
   ENotificationViewDialogActionType,
   type IPendingNotificationClick,
 } from '@onekeyhq/shared/types/notification';
+
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { showIntercom } from '../../../views/Intercom/client';
 
 import { useInitialNotification } from './hooks.native';
 
@@ -68,6 +72,7 @@ const mockIsMaskingDataSync = jest.fn<boolean, []>();
 const mockShowDialog = jest.fn<void, Parameters<typeof Dialog.show>>();
 const mockShowFallbackUpdateDialog = jest.fn<void, [string | null]>();
 const mockOpenDapp = jest.fn();
+const mockNavigateToPerpsAsync = jest.fn<Promise<boolean>, unknown[]>();
 const mockToInviteRewardPage = jest.fn<
   Promise<boolean | void>,
   [IInviteRewardRouteParams?, boolean?]
@@ -87,6 +92,12 @@ const mockColdStartByNotification = {
   initialNotificationTask: undefined as Promise<boolean> | undefined,
 };
 
+const mockIsForceUpdateUiActive = jest.fn(() => false);
+
+jest.mock('../../../views/AppUpdate/hooks/forceUpdateSurfaces', () => ({
+  isForceUpdateUiActive: () => mockIsForceUpdateUiActive(),
+}));
+
 jest.mock('../ColdStartByNotification', () => ({
   get ColdStartByNotification() {
     return mockColdStartByNotification;
@@ -104,7 +115,6 @@ jest.mock('@onekeyhq/components', () => ({
   Dialog: {
     show: (props: Parameters<typeof Dialog.show>[0]) => mockShowDialog(props),
   },
-  useIsSplitView: () => false,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   appIsLocked: { get: jest.fn() },
@@ -134,7 +144,9 @@ jest.mock('../../../states/jotai/contexts/accountSelector/atoms', () => ({
   useActiveAccount: () => ({}),
 }));
 jest.mock('../../../views/Market/hooks/usePerpsNavigation', () => ({
-  usePerpsNavigation: () => ({}),
+  usePerpsNavigation: () => ({
+    navigateToPerpsAsync: mockNavigateToPerpsAsync,
+  }),
 }));
 jest.mock('../../../views/WebView/utils/webViewNavigation', () => ({
   openWebView: jest.fn(),
@@ -222,6 +234,7 @@ const advance = (ms: number) =>
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockIsForceUpdateUiActive.mockReturnValue(false);
   jest.useFakeTimers();
   jest.replaceProperty(platformEnv, 'isNativeIOS', true);
   mockColdStartByNotification.initialNotificationTask = undefined;
@@ -932,6 +945,91 @@ it('discards an invalid URL payload without retrying and releases an exhausted r
   } finally {
     unregister();
   }
+});
+
+it('blocks a queued click if force update appears during unlock', async () => {
+  useRealNotificationRouter();
+  const unlock = Promise.withResolvers<void>();
+  mockWhenAppUnlocked.mockReturnValue(unlock.promise);
+  const click = supportClick('support', '42');
+  queueClicks(click);
+  render(createElement(NotificationHandlerContainer));
+  await advance(350);
+  expect(mockGetPending).toHaveBeenCalled();
+  expect(mockConfirm).not.toHaveBeenCalled();
+  mockIsForceUpdateUiActive.mockReturnValue(true);
+  await act(async () => unlock.resolve());
+  expect(mockOpenSupportConversation).not.toHaveBeenCalled();
+  expect(mockConfirm).toHaveBeenCalledWith({
+    deliveryId: click.deliveryId,
+    handled: false,
+  });
+});
+
+it('does not confirm a cancelled Perps navigation as handled', async () => {
+  useRealNotificationRouter();
+  const click = clickWithMode(
+    'perps',
+    ENotificationPushMessageMode.page,
+    JSON.stringify({
+      screen: ERootRoutes.Main,
+      params: { screen: ETabRoutes.Perp },
+    }),
+  );
+  queueClicks(click);
+  mockNavigateToPerpsAsync.mockResolvedValueOnce(false);
+  render(createElement(NotificationHandlerContainer));
+  await advance(350);
+  expect(mockNavigateToPerpsAsync).toHaveBeenCalledTimes(1);
+  expect(mockConfirm).toHaveBeenCalledWith({
+    deliveryId: click.deliveryId,
+    handled: false,
+  });
+});
+
+it('consumes a blocked support tap without replaying it on remount', async () => {
+  mockIsForceUpdateUiActive.mockReturnValue(true);
+  const first = render(createElement(NotificationHandlerContainer));
+  await advance(0);
+  const take = jest.spyOn(
+    backgroundApiProxy.serviceNotification,
+    'takePendingSupportConversation',
+  );
+  take.mockClear().mockResolvedValueOnce({ conversationId: 'test' });
+  await act(async () => {
+    appEventBus.emit(EAppEventBusNames.ExecuteNotificationCommand, {
+      action: ENotificationCommand.openSupportConversation,
+    });
+  });
+  expect(take).toHaveBeenCalledTimes(1);
+  expect(showIntercom).not.toHaveBeenCalled();
+  first.unmount();
+  mockIsForceUpdateUiActive.mockReturnValue(false);
+  render(createElement(NotificationHandlerContainer));
+  await advance(0);
+  expect(showIntercom).not.toHaveBeenCalled();
+});
+
+it('blocks legacy notification events only while the force update is active', async () => {
+  render(createElement(NotificationHandlerContainer));
+  const deliver = async () =>
+    act(async () => {
+      appEventBus.emit(
+        EAppEventBusNames.ShowNotificationInDappPage,
+        'https://onekey.so',
+      );
+      appEventBus.emit(EAppEventBusNames.ExecuteNotificationCommand, {
+        action: ENotificationCommand.openRewardDistributionHistoryModal,
+      });
+    });
+  mockIsForceUpdateUiActive.mockReturnValue(true);
+  await deliver();
+  expect(mockOpenDapp).not.toHaveBeenCalled();
+  expect(mockToInviteRewardPage).not.toHaveBeenCalled();
+  mockIsForceUpdateUiActive.mockReturnValue(false);
+  await deliver();
+  expect(mockOpenDapp).toHaveBeenCalledTimes(1);
+  expect(mockToInviteRewardPage).toHaveBeenCalledTimes(1);
 });
 
 it('discards cancelled reward navigation and continues to the next click without retrying or prompting for an update', async () => {

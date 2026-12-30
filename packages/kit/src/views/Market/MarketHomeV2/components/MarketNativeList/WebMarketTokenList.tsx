@@ -48,8 +48,10 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { MarketTestIDs } from '../../../testIDs';
 import { DesktopStickyHeaderContext } from '../../layouts/DesktopStickyHeaderContext';
+import { buildMarketStockAlwaysOpenBadge } from '../MarketStockList/alwaysOpenBadge';
 import {
   downsampleStockSparkline,
+  isMarketStockAlwaysOpen,
   parseMarketStockNumber,
 } from '../MarketStockList/utils';
 import { getTokenAgeLabel } from '../MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
@@ -513,6 +515,16 @@ export function WebMarketTokenList({
                     horizontalPadding: 6,
                   },
                 });
+            } else if (
+              kind === 'stock' &&
+              isMarketStockAlwaysOpen({ variants: item.stockVariants })
+            ) {
+              badges.push(
+                buildMarketStockAlwaysOpenBadge({
+                  key: 'always-open',
+                  tintColor: theme.iconSuccess.val,
+                }),
+              );
             } else if (kind === 'token') {
               if (item.stock?.sourceLogoUri)
                 badges.push({
@@ -891,6 +903,14 @@ export function WebMarketTokenList({
               },
               // The company name leads; the ticker sits under it.
               title: { text: stockRowLines.title },
+              badges: isMarketStockAlwaysOpen(stock)
+                ? [
+                    buildMarketStockAlwaysOpenBadge({
+                      key: 'always-open',
+                      tintColor: theme.iconSuccess.val,
+                    }),
+                  ]
+                : undefined,
               lineGap: 0,
               secondary: stockRowLines.subtitle
                 ? [

@@ -14,14 +14,18 @@ import {
   EARN_PAY_WITH_PICKER_SIZE,
   getEarnLoanModalSize,
   getEarnManagePositionModalSize,
+  getEarnPayWithPickerModalSize,
   getEarnPayWithRiskModalSize,
 } from '../../Earn/pages/EarnRouter/earnRouterModalSize';
+import { EarnWindowSkeleton } from '../../Earn/pages/EarnRouter/EarnWindowSkeleton';
 
 const ManagePosition = LazyLoad(
   () =>
     import(
       /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/ManagePosition'
     ),
+  undefined,
+  <EarnWindowSkeleton />,
 );
 // Loaded as a home row is pointed at (or the holdings show on a narrow
 // screen), so the deposit modal's first open doesn't suspend
@@ -47,6 +51,8 @@ const BorrowManagePosition = LazyLoad(
 
 const EarnLoanRouter = LazyLoad(
   () => import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter'),
+  undefined,
+  <EarnWindowSkeleton />,
 );
 
 // The Earn panel's pages in the phone design (P412, P490)
@@ -221,14 +227,12 @@ const stakingModalRoutes: IModalFlowNavigatorConfig<
     // page does, the form under it still (no grow, no peek) and dimmed, as
     // under any window over it
     stackBackdrop: 'separate',
-    // Declared on the route, as Swap's picker does: the navigator grows a
-    // modal out of the one under it only when it knows the size as it
-    // opens. The size goes here, as the navigator sets it over the options.
-    // Narrow windows keep it full screen
-    modalContentMaxWidth: EARN_PAY_WITH_PICKER_SIZE.width,
-    options: () => ({
-      modalContentMaxHeight: EARN_PAY_WITH_PICKER_SIZE.height,
-    }),
+    options: ({ route }) =>
+      getEarnPayWithPickerModalSize(
+        route.params as
+          | IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenSelect]
+          | undefined,
+      ),
   },
   {
     name: EModalStakingRoutes.EarnRouterAssetSelect,

@@ -40,8 +40,7 @@ export function MarketStockTradeTarget({
         portfolioData={portfolioData}
         resolvedVariantKeys={resolvedVariantKeys}
       />
-      {showPrice &&
-        (gtLg ? priceLabel : <StockTokenInfoPopover label={priceLabel} />)}
+      <StockTokenInfoPopover label={showPrice ? priceLabel : undefined} />
     </XStack>
   );
 }
