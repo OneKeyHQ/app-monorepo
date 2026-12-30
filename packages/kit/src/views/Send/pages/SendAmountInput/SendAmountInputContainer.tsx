@@ -81,6 +81,7 @@ import {
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
+import { Token } from '@onekeyhq/kit/src/components/Token';
 import { LightningUnitSwitch } from '@onekeyhq/kit/src/components/UnitSwitch';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -300,6 +301,8 @@ const AMOUNT_INFO_CARD_PADDING_Y_TOKEN = '$2.5';
 // Fallback for the regular balance card height before it has been measured:
 // the token icon is its tallest child.
 const BALANCE_CARD_ICON_SIZE_TOKEN = '$10';
+// The `Token` size drawn at BALANCE_CARD_ICON_SIZE_TOKEN.
+const BALANCE_CARD_TOKEN_SIZE = 'lg';
 const PRIVATE_SEND_FOOTER_ACTIONS_GAP_TOKEN = '$2.5';
 // Lines on the large-screen amount card: on its $bgStrong surface the usual
 // $borderSubdued is about twice as strong as the card's own edge (both
@@ -5509,42 +5512,29 @@ function SendAmountInputContainer({
             network was picked before this page */}
         {isInAppKeypad || isBalanceRowLoading ? null : (
           <Stack mr="$3">
-            {tokenInfo?.logoURI ? (
-              <Stack>
-                <Image
-                  size={BALANCE_CARD_ICON_SIZE_TOKEN}
-                  borderRadius="$full"
-                  source={{ uri: tokenInfo.logoURI }}
-                />
-                {network?.logoURI ? (
-                  <Stack
-                    position="absolute"
-                    right="$-0.5"
-                    bottom="$-0.5"
-                    p="$px"
-                    borderRadius="$full"
-                    bg="$bgStrong"
-                  >
-                    <Image
-                      size="$4"
-                      borderRadius="$full"
-                      source={{ uri: network.logoURI }}
-                    />
-                  </Stack>
-                ) : null}
-              </Stack>
-            ) : (
+            {/* The wallet home's token icon: a missing or broken logo shows
+                the symbol's first letter, not the generic coin */}
+            <Token
+              size={BALANCE_CARD_TOKEN_SIZE}
+              tokenImageUri={tokenInfo?.logoURI}
+              symbol={tokenInfo?.symbol}
+            />
+            {network?.logoURI ? (
               <Stack
-                w={BALANCE_CARD_ICON_SIZE_TOKEN}
-                h={BALANCE_CARD_ICON_SIZE_TOKEN}
+                position="absolute"
+                right="$-0.5"
+                bottom="$-0.5"
+                p="$px"
                 borderRadius="$full"
-                bg="$gray5"
-                alignItems="center"
-                justifyContent="center"
+                bg="$bgStrong"
               >
-                <Icon name="CryptoCoinOutline" size="$6" color="$iconSubdued" />
+                <Image
+                  size="$4"
+                  borderRadius="$full"
+                  source={{ uri: network.logoURI }}
+                />
               </Stack>
-            )}
+            ) : null}
           </Stack>
         )}
 
@@ -5667,6 +5657,7 @@ function SendAmountInputContainer({
     network?.logoURI,
     sendMode,
     tokenInfo?.logoURI,
+    tokenInfo?.symbol,
     tokenSymbol,
   ]);
 

@@ -371,4 +371,35 @@ describe('xmr hardware send: broadcast', () => {
     ).rejects.toThrow('device output mismatch');
     expect(runtime.broadcastTransaction).not.toHaveBeenCalled();
   });
+
+  it('delegates xmrGetTxKeysFromDevice with the stored view private key', async () => {
+    const { vault, keyring } = createHardwareVault();
+    const deviceMaterial = {
+      salt: '11'.repeat(32),
+      randMult: '12'.repeat(32),
+      txEncKeys: 'ab'.repeat(76),
+      txPrefixHash: '56'.repeat(32),
+    };
+    const expected = { txKey: '99'.repeat(32), additionalTxKeys: [] };
+    const xmrGetTxKeysFromDevice = jest.fn(async () => expected);
+    Object.assign(keyring, { xmrGetTxKeysFromDevice });
+    jest.spyOn(vault, 'getXmrViewingKeys').mockResolvedValue({
+      primaryAddress: PRIMARY,
+      vkFp: VK_FP,
+      spendPublicKeyHex: 'aa'.repeat(32),
+      viewPrivateKeyHex: 'bb'.repeat(32),
+    });
+
+    await expect(
+      vault.xmrGetTxKeysFromDevice({
+        deviceParams: deviceParams as never,
+        deviceMaterial,
+      }),
+    ).resolves.toEqual(expected);
+    expect(xmrGetTxKeysFromDevice).toHaveBeenCalledWith({
+      deviceParams,
+      deviceMaterial,
+      viewPrivateKeyHex: 'bb'.repeat(32),
+    });
+  });
 });

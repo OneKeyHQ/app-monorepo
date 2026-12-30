@@ -405,23 +405,35 @@ export default function useNFC() {
                 },
               });
               break;
-            case CardErrors.UpperErrorAutoReset:
+            case CardErrors.CardLock:
+            case CardErrors.UpperErrorAutoReset: {
+              // Both are terminal. A locked card has no attempts left, but
+              // only the legacy auto-reset response confirms data loss.
+              const locked = error.code === CardErrors.CardLock;
               errorDialog = Dialog.confirm({
                 onClose,
                 onConfirm: cancel,
                 icon: 'ErrorOutline',
                 tone: 'destructive',
                 title: intl.formatMessage({
-                  id: ETranslations.hardware_onekey_lite_reset,
+                  id: locked
+                    ? ETranslations.hardware_onekey_lite_pin_error
+                    : ETranslations.hardware_onekey_lite_reset,
                 }),
-                description: intl.formatMessage({
-                  id: ETranslations.hardware_pin_incorrect_data_erased,
-                }),
+                description: locked
+                  ? intl.formatMessage(
+                      { id: ETranslations.pin_attempts_remaining },
+                      { attemptsRemaining: 0 },
+                    )
+                  : intl.formatMessage({
+                      id: ETranslations.hardware_pin_incorrect_data_erased,
+                    }),
                 onConfirmText: intl.formatMessage({
                   id: ETranslations.global_i_got_it,
                 }),
               });
               break;
+            }
             default:
               errorDialog = Dialog.show({
                 onClose,
