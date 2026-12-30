@@ -118,7 +118,11 @@ function lint(files) {
   if (tsxFiles.length) {
     runPackageBinaryInBatches(
       'oxlint',
-      ['--config', '.oxlintrc.android-fabric.json'],
+      [
+        '--config',
+        '.oxlintrc.android-fabric.json',
+        '--no-error-on-unmatched-pattern',
+      ],
       tsxFiles,
     );
   }
