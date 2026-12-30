@@ -1,7 +1,4 @@
-/**
- * @jest-environment jsdom
- */
-
+/** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
 
 import {
@@ -13,38 +10,27 @@ import type { ICheckAllFirmwareReleaseResult } from '@onekeyhq/shared/types/devi
 
 const mockNavigate = jest.fn();
 const mockPush = jest.fn();
-const mockSetStepInfo = jest.fn();
-const mockSetWorkflowIsRunning = jest.fn();
-const mockShouldUseV2FirmwareUpdateFlow = jest.fn<
-  Promise<boolean>,
-  [unknown]
->();
-const mockStartUpdateWorkflowV2 = jest.fn<
+const mockShouldUseV2 = jest.fn<Promise<boolean>, [unknown]>();
+const mockStartV2 = jest.fn<
   Promise<{ backgroundTaskStarted: boolean }>,
   [unknown]
 >();
-const mockStartUpdateWorkflow = jest.fn<Promise<void>, [unknown]>();
+const mockStartV1 = jest.fn<Promise<void>, [unknown]>();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  EFirmwareUpdateSteps: {
-    updateStart: 'updateStart',
-    error: 'error',
-  },
+  EFirmwareUpdateSteps: { updateStart: 'updateStart', error: 'error' },
   settingsPersistAtom: {
     get: jest.fn(async () => ({ hardwareTransportType: 'webusb' })),
   },
-  useFirmwareUpdateStepInfoAtom: () => [undefined, mockSetStepInfo],
-  useFirmwareUpdateWorkflowRunningAtom: () => [false, mockSetWorkflowIsRunning],
+  useFirmwareUpdateStepInfoAtom: () => [undefined, jest.fn()],
+  useFirmwareUpdateWorkflowRunningAtom: () => [false, jest.fn()],
 }));
-
 jest.mock('@onekeyhq/shared/src/utils/deviceUtils', () => ({
   __esModule: true,
   default: {
-    shouldUseV2FirmwareUpdateFlow: (args: unknown) =>
-      mockShouldUseV2FirmwareUpdateFlow(args),
+    shouldUseV2FirmwareUpdateFlow: (a: unknown) => mockShouldUseV2(a),
   },
 }));
-
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     update: {
@@ -55,24 +41,19 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     },
   },
 }));
-
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceFirmwareUpdate: {
-      startUpdateWorkflowV2: (args: unknown) => mockStartUpdateWorkflowV2(args),
-      startUpdateWorkflow: (args: unknown) => mockStartUpdateWorkflow(args),
+      startUpdateWorkflowV2: (a: unknown) => mockStartV2(a),
+      startUpdateWorkflow: (a: unknown) => mockStartV1(a),
       getUpdateWorkflowTrackingInfo: jest.fn(async () => undefined),
     },
   },
 }));
-
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({
-    navigate: mockNavigate,
-    push: mockPush,
-  }),
+  default: () => ({ navigate: mockNavigate, push: mockPush }),
 }));
 
 // eslint-disable-next-line import/first
@@ -86,69 +67,44 @@ const mockResult = {
 describe('useStartFirmwareUpdateWorkflow (OK-70376)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockStartUpdateWorkflowV2.mockResolvedValue({
-      backgroundTaskStarted: true,
-    });
-    mockStartUpdateWorkflow.mockResolvedValue(undefined);
+    mockStartV2.mockResolvedValue({ backgroundTaskStarted: true });
+    mockStartV1.mockResolvedValue(undefined);
   });
 
-  it('navigates via explicit modal route for V2 install from overlay portal', async () => {
-    mockShouldUseV2FirmwareUpdateFlow.mockResolvedValue(true);
-    const { result } = renderHook(() => useStartFirmwareUpdateWorkflow());
-
-    await act(async () => {
-      await result.current.start({
-        result: mockResult,
-        navigateToInstallPage: true,
+  it.each([
+    [true, EModalFirmwareUpdateRoutes.InstallV2, mockStartV2],
+    [false, EModalFirmwareUpdateRoutes.Install, mockStartV1],
+  ])(
+    'navigates explicitly to modal screen when isV2=%s',
+    async (isV2, screen, starter) => {
+      mockShouldUseV2.mockResolvedValue(isV2);
+      const { result } = renderHook(() => useStartFirmwareUpdateWorkflow());
+      await act(() =>
+        result.current.start({
+          result: mockResult,
+          navigateToInstallPage: true,
+        }),
+      );
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Modal, {
+        screen: EModalRoutes.FirmwareUpdateModal,
+        params: { screen, params: { result: mockResult } },
       });
-    });
+      expect(starter).toHaveBeenCalledTimes(1);
+    },
+  );
 
-    expect(mockPush).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Modal, {
-      screen: EModalRoutes.FirmwareUpdateModal,
-      params: {
-        screen: EModalFirmwareUpdateRoutes.InstallV2,
-        params: { result: mockResult },
-      },
-    });
-    expect(mockStartUpdateWorkflowV2).toHaveBeenCalledTimes(1);
-  });
-
-  it('navigates via explicit modal route for V1 install from overlay portal', async () => {
-    mockShouldUseV2FirmwareUpdateFlow.mockResolvedValue(false);
+  it('skips navigation when navigateToInstallPage is false', async () => {
+    mockShouldUseV2.mockResolvedValue(true);
     const { result } = renderHook(() => useStartFirmwareUpdateWorkflow());
-
-    await act(async () => {
-      await result.current.start({
-        result: mockResult,
-        navigateToInstallPage: true,
-      });
-    });
-
-    expect(mockPush).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Modal, {
-      screen: EModalRoutes.FirmwareUpdateModal,
-      params: {
-        screen: EModalFirmwareUpdateRoutes.Install,
-        params: { result: mockResult },
-      },
-    });
-    expect(mockStartUpdateWorkflow).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not navigate when navigateToInstallPage is false', async () => {
-    mockShouldUseV2FirmwareUpdateFlow.mockResolvedValue(true);
-    const { result } = renderHook(() => useStartFirmwareUpdateWorkflow());
-
-    await act(async () => {
-      await result.current.start({
+    await act(() =>
+      result.current.start({
         result: mockResult,
         navigateToInstallPage: false,
-      });
-    });
-
+      }),
+    );
     expect(mockPush).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(mockStartUpdateWorkflowV2).toHaveBeenCalledTimes(1);
+    expect(mockStartV2).toHaveBeenCalledTimes(1);
   });
 });

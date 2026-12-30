@@ -1,51 +1,37 @@
 /** @jest-environment jsdom */
-
 import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { XmrTxKeyInfoItem, useXmrSentTxKeys } from './TxDetailsInfoItem';
 
-const mockGetXmrSentTxKeyStatus = jest.fn<Promise<unknown>, unknown[]>();
-const mockRevealXmrHardwareTxKeys = jest.fn<Promise<unknown>, unknown[]>();
-const mockCopyText = jest.fn();
+const mockStatus = jest.fn<Promise<unknown>, unknown[]>();
+const mockReveal = jest.fn<Promise<unknown>, unknown[]>();
+const mockCopy = jest.fn();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     servicePrivacyChain: {
-      getXmrSentTxKeyStatus: (...args: unknown[]) =>
-        mockGetXmrSentTxKeyStatus(...args),
-      revealXmrHardwareTxKeys: (...args: unknown[]) =>
-        mockRevealXmrHardwareTxKeys(...args),
+      getXmrSentTxKeyStatus: (...args: unknown[]) => mockStatus(...args),
+      revealXmrHardwareTxKeys: (...args: unknown[]) => mockReveal(...args),
     },
   },
 }));
-
 jest.mock('react-intl', () => ({
-  useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) => id,
-  }),
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
-
 jest.mock('@onekeyhq/components', () => ({
   Button: ({
     children,
     onPress,
     testID,
-    loading,
   }: {
     children?: ReactNode;
     onPress?: () => void;
     testID?: string;
-    loading?: boolean;
   }) => (
-    <button
-      type="button"
-      data-testid={testID}
-      data-loading={loading ? 'true' : 'false'}
-      onClick={onPress}
-    >
+    <button type="button" data-testid={testID} onClick={onPress}>
       {children}
     </button>
   ),
@@ -67,137 +53,102 @@ jest.mock('@onekeyhq/components', () => ({
     <div data-testid={testID}>{children}</div>
   ),
   XStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  useClipboard: () => ({ copyText: mockCopyText }),
+  useClipboard: () => ({ copyText: mockCopy }),
 }));
 
-function Harness({
-  enabled = true,
-  networkId = 'xmr--0',
-  accountId = "hd-1--m/44'/128'/0'",
-  txid = 'aa'.repeat(32),
-  fallbackTxid,
-}: {
+function Harness(props: {
   enabled?: boolean;
-  networkId?: string;
   accountId?: string;
   txid?: string;
   fallbackTxid?: string;
 }) {
   const xmrTxKeys = useXmrSentTxKeys({
-    enabled,
-    networkId,
-    accountId,
-    txid,
-    fallbackTxid,
+    enabled: props.enabled ?? true,
+    networkId: 'xmr--0',
+    accountId: props.accountId ?? "hd-1--m/44'/128'/0'",
+    txid: props.txid ?? 'aa'.repeat(32),
+    fallbackTxid: props.fallbackTxid,
   });
   return <XmrTxKeyInfoItem xmrTxKeys={xmrTxKeys} testID="xmr-tx-key-row" />;
 }
 
 describe('XmrTxKeyInfoItem & useXmrSentTxKeys', () => {
   beforeEach(() => {
-    mockGetXmrSentTxKeyStatus.mockReset();
-    mockRevealXmrHardwareTxKeys.mockReset();
-    mockCopyText.mockReset();
+    mockStatus.mockReset();
+    mockReveal.mockReset();
+    mockCopy.mockReset();
   });
 
-  it('renders nothing when disabled or when no sent tx key exists', async () => {
-    mockGetXmrSentTxKeyStatus.mockResolvedValue({ status: 'none' });
+  it('hides when disabled or absent, and shows/copies concatenated software tx key', async () => {
+    mockStatus.mockResolvedValueOnce({ status: 'none' });
     const { rerender } = render(<Harness enabled={false} />);
     expect(screen.queryByTestId('xmr-tx-key-row')).toBeNull();
-    expect(mockGetXmrSentTxKeyStatus).not.toHaveBeenCalled();
+    expect(mockStatus).not.toHaveBeenCalled();
 
     rerender(<Harness enabled />);
-    await waitFor(() => {
-      expect(mockGetXmrSentTxKeyStatus).toHaveBeenCalledTimes(1);
-    });
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('xmr-tx-key-row')).toBeNull();
-  });
 
-  it('shows software tx key (concatenating additionalTxKeys per Monero format) and copies the full key on click', async () => {
-    const txKey = '22'.repeat(32);
-    const additionalTxKey = '33'.repeat(32);
-    const expectedExport = `${txKey}${additionalTxKey}`;
-    mockGetXmrSentTxKeyStatus.mockResolvedValue({
+    const fullKey = `${'22'.repeat(32)}${'33'.repeat(32)}`;
+    mockStatus.mockResolvedValueOnce({
       status: 'available',
-      txKey,
-      additionalTxKeys: [additionalTxKey],
+      txKey: '22'.repeat(32),
+      additionalTxKeys: ['33'.repeat(32)],
     });
-
-    render(<Harness />);
-
-    await waitFor(() => {
-      expect(screen.getByText(expectedExport)).toBeTruthy();
-    });
+    rerender(<Harness enabled txid={'bb'.repeat(32)} />);
+    await waitFor(() => expect(screen.getByText(fullKey)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'global.copy' }));
-    expect(mockCopyText).toHaveBeenCalledWith(expectedExport);
+    expect(mockCopy).toHaveBeenCalledWith(fullKey);
   });
 
-  it('discards an in-flight hardware reveal if unmounted before it settles', async () => {
-    let resolveReveal:
-      | ((value: { txKey: string; additionalTxKeys: string[] }) => void)
-      | undefined;
-    mockGetXmrSentTxKeyStatus.mockResolvedValue({ status: 'requiresDevice' });
-    mockRevealXmrHardwareTxKeys.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveReveal = resolve;
-        }),
-    );
-
-    const { unmount } = render(<Harness accountId="hw-1--m/44'/128'/0'" />);
-    const revealBtn = await screen.findByTestId('xmr-tx-key-row-reveal');
-    fireEvent.click(revealBtn);
-    unmount();
-
-    resolveReveal?.({ txKey: '88'.repeat(32), additionalTxKeys: [] });
-    await Promise.resolve();
-    expect(screen.queryByText('88'.repeat(32))).toBeNull();
-  });
-
-  it('shows View button for hardware tx, reveals on click, and clears when tx changes', async () => {
+  it('reveals hardware key via fallbackTxid, clears on tx change, and ignores post-unmount reveal', async () => {
     const txKey = '99'.repeat(32);
-    const primaryTxid = 'ab'.repeat(32);
     const fallbackTxid = 'cd'.repeat(32);
-    mockGetXmrSentTxKeyStatus
+    mockStatus
       .mockResolvedValueOnce({ status: 'none' })
       .mockResolvedValueOnce({ status: 'requiresDevice' })
       .mockResolvedValueOnce({ status: 'none' });
-    mockRevealXmrHardwareTxKeys.mockResolvedValue({
-      txKey,
-      additionalTxKeys: [],
-    });
+    mockReveal.mockResolvedValueOnce({ txKey, additionalTxKeys: [] });
 
     const { rerender } = render(
       <Harness
         accountId="hw-1--m/44'/128'/0'"
-        txid={primaryTxid}
+        txid={'ab'.repeat(32)}
         fallbackTxid={fallbackTxid}
       />,
     );
-
-    const revealBtn = await screen.findByTestId('xmr-tx-key-row-reveal');
-    expect(mockRevealXmrHardwareTxKeys).not.toHaveBeenCalled();
-
-    fireEvent.click(revealBtn);
-
+    fireEvent.click(await screen.findByTestId('xmr-tx-key-row-reveal'));
     await waitFor(() => {
-      expect(mockRevealXmrHardwareTxKeys).toHaveBeenCalledWith({
+      expect(mockReveal).toHaveBeenCalledWith({
         networkId: 'xmr--0',
         accountId: "hw-1--m/44'/128'/0'",
         txid: fallbackTxid,
       });
       expect(screen.getByText(txKey)).toBeTruthy();
     });
-
     fireEvent.click(screen.getByRole('button', { name: 'global.copy' }));
-    expect(mockCopyText).toHaveBeenCalledWith(txKey);
+    expect(mockCopy).toHaveBeenCalledWith(txKey);
 
-    // Navigating to a different tx clears the ephemeral revealed key.
     rerender(
       <Harness accountId="hw-1--m/44'/128'/0'" txid={'ef'.repeat(32)} />,
     );
-    await waitFor(() => {
-      expect(screen.queryByText(txKey)).toBeNull();
-    });
+    await waitFor(() => expect(screen.queryByText(txKey)).toBeNull());
+
+    let settle:
+      | ((v: { txKey: string; additionalTxKeys: string[] }) => void)
+      | undefined;
+    mockStatus.mockResolvedValueOnce({ status: 'requiresDevice' });
+    mockReveal.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const { unmount } = render(<Harness accountId="hw-1--m/44'/128'/0'" />);
+    fireEvent.click(await screen.findByTestId('xmr-tx-key-row-reveal'));
+    unmount();
+    settle?.({ txKey: '88'.repeat(32), additionalTxKeys: [] });
+    await Promise.resolve();
+    expect(screen.queryByText('88'.repeat(32))).toBeNull();
   });
 });

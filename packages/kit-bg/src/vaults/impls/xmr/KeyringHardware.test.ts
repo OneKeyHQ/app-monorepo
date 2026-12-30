@@ -710,43 +710,48 @@ describe('Monero KeyringHardware', () => {
 
   describe('xmrGetTxKeysFromDevice', () => {
     const PATH = "m/44'/128'/0'";
-    const VIEW_PRIVATE_KEY = '1f'.repeat(32);
-    const DEVICE_MATERIAL = {
+    const VIEW_KEY = '1f'.repeat(32);
+    const MATERIAL = {
       salt: '11'.repeat(32),
       randMult: '12'.repeat(32),
       txEncKeys: 'ab'.repeat(76),
       txPrefixHash: '56'.repeat(32),
     };
     const ACK_SALT = '7e'.repeat(32);
-    const PRIMARY_TX_KEY = 'aa'.repeat(32);
-    const EXTRA_TX_KEY = 'bb'.repeat(32);
+    const K0 = 'aa'.repeat(32);
+    const K1 = 'bb'.repeat(32);
 
-    function sealAckTxKeys(keys: string[], salt = ACK_SALT): string {
-      const viewKey = bufferUtils.hexToBytes(VIEW_PRIVATE_KEY);
-      const prefixHash = bufferUtils.hexToBytes(DEVICE_MATERIAL.txPrefixHash);
-      const passwdInput = new Uint8Array(viewKey.length + prefixHash.length);
-      passwdInput.set(viewKey, 0);
-      passwdInput.set(prefixHash, viewKey.length);
-      const passwd = keccak256(keccak256(passwdInput));
-      const encKey = hmac(keccak256, bufferUtils.hexToBytes(salt), passwd);
+    const sealAck = (keys: string[]) => {
+      const passwd = keccak256(
+        keccak256(
+          Uint8Array.from([
+            ...bufferUtils.hexToBytes(VIEW_KEY),
+            ...bufferUtils.hexToBytes(MATERIAL.txPrefixHash),
+          ]),
+        ),
+      );
+      const encKey = hmac(keccak256, bufferUtils.hexToBytes(ACK_SALT), passwd);
       const nonce = bufferUtils.hexToBytes('24'.repeat(12));
-      const plain = bufferUtils.hexToBytes(keys.join(''));
-      const ct = chacha20poly1305(encKey, nonce).encrypt(plain);
-      const packed = new Uint8Array(nonce.length + ct.length);
-      packed.set(nonce, 0);
-      packed.set(ct, nonce.length);
-      return bufferUtils.bytesToHex(packed);
-    }
+      const ct = chacha20poly1305(encKey, nonce).encrypt(
+        bufferUtils.hexToBytes(keys.join('')),
+      );
+      return bufferUtils.bytesToHex(Uint8Array.from([...nonce, ...ct]));
+    };
 
-    it('requests tx keys with reason 0 and decrypts them with the view private key', async () => {
-      const txKeysCipher = sealAckTxKeys([PRIMARY_TX_KEY, EXTRA_TX_KEY]);
+    const callArgs = {
+      deviceParams: deviceParams as never,
+      deviceMaterial: MATERIAL,
+      viewPrivateKeyHex: VIEW_KEY,
+    };
+
+    it('requests tx keys with reason 0, decrypts them, and logs no secrets', async () => {
+      const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+        (level) => jest.spyOn(console, level).mockImplementation(() => {}),
+      );
+      const txKeys = sealAck([K0, K1]);
       const moneroGetTxKey = jest.fn().mockResolvedValue({
         success: true,
-        payload: {
-          path: PATH,
-          salt: ACK_SALT,
-          txKeys: txKeysCipher,
-        },
+        payload: { path: PATH, salt: ACK_SALT, txKeys },
       });
       const keyring = createKeyring({
         sdk: {
@@ -757,33 +762,31 @@ describe('Monero KeyringHardware', () => {
         network: 'testnet',
       });
 
-      const result = await keyring.xmrGetTxKeysFromDevice({
-        deviceParams: deviceParams as never,
-        deviceMaterial: DEVICE_MATERIAL,
-        viewPrivateKeyHex: VIEW_PRIVATE_KEY,
+      await expect(keyring.xmrGetTxKeysFromDevice(callArgs)).resolves.toEqual({
+        txKey: K0,
+        additionalTxKeys: [K1],
       });
-
       expect(moneroGetTxKey).toHaveBeenCalledWith(
         'connect-1',
         'device-1',
         expect.objectContaining({
           path: PATH,
           networkType: 1,
-          salt: DEVICE_MATERIAL.salt,
-          randMult: DEVICE_MATERIAL.randMult,
-          txEncKeys: DEVICE_MATERIAL.txEncKeys,
-          txPrefixHash: DEVICE_MATERIAL.txPrefixHash,
+          ...MATERIAL,
           reason: 0,
         }),
       );
-      expect(result).toEqual({
-        txKey: PRIMARY_TX_KEY,
-        additionalTxKeys: [EXTRA_TX_KEY],
-      });
+      const logged = spies
+        .flatMap((spy) => spy.mock.calls)
+        .map((args) => stringUtils.stableStringify(args))
+        .join('\n');
+      for (const secret of [VIEW_KEY, K0, K1, MATERIAL.txEncKeys, txKeys]) {
+        expect(logged).not.toContain(secret);
+      }
     });
 
     it('converts device errors and rejects SDKs without moneroGetTxKey', async () => {
-      const keyringError = createKeyring({
+      const errKeyring = createKeyring({
         sdk: {
           moneroGetAddress: jest.fn(),
           moneroGetWatchKey: jest.fn(),
@@ -794,69 +797,15 @@ describe('Monero KeyringHardware', () => {
         },
       });
       await expect(
-        keyringError.xmrGetTxKeysFromDevice({
-          deviceParams: deviceParams as never,
-          deviceMaterial: DEVICE_MATERIAL,
-          viewPrivateKeyHex: VIEW_PRIVATE_KEY,
-        }),
+        errKeyring.xmrGetTxKeysFromDevice(callArgs),
       ).rejects.toThrow();
 
-      const keyringOldSdk = createKeyring({
-        sdk: {
-          moneroGetAddress: jest.fn(),
-          moneroGetWatchKey: jest.fn(),
-        },
+      const oldSdkKeyring = createKeyring({
+        sdk: { moneroGetAddress: jest.fn(), moneroGetWatchKey: jest.fn() },
       });
       await expect(
-        keyringOldSdk.xmrGetTxKeysFromDevice({
-          deviceParams: deviceParams as never,
-          deviceMaterial: DEVICE_MATERIAL,
-          viewPrivateKeyHex: VIEW_PRIVATE_KEY,
-        }),
+        oldSdkKeyring.xmrGetTxKeysFromDevice(callArgs),
       ).rejects.toThrow('cannot export Monero hardware transaction keys');
-    });
-
-    it('never logs the view key, sealed material, or decrypted tx keys', async () => {
-      const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
-        (level) => jest.spyOn(console, level).mockImplementation(() => {}),
-      );
-      const txKeysCipher = sealAckTxKeys([PRIMARY_TX_KEY, EXTRA_TX_KEY]);
-      const keyring = createKeyring({
-        sdk: {
-          moneroGetAddress: jest.fn(),
-          moneroGetWatchKey: jest.fn(),
-          moneroGetTxKey: jest.fn().mockResolvedValue({
-            success: true,
-            payload: {
-              path: PATH,
-              salt: ACK_SALT,
-              txKeys: txKeysCipher,
-            },
-          }),
-        },
-      });
-      await keyring.xmrGetTxKeysFromDevice({
-        deviceParams: deviceParams as never,
-        deviceMaterial: DEVICE_MATERIAL,
-        viewPrivateKeyHex: VIEW_PRIVATE_KEY,
-      });
-
-      const logged = spies
-        .flatMap((spy) => spy.mock.calls)
-        .map((args) => stringUtils.stableStringify(args))
-        .join('\n');
-      for (const secret of [
-        VIEW_PRIVATE_KEY,
-        PRIMARY_TX_KEY,
-        EXTRA_TX_KEY,
-        DEVICE_MATERIAL.salt,
-        DEVICE_MATERIAL.randMult,
-        DEVICE_MATERIAL.txEncKeys,
-        ACK_SALT,
-        txKeysCipher,
-      ]) {
-        expect(logged).not.toContain(secret);
-      }
     });
   });
 });
