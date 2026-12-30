@@ -37,7 +37,7 @@ import {
   isFlaggedAddress,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { formatHeroAmount } from '../../utils/exactAmount';
+import { formatHeroRefundAmount } from '../../utils/exactAmount';
 import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
 import {
   CONFIRM_HAIRLINE_WIDTH,
@@ -519,7 +519,7 @@ function RefundNote({
   }
   return (
     <HeroAmountNote>
-      {`${intl.formatMessage({ id: ETranslations.refund__title })} ${formatHeroAmount(amount, true)} ${symbol}`}
+      {`${intl.formatMessage({ id: ETranslations.refund__title })} ${formatHeroRefundAmount(amount)} ${symbol}`}
     </HeroAmountNote>
   );
 }
