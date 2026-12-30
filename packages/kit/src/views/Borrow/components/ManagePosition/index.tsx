@@ -28,6 +28,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useUniversalBorrowAction } from '../UniversalBorrowAction';
 
+import { buildMorphoDelegationApproveTarget } from './borrowApproval.utils';
 import { useAmountInput } from './hooks/useAmountInput';
 import { useBorrowApproval } from './hooks/useBorrowApproval';
 import { useManagePositionState } from './hooks/useManagePositionState';
@@ -368,6 +369,27 @@ export function ManagePosition(props: IManagePositionProps) {
     ],
   );
 
+  const morphoDelegationApproveTarget = useMemo(
+    () =>
+      buildMorphoDelegationApproveTarget({
+        action,
+        accountId,
+        networkId,
+        provider: providerName,
+        marketAddress: borrowMarketAddress,
+        reserveAddress: borrowReserveAddress,
+        isAllowed: !actionResult.isAuthorizationNeeded,
+      }),
+    [
+      accountId,
+      action,
+      actionResult.isAuthorizationNeeded,
+      borrowMarketAddress,
+      borrowReserveAddress,
+      networkId,
+      providerName,
+    ],
+  );
   const approval = useBorrowApproval({
     action,
     accountAddress: props.accountAddress,
@@ -378,7 +400,8 @@ export function ManagePosition(props: IManagePositionProps) {
     withdrawAll: baseState.isWithdrawAll,
     approveType,
     approveTarget,
-    borrowDelegationApproveTarget,
+    borrowDelegationApproveTarget:
+      borrowDelegationApproveTarget ?? morphoDelegationApproveTarget,
     currentAllowance,
     onApprovedSubmit: submitBorrowAction,
     onApprovedTaskSubmit: submitBorrowAction,

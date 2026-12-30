@@ -1,7 +1,10 @@
 import BigNumber from 'bignumber.js';
 
 import { getBorrowMarketAlerts } from '@onekeyhq/kit/src/utils/borrowMarketAlerts';
-import { getBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
+import {
+  getBorrowMarketLabel,
+  getMarketProtocol,
+} from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '@onekeyhq/kit/src/views/Borrow/borrowMarketKey';
 import {
   getBorrowBalanceAmount,
@@ -231,14 +234,14 @@ function buildLendingPosition({
   earnings24hFiatValue: string;
 }): IEarnPortfolioPosition {
   const name = getBorrowMarketLabel(market);
+  const protocol = getMarketProtocol(market);
   const netValue = sumValues(assets).minus(sumValues(debts));
   return {
     networkId: market.networkId,
     owner: '',
-    protocol: market.provider.toLowerCase(),
     // As the home's split names the protocol
-    protocolName:
-      market.provider.charAt(0).toUpperCase() + market.provider.slice(1),
+    protocol: protocol.code,
+    protocolName: protocol.name,
     protocolLogo: market.logoURI,
     chain: market.networkId.split('--')[0] ?? '',
     category: 'lending',
