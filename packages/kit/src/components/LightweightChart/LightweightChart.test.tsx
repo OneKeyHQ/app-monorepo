@@ -71,6 +71,7 @@ jest.mock('./hooks/useChartConfig', () => {
       seriesType,
       lineType,
       priceScalePosition,
+      priceScaleMargins,
       priceScaleLabelAlign,
       showHorzGridLines,
       horzLineColor,
@@ -88,6 +89,7 @@ jest.mock('./hooks/useChartConfig', () => {
       seriesType?: 'area' | 'baseline' | 'dotted-area' | 'histogram';
       lineType?: 'simple' | 'steps' | 'curved';
       priceScalePosition?: 'left' | 'right';
+      priceScaleMargins?: { top: number; bottom: number };
       priceScaleLabelAlign?: 'left' | 'right';
       showHorzGridLines?: boolean;
       horzLineColor?: string;
@@ -141,6 +143,7 @@ jest.mock('./hooks/useChartConfig', () => {
           seriesType: seriesType ?? 'area',
           lineType,
           priceScalePosition: priceScalePosition ?? 'right',
+          priceScaleMargins,
           priceScaleLabelAlign,
           baselineOptions,
           histogramOptions,
@@ -161,6 +164,7 @@ jest.mock('./hooks/useChartConfig', () => {
           lastValueLabelColor,
           lineType,
           priceScalePosition,
+          priceScaleMargins,
           priceScaleLabelAlign,
           referenceLine,
           priceZone,
@@ -755,6 +759,53 @@ describe('LightweightChart', () => {
     expect(createChart).toHaveBeenCalledTimes(1);
     expect(chart.remove).not.toHaveBeenCalled();
     expect(scale.fitContent).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves the price scale margins without replacing the chart', async () => {
+    const series = {
+      setData: jest.fn(),
+      applyOptions: jest.fn(),
+      attachPrimitive: jest.fn(),
+    };
+    const applyScaleOptions = jest.fn();
+    const chart = {
+      addCustomSeries: jest.fn(() => series),
+      applyOptions: jest.fn(),
+      remove: jest.fn(),
+      subscribeCrosshairMove: jest.fn(),
+      priceScale: () => ({ applyOptions: applyScaleOptions }),
+      timeScale: () => ({
+        fitContent: jest.fn(),
+        subscribeVisibleTimeRangeChange: jest.fn(),
+      }),
+      options: () => ({ layout: { fontSize: 11, fontFamily: 'sans-serif' } }),
+    };
+    jest
+      .mocked(createChart)
+      .mockReturnValue(chart as unknown as ReturnType<typeof createChart>);
+    const data: IMarketTokenChart = [
+      [1, 10],
+      [2, 20],
+    ];
+    const plot = (margin: number) => (
+      <LightweightChart
+        data={data}
+        height={240}
+        seriesType="dotted-area"
+        priceScaleMargins={{ top: margin, bottom: margin }}
+      />
+    );
+    const { rerender } = render(plot(0.1));
+    await waitFor(() => expect(createChart).toHaveBeenCalledTimes(1));
+    rerender(plot(0.3));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(applyScaleOptions).toHaveBeenCalledWith({
+      scaleMargins: { top: 0.3, bottom: 0.3 },
+    });
+    expect(createChart).toHaveBeenCalledTimes(1);
+    expect(chart.remove).not.toHaveBeenCalled();
   });
 
   it('renders signed histogram points with the configured colors', async () => {
