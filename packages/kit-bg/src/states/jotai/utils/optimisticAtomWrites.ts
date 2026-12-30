@@ -22,6 +22,7 @@ type IOptimisticAtomState = {
   pending: IPendingOptimisticWrite[];
   unobserved: IUnobservedWrite[];
   authoritativeValue: unknown;
+  lastObservedBgValue: unknown;
   uiValue: unknown;
 };
 
@@ -110,6 +111,7 @@ export function beginOptimisticAtomWrite({
     pending: [],
     unobserved: [],
     authoritativeValue: currentValue,
+    lastObservedBgValue: currentValue,
     uiValue: currentValue,
   };
   if (!existing) stateByAtom.set(name, state);
@@ -211,6 +213,11 @@ export function resolveBgEchoForOptimisticWrite(
     return { ignore: false, payload };
   }
 
+  const prevBg = isPlainRecord(state.lastObservedBgValue)
+    ? state.lastObservedBgValue
+    : state.authoritativeValue;
+  state.lastObservedBgValue = payload;
+
   // Match earliest unobserved exact echo so A-B-A does not prematurely clear a
   // newer identical write while coalesced echoes still retire earlier ones.
   const exactIndex = state.unobserved.findIndex((entry) =>
@@ -219,47 +226,32 @@ export function resolveBgEchoForOptimisticWrite(
   if (exactIndex !== -1) {
     const { seq } = state.unobserved[exactIndex];
     state.unobserved.splice(0, exactIndex + 1);
-    // A later successful write already includes this snapshot.
-    if (
-      state.unobserved.some(
-        (later) => !state.pending.some((w) => w.seq === later.seq),
-      )
-    ) {
-      return { ignore: true };
-    }
-    const pending = state.pending.find((write) => write.seq === seq);
-    if (!pending) {
-      if (!state.unobserved.length)
-        return applyBaseAndReplay(name, state, payload);
-      state.authoritativeValue = payload;
-      for (const write of state.pending) {
-        if (write.seq < seq) write.value = payload;
+    // A later completed write supersedes this echo, unless the same snapshot
+    // could also be the last broadcast of a coalesced batch (A → B → A).
+    for (let i = state.unobserved.length - 1; i >= 0; i -= 1) {
+      const entry = state.unobserved[i];
+      if (isEqual(entry.sentValue, payload)) break;
+      if (!state.pending.some((w) => w.seq === entry.seq)) {
+        return { ignore: true };
       }
-      return { ignore: true };
     }
-    // The echo includes all older edits. Retain their rollback snapshots
-    // until the separate RPC results arrive, without replaying them again.
     for (const write of state.pending) {
       if (write.seq <= seq) write.updater = identity;
     }
-    pending.value = payload;
-    if (state.unobserved.length) return { ignore: true };
-    if (isEqual(payload, prevExpected)) return { ignore: true };
-    state.uiValue = payload;
-    return { ignore: false, payload };
+    return applyBaseAndReplay(name, state, payload);
   }
 
   // The background can coalesce writes with a change to another field.
   // Match the earliest remaining scope and replay only newer local edits.
-  const auth = state.authoritativeValue;
   const matchIndex = state.unobserved.findIndex(({ keys, sentValue }) =>
     matchesKeys(payload, sentValue, keys),
   );
-  // A new value not present in any sent snapshot supersedes that scope.
+  // A new value not present in the last bg broadcast or any sent snapshot
+  // supersedes that scope.
   for (const { seq, keys } of state.unobserved) {
     if (seq === state.unobserved[matchIndex]?.seq) break;
     if (
-      !matchesKeys(auth, payload, keys) &&
+      !matchesKeys(prevBg, payload, keys) &&
       !state.unobserved.some((entry) =>
         matchesKeys(payload, entry.sentValue, keys),
       )
@@ -271,17 +263,32 @@ export function resolveBgEchoForOptimisticWrite(
 
   let base = payload;
   if (matchIndex >= 0) {
-    const { keys, sentValue } = state.unobserved[matchIndex];
+    const { seq, keys, sentValue } = state.unobserved[matchIndex];
     state.unobserved.splice(0, matchIndex + 1);
+    for (const write of state.pending) {
+      if (write.seq <= seq) write.updater = identity;
+    }
+    // Pending edits will be replayed below. A newer accepted edit to these
+    // keys must survive even if its broadcast is still in transit.
+    let lastForKeys: IUnobservedWrite | undefined;
+    for (let i = state.unobserved.length - 1; i >= 0; i -= 1) {
+      if (state.unobserved[i].keys.some((k) => keys.includes(k))) {
+        lastForKeys = state.unobserved[i];
+        break;
+      }
+    }
     if (
-      state.unobserved.some(
-        (later) => !matchesKeys(later.sentValue, sentValue, keys),
-      )
+      lastForKeys &&
+      !state.pending.some((w) => w.seq === lastForKeys.seq) &&
+      !matchesKeys(lastForKeys.sentValue, sentValue, keys)
     ) {
       base = { ...payload };
       for (const key of keys) {
-        if (hasOwn(auth, key)) base[key] = auth[key];
-        else delete base[key];
+        if (hasOwn(lastForKeys.sentValue, key)) {
+          base[key] = lastForKeys.sentValue[key];
+        } else {
+          delete base[key];
+        }
       }
     }
   }

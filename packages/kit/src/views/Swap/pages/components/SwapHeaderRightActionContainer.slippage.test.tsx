@@ -568,3 +568,33 @@ it.each([true, false])(
     }
   },
 );
+
+it.each([
+  { taps: ['0.5%'], early: 0 },
+  { taps: ['0.5%'], early: 2 },
+  { taps: ['0.5%', '0.1%'], early: 1 },
+])(
+  'uses the coalesced preset snapshot after a delayed privacy broadcast ($early early replies)',
+  async ({ taps, early }) => {
+    const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
+    await receive(initial);
+    openDialog();
+    const replies = Array.from({ length: taps.length + 1 }, () => {
+      const reply = Promise.withResolvers<void>();
+      mockSend.mockReturnValueOnce(reply.promise);
+      return reply.resolve;
+    });
+    await press(...taps);
+    jest.advanceTimersByTime(1);
+    await press('0.5%');
+    expect(mockSend).toHaveBeenCalledTimes(replies.length);
+    const coalesced = sent();
+    await act(async () =>
+      replies.slice(0, early).forEach((resolve) => resolve()),
+    );
+    await receive(buildSwapIncognitoSettingsUpdate(initial, true));
+    await receive(coalesced);
+    await act(async () => replies.slice(early).forEach((resolve) => resolve()));
+    expect(settings()).toEqual(coalesced);
+  },
+);
