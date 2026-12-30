@@ -81,6 +81,7 @@ function DownloadVerify({
   const intl = useIntl();
   const { isForceUpdate: isForceUpdateParam } = route.params || {};
   const { isForceUpdate, handleContactSupport } = useForceUpdateContactSupport({
+    routeKey: route.key,
     initialForceUpdate: isForceUpdateParam,
   });
   usePreventRemove(!!isForceUpdate, () => {});

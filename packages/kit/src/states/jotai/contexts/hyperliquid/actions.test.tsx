@@ -21,6 +21,7 @@ import { showCloseAllPositionsDialog } from '@onekeyhq/kit/src/views/Perp/compon
 import { showEnableTradingStepsDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/modals/EnableTradingStepsDialog';
 import { useFirstDepositAction } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
 import { usePerpsAccountScopedPositionsState } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsResumeSnapshot } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsResumeSnapshot';
 import { PerpsRootProvider } from '@onekeyhq/kit/src/views/Perp/PerpsProvider';
 import {
   perpsActiveAccountAtom,
@@ -245,6 +246,7 @@ jest.mock(
   '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountScopedCacheAddress',
   () => ({
     usePerpsAccountScopedCacheAddress: () => mockGetScopedAccountAddress(),
+    useIsPerpsAccountSelectionResolved: () => true,
   }),
 );
 jest.mock(
@@ -4425,6 +4427,7 @@ describe('position owner and foreground session', () => {
   it('keeps a backgrounded position hidden until its owner sends a new foreground snapshot', async () => {
     const native = platformEnv.isNative;
     const store = mockPositionStore;
+    store.set(perpsActiveAccountAtom.atom(), initialAccount);
     const listeners = new Set<(state: AppStateStatus) => void>();
     const appState = (state: AppStateStatus) =>
       act(() => listeners.forEach((fn) => fn(state)));
@@ -4485,14 +4488,17 @@ describe('position owner and foreground session', () => {
         () => ({
           actions: useHyperliquidActions(),
           position: usePerpsAccountScopedPositionsState(),
+          preview: usePerpsResumeSnapshot(),
         }),
         {
           wrapper: ({ children }) => (
             <>
               <PerpsRootProvider />
-              <ProviderJotaiContextHyperliquid store={store}>
-                {children}
-              </ProviderJotaiContextHyperliquid>
+              <Provider store={store}>
+                <ProviderJotaiContextHyperliquid store={store}>
+                  {children}
+                </ProviderJotaiContextHyperliquid>
+              </Provider>
             </>
           ),
         },
@@ -4548,6 +4554,9 @@ describe('position owner and foreground session', () => {
       await publish(old, firstSession);
       expect(visible()).toEqual([]);
 
+      expect(result.current.preview?.activePositions).toBe(
+        cached.activePositions,
+      );
       expect(restorePositionCache(cached).activePositions).toEqual([]);
       await publish(old);
       await act(() =>
@@ -4581,6 +4590,7 @@ describe('position owner and foreground session', () => {
       expect(visible()).toEqual([]);
       await publish({ user: owner, clearinghouseStates: [] }, session, 'fresh');
       expect(mockAcknowledgePositionSnapshot).toHaveBeenCalledWith('fresh');
+      expect(result.current.preview).toBeUndefined();
       expect(result.current.position.accountAddress).toBe(owner.toLowerCase());
       expect(visible()).toEqual([]);
       await publish(old);
@@ -4611,7 +4621,49 @@ describe('position owner and foreground session', () => {
       await publish(frame('0xbeef', '-2'), session);
       await publish(old, session);
       expect(visible()).toEqual(['-2']);
+      const select = (accountAddress: HL.IHex) =>
+        act(() => {
+          store.set(perpsActiveAccountAtom.atom(), {
+            ...initialAccount,
+            accountAddress,
+          });
+        });
+      select('0xbeef');
+      appState('background');
+      appState('active');
+      expect(result.current.preview?.activePositions[0].position.szi).toBe(
+        '-2',
+      );
+      select(owner);
+      expect(result.current.preview).toBeUndefined();
+      select('0xbeef');
+      expect(result.current.preview).toBeUndefined();
+
+      jest.useFakeTimers();
+      const resumeAccount = async (away = 3000) => {
+        await publish(frame('0xbeef', '-2'), getPerpsPositionSession());
+        appState('background');
+        jest.advanceTimersByTime(away);
+        appState('active');
+      };
+      await resumeAccount(10_001);
+      expect(result.current.preview).toBeUndefined();
+      await resumeAccount(10_000);
+      act(() => {
+        jest.advanceTimersByTime(1999);
+      });
+      expect(result.current.preview?.accountAddress).toBe('0xbeef');
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(result.current.preview).toBeUndefined();
+      await resumeAccount();
+      expect(result.current.preview?.accountAddress).toBe('0xbeef');
+      appState('background');
+      appState('active');
+      expect(result.current.preview).toBeUndefined();
     } finally {
+      jest.useRealTimers();
       if (previousListener) {
         Object.defineProperty(AppState, 'addEventListener', previousListener);
       } else {

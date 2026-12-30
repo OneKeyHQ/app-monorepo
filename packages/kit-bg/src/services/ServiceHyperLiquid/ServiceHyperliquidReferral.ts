@@ -19,6 +19,10 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type {
+  IReferralBindingErrorCode,
+  IReferralBindingStep,
+} from '@onekeyhq/shared/src/logger/scopes/perp/scenes/hyperliquid';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   extractHyperLiquidErrorMessage,
@@ -286,12 +290,8 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
     // Condition 1: Origin must be Hyperliquid and must be approveAgent sign
     if (origin !== HYPER_LIQUID_ORIGIN || !isApproveAgentSign) {
       defaultLogger.perp.hyperliquid.referralConditionCheck({
-        userAddress,
         condition: 'origin_and_action',
         passed: false,
-        reason: `origin=${origin}, isApproveAgentSign=${String(
-          isApproveAgentSign,
-        )}`,
       });
       return { shouldShow: false, reason: 'not_hyperliquid_approve_agent' };
     }
@@ -303,12 +303,8 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
     const isValidAccountType = isHd || isHw || isImported;
     if (!isValidAccountType) {
       defaultLogger.perp.hyperliquid.referralConditionCheck({
-        userAddress,
         condition: 'account_type',
         passed: false,
-        reason: `isHd=${String(isHd)}, isHw=${String(
-          isHw,
-        )}, isImported=${String(isImported)}`,
       });
       return { shouldShow: false, reason: 'invalid_account_type' };
     }
@@ -317,10 +313,8 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
     const userRole = await this.getUserRole({ userAddress });
     if (userRole !== 'user') {
       defaultLogger.perp.hyperliquid.referralConditionCheck({
-        userAddress,
         condition: 'user_role',
         passed: false,
-        reason: `userRole=${userRole}`,
       });
       return { shouldShow: false, reason: `user_role_${userRole}` };
     }
@@ -337,16 +331,13 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
         },
       );
       defaultLogger.perp.hyperliquid.referralConditionCheck({
-        userAddress,
         condition: 'existing_referrer',
         passed: false,
-        reason: `referredBy=${referralInfo.referredBy}`,
       });
       return { shouldShow: false, reason: 'already_has_referrer' };
     }
 
     defaultLogger.perp.hyperliquid.referralConditionCheck({
-      userAddress,
       condition: 'all_conditions',
       passed: true,
     });
@@ -434,8 +425,6 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
   }): Promise<{ status: string; response?: unknown }> {
     defaultLogger.perp.hyperliquid.referralBindingStep({
       step: 'submit_request',
-      userAddress: 'service',
-      message: `Submitting setReferrer with code: ${action.code}`,
     });
 
     // Parse signature hex to r, s, v format
@@ -488,8 +477,6 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
 
     defaultLogger.perp.hyperliquid.referralBindingStep({
       step: 'complete',
-      userAddress: 'service',
-      message: `Submit result status: ${result.status}`,
     });
 
     return result;
@@ -505,17 +492,14 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
    */
   @backgroundMethod()
   async logReferralCheckboxInteraction({
-    userAddress,
     isChecked,
     action,
   }: {
-    userAddress: string;
     isChecked: boolean;
     action: 'shown' | 'checked' | 'unchecked';
   }): Promise<void> {
     const activePerpsAccount = await perpsActiveAccountAtom.get();
     defaultLogger.perp.hyperliquid.referralCheckboxInteraction({
-      userAddress,
       isChecked,
       action,
       walletType: activePerpsAccount.walletType ?? 'unknown',
@@ -528,27 +512,9 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
   @backgroundMethod()
   async logReferralBindingStep({
     step,
-    userAddress,
-    message,
-    error,
-  }: {
-    step:
-      | 'start'
-      | 'build_typed_data'
-      | 'sign_message'
-      | 'submit_request'
-      | 'complete'
-      | 'error';
-    userAddress: string;
-    message?: string;
-    error?: string;
-  }): Promise<void> {
-    defaultLogger.perp.hyperliquid.referralBindingStep({
-      step,
-      userAddress,
-      message,
-      error,
-    });
+    errorCode,
+  }: IReferralBindingStep): Promise<void> {
+    defaultLogger.perp.hyperliquid.referralBindingStep({ step, errorCode });
   }
 
   /**
@@ -556,22 +522,16 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
    */
   @backgroundMethod()
   async logReferralBindingResult({
-    userAddress,
     success,
-    referralCode,
-    errorMessage,
+    errorCode,
   }: {
-    userAddress: string;
     success: boolean;
-    referralCode: string;
-    errorMessage?: string;
+    errorCode?: IReferralBindingErrorCode;
   }): Promise<void> {
     const activePerpsAccount = await perpsActiveAccountAtom.get();
     defaultLogger.perp.hyperliquid.referralBindingResult({
-      userAddress,
       success,
-      referralCode,
-      errorMessage,
+      errorCode,
       walletType: activePerpsAccount.walletType ?? 'unknown',
     });
   }
@@ -607,10 +567,8 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
       snoozedUntil,
     );
     defaultLogger.perp.hyperliquid.referralConditionCheck({
-      userAddress,
       condition: 'banner_snoozed',
       passed: false,
-      reason: `snoozedUntil=${new Date(snoozedUntil).toISOString()}`,
     });
   }
 
@@ -683,10 +641,8 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
       });
 
       defaultLogger.perp.hyperliquid.referralConditionCheck({
-        userAddress,
         condition: 'get_referral_info',
         passed: true,
-        reason: `referredBy=${result?.referredBy ?? 'none'}, cumVlm=${result?.cumVlm ?? '0'}`,
       });
 
       return {
@@ -704,13 +660,9 @@ export default class ServiceHyperliquidReferral extends ServiceBase {
         error,
         extra: { source: 'ServiceHyperliquidReferral' },
       });
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
       defaultLogger.perp.hyperliquid.referralConditionCheck({
-        userAddress,
         condition: 'get_referral_info',
         passed: false,
-        reason: `error: ${errorMessage}`,
       });
       // Return null on error to allow showing checkbox (fail-open)
       return null;

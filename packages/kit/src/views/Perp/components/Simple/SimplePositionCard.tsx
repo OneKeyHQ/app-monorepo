@@ -29,7 +29,10 @@ import { simplePrice, simpleUsd } from '../../utils/simpleDisplay';
 import { showAdjustPositionMarginDialog } from '../OrderInfoPanel/AdjustPositionMarginModal';
 import { showSetTpslDialog } from '../OrderInfoPanel/SetTpslModal';
 
-import { SimpleLiquidationDistance } from './SimpleLiquidationDistance';
+import {
+  SimpleLiquidationDistance,
+  SimpleLiquidationDistanceRow,
+} from './SimpleLiquidationDistance';
 import { SimpleSideLabel } from './SimpleSideLabel';
 import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
 import { SimplePositionTpsl } from './SimpleTpsl';
@@ -60,12 +63,14 @@ export function SimplePositionCard({
   item,
   assetId,
   accountAddress,
+  syncing,
   onShare,
   tpslOrders,
 }: {
   item: IPerpsAssetPosition;
   assetId?: number;
   accountAddress: string | undefined;
+  syncing?: boolean;
   onShare: () => void;
   tpslOrders?: IPositionTpslOrders;
 }) {
@@ -84,7 +89,7 @@ export function SimplePositionCard({
       ? accountAddress
       : undefined;
   const editProtection = () => {
-    if (!owner) return;
+    if (!owner || syncing) return;
     void actions.current.showSetPositionTpslUI({
       tradingUiMode: 'simple',
       position,
@@ -120,6 +125,7 @@ export function SimplePositionCard({
             accessibilityLabel={intl.formatMessage({
               id: ETranslations.perps_share_position_title,
             })}
+            disabled={syncing}
             onPress={onShare}
           />
         </XStack>
@@ -206,19 +212,19 @@ export function SimplePositionCard({
           }
         />
         {owner ? (
-          <SimpleLiquidationDistance
-            variant="row"
+          <SimpleLiquidationDistanceRow
+            syncing={syncing}
             position={position}
             assetId={assetId}
-            accountAddress={owner}
           />
         ) : null}
         {position.leverage.type === 'isolated' ? (
           <SimpleValue
             testID="perps-simple-position-margin"
             actionIcon="PencilOutline"
+            disabled={syncing}
             onPress={() => {
-              if (!owner) return;
+              if (!owner || syncing) return;
               showAdjustPositionMarginDialog({
                 dialog,
                 expectedAccountAddress: owner,
@@ -237,6 +243,7 @@ export function SimplePositionCard({
         <SimplePositionTpsl
           orders={tpslOrders}
           position={position}
+          disabled={syncing}
           onEdit={editProtection}
         />
       </YStack>

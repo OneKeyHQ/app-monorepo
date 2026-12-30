@@ -40,6 +40,7 @@ import {
 } from '../__fixtures__/perpsTestExchange';
 
 import type { SimpleMarketChart } from '../components/Simple/SimpleMarketChart';
+import type { usePerpsResumeSnapshot } from '../hooks/usePerpsResumeSnapshot';
 
 const externalId = 'external--60--test-connection';
 const route: {
@@ -69,6 +70,7 @@ const positionItem: IPerpsAssetPosition = {
   },
 };
 let positions: IPerpsAssetPosition[] = [];
+let resumeSnapshot: ReturnType<typeof usePerpsResumeSnapshot>;
 let closeSzDecimals: number | undefined = 5;
 const positionListeners = new Set<() => void>();
 function subscribePositions(listener: () => void) {
@@ -108,7 +110,14 @@ const editPositionTpsl = jest.fn();
 let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
 let assetLoading = false;
-const assetCtx = {
+const assetListeners = new Set<() => void>();
+function subscribeAsset(listener: () => void) {
+  assetListeners.add(listener);
+  return () => {
+    assetListeners.delete(listener);
+  };
+}
+let assetCtx = {
   markPrice: '119',
   change24h: '20',
   change24hPercent: 20,
@@ -492,9 +501,12 @@ const mocks = {
       accountAddress: positionOwner,
     }),
   },
+  '../hooks/usePerpsResumeSnapshot': {
+    usePerpsResumeSnapshot: () => resumeSnapshot,
+  },
   '../hooks/usePerpsAssetCtx': {
     usePerpsAssetCtx: () => ({
-      assetCtx,
+      assetCtx: useSyncExternalStore(subscribeAsset, () => assetCtx),
       isLoading: assetLoading,
     }),
   },
@@ -949,8 +961,14 @@ it('shows mark price and funding and opens all seven live metrics without moving
       expect(panel.getByText(value)).toBeTruthy();
     }
     expect(view.getByTestId('market-chart')).toBe(chart);
-    assetCtx.markPrice = '121';
-    sheet.rerender(<>{options.renderContent}</>);
+    const updateAsset = (patch: Partial<typeof assetCtx>) => {
+      act(() => {
+        assetCtx = { ...assetCtx, ...patch };
+        assetListeners.forEach((notify) => notify());
+      });
+    };
+    updateAsset({ markPrice: '121' });
+    expect(within(row).getByText('121')).toBeTruthy();
     expect(panel.getByText('121')).toBeTruthy();
     expect(panel.getByText('3630')).toBeTruthy();
     for (const [rate, value, color] of [
@@ -959,9 +977,7 @@ it('shows mark price and funding and opens all seven live metrics without moving
       ['0', '0.0000%', '$green11'],
       ['NaN', '--', '$text'],
     ]) {
-      assetCtx.fundingRate = rate;
-      view.rerender(<PerpSimpleMarket />);
-      sheet.rerender(<section key={rate}>{options.renderContent}</section>);
+      updateAsset({ fundingRate: rate });
       expect(within(row).getByText(value).dataset.color).toBe(color);
       expect(panel.getByText(value).dataset.color).toBe(color);
     }
@@ -1534,6 +1550,28 @@ it('honors repeated entries for the same coin without resetting manual tabs on q
   }
 });
 
+it('keeps the order leverage badge while the same position is read-only', () => {
+  try {
+    route.params = { coin: 'BTC', initialPortfolioTab: 'orders' };
+    marketOrders = [marketOrder];
+    positions = [positionItem];
+    const view = render(<PerpSimpleMarket />);
+    const order = within(view.getByTestId('perps-simple-order-BTC'));
+    expect(order.getByText('31x')).toBeTruthy();
+    resumeSnapshot = { accountAddress, activePositions: positions };
+    positionOwner = undefined;
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(order.getByText('31x')).toBeTruthy();
+  } finally {
+    route.params = { coin: 'BTC' };
+    marketOrders = [];
+    positions = [];
+    positionOwner = accountAddress;
+    resumeSnapshot = undefined;
+  }
+});
+
 it('does not mount market orders instead of a position during a resume', () => {
   try {
     marketOrders = [marketOrder];
@@ -1583,6 +1621,97 @@ it('waits for the current account snapshot before showing flat-market actions on
   } finally {
     positionOwner = accountAddress;
     positions = [];
+  }
+});
+
+it('preserves the Easy position card and footer without enabling actions on the resume snapshot', () => {
+  positions = [
+    {
+      ...positionItem,
+      position: {
+        ...positionItem.position,
+        szi: '1',
+        liquidationPx: '80',
+        leverage: { type: 'isolated', value: 31, rawUsd: '2.21' },
+      },
+    },
+  ];
+  assetCtx.markPrice = '100';
+  marketOrders = [
+    {
+      ...marketOrder,
+      isPositionTpsl: true,
+      isTrigger: true,
+      reduceOnly: true,
+      orderType: 'Trigger',
+      origSz: '0',
+      sz: '0',
+    },
+  ];
+  try {
+    const view = render(<PerpSimpleMarket />);
+    const card = view.getByTestId('perps-simple-position-card');
+    const footer = view.getByTestId('perps-simple-position-footer');
+    const original = [card.textContent, footer.textContent];
+    const close = view.getByTestId('perps-simple-close-position');
+    const add = view.getByTestId('perps-simple-add-position');
+    expect(within(card).getByText('20.00%')).toBeTruthy();
+    expect(within(card).getByText('47994')).toBeTruthy();
+
+    resumeSnapshot = { accountAddress, activePositions: positions };
+    positions = [];
+    positionOwner = undefined;
+    marketOrders = [];
+    assetCtx.markPrice = '160';
+    view.rerender(<PerpSimpleMarket />);
+    expect([card.textContent, footer.textContent]).toEqual(original);
+    expect(within(card).getAllByTestId('icon-PencilOutline')).toHaveLength(2);
+    const actions = [...within(card).getAllByRole('button'), close, add];
+    expect(actions).toHaveLength(6);
+    expect(actions.every((button) => button.hasAttribute('disabled'))).toBe(
+      true,
+    );
+    closeContent = undefined;
+    disabledPressHandlers.get(close)?.();
+    expect(closeContent).toBeUndefined();
+
+    resumeSnapshot = undefined;
+    positionOwner = accountAddress;
+    positions = [positionItem];
+    view.rerender(<PerpSimpleMarket />);
+    expect(within(card).queryByText('20.00%')).toBeNull();
+    expect(within(card).getByTestId('perps-simple-add-tp')).toBeTruthy();
+    expect([close, add].some((button) => button.hasAttribute('disabled'))).toBe(
+      false,
+    );
+  } finally {
+    positions = [];
+    positionOwner = accountAddress;
+    resumeSnapshot = undefined;
+    marketOrders = [];
+    assetCtx.markPrice = '119';
+  }
+});
+
+it('keeps both flat-market buttons in place and disabled during a short resume', () => {
+  const view = render(<PerpSimpleMarket />);
+  const long = view.getByTestId('PerpSimpleMarket-3');
+  const short = view.getByTestId('PerpSimpleMarket-4');
+  try {
+    positionOwner = undefined;
+    resumeSnapshot = { accountAddress, activePositions: [] };
+    view.rerender(<PerpSimpleMarket />);
+    expect(long.hasAttribute('disabled')).toBe(true);
+    expect(short.hasAttribute('disabled')).toBe(true);
+    expect(view.queryByText(ETranslations.global_syncing)).toBeNull();
+    resumeSnapshot = undefined;
+    positionOwner = accountAddress;
+    view.rerender(<PerpSimpleMarket />);
+    expect(long.hasAttribute('disabled')).toBe(false);
+    expect(short.hasAttribute('disabled')).toBe(false);
+  } finally {
+    positionOwner = accountAddress;
+    resumeSnapshot = undefined;
   }
 });
 

@@ -140,6 +140,7 @@ import {
   perpsAllMidsAtom,
   perpsL2BookColdCacheAtom,
   perpsLedgerUpdatesAtom,
+  perpsResumeSnapshotAtom,
   perpsTwapHistoryAtom,
   perpsTwapSliceFillsAtom,
   subscriptionActiveAtom,
@@ -1157,6 +1158,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         });
       }
       if (positionSession && positionConfirmation) {
+        set(perpsResumeSnapshotAtom(), undefined);
         // The background keeps retrying until the current owner is accepted in main.
         await backgroundApiProxy.serviceHyperliquidSubscription
           .acknowledgePositionSnapshot(positionConfirmation)
