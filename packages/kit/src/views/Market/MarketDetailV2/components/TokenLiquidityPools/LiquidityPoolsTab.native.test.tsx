@@ -59,6 +59,10 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNative: true, isNativeAndroid: true },
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useNativeListTheme', () => ({
   useNativeListTheme: () => ({ iconSubdued: '#123456' }),
 }));
@@ -275,6 +279,11 @@ it('retains legacy columns, full names and distinct keys without exposing invali
   });
   expect(row.leading).toEqual(row.tableColumns?.[0].leading);
   expect(row.trailing).toEqual([{ kind: 'chevron' }]);
+  expect(row.style).toMatchObject({
+    verticalPadding: 0,
+    columns: { truncate: 'tail' },
+    columnSecondary: { truncate: 'tail' },
+  });
   expect(row.columns.map(({ text }) => text)).toEqual([
     'One/Two/Three...',
     '$123',

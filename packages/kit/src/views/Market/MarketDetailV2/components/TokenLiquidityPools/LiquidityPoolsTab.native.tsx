@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import { Button, SizableText, YStack, useTheme } from '@onekeyhq/components';
 import { useNativeListTheme } from '@onekeyhq/kit/src/hooks/useNativeListTheme';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   EmptyPools,
@@ -30,13 +31,15 @@ import type {
 
 const POOL_ROW_STYLE = {
   horizontalPadding: 20,
-  verticalPadding: 12,
+  // On narrow Android screens the row height scales down but its padding
+  // stays fixed. Let the row center both lines without clipping the DEX name.
+  verticalPadding: platformEnv.isNativeAndroid ? 0 : 12,
   columnGap: 12,
   leadingGap: 12,
   lineGap: 0,
   image: { width: 20, height: 20, shape: 'circle' },
-  columns: { token: '$bodyMd', tabularNumbers: true },
-  columnSecondary: { token: '$bodyMd', tabularNumbers: true },
+  columns: { token: '$bodyMd', tabularNumbers: true, truncate: 'tail' },
+  columnSecondary: { token: '$bodyMd', tabularNumbers: true, truncate: 'tail' },
 } as const;
 
 function poolRow(
