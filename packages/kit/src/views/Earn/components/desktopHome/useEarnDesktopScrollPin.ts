@@ -10,7 +10,8 @@ const PIN_MS = LIST_FOLD_MS + 250;
 // The user taking the scroll over lets go of the pin
 const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown'] as const;
 
-function findScroller(element: HTMLElement): HTMLElement | undefined {
+function findScroller(element: HTMLElement) {
+  let content = element;
   let node = element.parentElement;
   while (node) {
     const { overflowY } = getComputedStyle(node);
@@ -18,13 +19,15 @@ function findScroller(element: HTMLElement): HTMLElement | undefined {
       (overflowY === 'auto' || overflowY === 'scroll') &&
       node.scrollHeight > node.clientHeight
     ) {
-      return node;
+      return { scroller: node, content };
     }
+    content = node;
     node = node.parentElement;
   }
-  return (
-    (globalThis.document?.scrollingElement as HTMLElement | null) ?? undefined
-  );
+  return {
+    scroller: globalThis.document?.scrollingElement as HTMLElement | null,
+    content: globalThis.document?.body ?? element,
+  };
 }
 
 /**
@@ -49,19 +52,21 @@ export function useEarnDesktopScrollPin() {
       ) {
         return;
       }
-      const scroller = findScroller(target);
+      const { scroller, content } = findScroller(target);
       if (!scroller) {
         return;
       }
       const startTop = target.getBoundingClientRect().top;
       const endAt = performance.now() + durationMs;
-      // The browser's own scroll anchoring would correct the same move again
-      const anchoring = scroller.style.overflowAnchor;
-      scroller.style.overflowAnchor = 'none';
+      // Exclude the content for an instant expansion. Pausing the scroller
+      // itself lets Chrome resume following its old anchor after the paint.
+      const anchor = durationMs === 0 ? content : scroller;
+      const anchoring = anchor.style.overflowAnchor;
+      anchor.style.overflowAnchor = 'none';
       let frame = 0;
       const stop = () => {
         cancelAnimationFrame(frame);
-        scroller.style.overflowAnchor = anchoring;
+        anchor.style.overflowAnchor = anchoring;
         USER_SCROLL_EVENTS.forEach((type) =>
           globalThis.removeEventListener(type, stop, true),
         );
@@ -93,7 +98,15 @@ export function useEarnDesktopScrollPin() {
         }),
       );
       stopRef.current = stop;
-      frame = requestAnimationFrame(step);
+      if (durationMs === 0) {
+        // An instant expansion only needs anchoring off through one paint.
+        // The first frame callback still runs before the browser paints.
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(stop);
+        });
+      } else {
+        frame = requestAnimationFrame(step);
+      }
     },
     [],
   );
