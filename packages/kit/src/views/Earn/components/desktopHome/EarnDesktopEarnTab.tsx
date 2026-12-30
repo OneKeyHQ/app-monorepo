@@ -1805,6 +1805,7 @@ function BasicEarnDesktopEarnTab({
   deposits,
   lendingOffers,
   walletHoldings,
+  accountScope,
   accountRankReady,
   showWalletColumn,
   isWalletKnown,
@@ -1825,6 +1826,7 @@ function BasicEarnDesktopEarnTab({
   deposits: IEarnDesktopPortfolioDeposits;
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
   walletHoldings: Map<string, IEarnDesktopWalletHolding>;
+  accountScope: string;
   accountRankReady: boolean;
   /** False once it's known no wallet is connected */
   showWalletColumn: boolean;
@@ -1853,8 +1855,10 @@ function BasicEarnDesktopEarnTab({
   if (expandedKey && !isExpanded) {
     setExpandedKey(undefined);
   }
-  // The row a request comes back to
-  const [requestedKey, setRequestedKey] = useState<string>();
+  const [requestedRow, setRequestedRow] = useState<{
+    key: string;
+    rankScope?: string;
+  }>();
   // No sort: tokens you hold or have deposited first, then by TVL
   const [tokenSort, setTokenSort] = useState<
     IEarnDesktopSortState<ITokenSort> | undefined
@@ -2182,11 +2186,37 @@ function BasicEarnDesktopEarnTab({
     [isExpanded, listedKeys],
   );
   const moreCount = listedKeys.length - TOKEN_ROW_LIMIT;
-  // A requested row past the first ones expands the list, its filters let go
-  if (requestedKey) {
-    setRequestedKey(undefined);
-    if (listedKeys.indexOf(requestedKey) >= TOKEN_ROW_LIMIT) {
-      setExpandedKey(filterKey);
+  // A breadcrumb or Compare all can arrive before deposits move to the top.
+  // Recheck a visible target once on the first ranking, without scrolling again.
+  let expandAfterRanking = false;
+  if (requestedRow) {
+    const { key, rankScope } = requestedRow;
+    const scope = JSON.stringify([
+      accountScope,
+      filterKey,
+      tokenSort,
+      openRequest?.at,
+      categoryRequest?.at,
+    ]);
+    const index = listedKeys.indexOf(key);
+    if (
+      isExpanded ||
+      key !== openKey ||
+      index < 0 ||
+      (rankScope && rankScope !== scope)
+    ) {
+      setRequestedRow(undefined);
+    } else if (!rankScope || accountRankReady) {
+      if (index < TOKEN_ROW_LIMIT) {
+        setRequestedRow(
+          accountRankReady ? undefined : { key, rankScope: scope },
+        );
+      } else if (rankScope) {
+        expandAfterRanking = true;
+      } else {
+        setExpandedKey(filterKey);
+        setRequestedRow(undefined);
+      }
     }
   }
   // Fade when entering or leaving search, not on every edit to the query.
@@ -2247,7 +2277,7 @@ function BasicEarnDesktopEarnTab({
     setSearchText('');
     setSelectedNetworkIds([]);
     setOpenKey(row.key);
-    setRequestedKey(row.key);
+    setRequestedRow({ key: row.key });
     // Web and desktop only: the page scrolls as the document
     clearTimeout(openScrollTimerRef.current);
     openScrollTimerRef.current = setTimeout(() => {
@@ -2283,9 +2313,9 @@ function BasicEarnDesktopEarnTab({
     const keepsOpenRow = Boolean(
       openRowElement && isElementOnScreen(openRowElement),
     );
-    if (keepsOpenRow) {
+    if (keepsOpenRow && openKey) {
       pinScroll(openRowElement);
-      setRequestedKey(openKey);
+      setRequestedRow({ key: openKey });
     }
     setCategory(categoryRequest.category);
     setSearchText('');
@@ -2374,6 +2404,14 @@ function BasicEarnDesktopEarnTab({
   const listRef = useEarnDesktopFadeIn(listOrderKey, {
     isEnabled: !isEmpty,
   });
+  useLayoutEffect(() => {
+    if (expandAfterRanking) {
+      // Keep the pin through the first paint. Restoring anchoring before
+      // that paint lets the browser follow the FAQ past the requested row.
+      pinScroll(listRef.current, 0);
+      setExpandedKey(filterKey);
+    }
+  }, [expandAfterRanking, filterKey, listRef, pinScroll]);
   // A miss gets a way back to every token, as the Loans tab's does
   const handleResetFilters = useCallback(() => {
     setCategory('all');
@@ -2527,7 +2565,11 @@ function BasicEarnDesktopEarnTab({
                       <TokenRow
                         key={row.key}
                         row={row}
-                        isHidden={!shownKeys.has(row.key)}
+                        // Keep the open offers in the layout until the list expands.
+                        isHidden={
+                          !shownKeys.has(row.key) &&
+                          !(expandAfterRanking && row.key === openKey)
+                        }
                         isOpen={row.key === openKey}
                         onToggle={handleToggle}
                         lendingOffers={lendingOffers.get(

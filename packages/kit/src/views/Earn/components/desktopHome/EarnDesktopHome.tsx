@@ -929,6 +929,7 @@ export function EarnDesktopHome({
                 deposits={portfolioDeposits}
                 lendingOffers={lendingOffers}
                 walletHoldings={wallet.holdings}
+                accountScope={accountMarkets.accountScope}
                 accountRankReady={
                   hasNoWallet ||
                   (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))

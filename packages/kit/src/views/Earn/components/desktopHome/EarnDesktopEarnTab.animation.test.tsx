@@ -232,6 +232,7 @@ const props: ComponentProps<typeof EarnDesktopEarnTab> = {
   },
   lendingOffers: new Map(),
   walletHoldings: new Map(),
+  accountScope: 'first',
   accountRankReady: true,
   showWalletColumn: false,
   isWalletKnown: false,

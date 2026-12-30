@@ -1,7 +1,13 @@
 /** @jest-environment jsdom */
 import type { ComponentProps, ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -229,6 +235,7 @@ const props: ComponentProps<typeof EarnDesktopEarnTab> = {
   },
   lendingOffers: new Map(),
   walletHoldings: new Map(),
+  accountScope: 'first',
   accountRankReady: true,
   showWalletColumn: false,
   isWalletKnown: false,
@@ -740,13 +747,15 @@ describe('the list past its first twenty tokens', () => {
     expect(label()).toBe(more(10));
   });
 
+  const firstRanking: Partial<typeof props> = {
+    accountRankReady: true,
+    positionReadState: (_provider, _networkId, symbol) =>
+      symbol === 'T40' ? 10 : 0,
+  };
+
   it('stays as it is through a sort and a refresh that ranks a deposit first', () => {
     const update = renderList({ catalogRows: catalog(45) });
-    update({
-      catalogRows: catalog(45),
-      positionReadState: (_provider, _networkId, symbol) =>
-        symbol === 'T40' ? 10 : 0,
-    });
+    update({ catalogRows: catalog(45), ...firstRanking });
     expect(shown()).toEqual(['T40', ...names(1, 19)]);
     press('sort');
     expect(shown()).toEqual(names(26, 45).toReversed());
@@ -767,6 +776,136 @@ describe('the list past its first twenty tokens', () => {
     expect(isOpen(row)).toBe(true);
     expect(shown()).toContain(symbol);
     expect(shown()).toHaveLength(count);
+  });
+
+  const target = 'earn-desktop-row-earn:T20';
+  const beforeRanking = (at?: number, symbol = 'T20') =>
+    renderList({
+      catalogRows: catalog(45),
+      accountRankReady: false,
+      openRequest: at ? { symbol, at } : undefined,
+    });
+  const pageContent = () => {
+    const page = screen.getByTestId('earn-page-scroller');
+    Object.defineProperty(page, 'scrollHeight', { value: 4000 });
+    const content = page.firstElementChild as HTMLElement;
+    content.style.overflowAnchor = 'auto';
+    return content;
+  };
+
+  it('reveals a breadcrumb target pushed past twenty by the first ranking without scrolling twice', () => {
+    const scrollIntoView = jest.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const update = beforeRanking(103);
+    const page = pageContent();
+    expect(shown()).toEqual(names(1, 20));
+    update(firstRanking);
+    expect(page.style.overflowAnchor).toBe('none');
+    act(() => jest.advanceTimersByTime(16));
+    expect(page.style.overflowAnchor).toBe('none');
+    act(() => jest.advanceTimersByTime(16));
+    expect(page.style.overflowAnchor).toBe('auto');
+    expect(shown()[20]).toBe('T20');
+    expect(label()).toBe(LESS);
+    expect(isOpen(screen.getByTestId(target))).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the user scrolls', 112, () => fireEvent.wheel(document.body)],
+    ['the tab unmounts', 113, cleanup],
+  ] as const)('restores anchoring immediately if %s', (_reason, at, cancel) => {
+    // jest-setup replaces this listener, so use jsdom's real event dispatch.
+    const events: EventTarget = globalThis.window;
+    jest
+      .spyOn(events, 'addEventListener')
+      .mockImplementation(EventTarget.prototype.addEventListener.bind(events));
+    const update = beforeRanking(at);
+    const page = pageContent();
+    update(firstRanking);
+    expect(page.style.overflowAnchor).toBe('none');
+    cancel();
+    expect(page.style.overflowAnchor).toBe('auto');
+  });
+
+  it('also checks the row kept by Compare all after the first ranking', () => {
+    const update = beforeRanking();
+    const categoryRequest = {
+      category: 'stable',
+      at: 2,
+      keepsPlace: true,
+    } as const;
+    placeRows(300);
+    search('T20');
+    press(target);
+    update({ categoryRequest });
+    expect(shown()).toEqual(names(1, 20));
+    // Hiding the open card, even for one commit, loses its height and scroll position.
+    const row = screen.getByTestId(target);
+    const visibility = new MutationObserver(() => undefined);
+    visibility.observe(screen.getByTestId('earn-page-scroller'), {
+      subtree: true,
+      attributeFilter: ['hidden'],
+    });
+    update({ categoryRequest, ...firstRanking });
+    expect(visibility.takeRecords().some((m) => m.target.contains(row))).toBe(
+      false,
+    );
+    visibility.disconnect();
+    expect(shown()[20]).toBe('T20');
+  });
+
+  it('does not expand for a manually opened row', () => {
+    const update = beforeRanking();
+    press(target);
+    update(firstRanking);
+    expect(shown()).toEqual(['T40', ...names(1, 19)]);
+  });
+
+  it('consumes the request even when the first ranking leaves it in the first twenty', () => {
+    const update = beforeRanking(104, 'T19');
+    const page = pageContent();
+    update(firstRanking);
+    expect(page.style.overflowAnchor).toBe('auto');
+    expect(shown()).toEqual(['T40', ...names(1, 19)]);
+    update({
+      accountRankReady: true,
+      positionReadState: (_provider, _networkId, symbol) =>
+        symbol === 'T40' || symbol === 'T41' ? 10 : 0,
+    });
+    expect(shown()).toEqual(['T40', 'T41', ...names(1, 18)]);
+    expect(page.style.overflowAnchor).toBe('auto');
+  });
+
+  const pressTwice = (id: string) => {
+    press(id);
+    press(id);
+  };
+  const sortByRate = () => fireEvent.click(screen.getAllByTestId('sort')[0]);
+  it.each([
+    ['the user folds the list', 105, () => pressTwice(MORE)],
+    ['the user reopens the row', 106, () => pressTwice(target)],
+    ['the filter changes', 107, () => search('t')],
+    ['the sort changes', 108, sortByRate],
+  ] as const)('cancels the pending reveal when %s', (_reason, at, change) => {
+    const update = beforeRanking(at);
+    change();
+    update(firstRanking);
+    expect(label()).toBe(more(25));
+  });
+
+  it('drops a pending request on account change', () => {
+    const update = beforeRanking(109);
+    update({ accountScope: 'second' });
+    update(firstRanking);
+    expect(label()).toBe(more(25));
+  });
+
+  it('lets a newer breadcrumb supersede the target as the first ranking arrives', () => {
+    const update = beforeRanking(110);
+    update({ ...firstRanking, openRequest: { symbol: 'T5', at: 111 } });
+    expect(isOpen(screen.getByTestId('earn-desktop-row-earn:T5'))).toBe(true);
+    expect(label()).toBe(more(25));
   });
 
   it('keeps the row Compare all came from in view when it is past them', () => {
