@@ -227,8 +227,10 @@ Android records also include `"assetIndexSha256"` (64-char SHA-256 hex of
 ## Diff verification
 
 The mobile archive uses the locked EAS CLI with a temporary static Expo
-project derived from `apps/mobile/app.json`. The release checks still require
-the approved build identity and package digest. Android indexes only
+project derived from `apps/mobile/app.json`. CI reads the project UUID from
+`app.id` and builds `@owner/slug` from `app.ownerAccount.name` and `app.slug`.
+Older `project` and `projectId` records remain supported. The release checks
+still require the approved build identity and package digest. Android indexes only
 split-safe, allowlisted media and fonts staged under `base-bundle/.android-res`.
 Unknown or density-dependent resources travel in the diff when needed.
 
@@ -239,10 +241,28 @@ script fail the build. Full-only uploads remain available without a verified bas
 CI validates the four descriptors, checks the base
 metadata digest and reconstructs from the archived files alone. Any file
 or byte mismatch with the full ZIP stops artifact upload. The step summary
-reports byte counts and reuse, patch and change counts. Ratios above 5%
-produce a warning because larger updates can legitimately exceed that size.
+reports byte counts, the diff-to-full ratio and file counts. Only the compressed
+diff ZIP size determines whether CI requires confirmation.
 
 When a diff ZIP is present, the QA upload job checks that the full and diff
 bundles have distinct URLs and the same server-assigned version. This version
 can differ from the CI bundle version. If pairing fails, check the uploaded
 files on the server before retrying.
+
+### Confirm a diff larger than 10 MiB
+
+A verified diff up to and including 10,485,760 bytes uploads automatically.
+Above that limit CI stops the affected platform before artifact and QA upload.
+
+1. Check the byte count and file counts in the failed job summary. Investigate
+   unexpected growth before approving the build.
+2. Select **Run workflow** on the same commit and keep the same PR number if
+   applicable. For an automatic daily build, run the corresponding native or
+   desktop bundle workflow manually on the same source revision.
+3. Paste the summary's `confirm_large_diff` value into the matching input.
+   For multiple platforms, join the values with commas and no spaces.
+
+Each value binds the platform, checked-out commit and ZIP size rounded up to
+whole MiB. A different commit or rounded size needs a new confirmation.
+**Re-run failed jobs** keeps the original inputs and cannot grant approval.
+A fresh dispatch rebuilds the bundles and reruns all integrity checks.

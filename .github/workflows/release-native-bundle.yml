@@ -10,6 +10,11 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      confirm_large_diff:
+        description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
+        type: string
+        required: false
   workflow_call:
     inputs:
       build_number:
@@ -607,6 +612,7 @@ jobs:
       - name: Generate Diff Bundle
         env:
           PLATFORM: ${{ matrix.platform }}
+          CONFIRM_LARGE_DIFF: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_large_diff || '' }}
         run: |
           set -euo pipefail
 
@@ -641,6 +647,21 @@ jobs:
           fi
           node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"
           node development/scripts/verify-ota-diff-bundle.js "$PLATFORM" "$BASE_DIR" apps/mobile/out-dir-bundle-zip
+
+          # Keep the upload gate in the workflow even when the checkout predates it.
+          diff_bytes=$(wc -c < "$DIFF_ZIP_PATH")
+          mib=$((1024 * 1024))
+          if (( diff_bytes > 10 * mib )); then
+            commit=$(git rev-parse HEAD)
+            confirmation="${PLATFORM}@${commit}:$(((diff_bytes + mib - 1) / mib))MiB"
+            if [[ ",$CONFIRM_LARGE_DIFF," != *",$confirmation,"* ]]; then
+              message="$PLATFORM OTA diff is $diff_bytes bytes (>10 MiB). Review the size, then use Run workflow on the same commit with confirm_large_diff=$confirmation"
+              echo "::error::$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Confirmed oversized OTA diff for $confirmation ($diff_bytes bytes)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: upload zips
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -715,20 +736,14 @@ jobs:
   # iOS and Android upload independently and one slot's failure doesn't block
   # the other.
   #
-  # Two scenarios the `if:` has to thread:
-  # 1. Upstream `release-native-bundle` is *skipped* (workflow_run fired with a
-  #    failed daily-build, or prepare-bundle-version skipped). `!cancelled() &&
-  #    !failure()` is true for "skipped", so qa-upload would run and fail at
-  #    metadata download. Require explicit success-or-failure result.
-  # 2. Upstream is a matrix (ios + android). `needs.X.result` is the aggregate
-  #    — one slot failing reports 'failure' even when the other succeeded. We
-  #    still want to run qa-upload for the succeeded slot, so accept 'failure'
-  #    here. With `fail-fast: false` below, the failed-platform qa-upload slot
-  #    fails at "Download QA upload metadata" (its artifact never uploaded),
-  #    which is the right outcome and keeps the good platform unblocked.
+  # !cancelled() overrides the implicit success() check. Only a shared matrix
+  # can have a successful sibling after a failure. Each upload still requires
+  # its own metadata artifact. Skipped and cancelled builds must stay skipped.
   qa-upload:
     needs: release-native-bundle
-    if: ${{ needs.release-native-bundle.result == 'success' || needs.release-native-bundle.result == 'failure' }}
+    if: >-
+      ${{ !cancelled() && (needs.release-native-bundle.result == 'success' ||
+        (inputs.platform == '' && needs.release-native-bundle.result == 'failure')) }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

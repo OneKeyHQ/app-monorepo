@@ -15,7 +15,10 @@ import {
   releaseEarnFunding,
   reserveEarnFunding,
 } from './earnFundingRegistry';
-import { isEarnBridge } from './earnRouter.utils';
+import {
+  isEarnBridge,
+  resolveEarnQuoteExpectedAmount,
+} from './earnRouter.utils';
 import {
   EarnSwapError,
   confirmEarnSwap,
@@ -64,8 +67,8 @@ export async function sendEarnTransfer({
   isCurrent: () => boolean;
   conflictScopes?: string[];
   transferLimits?: IEarnVaultQuoteLimits;
-  // An empty minimum means the quote makes no guarantee. Only the receiving
-  // protocol can decide whether the estimate alone is enough.
+  // Follows Swap's optional minToAmount contract: passes minToAmount when the
+  // provider supplies one, or falls back to toAmount for estimate-only quotes.
   beforeSend?: (
     expectedAmount: string,
     quotedAmount?: string,
@@ -132,8 +135,12 @@ export async function sendEarnTransfer({
   });
   if (!isCurrent()) return false;
   onQuote?.(quote);
+  const quoteExpectedAmount = resolveEarnQuoteExpectedAmount(
+    quote.minToAmount,
+    quote.toAmount,
+  );
   const mayProceed =
-    !beforeSend || (await beforeSend(quote.minToAmount || '', quote.toAmount));
+    !beforeSend || (await beforeSend(quoteExpectedAmount, quote.toAmount));
   if (!mayProceed || !isCurrent()) return false;
   const prepared = await prepareEarnSwap({
     quote,
@@ -149,12 +156,15 @@ export async function sendEarnTransfer({
   // The builder can reduce the quoted minimum before the first review,
   // just as it can when the user edits slippage.
   const built = prepared.buildRes.result;
-  const minimum = built.minToAmount || '';
+  const builtToAmount = built.toAmount || quote.toAmount;
+  const minimum = resolveEarnQuoteExpectedAmount(
+    built.minToAmount,
+    builtToAmount,
+  );
   if (
     beforeSend &&
-    (minimum !== (quote.minToAmount || '') ||
-      built.toAmount !== quote.toAmount) &&
-    (!(await beforeSend(minimum, built.toAmount)) || !isCurrent())
+    (minimum !== quoteExpectedAmount || builtToAmount !== quote.toAmount) &&
+    (!(await beforeSend(minimum, builtToAmount)) || !isCurrent())
   ) {
     return false;
   }
@@ -195,11 +205,15 @@ export async function sendEarnTransfer({
                 slippageOverride: slippagePercentage,
               });
               const rebuiltResult = rebuiltPrepared.buildRes.result;
+              const rebuiltToAmount = rebuiltResult.toAmount || quote.toAmount;
               const mayUseRebuilt =
                 !beforeSend ||
                 (await beforeSend(
-                  rebuiltResult.minToAmount || '',
-                  rebuiltResult.toAmount || quote.toAmount,
+                  resolveEarnQuoteExpectedAmount(
+                    rebuiltResult.minToAmount,
+                    rebuiltToAmount,
+                  ),
+                  rebuiltToAmount,
                 ));
               if (!mayUseRebuilt) {
                 const blockedError = new EarnSwapError('unsupported');

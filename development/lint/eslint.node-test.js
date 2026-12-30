@@ -518,6 +518,38 @@ test('checks Android Fabric props in local TSX spreads using oxlint scopes', () 
   }
 });
 
+test('warns without blocking on an Android opacity change in a TSX spread', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-opacity-'));
+  const file = path.join(dir, 'Panel.tsx');
+  const root = path.resolve(__dirname, '../..');
+  try {
+    fs.writeFileSync(
+      file,
+      `
+      const dim = { opacity: busy ? 0.5 : 1 } as const;
+      const panel = <Stack {...dim}><Text /></Stack>;
+      const fixed = <Stack {...dim} collapsable={platformEnv.isNativeAndroid ? false : undefined}><Text /></Stack>;
+    `,
+    );
+    const output = execFileSync(
+      process.execPath,
+      [
+        resolvePackageBinary('oxlint', root),
+        '--config',
+        path.join(root, '.oxlintrc.android-fabric.json'),
+        '--format',
+        'unix',
+        file,
+      ],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.match(output, /Panel\.tsx:3:.*opacity.*Android Fabric/);
+    assert.doesNotMatch(output, /Panel\.tsx:4:/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('oxlint no-restricted-imports overrides preserve global patterns and enforce package hierarchy', () => {
   const config = parseOxlintConfig(fs.readFileSync(OXLINT_CONFIG_PATH, 'utf8'));
   const rootRule = config.rules['no-restricted-imports'];
