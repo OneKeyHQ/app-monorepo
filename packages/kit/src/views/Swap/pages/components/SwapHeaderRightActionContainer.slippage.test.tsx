@@ -673,6 +673,42 @@ it('ignores a stale exact echo superseded by a newer accepted snapshot', async (
 });
 
 it.each([true, false])(
+  'keeps a cleared alternate-account switch across earlier exact echoes (accepted=%s)',
+  async (accepted) => {
+    const initial = {
+      ...settings(),
+      swapSlippagePercentageMode: 'Custom',
+      swapEnableRecipientAddress: true,
+      swapToAnotherAccountSwitchOn: true,
+    };
+    await receive(initial);
+    openDialog();
+    const [first, second, third] = [delayWrite(), delayWrite(), delayWrite()];
+    await press('0.5%');
+    await receive({ ...initial, swapToAnotherAccountSwitchOn: false });
+    await press('0.1%', 'Auto');
+    await receive(sent(0));
+    await first(true);
+    await second(accepted);
+    await third(accepted);
+    if (!accepted) {
+      expect(settings()).toEqual(sent(0));
+      return;
+    }
+    await receive(sent(1));
+    await press('Custom');
+    expect(sent()).toMatchObject({
+      swapSlippagePercentageMode: 'Custom',
+      swapSlippagePercentageCustomValue: 0.1,
+      swapToAnotherAccountSwitchOn: false,
+    });
+    await receive(sent(2));
+    await receive(sent());
+    expect(settings()).toEqual(sent());
+  },
+);
+
+it.each([true, false])(
   'keeps alternate-account switch on coalesced privacy-off after Recipient toggle (firstOk=%s)',
   async (firstOk) => {
     const initial = {

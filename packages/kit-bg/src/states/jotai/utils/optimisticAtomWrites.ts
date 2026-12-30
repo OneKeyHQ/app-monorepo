@@ -101,25 +101,35 @@ function getExpectedValue(state: IOptimisticAtomState) {
 function applyBaseAndReplay(
   name: string,
   state: IOptimisticAtomState,
-  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  bgPayload?: Record<string, unknown>,
 ): { ignore: true } | { ignore: false; payload: unknown } {
-  const base = applyAcceptedWrites(state, payload);
   state.authoritativeValue = base;
   let nextValue: unknown = base;
   for (const write of state.pending) {
     if (write.updater) {
-      nextValue = write.updater(nextValue);
-      // Preserve bg keys when a pending write's sent keys already match
-      // payload (e.g. a coalesced Recipient off -> on round-trip).
-      if (
-        write.updater !== identity &&
-        write.keys &&
-        isPlainRecord(nextValue) &&
-        !matchesKeys(nextValue, payload, write.keys)
-      ) {
-        const entry = state.unobserved.find((e) => e.seq === write.seq);
-        if (entry && matchesKeys(payload, entry.sentValue, write.keys)) {
-          nextValue = copyKeys(nextValue, payload, write.keys);
+      const entry =
+        write.updater !== identity
+          ? state.unobserved.find((e) => e.seq === write.seq)
+          : undefined;
+      if (!bgPayload && entry) {
+        // Later unobserved pending writes already carry full snapshots sent
+        // after this earlier exact echo; preserve them while authoritativeValue
+        // still tracks the rollback base.
+        nextValue = entry.sentValue;
+      } else {
+        nextValue = write.updater(nextValue);
+        // Preserve bg keys when a pending write's sent keys already match
+        // bgPayload (e.g. a coalesced Recipient off -> on round-trip).
+        if (
+          bgPayload &&
+          entry &&
+          write.keys &&
+          isPlainRecord(nextValue) &&
+          !matchesKeys(nextValue, bgPayload, write.keys) &&
+          matchesKeys(bgPayload, entry.sentValue, write.keys)
+        ) {
+          nextValue = copyKeys(nextValue, bgPayload, write.keys);
         }
       }
       write.value = nextValue;
@@ -279,14 +289,18 @@ export function resolveBgEchoForOptimisticWrite(
     for (const write of state.pending) {
       if (write.seq <= seq) write.updater = identity;
     }
-    // A later completed write supersedes this echo, unless the same snapshot
-    // could also be the last broadcast of a coalesced batch (A → B → A).
+    // A later accepted write already replaced the full atom on bg; rebase on
+    // its sent snapshot rather than ignoring this echo and keeping a stale
+    // replayed cache.
+    let base = payload;
     for (let i = state.unobserved.length - 1; i >= 0; i -= 1) {
       const entry = state.unobserved[i];
-      if (isEqual(entry.sentValue, payload)) break;
-      if (!isPending(state, entry.seq)) return { ignore: true };
+      if (!isPending(state, entry.seq)) {
+        base = entry.sentValue;
+        break;
+      }
     }
-    return applyBaseAndReplay(name, state, payload);
+    return applyBaseAndReplay(name, state, base);
   }
 
   // The background can coalesce writes with changes to other fields. Confirm
@@ -322,5 +336,10 @@ export function resolveBgEchoForOptimisticWrite(
       write.updater = identity;
     }
   }
-  return applyBaseAndReplay(name, state, payload);
+  return applyBaseAndReplay(
+    name,
+    state,
+    applyAcceptedWrites(state, payload),
+    payload,
+  );
 }
