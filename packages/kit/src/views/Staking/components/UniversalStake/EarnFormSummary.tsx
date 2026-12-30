@@ -784,11 +784,13 @@ const HERO_PARTS_HEIGHT = 20;
  */
 function EarnOutcomeHero({
   outcome,
+  isPending,
   isDimmed,
   fadesIn,
   testID,
 }: {
   outcome: IEarnOutcome;
+  isPending?: boolean;
   isDimmed?: boolean;
   fadesIn?: boolean;
   testID?: string;
@@ -844,7 +846,7 @@ function EarnOutcomeHero({
         enterStyle={fadesIn && hasValues ? FADE_IN : undefined}
       >
         <XStack h={HERO_FIGURE_HEIGHT} ai="center">
-          {figureText}
+          {isPending ? <Skeleton w={96} h={32} /> : figureText}
         </XStack>
         <XStack h={HERO_PARTS_HEIGHT} ai="center">
           <EarnAmountText
@@ -1183,6 +1185,7 @@ export function EarnFormSummary({
 }) {
   const carry = useContext(EarnOutcomeCarryContext);
   const isCompact = useContext(EarnFormCompactContext);
+  const offersInline = useContext(EarnFormOffersInlineContext);
   const hidesEmpty = hidesEmptyFigures ?? isCompact;
   const part = useContext(EarnFormSummaryPartContext);
   // Figures there as the form mounts are on screen already (the last
@@ -1287,6 +1290,9 @@ export function EarnFormSummary({
             <EarnOutcomeHero
               testID="earn-form-outcome"
               outcome={shownOutcome}
+              isPending={
+                !offersInline && isOutcomeLoading && !shownOutcome.values.length
+              }
               isDimmed={Boolean(isOutcomeLoading) || isDimmed}
               fadesIn={!isFirstRenderRef.current}
             />

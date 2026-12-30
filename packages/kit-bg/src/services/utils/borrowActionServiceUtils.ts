@@ -1,11 +1,15 @@
 // Loaded only through ServiceStaking background-method calls so user-triggered
 // borrow actions do not increase the native background startup graph.
 import BigNumber from 'bignumber.js';
+import { z } from 'zod';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 import type {
   IBorrowCheckAmount,
   IBorrowEModeStatus,
@@ -57,6 +61,20 @@ async function resolveBorrowActionAccount(
   return accountAddress;
 }
 
+function isSuccessfulPreview(code: unknown) {
+  return code === 0 || code === '0';
+}
+
+function collateralPreviewError(
+  key = ETranslations.defi_action_unavailable__msg,
+) {
+  return new OneKeyLocalError({
+    key,
+    message: appLocale.intl.formatMessage({ id: key }),
+    autoToast: false,
+  });
+}
+
 export async function getBorrowTransactionConfirmation(
   service: IBorrowActionServiceContext,
   params: {
@@ -93,6 +111,7 @@ export async function getBorrowTransactionConfirmation(
   });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.get<{
+    code: unknown;
     data: IBorrowTransactionConfirmation;
   }>('/earn/v1/borrow/transaction-confirmation', {
     params: {
@@ -101,6 +120,16 @@ export async function getBorrowTransactionConfirmation(
       accountAddress,
     },
   });
+  // Other actions can omit blockRepay. Kamino's collateral repayment must
+  // explicitly report whether the projected position blocks repayment.
+  if (
+    params.action === 'repayWithCollateral' &&
+    params.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+    (!isSuccessfulPreview(response.data?.code) ||
+      typeof response.data.data?.blockRepay !== 'boolean')
+  ) {
+    throw collateralPreviewError();
+  }
   return response.data.data;
 }
 
@@ -366,6 +395,49 @@ export async function getBorrowCheckAmount(
   return response.data;
 }
 
+function extractBorrowCheckFailureMessage(response: {
+  message?: string;
+  data?: IBorrowCheckAmount;
+}): string | undefined {
+  const alertText = (response.data?.alerts ?? [])
+    .flatMap((alert) => [alert?.description, alert?.text, alert?.title])
+    .find((item) => typeof item?.text === 'string' && item.text.trim());
+  return alertText?.text.trim() || response.message?.trim() || undefined;
+}
+
+/**
+ * Morpho lends and gives collateral back through its router, which has to be
+ * allowed to act for the account, once per network. The transaction that
+ * allows it, or nothing when it is allowed already
+ */
+export async function borrowBuildMorphoAuthorizationTransaction(
+  service: IBorrowActionServiceContext,
+  params: {
+    networkId: string;
+    provider: string;
+    marketAddress: string;
+    reserveAddress: string;
+    accountId: string;
+    expectedAccountAddress?: string;
+    action: 'borrow' | 'withdraw';
+    amount: string;
+  },
+): Promise<IBorrowUnsignedTransaction | undefined> {
+  const response = await getBorrowCheckAmount(service, params);
+  if (!isSuccessfulPreview(response.code) || response.data?.result !== true) {
+    throw new OneKeyLocalError(
+      extractBorrowCheckFailureMessage(response) ||
+        'Borrow amount check failed',
+    );
+  }
+  const isAllowed = !response.data.quote?.approvals?.some(
+    ({ type }) => type === 'authorize',
+  );
+  if (isAllowed) return undefined;
+  const { action: _action, amount: _amount, ...market } = params;
+  return borrowBuildApproveDelegationTransaction(service, market);
+}
+
 export async function getBorrowEstimateFee(
   service: IBorrowActionServiceContext,
   params: {
@@ -493,6 +565,27 @@ export async function borrowBuildRepayTransaction(
     accountId,
     expectedAccountAddress,
   });
+  // Morpho closes a loan on a quote just read: the most it may take, for the
+  // interest still to come, and until when
+  let quote: IBorrowCheckAmount['quote'];
+  if (repayAll && params.provider === EBorrowProviderEnum.MorphoMarket) {
+    const check = await getBorrowCheckAmount(service, {
+      ...params,
+      action: 'repay',
+    });
+    if (
+      !isSuccessfulPreview(check.code) ||
+      check.data?.result !== true ||
+      !check.data.quote?.maxRepayAssets ||
+      !check.data.quote?.deadline
+    ) {
+      throw new OneKeyLocalError(
+        extractBorrowCheckFailureMessage(check) ||
+          'Morpho full repayment quote unavailable',
+      );
+    }
+    quote = check.data.quote;
+  }
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -500,9 +593,31 @@ export async function borrowBuildRepayTransaction(
     ...rest,
     accountAddress,
     ...(repayAll !== undefined ? { repayAll } : {}),
+    ...(quote
+      ? { maxRepayAssets: quote.maxRepayAssets, deadline: quote.deadline }
+      : {}),
   });
   return response.data.data;
 }
+
+// Both the form and the post-setup refresh need a payable quote. Keep the
+// provider's exact decimal string, including exponent notation for small sums.
+const collateralQuoteSchema = z.object({
+  router: z.string(),
+  swapIn: z
+    .string()
+    .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
+    .refine((value) => {
+      const amount = new BigNumber(value);
+      return amount.isFinite() && amount.gt(0);
+    }),
+  swapInReserveAddress: z.string().min(1),
+  minimalExpectedSwapOut: z.string(),
+  minimalExpectedSwapOutSymbol: z.string(),
+  fillPrice: z.string(),
+  maxPriceImpact: z.string(),
+  routeKey: z.string().optional(),
+});
 
 export async function getBorrowRepayWithCollateralQuote(
   service: IBorrowActionServiceContext,
@@ -529,14 +644,29 @@ export async function getBorrowRepayWithCollateralQuote(
     expectedAccountAddress,
   });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
-  const response = await client.post<{
-    data: IRepayWithCollateralQuote;
-  }>('/earn/v1/borrow/repay-with-collateral/quote', {
-    ...rest,
-    accountAddress,
-    amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
-  });
-  return response.data.data;
+  const response = await client.post<{ code: unknown; data: unknown }>(
+    '/earn/v1/borrow/repay-with-collateral/quote',
+    {
+      ...rest,
+      accountAddress,
+      amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
+    },
+  );
+  if (!isSuccessfulPreview(response.data?.code)) {
+    throw collateralPreviewError();
+  }
+  const result = collateralQuoteSchema.safeParse(response.data.data);
+  if (!result.success) {
+    throw collateralPreviewError(ETranslations.buy_error_no_quote__msg);
+  }
+  const quote: IRepayWithCollateralQuote = result.data;
+  const reserve = networkUtils.isEvmNetwork({ networkId: params.networkId })
+    ? quote.swapInReserveAddress.toLowerCase()
+    : quote.swapInReserveAddress;
+  if (reserve !== rest.collateralReserveAddress) {
+    throw collateralPreviewError();
+  }
+  return quote;
 }
 
 export async function borrowBuildRepayWithCollateralTransaction(

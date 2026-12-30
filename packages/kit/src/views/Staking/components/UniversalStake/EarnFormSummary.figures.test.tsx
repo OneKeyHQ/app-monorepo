@@ -40,7 +40,10 @@ jest.mock('@onekeyhq/components', () => {
     ),
     Icon: Nothing,
     SizableText: ({ children }: IBox) => <span>{children}</span>,
-    Skeleton: { BodyMd: Nothing, BodyLg: Nothing },
+    Skeleton: Object.assign(() => <i data-testid="pending-figure" />, {
+      BodyMd: Nothing,
+      BodyLg: Nothing,
+    }),
     XStack: Box,
     YStack: Box,
   };
@@ -161,6 +164,8 @@ describe("a window's result", () => {
     expect(folds()).toEqual(['true']);
     expect(amounts()).toEqual([]);
     rerender(inWindow(<EarnFormSummary outcome={yearly([])} isLoading />));
+    expect(screen.getByTestId('pending-figure')).toBeTruthy();
+    expect(amounts()).not.toContain('$0.00');
     expect(folds()).toEqual(['false']);
     rerender(
       inWindow(
@@ -170,6 +175,7 @@ describe("a window's result", () => {
       ),
     );
     expect(folds()).toEqual(['false']);
+    expect(screen.queryByTestId('pending-figure')).toBeNull();
     expect(amounts()).toEqual(['$120.50', '0.04 ETH']);
   });
 });

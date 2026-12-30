@@ -45,6 +45,12 @@ export const isToolboxUpdateIndicatorRedundant = (_params: {
   fileType: EUpdateFileType;
 }): boolean => false;
 
+export const shouldShowToolboxDot = ({
+  firmware,
+  xfpMissing,
+}: Parameters<typeof import('./updateStrategy').shouldShowToolboxDot>[0]) =>
+  firmware || xfpMissing;
+
 export const useAppChangeLog = () => {
   const response = usePromiseResult(
     () => backgroundApiProxy.serviceAppUpdate.fetchChangeLog(),
@@ -159,4 +165,25 @@ export async function runDownloadWithRetry<T>(
 
 export function AppUpdateForeground() {
   return null;
+}
+
+export function renderSettingsVersionItem<T>(
+  _info: Pick<ReturnType<typeof useAppUpdateInfo>, 'data' | 'isNeedUpdate'>,
+  views: { Upgrade: () => T; Current: () => T },
+) {
+  return views.Current();
+}
+
+export function renderVersionNotice<T>(
+  facts: {
+    missing: boolean;
+    sameApp: boolean;
+    sameBundle: boolean;
+    hidden: boolean;
+  },
+  render: () => T,
+) {
+  return !facts.hidden && (facts.missing || (facts.sameApp && facts.sameBundle))
+    ? render()
+    : null;
 }

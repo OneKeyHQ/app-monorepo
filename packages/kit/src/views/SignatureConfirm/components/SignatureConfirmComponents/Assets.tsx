@@ -167,7 +167,6 @@ function SignatureAssetDetailItem({
   inSimulation,
   isSmallSize,
   isHero,
-  isAmountExact,
   price,
   ...rest
 }: {
@@ -193,8 +192,6 @@ function SignatureAssetDetailItem({
   inSimulation?: boolean;
   isSmallSize?: boolean;
   isHero?: boolean;
-  // A hero amount written to its last digit rather than as a balance: an allowance.
-  isAmountExact?: boolean;
   // The token's price: a hero amount shows what it is worth on its line.
   price?: number | string;
 } & ISignatureConfirmItemType) {
@@ -435,7 +432,7 @@ function SignatureAssetDetailItem({
             color={textColor}
             {...textProps}
           >
-            {formatHeroAmount(shownAmount, isHero, isAmountExact)}
+            {formatHeroAmount(shownAmount, isHero)}
           </SizableText>
         ) : null}
         {labelText && !isLabelBelow ? (
@@ -521,7 +518,6 @@ function SignatureAssetDetailItem({
     isSmallSize,
     heroStep,
     isHero,
-    isAmountExact,
     isLastHeroStep,
     isSymbolBelow,
     inSimulation,
@@ -806,7 +802,6 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
       }}
       showNetwork={component.showNetwork ?? showNetwork}
       editable={isEditable}
-      isAmountExact
       {...rest}
     />
   );
@@ -850,6 +845,7 @@ function AssetsInternalAssets(props: IInternalAssetsProps) {
       type={component.isNFT ? 'nft' : 'token'}
       transferDirection={component.transferDirection}
       NFTType={component.NFTType}
+      price={component.price}
       {...rest}
     />
   );

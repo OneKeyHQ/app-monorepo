@@ -31,6 +31,7 @@ import type {
  */
 export function BorrowInfoCard({
   action,
+  amountValue,
   isDisabled,
   token,
   accountId,
@@ -43,6 +44,7 @@ export function BorrowInfoCard({
   IManagePositionState,
   'action' | 'isDisabled' | 'token' | 'accountId' | 'networkId'
 > &
+  Partial<Pick<IManagePositionState, 'amountValue'>> &
   Pick<
     IManagePositionActionResult,
     'transactionConfirmation' | 'transactionConfirmationLoading'
@@ -55,7 +57,14 @@ export function BorrowInfoCard({
   if (action !== 'supply' && isDisabled) return null;
 
   if (!transactionConfirmation && transactionConfirmationLoading) {
-    return <BorrowInfoSectionSkeleton action={action} />;
+    return (
+      <BorrowInfoSectionSkeleton
+        action={action}
+        amountValue={amountValue}
+        showApyDetail={showApyDetail}
+        showSwapOrBridge={Boolean(showSwapOrBridge && token)}
+      />
+    );
   }
 
   // Check what info items are available
@@ -77,50 +86,24 @@ export function BorrowInfoCard({
     showSwapOrBridge && token && (action === 'supply' || action === 'repay');
 
   const hasPrimaryInfo = hasHealthFactor || hasMySupply || hasMyBorrow;
-  const hasSecondaryInfo =
-    hasApyDetail ||
-    hasRefundableFee ||
-    hasRefundFee ||
-    hasCollateralStatus ||
-    shouldShowSwapOrBridge;
+  const hasNonSwapSecondaryInfo =
+    hasApyDetail || hasRefundableFee || hasRefundFee || hasCollateralStatus;
+  const hasSecondaryInfo = hasNonSwapSecondaryInfo || shouldShowSwapOrBridge;
+  const hasNonSwapInfo = hasPrimaryInfo || hasNonSwapSecondaryInfo;
 
   const showInfoSection = hasPrimaryInfo || hasSecondaryInfo;
 
   if (!showInfoSection) return null;
 
-  // Divider rendering logic differs by action:
-  // - Supply: shows divider when token exists and has primary or secondary info
-  // - Borrow/Repay: always shows divider
-  // - Withdraw: shows divider when has primary info AND has secondary info
-  const showDivider = (() => {
-    if (action === 'supply') {
-      // Without the swap or bridge row, which always follows it, the divider
-      // only goes between two parts that both have rows
-      if (!showSwapOrBridge) {
-        return hasPrimaryInfo && hasSecondaryInfo;
-      }
-      // Supply: complex condition from original code
-      return (
-        token &&
-        (hasHealthFactor ||
-          hasMySupply ||
-          hasApyDetail ||
-          hasRefundableFee ||
-          hasCollateralStatus)
-      );
-    }
-    if (action === 'borrow' || action === 'repay') {
-      // Borrow/Repay: always show divider
-      return true;
-    }
-    // Withdraw: show divider when both sections have content
-    return (hasHealthFactor || hasMySupply) && (hasApyDetail || hasRefundFee);
-  })();
+  // Only render a divider when both Primary Info and Secondary Info have
+  // visible rows.
+  const showDivider = hasPrimaryInfo && hasSecondaryInfo;
 
   return (
     <YStack
-      p="$3.5"
-      pt="$5"
+      px="$3.5"
+      pt={hasNonSwapInfo ? '$5' : '$3.5'}
+      pb={shouldShowSwapOrBridge ? '$3.5' : '$5'}
       borderRadius="$3"
       borderWidth={StyleSheet.hairlineWidth}
       borderColor="$borderSubdued"
@@ -257,6 +240,7 @@ export function InfoDisplaySection({
   return (
     <BorrowInfoCard
       action={state.action}
+      amountValue={state.amountValue}
       isDisabled={state.isDisabled}
       token={state.token}
       accountId={state.accountId}

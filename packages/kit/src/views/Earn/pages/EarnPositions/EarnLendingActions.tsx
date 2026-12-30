@@ -457,7 +457,8 @@ const ALERT_TONES: Record<
  * The market's warnings and its health factor's (liquidation, a frozen
  * reserve), each a line under the card's figures: the Notice's icon and the
  * server's words in the warning's color, as the market page ranks them.
- * Never dropped; the actions they need are the rows' own (PORT-16)
+ * Actions belong to the asset rows (PORT-16). Notices with different actions
+ * or details can still produce the same visible line on this card.
  */
 export function LendingAlerts() {
   const card = useContext(LendingCardContext);
@@ -465,17 +466,22 @@ export function LendingAlerts() {
   if (!alerts?.length) {
     return null;
   }
+  const visibleLines = new Set<string>();
   return (
     <YStack testID="earn-portfolio-lending-alerts" gap="$1">
-      {alerts.map((alert, index) => {
+      {alerts.map((alert) => {
         const text = alert.title?.text ? alert.title : alert.description;
         if (!text?.text) {
           return null;
         }
-        const tone = ALERT_TONES[resolveEarnAlertType(alert.badge, 'default')];
+        const type = resolveEarnAlertType(alert.badge, 'default');
+        const key = `${type}-${text.text}`;
+        if (visibleLines.has(key)) return null;
+        visibleLines.add(key);
+        const tone = ALERT_TONES[type];
         return (
           <XStack
-            key={`${text.text}-${index}`}
+            key={key}
             testID="earn-portfolio-lending-alert"
             ai="flex-start"
             gap="$2"
@@ -601,7 +607,9 @@ export function useLendingCardRewards():
         rewards.viewOnly || actions?.isPendingHistoryAvailable(networkId),
       ),
       isPending: (row: IEarnLendingRewardRow) =>
-        !row.isElsewhere && pendingIds.has(row.claimId),
+        Boolean(
+          row.isAccruing || (!row.isElsewhere && pendingIds.has(row.claimId)),
+        ),
       open: () => {
         if (
           !actions ||

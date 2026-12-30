@@ -1,18 +1,9 @@
-/* cspell:ignore Fundings */
-
 import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import type {
-  IFundingHistoryRecord,
-  IPerpAnnotation,
-  IPerpContractInfo,
-  IPerpMarketOverview,
-  IPerpPredictedFundingVenue,
-  IRecentTrade,
-} from '@onekeyhq/shared/types/hyperliquid/sdk';
+import type { IFundingHistoryRecord } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import type {
   IPerpAssetMetaAssetType,
   IPerpsAssetMetaMap,
@@ -175,48 +166,6 @@ function getFundingRangeStart(range: IPerpFundingHistoryRange) {
   return now - 24 * 60 * 60 * 1000;
 }
 
-export function usePerpMarketOverview(coin?: string) {
-  const query = usePromiseResult<IPerpMarketOverview | undefined>(
-    async () => {
-      if (!coin) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpMarketOverview({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      undefinedResultIfError: true,
-    },
-  );
-
-  return {
-    result: query.result,
-    isLoading: query.isLoading,
-    run: query.run,
-  };
-}
-
-export function usePerpContractInfo(coin?: string) {
-  return usePromiseResult<IPerpContractInfo | undefined>(
-    async () => {
-      if (!coin) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpContractInfo({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      undefinedResultIfError: true,
-    },
-  );
-}
-
 export function usePerpFundingHistory(
   coin: string | undefined,
   range: IPerpFundingHistoryRange,
@@ -237,64 +186,6 @@ export function usePerpFundingHistory(
       watchLoading: true,
       pollingInterval: coin ? 60 * 1000 : undefined,
       initResult: [],
-      undefinedResultIfError: true,
-    },
-  );
-}
-
-export function usePerpRecentTrades(coin?: string) {
-  return usePromiseResult<IRecentTrade[]>(
-    async () => {
-      if (!coin) {
-        return [];
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpRecentTrades({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      pollingInterval: coin ? 3 * 1000 : undefined,
-      initResult: [],
-      undefinedResultIfError: true,
-    },
-  );
-}
-
-export function usePerpPredictedFundings(coin?: string) {
-  return usePromiseResult<IPerpPredictedFundingVenue[]>(
-    async () => {
-      if (!coin) {
-        return [];
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpPredictedFundings({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
-      pollingInterval: coin ? 60 * 1000 : undefined,
-      initResult: [],
-      undefinedResultIfError: true,
-    },
-  );
-}
-
-export function usePerpAnnotation(coin?: string) {
-  return usePromiseResult<IPerpAnnotation | undefined>(
-    async () => {
-      if (!coin) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceHyperliquid.getPerpAnnotation({
-        coin,
-      });
-    },
-    [coin],
-    {
-      watchLoading: true,
       undefinedResultIfError: true,
     },
   );

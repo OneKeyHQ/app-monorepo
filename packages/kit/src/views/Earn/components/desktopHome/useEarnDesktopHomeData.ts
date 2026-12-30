@@ -38,6 +38,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
+import { splitPairPositions } from '../../../Borrow/borrowPairMarkets';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
 import { isBorrowReservesPayloadUsable } from '../../../Borrow/hooks/useBorrowReserves';
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
@@ -61,7 +62,9 @@ import type {
   IEarnDesktopWalletTokenGroup,
 } from './earnDesktopHome.utils';
 
-const MARKET_POLLING_INTERVAL = timerUtils.getTimeDurationMs({ minute: 3 });
+export const MARKET_POLLING_INTERVAL = timerUtils.getTimeDurationMs({
+  minute: 3,
+});
 const ACCOUNT_POLLING_INTERVAL = timerUtils.getTimeDurationMs({ minute: 1 });
 // No endpoint spans markets yet, so each market is asked on its own; a few at
 // a time keeps a page load from queueing every request at once
@@ -586,10 +589,10 @@ export function useRememberedAccountMarket(
 }
 
 /**
- * The account's position in each market. No endpoint spans markets yet, so
- * this asks each market for the account on that market's network. Results are
- * tagged with the account they belong to, so a switch never shows the
- * previous account's loans.
+ * The account's position in each market, each of Morpho's pairs a market of its
+ * own. No endpoint spans markets yet, so this asks each entry of the list for
+ * the account on its network. Results are tagged with the account they belong
+ * to, so a switch never shows the previous account's loans.
  */
 export function useEarnDesktopAccountMarkets({
   sharedCurrency,
@@ -825,9 +828,12 @@ export function useEarnDesktopAccountMarkets({
                   ? lastGood()
                   : unverified();
               }
-              const hasLoan = reserves.borrowed.assets.some((asset) =>
-                hasPositiveBorrowBalance(asset.borrowedAmount),
-              );
+              // An entry of pairs carries each pair's own Health Factor
+              const hasLoan =
+                !reserves.pairs &&
+                reserves.borrowed.assets.some((asset) =>
+                  hasPositiveBorrowBalance(asset.borrowedAmount),
+                );
               const lastGoodHealthFactor = () =>
                 readLastVerified()?.healthFactor;
               // The server sometimes answers with an empty object; the market
@@ -836,7 +842,12 @@ export function useEarnDesktopAccountMarkets({
                 backgroundApiProxy.serviceStaking.getBorrowHealthFactor(
                   marketParams,
                 );
-              const healthFactor = hasLoan
+              // Two Electron account scopes can await the same reserves while
+              // the selector settles. Only the live one needs a follow-up.
+              // Still verify external addresses below, even for retired reads.
+              const needsHealth =
+                hasLoan && (!platformEnv.isDesktop || isCurrent());
+              const healthFactor = needsHealth
                 ? await (
                     sharedKey
                       ? shareAsyncRead(
@@ -977,7 +988,7 @@ export function useEarnDesktopAccountMarkets({
     }
   }
   // Every poll answers with new objects; equal positions keep the old ones
-  const entries = useContentStable(projectedEntries);
+  const entries = useContentStable(splitPairPositions(projectedEntries));
   const loans = useMemo(
     () =>
       entries.filter((entry) =>
@@ -1030,7 +1041,7 @@ export function useEarnDesktopAccountMarkets({
     hasPositionSnapshot:
       matchesAccountMarkets &&
       result.requestGeneration !== undefined &&
-      entries.length === markets.length &&
+      projectedEntries.length === markets.length &&
       !hasUnavailableEntries,
     hasError: Boolean(
       isScopeUnavailable ||

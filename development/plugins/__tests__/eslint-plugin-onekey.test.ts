@@ -686,3 +686,53 @@ describe('onekey/no-unsafe-android-fabric-flattening', () => {
     },
   );
 });
+
+describe('onekey/review-android-fabric-opacity', () => {
+  const errors = [{ message: /opacity.*Android Fabric/ }];
+  jsxTester.run(
+    'review-android-fabric-opacity',
+    plugin.rules['review-android-fabric-opacity'],
+    {
+      valid: [
+        '<YStack opacity={busy ? 0.5 : 0.8}><Text /></YStack>',
+        '<Stack opacity={busy ? 1 : undefined}><Text /></Stack>',
+        '<Stack opacity={platformEnv.isNativeAndroid ? 1 : 0.4}><Text /></Stack>',
+        '<Stack opacity={busy ? 0.5 : 1} />',
+        '<Stack opacity={animatedValue}><Text /></Stack>',
+        '<Animated.View style={{ opacity: busy ? 0.5 : 1 }}><Text /></Animated.View>',
+        '<Stack opacity={busy ? 0.5 : 1} style={{ opacity: 1 }}><Text /></Stack>',
+        '<Stack opacity={busy ? 0.5 : 1} pointerEvents="none"><Text /></Stack>',
+        '<Stack opacity={busy ? 0.5 : 1} overflow="hidden"><Text /></Stack>',
+        '<Stack opacity={busy ? 0.5 : 1} {...{ opacity: 1 }}><Text /></Stack>',
+        '<Stack opacity={busy ? 0.5 : 1} collapsable={platformEnv.isNativeAndroid ? false : undefined}><Text /></Stack>',
+        '<Stack transition="quick" opacity={busy ? 0.4 : 1}><Text /></Stack>',
+        {
+          filename: 'Panel.ios.tsx',
+          code: '<Stack opacity={busy ? 0.5 : 1}><Text /></Stack>',
+        },
+        {
+          filename: 'Panel.web.tsx',
+          code: '<Stack opacity={busy ? 0.5 : 1}><Text /></Stack>',
+        },
+      ],
+      invalid: [
+        {
+          code: '<YStack testID="amount" opacity={busy ? 0.5 : 1}><Text /></YStack>',
+          errors,
+        },
+        {
+          code: '<View style={{ opacity: ready ? 1 : 0 }}><Switch /></View>',
+          errors,
+        },
+        {
+          code: 'const props = { opacity: busy ? 0.4 : undefined }; <XStack {...props}><Text /></XStack>',
+          errors,
+        },
+        {
+          code: '<Stack {...(busy && { opacity: 0.4 })}><Text /></Stack>',
+          errors,
+        },
+      ],
+    },
+  );
+});

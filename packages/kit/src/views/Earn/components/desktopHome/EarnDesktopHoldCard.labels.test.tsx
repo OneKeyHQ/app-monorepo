@@ -104,8 +104,9 @@ it('writes a fixed-rate holding as its symbol alone, under no Asset label (D100)
   expect(screen.getByText('USDC')).toBeTruthy();
   expect(screen.getByText('8.10%')).toBeTruthy();
   expect(screen.queryByText('defi.fixed_rate')).toBeNull();
-  // The other columns keep their labels; the token's has none
-  expect(screen.getByText('global.network')).toBeTruthy();
+  // These are wallet networks, not the protocol networks in the catalog.
+  expect(screen.getByText('network_found_assets_on_networks')).toBeTruthy();
+  expect(screen.queryByText('global.network')).toBeNull();
   expect(screen.queryByText('global.asset')).toBeNull();
 });
 

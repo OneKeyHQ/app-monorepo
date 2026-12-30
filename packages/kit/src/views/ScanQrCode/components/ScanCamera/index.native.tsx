@@ -28,6 +28,12 @@ const qrScanner = platformEnv.isNativeIOSMacCatalyst
   ? undefined
   : (require('@onekeyfe/react-native-qr-scanner') as typeof import('@onekeyfe/react-native-qr-scanner'));
 
+// Fabric clears removed props with null, which Nitro 0.37.0 rejects.
+// Both scanners fall back to the default camera for an unknown ID and
+// ignore out-of-bounds focus points. Real focus requests start at ID 1.
+const DEFAULT_CAMERA_ID = '';
+const IDLE_FOCUS_REQUEST = { id: 0, x: -1, y: -1 };
+
 const QR_SCANNER_ERROR_CODES: readonly QrScannerErrorCode[] = [
   'permission-denied',
   'no-camera',
@@ -252,7 +258,6 @@ export const ScanCamera = forwardRef<IScanCameraRef, IScanCameraProps>(
     const extraNativeProps = {
       ...(multiSymbol !== undefined ? { multiSymbol } : null),
       ...(frozen !== undefined ? { frozen } : null),
-      ...(focusRequest ? { focusRequest } : null),
     };
 
     return (
@@ -265,7 +270,8 @@ export const ScanCamera = forwardRef<IScanCameraRef, IScanCameraProps>(
             style={[{ flex: 1 }, style]}
             key={epoch}
             active={activity.status === 'active'}
-            cameraId={cameraId}
+            cameraId={cameraId ?? DEFAULT_CAMERA_ID}
+            focusRequest={focusRequest ?? IDLE_FOCUS_REQUEST}
             {...extraNativeProps}
             {...nativeCallbacks}
           />

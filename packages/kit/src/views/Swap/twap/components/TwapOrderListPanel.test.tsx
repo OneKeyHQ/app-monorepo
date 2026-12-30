@@ -61,6 +61,8 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Badge: Object.assign(Box, { Text }),
     Heading: Box,
+    Button: Box,
+    Spinner: () => <span>loading</span>,
     ScrollView: Box,
     SegmentControl: ({ value }: { value: string }) => (
       <span data-testid="selected-tab">{value}</span>
@@ -134,6 +136,24 @@ const order: ISwapTwapLocalOrder = {
 describe('TWAP open orders', () => {
   afterEach(() => {
     mockSmallScreen = false;
+  });
+
+  it('offers retry in the empty history dialog and replaces it while resolving', () => {
+    const onRetry = jest.fn();
+    const props = {
+      openOrders: [],
+      historyOrders: [],
+      onOrderPress: jest.fn(),
+      onRetry,
+    };
+    const { rerender } = render(
+      <TwapOrderListDialogBody {...props} loading={false} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    rerender(<TwapOrderListDialogBody {...props} loading />);
+    expect(screen.queryByText('Retry')).toBeNull();
+    expect(screen.getByText('loading')).toBeTruthy();
   });
 
   it('selects the original dialog history and renders a single cancelling row after Done', () => {

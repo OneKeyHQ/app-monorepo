@@ -39,6 +39,7 @@ export interface IPasswordSetupForm {
 }
 interface IPasswordSetupProps {
   loading: boolean;
+  lockInputWhileLoading?: boolean;
   passwordMode: EPasswordMode;
   onSetupPassword: (data: IPasswordSetupForm) => void;
   biologyAuthSwitchContainer?: React.ReactNode;
@@ -84,6 +85,7 @@ const useHandleEnterKey = platformEnv.isNative
 
 const PasswordSetup = ({
   loading,
+  lockInputWhileLoading,
   passwordMode,
   onSetupPassword,
   confirmBtnText,
@@ -94,6 +96,13 @@ const PasswordSetup = ({
   const intl = useIntl();
   const [currentPasswordMode, setCurrentPasswordMode] = useState(passwordMode);
   const [passCodeConfirm, setPassCodeConfirm] = useState(false);
+  const inputLocked = Boolean(lockInputWhileLoading && loading);
+  const inputLockedRef = useRef(inputLocked);
+  const inputLockVersionRef = useRef(0);
+  if (inputLocked && !inputLockedRef.current) {
+    inputLockVersionRef.current += 1;
+  }
+  inputLockedRef.current = inputLocked;
   useEffect(() => {
     setCurrentPasswordMode(passwordMode);
   }, [passwordMode]);
@@ -125,6 +134,10 @@ const PasswordSetup = ({
     );
   }, [confirmBtnText, intl, passCodeFirstStep]);
   const onPassCodeNext = useCallback(async () => {
+    if (inputLockedRef.current) {
+      return;
+    }
+    const inputLockVersion = inputLockVersionRef.current;
     setPassCodeConfirm(true);
     // Report the step before any awaits so a page-level heading switches in the
     // same frame as the in-form one, instead of trailing the Android keyboard
@@ -136,12 +149,24 @@ const PasswordSetup = ({
       await dismissKeyboardWithDelay(150);
     }
     await timerUtils.wait(150);
-    form.setFocus('confirmPassCode');
+    if (
+      !inputLockedRef.current &&
+      inputLockVersionRef.current === inputLockVersion
+    ) {
+      form.setFocus('confirmPassCode');
+    }
   }, [form, onStepChange]);
 
   const clearPasscodeTimeOut = useCallback(() => {
     setPassCodeConfirmClear(false);
+    const inputLockVersion = inputLockVersionRef.current;
     setTimeout(() => {
+      if (
+        inputLockedRef.current ||
+        inputLockVersionRef.current !== inputLockVersion
+      ) {
+        return;
+      }
       form.setValue('confirmPassCode', '');
       setPassCodeConfirmClear(true);
     }, 200);
@@ -152,7 +177,7 @@ const PasswordSetup = ({
   // synchronous lock so the gesture runs the submit once.
   const submitLockRef = useRef(false);
   const handleSubmit = useCallback(async () => {
-    if (submitLockRef.current) {
+    if (inputLockedRef.current || submitLockRef.current) {
       return;
     }
     submitLockRef.current = true;
@@ -245,6 +270,7 @@ const PasswordSetup = ({
                   id: ETranslations.auth_new_passcode_form_placeholder,
                 })}
                 disabled={loading}
+                editable={inputLocked ? false : undefined}
                 autoFocus
                 autoFocusDelayMs={AUTO_FOCUS_DELAY_MS}
                 keyboardType={getPasswordKeyboardType(!secureEntry)}
@@ -299,6 +325,7 @@ const PasswordSetup = ({
                   id: ETranslations.auth_confirm_passcode_form_placeholder,
                 })}
                 disabled={loading}
+                editable={inputLocked ? false : undefined}
                 keyboardType={getPasswordKeyboardType(!secureReentry)}
                 onChangeText={(text) => text.replace(PasswordRegex, '')}
                 secureTextEntry={secureReentry}
@@ -357,7 +384,9 @@ const PasswordSetup = ({
                   form.setValue('passCode', pin);
                   form.clearErrors('passCode');
                 }}
-                editable
+                editable={!inputLocked}
+                lockWhileDisabled={lockInputWhileLoading}
+                disabledComplete={inputLocked}
                 autoFocus
                 onComplete={form.handleSubmit(onPassCodeNext)}
                 autoFocusDelayMs={AUTO_FOCUS_DELAY_MS}
@@ -398,7 +427,9 @@ const PasswordSetup = ({
                   form.setValue('confirmPassCode', pin);
                   form.clearErrors('confirmPassCode');
                 }}
-                editable
+                editable={!inputLocked}
+                lockWhileDisabled={lockInputWhileLoading}
+                disabledComplete={inputLocked}
                 autoFocus={
                   platformEnv.isNativeAndroid ? false : passCodeConfirm
                 }
@@ -437,7 +468,11 @@ const PasswordSetup = ({
             testID="password-btn"
             size="small"
             variant="tertiary"
+            disabled={inputLocked}
             onPress={async () => {
+              if (inputLockedRef.current) {
+                return;
+              }
               form.reset();
               if (platformEnv.isNativeAndroid) {
                 Keyboard.dismiss();

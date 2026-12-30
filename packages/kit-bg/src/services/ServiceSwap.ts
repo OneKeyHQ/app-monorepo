@@ -18,7 +18,10 @@ import {
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
-import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import {
+  PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS,
+  PERPS_NETWORK_ID,
+} from '@onekeyhq/shared/src/consts/perp';
 import {
   IMPL_BCH,
   IMPL_BTC,
@@ -72,6 +75,7 @@ import {
   buildSwapLiveActivitySnapshot,
   getSwapLiveActivityOrderKey,
 } from '@onekeyhq/shared/src/utils/liveActivityUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
@@ -95,6 +99,7 @@ import {
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
+  matchesEarnSwapDeposit,
   matchesPrivateSendHistorySource,
   shouldDeleteSwapHistoryItem,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
@@ -117,7 +122,7 @@ import {
   isTwapOrderDetail,
   isValidTokenDecimals,
   normalizeSwapTwapCowEventId,
-  parseSwapTwapQuote,
+  parseSwapTwapQuoteEvents,
   parseTwapOrderToken,
   sanitizeSwapTwapOrderImageUris,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -135,7 +140,10 @@ import {
   checkWrappedTokenPair,
   equalTokenNoCaseSensitive,
 } from '@onekeyhq/shared/src/utils/tokenUtils';
-import type { IServerNetwork } from '@onekeyhq/shared/types';
+import {
+  EXT_UI_TO_BG_PORT_NAME,
+  type IServerNetwork,
+} from '@onekeyhq/shared/types';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
   HYPERLIQUID_DEPOSIT_ADDRESS,
@@ -221,11 +229,13 @@ import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import { withWebEntityLock } from '../dbs/simple/base/SimpleDbEntityBase';
+import { matchesSwapHistoryDeposit } from '../dbs/simple/entity/SimpleDbEntitySwapHistory';
 import {
   dustSweepPreferencesAtom,
   filterSwapHistoryPendingList,
   inAppNotificationAtom,
   perpsDepositOrderAtom,
+  perpsDepositSendingAtom,
   settingsAtom,
   settingsPersistAtom,
   swapLimitOrdersLoadingAtom,
@@ -297,8 +307,13 @@ import {
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
 import type { ISwapTwapStaticInput } from './swapTwap/swapTwapContract';
 import type { IStockFundingNetworkHoldings } from './utils/swapStockFundingUtils';
-import type { IApproveInfo } from '../vaults/types';
+import type {
+  IPerpsDepositOrderAtom,
+  IPerpsDepositSending,
+} from '../states/jotai/atoms';
+import type { IApproveInfo, IPerpsDepositInfo } from '../vaults/types';
 
+const SWAP_QUOTE_EVENTS_PATH = '/swap/v1/quote/events';
 const SWAP_REFERRAL_LOOKUP_TIMEOUT_MS = 3000;
 const SWAP_TOKEN_SEARCH_CANCELLATION_TTL_MS = 5 * 60 * 1000;
 const SWAP_TOKEN_SEARCH_CANCELLATION_MAX_ENTRIES = 256;
@@ -2298,7 +2313,7 @@ export default class ServiceSwap extends ServiceBase {
     const swapEventUrl = (
       await this.getClient(EServiceEndpointEnum.Swap)
     ).getUri({
-      url: '/swap/v1/quote/events',
+      url: SWAP_QUOTE_EVENTS_PATH,
       params: requestParams,
     });
     let headers = await getRequestHeaders();
@@ -4259,9 +4274,22 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getSwapHistoryByTxId({ txId }: { txId: string }) {
+  async getSwapHistoryByTxId({
+    txId,
+    replacementNetworkId,
+  }: {
+    txId: string;
+    replacementNetworkId?: string;
+  }) {
+    if (!txId) return undefined;
     const histories = await this.repairSwapHistoryNetworkInfo();
-    return histories.find((item) => item.txInfo.txId === txId);
+    // Exact lookups keep their previous semantics. A form waiting on the
+    // original hash can opt into the replacement on its source network.
+    return histories.find((item) =>
+      replacementNetworkId
+        ? matchesEarnSwapDeposit(item, txId, replacementNetworkId)
+        : item.txInfo.txId === txId,
+    );
   }
 
   @backgroundMethod()
@@ -4378,9 +4406,10 @@ export default class ServiceSwap extends ServiceBase {
         !isEqual(current.swapRecovery, recovery)
       )
         return reject('fundingChanged');
-      const existing = histories.find((item) => item.txInfo.txId === txId);
+      const existing = histories.find((item) =>
+        matchesEarnSwapDeposit(item, txId, sender.networkId),
+      );
       if (existing) {
-        if (!current.sourceTxFailed) return true;
         if (
           existing.accountInfo.sender.accountId !== sender.accountId ||
           existing.accountInfo.sender.networkId !== sender.networkId ||
@@ -4404,7 +4433,14 @@ export default class ServiceSwap extends ServiceBase {
           normalized(sender.networkId, existing.txInfo.sender) !==
             normalized(sender.networkId, sender.address) ||
           normalized(receiver.networkId, existing.txInfo.receiver) !==
-            normalized(receiver.networkId, receiver.address) ||
+            normalized(receiver.networkId, receiver.address)
+        )
+          return reject('historyIdentityMismatch');
+        if (!current.sourceTxFailed) return true;
+        // A failure of the original wallet transaction cannot establish that
+        // a locally broadcast speed-up or cancellation also failed.
+        if (
+          (existing.txInfo.walletTxId ?? existing.txInfo.txId) !== txId ||
           ![
             ESwapTxHistoryStatus.PENDING,
             ESwapTxHistoryStatus.FAILED,
@@ -4434,7 +4470,10 @@ export default class ServiceSwap extends ServiceBase {
           ...previous,
           swapHistoryPendingList: filterSwapHistoryPendingList(
             previous.swapHistoryPendingList,
-          ).filter((item) => item.txInfo.txId !== txId),
+          ).filter(
+            (item) =>
+              !matchesSwapHistoryDeposit(item, updated, updated.txInfo.txId),
+          ),
         }));
         appEventBus.emit(EAppEventBusNames.RefreshSwapHistoryList, undefined);
         return true;
@@ -4465,7 +4504,7 @@ export default class ServiceSwap extends ServiceBase {
             return {
               ...previous,
               swapHistoryPendingList: pending.filter(
-                (item) => item.txInfo.txId !== txId,
+                (item) => !matchesSwapHistoryDeposit(item, history, txId),
               ),
             };
           }
@@ -4872,14 +4911,23 @@ export default class ServiceSwap extends ServiceBase {
                 txId: oldTxId,
               })
             : item.baseInfo.fromToken.networkId === networkId &&
-              item.txInfo.txId === oldTxId;
-        const oldHistoryItem = filterSwapHistoryPendingList(
+              (!accountId || item.accountInfo.sender.accountId === accountId) &&
+              (item.txInfo.walletTxId ?? item.txInfo.txId) === oldTxId;
+        // A replacement comes from the wallet. A provider settlement hash can
+        // be shared by multiple orders and must not select a different row.
+        const matches = filterSwapHistoryPendingList(
           swapHistoryPendingList,
-        ).find(matchesOldDeposit);
-        if (!oldHistoryItem) return false;
+        ).filter(matchesOldDeposit);
+        if (matches.length !== 1) return false;
+        const [oldHistoryItem] = matches;
+        const storedTxId = oldHistoryItem.txInfo.txId;
+        if (!storedTxId || !this.isSwapHistoryPendingStatus(oldHistoryItem))
+          return false;
         const liveActivitySnapshot = platformEnv.isNativeIOS
           ? buildSwapLiveActivitySnapshot(oldHistoryItem)
           : undefined;
+        // A provider settlement may be shared by other orders. Block the
+        // wallet deposit and this order only, never the shared settlement.
         if (liveActivitySnapshot && closeActivity) {
           markBlockedOrder(
             liveActivitySnapshot.order.orderKey,
@@ -4909,7 +4957,17 @@ export default class ServiceSwap extends ServiceBase {
         const newHistoryItem = await this.enrichSwapHistoryItemNetworkInfo({
           ...oldHistoryItem,
           date: { ...oldHistoryItem.date, updated },
-          txInfo: { ...oldHistoryItem.txInfo, txId: newTxId },
+          txInfo: {
+            ...oldHistoryItem.txInfo,
+            txId: newTxId,
+            ...(!isPrivateSendSwapHistoryItem(oldHistoryItem)
+              ? {
+                  replacedOriginalTxId:
+                    oldHistoryItem.txInfo.replacedOriginalTxId ?? oldTxId,
+                  walletTxId: undefined,
+                }
+              : undefined),
+          },
           swapInfo: {
             ...oldHistoryItem.swapInfo,
             ...(liveActivitySnapshot && remoteTrackingEnabled
@@ -4923,17 +4981,14 @@ export default class ServiceSwap extends ServiceBase {
         });
         const persisted = await this.persistSwapHistoryUpdate(
           newHistoryItem,
-          oldTxId,
+          storedTxId,
           undefined,
           undefined,
           true,
         );
         if (!persisted) return true;
-        if (liveActivitySnapshot) {
-          await this.cleanHistoryStateIntervals(
-            this.getSwapHistoryIntervalKey(oldHistoryItem),
-          );
-        }
+        const intervalKey = this.getSwapHistoryIntervalKey(oldHistoryItem);
+        if (intervalKey) await this.cleanHistoryStateIntervals(intervalKey);
         await inAppNotificationAtom.set((pre) => {
           const pending = filterSwapHistoryPendingList(
             pre.swapHistoryPendingList,
@@ -4978,10 +5033,7 @@ export default class ServiceSwap extends ServiceBase {
     const sourceTxId = options?.rejectReplacedLiveActivityDeposit;
     const matchFn = (i: ISwapTxHistory) =>
       sourceTxId
-        ? i.baseInfo.fromToken.networkId ===
-            item.baseInfo.fromToken.networkId &&
-          i.txInfo.txId === sourceTxId &&
-          (!item.txInfo.useOrderId || i.txInfo.orderId === item.txInfo.orderId)
+        ? matchesSwapHistoryDeposit(i, item, sourceTxId)
         : this.isSameSwapHistoryItem(i, item);
     let oldItem = filteredList.find(matchFn);
     const updated = Date.now();
@@ -5317,9 +5369,7 @@ export default class ServiceSwap extends ServiceBase {
       toTokenAddress: currentSwapTxHistory.baseInfo.toToken.contractAddress,
       receivedAddress: stateReceivedAddress,
       orderId: stateOrderId,
-      requireValidStatus:
-        (await liveActivityRemoteTracking.isReady()) &&
-        !!buildSwapLiveActivitySnapshot(currentSwapTxHistory),
+      requireValidStatus: true,
     });
   }
 
@@ -5472,6 +5522,14 @@ export default class ServiceSwap extends ServiceBase {
         return;
       }
       if (
+        txStatusRes.txId !== undefined &&
+        txStatusRes.txId !== null &&
+        (typeof txStatusRes.txId !== 'string' ||
+          txStatusRes.txId.trim() !== txStatusRes.txId)
+      ) {
+        throw new OneKeyLocalError('Invalid swap status transaction ID');
+      }
+      if (
         this.isReplacedLiveActivityDeposit(
           currentSwapTxHistory,
           remoteTrackingEnabled,
@@ -5498,13 +5556,35 @@ export default class ServiceSwap extends ServiceBase {
           txStatusRes,
         })
       ) {
+        // A provider can rename a deposit even without Live Activities.
+        // Commit against the polled row and keep the first hash for Earn.
+        const polledTxId = previousSwapTxHistory.txInfo.txId;
+        const depositChanged =
+          !isPrivateSendHistory &&
+          !!polledTxId &&
+          !!txStatusRes.txId &&
+          polledTxId !== txStatusRes.txId;
+        // A settlement can be shared by multiple orders. Even an unchanged
+        // response must still belong to the deposit polled for that order.
+        const guardDeposit =
+          sharedRequest ||
+          depositChanged ||
+          (!isPrivateSendHistory && previousSwapTxHistory.txInfo.useOrderId);
         const rawStatus = txStatusRes.state;
         const shouldPreserveExistingExtraStatus =
           fetchResult?.shouldPreserveExistingExtraStatus &&
           !isSwapHistoryTerminalStatus(rawStatus);
         currentSwapTxHistory = {
           ...currentSwapTxHistory,
-          status: rawStatus,
+          // A pending read for a replaced cancel transaction must
+          // not turn its eventual confirmation into a successful payment.
+          status:
+            (depositChanged ||
+              currentSwapTxHistory.txInfo.replacedOriginalTxId) &&
+            currentSwapTxHistory.status === ESwapTxHistoryStatus.CANCELING &&
+            !isSwapHistoryTerminalStatus(rawStatus)
+              ? ESwapTxHistoryStatus.CANCELING
+              : rawStatus,
           extraStatus: shouldPreserveExistingExtraStatus
             ? (txStatusRes.extraStatus ?? currentSwapTxHistory.extraStatus)
             : txStatusRes.extraStatus,
@@ -5527,7 +5607,16 @@ export default class ServiceSwap extends ServiceBase {
             currentSwapTxHistory?.crossChainStatus,
           txInfo: {
             ...currentSwapTxHistory.txInfo,
-            txId: txStatusRes.txId || currentSwapTxHistory.txInfo.txId,
+            txId: txStatusRes.txId || polledTxId,
+            ...(depositChanged
+              ? {
+                  replacedOriginalTxId:
+                    previousSwapTxHistory.txInfo.replacedOriginalTxId ??
+                    polledTxId,
+                  walletTxId:
+                    previousSwapTxHistory.txInfo.walletTxId ?? polledTxId,
+                }
+              : undefined),
             receiverTransactionId:
               txStatusRes.crossChainReceiveTxHash ||
               currentSwapTxHistory.txInfo.receiverTransactionId,
@@ -5557,8 +5646,8 @@ export default class ServiceSwap extends ServiceBase {
                     },
                   }
                 : undefined),
-              rejectReplacedLiveActivityDeposit: sharedRequest
-                ? swapTxHistory.txInfo.txId
+              rejectReplacedLiveActivityDeposit: guardDeposit
+                ? polledTxId
                 : undefined,
               shouldShowToast: shouldShowSwapHistoryStatusToast({
                 previousSwapTxHistory,
@@ -5600,7 +5689,7 @@ export default class ServiceSwap extends ServiceBase {
         const currentIntervalKey =
           this.getSwapHistoryIntervalKey(currentSwapTxHistory);
         if (
-          sharedRequest &&
+          (sharedRequest || depositChanged) &&
           previousIntervalKey &&
           currentIntervalKey &&
           previousIntervalKey !== currentIntervalKey &&
@@ -6295,28 +6384,59 @@ export default class ServiceSwap extends ServiceBase {
     }
   >();
 
+  private readonly twapQuoteControllers = new Map<string, AbortController>();
+
+  @backgroundMethod()
+  async cancelFetchTwapQuote(requestId: string) {
+    this.twapQuoteControllers.get(requestId)?.abort();
+  }
+
   @backgroundMethod()
   async fetchTwapQuote(
     params: ISwapTwapQuoteParams,
+    requestId?: string,
+  ): Promise<ISwapTwapQuoteResult | undefined> {
+    if (!requestId) return this.requestTwapQuote(params);
+    const controller = new AbortController();
+    this.twapQuoteControllers.set(requestId, controller);
+    try {
+      return await this.requestTwapQuote(params, controller.signal);
+    } finally {
+      this.twapQuoteControllers.delete(requestId);
+    }
+  }
+
+  private async requestTwapQuote(
+    params: ISwapTwapQuoteParams,
+    signal?: AbortSignal,
   ): Promise<ISwapTwapQuoteResult | undefined> {
     const { fromToken, toToken } = params;
     assertVerifiedTwapNetwork(fromToken.networkId);
     if (fromToken.networkId !== toToken.networkId) {
       throw new OneKeyLocalError('TWAP cross-chain is not supported');
     }
-    const [client, walletDevice] = await Promise.all([
+    const [client, walletDevice, walletTypeHeader] = await Promise.all([
       this.getClient(EServiceEndpointEnum.Swap),
       this.backgroundApi.serviceAccount.getAccountDeviceSafe({
         accountId: params.accountId ?? '',
       }),
+      params.accountId
+        ? this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
+            accountId: params.accountId,
+          })
+        : undefined,
     ]);
     const requestQuote = async (
       sellToken: ISwapToken,
       allowNativeWrapPrompt: boolean,
-    ) => {
-      const { data } = await client.get<
-        IFetchResponse<Record<string, unknown>[]>
-      >('/swap/v1/quote', {
+    ): Promise<ISwapTwapQuoteResult | undefined> => {
+      const options = {
+        // The event stream does not use the standard { code, data } JSON envelope.
+        autoHandleError: false,
+        responseType: 'text' as const,
+        headers: { Accept: 'text/event-stream', ...walletTypeHeader },
+        timeout: 30_000,
+        signal,
         params: {
           protocol: EProtocolOfExchange.TWAP,
           kind: ESwapQuoteKind.SELL,
@@ -6332,15 +6452,25 @@ export default class ServiceSwap extends ServiceBase {
           timeBetweenParts: params.timeBetweenParts,
           walletDeviceType: walletDevice?.deviceType,
         },
-      });
-      const item = data?.data?.find(
-        (entry) =>
-          (entry.info as { provider?: string } | undefined)?.provider ===
-          SWAP_TWAP_PROVIDER,
+      };
+      const { data } = await client.get<unknown>(
+        SWAP_QUOTE_EVENTS_PATH,
+        options,
       );
-      if (!item) return undefined;
-      const parsed = parseSwapTwapQuote(item);
+      if (signal?.aborted) return undefined;
+      const parsed = parseSwapTwapQuoteEvents(data);
       if (!parsed) return undefined;
+      // A stream rejection replaces the previous quote, even on a silent poll.
+      // Only a provider item can supply amounts or build-tx data.
+      if (!('provider' in parsed)) {
+        return {
+          provider: SWAP_TWAP_PROVIDER,
+          fromTokenInfo: withVerifiedTwapToken(sellToken),
+          toTokenInfo: withVerifiedTwapToken(toToken),
+          errorMessage: parsed.errorMessage,
+          raw: {},
+        };
+      }
       resolveVerifiedTwapSpender(
         sellToken.networkId,
         parsed.allowanceResult?.allowanceTarget,
@@ -8281,6 +8411,136 @@ export default class ServiceSwap extends ServiceBase {
       }
     } catch (e) {
       console.error(e);
+    }
+  }
+
+  // The step and the kind of the error only, nothing about the deposit.
+  private logPerpDepositError(step: 'note' | 'order', error: unknown) {
+    defaultLogger.app.error.log(
+      `[perp-deposit] step=${step} outcome=failed error=${
+        error instanceof Error ? error.name : typeof error
+      }`,
+    );
+  }
+
+  // Runs the sending of a Perps deposit. Its form can be closed before it ends,
+  // so what keeps a second deposit from being started meanwhile, and what is
+  // left of this one afterwards, is kept here.
+  async withPerpDeposit<T extends { txid: string }>({
+    deposit,
+    pageSignal,
+    submit,
+  }: {
+    deposit: IPerpsDepositInfo;
+    // Aborted when the confirm page is left. Not set without a confirm page.
+    pageSignal?: AbortSignal;
+    submit: () => Promise<T>;
+  }): Promise<T> {
+    // A write that fails must not stop a deposit, nor report a sent one as
+    // failed.
+    const updateSending = (
+      update: (prev: IPerpsDepositSending[]) => IPerpsDepositSending[],
+    ) =>
+      perpsDepositSendingAtom
+        .set(update)
+        .catch((e) => this.logPerpDepositError('note', e));
+    const ports = this.backgroundApi.bridgeExtBg?.ports ?? {};
+    const windowPortIds = Object.keys(ports).filter(
+      (portId) => ports[portId].name === EXT_UI_TO_BG_PORT_NAME,
+    );
+    const id = generateUUID();
+    const receiverAddress = deposit.receiverAddress.toLowerCase();
+    // The forms of the account are locked meanwhile, but not a confirm page that
+    // is already open in another extension window.
+    let isOtherInFlight = false;
+    await updateSending((prev) => {
+      isOtherInFlight = prev.some(
+        (item) =>
+          item.receiverAddress === receiverAddress &&
+          Math.abs(Date.now() - item.startedAt) <
+            PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS,
+      );
+      return isOtherInFlight
+        ? prev
+        : [...prev, { id, receiverAddress, startedAt: Date.now() }];
+    });
+    if (isOtherInFlight) {
+      throw new OneKeyLocalError({
+        message: appLocale.intl.formatMessage({
+          id: ETranslations.perp_unifold_deposit_processing__title,
+        }),
+        autoToast: true,
+      });
+    }
+    try {
+      const result = await submit();
+      // A closed extension window takes its confirm page with it unnoticed.
+      const isWindowClosed = windowPortIds.some((portId) => !ports[portId]);
+      await this.followPerpDeposit({
+        deposit,
+        txId: result.txid,
+        pageSignal: isWindowClosed ? undefined : pageSignal,
+      });
+      return result;
+    } finally {
+      await updateSending((prev) => prev.filter((item) => item.id !== id));
+    }
+  }
+
+  // Says that a deposit was sent when no confirm page does, and adds its order.
+  // Never throws: the deposit is on its way.
+  async followPerpDeposit({
+    deposit,
+    txId,
+    pageSignal,
+  }: {
+    deposit: IPerpsDepositInfo;
+    txId: string;
+    pageSignal?: AbortSignal;
+  }) {
+    try {
+      const { orders } = await perpsDepositOrderAtom.get();
+      if (orders.some((item) => item.fromTxId === txId)) {
+        return;
+      }
+      const showSentToast = () => {
+        void this.backgroundApi.serviceApp.showToast({
+          method: 'success',
+          title: appLocale.intl.formatMessage({
+            id: ETranslations.feedback_transaction_submitted,
+          }),
+          message: appLocale.intl.formatMessage(
+            {
+              id: ETranslations.perp_toast_deposit_success_eta_one_minute__msg,
+            },
+            {
+              amount: new BigNumber(deposit.fromAmount).toFixed(),
+              token: deposit.token.symbol,
+            },
+          ),
+          // Toasts without an id are told apart by their title.
+          toastId: txId,
+        });
+      };
+      if (pageSignal && !pageSignal.aborted) {
+        // The page can still be left before it gets to say it.
+        pageSignal.addEventListener('abort', showSentToast, { once: true });
+      } else {
+        showSentToast();
+      }
+      const order: IPerpsDepositOrderAtom = {
+        ...omit(deposit, ['receiverAddress', 'fromAmount']),
+        fromTxId: txId,
+        status: ESwapTxHistoryStatus.PENDING,
+        time: Date.now(),
+      };
+      await perpsDepositOrderAtom.set((prev) => ({
+        ...prev,
+        orders: [...prev.orders, order],
+      }));
+      void this.perpDepositOrderFetchLoop(order);
+    } catch (e) {
+      this.logPerpDepositError('order', e);
     }
   }
 

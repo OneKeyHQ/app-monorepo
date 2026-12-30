@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -10,6 +10,7 @@ import type { ITronRewardCardState } from '@onekeyhq/kit/src/views/RewardCenter/
 import { getCachedTronPool } from '@onekeyhq/kit/src/views/RewardCenter/pages/RewardCenter';
 import { getTronClaimLabel } from '@onekeyhq/kit/src/views/RewardCenter/tronClaimLabel';
 import { tronRewardActionSize } from '@onekeyhq/kit/src/views/RewardCenter/tronRewardActionSize';
+import type { ISubsidyBenefit } from '@onekeyhq/shared/src/routes';
 
 import type { ISubsidyPanel } from './DesktopSubsidyLayout';
 
@@ -39,8 +40,10 @@ export function useSubsidySignIn() {
 export function useSubsidyPanels({
   wide,
   opensTronClaim,
+  canResume,
 }: {
   wide: boolean;
+  canResume: boolean;
   opensTronClaim: boolean;
 }) {
   const [activePanel, setPanel] = useState<ISubsidyPanel>('tron');
@@ -49,6 +52,19 @@ export function useSubsidyPanels({
     setPanel('tron');
     setClaimDialogOpen(!wide);
   }, [wide]);
+  // The detail route can outlive a breakpoint change. Consume its selection
+  // on the focused parent, using the current layout rather than the old one.
+  const [pendingBenefit, setPendingBenefit] = useState<ISubsidyBenefit>();
+  useEffect(() => {
+    if (!canResume || !pendingBenefit) return;
+    setPendingBenefit(undefined);
+    if (pendingBenefit === 'tron') {
+      openTron();
+    } else {
+      setPanel(pendingBenefit);
+    }
+  }, [canResume, pendingBenefit, openTron]);
+
   // The claim sheet opens once the page has settled; opening it during the
   // push transition would race the modal animation.
   const handlePageMounted = useCallback(() => {
@@ -59,6 +75,7 @@ export function useSubsidyPanels({
   return {
     activePanel,
     setPanel,
+    resumeAfterLogin: setPendingBenefit,
     openTron,
     handlePageMounted,
     claimDialog: {

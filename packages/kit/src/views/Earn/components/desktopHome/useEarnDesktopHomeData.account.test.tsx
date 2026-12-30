@@ -346,6 +346,59 @@ it.each([undefined, '5'])(
   },
 );
 
+it("reads each of Morpho's markets held as a loan of its own, with the Health Factor its entry carries", async () => {
+  const morpho = {
+    ...market,
+    provider: 'morpho-market',
+    marketAddress: '0xmorpho',
+    name: 'Morpho Market',
+  } as IBorrowMarketItem;
+  const pair = (symbol: string, health: string) => ({
+    marketAddress: `0x${symbol}`,
+    marketName: `${symbol} / USDC · 86%`,
+    collateral: { reserveAddress: `0x${symbol}`, symbol },
+    loan: { reserveAddress: '0xusdc', symbol: 'USDC' },
+    healthFactorDetail: { text: { text: health } },
+  });
+  const debt = (marketAddress: string) => ({
+    marketAddress,
+    reserveAddress: '0xusdc',
+    token: { symbol: 'USDC' },
+    borrowedAmount: { amount: '5', fiatValue: '5', title: { text: '5' } },
+  });
+  mockGetBorrowReserves.mockResolvedValue(
+    parseBorrowReservesPayload({
+      ...loan(undefined, [debt('0xcbbtc'), debt('0xweth')]),
+      pairs: [pair('cbbtc', '1.45'), pair('weth', '3.44')],
+    }),
+  );
+  const morphoMarkets = [morpho];
+  const view = renderHook(() =>
+    useEarnDesktopAccountMarkets({
+      markets: morphoMarkets,
+      isListReady: true,
+      isActive: false,
+    }),
+  );
+  await waitFor(() =>
+    expect(view.result.current.hasPositionSnapshot).toBe(true),
+  );
+  expect(view.result.current.hasError).toBe(false);
+  expect(
+    view.result.current.loans.map((item) => [
+      item.market.marketAddress,
+      item.market.name,
+      item.healthFactor?.healthFactor.text.text,
+      item.reserves?.borrowed.assets.length,
+    ]),
+  ).toEqual([
+    ['0xcbbtc', 'cbbtc / USDC · 86%', '1.45', 1],
+    ['0xweth', 'weth / USDC · 86%', '3.44', 1],
+  ]);
+  expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1);
+  expect(mockGetBorrowHealthFactor).not.toHaveBeenCalled();
+});
+
 it('keeps the last desktop loan visible but reports a failed refresh until it recovers', async () => {
   mockGetBorrowReserves
     .mockResolvedValueOnce(loan('1'))
@@ -1918,6 +1971,41 @@ it('refreshes the new account after retained effects reconnect and rejects a lat
       .amount,
   ).toBe('2');
   view.unmount();
+});
+
+it('only reads health for the current Electron scope when two scopes await the same reserves', async () => {
+  const desktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves.mockReturnValue(pending.promise);
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: true,
+        sharedCurrency: 'usd',
+      }),
+    );
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1));
+    // The selector resolves the DB account after selecting the network account.
+    mockDbAccountImpl = 'evm';
+    view.rerender();
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(mockGetBorrowReserves.mock.calls[0]).toEqual(
+      mockGetBorrowReserves.mock.calls[1],
+    );
+    await act(async () => {
+      pending.resolve(loan('3'));
+      await pending.promise;
+    });
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(mockGetBorrowHealthFactor).toHaveBeenCalledTimes(1);
+    await act(async () => view.result.current.refresh());
+    expect(mockGetBorrowHealthFactor).toHaveBeenCalledTimes(2);
+  } finally {
+    platformEnv.isDesktop = desktop;
+  }
 });
 
 it('reuses wide account reserves between home and portfolio until explicit refresh or currency change', async () => {

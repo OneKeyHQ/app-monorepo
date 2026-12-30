@@ -1,5 +1,6 @@
 import type { ISegmentControlProps } from '@onekeyhq/components';
 import { SegmentControl } from '@onekeyhq/components';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 
 import type { ITimePeriod } from '../hooks/useBorrowChartData';
 
@@ -18,12 +19,13 @@ export function ApyChartTimePeriodSelector({
   onChange,
   ...rest
 }: IApyChartTimePeriodSelectorProps) {
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   return (
     <SegmentControl
       value={value}
       options={options}
       onChange={(nextValue) => onChange(nextValue as ITimePeriod)}
-      slotBackgroundColor="$bg"
+      slotBackgroundColor={isEarnDesktopDesign ? '$bgStrong' : '$bg'}
       activeBackgroundColor="$bgActive"
       activeTextColor="$text"
       {...rest}

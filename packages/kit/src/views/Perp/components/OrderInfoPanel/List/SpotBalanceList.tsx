@@ -31,6 +31,7 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
+import { useIsPerpsAccountSelectionResolved } from '../../../hooks/usePerpsAccountScopedCacheAddress';
 import { useShowDepositWithdrawModal } from '../../../hooks/useShowDepositWithdrawModal';
 import { useSpotMetaMaps } from '../../../hooks/useSpotMetaMaps';
 import { PerpTestIDs } from '../../../testIDs';
@@ -83,6 +84,10 @@ const ZERO_USDC_BALANCE: IBalanceDisplayItem = {
 };
 
 const ZERO_USDC_BALANCES = [ZERO_USDC_BALANCE];
+const LIST_VIEW_DEBUG_PROPS: IDebugRenderTrackerProps = {
+  name: 'SpotBalanceList',
+  position: 'top-left',
+};
 
 interface ISpotBalanceListProps {
   isMobile?: boolean;
@@ -108,6 +113,7 @@ function SpotBalanceList({
   const [computedValue] = usePerpsComputedAccountValueAtom();
   const [accountSummary] = usePerpsActiveAccountSummaryAtom();
   const [currentUser] = usePerpsActiveAccountAtom();
+  const selectionResolved = useIsPerpsAccountSelectionResolved();
   const [abstractionMode] = usePerpsAbstractionModeAtom();
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
   const [priceMap] = useSpotAssetCtxsMapAtom();
@@ -472,15 +478,12 @@ function SpotBalanceList({
     return <PerpHoldingsEmptyState isMobile={isMobile} />;
   };
 
+  if (currentUser.accountAddress && !selectionResolved)
+    return ListHeaderComponent ?? null;
+
   return (
     <CommonTableListView
-      listViewDebugRenderTrackerProps={useMemo(
-        (): IDebugRenderTrackerProps => ({
-          name: 'SpotBalanceList',
-          position: 'top-left',
-        }),
-        [],
-      )}
+      listViewDebugRenderTrackerProps={LIST_VIEW_DEBUG_PROPS}
       disableListScroll={disableListScroll}
       currentListPage={currentListPage}
       setCurrentListPage={setCurrentListPage}

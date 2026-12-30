@@ -78,7 +78,6 @@ jest.mock('@onekeyhq/desktop/app/windowProgressBar', () => ({
 const mockGetEntriesOverride = jest.fn<AdmZip.IZipEntry[] | undefined, []>(
   () => undefined,
 );
-const mockExtractAllToSpy = jest.fn();
 jest.mock('adm-zip', () => {
   const ActualAdmZip = jest.requireActual<typeof import('adm-zip')>('adm-zip');
   return function MockAdmZip(
@@ -86,14 +85,7 @@ jest.mock('adm-zip', () => {
   ) {
     const instance = new ActualAdmZip(...args);
     const origGetEntries = instance.getEntries.bind(instance);
-    const origExtractAllTo = instance.extractAllTo.bind(instance);
     instance.getEntries = () => mockGetEntriesOverride() ?? origGetEntries();
-    instance.extractAllTo = (
-      ...extractArgs: Parameters<typeof origExtractAllTo>
-    ) => {
-      mockExtractAllToSpy(...extractArgs);
-      return origExtractAllTo(...extractArgs);
-    };
     return instance;
   };
 });
@@ -304,7 +296,7 @@ test.each(['current', 'fallback'])(
     };
     await expect(api.verifyBundleASC(params)).resolves.toBeUndefined();
     expect(fs.readFileSync(existingFile)).toEqual(original);
-    expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+    expect(mockGetEntriesOverride).not.toHaveBeenCalled();
     expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
 
     fs.writeFileSync(existingFile, Buffer.alloc(original.length, 0));
@@ -316,7 +308,7 @@ test.each(['current', 'fallback'])(
     expect(fs.readFileSync(existingFile)).toEqual(
       Buffer.alloc(original.length, 0),
     );
-    expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+    expect(mockGetEntriesOverride).not.toHaveBeenCalled();
   },
 );
 
@@ -428,7 +420,7 @@ test.each([false, true])(
         { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
       );
       expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
-      expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+      expect(mockGetEntriesOverride).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) {
         delete process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION;
@@ -470,6 +462,8 @@ test.each([
         }),
     } as unknown as openpgp.CleartextMessage);
 
+    const stagingRoot = path.join(path.dirname(extractDir), '.diff-staging');
+    const stagedFiles: { dir: string; body: string }[] = [];
     const finalVisibilityDuringHash: boolean[] = [];
     const { createHash } = crypto;
     jest
@@ -477,6 +471,16 @@ test.each([
       .mockImplementation((algorithm, options) => {
         if (algorithm === 'sha512') {
           finalVisibilityDuringHash.push(fs.existsSync(extractDir));
+          for (const name of fs.readdirSync(stagingRoot)) {
+            const dir = path.join(stagingRoot, name);
+            stagedFiles.push({
+              dir,
+              body: fs.readFileSync(
+                path.join(dir, 'build', 'index.html'),
+                'utf8',
+              ),
+            });
+          }
         }
         return createHash(algorithm, options);
       });
@@ -499,12 +503,9 @@ test.each([
       });
     }
 
-    expect(mockExtractAllToSpy).toHaveBeenCalledTimes(1);
-    const stagingDir = mockExtractAllToSpy.mock.calls[0][0] as string;
-    expect(path.dirname(stagingDir)).toBe(
-      path.join(path.dirname(extractDir), '.diff-staging'),
-    );
-    expect(stagingDir).not.toBe(extractDir);
+    expect(stagedFiles).toHaveLength(1);
+    const [{ dir: stagingDir, body }] = stagedFiles;
+    expect(body).toBe(content);
     expect(finalVisibilityDuringHash).toEqual([false]);
     expect(fs.existsSync(stagingDir)).toBe(false);
     if (validHash) {
@@ -794,8 +795,6 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
     .update(originalZip)
     .digest('hex');
 
-  mockExtractAllToSpy.mockClear();
-
   // 1. Reject an oversized central-directory count before getEntries allocates.
   const oversizedZip = Buffer.from(originalZip);
   const endOfCentralDirectoryOffset = oversizedZip.lastIndexOf(
@@ -811,6 +810,7 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
     endOfCentralDirectoryOffset + 10,
   );
   fs.writeFileSync(destZip, oversizedZip);
+  const writeFile = jest.spyOn(fs, 'writeFileSync');
   await expectUpdateError(
     api.verifyBundleASC({
       latestVersion: appVersion,
@@ -821,9 +821,10 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
     { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
   );
   expect(mockGetEntriesOverride).not.toHaveBeenCalled();
-  expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+  expect(writeFile).not.toHaveBeenCalled();
   expect(fs.readFileSync(existingFile, 'utf8')).toBe('stale');
   fs.writeFileSync(destZip, originalZip);
+  writeFile.mockClear();
 
   // 2. Single entry size > MAX_BUNDLE_UNCOMPRESSED_BYTES
   mockGetEntriesOverride.mockReturnValueOnce([
@@ -842,7 +843,7 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
     }),
     { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
   );
-  expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+  expect(writeFile).not.toHaveBeenCalled();
 
   // 3. Total uncompressed size > MAX_BUNDLE_UNCOMPRESSED_BYTES
   const halfPlusOne = Math.floor(MAX_BUNDLE_UNCOMPRESSED_BYTES / 2) + 1;
@@ -867,7 +868,7 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
     }),
     { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
   );
-  expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+  expect(writeFile).not.toHaveBeenCalled();
 
   // 4. Zero header.size with a non-empty deflate payload bypasses adm-zip's cap.
   mockGetEntriesOverride.mockReturnValueOnce([
@@ -892,7 +893,7 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
     }),
     { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
   );
-  expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+  expect(writeFile).not.toHaveBeenCalled();
 });
 
 test('verifyBundleASC reports a missing managed ZIP without extracting files', async () => {
@@ -914,7 +915,7 @@ test('verifyBundleASC reports a missing managed ZIP without extracting files', a
     { code: EUpdateErrorCode.packageMissing, step: 'verifyASC' },
   );
 
-  expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+  expect(mockGetEntriesOverride).not.toHaveBeenCalled();
   expect(
     fs.existsSync(getBundleExtractDir({ appVersion, bundleVersion })),
   ).toBe(false);
@@ -937,7 +938,7 @@ test('verifyBundleASC rejects a replayed PGP signature as an integrity failure b
     .update(fs.readFileSync(destZip))
     .digest('hex');
 
-  mockExtractAllToSpy.mockClear();
+  const writeFile = jest.spyOn(fs, 'writeFileSync');
 
   // Replaying valid TEST_SIGNATURE (signed for 6.1.0 / 7701116) against 6.6.0 / 999
   await expectUpdateError(
@@ -950,7 +951,7 @@ test('verifyBundleASC rejects a replayed PGP signature as an integrity failure b
     { code: EUpdateErrorCode.integrityFailed, step: 'verifyASC' },
   );
 
-  expect(mockExtractAllToSpy).not.toHaveBeenCalled();
+  expect(writeFile).not.toHaveBeenCalled();
   expect(
     fs.existsSync(getBundleExtractDir({ appVersion, bundleVersion })),
   ).toBe(false);

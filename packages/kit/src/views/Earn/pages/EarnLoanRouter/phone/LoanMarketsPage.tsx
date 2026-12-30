@@ -70,6 +70,7 @@ function LoanMarketsPage() {
                 items={sheet.items}
                 selectedKey={sheet.selectedKey}
                 isLoading={sheet.isLoading}
+                comingCount={sheet.comingCount}
                 isSettled={sheet.isSettled}
                 currency={sheet.currency}
                 emptyText={sheet.emptyText}
@@ -78,6 +79,7 @@ function LoanMarketsPage() {
                 onSelect={handleSelect}
               />
             ) : null}
+            {sheet?.moreToggle}
           </YStack>
         </EarnPhoneContent>
       </Page.Body>

@@ -7,10 +7,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { multichainBenefit } from './MultichainDetails';
 
-const loginRequiredLabel = ETranslations.subsidy_login_required__title;
-
 type IBenefitCardEntryProps = {
-  // The wide page lists the cards as sidebar rows.
   wide: boolean;
   signedIn: boolean;
   selected?: boolean;
@@ -26,18 +23,18 @@ function BenefitCard({
   testID,
   cardTestID,
   selected,
-  listRow,
-}: {
+  wide,
+  signedIn,
+}: IBenefitCardEntryProps & {
   title: string;
   description: string;
   descriptionMaxWidth?: number;
   actionLabel?: string;
-  onPress: () => void | Promise<void>;
   testID: string;
   cardTestID?: string;
-  selected?: boolean;
-  listRow: boolean;
 }) {
+  const desktopGuest = wide && !signedIn;
+  const trailingText = desktopGuest ? description : actionLabel;
   return (
     <Button
       testID={testID}
@@ -45,16 +42,16 @@ function BenefitCard({
       onPress={onPress}
       alignSelf="stretch"
       height="auto"
-      px={listRow ? '$3' : '$4'}
+      px={wide ? '$3' : '$4'}
       py="$4"
       bg="$bgSubdued"
       borderRadius="$6"
       borderWidth={0}
-      {...(listRow && {
+      {...(wide && {
         bg: '$transparent',
         mx: '$-3',
         pr: '$2.5',
-        py: '$2',
+        py: desktopGuest ? '$3.5' : '$2',
         borderRadius: '$3',
         hoverStyle: { bg: '$bgHover' },
         pressStyle: { bg: '$bgHover' },
@@ -73,17 +70,28 @@ function BenefitCard({
           minWidth={0}
           gap="$1"
           primary={title}
-          secondary={description}
-          primaryTextProps={{ size: '$headingSm' }}
+          secondary={desktopGuest ? undefined : description}
+          primaryTextProps={{
+            size: desktopGuest ? '$headingMd' : '$headingSm',
+          }}
           secondaryTextProps={{
             size: '$bodySm',
             maxWidth: descriptionMaxWidth,
           }}
         />
-        <XStack alignItems="center" flexShrink={0} gap="$1.5">
-          {actionLabel ? (
-            <SizableText size="$bodySmMedium" color="$textSubdued">
-              {actionLabel}
+        <XStack
+          alignItems="center"
+          flexShrink={0}
+          gap="$1.5"
+          maxWidth={desktopGuest ? '60%' : undefined}
+        >
+          {trailingText ? (
+            <SizableText
+              size={desktopGuest ? '$bodyMd' : '$bodySmMedium'}
+              color="$textSubdued"
+              {...(desktopGuest && { flexShrink: 1, textAlign: 'right' })}
+            >
+              {trailingText}
             </SizableText>
           ) : null}
           <ListItem.DrillIn color={selected ? '$iconActive' : '$iconSubdued'} />
@@ -115,9 +123,10 @@ export function TronBenefitCard({
         id: ETranslations.subsidy_daily_per_address__desc,
       })
     : intl.formatMessage({ id: ETranslations.subsidy_daily_limit__desc });
-  let actionLabel: string | undefined = signedIn
-    ? intl.formatMessage({ id: ETranslations.subsidy_claim__action })
-    : intl.formatMessage({ id: loginRequiredLabel });
+  let actionLabel =
+    signedIn && !wide
+      ? intl.formatMessage({ id: ETranslations.subsidy_claim__action })
+      : undefined;
   if (signedIn && claimed === undefined) {
     description = accountName || description;
     actionLabel = undefined;
@@ -151,16 +160,15 @@ export function TronBenefitCard({
     <BenefitCard
       cardTestID="subsidy-tron-energy"
       testID="subsidy-tron-claim"
-      listRow={wide}
+      wide={wide}
+      signedIn={signedIn}
       selected={selected}
       title={intl.formatMessage({
         id: ETranslations.subsidy_tron_energy__title,
       })}
       description={description}
       descriptionMaxWidth={wide && claimed ? 168 : undefined}
-      actionLabel={
-        wide && signedIn && !claimed && !exhausted ? undefined : actionLabel
-      }
+      actionLabel={actionLabel}
       onPress={onPress}
     />
   );
@@ -173,17 +181,19 @@ export function MultichainBenefitCard({
   onPress,
 }: IBenefitCardEntryProps) {
   const intl = useIntl();
-  const actionLabel = signedIn
-    ? intl.formatMessage({ id: ETranslations.global_details })
-    : intl.formatMessage({ id: loginRequiredLabel });
+  const actionLabel =
+    signedIn && !wide
+      ? intl.formatMessage({ id: ETranslations.global_details })
+      : undefined;
   return (
     <BenefitCard
       testID="subsidy-detail-multichain"
-      listRow={wide}
+      wide={wide}
+      signedIn={signedIn}
       selected={selected}
       title={intl.formatMessage({ id: multichainBenefit.title })}
       description={
-        signedIn
+        signedIn || wide
           ? intl.formatMessage({
               id: ETranslations.subsidy_eligible_transfers__desc,
             })
@@ -191,7 +201,7 @@ export function MultichainBenefitCard({
               id: ETranslations.subsidy_selected_transfers__desc,
             })
       }
-      actionLabel={signedIn && wide ? undefined : actionLabel}
+      actionLabel={actionLabel}
       onPress={onPress}
     />
   );

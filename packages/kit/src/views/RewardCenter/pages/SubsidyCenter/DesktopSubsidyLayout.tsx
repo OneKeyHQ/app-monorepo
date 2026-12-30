@@ -18,8 +18,6 @@ import { subsidyRecordsCopy } from './SubsidyRecords';
 
 export type ISubsidyPanel = 'tron' | 'multichain' | 'history' | 'help';
 
-export const desktopSubsidySidebarWidth = '40%';
-
 function PanelLink({
   label,
   trailingLabel,
@@ -106,7 +104,7 @@ export function DesktopSubsidyLayout({
       testID="subsidy-desktop-layout"
     >
       <YStack
-        width={desktopSubsidySidebarWidth}
+        width="40%"
         flexShrink={0}
         bg="$bg"
         borderRadius="$5"

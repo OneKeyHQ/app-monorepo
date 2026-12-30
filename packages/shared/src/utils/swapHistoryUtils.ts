@@ -265,6 +265,26 @@ export function isPrivateSendSwapHistoryItem(
   );
 }
 
+// A provider's settlement can cover several payments. Match the wallet
+// broadcast, and follow replacements only on the known source network.
+export function matchesEarnSwapDeposit(
+  item: ISwapTxHistory,
+  txId?: string,
+  sourceNetworkId?: string,
+) {
+  if (isPrivateSendSwapHistoryItem(item)) return false;
+  if (
+    sourceNetworkId &&
+    item.baseInfo?.fromToken?.networkId !== sourceNetworkId
+  )
+    return false;
+  return (
+    !txId ||
+    (item.txInfo?.walletTxId ?? item.txInfo?.txId) === txId ||
+    (Boolean(sourceNetworkId) && item.txInfo?.replacedOriginalTxId === txId)
+  );
+}
+
 export type IPrivateSendHistorySource = {
   accountId: string;
   networkId: string;

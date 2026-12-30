@@ -93,6 +93,12 @@ export interface IPlaceOrderParams {
 }
 
 export type IPerpsTradingUiMode = 'simple' | 'pro';
+export type IPerpsTradingUiModeOrigin = 'freshDefault' | 'upgradeDefault';
+export type IPerpsTradingUiModeSwitchSource =
+  | 'modeSelector'
+  | 'orderSettings'
+  | 'twapOrders'
+  | 'spotEntry';
 
 export interface IPerpsTradeAnalyticsContext {
   tradingUiMode?: IPerpsTradingUiMode;

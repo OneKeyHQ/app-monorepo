@@ -81,10 +81,12 @@ jest.mock('@onekeyhq/components', () => {
     ScrollView: Stack,
     Popover: ({
       title,
+      nativeSheetPageHeight,
       renderTrigger,
       renderContent,
     }: {
       title: ReactNode;
+      nativeSheetPageHeight?: number;
       renderTrigger?: ReactNode;
       renderContent: ReactElement | ComponentType;
     }) => {
@@ -96,7 +98,12 @@ jest.mock('@onekeyhq/components', () => {
       return (
         <>
           {renderTrigger}
-          <div data-testid="popover-title">{title}</div>
+          <div
+            data-testid="popover-title"
+            data-page-height={nativeSheetPageHeight}
+          >
+            {title}
+          </div>
           {content}
         </>
       );
@@ -263,8 +270,7 @@ describe('StockTokenInfoPopover dividends page', () => {
     fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
     expect(screen.queryByTestId('stock-token-info-content')).toBeNull();
     expect(screen.getByTestId('corporate-action-content')).toBeTruthy();
-    // The sheet header keeps one line, the title and its back button, so the
-    // sheet does not change height; the token line opens the page instead.
+    // Keep the title and back button in the header, with the token below.
     expect(screen.getByTestId('popover-title').textContent).toBe(
       'stock_dividends_splits__title',
     );
@@ -272,13 +278,15 @@ describe('StockTokenInfoPopover dividends page', () => {
       screen.getByTestId('stock-token-info-corporate-actions-subtitle')
         .textContent,
     ).toBe('AAPLon · ondo');
-    // A longer dividends page scrolls inside the details page height rather
-    // than resizing the sheet.
+    // Only the transparent frame keeps the details height, not the card.
+    expect(
+      screen.getByTestId('popover-title').getAttribute('data-page-height'),
+    ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
     expect(
       screen
         .getByTestId('stock-token-info-corporate-actions')
         .getAttribute('data-height'),
-    ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
+    ).toBeNull();
     expect(screen.queryByTestId('content-back')).toBeNull();
 
     const backButton = screen.getByTestId('stock-token-info-back');

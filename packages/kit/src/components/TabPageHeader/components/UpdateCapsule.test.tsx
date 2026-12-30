@@ -6,17 +6,32 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { Toast } from '@onekeyhq/components';
 import {
   EAppUpdateStatus,
+  EUpdateFileType,
   EUpdateStrategy,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
+import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import { useDownloadProgressDetails } from '@onekeyhq/shared/src/modules3rdParty/auto-update/index.desktop';
 
 import { tryOpenUpdateDetails } from '../../AppUpdate/updateDetailsHost';
 
-import { UpdateCapsule as NonDesktopUpdateCapsule } from './UpdateCapsule';
+import { HeaderUpdateButton } from './HeaderUpdateButton.desktop';
 import { UpdateCapsule } from './UpdateCapsule.desktop';
+
+// Match desktop module resolution inside the lazy header import.
+jest.mock('./UpdateCapsule', () =>
+  jest.requireActual<typeof import('./UpdateCapsule.desktop')>(
+    './UpdateCapsule.desktop',
+  ),
+);
+const { UpdateCapsule: NonDesktopUpdateCapsule } =
+  jest.requireActual<typeof import('./UpdateCapsule')>('./UpdateCapsule');
+jest.mock('@onekeyhq/components/src/layouts/Navigation/Header', () => ({
+  HeaderIconButton: () => null,
+}));
+let mockHeaderData: IAppUpdateInfo;
 
 const mockInstallPackage = jest.fn(async () => {});
 const mockDownloadPackage = jest.fn();
@@ -28,6 +43,9 @@ const mockPrepareUserUpdateRetry = jest.fn(
   async (_opts?: { preserveArtifact?: boolean }) => ({}),
 );
 const mockStartBanner = jest.fn();
+const mockPushFullModal = jest.fn();
+const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
+let mockEnableAutoDownload = true;
 let mockBlockingOverlay = false;
 let mockRouteFocused = true;
 let mockWideHeader = false;
@@ -63,6 +81,7 @@ jest.mock('@onekeyhq/components', () => {
     id,
     variant,
     width,
+    pointerEvents,
     'aria-label': ariaLabel,
     'data-icon': dataIcon,
   }: {
@@ -73,6 +92,7 @@ jest.mock('@onekeyhq/components', () => {
     id?: string;
     variant?: string;
     width?: number;
+    pointerEvents?: React.CSSProperties['pointerEvents'];
     'aria-label'?: string;
     'data-icon'?: string;
   }) => (
@@ -81,7 +101,7 @@ jest.mock('@onekeyhq/components', () => {
       data-testid={testID}
       data-variant={variant}
       data-icon={dataIcon}
-      style={{ width }}
+      style={{ width, pointerEvents }}
       aria-label={ariaLabel}
       onClick={onPress}
       disabled={disabled}
@@ -90,6 +110,7 @@ jest.mock('@onekeyhq/components', () => {
     </button>
   );
   return {
+    acquireDeferredGuideBlocker: () => jest.fn(),
     Button: MockButton,
     IconButton: ({
       icon,
@@ -142,6 +163,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceAppUpdate: {
+      getUpdateInfo: () => mockGetUpdateInfo(),
       canDownloadCurrentTarget: () => mockCanDownload(),
       canRestartForUpdate: () => mockCanRestart(),
       prepareUserUpdateRetry: (opts?: { preserveArtifact?: boolean }) =>
@@ -150,12 +172,27 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => ({
+  useAppUpdateInfo: () => ({
+    data: mockHeaderData,
+    isNeedUpdate: true,
+    updateFileType: EUpdateFileType.appShell,
+    onViewReleaseInfo: jest.fn(),
+  }),
   useDownloadPackage: () => ({
     downloadPackage: mockDownloadPackage,
     downloadASC: mockDownloadASC,
     verifyASC: mockVerifyASC,
     installPackage: mockInstallPackage,
   }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ pushFullModal: mockPushFullModal }),
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/settings', () => ({
+  useSettingsPersistAtom: () => [
+    { enableAutoDownloadAppUpdate: mockEnableAutoDownload },
+  ],
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockRouteFocused,
@@ -190,11 +227,13 @@ jest.mock('../../AppUpdate/AppUpdateForeground', () => ({
 }));
 jest.mock('./UpdateVerifyReceipt', () => ({ UpdateVerifyReceipt: () => null }));
 
+let mockReducedMotion = true;
+
 beforeAll(() => {
   Object.defineProperty(globalThis, 'matchMedia', {
     configurable: true,
     value: () => ({
-      matches: true,
+      matches: mockReducedMotion,
       addEventListener: jest.fn(),
       removeEventListener: jest.fn(),
     }),
@@ -202,11 +241,16 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  mockReducedMotion = true;
   mockBlockingOverlay = false;
+  mockEnableAutoDownload = true;
+  mockPushFullModal.mockClear();
   mockRouteFocused = true;
   mockWideHeader = false;
   mockBanner = undefined;
   mockStartBanner.mockClear();
+  mockCanDownload.mockReset();
+  mockCanDownload.mockResolvedValue(true);
   mockCanRestart.mockClear();
   mockCanRestart.mockResolvedValue(true);
   mockInstallPackage.mockReset();
@@ -217,6 +261,100 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+test.each(['hidden', 'replaced'])(
+  'a %s silent package does not reopen the previous details',
+  (transition) => {
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.silent,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    const capsule = (info: IAppUpdateInfo) => (
+      <UpdateCapsule
+        data={info}
+        showUpdate={info.status !== EAppUpdateStatus.notify}
+        onWhatsNew={() => {}}
+      />
+    );
+    const view = render(capsule(data));
+    const isOpen = () =>
+      view.getByTestId('update-test-popover').getAttribute('data-open');
+    fireEvent.click(view.getByTestId('header-update-details'));
+    expect(isOpen()).toBe('true');
+    view.rerender(
+      capsule({ ...data, status: EAppUpdateStatus.ready, readyAt: 123 }),
+    );
+    expect(isOpen()).toBe('true');
+    if (transition === 'hidden') {
+      view.rerender(capsule({ ...data, status: EAppUpdateStatus.notify }));
+      expect(view.queryByTestId('header-update-details')).toBeNull();
+      view.rerender(capsule(data));
+    } else {
+      view.rerender(capsule({ ...data, latestVersion: '3.0.0' }));
+    }
+    expect(isOpen()).toBe('false');
+  },
+);
+
+test('silent auto-download exposes progress, exhausted retry and restart only after transfer starts', async () => {
+  mockDownloadPackage.mockClear();
+  mockReducedMotion = false;
+  const release = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.silent,
+    downloadUrl: 'https://example.com/app.dmg',
+  };
+  mockHeaderData = { ...release, status: EAppUpdateStatus.notify };
+  const view = render(<HeaderUpdateButton />);
+  await act(async () => {
+    await import('./UpdateCapsule');
+  });
+  expect(view.queryByTestId('header-update-button')).toBeNull();
+  expect(view.queryByTestId('header-update-details')).toBeNull();
+  const advance = (
+    status: EAppUpdateStatus,
+    extra?: Partial<IAppUpdateInfo>,
+  ) => {
+    mockHeaderData = { ...release, status, ...extra };
+    view.rerender(<HeaderUpdateButton />);
+    return view.getByTestId('header-update-details').getAttribute('aria-label');
+  };
+  expect(advance(EAppUpdateStatus.downloadPackage)).toContain(
+    ETranslations.update_downloading_package,
+  );
+  expect(view.queryByTestId('header-update-notify-exit')).toBeNull();
+  expect(
+    view.getByTestId('update-test-popover').getAttribute('data-open'),
+  ).toBe('false');
+  expect(
+    advance(EAppUpdateStatus.downloadPackageFailed, {
+      downloadRetryExhausted: true,
+      updateError: { code: EUpdateErrorCode.networkError, step: 'download' },
+    }),
+  ).toContain(ETranslations.app_update_cant_continue__msg);
+  fireEvent.click(view.getByTestId('header-update-details'));
+  expect(
+    view.getByTestId('update-test-popover').getAttribute('data-open'),
+  ).toBe('true');
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-retry'));
+  });
+  expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+  expect(mockDownloadPackage).toHaveBeenCalledWith(
+    expect.objectContaining({ userInitiated: true }),
+  );
+  expect(advance(EAppUpdateStatus.verifyPackage)).toContain(
+    ETranslations.update_verifying,
+  );
+  expect(advance(EAppUpdateStatus.ready)).toContain(
+    ETranslations.app_update_restart__action,
+  );
+  expect(view.getByTestId('header-update-restart')).toBeTruthy();
+  expect(mockPushFullModal).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(
@@ -309,6 +447,7 @@ test.each([
   expect(mockDownloadPackage).toHaveBeenCalledWith({
     userInitiated: true,
     intent: expect.any(String),
+    onForceUpdate: expect.any(Function),
   });
   expect(mockDownloadASC).not.toHaveBeenCalled();
   expect(mockVerifyASC).not.toHaveBeenCalled();
@@ -641,6 +780,7 @@ test('jsBundle integrity failure renders retry button instead of locking out to 
   });
   expect(mockDownloadPackage).toHaveBeenCalledWith({
     userInitiated: true,
+    onForceUpdate: expect.any(Function),
     intent: expect.any(String),
   });
 });
@@ -678,6 +818,7 @@ test.each([
     expect(mockDownloadPackage).toHaveBeenCalledWith({
       userInitiated: true,
       intent: expect.any(String),
+      onForceUpdate: expect.any(Function),
     });
     expect(mockVerifyASC).not.toHaveBeenCalled();
   },
@@ -902,6 +1043,55 @@ test('menu details request opens the visible capsule and ignores an inactive rou
   Reflect.deleteProperty(document, 'elementFromPoint');
 });
 
+test.each([false, true])(
+  'the leaving notify decoration lets progress claim details with reduced motion=%s',
+  async (reducedMotion) => {
+    jest.useFakeTimers();
+    mockReducedMotion = reducedMotion;
+    jest
+      .spyOn(HTMLElement.prototype, 'offsetParent', 'get')
+      .mockReturnValue(document.body);
+    jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.manual,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    const view = render(
+      <UpdateCapsule
+        data={{ ...data, status: EAppUpdateStatus.notify }}
+        showUpdate
+        onWhatsNew={() => {}}
+      />,
+    );
+    view.rerender(
+      <UpdateCapsule data={data} showUpdate onWhatsNew={() => {}} />,
+    );
+    const exit = view.getByTestId('header-update-notify-exit');
+    const details = view.getByTestId('header-update-details');
+    const scrim = document.createElement('div');
+    let covered = false;
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: () => {
+        if (covered) return scrim;
+        return exit.style.pointerEvents === 'none' ? details : exit;
+      },
+    });
+    try {
+      expect(exit.style.pointerEvents).toBe('none');
+      expect(tryOpenUpdateDetails(data, false)).toBe(true);
+      covered = true;
+      expect(tryOpenUpdateDetails(data, false)).toBe(false);
+      await act(async () => jest.advanceTimersByTime(100));
+      expect(view.queryByTestId('header-update-notify-exit')).toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  },
+);
+
 test.each(['scrim', 'dialog', 'inactive', 'target'])(
   'does not open a background capsule for %s',
   (obstruction) => {
@@ -1039,12 +1229,45 @@ test('a retry carries the displayed attempt even if the target is replaced', asy
   });
   expect(mockDownloadPackage).toHaveBeenNthCalledWith(1, {
     userInitiated: true,
+    onForceUpdate: expect.any(Function),
     intent: updateIntent(data),
   });
   expect(mockDownloadPackage).toHaveBeenNthCalledWith(2, {
     userInitiated: true,
+    onForceUpdate: expect.any(Function),
     intent: updateIntent(newer),
   });
+});
+
+test('fallback details retain a manual installation action after a silent package handoff', async () => {
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.silent,
+    status: EAppUpdateStatus.ready,
+  };
+  const onManualInstall = jest.fn();
+  const props = {
+    detailsOnly: true,
+    showUpdate: true,
+    onWhatsNew: jest.fn(),
+    onManualInstall,
+  };
+  const view = render(<UpdateCapsule {...props} data={data} />);
+  await act(async () => {
+    fireEvent.click(view.getByTestId('update-details-restart'));
+  });
+  expect(mockInstallPackage).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <UpdateCapsule
+      {...props}
+      data={{ ...data, status: EAppUpdateStatus.manualInstall }}
+    />,
+  );
+  expect(view.queryByTestId('update-details-restart')).toBeNull();
+  fireEvent.click(view.getByTestId('update-details-manual'));
+  expect(onManualInstall).toHaveBeenCalledTimes(1);
+  expect(mockInstallPackage).toHaveBeenCalledTimes(1);
 });
 
 test('fallback details gain a working restart action when the update becomes ready', async () => {
@@ -1192,4 +1415,99 @@ test('non-desktop capsule entry renders nothing', () => {
     />,
   );
   expect(view.container.childElementCount).toBe(0);
+});
+
+test.each([
+  [EUpdateStrategy.manual, true, true],
+  [EUpdateStrategy.silent, true, false],
+  [EUpdateStrategy.silent, false, true],
+])(
+  'fallback recovered to notify exposes manual download according to policy (%s, %s)',
+  async (strategy, autoDownload, available) => {
+    mockEnableAutoDownload = autoDownload;
+    mockDownloadPackage.mockClear();
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: strategy,
+      status: EAppUpdateStatus.verifyPackage,
+    };
+    const onWhatsNew = jest.fn();
+    const view = render(
+      <UpdateCapsule
+        data={data}
+        detailsOnly
+        showUpdate
+        onWhatsNew={onWhatsNew}
+      />,
+    );
+    expect(view.queryByTestId('update-details-download')).toBeNull();
+    view.rerender(
+      <UpdateCapsule
+        data={{ ...data, status: EAppUpdateStatus.notify }}
+        detailsOnly
+        showUpdate
+        onWhatsNew={onWhatsNew}
+      />,
+    );
+    expect(view.queryByTestId('update-details-restart')).toBeNull();
+    if (!available) {
+      expect(view.queryByTestId('update-details-download')).toBeNull();
+      return;
+    }
+    const download = view.getByTestId('update-details-download');
+    await act(async () => {
+      fireEvent.click(download);
+      fireEvent.click(download);
+    });
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+    expect(mockDownloadPackage).toHaveBeenCalledWith({
+      onForceUpdate: expect.any(Function),
+      intent: expect.any(String),
+      userInitiated: true,
+    });
+  },
+);
+
+test('the fallback notify action respects the target gate and hands off a replacement force target', async () => {
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.manual,
+    status: EAppUpdateStatus.notify,
+  };
+  mockDownloadPackage.mockClear();
+  mockDownloadPackage.mockResolvedValueOnce(undefined);
+  mockGetUpdateInfo.mockResolvedValueOnce({
+    ...data,
+    latestVersion: '3.0.0',
+    updateStrategy: EUpdateStrategy.force,
+  });
+  mockDownloadPackage.mockImplementationOnce(
+    async ({
+      onForceUpdate,
+    }: {
+      onForceUpdate: (version: string) => Promise<void>;
+    }) => {
+      await onForceUpdate('3.0.0');
+    },
+  );
+  const view = render(
+    <UpdateCapsule data={data} detailsOnly showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('update-details-download'));
+  });
+  expect(mockDownloadPackage).toHaveBeenCalledWith(
+    expect.objectContaining({ intent: updateIntent(data) }),
+  );
+  expect(mockPushFullModal).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(view.getByTestId('update-details-download'));
+  });
+  expect(mockPushFullModal).toHaveBeenCalledTimes(1);
+  expect(mockPushFullModal).toHaveBeenCalledWith('AppUpdateModal', {
+    screen: 'UpdatePreview',
+    params: { latestVersion: '3.0.0', isForceUpdate: true, autoClose: true },
+  });
 });

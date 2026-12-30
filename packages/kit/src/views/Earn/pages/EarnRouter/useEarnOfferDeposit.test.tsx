@@ -133,7 +133,7 @@ it('reads the canonical vault, waits for every owner and distinguishes a verifie
   expect(result.current).toBe(4.2);
   publish({ requestedScopes });
   rerender();
-  expect(result.current).toBeUndefined();
+  expect(result.current).toBe('pending');
   publish({
     requestedScopes,
     scopes: {
@@ -276,4 +276,61 @@ it('reads only the canonical market and native reserve, excluding unavailable re
   mockReadMarket.mockReturnValue({ reserves, accountDataUnavailable: true });
   rerender();
   expect(result.current).toBeUndefined();
+});
+
+it('reads a narrow Desktop protocol offer without a catalog id from the current account only', () => {
+  const plain = {
+    ...row({ ...entry, symbol: 'ETH', vault: '0xA' }).offers[0],
+    catalogOffer: undefined,
+  };
+  const { result, rerender } = renderHook(() =>
+    useEarnOfferDeposit(plain, undefined, 'ETH'),
+  );
+  expect(result.current).toBe(4.2);
+  mockCurrency = 'eur';
+  rerender();
+  expect(result.current).toBeUndefined();
+  mockCurrency = 'usd';
+  mockAddress = 'another';
+  rerender();
+  expect(result.current).toBeUndefined();
+  mockAddress = 'owner';
+  publish({ failures: { discovery: false, scopes: ['one'] } });
+  rerender();
+  expect(result.current).toBeUndefined();
+});
+
+it('only permits a missing vault on the phone list and never sums a different named vault into a selected one', () => {
+  const listOffer = (vault?: string) => ({
+    ...row({ ...entry, symbol: 'ETH', vault }).offers[0],
+    catalogOffer: undefined,
+  });
+  const positionAt = (vault?: string) => ({
+    ...holding,
+    earn: { ...holding.earn, manage: { ...ref, vault } },
+  });
+  publish({
+    scopes: {
+      one: {
+        ...live,
+        positions: { [networkId]: [positionAt(), positionAt('0xB')] },
+      },
+    },
+  });
+  const initialProps: { vault?: string } = { vault: '0xA' };
+  const { result, rerender } = renderHook(
+    ({ vault }: { vault?: string }) =>
+      useEarnOfferDeposit(listOffer(vault), undefined, 'ETH'),
+    { initialProps },
+  );
+  expect(result.current).toBe(0);
+  rerender({});
+  expect(result.current).toBe(8.4);
+  publish({
+    scopes: { one: { ...live, positions: { [networkId]: [positionAt()] } } },
+  });
+  rerender({ vault: '0xA' });
+  expect(result.current).toBe(4.2);
+  const exact = renderHook(() => useEarnOfferDeposit(offer));
+  expect(exact.result.current).toBe(0);
 });

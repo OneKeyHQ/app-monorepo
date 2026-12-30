@@ -102,8 +102,13 @@ export const HomeSwapNetworksContext = createContext<ISwapEntryNetworks | null>(
 export type ITokenSwapHandoffParams =
   IModalSwapParamList[EModalSwapRoutes.SwapMainLand];
 
-// Set by a page that shows Swap itself (the desktop home's trade column): a
-// row's Swap hands its params there instead of opening the Swap modal.
+// Home rows share one selection across breakpoints. Only a visible trade
+// column handles the result itself; otherwise the row opens the usual modal.
 export const TokenSwapHandoffContext = createContext<
-  ((params: ITokenSwapHandoffParams) => void) | undefined
+  | {
+      // Start on press, before resolving a network or an aggregate member.
+      beginSelection: () => AbortSignal;
+      onSwap?: (params: ITokenSwapHandoffParams) => void;
+    }
+  | undefined
 >(undefined);

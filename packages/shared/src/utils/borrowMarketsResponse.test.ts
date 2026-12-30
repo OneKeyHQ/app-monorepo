@@ -209,6 +209,55 @@ describe('borrow reserves payload', () => {
     });
   });
 
+  it('leaves out only a pair without its market or its tokens', () => {
+    const pairToken = (symbol: string) => ({
+      reserveAddress: `0x${symbol.toLowerCase()}`,
+      symbol,
+      logoURI: '',
+    });
+    const pair = {
+      marketAddress: '0xpair',
+      marketName: 'cbBTC / USDC · 86%',
+      collateral: pairToken('cbBTC'),
+      loan: pairToken('USDC'),
+      canSupply: true,
+      canBorrow: true,
+      borrowApy: '4.94',
+      liquidationLtv: '86',
+    };
+    expect(
+      parseBorrowReservesPayload({
+        ...reserves(),
+        pairs: [
+          pair,
+          null,
+          omit(pair, ['marketAddress']),
+          omit(pair, ['marketName']),
+          { ...pair, collateral: undefined },
+          { ...pair, loan: { symbol: 'USDC' } },
+        ],
+      }),
+    ).toEqual({ ...reserves(), pairs: [pair] });
+    expect(
+      parseBorrowReservesPayload({ ...reserves(), pairs: {} })?.pairs,
+    ).toBeUndefined();
+  });
+
+  it('marks incomplete deposits without discarding other supplied assets', () => {
+    const raw = reserves();
+    const parsed = parseBorrowReservesPayload({
+      ...raw,
+      supplied: {
+        ...raw.supplied,
+        assets: [supplied('USDC'), { ...supplied('DAI'), suppliedAmount: {} }],
+      },
+    });
+    expect(parsed?.supplied).toMatchObject({
+      hasDroppedAssets: true,
+      assets: [supplied('USDC')],
+    });
+  });
+
   it('gives an amount without a description an empty one', () => {
     const title = omit(amount('1.5', '$1.50'), ['description']);
     const raw = {
