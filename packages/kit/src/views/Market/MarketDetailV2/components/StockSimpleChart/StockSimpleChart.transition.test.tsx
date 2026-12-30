@@ -83,6 +83,7 @@ const mockChart = jest.fn<
   [
     {
       data: IMarketTokenChart;
+      minPriceRangeRatio?: number;
       previousClose?: number;
       pulseLastPoint: boolean;
       trend: 'up' | 'down';
@@ -138,6 +139,16 @@ beforeEach(() => {
     isLoading: false,
     run: jest.fn(),
   });
+});
+
+it('keeps a quiet price from filling the chart', () => {
+  mockPromiseResult.mockReturnValue({
+    result: result('1D'),
+    isLoading: false,
+    run: jest.fn(),
+  });
+  render(<StockSimpleChartContent {...base} isNative={false} />);
+  expect(mockChart.mock.calls.at(-1)?.[0].minPriceRangeRatio).toBe(0.004);
 });
 
 it.each(['1D', '1W', '1M'] as const)(
