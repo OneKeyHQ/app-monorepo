@@ -354,6 +354,19 @@ jest.mock('../components/UniversalSearchMarketResults', () => ({
         ),
       };
     }, [items]),
+  UniversalSearchTokenTab: ({
+    tokens,
+    showTradeButton,
+  }: {
+    tokens: { id: string }[];
+    showTradeButton?: boolean;
+  }) => (
+    <div
+      data-testid="tokens-tab"
+      data-trade={String(Boolean(showTradeButton))}
+      data-token-ids={tokens.map(({ id }) => id).join()}
+    />
+  ),
   toUniversalSearchStockItem: (stock: IMarketStockPublicItem) => ({
     type: EUniversalSearchType.MarketStock,
     payload: { ...stock, network: '', address: '' },
@@ -436,6 +449,26 @@ jest.mock(
           data-trade={String(showTradeButton)}
         />
         {showMore ? <span>show more tokens</span> : null}
+      </>
+    ),
+    MobileMarketSearchTokenList: ({
+      entries,
+      listHeader,
+      tableLayout,
+      showTradeButton,
+    }: {
+      entries: { token: { id: string } }[];
+      listHeader?: ReactNode;
+      tableLayout?: boolean;
+      showTradeButton?: boolean;
+    }) => (
+      <>
+        {listHeader}
+        <div
+          data-testid="tokens-tab"
+          data-token-ids={entries.map(({ token }) => token.id).join()}
+          data-trade={String(Boolean(tableLayout && showTradeButton))}
+        />
       </>
     ),
     MobileMarketSearchSectionTitle: () => null,
@@ -1140,6 +1173,71 @@ describe.each([
           ...(isWide ? [`evm--8453_${address}`] : []),
           `evm--1_${address}`,
         ].join(),
+      );
+    }
+  });
+
+  const openTokensTab = () =>
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: ETranslations.global_universal_search_tabs_tokens,
+      }),
+    );
+  // The Tokens tab as [the card's network, the rows, whether rows can trade].
+  const getTokensTab = () => {
+    const { tokenIds, trade } = screen.getByTestId('tokens-tab').dataset;
+    return [
+      screen.queryByTestId('token-card')?.textContent,
+      tokenIds?.replaceAll(`_${address}`, ''),
+      trade,
+    ];
+  };
+
+  it('lists the tokens in the Tokens tab like in All', async () => {
+    await searchFor(address);
+    openTokensTab();
+    expect(getTokensTab()).toEqual(
+      gtMd
+        ? [undefined, 'evm--8453,evm--1', 'true']
+        : ['evm--8453', 'evm--1', 'false'],
+    );
+  });
+
+  it('shows a lone token once in the Tokens tab', async () => {
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [tokenOn('evm--1', '10')],
+    };
+    await searchFor(address);
+    openTokensTab();
+    expect(getTokensTab()).toEqual(
+      gtMd ? [undefined, 'evm--1', 'true'] : ['evm--1', '', 'false'],
+    );
+    expect(screen.queryByText(ETranslations.global_no_results)).toBeNull();
+  });
+
+  it.each([
+    ['a name search', 'PEPE', 'PEPE'],
+    ['blank records alone', address, ''],
+  ])('keeps the Tokens tab as it was for %s', async (_name, query, symbol) => {
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [tokenOn('evm--1', '10', symbol), tokenOn('evm--56', '500', '')],
+    };
+    await searchFor(query);
+    openTokensTab();
+    expect(getTokensTab()).toEqual([undefined, 'evm--1,evm--56', 'false']);
+  });
+
+  it('turns the Tokens tab card into the first table row on a wide native list', async () => {
+    setIsNative(true);
+    await searchFor(address);
+    openTokensTab();
+    for (const width of [767, 768, 767]) {
+      mockBodyWidth = width;
+      fireEvent.click(screen.getByTestId('search-body-layout'));
+      expect(getTokensTab()).toEqual(
+        width >= 768
+          ? [undefined, 'evm--8453,evm--1', 'true']
+          : ['evm--8453', 'evm--1', 'false'],
       );
     }
   });
