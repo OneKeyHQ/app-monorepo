@@ -53,7 +53,7 @@ type IDisplayPoolToken = {
   amount: string;
 };
 
-type IDisplayPool = {
+export type IDisplayPool = {
   key: string;
   pairName: string;
   fullPairName: string;
@@ -68,6 +68,13 @@ type IDisplayPool = {
 };
 
 type IPoolIdentityTextSize = '$bodyLg' | '$bodyMd' | '$bodySm';
+
+export type ILiquidityPoolsTabProps = {
+  networkId: string;
+  tokenAddress: string;
+  isTokenPending: boolean;
+  scrollEnabled?: boolean;
+};
 
 type ITokenLiquidityPoolsProps = {
   px?: string;
@@ -991,7 +998,12 @@ function TokenLiquidityPoolsDesktopHeader() {
   );
 }
 
-function TokenLiquidityPoolsMobileHeader() {
+// NativeList's inline table action uses a 16pt icon and a 6pt gap.
+export function TokenLiquidityPoolsMobileHeader({
+  nativeAction = false,
+}: {
+  nativeAction?: boolean;
+}) {
   const intl = useIntl();
   const labels = useLiquidityPoolLabels();
 
@@ -1010,7 +1022,7 @@ function TokenLiquidityPoolsMobileHeader() {
       <XStack
         ai="center"
         jc="flex-end"
-        gap={MOBILE_FEE_RATE_GAP}
+        gap={nativeAction ? '$1.5' : MOBILE_FEE_RATE_GAP}
         {...MOBILE_COLUMN_STYLE.feeRate}
       >
         <SizableText
@@ -1024,7 +1036,7 @@ function TokenLiquidityPoolsMobileHeader() {
         {/* Reserve the trailing chevron width so the header aligns with the fee value (OK-54877). */}
         <YStack
           testID="liquidity-pool-mobile-header-fee-spacer"
-          w={MOBILE_FEE_RATE_CHEVRON_SIZE}
+          w={nativeAction ? '$4' : MOBILE_FEE_RATE_CHEVRON_SIZE}
           flexShrink={0}
         />
       </XStack>
@@ -1205,20 +1217,26 @@ function PoolDetailsContent({ item }: { item: IDisplayPool }) {
   );
 }
 
-function MobilePoolRow({ item }: { item: IDisplayPool }) {
+export function useOpenPoolDetails() {
   const intl = useIntl();
 
-  const handlePress = useCallback(() => {
-    Dialog.show({
-      title: intl.formatMessage({ id: ETranslations.dexmarket_pool_details }),
-      renderContent: <PoolDetailsContent item={item} />,
-      showFooter: false,
-      disableDrag:
-        item.tokenAmounts.length >
-        POOL_DETAIL_DIALOG_DISABLE_DRAG_TOKEN_THRESHOLD,
-    });
-  }, [intl, item]);
+  return useCallback(
+    (item: IDisplayPool) => {
+      Dialog.show({
+        title: intl.formatMessage({ id: ETranslations.dexmarket_pool_details }),
+        renderContent: <PoolDetailsContent item={item} />,
+        showFooter: false,
+        disableDrag:
+          item.tokenAmounts.length >
+          POOL_DETAIL_DIALOG_DISABLE_DRAG_TOKEN_THRESHOLD,
+      });
+    },
+    [intl],
+  );
+}
 
+function MobilePoolRow({ item }: { item: IDisplayPool }) {
+  const openPoolDetails = useOpenPoolDetails();
   return (
     <XStack
       minHeight="$16"
@@ -1226,7 +1244,7 @@ function MobilePoolRow({ item }: { item: IDisplayPool }) {
       py="$3"
       ai="center"
       gap="$3"
-      onPress={handlePress}
+      onPress={() => openPoolDetails(item)}
       pressStyle={{ bg: '$bgActive' }}
       hoverStyle={{ bg: '$bgHover' }}
     >
@@ -1277,7 +1295,7 @@ function TokenLiquidityPoolsMobile({ pools }: { pools: IDisplayPool[] }) {
   );
 }
 
-function TokenLiquidityPoolsSkeleton({
+export function TokenLiquidityPoolsSkeleton({
   variant,
 }: {
   variant: 'desktop' | 'mobile';
@@ -1314,7 +1332,7 @@ function TokenLiquidityPoolsSkeleton({
   );
 }
 
-function EmptyPools() {
+export function EmptyPools() {
   const intl = useIntl();
   return (
     <YStack minHeight="$40" ai="center" jc="center" p="$8">
@@ -1325,29 +1343,17 @@ function EmptyPools() {
   );
 }
 
-export function TokenLiquidityPools({
-  px = '$0',
-  pl,
-  pr,
-  pt = '$0',
-  pb = '$4',
-  showTitle = true,
-  variant = 'desktop',
-}: ITokenLiquidityPoolsProps) {
-  const intl = useIntl();
-  const {
-    tokenAddress,
-    networkId,
-    tokenDetail,
-    isLoading: isTokenLoading,
-  } = useTokenDetail();
-  const requestTokenAddress = tokenDetail?.address || tokenAddress;
+export function useTokenLiquidityPools({
+  networkId,
+  tokenAddress: requestTokenAddress,
+  isTokenPending,
+}: ILiquidityPoolsTabProps) {
   const requestKey = useMemo(
     () => `${networkId ?? ''}:${requestTokenAddress ?? ''}`,
     [networkId, requestTokenAddress],
   );
 
-  const { result, isLoading } = usePromiseResult(
+  const { result, isLoading, run } = usePromiseResult(
     async (): Promise<ITokenLiquidityPoolsResult> => {
       if (!requestTokenAddress || !networkId) {
         return { requestKey, data: { list: [] } };
@@ -1387,9 +1393,35 @@ export function TokenLiquidityPools({
   );
 
   const showLoading =
-    (isTokenLoading && !tokenDetail) ||
+    isTokenPending ||
     hasStaleResult ||
-    (isLoading && currentResult === undefined);
+    (isLoading !== false && currentResult === undefined);
+
+  return {
+    pools,
+    requestKey,
+    showLoading,
+    isError: !result && isLoading === false,
+    retry: run,
+  };
+}
+
+export function TokenLiquidityPools({
+  px = '$0',
+  pl,
+  pr,
+  pt = '$0',
+  pb = '$4',
+  showTitle = true,
+  variant = 'desktop',
+}: ITokenLiquidityPoolsProps) {
+  const intl = useIntl();
+  const { tokenAddress, networkId, tokenDetail, isLoading } = useTokenDetail();
+  const { pools, showLoading } = useTokenLiquidityPools({
+    networkId,
+    tokenAddress: tokenDetail?.address || tokenAddress,
+    isTokenPending: isLoading && !tokenDetail,
+  });
 
   const content = useMemo(() => {
     if (showLoading) {
