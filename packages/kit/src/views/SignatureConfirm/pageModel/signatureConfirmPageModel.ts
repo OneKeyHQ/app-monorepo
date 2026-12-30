@@ -1480,34 +1480,40 @@ export function keepWalletSendTokenImage(
 
 // The wallet's own send keeps the price its form knew where the app reads the request itself (a network the parse
 // request shows nothing for): that line names no price, so the worth the preview showed would go out as the request is
-// read. Only the form's token takes it: the decoder's line says which token it is, where it knows. A line the parse
-// request read keeps what that request says of its price.
+// read. Only the form's token takes it, told as the page tells assets apart and never by its symbol alone: a token by
+// its network and address, the address compared as that network compares addresses, so a line that names no address
+// is no token's; the network's coin, which has no one address to go by (none, or its denomination), by the decoder's
+// mark, and a line it left unmarked only where it names no other token. A line the parse request read keeps what that
+// request says of its price.
 export function keepWalletSendPrice(
   model: ISignatureConfirmPageModel,
-  { tokenInfo, price }: { tokenInfo: IToken; price?: string },
+  {
+    tokenInfo,
+    price,
+    networkId,
+  }: { tokenInfo: IToken; price?: string; networkId: string },
 ): ISignatureConfirmPageModel {
   if (!price || !new BigNumber(price).gt(0)) {
     return model;
   }
+  const addressOnNetwork = (contractAddress: string | undefined) =>
+    normalizeTokenContractAddress({ networkId, contractAddress });
   const isFormToken = (asset: IDisplayComponentInternalAssets) => {
     if (
       asset.isNFT ||
-      asset.symbol.toLowerCase() !== tokenInfo.symbol.toLowerCase()
+      asset.symbol.toLowerCase() !== tokenInfo.symbol.toLowerCase() ||
+      (asset.networkId !== undefined && asset.networkId !== networkId)
     ) {
       return false;
     }
-    if (
-      asset.isNative !== undefined &&
-      asset.isNative !== Boolean(tokenInfo.isNative)
-    ) {
-      return false;
+    const isAtFormAddress =
+      Boolean(asset.tokenIdOnNetwork) &&
+      addressOnNetwork(asset.tokenIdOnNetwork) ===
+        addressOnNetwork(tokenInfo.address);
+    if (tokenInfo.isNative) {
+      return asset.isNative ?? (!asset.tokenIdOnNetwork || isAtFormAddress);
     }
-    // A chain's own coin has no one address to go by (none, or its denomination).
-    return (
-      Boolean(tokenInfo.isNative) ||
-      !asset.tokenIdOnNetwork ||
-      asset.tokenIdOnNetwork.toLowerCase() === tokenInfo.address.toLowerCase()
-    );
+    return asset.isNative !== true && isAtFormAddress;
   };
   let isChanged = false;
   const hero = model.hero.map((line) => {

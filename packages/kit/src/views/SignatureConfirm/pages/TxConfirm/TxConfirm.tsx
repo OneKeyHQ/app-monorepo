@@ -643,7 +643,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     return walletSendKnown && model
       ? keepWalletSendPrice(
           keepWalletSendTokenImage(model, walletSendKnown.tokenInfo),
-          walletSendKnown,
+          { ...walletSendKnown, networkId },
         )
       : model;
   }, [
