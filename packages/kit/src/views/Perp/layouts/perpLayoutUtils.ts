@@ -1,8 +1,43 @@
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
+import {
+  ORDER_BOOK_HORIZONTAL_ROW_HEIGHT,
+  ORDER_BOOK_HORIZONTAL_ROW_MARGIN_TOP,
+} from '../components/OrderBook/AnimatedDepthBlock.shared';
+
 export const ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT = 36;
 export const ORDER_BOOK_SIDE_RATIO_GAP = 4;
 export const ORDER_BOOK_SUMMARY_HEIGHT = 28;
+export const ORDER_BOOK_CONTAINER_PADDING = 8;
+export const ORDER_BOOK_HORIZONTAL_HEADER_HEIGHT = 16;
+export const ORDER_BOOK_HORIZONTAL_SIDE_RATIO_HEIGHT = 24;
+export const ORDER_BOOK_HORIZONTAL_DEFAULT_LEVELS = 13;
+const ORDER_BOOK_HORIZONTAL_ROW_STEP =
+  ORDER_BOOK_HORIZONTAL_ROW_HEIGHT + ORDER_BOOK_HORIZONTAL_ROW_MARGIN_TOP;
+const ORDER_BOOK_HORIZONTAL_FIXED_HEIGHT =
+  ORDER_BOOK_HORIZONTAL_HEADER_HEIGHT +
+  ORDER_BOOK_HORIZONTAL_SIDE_RATIO_HEIGHT +
+  ORDER_BOOK_SIDE_RATIO_GAP +
+  ORDER_BOOK_CONTAINER_PADDING * 2;
+
+export function getHorizontalOrderBookHeight(levels: number) {
+  return (
+    ORDER_BOOK_HORIZONTAL_FIXED_HEIGHT + levels * ORDER_BOOK_HORIZONTAL_ROW_STEP
+  );
+}
+
+export function getHorizontalOrderBookLevels(height: number) {
+  if (!Number.isFinite(height) || height <= 0)
+    return ORDER_BOOK_HORIZONTAL_DEFAULT_LEVELS;
+  return Math.max(
+    1,
+    Math.floor(
+      (height - ORDER_BOOK_HORIZONTAL_FIXED_HEIGHT) /
+        ORDER_BOOK_HORIZONTAL_ROW_STEP,
+    ),
+  );
+}
+
 export const PERP_DESKTOP_CHART_MIN_HEIGHT = 360;
 export const PERP_DESKTOP_INFO_MIN_HEIGHT = 300;
 export const PERP_DESKTOP_MARKET_SIDEBAR_WIDTH = 288;

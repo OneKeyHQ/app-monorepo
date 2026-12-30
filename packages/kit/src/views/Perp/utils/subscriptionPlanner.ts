@@ -26,6 +26,7 @@ export function isTradeInstrumentBackedBySubscriptionState(params: {
 
 export interface ITradeSubscriptionPlan {
   enableLedgerUpdates: boolean;
+  orderBookEnabled: boolean;
   subscriptionStateKey: string;
   shouldSyncSubscriptions: boolean;
   spotAssetCtxsEnabled: boolean;
@@ -64,6 +65,11 @@ export function planTradeSubscriptions(params: {
     viewState.favoritesBarSpotActive ||
     viewState.chartPanelsSpotActive ||
     viewState.floatingChartPanelsSpotActive;
+  // Depth shares the ungrouped book. With a custom tick it has its own feed.
+  const orderBookEnabled =
+    !viewState.desktopOrderBookCollapsed ||
+    (Boolean(viewState.desktopDepthChartActive) &&
+      !params.orderBookOptions?.nSigFigs);
   const enableLedgerUpdates =
     hasAccount && viewState.infoPanelTab === 'Account';
 
@@ -74,7 +80,9 @@ export function planTradeSubscriptions(params: {
 
   return {
     enableLedgerUpdates,
+    orderBookEnabled,
     subscriptionStateKey: [
+      orderBookEnabled ? '1' : '0',
       enableLedgerUpdates ? '1' : '0',
       spotAssetCtxsEnabled ? '1' : '0',
       spotEnabled ? '1' : '0',

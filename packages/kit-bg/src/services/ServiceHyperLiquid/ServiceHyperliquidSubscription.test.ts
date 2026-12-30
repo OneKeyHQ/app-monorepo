@@ -22,6 +22,7 @@ import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 import {
   perpsActiveAccountAtom,
   perpsActiveAccountStatusInfoAtom,
+  perpsActiveAssetAtom,
   perpsNetworkStatusAtom,
 } from '../../states/jotai/atoms/perps';
 import { globalJotaiStorageReadyHandler } from '../../states/jotai/jotaiStorage';
@@ -301,6 +302,53 @@ describe('ServiceHyperliquidSubscription Fast L2 lifecycle', () => {
   beforeAll(() => {
     globalJotaiStorageReadyHandler.resolveReady(true);
   });
+  it('drops only the route book on collapse and restores it on reopen', async () => {
+    const service = createService();
+    const client = { transport: { socket: { readyState: WebSocket.OPEN } } };
+    const internals = service as unknown as {
+      getWebSocketClient: () => Promise<unknown>;
+    };
+    jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+    const asset = jest.spyOn(perpsActiveAssetAtom, 'get').mockResolvedValue({
+      coin: 'BTC',
+      assetId: 0,
+      universe: undefined,
+      margin: undefined,
+    });
+    const subscriptions = async (orderBookEnabled: boolean) => {
+      await service.setRouteSubscriptionState({
+        enableLedgerUpdates: false,
+        spotEnabled: false,
+        spotAssetCtxsEnabled: false,
+        orderBookEnabled,
+      });
+      const plan = await service.buildRequiredSubscriptionsMap();
+      return Object.values(plan?.requiredSubSpecsMap ?? {}).map(
+        (spec) => spec.type,
+      );
+    };
+    const extension = platformEnv.isExtension;
+    try {
+      const original = await subscriptions(true);
+      const book = original.filter(
+        (type) =>
+          type === ESubscriptionType.L2 || type === ESubscriptionType.L2_BOOK,
+      );
+      expect(book).toHaveLength(1);
+      expect(original).toContain(ESubscriptionType.BBO);
+      expect(await subscriptions(false)).toEqual(
+        original.filter((type) => type !== book[0]),
+      );
+      expect(await subscriptions(true)).toEqual(original);
+
+      platformEnv.isExtension = true;
+      expect(await subscriptions(false)).toEqual(original);
+    } finally {
+      platformEnv.isExtension = extension;
+      asset.mockRestore();
+    }
+  });
+
   it('invalidates delayed recovery when the socket closes', () => {
     const service = createService();
     const internals = service as unknown as {

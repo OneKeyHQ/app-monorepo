@@ -1,19 +1,26 @@
-import type { ReactNode } from 'react';
-
 import { useIntl } from 'react-intl';
 
 import {
   Button,
   Divider,
   IconButton,
+  Page,
   Popover,
   SizableText,
   Stack,
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IPageNavigationProp } from '@onekeyhq/components';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type {
+  IModalRewardCenterParamList,
+  ISubsidyBenefit,
+} from '@onekeyhq/shared/src/routes';
+import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 
+import { MultichainBenefitCard, TronBenefitCard } from './BenefitCard';
 import { EnergyArtwork } from './EnergyArtwork';
 
 type ISignIn = () => void | Promise<void>;
@@ -32,6 +39,32 @@ const usageSteps = [
     description: ETranslations.subsidy_guide_transact__desc,
   },
 ];
+
+export function TronGuestDetails() {
+  const intl = useIntl();
+  return (
+    <YStack gap="$5">
+      <YStack gap="$3">
+        <SizableText size="$headingSm">
+          {intl.formatMessage({ id: ETranslations.subsidy_daily_claim__title })}
+        </SizableText>
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.subsidy_daily_reset__desc })}
+        </SizableText>
+      </YStack>
+      <YStack gap="$3">
+        <SizableText size="$headingSm">
+          {intl.formatMessage({
+            id: ETranslations.subsidy_instructions__title,
+          })}
+        </SizableText>
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.subsidy_faq_claim__desc })}
+        </SizableText>
+      </YStack>
+    </YStack>
+  );
+}
 
 export function GuestUsageGuide() {
   const intl = useIntl();
@@ -92,7 +125,7 @@ export function GuestUsageGuide() {
   );
 }
 
-export function SignInButton({ onSignIn }: { onSignIn: ISignIn }) {
+function SignInButton({ onSignIn }: { onSignIn: ISignIn }) {
   const intl = useIntl();
   return (
     <Button
@@ -105,6 +138,16 @@ export function SignInButton({ onSignIn }: { onSignIn: ISignIn }) {
         id: ETranslations.sign_in_to_onekey_id__title,
       })}
     </Button>
+  );
+}
+
+export function GuestSignInFooter({ onSignIn }: { onSignIn: ISignIn }) {
+  return (
+    <Page.Footer>
+      <Stack px="$5" pt="$2" pb="$5">
+        <SignInButton onSignIn={onSignIn} />
+      </Stack>
+    </Page.Footer>
   );
 }
 
@@ -207,12 +250,18 @@ export function DesktopGuestGuideButton() {
 }
 
 export function DesktopGuestLayout({
-  tronCard,
-  multichainCard,
+  onSignedIn,
 }: {
-  tronCard: ReactNode;
-  multichainCard: ReactNode;
+  onSignedIn: (benefit: ISubsidyBenefit) => void;
 }) {
+  const navigation =
+    useAppNavigation<IPageNavigationProp<IModalRewardCenterParamList>>();
+  const openDetails = (benefit: ISubsidyBenefit) => {
+    navigation.push(EModalRewardCenterRoutes.SubsidyBenefitDetails, {
+      benefit,
+      onSignedIn,
+    });
+  };
   return (
     <YStack
       testID="subsidy-desktop-guest"
@@ -231,9 +280,17 @@ export function DesktopGuestLayout({
         <EnergyArtwork />
       </Stack>
       <YStack>
-        {tronCard}
+        <TronBenefitCard
+          wide
+          signedIn={false}
+          onPress={() => openDetails('tron')}
+        />
         <Divider />
-        {multichainCard}
+        <MultichainBenefitCard
+          wide
+          signedIn={false}
+          onPress={() => openDetails('multichain')}
+        />
       </YStack>
     </YStack>
   );
