@@ -152,6 +152,7 @@ export const SizeInput = memo(
     const [marginAmount, setMarginAmount] = useState('');
     const [isUserTyping, setIsUserTyping] = useState(false);
 
+    const prevInputModeRef = useRef(inputMode);
     const prevValueRef = useRef(value);
     const prevPriceRef = useRef(referencePrice);
     const prevLeverageRef = useRef(leverage);
@@ -547,13 +548,8 @@ export const SizeInput = memo(
       };
     }, [inputAccessoryAction, minimumOrderActionRef]);
 
-    const handleModeChange = useCallback(
-      (newMode: string) => {
-        const mode = newMode as 'token' | 'usd' | 'margin';
-        if (mode === inputMode) return;
-
-        onRequestManualMode?.();
-        setInputMode(mode);
+    const convertInputMode = useCallback(
+      (mode: ISizeInputUnit, previousMode: ISizeInputUnit) => {
         setIsUserTyping(false);
 
         // The chart sizes from the displayed amount. Without a conversion,
@@ -561,9 +557,9 @@ export const SizeInput = memo(
         const edit = lastEditRef.current;
         const draft = edit?.unit === mode ? edit.value : '';
         let tokenValue = tokenAmount;
-        if (edit && inputMode !== 'token') {
+        if (edit && previousMode !== 'token') {
           tokenValue =
-            inputMode === 'usd'
+            previousMode === 'usd'
               ? calcTokenFromUsd(usdAmount)
               : calcTokenFromMargin(marginAmount);
         }
@@ -587,7 +583,7 @@ export const SizeInput = memo(
         }
 
         if (tokenValue !== tokenAmount) {
-          // A local unit switch to an empty value is not an external reset.
+          // Preserve the typed draft when a conversion is unavailable.
           prevValueRef.current = tokenValue;
           setTokenAmount(tokenValue);
         }
@@ -598,7 +594,6 @@ export const SizeInput = memo(
         });
       },
       [
-        inputMode,
         tokenAmount,
         usdAmount,
         marginAmount,
@@ -606,8 +601,31 @@ export const SizeInput = memo(
         calcMarginFromToken,
         calcTokenFromUsd,
         calcTokenFromMargin,
-        onRequestManualMode,
         onDisplayValueChange,
+      ],
+    );
+
+    // Chart tickets also receive unit changes from other extension pages.
+    useEffect(() => {
+      const previousMode = prevInputModeRef.current;
+      prevInputModeRef.current = inputMode;
+      if (onDisplayValueChange && !isSliderMode && previousMode !== inputMode) {
+        convertInputMode(inputMode, previousMode);
+      }
+    }, [convertInputMode, inputMode, isSliderMode, onDisplayValueChange]);
+
+    const handleModeChange = useCallback(
+      (mode: ISizeInputUnit) => {
+        if (mode === inputMode) return;
+        onRequestManualMode?.();
+        setInputMode(mode);
+        if (!onDisplayValueChange) convertInputMode(mode, inputMode);
+      },
+      [
+        convertInputMode,
+        inputMode,
+        onDisplayValueChange,
+        onRequestManualMode,
         setInputMode,
       ],
     );

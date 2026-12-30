@@ -32,6 +32,7 @@ import {
   useBboForOrderPrice,
   useHyperliquidActions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { getPerpsMarketDataLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import { shouldRedirectOnboardingToTravelMode } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
 import {
   perpsActiveAccountStatusAtom,
@@ -102,6 +103,7 @@ import {
   getEnableTradingDialogConfirmDecision,
   shouldShowPerpsFirstDepositPrompt,
 } from '../../../utils/enableTradingDialogConfirm';
+import { getPerpsBboInteractiveRefreshDelayMs } from '../../../utils/l2BookFreshness';
 import { isBelowMinimumOrderValue } from '../../../utils/minimumOrderGuard';
 import {
   getPerpsMarketDataBlockedMessageIds,
@@ -229,6 +231,8 @@ export function LimitOrderForm({
     isSpot && tradingPreferences.sizeInputUnit === 'margin'
       ? 'usd'
       : tradingPreferences.sizeInputUnit;
+  const sizeInputUnitRef = useRef(resolvedSizeInputUnit);
+  sizeInputUnitRef.current = resolvedSizeInputUnit;
   const [spotActiveAsset] = useSpotActiveAssetAtom();
   const [isSpotActiveAssetCtxReady] = useSpotActiveAssetCtxReadyAtom();
   const [{ balances: spotBalances }] = useSpotBalancesAtom();
@@ -314,9 +318,21 @@ export function LimitOrderForm({
     [displayCoin, isSpot, spotUniverse?.baseName, symbol],
   );
 
-  // Track BBO + mid in refs so the side-button press handlers can resolve the
-  // concrete price without depending on the latest render closure.
-  const bbo = useBboForOrderPrice(isBBOActive);
+  // A silent BBO stream must expire the preview used for unit conversions.
+  const rawBbo = useBboForOrderPrice(isBBOActive);
+  const [expiredBbo, setExpiredBbo] = useState<typeof rawBbo>(null);
+  useEffect(() => {
+    const delay = getPerpsBboInteractiveRefreshDelayMs({
+      bboTime: rawBbo?.time,
+      bboReceivedAt: getPerpsMarketDataLocalReceivedAt(rawBbo),
+    });
+    if (delay === undefined) return;
+    const timer = setTimeout(() => setExpiredBbo(rawBbo), delay);
+    return () => clearTimeout(timer);
+  }, [rawBbo]);
+  const bbo = rawBbo === expiredBbo ? null : rawBbo;
+
+  // Resolve the latest BBO and mid after asynchronous order checks.
   const bboRef = useRef(bbo);
   bboRef.current = bbo;
   const midPriceBNRef = useRef(midPriceBN);
@@ -895,13 +911,24 @@ export function LimitOrderForm({
 
   const showMinimumOrderToast = useCallback(() => {
     const minimumOrderAction = minimumOrderActionRef.current;
+    const unit = sizeInputUnitRef.current;
     Toast.message({
       title: intl.formatMessage(
         { id: ETranslations.perp_size_least },
         { amount: minimumOrderAction?.amountLabel ?? '$10' },
       ),
       ...getMinimumOrderToastActionProps(
-        minimumOrderAction,
+        minimumOrderAction && {
+          ...minimumOrderAction,
+          onPress: () => {
+            // Keep the advertised amount unless the unit has changed.
+            const action =
+              sizeInputUnitRef.current === unit
+                ? minimumOrderAction
+                : minimumOrderActionRef.current;
+            action?.onPress();
+          },
+        },
         intl.formatMessage({
           id: ETranslations.fill_minimum_amount__action,
         }),

@@ -10,6 +10,8 @@ import {
 import BigNumber from 'bignumber.js';
 import { TextInput, View } from 'react-native';
 
+import { Toast } from '@onekeyhq/components';
+import { PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { showOrderConfirmDialog } from '../modals/OrderConfirmModal';
@@ -19,8 +21,15 @@ import { LimitOrderForm } from './LimitOrderForm';
 let mockMarket: 'spot' | 'perp';
 let mockUnit: 'usd' | 'margin' | 'token';
 type IUnitPreference = { sizeInputUnit: typeof mockUnit };
-let mockAsk: string | undefined;
-let mockBid: string;
+function makeBbo(ask: string, bid = '49000') {
+  return {
+    coin: 'BTC',
+    time: Date.now(),
+    localReceivedAt: Date.now(),
+    bbo: [{ px: bid }, { px: ask }],
+  };
+}
+let mockBbo: ReturnType<typeof makeBbo> | null;
 let mockSzDecimals: number;
 let mockSkipConfirm: boolean;
 const mockMid = new BigNumber(49_500);
@@ -71,15 +80,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useActiveTradeInstrumentAtom: () => [
     { coin: 'BTC', mode: mockMarket, assetId: 1 },
   ],
-  useBboForOrderPrice: (enabled: boolean) =>
-    enabled && mockAsk
-      ? {
-          coin: 'BTC',
-          time: Date.now(),
-          localReceivedAt: Date.now(),
-          bbo: [{ px: mockBid }, { px: mockAsk }],
-        }
-      : null,
+  useBboForOrderPrice: (enabled: boolean) => (enabled ? mockBbo : null),
   useHyperliquidActions: () => ({
     current: { getOrderSigner: jest.fn(), submitOrder: mockSubmitOrder },
   }),
@@ -188,20 +189,26 @@ const toggleBbo = () =>
   fireEvent.press(screen.getByText(ETranslations.Perps_BBO_button_title));
 const enterSize = (value: string) =>
   fireEvent(screen.getByPlaceholderText('0.0'), 'change', value);
-const switchUnit = (unit: typeof mockUnit) =>
+function switchUnit(unit: typeof mockUnit) {
   fireEvent(screen.getByTestId('unit'), 'change', unit);
+  screen.rerender(ticket());
+}
 function openBbo(value: string) {
   render(ticket());
   toggleBbo();
   enterSize(value);
 }
 function updateAsk(price: string | undefined) {
-  mockAsk = price;
+  mockBbo = price ? makeBbo(price) : null;
   screen.rerender(ticket());
 }
 const buy = () => screen.getByTestId('chart-limit-long-button');
 const sell = () => screen.getByTestId('chart-limit-short-button');
 const confirm = () => jest.mocked(showOrderConfirmDialog).mock.calls[0]?.[0];
+function getMinimumAction() {
+  const { actions } = jest.mocked(Toast.message).mock.calls[0][0];
+  return Array.isArray(actions) ? actions[0] : actions;
+}
 
 describe('chart limit order sizing', () => {
   beforeEach(() => {
@@ -209,8 +216,7 @@ describe('chart limit order sizing', () => {
     jest.useFakeTimers();
     mockMarket = 'spot';
     mockUnit = 'usd';
-    mockAsk = '50000';
-    mockBid = '49000';
+    mockBbo = makeBbo('50000');
     mockSzDecimals = 5;
     mockSkipConfirm = false;
   });
@@ -249,8 +255,72 @@ describe('chart limit order sizing', () => {
     });
   });
 
+  it('uses the visible BTC size after a unit change from another page', async () => {
+    mockSkipConfirm = true;
+    openBbo('500');
+    mockUnit = 'token';
+    screen.rerender(ticket());
+    expect(screen.getByDisplayValue('0.01')).toBeTruthy();
+    await fireEventAsync.press(sell());
+    expect(mockSubmitOrder.mock.calls[0]?.[0]).toMatchObject({
+      price: '49000',
+      formData: { side: 'short', size: '0.01' },
+    });
+    expect(within(sell()).getByText('0.01000 BTC')).toBeTruthy();
+  });
+
+  it('applies an open minimum toast in the current unit', async () => {
+    render(ticket());
+    fireEvent(screen.getByDisplayValue('48000'), 'change', '50000');
+    enterSize('5');
+    await fireEventAsync.press(buy());
+    const fill = getMinimumAction();
+    switchUnit('token');
+    act(() => {
+      void fill?.onPress?.();
+    });
+    expect(screen.getByPlaceholderText('0.0')).toHaveDisplayValue(
+      /^0\.00020?$/,
+    );
+    fireEvent(screen.getByDisplayValue('50000'), 'change', '40000');
+    await fireEventAsync.press(buy());
+    expect(showOrderConfirmDialog).not.toHaveBeenCalled();
+    expect(mockSubmitOrder).not.toHaveBeenCalled();
+  });
+
+  it('keeps the advertised minimum when only the quote changes', async () => {
+    openBbo('5');
+    await fireEventAsync.press(buy());
+    const fill = getMinimumAction();
+    updateAsk('51000');
+    act(() => {
+      void fill?.onPress?.();
+    });
+    expect(screen.getByDisplayValue('10.00')).toBeTruthy();
+  });
+
+  it('does not seed a USD order from an expired BBO on unit change', async () => {
+    mockUnit = 'token';
+    openBbo('0.01');
+    act(() => {
+      jest.advanceTimersByTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
+    });
+    switchUnit('usd');
+    updateAsk('50100');
+    await fireEventAsync.press(buy());
+    expect(showOrderConfirmDialog).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('0.0')).toHaveDisplayValue('');
+    switchUnit('token');
+    expect(screen.getByDisplayValue('0.01')).toBeTruthy();
+    await fireEventAsync.press(buy());
+    expect(confirm()).toMatchObject({
+      price: '50100',
+      formData: { size: '0.01' },
+    });
+  });
+
   it('recovers a USD amount typed before the first quote', async () => {
-    mockAsk = undefined;
+    mockBbo = null;
     openBbo('500');
     expect(screen.getByTestId('slider')).toHaveProp('disabled', true);
     await fireEventAsync.press(buy());
@@ -341,8 +411,7 @@ describe('chart limit order sizing', () => {
   it('does not reuse a previous lot when the limit price changes', async () => {
     mockMarket = 'perp';
     mockSzDecimals = 2;
-    mockAsk = '2500';
-    mockBid = '2499';
+    mockBbo = makeBbo('2500', '2499');
     render(ticket());
     fireEvent(screen.getByDisplayValue('48000'), 'change', '2600');
     toggleBbo();
