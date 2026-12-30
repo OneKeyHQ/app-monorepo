@@ -142,10 +142,10 @@ export function rowButtonOf(
 }
 
 /**
- * A row's Redeem, Claim, Check or Cancel, or a lending row's Withdraw or
- * Repay: the app's small secondary button, the same for every action.
- * Several rows of a panel can read "Claim", so a screen reader hears the
- * token as well.
+ * A row's Redeem, Claim, Check or Cancel, or a lending row's Withdraw (with
+ * Supply beside it in the desktop app) or Repay: the app's small secondary
+ * button, the same for every action. Several rows of a panel can read
+ * "Claim", so a screen reader hears the token as well.
  */
 export function RowAction({
   action,

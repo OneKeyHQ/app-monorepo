@@ -429,6 +429,11 @@ export function MyPortfolioPage({
           response: loadedResponse,
           getRewards: batchRewards?.get,
           entries: lendingMarkets.entries,
+          // The desktop app alone adds to a supply from its row. Rows kept
+          // from an earlier read show before the current one lands
+          supply: platformEnv.isDesktop
+            ? { isCurrent: lendingMarkets.hasSettled }
+            : undefined,
           indexedAccountId: lendingIndexedAccountId,
         })
       : loadedResponse;
@@ -439,6 +444,7 @@ export function MyPortfolioPage({
     readsLendingMarkets,
     lendingIndexedAccountId,
     lendingMarkets.entries,
+    lendingMarkets.hasSettled,
     loadedResponse,
   ]);
   const {

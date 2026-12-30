@@ -8,6 +8,10 @@ import {
   hasPositiveBorrowBalance,
 } from '@onekeyhq/kit/src/views/Borrow/components/borrowBalance.utils';
 import {
+  isAaveBorrowProvider,
+  isUnsupportedAaveNativeReserve,
+} from '@onekeyhq/kit/src/views/Borrow/components/borrowNativeReserve.utils';
+import {
   readLoanHealth,
   summarizeLoanPositionYield,
   toLoanPositionNetApy,
@@ -19,6 +23,7 @@ import {
   normalizeBorrowMarketAddress,
   parseBorrowTag,
 } from '@onekeyhq/kit/src/views/Staking/utils/utils';
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IDeFiAsset } from '@onekeyhq/shared/types/defi';
 import type {
   IEarnPortfolioPosition,
@@ -118,7 +123,7 @@ export function isLendingPendingHistoryAvailable({
 
 /**
  * A lending row's reserve as its market reads it (demo 11-03): what the
- * row's Withdraw or Repay and its collateral switch act on, the market
+ * row's Supply, Withdraw or Repay and its collateral switch act on, the market
  * page's own row
  */
 export type IEarnLendingReserveRef =
@@ -126,6 +131,8 @@ export type IEarnLendingReserveRef =
       side: 'supplied';
       reserve: IEarnLendingSuppliedReserve;
       market: IEarnLendingMarketRef;
+      /** Adding to the supply; none where its market lists no such action */
+      supply?: { disabled: boolean };
     }
   | {
       side: 'borrowed';
@@ -441,6 +448,55 @@ export function getPortfolioEarnings24h(
 }
 
 /**
+ * Adding to a supplied row, as the row's own market lists it for the account:
+ * found by the reserve's address in that one answer, never by symbol, so a
+ * token of the same name on another network or in another market lends it
+ * nothing. None where the answer doesn't settle it: the reserve isn't listed,
+ * is listed twice, or its button doesn't say whether it is off. While the
+ * answer is an earlier read's it keeps its place, turned off
+ */
+function supplyActionOf({
+  entry,
+  reserve,
+  isCurrent,
+}: {
+  entry: IEarnDesktopAccountMarket;
+  reserve: IEarnLendingSuppliedReserve;
+  isCurrent: boolean;
+}): { disabled: boolean } | undefined {
+  const { networkId, provider } = entry.market;
+  if (!isAaveBorrowProvider({ providerName: provider })) {
+    return undefined;
+  }
+  const { reserveAddress } = reserve;
+  const keyOf = (address: string) =>
+    earnUtils.normalizeBorrowAddress({ networkId, address });
+  const listed = (entry.reserves?.supply?.assets ?? []).filter(
+    (asset) =>
+      asset.token.networkId === networkId &&
+      keyOf(asset.reserveAddress) === keyOf(reserveAddress),
+  );
+  const isOff =
+    listed.length === 1 ? listed[0].supplyButton?.disabled : undefined;
+  if (typeof isOff !== 'boolean') {
+    return undefined;
+  }
+  const isEarlierRead =
+    !isCurrent ||
+    Boolean(entry.accountDataUnavailable || entry.accountIdentityUnverified);
+  return {
+    disabled:
+      isOff ||
+      isEarlierRead ||
+      isUnsupportedAaveNativeReserve({
+        networkId,
+        providerName: provider,
+        reserveAddress,
+      }),
+  };
+}
+
+/**
  * The account's positions in the lending markets that the positions API
  * leaves out, one per market, as the DeFi home's Net Worth counts them: what
  * the account supplies there that no position reports, and what it borrows,
@@ -454,6 +510,7 @@ export function withLendingMarketPositions({
   response,
   entries,
   indexedAccountId,
+  supply,
   getRewards,
 }: {
   getRewards?: (
@@ -463,6 +520,11 @@ export function withLendingMarketPositions({
   entries: IEarnDesktopAccountMarket[];
   /** The account the markets were read for, for the windows the rows open */
   indexedAccountId?: string;
+  /**
+   * Offers Supply on the supplied rows, off until the entries are the current
+   * read's. Left out, the rows only withdraw
+   */
+  supply?: { isCurrent: boolean };
 }): IEarnPortfolioPositionsResponse {
   const reported = Object.values(response.positions).flat();
   const added: IEarnPortfolioPosition[] = [];
@@ -488,7 +550,18 @@ export function withLendingMarketPositions({
         token: asset.token,
         balance: asset.suppliedAmount,
         lending: marketRef
-          ? { side: 'supplied', reserve: asset, market: marketRef }
+          ? {
+              side: 'supplied',
+              reserve: asset,
+              market: marketRef,
+              supply:
+                supply &&
+                supplyActionOf({
+                  entry,
+                  reserve: asset,
+                  isCurrent: supply.isCurrent,
+                }),
+            }
           : undefined,
       }),
     );
