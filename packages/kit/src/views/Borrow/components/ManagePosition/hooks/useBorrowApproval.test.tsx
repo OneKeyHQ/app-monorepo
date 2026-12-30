@@ -142,6 +142,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
   const serviceStaking = {
     getBorrowManagePage: jest.fn(),
     borrowBuildApproveDelegationTransaction: jest.fn(),
+    borrowBuildMorphoAuthorizationTransaction: jest.fn(),
     borrowBuildBorrowTransaction: jest.fn(),
     borrowBuildRepayTransaction: jest.fn(),
     addEarnOrder: jest.fn(),
@@ -188,6 +189,7 @@ import { borrowApprovalTaskRegistry } from '../../../hooks/borrowApprovalTaskReg
 import * as approvalWorkflowModule from '../../../hooks/borrowApprovalWorkflow';
 import { useUniversalBorrowBorrow } from '../../../hooks/useUniversalBorrowHooks';
 import { useUniversalBorrowRepay } from '../../../hooks/useUniversalBorrowWithdrawRepayHooks';
+import { buildMorphoDelegationApproveTarget } from '../borrowApproval.utils';
 
 import { useBorrowApproval } from './useBorrowApproval';
 
@@ -207,6 +209,7 @@ const backgroundMock = (
       serviceStaking: {
         getBorrowManagePage: jest.Mock;
         borrowBuildApproveDelegationTransaction: jest.Mock;
+        borrowBuildMorphoAuthorizationTransaction: jest.Mock;
         borrowBuildBorrowTransaction: jest.Mock;
         borrowBuildRepayTransaction: jest.Mock;
         addEarnOrder: jest.Mock;
@@ -595,6 +598,136 @@ describe('useBorrowApproval', () => {
       }),
     );
     expect(onApprovedSubmit).not.toHaveBeenCalled();
+  });
+
+  describe('on Morpho', () => {
+    const { borrowBuildMorphoAuthorizationTransaction: buildAuthorization } =
+      backgroundMock.serviceStaking;
+    const renderMorpho = ({
+      action = 'withdraw',
+      isAllowed = false,
+      withdrawAll,
+      onApprovedSubmit = jest.fn(async () => undefined),
+    }: {
+      action?: 'borrow' | 'withdraw';
+      // As the form's amount check has it
+      isAllowed?: boolean;
+      withdrawAll?: boolean;
+      onApprovedSubmit?: jest.Mock;
+    }) => {
+      const borrowDelegationApproveTarget = buildMorphoDelegationApproveTarget({
+        action,
+        isAllowed,
+        accountId: 'account-id',
+        networkId: 'evm--1',
+        provider: 'morpho-market',
+        marketAddress: '0xPair',
+        reserveAddress: '0xCollateral',
+      });
+      return renderHook(() =>
+        useBorrowApproval({
+          action,
+          providerName: 'morpho-market',
+          amountValue: '5',
+          withdrawAll,
+          borrowDelegationApproveTarget,
+          onApprovedSubmit,
+          onApprovedTaskSubmit: onApprovedSubmit,
+        }),
+      );
+    };
+
+    beforeEach(() => {
+      buildAuthorization.mockReset().mockResolvedValue({
+        tx: JSON.stringify({ to: '0xMorpho', data: '0x', value: '0x0' }),
+      });
+    });
+
+    it.each([
+      { action: 'borrow', isAllowed: false },
+      { action: 'withdraw', isAllowed: false },
+      { action: 'withdraw', isAllowed: false, withdrawAll: true },
+      // The amount check hadn't said so: the press finds out
+      { action: 'withdraw', isAllowed: true, withdrawAll: true },
+    ] as const)(
+      'allows its router first, then goes on: %j',
+      async ({ action, isAllowed, ...rest }) => {
+        const submit = jest.fn(async () => undefined);
+        signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+        const { result } = renderMorpho({
+          action,
+          isAllowed,
+          ...rest,
+          onApprovedSubmit: submit,
+        });
+        expect(result.current.shouldApprove).toBe(!isAllowed);
+
+        let readyToSubmit = true;
+        await act(async () => {
+          readyToSubmit = await result.current.ensureReadyToSubmit();
+        });
+        expect(readyToSubmit).toBe(false);
+        expect(result.current.shouldApprove).toBe(true);
+        expect(buildAuthorization).toHaveBeenLastCalledWith({
+          accountId: 'account-id',
+          networkId: 'evm--1',
+          provider: 'morpho-market',
+          marketAddress: '0xPair',
+          reserveAddress: '0xCollateral',
+          action,
+          amount: '5',
+          expectedAccountAddress: '0xOwner',
+        });
+        expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            encodedTx: expect.objectContaining({ to: '0xMorpho' }),
+          }),
+        );
+        expect(submit).not.toHaveBeenCalled();
+
+        buildAuthorization.mockResolvedValue(undefined);
+        const confirmation = signatureConfirmMock.navigationToTxConfirm.mock
+          .calls[0][0] as { onSuccess: (data: unknown[]) => void };
+        act(() =>
+          confirmation.onSuccess([
+            {
+              signedTx: { txid: '0xAuthorized' },
+              decodedTx: { txid: '0xAuthorized' },
+            },
+          ]),
+        );
+        await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+        // Done once: the next press of this form doesn't name it again
+        expect(result.current.shouldApprove).toBe(false);
+        expect(
+          backgroundMock.serviceStaking.borrowBuildApproveDelegationTransaction,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it('goes straight on once its router is allowed', async () => {
+      buildAuthorization.mockResolvedValue(undefined);
+      const { result } = renderMorpho({ isAllowed: true, withdrawAll: true });
+      let readyToSubmit = false;
+      await act(async () => {
+        readyToSubmit = await result.current.ensureReadyToSubmit();
+      });
+      expect(readyToSubmit).toBe(true);
+      expect(signatureConfirmMock.navigationToTxConfirm).not.toHaveBeenCalled();
+    });
+
+    it('takes nothing out when the authorization is closed', async () => {
+      const submit = jest.fn(async () => undefined);
+      const { result } = renderMorpho({ onApprovedSubmit: submit });
+      await act(async () => {
+        await result.current.ensureReadyToSubmit();
+      });
+      await waitFor(() => expect(result.current.approving).toBe(false));
+      expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(submit).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps delegation approval and borrow in one task', async () => {
