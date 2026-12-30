@@ -268,6 +268,20 @@ for (const platform of ['ios', 'android', 'electron']) {
   });
 }
 
+test('native QA uploads survive a sibling failure only in the shared matrix', () => {
+  const jobs = bundleJobs('native');
+  const build = jobs['release-native-bundle'];
+  const upload = jobs['qa-upload'];
+  assert.equal(upload.needs, 'release-native-bundle');
+  assert.equal(build.strategy['fail-fast'], false);
+  assert.equal(upload.strategy['fail-fast'], false);
+  assert.equal(upload.strategy.matrix.platform, build.strategy.matrix.platform);
+  assert.equal(
+    upload.if.replace(/\s+/g, ' ').trim(),
+    `\${{ !cancelled() && (needs.release-native-bundle.result == 'success' || (inputs.platform == '' && needs.release-native-bundle.result == 'failure')) }}`,
+  );
+});
+
 test('QA jobs check version and URLs only for paired uploads', (t) => {
   const dir = tempDir(t);
   const workflows = ['native', 'desktop'].map(bundleJobs);
