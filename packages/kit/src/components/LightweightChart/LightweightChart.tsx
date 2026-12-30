@@ -922,7 +922,6 @@ export function LightweightChart({
     chartConfig.priceScalePosition,
     chartConfig.priceScaleLabelAlign,
     chartConfig.priceScaleEntireTextOnly,
-    chartConfig.priceScaleMargins,
     chartConfig.secondaryLineColor,
     chartConfig.secondaryLineWidth,
     chartConfig.seriesType,
@@ -981,6 +980,14 @@ export function LightweightChart({
       ?.priceScale(chartConfig.priceScalePosition ?? 'right')
       .applyOptions({ minimumWidth: priceScaleMinimumWidth ?? 0 });
   }, [chartConfig.priceScalePosition, priceScaleMinimumWidth]);
+
+  // The margins can follow live prices, so they never rebuild the chart.
+  useEffect(() => {
+    if (!chartConfig.priceScaleMargins) return;
+    chartRef.current
+      ?.priceScale(chartConfig.priceScalePosition ?? 'right')
+      .applyOptions({ scaleMargins: chartConfig.priceScaleMargins });
+  }, [chartConfig.priceScaleMargins, chartConfig.priceScalePosition]);
 
   // The fill ranges follow the data, so they are applied in place rather than
   // rebuilding the chart (see preserveChartInstanceOnDataChange).
