@@ -1,0 +1,9 @@
+{
+  "jsPlugins": ["./development/plugins/eslint-plugin-onekey.js"],
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "packages/kit/src/views/Discovery/pages/Browser/DesktopBrowserContent.tsx"
+  ],
+  "categories": { "correctness": "off" },
+  "rules": { "onekey/review-android-fabric-opacity": "warn" }
+}

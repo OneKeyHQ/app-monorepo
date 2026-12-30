@@ -15,6 +15,57 @@ export default function useOperationDialog() {
     },
     [],
   );
+  const showBackupChoice = useCallback(
+    (action: 'resume' | 'manage' | 'update' | 'invalid') =>
+      new Promise<boolean>((resolve) => {
+        const options = {
+          resume: [
+            ETranslations.hardware_no_backup_inside,
+            ETranslations.hardware_enter_onekey_lite_pin,
+            ETranslations.global_continue,
+          ],
+          manage: [
+            ETranslations.hardware_device_contains_backup,
+            ETranslations.global_onekey_lite,
+            ETranslations.global_manage,
+          ],
+          update: [
+            ETranslations.global_update_to_continue_title,
+            ETranslations.global_update_to_continue_desc_fallback,
+            ETranslations.global_i_got_it,
+          ],
+          invalid: [
+            ETranslations.hardware_connect_failed,
+            ETranslations.hardware_ensure_device_close_to_nfc,
+            ETranslations.global_i_got_it,
+          ],
+        } as const;
+        const [title, description, confirm] = options[action];
+        const dialog: { current?: ReturnType<typeof Dialog.show> } = {};
+        const cancel = () => {
+          if (pendingCancels.current.delete(cancel)) {
+            resolve(false);
+            void dialog.current?.close();
+          }
+        };
+        pendingCancels.current.add(cancel);
+        dialog.current = Dialog.show({
+          title: intl.formatMessage({ id: title }),
+          description: intl.formatMessage({ id: description }),
+          onConfirmText: intl.formatMessage({ id: confirm }),
+          showCancelButton: action === 'resume' || action === 'manage',
+          onConfirm: () => {
+            pendingCancels.current.delete(cancel);
+            resolve(true);
+          },
+          onClose: () => {
+            pendingCancels.current.delete(cancel);
+            resolve(false);
+          },
+        });
+      }),
+    [intl],
+  );
   const showBackupOverwrittenDialog = useCallback(
     () =>
       new Promise<void>((resolve, reject) => {
@@ -193,6 +244,7 @@ export default function useOperationDialog() {
   }, [intl]);
   return useMemo(
     () => ({
+      showBackupChoice,
       showBackupOverwrittenDialog,
       showResetWarningDialog,
       showBackupSuccessDialog,
@@ -201,6 +253,7 @@ export default function useOperationDialog() {
       showResetSuccessDialog,
     }),
     [
+      showBackupChoice,
       showBackupOverwrittenDialog,
       showResetWarningDialog,
       showBackupSuccessDialog,

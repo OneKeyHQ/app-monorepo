@@ -478,6 +478,14 @@ export function HoldingSectionsTable({
     ),
   );
   const columns = positionTableColumns({
+    hasSupplyAction: sections.some(({ rows }) =>
+      rows.some(
+        ({ action }) =>
+          action?.kind === 'lending' &&
+          action.lending.side === 'supplied' &&
+          Boolean(action.lending.supply),
+      ),
+    ),
     // A stake still activating keeps the room its Withdraw takes once it
     // earns, so its row stays in place when it does (D393). A Pending mark
     // is no button and keeps no room

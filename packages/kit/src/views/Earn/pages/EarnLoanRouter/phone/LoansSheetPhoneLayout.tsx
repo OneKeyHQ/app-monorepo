@@ -10,6 +10,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnDesktopHomeCopy } from '../../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
@@ -111,8 +112,8 @@ export function LoanPhoneMarketCard({
         ai="center"
         gap="$3"
         minHeight={CARD_TOP_HEIGHT}
-        // Dimmed where the market can't take the plan; its reason keeps its
-        // own color
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        // Dim only the market row so its reason keeps its own color.
         opacity={isBlocked ? 0.6 : 1}
       >
         <LoanMarketCell

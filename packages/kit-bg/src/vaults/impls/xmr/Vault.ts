@@ -13,6 +13,7 @@ import {
   parseXmrSendRequest,
   parseXmrTransaction,
 } from '@onekeyhq/core/src/chains/xmr/transactionReview';
+import type { IXmrDeviceSealedTxKeys } from '@onekeyhq/core/src/chains/xmr/types';
 import { parseXmrViewingKeyPair } from '@onekeyhq/core/src/chains/xmr/viewingKeys';
 import type { IXmrViewingKeyPair } from '@onekeyhq/core/src/chains/xmr/viewingKeys';
 import {
@@ -662,6 +663,26 @@ export default class Vault extends VaultBase {
         ),
       ),
     ) as { imported: number; spendsFound: number };
+  }
+
+  async xmrGetTxKeysFromDevice({
+    deviceParams,
+    deviceMaterial,
+  }: {
+    deviceParams: IDeviceSharedCallParams;
+    deviceMaterial: IXmrDeviceSealedTxKeys;
+  }): Promise<{ txKey: string; additionalTxKeys: string[] }> {
+    if (!(this.keyring instanceof KeyringHardware)) {
+      throw new NotImplemented();
+    }
+    const { viewPrivateKeyHex } = await this.getXmrViewingKeys({
+      accountId: this.accountId,
+    });
+    return this.keyring.xmrGetTxKeysFromDevice({
+      deviceParams,
+      deviceMaterial,
+      viewPrivateKeyHex,
+    });
   }
 
   override async localWalletHasDeviceWork(): Promise<boolean> {

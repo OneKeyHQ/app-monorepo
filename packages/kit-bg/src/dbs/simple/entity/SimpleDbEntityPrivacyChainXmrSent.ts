@@ -201,12 +201,27 @@ export class SimpleDbEntityPrivacyChainXmrSent extends SimpleDbEntityBase<IPriva
     accountId: string;
     txid: string;
   }): Promise<IXmrSentTxKeys | undefined> {
+    const trimmed = txid.trim();
+    if (!trimmed) {
+      return undefined;
+    }
     const raw = await this.getRawData();
     const stored = raw?.accounts?.[accountId];
     if (!isRecordMap(stored)) {
       return undefined;
     }
-    return pickXmrSentTxKeys(parseRecords(stored).valid[txid]);
+    const { valid } = parseRecords(stored);
+    const exact = valid[trimmed];
+    if (exact) {
+      return pickXmrSentTxKeys(exact);
+    }
+    const normalized = trimmed.toLowerCase();
+    for (const [key, record] of Object.entries(valid)) {
+      if (key.trim().toLowerCase() === normalized) {
+        return pickXmrSentTxKeys(record);
+      }
+    }
+    return undefined;
   }
 
   async listAccountIds(): Promise<string[]> {
