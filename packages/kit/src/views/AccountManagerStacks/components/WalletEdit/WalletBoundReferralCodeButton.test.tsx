@@ -201,10 +201,12 @@ it('skips a canceled dismissal and allows a later tap to retry', async () => {
   expect(openDialog).toHaveBeenCalledTimes(1);
 });
 
-it('closes the menu before showing the deactivated bot wallet toast', async () => {
+const reasons = ['bot', 'keylessSunset'] as const;
+it.each(reasons)('closes the menu before the %s toast', async (blockReason) => {
   jest.mocked(useBotWalletDeactivatedStatus).mockReturnValue({
     isBotWallet: true,
     isBotWalletDeactivated: true,
+    blockReason,
   });
   const close = jest.fn();
   const openDialog = jest.fn();
@@ -225,6 +227,9 @@ it('closes the menu before showing the deactivated bot wallet toast', async () =
   await act(async () => {
     jest.advanceTimersByTime(150);
   });
-  expect(showBotWalletDisabledToast).toHaveBeenCalledWith('referral');
+  expect(showBotWalletDisabledToast).toHaveBeenCalledWith(
+    'referral',
+    blockReason,
+  );
   expect(openDialog).not.toHaveBeenCalled();
 });

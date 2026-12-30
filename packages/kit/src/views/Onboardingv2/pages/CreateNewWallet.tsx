@@ -3,7 +3,6 @@ import { useCallback, useState } from 'react';
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import type { IKeyOfIcons } from '@onekeyhq/components';
 import {
   Icon,
   SizableText,
@@ -38,27 +37,43 @@ import { KeylessOnboardingDebugPanel } from './KeylessOnboardingDebugPanel';
 
 import type { RouteProp } from '@react-navigation/core';
 
-const bullets: ReadonlyArray<{
-  icon: IKeyOfIcons;
-  titleId: ETranslations;
-  descriptionId: ETranslations;
-}> = [
+const bullets = [
   {
     icon: 'LightningOutline',
     titleId: ETranslations.onboarding_benefit_setup_title,
     descriptionId: ETranslations.onboarding_benefit_setup_description,
+    seedTitle: { zh: '完全自托管', en: 'Full self-custody' },
+    seedDescription: {
+      zh: '由你独自掌握助记词，完全掌控钱包与链上资产',
+      en: 'You hold the recovery phrase and have full control over your assets',
+    },
   },
   {
     icon: 'CubeOutline',
     titleId: ETranslations.onboarding_benefit_security_title,
     descriptionId: ETranslations.onboarding_benefit_security_description,
+    seedTitle: { zh: '本地加密保护', en: 'Local security' },
+    seedDescription: {
+      zh: '助记词仅在本地设备加密存储，不会上传至服务器',
+      en: 'Your recovery phrase is encrypted locally and never leaves your device',
+    },
   },
   {
     icon: 'RenewOutline',
     titleId: ETranslations.onboarding_benefit_recovery_title,
     descriptionId: ETranslations.onboarding_benefit_recovery_description,
+    seedTitle: { zh: '随时通用恢复', en: 'Universal recovery' },
+    seedDescription: {
+      zh: '可在 OneKey 或任意兼容钱包中通过助记词随时恢复',
+      en: 'Restore access anytime in OneKey or any compatible wallet',
+    },
   },
-];
+] as const;
+
+const seedTagline = {
+  zh: '创建由助记词保护的自托管钱包',
+  en: 'Create a self-custody wallet secured by a recovery phrase',
+};
 
 function CreateNewWallet() {
   const intl = useIntl();
@@ -112,9 +127,7 @@ function CreateNewWallet() {
   useAutoStartKeylessProvider({
     autoStartProvider: autoLoginKeylessProvider,
     autoStartTriggerKey: autoConnectNonce,
-    enabled:
-      (isKeylessWalletEnabled || isWebKeylessSidePanelMode) &&
-      !enableKeylessWalletLoading,
+    enabled: isKeylessWalletEnabled && !enableKeylessWalletLoading,
     onGoogleLogin: handleGoogleLogin,
     onAppleLogin: handleAppleLogin,
   });
@@ -128,6 +141,10 @@ function CreateNewWallet() {
     enableKeylessWalletLoading || loadingProvider !== null;
 
   const { md } = useMedia();
+  const language = intl.locale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  const sidebarTagline = isKeylessWalletEnabled
+    ? intl.formatMessage({ id: ETranslations.onboarding_keyless_tagline })
+    : seedTagline[language];
 
   const actions = (
     <YStack
@@ -177,6 +194,7 @@ function CreateNewWallet() {
           {!md && isKeylessWalletEnabled ? <OnboardingOrDivider /> : null}
           <OnboardingIconButton
             testID={OnboardingTestIDs.createNewWalletSeedPhraseBtn}
+            variant={isKeylessWalletEnabled ? 'secondary' : 'primary'}
             icon="SecretPhraseOutline"
             onPress={handleCreateSeedPhraseWallet}
           >
@@ -213,38 +231,44 @@ function CreateNewWallet() {
           mt: -40,
         }}
       >
-        {isKeylessWalletEnabled ? (
-          <OnboardingSidebar $md={{ pt: '$5', pb: '$5' }}>
-            {md ? null : <OnboardingIconBadge icon="WalletCryptoSolid" />}
-            <YStack gap="$6">
-              <SizableText size="$headingMd">
-                {intl.formatMessage({
-                  id: ETranslations.onboarding_keyless_tagline,
-                })}
-              </SizableText>
-              {bullets.map((item) => (
-                <XStack key={item.titleId} gap="$5" alignItems="flex-start">
-                  {md ? (
-                    <Icon
-                      name={item.icon}
-                      color="$iconSubdued"
-                      size="$6"
-                      flexShrink={0}
-                    />
-                  ) : null}
-                  <YStack flex={1} gap="$1">
-                    <SizableText size="$bodyLgMedium">
-                      {intl.formatMessage({ id: item.titleId })}
-                    </SizableText>
-                    <SizableText size="$bodyLg" color="$textSubdued">
-                      {intl.formatMessage({ id: item.descriptionId })}
-                    </SizableText>
-                  </YStack>
-                </XStack>
-              ))}
-            </YStack>
-          </OnboardingSidebar>
-        ) : null}
+        <OnboardingSidebar $md={{ pt: '$5', pb: '$5' }}>
+          {md ? null : <OnboardingIconBadge icon="WalletCryptoSolid" />}
+          <YStack gap="$6">
+            <SizableText size="$headingMd">{sidebarTagline}</SizableText>
+            {bullets.map((item) => (
+              <XStack
+                key={
+                  isKeylessWalletEnabled
+                    ? item.titleId
+                    : item.seedTitle[language]
+                }
+                gap="$5"
+                alignItems="flex-start"
+              >
+                {md ? (
+                  <Icon
+                    name={item.icon}
+                    color="$iconSubdued"
+                    size="$6"
+                    flexShrink={0}
+                  />
+                ) : null}
+                <YStack flex={1} gap="$1">
+                  <SizableText size="$bodyLgMedium">
+                    {isKeylessWalletEnabled
+                      ? intl.formatMessage({ id: item.titleId })
+                      : item.seedTitle[language]}
+                  </SizableText>
+                  <SizableText size="$bodyLg" color="$textSubdued">
+                    {isKeylessWalletEnabled
+                      ? intl.formatMessage({ id: item.descriptionId })
+                      : item.seedDescription[language]}
+                  </SizableText>
+                </YStack>
+              </XStack>
+            ))}
+          </YStack>
+        </OnboardingSidebar>
         {md ? null : actions}
       </YStack>
     </OnboardingPage>

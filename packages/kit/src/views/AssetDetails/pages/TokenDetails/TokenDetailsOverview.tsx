@@ -24,7 +24,6 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { shouldBlockBotWalletReceive } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import { formatPortfolioPercent } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/formatPortfolioPercent';
 import { RawActions } from '@onekeyhq/kit/src/views/Home/components/WalletActions/RawActions';
@@ -156,15 +155,8 @@ function TokenDetailsOverview(props: IProps) {
 
   const isWatchOnly = wallet?.type === WALLET_TYPE_WATCHING;
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId,
-    },
-  );
-  const isBotWalletReceiveBlocked = shouldBlockBotWalletReceive({
-    isBotWallet,
-    isBotWalletDeactivated,
-  });
+  const { blockReason } = useBotWalletDeactivatedStatus({ walletId });
+  const isReceiveBlocked = !!blockReason;
 
   // Entry points other than the wallet home (e.g. universal search) do not
   // carry the full home fiat snapshot, and member tabs only fetch on focus —
@@ -326,8 +318,8 @@ function TokenDetailsOverview(props: IProps) {
   ]);
 
   const handleReceivePress = useCallback(async () => {
-    if (isBotWalletReceiveBlocked) {
-      showBotWalletDisabledToast('receive');
+    if (blockReason) {
+      showBotWalletDisabledToast('receive', blockReason);
       return;
     }
     if (
@@ -402,7 +394,7 @@ function TokenDetailsOverview(props: IProps) {
       },
     });
   }, [
-    isBotWalletReceiveBlocked,
+    blockReason,
     wallet?.id,
     wallet?.type,
     isSoftwareWalletOnlyUser,
@@ -865,8 +857,8 @@ function TokenDetailsOverview(props: IProps) {
             trackID="wallet-token-details-overview-send"
           />
           <RawActions.Receive
-            disabled={isWatchOnly || isBotWalletReceiveBlocked}
-            allowPressWhenDisabled={isBotWalletReceiveBlocked}
+            disabled={isWatchOnly || isReceiveBlocked}
+            allowPressWhenDisabled={isReceiveBlocked}
             onPress={handleReceivePress}
             trackID="wallet-token-details-overview-receive"
           />

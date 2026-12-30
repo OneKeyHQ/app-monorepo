@@ -148,15 +148,9 @@ export function SingleWalletAddressListItem({
     walletId: walletId ?? '',
   });
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId,
-    },
-  );
+  const { blockReason } = useBotWalletDeactivatedStatus({ walletId });
   const isBotWalletAddressBlocked =
-    isBotWallet &&
-    isBotWalletDeactivated &&
-    actionType !== EWalletAddressActionType.ViewInExplorer;
+    actionType !== EWalletAddressActionType.ViewInExplorer && !!blockReason;
 
   const subtitle = useMemo(() => {
     if (account) {
@@ -204,7 +198,8 @@ export function SingleWalletAddressListItem({
     }
 
     if (isBotWalletAddressBlocked) {
-      showBotWalletDisabledToast(account ? 'copyAddress' : 'receive');
+      const scene = account ? 'copyAddress' : 'receive';
+      showBotWalletDisabledToast(scene, blockReason);
       return;
     }
 
@@ -305,6 +300,7 @@ export function SingleWalletAddressListItem({
     isOthersWallet,
     othersWalletAddress,
     isBotWalletAddressBlocked,
+    blockReason,
   ]);
 
   const avatar = useMemo(

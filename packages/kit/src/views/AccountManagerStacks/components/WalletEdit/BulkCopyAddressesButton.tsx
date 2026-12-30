@@ -44,12 +44,10 @@ export function BulkCopyAddressesButton({
   const intl = useIntl();
   const navigation = useAppNavigation();
   const actions = useAccountSelectorActions();
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
-  const isBulkCopyBlocked = isBotWallet && isBotWalletDeactivated;
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
+  });
+  const isBulkCopyBlocked = !!blockReason;
   const { ensureFeatureAccess } = usePrimeFeatureAccess();
 
   return (
@@ -61,10 +59,10 @@ export function BulkCopyAddressesButton({
       disabled={isBulkCopyBlocked}
       allowPressWhenDisabled={isBulkCopyBlocked}
       onPress={async (close) => {
-        if (isBulkCopyBlocked) {
+        if (blockReason) {
           // Keep the entry interactive so users get feedback instead of a
           // silent dead-click; close the action sheet after toasting.
-          showBotWalletDisabledToast('bulkCopy');
+          showBotWalletDisabledToast('bulkCopy', blockReason);
           close?.();
           return;
         }

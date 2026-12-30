@@ -37,6 +37,7 @@ import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountAvatar } from '@onekeyhq/kit/src/components/AccountAvatar';
 import { addressTypeTooltipMap } from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorItem';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -421,6 +422,7 @@ function AccountRecipients({
 }: IAccountRecipientsProps) {
   const intl = useIntl();
   const nativeListTheme = useRecipientNativeListTheme();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
 
   // Single IPC call — all wallet/account aggregation happens in background.
   // useDeferredValue lets React yield to events (close button) mid-render.
@@ -446,7 +448,11 @@ function AccountRecipients({
       const botWalletIds = groups
         .map((g) => g.walletId)
         .filter((id) => accountUtils.isBotWallet({ walletId: id }));
-      let filteredGroups = groups;
+      let filteredGroups = isKeylessSunset
+        ? groups.filter(
+            (g) => !accountUtils.isKeylessWallet({ walletId: g.walletId }),
+          )
+        : groups;
       if (botWalletIds.length > 0) {
         let statusMap: Record<string, boolean> = {};
         try {
@@ -457,7 +463,7 @@ function AccountRecipients({
         } catch {
           statusMap = {};
         }
-        filteredGroups = groups.filter((g) => !statusMap[g.walletId]);
+        filteredGroups = filteredGroups.filter((g) => !statusMap[g.walletId]);
       }
 
       // senderDeriveType filtering stays on UI side (cheap, no IPC)
@@ -478,7 +484,7 @@ function AccountRecipients({
       }
       return filteredGroups;
     },
-    [networkId, senderDeriveType, keylessWalletsOnly],
+    [networkId, senderDeriveType, keylessWalletsOnly, isKeylessSunset],
     { initResult: [], watchLoading: true, undefinedResultIfError: true },
   );
   // Zcash private entries arrive on their own read. Only a send from a

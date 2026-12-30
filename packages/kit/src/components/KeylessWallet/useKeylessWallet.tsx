@@ -34,7 +34,6 @@ import {
 } from '@onekeyhq/shared/src/keylessWallet/keylessWalletTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import {
   EOnboardingPagesV2,
@@ -45,6 +44,7 @@ import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
 import { shouldClearKeylessOAuthSessionAfterError } from '@onekeyhq/shared/src/utils/keylessOAuthSessionUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
@@ -75,21 +75,19 @@ import {
   getPromotedSameEmailAccountStatusAfterAutoRetryRateLimit,
   isKeylessSameEmailAutoRetryRateLimitError,
 } from './sameEmailAccountStatusUtils';
+import { useKeylessSunset } from './useKeylessSunset';
 
 import type { IKeylessSameEmailAccountStatus } from './sameEmailAccountStatusUtils';
 
 export function useKeylessWalletFeatureIsEnabled(): boolean {
-  return !platformEnv.isNativeIOSMacCatalyst;
+  return useKeylessSunset().canCreate;
 }
 
 export function useKeylessWalletExistsLocal(): boolean {
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
-  const { result } = usePromiseResult(async () => {
-    if (!isKeylessWalletEnabled) {
-      return false;
-    }
-    return backgroundApiProxy.serviceAccount.isKeylessWalletExistsLocal();
-  }, [isKeylessWalletEnabled]);
+  const { result } = usePromiseResult(
+    async () => backgroundApiProxy.serviceAccount.isKeylessWalletExistsLocal(),
+    [],
+  );
   return result ?? false;
 }
 
@@ -344,6 +342,26 @@ export function useKeylessWallet() {
   const { run: runIdentityExit } = useIdentityExitFlow();
   const navigation = useAppNavigation();
   const intl = useIntl();
+  const { canCreate } = useKeylessSunset();
+
+  const blockKeylessCreationIfDisabled = useCallback(() => {
+    if (canCreate) return false;
+    clearKeylessOnboardingToken();
+    const isChinese = (intl.locale || '').toLowerCase().startsWith('zh');
+    Dialog.show({
+      title: isChinese
+        ? '未检测到可恢复的 Keyless 钱包'
+        : 'No Recoverable Keyless Wallet Found',
+      description: isChinese
+        ? '当前账号尚未创建过 Keyless 钱包，新建 Keyless 钱包功能已下线，请使用助记词或硬件钱包。'
+        : 'No existing Keyless wallet was found for this account. Creating new Keyless wallets has been discontinued.',
+      showCancelButton: false,
+      onConfirmText: intl.formatMessage({
+        id: ETranslations.global_got_it,
+      }),
+    });
+    return true;
+  }, [canCreate, intl]);
 
   const [enableKeylessWalletLoading, setEnableKeylessWalletLoading] =
     useState(false);
@@ -626,6 +644,7 @@ export function useKeylessWallet() {
           },
         });
       } else {
+        if (blockKeylessCreationIfDisabled()) return;
         navigation.navigate(ERootRoutes.Onboarding, {
           screen: EOnboardingV2Routes.OnboardingV2,
           params: {
@@ -640,6 +659,7 @@ export function useKeylessWallet() {
       navigation,
       persistKeylessOAuthSession,
       runIdentityExit,
+      blockKeylessCreationIfDisabled,
     ],
   );
 
@@ -706,6 +726,8 @@ export function useKeylessWallet() {
         return;
       }
 
+      if (blockKeylessCreationIfDisabled()) return;
+
       navigation.navigate(ERootRoutes.Onboarding, {
         screen: EOnboardingV2Routes.OnboardingV2,
         params: {
@@ -713,7 +735,11 @@ export function useKeylessWallet() {
         },
       });
     },
-    [handleKeylessOnboardingTimeout, navigation],
+    [
+      handleKeylessOnboardingTimeout,
+      navigation,
+      blockKeylessCreationIfDisabled,
+    ],
   );
 
   const startKeylessCreateWithOAuthProvider = useCallback(
@@ -1856,6 +1882,7 @@ export function useVerifyKeylessPinChecking() {
   const [keylessLastCancelVerifyPinTime, setKeylessLastCancelVerifyPinTime] =
     useKeylessLastCancelVerifyPinTimeAtom();
   const [devSettings] = useDevSettingsPersistAtom();
+  const { phase: keylessSunsetPhase } = useKeylessSunset();
 
   const cancelVerifyPin = useCallback(
     async (ownerId: string | 'CURRENT_KEYLESS_WALLET') => {
@@ -1871,7 +1898,10 @@ export function useVerifyKeylessPinChecking() {
 
   const verifyKeylessPinChecking = useCallback(
     async (options: { forceVerify?: boolean; wallet: IDBWallet }) => {
-      if (isPinReminderDialogShowing) {
+      if (
+        isPinReminderDialogShowing ||
+        keylessSunsetPhase === EKeylessSunsetPhase.Retired
+      ) {
         return;
       }
 
@@ -2156,6 +2186,7 @@ export function useVerifyKeylessPinChecking() {
       keylessPinConfirmStatus?.remindTime,
       keylessPinConfirmStatus?.socialProvider,
       keylessPinConfirmStatus?.socialUserIdHash,
+      keylessSunsetPhase,
     ],
   );
   return { verifyKeylessPinChecking, cancelVerifyPin };

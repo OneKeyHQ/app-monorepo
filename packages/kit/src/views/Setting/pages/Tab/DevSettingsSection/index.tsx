@@ -64,6 +64,7 @@ import {
   useDevSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import type { ITradingViewKLineMockEmptyInterval } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import { resolveKeylessSunsetConfig } from '@onekeyhq/kit-bg/src/utils/keylessSunset';
 import appDeviceInfo from '@onekeyhq/shared/src/appDeviceInfo/appDeviceInfo';
 import {
   ONEKEY_API_HOST,
@@ -112,6 +113,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EMessageTypesBtc } from '@onekeyhq/shared/types/message';
 import type { IPrimeFreeTrialFeatureId } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 import { PRIME_FREE_TRIAL_FEATURE_IDS } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { showApiEndpointDialog } from '../../../components/ApiEndpointDialog';
 import { SettingTestIDs } from '../../../testIDs';
@@ -148,6 +150,18 @@ import { SentryCrashSettings } from './SentryCrashSettings';
 import { showDevOnlyPasswordDialog } from './showDevOnlyPasswordDialog';
 import { SwapLiveActivityPanel } from './SwapLiveActivityPanel';
 import { TestAccountsDevSetting } from './TestAccountsDevSetting';
+
+const KEYLESS_PHASE_OPTIONS = [
+  { label: '跟随服务器', value: 'remote' },
+  { label: '强制正常使用', value: EKeylessSunsetPhase.Active },
+  { label: '强制过渡期', value: EKeylessSunsetPhase.RecoveryOnly },
+  { label: '强制完全下线期', value: EKeylessSunsetPhase.Retired },
+];
+const KEYLESS_PHASE_DESCRIPTIONS: Record<EKeylessSunsetPhase, string> = {
+  [EKeylessSunsetPhase.Active]: '正常使用 · 可新建和恢复',
+  [EKeylessSunsetPhase.RecoveryOnly]: '过渡期 · 可恢复，不可新建',
+  [EKeylessSunsetPhase.Retired]: '完全下线期 · 不可新建或恢复',
+};
 
 const LazyNavigationDiagnosticsSection = LazyLoad(async () => {
   const { NavigationDiagnosticsSection } =
@@ -664,6 +678,10 @@ const BaseDevSettingsSection = () => {
   const [settings] = useSettingsPersistAtom();
   const [primeUserInfo] = usePrimePersistAtom();
   const [devSettings, setDevSettings] = useDevSettingsPersistAtom();
+  const keylessSunset = resolveKeylessSunsetConfig(
+    settings?.keylessSunsetConfig,
+    devSettings,
+  );
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { copyText } = useClipboard();
@@ -2883,6 +2901,23 @@ const BaseDevSettingsSection = () => {
                         subtitle="允许重置 Keyless 钱包"
                       >
                         <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+
+                      <SectionFieldItem
+                        icon="WalletOutline"
+                        name="keylessSunsetPhaseOverride"
+                        testID="keyless-sunset-phase"
+                        title="Keyless 下线阶段"
+                        subtitle={
+                          KEYLESS_PHASE_DESCRIPTIONS[keylessSunset.phase]
+                        }
+                        searchKeywords="keyless sunset phase active recovery_only retired KEYLESS_SUNSET_CONFIG 强制正常使用 强制过渡期 强制完全下线期 跟随服务器 调试"
+                      >
+                        <Select
+                          title="Keyless 下线阶段"
+                          placeholder="跟随服务器"
+                          items={KEYLESS_PHASE_OPTIONS}
+                        />
                       </SectionFieldItem>
 
                       <SectionFieldItem

@@ -6,7 +6,6 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { navigateToBackupWalletReminderPage } from '@onekeyhq/kit/src/hooks/usePageNavigation';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { shouldHideBotWalletExport } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import type {
   IDBAccount,
   IDBIndexedAccount,
@@ -41,15 +40,10 @@ export function AccountExportPrivateKeyButton({
 }) {
   const navigation = useAppNavigation();
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
-  const isExportBlocked = shouldHideBotWalletExport({
-    isBotWallet,
-    isBotWalletDeactivated,
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
   });
+  const isExportBlocked = !!blockReason;
 
   return (
     <ActionList.Item
@@ -60,8 +54,8 @@ export function AccountExportPrivateKeyButton({
       disabled={isExportBlocked}
       allowPressWhenDisabled={isExportBlocked}
       onPress={async () => {
-        if (isExportBlocked) {
-          showBotWalletDisabledToast('export');
+        if (blockReason) {
+          showBotWalletDisabledToast('export', blockReason);
           return;
         }
         if (

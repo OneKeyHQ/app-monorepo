@@ -10,6 +10,7 @@ import {
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import { useVerifyKeylessPinChecking } from '../../../components/KeylessWallet/useKeylessWallet';
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
@@ -49,6 +50,7 @@ export function NotificationRegisterDaily() {
   const [{ hideValue }] = useSettingsValuePersistAtom();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { verifyKeylessPinChecking } = useVerifyKeylessPinChecking();
+  const { canRecover } = useKeylessSunset();
 
   const isFirstRender = useRef(true);
 
@@ -58,6 +60,7 @@ export function NotificationRegisterDaily() {
     }
     if (isFocused) {
       void fn();
+      if (!canRecover) return;
       void fn2({
         verifyKeylessPinChecking: () => {
           if (activeAccount?.wallet) {
@@ -69,7 +72,7 @@ export function NotificationRegisterDaily() {
         },
       });
     }
-  }, [isFocused, verifyKeylessPinChecking, activeAccount?.wallet]);
+  }, [isFocused, canRecover, verifyKeylessPinChecking, activeAccount?.wallet]);
 
   useDeepCompareEffect(() => {
     if (isFirstRender.current) {

@@ -64,6 +64,9 @@ describe('getOneKeyIdLogoutDialogContent', () => {
       });
 
       expect(content.description).toContain(requiredKeylessRecoveryDescription);
+      expect(content.checkboxLabel).toBe(
+        ETranslations.log_out_wallet_checkbox_label,
+      );
       expect(
         content.description.split(requiredKeylessRecoveryDescription),
       ).toHaveLength(2);
@@ -93,6 +96,24 @@ describe('getOneKeyIdLogoutDialogContent', () => {
       plan: buildPlan({ type: 'oneKeyIdOnly' }, { type: 'normal' }),
     });
 
+    expect(content.checkboxLabel).toBeUndefined();
+    expect(content.description).not.toContain(
+      requiredKeylessRecoveryDescription,
+    );
+  });
+
+  test('switches to non-recoverable warning copy when Keyless cloud recovery is retired', () => {
+    const content = getOneKeyIdLogoutDialogContent({
+      intl,
+      plan: buildPlan({
+        type: 'keylessOnly',
+        currentProvider: EOAuthSocialLoginProvider.Google,
+      }),
+      isKeylessRetired: true,
+    });
+
+    expect(content.description).toContain('cannot be recovered');
+    expect(content.checkboxLabel).toContain('cannot be recovered');
     expect(content.description).not.toContain(
       requiredKeylessRecoveryDescription,
     );

@@ -53,17 +53,6 @@ const TAB_GUIDE_URLS: Record<ITabType, string> = {
   sell: SELL_GUIDE_URL,
 };
 
-function BotWalletBuyBlockedPlaceholder() {
-  return (
-    <Stack flex={1} justifyContent="center" px="$5">
-      <Empty
-        illustration="WalletAdd"
-        title={getBotWalletDisabledMessage('addMoney')}
-      />
-    </Stack>
-  );
-}
-
 const BuyPage = () => {
   const route =
     useRoute<
@@ -116,12 +105,7 @@ const BuyPage = () => {
       }),
     [accountId],
   );
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId,
-    },
-  );
-  const isBuyBlockedByBotWallet = isBotWallet && isBotWalletDeactivated;
+  const { blockReason } = useBotWalletDeactivatedStatus({ walletId });
 
   const initialTab: ITabType = defaultTab ?? 'buy';
   const [activeTab, setActiveTab] = useState<ITabType>(initialTab);
@@ -219,8 +203,13 @@ const BuyPage = () => {
   const buyListHeader = platformEnv.isNativeIOS ? (
     <OrdersBanner target={bannerTarget} onPress={handleBannerPress} />
   ) : undefined;
-  const buyContent = isBuyBlockedByBotWallet ? (
-    <BotWalletBuyBlockedPlaceholder />
+  const buyContent = blockReason ? (
+    <Stack flex={1} justifyContent="center" px="$5">
+      <Empty
+        illustration="WalletAdd"
+        title={getBotWalletDisabledMessage('addMoney', blockReason)}
+      />
+    </Stack>
   ) : (
     <SellOrBuyContent
       type="buy"

@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   EAppEventBusNames,
@@ -8,7 +9,10 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
+import type { IDeactivatedWalletBlockReason } from '../utils/botWalletAccountUtils';
+
 export interface IBotWalletDeactivatedStatus {
+  blockReason?: IDeactivatedWalletBlockReason;
   isBotWallet: boolean;
   isBotWalletDeactivated: boolean;
 }
@@ -22,6 +26,9 @@ export function useBotWalletDeactivatedStatus({
     () => accountUtils.isBotWallet({ walletId }),
     [walletId],
   );
+
+  const isKeylessSunset =
+    useKeylessSunset().isSunset && accountUtils.isKeylessWallet({ walletId });
 
   const { result, run } = usePromiseResult(
     async () => {
@@ -50,8 +57,17 @@ export function useBotWalletDeactivatedStatus({
     };
   }, [isBotWallet, run]);
 
+  // Keep the existing disabled flags for consumers that only need visibility.
+  if (isKeylessSunset) {
+    return {
+      isBotWallet: true,
+      isBotWalletDeactivated: true,
+      blockReason: 'keylessSunset',
+    };
+  }
   return {
     isBotWallet,
     isBotWalletDeactivated: !!result,
+    blockReason: isBotWallet && result ? 'bot' : undefined,
   };
 }

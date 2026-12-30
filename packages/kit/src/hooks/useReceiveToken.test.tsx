@@ -11,14 +11,24 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { showBotWalletDisabledToast } from '../utils/botWalletDisabledToast';
+
 import { useReceiveToken } from './useReceiveToken';
 
 const mockPush = jest.fn();
 const mockPushModal = jest.fn();
+const mockIsSunset = jest.fn(() => false);
 let mockVaultSettings: {
   isSingleToken?: boolean;
   mergeDeriveAssetsEnabled?: boolean;
 } = {};
+
+jest.mock('../components/KeylessWallet/useKeylessSunset', () => ({
+  useKeylessSunset: () => ({ isSunset: mockIsSunset() }),
+}));
+jest.mock('../utils/botWalletDisabledToast', () => ({
+  showBotWalletDisabledToast: jest.fn(),
+}));
 
 jest.mock(
   '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData',
@@ -59,6 +69,8 @@ jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
   default: {
     isOthersWallet: () => false,
+    isKeylessWallet: ({ walletId }: { walletId?: string }) =>
+      Boolean(walletId?.startsWith('hd-keyless-')),
     isHdWallet: ({ walletId }: { walletId?: string }) =>
       Boolean(walletId?.startsWith('hd-')),
     isImportedAccount: ({ accountId }: { accountId?: string }) =>
@@ -118,6 +130,24 @@ describe('useReceiveToken direct-to-QR switch opt-in', () => {
     mockPush.mockReset();
     mockPushModal.mockReset();
     mockVaultSettings = {};
+  });
+
+  it('blocks a sunset Keyless wallet before opening the receive selector', async () => {
+    mockIsSunset.mockReturnValueOnce(true);
+    const { result } = renderReceive({
+      walletId: 'hd-keyless-1',
+      accountId: 'hd-keyless-1--btc',
+      indexedAccountId: 'hd-keyless-1--0',
+    });
+    await act(async () => {
+      await result.current.handleOnReceive({ useSelector: true });
+    });
+    expect(showBotWalletDisabledToast).toHaveBeenCalledWith(
+      'receive',
+      'keylessSunset',
+    );
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('forwards the opt-in on the multi-derive path under All Networks', async () => {

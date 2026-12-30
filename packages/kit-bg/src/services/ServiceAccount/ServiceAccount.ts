@@ -211,6 +211,7 @@ import {
 } from '../../states/jotai/atoms';
 import { hardwareForceTransportAtom } from '../../states/jotai/atoms/desktopBluetooth';
 import { appIsLocked } from '../../states/jotai/atoms/passwordLock';
+import { isKeylessSunset } from '../../utils/keylessSunset';
 import {
   hasStoredLedgerChainFingerprint,
   verifySeedMatch as verifyLedgerSeedMatch,
@@ -1782,6 +1783,16 @@ class ServiceAccount extends ServiceBase {
     networkId: string;
     keyType: ECoreApiExportedSecretKeyType;
   }): Promise<string> {
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (accountUtils.isKeylessWallet({ walletId })) {
+      const sunsetConfig =
+        await this.backgroundApi.serviceSetting?.getEffectiveKeylessSunsetConfig?.();
+      if (isKeylessSunset(sunsetConfig?.phase)) {
+        throw new OneKeyLocalError(
+          'Exporting private keys from a Keyless wallet is disabled',
+        );
+      }
+    }
     const vault = await vaultFactory.getVault({ networkId, accountId });
     const { password } =
       await this.backgroundApi.servicePassword.promptPasswordVerifyByAccount({

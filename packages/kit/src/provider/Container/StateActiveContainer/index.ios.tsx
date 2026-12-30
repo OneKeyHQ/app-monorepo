@@ -13,6 +13,7 @@ export const StateActiveContainer = () => {
   const callback = useCallback(() => {
     void backgroundApiProxy.serviceNotification.clearBadgeWhenAppStart();
     void backgroundApiProxy.serviceSetting.fetchInscriptionProtectionControl();
+    void backgroundApiProxy.serviceSetting.fetchKeylessSunsetConfig();
     resumeLiveActivities();
   }, [resumeLiveActivities]);
   useEffect(resumeLiveActivities, [resumeLiveActivities]);
