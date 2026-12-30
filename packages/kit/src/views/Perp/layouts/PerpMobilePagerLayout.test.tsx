@@ -43,6 +43,13 @@ let mockFocusedTab: string;
 const mockJump = jest.fn();
 const mockCloseAll = jest.fn<void, unknown[]>();
 const mockOwner = '0xabc';
+let mockResumeSnapshot:
+  | {
+      accountAddress: string;
+      activePositions: { position: { coin: string } }[];
+    }
+  | undefined;
+let mockPositionFilter = false;
 const mockOrders = [
   { coin: 'ETH', oid: 1 },
   { coin: 'BTC', oid: 2 },
@@ -400,6 +407,9 @@ jest.mock('../hooks/usePerpsAccountScopedCacheAddress', () => ({
   usePerpsAccountScopedCacheAddress: () => mockOwner,
   usePerpsAccountSelectionState: () => ({ isAccountSelectionResolved: true }),
 }));
+jest.mock('../hooks/usePerpsResumeSnapshot', () => ({
+  usePerpsResumeSnapshot: () => mockResumeSnapshot,
+}));
 jest.mock('../hooks/usePerpsAccountScopedActiveTwapOrders', () => ({
   usePerpsAccountScopedActiveTwapOrders: () => ({
     activeRuntimeInfoById: new Map(),
@@ -442,7 +452,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
   ],
   usePerpsActiveTwapOrdersAtom: () => [{ accountAddress: mockOwner }],
   useOrderFilterByCurrentTokenAtom: () => [true],
-  usePositionFilterByCurrentTokenAtom: () => [false],
+  usePositionFilterByCurrentTokenAtom: () => [mockPositionFilter],
 }));
 jest.mock('../components/OrderInfoPanel/List/SpotBalanceList', () => ({
   SpotBalanceList: () => <button type="button">Balances</button>,
@@ -475,13 +485,21 @@ jest.mock('../components/OrderInfoPanel/utils', () => ({
 jest.mock('../components/OrderInfoPanel/Components/PositionsRow', () => ({
   PositionRow: ({
     mockedPosition,
+    isResuming,
   }: {
-    mockedPosition: { accountAddress?: string };
+    mockedPosition: {
+      accountAddress?: string;
+      activePosition: { position: { coin: string } };
+    };
+    isResuming?: boolean;
   }) => (
     <div
       data-testid="position-row"
       data-owner={mockedPosition.accountAddress}
-    />
+      data-resuming={isResuming}
+    >
+      {mockedPosition.activePosition.position.coin}
+    </div>
   ),
 }));
 jest.mock('../components/OrderInfoPanel/Components/OpenOrdersRow', () => ({
@@ -721,6 +739,8 @@ const pressNativeTab = (key: string) =>
   );
 
 afterEach(() => {
+  mockResumeSnapshot = undefined;
+  mockPositionFilter = false;
   mockPane = undefined;
   mockCoin = 'ETH';
   jest.restoreAllMocks();
@@ -771,6 +791,35 @@ const selectTab = (tabName: ETabName, index: number) => {
     mockPager.onTabChange?.({ tabName, index, prevIndex: 0, prevTabName }),
   );
 };
+
+it('keeps the full position count and filters retained rows by the current coin', () => {
+  mockFocusedTab = ETabName.Positions;
+  mockPositionFilter = true;
+  mockResumeSnapshot = {
+    accountAddress: mockOwner,
+    activePositions: ['BTC', 'ETH'].map((coin) => ({ position: { coin } })),
+  };
+  const view = render(<PerpMobilePagerLayout />);
+  const positions = within(view.getByTestId(ETabName.Positions));
+  expect(mockPager.nativeTabBar?.items?.[0]?.title).toMatch(/\(2\)$/);
+  expect(positions.getByTestId('position-row').textContent).toBe('ETH');
+  expect(
+    positions.getByTestId('position-row').getAttribute('data-resuming'),
+  ).toBe('true');
+  expect(positions.getByTestId('perp-btn').hasAttribute('disabled')).toBe(true);
+
+  selectTab(ETabName.OpenOrders, 1);
+  mockCoin = 'BTC';
+  selectTab(ETabName.Positions, 0);
+  expect(positions.getByTestId('position-row').textContent).toBe('BTC');
+
+  selectTab(ETabName.OpenOrders, 1);
+  mockResumeSnapshot = { ...mockResumeSnapshot, activePositions: [] };
+  selectTab(ETabName.Positions, 0);
+  expect(positions.queryByTestId('position-row')).toBeNull();
+  expect(positions.queryByTestId('list-loading')).toBeNull();
+  expect(mockPager.nativeTabBar?.items?.[0]?.title).not.toMatch(/\(2\)$/);
+});
 
 it('previews unvisited tabs and retains filtered orders without interaction between visits', () => {
   mockFocusedTab = ETabName.Positions;

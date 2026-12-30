@@ -278,6 +278,7 @@ jest.mock(
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => {
   const none = [{}, jest.fn()];
   return {
+    getPerpsPositionSession: () => ({ runtimeId: 'main', revision: 2 }),
     useEffectiveOrderBookTickOptionsAtom: () => none,
     usePerpsActiveAssetCtxColdCacheAtom: () => none,
     useSubscriptionActiveAtom: () => none,
@@ -495,9 +496,9 @@ describe('the live data of Perps', () => {
       const setAppState = (state: string) =>
         act(() => mockAppStateListeners.forEach((listener) => listener(state)));
       setAppState('background');
-      expect(await takeCalls()).toEqual(['disable']);
+      expect(await takeCalls()).toEqual(['disable nativeBackground']);
       setAppState('active');
-      expect(await takeCalls()).toEqual(STARTED);
+      expect(await takeCalls()).toEqual(['resume positionSession']);
     },
   );
 

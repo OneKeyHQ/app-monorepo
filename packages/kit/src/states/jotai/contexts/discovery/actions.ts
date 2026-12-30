@@ -89,6 +89,7 @@ type IOpenWebSiteParams = {
   // Closing the page on a phone goes back to the tab it was opened from. Off
   // for a notification, which opens it over whatever tab is shown.
   shouldReturnToOrigin?: boolean;
+  shouldContinue?: () => boolean;
 };
 
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
@@ -1367,6 +1368,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         dApp,
         isLinkOpen,
         shouldReturnToOrigin = true,
+        shouldContinue,
       }: IOpenWebSiteParams,
       awaitOpen: boolean,
     ) => {
@@ -1405,6 +1407,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
       const openDApp = async () => {
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
+        if (shouldContinue?.() === false) return false;
         if (!isBrowserDataReady) {
           if (awaitOpen) {
             throw new OneKeyLocalError('Notification browser is not ready');
@@ -1476,12 +1479,17 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           // tab first, then reveal MultiTabBrowser to avoid a visible flash of
           // the old active tab.
           const opened = await openDApp();
+          if (shouldContinue?.() === false) return false;
           if (opened) {
             appEventBus.emit(
               EAppEventBusNames.ClearSavedBrowserActiveTab,
               undefined,
             );
-            await switchTabAsync(targetTab);
+            if (shouldContinue) {
+              await switchTabAsync(targetTab, { shouldContinue });
+            } else {
+              await switchTabAsync(targetTab);
+            }
           }
           return opened;
         }
