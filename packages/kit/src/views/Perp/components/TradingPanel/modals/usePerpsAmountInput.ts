@@ -26,12 +26,8 @@ export function usePerpsAmountInput({
     amount: string;
     unit: IAmountUnit;
     resetKey?: string;
-    isUsdShare?: boolean;
+    usdShareDraft?: string;
   }>({ amount: '', unit, resetKey });
-  // Reset before effects can interpret the previous token's amount as this one.
-  if (source.resetKey !== resetKey) {
-    setSource({ amount: '', unit, resetKey });
-  }
   const setAmount = useCallback(
     (amount: string) => setSource({ amount, unit, resetKey }),
     [unit, resetKey],
@@ -52,7 +48,8 @@ export function usePerpsAmountInput({
           amount: quantity.toFixed(),
           unit: 'token',
           resetKey,
-          isUsdShare: shortcut === 'partial' && unit === 'usd',
+          usdShareDraft:
+            shortcut === 'partial' && unit === 'usd' ? '' : undefined,
         });
         return;
       }
@@ -87,19 +84,20 @@ export function usePerpsAmountInput({
   );
   const getDisplayAmount = useCallback(
     (displayUnit: IAmountUnit, decimals = tokenDecimals) => {
-      if (
-        displayUnit === source.unit ||
-        !sourceAmountBN.gt(0) ||
-        !priceBN.gt(0)
-      ) {
+      if (displayUnit === source.unit || !sourceAmountBN.gt(0)) {
         return source.amount;
+      }
+      if (!priceBN.gt(0)) {
+        return source.usdShareDraft || source.amount;
       }
       if (displayUnit === 'usd') {
         const usd = sourceAmountBN
           .multipliedBy(priceBN)
           .decimalPlaces(2, BigNumber.ROUND_HALF_UP);
         // Padding a USD shortcut with zeros would use up the keypad's decimal places.
-        return source.isUsdShare ? usd.toFixed() : usd.toFixed(2);
+        return source.usdShareDraft !== undefined
+          ? usd.toFixed()
+          : usd.toFixed(2);
       }
       return tokenAmountBN
         .decimalPlaces(decimals, BigNumber.ROUND_DOWN)
@@ -108,8 +106,21 @@ export function usePerpsAmountInput({
     [priceBN, source, sourceAmountBN, tokenAmountBN, tokenDecimals],
   );
 
+  const amount = getDisplayAmount(unit);
+  // Reset before effects can interpret the previous token's amount as this one.
+  if (source.resetKey !== resetKey) {
+    setSource({ amount: '', unit, resetKey });
+  } else if (
+    unit === 'usd' &&
+    source.usdShareDraft !== undefined &&
+    source.usdShareDraft !== amount
+  ) {
+    // Only the USD field needs a fallback. Transfers keep the exact token amount.
+    setSource({ ...source, usdShareDraft: amount });
+  }
+
   return {
-    amount: getDisplayAmount(unit),
+    amount,
     convertedAmount: getDisplayAmount(
       unit === 'usd' ? 'token' : 'usd',
       Math.min(tokenDecimals, 8),

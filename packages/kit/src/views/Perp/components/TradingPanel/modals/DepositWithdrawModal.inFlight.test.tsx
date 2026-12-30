@@ -271,6 +271,7 @@ jest.mock('@onekeyhq/components', () => {
     {
       Button,
       IconButton: Button,
+      Haptics: { warning: jest.fn() },
       PageHeader: ({ headerRight }: { headerRight: () => ReactNode }) =>
         headerRight(),
       Dialog: {
@@ -1045,6 +1046,40 @@ describe('a direct USDC deposit', () => {
       expect(form.amount()).toBe(draft + decimal);
     },
   );
+
+  it('keeps a USD share editable when its price disappears', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '10.246912' };
+    useToken(token);
+    const form = await openForm();
+    await form.fillPercent(50);
+    expect(form.amount()).toBe('5.12');
+
+    refreshSelectedToken({ ...token, price: undefined });
+    expect(mockAmountInput.reversible).toBe(false);
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+    act(() => mockPressKey('backspace'));
+    expect(form.amount()).toBe('5.1');
+
+    refreshSelectedToken(token);
+    expect(mockAmountInput.valueProps?.value).toBe('5.1');
+  });
+
+  it('keeps the last USD display and recovers the exact unedited share', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '10.246912' };
+    useToken(token);
+    const form = await openForm();
+    await form.fillPercent(50);
+    refreshSelectedToken({ ...token, price: '1.003' });
+    expect(form.amount()).toBe('5.14');
+    refreshSelectedToken({ ...token, price: undefined });
+    expect(form.amount()).toBe('5.14');
+    refreshSelectedToken(token);
+    expect(form.amount()).toBe('5.12');
+    expect(mockAmountInput.valueProps?.value).toBe('5.123456');
+  });
 
   it('keeps a share under the direct minimum ineligible even when it displays $5', async () => {
     platformEnv.isNative = true;
