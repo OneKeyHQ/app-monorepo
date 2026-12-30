@@ -311,12 +311,15 @@ export function MobileMarketSearchTokenList<T>({
   onPress,
   listHeader,
   tableLayout,
+  showTradeButton,
 }: {
   entries: IMobileMarketSearchTokenEntry<T>[];
   onPress: (item: T) => void;
   // Scrolls with the rows, e.g. universal search's section title.
   listHeader?: ReactElement;
   tableLayout?: boolean;
+  // Ends each row of the wide layout with a trade button, as on desktop.
+  showTradeButton?: boolean;
 }) {
   const listMeasurementProps = useSelectorListMeasurements();
   const renderItem = useCallback(
@@ -325,9 +328,10 @@ export function MobileMarketSearchTokenList<T>({
         entry={item}
         onPress={onPress}
         tableLayout={tableLayout}
+        showTradeButton={showTradeButton}
       />
     ),
-    [onPress, tableLayout],
+    [onPress, showTradeButton, tableLayout],
   );
   return (
     <FlatList
