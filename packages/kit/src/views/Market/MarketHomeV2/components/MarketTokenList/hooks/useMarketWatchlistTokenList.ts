@@ -20,6 +20,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getMarketWatchlistKey,
   getMarketWatchlistListKey,
+  isConfirmedMissingListingError,
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -185,22 +186,6 @@ function isWatchlistListingItem(item: IMarketWatchListItemV2) {
 
 function isWatchlistPerpsItem(item: IMarketWatchListItemV2) {
   return Boolean(item.perpsCoin);
-}
-
-function isConfirmedMissingListingError(error: unknown): boolean {
-  if (typeof error === 'object' && error !== null) {
-    const candidate = error as {
-      httpStatusCode?: unknown;
-      status?: unknown;
-      response?: { status?: unknown };
-    };
-    return (
-      candidate.httpStatusCode === 404 ||
-      candidate.status === 404 ||
-      candidate.response?.status === 404
-    );
-  }
-  return false;
 }
 
 // A remount may paint immediately only when the cache already covers every

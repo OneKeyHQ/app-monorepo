@@ -41,7 +41,10 @@ import {
   ETabMarketRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
-import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import {
+  getMarketWatchlistKey,
+  isConfirmedMissingListingError,
+} from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
@@ -114,20 +117,29 @@ function hasValidHomeDisplayQuote(
   return Boolean(token && Number.isFinite(token.price));
 }
 
-function isConfirmedMissingHomeListingError(error: unknown): boolean {
-  if (typeof error === 'object' && error !== null) {
-    const candidate = error as {
-      httpStatusCode?: unknown;
-      status?: unknown;
-      response?: { status?: unknown };
-    };
-    return (
-      candidate.httpStatusCode === 404 ||
-      candidate.status === 404 ||
-      candidate.response?.status === 404
-    );
-  }
-  return false;
+function toHomeSpotDisplayToken(
+  token: {
+    chainId: string;
+    contractAddress: string;
+    isNative?: boolean;
+  },
+  item: IMarketTokenListItem,
+): IFavoriteTokenDisplay {
+  return {
+    chainId: token.chainId,
+    contractAddress: token.contractAddress,
+    isNative: token.isNative ?? false,
+    symbol: item.symbol,
+    name: item.name,
+    logoUrl: item.logoUrl ?? '',
+    logoUrls: item.logoUrls,
+    price: getMarketTokenDisplayPrice(item),
+    priceChange24h: getMarketTokenDisplayPriceChange24h(item),
+    marketCap: getMarketTokenDisplayMarketCap(item),
+    volume24h: getMarketTokenDisplayVolume24h(item),
+    communityRecognized: item.communityRecognized,
+    stock: item.stock,
+  };
 }
 
 async function fetchHomeAssetListingQuotes(
@@ -139,41 +151,30 @@ async function fetchHomeAssetListingQuotes(
   const quoteMap = new Map<string, IMarketListingWatchlistQuote>();
   const failedKeys = new Set<string>();
   if (assetTargets.length === 0) return { quoteMap, failedKeys };
-  if (
+  const results =
     typeof backgroundApiProxy.serviceMarketV2
       .fetchMarketListingWatchlistQuoteResults === 'function'
-  ) {
-    const results =
-      await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuoteResults(
-        assetTargets,
-      );
-    assetTargets.forEach((item, index) => {
-      const key = getMarketWatchlistKey(item);
-      const entry = results[index];
-      if (entry?.quote) {
-        quoteMap.set(key, entry.quote);
-      } else if (entry?.failed) {
-        failedKeys.add(key);
-      }
-    });
-    return { quoteMap, failedKeys };
-  }
-  const results = await Promise.all(
-    assetTargets.map(async (item) => {
-      try {
-        const quote =
-          await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
-            item,
-          );
-        return { quote, failed: false };
-      } catch (error) {
-        return {
-          quote: undefined,
-          failed: !isConfirmedMissingHomeListingError(error),
-        };
-      }
-    }),
-  );
+      ? await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuoteResults(
+          assetTargets,
+        )
+      : await Promise.all(
+          assetTargets.map(async (item) => {
+            try {
+              return {
+                quote:
+                  await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
+                    item,
+                  ),
+                failed: false,
+              };
+            } catch (error) {
+              return {
+                quote: undefined,
+                failed: !isConfirmedMissingListingError(error),
+              };
+            }
+          }),
+        );
   assetTargets.forEach((item, index) => {
     const key = getMarketWatchlistKey(item);
     const entry = results[index];
@@ -408,26 +409,7 @@ async function loadHomeRecommendDisplayTokens(
       token.contractAddress,
     );
     const item = chainTokenMap.get(`${token.chainId}:${normalizedAddress}`);
-    if (!item) {
-      return [];
-    }
-    return [
-      {
-        chainId: token.chainId,
-        contractAddress: token.contractAddress,
-        isNative: token.isNative ?? false,
-        symbol: item.symbol,
-        name: item.name,
-        logoUrl: item.logoUrl ?? '',
-        logoUrls: item.logoUrls,
-        price: getMarketTokenDisplayPrice(item),
-        priceChange24h: getMarketTokenDisplayPriceChange24h(item),
-        marketCap: getMarketTokenDisplayMarketCap(item),
-        volume24h: getMarketTokenDisplayVolume24h(item),
-        communityRecognized: item.communityRecognized,
-        stock: item.stock,
-      },
-    ];
+    return item ? [toHomeSpotDisplayToken(token, item)] : [];
   });
 }
 
@@ -952,6 +934,35 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
           | undefined;
         let perpsFetched = false;
         let perpsFailed = false;
+        const resolvePerpsToken = (
+          perpsCoin: string,
+          tokenMap: Map<string, IMarketPerpsTokenFromServer> | undefined,
+          aliases: typeof perpsAliases,
+        ) => {
+          const perpsToken = tokenMap?.get(perpsCoin);
+          return perpsToken
+            ? mapMarketPerpsTokenToDisplay({
+                token: perpsToken,
+                subtitle: getTokenSubtitle(perpsToken.name, aliases),
+              })
+            : undefined;
+        };
+        const commitResolvedFavorite = (
+          watchlistKey: string,
+          resolved: IFavoriteTokenDisplay | undefined,
+          failed: boolean,
+        ) => {
+          if (resolved) {
+            displayTokens.push(resolved);
+          } else if (failed) {
+            const cached = displayTokenCacheRef.current.get(watchlistKey);
+            if (hasValidHomeDisplayQuote(cached)) {
+              displayTokens.push(cached);
+            }
+          } else {
+            displayTokenCacheRef.current.delete(watchlistKey);
+          }
+        };
 
         while (
           displayTokens.length < userDisplayCount &&
@@ -1073,89 +1084,38 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
               const quote = targetItem.assetId
                 ? assetQuoteMap.get(watchlistKey)
                 : stockQuoteMap.get((targetItem.stockId ?? '').toUpperCase());
-              const failed = targetItem.assetId
-                ? assetFailedKeys.has(watchlistKey)
-                : stockFailed;
-              if (quote) {
-                displayTokens.push({
-                  assetId: targetItem.assetId,
-                  stockId: targetItem.stockId,
-                  chainId: '',
-                  contractAddress: '',
-                  isNative: false,
-                  symbol:
-                    quote.symbol ??
-                    targetItem.assetId ??
-                    targetItem.stockId ??
-                    '',
-                  name:
-                    quote.name ??
-                    targetItem.assetId ??
-                    targetItem.stockId ??
-                    '',
-                  logoUrl: quote.logoUrl ?? '',
-                  price: Number(quote.price ?? NaN),
-                  priceChange24h: Number(quote.priceChange24hPercent ?? NaN),
-                  marketCap: Number(quote.marketCap ?? NaN),
-                  volume24h: Number(quote.volume24h ?? NaN),
-                });
-              } else if (failed) {
-                const cached = displayTokenCacheRef.current.get(watchlistKey);
-                if (hasValidHomeDisplayQuote(cached)) {
-                  displayTokens.push(cached);
-                }
-              } else {
-                displayTokenCacheRef.current.delete(watchlistKey);
-              }
+              commitResolvedFavorite(
+                watchlistKey,
+                quote
+                  ? toHomeListingDisplayToken(targetItem, quote)
+                  : undefined,
+                targetItem.assetId
+                  ? assetFailedKeys.has(watchlistKey)
+                  : stockFailed,
+              );
             } else if (targetItem.perpsCoin) {
-              const perpsToken = perpsTokenMap?.get(targetItem.perpsCoin);
-              if (perpsToken) {
-                displayTokens.push(
-                  mapMarketPerpsTokenToDisplay({
-                    token: perpsToken,
-                    subtitle: getTokenSubtitle(perpsToken.name, perpsAliases),
-                  }),
-                );
-              } else if (perpsFailed) {
-                const cached = displayTokenCacheRef.current.get(watchlistKey);
-                if (hasValidHomeDisplayQuote(cached)) {
-                  displayTokens.push(cached);
-                }
-              } else {
-                displayTokenCacheRef.current.delete(watchlistKey);
-              }
+              commitResolvedFavorite(
+                watchlistKey,
+                resolvePerpsToken(
+                  targetItem.perpsCoin,
+                  perpsTokenMap,
+                  perpsAliases,
+                ),
+                perpsFailed,
+              );
             } else {
-              // Spot item
               const { normalizedAddress } = getNativeTokenInfo(
                 targetItem.isNative,
                 targetItem.contractAddress,
               );
-              const key = `${targetItem.chainId}:${normalizedAddress}`;
-              const item = spotTokenMap.get(key);
-              if (item) {
-                displayTokens.push({
-                  chainId: targetItem.chainId,
-                  contractAddress: targetItem.contractAddress,
-                  isNative: targetItem.isNative ?? false,
-                  symbol: item.symbol,
-                  name: item.name,
-                  logoUrl: item.logoUrl ?? '',
-                  logoUrls: item.logoUrls,
-                  price: getMarketTokenDisplayPrice(item),
-                  priceChange24h: getMarketTokenDisplayPriceChange24h(item),
-                  marketCap: getMarketTokenDisplayMarketCap(item),
-                  volume24h: getMarketTokenDisplayVolume24h(item),
-                  communityRecognized: item.communityRecognized,
-                  stock: item.stock,
-                });
-              } else if (spotFailed) {
-                const cached = displayTokenCacheRef.current.get(watchlistKey);
-                if (hasValidHomeDisplayQuote(cached)) {
-                  displayTokens.push(cached);
-                }
-              } else {
-                displayTokenCacheRef.current.delete(watchlistKey);
-              }
+              const item = spotTokenMap.get(
+                `${targetItem.chainId}:${normalizedAddress}`,
+              );
+              commitResolvedFavorite(
+                watchlistKey,
+                item ? toHomeSpotDisplayToken(targetItem, item) : undefined,
+                spotFailed,
+              );
             }
           }
 
@@ -1172,17 +1132,15 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
               const tailItem = visibleWatchlistItems[index];
               const tailKey = getMarketWatchlistKey(tailItem);
               if (tailItem.perpsCoin && perpsFetched && !perpsFailed) {
-                const perpsToken = perpsTokenMap?.get(tailItem.perpsCoin);
-                if (perpsToken) {
-                  displayTokens.push(
-                    mapMarketPerpsTokenToDisplay({
-                      token: perpsToken,
-                      subtitle: getTokenSubtitle(perpsToken.name, perpsAliases),
-                    }),
-                  );
-                } else {
-                  displayTokenCacheRef.current.delete(tailKey);
-                }
+                commitResolvedFavorite(
+                  tailKey,
+                  resolvePerpsToken(
+                    tailItem.perpsCoin,
+                    perpsTokenMap,
+                    perpsAliases,
+                  ),
+                  false,
+                );
               } else {
                 const cached = displayTokenCacheRef.current.get(tailKey);
                 if (hasValidHomeDisplayQuote(cached)) {

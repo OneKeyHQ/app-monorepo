@@ -1,6 +1,5 @@
 // cspell:ignore financials
 import { Semaphore } from 'async-mutex';
-import { isAxiosError } from 'axios';
 import { chunk, isNil } from 'lodash';
 import pLimit from 'p-limit';
 
@@ -34,6 +33,7 @@ import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marke
 import {
   getLegacyNativeAliasAddresses,
   getMarketWatchlistKey,
+  isConfirmedMissingListingError,
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -1295,25 +1295,6 @@ class ServiceMarketV2 extends ServiceBase {
     return undefined;
   }
 
-  private _isConfirmedMissingListingError(error: unknown): boolean {
-    if (isAxiosError(error)) {
-      return error.response?.status === 404;
-    }
-    if (typeof error === 'object' && error !== null) {
-      const candidate = error as {
-        httpStatusCode?: unknown;
-        status?: unknown;
-        response?: { status?: unknown };
-      };
-      return (
-        candidate.httpStatusCode === 404 ||
-        candidate.status === 404 ||
-        candidate.response?.status === 404
-      );
-    }
-    return false;
-  }
-
   @backgroundMethod()
   async fetchMarketListingWatchlistQuoteResults(
     identities: Array<Pick<IMarketWatchListItemV2, 'assetId' | 'stockId'>>,
@@ -1336,7 +1317,7 @@ class ServiceMarketV2 extends ServiceBase {
           } catch (error) {
             return {
               quote: undefined,
-              failed: !this._isConfirmedMissingListingError(error),
+              failed: !isConfirmedMissingListingError(error),
             };
           }
         }),
