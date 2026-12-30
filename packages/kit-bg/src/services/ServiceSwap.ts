@@ -7908,7 +7908,10 @@ export default class ServiceSwap extends ServiceBase {
     ) {
       throw new OneKeyLocalError('Mismatched TWAP order detail');
     }
-    return new Map([[detailId, order]]);
+    return {
+      remote: new Map([[detailId, order]]),
+      rawListedIds: new Set([detailId]),
+    };
   }
 
   private async fetchTwapList(scope: ITwapWalletScope) {
@@ -7925,11 +7928,30 @@ export default class ServiceSwap extends ServiceBase {
       throw new OneKeyLocalError('Invalid TWAP order list');
     }
     const remote = new Map<string, ISwapTwapLocalOrder>();
+    const rawListedIds = new Set<string>();
     for (const item of data.data) {
+      if (
+        item &&
+        typeof item.cowTwapHash === 'string' &&
+        /^0x[0-9a-f]{64}$/i.test(item.cowTwapHash) &&
+        typeof item.networkId === 'string' &&
+        VERIFIED_COW_TWAP_NETWORK_IDS.has(item.networkId) &&
+        (!scope.networkId || scope.networkId === item.networkId) &&
+        typeof item.userAddress === 'string' &&
+        item.userAddress.toLowerCase() === scope.userAddress.toLowerCase()
+      ) {
+        rawListedIds.add(
+          buildSwapTwapOrderId({
+            networkId: item.networkId,
+            userAddress: item.userAddress,
+            singleOrderHash: item.cowTwapHash,
+          }),
+        );
+      }
       const order = this.localOrderFromRemoteTwap(item, scope);
       if (order) remote.set(order.id, order);
     }
-    return remote;
+    return { remote, rawListedIds };
   }
 
   private async refreshTwapWallet(scope: ITwapRefreshScope, detailId?: string) {
@@ -7946,8 +7968,10 @@ export default class ServiceSwap extends ServiceBase {
     // failure for consumers that require a complete snapshot (e.g. approvals).
     const remote =
       list.status === 'fulfilled'
-        ? list.value
+        ? list.value.remote
         : new Map<string, ISwapTwapLocalOrder>();
+    const listedIds =
+      list.status === 'fulfilled' ? list.value.rawListedIds : new Set<string>();
     // Only reconcile the requested order. Keep siblings for the allowance snapshot.
     const targets = detailId
       ? local.filter((row) => row.id === detailId)
@@ -7989,6 +8013,7 @@ export default class ServiceSwap extends ServiceBase {
           } catch (error) {
             this.logTwapDiagnostic('recover-draft', error);
             remote.delete(previous.id);
+            listedIds.delete(previous.id);
           }
         }
       } else {
@@ -8112,9 +8137,17 @@ export default class ServiceSwap extends ServiceBase {
       if (!known.has(order.id))
         await db.upsertOrder(order, { onlyIfMissing: true });
     }
-    // Read back concurrent local broadcasts. The bounded cache can evict older history.
+    // Reconcile CoW-listed orders with local metadata; keep non-indexed local
+    // rows in SimpleDB for credentials/recovery without listing ghost orders (OK-70580).
     for (const order of await this.getTwapOrders(scope)) {
-      remote.set(order.id, order);
+      if (
+        detailId
+          ? true
+          : remote.has(order.id) ||
+            (listedIds.has(order.id) && Boolean(order.lastState))
+      ) {
+        remote.set(order.id, order);
+      }
     }
     return Array.from(remote.values()).toSorted(
       (a, b) => b.createdAt - a.createdAt,

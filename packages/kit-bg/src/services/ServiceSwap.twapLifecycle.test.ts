@@ -1806,7 +1806,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).toBe(CANCEL_TX_ID);
   });
 
-  it('keeps a broadcast order during indexing and merges local identity once indexed', async () => {
+  it('omits non-indexed local broadcasts from the CoW order list while preserving local identity in SimpleDB once indexed (OK-70580)', async () => {
     const pending = buildOrder({
       isBroadcasted: true,
       createTxStatus: ESwapTxHistoryStatus.PENDING,
@@ -1818,10 +1818,11 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     post
       .mockResolvedValueOnce({ data: { data: [] } })
       .mockResolvedValueOnce({ data: { data: [flatOrder()] } });
-    expect(await service.refreshTwapOrders(scope)).toMatchObject([
-      { id: pending.id, createTxStatus: ESwapTxHistoryStatus.SUCCESS },
-    ]);
-    expect(ordersById.has(pending.id)).toBe(true);
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+    expect(ordersById.get(pending.id)).toMatchObject({
+      id: pending.id,
+      createTxStatus: ESwapTxHistoryStatus.SUCCESS,
+    });
     expect(await service.refreshTwapOrders(scope)).toMatchObject([
       {
         id: pending.id,
