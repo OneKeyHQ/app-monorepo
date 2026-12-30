@@ -2635,119 +2635,16 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     }
     const runUpload = async (lease?: IOneKeyHardwareOperationLease) => {
       const abortSignal = lease?.signal;
-      const isExecutionCurrent = () =>
-        !abortSignal?.aborted &&
+      const isGenerationCurrent = () =>
         this.isCurrentSyncGeneration(targetKey, generation) &&
         (!desktopBleExecution ||
           this.isDesktopBleSyncExecutionCurrent({
             execution: desktopBleExecution,
             targetKey,
           }));
-      if (!isExecutionCurrent()) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        return;
-      }
-      const isStillAuthorized = await this.isPreparedUploadStillAuthorized({
-        deviceConnectId,
-        eventPayload,
-        targetKey,
-      });
-      if (!isExecutionCurrent()) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        return;
-      }
-      if (!isStillAuthorized) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        this.cancelHardwareBusyRetry(deviceConnectId);
-        return this.setRejectedPayloadResult(eventPayload);
-      }
-      const eligibility = await this.getPortfolioSyncEligibility(eventPayload, {
-        requireConnected: syncMode === 'silent',
-      });
-      if (!isExecutionCurrent()) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        return;
-      }
-      if (eligibility !== 'eligible') {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        return this.handleIneligibleSync({
-          eligibility,
-          eventPayload,
-          targetKey,
-        });
-      }
-      const hardwareTransportType = desktopBleExecution
-        ? EHardwareTransportType.DesktopWebBle
-        : (preparedHardwareTransportType ??
-          (await this.backgroundApi.serviceHardware.getCurrentTransportType()));
-      telemetry.transportType = hardwareTransportType;
-      if (!isExecutionCurrent()) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        return;
-      }
-      if (
-        syncMode === 'silent' &&
-        hardwareTransportType === EHardwareTransportType.DesktopWebBle
-      ) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        this.rememberPendingDesktopBlePayload({ eventPayload, targetKey });
-        return this.setDesktopSuspendedResult(eventPayload);
-      }
-      if (
-        syncMode === 'silent' &&
-        hardwareTransportType === EHardwareTransportType.BLE
-      ) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        this.rememberPendingMobileBlePayload({ eventPayload, targetKey });
-        return this.setMobileBleSuspendedResult(eventPayload);
-      }
-      const hardwareBusy =
-        syncMode === 'silent'
-          ? await this.backgroundApi.serviceHardwareUI.isHardwareChannelBusy({
-              connectId: hardwareConnectId,
-            })
-          : false;
-      if (!isExecutionCurrent()) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        return;
-      }
-      if (hardwareBusy) {
+      const isExecutionCurrent = () =>
+        !abortSignal?.aborted && isGenerationCurrent();
+      const scheduleBusyRetryResult = () => {
         this.releaseInFlightReservation({
           contentHash: artifacts.contentHash,
           generation,
@@ -2791,6 +2688,103 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           });
         }
         return result;
+      };
+      const handlePreemptedOrStale = () => {
+        if (
+          abortSignal?.aborted &&
+          isGenerationCurrent() &&
+          syncMode === 'silent'
+        ) {
+          return scheduleBusyRetryResult();
+        }
+        this.releaseInFlightReservation({
+          contentHash: artifacts.contentHash,
+          generation,
+          targetKey,
+        });
+        return undefined;
+      };
+      if (!isExecutionCurrent()) {
+        return handlePreemptedOrStale();
+      }
+      const isStillAuthorized = await this.isPreparedUploadStillAuthorized({
+        deviceConnectId,
+        eventPayload,
+        targetKey,
+      });
+      if (!isExecutionCurrent()) {
+        return handlePreemptedOrStale();
+      }
+      if (!isStillAuthorized) {
+        this.releaseInFlightReservation({
+          contentHash: artifacts.contentHash,
+          generation,
+          targetKey,
+        });
+        this.cancelHardwareBusyRetry(deviceConnectId);
+        return this.setRejectedPayloadResult(eventPayload);
+      }
+      const eligibility = await this.getPortfolioSyncEligibility(eventPayload, {
+        requireConnected: syncMode === 'silent',
+      });
+      if (!isExecutionCurrent()) {
+        return handlePreemptedOrStale();
+      }
+      if (eligibility !== 'eligible') {
+        this.releaseInFlightReservation({
+          contentHash: artifacts.contentHash,
+          generation,
+          targetKey,
+        });
+        return this.handleIneligibleSync({
+          eligibility,
+          eventPayload,
+          targetKey,
+        });
+      }
+      const hardwareTransportType = desktopBleExecution
+        ? EHardwareTransportType.DesktopWebBle
+        : (preparedHardwareTransportType ??
+          (await this.backgroundApi.serviceHardware.getCurrentTransportType()));
+      telemetry.transportType = hardwareTransportType;
+      if (!isExecutionCurrent()) {
+        return handlePreemptedOrStale();
+      }
+      if (
+        syncMode === 'silent' &&
+        hardwareTransportType === EHardwareTransportType.DesktopWebBle
+      ) {
+        this.releaseInFlightReservation({
+          contentHash: artifacts.contentHash,
+          generation,
+          targetKey,
+        });
+        this.rememberPendingDesktopBlePayload({ eventPayload, targetKey });
+        return this.setDesktopSuspendedResult(eventPayload);
+      }
+      if (
+        syncMode === 'silent' &&
+        hardwareTransportType === EHardwareTransportType.BLE
+      ) {
+        this.releaseInFlightReservation({
+          contentHash: artifacts.contentHash,
+          generation,
+          targetKey,
+        });
+        this.rememberPendingMobileBlePayload({ eventPayload, targetKey });
+        return this.setMobileBleSuspendedResult(eventPayload);
+      }
+      const hardwareBusy =
+        syncMode === 'silent'
+          ? await this.backgroundApi.serviceHardwareUI.isHardwareChannelBusy({
+              connectId: hardwareConnectId,
+            })
+          : false;
+      if (!isExecutionCurrent()) {
+        return handlePreemptedOrStale();
+      }
+      if (hardwareBusy) {
+        return scheduleBusyRetryResult();
       }
 
       if (desktopBleExecution) {
@@ -2825,12 +2819,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
         });
       };
       if (!isExecutionCurrent()) {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        return;
+        return handlePreemptedOrStale();
       }
       abortSignal?.addEventListener('abort', onAbort, { once: true });
       let lastAttemptAt = 0;
@@ -2848,12 +2837,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
             targetKey,
           });
         if (!isExecutionCurrent()) {
-          this.releaseInFlightReservation({
-            contentHash: artifacts.contentHash,
-            generation,
-            targetKey,
-          });
-          return;
+          return handlePreemptedOrStale();
         }
         if (deviceIdentityStatus !== 'verified') {
           this.releaseInFlightReservation({

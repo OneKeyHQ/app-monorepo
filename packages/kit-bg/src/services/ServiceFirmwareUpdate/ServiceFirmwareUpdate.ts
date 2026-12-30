@@ -913,6 +913,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
                 retryCount: 0,
                 silentMode: true,
                 forceFirmwareManifestRefresh: false,
+                oneKeyOperationLease: lease,
               });
             } catch (releaseError) {
               if (
@@ -1538,6 +1539,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
     forceUpdateTargets,
     protocolV2ForceUpdateTargets,
     forceFirmwareManifestRefresh,
+    oneKeyOperationLease,
   }: {
     connectId: string | undefined;
     firmwareType: EFirmwareType | undefined;
@@ -1549,6 +1551,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
     forceUpdateTargets?: FirmwareUpdatePlanForceTarget[];
     protocolV2ForceUpdateTargets?: IPro2FirmwareUpdateTarget[];
     forceFirmwareManifestRefresh?: boolean;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   }) {
     const hardwareSDK = await this.getSDKInstance({
       connectId,
@@ -1575,12 +1578,16 @@ class ServiceFirmwareUpdate extends ServiceBase {
       protocolV2ForceUpdateTargets,
     };
     const result = await convertDeviceResponse(
-      () =>
+      () => {
+        if (oneKeyOperationLease?.signal?.aborted) {
+          throw new UserCancelFromOutside();
+        }
         // method fail if device on boot mode
-        hardwareSDK.checkAllFirmwareRelease(
+        return hardwareSDK.checkAllFirmwareRelease(
           currentConnectId,
           checkReleaseParams,
-        ),
+        );
+      },
       {
         silentMode,
       },
