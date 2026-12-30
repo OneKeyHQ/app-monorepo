@@ -25,8 +25,8 @@ const SLOT_HEIGHT = 90;
 export const KEYS_PULL_UP = -16;
 // Compact quick amounts are 40pt, as tall as the system keyboard's
 // percentage bar they replace on Swap, and the slot shrinks with them,
-// keeping 20pt above the row and the 8pt to the first key; the page's button
-// keeps its full block
+// keeping 20pt above the row and the 8pt to the first key. A button that
+// comes into a compact slot keeps those 8pt and takes 10pt of the room above
 const COMPACT_SHORTCUT_HEIGHT = 40;
 const COMPACT_SLOT_HEIGHT = COMPACT_SHORTCUT_HEIGHT + 40;
 // Touch room up to 48pt, short of the keys below
@@ -93,8 +93,9 @@ export function AmountKeypadPanel({
   return (
     <YStack testID={testID}>
       <YStack
-        height={compact && !showAction ? COMPACT_SLOT_HEIGHT : SLOT_HEIGHT}
-        justifyContent="center"
+        height={compact ? COMPACT_SLOT_HEIGHT : SLOT_HEIGHT}
+        justifyContent={compact && showAction ? 'flex-end' : 'center'}
+        pb={compact && showAction ? '$5' : undefined}
       >
         <ButtonPressHapticProvider value={ImpactFeedbackStyle.Light}>
           <LayoutAnimationConfig skipEntering>

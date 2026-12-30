@@ -20,6 +20,7 @@ import {
   useSwapFromTokenAmountAtom,
   useSwapManualSelectQuoteProvidersAtom,
   useSwapProviderSortAtom,
+  useSwapQuoteActionLockAtom,
   useSwapQuoteCurrentEventProviderKeysAtom,
   useSwapQuoteCurrentEventReceivedCountAtom,
   useSwapQuoteCurrentSelectAtom,
@@ -38,6 +39,7 @@ import {
   getSwapQuoteEventProgressTotalCount,
   hasSwapQuoteEventTotalCount,
   hasSwapZeroProviderQuoteEvent,
+  isSameSwapQuoteAmountValue,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import {
   useSettingsAtom,
@@ -45,6 +47,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapTabSwitchType,
   type IFetchQuoteResult,
@@ -280,6 +283,7 @@ const SwapProviderListPanel = ({
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [quoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
   const [quoteEventCompleted] = useSwapQuoteEventCompletedAtom();
+  const [quoteRequest] = useSwapQuoteActionLockAtom();
   const [currentEventReceivedCount] =
     useSwapQuoteCurrentEventReceivedCountAtom();
   const [currentEventProviderKeys] = useSwapQuoteCurrentEventProviderKeysAtom();
@@ -305,10 +309,10 @@ const SwapProviderListPanel = ({
   // Track if this is first load vs refresh
   const hadPreviousQuotesRef = useRef(false);
   // Track quote context changes to reset cache
-  const quoteInputAmount =
-    fromTokenAmount.isInput || !toTokenAmount.isInput
-      ? fromTokenAmount.value
-      : toTokenAmount.value;
+  const isFromInput = fromTokenAmount.isInput || !toTokenAmount.isInput;
+  const quoteInputAmount = isFromInput
+    ? fromTokenAmount.value
+    : toTokenAmount.value;
   const prevQuoteContextKeyRef = useRef('');
   const currentQuoteContextKey = `${swapTypeSwitch}-${
     fromToken?.networkId ?? ''
@@ -415,10 +419,32 @@ const SwapProviderListPanel = ({
     prevProviderKeysRef.current = currentProviderKeys;
   }
 
+  // A draft edit can precede both the next request and its loading flag.
+  const requestAmount = isFromInput
+    ? quoteRequest?.fromTokenAmount
+    : quoteRequest?.toTokenAmount;
+  const hasCurrentResult =
+    !isLoading &&
+    quoteEventCompleted &&
+    quoteRequest.type === swapTypeSwitch &&
+    requestAmount !== undefined &&
+    isSameSwapQuoteAmountValue({
+      currentAmount: quoteInputAmount,
+      requestAmount,
+    }) &&
+    equalTokenNoCaseSensitive({
+      token1: quoteRequest.fromToken,
+      token2: fromToken,
+    }) &&
+    equalTokenNoCaseSensitive({
+      token1: quoteRequest.toToken,
+      token2: toToken,
+    });
   const { availableList, unavailableList, unavailable } = useSwapProviderGroups(
     displayList,
     rawFromTokenAmount,
     currentQuoteContextKey,
+    !hasCurrentResult,
   );
 
   // Keep the user's position while the unavailable group is open.
@@ -465,7 +491,7 @@ const SwapProviderListPanel = ({
   const firstUnavailable = unavailableList[0];
   const renderItem = useCallback(
     (item: IFetchQuoteResult, isUnavailable: boolean) => {
-      // Limited quotes retain the existing panel interaction.
+      // Amount-limited quotes remain selectable even when dimmed.
       const disabled =
         isUnavailable &&
         !getSwapQuoteLimitError({
@@ -506,7 +532,7 @@ const SwapProviderListPanel = ({
             toToken={toToken}
             providerResult={item}
             currencySymbol={settingsPersist.currencyInfo.symbol}
-            disabled={disabled}
+            isUnavailable={isUnavailable}
           />
         </AnimatedProviderItem>
       );
@@ -825,7 +851,7 @@ const SwapProviderListPanel = ({
       ) : null}
 
       {/* Sort Selector */}
-      {shouldShowContent && hasQuotes ? (
+      {shouldShowContent && availableList.length > 0 ? (
         <XStack px={compact ? compactInsetX : '$5'} pt={compact ? '$2' : '$3'}>
           <SwapProviderSortSelect
             size="small"

@@ -193,9 +193,10 @@ export const ReserveProtocolHeader = ({
             </XStack>
           ) : null}
         </XStack>
+        {/* The page's three columns, whatever each holds */}
         <XStack gap="$6" mt="$5" mb="$8">
           {reserveSize ? (
-            <YStack flex={1} gap="$1" jc="center">
+            <YStack flex={1} flexBasis={0} minWidth={0} gap="$1" jc="center">
               <HeaderField
                 title={`${labels.reserveSize}:`}
                 description={reserveSize}
@@ -203,7 +204,7 @@ export const ReserveProtocolHeader = ({
             </YStack>
           ) : null}
           {availableLiquidity ? (
-            <YStack flex={1} gap="$1" jc="center">
+            <YStack flex={1} flexBasis={0} minWidth={0} gap="$1" jc="center">
               <HeaderField
                 title={`${labels.availableLiquidity}:`}
                 description={availableLiquidity}
@@ -211,7 +212,7 @@ export const ReserveProtocolHeader = ({
             </YStack>
           ) : null}
           {utilizationRatio ? (
-            <YStack flex={1} gap="$1" jc="center">
+            <YStack flex={1} flexBasis={0} minWidth={0} gap="$1" jc="center">
               <HeaderField
                 title={`${labels.utilizationRatio}:`}
                 description={utilizationRatio}

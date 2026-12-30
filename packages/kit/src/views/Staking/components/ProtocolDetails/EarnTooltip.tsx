@@ -274,6 +274,15 @@ export function EarnTooltip({
     [isTextLikeTooltip],
   );
 
+  const usesDataTitleAsBody = useMemo(
+    () =>
+      isTextLikeTooltip(tooltip) &&
+      !tooltip.data.items?.length &&
+      !tooltip.data.description?.text?.trim() &&
+      Boolean(tooltip.data.title?.text?.trim()),
+    [isTextLikeTooltip, tooltip],
+  );
+
   const tooltipTitle = useMemo(() => {
     if (tooltip?.type === 'withdraw') {
       return tooltip.data.title.text;
@@ -281,12 +290,15 @@ export function EarnTooltip({
     if (tooltip?.type === 'rebateDetails') {
       return tooltip.data.title.text;
     }
+    if (usesDataTitleAsBody) {
+      return title || '';
+    }
     if (isTextLikeTooltip(tooltip) && tooltip?.data?.title?.text) {
       return tooltip.data.title.text;
     }
 
     return title || '';
-  }, [isTextLikeTooltip, title, tooltip]);
+  }, [isTextLikeTooltip, title, tooltip, usesDataTitleAsBody]);
   const tooltipContent = useMemo(() => {
     if (!tooltip) {
       return null;
@@ -361,17 +373,31 @@ export function EarnTooltip({
       );
     }
 
-    return isTextLikeTooltip(tooltip) ? (
-      <EarnText text={tooltip.data.description} />
-    ) : null;
-  }, [isFeeComparisonTooltip, isTextLikeTooltip, onHistory, tooltip]);
+    if (isTextLikeTooltip(tooltip)) {
+      return (
+        <EarnText
+          text={
+            usesDataTitleAsBody ? tooltip.data.title : tooltip.data.description
+          }
+        />
+      );
+    }
+    return null;
+  }, [
+    isFeeComparisonTooltip,
+    isTextLikeTooltip,
+    onHistory,
+    tooltip,
+    usesDataTitleAsBody,
+  ]);
   // A text tooltip the server sent with no rows and no words has nothing to
   // open: its (i) drew an empty window (QA 084). No mark then; a value that
   // is its own trigger stays, as plain as any other
   const isEmpty =
     isTextLikeTooltip(tooltip) &&
     !tooltip.data.items?.length &&
-    !tooltip.data.description?.text?.trim();
+    !tooltip.data.description?.text?.trim() &&
+    !tooltip.data.title?.text?.trim();
   if (isEmpty) {
     return renderTrigger ? <>{renderTrigger}</> : null;
   }

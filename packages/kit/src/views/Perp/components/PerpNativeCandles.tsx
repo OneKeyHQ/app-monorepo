@@ -446,6 +446,7 @@ export function PerpNativeSplitPanel({
         onPriceUpdate={liquidationMap.onPriceUpdate ?? pageProps.onPriceUpdate}
         candlesRef={liquidationMap.candlesRef}
         onLiquidationMapHover={liquidationMap.onLiquidationMapHover}
+        onPriceRangeDrawn={liquidationMap.onPriceRangeDrawn}
         nativeChartSettingsExtraSections={liquidationMapSettingsSections}
         nativeControlsTrailing={
           <>

@@ -1,6 +1,9 @@
 import { isEqual } from 'lodash';
 
 import {
+  EAppUpdateStatus,
+  EPendingInstallTaskType,
+  EUpdateStrategy,
   clearWhatsNewShown,
   isFirstLaunchAfterUpdated,
   isWhatsNewShown,
@@ -20,6 +23,9 @@ import type {
   IPendingInstallTask,
 } from '@onekeyhq/shared/src/appUpdate/type';
 import { EPendingInstallTaskStatus } from '@onekeyhq/shared/src/appUpdate/type';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { AppUpdate } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
+import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
@@ -48,6 +54,37 @@ export const commandStorage: CommandStorage = {
       return (await commandStorage.load()) === next;
     }),
 };
+
+export async function retireTransferCommandSessions() {
+  await write(async () => {
+    const raw = await appStorage.getItem(commandKey);
+    if (!raw) return;
+    try {
+      const saved = JSON.parse(raw) as {
+        policy?: string;
+        records?: Array<{ command?: string; pending?: unknown }>;
+      };
+      if (!saved || !Array.isArray(saved.records)) return;
+      // These commands own the single foreground transfer and its retry
+      // subcommands. Independent checks and completion receipts must survive.
+      const retained = saved.records.filter(
+        (item) =>
+          !item?.pending ||
+          (item.command !== 'Transfer' &&
+            item.command !== 'Transport' &&
+            item.command !== 'Renew'),
+      );
+      if (retained.length === saved.records.length) return;
+      await appStorage.setItem(
+        commandKey,
+        JSON.stringify({ ...saved, records: retained }),
+      );
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      await appStorage.removeItem(commandKey);
+    }
+  });
+}
 
 export type ILaunchData = { restarting: boolean };
 const launchKey = EAppSyncStorageKeys.onekey_update_launch;
@@ -153,6 +190,95 @@ export function replacePendingTask(
       },
     },
   );
+}
+
+// Serialize launch and refresh revocations without holding the atom writer across IPC.
+export const withQuitRevocation = createWriter();
+
+export function markQuitRevocation(
+  task: IPendingInstallTask,
+  reason: 'manual' | 'withdraw',
+) {
+  const marked: IPendingInstallTask = {
+    ...task,
+    status: EPendingInstallTaskStatus.pending,
+    runningStartedAt: undefined,
+    quitRevocation: reason,
+  };
+  return replacePendingTask(
+    task,
+    marked,
+    task.status === EPendingInstallTaskStatus.running,
+  )
+    ? marked
+    : undefined;
+}
+
+export function retireUnapprovedTask(
+  task: IPendingInstallTask,
+  snapshot: IAppUpdateInfo,
+) {
+  return withQuitRevocation(() => retireOwnedTask(task, snapshot));
+}
+
+// Mark the exact revision before IPC. If the host is unavailable, a later
+// launch or refresh must retry revocation instead of installing this task.
+async function retireOwnedTask(
+  task: IPendingInstallTask,
+  snapshot: IAppUpdateInfo,
+) {
+  const shell = task.type === EPendingInstallTaskType.appInstall;
+  const owns = (info: IAppUpdateInfo) =>
+    info.status === snapshot.status &&
+    info.latestVersion === task.targetAppVersion &&
+    (shell || info.jsBundleVersion === task.targetBundleVersion) &&
+    updateIntent(info) === updateIntent(snapshot);
+  if (!owns(await updateStore.get()) || !pendingTaskMatches(task)) return;
+  const running = task.status === EPendingInstallTaskStatus.running;
+  if (!running && task.status !== EPendingInstallTaskStatus.pending) return;
+  let expected = task;
+  const downloadUrl =
+    snapshot.downloadedEvent?.downloadUrl ??
+    (shell ? task.payload.downloadUrl : undefined);
+  if (shell && platformEnv.isDesktop && downloadUrl) {
+    const marked = markQuitRevocation(task, task.quitRevocation ?? 'manual');
+    if (!marked) return;
+    expected = marked;
+    try {
+      await AppUpdate.prepareQuitInstall?.(undefined, {
+        latestVersion: task.targetAppVersion,
+        downloadUrl,
+      });
+    } catch (error) {
+      defaultLogger.app.appUpdate.log(
+        `Withdraw prepareQuitInstall cleanup failed: ${getUpdateError(error, 'cleanup').code}`,
+      );
+      throw error;
+    }
+  }
+  await updateStore.set((current) => {
+    if (!owns(current) || !replacePendingTask(expected, undefined, running))
+      return current;
+    const store = shell && !!current.storeUrl;
+    // A lost replacement reply must not turn the superseded package into a manual offer.
+    const withdrawn = task.quitRevocation === 'withdraw';
+    return {
+      ...current,
+      updateStrategy: store ? current.updateStrategy : EUpdateStrategy.manual,
+      status: withdrawn ? EAppUpdateStatus.done : EAppUpdateStatus.notify,
+      ...(withdrawn
+        ? { latestVersion: undefined, storeUrl: undefined, fileSize: undefined }
+        : {}),
+      ...(store || withdrawn
+        ? { downloadUrl: undefined, sha256: undefined, sha512: undefined }
+        : {}),
+      downloadedEvent: undefined,
+      readyAt: undefined,
+      installSource: undefined,
+      currentUpdateAttemptId: undefined,
+      updateAt: Date.now(),
+    };
+  });
 }
 
 export async function getPendingInstallTask() {

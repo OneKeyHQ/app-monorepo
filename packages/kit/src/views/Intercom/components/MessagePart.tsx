@@ -16,6 +16,7 @@ import type { ColorTokens, IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IIntercomPart } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import { parseSupportContextPart } from '@onekeyhq/shared/src/modules3rdParty/intercom/supportContext';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import dateUtils from '@onekeyhq/shared/src/utils/dateUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
@@ -164,6 +165,7 @@ export function MessagePart({
         <YStack
           width={28}
           mb={lastInGroup ? '$6' : 0}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           opacity={lastInGroup ? 1 : 0}
         >
           <SupportAvatar avatar={part.avatar} size={28} />

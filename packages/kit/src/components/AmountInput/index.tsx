@@ -595,6 +595,9 @@ export function AmountInput({
           px="$2.5"
           py="$1"
           borderRadius={6}
+          // RN 0.88.0, 2026-12-30. Restoring the balance action during Android
+          // dismissal moved both labels independently of the outer amount box.
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           onPress={balanceActionPress}
           {...balanceKeyboardProps}
           // A button while it has an action, so a surrounding press target

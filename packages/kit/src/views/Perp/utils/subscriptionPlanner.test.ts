@@ -24,6 +24,43 @@ const baseViewState: ITradeRouteViewState = {
 };
 
 describe('planTradeSubscriptions', () => {
+  it('reconciles order book demand independently of account subscriptions', () => {
+    const plan = (desktopOrderBookCollapsed?: boolean) =>
+      planTradeSubscriptions({
+        activeInstrument: baseInstrument,
+        hasAccount: true,
+        viewState: {
+          ...baseViewState,
+          routeFocused: true,
+          desktopOrderBookCollapsed,
+        },
+      });
+    expect(plan().orderBookEnabled).toBe(true);
+    expect(plan(true).orderBookEnabled).toBe(false);
+    expect(plan(true).shouldSyncSubscriptions).toBe(true);
+    expect(plan(true).spotEnabled).toBe(true);
+    expect(plan(false).subscriptionStateKey).not.toBe(
+      plan(true).subscriptionStateKey,
+    );
+  });
+
+  it('keeps the shared book for visible depth, but releases a grouped book', () => {
+    const plan = (nSigFigs: 4 | null) =>
+      planTradeSubscriptions({
+        activeInstrument: baseInstrument,
+        hasAccount: false,
+        orderBookOptions: { coin: 'BTC', assetId: 0, nSigFigs },
+        viewState: {
+          ...baseViewState,
+          routeFocused: true,
+          desktopOrderBookCollapsed: true,
+          desktopDepthChartActive: true,
+        },
+      });
+    expect(plan(null).orderBookEnabled).toBe(true);
+    expect(plan(4).orderBookEnabled).toBe(false);
+  });
+
   it('subscribes to marks on a perp-only screen when the account needs valuation', () => {
     expect(
       planTradeSubscriptions({

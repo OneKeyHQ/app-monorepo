@@ -26,7 +26,9 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useDownloadPackage } from '@onekeyhq/kit/src/components/AppUpdate';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/settings';
 import {
   EAppUpdateStatus,
   EUpdateFileType,
@@ -58,6 +60,8 @@ import {
   hasBlockingUpdateOverlay,
   registerUpdateDetailsHost,
 } from '../../AppUpdate/updateDetailsHost';
+import { presentationIntent } from '../../AppUpdate/updateStrategy';
+import { useDesktopForceUpdateHandoff } from '../../AppUpdate/useDesktopUpdateHandoff';
 import { HEADER_WIDE_MEDIA_KEY } from '../headerLayout';
 
 import { UpdateVerifyReceipt } from './UpdateVerifyReceipt';
@@ -152,6 +156,7 @@ function getCapsuleMode(data: IAppUpdateInfo) {
       Download: () => visual,
       Verify: () => ({ ...visual, mode: 'verify' }),
       Ready: () => ({ ...visual, mode: 'ready', ready: true }),
+      Manual: () => ({ ...visual, mode: 'manual' }),
       SecurityError: () => ({ ...visual, mode: 'securityError' }),
       Error: () => ({ ...visual, mode: 'error' }),
       RetryDownload: () => ({ ...visual, retrying: true }),
@@ -164,19 +169,35 @@ export function UpdateCapsule({
   data,
   showUpdate,
   onWhatsNew,
+  onManualInstall,
   detailsOnly = false,
 }: {
   data: IAppUpdateInfo;
   showUpdate: boolean;
   onWhatsNew: () => void;
+  onManualInstall?: () => void;
   detailsOnly?: boolean;
 }) {
   const intl = useIntl();
   const anchorId = useId();
   const isRouteFocused = useRouteIsFocused();
+  const navigation = useAppNavigation();
+  const onForceUpdate = useDesktopForceUpdateHandoff(navigation.pushFullModal);
+  const [{ enableAutoDownloadAppUpdate }] = useSettingsPersistAtom();
+  const needsManualDownload =
+    data.status === EAppUpdateStatus.notify &&
+    (data.updateStrategy === EUpdateStrategy.manual ||
+      enableAutoDownloadAppUpdate === false);
   const reducedMotion = useReducedMotion();
   const wide = useMedia()[HEADER_WIDE_MEDIA_KEY];
-  const [open, setOpen] = useState(false);
+  // Keep details open as one package progresses, never across a replacement.
+  const release = presentationIntent(data);
+  const [openFor, setOpenFor] = useState<string>();
+  const open = openFor === release;
+  const setOpen = useCallback(
+    (next: boolean) => setOpenFor(next ? release : undefined),
+    [release],
+  );
   const [busy, setBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -192,7 +213,7 @@ export function UpdateCapsule({
   const notifyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const previousStatus = useRef(data.status);
+  const previousOffer = useRef<string | undefined>(undefined);
   const keyboardStarting = useRef(false);
   const { downloadPackage, installPackage } = useDownloadPackage();
   const progressScope = useMemo(
@@ -269,7 +290,7 @@ export function UpdateCapsule({
 
   useEffect(() => {
     if (detailsOnly) return;
-    return registerUpdateDetailsHost((target) => {
+    return registerUpdateDetailsHost((target, shouldOpen) => {
       if (
         target.latestVersion !== data.latestVersion ||
         target.jsBundleVersion !== data.jsBundleVersion ||
@@ -286,22 +307,31 @@ export function UpdateCapsule({
         return true;
       }
       if (hasBlockingUpdateOverlay()) return false;
-      const button = document
-        .getElementById(anchorId)
-        ?.querySelector<HTMLButtonElement>(
-          '[data-testid="header-update-details"]',
-        );
-      if (!button || button.disabled || button.inert) return false;
+      const selector = shouldOpen
+        ? '[data-testid="header-update-details"]'
+        : '[data-testid="header-update-details"], [data-testid="header-update-button"]';
+      const anchor = document.getElementById(anchorId);
+      const button = anchor?.matches(selector)
+        ? anchor
+        : anchor?.querySelector<HTMLButtonElement>(selector);
+      if (
+        !(button instanceof HTMLButtonElement) ||
+        button.disabled ||
+        button.inert
+      )
+        return false;
       const rect = button.getBoundingClientRect();
       const topButton = document
         .elementFromPoint(
           rect.left + rect.width / 2,
           rect.top + rect.height / 2,
         )
-        ?.closest('[data-testid="header-update-details"]');
+        ?.closest(selector);
       if (topButton !== button) return false;
-      button.focus();
-      setOpen(true);
+      if (shouldOpen) {
+        button.focus();
+        setOpen(true);
+      }
       return true;
     });
   }, [
@@ -311,23 +341,21 @@ export function UpdateCapsule({
     detailsOnly,
     isVisibleHost,
     open,
+    setOpen,
     showUpdate,
   ]);
 
   useEffect(() => {
-    if (!isRouteFocused) setOpen(false);
-  }, [isRouteFocused]);
+    if (!isRouteFocused || !showUpdate || offer || !open) setOpenFor(undefined);
+  }, [isRouteFocused, showUpdate, offer, open]);
 
+  const visibleOffer = showUpdate && offer && !detailsOnly && !visibleCompleted;
   useEffect(() => {
-    if (
-      previousStatus.current === EAppUpdateStatus.notify &&
-      data.status !== EAppUpdateStatus.notify
-    ) {
+    if (previousOffer.current === release && !offer && showUpdate) {
       setLeavingNotify(true);
       clearTimeout(notifyTimer.current);
       notifyTimer.current = setTimeout(() => setLeavingNotify(false), 100);
       if (keyboardStarting.current) {
-        keyboardStarting.current = false;
         requestAnimationFrame(() => {
           document
             .getElementById(anchorId)
@@ -338,8 +366,9 @@ export function UpdateCapsule({
         });
       }
     }
-    previousStatus.current = data.status;
-  }, [anchorId, data.status]);
+    if (!visibleOffer) keyboardStarting.current = false;
+    previousOffer.current = visibleOffer ? release : undefined;
+  }, [anchorId, offer, release, showUpdate, visibleOffer]);
 
   const showBusy = useCallback(() => {
     if (detailsOnly) {
@@ -354,7 +383,7 @@ export function UpdateCapsule({
     setBusy(true);
     clearTimeout(busyTimer.current);
     busyTimer.current = setTimeout(() => setBusy(false), 3000);
-  }, [detailsOnly, intl]);
+  }, [detailsOnly, intl, setOpen]);
 
   const withRestartGate = useCallback(
     (proceed: () => Promise<void>) =>
@@ -421,11 +450,11 @@ export function UpdateCapsule({
     // interleaving points where a second click would otherwise pass the guard.
     retryInFlight.current = true;
     try {
-      await downloadPackage({ userInitiated: true, intent });
+      await downloadPackage({ userInitiated: true, intent, onForceUpdate });
     } finally {
       retryInFlight.current = false;
     }
-  }, [downloadPackage, intent]);
+  }, [downloadPackage, intent, onForceUpdate]);
 
   const startDownload = useCallback(async () => {
     setStarting(true);
@@ -439,7 +468,7 @@ export function UpdateCapsule({
   const closeAndShowWhatsNew = useCallback(() => {
     setOpen(false);
     onWhatsNew();
-  }, [onWhatsNew]);
+  }, [onWhatsNew, setOpen]);
 
   const showCompletedWhatsNew = useCallback(() => {
     if (completedVersion) consumeDesktopUpdateBanner(completedVersion);
@@ -569,6 +598,30 @@ export function UpdateCapsule({
             id: ETranslations.app_update_installs_on_quit__desc,
           })}
         </SizableText>
+      ) : null}
+      {detailsOnly && needsManualDownload ? (
+        <Button
+          testID="update-details-download"
+          size="small"
+          variant="accent"
+          alignSelf="flex-start"
+          loading={starting}
+          onPress={() => void startDownload()}
+        >
+          {intl.formatMessage({ id: ETranslations.global_update })}
+        </Button>
+      ) : null}
+      {detailsOnly && mode === 'manual' && onManualInstall ? (
+        <Button
+          testID="update-details-manual"
+          size="small"
+          variant="accent"
+          alignSelf="flex-start"
+          onPress={onManualInstall}
+          focusVisibleStyle={FOCUS_STYLE}
+        >
+          {intl.formatMessage({ id: ETranslations.update_manual_update })}
+        </Button>
       ) : null}
       {detailsOnly && isReady ? (
         <Button
@@ -883,6 +936,7 @@ export function UpdateCapsule({
       {leavingNotify ? (
         <Button
           testID="header-update-notify-exit"
+          pointerEvents="none"
           variant="accent"
           position="absolute"
           right={0}

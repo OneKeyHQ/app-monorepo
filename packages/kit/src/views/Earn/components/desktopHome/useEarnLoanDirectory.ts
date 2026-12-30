@@ -13,6 +13,7 @@ import { EARN_ASSET_CLASS_ORDER } from '../../pages/EarnAssetSelect/earnAssetSel
 import { LOAN_SORT_BEST_FIRST } from './earnDesktopHome.utils';
 import {
   collectLoanSupplyTokenIds,
+  foldLeadPairRows,
   toDirectoryLoanPair,
 } from './earnDesktopLoans.utils';
 import { useContentStable } from './useContentStable';
@@ -50,12 +51,30 @@ type IPage = {
 // reading it (the service shares the request), so one Retry brings both back
 const failedFirstPages = new Map<string, Map<object, () => void>>();
 
+// Network facets on the server depend only on collateral/borrow/search filters,
+// never on networkIds or sort order. Keeping them across network pill switches
+// prevents the network selector from collapsing while a filtered page loads.
+function getNetworkFacetScopeKey(query: IQuery | undefined) {
+  if (!query) return undefined;
+  const {
+    networkIds: _networkIds,
+    sortBy: _sortBy,
+    sortOrder: _sortOrder,
+    ...facetScope
+  } = query;
+  return stableStringify(facetScope);
+}
+
 function useLoanPages(
   query: IQuery | undefined,
   refreshGeneration = 0,
   isActive = true,
 ) {
   const [data, setData] = useState<IPage>();
+  const [networkFacets, setNetworkFacets] = useState<{
+    scopeKey: string;
+    networks: IEarnLoanPairs['facets']['networks'];
+  }>();
   const [request, setRequest] = useState<{
     query: IQuery;
     refreshGeneration: number;
@@ -65,6 +84,7 @@ function useLoanPages(
   const firstPageKey = query
     ? stableStringify([refreshGeneration, query])
     : undefined;
+  const networkFacetScopeKey = getNetworkFacetScopeKey(query);
 
   const load = useCallback(
     async (previous?: IPage, toldByAnother = false) => {
@@ -72,6 +92,7 @@ function useLoanPages(
       sequence.current += 1;
       const id = sequence.current;
       const page = (previous?.page ?? 0) + 1;
+      const scopeKey = getNetworkFacetScopeKey(query);
       setRequest({ query, refreshGeneration, status: 'loading' });
       if (!previous && firstPageKey && !toldByAnother) {
         failedFirstPages.get(firstPageKey)?.forEach((readAgain, reader) => {
@@ -86,11 +107,18 @@ function useLoanPages(
             limit: PAGE_SIZE,
             ...(refreshGeneration && { refreshGeneration }),
           });
+        // The directory names its networks by id
+        const { networks } =
+          await backgroundApiProxy.serviceNetwork.getNetworksByIds({
+            networkIds: [
+              ...new Set(result.items.map(({ networkId }) => networkId)),
+            ],
+          });
         if (id !== sequence.current) return;
         // A snapshot can move a pair across the page boundary while scrolling.
         const rows = new Map(previous?.rows.map((row) => [row.key, row]));
         for (const item of result.items) {
-          rows.set(item.pairId, toDirectoryLoanPair(item));
+          rows.set(item.pairId, toDirectoryLoanPair(item, networks));
         }
         setData({
           query,
@@ -100,6 +128,12 @@ function useLoanPages(
           rows: [...rows.values()],
           facets: result.facets,
         });
+        if (scopeKey) {
+          setNetworkFacets({
+            scopeKey,
+            networks: result.facets.networks,
+          });
+        }
         setRequest({ query, refreshGeneration, status: 'ready' });
       } catch {
         if (id === sequence.current)
@@ -148,18 +182,36 @@ function useLoanPages(
     };
   }, [firstPageKey, firstPageFailed, load]);
   const remaining = current ? current.total - current.page * PAGE_SIZE : 0;
+  const retainedNetworks =
+    networkFacetScopeKey && networkFacets?.scopeKey === networkFacetScopeKey
+      ? networkFacets.networks
+      : undefined;
+  // Under the last row, "Show N more" brings the leading pair's other markets
+  const [unfoldedQuery, setUnfoldedQuery] = useState<IQuery>();
+  const { rows, foldedCount } = useMemo(() => {
+    if (!current) return { rows: [], foldedCount: 0 };
+    const isComplete = remaining <= 0;
+    const split = foldLeadPairRows({ ...current, isComplete });
+    return isComplete && unfoldedQuery === current.query
+      ? { rows: [...split.rows, ...split.folded], foldedCount: 0 }
+      : { rows: split.rows, foldedCount: isComplete ? split.folded.length : 0 };
+  }, [current, remaining, unfoldedQuery]);
   return {
-    rows: current?.rows ?? [],
-    // Category choices are global. Network counts belong to the current query.
+    rows,
+    // Category choices are global. Network counts belong to the facet scope.
     categories: data?.facets,
-    networks: current?.facets.networks,
+    networks: current?.facets.networks ?? retainedNetworks,
     isLoading: Boolean(query && !current && status !== 'failed'),
     hasError: status === 'failed',
     retry,
     moreCount:
-      status === 'ready' ? Math.max(0, Math.min(PAGE_SIZE, remaining)) : 0,
+      status === 'ready'
+        ? Math.max(0, Math.min(PAGE_SIZE, remaining)) || foldedCount
+        : 0,
     showMore: () => {
-      if (status === 'ready' && remaining > 0) void load(current);
+      if (status !== 'ready') return;
+      if (remaining > 0) void load(current);
+      else setUnfoldedQuery(query);
     },
   };
 }
@@ -236,9 +288,8 @@ export function useEarnLoanDirectory({
     moreCount,
     showMore,
   } = useLoanPages(query, refreshGeneration, isActive);
-  const availableNetworkIds = useMemo(
-    () => networks?.map((item) => item.networkId) ?? [],
-    [networks],
+  const availableNetworkIds = useContentStable(
+    useMemo(() => networks?.map((item) => item.networkId) ?? [], [networks]),
   );
   const networkPairCounts = useMemo(
     () =>

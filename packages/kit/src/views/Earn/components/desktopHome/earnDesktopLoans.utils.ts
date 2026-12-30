@@ -1,14 +1,27 @@
 import BigNumber from 'bignumber.js';
 
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/utils/loanRouteKey';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import type { IEarnLoanPairs } from '@onekeyhq/shared/types/earn/loanPairs';
+import type { IServerNetwork } from '@onekeyhq/shared/types';
+import type {
+  IEarnLoanPairs,
+  IEarnLoanPairsParams,
+} from '@onekeyhq/shared/types/earn/loanPairs';
 
-import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
+import {
+  getBorrowMarketLabel,
+  getMarketOfferLabels,
+} from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
+import {
+  LEAD_LOAN_NETWORK_ID,
+  LEAD_LOAN_SUPPLY_TOKEN_ID,
+  isLeadLoanMarket,
+  isLeadLoanPair,
+} from '../../utils/loanLeadMarket';
 
 import {
   EARN_DESKTOP_LOAN_LTV,
@@ -207,31 +220,14 @@ export function collectLoanSupplyTokenIds(
   return [...ids].toSorted();
 }
 
-export function getDirectoryLoanRouteKey(
-  market: Pick<
-    IEarnLoanPairs['items'][number],
-    'provider' | 'networkId' | 'marketAddress'
-  >,
-  supply: { reserveAddress: string; symbol: string },
-  borrow: { reserveAddress: string; symbol: string },
-) {
-  const reserveKey = ({ reserveAddress, symbol }: typeof supply) =>
-    earnUtils.normalizeBorrowAddress({
-      networkId: market.networkId,
-      address: reserveAddress,
-    }) || symbol;
-  return [
-    buildBorrowMarketKey(market),
-    reserveKey(supply),
-    reserveKey(borrow),
-  ].join('|');
-}
+export { getDirectoryLoanRouteKey };
 
 export function toDirectoryLoanPair(
   item: IEarnLoanPairs['items'][number],
+  networks: Pick<IServerNetwork, 'id' | 'name' | 'logoURI'>[],
 ): IEarnDesktopLoanPair {
   const { networkId, supply, borrow } = item;
-  const network = networkUtils.getLocalNetworkInfo(networkId);
+  const network = networks.find(({ id }) => id === networkId);
   const market = {
     provider: item.provider,
     networkId,
@@ -248,9 +244,51 @@ export function toDirectoryLoanPair(
     key: item.pairId,
     routeKey: getDirectoryLoanRouteKey(market, supply, borrow),
     market,
-    marketLabel: getBorrowMarketLabel(market),
+    marketLabel: getMarketOfferLabels(market).marketLabel,
     collateral: { ...supply, apy: Number(item.supplyApy) },
     borrow: { ...borrow, apy: Number(item.borrowApy) },
     netApy: Number(item.netApy50Ltv),
+  };
+}
+
+/**
+ * The rows with the leading market standing for its pair: the pair's other
+ * markets come apart, to follow once every other row is out. Where the lead
+ * isn't among what the list was asked for (another network, a wallet without
+ * its collateral, a search for a market by name), they are rows as any other.
+ * Until every page is in, the question tells whether it will be
+ */
+export function foldLeadPairRows({
+  rows,
+  query,
+  isComplete,
+}: {
+  rows: IEarnDesktopLoanPair[];
+  query: Pick<
+    IEarnLoanPairsParams,
+    'networkIds' | 'supplyTokenIds' | 'keyword'
+  >;
+  isComplete: boolean;
+}): { rows: IEarnDesktopLoanPair[]; folded: IEarnDesktopLoanPair[] } {
+  const { networkIds, supplyTokenIds, keyword = '' } = query;
+  const pairRows = rows.filter(({ collateral, borrow }) =>
+    isLeadLoanPair(collateral.symbol, borrow.symbol),
+  );
+  const hasLead = isComplete
+    ? pairRows.some(({ market }) => isLeadLoanMarket(market))
+    : (!networkIds || networkIds.includes(LEAD_LOAN_NETWORK_ID)) &&
+      (!supplyTokenIds || supplyTokenIds.includes(LEAD_LOAN_SUPPLY_TOKEN_ID));
+  const folded = hasLead
+    ? pairRows.filter(
+        ({ market }) =>
+          !isLeadLoanMarket(market) &&
+          (isComplete ||
+            !keyword ||
+            !market.name.toLowerCase().includes(keyword.toLowerCase())),
+      )
+    : [];
+  return {
+    rows: folded.length ? rows.filter((row) => !folded.includes(row)) : rows,
+    folded,
   };
 }

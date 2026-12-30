@@ -185,6 +185,7 @@ test('update entry points dispatch through Machine', () => {
     ].map((name) => `kit-bg/src/services/${name}.ts`),
     ...[
       'AppUpdateForeground.tsx',
+      'releaseAssessment.ts',
       'useDownloadPackage.tsx',
       'useAppUpdate.tsx',
       'useDesktopUpdateMenu.desktop.tsx',
@@ -192,11 +193,17 @@ test('update entry points dispatch through Machine', () => {
       'updateRetry.ts',
       'updateDialogs.tsx',
       'updateStrategy.ts',
+      'useDesktopUpdateHandoff.ts',
+      'openDesktopUpdateDetails.desktop.tsx',
     ].map((name) => `kit/src/components/AppUpdate/${name}`),
+    'kit/src/components/TabPageHeader/components/HeaderUpdateButton.desktop.tsx',
     'kit/src/components/TabPageHeader/components/UpdateCapsule.desktop.tsx',
+    'kit/src/components/TabPageHeader/components/UpdateVerifyReceipt.tsx',
     'kit/src/views/AppUpdate/pages/DownloadVerify.tsx',
     'kit/src/views/AppUpdate/dialogs/showFeaturedChangelogDialog.tsx',
     'kit/src/views/AppUpdate/components/UpdatePreviewActionButton/index.tsx',
+    'kit/src/views/AppUpdate/components/UpdatePreviewActionButton/index.ext.tsx',
+    'kit/src/views/Setting/pages/Tab/CustomElement.tsx',
   ];
   expect(
     checkSources(
@@ -208,4 +215,33 @@ test('update entry points dispatch through Machine', () => {
       ),
     ),
   ).toEqual([]);
+});
+
+test('web header, action center and settings keep OTA dispatch behind the platform boundary', () => {
+  for (const file of [
+    'components/TabPageHeader/components/HeaderUpdateButton.tsx',
+    'views/Setting/pages/Tab/CustomElement.tsx',
+    'components/AppUpdate/index.web-only.ts',
+    'components/MoreActionButton/index.tsx',
+  ]) {
+    const source = readFileSync(
+      resolve(__dirname, '../../../kit/src', file),
+      'utf8',
+    );
+    const imports = parse(source, {
+      sourceType: 'module',
+      plugins: ['typescript', 'jsx'],
+    }).program.body.flatMap((node) =>
+      node.type === 'ImportDeclaration' && node.importKind !== 'type'
+        ? [node.source.value]
+        : [],
+    );
+    expect(
+      imports.filter((path) =>
+        /appUpdate\/(formal|policy)|AppUpdate\/updateStrategy|^\.\/updateStrategy$|\.desktop$/.test(
+          path,
+        ),
+      ),
+    ).toEqual([]);
+  }
 });

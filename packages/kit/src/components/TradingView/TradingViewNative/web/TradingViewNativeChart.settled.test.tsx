@@ -476,6 +476,30 @@ describe('when the web chart is settled', () => {
     expect(await drawAt('chart-strip', -30)).toBe(2);
   });
 
+  it('tells the prices in view and their interval once it draws candles', async () => {
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const layout = { maxPrice: 101, minPrice: 99, priceChartHeight: 300 };
+    mockScene = { layout, viewport: { offset: 0, zoomScale: 1 } };
+    const onPriceRangeDrawn = jest.fn();
+    const { rerender } = await renderChart({ onPriceRangeDrawn, points: [] });
+    act(() => jest.advanceTimersByTime(32));
+    // Without candles the range is a made-up one.
+    expect(mockCanvas?.candles).toBe(0);
+    expect(onPriceRangeDrawn).not.toHaveBeenCalled();
+
+    rerender(
+      <Chart
+        candleIntervalSeconds={900}
+        onPriceRangeDrawn={onPriceRangeDrawn}
+      />,
+    );
+    act(() => jest.advanceTimersByTime(32));
+    expect(onPriceRangeDrawn).toHaveBeenLastCalledWith(
+      expect.objectContaining(layout),
+      900,
+    );
+  });
+
   it('does not follow the pointer for the text of a map without data', async () => {
     const emptyNote = { text: '-', color: 'gray', backgroundColor: 'white' };
     const props = { emptyNote, groups: [], longColor: '', shortColor: '' };
@@ -488,6 +512,25 @@ describe('when the web chart is settled', () => {
     fireEvent.pointerMove(getByTestId('chart-price-axis-interaction'));
     act(() => jest.advanceTimersByTime(32));
     expect(onLiquidationMapHover).not.toHaveBeenCalled();
+  });
+
+  it('follows the pointer for a map that can say none of its levels is in view', async () => {
+    const emptyNote = { text: '-', color: 'gray', backgroundColor: 'white' };
+    const props = { emptyNote, longColor: '', shortColor: '' };
+    const groups = [{ buckets: [] }];
+    const onLiquidationMapHover = jest.fn();
+    const { getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [
+        { id: 'map', type: 'liquidationMap', props: { ...props, groups } },
+      ],
+      onLiquidationMapHover,
+    });
+    fireEvent.pointerMove(getByTestId('chart-price-axis-interaction'));
+    act(() => jest.advanceTimersByTime(32));
+    expect(onLiquidationMapHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ componentId: 'map' }),
+    );
   });
 
   // OK-70096: over the map, the button covers its bars and its total.

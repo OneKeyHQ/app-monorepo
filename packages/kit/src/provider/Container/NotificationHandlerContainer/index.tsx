@@ -36,6 +36,7 @@ import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useReferFriends } from '../../../hooks/useReferFriends';
 import { useVersionCompatible } from '../../../hooks/useVersionCompatible';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector/atoms';
+import { isForceUpdateUiActive } from '../../../views/AppUpdate/hooks/forceUpdateSurfaces';
 import { usePerpsNavigation } from '../../../views/Market/hooks/usePerpsNavigation';
 import { openWebView } from '../../../views/WebView/utils/webViewNavigation';
 
@@ -46,6 +47,8 @@ import {
   useNotificationDappNavigation,
 } from './NotificationDappNavigation';
 import { recoverPerpsSubscriptionsAfterNavigation } from './perpsSubscriptionRecovery';
+
+const canPresentNotification = () => !isForceUpdateUiActive();
 
 function BaseNotificationHandlerContainer() {
   const { showFallbackUpdateDialog } = useVersionCompatible();
@@ -73,10 +76,12 @@ function BaseNotificationHandlerContainer() {
     [],
   );
 
-  const handleShowNotificationDappNavigation =
-    useNotificationDappNavigation(navigation);
+  const openDapp = useNotificationDappNavigation(navigation);
 
   useEffect(() => {
+    const handleShowNotificationDappNavigation = (
+      ...args: Parameters<typeof openDapp>
+    ) => (canPresentNotification() ? openDapp(...args) : false);
     const handleShowFallbackUpdateDialog = ({
       version,
     }: {
@@ -96,6 +101,7 @@ function BaseNotificationHandlerContainer() {
       }: INotificationPageNavigationEvent,
       isForegroundDelivery = false,
     ) => {
+      if (!canPresentNotification()) return false;
       try {
         const isPerpNavigation =
           payloadObj.screen === 'main' &&
@@ -104,6 +110,7 @@ function BaseNotificationHandlerContainer() {
         const target = payloadObj.params?.params as
           | { screen?: string; token?: string; params?: { token?: string } }
           | undefined;
+        let result: boolean | undefined;
         if (
           isPerpNavigation &&
           (!target?.screen || target.screen === ETabRoutes.Perp)
@@ -144,9 +151,12 @@ function BaseNotificationHandlerContainer() {
                 });
               });
           }
-          await navigateToPerpsAsync(token, { dismissOverlays: true });
+          result = await navigateToPerpsAsync(token, {
+            dismissOverlays: true,
+            shouldContinue: canPresentNotification,
+          });
         } else {
-          await navigateToNotificationDetailByLocalParams({
+          result = await navigateToNotificationDetailByLocalParams({
             payload: payloadObj,
             navigationAction,
             localParams: getLocalParams(),
@@ -154,6 +164,7 @@ function BaseNotificationHandlerContainer() {
               backgroundApiProxy.serviceStaking.getEarnAccount(props),
           });
         }
+        if (result === false) return false;
         await timerUtils.wait(0);
         if (isPerpNavigation) {
           await recoverPerpsSubscriptionsAfterNavigation({
@@ -180,11 +191,12 @@ function BaseNotificationHandlerContainer() {
     }: {
       payload: INotificationViewDialogPayload;
     }) => {
+      if (!canPresentNotification()) return false;
       const { onConfirm, ...rest } = payloadObj;
       Dialog.show({
         ...rest,
         onConfirm: async () => {
-          if (!onConfirm) {
+          if (!onConfirm || !canPresentNotification()) {
             return;
           }
           const { actionType, payload } = onConfirm;
@@ -231,6 +243,7 @@ function BaseNotificationHandlerContainer() {
     const handleShowNotificationInWebViewOverlay = (
       params: IWebViewPageParams,
     ) => {
+      if (!canPresentNotification()) return false;
       openWebView(params);
     };
     appEventBus.on(
@@ -246,6 +259,14 @@ function BaseNotificationHandlerContainer() {
       { action, data }: { action: string; data?: Record<string, unknown> },
       isForegroundDelivery?: boolean,
     ) => {
+      // Support claims the pending conversation before checking the lock so
+      // a blocked tap cannot be replayed on the next mount.
+      if (
+        action !== ENotificationCommand.openSupportConversation &&
+        !canPresentNotification()
+      ) {
+        return false;
+      }
       const result = await executeNotificationCommand(
         action,
         { toInviteRewardPage, openHardwareSalesOrderDetail },
@@ -298,6 +319,7 @@ function BaseNotificationHandlerContainer() {
           [EAppEventBusNames.ExecuteNotificationCommand]: (command) =>
             processCommand(command, true),
         },
+        canPresentNotification,
       );
     appEventBus.on(
       EAppEventBusNames.ExecuteNotificationCommand,
@@ -333,7 +355,7 @@ function BaseNotificationHandlerContainer() {
   }, [
     getLocalParams,
     navigateToPerpsAsync,
-    handleShowNotificationDappNavigation,
+    openDapp,
     showFallbackUpdateDialog,
     toInviteRewardPage,
     openHardwareSalesOrderDetail,

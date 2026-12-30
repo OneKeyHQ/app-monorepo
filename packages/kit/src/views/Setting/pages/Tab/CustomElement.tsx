@@ -42,12 +42,14 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
-  isShowAppUpdateUIWhenUpdating,
+  renderSettingsVersionItem,
+  renderVersionNotice,
   useAppUpdateInfo,
 } from '@onekeyhq/kit/src/components/AppUpdate';
 import { UniversalContainerWithSuspense } from '@onekeyhq/kit/src/components/BiologyAuthComponent/container/UniversalContainer';
 import { useKeylessWallet } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { createPasswordUpdateCloseGuard } from '@onekeyhq/kit/src/components/Password/container/passwordUpdateCloseGuard';
 import PasswordUpdateContainer from '@onekeyhq/kit/src/components/Password/container/PasswordUpdateContainer';
 import { SupportUnreadDot } from '@onekeyhq/kit/src/components/SupportUnreadDot';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -69,6 +71,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import {
+  EAppUpdateStatus,
   displayAppUpdateVersion,
   displayFullVersion,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -552,48 +555,49 @@ export function ListVersionItem(props: ICustomElementProps) {
   const { iconProps, titleProps, logItemClick } = props;
   const { isMobileLayout } = useSettingsLayout();
   const appUpdateInfo = useAppUpdateInfo();
-  const handleToUpdatePreviewPage = useCallback(() => {
+  const handleUpdate = useCallback(() => {
     logItemClick?.();
+    if (appUpdateInfo.data.status === EAppUpdateStatus.manualInstall) {
+      appUpdateInfo.onUpdateActionDirect();
+      return;
+    }
     appUpdateInfo.toUpdatePreviewPage();
   }, [appUpdateInfo, logItemClick]);
   const handleViewReleaseInfo = useCallback(() => {
     logItemClick?.();
     appUpdateInfo.onViewReleaseInfo();
   }, [appUpdateInfo, logItemClick]);
-  const isShowAppUpdateUI = useMemo(() => {
-    return isShowAppUpdateUIWhenUpdating({
-      updateStrategy: appUpdateInfo.data.updateStrategy,
-      updateStatus: appUpdateInfo.data.status,
-    });
-  }, [appUpdateInfo.data.updateStrategy, appUpdateInfo.data.status]);
-  return isShowAppUpdateUI && appUpdateInfo.isNeedUpdate ? (
-    <TabSettingsListItem
-      {...props}
-      onPress={handleToUpdatePreviewPage}
-      iconProps={{ ...iconProps, color: '$textSuccess' }}
-      titleProps={{ ...titleProps, color: '$textSuccess' }}
-      drillIn
-    >
-      <ListItem.Text
-        primary={
-          <Badge badgeType="success" badgeSize="lg">
-            {displayAppUpdateVersion(appUpdateInfo.data)}
-          </Badge>
-        }
-        align="right"
-      />
-    </TabSettingsListItem>
-  ) : (
-    <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
-      {isMobileLayout ? null : (
+  return renderSettingsVersionItem(appUpdateInfo, {
+    Upgrade: () => (
+      <TabSettingsListItem
+        {...props}
+        onPress={handleUpdate}
+        iconProps={{ ...iconProps, color: '$textSuccess' }}
+        titleProps={{ ...titleProps, color: '$textSuccess' }}
+        drillIn
+      >
         <ListItem.Text
-          primaryTextProps={props?.valueTextProps ?? props?.titleProps}
-          primary={platformEnv.version}
+          primary={
+            <Badge badgeType="success" badgeSize="lg">
+              {displayAppUpdateVersion(appUpdateInfo.data)}
+            </Badge>
+          }
           align="right"
         />
-      )}
-    </TabSettingsListItem>
-  );
+      </TabSettingsListItem>
+    ),
+    Current: () => (
+      <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
+        {isMobileLayout ? null : (
+          <ListItem.Text
+            primaryTextProps={props?.valueTextProps ?? props?.titleProps}
+            primary={platformEnv.version}
+            align="right"
+          />
+        )}
+      </TabSettingsListItem>
+    ),
+  });
 }
 
 export function AutoLockListItem({
@@ -663,15 +667,22 @@ export function ChangeOrSetPasswordListItem({
         await backgroundApiProxy.servicePassword.promptPasswordVerify({
           reason: EReasonForNeedPassword.Security,
         });
+      const closeGuard = platformEnv.isNativeIOS
+        ? createPasswordUpdateCloseGuard()
+        : undefined;
       const dialog = Dialog.show({
+        onBeforeClose: closeGuard?.canClose,
         title: intl.formatMessage({
           id: ETranslations.global_change_passcode,
         }),
         renderContent: (
           <PasswordUpdateContainer
             oldEncodedPassword={oldEncodedPassword.password}
+            closeGuard={closeGuard}
             onUpdateRes={async (data) => {
               if (data) {
+                // The update is committed; the successful programmatic close is allowed.
+                closeGuard?.finish();
                 await dialog.close();
               }
             }}
@@ -829,18 +840,21 @@ function useAppVersionDetails() {
     );
   }, [copyText, versionString]);
   const formattedVersion = upperFirst(versionString);
-  const isUpToDate = useMemo(() => {
-    if (!appUpdateInfo.latestVersion) {
-      return true;
-    }
-    if (appUpdateInfo.jsBundleVersion) {
-      return (
-        appUpdateInfo.latestVersion === platformEnv.version &&
-        appUpdateInfo.jsBundleVersion === platformEnv.bundleVersion
-      );
-    }
-    return appUpdateInfo.latestVersion === platformEnv.version;
-  }, [appUpdateInfo.jsBundleVersion, appUpdateInfo.latestVersion]);
+  const { latestVersion, jsBundleVersion } = appUpdateInfo;
+  const renderUpToDateNotice = useCallback(
+    (render: () => ReactNode, hidden = false) =>
+      renderVersionNotice(
+        {
+          hidden,
+          missing: !latestVersion,
+          sameApp: latestVersion === platformEnv.version,
+          sameBundle:
+            !jsBundleVersion || jsBundleVersion === platformEnv.bundleVersion,
+        },
+        render,
+      ),
+    [latestVersion, jsBundleVersion],
+  );
 
   return {
     copyVersionAccessibilityLabel: `${intl.formatMessage({
@@ -849,7 +863,7 @@ function useAppVersionDetails() {
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   };
 }
 
@@ -868,7 +882,7 @@ export function MobileSettingsVersionFooter() {
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   } = useAppVersionDetails();
 
   return (
@@ -896,7 +910,7 @@ export function MobileSettingsVersionFooter() {
         </SizableText>
       </YStack>
       {isSkipGpgVerificationAllowed ? <SkipGpgBadges mt="$1" /> : null}
-      {isUpToDate ? (
+      {renderUpToDateNotice(() => (
         <SizableText
           color="$textDisabled"
           mt="$1"
@@ -905,7 +919,7 @@ export function MobileSettingsVersionFooter() {
         >
           {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
         </SizableText>
-      ) : null}
+      ))}
     </YStack>
   );
 }
@@ -921,7 +935,7 @@ export function SocialButtonGroup({
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   } = useAppVersionDetails();
   const isTabNavigator = useIsTabNavigator();
 
@@ -971,17 +985,20 @@ export function SocialButtonGroup({
           {formattedVersion}
         </SizableText>
         {isSkipGpgVerificationAllowed ? <SkipGpgBadges mt="$2" /> : null}
-        {!isTabNavigator && isUpToDate ? (
-          <SizableText
-            color="$textDisabled"
-            mt="$1"
-            size={textSize}
-            ai="center"
-            textAlign="center"
-          >
-            {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
-          </SizableText>
-        ) : null}
+        {renderUpToDateNotice(
+          () => (
+            <SizableText
+              color="$textDisabled"
+              mt="$1"
+              size={textSize}
+              ai="center"
+              textAlign="center"
+            >
+              {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
+            </SizableText>
+          ),
+          isTabNavigator,
+        )}
       </YStack>
     </YStack>
   );

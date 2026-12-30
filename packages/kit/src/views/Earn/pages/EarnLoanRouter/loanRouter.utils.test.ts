@@ -1,5 +1,7 @@
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 
+import { buildReserveBorrowParams } from '../../../Borrow/pages/ReserveDetails/components/reservePosition.utils';
+
 import {
   buildLoanRoutes,
   buildLoanRoutesForPicks,
@@ -21,7 +23,10 @@ import {
   isLoanLtvOverCap,
   isLoanPlanStopped,
   isSameReserve,
+  listLoanMarkets,
   listLoanSelectNetworks,
+  listPickMarkets,
+  loanOperationKey,
   parseLoanFigure,
   pickLoanBarPrices,
   pickLoanBorrowPick,
@@ -137,6 +142,37 @@ describe('Aave native reserve wrapped funding', () => {
     collateralSymbol: 'ETH',
     borrowSymbol: 'USDC',
   });
+  it('keeps a selected WETH loan when collateral changes to the stable class', () => {
+    const current = {
+      kind: 'token' as const,
+      symbol: 'WETH',
+      contractAddress: address,
+      networkId: 'evm--1',
+    };
+    const entry = market(
+      'Core',
+      '0xcore',
+      [supplyAsset('USDC')],
+      [
+        { ...borrowAsset('ETH'), reserveAddress: '', token: token('ETH', '') },
+        {
+          ...borrowAsset('WETH'),
+          reserveAddress: address,
+          token: token('WETH', address),
+        },
+      ],
+    );
+    expect(
+      pickLoanBorrowPick({
+        markets: [entry],
+        directoryRouteKey: `aave:evm--1:0xcore|0xusdc|${address}`,
+        current,
+        collateral: { kind: 'class', assetClass: 'stable' },
+        stableSymbols: new Set(['USDC']),
+      }),
+    ).toEqual(current);
+  });
+
   it('keeps an explicit WETH directory pair distinct from the native ETH route', () => {
     const directoryRouteKey = `aave:evm--1:${source.market.marketAddress}|${address}|${usdc.reserveAddress}`;
     const picks = {
@@ -165,6 +201,41 @@ describe('Aave native reserve wrapped funding', () => {
     ).toMatchObject([
       { key: directoryRouteKey, collateral: { reserveAddress: address } },
     ]);
+    // Switching the borrow side to an asset class keeps the directory WETH collateral route
+    expect(
+      buildLoanRoutesForPicks({
+        ...picks,
+        borrow: { kind: 'class', assetClass: 'stable' },
+        stableSymbols: new Set(['USDC']),
+        directoryRouteKey,
+      }),
+    ).toMatchObject([
+      { collateral: { reserveAddress: address, symbol: 'WETH' } },
+    ]);
+    // WETH and ETH routes on the same Aave gateway market share the canonical supply operation key
+    const [wethRoute] = buildLoanRoutesForPicks({
+      ...picks,
+      directoryRouteKey,
+    });
+    expect(
+      loanOperationKey(
+        {
+          route: wethRoute,
+          networkAccountId: 'account',
+          accountAddress: '0xowner',
+        },
+        'supply',
+      ),
+    ).toBe(
+      loanOperationKey(
+        {
+          route: nativeRoute,
+          networkAccountId: 'account',
+          accountAddress: '0xowner',
+        },
+        'supply',
+      ),
+    );
   });
 
   const payToken = {
@@ -188,6 +259,103 @@ describe('Aave native reserve wrapped funding', () => {
         markets: [source],
       }),
     ).toEqual(expect.objectContaining({ address, reserveAddress: address }));
+  });
+
+  it('binds the exact market native gateway reserve to a WETH directory route paid with native ETH', () => {
+    const wethRoute: ILoanRoute = {
+      ...nativeRoute,
+      collateral: {
+        ...nativeRoute.collateral,
+        address,
+        reserveAddress: address,
+        symbol: 'WETH',
+      },
+    };
+    const nativePayToken = {
+      ...payToken,
+      key: 'eth',
+      token: {
+        ...token('ETH', ''),
+        $key: 'eth',
+        isNative: true,
+      },
+    };
+    const wrapped = getLoanWrappedFundingToken({
+      route: wethRoute,
+      payToken: nativePayToken,
+      accountId: 'account',
+      markets: [source],
+    });
+    expect(wrapped).toEqual(
+      expect.objectContaining({
+        symbol: 'ETH',
+        address: '',
+        reserveAddress: '',
+        decimals: 18,
+      }),
+    );
+    expect(
+      getLoanPayPathForToken({
+        route: wethRoute,
+        payToken: nativePayToken,
+        wrappedFundingToken: wrapped,
+      }),
+    ).toBe('direct');
+    // Picker native token carrying a sentinel contractAddress still resolves via isNative
+    expect(
+      getLoanWrappedFundingToken({
+        route: wethRoute,
+        payToken: {
+          ...nativePayToken,
+          token: {
+            ...nativePayToken.token,
+            address: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+          },
+        },
+        accountId: 'account',
+        markets: [source],
+      }),
+    ).toEqual(expect.objectContaining({ address: '', reserveAddress: '' }));
+    // Non-Aave markets (e.g. Morpho) and missing native gateway reserves do not substitute native ETH
+    expect(
+      getLoanWrappedFundingToken({
+        route: {
+          ...wethRoute,
+          market: { ...wethRoute.market, provider: 'morpho' },
+        },
+        payToken: nativePayToken,
+        accountId: 'account',
+        markets: [
+          {
+            ...source,
+            market: { ...source.market, provider: 'morpho' },
+          },
+        ],
+      }),
+    ).toBeUndefined();
+    expect(
+      getLoanWrappedFundingToken({
+        route: wethRoute,
+        payToken: nativePayToken,
+        accountId: 'account',
+        markets: [market('Core', '0xcore', [weth], [borrowAsset('USDC')])],
+      }),
+    ).toBeUndefined();
+    expect(
+      getLoanWrappedFundingToken({
+        route: {
+          ...wethRoute,
+          collateral: {
+            ...wethRoute.collateral,
+            address: '0xother',
+            reserveAddress: '0xother',
+          },
+        },
+        payToken: nativePayToken,
+        accountId: 'account',
+        markets: [source],
+      }),
+    ).toBeUndefined();
   });
 
   it('rejects wrong account, network, contract and missing market reserve', () => {
@@ -548,6 +716,163 @@ describe('the network both picks are on', () => {
         current: { kind: 'token', symbol: 'USDtb' },
         stableSymbols: new Set(['GHO', 'USDC', 'USDtb']),
         networkId: ARBITRUM_ID,
+      }),
+    ).toEqual(USDC);
+  });
+});
+
+describe("Morpho's markets, one per pair (OK-70493)", () => {
+  const pairToken = (symbol: string) => ({
+    reserveAddress: `0x${symbol.toLowerCase()}`,
+    symbol,
+    logoURI: `${symbol}.png`,
+  });
+  const pair = (
+    collateral: string,
+    loan: string,
+    overrides: Record<string, unknown> = {},
+  ) => ({
+    marketAddress: `0x${collateral}-${loan}`,
+    marketName: `${collateral} / ${loan} · 86%`,
+    collateral: pairToken(collateral),
+    loan: pairToken(loan),
+    // Earn takes deposits in a few of the markets that lend
+    canSupply: false,
+    canBorrow: true,
+    borrowApy: '3.5',
+    liquidationLtv: '86',
+    ...overrides,
+  });
+  const morpho = (pairs: ReturnType<typeof pair>[]) => {
+    const entry = onNetwork(
+      market('Morpho Market', '0xmorpho', [], []),
+      BASE_ID,
+      'Base',
+    );
+    entry.market.provider = 'morpho-market';
+    return {
+      ...entry,
+      reserves: { ...entry.reserves, pairs },
+    } as IEarnDesktopMarketReserves;
+  };
+  const entry = morpho([
+    pair('WBTC', 'USDC'),
+    pair('WETH', 'USDC', { canSupply: true, canBorrow: false }),
+    pair('ARB', 'USDC', { liquidationLtv: '0' }),
+  ]);
+  const listed = listLoanMarkets([...MARKETS, entry]);
+  const picks = {
+    markets: listed,
+    collateral: WBTC,
+    borrow: USDC,
+    stableSymbols: STABLES,
+  };
+
+  it('lists each pair as a market of its own, and the others as they are', () => {
+    expect(listed.slice(0, 2)).toEqual(MARKETS);
+    expect(
+      listed
+        .slice(2)
+        .map(({ market: item, reserves, listing }) => [
+          item.marketAddress,
+          item.name,
+          item.network.name,
+          reserves,
+          listing?.entry,
+        ]),
+    ).toEqual(
+      ['WBTC', 'WETH', 'ARB'].map((symbol) => [
+        `0x${symbol}-USDC`,
+        `${symbol} / USDC · 86%`,
+        'Base',
+        undefined,
+        entry.market,
+      ]),
+    );
+  });
+
+  it('says once that a whole entry failed since', () => {
+    expect(
+      listLoanMarkets([{ ...entry, reservesUnavailable: true }]).filter(
+        (item) => item.reservesUnavailable,
+      ),
+    ).toEqual([{ market: entry.market, reservesUnavailable: true }]);
+  });
+
+  it('counts a pair for the picks it lends to, before it is read in full', () => {
+    const addressesFor = (
+      collateral: IEarnAssetPick,
+      borrow: IEarnAssetPick = USDC,
+    ) =>
+      listPickMarkets({ ...picks, collateral, borrow }).map(
+        (item) => item.market.marketAddress,
+      );
+    expect(addressesFor(WBTC)).toEqual(['0xcore', '0xprime', '0xWBTC-USDC']);
+    expect(addressesFor({ ...WBTC, networkId: BASE_ID })).toEqual([
+      '0xWBTC-USDC',
+    ]);
+    expect(
+      addressesFor(
+        { kind: 'class', assetClass: 'btc' },
+        { kind: 'class', assetClass: 'stable' },
+      ),
+    ).toEqual(['0xcore', '0xprime', '0xWBTC-USDC']);
+    // Not lent against, and no collateral at a zero limit
+    expect(addressesFor({ kind: 'token', symbol: 'WETH' })).toEqual([]);
+    expect(addressesFor({ kind: 'token', symbol: 'ARB' })).toEqual([]);
+    // No route until its reserves are read
+    expect(
+      buildLoanRoutesForPicks(picks).map((route) => route.market.marketAddress),
+    ).toEqual(['0xcore', '0xprime']);
+  });
+
+  it('names its route after the protocol, with the pair and limit under it', () => {
+    const [route] = buildLoanRoutesForPicks({
+      ...picks,
+      markets: listed
+        .filter((item) => item.listing)
+        .slice(0, 1)
+        .map((item) => ({
+          ...item,
+          reserves: market('', '', [supplyAsset('WBTC')], [borrowAsset('USDC')])
+            .reserves,
+        })),
+    });
+    expect(route).toMatchObject({
+      key: 'morpho-market:evm--8453:0xwbtc-usdc|0xwbtc|0xusdc',
+      marketLabel: 'Morpho',
+      marketPair: 'WBTC / USDC 86%',
+    });
+  });
+
+  it('offers its tokens in both selectors, with its borrow rate', () => {
+    const supply = buildLoanSelectTokens({
+      markets: listed,
+      side: 'supply',
+      stableSymbols: STABLES,
+    });
+    expect(
+      supply
+        .find((item) => item.symbol === 'WBTC')
+        ?.networks.map((item) => item.id),
+    ).toEqual(['evm--1', BASE_ID]);
+    expect(supply.some((item) => item.symbol === 'ARB')).toBe(false);
+    const borrow = buildLoanSelectTokens({
+      markets: listed,
+      side: 'borrow',
+      collateral: { ...WBTC, networkId: BASE_ID },
+      stableSymbols: STABLES,
+    });
+    expect(borrow.map((item) => [item.symbol, item.networks[0].rate])).toEqual([
+      ['USDC', 3.5],
+    ]);
+    expect(
+      pickLoanBorrowPick({
+        markets: listed,
+        collateral: WBTC,
+        current: USDC,
+        stableSymbols: STABLES,
+        networkId: BASE_ID,
       }),
     ).toEqual(USDC);
   });
@@ -1651,6 +1976,24 @@ describe('getLoanSteps', () => {
     ]);
   });
 
+  it('previews a direct loan only with usable credit and no new supply', () => {
+    const empty = { hasCollateral: false, hasLoan: false, hasApproval: false };
+    const credit = { ...empty, emptyFormBorrowLimit: '0.06484' };
+    expect(getLoanSteps(credit)).toEqual(['borrow']);
+    expect(getLoanSteps({ ...credit, hasCollateral: true })).toEqual([
+      'supply',
+    ]);
+    expect(
+      getLoanSteps({ ...credit, hasCollateral: true, hasLoan: true }),
+    ).toEqual(['supply', 'borrow']);
+    for (const limit of ['0', '', 'NaN', undefined]) {
+      expect(getLoanSteps({ ...empty, emptyFormBorrowLimit: limit })).toEqual([
+        'supply',
+        'borrow',
+      ]);
+    }
+  });
+
   it('runs a supply alone in one step, after a swap or an approval', () => {
     expect(steps(true, false)).toEqual(['supply']);
     expect(steps(true, false, 'swap')).toEqual(['swap', 'supply']);
@@ -1829,4 +2172,201 @@ describe('pickLoanBarPrices', () => {
     ).toBe(fallback);
     expect(pickLoanBarPrices({ routes, byRoute })).toBeUndefined();
   });
+});
+
+describe('Kamino SOL reserve detail to loan routes', () => {
+  const networkId = 'sol--101';
+  const mint = 'So11111111111111111111111111111111111111112';
+  const source = { provider: 'kamino', networkId, marketAddress: 'Main' };
+  const reserveAddress = 'SolReserve';
+  const sol = {
+    ...borrowAsset('SOL'),
+    reserveAddress,
+    token: { ...token('SOL', ''), networkId, decimals: 9 },
+  };
+  const entry = (asset = sol, address = 'Main') => {
+    const result = market(
+      'Main',
+      address,
+      ['PYUSD', 'USDC'].map((symbol) => ({
+        ...supplyAsset(symbol),
+        reserveAddress: `${symbol}Reserve`,
+        token: { ...token(symbol, `${symbol}Mint`), networkId, decimals: 6 },
+      })),
+      [
+        asset,
+        {
+          ...borrowAsset('USDT'),
+          reserveAddress: 'UsdtReserve',
+          token: { ...token('USDT', 'UsdtMint'), networkId, decimals: 6 },
+        },
+      ],
+    );
+    return {
+      ...result,
+      market: {
+        ...result.market,
+        provider: 'kamino',
+        networkId,
+        network: { networkId, name: 'Solana', logoURI: '' },
+      },
+    };
+  };
+  const options = (contractAddress = mint, supplied = true) => {
+    const params = buildReserveBorrowParams({
+      market: source,
+      symbol: 'SOL',
+      contractAddress,
+      reserveAddress,
+      wide: true,
+      collateral: supplied
+        ? {
+            symbol: 'PYUSD',
+            reserveAddress: 'PYUSDReserve',
+            contractAddress: 'PYUSDMint',
+          }
+        : undefined,
+    });
+    return {
+      markets: [entry()],
+      stableSymbols: new Set(['PYUSD', 'USDC']),
+      ...params,
+      collateral: params.collateralClass
+        ? {
+            kind: 'class' as const,
+            assetClass: params.collateralClass,
+            networkId,
+          }
+        : {
+            kind: 'token' as const,
+            symbol: params.collateral,
+            networkId,
+            contractAddress: params.collateralContractAddress,
+          },
+      borrow: {
+        kind: 'token' as const,
+        symbol: params.borrow,
+        networkId,
+        contractAddress: params.borrowContractAddress,
+      },
+    };
+  };
+
+  it('opens the same native reserve for an existing position or a stable class', () => {
+    const request = options();
+    expect(buildLoanRoutesForPicks(request)).toMatchObject([
+      {
+        key: request.routeKey,
+        borrow: { address: '', reserveAddress, symbol: 'SOL' },
+      },
+    ]);
+    expect(
+      buildLoanRoutesForPicks(options(mint, false)).map(
+        (r) => r.collateral.symbol,
+      ),
+    ).toEqual(['PYUSD', 'USDC']);
+    expect(
+      pickLoanBorrowPick({
+        ...request,
+        current: request.borrow,
+        collateral: USDC,
+      }),
+    ).toEqual(request.borrow);
+  });
+
+  it('matches the same provider through a mixed-case reserve link', () => {
+    const request = options();
+    const linked = buildReserveBorrowParams({
+      market: { ...source, provider: 'Kamino' },
+      symbol: 'SOL',
+      contractAddress: mint,
+      reserveAddress,
+      wide: true,
+    });
+    const listed = entry();
+    listed.market.provider = 'KAMINO';
+    expect(
+      buildLoanRoutesForPicks({
+        ...request,
+        markets: [listed],
+        borrowReserveKey: linked.borrowReserveKey,
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('does not alias unrelated mints, markets, reserves or unavailable assets', () => {
+    expect(buildLoanRoutesForPicks(options('unknown'))).toEqual([]);
+    expect(
+      buildLoanRoutesForPicks({ ...options(), borrowReserveKey: undefined }),
+    ).toEqual([]);
+    expect(
+      buildLoanRoutesForPicks({
+        ...options(),
+        markets: [
+          entry(sol, 'main'),
+          entry({ ...sol, token: { ...sol.token, networkId: 'evm--1' } }),
+          entry({ ...sol, token: { ...sol.token, decimals: 18 } }),
+          entry({ ...sol, token: { ...sol.token, address: mint } }, 'Other'),
+          entry({ ...sol, reserveAddress: 'solReserve' }),
+          entry({ ...sol, canBeBorrowed: false }),
+          entry({ ...sol, token: { ...sol.token, address: 'unknown' } }),
+        ],
+      }),
+    ).toEqual([]);
+  });
+});
+
+it('matches mixed-case reserve links against the same EVM directory pair', () => {
+  const collateral = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
+  const borrow = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+  const core = market(
+    'Core',
+    '0xcore',
+    [
+      {
+        ...supplyAsset('WETH'),
+        reserveAddress: collateral.toLowerCase(),
+        token: token('WETH', collateral.toLowerCase()),
+      },
+    ],
+    [
+      {
+        ...borrowAsset('USDC'),
+        reserveAddress: borrow.toLowerCase(),
+        token: token('USDC', borrow.toLowerCase()),
+      },
+    ],
+  );
+  const request = buildReserveBorrowParams({
+    market: core.market,
+    symbol: 'USDC',
+    reserveAddress: borrow,
+    contractAddress: borrow.toLowerCase(),
+    collateral: {
+      symbol: 'WETH',
+      reserveAddress: collateral,
+      contractAddress: collateral.toLowerCase(),
+    },
+    wide: true,
+  });
+  const { networkId } = core.market;
+  const routes = buildLoanRoutesForPicks({
+    markets: [core],
+    collateral: {
+      kind: 'token',
+      networkId,
+      symbol: request.collateral,
+      contractAddress: request.collateralContractAddress,
+    },
+    borrow: {
+      kind: 'token',
+      networkId,
+      symbol: request.borrow,
+      contractAddress: request.borrowContractAddress,
+    },
+    stableSymbols: new Set(['USDC']),
+    directoryRouteKey: request.routeKey,
+  });
+  expect(routes).toHaveLength(1);
+  expect(routes[0].key).toBe(request.routeKey);
 });

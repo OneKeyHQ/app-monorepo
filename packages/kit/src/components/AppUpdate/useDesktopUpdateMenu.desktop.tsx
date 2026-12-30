@@ -1,13 +1,8 @@
-import { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import {
-  Dialog,
-  Spinner,
-  Toast,
-  getDialogInstances,
-} from '@onekeyhq/components';
+import { Dialog, Toast } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
   appIsLocked,
@@ -18,72 +13,42 @@ import {
   EUpdateFileType,
   EUpdateStrategy,
   getUpdateFileType,
-  isUsableUpdateDownloadUrl,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
+import useAppNavigation from '../../hooks/useAppNavigation';
 
+import { registerDesktopUpdateDialogEscape } from './desktopUpdateDialogEscape.desktop';
 import {
-  hasBlockingUpdateOverlay,
-  tryOpenUpdateDetails,
-} from './updateDetailsHost';
-import { isAutoUpdateStrategy, useAppUpdateInfo } from './useAppUpdate';
-
-const LazyDetails = lazy(async () => {
-  const { UpdateCapsule } =
-    await import('../TabPageHeader/components/UpdateCapsule.desktop');
-  return { default: UpdateCapsule };
-});
-
-function canShowPackageDetails(info: IAppUpdateInfo) {
-  return Machine.rules.MenuDetails({
-    shell: getUpdateFileType(info) === EUpdateFileType.appShell,
-    forced: info.updateStrategy === EUpdateStrategy.force,
-    seamless: info.updateStrategy === EUpdateStrategy.seamless,
-    manual: info.status === EAppUpdateStatus.manualInstall,
-    store: !!info.storeUrl,
-    source: isUsableUpdateDownloadUrl(info.downloadUrl),
-  });
-}
-
-function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
-  const { data, onViewReleaseInfo } = useAppUpdateInfo();
-  useEffect(() => {
-    Machine.flow(
-      'CloseMenu',
-      {
-        done: data.status === EAppUpdateStatus.done,
-        forced: data.updateStrategy === EUpdateStrategy.force,
-      },
-      {
-        false: () => undefined,
-        true: () => {
-          void close();
-        },
-      },
-    );
-  }, [close, data.status, data.updateStrategy]);
-  return (
-    <Suspense fallback={<Spinner />}>
-      <LazyDetails
-        data={data}
-        showUpdate
-        detailsOnly
-        onWhatsNew={() => {
-          void close().then(onViewReleaseInfo);
-        }}
-      />
-    </Suspense>
-  );
-}
+  closeDesktopUpdateDetails,
+  isDesktopUpdateDetailsOpen,
+  openDesktopUpdateDetails,
+} from './openDesktopUpdateDetails.desktop';
+import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
+import { hasBlockingUpdateOverlay } from './updateDetailsHost';
+import {
+  canShowDesktopPackageDetails,
+  isAppUpdateStarted,
+} from './updateStrategy';
+import { useAppUpdateInfo } from './useAppUpdate';
+import {
+  getForceVersion,
+  useDesktopForceUpdateHandoff,
+} from './useDesktopUpdateHandoff';
 
 export function useDesktopUpdateMenu() {
+  const navigation = useAppNavigation();
+  const onForceUpdate = useDesktopForceUpdateHandoff(navigation.pushFullModal);
   const intl = useIntl();
   const { checkForUpdates, downloadPackage, onUpdateActionWithInfo } =
     useAppUpdateInfo();
@@ -96,55 +61,16 @@ export function useDesktopUpdateMenu() {
   const checkAgain = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    if (isLocked) void dialog.current?.close();
+    if (isLocked) {
+      void dialog.current?.close();
+      void closeDesktopUpdateDetails();
+    }
   }, [isLocked]);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       void dialog.current?.close();
-    };
-  }, []);
-
-  useEffect(() => {
-    let suppressEscapeKeyUp = false;
-    const resetEscape = () => {
-      suppressEscapeKeyUp = false;
-    };
-    const onEscape = (event: KeyboardEvent) => {
-      const current = dialog.current;
-      if (
-        event.key !== 'Escape' ||
-        event.isComposing ||
-        event.keyCode === 229 ||
-        !current ||
-        lockedRef.current ||
-        hasBlockingUpdateOverlay(true) ||
-        getDialogInstances()
-          .filter((instance) => instance.isExist())
-          .at(-1) !== current
-      )
-        return;
-      suppressEscapeKeyUp = true;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      void current.close();
-    };
-    // Overlay's document capture handler otherwise swallows Escape on web.
-    // Consume the paired keyup so the underlying page's back handler stays idle.
-    const onEscapeKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !suppressEscapeKeyUp) return;
-      resetEscape();
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    globalThis.addEventListener('keydown', onEscape, true);
-    globalThis.addEventListener('keyup', onEscapeKeyUp, true);
-    globalThis.addEventListener('blur', resetEscape);
-    return () => {
-      globalThis.removeEventListener('keydown', onEscape, true);
-      globalThis.removeEventListener('keyup', onEscapeKeyUp, true);
-      globalThis.removeEventListener('blur', resetEscape);
     };
   }, []);
 
@@ -161,43 +87,63 @@ export function useDesktopUpdateMenu() {
     return true;
   }, [intl]);
 
+  const canShowResult = useCallback(
+    async (target?: IAppUpdateInfo) => {
+      if (target) {
+        const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (
+          live.status !== target.status ||
+          updateIntent(live) !== updateIntent(target)
+        )
+          return false;
+      }
+      return !(await appIsLocked.get()) && canPresent();
+    },
+    [canPresent],
+  );
+
   const openDetails = useCallback(
-    (target: IAppUpdateInfo) => {
+    async (target: IAppUpdateInfo) => {
       if (!canPresent() || dialog.current) return;
-      if (tryOpenUpdateDetails(target)) return;
-      const previousFocus = document.activeElement;
-      const close = async () => {
-        await dialog.current?.close();
-      };
-      dialog.current = Dialog.show({
-        testID: 'desktop-update-details-dialog',
-        title: intl.formatMessage({
-          id: ETranslations.app_update_details__title,
-        }),
-        showFooter: false,
-        dismissOnOverlayPress: true,
-        renderContent: <UpdateMenuDetails close={close} />,
-        onClose: () => {
-          dialog.current = undefined;
-          requestAnimationFrame(() => {
-            if (
-              !dialog.current &&
-              !lockedRef.current &&
-              !hasBlockingUpdateOverlay(true) &&
-              previousFocus instanceof HTMLElement &&
-              previousFocus.isConnected &&
-              !previousFocus.closest('[inert]')
-            )
-              previousFocus.focus();
-          });
-        },
+      await openDesktopUpdateDetails(target, {
+        formatMessage: (descriptor) => intl.formatMessage(descriptor),
+        isLocked: lockedRef.current,
+        source: 'menu',
       });
     },
     [canPresent, intl],
   );
 
+  const showConfirmation = useCallback(
+    (props: Parameters<typeof Dialog.confirm>[0]) => {
+      const escape: { release?: () => void } = {};
+      const instance = Dialog.confirm({
+        ...props,
+        onClose: () => {
+          if (dialog.current === instance) dialog.current = undefined;
+          escape.release?.();
+        },
+      });
+      dialog.current = instance;
+      escape.release = registerDesktopUpdateDialogEscape(instance, () => {
+        if (!lockedRef.current) {
+          void (async () => {
+            try {
+              await instance.close();
+            } catch {
+              defaultLogger.update.app.log(
+                'desktopUpdateMenu dialog-close-failed',
+              );
+            }
+          })();
+        }
+      });
+    },
+    [],
+  );
+
   const showLatestVersion = useCallback(() => {
-    dialog.current = Dialog.confirm({
+    showConfirmation({
       title: intl.formatMessage({
         id: ETranslations.update_app_update_latest_version,
       }),
@@ -207,74 +153,11 @@ export function useDesktopUpdateMenu() {
         id: ETranslations.update_app_up_to_date,
       }),
       onConfirmText: intl.formatMessage({ id: ETranslations.global_ok }),
-      onClose: () => {
-        dialog.current = undefined;
-      },
     });
-  }, [intl]);
-
-  const handleCheckResult = useCallback(
-    async (isNeedUpdate: boolean, response: IAppUpdateInfo) => {
-      const shell = getUpdateFileType(response) === EUpdateFileType.appShell;
-      const auto = isAutoUpdateStrategy(
-        response.updateStrategy ?? EUpdateStrategy.manual,
-      );
-      const details = canShowPackageDetails(response);
-      const enabled =
-        !shell ||
-        (await Machine.flow(
-          'MenuPreference',
-          {
-            update: isNeedUpdate,
-            shell,
-            auto,
-            manual: response.updateStrategy === EUpdateStrategy.manual,
-            details,
-          },
-          {
-            true: () =>
-              backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate(),
-            false: () => false,
-          },
-        ));
-      if ((await appIsLocked.get()) || !canPresent()) return;
-      Machine.act(
-        Machine.rules.Menu({
-          update: isNeedUpdate,
-          details,
-          auto,
-          enabled,
-          notify: response.status === EAppUpdateStatus.notify,
-          store: shell && !!response.storeUrl,
-        }),
-        {
-          Latest: showLatestVersion,
-          Details: () => {
-            openDetails(response);
-          },
-          Preview: () => {
-            onUpdateActionWithInfo(response);
-          },
-          Transfer: () => {
-            void downloadPackage?.({
-              intent: updateIntent(response),
-              expectedStatus: response.status,
-            });
-          },
-        },
-      );
-    },
-    [
-      canPresent,
-      downloadPackage,
-      onUpdateActionWithInfo,
-      openDetails,
-      showLatestVersion,
-    ],
-  );
+  }, [intl, showConfirmation]);
 
   const showCheckRetry = useCallback(() => {
-    dialog.current = Dialog.confirm({
+    showConfirmation({
       title: intl.formatMessage({ id: ETranslations.global_update_failed }),
       description: intl.formatMessage({
         id: ETranslations.global_network_error_help_text,
@@ -284,42 +167,17 @@ export function useDesktopUpdateMenu() {
         await close();
         await checkAgain.current();
       },
-      onClose: () => {
-        dialog.current = undefined;
-      },
     });
-  }, [intl]);
-
-  const handleCheckError = useCallback(async () => {
-    if ((await appIsLocked.get()) || !canPresent()) return;
-    const local = await backgroundApiProxy.serviceAppUpdate
-      .getUpdateInfo()
-      .catch(() => undefined);
-    if (!local) return showCheckRetry();
-    return Machine.flow(
-      'MenuError',
-      {
-        offered: local.status === EAppUpdateStatus.notify,
-        done: local.status === EAppUpdateStatus.done,
-        details: canShowPackageDetails(local),
-      },
-      {
-        false: showCheckRetry,
-        true: async () => {
-          if ((await appIsLocked.get()) || !canPresent()) return;
-          openDetails(local);
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.global_network_error,
-            }),
-          });
-        },
-      },
-    );
-  }, [canPresent, intl, openDetails, showCheckRetry]);
+  }, [intl, showConfirmation]);
 
   const onCheckUpdate = useCallback(async () => {
-    if (checking.current || dialog.current || !canPresent()) return;
+    if (
+      checking.current ||
+      dialog.current ||
+      isDesktopUpdateDetailsOpen() ||
+      !canPresent()
+    )
+      return;
     checking.current = true;
     const loading = Toast.loading({
       title: intl.formatMessage({
@@ -328,19 +186,161 @@ export function useDesktopUpdateMenu() {
       duration: Infinity,
     });
     defaultLogger.update.app.log('checkForUpdates');
+    // The durable command may finish after a cache reset or a lock event.
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+    };
+    appEventBus.on(EAppEventBusNames.CancelAppUpdateTransfer, cancel);
+    let checkedForce: string | undefined;
+    const current = async (target?: IAppUpdateInfo) => {
+      const allowed = await canShowResult(target);
+      if (
+        !allowed &&
+        checkedForce &&
+        mounted.current &&
+        !cancelled &&
+        (lockedRef.current || (await appIsLocked.get()))
+      ) {
+        void onForceUpdate(checkedForce, true);
+      }
+      return allowed && !cancelled;
+    };
+    const preview = async (target: IAppUpdateInfo) => {
+      // Only a preview may follow progress. Downloads still require the exact checked intent.
+      const canOpen = async (live: IAppUpdateInfo) => {
+        return Machine.flow(
+          'CapsuleConfirm',
+          {
+            same:
+              live.status === target.status &&
+              updateIntent(live) === updateIntent(target),
+            locked: !(await current()),
+            notified: target.status === EAppUpdateStatus.notify,
+            sameRelease:
+              presentationIntent(live) === presentationIntent(target),
+            details: canShowDesktopPackageDetails(live, true),
+            started: isAppUpdateStarted(live.status),
+          },
+          { Confirm: () => true, Details: () => true, Discard: () => false },
+        );
+      };
+      const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+      if (await canOpen(live)) await onUpdateActionWithInfo(target, canOpen);
+    };
+    const retry = async () => {
+      const allowed = await current().catch((error: unknown) => {
+        defaultLogger.update.app.log(
+          `app-update Retry guard failed: ${getUpdateError(error, 'download').code}`,
+        );
+        return false;
+      });
+      if (allowed) showCheckRetry();
+    };
     try {
-      const { isNeedUpdate, response } = await checkForUpdates();
-      if ((await appIsLocked.get()) || !canPresent()) return;
-      if (!response)
-        throw new OneKeyLocalError('Update check returned no result');
-      await handleCheckResult(isNeedUpdate, response);
-    } catch {
-      await handleCheckError();
+      await runReleaseAssessment({
+        manual: true,
+        readRelease: async () => {
+          const { isNeedUpdate, response } = await checkForUpdates();
+          checkedForce =
+            isNeedUpdate && response ? getForceVersion(response) : undefined;
+          return {
+            current: await current(),
+            release: response
+              ? {
+                  response,
+                  isNeedUpdate: !!isNeedUpdate,
+                  isRollback: !!response.isRollbackTarget,
+                  shell:
+                    getUpdateFileType(response) === EUpdateFileType.appShell,
+                  strategy:
+                    response.status === EAppUpdateStatus.manualInstall
+                      ? EUpdateStrategy.manual
+                      : (response.updateStrategy ?? EUpdateStrategy.manual),
+                }
+              : undefined,
+          };
+        },
+        canShowMenuDetails: (target) =>
+          canShowDesktopPackageDetails(target, true),
+        readLocalInfo: () =>
+          backgroundApiProxy.serviceAppUpdate.getUpdateInfo(),
+        readAutoPreference: async (release) => {
+          const enabled =
+            !release.shell ||
+            (await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate());
+          if (!(await current())) return 'Rejected';
+          return enabled;
+        },
+        onShowUpToDate: async (target) => {
+          if (await current(target)) showLatestVersion();
+        },
+        onShowOffer: preview,
+        onShowStore: preview,
+        onShowForced: preview,
+        onShowForcedStore: preview,
+        onShowOptIn: preview,
+        onShowUpdateDetails: async (target, source) => {
+          const live =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          if (!(await current())) return;
+          await Machine.flow(
+            'GuardRevision',
+            {
+              same:
+                live.status !== EAppUpdateStatus.done &&
+                presentationIntent(live) === presentationIntent(target) &&
+                canShowDesktopPackageDetails(live, true),
+            },
+            {
+              Discard: async () => undefined,
+              Commit: async () => {
+                await openDetails(live);
+                if (source === 'offline') {
+                  Toast.error({
+                    title: intl.formatMessage({
+                      id: ETranslations.global_network_error,
+                    }),
+                  });
+                }
+              },
+            },
+          );
+        },
+        onShowCheckRetry: retry,
+        onRequestTransfer: async (target) => {
+          if (!(await current(target))) return;
+          void downloadPackage?.({
+            onForceUpdate,
+            intent: updateIntent(target),
+            expectedStatus: target.status,
+          });
+        },
+      });
+    } catch (error) {
+      if (!cancelled && !dialog.current) {
+        defaultLogger.update.app.log(
+          `app-update Check failed: ${getUpdateError(error, 'download').code}`,
+        );
+        await retry();
+      }
     } finally {
+      appEventBus.off(EAppEventBusNames.CancelAppUpdateTransfer, cancel);
       loading?.close();
       checking.current = false;
     }
-  }, [canPresent, checkForUpdates, handleCheckError, handleCheckResult, intl]);
+  }, [
+    canPresent,
+    canShowResult,
+    checkForUpdates,
+    downloadPackage,
+    onForceUpdate,
+    intl,
+    onUpdateActionWithInfo,
+    openDetails,
+    showCheckRetry,
+    showLatestVersion,
+  ]);
   checkAgain.current = onCheckUpdate;
   return onCheckUpdate;
 }

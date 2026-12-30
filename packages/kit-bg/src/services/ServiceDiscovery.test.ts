@@ -21,7 +21,7 @@ jest.mock('react-native-webview-cleaner', () => ({
 
 jest.mock('@onekeyhq/shared/src/utils/imageUtils', () => ({
   __esModule: true,
-  default: {},
+  default: { getBase64ImageFromUrl: jest.fn() },
 }));
 
 jest.mock('@onekeyhq/shared/src/utils/swrCacheUtils', () => ({
@@ -35,10 +35,12 @@ jest.mock('@onekeyhq/shared/src/utils/swrCacheUtils', () => ({
   },
 }));
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import imageUtils from '@onekeyhq/shared/src/utils/imageUtils';
 import { swrCacheUtils } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 
 import ServiceDiscovery from './ServiceDiscovery';
@@ -342,6 +344,132 @@ describe('ServiceDiscovery', () => {
         '/utility/v1/discover/check-host',
         expect.objectContaining({ params: { url, from: 'app' } }),
       );
+    });
+
+    describe('logos in the answer for a page', () => {
+      const url = 'https://example.com';
+      const dappLogo = 'https://logos.example.com/dapp.png';
+      const originLogo = 'https://logos.example.com/origin.png';
+      const inline = (logo: string) => `data:image/png;base64,${btoa(logo)}`;
+      const loadLogo = jest.mocked(imageUtils.getBase64ImageFromUrl);
+
+      // Loads the logo of the dApp at once and the one of its origin as given.
+      function createServiceWithLogos(loadOriginLogo: () => Promise<string>) {
+        const { service, get } = createService();
+        get.mockImplementation(async () => ({
+          data: {
+            data: {
+              level: 'security',
+              dapp: { logo: dappLogo, origins: [{ logo: originLogo }] },
+            },
+          },
+        }));
+        loadLogo.mockImplementation(async (logo) =>
+          logo === originLogo ? loadOriginLogo() : inline(logo),
+        );
+        const check = async () => {
+          const { level, dapp } = await service.checkUrlSecurity({
+            url,
+            from: 'script',
+          });
+          return [level, dapp?.logo, dapp?.origins?.[0].logo];
+        };
+        return { check, get };
+      }
+
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+        loadLogo.mockReset();
+      });
+
+      it('answers as soon as all logos are loaded', async () => {
+        const { check } = createServiceWithLogos(async () =>
+          inline(originLogo),
+        );
+
+        await expect(check()).resolves.toEqual([
+          'security',
+          inline(dappLogo),
+          inline(originLogo),
+        ]);
+      });
+
+      it('answers at once with the URL of a logo that fails', async () => {
+        const { check } = createServiceWithLogos(async () => {
+          throw new OneKeyLocalError('no logo');
+        });
+
+        await expect(check()).resolves.toEqual([
+          'security',
+          inline(dappLogo),
+          originLogo,
+        ]);
+      });
+
+      it('answers after 2 seconds with the URL of a logo that does not load', async () => {
+        const { check } = createServiceWithLogos(() => new Promise(() => {}));
+        const onAnswer = jest.fn();
+        void check().then(onAnswer);
+
+        await jest.advanceTimersByTimeAsync(1999);
+        expect(onAnswer).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(onAnswer).toHaveBeenCalledWith([
+          'security',
+          inline(dappLogo),
+          originLogo,
+        ]);
+      });
+
+      it('has a logo that arrives after the answer for the next page', async () => {
+        const { check, get } = createServiceWithLogos(
+          () =>
+            new Promise((resolve) => {
+              setTimeout(() => resolve(inline(originLogo)), 3000);
+            }),
+        );
+        const onAnswer = jest.fn();
+        void check().then(onAnswer);
+        await jest.advanceTimersByTimeAsync(2000);
+        expect(onAnswer).toHaveBeenCalledWith([
+          'security',
+          inline(dappLogo),
+          originLogo,
+        ]);
+
+        await jest.advanceTimersByTimeAsync(1000);
+
+        await expect(check()).resolves.toEqual([
+          'security',
+          inline(dappLogo),
+          inline(originLogo),
+        ]);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(loadLogo).toHaveBeenCalledTimes(2);
+      });
+
+      it('asks again for a logo that did not load after 5 minutes, as for one that failed', async () => {
+        const load = jest
+          .fn<Promise<string>, []>()
+          .mockReturnValueOnce(new Promise(() => {}))
+          .mockResolvedValue(inline(originLogo));
+        const { check, get } = createServiceWithLogos(load);
+        void check();
+        await jest.advanceTimersByTimeAsync(2000);
+
+        await jest.advanceTimersByTimeAsync(5 * 60 * 1000);
+
+        await expect(check()).resolves.toEqual([
+          'security',
+          inline(dappLogo),
+          inline(originLogo),
+        ]);
+        expect(get).toHaveBeenCalledTimes(2);
+      });
     });
   });
 });

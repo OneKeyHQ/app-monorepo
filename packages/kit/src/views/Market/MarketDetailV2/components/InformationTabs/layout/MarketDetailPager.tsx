@@ -4,6 +4,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
 import type {
   IAppPagerChange,
+  IAppPagerProps,
   IAppPagerTabBarProps,
 } from '@onekeyhq/kit/src/components/AppPager/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -18,6 +19,7 @@ export type IMarketDetailPagerProps = {
   initialHeaderHeight?: number;
   initialStickyHeaderHeight?: number;
   getStickyHeaderHeight?: (tabKey: string) => number;
+  nativeTabBar?: IAppPagerProps['nativeTabBar'];
 };
 
 export function MarketDetailPager({
@@ -30,6 +32,7 @@ export function MarketDetailPager({
   initialHeaderHeight,
   initialStickyHeaderHeight,
   getStickyHeaderHeight,
+  nativeTabBar,
 }: IMarketDetailPagerProps) {
   const pages = useMemo(
     () =>
@@ -52,6 +55,7 @@ export function MarketDetailPager({
       initialTabName={initialTabName}
       renderHeader={renderHeader}
       renderTabBar={renderTabBar}
+      nativeTabBar={nativeTabBar}
       onTabChange={onTabChange}
       initialHeaderHeight={initialHeaderHeight}
       initialStickyHeaderHeight={initialStickyHeaderHeight}

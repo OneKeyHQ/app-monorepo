@@ -6,6 +6,7 @@ import { NavigationContext } from '@react-navigation/core';
 import { act, cleanup, render } from '@testing-library/react';
 
 import { Toast } from '@onekeyhq/components';
+import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { createDepositTaskController } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/controller';
 import { runDirectDepositTask } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/directDepositTask';
@@ -30,6 +31,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes/scanQrCode';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
@@ -87,6 +89,7 @@ let mockDevSettings: { enabled: boolean; settings: Record<string, boolean> } = {
 };
 let mockPayer = 'gasAccount';
 let mockFeeOverflow = false;
+let mockTxFeeInfoInit = true;
 let mockTxStatus: {
   isSubmitting: boolean;
   isInsufficientNativeBalance?: boolean;
@@ -277,7 +280,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useDecodedTxsAtom: () => [{ isBuildingDecodedTxs: false, decodedTxs: [] }],
   useSignatureConfirmActions: () => ({ current: mockActions }),
   useTronResourceRentalInfoAtom: () => [mockTronRentalInfo],
-  useTxFeeInfoInitAtom: () => [true],
+  useTxFeeInfoInitAtom: () => [mockTxFeeInfoInit],
   useDecodedTxsInitAtom: () => [true],
   useCustomRpcStatusAtom: () => [undefined],
 }));
@@ -374,6 +377,37 @@ function getFooterActions() {
     mockFooterActions.mock.calls.length - 1
   ][0];
 }
+
+describe('TxConfirmActions legacy footer', () => {
+  afterEach(() => {
+    cleanup();
+    mockTxFeeInfoInit = true;
+    mockTxStatus = { isSubmitting: false };
+    jest.restoreAllMocks();
+  });
+
+  it.each([false, true])(
+    'keeps the disabled Android button mounted with fees initialized: %s',
+    (feesReady) => {
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+      mockTxFeeInfoInit = feesReady;
+      mockTxStatus = { isSubmitting: false, isInsufficientNativeBalance: true };
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+        />,
+      );
+      expect(getFooterActions().confirmButtonProps).toMatchObject({
+        loading: !feesReady,
+        disabled: true,
+        collapsable: false,
+      });
+    },
+  );
+});
 
 describe('TxConfirmActions Gas Account failure exit', () => {
   beforeEach(() => {
@@ -2726,6 +2760,35 @@ describe('TxConfirmActions late broadcast observer', () => {
     expect(onLateBroadcastAccepted).not.toHaveBeenCalled();
     expect(mockBroadcastFact).not.toHaveBeenCalled();
     expect(mockBroadcastFactByUuid).not.toHaveBeenCalled();
+  });
+
+  // The background can say that a Perps deposit was sent, under the same id.
+  it.each([
+    ['a Perps deposit', 'txid-1', { perpsDepositInfo: {} }],
+    ['any other transaction', undefined, {}],
+  ])('shows the message about %s with the id %p', async (_name, id, extra) => {
+    jest
+      .spyOn(backgroundApiProxy.serviceSend, 'updateUnSignedTxBeforeSending')
+      .mockResolvedValueOnce(
+        mockUnsignedTxs.map((tx) => ({ ...tx, ...extra })) as IUnsignedTxPro[],
+      );
+    mockBatchSend.mockResolvedValue([
+      { signedTx: { txid: 'txid-1' }, decodedTx: { actions: [] } },
+    ]);
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+      />,
+    );
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    expect(
+      jest.mocked(Toast.success).mock.calls.map(([toast]) => toast.toastId),
+    ).toEqual([id]);
   });
 
   it.each(['accepted', 'unknown', 'wrongAccount', 'wrongUuid'] as const)(

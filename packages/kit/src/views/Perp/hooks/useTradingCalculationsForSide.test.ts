@@ -4,6 +4,8 @@ import { act, renderHook } from '@testing-library/react-native';
 import { BigNumber } from 'bignumber.js';
 
 import {
+  perpsActiveAccountAtom,
+  perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
   perpsActiveAssetDataAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
@@ -14,10 +16,11 @@ import { useTradingCalculationsForSide } from './useTradingCalculationsForSide';
 import { useTwapReferencePrice } from './useTwapReferencePrice';
 
 const mockFormData = {
-  orderMode: 'twap' as 'twap' | 'standard',
+  orderMode: 'twap' as 'twap' | 'standard' | 'trigger',
   sizeInputMode: EPerpsSizeInputMode.MANUAL,
   size: '2',
   sizePercent: 0,
+  triggerReduceOnly: false,
   scaleReduceOnly: false,
   twapReduceOnly: false,
 };
@@ -80,9 +83,11 @@ function setMarketContext(markPrice: string | undefined, fundingRate = '0') {
   );
 }
 
+const accountAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
 function setAccountMarkPrice() {
   jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
-    accountAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    accountAddress,
     coin: 'ETH',
     assetId: 1,
     leverage: { type: 'cross', value: 2 },
@@ -95,7 +100,19 @@ function setAccountMarkPrice() {
 describe('useTradingCalculationsForSide', () => {
   beforeEach(() => {
     mockFormData.orderMode = 'twap';
+    mockFormData.sizeInputMode = EPerpsSizeInputMode.MANUAL;
+    mockFormData.sizePercent = 0;
+    mockFormData.triggerReduceOnly = false;
     mockInstrumentMode = 'perp';
+    jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), (prev) => ({
+      ...prev,
+      accountAddress,
+    }));
+    jotaiDefaultStore.set(perpsActiveAssetAtom.atom(), (prev) => ({
+      ...prev,
+      coin: 'ETH',
+      assetId: 1,
+    }));
     setMarketContext('100');
     jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), undefined);
   });
@@ -118,6 +135,50 @@ describe('useTradingCalculationsForSide', () => {
     expect(result.current.orderValue.toFixed()).toBe('200');
     expect(result.current.marginRequired.toFixed()).toBe('100');
   });
+
+  it('does not lose the last lot of a full trigger when the mark differs from the order price', () => {
+    mockFormData.orderMode = 'trigger';
+    mockFormData.sizeInputMode = EPerpsSizeInputMode.SLIDER;
+    mockFormData.sizePercent = 100;
+    setMarketContext(undefined);
+    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
+      accountAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      coin: 'ETH',
+      assetId: 1,
+      leverage: { type: 'cross', value: 2 },
+      maxTradeSzs: ['1', '1'],
+      availableToTrade: ['450', '90'],
+      markPx: '103.3',
+    });
+    const { result } = renderHook(() => useTradingCalculationsForSide('long'));
+    expect(result.current.maxPositionSize).toBe(10);
+    expect(result.current.computedSizeForSide.toFixed()).toBe('10');
+  });
+
+  it.each([false, true])(
+    'distinguishes zero margin from position capacity for trigger reductions (%s)',
+    (reduceOnly) => {
+      mockFormData.orderMode = 'trigger';
+      mockFormData.triggerReduceOnly = reduceOnly;
+      mockFormData.sizeInputMode = EPerpsSizeInputMode.SLIDER;
+      mockFormData.sizePercent = 50;
+      jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
+        accountAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        coin: 'ETH',
+        assetId: 1,
+        leverage: { type: 'cross', value: 2 },
+        maxTradeSzs: ['2', '2'],
+        availableToTrade: ['0', '0'],
+        markPx: '90',
+      });
+      const { result } = renderHook(() =>
+        useTradingCalculationsForSide('long'),
+      );
+      expect(result.current.computedSizeForSide.toFixed()).toBe(
+        reduceOnly ? '1' : '0',
+      );
+    },
+  );
 
   it('preserves the order price for standard orders', () => {
     mockFormData.orderMode = 'standard';

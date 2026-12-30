@@ -68,6 +68,18 @@ const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
 const DAI = '0x6b175474e89094c44da98b954eedeac495271d0f';
 
+function quoteEvents(...quotes: Record<string, unknown>[]) {
+  const frames = [
+    { totalQuoteCount: quotes.length, eventId: 'twap-event' },
+    ...quotes.map((quote) => ({ data: [quote] })),
+  ];
+  return {
+    data: frames
+      .map((frame) => `data: ${JSON.stringify(frame)}\n\n\n`)
+      .join(''),
+  };
+}
+
 const uint256 = (value: number) => `0x${value.toString(16).padStart(64, '0')}`;
 
 function buildOrder(
@@ -2502,6 +2514,266 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).rejects.toThrow(/hash|remove/i);
   });
 
+  function buildQuoteEventItem() {
+    const { quote } = buildRegistrationParams();
+    return {
+      info: { provider: quote.provider },
+      fromTokenInfo: quote.fromTokenInfo,
+      toTokenInfo: quote.toTokenInfo,
+      fromAmount: quote.fromAmount,
+      toAmount: quote.toAmount,
+      fee: { percentageFee: 0, costSavings: '0.05' },
+      quoteResultCtx: quote.quoteResultCtx,
+    };
+  }
+
+  it('requests TWAP through quote/events and keeps the quoted fees and schedule', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const order = buildOrder();
+    const item = buildQuoteEventItem();
+    const get = jest.spyOn(client, 'get').mockResolvedValueOnce(
+      quoteEvents(
+        { ...item, info: { provider: 'Other' }, toAmount: '123' },
+        {
+          ...item,
+          errorMessage: 'Provider unavailable',
+          toAmount: undefined,
+        },
+        item,
+      ),
+    );
+    const quote = await service.fetchTwapQuote({
+      ...order,
+      priceProtectionPercent: 5,
+    });
+    expect(get).toHaveBeenCalledWith(
+      '/swap/v1/quote/events',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          protocol: 'Twap',
+          kind: 'sell',
+          fromTokenAmount: '3',
+          fromTokenAddress: USDC,
+          toTokenAddress: WETH,
+          userAddress: USER_ADDRESS,
+          receivingAddress: USER_ADDRESS,
+          numberOfParts: 2,
+          timeBetweenParts: 3600,
+          slippagePercentage: 5,
+        }),
+      }),
+    );
+    expect(quote?.quoteResultCtx?.cowTwap).toEqual(item.quoteResultCtx.cowTwap);
+    expect(quote?.raw.fee).toEqual(item.fee);
+    expect(quote?.raw).toEqual(item);
+  });
+
+  it.each([
+    { toAmount: '0' },
+    { toAmount: 'NaN' },
+    { toAmount: 'Infinity' },
+    {
+      quoteResultCtx: { cowTwap: { numberOfParts: 2, timeBetweenParts: 3600 } },
+    },
+  ])(
+    'ignores unusable TWAP frames before a reviewable quote (%j)',
+    async (invalid) => {
+      const { service } = createService();
+      const client = await service.getClient(EServiceEndpointEnum.Swap);
+      const params = buildRegistrationParams();
+      const item = buildQuoteEventItem();
+      const bad = { ...item, ...invalid };
+      jest
+        .spyOn(client, 'get')
+        .mockResolvedValueOnce(quoteEvents(bad, item))
+        .mockResolvedValueOnce(quoteEvents(bad));
+      const quote = await service.fetchTwapQuote(params);
+      expect(quote?.toAmount).toBe(item.toAmount);
+      expect(quote?.quoteResultCtx?.cowTwap).toEqual(
+        item.quoteResultCtx.cowTwap,
+      );
+      expect(quote?.raw.fee).toEqual(item.fee);
+      await expect(service.fetchTwapQuote(params)).rejects.toThrow(
+        /^twap_quote_unavailable$/,
+      );
+    },
+  );
+
+  it.each([
+    { scenario: 'standalone' },
+    {
+      scenario: 'followed by no routes',
+      trailer: 'data: {"totalQuoteCount":0,"eventId":"twap-event"}\n\n',
+    },
+    { scenario: 'with stray quote fields', extra: buildQuoteEventItem() },
+  ])(
+    'preserves a TWAP stream rejection without making it reviewable ($scenario)',
+    async ({ trailer = '', extra }) => {
+      const { service } = createService();
+      const client = await service.getClient(EServiceEndpointEnum.Swap);
+      const params = buildRegistrationParams();
+      const rejection = {
+        ...extra,
+        eventId: 'twap-event',
+        errorMessage: 'Pair not supported',
+      };
+      jest.spyOn(client, 'get').mockResolvedValueOnce({
+        data: `data: ${JSON.stringify(rejection)}\n\n${trailer}`,
+      });
+
+      const quote = await service.fetchTwapQuote(params);
+
+      expect(quote?.errorMessage).toBe('Pair not supported');
+      expect(quote?.fromTokenInfo).toEqual(params.fromToken);
+      expect(quote?.toTokenInfo).toEqual(params.toToken);
+      expect(quote?.toAmount).toBeUndefined();
+      expect(quote?.quoteResultCtx).toBeUndefined();
+      expect(quote?.raw).toEqual({});
+    },
+  );
+
+  it('prioritizes a TWAP provider answer over a stream error', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const params = buildRegistrationParams();
+    const item = buildQuoteEventItem();
+    const error = 'data: {"errorMessage":"Request rejected"}\n\n';
+    jest
+      .spyOn(client, 'get')
+      .mockResolvedValueOnce({ data: error + quoteEvents(item).data })
+      .mockResolvedValueOnce({
+        data:
+          error +
+          quoteEvents({
+            ...item,
+            toAmount: undefined,
+            errorMessage: 'Minimum amount not reached',
+          }).data,
+      });
+    expect((await service.fetchTwapQuote(params))?.raw).toEqual(item);
+    expect((await service.fetchTwapQuote(params))?.errorMessage).toBe(
+      'Minimum amount not reached',
+    );
+  });
+
+  it('distinguishes no TWAP routes from an interrupted or malformed quote stream', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const params = { ...buildOrder(), priceProtectionPercent: 5 };
+    const get = jest
+      .spyOn(client, 'get')
+      .mockResolvedValueOnce({ data: 'data: {"totalQuoteCount":0}\r\n\r\n' })
+      .mockResolvedValueOnce({ data: 'data: {"errorMessage":"  "}\n\n' })
+      .mockResolvedValueOnce({ data: 'data: {"errorMessage":123}\n\n' })
+      .mockResolvedValueOnce({ data: 'data: {"totalQuoteCount":1}\n\n' })
+      .mockResolvedValueOnce({ data: 'data: {"data":[]}\n' })
+      .mockResolvedValueOnce({ data: 'data: {bad json}\n\n' })
+      .mockResolvedValueOnce({ data: '{"code":500}' });
+    await expect(service.fetchTwapQuote(params)).resolves.toBeUndefined();
+    for (let i = 0; i < 6; i += 1) {
+      await expect(service.fetchTwapQuote(params)).rejects.toThrow(
+        /^twap_quote_unavailable$/,
+      );
+    }
+    expect(get).toHaveBeenCalledTimes(7);
+  });
+
+  it('cancels only the superseded TWAP stream and ignores a late result', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const params = { ...buildOrder(), priceProtectionPercent: 5 };
+    const answer = quoteEvents({
+      info: { provider: SWAP_TWAP_PROVIDER },
+      fromTokenInfo: params.fromToken,
+      toTokenInfo: params.toToken,
+      errorMessage: 'Pair not supported',
+    });
+    const pending = Promise.withResolvers<typeof answer>();
+    const started = Promise.withResolvers<void>();
+    const get = jest
+      .spyOn(client, 'get')
+      .mockImplementationOnce(async () => {
+        started.resolve();
+        return pending.promise;
+      })
+      .mockResolvedValueOnce(answer);
+    const old = service.fetchTwapQuote(params, 'old');
+    await started.promise;
+    const current = service.fetchTwapQuote(params, 'current');
+    await service.cancelFetchTwapQuote('old');
+    pending.resolve(answer);
+    await expect(old).resolves.toBeUndefined();
+    await expect(current).resolves.toMatchObject({
+      errorMessage: 'Pair not supported',
+    });
+    expect(get.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(get.mock.calls[1][1]?.signal?.aborted).toBe(false);
+  });
+
+  function wethToUsdcSchedule() {
+    return {
+      cowTwap: {
+        ...buildRegistrationParams().quote.quoteResultCtx.cowTwap,
+        partSellAmount: '500000000000000000',
+        totalSellAmount: '1000000000000000000',
+        minPartLimit: '1425000000',
+      },
+    };
+  }
+
+  it('re-quotes the verified native wrapper over a separate event stream', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const { fromToken: usdc, toToken: weth } = buildOrder();
+    const eth = { ...weth, contractAddress: '', isNative: true, symbol: 'ETH' };
+    const info = { provider: SWAP_TWAP_PROVIDER };
+    const wrap = quoteEvents({
+      info,
+      fromTokenInfo: eth,
+      toTokenInfo: usdc,
+      shouldWrappedToken: weth,
+    });
+    const get = jest
+      .spyOn(client, 'get')
+      .mockResolvedValueOnce(wrap)
+      .mockResolvedValueOnce(
+        quoteEvents({
+          info,
+          fromTokenInfo: weth,
+          toTokenInfo: usdc,
+          fromAmount: '1',
+          toAmount: '3000',
+          quoteResultCtx: wethToUsdcSchedule(),
+        }),
+      );
+    const params = {
+      ...buildOrder(),
+      fromToken: eth,
+      toToken: usdc,
+      fromTokenAmount: '1',
+      priceProtectionPercent: 5,
+    };
+    const quote = await service.fetchTwapQuote(params);
+    expect(quote?.shouldWrappedToken?.contractAddress).toBe(WETH);
+    expect(quote?.toAmount).toBe('3000');
+    expect(get).toHaveBeenNthCalledWith(
+      2,
+      '/swap/v1/quote/events',
+      expect.objectContaining({
+        params: expect.objectContaining({ fromTokenAddress: WETH }),
+      }),
+    );
+
+    get.mockResolvedValueOnce(wrap).mockResolvedValueOnce({
+      data: 'data: {"errorMessage":"Pair not supported"}\n\n',
+    });
+    const rejected = await service.fetchTwapQuote(params);
+    expect(rejected?.fromTokenInfo.contractAddress).toBe(WETH);
+    expect(rejected?.errorMessage).toBe('Pair not supported');
+    expect(rejected?.toAmount).toBeUndefined();
+  });
+
   it('rejects quotes with untrusted allowanceTarget, mismatched buy token, or spoofed native wrapper', async () => {
     const { service } = createService();
     const client = await service.getClient(EServiceEndpointEnum.Swap);
@@ -2518,24 +2790,20 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     };
 
     // 1. Spoofed spender
-    getSpy.mockResolvedValueOnce({
-      data: {
-        code: 0,
-        data: [
-          {
-            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
-            fromTokenInfo: usdc,
-            toTokenInfo: weth,
-            fromAmount: '3',
-            toAmount: '0.002',
-            allowanceResult: {
-              allowanceTarget: '0x2222222222222222222222222222222222222222',
-              amount: '3',
-            },
-          },
-        ],
-      },
-    });
+    getSpy.mockResolvedValueOnce(
+      quoteEvents({
+        info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+        fromTokenInfo: usdc,
+        toTokenInfo: weth,
+        fromAmount: '3',
+        toAmount: '0.002',
+        quoteResultCtx: buildRegistrationParams().quote.quoteResultCtx,
+        allowanceResult: {
+          allowanceTarget: '0x2222222222222222222222222222222222222222',
+          amount: '3',
+        },
+      }),
+    );
     await expect(
       service.fetchTwapQuote({
         fromToken: usdc,
@@ -2549,24 +2817,19 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).rejects.toThrow();
 
     // 2. Spoofed native wrap contract
-    getSpy.mockResolvedValueOnce({
-      data: {
-        code: 0,
-        data: [
-          {
-            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
-            fromTokenInfo: nativeEth,
-            toTokenInfo: usdc,
-            shouldWrappedToken: {
-              networkId: 'evm--1',
-              contractAddress: '0x3333333333333333333333333333333333333333',
-              symbol: 'WETH',
-              decimals: 18,
-            },
-          },
-        ],
-      },
-    });
+    getSpy.mockResolvedValueOnce(
+      quoteEvents({
+        info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+        fromTokenInfo: nativeEth,
+        toTokenInfo: usdc,
+        shouldWrappedToken: {
+          networkId: 'evm--1',
+          contractAddress: '0x3333333333333333333333333333333333333333',
+          symbol: 'WETH',
+          decimals: 18,
+        },
+      }),
+    );
     await expect(
       service.fetchTwapQuote({
         fromToken: nativeEth,
@@ -2584,20 +2847,16 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     const { service } = createService();
     const client = await service.getClient(EServiceEndpointEnum.Swap);
     const { fromToken: usdc, toToken: weth } = buildOrder();
-    jest.spyOn(client, 'get').mockResolvedValueOnce({
-      data: {
-        code: 0,
-        data: [
-          {
-            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
-            fromTokenInfo: usdc,
-            toTokenInfo: { ...weth, decimals: 16 },
-            fromAmount: '3',
-            toAmount: '0.002',
-          },
-        ],
-      },
-    });
+    jest.spyOn(client, 'get').mockResolvedValueOnce(
+      quoteEvents({
+        info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+        fromTokenInfo: usdc,
+        toTokenInfo: { ...weth, decimals: 16 },
+        fromAmount: '3',
+        toAmount: '0.002',
+        quoteResultCtx: buildRegistrationParams().quote.quoteResultCtx,
+      }),
+    );
     const quote = await service.fetchTwapQuote({
       fromToken: usdc,
       toToken: weth,
@@ -2615,21 +2874,17 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     const { service } = createService();
     const client = await service.getClient(EServiceEndpointEnum.Swap);
     const { fromToken: usdc, toToken: weth } = buildOrder();
-    jest.spyOn(client, 'get').mockResolvedValueOnce({
-      data: {
-        code: 0,
-        data: [
-          {
-            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
-            fromTokenInfo: weth,
-            toTokenInfo: usdc,
-            shouldWrappedToken: { ...weth, decimals: 20 },
-            fromAmount: '1',
-            toAmount: '3000',
-          },
-        ],
-      },
-    });
+    jest.spyOn(client, 'get').mockResolvedValueOnce(
+      quoteEvents({
+        info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+        fromTokenInfo: weth,
+        toTokenInfo: usdc,
+        shouldWrappedToken: { ...weth, decimals: 20 },
+        fromAmount: '1',
+        toAmount: '3000',
+        quoteResultCtx: wethToUsdcSchedule(),
+      }),
+    );
     const quote = await service.fetchTwapQuote({
       fromToken: weth,
       toToken: usdc,
@@ -3438,19 +3693,14 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     };
     const { service, post } = createService();
     const client = await service.getClient(EServiceEndpointEnum.Swap);
-    const get = jest.spyOn(client, 'get').mockResolvedValue({
-      data: {
-        code: 0,
-        data: [
-          {
-            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
-            fromTokenInfo: flagged,
-            toTokenInfo: dai,
-            shouldWrappedToken: weth,
-          },
-        ],
-      },
-    });
+    const get = jest.spyOn(client, 'get').mockResolvedValue(
+      quoteEvents({
+        info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+        fromTokenInfo: flagged,
+        toTokenInfo: dai,
+        shouldWrappedToken: weth,
+      }),
+    );
     const quote = await service.fetchTwapQuote({
       fromToken: flagged,
       toToken: dai,
