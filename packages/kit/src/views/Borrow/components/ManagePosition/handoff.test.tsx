@@ -36,6 +36,7 @@ const mockResult = {
     | { apyDetail?: { apy?: string } }
     | undefined,
   transactionConfirmationLoading: false,
+  isAuthorizationNeeded: false,
 };
 
 jest.mock('react-intl', () => ({
@@ -351,6 +352,43 @@ it('binds approval to the account address supplied by the funding form', () => {
   expect(mockApprovalParams).toHaveBeenLastCalledWith(
     expect.objectContaining({ accountAddress: '0xowner', ownerCapability }),
   );
+});
+
+it("hands the approval the authorization Morpho's amount check names", () => {
+  const renderForm = (
+    providerName: string,
+    action: 'borrow' | 'withdraw' | 'repay',
+  ) => {
+    render(
+      <ManagePosition
+        {...props}
+        providerName={providerName}
+        action={action}
+        decimals={6}
+      />,
+    );
+    return (
+      mockApprovalParams.mock.lastCall?.[0] as {
+        borrowDelegationApproveTarget?: { allowance: string };
+      }
+    ).borrowDelegationApproveTarget;
+  };
+  mockResult.isAuthorizationNeeded = true;
+  const needed = {
+    accountId: 'account-a',
+    networkId: 'evm--1',
+    provider: 'morpho-market',
+    marketAddress: 'market',
+    reserveAddress: 'reserve',
+    allowance: '0',
+  };
+  expect(renderForm('morpho-market', 'withdraw')).toEqual(needed);
+  expect(renderForm('morpho-market', 'borrow')).toEqual(needed);
+  expect(renderForm('morpho-market', 'repay')).toBeUndefined();
+  expect(renderForm('aave', 'withdraw')).toBeUndefined();
+
+  mockResult.isAuthorizationNeeded = false;
+  expect(renderForm('morpho-market', 'withdraw')?.allowance).not.toBe('0');
 });
 
 it('does not start the direct supply if its owner changes while verification is pending', async () => {

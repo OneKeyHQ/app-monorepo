@@ -1,6 +1,7 @@
 import {
   getBorrowMarketLabel,
   getMarketOfferLabels,
+  getMarketProtocol,
 } from './borrowMarketDisplayName';
 
 describe('getBorrowMarketLabel', () => {
@@ -13,6 +14,8 @@ describe('getBorrowMarketLabel', () => {
     ['Kamino JLP Market Instance', 'Kamino JLP'],
     ['Market', 'Market'],
     ['  Aave  Core  Instance ', 'Aave Core'],
+    ['Morpho Market', 'Morpho'],
+    ['cbBTC / USDC · 86%', 'cbBTC / USDC 86%'],
     ['', ''],
   ])('formats "%s" as "%s"', (name, expected) => {
     expect(getBorrowMarketLabel({ name })).toBe(expected);
@@ -34,5 +37,15 @@ describe('getMarketOfferLabels', () => {
     expect(
       getMarketOfferLabels({ provider: 'aave', name: 'Aave Core Instance' }),
     ).toEqual({ marketLabel: 'Aave Core' });
+  });
+});
+
+describe('getMarketProtocol', () => {
+  it.each([
+    ['morpho-market', { code: 'morpho', name: 'Morpho' }],
+    ['aave', { code: 'aave', name: 'Aave' }],
+    ['Kamino', { code: 'kamino', name: 'Kamino' }],
+  ])('names the protocol of "%s"', (provider, expected) => {
+    expect(getMarketProtocol({ provider })).toEqual(expected);
   });
 });
