@@ -1134,6 +1134,16 @@ describe("a market's rows read from the market (demo 11-03)", () => {
       expect(supplyOf([otherProvider], CURRENT)).toEqual([undefined]);
     });
 
+    it("is left out for a row that isn't on its market's network", () => {
+      // Neither network's own coin has an address, so both sides look alike
+      const native = supplyEntry('evm--1', '');
+      expect(supplyOf([native], CURRENT)).toEqual([{ disabled: false }]);
+      const [row] = native.reserves.supplied.assets;
+      row.token = { ...row.token, networkId: 'evm--137' };
+      expect(native.listed.token.networkId).toBe('evm--1');
+      expect(supplyOf([native], CURRENT)).toEqual([undefined]);
+    });
+
     it("doesn't depend on another row of the market", () => {
       const read = supplyEntry();
       read.reserves.borrowed.hasDroppedAssets = true;

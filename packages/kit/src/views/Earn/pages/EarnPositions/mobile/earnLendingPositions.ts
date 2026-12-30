@@ -465,10 +465,14 @@ function supplyActionOf({
   isCurrent: boolean;
 }): { disabled: boolean } | undefined {
   const { networkId, provider } = entry.market;
-  if (!isAaveBorrowProvider({ providerName: provider })) {
+  const { reserveAddress, token } = reserve;
+  // A network's own coin has no address: the row's network tells it apart
+  if (
+    !isAaveBorrowProvider({ providerName: provider }) ||
+    token.networkId !== networkId
+  ) {
     return undefined;
   }
-  const { reserveAddress } = reserve;
   const keyOf = (address: string) =>
     earnUtils.normalizeBorrowAddress({ networkId, address });
   const listed = (entry.reserves?.supply?.assets ?? []).filter(
