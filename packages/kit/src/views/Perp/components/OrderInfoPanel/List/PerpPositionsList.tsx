@@ -29,6 +29,7 @@ import {
   usePerpsAccountScopedCacheAddress,
   usePerpsAccountSelectionState,
 } from '../../../hooks/usePerpsAccountScopedCacheAddress';
+import { usePerpsResumeSnapshot } from '../../../hooks/usePerpsResumeSnapshot';
 import {
   getPerpsAccountScopedListData,
   isPerpsAccountAddressMatched,
@@ -92,17 +93,22 @@ function PerpPositionsList({
   const { isAccountSelectionPending } = usePerpsAccountSelectionState();
   const [filterByCurrentToken] = usePositionFilterByCurrentTokenAtom();
   const [activeAsset] = usePerpsActiveAssetAtom();
-  const [positions] = usePerpsActivePositionAtom();
+  const [livePositions] = usePerpsActivePositionAtom();
+  const snapshot = usePerpsResumeSnapshot();
+  const resumeSnapshot = isMobile ? snapshot : undefined;
+  const positions = resumeSnapshot ?? livePositions;
   const {
     records: fundingHistory,
     isError: isFundingHistoryError,
     isLoading: isFundingHistoryLoading,
   } = usePerpUserFundingHistory({ isActive: !isMobile });
   const [currentListPage, setCurrentListPage] = useState(1);
-  const canMutateScopedPositions = isPerpsAccountAddressMatched({
-    activeAccountAddress: currentUser?.accountAddress,
-    dataAccountAddress: accountScopedAddress,
-  });
+  const canMutateScopedPositions =
+    !resumeSnapshot &&
+    isPerpsAccountAddressMatched({
+      activeAccountAddress: currentUser?.accountAddress,
+      dataAccountAddress: accountScopedAddress,
+    });
   const scopedActivePositions = useMemo(
     () =>
       getPerpsAccountScopedListData({
@@ -379,6 +385,7 @@ function PerpPositionsList({
   ) => (
     <PositionRow
       mockedPosition={item}
+      isResuming={!!resumeSnapshot}
       isMobile={isMobile}
       cellMinWidth={totalMinWidth}
       columnConfigs={columnsConfig}

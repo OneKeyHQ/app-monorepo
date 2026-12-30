@@ -14,6 +14,7 @@ import {
 } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { BESIDE_PANEL_STYLES } from '../../Intercom/components/supportPanelLayout';
+import { isForceUpdateUiActive } from '../hooks/forceUpdateSurfaces';
 import { markPendingContactSupportHandoff } from '../hooks/useForceUpdateContactSupport';
 
 import { showFeaturedChangelogDialog } from './showFeaturedChangelogDialog';
@@ -37,6 +38,7 @@ const mockUpdateInfo: {
   latestVersion: string;
   updateStrategy: number;
   storeUrl?: string;
+  downloadUrl?: string;
   featuredChangelog: { features: Array<{ title: string }> };
 } = {
   latestVersion: '99.0.0',
@@ -124,7 +126,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => {
   };
 });
 jest.mock('../../../components/AppUpdate/useDownloadPackage', () => ({
-  useDownloadPackage: () => ({ downloadPackage: jest.fn() }),
+  useDownloadPackage: () => ({ requestTransfer: jest.fn() }),
 }));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -269,6 +271,43 @@ describe('pre-install store CTA policy & HTTPS check', () => {
     mockUpdateInfo.updateStrategy = 1;
     mockUpdateInfo.storeUrl = undefined;
   });
+
+  it.each([true, false])(
+    'holds only a mandatory update during the download transition (forced=%s)',
+    async (forced) => {
+      jest.useFakeTimers();
+      mockForceUpdate = forced;
+      mockUpdateInfo.updateStrategy = forced ? 1 : 2;
+      mockUpdateInfo.downloadUrl = 'https://example.com/download';
+      try {
+        showFeaturedChangelogDialog({ isPreInstall: true });
+        const props = jest.mocked(Dialog.show).mock.calls[0][0];
+        render(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole('button', {
+              name: ETranslations.update_download_and_verify_text,
+            }),
+          );
+        });
+        expect(mockClose).toHaveBeenCalled();
+        expect(mockPushModal).not.toHaveBeenCalled();
+        expect(isForceUpdateUiActive()).toBe(forced);
+        await act(async () => jest.advanceTimersByTimeAsync(300));
+        expect(mockPushModal).toHaveBeenCalledWith(
+          EModalRoutes.AppUpdateModal,
+          {
+            screen: EAppUpdateRoutes.DownloadVerify,
+            params: { isForceUpdate: forced },
+          },
+        );
+        expect(isForceUpdateUiActive()).toBe(false);
+      } finally {
+        mockUpdateInfo.downloadUrl = undefined;
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('routes https:// storeUrl through openUpdateStore (openStoreUrl) and keeps dialog open on force update', async () => {
     mockUpdateInfo.storeUrl = 'https://apps.apple.com/app/onekey/id1609559473';

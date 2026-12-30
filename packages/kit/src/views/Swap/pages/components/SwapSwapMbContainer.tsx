@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { EPageType } from '@onekeyhq/components';
 import {
-  EPageType,
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
   XStack,
@@ -61,8 +61,7 @@ import type {
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
 interface ISwapSwapMbContainerProps {
-  pageType: EPageType;
-  swapTipsPageType?: EPageType;
+  pageType?: EPageType;
   onSelectToken: (type: ESwapDirectionType) => void;
   fetchLoading: boolean;
   onSelectPercentageStage: (stage: number) => void;
@@ -107,7 +106,6 @@ interface ISwapSwapMbContainerProps {
 
 const SwapSwapMbContainer = ({
   pageType,
-  swapTipsPageType,
   onSelectToken,
   fetchLoading,
   onSelectPercentageStage,
@@ -183,10 +181,7 @@ const SwapSwapMbContainer = ({
     [onTokenPress],
   );
   const tips = (
-    <SwapTipsContainer
-      pageType={swapTipsPageType}
-      maxWidth={pane?.maxPageWidth}
-    />
+    <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
   );
   // Keep the same parent across folds and tab switches so the focused
   // amount and recipient draft stay mounted. Tablet modals
@@ -324,7 +319,6 @@ const SwapSwapMbContainer = ({
         alignSelf="center"
         $gtMd={{
           flex: 'unset',
-          pt: pageType === EPageType.modal ? '$2.5' : '$5',
         }}
         pb="$5"
       >
