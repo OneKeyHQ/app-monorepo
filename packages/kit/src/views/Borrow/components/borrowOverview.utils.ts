@@ -14,10 +14,11 @@ export function withNetApySignColor(netApy?: IEarnText): IEarnText | undefined {
   };
 }
 
-// The figure among an account's own loans (My portfolio's loan card): only a
-// loss is colored. Green there read as borrowing to earn more, so a gain
-// stays in the text's color, as on the DeFi home's Loans list
-export function withNetApyLossColor(netApy?: IEarnText): IEarnText | undefined {
+// The figure among an account's own loans (My portfolio's loan card, Your
+// loans on the home): green where the position earns more than its loans
+// cost. A loss stays in the text's color, the normal cost of a loan, as the
+// home's Loans list writes it: red is left for what is at risk (12-08)
+export function withNetApyGainColor(netApy?: IEarnText): IEarnText | undefined {
   const colored = withNetApySignColor(netApy);
-  return colored?.color === '$textSuccess' ? netApy : colored;
+  return colored?.color === '$textCritical' ? netApy : colored;
 }

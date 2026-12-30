@@ -1,11 +1,7 @@
-import { useState } from 'react';
-
-import { useIntl } from 'react-intl';
-
-import { Button, SizableText, XStack } from '@onekeyhq/components';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { SizableText, XStack } from '@onekeyhq/components';
 
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
+import { EarnRetryButton } from './EarnRetryButton';
 
 /**
  * A read that failed, with Retry: one line where what it would have filled
@@ -26,32 +22,18 @@ export function EarnAccountMarketsError({
   title?: string;
   testID?: string;
 }) {
-  const intl = useIntl();
   const earnCopy = useEarnDesktopHomeCopy();
-  const [pending, setPending] = useState(false);
-  const retry = async () => {
-    setPending(true);
-    try {
-      await onRetry();
-    } finally {
-      setPending(false);
-    }
-  };
   const message = `${title ?? earnCopy.loadFailed}${details ? ` · ${details}` : ''}`;
   return (
     <XStack ai="center" gap="$3" flexWrap="wrap" py="$3">
       <SizableText size="$bodyMd" color="$textSubdued">
         {message}
       </SizableText>
-      <Button
+      <EarnRetryButton
         testID={testID}
-        loading={pending || isRetrying}
-        size="small"
-        variant="secondary"
-        onPress={retry}
-      >
-        {intl.formatMessage({ id: ETranslations.global_retry })}
-      </Button>
+        isRetrying={isRetrying}
+        onRetry={onRetry}
+      />
     </XStack>
   );
 }

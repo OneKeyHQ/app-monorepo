@@ -498,6 +498,22 @@ export const toLoanPositionNetApy = ({
 }) => (netValue > 0 ? (annualNet / netValue) * 100 : undefined);
 
 /**
+ * A loan position's Net APY as its card on My portfolio and its row in Your
+ * loans write it: worked out as the Loans window and the market page do, or
+ * the server's own where the position is worth nothing. None for a dash
+ */
+export function formatLoanPositionNetApy(
+  reserves?: IBorrowReserveItem,
+): string | undefined {
+  const netApy = toLoanPositionNetApy(summarizeLoanPositionYield(reserves));
+  if (netApy !== undefined) {
+    return `${new BigNumber(netApy).toFixed(2)}%`;
+  }
+  const serverNetApy = reserves?.overview?.netApy?.text?.trim();
+  return serverNetApy && /\d/.test(serverNetApy) ? serverNetApy : undefined;
+}
+
+/**
  * A market position's health factor as the server reads it, the Borrow
  * page's: its risk detail (color and status), its figure, and the figure as
  * a number to order by
@@ -513,12 +529,21 @@ export function readLoanHealth(healthFactor?: IBorrowHealthFactor) {
   };
 }
 
-/** The riskiest first: the lowest health factor; one without a figure last */
+// A loan is healthy from this health factor up, and at risk under it
+export const HEALTHY_LOAN_FROM = 1.5;
+
+/**
+ * The riskiest first: the lowest health factor. A loan without a figure stands
+ * after those at risk and before the healthy ones: Your loans shows the first
+ * three only, and a health nobody could read shouldn't be out of sight
+ */
 export function sortLoansByRisk<
   T extends { healthFactor?: IBorrowHealthFactor },
 >(loans: T[]): T[] {
+  // Just under the healthy line, so a loan at exactly that figure comes after
+  const unreadRank = HEALTHY_LOAN_FROM - Number.EPSILON;
   const rank = (loan: T) =>
-    readLoanHealth(loan.healthFactor).value ?? Number.MAX_VALUE;
+    readLoanHealth(loan.healthFactor).value ?? unreadRank;
   return loans.toSorted((a, b) => rank(a) - rank(b));
 }
 

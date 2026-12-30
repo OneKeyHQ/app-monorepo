@@ -1,5 +1,6 @@
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import type {
+  IBorrowHealthFactor,
   IBorrowMarketItem,
   IBorrowReserveItem,
   IEarnPortfolioInvestment,
@@ -28,6 +29,7 @@ import {
   dropWrappedTwins,
   filterEarnHomeListRows,
   findPositionDeposit,
+  formatLoanPositionNetApy,
   formatSharePercent,
   getAssetSortApr,
   getEarnHomeListCategories,
@@ -48,6 +50,7 @@ import {
   sortEarnHomeListRows,
   sortEarnRowsByDefault,
   sortLoanPairs,
+  sortLoansByRisk,
   sumBorrowedFiat,
   sumEarnHomeDeposits,
   sumPortfolioDeposits,
@@ -813,6 +816,84 @@ describe("a position's collateral", () => {
       ),
     ).toBe(false);
   });
+});
+
+describe("a loan position's Net APY", () => {
+  const position = (
+    supplied: [fiatValue: string, apy: string][],
+    borrowed: [fiatValue: string, apy: string][],
+    serverNetApy?: string,
+  ) =>
+    ({
+      overview: serverNetApy ? { netApy: { text: serverNetApy } } : undefined,
+      supplied: {
+        assets: supplied.map(([fiatValue, apy]) => ({
+          suppliedAmount: { fiatValue },
+          apyDetail: { apy },
+        })),
+      },
+      borrowed: {
+        assets: borrowed.map(([fiatValue, apy]) => ({
+          borrowedAmount: { fiatValue },
+          apyDetail: { apy },
+        })),
+      },
+    }) as unknown as IBorrowReserveItem;
+
+  it("nets every supply's interest against every loan's, over what the position is worth", () => {
+    // 1,000 at 3% less 400 at 5%, over the 600 it is worth
+    expect(
+      formatLoanPositionNetApy(position([['1000', '3']], [['400', '5']])),
+    ).toBe('1.67%');
+    // 1,000 at 1% less 400 at 6.5%
+    expect(
+      formatLoanPositionNetApy(position([['1000', '1']], [['400', '6.5']])),
+    ).toBe('-2.67%');
+  });
+
+  it("takes the server's figure where the position is worth nothing, and none for a dash", () => {
+    expect(
+      formatLoanPositionNetApy(position([], [['400', '5']], '-3.10%')),
+    ).toBe('-3.10%');
+    expect(
+      formatLoanPositionNetApy(position([], [['400', '5']], '-')),
+    ).toBeUndefined();
+    expect(formatLoanPositionNetApy(undefined)).toBeUndefined();
+  });
+});
+
+describe('sortLoansByRisk', () => {
+  const loan = (name: string, factor?: string) => ({
+    name,
+    healthFactor: factor
+      ? ({ healthFactor: { text: { text: factor } } } as IBorrowHealthFactor)
+      : undefined,
+  });
+
+  it('puts a loan without a figure after those at risk, before the healthy ones', () => {
+    expect(
+      sortLoansByRisk([
+        loan('healthy', '1.62'),
+        loan('unread'),
+        loan('healthiest', '3.4'),
+        loan('moderate', '1.32'),
+        loan('high risk', '1.08'),
+      ]).map(({ name }) => name),
+    ).toEqual(['high risk', 'moderate', 'unread', 'healthy', 'healthiest']);
+  });
+
+  it.each([
+    ['the healthy one', [loan('healthy', '1.50'), loan('unread')]],
+    ['the one without a figure', [loan('unread'), loan('healthy', '1.50')]],
+  ])(
+    'puts a loan without a figure before one at exactly 1.50, %s read first',
+    (_, loans) => {
+      expect(sortLoansByRisk(loans).map(({ name }) => name)).toEqual([
+        'unread',
+        'healthy',
+      ]);
+    },
+  );
 });
 
 describe('deriveLendingSupply', () => {

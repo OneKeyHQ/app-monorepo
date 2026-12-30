@@ -8,9 +8,8 @@ import {
   hasPositiveBorrowBalance,
 } from '@onekeyhq/kit/src/views/Borrow/components/borrowBalance.utils';
 import {
+  formatLoanPositionNetApy,
   readLoanHealth,
-  summarizeLoanPositionYield,
-  toLoanPositionNetApy,
 } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHome.utils';
 import type { IEarnDesktopAccountMarket } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/useEarnDesktopHomeData';
 import type { IStakePendingTx } from '@onekeyhq/kit/src/views/Earn/hooks/useStakingPendingTxs';
@@ -184,17 +183,8 @@ export function buildLendingMarketSummary({
   reserves: IBorrowReserveItem;
   healthFactor?: IBorrowHealthFactor;
 }): IEarnLendingMarketSummary {
-  const netApy = toLoanPositionNetApy(summarizeLoanPositionYield(reserves));
-  const serverNetApy = reserves.overview?.netApy?.text?.trim();
-  const hasServerNetApy = Boolean(serverNetApy && /\d/.test(serverNetApy));
-  let netApyText: string | undefined;
-  if (netApy !== undefined) {
-    netApyText = `${new BigNumber(netApy).toFixed(2)}%`;
-  } else if (hasServerNetApy) {
-    netApyText = serverNetApy;
-  }
   return {
-    netApyText,
+    netApyText: formatLoanPositionNetApy(reserves),
     alerts: getBorrowMarketAlerts(reserves.alerts, healthFactor?.alerts),
     platformBonus: reserves.overview?.platformBonus,
     // Listed unless the server says there is nothing, as the market page read it

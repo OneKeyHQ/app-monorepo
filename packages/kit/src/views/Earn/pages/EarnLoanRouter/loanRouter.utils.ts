@@ -22,6 +22,7 @@ import {
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   EARN_DESKTOP_LOAN_LTV,
+  HEALTHY_LOAN_FROM,
   dropWrappedTwins,
   getLoanAssetType,
   getLoanNetApy,
@@ -63,7 +64,7 @@ import type {
 // The Loans window, My portfolio and the Earn forms read every health factor
 // the same way
 export const getLoanHealthTone = (value?: number): ILoanLtvTone => {
-  if (value === undefined || value >= 1.5) {
+  if (value === undefined || value >= HEALTHY_LOAN_FROM) {
     return 'success';
   }
   return value >= 1.1 ? 'caution' : 'critical';

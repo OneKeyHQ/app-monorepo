@@ -1,5 +1,5 @@
 import {
-  withNetApyLossColor,
+  withNetApyGainColor,
   withNetApySignColor,
 } from './borrowOverview.utils';
 
@@ -26,16 +26,14 @@ describe('withNetApySignColor', () => {
   });
 });
 
-describe('withNetApyLossColor', () => {
-  it('colors a loss only', () => {
-    expect(withNetApyLossColor({ text: '-1.75%' })?.color).toBe(
-      '$textCritical',
-    );
-    expect(withNetApyLossColor({ text: '3.03%' })).toEqual({ text: '3.03%' });
-    expect(withNetApyLossColor({ text: '0.00%' })).toEqual({ text: '0.00%' });
+describe('withNetApyGainColor', () => {
+  it('colors a gain only: a loss is the normal cost of a loan (12-08)', () => {
+    expect(withNetApyGainColor({ text: '3.03%' })?.color).toBe('$textSuccess');
+    expect(withNetApyGainColor({ text: '-1.75%' })).toEqual({ text: '-1.75%' });
+    expect(withNetApyGainColor({ text: '0.00%' })).toEqual({ text: '0.00%' });
   });
 
   it('keeps a missing value missing', () => {
-    expect(withNetApyLossColor(undefined)).toBeUndefined();
+    expect(withNetApyGainColor(undefined)).toBeUndefined();
   });
 });
