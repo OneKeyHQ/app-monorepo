@@ -946,16 +946,20 @@ export function StockAmountInput({
   const keypadApplies = Boolean(amountKeypadStore);
   const isRouteFocused = useRouteIsFocused();
   const [amountFocused, setAmountFocused] = useState(false);
-  const swapEditor = useSwapAmountEditor({
+  const {
+    editor,
+    onFocus: handleKeypadFocus,
+    onBlur: handleKeypadBlur,
+    onMax,
+    onSelectStage,
+  } = useSwapAmountEditor({
     value: inputValue ?? '',
     isMax: amountInputState.isMax,
     focused: amountFocused,
     enabled: keypadApplies,
-    onCardTouch: amountKeypadStore?.markPayCardTouch,
     onBalanceMaxPress,
     onSelectPercentageStage,
   });
-  const { editor, onMax, onSelectStage } = swapEditor;
   // Bumped when the keypad refuses a key, which shakes the card
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
   const handleKeypadReject = useCallback(
@@ -964,21 +968,21 @@ export function StockAmountInput({
   );
   const handleAmountInputFocus = useCallback(() => {
     if (keypadApplies) {
-      swapEditor.onFocus();
+      handleKeypadFocus();
       setAmountFocused(true);
       return;
     }
     setPercentageInputStageShow(true);
     raisePercentageBar();
-  }, [keypadApplies, raisePercentageBar, swapEditor]);
+  }, [handleKeypadFocus, keypadApplies, raisePercentageBar]);
   const handleAmountInputBlur = useCallback(() => {
-    if (keypadApplies) swapEditor.onBlur();
+    if (keypadApplies) handleKeypadBlur();
     setAmountFocused(false);
     lowerPercentageBar();
     setTimeout(() => {
       setPercentageInputStageShow(false);
     }, 200);
-  }, [keypadApplies, lowerPercentageBar, swapEditor]);
+  }, [handleKeypadBlur, keypadApplies, lowerPercentageBar]);
   const showPercentageInput = useMemo(
     () => Boolean(inputToken && (percentageInputStageShow || inputValue)),
     [inputToken, inputValue, percentageInputStageShow],
@@ -1034,7 +1038,9 @@ export function StockAmountInput({
       borderRadius="$4"
       overflow="hidden"
       // Touches here keep the keypad up
-      onTouchStart={keypadApplies ? swapEditor.onCardTouch : undefined}
+      onTouchStart={
+        keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
+      }
     >
       <XStack
         pt="$3.5"
@@ -1079,9 +1085,6 @@ export function StockAmountInput({
                     inputToken?.decimals,
                     inputToken?.balanceMultiplier,
                   ) ?? 6,
-                onTouchStart: contentLoading
-                  ? undefined
-                  : swapEditor.onTouchStart,
                 onFocus: handleAmountInputFocus,
                 onBlur: handleAmountInputBlur,
               }

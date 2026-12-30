@@ -588,7 +588,7 @@ const SwapInputContainer = ({
     onBalanceMaxPress,
     onSelectPercentageStage,
   });
-  const { editor, onMax, onSelectStage } = swapEditor;
+  const { editor, focus: focusKeypadInput, onMax, onSelectStage } = swapEditor;
   // Bumped when the keypad refuses a key, which shakes the amount
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
   const handleKeypadChange = useCallback(
@@ -621,8 +621,9 @@ const SwapInputContainer = ({
   // on mousedown, so the amount never blurs on the way to it.
   const handlePayCardPress = useCallback(() => {
     if (amountLockedRef.current) return;
-    activeInputRef.current?.focus();
-  }, [activeInputRef]);
+    if (keypadApplies) focusKeypadInput();
+    else amountInputRef.current?.focus();
+  }, [amountInputRef, focusKeypadInput, keypadApplies]);
   const handlePayCardMouseDown = useCallback(
     (event: {
       button: number;

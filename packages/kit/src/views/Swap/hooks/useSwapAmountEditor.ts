@@ -5,8 +5,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { GestureResponderEvent } from 'react-native';
 
-type IPhase = 'blur' | 'open' | 'dropEnd' | 'edit';
-
 export function useSwapAmountEditor({
   value,
   isMax,
@@ -35,45 +33,32 @@ export function useSwapAmountEditor({
   const activeCaret =
     position?.revision === revision ? position.caret : editor.caret;
   const fieldCaret = focused ? activeCaret : 0;
-  // touchStamp: undefined = no direct touch, null = touched without timestamp, number = event timestamp.
-  const liveRef = useRef<{
-    revision: number;
-    caret: number;
-    phase: IPhase;
-    isMax: boolean;
-    value: string;
-    touchStamp?: number | null;
-  }>({
+  // touchStamp tracks an active direct touch inside the input so a parent
+  // card press for that same gesture never overrides it to open at the end.
+  const liveRef = useRef({
     revision,
-    caret: fieldCaret,
-    phase: focused ? 'edit' : 'blur',
+    focused,
     isMax,
     value,
+    openAtEnd: false,
+    touchStamp: undefined as number | null | undefined,
   });
 
   useLayoutEffect(() => {
-    const prev = liveRef.current;
-    const same = prev.revision === revision && prev.value === value;
-    const keep =
-      same &&
-      Boolean(value) &&
-      ((prev.phase === 'open' && !isMax && fieldCaret === value.length) ||
-        prev.phase === 'dropEnd');
-    let phase: IPhase = 'blur';
-    if (focused) phase = keep ? prev.phase : 'edit';
-    liveRef.current = {
-      revision,
-      caret: fieldCaret,
-      phase,
-      isMax,
-      value,
-      touchStamp:
-        androidKeypad && !focused && !isMax && same
-          ? prev.touchStamp
-          : undefined,
-    };
+    const live = liveRef.current;
+    const pending =
+      androidKeypad &&
+      !focused &&
+      live.revision === revision &&
+      live.value === value;
+    live.revision = revision;
+    live.focused = focused;
+    live.isMax = isMax;
+    live.value = value;
+    if (!pending) live.openAtEnd = false;
+    if (!pending || isMax) live.touchStamp = undefined;
     if (androidKeypad && !focused && position) setPosition(undefined);
-  }, [androidKeypad, fieldCaret, focused, isMax, position, revision, value]);
+  }, [androidKeypad, focused, isMax, position, revision, value]);
 
   // Repeated Max may leave the value unchanged. Reset on the action itself
   // so the next key still edits the end.
@@ -89,49 +74,32 @@ export function useSwapAmountEditor({
     [onSelectPercentageStage, reset],
   );
 
-  // Blur parks Android's native caret at 0. Tapping before the first digit
-  // keeps 0 without emitting onSelectionChanged, so seed 0 on direct non-Max
-  // touches until any real native selection overrides it.
-  const seedStart = useCallback(
-    (targetRevision: number, targetValue: string) => {
-      commitSelection({ value: targetValue, start: 0, end: 0 });
-      setPosition((prev) =>
-        prev && prev.revision > targetRevision
-          ? prev
-          : { revision: targetRevision, caret: 0 },
-      );
-    },
-    [commitSelection],
-  );
+  // Card-blank or programmatic focus opens at the end unless a direct field
+  // touch started the same gesture.
+  const focus = useCallback(() => {
+    const live = liveRef.current;
+    const field = editor.fieldRef.current;
+    if (!field) return;
+    if (androidKeypad && !live.focused && live.touchStamp === undefined) {
+      live.openAtEnd = true;
+    }
+    live.touchStamp = undefined;
+    field.focus();
+  }, [androidKeypad, editor.fieldRef]);
 
-  const onTouchStart = useCallback(
-    (event?: GestureResponderEvent) => {
-      const live = liveRef.current;
-      if (live.phase === 'dropEnd') {
-        live.phase = 'edit';
-        return;
-      }
-      if (live.isMax) return;
-      if (live.phase === 'blur') {
-        live.touchStamp = event?.nativeEvent?.timestamp ?? null;
-      } else if (live.phase === 'open' && live.value) {
-        // Nitro onFocus can commit before Fabric flushes onTouchStart.
-        live.phase = live.caret === live.value.length ? 'dropEnd' : 'edit';
-        seedStart(live.revision, live.value);
-      }
-    },
-    [seedStart],
-  );
+  const onTouchStart = useCallback((event?: GestureResponderEvent) => {
+    const live = liveRef.current;
+    if (live.focused) return;
+    live.openAtEnd = false;
+    if (!live.isMax) live.touchStamp = event?.nativeEvent?.timestamp ?? null;
+  }, []);
 
   const handleCardTouch = useCallback(
     (event: GestureResponderEvent) => {
-      const { touchStamp } = liveRef.current;
       if (
-        touchStamp !== undefined &&
-        event?.nativeEvent?.timestamp !== touchStamp
-      ) {
+        (event?.nativeEvent?.timestamp ?? null) !== liveRef.current.touchStamp
+      )
         liveRef.current.touchStamp = undefined;
-      }
       onCardTouch?.(event);
     },
     [onCardTouch],
@@ -139,16 +107,26 @@ export function useSwapAmountEditor({
 
   const onFocus = useCallback(() => {
     const live = liveRef.current;
-    const touched = live.touchStamp !== undefined;
+    const { openAtEnd } = live;
+    live.openAtEnd = false;
     live.touchStamp = undefined;
-    if (!androidKeypad || live.phase !== 'blur') return;
-    const fromField = touched && !live.isMax && Boolean(live.value);
-    live.phase = fromField ? 'edit' : 'open';
-    if (fromField) seedStart(live.revision, live.value);
-  }, [androidKeypad, seedStart]);
+    if (!androidKeypad || live.focused) return;
+    live.focused = true;
+    // Blur parks Android's native caret at 0. Keep 0 on direct non-Max taps
+    // without writing the end so index-0 taps (no onSelectionChanged) and any
+    // real native selection (middle, end, or range) work in any bridge order.
+    if (openAtEnd || live.isMax || !live.value) return;
+    commitSelection({ value: live.value, start: 0, end: 0 });
+    setPosition((prev) =>
+      prev && prev.revision > live.revision
+        ? prev
+        : { revision: live.revision, caret: 0 },
+    );
+  }, [androidKeypad, commitSelection]);
 
   const onBlur = useCallback(() => {
-    liveRef.current.phase = 'blur';
+    liveRef.current.focused = false;
+    liveRef.current.openAtEnd = false;
     liveRef.current.touchStamp = undefined;
     if (enabled) reset();
   }, [enabled, reset]);
@@ -164,7 +142,7 @@ export function useSwapAmountEditor({
         const { start, end } = range;
         const live = liveRef.current;
         if (
-          live.phase === 'blur' ||
+          !live.focused ||
           live.revision !== revision ||
           live.value !== value ||
           range.value !== value ||
@@ -173,15 +151,9 @@ export function useSwapAmountEditor({
           end > value.length
         )
           return;
-        const dropEnd =
-          live.phase === 'dropEnd' &&
-          start === value.length &&
-          end === value.length;
-        live.phase = 'edit';
-        if (dropEnd) return;
         const isRange = start !== end;
         // Max opens at the end unless a deliberate range arrives with focus.
-        // Focused ranges and focus-batch selections keep live.caret so native
+        // Focused ranges and focus-batch selections keep fieldCaret so native
         // never collapses a live range or echoes over the user's selection.
         const ignoreMaxTap = !focused && !isRange && live.isMax;
         commitSelection(
@@ -189,7 +161,7 @@ export function useSwapAmountEditor({
             ? { value, start: value.length, end: value.length }
             : range,
         );
-        let caret = live.caret;
+        let caret = fieldCaret;
         if (ignoreMaxTap) caret = editor.caret;
         else if (focused && !isRange) caret = end;
         setPosition((prev) => {
@@ -212,6 +184,7 @@ export function useSwapAmountEditor({
   ]);
   return {
     editor: fieldEditor,
+    focus,
     onFocus,
     onBlur,
     onTouchStart: androidKeypad ? onTouchStart : undefined,
