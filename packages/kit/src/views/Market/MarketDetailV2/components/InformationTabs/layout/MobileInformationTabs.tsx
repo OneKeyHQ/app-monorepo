@@ -37,7 +37,7 @@ import { useTokenDetail } from '../../../hooks/useTokenDetail';
 import { shouldHideStockFinancials } from '../../StockFinancials/financialChartData';
 import { useStockFinancialLabels } from '../../StockFinancials/stockFinancialLabels';
 import { useStockFinancials } from '../../StockFinancials/useStockFinancials';
-import { TokenLiquidityPools } from '../../TokenLiquidityPools';
+import { LiquidityPoolsTab } from '../../TokenLiquidityPools/LiquidityPoolsTab';
 import { Holders } from '../components/Holders';
 import { HoldersLayoutProvider } from '../components/Holders/HoldersLayoutContext';
 import { Portfolio } from '../components/Portfolio';
@@ -48,7 +48,6 @@ import {
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
 
 import { MarketDetailPager } from './MarketDetailPager';
-import { MarketDetailScrollView } from './MarketDetailScrollView';
 import {
   MobileStockFinancialsPanel,
   MobileStockOverviewPanel,
@@ -191,6 +190,11 @@ export function MobileInformationTabs({
   const tokenAddress =
     tokenIdentity?.tokenAddress ?? tokenDetailState.tokenAddress;
   const isNative = tokenIdentity?.isNative ?? tokenDetailState.isNative;
+  const isTokenPending = tokenDetailState.isLoading && !tokenDetail;
+  const liquidityTokenAddress =
+    tokenAddress ||
+    (tokenDetail?.networkId === networkId ? tokenDetail?.address : undefined) ||
+    '';
   const { stockId } = useStockDetail();
   const financials = useStockFinancials(
     detailKind === 'stock' ? stockId : undefined,
@@ -324,15 +328,12 @@ export function MobileInformationTabs({
           })}
         >
           <DelayedFreeze freeze={freezeContent}>
-            <MarketDetailScrollView scrollEnabled={scrollEnabled}>
-              <TokenLiquidityPools
-                showTitle={false}
-                variant="mobile"
-                px="$0"
-                pt="$0"
-                pb="$20"
-              />
-            </MarketDetailScrollView>
+            <LiquidityPoolsTab
+              networkId={networkId}
+              tokenAddress={liquidityTokenAddress}
+              isTokenPending={isTokenPending}
+              scrollEnabled={scrollEnabled}
+            />
           </DelayedFreeze>
         </Tab>
       ),
@@ -359,6 +360,8 @@ export function MobileInformationTabs({
     isRefreshing,
     isPortfolioPending,
     isPortfolioFailed,
+    isTokenPending,
+    liquidityTokenAddress,
     isNative,
     isBTCNetwork,
     tokenLogoUrl,

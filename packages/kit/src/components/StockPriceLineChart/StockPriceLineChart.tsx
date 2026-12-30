@@ -38,11 +38,43 @@ import type {
 
 const PRICE_SCALE_MARGINS = { top: 0.12, bottom: 0.1 } as const;
 
+// Least share of the chart a quiet line keeps, so it still reads as a line.
+const MIN_LINE_HEIGHT_RATIO = 0.2;
+
 // Splits the height the line may not use evenly above and below it.
-function getPriceScaleMargins(height: number, maxLineHeight?: number) {
+function getPriceScaleMargins({
+  height,
+  maxLineHeight = Infinity,
+  minPriceRangeRatio = 0,
+  prices,
+}: {
+  height: number;
+  maxLineHeight?: number;
+  minPriceRangeRatio?: number;
+  // Everything the price axis is fitted to.
+  prices: number[];
+}) {
   const { top, bottom } = PRICE_SCALE_MARGINS;
-  if (maxLineHeight === undefined || height <= 0) return PRICE_SCALE_MARGINS;
-  const extra = 1 - top - bottom - maxLineHeight / height;
+  if (height <= 0) return PRICE_SCALE_MARGINS;
+  const fullRatio = 1 - top - bottom;
+  let lineRatio = Math.min(fullRatio, maxLineHeight / height);
+  if (minPriceRangeRatio > 0 && prices.length > 0) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const price of prices) {
+      min = Math.min(min, price);
+      max = Math.max(max, price);
+    }
+    const minRange = (Math.abs(max + min) / 2) * minPriceRangeRatio;
+    // A flat series has no range to scale; the chart pads it on its own.
+    if (max > min && max - min < minRange) {
+      lineRatio = Math.min(
+        lineRatio,
+        Math.max(MIN_LINE_HEIGHT_RATIO, (fullRatio * (max - min)) / minRange),
+      );
+    }
+  }
+  const extra = fullRatio - lineRatio;
   return extra > 0
     ? { top: top + extra / 2, bottom: bottom + extra / 2 }
     : PRICE_SCALE_MARGINS;
@@ -329,6 +361,7 @@ export function StockPriceLineChart({
   data: sourceData,
   height,
   maxLineHeight,
+  minPriceRangeRatio,
   lineColorToken,
   pulseLastPoint,
   previousClose,
@@ -366,6 +399,9 @@ export function StockPriceLineChart({
   // Caps the height the line spans, so a tall chart does not steepen it. The
   // price axis still runs over the whole chart.
   maxLineHeight?: number;
+  // Least price range, as a share of the price, that fills the chart. A series
+  // that moves less is drawn proportionally lower instead of being zoomed in.
+  minPriceRangeRatio?: number;
   lineColorToken?: 'textSuccess' | 'green9' | 'bgAccent';
   // End (unix seconds) of a window that is still filling in. The time axis
   // runs on to it, leaving the part not reached yet empty on the right. Omit
@@ -421,10 +457,6 @@ export function StockPriceLineChart({
   const { formatDate } = useFormatDate();
   const [hoverData, setHoverData] = useState<IChartHoverData | null>(null);
   const useNativeScrub = platformEnv.isNative;
-  const priceScaleMargins = useMemo(
-    () => getPriceScaleMargins(height, maxLineHeight),
-    [height, maxLineHeight],
-  );
   const pointerTrackingRef = useRef(false);
   const handleScrubChange = useCallback(
     (active: boolean) => {
@@ -458,6 +490,21 @@ export function StockPriceLineChart({
       Math.max(2, Math.floor((chartWidth * coveredShare) / MIN_POINT_SPACING)),
     );
   }, [sourceData, chartWidth, timeSpanEnd]);
+  const referencePrice = customReferenceLine
+    ? customReferenceLine.includeInAutoscale && customReferenceLine.price
+    : previousClose;
+  const priceScaleMargins = useMemo(
+    () =>
+      getPriceScaleMargins({
+        height,
+        maxLineHeight,
+        minPriceRangeRatio,
+        prices: [...data.map(([, price]) => price), referencePrice].filter(
+          (price): price is number => Number.isFinite(price),
+        ),
+      }),
+    [data, height, maxLineHeight, minPriceRangeRatio, referencePrice],
+  );
   // lightweight-charts places ticks and picks the date tick in UTC, so web
   // feeds it local wall-clock times to put the date tick on local midnight.
   // Native lays out its own ticks in local time and keeps the source times.

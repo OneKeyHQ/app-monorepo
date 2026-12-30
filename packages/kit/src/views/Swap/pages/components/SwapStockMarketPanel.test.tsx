@@ -198,6 +198,9 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Frame,
     XStack: Frame,
     YStack: Frame,
+    Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => (
+      <>{renderTrigger}</>
+    ),
     Skeleton: ({
       width,
       height,
