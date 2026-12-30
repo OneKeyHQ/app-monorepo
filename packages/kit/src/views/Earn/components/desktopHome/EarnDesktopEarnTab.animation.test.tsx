@@ -232,7 +232,9 @@ const props: ComponentProps<typeof EarnDesktopEarnTab> = {
   },
   lendingOffers: new Map(),
   walletHoldings: new Map(),
+  accountScope: 'first',
   accountRankReady: true,
+  accountMarketsSettled: true,
   showWalletColumn: false,
   isWalletKnown: false,
 };
@@ -589,14 +591,15 @@ it('slices large token lists across short batches on cold start and mounts all r
     });
     expect(screen.getByTestId('earn-desktop-row-earn:TOK21')).toBeTruthy();
     expect(screen.queryByTestId('earn-desktop-row-earn:TOK24')).toBeNull();
+    // The rows still to mount are past the first twenty: no room for them
+    expect(
+      screen.queryByTestId('earn-desktop-unmounted-rows-spacer'),
+    ).toBeNull();
 
     act(() => {
       jest.advanceTimersByTime(16);
     });
     expect(screen.getByTestId('earn-desktop-row-earn:TOK24')).toBeTruthy();
-    expect(
-      screen.queryByTestId('earn-desktop-unmounted-rows-spacer'),
-    ).toBeNull();
     unmount();
 
     // Searching before batches finish mounts the full list synchronously

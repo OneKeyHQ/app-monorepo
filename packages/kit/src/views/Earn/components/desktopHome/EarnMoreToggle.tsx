@@ -13,18 +13,23 @@ import { useEarnDesktopScrollPin } from './useEarnDesktopScrollPin';
 /**
  * "Show N more" under a list's first rows, "Show less" once they are out:
  * the rest open in place over the list's fold. The holdings list and Your
- * loans share it
+ * loans share it, and so does the Earn list
  */
 export function EarnMoreToggle({
   count,
   isExpanded,
   onPress,
   testID,
+  pinScroll: sharedPinScroll,
+  onKeyboardExpand,
 }: {
   count: number;
   isExpanded: boolean;
   onPress: () => void;
   testID: string;
+  /** A row press can take over the fold's pin on the same scroller. */
+  pinScroll?: ReturnType<typeof useEarnDesktopScrollPin>;
+  onKeyboardExpand?: () => void;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -36,7 +41,7 @@ export function EarnMoreToggle({
   const pinScroll = useEarnDesktopScrollPin();
   const handlePress = () => {
     if (isExpanded) {
-      pinScroll(toggleRef.current);
+      (sharedPinScroll ?? pinScroll)(toggleRef.current);
     }
     onPress();
   };
@@ -55,7 +60,10 @@ export function EarnMoreToggle({
       onHoverIn={() => setIsHovered(true)}
       onHoverOut={() => setIsHovered(false)}
       onPress={handlePress}
-      {...buildKeyboardPressProps(handlePress, 2)}
+      {...buildKeyboardPressProps(
+        !isExpanded && onKeyboardExpand ? onKeyboardExpand : handlePress,
+        2,
+      )}
     >
       <SizableText
         size="$bodyMdMedium"

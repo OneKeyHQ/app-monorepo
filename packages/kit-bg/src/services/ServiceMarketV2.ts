@@ -33,6 +33,7 @@ import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marke
 import {
   getLegacyNativeAliasAddresses,
   getMarketWatchlistKey,
+  isConfirmedMissingListingError,
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -1295,9 +1296,14 @@ class ServiceMarketV2 extends ServiceBase {
   }
 
   @backgroundMethod()
-  async fetchMarketListingWatchlistQuotes(
+  async fetchMarketListingWatchlistQuoteResults(
     identities: Array<Pick<IMarketWatchListItemV2, 'assetId' | 'stockId'>>,
-  ): Promise<Array<IMarketListingWatchlistQuote | undefined>> {
+  ): Promise<
+    Array<{
+      quote: IMarketListingWatchlistQuote | undefined;
+      failed: boolean;
+    }>
+  > {
     if (identities.length === 0) {
       return [];
     }
@@ -1306,13 +1312,26 @@ class ServiceMarketV2 extends ServiceBase {
       identities.map((identity) =>
         limit(async () => {
           try {
-            return await this.fetchMarketListingWatchlistQuote(identity);
-          } catch {
-            return undefined;
+            const quote = await this.fetchMarketListingWatchlistQuote(identity);
+            return { quote, failed: false };
+          } catch (error) {
+            return {
+              quote: undefined,
+              failed: !isConfirmedMissingListingError(error),
+            };
           }
         }),
       ),
     );
+  }
+
+  @backgroundMethod()
+  async fetchMarketListingWatchlistQuotes(
+    identities: Array<Pick<IMarketWatchListItemV2, 'assetId' | 'stockId'>>,
+  ): Promise<Array<IMarketListingWatchlistQuote | undefined>> {
+    const results =
+      await this.fetchMarketListingWatchlistQuoteResults(identities);
+    return results.map((entry) => entry.quote);
   }
 
   @backgroundMethod()
