@@ -112,6 +112,16 @@ function lint(files) {
     ],
     files,
   );
+
+  // A parent change needs a device trace. Keep these warnings out of --deny-warnings.
+  const tsxFiles = files.filter((file) => file.endsWith('.tsx'));
+  if (tsxFiles.length) {
+    runPackageBinaryInBatches(
+      'oxlint',
+      ['--config', '.oxlintrc.android-fabric.json'],
+      tsxFiles,
+    );
+  }
 }
 
 function main() {
