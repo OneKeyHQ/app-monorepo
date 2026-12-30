@@ -352,6 +352,7 @@ type IDesktopAccountMarketMemory = {
   lastVerifiedSequence: number;
   latestAttempt?: IEarnDesktopAccountMarket;
   latestAttemptSequence: number;
+  refreshStartedAt?: number;
 };
 const desktopAccountMarketsMemory = new Map<
   string,
@@ -437,6 +438,7 @@ function rememberDesktopAccountMarkets(
   scope: string,
   entries: IEarnDesktopAccountMarket[],
   sequence: number,
+  refreshStartedAt?: number,
 ) {
   let records = desktopAccountMarketsMemory.get(scope);
   if (!records) {
@@ -466,6 +468,7 @@ function rememberDesktopAccountMarkets(
     if (sequence > record.latestAttemptSequence) {
       record.latestAttempt = entry;
       record.latestAttemptSequence = sequence;
+      record.refreshStartedAt = refreshStartedAt;
     }
     if (
       !entry.accountDataUnavailable &&
@@ -924,7 +927,12 @@ export function useEarnDesktopAccountMarkets({
             !identityMismatch &&
             identityEpoch === (desktopAccountIdentityEpochs.get(scope) ?? 0)
           ) {
-            rememberDesktopAccountMarkets(scope, entries, desktopSequence);
+            rememberDesktopAccountMarkets(
+              scope,
+              entries,
+              desktopSequence,
+              refreshStartedAt,
+            );
           }
         } else {
           accountMarketsMemory.set(scope, answer);
@@ -1007,6 +1015,8 @@ export function useEarnDesktopAccountMarkets({
     // They must agree on when an earlier read became stale after settlement.
     if (platformEnv.isDesktop || sharedCurrency !== undefined)
       desktopAccountRefreshStarts.set(scope, performance.now());
+    // An explicit refresh can start while an ordinary poll is already loading.
+    if (platformEnv.isDesktop) notifyDesktopAccountMarkets(scope);
     return run({ alwaysSetState: true });
   }, [isScopeUnavailable, run, scope, sharedCurrency]);
 
@@ -1028,6 +1038,10 @@ export function useEarnDesktopAccountMarkets({
         entry.accountIdentityUnverified || entry.accountDataUnavailable,
     );
   const isLoaded = hasSettled && !hasUnavailableEntries;
+  const currentRefresh = platformEnv.isDesktop
+    ? desktopAccountRefreshStarts.get(scope)
+    : undefined;
+  const marketRecords = desktopAccountMarketsMemory.get(scope);
   return {
     entries,
     loans,
@@ -1036,6 +1050,15 @@ export function useEarnDesktopAccountMarkets({
     // Existing entries remain available while a changed market list loads.
     isLoaded,
     hasSettled,
+    // Home can refresh the shared markets while Portfolio stays mounted.
+    // Only the accepted snapshot for each market can restore Supply.
+    isRefreshPending:
+      currentRefresh !== undefined &&
+      markets.some(
+        (market) =>
+          marketRecords?.get(buildBorrowMarketKey(market))?.refreshStartedAt !==
+          currentRefresh,
+      ),
     // The guide can stay visible across polls for the same verified account
     // and market set. Transaction entry still requires the current generation.
     hasPositionSnapshot:

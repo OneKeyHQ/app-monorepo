@@ -826,6 +826,39 @@ describe('servicePendingInstallTask', () => {
     },
   );
 
+  test.each([EUpdateStrategy.seamless, EUpdateStrategy.silent])(
+    'desktop renderer recovery defers a fresh bundle (%s) until a new process',
+    async (updateStrategy) => {
+      const { BundleUpdate } = jest.requireMock<{
+        BundleUpdate: { switchBundle: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const readyAt = Date.now() - 1000;
+      setState({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        readyAt,
+        updateStrategy,
+      });
+      const queued = makeSwitchTask({ createdAt: readyAt });
+      pendingTaskValue = queued;
+      Object.defineProperty(globalThis, 'desktopApi', {
+        configurable: true,
+        value: { processStartAt: readyAt - 1000 },
+      });
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+      expect(pendingTaskValue).toEqual(queued);
+
+      Object.defineProperty(globalThis, 'desktopApi', {
+        configurable: true,
+        value: { processStartAt: readyAt + 500 },
+      });
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.switchBundle).toHaveBeenCalledTimes(1);
+    },
+  );
+
   test('renderer reload leaves a manual ready update pending until the next native process starts', async () => {
     const readyAt = Date.now() - 1000;
     const descriptor = Object.getOwnPropertyDescriptor(
