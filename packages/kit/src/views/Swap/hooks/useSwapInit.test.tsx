@@ -1017,6 +1017,7 @@ describe('Market pair restored before the network list arrives', () => {
     mockFetchNetworks.mockReset().mockReturnValue(request.promise);
     jest
       .mocked(getLatestHomeSelectedAccountInfo)
+      .mockReset()
       .mockResolvedValue(emptyHomeAccountInfo);
     mockStore = createStore();
     mockStore.set(swapSelectFromTokenAtom(), pair.fromToken);
@@ -1029,14 +1030,14 @@ describe('Market pair restored before the network list arrives', () => {
     }
     mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
     await mockStore.set(getSwapTypeSwitchActionAtom(), tab);
-    renderMarket({ swapTabSwitchType }, 'store:swap');
+    const { rerender } = renderMarket({ swapTabSwitchType }, 'store:swap');
     await act(async () => {
       await mockStore.set(getSwapTypeSwitchActionAtom(), swapTabSwitchType);
     });
     expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('pending');
     expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(pair.fromToken);
     expect(mockStore.get(swapSelectToTokenAtom())).toEqual(pair.toToken);
-    return request;
+    return { ...request, rerender };
   }
 
   function expectEmptyAmounts() {
@@ -1272,7 +1273,8 @@ describe('Market pair restored before the network list arrives', () => {
 
   async function startDefaultLookup() {
     const request = await returnToMarket(LIMIT, bnbPair);
-    const read = deferred<typeof emptyHomeAccountInfo>();
+    const read =
+      deferred<Awaited<ReturnType<typeof getLatestHomeSelectedAccountInfo>>>();
     const lookup = jest
       .mocked(getLatestHomeSelectedAccountInfo)
       .mockClear()
@@ -1280,8 +1282,69 @@ describe('Market pair restored before the network list arrives', () => {
     await act(async () => request.resolve([freshNetwork]));
     expect(lookup).toHaveBeenCalled();
     expectEmptyPair();
-    return read;
+    return { ...read, rerender: request.rerender };
   }
+
+  it.each(['importFromToken', 'importToToken'] as const)(
+    'applies a new %s while the rejected pair is waiting for Home',
+    async (param) => {
+      const read = await startDefaultLookup();
+      await act(async () =>
+        read.rerender({ swapTabSwitchType: SWAP, [param]: marketToken }),
+      );
+      await act(async () => read.resolve(emptyHomeAccountInfo));
+      const atom =
+        param === 'importFromToken'
+          ? swapSelectFromTokenAtom()
+          : swapSelectToTokenAtom();
+      expect(mockStore.get(atom)).toEqual(marketToken);
+    },
+  );
+
+  it('shares the import lookup even after the cancelled Home read finishes', async () => {
+    const read = await startDefaultLookup();
+    const next = deferred<typeof emptyHomeAccountInfo>();
+    const lookup = jest
+      .mocked(getLatestHomeSelectedAccountInfo)
+      .mockReturnValueOnce(next.promise);
+    const params = { swapTabSwitchType: SWAP, importFromToken: marketToken };
+    await act(async () => read.rerender(params));
+    expect(lookup).toHaveBeenCalledTimes(2);
+    await act(async () => read.resolve(emptyHomeAccountInfo));
+    await act(async () =>
+      read.rerender({ ...params, importFromToken: { ...marketToken } }),
+    );
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expectEmptyPair();
+    await act(async () => next.resolve(emptyHomeAccountInfo));
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(marketToken);
+  });
+
+  it('ignores a stale Home account after an import and a new edit', async () => {
+    const read = await startDefaultLookup();
+    await act(async () =>
+      read.rerender({ swapTabSwitchType: SWAP, importFromToken: marketToken }),
+    );
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(marketToken);
+    const actions = renderFormActions();
+    const edit = { value: '8', isInput: true };
+    act(() => actions.setSwapUserInputAmount(ESwapDirectionType.FROM, edit));
+    mockGetSelectedAccount.mockReturnValue({
+      ...nextAccount,
+      networkId: marketToken.networkId,
+    });
+    mockUpdateSelectedAccount.mockClear();
+    await act(async () =>
+      read.resolve({
+        ...emptyHomeAccountInfo,
+        selectedAccount: nextAccount,
+        selectedAccountUpdatedAt: 1,
+      }),
+    );
+    expect(mockUpdateSelectedAccount).not.toHaveBeenCalled();
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(marketToken);
+    expect(mockStore.get(swapFromTokenAmountAtom())).toEqual(edit);
+  });
 
   it('does not bind a new amount to defaults after a delayed Home read', async () => {
     const read = await startDefaultLookup();

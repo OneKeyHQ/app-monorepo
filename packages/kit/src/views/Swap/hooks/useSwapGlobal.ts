@@ -1251,10 +1251,10 @@ export function useSwapInit(
     ],
   );
 
-  const syncSwapSelectedAccountFromHomeStoragePromiseRef = useRef<
-    ReturnType<typeof syncSwapSelectedAccountFromLatestHome> | undefined
-  >(undefined);
-  const homeStorageSyncOwnerRef = useRef<ISwapDefaultTokenOwner>(undefined);
+  const homeStorageSyncRef = useRef<{
+    owner: ISwapDefaultTokenOwner;
+    promise: ReturnType<typeof syncSwapSelectedAccountFromLatestHome>;
+  }>(undefined);
   const getDefaultTokenOwner = useCallback((): ISwapDefaultTokenOwner => {
     const account = getSelectedAccount({ num: 0 });
     return {
@@ -1265,15 +1265,15 @@ export function useSwapInit(
   }, [getSelectedAccount]);
 
   const syncSwapSelectedAccountFromLatestHomeStorage = useCallback(
-    async (canCommit?: () => boolean) => {
+    async (canCommit?: () => boolean, owner?: ISwapDefaultTokenOwner) => {
       if (latestSwapInitParamsRef.current.tradeAgainFromHistory) {
         return { synced: false as const, cancelled: false as const };
       }
-      if (syncSwapSelectedAccountFromHomeStoragePromiseRef.current) {
-        return syncSwapSelectedAccountFromHomeStoragePromiseRef.current;
+      if (homeStorageSyncRef.current) {
+        return homeStorageSyncRef.current.promise;
       }
 
-      homeStorageSyncOwnerRef.current = getDefaultTokenOwner();
+      const syncOwner = owner ?? getDefaultTokenOwner();
       const promise = syncSwapSelectedAccountFromLatestHome(canCommit)
         .then((result) => {
           if (!result.cancelled) {
@@ -1282,10 +1282,11 @@ export function useSwapInit(
           return result;
         })
         .finally(() => {
-          syncSwapSelectedAccountFromHomeStoragePromiseRef.current = undefined;
-          homeStorageSyncOwnerRef.current = undefined;
+          if (homeStorageSyncRef.current?.promise === promise) {
+            homeStorageSyncRef.current = undefined;
+          }
         });
-      syncSwapSelectedAccountFromHomeStoragePromiseRef.current = promise;
+      homeStorageSyncRef.current = { owner: syncOwner, promise };
       return promise;
     },
     [getDefaultTokenOwner, syncSwapSelectedAccountFromLatestHome],
@@ -2118,6 +2119,10 @@ export function useSwapInit(
       rejectedMarketPairRef.current &&
       (hasImportParams || !ownsEmptyPair(rejectedMarketPairRef.current))
     ) {
+      // A new import must not join a Home read whose rejection guard just expired.
+      if (homeStorageSyncRef.current?.owner === rejectedMarketPairRef.current) {
+        homeStorageSyncRef.current = undefined;
+      }
       rejectedMarketPairRef.current = undefined;
     }
     const rejected = rejectedMarketPairRef.current;
@@ -2219,8 +2224,9 @@ export function useSwapInit(
     }
     const homeSyncPromise = syncSwapSelectedAccountFromLatestHomeStorage(
       canCommitMarketDefaults,
+      rejected,
     );
-    const homeSyncOwner = homeStorageSyncOwnerRef.current;
+    const homeSyncOwner = homeStorageSyncRef.current?.owner;
     let homeAccountSyncResult = await homeSyncPromise;
     // A rejected Home sync may leave no state change to restart initialization.
     // Retry only for the same untouched entry and account.
@@ -2235,6 +2241,7 @@ export function useSwapInit(
       homeAccountSyncResult =
         await syncSwapSelectedAccountFromLatestHomeStorage(
           canCommitMarketDefaults,
+          rejected,
         );
       const owner = homeAccountSyncResult.synced
         ? { ...homeSyncOwner, account: homeAccountSyncResult.selectedAccount }
