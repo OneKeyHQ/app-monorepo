@@ -28810,6 +28810,7 @@
     "packages/kit/src/views/Swap/pages/components/SwapTipsContainer.utils.ts": 17985,
     "packages/kit/src/views/Swap/pages/components/SwapTwoPane.tsx": 19919,
     "packages/kit/src/views/Swap/pages/components/SwapXmrPrivacyNotice.tsx": 21980,
+    "packages/kit/src/views/Swap/pages/components/loadSwapReviewSkia.native.ts": 15185,
     "packages/kit/src/views/Swap/pages/components/swapHeaderMarketDetail.ts": 15542,
     "packages/kit/src/views/Swap/pages/components/useStockEstimatedReceiveModel.ts": 9245,
     "packages/kit/src/views/Swap/pages/components/useStockReceiveDisplaySnapshot.tsx": 16050,

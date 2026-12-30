@@ -82,9 +82,11 @@ half4 main(float2 p) {
 function loadVeil() {
   if (platformEnv.isNativeIOSMacCatalyst) return undefined;
   try {
-    const { Canvas, Fill, Shader, Skia } =
-      require('@shopify/react-native-skia') as typeof import('@shopify/react-native-skia');
-    const source = Skia.RuntimeEffect.Make(veil);
+    const { loadResult } =
+      require('./loadSwapReviewSkia.native') as typeof import('./loadSwapReviewSkia.native');
+    if ('error' in loadResult) return undefined;
+    const { Canvas, Fill, Shader, Skia } = loadResult.skia;
+    const source = Skia?.RuntimeEffect?.Make?.(veil);
     return source ? { Canvas, Fill, Shader, source } : undefined;
   } catch {
     // A missing GPU backend must never block opening the review.
