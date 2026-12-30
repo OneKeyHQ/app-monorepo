@@ -405,3 +405,20 @@ it('drops a late NFC permission error after unmount', async () => {
   await Promise.resolve();
   expect(mockShowDialog).not.toHaveBeenCalled();
 });
+
+it.each(['resume', 'manage', 'update', 'invalid'] as const)(
+  'settles the %s backup choice on close, confirmation and unmount',
+  async (choice) => {
+    const { result, unmount } = renderHook(() => useOperationDialog());
+    const dismissed = result.current.showBackupChoice(choice);
+    mockDialogContent?.onClose?.();
+    await expect(dismissed).resolves.toBe(false);
+    const confirmed = result.current.showBackupChoice(choice);
+    mockDialogContent?.onConfirm?.({ preventClose: jest.fn() });
+    mockDialogContent?.onClose?.();
+    await expect(confirmed).resolves.toBe(true);
+    const pending = result.current.showBackupChoice(choice);
+    unmount();
+    await expect(pending).resolves.toBe(false);
+  },
+);
