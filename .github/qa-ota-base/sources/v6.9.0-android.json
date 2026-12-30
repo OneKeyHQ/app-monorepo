@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "channel": "qa",
+  "appVersion": "6.9.0",
+  "platform": "android",
+  "sourceCommit": "0f4177f799860c1a1685b3584c6f8dbcdc67972f",
+  "buildNumber": "2026123006",
+  "bundleVersion": "31410213",
+  "buildId": "99490acd-1d61-4de0-9447-acd37beb2b99",
+  "profile": "qa-internal",
+  "runId": "52755701710",
+  "project": "640c3c38-d160-48c3-b4a3-40d4fc8aeb08"
+}
