@@ -19,7 +19,7 @@ import {
 } from '@onekeyhq/shared/types/tx';
 
 import {
-  type EParseTxComponentRole,
+  EParseTxComponentRole,
   EParseTxComponentType,
   ETransferDirection,
   type IDisplayComponent,
@@ -500,7 +500,16 @@ function convertAssetTransferActionToSignatureConfirmComponent({
   const isInternalSwap = !!unsignedTx.swapInfo;
   const isInternalStake = !!unsignedTx.stakingInfo;
 
+  // Whether each address is paid a refundable fee and nothing else.
+  const isPaidRefundableFeeOnlyByAddress = new Map<string, boolean>();
+
   action.sends.forEach((send) => {
+    isPaidRefundableFeeOnlyByAddress.set(
+      send.to,
+      Boolean(send.isRefundableFee) &&
+        (isPaidRefundableFeeOnlyByAddress.get(send.to) ?? true),
+    );
+
     const assetsLabel = isInternalSwap
       ? appLocale.intl.formatMessage({
           id: ETranslations.global_pay,
@@ -523,6 +532,7 @@ function convertAssetTransferActionToSignatureConfirmComponent({
       transferDirection: ETransferDirection.Out,
       tokenIdOnNetwork: send.tokenIdOnNetwork,
       isNative: send.isNative,
+      ...(send.isRefundableFee ? { isRefundableFee: true } : undefined),
     };
 
     components.push(assetsComponent);
@@ -587,10 +597,16 @@ function convertAssetTransferActionToSignatureConfirmComponent({
     ? toAddresses
     : getUniqueAddresses(action.to ? [action.to] : []);
 
+  // An address paid a refundable fee and nothing else is no payee. Its row
+  // says so, for a page that puts the fee beside the network fee.
   const buildToAddressComponent = (
     address: string,
   ): IDisplayComponentAddress => ({
     type: EParseTxComponentType.Address,
+    ...(!showInteractWithContract &&
+    isPaidRefundableFeeOnlyByAddress.get(address)
+      ? { role: EParseTxComponentRole.RefundableFee }
+      : undefined),
     label: showInteractWithContract
       ? appLocale.intl.formatMessage({
           id: ETranslations.sig_interact_contract_label,
