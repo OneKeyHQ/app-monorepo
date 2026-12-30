@@ -2436,9 +2436,54 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     const order = buildOrder({
       lastState: buildServerState({ status: ESwapTwapOrderStatus.OPEN }),
     });
-    const { service, post } = createService([order]);
+    const siblingTxId = `0x${'cd'.repeat(32)}`;
+    const siblingVerified = verifiedOrder(
+      {
+        totalSellAmount: '12000000',
+        partSellAmount: '6000000',
+        numberOfParts: 2,
+      },
+      {
+        accountId: undefined,
+        createTxId: siblingTxId,
+        allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+        fromTokenAmount: '12',
+      },
+    );
+    const { service, post, proxyRPCCall } = createService([order]);
+    proxyRPCCall.mockImplementation(
+      async ({
+        request,
+      }: {
+        request: { method?: string; params: unknown[] };
+      }) => {
+        if (request.method === 'eth_getTransactionReceipt') {
+          return request.params[0] === siblingTxId
+            ? [
+                {
+                  ...createReceipt(siblingVerified, getTwapShed(USER_ADDRESS)),
+                  to: getTwapShed(USER_ADDRESS),
+                  transactionHash: siblingTxId,
+                },
+              ]
+            : [null];
+        }
+        const call = request.params[0] as { to?: string; data?: string };
+        return call.data === '0x313ce567'
+          ? [uint256(call.to === USDC ? 6 : 18)]
+          : [null];
+      },
+    );
     post.mockResolvedValueOnce({
-      data: { data: [flatOrder(), flatOrder(`0x${'88'.repeat(32)}`)] },
+      data: {
+        data: [
+          flatOrder(),
+          {
+            ...flatOrder(siblingVerified.cowTwapHash),
+            txId: siblingTxId,
+          },
+        ],
+      },
     });
     await service.refreshTwapOrders(scope);
     jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
@@ -2460,6 +2505,195 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       amount: '24',
       spender: COMPOSABLE_COW_POLLER_ADDRESS,
     });
+  });
+
+  it('rejects recovered-order re-approval when remote totalSellAmount exceeds on-chain ConditionalOrderCreated schedule and verifies sell token decimals (OK-69926)', async () => {
+    const lowDecimalToken = '0x056fd409e1d7a124bd7017459dfea2f387b6d5cd';
+    const onChainRecovered = verifiedOrder(
+      {
+        sellToken: lowDecimalToken,
+        totalSellAmount: '10000',
+        partSellAmount: '5000',
+        numberOfParts: 2,
+      },
+      {
+        accountId: undefined,
+        allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+        fromToken: {
+          networkId: 'evm--1',
+          contractAddress: lowDecimalToken,
+          symbol: 'USDC',
+          decimals: 18,
+          isNative: false,
+        },
+        fromTokenAmount: '0.00000000000001',
+      },
+    );
+    const { service, proxyRPCCall, ordersById } = createService([
+      onChainRecovered,
+    ]);
+    proxyRPCCall.mockImplementation(
+      async ({
+        request,
+      }: {
+        request: { method?: string; params: unknown[] };
+      }) => {
+        if (request.method === 'eth_getTransactionReceipt') {
+          return [createReceipt(onChainRecovered)];
+        }
+        const call = request.params[0] as { to?: string; data?: string };
+        if (call.data === '0x313ce567') {
+          return [uint256(call.to?.toLowerCase() === lowDecimalToken ? 2 : 18)];
+        }
+        return [null];
+      },
+    );
+    jest
+      .spyOn(service, 'fetchApproveAllowanceForDisplay')
+      .mockImplementation(async ({ spenderAddress }) => ({
+        isApproved: false,
+        allowanceTarget: spenderAddress,
+        approveAmounted: '0',
+        shouldApproveAmount: '100',
+      }));
+
+    // Verifies on-chain sellToken + true 2-decimal precision + proven direct-CoW spender (VaultRelayer)
+    await expect(
+      service.verifyTwapOrderSellToken(onChainRecovered),
+    ).resolves.toEqual({
+      contractAddress: lowDecimalToken,
+      decimals: 2,
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+    });
+    expect(ordersById.get(onChainRecovered.id)?.fromToken.decimals).toBe(2);
+    expect(ordersById.get(onChainRecovered.id)?.fromTokenAmount).toBe('100');
+    expect(ordersById.get(onChainRecovered.id)?.allowanceTarget).toBe(
+      COW_VAULT_RELAYER_ADDRESS,
+    );
+
+    // Rejects mismatched Poller spender when on-chain receipt proves direct-CoW funding route
+    await expect(
+      service.prepareTwapOrderApproval({
+        orderId: onChainRecovered.id,
+        accountId: 'account',
+        expectedToken: lowDecimalToken,
+        expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+        retainedAmount: '0',
+        additionalSellAmount: '100',
+      }),
+    ).rejects.toThrow('spender changed');
+
+    // Verified 100-unit approval to proven COW_VAULT_RELAYER_ADDRESS succeeds
+    await expect(
+      service.prepareTwapOrderApproval({
+        orderId: onChainRecovered.id,
+        accountId: 'account',
+        expectedToken: lowDecimalToken,
+        expectedSpender: COW_VAULT_RELAYER_ADDRESS,
+        retainedAmount: '0',
+        additionalSellAmount: '100',
+      }),
+    ).resolves.toMatchObject({
+      amount: '100',
+      spender: COW_VAULT_RELAYER_ADDRESS,
+      tokenInfo: { decimals: 2, address: lowDecimalToken },
+    });
+
+    // Rejects contradictory progress (both 0 and non-zero executedSellAmount < filledParts * partSellAmount) with localized error key
+    const verifiedSnapshot = ordersById.get(onChainRecovered.id)!;
+    for (const invalidExecuted of ['0', '1']) {
+      ordersById.set(onChainRecovered.id, {
+        ...verifiedSnapshot,
+        lastState: {
+          ...verifiedSnapshot.lastState!,
+          filledParts: 1,
+          executedSellAmount: invalidExecuted,
+        },
+      });
+      await expect(
+        service.prepareTwapOrderApproval({
+          orderId: onChainRecovered.id,
+          accountId: 'account',
+          expectedToken: lowDecimalToken,
+          expectedSpender: COW_VAULT_RELAYER_ADDRESS,
+          retainedAmount: '0',
+          additionalSellAmount: invalidExecuted === '0' ? '100' : '99.99',
+        }),
+      ).rejects.toMatchObject({
+        data: { reason: 'invalid_order_progress' },
+      });
+    }
+
+    // Rejects stale approval snapshot if a part fills while async receipt verification is in-flight
+    ordersById.set(onChainRecovered.id, verifiedSnapshot);
+    proxyRPCCall.mockImplementationOnce(async () => [uint256(2)]);
+    proxyRPCCall.mockImplementationOnce(async () => {
+      ordersById.set(onChainRecovered.id, {
+        ...verifiedSnapshot,
+        lastState: {
+          ...verifiedSnapshot.lastState!,
+          filledParts: 1,
+          executedSellAmount: '5000',
+        },
+      });
+      return [createReceipt(onChainRecovered)];
+    });
+    await expect(
+      service.prepareTwapOrderApproval({
+        orderId: onChainRecovered.id,
+        accountId: 'account',
+        expectedToken: lowDecimalToken,
+        expectedSpender: COW_VAULT_RELAYER_ADDRESS,
+        retainedAmount: '0',
+        additionalSellAmount: '100',
+      }),
+    ).rejects.toThrow('remaining amount changed');
+
+    // Rejects static plan tampering (10000 -> 90000) occurring DURING async receipt verification on re-read
+    ordersById.set(onChainRecovered.id, verifiedSnapshot);
+    proxyRPCCall.mockImplementationOnce(async () => [uint256(2)]);
+    proxyRPCCall.mockImplementationOnce(async () => {
+      ordersById.set(onChainRecovered.id, {
+        ...verifiedSnapshot,
+        fromTokenAmount: '900',
+        lastState: {
+          ...verifiedSnapshot.lastState!,
+          totalSellAmount: '90000',
+          partSellAmount: '45000',
+        },
+      });
+      return [createReceipt(onChainRecovered)];
+    });
+    await expect(
+      service.prepareTwapOrderApproval({
+        orderId: onChainRecovered.id,
+        accountId: 'account',
+        expectedToken: lowDecimalToken,
+        expectedSpender: COW_VAULT_RELAYER_ADDRESS,
+        retainedAmount: '0',
+        additionalSellAmount: '900',
+      }),
+    ).rejects.toThrow(/unverified order identity/);
+
+    // Tampering totalSellAmount above on-chain n * partSellAmount (10000 -> 90000) before verification is rejected
+    ordersById.set(onChainRecovered.id, {
+      ...verifiedSnapshot,
+      fromTokenAmount: '900',
+      lastState: {
+        ...verifiedSnapshot.lastState!,
+        totalSellAmount: '90000',
+      },
+    });
+    await expect(
+      service.prepareTwapOrderApproval({
+        orderId: onChainRecovered.id,
+        accountId: 'account',
+        expectedToken: lowDecimalToken,
+        expectedSpender: COW_VAULT_RELAYER_ADDRESS,
+        retainedAmount: '0',
+        additionalSellAmount: '900',
+      }),
+    ).rejects.toThrow(/unverified order identity/);
   });
 
   it('returns the complete wallet scope and separates legacy and Poller allowances', async () => {
