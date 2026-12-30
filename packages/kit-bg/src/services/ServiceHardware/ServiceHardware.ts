@@ -275,6 +275,8 @@ export type IDeviceGetStateOptions = Omit<
 > & {
   /** Reuse an existing desktop BLE link without scanning or reconnecting. */
   desktopBleReuseConnectedOnly?: boolean;
+  /** Optional active operation lease used for preemption checks. */
+  oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   /** Avoid changing the user's preferred transport for background probes. */
   persistTransportType?: boolean;
   params?: GetDeviceStateParams & {
@@ -2262,15 +2264,19 @@ class ServiceHardware extends ServiceBase {
 
   @backgroundMethod()
   async resetHardwareSDK() {
-    await this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(() =>
-      this.sdkInstanceMutex.runExclusive(async () => {
-        this.resetHardwareUiEventQueue();
-        this.clearTrackedConnectedDevices();
-        this.registeredEvents = false;
-        await resetHardwareSDKInstance();
-        this.activeHardwareSDKInstance = undefined;
-        this.activeHardwareTransportType = undefined;
-      }),
+    await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
+    await this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
+      async () => {
+        await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
+        return this.sdkInstanceMutex.runExclusive(async () => {
+          this.resetHardwareUiEventQueue();
+          this.clearTrackedConnectedDevices();
+          this.registeredEvents = false;
+          await resetHardwareSDKInstance();
+          this.activeHardwareSDKInstance = undefined;
+          this.activeHardwareTransportType = undefined;
+        });
+      },
     );
   }
 
@@ -2441,6 +2447,33 @@ class ServiceHardware extends ServiceBase {
     return false;
   }
 
+  private runForegroundOneKeyOperation<T>(
+    operation: (lease: IOneKeyHardwareOperationLease | undefined) => Promise<T>,
+    deviceKey?: string,
+  ): Promise<T> {
+    const serviceHardwareUI = this.backgroundApi?.serviceHardwareUI;
+    if (!serviceHardwareUI?.runExclusiveOneKeyOperation) {
+      return operation(undefined);
+    }
+    const activeLease =
+      serviceHardwareUI.hardwareProcessingManager?.getActiveOneKeyOperationLease?.();
+    // Reuse an active foreground lease to avoid re-entrant semaphore deadlocks
+    // (e.g. withHardwareProcessing -> ensureDeviceUnlocked -> unlockDevice),
+    // while preempting any active background lease before probing WebUSB.
+    const reusableLease =
+      activeLease && activeLease.priority !== 'background'
+        ? activeLease
+        : undefined;
+    return serviceHardwareUI.runExclusiveOneKeyOperation(
+      (lease) => operation(lease),
+      {
+        deviceKey,
+        lease: reusableLease,
+        priority: 'normal',
+      },
+    );
+  }
+
   @backgroundMethod()
   async searchDevices(params?: {
     connectProtocol?: HardwareConnectProtocol;
@@ -2492,52 +2525,57 @@ class ServiceHardware extends ServiceBase {
       // unified connection manager. searchDevices enumerates only the current
       // SDK transport and does not switch from USB to BLE, so probe USB first
       // and fall back to BLE before creating the SDK instance.
-      const hardwareTransportType = await this.prepareHardwareTransport({
-        connectProtocol: params?.connectProtocol,
-        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-        ...(params?.transportType
-          ? { requestedTransportType: params.transportType }
-          : {}),
-      });
-      const hardwareSDK = await this.getSDKInstance({
-        connectId: undefined,
-        connectProtocol: params?.connectProtocol,
-        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-        hardwareTransportType,
-      });
-      const response = await hardwareSDK?.searchDevices();
-      defaultLogger.hardware.sdkLog.log(
-        'searchDevices response: ',
-        JSON.stringify(response),
-      );
-      if (response?.success) {
-        for (const device of response.payload) {
-          if (deviceUtils.isBluetoothSearchDevice(device)) {
-            defaultLogger.hardware.sdkLog.bleSearchDevicesColor({
-              connectId: device.connectId,
-              name: device.name,
-              deviceType: device.deviceType,
-              bleColorCode: device.bleColorCode,
-            });
+      return await this.runForegroundOneKeyOperation(async (lease) => {
+        const hardwareTransportType = await this.prepareHardwareTransport({
+          connectProtocol: params?.connectProtocol,
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+          oneKeyOperationLease: lease,
+          ...(params?.transportType
+            ? { requestedTransportType: params.transportType }
+            : {}),
+        });
+        const hardwareSDK = await this.getSDKInstance({
+          connectId: undefined,
+          connectProtocol: params?.connectProtocol,
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+          hardwareTransportType,
+        });
+        const response = await hardwareSDK?.searchDevices();
+        defaultLogger.hardware.sdkLog.log(
+          'searchDevices response: ',
+          JSON.stringify(response),
+        );
+        if (response?.success) {
+          for (const device of response.payload) {
+            if (deviceUtils.isBluetoothSearchDevice(device)) {
+              defaultLogger.hardware.sdkLog.bleSearchDevicesColor({
+                connectId: device.connectId,
+                name: device.name,
+                deviceType: device.deviceType,
+                bleColorCode: device.bleColorCode,
+              });
+            }
           }
         }
-      }
 
-      // Linux may surface missing udev rules either through libusb or Chromium
-      // WebUSB errors, depending on the active transport path.
-      if (response?.success === false) {
-        // Normal Linux desktop (AppImage/.deb): install the rules via PolicyKit
-        // and retry once, so the user doesn't have to restart the app.
-        if (await this.recoverLinuxWebUsbAccessDeniedError(response.payload)) {
-          const retryResponse = await hardwareSDK?.searchDevices();
-          defaultLogger.hardware.sdkLog.log(
-            'searchDevices response after udev rules: ',
-            JSON.stringify(retryResponse),
-          );
-          return retryResponse;
+        // Linux may surface missing udev rules either through libusb or Chromium
+        // WebUSB errors, depending on the active transport path.
+        if (response?.success === false) {
+          // Normal Linux desktop (AppImage/.deb): install the rules via PolicyKit
+          // and retry once, so the user doesn't have to restart the app.
+          if (
+            await this.recoverLinuxWebUsbAccessDeniedError(response.payload)
+          ) {
+            const retryResponse = await hardwareSDK?.searchDevices();
+            defaultLogger.hardware.sdkLog.log(
+              'searchDevices response after udev rules: ',
+              JSON.stringify(retryResponse),
+            );
+            return retryResponse;
+          }
         }
-      }
-      return response;
+        return response;
+      });
     } finally {
       this.deviceSearchInProgressCount = Math.max(
         this.deviceSearchInProgressCount - 1,
@@ -3077,28 +3115,28 @@ class ServiceHardware extends ServiceBase {
     connectId: string;
     pinType?: DeviceSessionPinType;
   }) {
-    const lease =
-      this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease();
-    if (lease?.signal?.aborted) throw new UserCancelFromOutside();
-    const resolvedTransport = await this.resolveHardwareTransport({
-      connectId,
-      hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-    });
-    const hardwareSDK = await this.getSDKInstance({
-      connectId: resolvedTransport.connectId,
-      hardwareTransportType: resolvedTransport.transportType,
-      hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-    });
-    const unlockParams: CommonParams & {
-      pinType?: DeviceSessionPinType;
-    } = pinType === undefined ? {} : { pinType };
-    return this.convertHardwareResponse(() => {
+    return this.runForegroundOneKeyOperation(async (lease) => {
       if (lease?.signal?.aborted) throw new UserCancelFromOutside();
-      return hardwareSDK?.deviceUnlock(
-        resolvedTransport.connectId,
-        unlockParams,
-      );
-    });
+      const resolvedTransport = await this.resolveHardwareTransport({
+        connectId,
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      });
+      const hardwareSDK = await this.getSDKInstance({
+        connectId: resolvedTransport.connectId,
+        hardwareTransportType: resolvedTransport.transportType,
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      });
+      const unlockParams: CommonParams & {
+        pinType?: DeviceSessionPinType;
+      } = pinType === undefined ? {} : { pinType };
+      return this.convertHardwareResponse(() => {
+        if (lease?.signal?.aborted) throw new UserCancelFromOutside();
+        return hardwareSDK?.deviceUnlock(
+          resolvedTransport.connectId,
+          unlockParams,
+        );
+      });
+    }, connectId);
   }
 
   cancelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3127,12 +3165,14 @@ class ServiceHardware extends ServiceBase {
     walletId,
     immediate,
     oneKeyOperationLease,
+    hardwareTransportType,
   }: {
     connectId?: string;
     walletId?: string;
     forceDeviceResetToHome?: boolean;
     immediate?: boolean;
     oneKeyOperationLease?: IOneKeyHardwareOperationLease;
+    hardwareTransportType?: EHardwareTransportType;
     deviceType?: string;
   }) {
     const manager =
@@ -3170,6 +3210,7 @@ class ServiceHardware extends ServiceBase {
             : await this.getSDKInstance({
                 connectId,
                 hardwareCallContext: EHardwareCallContext.SILENT_CALL,
+                ...(hardwareTransportType ? { hardwareTransportType } : {}),
               });
         if (!isCurrent()) return;
         // sdk.cancel() always cause device re-emit UI_EVENT:  ui-close_window
@@ -3504,12 +3545,14 @@ class ServiceHardware extends ServiceBase {
     const hardwareCallContext =
       options.hardwareCallContext ??
       EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG;
-    const lease = [
-      EHardwareCallContext.USER_INTERACTION,
-      EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
-    ].includes(hardwareCallContext)
-      ? this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease()
-      : undefined;
+    const lease =
+      options.oneKeyOperationLease ??
+      ([
+        EHardwareCallContext.USER_INTERACTION,
+        EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
+      ].includes(hardwareCallContext)
+        ? this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease()
+        : undefined);
     if (lease?.signal?.aborted) throw new UserCancelFromOutside();
     const compatibleConnectId = options.connectId
       ? await this.getCompatibleConnectId({
@@ -4125,19 +4168,22 @@ class ServiceHardware extends ServiceBase {
     connectId,
     desktopBleReuseConnectedOnly,
     hardwareTransportType,
+    oneKeyOperationLease,
     packageBase64,
     uiMode = 'silent',
   }: {
     connectId: string;
     desktopBleReuseConnectedOnly?: boolean;
     hardwareTransportType?: EHardwareTransportType;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
     packageBase64: string;
     uiMode?: 'silent' | 'progress';
   }) {
     const lease =
-      uiMode === 'progress'
+      oneKeyOperationLease ??
+      (uiMode === 'progress'
         ? this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease()
-        : undefined;
+        : undefined);
     if (lease?.signal?.aborted) throw new UserCancelFromOutside();
     if (
       desktopBleReuseConnectedOnly &&
@@ -4582,6 +4628,7 @@ class ServiceHardware extends ServiceBase {
     throwError,
     withUserInteraction,
     vendor,
+    oneKeyOperationLease,
   }: {
     connectId: string | undefined | null;
     deviceId: string | undefined | null;
@@ -4589,6 +4636,7 @@ class ServiceHardware extends ServiceBase {
     throwError: boolean;
     withUserInteraction: boolean;
     vendor?: EHardwareVendor;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   }): Promise<string | undefined> {
     if (!connectId && !(vendor === EHardwareVendor.trezor && deviceId)) {
       return;
@@ -4635,6 +4683,9 @@ class ServiceHardware extends ServiceBase {
       await this.waitForLegacyHardwareCallBoundary(compatibleConnectId);
       const result = await this.convertHardwareResponse(
         () => {
+          if (oneKeyOperationLease?.signal?.aborted) {
+            throw new UserCancelFromOutside();
+          }
           return hardwareSDK.btcGetPublicKey(
             compatibleConnectId,
             deviceId || '',
@@ -4740,8 +4791,10 @@ class ServiceHardware extends ServiceBase {
   }: {
     transportType: EHardwareTransportType;
   }) {
+    await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
     return this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
       async () => {
+        await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
         try {
           if (platformEnv.isExtensionBackgroundServiceWorker) {
             return await this.sdkInstanceMutex.runExclusive(async () => {
@@ -4891,23 +4944,33 @@ class ServiceHardware extends ServiceBase {
     bootloaderRecoveryDeviceType?: IDeviceType;
     expectedDeviceId?: string;
   }) {
-    if (platformEnv.isDesktop) {
-      try {
-        await this.getSingleFirmwareUsbDevice(params?.connectProtocol);
-      } catch (error) {
-        if (error instanceof deviceErrors.FirmwareUpdateLimitOneDevice)
-          throw error;
-        return false;
+    const runProbe = async () => {
+      if (platformEnv.isDesktop) {
+        try {
+          await this.getSingleFirmwareUsbDevice(params?.connectProtocol);
+        } catch (error) {
+          if (error instanceof deviceErrors.FirmwareUpdateLimitOneDevice)
+            throw error;
+          return false;
+        }
       }
+      // Preserve the selected target at the upgrade entry; the workflow checks
+      // its live USB identity again before preparing artifacts or flashing.
+      return this.connectionManager.detectUSBDeviceAvailability(
+        params?.connectId,
+        params?.connectProtocol,
+        params?.bootloaderRecoveryDeviceType,
+        params?.expectedDeviceId,
+      );
+    };
+    const serviceHardwareUI = this.backgroundApi?.serviceHardwareUI;
+    if (!serviceHardwareUI?.runExclusiveOneKeyOperation) {
+      return runProbe();
     }
-    // Preserve the selected target at the upgrade entry; the workflow checks
-    // its live USB identity again before preparing artifacts or flashing.
-    return this.connectionManager.detectUSBDeviceAvailability(
-      params?.connectId,
-      params?.connectProtocol,
-      params?.bootloaderRecoveryDeviceType,
-      params?.expectedDeviceId,
-    );
+    return serviceHardwareUI.runExclusiveOneKeyOperation(() => runProbe(), {
+      deviceKey: params?.connectId,
+      priority: 'normal',
+    });
   }
 
   private async getSingleFirmwareUsbDevice(
