@@ -1,5 +1,7 @@
 // cspell:ignore rews
 import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
+import { ERequestWalletTypeEnum } from '@onekeyhq/shared/types/account';
+import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
   IApiErrorResponse,
   IApiRequestError,
@@ -29,6 +31,7 @@ import type {
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
+import { NO_LOG_OUTPUT } from '../../../types';
 import { redactErrorMessageForLocalLog } from '../../../utils/redactErrorMessage';
 
 import type { IDeviceType } from '@onekeyfe/hd-core';
@@ -40,6 +43,44 @@ export interface IHyperLiquidAccountContext {
 }
 
 export type IHyperLiquidEventStatus = 'success' | 'fail';
+
+// Only fixed categories may cross the log boundary, including calls from RPC.
+const REFERRAL_STEPS = [
+  'start',
+  'build_typed_data',
+  'sign_message',
+  'submit_request',
+  'complete',
+  'error',
+] as const;
+const REFERRAL_CONDITIONS = [
+  'origin_and_action',
+  'account_type',
+  'user_role',
+  'existing_referrer',
+  'all_conditions',
+  'banner_snoozed',
+  'get_referral_info',
+] as const;
+const REFERRAL_ERRORS = [
+  'invalid_signature',
+  'action_cancelled',
+  'api_non_ok',
+  'binding_failed',
+] as const;
+
+export type IReferralBindingErrorCode = (typeof REFERRAL_ERRORS)[number];
+export interface IReferralBindingStep {
+  step: (typeof REFERRAL_STEPS)[number];
+  errorCode?: IReferralBindingErrorCode;
+}
+
+function getReferralWalletType(walletType: string) {
+  return (
+    Object.values(ERequestWalletTypeEnum).find((type) => type === walletType) ??
+    ERequestWalletTypeEnum.UNKNOWN
+  );
+}
 
 export interface IHyperLiquidLogResult {
   status: IHyperLiquidEventStatus;
@@ -219,10 +260,14 @@ export interface IHyperLiquidOrderRequestPayload {
 export class HyperLiquidScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public apiRequestFailure(params: IHyperLiquidApiFailureLogParams) {
+    const { endpoint, action } = params;
+    if (['setReferrer', 'userRole', 'referral'].includes(action)) {
+      return { endpoint, action };
+    }
     // Both requests and responses can identify the wallet in exported logs.
     return {
-      endpoint: params.endpoint,
-      action: params.action,
+      endpoint,
+      action,
       message: redactErrorMessageForLocalLog(params.message),
     };
   }
@@ -459,62 +504,72 @@ export class HyperLiquidScene extends BaseScene {
   @LogToServer()
   @LogToLocal()
   public referralCheckboxInteraction(params: {
-    userAddress: string;
     isChecked: boolean;
     action: 'shown' | 'checked' | 'unchecked';
     walletType: string;
   }) {
-    const { userAddress, ...rest } = params;
-    void userAddress;
-    return rest;
+    const { action, isChecked, walletType } = params;
+    if (
+      !['shown', 'checked', 'unchecked'].includes(action) ||
+      typeof isChecked !== 'boolean'
+    ) {
+      return NO_LOG_OUTPUT;
+    }
+    return { action, isChecked, walletType: getReferralWalletType(walletType) };
   }
 
   /**
    * Log referral binding flow step
    */
   @LogToLocal()
-  public referralBindingStep(params: {
-    step:
-      | 'start'
-      | 'build_typed_data'
-      | 'sign_message'
-      | 'submit_request'
-      | 'complete'
-      | 'error';
-    userAddress: string;
-    message?: string;
-    error?: string;
-  }) {
-    return params;
+  public referralBindingStep({ step, errorCode }: IReferralBindingStep) {
+    if (!REFERRAL_STEPS.includes(step)) return NO_LOG_OUTPUT;
+    return {
+      step,
+      ...(step === 'error' &&
+        errorCode &&
+        REFERRAL_ERRORS.includes(errorCode) && { errorCode }),
+    };
   }
 
   /**
    * Log referral binding result to server
    */
   @LogToServer()
-  public referralBindingResult(params: {
-    userAddress: string;
+  public referralBindingResult({
+    success,
+    errorCode,
+    walletType,
+  }: {
     success: boolean;
-    referralCode: string;
-    errorMessage?: string;
+    errorCode?: IReferralBindingErrorCode;
     walletType: string;
   }) {
-    const { userAddress, ...rest } = params;
-    void userAddress;
-    return rest;
+    if (typeof success !== 'boolean') return NO_LOG_OUTPUT;
+    return {
+      success,
+      walletType: getReferralWalletType(walletType),
+      referralCode: HYPERLIQUID_REFERRAL_CODE,
+      ...(!success &&
+        errorCode &&
+        REFERRAL_ERRORS.includes(errorCode) && { errorMessage: errorCode }),
+    };
   }
 
   /**
    * Log referral promotion condition check
    */
   @LogToLocal({ level: 'info' })
-  public referralConditionCheck(params: {
-    userAddress: string;
-    condition: string;
+  public referralConditionCheck({
+    condition,
+    passed,
+  }: {
+    condition: (typeof REFERRAL_CONDITIONS)[number];
     passed: boolean;
-    reason?: string;
   }) {
-    return params;
+    if (!REFERRAL_CONDITIONS.includes(condition) || typeof passed !== 'boolean')
+      return NO_LOG_OUTPUT;
+    return { condition, passed };
   }
 
   // ============ WebSocket Subscription Lifecycle Logs ============

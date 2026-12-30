@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -20,6 +21,7 @@ import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
 import { withDownloadMutex } from '../../../components/AppUpdate/updateMutex';
+import { isForceUpdateUiActive } from '../hooks/forceUpdateSurfaces';
 import {
   CONTACT_SUPPORT_RECHECK_INTERVAL_MS,
   markPendingContactSupportHandoff,
@@ -612,8 +614,14 @@ describe('featured pre-install CTA desktop capsule consolidation (change #1)', (
       fireEvent.click(
         screen.getByRole('button', { name: 'Download and verify' }),
       );
-      await jest.advanceTimersByTimeAsync(500);
     });
+    // The dialog listener is gone before the download route takes over.
+    cleanup();
+    await act(async () => jest.advanceTimersByTimeAsync(299));
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(isForceUpdateUiActive()).toBe(true);
+    await act(async () => jest.advanceTimersByTimeAsync(1));
+    expect(isForceUpdateUiActive()).toBe(false);
 
     expect(mockRequestTransfer).toHaveBeenCalledWith(
       EAppUpdateStatus.notify,

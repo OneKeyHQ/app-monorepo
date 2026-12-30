@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -17,16 +18,15 @@ import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { isForceUpdateStrategy } from '../../../components/AppUpdate';
 
+import {
+  type IMountedForceUpdateListener,
+  mountedForceUpdateListeners,
+} from './forceUpdateSurfaces';
+
 export const CONTACT_SUPPORT_RECHECK_INTERVAL_MS = 10_000;
 const CONTACT_SUPPORT_HANDOFF_TTL_MS = 5000;
 export const CONTACT_SUPPORT_HANDOFF_WAIT_MS = 1000;
 
-type IMountedForceUpdateListener = {
-  onRemoteResponse: (response: IAppUpdateInfo) => void;
-  onContactSupport: () => void;
-};
-
-const mountedForceUpdateListeners = new Set<IMountedForceUpdateListener>();
 // Each handoff gets a generation so a late mount effect from a superseded
 // handoff can never satisfy a newer one.
 let contactSupportHandoffGeneration = 0;
@@ -124,12 +124,14 @@ const SafeNavigationContext: React.Context<INavigationFocusLike | undefined> =
   ).NavigationContext ?? FallbackNavigationContext;
 
 export interface IUseForceUpdateContactSupportOptions {
+  routeKey?: string;
   initialForceUpdate?: boolean;
   enabled?: boolean;
   onInitialRemoteResponse?: (response: IAppUpdateInfo) => void;
 }
 
 export function useForceUpdateContactSupport({
+  routeKey,
   initialForceUpdate,
   enabled = true,
   onInitialRemoteResponse,
@@ -164,9 +166,24 @@ export function useForceUpdateContactSupport({
     }
   }, []);
 
-  useEffect(() => {
+  // `updateInfo` is seeded from the useAppUpdatePersistAtom() snapshot, which
+  // during the jotai hydration race is still the non-force placeholder on the
+  // first paint. Deriving the lock purely from it would leave a mandatory
+  // update briefly dismissible until fetchAppUpdateInfo() resolves. The route
+  // param is derived from authoritative state at navigation time, so a force
+  // param must win on the first frame (fail-safe toward locked), while a fresh
+  // remote response can unlock the page if the device was added to forceUpdateWhitelist.
+  const resolvedForceUpdate = hasRemoteResponse
+    ? isForceUpdateStrategy(updateInfo?.updateStrategy)
+    : Boolean(initialForceUpdate) ||
+      isForceUpdateStrategy(updateInfo?.updateStrategy);
+  const isForceUpdate = enabled ? resolvedForceUpdate : false;
+
+  useLayoutEffect(() => {
     mountedRef.current = true;
     const listener: IMountedForceUpdateListener = {
+      routeKey,
+      isForceUpdate,
       onRemoteResponse: (response) => {
         if (enabled && mountedRef.current) {
           applyRemoteResponse(response);
@@ -183,7 +200,7 @@ export function useForceUpdateContactSupport({
       mountedRef.current = false;
       mountedForceUpdateListeners.delete(listener);
     };
-  }, [applyRemoteResponse, enabled]);
+  }, [applyRemoteResponse, enabled, isForceUpdate, routeKey]);
 
   // Sync local `updateInfo` when `appUpdatePersistAtom` emits a new snapshot
   // after initial hydration so any external `fetchAppUpdateInfo(true)` call
@@ -231,19 +248,6 @@ export function useForceUpdateContactSupport({
     }
     void refreshUpdateInfo();
   }, [enabled, refreshUpdateInfo]);
-
-  // `updateInfo` is seeded from the useAppUpdatePersistAtom() snapshot, which
-  // during the jotai hydration race is still the non-force placeholder on the
-  // first paint. Deriving the lock purely from it would leave a mandatory
-  // update briefly dismissible until fetchAppUpdateInfo() resolves. The route
-  // param is derived from authoritative state at navigation time, so a force
-  // param must win on the first frame (fail-safe toward locked), while a fresh
-  // remote response can unlock the page if the device was added to forceUpdateWhitelist.
-  const resolvedForceUpdate = hasRemoteResponse
-    ? isForceUpdateStrategy(updateInfo?.updateStrategy)
-    : Boolean(initialForceUpdate) ||
-      isForceUpdateStrategy(updateInfo?.updateStrategy);
-  const isForceUpdate = enabled ? resolvedForceUpdate : false;
 
   // Re-fetch when returning from the support modal (navigation focus),
   // resuming the app from background (AppState 'active'), or regaining window focus.
