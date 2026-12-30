@@ -14,10 +14,15 @@ import {
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
+  getUpdateFileType,
   isAutoUpdateStrategy,
+  isUsableUpdateDownloadUrl,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
+import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // Canonical `isAutoUpdateStrategy` now lives in `shared` so kit-bg services
 // can reuse it; re-export here so existing UI callers keep their import path.
@@ -80,20 +85,105 @@ export const getUpdateReminderActionLabelId = ({
   );
 
 /**
- * Desktop surfaces a dedicated "Update" button in the header for hot updates,
- * so the in-toolbox indicators (the Action Center reminder bar AND the
- * more-actions dot, which would otherwise open an empty Action Center) are
- * duplicates. Treat the desktop + jsBundle combination as redundant and hide
- * both. Native has no header button, so they remain the only affordance.
+ * Whether a desktop update is owned by the top-right update capsule:
+ * desktop app-shell update, neither force nor seamless, not in manualInstall,
+ * no store redirect, and a usable HTTPS download URL.
+ */
+export const canShowDesktopPackageDetails = (
+  info: IAppUpdateInfo,
+  isDesktop = Boolean(platformEnv.isDesktop),
+): boolean =>
+  isDesktop &&
+  Machine.rules.MenuDetails({
+    shell: getUpdateFileType(info) === EUpdateFileType.appShell,
+    forced: info.updateStrategy === EUpdateStrategy.force,
+    seamless: info.updateStrategy === EUpdateStrategy.seamless,
+    manual: info.status === EAppUpdateStatus.manualInstall,
+    store: !!info.storeUrl || !!platformEnv.isDesktopStore,
+    source: isUsableUpdateDownloadUrl(info.downloadUrl),
+  });
+
+/**
+ * Whether an update has already progressed past the initial states
+ * (`notify` / `done`) into downloading, verifying, failed, ready, or
+ * incomplete states.
+ */
+export const isAppUpdateStarted = (status: EAppUpdateStatus): boolean =>
+  Machine.rules.StartedUpdate({ status });
+
+// Presentation may follow a transfer as it progresses. Keep the artifact and
+// consent pinned, and use the full updateIntent for any transfer or install.
+export function presentationIntent(info: IAppUpdateInfo) {
+  return updateIntent({
+    ...info,
+    currentUpdateAttemptId: undefined,
+    downloadedEvent: undefined,
+    readyAt: undefined,
+  });
+}
+
+export function capsuleRouteFacts(
+  info: IAppUpdateInfo,
+  forced: boolean,
+  previewStatus?: EAppUpdateStatus,
+) {
+  return {
+    details: canShowDesktopPackageDetails(info),
+    forced,
+    preview: previewStatus !== undefined,
+    started: isAppUpdateStarted(previewStatus ?? info.status),
+  };
+}
+
+/**
+ * Desktop surfaces dedicated header controls for hot updates and
+ * capsule-managed app-shell updates, so the in-toolbox indicators (the Action
+ * Center reminder bar AND the more-actions dot) are duplicates and must be
+ * hidden. Native, store builds, manualInstall, and force updates keep them.
  */
 export const isToolboxUpdateIndicatorRedundant = ({
   isDesktop,
   fileType,
+  appUpdateInfo,
 }: {
   isDesktop: boolean;
   fileType: EUpdateFileType;
-}): boolean =>
-  Machine.rules.HideIndicator({
-    desktop: !!isDesktop,
+  appUpdateInfo?: IAppUpdateInfo;
+}): boolean => {
+  return Machine.rules.HideIndicator({
+    desktop: isDesktop,
     bundle: fileType === EUpdateFileType.jsBundle,
+    details: appUpdateInfo
+      ? canShowDesktopPackageDetails(appUpdateInfo, isDesktop)
+      : false,
   });
+};
+
+export function shouldShowToolboxDot({
+  isDesktop,
+  appUpdateInfo,
+  needUpdate,
+  firmware,
+  xfpMissing,
+}: {
+  isDesktop: boolean;
+  appUpdateInfo: IAppUpdateInfo;
+  needUpdate: boolean;
+  firmware: boolean;
+  xfpMissing: boolean;
+}) {
+  return Machine.rules.ToolboxDot({
+    firmware,
+    xfpMissing,
+    needUpdate,
+    visible: isShowAppUpdateUIWhenUpdating({
+      updateStrategy: appUpdateInfo.updateStrategy,
+      updateStatus: appUpdateInfo.status,
+    }),
+    redundant: isToolboxUpdateIndicatorRedundant({
+      isDesktop,
+      appUpdateInfo,
+      fileType: getUpdateFileType(appUpdateInfo),
+    }),
+  });
+}

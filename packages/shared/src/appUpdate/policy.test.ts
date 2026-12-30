@@ -668,6 +668,47 @@ describe('update checkpoints and action dispatch', () => {
     ).toBe('wait');
   });
 
+  test.each([
+    EAppUpdateStatus.downloadPackage,
+    EAppUpdateStatus.downloadASC,
+    EAppUpdateStatus.verifyASC,
+    EAppUpdateStatus.verifyPackage,
+    EAppUpdateStatus.downloadPackageFailed,
+    EAppUpdateStatus.downloadASCFailed,
+    EAppUpdateStatus.verifyASCFailed,
+    EAppUpdateStatus.verifyPackageFailed,
+    EAppUpdateStatus.failed,
+    EAppUpdateStatus.updateIncomplete,
+    EAppUpdateStatus.ready,
+  ])('silent package header stays available at %s', (status) => {
+    const facts = {
+      needUpdate: true,
+      shell: true,
+      mode: 'Silent' as const,
+      status,
+      store: false,
+      source: true,
+      autoDownload: true,
+    };
+    expect(Machine.rules.HeaderSurface(facts)).toBe('CapsuleActive');
+    expect(Machine.rules.HeaderSurface({ ...facts, needUpdate: false })).toBe(
+      'CapsuleIdle',
+    );
+    expect(Machine.rules.HeaderSurface({ ...facts, mode: 'Seamless' })).toBe(
+      'CapsuleIdle',
+    );
+    for (const excluded of [
+      { store: true },
+      { shell: false },
+      { source: false },
+      { mode: 'Force' as const },
+    ]) {
+      expect(Machine.rules.HeaderSurface({ ...facts, ...excluded })).not.toBe(
+        'CapsuleActive',
+      );
+    }
+  });
+
   test('Phase 3 peripheral UI projections: VerifyReceipt, HeaderSurface, VersionUpToDate, SettingsVersionItem, and Extension PreviewAction', () => {
     expect(
       Machine.rules.PreviewAction({
@@ -725,20 +766,24 @@ describe('update checkpoints and action dispatch', () => {
       needUpdate: true,
       shell: true,
       mode: 'Silent' as const,
-      ready: false,
-      done: false,
-      manualInstall: false,
+      status: EAppUpdateStatus.notify,
       store: false,
       source: true,
       autoDownload: true,
     };
     expect(Machine.rules.HeaderSurface(baseHeader)).toBe('CapsuleIdle');
+    expect(
+      Machine.rules.HeaderSurface({
+        ...baseHeader,
+        status: EAppUpdateStatus.done,
+      }),
+    ).toBe('CapsuleIdle');
     for (const mode of ['Silent', 'Seamless'] as const) {
       expect(
         Machine.rules.HeaderSurface({
           ...baseHeader,
           mode,
-          manualInstall: true,
+          status: EAppUpdateStatus.manualInstall,
         }),
       ).toBe('Button');
       expect(
@@ -768,7 +813,7 @@ describe('update checkpoints and action dispatch', () => {
         ...baseHeader,
         shell: false,
         mode: 'Silent',
-        ready: false,
+        status: EAppUpdateStatus.downloadPackage,
       }),
     ).toBe('Hidden');
 
