@@ -91,6 +91,10 @@ export type { IStockSimpleChartRange } from './stockSimpleChartData';
 // Pre-measure fallback: the 456px default chart block minus its 40px toolbar
 // row and 16px gap; onLayout below tracks the real (resizable) height.
 const STOCK_SIMPLE_CHART_INITIAL_HEIGHT = 400;
+// Least price range (0.4% of the price) that fills the chart, on every page
+// that draws it. Without it a quiet session, or a stablecoin, is zoomed in until
+// tiny moves read as steep swings.
+const MIN_PRICE_RANGE_RATIO = 0.004;
 
 type IStockSimpleChartState = {
   data: IMarketTokenChart;
@@ -1136,6 +1140,7 @@ export function StockSimpleChartContent({
           data={chartPlaceholder ? EMPTY_CHART_POINTS : chartData}
           height={chartHeight}
           maxLineHeight={maxLineHeight}
+          minPriceRangeRatio={MIN_PRICE_RANGE_RATIO}
           pulseLastPoint={pulseLastPoint}
           previousClose={chartPlaceholder ? undefined : previousClose}
           timeSpanEnd={chartPlaceholder ? undefined : timeSpanEnd}
