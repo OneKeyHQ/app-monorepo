@@ -404,23 +404,12 @@ it.each(['pending', 'accepted', 'rejected'])(
   },
 );
 
-it.each(['early', 'coalesced', 'multi-scope'])(
+it.each(['early', 'coalesced'])(
   'accepts later external edits after %s broadcasts',
   async (timing) => {
     openDialog();
     await press('Custom');
     await receive(sent());
-    if (timing === 'multi-scope') {
-      for (const label of ['Recipient', '0.5%', '0.1%', 'Recipient']) {
-        // eslint-disable-next-line no-await-in-loop
-        await press(label);
-      }
-      expect(sent().swapEnableRecipientAddress).toBe(false);
-      await receive({ ...sent(), swapIncognitoMode: true });
-      await receive({ ...settings(), swapEnableRecipientAddress: true });
-      expect(settings().swapEnableRecipientAddress).toBe(true);
-      return;
-    }
     if (timing === 'early')
       mockSend.mockImplementation(({ payload }: { payload: unknown }) =>
         broadcast(payload),
@@ -742,68 +731,59 @@ it.each([true, false])(
   },
 );
 
+const toggleAroundPresets = ['Recipient', '0.5%', '0.1%', 'Recipient'];
+
+async function acceptCustomEdits(taps: string[]) {
+  const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
+  await receive(initial);
+  openDialog();
+  // Render each accepted edit before the next tap reads the switch state.
+  for (const label of taps) await press(label);
+  return initial;
+}
+
+it('accepts external recipient edits after a combined settings broadcast', async () => {
+  await acceptCustomEdits(toggleAroundPresets);
+  expect(sent().swapEnableRecipientAddress).toBe(false);
+  await receive({ ...sent(), swapIncognitoMode: true });
+  await receive({ ...settings(), swapEnableRecipientAddress: true });
+  expect(settings().swapEnableRecipientAddress).toBe(true);
+});
+
+const switchToAuto = { next: 'Auto', mode: 'Auto', value: 0.1 };
 it.each([
+  { taps: toggleAroundPresets, echoes: [1], ...switchToAuto },
+  { taps: toggleAroundPresets, echoes: [1, 2], ...switchToAuto },
   {
-    taps: ['Recipient', '0.5%', '0.1%', 'Recipient'],
-    echoes: [1],
-    next: 'Auto',
-    expected: {
-      swapSlippagePercentageMode: 'Auto',
-      swapSlippagePercentageCustomValue: 0.1,
-      swapEnableRecipientAddress: false,
-    },
-  },
-  {
-    taps: ['Recipient', '0.5%', '0.1%', 'Recipient'],
-    echoes: [1, 2],
-    next: 'Auto',
-    expected: {
-      swapSlippagePercentageMode: 'Auto',
-      swapSlippagePercentageCustomValue: 0.1,
-      swapEnableRecipientAddress: false,
-    },
+    taps: ['Recipient', 'Recipient', '0.5%', '0.1%'],
+    echoes: [0],
+    ...switchToAuto,
   },
   {
     taps: ['0.5%', 'Recipient', '1 %'],
     echoes: [1],
     next: 'Recipient',
-    expected: {
-      swapSlippagePercentageMode: 'Custom',
-      swapSlippagePercentageCustomValue: 1,
-      swapEnableRecipientAddress: false,
-    },
-  },
-  {
-    taps: ['Recipient', 'Recipient', '0.5%', '0.1%'],
-    echoes: [0],
-    next: 'Auto',
-    expected: {
-      swapSlippagePercentageMode: 'Auto',
-      swapSlippagePercentageCustomValue: 0.1,
-      swapEnableRecipientAddress: false,
-    },
+    mode: 'Custom',
+    value: 1,
   },
 ])(
-  'keeps confirmed later scopes across delayed privacy and earlier echoes ($taps / $echoes -> $next)',
-  async ({ taps, echoes, next, expected }) => {
-    const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
-    await receive(initial);
-    openDialog();
-    for (const label of taps) {
-      // eslint-disable-next-line no-await-in-loop
-      await press(label);
-    }
+  'keeps the latest settings after delayed broadcasts ($taps / $echoes -> $next)',
+  async ({ taps, echoes, next, mode, value }) => {
+    const initial = await acceptCustomEdits(taps);
     await receive(buildSwapIncognitoSettingsUpdate(initial, true));
     for (const i of echoes) await receive(sent(i));
     await press(next);
-    expect(sent()).toMatchObject(expected);
+    expect(sent()).toMatchObject({
+      swapSlippagePercentageMode: mode,
+      swapSlippagePercentageCustomValue: value,
+      swapEnableRecipientAddress: false,
+    });
     for (
       let i = echoes[echoes.length - 1] + 1;
       i < mockSend.mock.calls.length;
       i += 1
-    ) {
+    )
       await receive(sent(i));
-    }
     expect(settings()).toEqual(sent());
   },
 );
