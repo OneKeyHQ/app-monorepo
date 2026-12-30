@@ -160,6 +160,7 @@ const TARGET_PATHS = {
     'apps/mobile/scripts/build-mobile-dev-shell.js',
     'apps/mobile/scripts/dev-cache-paths.js',
     'apps/mobile/scripts/inject-sentry-native-config.sh',
+    'apps/mobile/scripts/inject-tiktok-config.rb',
     'apps/mobile/scripts/install-ios-dev-shell-pods.js',
     'apps/mobile/scripts/ios-simulator-signing.js',
     'apps/mobile/scripts/local-dev-shell-cache.js',
