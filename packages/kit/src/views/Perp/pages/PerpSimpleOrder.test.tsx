@@ -135,6 +135,7 @@ let midPrice = '50000';
 let maxTradeSize = '1';
 let shortMaxTradeSize: string | undefined;
 let markPx: string | undefined;
+const twapMarkAtom = atom('');
 const contextMark = '50000';
 let exchangeLeverage = 10;
 let exchangeMode: 'cross' | 'isolated' = 'cross';
@@ -258,6 +259,7 @@ const switchTradeInstrument = jest.fn(async () => true);
 const actions = {
   current: {
     submitOrder,
+    resetTradingForm: jest.fn(),
     getOrderSigner: jest.fn(),
     updateLeverage,
     switchTradeInstrument,
@@ -515,6 +517,7 @@ const mocks = {
   },
   '../utils/perpsMarketDataFreshness': {
     isPerpsOrderFormDataOfInstrument: async () => true,
+    shouldBlockPerpsTradingForMarketData: () => !quoteFresh,
   },
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
     useActiveAccount: () => {
@@ -528,6 +531,7 @@ const mocks = {
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid': {
     useTradingFormAtom: () => [{}],
+    usePerpsActivePositionAtom: () => [testStore.get(positionsAtom())],
 
     useActiveTradeInstrumentAtom: () => [instrument],
     useHyperliquidActions: () => actions,
@@ -548,6 +552,11 @@ const mocks = {
     default: { toastIfError: jest.fn() },
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpsTwapMarkPrice: () =>
+      useAtomValue(twapMarkAtom, { store: testStore }),
+    useSpotActiveAssetCtxMarkPriceAtom: () => [
+      useAtomValue(twapMarkAtom, { store: testStore }),
+    ],
     perpsActiveAssetAtom: { get: async () => instrument },
     perpsActiveAssetCtxAtom: { get: async () => undefined },
     perpsActiveAssetDataAtom: {
@@ -699,6 +708,7 @@ const mocks = {
   },
   '../hooks/usePerpsMarketDataFreshness': {
     getCurrentPerpsMarketDataFreshness: () => ({ isReady: quoteFresh }),
+    usePerpsOrderFormMarketDataFreshness: () => ({ isReady: quoteFresh }),
   },
   '../hooks/useShowDepositWithdrawModal': {
     useShowDepositWithdrawModal: () => ({
@@ -2076,6 +2086,77 @@ describe('Easy orders at the exchange SDK', () => {
           ],
         }),
       );
+    },
+  );
+
+  const crossed = { title: ETranslations.target_market_data_changed__msg };
+  const equal = { message: ETranslations.perps_trigger_price_equal_current };
+  const unavailable = { title: ETranslations.provider_unavailable };
+  it.each([
+    ['perp', 'long', true, ['50001'], crossed],
+    ['spot', 'short', false, ['49999'], crossed],
+    ['perp', 'short', false, ['50002'], undefined],
+    ['spot', 'long', true, ['50001', '49998'], undefined],
+    ['perp', 'long', true, ['50000'], equal],
+    ['spot', 'short', true, [''], unavailable],
+    ['perp', 'long', undefined, ['50001'], undefined],
+  ] as const)(
+    'checks the reviewed Pro TWAP trigger on %s %s (above: %s, marks: %j)',
+    async (mode, side, expectedTwapTriggerAbove, marks, error) => {
+      const { showOrderConfirmDialog: show } = jest.requireActual<
+        typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+      >('../components/TradingPanel/modals/OrderConfirmModal');
+      const hooks = mocks['../hooks'];
+      jest.doMock('../hooks/useTradingCalculationsForSide', () => hooks);
+      const { useOrderConfirm } = jest.requireActual<
+        typeof import('../hooks/useOrderConfirm')
+      >('../hooks/useOrderConfirm');
+      jest.spyOn(hooks, 'useOrderConfirm').mockImplementation(useOrderConfirm);
+      const context =
+        mocks['@onekeyhq/kit/src/states/jotai/contexts/hyperliquid'];
+      const twapTriggerPrice =
+        expectedTwapTriggerAbove === undefined ? '' : '50000';
+      jest
+        .spyOn(context, 'useActiveTradeInstrumentAtom')
+        .mockReturnValue([{ ...instrument, mode }]);
+      jest.spyOn(context, 'useTradingFormAtom').mockReturnValue([
+        {
+          type: 'market',
+          orderMode: 'twap',
+          side,
+          twapTriggerPrice,
+          twapDurationMinutes: '5',
+        },
+      ]);
+      submitOrder.mockResolvedValue(undefined);
+      testStore.set(twapMarkAtom, expectedTwapTriggerAbove ? '49999' : '50001');
+      show({
+        sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+        intl: createIntl({ locale: 'en', onError: () => {} }),
+        expectedAccountAddress: accountA,
+        overrideSide: side,
+        expectedTwapTriggerAbove,
+      });
+      const dialog = render(<>{dialogContent}</>);
+      for (const mark of marks) {
+        act(() => testStore.set(twapMarkAtom, mark));
+      }
+      await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
+      if (error) {
+        expect(submitOrder).not.toHaveBeenCalled();
+        expect(actions.current.resetTradingForm).not.toHaveBeenCalled();
+        expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith(
+          expect.objectContaining(error),
+        );
+      } else {
+        expect(submitOrder).toHaveBeenCalledTimes(1);
+        expect(submitOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            twapTriggerAbove: expectedTwapTriggerAbove,
+            formData: expect.objectContaining({ side, twapTriggerPrice }),
+          }),
+        );
+      }
     },
   );
 
