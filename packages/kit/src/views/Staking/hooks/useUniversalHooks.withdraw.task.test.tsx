@@ -2503,7 +2503,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(mockNavigate).toHaveBeenCalledTimes(2);
   });
 
-  it('reconciles an accepted unstake after its first report did not reach the server without another signature', async () => {
+  it('completes the withdrawal when the unstake order is saved locally with a failed first server report and still reconciles without another signature (OK-69678)', async () => {
     mockAddEarnOrder.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
       localStatus: 'saved',
       remoteStatus: 'failed',
@@ -2526,15 +2526,19 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       await onSuccess?.(data);
     });
     const completed = jest.fn();
+    const onSuccess = jest.fn();
     const { result } = renderHook(() => useUniversalWithdraw(account));
     const ethena = {
       ...params,
       provider: 'pendle',
       useEthenaCooldown: true,
       onEthenaCooldownUnstakeCompleted: completed,
+      onSuccess,
     };
 
-    await expect(result.current(ethena)).rejects.toThrow();
+    await expect(result.current(ethena)).resolves.toBe(true);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(mockToastError).not.toHaveBeenCalled();
     await result.current({ ...ethena, resumeEthenaCooldownUnstake: true });
     expect(mockReconcileEthena).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2543,13 +2547,13 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
         status: EDecodedTxStatus.Confirmed,
       }),
     );
-    expect(completed).toHaveBeenCalledTimes(1);
+    expect(completed).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledTimes(2);
     expect(mockAddEarnOrder).toHaveBeenCalledTimes(2);
   });
 
   it.each([undefined, 'different-tx'])(
-    'does not resend an uncertain order when the remote transaction is %s',
+    'completes a pending-sync Ethena unstake without error and does not resend when the remote transaction is %s (OK-69678)',
     async (remoteTxId) => {
       mockAddEarnOrder.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
         localStatus: 'saved',
@@ -2574,15 +2578,18 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
         },
       );
       const completed = jest.fn();
+      const onSuccess = jest.fn();
       const { result } = renderHook(() => useUniversalWithdraw(account));
       const ethena = {
         ...params,
         provider: 'pendle',
         useEthenaCooldown: true,
         onEthenaCooldownUnstakeCompleted: completed,
+        onSuccess,
       };
 
-      await expect(result.current(ethena)).rejects.toThrow();
+      await expect(result.current(ethena)).resolves.toBe(true);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
       await result.current({ ...ethena, resumeEthenaCooldownUnstake: true });
       await result.current({ ...ethena, resumeEthenaCooldownUnstake: true });
       expect(mockAddEarnOrder).toHaveBeenCalledTimes(2);
@@ -2591,6 +2598,31 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       expect(mockUpdateOrderStatus).not.toHaveBeenCalled();
     },
   );
+
+  it('marks Ethena unstake as non-queued when sUSDe cooldownDuration is 0 and encodes ERC-4626 withdraw (OK-69678)', async () => {
+    mockBuildUnstake
+      .mockResolvedValueOnce({ tx, orderId: 'swap-order' })
+      .mockResolvedValueOnce({
+        tx: { ...tx, data: '0xb460af94000000000000000000000000' },
+        orderId: 'unstake-order',
+      });
+    mockNavigate.mockImplementation(async ({ onSuccess }) => {
+      await onSuccess?.(submittedData());
+    });
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    await expect(
+      result.current({
+        ...params,
+        provider: 'pendle',
+        useEthenaCooldown: true,
+        onSuccess,
+      }),
+    ).resolves.toBe(true);
+    expect(onSuccess).toHaveBeenCalledWith(expect.any(Array), {
+      isQueued: false,
+    });
+  });
 
   it('shares an in-flight order recording between normal and late unstake callbacks', async () => {
     mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
