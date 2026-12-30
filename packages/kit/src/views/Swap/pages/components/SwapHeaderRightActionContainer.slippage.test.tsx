@@ -404,12 +404,23 @@ it.each(['pending', 'accepted', 'rejected'])(
   },
 );
 
-it.each(['early', 'coalesced'])(
+it.each(['early', 'coalesced', 'multi-scope'])(
   'accepts later external edits after %s broadcasts',
   async (timing) => {
     openDialog();
     await press('Custom');
     await receive(sent());
+    if (timing === 'multi-scope') {
+      for (const label of ['Recipient', '0.5%', '0.1%', 'Recipient']) {
+        // eslint-disable-next-line no-await-in-loop
+        await press(label);
+      }
+      expect(sent().swapEnableRecipientAddress).toBe(false);
+      await receive({ ...sent(), swapIncognitoMode: true });
+      await receive({ ...settings(), swapEnableRecipientAddress: true });
+      expect(settings().swapEnableRecipientAddress).toBe(true);
+      return;
+    }
     if (timing === 'early')
       mockSend.mockImplementation(({ payload }: { payload: unknown }) =>
         broadcast(payload),
@@ -728,5 +739,71 @@ it.each([true, false])(
     if (firstOk) await off(true);
     await on(true);
     expect(settings()).toEqual(coalesced);
+  },
+);
+
+it.each([
+  {
+    taps: ['Recipient', '0.5%', '0.1%', 'Recipient'],
+    echoes: [1],
+    next: 'Auto',
+    expected: {
+      swapSlippagePercentageMode: 'Auto',
+      swapSlippagePercentageCustomValue: 0.1,
+      swapEnableRecipientAddress: false,
+    },
+  },
+  {
+    taps: ['Recipient', '0.5%', '0.1%', 'Recipient'],
+    echoes: [1, 2],
+    next: 'Auto',
+    expected: {
+      swapSlippagePercentageMode: 'Auto',
+      swapSlippagePercentageCustomValue: 0.1,
+      swapEnableRecipientAddress: false,
+    },
+  },
+  {
+    taps: ['0.5%', 'Recipient', '1 %'],
+    echoes: [1],
+    next: 'Recipient',
+    expected: {
+      swapSlippagePercentageMode: 'Custom',
+      swapSlippagePercentageCustomValue: 1,
+      swapEnableRecipientAddress: false,
+    },
+  },
+  {
+    taps: ['Recipient', 'Recipient', '0.5%', '0.1%'],
+    echoes: [0],
+    next: 'Auto',
+    expected: {
+      swapSlippagePercentageMode: 'Auto',
+      swapSlippagePercentageCustomValue: 0.1,
+      swapEnableRecipientAddress: false,
+    },
+  },
+])(
+  'keeps confirmed later scopes across delayed privacy and earlier echoes ($taps / $echoes -> $next)',
+  async ({ taps, echoes, next, expected }) => {
+    const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
+    await receive(initial);
+    openDialog();
+    for (const label of taps) {
+      // eslint-disable-next-line no-await-in-loop
+      await press(label);
+    }
+    await receive(buildSwapIncognitoSettingsUpdate(initial, true));
+    for (const i of echoes) await receive(sent(i));
+    await press(next);
+    expect(sent()).toMatchObject(expected);
+    for (
+      let i = echoes[echoes.length - 1] + 1;
+      i < mockSend.mock.calls.length;
+      i += 1
+    ) {
+      await receive(sent(i));
+    }
+    expect(settings()).toEqual(sent());
   },
 );

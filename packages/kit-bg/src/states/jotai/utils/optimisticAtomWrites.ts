@@ -303,30 +303,49 @@ export function resolveBgEchoForOptimisticWrite(
     return applyBaseAndReplay(name, state, base);
   }
 
-  // The background can coalesce writes with changes to other fields. Confirm
-  // a scope when its keys match (unless still pending with unchanged bg keys),
-  // confirm earlier writes when a key change proves bg moved past them, and
-  // supersede scopes replaced by a brand-new external value.
+  // The background can coalesce writes with changes to other fields. Advance
+  // `witnessSeq` when a key change proves bg moved past earlier writes, and
+  // only retire remaining accepted writes together when none are left behind
+  // to replay a stale snapshot over a later confirmed scope.
   const original = state.unobserved;
   let witnessSeq = -1;
-  const matchedSeqByKey = new Map<string, number>();
+  const matchedKeys = new Set<string>();
   for (const entry of original) {
     if (
-      !entry.keys.every((key) => matchedSeqByKey.has(key)) &&
-      matchesKeys(payload, entry.sentValue, entry.keys)
+      !entry.keys.every((key) => matchedKeys.has(key)) &&
+      matchesKeys(payload, entry.sentValue, entry.keys) &&
+      !matchesKeys(prevBg, payload, entry.keys)
     ) {
-      const changed = !matchesKeys(prevBg, payload, entry.keys);
-      if (changed || !isPending(state, entry.seq)) {
-        for (const key of entry.keys) matchedSeqByKey.set(key, entry.seq);
-        if (changed) witnessSeq = entry.seq;
-      }
+      for (const key of entry.keys) matchedKeys.add(key);
+      witnessSeq = entry.seq;
     }
   }
+  const isExternallySuperseded = (keys: ReadonlyArray<string>) =>
+    !matchesKeys(prevBg, payload, keys) &&
+    !original.some((entry) => matchesKeys(payload, entry.sentValue, keys));
+  const acceptedTail = original.filter(
+    (entry) =>
+      entry.seq > witnessSeq &&
+      !isPending(state, entry.seq) &&
+      !isExternallySuperseded(entry.keys),
+  );
+  const tailKeys = [...new Set(acceptedTail.flatMap((entry) => entry.keys))];
+  const allAcceptedConfirmed =
+    !acceptedTail.length ||
+    (tailKeys.every((key) => !matchedKeys.has(key)) &&
+      matchesKeys(
+        payload,
+        acceptedTail.reduce<Record<string, unknown>>(
+          (acc, entry) => copyKeys(acc, entry.sentValue, entry.keys),
+          {},
+        ),
+        tailKeys,
+      ));
+  if (allAcceptedConfirmed && acceptedTail.length) {
+    witnessSeq = acceptedTail[acceptedTail.length - 1].seq;
+  }
   const isConfirmed = (seq: number, keys: ReadonlyArray<string>) =>
-    seq <= witnessSeq ||
-    keys.every((key) => (matchedSeqByKey.get(key) ?? -1) >= seq) ||
-    (!matchesKeys(prevBg, payload, keys) &&
-      !original.some((entry) => matchesKeys(payload, entry.sentValue, keys)));
+    seq <= witnessSeq || (allAcceptedConfirmed && isExternallySuperseded(keys));
 
   state.unobserved = original.filter(
     (entry) => !isConfirmed(entry.seq, entry.keys),
