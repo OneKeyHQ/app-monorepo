@@ -156,6 +156,9 @@ export interface IDisplayComponentInternalAssets {
   // the same asset: its token address (a coin may have none), and whether it is the network's coin.
   tokenIdOnNetwork?: string;
   isNative?: boolean;
+  // What one of it is worth in the currency the app shows, where the wallet's own send form knew: the app's decoder
+  // names no price.
+  price?: number | string;
   // The coin a token transfer attaches to pay the token's contracts, which return what they don't use.
   isRefundableFee?: boolean;
 }

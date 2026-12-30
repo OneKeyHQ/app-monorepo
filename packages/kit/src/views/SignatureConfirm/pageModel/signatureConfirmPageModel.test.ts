@@ -10,6 +10,7 @@ import {
 import type {
   IDisplayComponent,
   IDisplayComponentApprove,
+  IDisplayComponentInternalAssets,
   IDisplayComponentSimulation,
   IDisplayComponentToken,
   ISignatureConfirmDisplay,
@@ -25,6 +26,7 @@ import {
   findAddressTags,
   getLeadLines,
   getWalletSendPreview,
+  keepWalletSendPrice,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
 
@@ -1421,6 +1423,265 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(keepWalletSendTokenImage(other, formToken)).toBe(other);
     const contract = read(token('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'));
     expect(keepWalletSendTokenImage(contract, formToken)).toBe(contract);
+  });
+
+  it("keeps the worth the wallet send's form showed where the app reads the request itself", () => {
+    // A network the parse request shows nothing for: the app's own decoder reads the send, and its line names no price.
+    const formToken = {
+      address: '',
+      decimals: 7,
+      isNative: true,
+      logoURI: 'coin.png',
+      name: 'Stellar',
+      symbol: 'XLM',
+    };
+    const networkId = 'stellar--mainnet';
+    const known = { networkId, tokenInfo: formToken, price: '0.25' };
+    const preview = buildWalletSendPreviewModel({
+      networkId,
+      tokenInfo: formToken,
+      amount: '4',
+      toAddress: OTHER,
+      price: known.price,
+    });
+    const read = (
+      asset: ISignatureConfirmPageAsset,
+    ): ISignatureConfirmPageModel => ({
+      ...preview,
+      hero: [{ kind: 'asset', asset }],
+    });
+    const priceOf = (model: ISignatureConfirmPageModel) => {
+      const line = model.hero[0];
+      if (line.kind !== 'asset') return undefined;
+      if (line.asset.type === EParseTxComponentType.InternalAssets) {
+        return line.asset.price;
+      }
+      if (line.asset.type === EParseTxComponentType.Token) {
+        return line.asset.token.price;
+      }
+      return undefined;
+    };
+    const internal = (
+      overrides?: Partial<IDisplayComponentInternalAssets>,
+    ): ISignatureConfirmPageAsset => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: '',
+      name: 'Stellar',
+      icon: 'coin.png',
+      symbol: 'XLM',
+      amount: '',
+      amountParsed: '4',
+      transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: '',
+      isNative: true,
+      ...overrides,
+    });
+    // The preview showed the worth; the read line goes on showing it.
+    expect(priceOf(preview)).toBe(0.25);
+    expect(priceOf(keepWalletSendPrice(read(internal()), known))).toBe('0.25');
+    // A chain's own coin can be named by its denomination, and a decoder can leave out which token it read.
+    expect(
+      priceOf(
+        keepWalletSendPrice(
+          read(internal({ tokenIdOnNetwork: 'basecoin' })),
+          known,
+        ),
+      ),
+    ).toBe('0.25');
+    expect(
+      priceOf(
+        keepWalletSendPrice(
+          read(internal({ tokenIdOnNetwork: undefined, isNative: undefined })),
+          known,
+        ),
+      ),
+    ).toBe('0.25');
+
+    // A token is the form's only at the form's address.
+    const formIssued = {
+      ...formToken,
+      address: 'USDC:GFORMISSUER',
+      isNative: false,
+      symbol: 'USDC',
+    };
+    const knownIssued = { networkId, tokenInfo: formIssued, price: '1' };
+    const issued = (tokenIdOnNetwork: string) =>
+      read(internal({ symbol: 'USDC', isNative: false, tokenIdOnNetwork }));
+    expect(
+      priceOf(keepWalletSendPrice(issued(formIssued.address), knownIssued)),
+    ).toBe('1');
+    const lookalike = issued('USDC:GOTHERISSUER');
+    expect(keepWalletSendPrice(lookalike, knownIssued)).toBe(lookalike);
+
+    // Nothing else takes the form's price: another asset, the coin beside a token of its symbol, an NFT.
+    const other = read(internal({ symbol: 'AQUA', isNative: false }));
+    expect(keepWalletSendPrice(other, known)).toBe(other);
+    const coin = read(internal({ symbol: 'USDC', isNative: true }));
+    expect(keepWalletSendPrice(coin, knownIssued)).toBe(coin);
+    const nft = read(internal({ isNFT: true }));
+    expect(keepWalletSendPrice(nft, known)).toBe(nft);
+    // A form that knew no price has none to keep.
+    const unpriced = read(internal());
+    for (const price of [undefined, '', '0', 'NaN']) {
+      expect(
+        keepWalletSendPrice(unpriced, {
+          networkId,
+          tokenInfo: formToken,
+          price,
+        }),
+      ).toBe(unpriced);
+    }
+    // A line the parse request read keeps what that request says of its price, with or without one.
+    const parsed = read({
+      type: EParseTxComponentType.Token,
+      label: '',
+      token: {
+        info: formToken,
+        balance: '0',
+        balanceParsed: '0',
+        fiatValue: '0',
+        price: 0,
+      },
+      amount: '4',
+      amountParsed: '4',
+      networkId: 'stellar--mainnet',
+      showNetwork: false,
+    });
+    expect(keepWalletSendPrice(parsed, known)).toBe(parsed);
+  });
+
+  describe("the wallet send form's price goes only to the line of the form's token", () => {
+    const line = (
+      overrides?: Partial<IDisplayComponentInternalAssets>,
+    ): ISignatureConfirmPageHero => ({
+      kind: 'asset',
+      asset: {
+        type: EParseTxComponentType.InternalAssets,
+        label: '',
+        name: '',
+        icon: '',
+        symbol: 'USDC',
+        amount: '',
+        amountParsed: '4',
+        transferDirection: ETransferDirection.Out,
+        ...overrides,
+      },
+    });
+    const token = (
+      overrides?: Partial<IDisplayComponentToken['token']['info']>,
+    ) => ({
+      address: CONTRACT,
+      decimals: 6,
+      isNative: false,
+      logoURI: '',
+      name: '',
+      symbol: 'USDC',
+      ...overrides,
+    });
+    // The price each line shows after the form's is kept, in the lines' order.
+    const pricesKept = (
+      known: Parameters<typeof keepWalletSendPrice>[1],
+      hero: ISignatureConfirmPageHero[],
+    ) => {
+      const preview = buildWalletSendPreviewModel({
+        networkId: known.networkId,
+        tokenInfo: known.tokenInfo,
+        amount: '4',
+        toAddress: OTHER,
+        price: known.price,
+      });
+      return keepWalletSendPrice({ ...preview, hero }, known).hero.map(
+        (shown) =>
+          shown.kind === 'asset' &&
+          shown.asset.type === EParseTxComponentType.InternalAssets
+            ? shown.asset.price
+            : undefined,
+      );
+    };
+
+    it('a token only at its address, never by its symbol alone', () => {
+      const known = { networkId: 'evm--1', tokenInfo: token(), price: '1' };
+      expect(
+        pricesKept(known, [
+          // The form's token, its address in another case: this network's addresses are the same in any case.
+          line({ tokenIdOnNetwork: CONTRACT.toLowerCase() }),
+          // Another issuer's token of the same symbol.
+          line({ tokenIdOnNetwork: OTHER }),
+          // Lines that name no address are no token's, whatever they are called.
+          line({ tokenIdOnNetwork: undefined }),
+          line({ tokenIdOnNetwork: '', isNative: false }),
+          // The network's coin, were it called the same and given the address.
+          line({ tokenIdOnNetwork: CONTRACT, isNative: true }),
+          // The same address on another network is another token.
+          line({ tokenIdOnNetwork: CONTRACT, networkId: 'evm--10' }),
+          // The coin that pays beside it.
+          line({ symbol: 'ETH', tokenIdOnNetwork: '', isNative: true }),
+        ]),
+      ).toEqual([
+        '1',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it("an address by its letters' case where the network tells addresses apart by it", () => {
+      const known = {
+        networkId: 'tron--0x2b6653dc',
+        tokenInfo: token({ address: 'TFormTokenAddressAbC' }),
+        price: '1',
+      };
+      expect(
+        pricesKept(known, [
+          line({ tokenIdOnNetwork: 'TFormTokenAddressAbC' }),
+          line({ tokenIdOnNetwork: 'TFORMTOKENADDRESSABC' }),
+          line({ tokenIdOnNetwork: 'tformtokenaddressabc' }),
+        ]),
+      ).toEqual(['1', undefined, undefined]);
+    });
+
+    it("the network's coin by the decoder's mark, and an unmarked line only where it names no other token", () => {
+      const coin = { networkId: 'evm--1', price: '3000' };
+      const known = {
+        ...coin,
+        tokenInfo: token({ address: '', isNative: true, symbol: 'ETH' }),
+      };
+      expect(
+        pricesKept(known, [
+          line({ symbol: 'ETH', tokenIdOnNetwork: '', isNative: true }),
+          // A decoder can leave out which token it read.
+          line({ symbol: 'ETH' }),
+          // A token named after the coin, at an address of its own.
+          line({ symbol: 'ETH', tokenIdOnNetwork: CONTRACT }),
+          line({ symbol: 'ETH', tokenIdOnNetwork: CONTRACT, isNative: false }),
+        ]),
+      ).toEqual(['3000', '3000', undefined, undefined]);
+
+      // A coin that goes by its denomination: an unmarked line is the coin at that denomination only.
+      const denominated = {
+        ...coin,
+        networkId: 'cosmos--testchain-1',
+        tokenInfo: token({
+          address: 'basecoin',
+          isNative: true,
+          symbol: 'COIN',
+        }),
+      };
+      expect(
+        pricesKept(denominated, [
+          line({ symbol: 'COIN', tokenIdOnNetwork: 'basecoin' }),
+          line({ symbol: 'COIN', tokenIdOnNetwork: 'ibc/OTHERCOIN' }),
+          line({
+            symbol: 'COIN',
+            tokenIdOnNetwork: 'ibc/OTHERCOIN',
+            isNative: true,
+          }),
+        ]),
+      ).toEqual(['3000', undefined, '3000']);
+    });
   });
 
   it('leads a speed-up with the pending send, and a cancel with the send it stops', () => {

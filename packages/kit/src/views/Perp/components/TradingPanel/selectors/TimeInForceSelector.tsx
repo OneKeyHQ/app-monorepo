@@ -13,6 +13,7 @@ import {
   useInPageDialog,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITIF } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { TIF_OPTIONS } from '../../../utils/timeInForce';
@@ -117,7 +118,12 @@ const TimeInForceSelector = memo<ITimeInForceSelectorProps>(
         >
           TIF
         </SizableText>
-        <XStack alignItems="center" gap="$1" opacity={disabled ? 0.5 : 1}>
+        <XStack
+          alignItems="center"
+          gap="$1"
+          opacity={disabled ? 0.5 : 1}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        >
           <SizableText
             size={isMobile ? '$bodySm' : '$bodyMdMedium'}
             color="$text"
