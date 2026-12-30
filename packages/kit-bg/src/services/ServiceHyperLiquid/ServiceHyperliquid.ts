@@ -383,6 +383,7 @@ type ITradesHistoryRecovery = {
   stale: boolean;
   latest?: ITradesHistoryRequest;
   pending: Set<ITradesHistoryRequest>;
+  pendingFills?: IFill[];
 };
 
 type IChangeActiveAssetResult = {
@@ -1957,12 +1958,14 @@ export default class ServiceHyperliquid extends ServiceBase {
     item.request = this._loadTradesHistory(accountAddress, item).finally(() => {
       recovery.pending.delete(item);
       if (recovery.latest === item) recovery.latest = undefined;
-      if (
-        !recovery.stale &&
-        !recovery.pending.size &&
-        this._tradesHistoryRecoveries.get(key) === recovery
-      ) {
-        this._tradesHistoryRecoveries.delete(key);
+      if (!recovery.pending.size) {
+        recovery.pendingFills = undefined;
+        if (
+          !recovery.stale &&
+          this._tradesHistoryRecoveries.get(key) === recovery
+        ) {
+          this._tradesHistoryRecoveries.delete(key);
+        }
       }
     });
     return item.request;
@@ -2020,9 +2023,12 @@ export default class ServiceHyperliquid extends ServiceBase {
           return latest;
         }
         // Keep WebSocket fills that arrived while the history request was running.
-        const sorted = this._sortAndDedupeFills(
-          sameAccount ? [...latest.fills, ...fills] : fills,
-        );
+        const sorted = this._sortAndDedupeFills([
+          ...(activeRecovery.pendingFills ?? []),
+          ...(sameAccount ? latest.fills : []),
+          ...fills,
+        ]);
+        activeRecovery.pendingFills = undefined;
         storedFills = sorted;
         // Retire older requests only after a successful merge. A newer
         // failed refresh must not discard the first usable response.
@@ -2052,12 +2058,28 @@ export default class ServiceHyperliquid extends ServiceBase {
 
     await perpsTradesHistoryDataAtom.set(
       (current: IPerpsTradesHistoryDataAtom) => {
+        const key = userAddress?.toLowerCase();
         if (
           !current.isLoaded ||
-          (userAddress &&
+          (key &&
             current.accountAddress &&
-            userAddress.toLowerCase() !== current.accountAddress.toLowerCase())
+            key !== current.accountAddress.toLowerCase())
         ) {
+          // Keep live fills private until this account's first history is ready.
+          const recovery = key
+            ? this._tradesHistoryRecoveries.get(key)
+            : undefined;
+          if (
+            recovery?.pending.size &&
+            jotaiDefaultStore
+              .get(perpsActiveAccountAtom.atom())
+              .accountAddress?.toLowerCase() === key
+          ) {
+            recovery.pendingFills ??= [];
+            recovery.pendingFills.push(
+              ...filterSupportedTradeHistoryFills(newFills),
+            );
+          }
           return current;
         }
 

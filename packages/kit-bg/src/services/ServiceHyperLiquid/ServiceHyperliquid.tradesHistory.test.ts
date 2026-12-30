@@ -90,6 +90,55 @@ it('keeps distinct zero-ID conversions across history and live replay', async ()
   ]);
 });
 
+it.each(['empty', 'previous account'])(
+  'merges live fills into the first history response (cache: %s)',
+  async (cache) => {
+    const trade = (tid: number): IFill => ({
+      ...dust(tid),
+      coin: 'BTC',
+      dir: 'Open Long',
+      side: 'B',
+      tid,
+    });
+    if (cache === 'previous account') {
+      await perpsTradesHistoryDataAtom.set({
+        accountAddress: '0xdef',
+        fills: [trade(5)],
+        isLoaded: true,
+        latestTime: trade(5).time,
+      });
+    }
+    const started = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<IFill[]>();
+    mockUserFills.mockImplementationOnce(() => {
+      started.resolve();
+      return response.promise;
+    });
+    const first = service.loadTradesHistory(account);
+    await started.promise;
+    await service.appendTradesHistory(
+      [trade(2), { ...trade(6), coin: '#10' }],
+      '0xABC',
+    );
+    await service.appendTradesHistory([trade(1)], account);
+    await service.appendTradesHistory([trade(3)], '0x999');
+    expect((await perpsTradesHistoryDataAtom.get()).fills).toEqual(
+      cache === 'empty' ? [] : [trade(5)],
+    );
+    response.resolve([trade(1)]);
+    const expected = [trade(2), trade(1)];
+    expect(await first).toEqual(expected);
+    expect(await perpsTradesHistoryDataAtom.get()).toMatchObject({
+      accountAddress: account,
+      fills: expected,
+      latestTime: trade(2).time,
+      isLoaded: true,
+    });
+    expect(await service.loadTradesHistory(account)).toEqual(expected);
+    expect(mockUserFills).toHaveBeenCalledTimes(1);
+  },
+);
+
 it('shares only in-flight forced refreshes for the same account and time range', async () => {
   const now = jest.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
   const started = Promise.withResolvers<void>();
@@ -182,19 +231,21 @@ it('attaches a newly opened chart to the active recovery ahead of its older cold
     });
   const initial = service.loadTradesHistory(account);
   await started.promise;
+  await service.appendTradesHistory([dust(3)], account);
   const renewed = service.loadTradesHistory(account, { force: true });
   await refreshing.promise;
   const pane = service.loadTradesHistory(account);
   recovery.resolve([dust(2)]);
-  await renewed;
-  await service.appendTradesHistory([dust(3)], account);
+  expect(await renewed).toEqual([dust(3), dust(2)]);
+  await service.appendTradesHistory([dust(4)], account);
   cold.resolve([dust(1)]);
-  expect(await initial).toEqual([dust(3), dust(2)]);
+  expect(await initial).toEqual([dust(4), dust(3), dust(2)]);
   expect((await perpsTradesHistoryDataAtom.get()).fills).toEqual([
+    dust(4),
     dust(3),
     dust(2),
   ]);
-  expect(await pane).toEqual([dust(2)]);
+  expect(await pane).toEqual([dust(3), dust(2)]);
   expect(mockUserFills).toHaveBeenCalledTimes(2);
 });
 
@@ -310,6 +361,7 @@ it('discards an in-flight cold load and its memo on same-account reset', async (
     .mockResolvedValueOnce([dust(2)]);
   const old = service.loadTradesHistory(account);
   await started.promise;
+  await service.appendTradesHistory([dust(3)], account);
   await service.resetTradesHistory();
   first.resolve([dust(1)]);
   await old;
@@ -370,15 +422,16 @@ it('keeps the first successful load when a later forced refresh fails', async ()
   const refresh = () => service.loadTradesHistory(account, { force: true });
   const pending = refresh();
   await started.promise;
+  await service.appendTradesHistory([dust(3)], account);
   await perpsTradesHistoryRefreshHookAtom.set({ refreshHook: Date.now() });
   await expect(refresh()).rejects.toThrow('offline');
   first.resolve([dust(2)]);
   await pending;
   expect(await perpsTradesHistoryDataAtom.get()).toMatchObject({
     isLoaded: true,
-    fills: [dust(2)],
+    fills: [dust(3), dust(2)],
   });
-  expect(await service.loadTradesHistory(account)).toEqual([dust(2)]);
+  expect(await service.loadTradesHistory(account)).toEqual([dust(3), dust(2)]);
   expect(mockUserFills).toHaveBeenCalledTimes(2);
 });
 
@@ -417,6 +470,7 @@ it('starts a fresh recovery after another disconnect and ignores the late respon
   service.markTradesHistoryStale(account);
   const pending = service.loadTradesHistory(account);
   await started.promise;
+  await service.appendTradesHistory([dust(3)], account);
   service.markTradesHistoryStale(account);
   await Promise.all([
     service.loadTradesHistory(account),

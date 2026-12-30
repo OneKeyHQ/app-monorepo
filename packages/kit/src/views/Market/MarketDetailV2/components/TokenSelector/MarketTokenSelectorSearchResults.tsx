@@ -115,12 +115,17 @@ type ISearchTokenSort = {
   order: ISelectorSortOrder;
 };
 
-function useSearchTokenHeaderCells(
-  sort?: ISearchTokenSort,
-  onSortPress?: (field: ISearchTokenSortField) => void,
-): ISelectorHeaderCell[] {
+function useSearchTokenColumns({
+  showTradeButton,
+  sort,
+  onSortPress,
+}: {
+  showTradeButton?: boolean;
+  sort?: ISearchTokenSort;
+  onSortPress?: (field: ISearchTokenSortField) => void;
+}): { headerCells: ISelectorHeaderCell[]; nameColumnWidth: number } {
   const intl = useIntl();
-  return useMemo(() => {
+  const headerCells = useMemo(() => {
     const sortProps = (field: ISearchTokenSortField) =>
       onSortPress
         ? {
@@ -159,8 +164,17 @@ function useSearchTokenHeaderCells(
         ),
         ...sortProps('turnover'),
       },
+      ...(showTradeButton
+        ? [{ key: 'trade', width: TOKEN_SELECTOR_TRADE_COLUMN_WIDTH }]
+        : []),
     ];
-  }, [intl, onSortPress, sort]);
+  }, [intl, onSortPress, showTradeButton, sort]);
+  return {
+    headerCells,
+    nameColumnWidth: showTradeButton
+      ? TOKEN_SELECTOR_TRADE_NAME_COLUMN_WIDTH
+      : TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH,
+  };
 }
 
 /**
@@ -644,20 +658,9 @@ export function MarketSearchTokenSection({
   showTradeButton?: boolean;
 }) {
   const intl = useIntl();
-  const metricCells = useSearchTokenHeaderCells();
-  const headerCells = useMemo(
-    () =>
-      showTradeButton
-        ? [
-            ...metricCells,
-            { key: 'trade', width: TOKEN_SELECTOR_TRADE_COLUMN_WIDTH },
-          ]
-        : metricCells,
-    [metricCells, showTradeButton],
-  );
-  const nameColumnWidth = showTradeButton
-    ? TOKEN_SELECTOR_TRADE_NAME_COLUMN_WIDTH
-    : TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH;
+  const { headerCells, nameColumnWidth } = useSearchTokenColumns({
+    showTradeButton,
+  });
   return (
     <YStack>
       <MarketSearchSectionTitle
@@ -714,10 +717,13 @@ export function TokenTabList({
   items,
   onPress,
   headerBg,
+  showTradeButton,
 }: {
   items: IMarketSearchResultToken[];
   onPress: (item: IMarketSearchResultToken) => void;
   headerBg?: '$bg' | '$bgApp';
+  // Ends each row with a trade button, for a contract address search.
+  showTradeButton?: boolean;
 }) {
   const intl = useIntl();
   const [sort, setSort] = useState<ISearchTokenSort | undefined>(undefined);
@@ -729,7 +735,11 @@ export function TokenTabList({
       return order ? { field, order } : undefined;
     });
   }, []);
-  const headerCells = useSearchTokenHeaderCells(sort, handleSortPress);
+  const { headerCells, nameColumnWidth } = useSearchTokenColumns({
+    showTradeButton,
+    sort,
+    onSortPress: handleSortPress,
+  });
   const rows = useMemo(
     () =>
       sort
@@ -743,10 +753,10 @@ export function TokenTabList({
         bg={headerBg}
         nameTitle={intl.formatMessage({ id: ETranslations.global_name })}
         cells={headerCells}
-        nameColumnWidth={TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH}
+        nameColumnWidth={nameColumnWidth}
       />
     ),
-    [headerBg, headerCells, intl],
+    [headerBg, headerCells, intl, nameColumnWidth],
   );
 
   return (
@@ -762,7 +772,8 @@ export function TokenTabList({
           onPress={onPress as (item: IMarketToken) => void}
           subtitleVariant="nameAddress"
           columns={SEARCH_TOKEN_COLUMNS}
-          nameColumnWidth={TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH}
+          nameColumnWidth={nameColumnWidth}
+          showTradeButton={showTradeButton}
         />
       )}
       contentContainerStyle={{
