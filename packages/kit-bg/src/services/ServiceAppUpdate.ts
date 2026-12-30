@@ -1491,7 +1491,11 @@ class ServiceAppUpdate extends ServiceBase {
                 task?.status === EPendingInstallTaskStatus.pending &&
                 isForwardBundleSwitch(task)
               ) {
-                void this.fetchAppUpdateInfo().catch(() => undefined);
+                void this.fetchAppUpdateInfo().catch((error: unknown) => {
+                  defaultLogger.app.appUpdate.log(
+                    `Desktop OTA refresh after reload failed: ${getUpdateError(error, 'download').code}`,
+                  );
+                });
               }
               await this.resumePendingQuitInstall(info, task);
               return undefined;

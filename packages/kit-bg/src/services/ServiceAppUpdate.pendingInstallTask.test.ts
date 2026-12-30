@@ -769,6 +769,25 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     expect(appUpdateState.status).toBe(EAppUpdateStatus.done);
   });
 
+  test('renderer recovery logs a failed poll without consuming the queued OTA', async () => {
+    setReadyState();
+    await service.readyToInstall();
+    const queued = pendingTaskValue;
+    const { defaultLogger } = jest.requireMock<{
+      defaultLogger: { app: { appUpdate: { log: jest.Mock } } };
+    }>('@onekeyhq/shared/src/logger/logger');
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockRejectedValueOnce(
+        createUpdateError({ code: EUpdateErrorCode.timeout, step: 'download' }),
+      );
+    expect(await service.reconcileForeground()).toBeUndefined();
+    expect(pendingTaskValue).toEqual(queued);
+    expect(defaultLogger.app.appUpdate.log).toHaveBeenCalledWith(
+      `Desktop OTA refresh after reload failed: ${EUpdateErrorCode.timeout}`,
+    );
+  });
+
   test('a changelog refresh presents a newly mandatory verified OTA', async () => {
     setReadyState({ updateStrategy: EUpdateStrategy.silent });
     await service.readyToInstall();
