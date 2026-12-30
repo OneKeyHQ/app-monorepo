@@ -52,6 +52,8 @@ export type IUniversalBorrowActionState = {
   isCheckAmountMessageError: boolean;
   checkAmountResult?: boolean;
   riskOfLiquidationAlert?: boolean;
+  // Morpho: its router isn't allowed to act for the account yet
+  isAuthorizationNeeded: boolean;
 };
 
 type IBorrowCheckAmountState = {
@@ -198,6 +200,9 @@ export function useUniversalBorrowAction({
     useState<IBorrowCheckAmountState>(() =>
       createEmptyBorrowCheckAmountState({ requestKey: '' }),
     );
+  // The market and account whose check last named an authorization. It holds
+  // for any amount, so it stays while the next one is checked
+  const [authorizationScopeKey, setAuthorizationScopeKey] = useState<string>();
   const transactionConfirmationRequestNonceRef = useRef(0);
   const estimateFeeRequestNonceRef = useRef(0);
   const checkAmountRequestNonceRef = useRef(0);
@@ -625,6 +630,20 @@ export function useUniversalBorrowAction({
         const verdict = readEarnCheckAmountResponse(response);
         const result = response.data?.result;
         if (verdict.passed && typeof result === 'boolean') {
+          const approvals = response.data?.quote?.approvals;
+          if (result) {
+            setAuthorizationScopeKey(
+              approvals?.some(({ type }) => type === 'authorize')
+                ? transactionConfirmationScopeKey
+                : undefined,
+            );
+          } else if (approvals) {
+            setAuthorizationScopeKey(
+              approvals.some(({ type }) => type === 'authorize')
+                ? transactionConfirmationScopeKey
+                : undefined,
+            );
+          }
           setCheckAmountState({
             requestKey,
             checkAmountMessage: '',
@@ -780,5 +799,7 @@ export function useUniversalBorrowAction({
     isCheckAmountMessageError,
     checkAmountResult: effectiveCheckAmountState.checkAmountResult,
     riskOfLiquidationAlert: effectiveCheckAmountState.riskOfLiquidationAlert,
+    isAuthorizationNeeded:
+      authorizationScopeKey === transactionConfirmationScopeKey,
   };
 }

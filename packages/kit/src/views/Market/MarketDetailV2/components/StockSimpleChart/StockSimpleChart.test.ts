@@ -7,7 +7,11 @@ import {
   TOKEN_SIMPLE_CHART_RANGES,
   applyStockSimpleChartClosingPrice,
   buildStockSimpleChartScopeKey,
+  canAutoFallbackStockSimpleChartRange,
   fetchStockSimpleChartPoints,
+  getStockSimpleChartFallbackBucketSeconds,
+  getTokenSimpleChartExcludedAllFallbackIntervals,
+  getTokenSimpleChartFallbackRanges,
   hasStockSimpleChartSessions,
   isStockSimpleChartListingPaused,
   isStockSimpleChartRangeLive,
@@ -17,9 +21,11 @@ import {
   isStockSimpleChartSessionSeriesCurrent,
   mergeStockSimpleChartLivePrice,
   resolveStockSimpleChartBucketSeconds,
+  resolveStockSimpleChartCloseReference,
   resolveStockSimpleChartDisplayPoints,
   resolveStockSimpleChartHeadlinePreviousClose,
   resolveStockSimpleChartLivePrice,
+  resolveStockSimpleChartMarketSession,
   resolveStockSimpleChartMinRefreshMs,
   resolveStockSimpleChartPreviousClose,
   resolveStockSimpleChartPulseLastPoint,
@@ -28,6 +34,7 @@ import {
   resolveStockSimpleChartRequestScope,
   resolveStockSimpleChartSessionEnd,
   resolveStockSimpleChartTrend,
+  shouldEndStockSimpleChartOnLatestTrade,
   shouldMergeStockSimpleChartLivePrice,
   shouldStoreStockSimpleChartSeries,
 } from './stockSimpleChartData';
@@ -664,6 +671,281 @@ describe('fetchStockSimpleChartPoints', () => {
     expect(serviceMarketV2.fetchMarketTokenKline.mock.calls).toHaveLength(0);
     expect(result).toEqual([[nowSeconds - 60, 84]]);
   });
+
+  it('falls back to DEX token k-line on All when CoinGecko returns empty', async () => {
+    serviceToken.fetchTokenInfoOnly.mockResolvedValue({
+      info: {},
+    } as Awaited<ReturnType<typeof serviceToken.fetchTokenInfoOnly>>);
+    serviceMarket.fetchTokenChart.mockResolvedValue([]);
+    serviceMarketV2.fetchMarketTokenKline.mockResolvedValueOnce({
+      total: 2,
+      points: [
+        { t: nowSeconds - 14 * 24 * 60 * 60, o: 1, h: 1, l: 1, c: 1, v: 10 },
+        { t: nowSeconds - 7 * 24 * 60 * 60, o: 2, h: 2, l: 2, c: 2, v: 20 },
+      ],
+    });
+
+    const result = await fetchStockSimpleChartPoints({
+      isNative: false,
+      networkId: 'sol--101',
+      priceMode: 'token',
+      range: 'All',
+      tokenAddress: '5dvXTZ...QEC6',
+    });
+
+    expect(serviceMarketV2.fetchMarketTokenKline.mock.calls).toEqual([
+      [
+        {
+          interval: '1W',
+          networkId: 'sol--101',
+          tokenAddress: '5dvXTZ...QEC6',
+          timeFrom: nowSeconds - 5 * 365 * 24 * 60 * 60,
+          timeTo: nowSeconds,
+          autoHandleError: false,
+        },
+      ],
+    ]);
+    expect(result).toEqual([
+      [nowSeconds - 14 * 24 * 60 * 60, 1],
+      [nowSeconds - 7 * 24 * 60 * 60, 2],
+    ]);
+    expect(getStockSimpleChartFallbackBucketSeconds(result)).toBe(
+      7 * 24 * 60 * 60,
+    );
+  });
+
+  it('falls back to DEX token k-line on All even when coinGeckoId is supplied alongside contract identity', async () => {
+    serviceMarket.fetchTokenChart.mockResolvedValueOnce([]);
+    serviceMarketV2.fetchMarketTokenKline.mockResolvedValueOnce({
+      total: 2,
+      points: [
+        { t: nowSeconds - 14 * 24 * 60 * 60, o: 10, h: 10, l: 10, c: 10, v: 1 },
+        { t: nowSeconds - 7 * 24 * 60 * 60, o: 12, h: 12, l: 12, c: 12, v: 2 },
+      ],
+    });
+
+    const result = await fetchStockSimpleChartPoints({
+      coinGeckoId: 'aapl-xstock',
+      isNative: false,
+      networkId: 'sol--101',
+      priceMode: 'token',
+      range: 'All',
+      tokenAddress: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp',
+    });
+
+    expect(serviceMarket.fetchTokenChart.mock.calls).toEqual([
+      ['aapl-xstock', 'max', { requestCurrency: 'usd' }],
+    ]);
+    expect(result).toEqual([
+      [nowSeconds - 14 * 24 * 60 * 60, 10],
+      [nowSeconds - 7 * 24 * 60 * 60, 12],
+    ]);
+    expect(getStockSimpleChartFallbackBucketSeconds(result)).toBe(
+      7 * 24 * 60 * 60,
+    );
+  });
+
+  it('keeps unprobed fine intervals such as 1m available when excluding already-probed ranges on All fallback', async () => {
+    const excluded = getTokenSimpleChartExcludedAllFallbackIntervals([
+      '1D',
+      '1W',
+      '1M',
+      '1Y',
+    ]);
+    expect(excluded).toEqual(['5m', '1H', '4H', '1D']);
+
+    serviceToken.fetchTokenInfoOnly.mockResolvedValue({
+      info: {},
+    } as Awaited<ReturnType<typeof serviceToken.fetchTokenInfoOnly>>);
+    serviceMarket.fetchTokenChart.mockResolvedValue([]);
+    serviceMarketV2.fetchMarketTokenKline
+      .mockResolvedValueOnce({ total: 0, points: [] })
+      .mockResolvedValueOnce({
+        total: 2,
+        points: [
+          { t: nowSeconds - 120, o: 1, h: 1, l: 1, c: 1, v: 1 },
+          { t: nowSeconds - 60, o: 2, h: 2, l: 2, c: 2, v: 2 },
+        ],
+      });
+
+    const result = await fetchStockSimpleChartPoints({
+      excludeAllFallbackIntervals: excluded,
+      isNative: false,
+      networkId: 'sol--101',
+      priceMode: 'token',
+      range: 'All',
+      tokenAddress: 'brand-new-token',
+    });
+
+    expect(
+      serviceMarketV2.fetchMarketTokenKline.mock.calls.map(
+        ([call]) => call.interval,
+      ),
+    ).toEqual(['1W', '1m']);
+    expect(getStockSimpleChartFallbackBucketSeconds(result)).toBe(60);
+  });
+
+  it('steps down to finer k-line intervals on All for newly launched DEX tokens', async () => {
+    serviceToken.fetchTokenInfoOnly.mockResolvedValue({
+      info: {},
+    } as Awaited<ReturnType<typeof serviceToken.fetchTokenInfoOnly>>);
+    serviceMarket.fetchTokenChart.mockResolvedValue([]);
+    serviceMarketV2.fetchMarketTokenKline
+      // 1W returns only 1 point; 1D returns 2 points.
+      .mockResolvedValueOnce({
+        total: 1,
+        points: [
+          { t: nowSeconds - 24 * 60 * 60, o: 1, h: 1, l: 1, c: 1, v: 5 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        total: 2,
+        points: [
+          { t: nowSeconds - 2 * 24 * 60 * 60, o: 1, h: 1, l: 1, c: 1, v: 5 },
+          { t: nowSeconds - 24 * 60 * 60, o: 2, h: 2, l: 2, c: 2, v: 8 },
+        ],
+      });
+
+    const result = await fetchStockSimpleChartPoints({
+      isNative: false,
+      networkId: 'sol--101',
+      priceMode: 'token',
+      range: 'All',
+      tokenAddress: 'new-token',
+    });
+
+    expect(
+      serviceMarketV2.fetchMarketTokenKline.mock.calls.map(
+        ([call]) => call.interval,
+      ),
+    ).toEqual(['1W', '1D']);
+    expect(result).toEqual([
+      [nowSeconds - 2 * 24 * 60 * 60, 1],
+      [nowSeconds - 24 * 60 * 60, 2],
+    ]);
+  });
+
+  it('falls back to DEX token k-line on All when CoinGecko throws and rethrows if both fail', async () => {
+    serviceToken.fetchTokenInfoOnly.mockResolvedValue({
+      info: {},
+    } as Awaited<ReturnType<typeof serviceToken.fetchTokenInfoOnly>>);
+    serviceMarket.fetchTokenChart.mockRejectedValueOnce(new Error('not found'));
+    serviceMarketV2.fetchMarketTokenKline.mockResolvedValueOnce({
+      total: 2,
+      points: [
+        { t: nowSeconds - 14 * 24 * 60 * 60, o: 3, h: 3, l: 3, c: 3, v: 1 },
+        { t: nowSeconds - 7 * 24 * 60 * 60, o: 4, h: 4, l: 4, c: 4, v: 2 },
+      ],
+    });
+
+    const recovered = await fetchStockSimpleChartPoints({
+      isNative: false,
+      networkId: 'sol--101',
+      priceMode: 'token',
+      range: 'All',
+      tokenAddress: 'unlisted',
+    });
+    expect(recovered).toEqual([
+      [nowSeconds - 14 * 24 * 60 * 60, 3],
+      [nowSeconds - 7 * 24 * 60 * 60, 4],
+    ]);
+
+    serviceMarket.fetchTokenChart.mockRejectedValueOnce(new Error('offline'));
+    serviceMarketV2.fetchMarketTokenKline.mockRejectedValue(
+      new Error('kline offline'),
+    );
+    await expect(
+      fetchStockSimpleChartPoints({
+        isNative: false,
+        networkId: 'sol--101',
+        priceMode: 'token',
+        range: 'All',
+        tokenAddress: 'unlisted',
+      }),
+    ).rejects.toThrow('offline');
+
+    // A failed coarse candidate must not be masked by an empty finer candidate.
+    serviceMarket.fetchTokenChart.mockResolvedValueOnce([]);
+    serviceMarketV2.fetchMarketTokenKline
+      .mockRejectedValueOnce(new Error('weekly failed'))
+      .mockResolvedValue({ total: 0, points: [] });
+    await expect(
+      fetchStockSimpleChartPoints({
+        isNative: false,
+        networkId: 'sol--101',
+        priceMode: 'token',
+        range: 'All',
+        tokenAddress: 'unlisted',
+      }),
+    ).rejects.toThrow('weekly failed');
+  });
+});
+
+describe('DEX token simple chart fallback ranges', () => {
+  it('enables auto-fallback for token mode without marketAssetId when DEX or contract identity is present', () => {
+    expect(canAutoFallbackStockSimpleChartRange({ priceMode: 'token' })).toBe(
+      true,
+    );
+    expect(
+      canAutoFallbackStockSimpleChartRange({
+        priceMode: 'token',
+        marketAssetId: 'bitcoin',
+      }),
+    ).toBe(false);
+    expect(
+      canAutoFallbackStockSimpleChartRange({
+        priceMode: 'token',
+        coinGeckoId: 'bitcoin',
+      }),
+    ).toBe(false);
+    expect(
+      canAutoFallbackStockSimpleChartRange({
+        priceMode: 'token',
+        coinGeckoId: 'aapl-xstock',
+        networkId: 'sol--101',
+        tokenAddress: '0xcontract',
+      }),
+    ).toBe(true);
+    expect(canAutoFallbackStockSimpleChartRange({ priceMode: 'share' })).toBe(
+      false,
+    );
+  });
+
+  it('expands rightward from short ranges and steps leftward from All or 1Y', () => {
+    expect(getTokenSimpleChartFallbackRanges('1H')).toEqual([
+      '1D',
+      '1W',
+      '1M',
+      '1Y',
+      'All',
+    ]);
+    expect(getTokenSimpleChartFallbackRanges('1D')).toEqual([
+      '1W',
+      '1M',
+      '1Y',
+      'All',
+    ]);
+    expect(getTokenSimpleChartFallbackRanges('1W')).toEqual([
+      '1M',
+      '1Y',
+      'All',
+    ]);
+    expect(getTokenSimpleChartFallbackRanges('1M')).toEqual(['1Y', 'All']);
+    expect(getTokenSimpleChartFallbackRanges('1Y')).toEqual([
+      'All',
+      '1M',
+      '1W',
+      '1D',
+      '1H',
+    ]);
+    expect(getTokenSimpleChartFallbackRanges('All')).toEqual([
+      '1Y',
+      '1M',
+      '1W',
+      '1D',
+      '1H',
+    ]);
+  });
 });
 
 describe('stock simple chart request identity', () => {
@@ -732,6 +1014,46 @@ describe('stock simple chart request identity', () => {
     });
 
     expect(secondVariant).not.toEqual(firstVariant);
+  });
+});
+
+describe('resolveStockSimpleChartMarketSession', () => {
+  it.each([
+    [
+      'the title session',
+      { currentSession: 'overnight' as const },
+      'OVERNIGHT',
+    ],
+    ['a closed title', {}, 'CLOSED'],
+    ['the quote without a title', undefined, 'REGULAR'],
+  ])('follows %s', (_name, titleQuote, expected) => {
+    expect(
+      resolveStockSimpleChartMarketSession({
+        quoteSession: 'REGULAR',
+        titleQuote,
+      }),
+    ).toBe(expected);
+  });
+});
+
+describe('resolveStockSimpleChartCloseReference', () => {
+  const stockDetail = { previousClose: '141.22' };
+  it.each([
+    ['a confirmed close', 'OVERNIGHT', true, '141.44'],
+    ['no unconfirmed close overnight', 'OVERNIGHT', false, undefined],
+    ['the title’s close in pre-market', 'PRE_MARKET', true, '141.44'],
+    // A quote left from the day before still reports the close before that,
+    // whether or not a newer trade is shown beside it.
+    ['no unconfirmed close in pre-market', 'PRE_MARKET', false, undefined],
+    ['the quote’s close in regular trading', 'REGULAR', true, '141.22'],
+  ])('uses %s', (_name, marketSession, isCloseConfirmed, previousClose) => {
+    expect(
+      resolveStockSimpleChartCloseReference({
+        marketSession,
+        stockDetail,
+        titleQuote: { main: { price: '141.44' }, isCloseConfirmed },
+      })?.previousClose,
+    ).toBe(previousClose);
   });
 });
 
@@ -1957,5 +2279,154 @@ describe('buildStockSimpleChartScopeKey', () => {
     expect(
       buildStockSimpleChartScopeKey({ ...baseScope, coinGeckoId: 'bitcoin' }),
     ).not.toBe(key);
+  });
+});
+
+describe('shouldEndStockSimpleChartOnLatestTrade', () => {
+  const points: [number, number][] = [
+    [1000, 141],
+    [2000, 141.44],
+  ];
+
+  it('carries a range on to a newer overnight trade', () => {
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        marketSession: 'OVERNIGHT',
+        nowSeconds: 30_000,
+        points,
+        range: '1W',
+        tradedAt: 30_000,
+      }),
+    ).toBe(true);
+    expect(
+      resolveStockSimpleChartDisplayPoints({
+        livePrice: '136.64',
+        nowSeconds: 30_000,
+        points,
+      }).at(-1),
+    ).toEqual([30_000, 136.64]);
+  });
+
+  it('keeps a session that is over on its own last bucket', () => {
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        marketSession: 'OVERNIGHT',
+        nowSeconds: 30_000,
+        points,
+        range: '1D',
+        session: 'postMarket',
+        tradedAt: 30_000,
+      }),
+    ).toBe(false);
+  });
+
+  it('takes only its own trades into a single session', () => {
+    const args = {
+      marketSession: 'PRE_MARKET',
+      nowSeconds: 30_000,
+      points,
+      range: '1D' as const,
+      session: 'preMarket' as const,
+      tradedAt: 30_000,
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradeSession: 'overnight',
+      }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradeSession: 'preMarket',
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps a new day off full hours still showing the day before', () => {
+    const args = {
+      isSessionSeriesCurrent: false,
+      marketSession: 'OVERNIGHT',
+      nowSeconds: 30_000,
+      points,
+      range: '1D' as const,
+      tradedAt: 30_000,
+      tradeSession: 'overnight',
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, session: 'fullHours' }),
+    ).toBe(false);
+    // The rolling day runs across both, and a closed market has no new day.
+    expect(shouldEndStockSimpleChartOnLatestTrade(args)).toBe(true);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        marketSession: 'CLOSED',
+        session: 'fullHours',
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps a bucket newer than the trade', () => {
+    const args = {
+      marketSession: 'OVERNIGHT',
+      nowSeconds: 30_000,
+      points,
+      range: '1D' as const,
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, tradedAt: 1940 }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, tradedAt: 2060 }),
+    ).toBe(true);
+  });
+
+  it('drops a trade the line has clearly outrun, but not for a daily bucket stamped ahead', () => {
+    // The last bucket is today's, stamped with a close that is still ahead.
+    const args = {
+      marketSession: 'PRE_MARKET',
+      nowSeconds: 1700,
+      points,
+      tradedAt: 1600,
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, range: '1D' }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, range: '1Y' }),
+    ).toBe(true);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        range: '1Y',
+        tradedAt: undefined,
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps a closed daily bucket newer than a trade the title still holds', () => {
+    // The title's feeds lag: its newest trade is Friday's post-market, while
+    // the daily series already holds Monday's close.
+    const friday = 1_000_000;
+    const monday = friday + 3 * 86_400;
+    const args = {
+      marketSession: 'OVERNIGHT',
+      nowSeconds: monday + 3600,
+      points: [
+        [friday, 100],
+        [monday, 110],
+      ] as [number, number][],
+      range: '1Y' as const,
+      tradedAt: friday + 1800,
+    };
+    expect(shouldEndStockSimpleChartOnLatestTrade(args)).toBe(false);
+    // A trade made since that close still ends the line.
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradedAt: monday + 1800,
+      }),
+    ).toBe(true);
   });
 });

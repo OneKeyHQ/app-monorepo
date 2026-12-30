@@ -8,6 +8,7 @@ import {
 import { contextBridge, ipcRenderer } from 'electron';
 
 import { OAUTH_CALLBACK_DESKTOP_CHANNEL } from '@onekeyhq/shared/src/consts/authConsts';
+import type { IThirdPartyBleDesktopApi } from '@onekeyhq/shared/types/desktop';
 import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
 import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
@@ -23,7 +24,12 @@ import type {
   ElectronBleConnectOptions,
   ElectronBleScanOptions,
 } from '@onekeyfe/hwk-adapter-core';
-import type { ThirdPartyBleApi } from '@onekeyfe/hwk-desktop-noble-ble';
+
+const thirdPartyBleAvailabilityChannel =
+  'availabilityChanged' in THIRD_PARTY_BLE_CHANNELS &&
+  typeof THIRD_PARTY_BLE_CHANNELS.availabilityChanged === 'string'
+    ? THIRD_PARTY_BLE_CHANNELS.availabilityChanged
+    : undefined;
 
 const DESKTOP_BLE_CONNECTED_ONLY_SCOPE_TTL_MS = 150_000;
 const desktopBleConnectedOnlyScopes = new Map<string, Map<number, number>>();
@@ -517,6 +523,20 @@ const desktopApi = {
         );
       };
     },
+    ...(thirdPartyBleAvailabilityChannel
+      ? {
+          onAvailabilityChanged: (handler: (state: string) => void) => {
+            const listener = (_: unknown, state: string) => handler(state);
+            ipcRenderer.on(thirdPartyBleAvailabilityChannel, listener);
+            return () => {
+              ipcRenderer.removeListener(
+                thirdPartyBleAvailabilityChannel,
+                listener,
+              );
+            };
+          },
+        }
+      : {}),
     onDeviceDisconnected: (handler: (id: string) => void) => {
       const subscription = (_: unknown, id: string) => {
         handler(id);
@@ -529,7 +549,7 @@ const desktopApi = {
         );
       };
     },
-  } as ThirdPartyBleApi,
+  } as IThirdPartyBleDesktopApi,
   fetchStream: (params: IFetchStreamRequest) =>
     ipcRenderer.invoke(ipcMessageKeys.FETCH_STREAM, params),
   getCpuUsage: () => ipcRenderer.invoke(ipcMessageKeys.SYSTEM_GET_CPU_USAGE),

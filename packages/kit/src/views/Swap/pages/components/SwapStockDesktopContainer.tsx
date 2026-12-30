@@ -101,7 +101,6 @@ import { getSwapAccountNetworkWarningAccountId } from '../../hooks/useSwapAccoun
 import { useShouldShowSwapLocalData } from '../../hooks/useSwapLocalDataVisibility';
 import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import {
-  ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
   ESwapStockTradeSide,
   type IUseSwapStockChannelReturn,
@@ -139,8 +138,8 @@ import SwapPendingHistoryListComponent from './SwapPendingHistoryList';
 import SwapQuoteResult from './SwapQuoteResult';
 import {
   STOCK_DESKTOP_HEADER_SLOT_PROPS,
-  getStockDisabledActionButtonProps,
   getStockReceiveDisplayScope,
+  isStockActionChannelInitializing,
   isStockReceivePairSynced,
   shouldDeferStockInitialContent,
   shouldResetStockTradeQuoteState,
@@ -611,11 +610,12 @@ function StockActionGate({
     },
     [isDesktopModalPage, keyboardPercentageStage],
   );
-  const isStockChannelInitializing =
-    stockChannel.stockTokenStatus ===
-      ESwapStockChannelAsyncStatus.Initializing ||
-    stockChannel.payTokenStatus === ESwapStockChannelAsyncStatus.Initializing ||
-    stockChannel.channelStage === ESwapStockChannelStage.CheckingMarketStatus;
+  const isStockChannelInitializing = isStockActionChannelInitializing({
+    channelStage: stockChannel.channelStage,
+    payTokenStatus: stockChannel.payTokenStatus,
+    stockAmountMetadataPending: stockChannel.stockAmountMetadataPending,
+    stockTokenStatus: stockChannel.stockTokenStatus,
+  });
   const hasPositiveInputAmount = new BigNumber(fromTokenAmount.value).gt(0);
   const forceQuoteActionLoading = Boolean(
     hasPositiveInputAmount &&
@@ -658,12 +658,25 @@ function StockActionGate({
         return intl.formatMessage({
           id: ETranslations.swap_page_alert_no_provider_supports_trade,
         });
+      case ESwapStockChannelStage.Ready:
+        return !stockChannel.readyForQuote && hasPositiveInputAmount
+          ? intl.formatMessage({
+              id: ETranslations.global_unknown_error_retry_message,
+            })
+          : intl.formatMessage({
+              id: ETranslations.swap_page_button_enter_amount,
+            });
       default:
         return intl.formatMessage({
           id: ETranslations.swap_page_button_enter_amount,
         });
     }
-  }, [intl, stockChannel.channelStage]);
+  }, [
+    hasPositiveInputAmount,
+    intl,
+    stockChannel.channelStage,
+    stockChannel.readyForQuote,
+  ]);
 
   if (shouldShowConnectWalletAction) {
     return renderActionButton(
@@ -779,11 +792,6 @@ function StockActionGate({
     );
   }
 
-  const disabledButtonProps = getStockDisabledActionButtonProps(
-    stockChannel.tradeSide,
-    stockChannel.channelStage,
-  );
-
   return renderActionButton(
     <Button
       testID={SwapTestIDs.swapButton}
@@ -791,7 +799,6 @@ function StockActionGate({
       variant="primary"
       disabled
       borderRadius="$full"
-      {...disabledButtonProps}
     >
       {disabledLabel}
     </Button>,

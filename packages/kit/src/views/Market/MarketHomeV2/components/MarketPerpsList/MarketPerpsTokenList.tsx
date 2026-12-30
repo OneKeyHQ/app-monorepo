@@ -187,23 +187,6 @@ function MarketPerpsTokenListImpl({
     perpsColumns,
   ]);
 
-  let integratedContentPaddingBottom = tabBarHeight;
-  if (platformEnv.isNativeAndroid) {
-    integratedContentPaddingBottom = listContainerProps?.paddingBottom ?? 104;
-  } else if (webTabIntegrated) {
-    integratedContentPaddingBottom =
-      listContainerProps?.paddingBottom ?? tabBarHeight;
-  }
-
-  const tableContentContainerStyle = tabIntegrated
-    ? {
-        paddingTop: platformEnv.isNative ? 150 : 0,
-        paddingBottom: integratedContentPaddingBottom,
-      }
-    : {
-        paddingBottom: platformEnv.isNativeAndroid ? 104 : tabBarHeight,
-      };
-
   const listContent = webTabIntegrated ? (
     <>
       {!useDesktopPortal ? (
@@ -220,12 +203,14 @@ function MarketPerpsTokenListImpl({
         onPress={handleTokenPress}
         footer={TableFooterComponent}
         empty={TableEmptyComponent}
-        contentPaddingBottom={integratedContentPaddingBottom}
+        contentPaddingBottom={listContainerProps?.paddingBottom ?? tabBarHeight}
       />
     </>
   ) : (
     <Table<IMarketPerpsToken>
-      contentContainerStyle={tableContentContainerStyle}
+      contentContainerStyle={{
+        paddingBottom: platformEnv.isNativeAndroid ? 104 : tabBarHeight,
+      }}
       stickyHeader
       showHeader={!useDesktopPortal}
       tabIntegrated={tabIntegrated}

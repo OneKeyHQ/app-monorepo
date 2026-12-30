@@ -12,9 +12,13 @@
 // happens synchronously before any await suspension point, so a second
 // caller in any subsequent task / microtask sees the in-flight Promise.
 
+import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-export const DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS = 5000;
+export const DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS = Machine.rules.Timing({
+  kind: 'NativeWait',
+});
 
 export class DownloadMutexBlockedError extends OneKeyLocalError {
   readonly reason = 'PENDING_NATIVE_OPERATION' as const;
@@ -28,7 +32,10 @@ export class DownloadMutexBlockedError extends OneKeyLocalError {
   }
 }
 
+type IOnDownloadStarted = (target: IAppUpdateInfo) => Promise<void>;
+let acceptedTarget: Promise<IAppUpdateInfo | undefined> | undefined;
 export interface IWithDownloadMutexOptions {
+  onDownloadStarted?: IOnDownloadStarted;
   /**
    * Maximum time (ms) to wait for an unsettled prior native operation retained
    * via `retainDownloadMutexUntil()` before failing fast without starting a
@@ -199,15 +206,18 @@ export function getInFlightDownloadPackage(): Promise<void> | null {
  * automatically if the prior operation settles later (or after app restart).
  */
 export function withDownloadMutex(
-  run: () => Promise<TDownloadMutexRunResult>,
+  run: (publishStarted: IOnDownloadStarted) => Promise<TDownloadMutexRunResult>,
   options?: IWithDownloadMutexOptions,
 ): Promise<void> {
   if (inFlightDownloadPackage) {
+    let joined = inFlightDownloadPackage;
     if (!options?.isDeferredRecovery && inFlightDeferredOutcome) {
       const deferred = inFlightDeferredOutcome;
-      const currentSlot = inFlightDownloadPackage;
-      return currentSlot
-        .then(() => deferred)
+      joined = inFlightDownloadPackage
+        .then(
+          () => deferred,
+          () => deferred,
+        )
         .then((outcome) => {
           if (outcome === 'skipped') {
             return withDownloadMutex(run, options);
@@ -215,8 +225,23 @@ export function withDownloadMutex(
           return undefined;
         });
     }
-    return inFlightDownloadPackage;
+    const present = options?.onDownloadStarted;
+    if (present && acceptedTarget) {
+      const presentation = acceptedTarget.then(async (target) => {
+        if (target) await present(target);
+      });
+      return Promise.all([joined, presentation])
+        .then(() => undefined)
+        .finally(async () => {
+          await Promise.allSettled([presentation]);
+        });
+    }
+    return joined;
   }
+  let settleStarted!: (target?: IAppUpdateInfo) => void;
+  acceptedTarget = new Promise((resolve) => {
+    settleStarted = resolve;
+  });
   const waitForPrior = pendingNativeOperation;
   const waitMs = Math.max(
     0,
@@ -240,7 +265,10 @@ export function withDownloadMutex(
         throw blockedError;
       }
     }
-    return run();
+    return run(async (target) => {
+      settleStarted(target);
+      await options?.onDownloadStarted?.(target);
+    });
   };
   const outcomePromise = execute();
   if (options?.isDeferredRecovery) {
@@ -249,7 +277,9 @@ export function withDownloadMutex(
   const wrapped = outcomePromise
     .then(() => undefined)
     .finally(() => {
+      settleStarted();
       if (inFlightDownloadPackage === wrapped) {
+        acceptedTarget = undefined;
         inFlightDownloadPackage = null;
         inFlightDeferredOutcome = null;
       }
@@ -260,6 +290,7 @@ export function withDownloadMutex(
 
 // Test-only: clears the slot between cases. Not exported from index.ts.
 export function __resetDownloadMutexForTests() {
+  acceptedTarget = undefined;
   inFlightDownloadPackage = null;
   inFlightDeferredOutcome = null;
   hasActiveWaiterForPending = false;

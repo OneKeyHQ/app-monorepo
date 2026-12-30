@@ -715,7 +715,7 @@ const etc: IServerNetwork = {
   },
   'logoURI': 'https://uni.onekey-asset.com/static/chain/etc.png',
   'defaultEnabled': true,
-  'backendIndex': true,
+  'backendIndex': false,
 };
 const ace: IServerNetwork = {
   'impl': 'evm',
@@ -984,34 +984,6 @@ const neox: IServerNetwork = {
   },
   'logoURI':
     'https://uni.onekey-asset.com/dashboard/logo/upload_1729561119021.0.635920670130657.0.png',
-  'defaultEnabled': true,
-  'backendIndex': false,
-};
-
-const dtc: IServerNetwork = {
-  'impl': 'evm',
-  'chainId': '9798',
-  'id': 'evm--9798',
-  'name': 'DataTradeChain',
-  'symbol': 'DTT',
-  'code': 'dtc',
-  'shortcode': 'dtc',
-  'shortname': 'DTC',
-  'decimals': 18,
-  'feeMeta': {
-    'decimals': 9,
-    'symbol': 'Gwei',
-    'isEIP1559FeeEnabled': false,
-    'isWithL1BaseFee': false,
-  },
-  'status': ENetworkStatus.LISTED,
-  'isTestnet': false,
-  'extensions': {
-    'position': 9999,
-    'isTokenSupported': true,
-    'isNFTEnabled': false,
-  },
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/dtc.png',
   'defaultEnabled': true,
   'backendIndex': false,
 };
@@ -1793,7 +1765,7 @@ const tron: IServerNetwork = {
 };
 
 const nile: IServerNetwork = {
-  'chainId': 'tron--0xcd8690dc',
+  'chainId': '0xcd8690dc',
   'code': 'ttrx',
   'decimals': 6,
   'id': 'tron--0xcd8690dc',
@@ -2402,7 +2374,6 @@ export const presetNetworksMap = {
   bob,
   aurora,
   neox,
-  dtc,
   sonic,
   hsk,
   unichain,
@@ -2562,7 +2533,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     katana,
     aurora,
     neox,
-    dtc,
     sonic,
     hsk,
     sei,

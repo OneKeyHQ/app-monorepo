@@ -26,6 +26,10 @@ import {
   webviewRefs,
 } from '@onekeyhq/kit/src/views/Discovery/utils/explorerUtils';
 import {
+  getWebPageOriginTab,
+  showOpenedWebPage,
+} from '@onekeyhq/kit/src/views/Discovery/utils/webPageTrip';
+import {
   devSettingsPersistAtom,
   settingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -82,6 +86,10 @@ type IOpenWebSiteParams = {
   webSite?: IMatchDAppItemType['webSite'];
   dApp?: IMatchDAppItemType['dApp'];
   isLinkOpen?: IMatchDAppItemType['isLinkOpen'];
+  // Closing the page on a phone goes back to the tab it was opened from. Off
+  // for a notification, which opens it over whatever tab is shown.
+  shouldReturnToOrigin?: boolean;
+  shouldContinue?: () => boolean;
 };
 
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
@@ -1359,6 +1367,8 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         webSite,
         dApp,
         isLinkOpen,
+        shouldReturnToOrigin = true,
+        shouldContinue,
       }: IOpenWebSiteParams,
       awaitOpen: boolean,
     ) => {
@@ -1397,6 +1407,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
       const openDApp = async () => {
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
+        if (shouldContinue?.() === false) return false;
         if (!isBrowserDataReady) {
           if (awaitOpen) {
             throw new OneKeyLocalError('Notification browser is not ready');
@@ -1430,6 +1441,34 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         return opened;
       };
 
+      const selectBrowserInDiscovery = () => {
+        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
+          tab: ETranslations.global_browser,
+          openUrl: true,
+          shouldConsumePendingUrl: false,
+        });
+      };
+
+      const originTab = shouldReturnToOrigin
+        ? getWebPageOriginTab()
+        : undefined;
+      if (originTab) {
+        // Staying on the tab only dismisses the overlay, on its own for the
+        // reason given below. Discover is shown once the page is open in it,
+        // so that its home does not flash first.
+        await switchTabAsync(originTab);
+        clearPendingDiscoveryUrl();
+        void backgroundApiProxy.serviceSetting.setSelectedBrowserTab(
+          ETranslations.global_browser,
+        );
+        const opened = await openDApp();
+        if (opened) {
+          await showOpenedWebPage(get(activeTabIdAtom()) ?? '');
+          selectBrowserInDiscovery();
+        }
+        return opened;
+      }
+
       if (needsSwitchTab) {
         const targetTab = platformEnv.isDesktop
           ? ETabRoutes.MultiTabBrowser
@@ -1440,12 +1479,17 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           // tab first, then reveal MultiTabBrowser to avoid a visible flash of
           // the old active tab.
           const opened = await openDApp();
+          if (shouldContinue?.() === false) return false;
           if (opened) {
             appEventBus.emit(
               EAppEventBusNames.ClearSavedBrowserActiveTab,
               undefined,
             );
-            await switchTabAsync(targetTab);
+            if (shouldContinue) {
+              await switchTabAsync(targetTab, { shouldContinue });
+            } else {
+              await switchTabAsync(targetTab);
+            }
           }
           return opened;
         }
@@ -1461,11 +1505,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       // Also pop inner pages and select the browser sub-tab when already there.
       if (platformEnv.isNative) {
         clearPendingDiscoveryUrl();
-        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-          tab: ETranslations.global_browser,
-          openUrl: true,
-          shouldConsumePendingUrl: false,
-        });
+        selectBrowserInDiscovery();
       }
       return openDApp();
     },
@@ -1482,6 +1522,37 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
   handleOpenWebSiteAndWait = contextAtomMethod(
     (_, set, params: IOpenWebSiteParams) =>
       this.openWebSite.call(set, params, true),
+  );
+
+  // The web view of Android reports a page once it has opened it, so only the
+  // tab has to follow. Loading the page again can add it to the history twice,
+  // and one back then stays on the same page.
+  private followAndroidWebView = contextAtomMethod(
+    async (_, set, { id, pageUrl }: { id: string; pageUrl: string }) => {
+      // Like `gotoSite`, drop a search in the short check before it opens.
+      pendingInputChecks.delete(id);
+      // A page such as about:blank gives the tab no address.
+      if (!/^https?:/i.test(pageUrl)) {
+        return;
+      }
+      const options = {
+        allowLocalhostUrl: isLocalhostUrlAllowedInDAppBrowser(),
+      };
+      // `validateUrl` turns a host it does not know into a web search.
+      const url = uriUtils.isWebSearchInput(pageUrl, options)
+        ? pageUrl
+        : uriUtils.validateUrl(pageUrl, options);
+      this.setWebTabData.call(set, { id, url });
+
+      const bookmarks = await this.getBookmarkData.call(set);
+      // The tab can be on another page by now.
+      if (this.getWebTabById.call(set, id)?.url === url) {
+        this.setWebTabData.call(set, {
+          id,
+          isBookmark: bookmarks.some((item) => item.url.includes(url)),
+        });
+      }
+    },
   );
 
   onNavigation = contextAtomMethod(
@@ -1550,7 +1621,11 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       }
 
       if (isValidNewUrl) {
-        const lastNav = lastNavigationFlags[tab.id];
+        // Android loads nothing here, so there is no loop to stop. Without the
+        // report the tab would not know if there is a page to go back to.
+        const lastNav = platformEnv.isNativeAndroid
+          ? undefined
+          : lastNavigationFlags[tab.id];
         if (lastNav && now - lastNav < 500) {
           return;
         }
@@ -1564,7 +1639,12 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
         // Only call gotoSite for real navigation, not SPA route changes
         // SPA route changes typically have loading: false and navigationType: "other"
-        if (loading) {
+        if (loading && platformEnv.isNativeAndroid) {
+          void this.followAndroidWebView.call(set, {
+            id: tab.id,
+            pageUrl: url,
+          });
+        } else if (loading) {
           void this.gotoSite.call(set, {
             url,
             title,

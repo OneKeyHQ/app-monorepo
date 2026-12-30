@@ -156,7 +156,7 @@ export function EarnPortfolioDesktopHeader({
     );
   }
   return (
-    <YStack px="$5" pt={isDesktopDesign ? '$4' : '$2'} pb="$6" gap="$2">
+    <YStack px="$5" pt={isDesktopDesign ? '$0' : '$2'} pb="$6" gap="$2">
       <XStack
         ai="center"
         gap="$1"
@@ -222,7 +222,7 @@ export function EarnPortfolioRewardsTabFigure({
       placement="top"
       onPress={onPress}
       renderContent={intl.formatMessage({
-        id: ETranslations.earn_portfolio_rewards_tooltip__desc,
+        id: ETranslations.defi_claimable_rewards,
       })}
       renderTrigger={
         <YStack testID="earn-my-portfolio-tab-rewards-figure">

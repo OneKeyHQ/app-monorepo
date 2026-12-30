@@ -74,18 +74,18 @@ export function LoanPhoneMarketCard({
   } else if (isLoanGain(rate)) {
     rateColor = '$textSuccess';
   }
-  // One card shows no Max LTV figure to turn red: every reason is a line
-  const blockText = block
-    ? getLoanBlockText({
-        block,
-        route,
-        currency,
-        earnCopy,
-        collateralOffText: intl.formatMessage({
-          id: ETranslations.defi_enable_as_collateral__title,
-        }),
-      })
-    : undefined;
+  // The borrow input already explains how much supply clears a deficit.
+  const blockText =
+    block && !(block.kind === 'maxLtv' && metrics.supplyThreshold)
+      ? getLoanBlockText({
+          block,
+          route,
+          currency,
+          earnCopy,
+          intl,
+          canCreateAddress: Boolean(item.facts?.createAddress),
+        })
+      : undefined;
   const isPressable = !disabled;
   return (
     <YStack
@@ -159,7 +159,7 @@ export function LoanPhoneMarketCard({
  * The Loans panel in the phone design (P430): the form in the phone's
  * centred column (640 at most on a wide native screen, 12-06 Q6). The
  * liquidation price, the ways, the steps and the button stay in the page's
- * footer, pinned to the bottom and lifted over the keyboard
+ * footer, pinned to the bottom, where the keyboard covers them
  */
 export function LoansSheetPhoneLayout({ form }: { form: ReactNode }) {
   return (

@@ -275,12 +275,19 @@ export async function parseQRCodeWithDeps(
         screen: EModalSettingRoutes.SettingProtectModal,
       });
       break;
-    case EQRCodeHandlerType.UPDATE_PREVIEW:
+    case EQRCodeHandlerType.UPDATE_PREVIEW: {
       await closeScanPage();
-      navigation.pushModal(EModalRoutes.AppUpdateModal, {
-        screen: EAppUpdateRoutes.UpdatePreview,
-      });
+      const { openUpdatePreviewLink } =
+        await import('../../../components/AppUpdate/openDesktopUpdateDetails');
+      await openUpdatePreviewLink(
+        (descriptor) => intl.formatMessage(descriptor),
+        () =>
+          navigation.pushModal(EModalRoutes.AppUpdateModal, {
+            screen: EAppUpdateRoutes.UpdatePreview,
+          }),
+      );
       break;
+    }
     case EQRCodeHandlerType.FEATURED_CHANGELOG_PREVIEW: {
       // Ops-only Featured Changelog preview (dashboard-generated QR). Route
       // to the preview page instead of the raw Info/Copy fallback dialog.

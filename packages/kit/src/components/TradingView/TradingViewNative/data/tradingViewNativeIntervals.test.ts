@@ -3,6 +3,7 @@ import {
   TRADING_VIEW_NATIVE_STOCK_KLINE_INTERVALS,
   buildTradingViewNativeCalendarInitialTimeRange,
   buildTradingViewNativeGoToDateTimeRange,
+  getTradingViewNativeEmptyIntervalFallbacks,
   getTradingViewNativeKLineIntervalForTimeRange,
 } from './tradingViewNativeIntervals';
 
@@ -178,4 +179,37 @@ describe('stock chart intervals', () => {
       ).toBe('1D');
     },
   );
+});
+
+describe('TradingViewNative empty-interval fallback order', () => {
+  it('steps rightward up to 1D for sub-daily intervals', () => {
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['5', '15', '30', '60', '240', '1D']);
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '60' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['240', '1D']);
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1D' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual([]);
+  });
+
+  it('steps leftward when the initial interval is coarser than 1D', () => {
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1W' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['1D', '240', '60', '30', '15', '5', '1']);
+    expect(
+      getTradingViewNativeEmptyIntervalFallbacks({ interval: '1M' }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(['1W', '1D', '240', '60', '30', '15', '5', '1']);
+  });
 });

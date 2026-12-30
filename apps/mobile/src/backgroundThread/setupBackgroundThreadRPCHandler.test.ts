@@ -250,6 +250,44 @@ describe('background thread RPC handler', () => {
     expect(error.autoToast).not.toBe(true);
   });
 
+  it('preserves sanitized remote diagnostics payload without altering chainAdaLegacy error mapping', async () => {
+    const { rehydrateWebEmbedBridgeError } =
+      await import('./setupBackgroundThreadRPCHandler');
+    const addr =
+      'addr1q82v99wa542hsqq0hhamqggug3ufu2m55uxxykjtcqhex7cvyqggp5jwmj4ulfaagtcda4q4sjsdc47rxpc3ycx68lfqr9akvn';
+    const txHash = 'a'.repeat(64);
+
+    const error = rehydrateWebEmbedBridgeError(
+      {
+        name: 'Error',
+        message: 'abort',
+        code: 'UTXO_BALANCE_INSUFFICIENT',
+        autoToast: true,
+        stack: `abort@${addr}\nwasm2js_trap@http://127.0.0.1/web-embed.js:1:10\n$1234@http://127.0.0.1/web-embed.js:1:20 ${txHash}`,
+      },
+      'chainAdaLegacy',
+    ) as Error & {
+      code?: unknown;
+      autoToast?: unknown;
+      payload?: {
+        remoteErrorName?: string;
+        remoteErrorCode?: string;
+        remoteStack?: string;
+      };
+    };
+
+    expect(error).toBeInstanceOf(OneKeyLocalError);
+    expect(error.message).toBe('abort');
+    expect(error).not.toHaveProperty('code', 'UTXO_BALANCE_INSUFFICIENT');
+    expect(error.autoToast).not.toBe(true);
+    expect(error.payload?.remoteErrorName).toBe('Error');
+    expect(error.payload?.remoteErrorCode).toBe('UTXO_BALANCE_INSUFFICIENT');
+    expect(error.payload?.remoteStack).toContain('wasm2js_trap');
+    expect(error.payload?.remoteStack).toContain('$1234');
+    expect(error.payload?.remoteStack).not.toContain(addr);
+    expect(error.payload?.remoteStack).not.toContain(txHash);
+  });
+
   it('namespaces reverse WebEmbed call IDs by background boot', async () => {
     const { callWebEmbedBridgeViaMainThread } =
       await import('./setupBackgroundThreadRPCHandler');
@@ -304,6 +342,48 @@ describe('background thread RPC handler', () => {
     await flushRequest();
 
     expect(getResponse('1')).toEqual(fallbackResponse);
+  });
+
+  it('names the errors of a call and of its answer in the log', async () => {
+    const { setBackgroundThreadRequestExecutor } =
+      await import('./setupBackgroundThreadRPCHandler');
+    const error = Object.assign(new Error('CALL-TEXT'), {
+      className: 'OneKeyLocalError',
+      code: -99_999,
+    });
+    setBackgroundThreadRequestExecutor(() => Promise.reject(error));
+    mockNativeLoggerWrite.mockClear();
+    mockSharedRPCWrite.mockClear();
+
+    dispatchServiceRequest('call-failure', 'serviceSend.signTransaction', []);
+    mockInboundMessageHandler?.(
+      'onekey:bg:req:bridge-failure',
+      JSON.stringify({
+        type: 'bridge-call',
+        payload: { scope: 'nostr', data: { params: 'CALL-TEXT' } },
+      }),
+    );
+    await flushRequest();
+    mockSharedRPCWrite.mockImplementationOnce(() => {
+      throw new RangeError('CALL-TEXT');
+    });
+    dispatchServiceRequest('answer-failure', 'serviceSend.signTransaction', []);
+    await flushRequest();
+
+    expect(getResponse('call-failure')).toMatchObject({
+      ok: false,
+      error: { message: 'CALL-TEXT' },
+    });
+    const lines = mockNativeLoggerWrite.mock.calls
+      .filter(([level]) => level === 'error')
+      .map(([, line]) => String(line).replace(/elapsedMs=\d+/, 'elapsedMs=0'));
+    const failed = 'elapsedMs=0, message=OneKeyLocalError:-99999';
+    expect(lines).toEqual([
+      `[BgRPC] error callId=call-failure, request=service-call:serviceSend.signTransaction, ${failed}`,
+      `[BgRPC] error callId=bridge-failure, request=bridge-call:nostr, ${failed}`,
+      `[BgRPC] error callId=answer-failure, request=service-call:serviceSend.signTransaction, ${failed}`,
+      '[BgRPC] write-fail callId=answer-failure, request=service-call:serviceSend.signTransaction, error=RangeError',
+    ]);
   });
 
   it.each([

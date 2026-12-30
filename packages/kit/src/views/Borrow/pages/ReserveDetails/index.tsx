@@ -83,6 +83,7 @@ const ReserveDetailsPage = () => {
     health,
     totalEarned,
     railSides,
+    canSupply,
     showsRail,
     handleAction,
     handleOpenPortfolio,
@@ -130,6 +131,25 @@ const ReserveDetailsPage = () => {
       reserveAddress,
     });
     const canBorrow = Boolean(details.borrow?.canBeBorrowed);
+    if (!canSupply) {
+      if (!canBorrow) {
+        return null;
+      }
+      return (
+        <Page.Footer
+          onConfirmText={intl.formatMessage({
+            id: ETranslations.global_borrow,
+          })}
+          confirmButtonProps={{
+            testID: 'borrow-reserve-footer-borrow',
+            variant: 'primary',
+            disabled: isNativeActionUnsupported,
+            onPress: () => handleAction('borrow'),
+            mb: tabBarHeight,
+          }}
+        />
+      );
+    }
     return (
       <Page.Footer
         onConfirmText={intl.formatMessage({ id: ETranslations.defi_supply })}
@@ -157,6 +177,7 @@ const ReserveDetailsPage = () => {
       />
     );
   }, [
+    canSupply,
     details,
     handleAction,
     intl,
@@ -267,7 +288,7 @@ const ReserveDetailsPage = () => {
       tabRoute={ETabRoutes.Earn}
       showBackButton
       header={
-        <XStack ml="auto" pr="$2">
+        <XStack ml="auto">
           <ManagersSection managers={details?.managers} />
         </XStack>
       }
@@ -286,6 +307,7 @@ const ReserveDetailsPage = () => {
             logoURI={logoURI}
             onShare={isShareMetadataReady ? handleShare : undefined}
             position={positionBlock}
+            onRetryPosition={position.isError ? position.refresh : undefined}
           />
         </Stack>
         {isModalPage ? null : (
@@ -293,7 +315,11 @@ const ReserveDetailsPage = () => {
             {showsRail ? (
               <YStack px="$5">
                 <ReserveSideRail
-                  sides={railSides}
+                  sides={
+                    canSupply
+                      ? railSides
+                      : railSides.filter(({ side }) => side !== 'supply')
+                  }
                   rates={rates}
                   userInfo={details?.userInfo}
                   symbol={symbol}

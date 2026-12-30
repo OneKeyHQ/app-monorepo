@@ -67,6 +67,28 @@ describe('isThirdPartyHardwareCancelCode', () => {
 });
 
 describe('convertThirdPartyDeviceError', () => {
+  it.each([
+    [
+      'trezor-safe7-webusb-no-response',
+      ETranslations.troubleshooting_unlock_device,
+    ],
+    [
+      'trezor-safe7-webusb-write-timeout-after-reconnect',
+      ETranslations.troubleshooting_replug_usb_cable,
+    ],
+    [undefined, ETranslations.hardware_third_party_operation_timeout],
+  ])('maps timeout reason %s to the matching guidance', (reason, key) => {
+    const error = convertThirdPartyDeviceError({
+      code: ThirdPartyHwErrorCode.OperationTimeout,
+      error: 'Hardware operation timed out',
+      params: { reason },
+    });
+
+    expect(error.code).toBe(ThirdPartyHwErrorCode.OperationTimeout);
+    expect(error.key).toBe(key);
+    expect(error.autoToast).toBe(true);
+  });
+
   it('shows system Bluetooth removal guidance for a stale Ledger pairing', () => {
     const error = convertThirdPartyDeviceError(
       {

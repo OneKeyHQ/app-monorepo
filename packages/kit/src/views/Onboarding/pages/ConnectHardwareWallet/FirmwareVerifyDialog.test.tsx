@@ -60,6 +60,7 @@ jest.mock('@onekeyhq/kit/src/components/HyperlinkText', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
+  opensSupportInPanel: jest.fn(() => false),
   showIntercom: jest.fn(async () => undefined),
 }));
 
@@ -165,7 +166,10 @@ import {
   screen,
 } from '@testing-library/react';
 
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import type { IDBDevice } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
@@ -760,6 +764,22 @@ describe('EnumBasicDialogContentContainer', () => {
       expect(onActionPress).not.toHaveBeenCalled();
     },
   );
+
+  it('stays open beside the support panel', () => {
+    jest.clearAllMocks();
+    jest.mocked(opensSupportInPanel).mockReturnValueOnce(true);
+    render(
+      <EnumBasicDialogContentContainer
+        contentType={EFirmwareAuthenticationDialogContentType.network_error}
+        errorObj={{ code: 0 }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: ETranslations.global_contact_us }),
+    );
+    expect(showIntercom).toHaveBeenCalledTimes(1);
+    expect(mockCloseSupportDialog).not.toHaveBeenCalled();
+  });
 
   it.each([
     EFirmwareAuthenticationDialogContentType.unofficial_device_detected,

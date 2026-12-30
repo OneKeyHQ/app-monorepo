@@ -4,6 +4,7 @@ import { getCurrentVisibilityState } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { useRouteIsFocusedWhenEnabled } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { useEarnPortfolioPositionsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { shouldInvalidateAccountScopedData } from '@onekeyhq/kit/src/utils/accountUpdate';
 import {
   EAppEventBusNames,
@@ -11,13 +12,22 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+import {
+  getReadOnlyPortfolioPositions,
+  mergePortfolioPositionsResponses,
+} from '../pages/EarnPositions/mobile/earnPortfolioPositions.utils';
 import { useEarnPortfolioPositions } from '../pages/EarnPositions/mobile/useEarnPortfolioPositions';
+import {
+  earnPortfolioAccountScope,
+  earnPositionCacheKey,
+} from '../utils/portfolioAccountScope';
 
 import {
   homePositionReadState,
   projectHomePositions,
 } from './earnHomePositions';
-import { useIsEarnDesktopDesign } from './useEarnLayout';
+import { useEarnAccountKey } from './useEarnAccountKey';
+import { useIsEarnDesktopDesign, usesDesktopEarnReads } from './useEarnLayout';
 import {
   type IUseEarnPortfolioReturn,
   useEarnPortfolio,
@@ -29,18 +39,19 @@ export function useEarnHomePortfolio({
 }: {
   isActive: boolean;
 }): IUseEarnPortfolioReturn {
-  const wide = useIsEarnDesktopDesign();
+  const desktopReads = usesDesktopEarnReads(useIsEarnDesktopDesign());
   const { id: currencyId } = useCurrency();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const legacy = useEarnPortfolio({
-    isActive: !wide && isActive,
-    syncOverview: !wide,
+    isActive: !desktopReads && isActive,
+    syncOverview: !desktopReads,
   });
-  const enabled = wide && isActive;
+  const enabled = desktopReads && isActive;
   const focused = useRouteIsFocusedWhenEnabled({ enabled });
   const {
     response,
     readOnlyPositions,
+    hasSettledRead,
     isLoading,
     hasError,
     hasIncompletePrincipal,
@@ -51,7 +62,7 @@ export function useEarnHomePortfolio({
     results,
   } = useEarnPortfolioPositions({
     isActive: enabled,
-    sharedCurrency: wide ? currencyId : undefined,
+    sharedCurrency: desktopReads ? currencyId : undefined,
   });
   useEarnServerOrderRefresh({
     accountId: enabled ? activeAccount.account?.id : undefined,
@@ -59,8 +70,8 @@ export function useEarnHomePortfolio({
       ? activeAccount.account?.indexedAccountId ||
         activeAccount.indexedAccount?.id
       : undefined,
-    onRefresh: ({ provider, networkId }) => {
-      void refresh({ provider, networkId });
+    onRefresh: (order) => {
+      void refresh(order);
     },
   });
   useEffect(() => {
@@ -87,8 +98,10 @@ export function useEarnHomePortfolio({
   }, [enabled, focused, refresh]);
   const projection = useMemo(
     () =>
-      wide ? projectHomePositions(response, readOnlyPositions) : undefined,
-    [wide, response, readOnlyPositions],
+      desktopReads
+        ? projectHomePositions(response, readOnlyPositions)
+        : undefined,
+    [desktopReads, response, readOnlyPositions],
   );
   const positionReadState = useMemo(
     () => homePositionReadState({ requests, failures, results, isLoading }),
@@ -112,7 +125,44 @@ export function useEarnHomePortfolio({
     cachedOverviewEarnings24h: undefined,
     isLoading,
     isSettled: !isLoading,
+    hasSettledRead,
     principalRead: isLoading ? 'pending' : settledRead,
     refresh,
   };
+}
+
+// See all is a projection of the Home holdings card. Home stays mounted
+// underneath it and owns refresh, polling and settlement subscriptions.
+export function useEarnHoldingInvestments(
+  isActive: boolean,
+  desktopCatalog: boolean,
+) {
+  const desktopReads = usesDesktopEarnReads(desktopCatalog);
+  const legacy = useEarnPortfolio({
+    isActive: isActive && !desktopReads,
+    syncOverview: !desktopReads,
+  });
+  const { id: currency } = useCurrency();
+  const {
+    activeAccount: { account, indexedAccount },
+  } = useActiveAccount({ num: 0 });
+  const owner = earnPortfolioAccountScope({
+    account,
+    indexedAccountId: account?.indexedAccountId || indexedAccount?.id,
+  });
+  const walletKey = useEarnAccountKey();
+  const [cache] = useEarnPortfolioPositionsAtom();
+  const bucket =
+    desktopReads && !desktopCatalog && walletKey
+      ? cache[earnPositionCacheKey(walletKey, currency)]
+      : undefined;
+  return useMemo(() => {
+    if (!desktopReads) return legacy.investments;
+    if (bucket?.accountScope !== earnPositionCacheKey(owner, currency))
+      return [];
+    return projectHomePositions(
+      mergePortfolioPositionsResponses(Object.values(bucket.scopes)),
+      getReadOnlyPortfolioPositions(bucket.scopes, bucket.failures),
+    ).investments;
+  }, [desktopReads, legacy.investments, bucket, owner, currency]);
 }

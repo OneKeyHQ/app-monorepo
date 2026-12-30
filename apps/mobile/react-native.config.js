@@ -7,12 +7,18 @@ const macCatalystExcludedDependencies = [
   '@onramper/onramper-react-native',
   '@phantom/react-native-juicebox-sdk',
   '@shopify/react-native-skia',
-  '@tiktok-for-business/react-native-sdk',
   '@walletconnect/react-native-compat',
   'jpush-react-native',
 ];
 
 const dependencies = {
+  // Install attribution is iOS-only. Do not ship Android's advertising SDK.
+  '@tiktok-for-business/react-native-sdk': {
+    platforms: {
+      android: null,
+      ...(isMacCatalystBuild ? { ios: null } : {}),
+    },
+  },
   '@react-native-google-signin/google-signin': {
     platforms: {
       // ios: null,

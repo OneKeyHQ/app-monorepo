@@ -50,23 +50,15 @@ fi
 TMP_META="$(mktemp -d)"
 trap 'rm -rf "$TMP_META"' EXIT
 
-echo "=== [1/3] SANY syntax & semantic check ==="
-java -cp "$JAR_PATH" tla2sany.SANY "${SCRIPT_DIR}/UpdateModule.tla"
+# Match the compiler pinned by app-modules for native replay on CI.
+if [[ "${GITHUB_ACTIONS:-}" = true ]] && ! command -v kotlinc >/dev/null; then
+  kotlin_zip="$TMP_META/kotlin-compiler.zip"
+  curl -fsSL --proto '=https' --retry 2 --connect-timeout 15 --max-time 90 \
+    -o "$kotlin_zip" https://github.com/JetBrains/kotlin/releases/download/v2.3.21/kotlin-compiler-2.3.21.zip
+  verify_sha256 "$kotlin_zip" a8cfc1d62cd4d0de4d04f42575e40135bd620588c17d568a20eb9c7c259af14f
+  unzip -q "$kotlin_zip" -d "$TMP_META"
+  export PATH="$TMP_META/kotlinc/bin:$PATH"
+fi
 
-echo "=== [2/3] TLC Safety verification (Versions={1,2}, Workers={1,2}) ==="
-java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
-  -workers auto \
-  -cleanup \
-  -metadir "$TMP_META/safety" \
-  -config "${SCRIPT_DIR}/UpdateModule.safety.cfg" \
-  "${SCRIPT_DIR}/UpdateModule.tla"
-
-echo "=== [3/3] TLC Safety + Liveness verification (Versions={1}, Workers={1}) ==="
-java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
-  -workers auto \
-  -cleanup \
-  -metadir "$TMP_META/liveness" \
-  -config "${SCRIPT_DIR}/UpdateModule.liveness.cfg" \
-  "${SCRIPT_DIR}/UpdateModule.tla"
-
+TLA2TOOLS_JAR="$JAR_PATH" bash "$SCRIPT_DIR/policy.sh" verify
 echo "All TLA+ formal checks passed."

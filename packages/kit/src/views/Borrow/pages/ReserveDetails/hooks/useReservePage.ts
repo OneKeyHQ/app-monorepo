@@ -39,6 +39,7 @@ import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowMarketLabel } from '../../../borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../borrowMarketKey';
+import { findMarketEntry } from '../../../borrowPairMarkets';
 import { BorrowNavigation } from '../../../borrowUtils';
 import { resolveHealthFactorValueColor } from '../../../components/BorrowHealthFactorTooltip';
 import { isUnsupportedAaveNativeReserve } from '../../../components/borrowNativeReserve.utils';
@@ -53,7 +54,10 @@ import {
 } from '../components/reserveFormSides';
 import { buildReserveBorrowParams } from '../components/reservePosition.utils';
 
-import { useBorrowReserveDetailData } from './useBorrowReserveDetailData';
+import {
+  useBorrowReserveDetailData,
+  useReserveAccountScope,
+} from './useBorrowReserveDetailData';
 import { useReserveAccountPosition } from './useReserveAccountPosition';
 import { useReserveTotalEarned } from './useReserveTotalEarned';
 
@@ -113,26 +117,36 @@ export function useReservePage() {
     routeTab = 'supply';
   }
 
-  const { earnAccount, details, reserveToken, isLoading, refreshData } =
-    useBorrowReserveDetailData({
-      accountId: routeAccountId,
-      networkId,
-      indexedAccountId,
-      provider,
-      marketAddress,
-      reserveAddress,
-      resolveTokenMetadata: !routeLogoURI,
-    });
+  const { scopedAccountId, scopedIndexedAccountId } = useReserveAccountScope({
+    isModalPage,
+    routeAccountId,
+    routeIndexedAccountId: indexedAccountId,
+  });
 
-  // The account the windows act for, as they take it: the market network's
-  // own account first
-  const accountId = earnAccount?.account?.id || routeAccountId || '';
+  const {
+    earnAccount,
+    details,
+    reserveToken: fallbackToken,
+    isLoading,
+    refreshData: refreshDetails,
+  } = useBorrowReserveDetailData({
+    accountId: scopedAccountId,
+    networkId,
+    indexedAccountId: scopedIndexedAccountId,
+    provider,
+    marketAddress,
+    reserveAddress,
+    resolveTokenMetadata:
+      !routeLogoURI && (usesRedesignReserve ? 'public-only' : true),
+  });
+
+  // The verified account on the market's own network for reading positions and
+  // health; action windows fall back to the active others-wallet id if the
+  // wallet has no account on this network
+  const accountId = earnAccount?.account?.id || '';
+  const windowAccountId = accountId || scopedAccountId || '';
   const windowIndexedAccountId =
-    earnAccount?.account?.indexedAccountId ?? indexedAccountId;
-  const symbol = reserveToken?.symbol || routeSymbol;
-  const logoURI = reserveToken?.logoURI || routeLogoURI;
-  const isShareMetadataReady = Boolean(routeLogoURI || reserveToken?.logoURI);
-
+    earnAccount?.account?.indexedAccountId ?? scopedIndexedAccountId;
   // The market's name and logo, as the Earn pages show them: Aave Core
   const { markets } = useBorrowMarkets();
   const marketKey = buildBorrowMarketKey({
@@ -141,16 +155,16 @@ export function useReservePage() {
     marketAddress,
   });
   const market = useMemo(
-    () => markets?.find((item) => buildBorrowMarketKey(item) === marketKey),
-    [marketKey, markets],
+    () => findMarketEntry(markets, { provider, networkId, marketAddress }),
+    [marketAddress, markets, networkId, provider],
   );
   const marketLabel = market ? getBorrowMarketLabel(market) : undefined;
 
-  const accountAddress =
-    earnAccount?.account?.id === accountId
-      ? earnAccount.account.address
-      : undefined;
+  const accountAddress = earnAccount?.account?.address;
+  const readsPositionToken =
+    !routeLogoURI && usesRedesignReserve && !!accountId && !!accountAddress;
   const position = useReserveAccountPosition({
+    resolveTokenMetadata: readsPositionToken,
     accountId,
     accountAddress,
     networkId,
@@ -159,6 +173,13 @@ export function useReservePage() {
     reserveAddress,
     enabled: usesRedesignReserve,
   });
+  const reserveToken = readsPositionToken
+    ? position.reserveToken
+    : fallbackToken;
+  const symbol = reserveToken?.symbol || routeSymbol;
+  const logoURI = reserveToken?.logoURI || routeLogoURI;
+  const isShareMetadataReady = Boolean(routeLogoURI || reserveToken?.logoURI);
+
   const hasPosition = Boolean(position.supplied || position.borrowed);
   // What the supply earned once the server counts it (12-06, state B), in
   // the 24h estimate's place. A loan in the market leads with its Health
@@ -215,7 +236,7 @@ export function useReservePage() {
   // there; a transaction settling reads them once the history says so
   const { refresh: refreshPosition } = position;
   const refreshAll = useCallback(() => {
-    void refreshData();
+    void refreshDetails();
     void refreshPosition();
     if (hasPosition && position.hasMarketDebt) {
       void refreshHealthFactor();
@@ -223,7 +244,7 @@ export function useReservePage() {
   }, [
     hasPosition,
     position.hasMarketDebt,
-    refreshData,
+    refreshDetails,
     refreshHealthFactor,
     refreshPosition,
   ]);
@@ -291,10 +312,17 @@ export function useReservePage() {
     void shareText(shareUrl);
   }, [isShareMetadataReady, shareUrl, shareText]);
 
+  // Any market takes its collateral, but deposits of the token it lends only
+  // where Earn offers it
+  const canSupply =
+    details?.market?.canSupply !== false ||
+    Boolean(details?.supply?.canBeCollateral);
+
   const holding = useMemo<IReserveHolding>(
     () => ({
       hasSupplied: position.hasSupplied,
       hasBorrowed: position.hasBorrowed,
+      canSupply,
       canBorrow: Boolean(details?.borrow?.canBeBorrowed),
       // Rows for these reserves stay in the position tables, so the page is
       // reachable for them; a window would resolve the native reserve to the
@@ -306,6 +334,7 @@ export function useReservePage() {
       }),
     }),
     [
+      canSupply,
       details?.borrow?.canBeBorrowed,
       networkId,
       position.hasBorrowed,
@@ -317,7 +346,9 @@ export function useReservePage() {
 
   // The info tab the narrow page opens on (P290, P291), and the side its
   // foot holds, which follows the tab and stays on More (P293)
-  const initialTab: IBorrowReserveSide = routeTab ?? 'supply';
+  const initialTab: IBorrowReserveSide = !canSupply
+    ? 'borrow'
+    : (routeTab ?? 'supply');
   // Another reserve, or another tab asked for, in the same page starts over
   // on its own tab, as its tabs do
   const footScope = JSON.stringify([
@@ -331,7 +362,10 @@ export function useReservePage() {
     scope: string;
     side: IBorrowReserveSide;
   }>({ scope: footScope, side: initialTab });
-  const footSide = footState.scope === footScope ? footState.side : initialTab;
+  const rawFootSide =
+    footState.scope === footScope ? footState.side : initialTab;
+  const footSide: IBorrowReserveSide =
+    !canSupply && !position.hasSupplied ? 'borrow' : rawFootSide;
   const handleTabChange = useCallback(
     (tab: IReserveInfoTab) => {
       setFootState((last) => ({
@@ -394,7 +428,7 @@ export function useReservePage() {
   const handleAction = useCallback(
     (action: IReserveAction) => {
       const reserveParams = {
-        accountId,
+        accountId: windowAccountId,
         indexedAccountId: windowIndexedAccountId,
         networkId,
         provider,
@@ -430,7 +464,6 @@ export function useReservePage() {
       EarnNavigation.pushToEarnLoanRouter(navigation, borrowParams);
     },
     [
-      accountId,
       borrowParams,
       isEarnDesktopDesign,
       isFromLoans,
@@ -445,6 +478,7 @@ export function useReservePage() {
       reserveAddress,
       symbol,
       usesRedesignReserve,
+      windowAccountId,
       windowIndexedAccountId,
     ],
   );
@@ -475,7 +509,7 @@ export function useReservePage() {
     marketLabel,
     details,
     isLoading: isLoading ?? false,
-    refreshData,
+    refreshData: refreshAll,
     isModalPage,
     isShareMetadataReady,
     shareUrl,
@@ -488,6 +522,7 @@ export function useReservePage() {
     handleTabChange,
     footButtons,
     railSides,
+    canSupply,
     showsRail,
     showsFoot,
     handleAction,

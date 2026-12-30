@@ -164,6 +164,12 @@ function main() {
     console.log('No PR commits to check on scheduled runs.');
     return;
   }
+  if (process.env.GITHUB_EVENT_NAME === 'merge_group') {
+    console.log(
+      'Skipping commit signature check on merge_group runs (verified per PR).',
+    );
+    return;
+  }
   if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
     const file = path.join(process.env.RUNNER_TEMP, 'commit-signatures.jsonl');
     checkSignatures(

@@ -17,6 +17,7 @@ import {
   Toast,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
@@ -102,11 +103,14 @@ import type { RouteProp } from '@react-navigation/core';
 
 const DETAIL_POLL_MS = 15_000;
 
+function getOrderHash(order: ISwapTwapLocalOrder) {
+  return order.cowTwapHash || order.lastState?.singleOrderHash;
+}
+
 function hasCancelEvidence(order: ISwapTwapLocalOrder) {
   if (order.accountId && order.twapSalt && order.twapStaticInput) return true;
   return (
-    Boolean(order.cowTwapHash || order.lastState?.singleOrderHash) &&
-    /^0x[0-9a-fA-F]{64}$/.test(order.createTxId)
+    Boolean(getOrderHash(order)) && /^0x[0-9a-fA-F]{64}$/.test(order.createTxId)
   );
 }
 
@@ -128,18 +132,23 @@ function TwapOrderDetailContent({
   canTradeAgain: boolean;
 }) {
   const intl = useIntl();
+  const { sm } = useMedia();
   const navigation = useAppNavigation();
   const routeNavigation = useNavigation();
   const isFocused = useRouteIsFocused();
   const [swapNetworks] = useSwapNetworksAtom();
   const [, setListOrders] = useSwapTwapOrdersAtom();
   const [cancelOpen, setCancelOpen] = useState(false);
+  // Submission is recorded in the background before the detail view reads it.
+  // Only an applied order snapshot can release this guard, even after dismissal.
+  const [awaitingCancelSync, setAwaitingCancelSync] = useState(false);
   const [order, setOrder] = useState<ISwapTwapLocalOrder | undefined>(
     initialOrder,
   );
   const applyOrder = useCallback(
     (updated: ISwapTwapLocalOrder) => {
       setOrder((prev) => (isEqual(prev, updated) ? prev : updated));
+      setAwaitingCancelSync(false);
       // The list may resume offline after Done. Only update the opened row.
       setListOrders((rows) =>
         rows.map((row) => (row.id === updated.id ? updated : row)),
@@ -148,8 +157,11 @@ function TwapOrderDetailContent({
     [setListOrders],
   );
 
+  // A missing row must not switch subsequent polls to the Swap form payer.
+  const orderOwner = order ?? initialOrder;
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM, {
-    twapOrder: order,
+    networkScope: 'twapOrders',
+    twapOrder: orderOwner,
   });
   const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>();
   const [funding, setFunding] = useState<{
@@ -177,49 +189,84 @@ function TwapOrderDetailContent({
     allowanceCheck?.spender === spender ? allowanceCheck?.value : undefined;
   const [approvingNextPart, setApprovingNextPart] = useState(false);
   const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'failed'>(
-    initialOrder ? 'ready' : 'loading',
+    initialOrder?.lastState?.parts.length ? 'ready' : 'loading',
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const resolvedAccountId =
-    order?.accountId ?? fromAddressInfo.accountInfo?.account?.id ?? '';
+    orderOwner?.accountId ?? fromAddressInfo.accountInfo?.account?.id ?? '';
 
   const requestIdRef = useRef(0);
 
   const loadOrderData = useCallback(async (): Promise<boolean> => {
-    const targetAddress = order?.userAddress ?? fromAddressInfo.address;
+    const targetAddress = orderOwner?.userAddress ?? fromAddressInfo.address;
     if (!targetAddress) {
-      setLoadPhase((prev) => (prev === 'ready' ? prev : 'failed'));
+      setLoadPhase('failed');
       return false;
     }
 
     requestIdRef.current += 1;
     const generation = requestIdRef.current;
-    setLoadPhase((prev) => (prev === 'ready' ? prev : 'loading'));
+    setLoadPhase('loading');
 
     try {
       const localOrders = await backgroundApiProxy.serviceSwap.getTwapOrders({
         userAddress: targetAddress,
       });
       if (generation !== requestIdRef.current) return true;
-      // The bounded cache can omit other orders sharing this allowance.
       const matchedLocal = localOrders.find((item) => item.id === orderId);
-      if (matchedLocal) {
-        applyOrder(matchedLocal);
-        setLoadPhase('ready');
-      }
+      if (matchedLocal) applyOrder(matchedLocal);
 
-      const refreshedOrders =
-        await backgroundApiProxy.serviceSwap.refreshTwapOrders({
+      // New broadcasts still need list reconciliation until the order is indexed.
+      // A legacy row may also need discovery before we know its hash.
+      let target = matchedLocal ?? initialOrder;
+      let refreshedOrders = localOrders;
+      const needsList = !target?.lastState || !getOrderHash(target);
+      if (needsList) {
+        refreshedOrders =
+          await backgroundApiProxy.serviceSwap.refreshTwapOrders({
+            userAddress: targetAddress,
+          });
+        if (generation !== requestIdRef.current) return true;
+        target = refreshedOrders.find((item) => item.id === orderId);
+        if (target) applyOrder(target);
+      }
+      const cowTwapHash = target && getOrderHash(target);
+      let detailFailed = false;
+      if (target?.lastState && cowTwapHash) {
+        const scope = {
           userAddress: targetAddress,
-        });
+          networkId: target.networkId,
+        };
+        try {
+          refreshedOrders =
+            await backgroundApiProxy.serviceSwap.refreshTwapOrders({
+              ...scope,
+              cowTwapHash,
+            });
+        } catch (error) {
+          if (generation !== requestIdRef.current) return true;
+          if (isSwapTwapOrderEnded(target.lastState.status)) throw error;
+          // An unavailable detail must not block cancellation or funding updates.
+          detailFailed = true;
+          if (!needsList) {
+            refreshedOrders =
+              await backgroundApiProxy.serviceSwap.refreshTwapOrders(scope);
+          }
+        }
+      }
       if (generation !== requestIdRef.current) return true;
       const currentOrder = refreshedOrders.find((item) => item.id === orderId);
       if (currentOrder) {
         setAllOrders(refreshedOrders);
         applyOrder(currentOrder);
-        setLoadPhase('ready');
-        if (isSwapTwapCancelling(currentOrder)) return true;
+        setLoadPhase(
+          detailFailed ||
+            (currentOrder.lastState && !currentOrder.lastState.parts.length)
+            ? 'failed'
+            : 'ready',
+        );
+        if (isSwapTwapCancelling(currentOrder)) return !detailFailed;
         const [tokenRes, allowanceRes] = await fetchTwapOrderFunding(
           currentOrder,
           resolvedAccountId || undefined,
@@ -241,7 +288,7 @@ function TwapOrderDetailContent({
             value: allowanceRes.value?.approveAmounted,
           });
         }
-        return true;
+        return !detailFailed;
       }
       setOrder(undefined);
       setLoadPhase('failed');
@@ -253,20 +300,24 @@ function TwapOrderDetailContent({
         `[twap-detail] stage=load outcome=failed errorClass=${errorClass}`,
       );
       if (generation === requestIdRef.current) {
-        setLoadPhase((prev) => (prev === 'ready' ? prev : 'failed'));
+        setLoadPhase('failed');
       }
       return false;
     }
   }, [
     applyOrder,
     fromAddressInfo.address,
-    order?.userAddress,
+    initialOrder,
+    orderOwner?.userAddress,
     orderId,
     resolvedAccountId,
   ]);
 
   useEffect(() => {
     void loadOrderData();
+    return () => {
+      requestIdRef.current += 1;
+    };
   }, [loadOrderData]);
 
   const effectiveState = useMemo(
@@ -279,11 +330,15 @@ function TwapOrderDetailContent({
       Boolean(effectiveState && isSwapTwapOrderEnded(effectiveState.status)),
     [effectiveState],
   );
-  const isCancelPending = Boolean(order && isSwapTwapCancelling(order));
+  const isCancelPending =
+    !isEnded &&
+    (awaitingCancelSync || Boolean(order && isSwapTwapCancelling(order)));
 
-  const waitingForCancel = Boolean(
-    order?.cancelTxId && !order.manualCancel && (!isEnded || order.swapOrderId),
-  );
+  // Restart polling at submission even if an earlier funding read is stuck.
+  // Indexed orders may still need the cancellation result after settlement.
+  const waitingForCancel =
+    !order?.manualCancel &&
+    (isCancelPending || Boolean(order?.cancelTxId && order.swapOrderId));
   useEffect(() => {
     if (!isFocused || (isEnded && !waitingForCancel)) return;
     const delay = waitingForCancel && !isEnded ? 3000 : DETAIL_POLL_MS;
@@ -361,7 +416,7 @@ function TwapOrderDetailContent({
       : retainedAllowance;
   const getWarning = useCallback(
     (time: number) =>
-      order
+      order && !isCancelPending
         ? evaluateTwapNextPartWarning({
             order,
             walletBalance,
@@ -370,7 +425,13 @@ function TwapOrderDetailContent({
             nowMs: time,
           })
         : undefined,
-    [displayAllowance, displayRetainedAllowance, order, walletBalance],
+    [
+      displayAllowance,
+      displayRetainedAllowance,
+      isCancelPending,
+      order,
+      walletBalance,
+    ],
   );
   const nextPartWarning = useMemo(() => getWarning(nowMs), [getWarning, nowMs]);
   const seenDetail = useRef(false);
@@ -397,7 +458,10 @@ function TwapOrderDetailContent({
       logTwapOrderAction({
         action: 'warning',
         networkId,
-        reason: nextPartWarning.kind,
+        reason:
+          nextPartWarning.kind === 'balance'
+            ? 'insufficient balance'
+            : nextPartWarning.kind,
       });
     }
   }, [
@@ -497,6 +561,13 @@ function TwapOrderDetailContent({
     logTwapOrderAction({ action: 'approveConfirm', networkId });
     let reported = false;
     try {
+      // Detail polling updates one order. Refresh sibling reservations only on
+      // explicit approval, before the background verifies the displayed total.
+      const snapshot = await backgroundApiProxy.serviceSwap.refreshTwapOrders({
+        networkId,
+        userAddress: order.userAddress,
+      });
+      setAllOrders(snapshot);
       const approveInfo =
         await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
           orderId: order.id,
@@ -597,6 +668,18 @@ function TwapOrderDetailContent({
     );
   }, [effectiveState, navigation, onTradeAgain, order]);
 
+  const retry = (
+    <Button
+      testID="swap-twap-detail-retry-btn"
+      size="small"
+      variant="secondary"
+      onPress={() => {
+        void loadOrderData();
+      }}
+    >
+      {intl.formatMessage({ id: ETranslations.global_retry })}
+    </Button>
+  );
   if (!order || !effectiveState || !progress) {
     return (
       <Page>
@@ -613,16 +696,7 @@ function TwapOrderDetailContent({
               <SizableText size="$bodyMd" color="$textSubdued">
                 --
               </SizableText>
-              <Button
-                testID="swap-twap-detail-retry-btn"
-                size="small"
-                variant="secondary"
-                onPress={() => {
-                  void loadOrderData();
-                }}
-              >
-                {intl.formatMessage({ id: ETranslations.global_retry })}
-              </Button>
+              {retry}
             </YStack>
           )}
         </Page.Body>
@@ -861,6 +935,7 @@ function TwapOrderDetailContent({
               order={order}
               state={effectiveState}
               variant="detail"
+              compact={sm && !isEnded && !order.manualCancel}
               networkAction={<TwapOrderExplorerButton order={order} />}
             />
           </YStack>
@@ -873,19 +948,28 @@ function TwapOrderDetailContent({
             state={effectiveState}
             progress={progress}
             isEnded={isEnded}
+            isCancelPending={isCancelPending}
           />
 
           <YStack gap="$3">
-            <SizableText size="$bodyMdMedium" color="$text">
-              {intl.formatMessage({ id: ETranslations.swap_twap_parts__title })}
-            </SizableText>
+            <XStack alignItems="center" justifyContent="space-between">
+              <SizableText size="$bodyMdMedium" color="$text">
+                {intl.formatMessage({
+                  id: ETranslations.swap_twap_parts__title,
+                })}
+              </SizableText>
+              {loadPhase === 'failed' ? retry : null}
+            </XStack>
 
             <YStack
               borderRadius="$3"
-              borderWidth={1}
+              borderWidth={effectiveState.parts.length ? 1 : 0}
               borderColor="$borderSubdued"
               overflow="hidden"
             >
+              {!effectiveState.parts.length && loadPhase === 'loading' ? (
+                <Spinner />
+              ) : null}
               {effectiveState.parts.map((part, idx) => {
                 const effectivePartStatus = isEnded
                   ? part.status
@@ -923,7 +1007,6 @@ function TwapOrderDetailContent({
                           {renderPartSubtitle(part, effectivePartStatus)}
                         </SizableText>
                       </YStack>
-                      <TwapOrderExplorerButton order={order} part={part} />
                       <Badge badgeSize="sm" badgeType={partBadge.badgeType}>
                         {intl.formatMessage({ id: partBadge.labelKey })}
                       </Badge>
@@ -954,7 +1037,12 @@ function TwapOrderDetailContent({
               order={order}
               accountId={resolvedAccountId}
               canCancel={canCancel}
-              onOrderUpdated={loadOrderData}
+              isCancelPending={isCancelPending}
+              onSubmitted={() => {
+                setAwaitingCancelSync(true);
+                void loadOrderData();
+              }}
+              onSubmitError={loadOrderData}
               onDone={() => {
                 setCancelOpen(false);
                 if (routeNavigation.isFocused()) {

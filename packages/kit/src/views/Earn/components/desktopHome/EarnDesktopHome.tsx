@@ -32,6 +32,11 @@ import {
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 import { EarnDesktopGuideController } from './EarnDesktopGuideController';
 import { EarnDesktopHero } from './EarnDesktopHero';
+import {
+  earnDesktopHomeSnapshotStore,
+  getEarnDesktopHomeSnapshotScope,
+  useEarnDesktopHomeSnapshot,
+} from './earnDesktopHomeSnapshotStore';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 import { EarnDesktopRewardPills } from './EarnDesktopRewardPills';
 import { EarnDesktopTiles } from './EarnDesktopTiles';
@@ -202,6 +207,7 @@ function HomeTabs({
 }
 
 export function EarnDesktopHome({
+  previousDesktopDesign,
   portfolioData,
   displayTotalFiatValue,
   displayEarnings24h,
@@ -221,6 +227,7 @@ export function EarnDesktopHome({
   loansRequestAt,
   openCategoryRequest,
 }: {
+  previousDesktopDesign?: boolean;
   portfolioData: IUseEarnPortfolioReturn;
   displayTotalFiatValue?: string;
   displayEarnings24h?: string;
@@ -266,6 +273,7 @@ export function EarnDesktopHome({
     getEarnHomeLayout({ isDesktopDesign: isWideDesktop, isPhoneHome }) ===
     'phone';
   const model = useEarnHomeModel({
+    previousDesktopDesign,
     desktopCatalog: isWideDesktop,
     portfolioData,
     displayTotalFiatValue,
@@ -310,6 +318,7 @@ export function EarnDesktopHome({
     hasPrincipalError,
     hasUnavailableTotal,
     hasPricedPrincipal,
+    canShowPartialNetWorth,
     isValueUpdating,
     isEmptyPortfolio,
     arePositionsSettled,
@@ -513,7 +522,112 @@ export function EarnDesktopHome({
     [claimableRewards, onOpenRewards, rewardsReadOnly],
   );
 
-  const hasHoldError = Boolean(hold.failedSymbols?.length);
+  const desktopSnapshotScope =
+    isWideDesktop && model.hasCurrentDesktopOwner && !hasNoWallet
+      ? getEarnDesktopHomeSnapshotScope({
+          accountId: model.activeAccount.account?.id,
+          indexedAccountId:
+            model.activeAccount.account?.indexedAccountId ||
+            model.activeAccount.indexedAccount?.id,
+          accountMarketsScope: accountMarkets.accountScope,
+          currencyId: model.currencyId,
+        })
+      : '';
+  const cachedHomeSnapshot = useEarnDesktopHomeSnapshot(desktopSnapshotScope);
+  const isCompleteHeroValuation =
+    Boolean(desktopSnapshotScope) &&
+    !isBalanceLoading &&
+    !isValueUpdating &&
+    !hasUnavailableTotal &&
+    !hasHeroReadError &&
+    earnings24h !== undefined;
+  const isHoldDisplayReady = hold.isLoaded && !hold.isDisplayUnavailable;
+
+  useEffect(() => {
+    if (!desktopSnapshotScope) return;
+    if (isEmptyPortfolio) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: false,
+        shares: null,
+        holdRows: [],
+      });
+      return;
+    }
+    if (isCompleteHeroValuation && hasPositions) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: true,
+        shares,
+      });
+    }
+  }, [
+    desktopSnapshotScope,
+    hasPositions,
+    isCompleteHeroValuation,
+    isEmptyPortfolio,
+    shares,
+  ]);
+
+  useEffect(() => {
+    if (!desktopSnapshotScope || isEmptyPortfolio || !isHoldDisplayReady) {
+      return;
+    }
+    if (hasPositions) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: true,
+        holdRows: hold.rows,
+      });
+    }
+  }, [
+    desktopSnapshotScope,
+    hasPositions,
+    hold.rows,
+    isEmptyPortfolio,
+    isHoldDisplayReady,
+  ]);
+
+  const isConfirmedOrCachedEmpty =
+    hasNoWallet ||
+    isEmptyPortfolio ||
+    (!hasPositions &&
+      !arePositionsSettled &&
+      cachedHomeSnapshot?.hasPositions === false);
+  const effectiveDesktopHasPositions =
+    !isConfirmedOrCachedEmpty &&
+    (hasPositions || cachedHomeSnapshot?.hasPositions === true);
+
+  const cachedReadOnlyHoldRows = useMemo(
+    () =>
+      cachedHomeSnapshot?.holdRows?.map((row) =>
+        row.offersUnavailable ? row : { ...row, offersUnavailable: true },
+      ),
+    [cachedHomeSnapshot?.holdRows],
+  );
+
+  let desktopHoldRows = hold.rows;
+  let desktopTilesLoading = false;
+  if (isConfirmedOrCachedEmpty) {
+    desktopHoldRows = [];
+    desktopTilesLoading = false;
+  } else if (!effectiveDesktopHasPositions && !arePositionsSettled) {
+    desktopHoldRows = [];
+    desktopTilesLoading = true;
+  } else if (isHoldDisplayReady) {
+    desktopHoldRows = hold.rows;
+    desktopTilesLoading = false;
+  } else if (cachedReadOnlyHoldRows !== undefined) {
+    desktopHoldRows = cachedReadOnlyHoldRows;
+    desktopTilesLoading = false;
+  } else if (hold.isDisplayUnavailable) {
+    desktopHoldRows = [];
+    desktopTilesLoading = false;
+  } else {
+    desktopHoldRows = [];
+    desktopTilesLoading = true;
+  }
+
+  const hasHoldError =
+    !(isWideDesktop && isConfirmedOrCachedEmpty) &&
+    Boolean(hold.failedSymbols?.length);
   // One Retry for one read (OK-69806): on a wide screen the Earn tab's list
   // says the tokens it is missing and reads them again itself, as the phone
   // home's list does, so this line leaves them to it while that list is in
@@ -543,6 +657,13 @@ export function EarnDesktopHome({
       (!canShowPortfolioValue || !onRefresh)) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
+        title={
+          canShowPartialNetWorth
+            ? intl.formatMessage({
+                id: ETranslations.subsidy_records_partial__msg,
+              })
+            : undefined
+        }
         onRetry={async () => {
           await Promise.all([
             ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
@@ -677,18 +798,18 @@ export function EarnDesktopHome({
       totalFiatValue={totalFiatValue}
       hasUnpricedPosition={hasUnavailableTotal}
       isValueUpdating={isValueUpdating}
-      // Missing debt can turn a subtotal into an overstatement of net worth.
-      hasPricedPrincipal={hasPricedPrincipal && !hasHeroReadError}
+      hasPricedPrincipal={hasPricedPrincipal}
       earnings24h={earnings24h}
       totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}
       shares={shares}
+      cachedShares={!isEmptyPortfolio ? cachedHomeSnapshot?.shares : undefined}
       isLoading={isBalanceLoading}
       isRefreshing={isRefreshing}
       hasPositions={hasPositions}
       isEmptyPortfolio={isEmptyPortfolio}
       hasReadError={hasHeroReadError}
-      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
+      minHeight={hasBanner ? bannerCardHeight : undefined}
       onOpenPortfolio={onOpenPortfolio}
       onRefresh={onRefresh}
       rewards={rewardPills}
@@ -700,7 +821,7 @@ export function EarnDesktopHome({
       <PortfolioPendingTxsProvider value={pendingTxsValue}>
         {/* This controller stays mounted while the modal covers the home. */}
         <EarnDesktopGuideController guide={guideHome} />
-        <YStack px="$pagePadding" pt="$2" pb="$10">
+        <YStack px="$pagePadding" pt="$6" pb="$10">
           {/* Sections sit the same distance apart: from the last line of one to
             the title of the next is 48 px, here and before the tabs below */}
           <YStack gap="$8">
@@ -767,12 +888,9 @@ export function EarnDesktopHome({
               isActive={isActive}
               refreshGeneration={model.refreshGeneration}
               catalogRows={catalogRows}
-              holdRows={hold.rows}
-              hasPositions={hasPositions}
-              isLoading={
-                !hasNoWallet &&
-                (!hold.isLoaded || (!hold.rows.length && !arePositionsSettled))
-              }
+              holdRows={desktopHoldRows}
+              hasPositions={effectiveDesktopHasPositions}
+              isLoading={desktopTilesLoading}
               trendingAssets={trendingAssets}
               fixedRateAssets={fixedRateAssets}
               isTrendingLoading={isAssetsLoading}
@@ -786,9 +904,9 @@ export function EarnDesktopHome({
               guide={guideHome}
             />
           </YStack>
-          {/* 28 px, plus the room under the "N more" line and over the tab
-            labels in their boxes, makes the same 48 px */}
-          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$7">
+          {/* 40 px, plus the room over the tab labels in their boxes, makes the
+            same 48 px */}
+          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$10">
             <HomeTabs
               value={tab}
               onChange={setTab}
@@ -850,7 +968,7 @@ export function EarnDesktopHome({
           {faqList.length || isFaqLoading ? (
             <YStack
               ref={faqRef}
-              gap="$3"
+              gap="$2"
               mt="$10"
               display={tab === 'earn' ? 'flex' : 'none'}
             >

@@ -163,6 +163,9 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     },
     loanNoAccount: (network: string) =>
       format(ETranslations.earn_loan_no_account__msg, { network }),
+    get switchAccount() {
+      return format(ETranslations.earn_switch_account__action);
+    },
     noFundsOnNetwork: (network: string) =>
       format(ETranslations.earn_no_funds_on_network__msg, { network }),
     onNetwork: (network: string) =>

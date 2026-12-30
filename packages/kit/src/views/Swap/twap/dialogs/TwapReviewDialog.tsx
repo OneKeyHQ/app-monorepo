@@ -9,6 +9,7 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import {
   Button,
@@ -24,6 +25,7 @@ import {
   Toast,
   XStack,
   YStack,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
@@ -71,7 +73,6 @@ import {
 } from '../../utils/swapReviewRebuildStateMachine';
 import {
   createTwapSubmissionTracker,
-  getProtectionRange,
   getTwapTradeFields,
 } from '../utils/twapAnalytics';
 import {
@@ -89,6 +90,7 @@ import {
   formatTwapNumber,
   formatTwapPriceBound,
   formatTwapScheduleSummary,
+  getTwapDialogScrollMaxHeight,
 } from '../utils/twapDisplayUtils';
 
 export interface ITwapReviewSnapshot {
@@ -97,7 +99,7 @@ export interface ITwapReviewSnapshot {
   protectionMode?: ISwapReviewOpen['protectionMode'];
   walletType?: string;
   createFrom?: 'modal' | 'swapPage';
-  highProtectionConfirmed?: boolean;
+  highProtectionConfirmedAtMs?: number;
   storeName: EJotaiContextStoreNames;
   accountId: string;
   userAddress: string;
@@ -187,6 +189,7 @@ async function waitForApproval(networkId: string, txId: string) {
 
 function TwapReviewDialogContent({
   analytics,
+  beginAttempt,
   snapshot,
   onOrderCreated,
   onDismiss,
@@ -195,9 +198,24 @@ function TwapReviewDialogContent({
   onOrderCreated: (order: ISwapTwapLocalOrder) => void;
   onDismiss: () => void;
   analytics: ISwapReviewAnalytics;
+  beginAttempt: ReturnType<typeof createTwapSubmissionTracker>;
 }) {
   const intl = useIntl();
+  const { height: windowHeight } = useWindowDimensions();
+  const { bottom: safeAreaBottom } = useSafeAreaInsets();
   const [settings] = useSettingsPersistAtom();
+  const tipScrollMaxHeight = getTwapDialogScrollMaxHeight({
+    windowHeight,
+    safeAreaBottom,
+    hasFooterButton: false,
+    isNative: Boolean(platformEnv.isNative),
+  });
+  const reviewScrollMaxHeight = getTwapDialogScrollMaxHeight({
+    windowHeight,
+    safeAreaBottom,
+    hasFooterButton: true,
+    isNative: Boolean(platformEnv.isNative),
+  });
   const networkId = snapshot.fromToken.networkId;
 
   const cowTwap = snapshot.quote.quoteResultCtx?.cowTwap;
@@ -700,10 +718,6 @@ function TwapReviewDialogContent({
     isSwapReviewConfirmBlocked(phase) ||
     Boolean(gasShortfallInfo);
   const visibleTip = tipConfirmed ? undefined : resolvedQuoteShowTip;
-  const beginAttempt = useMemo(
-    () => createTwapSubmissionTracker(analytics.context().reviewSessionId),
-    [analytics],
-  );
   useLayoutEffect(() => {
     if (visibleTip) {
       analytics.tipShown();
@@ -719,9 +733,6 @@ function TwapReviewDialogContent({
       supportPreBuild: true,
       numberOfParts: snapshot.numberOfParts,
       intervalSeconds: snapshot.intervalSeconds,
-      protectionMode: snapshot.protectionMode,
-      protectionRange: getProtectionRange(snapshot.priceProtectionPercent),
-      highProtectionConfirmed: snapshot.highProtectionConfirmed,
     });
     const failed = phase === ESwapReviewRebuildPhase.Error;
     const prepared = phase === ESwapReviewRebuildPhase.Ready;
@@ -1168,133 +1179,158 @@ function TwapReviewDialogContent({
 
   if (visibleTip) {
     return (
-      <PreSwapTipInfo
-        isTwap
-        quoteShowTip={visibleTip}
-        fromToken={snapshot.fromToken}
-        toToken={snapshot.toToken}
-        fromAmount={snapshot.quote.fromAmount ?? snapshot.fromAmount}
-        toAmount={snapshot.quote.toAmount ?? '0'}
-        onConfirm={() => {
-          analytics.tipContinued();
-          setTipConfirmed(true);
-        }}
-        onCancel={onDismiss}
-      />
+      <Dialog.ScrollView
+        testID="swap-twap-tip-scroll"
+        maxHeight={tipScrollMaxHeight}
+        flexGrow={0}
+        mx="$-5"
+        px="$5"
+        showsVerticalScrollIndicator
+        keyboardShouldPersistTaps="handled"
+      >
+        <PreSwapTipInfo
+          isTwap
+          quoteShowTip={visibleTip}
+          fromToken={snapshot.fromToken}
+          toToken={snapshot.toToken}
+          fromAmount={snapshot.quote.fromAmount ?? snapshot.fromAmount}
+          toAmount={snapshot.quote.toAmount ?? '0'}
+          onConfirm={() => {
+            analytics.tipContinued();
+            setTipConfirmed(true);
+          }}
+          onCancel={onDismiss}
+        />
+      </Dialog.ScrollView>
     );
   }
 
   return (
     <YStack gap="$5">
-      <YStack gap="$4">
-        <YStack gap="$1">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage({ id: ETranslations.swap_review_you_pay })}
-          </SizableText>
-          <PreSwapTokenItem
-            token={snapshot.fromToken}
-            amount={snapshot.fromAmount}
-          />
-        </YStack>
+      <Dialog.ScrollView
+        testID="swap-twap-review-scroll"
+        maxHeight={reviewScrollMaxHeight}
+        flexGrow={0}
+        mx="$-5"
+        px="$5"
+        showsVerticalScrollIndicator
+        keyboardShouldPersistTaps="handled"
+      >
+        <YStack gap="$5">
+          <YStack gap="$4">
+            <YStack gap="$1">
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage({ id: ETranslations.swap_review_you_pay })}
+              </SizableText>
+              <PreSwapTokenItem
+                token={snapshot.fromToken}
+                amount={snapshot.fromAmount}
+              />
+            </YStack>
 
-        <YStack gap="$1">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage({
-              id: ETranslations.swap_twap_you_receive_est__title,
-            })}
-          </SizableText>
-          <PreSwapTokenItem
-            token={snapshot.toToken}
-            amount={snapshot.quote.toAmount ?? '0'}
-            isFloating
-          />
-        </YStack>
-      </YStack>
+            <YStack gap="$1">
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage({
+                  id: ETranslations.swap_twap_you_receive_est__title,
+                })}
+              </SizableText>
+              <PreSwapTokenItem
+                token={snapshot.toToken}
+                amount={snapshot.quote.toAmount ?? '0'}
+                isFloating
+              />
+            </YStack>
+          </YStack>
 
-      <Divider />
+          <Divider />
 
-      <YStack gap="$2.5">
-        <PreSwapInfoItem
-          title={intl.formatMessage({
-            id: ETranslations.swap_page_provider_provider,
-          })}
-          value={
-            <XStack alignItems="center" gap="$1">
-              <Image
-                src={providerLogoUri}
-                width={20}
-                height={20}
-                borderRadius="$1"
-                fallback={
-                  <Image.Fallback
+          <YStack gap="$2.5">
+            <PreSwapInfoItem
+              title={intl.formatMessage({
+                id: ETranslations.swap_page_provider_provider,
+              })}
+              value={
+                <XStack alignItems="center" gap="$1">
+                  <Image
+                    src={providerLogoUri}
                     width={20}
                     height={20}
                     borderRadius="$1"
-                    bg="$bgInfoSubdued"
-                    alignItems="center"
-                    justifyContent="center"
-                  >
-                    <SizableText size="$bodySmMedium" color="$textInfo">
-                      C
-                    </SizableText>
-                  </Image.Fallback>
-                }
-              />
-              <SizableText size="$bodyMd">{COW_SWAP_PROVIDER_NAME}</SizableText>
-            </XStack>
-          }
-        />
+                    fallback={
+                      <Image.Fallback
+                        width={20}
+                        height={20}
+                        borderRadius="$1"
+                        bg="$bgInfoSubdued"
+                        alignItems="center"
+                        justifyContent="center"
+                      >
+                        <SizableText size="$bodySmMedium" color="$textInfo">
+                          C
+                        </SizableText>
+                      </Image.Fallback>
+                    }
+                  />
+                  <SizableText size="$bodyMd">
+                    {COW_SWAP_PROVIDER_NAME}
+                  </SizableText>
+                </XStack>
+              }
+            />
 
-        <PreSwapInfoItem
-          title={intl.formatMessage({
-            id: ETranslations.swap_twap_schedule__title,
-          })}
-          value={scheduleSummary}
-        />
+            <PreSwapInfoItem
+              title={intl.formatMessage({
+                id: ETranslations.swap_twap_schedule__title,
+              })}
+              value={scheduleSummary}
+            />
 
-        <PreSwapInfoItem
-          title={intl.formatMessage({
-            id: ETranslations.swap_twap_price_protection__title,
-          })}
-          value={priceProtectionSummary}
-        />
+            <PreSwapInfoItem
+              title={intl.formatMessage({
+                id: ETranslations.swap_twap_price_protection__title,
+              })}
+              value={priceProtectionSummary}
+            />
 
-        <PreSwapInfoItem
-          title={intl.formatMessage({
-            id: ETranslations.global_est_network_fee,
-          })}
-          value={renderNetworkFeeValue()}
-        />
-      </YStack>
+            <PreSwapInfoItem
+              title={intl.formatMessage({
+                id: ETranslations.global_est_network_fee,
+              })}
+              value={renderNetworkFeeValue()}
+            />
+          </YStack>
 
-      <Divider />
+          <Divider />
 
-      <PreSwapStep
-        steps={steps}
-        onRetry={() => {
-          void executeSteps();
-        }}
-      />
+          <PreSwapStep
+            steps={steps}
+            onRetry={() => {
+              void executeSteps();
+            }}
+          />
 
-      {plan.wrappedToken ? (
-        <Notice
-          type="info"
-          title={intl.formatMessage(
-            { id: ETranslations.swap_twap_unsold_wrapped__title },
-            { token: plan.wrappedToken.symbol },
-          )}
-          description={intl.formatMessage(
-            { id: ETranslations.swap_twap_unsold_wrapped__desc },
-            {
-              wrappedToken: plan.wrappedToken.symbol,
-              nativeToken: snapshot.fromToken.symbol,
-            },
-          )}
-        />
-      ) : null}
+          {plan.wrappedToken ? (
+            <Notice
+              type="info"
+              title={intl.formatMessage(
+                { id: ETranslations.swap_twap_unsold_wrapped__title },
+                { token: plan.wrappedToken.symbol },
+              )}
+              description={intl.formatMessage(
+                { id: ETranslations.swap_twap_unsold_wrapped__desc },
+                {
+                  wrappedToken: plan.wrappedToken.symbol,
+                  nativeToken: snapshot.fromToken.symbol,
+                },
+              )}
+            />
+          ) : null}
+        </YStack>
+      </Dialog.ScrollView>
 
       <Button
         testID="swap-twap-confirm-btn"
+        flexShrink={0}
         variant="primary"
         size={platformEnv.isNative ? 'large' : 'medium'}
         loading={executing}
@@ -1313,22 +1349,41 @@ export function showTwapReviewDialog({
   title,
   snapshot,
   onOrderCreated,
+  onDismissStart,
   onClose,
 }: {
   title: string;
   snapshot: ITwapReviewSnapshot;
   onOrderCreated: (order: ISwapTwapLocalOrder) => void;
+  onDismissStart?: () => void;
   onClose?: () => void;
 }) {
+  const { highProtectionConfirmedAtMs } = snapshot;
+  const twapProtection = {
+    protectionMode: snapshot.protectionMode,
+    protectionRange: snapshot.priceProtectionPercent,
+    ...(highProtectionConfirmedAtMs === undefined
+      ? { highProtectionConfirmed: false }
+      : { highProtectionConfirmed: true, highProtectionConfirmedAtMs }),
+  };
   const analytics = createSwapReviewAnalytics({
     swapSource: snapshot.swapSource,
+    twapProtection,
   });
+  const beginAttempt = createTwapSubmissionTracker(
+    analytics.context().reviewSessionId,
+    twapProtection,
+  );
+  let created = false;
   const dialog = Dialog.show({
     title,
     disableDrag: true,
     showFooter: false,
     showCancelButton: false,
     showConfirmButton: false,
+    onCloseStart: () => {
+      if (!created) onDismissStart?.();
+    },
     onClose: () => {
       analytics.close();
       onClose?.();
@@ -1344,11 +1399,13 @@ export function showTwapReviewDialog({
         <SwapProviderMirror storeName={snapshot.storeName}>
           <TwapReviewDialogContent
             analytics={analytics}
+            beginAttempt={beginAttempt}
             snapshot={snapshot}
             onDismiss={() => {
               void dialog.close();
             }}
             onOrderCreated={(order) => {
+              created = true;
               void dialog.close();
               onOrderCreated(order);
             }}

@@ -109,6 +109,8 @@ jobs:
           additional_env: |
             NO_FLIPPER=1
             SENTRY_DISABLE_AUTO_UPLOAD=false
+            TIKTOK_IOS_APP_IDS=${{ vars.TIKTOK_IOS_APP_IDS }}
+            TIKTOK_IOS_SDK_ACCESS_TOKEN=${{ secrets.TIKTOK_IOS_SDK_ACCESS_TOKEN }}
             ONRAMPER_CLIENT_ID=${{ secrets.ONRAMPER_CLIENT_ID }}
             ONRAMPER_API_KEY=${{ secrets.ONRAMPER_API_KEY }}
           env_file_name: '.env.expo'

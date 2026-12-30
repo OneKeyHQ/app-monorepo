@@ -74,9 +74,14 @@ import {
   useWebTabDataById,
   useWebTabs,
 } from '../../hooks/useWebTabs';
-import { dismissWebviewKeyboard, webviewRefs } from '../../utils/explorerUtils';
+import {
+  dismissWebviewKeyboard,
+  goBackInTab,
+  webviewRefs,
+} from '../../utils/explorerUtils';
 import { checkAndCreateFolder } from '../../utils/screenshot';
 import { showTabBar, useNotifyTabBarDisplay } from '../../utils/tabBarUtils';
+import { closeWebPage, useWebPageTripEnd } from '../../utils/webPageTrip';
 import DashboardContent from '../Dashboard/DashboardContent';
 
 import {
@@ -87,7 +92,6 @@ import MobileBrowserContent from './MobileBrowserContent';
 import { withBrowserProvider } from './WithBrowserProvider';
 
 import type { RouteProp } from '@react-navigation/core';
-import type { WebView } from 'react-native-webview';
 
 type IExploreTabSwitchType = 'default' | 'tap' | 'swipe';
 
@@ -158,10 +162,13 @@ const useAndroidHardwareBack = platformEnv.isNativeAndroid
             const webviewRef = webviewRefs[activeTabId];
             if (webviewRef?.innerRef) {
               try {
-                (webviewRef.innerRef as WebView)?.goBack();
+                goBackInTab(activeTabId);
               } catch (error) {
                 console.error('Error while navigating back:', error);
               }
+            } else {
+              // A tab opened again after a restart has no web view at first.
+              void handleGoBackHome();
             }
           } else {
             void handleGoBackHome();
@@ -377,14 +384,19 @@ function MobileBrowser() {
     void checkAndCreateFolder();
   }, []);
 
-  const closeCurrentWebTab = useCallback(async () => {
-    showTabBar();
-    if (activeTabId) {
-      closeWebTab({ tabId: activeTabId, entry: 'Menu' });
-      setDisplayHomePage(true);
-    }
-    return Promise.resolve();
-  }, [activeTabId, closeWebTab, setDisplayHomePage]);
+  useWebPageTripEnd({ webTabId: activeTabId, isPageShown: !displayHomePage });
+
+  const closeCurrentWebTab = useCallback(
+    () =>
+      closeWebPage(() => {
+        showTabBar();
+        if (activeTabId) {
+          closeWebTab({ tabId: activeTabId, entry: 'Menu' });
+          setDisplayHomePage(true);
+        }
+      }),
+    [activeTabId, closeWebTab, setDisplayHomePage],
+  );
 
   useEffect(() => {
     const listener = async (event: {
@@ -509,8 +521,10 @@ function MobileBrowser() {
       timerUtils.setTimeoutPromised(undefined, 2000),
     ]);
     setTimeout(() => {
-      setDisplayHomePage(true);
-      showTabBar();
+      void closeWebPage(() => {
+        setDisplayHomePage(true);
+        showTabBar();
+      });
     });
   }, [takeScreenshot, setDisplayHomePage, activeTabId]);
 

@@ -1,6 +1,7 @@
 import { isTagElement, parse } from '@formatjs/icu-messageformat-parser';
 import BigNumber from 'bignumber.js';
 
+import { isSwapQuoteMultiplierCompatible } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -141,10 +142,11 @@ export function listPayTokens({
     ) {
       return;
     }
+    const balanceMultiplier = fiat.balanceMultiplier ?? token.balanceMultiplier;
     const amount = new BigNumber(
       tokenRebaseUtils.applyBalanceMultiplier({
         amount: fiat.balanceParsed,
-        balanceMultiplier: fiat.balanceMultiplier ?? token.balanceMultiplier,
+        balanceMultiplier,
       }),
     );
     if (!amount.isFinite() || amount.lte(0)) {
@@ -156,7 +158,11 @@ export function listPayTokens({
     const networkId = group.networkId || token.networkId || '';
     tokens.push({
       key: token.$key,
-      token,
+      // Quote eligibility must see the same multiplier as the displayed balance.
+      token:
+        token.balanceMultiplier === balanceMultiplier
+          ? token
+          : { ...token, balanceMultiplier },
       networkId,
       accountId: group.accountId,
       payerLabel: group.payerLabel,
@@ -215,11 +221,21 @@ export function getEarnContractBalance(
 }
 
 // Pay with starts on the deposit token when the wallet holds it, else on the
-// most valuable token the wallet holds on that network
+// most valuable token the wallet holds on that network that can fund it
 export function pickDefaultPayToken(
   tokens: IEarnRouterPayToken[],
+  funding?: IEarnDepositFunding,
 ): IEarnRouterPayToken | undefined {
-  return tokens.find((item) => item.isDepositToken) ?? tokens[0];
+  const deposit = tokens.find((item) => item.isDepositToken);
+  if (deposit) return deposit;
+  if (funding) {
+    if (!canPayEarnDepositWithOtherTokens(funding, false)) return undefined;
+    return (
+      tokens.find((item) => canFundEarnDepositOnNetwork(item, funding)) ??
+      tokens[0]
+    );
+  }
+  return tokens[0];
 }
 
 /**
@@ -348,6 +364,8 @@ export type IEarnDepositFunding = {
   // False where the protocol runs the stake itself: no combined order of a
   // swap and the deposit; another token pays in two steps through Swap
   supportsSwapFunding?: boolean;
+  /** True where the two-step standalone Swap flow (useEarnWays) can run */
+  supportsStandaloneSwap?: boolean;
 };
 
 export function canFundEarnDepositOnNetwork(
@@ -367,7 +385,8 @@ export function canFundEarnDepositOnNetwork(
   if (mode === 'direct' || mode === 'zap') {
     return true;
   }
-  // A protocol that runs the deposit itself (Unitas) is paid here too: the
+  // A protocol that runs the deposit itself (Unitas), or a non-EVM contract
+  // token (Solana Kamino), is paid here too where standalone ways run: the
   // swap is a step of its own, then the deposit (12-10)
   if (
     mode !== 'swapThenDeposit' ||
@@ -378,15 +397,25 @@ export function canFundEarnDepositOnNetwork(
   ) {
     return false;
   }
+  const output = {
+    networkId: depositNetworkId,
+    contractAddress: depositToken.address ?? '',
+    isNative: depositToken.isNative,
+    decimals: depositToken.decimals,
+    balanceMultiplier: depositToken.balanceMultiplier,
+  };
+  if (funding.supportsStandaloneSwap !== false) {
+    return canVerifyEarnStandaloneSwapOutput({
+      payNetworkId: payToken.networkId,
+      token: output,
+    });
+  }
+  if (funding.supportsSwapFunding === false) {
+    return false;
+  }
   return canVerifyEarnSwapOutput({
     payNetworkId: payToken.networkId,
-    token: {
-      networkId: depositNetworkId,
-      contractAddress: depositToken.address ?? '',
-      isNative: depositToken.isNative,
-      decimals: depositToken.decimals,
-      balanceMultiplier: depositToken.balanceMultiplier,
-    },
+    token: output,
   });
 }
 
@@ -407,19 +436,26 @@ export function canPayEarnDepositWithOtherTokens(
   // on its own network is swapped first too, each then deposited on the
   // next press (12-10)
   if (acrossNetworks) return true;
-  // On one network the swap and the deposit are one order, which a protocol
-  // that runs the deposit itself can't follow
-  if (funding.supportsSwapFunding === false) return false;
   if (depositToken?.decimals === undefined) return false;
+  const output = {
+    networkId: depositNetworkId,
+    contractAddress: depositToken.address ?? '',
+    isNative: depositToken.isNative,
+    decimals: depositToken.decimals,
+    balanceMultiplier: depositToken.balanceMultiplier,
+  };
+  if (funding.supportsStandaloneSwap) {
+    return canVerifyEarnStandaloneSwapOutput({
+      payNetworkId: depositNetworkId,
+      token: output,
+    });
+  }
+  // On one network without standalone ways, the swap and the deposit are one
+  // combined order, which a protocol that runs the deposit itself can't follow
+  if (funding.supportsSwapFunding === false) return false;
   return canVerifyEarnSwapOutput({
     payNetworkId: depositNetworkId,
-    token: {
-      networkId: depositNetworkId,
-      contractAddress: depositToken.address ?? '',
-      isNative: depositToken.isNative,
-      decimals: depositToken.decimals,
-      balanceMultiplier: depositToken.balanceMultiplier,
-    },
+    token: output,
   });
 }
 
@@ -500,6 +536,7 @@ export function toPayTokenSwapToken(item: IEarnRouterPayToken): ISwapToken {
     name: item.token.name,
     decimals: item.token.decimals,
     logoURI: item.token.logoURI,
+    balanceMultiplier: item.token.balanceMultiplier,
     balanceParsed: item.amount,
     fiatValue: item.fiatValueUsd,
     price: item.priceUsd,
@@ -682,21 +719,37 @@ export function toPickedPayToken({
 }
 
 // A pick's balance, value and price from Swap's details of the token, read
-// in USD as Pay with keeps them. What the details lack stays as picked
+// in USD as Pay with keeps them. A cached balance is usable only at its old scale.
 export function withPickedTokenDetails(
   item: IEarnRouterPayToken,
   detail: ISwapToken,
 ): IEarnRouterPayToken {
   const isUsd = (detail.currency ?? USD_CURRENCY_ID) === USD_CURRENCY_ID;
-  const amount = new BigNumber(detail.balanceParsed ?? Number.NaN);
+  // Wallet supplies raw units. A cached pick is already in display units.
+  const balanceMultiplier = tokenRebaseUtils.pickBalanceMultiplier({
+    balanceMultiplier: detail.balanceMultiplier,
+    info: item.token,
+  });
+  const amount = new BigNumber(
+    tokenRebaseUtils.applyBalanceMultiplier({
+      amount: detail.balanceParsed,
+      balanceMultiplier,
+    }) ?? Number.NaN,
+  );
   const value = new BigNumber(detail.fiatValue ?? Number.NaN);
   const price = new BigNumber(detail.price ?? Number.NaN);
-  let nextAmount = item.amount;
+  let nextAmount = tokenRebaseUtils.equalBalanceMultipliers(
+    item.token.balanceMultiplier,
+    balanceMultiplier,
+  )
+    ? item.amount
+    : '0';
   if (amount.isFinite()) {
     nextAmount = amount.gt(0) ? amount.toFixed() : '0';
   }
   return {
     ...item,
+    token: { ...item.token, balanceMultiplier },
     amount: nextAmount,
     fiatValueUsd:
       isUsd && value.isFinite() ? value.toFixed() : item.fiatValueUsd,
@@ -1031,6 +1084,7 @@ export function buildEarnSwapToken({
     name?: string;
     logoURI?: string;
     isNative?: boolean;
+    balanceMultiplier?: string;
   };
   priceUsd?: string;
 }): ISwapToken {
@@ -1042,9 +1096,44 @@ export function buildEarnSwapToken({
     decimals: token.decimals,
     name: token.name ?? token.symbol,
     logoURI: token.logoURI,
+    ...(token.balanceMultiplier !== undefined
+      ? { balanceMultiplier: token.balanceMultiplier }
+      : {}),
     price: priceUsd,
     ...(priceUsd !== undefined ? { currency: 'usd' } : {}),
   };
+}
+
+// Cards and executable loan quotes must check the same destination holding.
+// A missing holding is normal when buying collateral for the first time.
+export function buildLoanSwapOutput({
+  networkId,
+  collateral,
+  heldTokens,
+  accountId,
+}: {
+  networkId: string;
+  collateral: Pick<
+    IAccountToken,
+    'address' | 'decimals' | 'symbol' | 'name' | 'logoURI'
+  >;
+  heldTokens: IEarnRouterPayToken[];
+  accountId?: string;
+}) {
+  const target = { address: collateral.address, isNative: !collateral.address };
+  const matches = (item: IEarnRouterPayToken) =>
+    matchesEarnDepositToken(item.token, item.networkId, target, networkId);
+  const holding =
+    heldTokens.find((item) => item.accountId === accountId && matches(item)) ??
+    heldTokens.find((item) => !item.accountId && matches(item));
+  return buildEarnSwapToken({
+    networkId,
+    token: {
+      ...collateral,
+      isNative: target.isNative,
+      balanceMultiplier: holding?.token.balanceMultiplier,
+    },
+  });
 }
 
 function isSameSwapToken(quoteToken: ISwapTokenBase, token: ISwapTokenBase) {
@@ -1084,20 +1173,194 @@ export function getEarnSwapSpender(
   return undefined;
 }
 
-// A quote this path can carry out: one on-chain swap of exactly this pair
-// and amount, settled by its own transaction. Signed orders settle later,
-// wraps aren't swaps
-export function isUsableEarnSwapQuote({
-  quote,
-  fromToken,
-  toToken,
-  amount,
-}: {
+type IEarnQuoteRequest = {
   quote: IFetchQuoteResult;
   fromToken: ISwapTokenBase;
   toToken: ISwapTokenBase;
   amount: string;
-}) {
+};
+
+export type IEarnSwapLimitIssue = {
+  kind: 'limit';
+  side: 'min' | 'max';
+  raw: string;
+  value: string;
+  source: 'structured' | 'providerText';
+};
+
+export type IEarnSwapQuoteIssue =
+  | IEarnSwapLimitIssue
+  | { kind: 'signedOrderUnsupported' }
+  | { kind: 'wrapUnsupported' };
+
+function matchesEarnQuoteToken(
+  actual: ISwapTokenBase | undefined,
+  expected: ISwapTokenBase,
+) {
+  if (
+    !actual ||
+    typeof actual.networkId !== 'string' ||
+    typeof actual.contractAddress !== 'string'
+  ) {
+    return false;
+  }
+  if (
+    actual.decimals !== undefined &&
+    expected.decimals !== undefined &&
+    actual.decimals !== expected.decimals
+  ) {
+    return false;
+  }
+  if (
+    expected.balanceMultiplier !== undefined &&
+    !tokenRebaseUtils.isValidBalanceMultiplier(expected.balanceMultiplier)
+  ) {
+    return false;
+  }
+  if (
+    !isSwapQuoteMultiplierCompatible(
+      actual.balanceMultiplier,
+      expected.balanceMultiplier,
+    )
+  ) {
+    return false;
+  }
+  return isSameSwapToken(actual, expected);
+}
+
+export function matchesEarnQuotePair({
+  quote,
+  fromToken,
+  toToken,
+}: IEarnQuoteRequest) {
+  return (
+    matchesEarnQuoteToken(quote.fromTokenInfo, fromToken) &&
+    matchesEarnQuoteToken(quote.toTokenInfo, toToken)
+  );
+}
+
+export function matchesEarnQuoteRequest({
+  quote,
+  fromToken,
+  toToken,
+  amount,
+}: IEarnQuoteRequest) {
+  if (!quote.fromTokenInfo || !quote.toTokenInfo) return false;
+  if (
+    (quote.fromTokenInfo.decimals !== undefined &&
+      fromToken.decimals !== undefined &&
+      quote.fromTokenInfo.decimals !== fromToken.decimals) ||
+    (quote.toTokenInfo.decimals !== undefined &&
+      toToken.decimals !== undefined &&
+      quote.toTokenInfo.decimals !== toToken.decimals)
+  ) {
+    return false;
+  }
+  return (
+    isSameSwapToken(quote.fromTokenInfo, fromToken) &&
+    isSameSwapToken(quote.toTokenInfo, toToken) &&
+    typeof quote.fromAmount === 'string' &&
+    new BigNumber(quote.fromAmount).eq(amount)
+  );
+}
+
+export function matchesEarnQuoteDiagnostic(request: IEarnQuoteRequest) {
+  const { quote, amount } = request;
+  if (!matchesEarnQuotePair(request)) return false;
+  return (
+    quote.fromAmount === undefined ||
+    (typeof quote.fromAmount === 'string' &&
+      new BigNumber(quote.fromAmount).eq(amount))
+  );
+}
+
+function parsePositiveLimit(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    value.length > 256 ||
+    !/^\d+(?:\.\d+)?$/.test(value)
+  ) {
+    return undefined;
+  }
+  const number = new BigNumber(value);
+  return number.isFinite() && number.gt(0) ? number : undefined;
+}
+
+export function readEarnSwapQuoteLimit({
+  limit,
+  amount,
+  decimals,
+  source = 'structured',
+}: {
+  limit: unknown;
+  amount: string;
+  decimals: number;
+  source?: IEarnSwapLimitIssue['source'];
+}): IEarnSwapLimitIssue | 'invalid' | undefined {
+  if (limit === undefined) return undefined;
+  if (
+    typeof limit !== 'object' ||
+    limit === null ||
+    Array.isArray(limit) ||
+    !Number.isInteger(decimals) ||
+    decimals < 0 ||
+    decimals > 255
+  ) {
+    return 'invalid';
+  }
+  const rawMin = 'min' in limit ? limit.min : undefined;
+  const rawMax = 'max' in limit ? limit.max : undefined;
+  const min = parsePositiveLimit(rawMin);
+  const max = parsePositiveLimit(rawMax);
+  if ((rawMin !== undefined && !min) || (rawMax !== undefined && !max)) {
+    return 'invalid';
+  }
+  const input = new BigNumber(amount);
+  if (!input.isFinite() || !input.gt(0)) return 'invalid';
+
+  const lower = min?.decimalPlaces(decimals, BigNumber.ROUND_CEIL);
+  const upper = max?.decimalPlaces(decimals, BigNumber.ROUND_FLOOR);
+  if (upper?.isZero() || (lower && upper && lower.gt(upper))) {
+    return 'invalid';
+  }
+  if (min && lower && input.lt(min)) {
+    return {
+      kind: 'limit',
+      side: 'min',
+      raw: min.toFixed(),
+      value: lower.toFixed(),
+      source,
+    };
+  }
+  if (max && upper && input.gt(max)) {
+    return {
+      kind: 'limit',
+      side: 'max',
+      raw: max.toFixed(),
+      value: upper.toFixed(),
+      source,
+    };
+  }
+  return undefined;
+}
+
+export function getEarnUnsupportedOrderKind(
+  quote: IFetchQuoteResult,
+): 'signedOrderUnsupported' | 'wrapUnsupported' | undefined {
+  if (quote.swapShouldSignedData) {
+    return 'signedOrderUnsupported';
+  }
+  if (quote.isWrapped || quote.shouldWrappedToken) {
+    return 'wrapUnsupported';
+  }
+  return undefined;
+}
+
+// A quote this path can carry out: one on-chain swap of exactly this pair
+// and amount, settled by its own transaction. Signed orders settle later,
+// wraps aren't swaps
+export function isUsableEarnSwapQuote(request: IEarnQuoteRequest) {
+  const { quote, fromToken, amount } = request;
   // EVM providers may supply the allowance target only when building the swap.
   if (
     networkUtils.isSolanaNetworkByNetworkId(fromToken.networkId) &&
@@ -1105,25 +1368,26 @@ export function isUsableEarnSwapQuote({
   )
     return false;
   const toAmount = new BigNumber(quote.toAmount ?? '');
-  if (quote.errorMessage || !toAmount.isFinite() || toAmount.lte(0)) {
-    return false;
-  }
   if (
-    quote.swapShouldSignedData ||
-    quote.isWrapped ||
-    quote.shouldWrappedToken
+    quote.errorMessage ||
+    !toAmount.isFinite() ||
+    toAmount.lte(0) ||
+    getEarnUnsupportedOrderKind(quote) ||
+    !matchesEarnQuoteRequest(request)
   ) {
     return false;
   }
-  if (
-    !quote.fromTokenInfo ||
-    !quote.toTokenInfo ||
-    !isSameSwapToken(quote.fromTokenInfo, fromToken) ||
-    !isSameSwapToken(quote.toTokenInfo, toToken)
-  ) {
-    return false;
+  if (quote.limit !== undefined) {
+    return (
+      typeof fromToken.decimals === 'number' &&
+      readEarnSwapQuoteLimit({
+        limit: quote.limit,
+        amount,
+        decimals: fromToken.decimals,
+      }) === undefined
+    );
   }
-  return new BigNumber(quote.fromAmount ?? '').eq(amount);
+  return true;
 }
 
 /**
@@ -1166,6 +1430,21 @@ export const isEarnBridge = ({
   toToken: { networkId: string };
 }) => fromToken.networkId !== toToken.networkId;
 
+// Bridge amounts are passed to Swap in raw token units and measured from
+// wallet balance growth. Display-scaled balances cannot be used for either.
+export function canVerifyEarnBridgeAmounts(
+  fromToken: Pick<ISwapTokenBase, 'balanceMultiplier'>,
+  toToken: Pick<ISwapTokenBase, 'balanceMultiplier'>,
+) {
+  return (
+    tokenRebaseUtils.equalBalanceMultipliers(
+      fromToken.balanceMultiplier,
+      '1',
+    ) &&
+    tokenRebaseUtils.equalBalanceMultipliers(toToken.balanceMultiplier, '1')
+  );
+}
+
 const EVM_TOKEN_ADDRESS = /^0x[0-9a-f]{40}$/i;
 
 /**
@@ -1193,6 +1472,43 @@ export function canVerifyEarnSwapOutput({
     networkUtils.isEvmNetwork({ networkId: token.networkId }) &&
     !token.isNative &&
     EVM_TOKEN_ADDRESS.test(token.contractAddress) &&
+    Number.isInteger(token.decimals) &&
+    token.decimals >= 0 &&
+    token.decimals <= 255 &&
+    tokenRebaseUtils.equalBalanceMultipliers(token.balanceMultiplier, '1')
+  );
+}
+
+/**
+ * Whether a two-step standalone same-network swap (12-10) can measure what
+ * landed from the wallet's balance growth: a non-native contract token with
+ * plain balances on the paying network. Native gas coins (whose own balance
+ * also pays network fees) and rebasing tokens remain excluded.
+ */
+export function canVerifyEarnStandaloneSwapOutput({
+  payNetworkId,
+  token,
+}: {
+  payNetworkId: string;
+  token: Pick<
+    ISwapTokenBase,
+    | 'networkId'
+    | 'contractAddress'
+    | 'isNative'
+    | 'decimals'
+    | 'balanceMultiplier'
+  >;
+}) {
+  const contractAddress = token.contractAddress.trim();
+  const hasValidContract = networkUtils.isEvmNetwork({
+    networkId: payNetworkId,
+  })
+    ? EVM_TOKEN_ADDRESS.test(contractAddress)
+    : Boolean(contractAddress);
+  return (
+    token.networkId === payNetworkId &&
+    !token.isNative &&
+    hasValidContract &&
     Number.isInteger(token.decimals) &&
     token.decimals >= 0 &&
     token.decimals <= 255 &&
@@ -1280,6 +1596,85 @@ export function getEarnSwapDepositPreviewAmount(
   }
   const spendable = received.decimalPlaces(decimals, BigNumber.ROUND_DOWN);
   return spendable.gt(0) ? spendable.toFixed() : '';
+}
+
+export type IEarnVaultQuoteLimits = {
+  precision: number;
+  minimumDeposit?: string;
+  remainingCap?: string;
+};
+
+// Aligns with Swap's PreSwapInfoGroup (!isNil(minToAmount) && gt(0)):
+// undefined, null, empty string, and zero string mean the provider omitted a
+// minimum guarantee, whereas non-string non-nil values remain malformed.
+export function isOmittedEarnQuoteMinToAmount(
+  minToAmount: unknown,
+): minToAmount is undefined | null | '' {
+  if (minToAmount === undefined || minToAmount === null || minToAmount === '') {
+    return true;
+  }
+  return typeof minToAmount === 'string' && new BigNumber(minToAmount).isZero();
+}
+
+export function resolveEarnQuoteExpectedAmount(
+  minToAmount: unknown,
+  toAmount?: string,
+): string {
+  if (isOmittedEarnQuoteMinToAmount(minToAmount)) {
+    return typeof toAmount === 'string' && toAmount ? toAmount : '0';
+  }
+  return typeof minToAmount === 'string' ? minToAmount : 'invalid';
+}
+
+// Follow Swap's optional minToAmount contract: check an explicit guarantee
+// against the floor when present, or fall back to the quoted estimate for
+// estimate-only providers while checking the full estimate against capacity.
+export function checkEarnVaultQuote(
+  {
+    minToAmount,
+    toAmount,
+  }: Pick<IFetchQuoteResult, 'minToAmount' | 'toAmount'>,
+  { precision, minimumDeposit, remainingCap }: IEarnVaultQuoteLimits,
+) {
+  const hasExplicitMinimum = !isOmittedEarnQuoteMinToAmount(minToAmount);
+  if (
+    typeof toAmount !== 'string' ||
+    (hasExplicitMinimum && typeof minToAmount !== 'string')
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  const rawToAmount = new BigNumber(toAmount);
+  const rawMinimum = hasExplicitMinimum
+    ? new BigNumber(minToAmount)
+    : rawToAmount;
+  // Rounding to deposit precision can hide an inverted guarantee.
+  if (
+    !rawToAmount.isFinite() ||
+    !rawToAmount.gt(0) ||
+    !rawMinimum.isFinite() ||
+    !rawMinimum.gt(0) ||
+    rawMinimum.gt(rawToAmount)
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  const amount = getEarnSwapDepositPreviewAmount(toAmount, precision);
+  const minimum = hasExplicitMinimum
+    ? getEarnSwapDepositPreviewAmount(minToAmount, precision)
+    : amount;
+  if (minimumDeposit && new BigNumber(minimum || '0').lt(minimumDeposit)) {
+    return { error: 'belowMinimum' as const };
+  }
+  if (
+    !minimum ||
+    !amount ||
+    new BigNumber(amount).lt(minimum) ||
+    (remainingCap !== undefined &&
+      (!new BigNumber(remainingCap).isFinite() ||
+        new BigNumber(amount).gt(remainingCap)))
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  return { amount };
 }
 
 /**

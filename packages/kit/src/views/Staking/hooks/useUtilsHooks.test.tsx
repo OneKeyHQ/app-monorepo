@@ -39,6 +39,31 @@ const params = {
   tokenAddress: '0xtoken',
 };
 
+const successfulApproval = {
+  data: {
+    key: 'first-approval',
+    networkId: params.networkId,
+    tx: '0xfirst',
+    riskLevel: 0,
+    type: EOnChainHistoryTxType.Approve,
+    sends: [],
+    receives: [],
+    status: EOnChainHistoryTxStatus.Success,
+    from: '0xowner',
+    to: params.tokenAddress,
+    timestamp: 1,
+    nonce: 1,
+    gasFee: '0',
+    gasFeeFiatValue: '0',
+    functionCode: '',
+    params: [],
+    value: '0',
+    label: '',
+  },
+  tokens: {},
+  nfts: {},
+};
+
 describe('useTrackTokenAllowance', () => {
   beforeEach(() => {
     serviceStaking.fetchTokenAllowance.mockReset();
@@ -63,6 +88,92 @@ describe('useTrackTokenAllowance', () => {
     });
     expect(serviceStaking.fetchTokenAllowance.mock.calls).toHaveLength(1);
   });
+
+  it('reads the verified target once and still refreshes after settlement', async () => {
+    const { result, rerender } = renderHook(
+      ({
+        version,
+        switching,
+        address,
+      }: {
+        version: number;
+        switching: boolean;
+        address: string;
+      }) =>
+        useTrackTokenAllowance({
+          ...params,
+          expectedAccountAddress: address,
+          refreshOnMount: true,
+          refreshVersion: version,
+          initialValue: '5',
+          deferInitialRead: switching,
+        }),
+      { initialProps: { version: 0, switching: true, address: '0xA' } },
+    );
+    const { calls } = serviceStaking.fetchTokenAllowance.mock;
+    expect(calls).toHaveLength(0);
+    expect(result.current.allowanceAvailable).toBe(false);
+    rerender({ version: 0, switching: false, address: '0xA' });
+    await waitFor(() => expect(result.current.allowanceAvailable).toBe(true));
+    rerender({ version: 0, switching: false, address: '0xA' });
+    expect(calls).toHaveLength(1);
+    expect(calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ expectedAccountAddress: '0xA' }),
+    );
+    rerender({ version: 1, switching: false, address: '0xA' });
+    expect(result.current.allowanceAvailable).toBe(false);
+    await waitFor(() => expect(result.current.allowanceAvailable).toBe(true));
+    expect(calls).toHaveLength(2);
+    rerender({ version: 1, switching: false, address: '0xB' });
+    await waitFor(() => expect(result.current.allowanceAvailable).toBe(true));
+    expect(calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ expectedAccountAddress: '0xB' }),
+    );
+    expect(calls).toHaveLength(3);
+    await result.current.fetchAllowanceResponse();
+    expect(calls).toHaveLength(4);
+  });
+
+  it.each([false, true])(
+    'discards the old allowance if reload fails after switching (completed approval: %s)',
+    async (tracked) => {
+      const { result, rerender } = renderHook(
+        (switching: boolean) =>
+          useTrackTokenAllowance({ ...params, deferInitialRead: switching }),
+        { initialProps: false },
+      );
+      await waitFor(() => expect(result.current.allowance).toBe('10'));
+      if (tracked) {
+        serviceHistory.fetchTxDetails.mockResolvedValueOnce(successfulApproval);
+        act(() => result.current.trackAllowance('first'));
+        await waitFor(() =>
+          expect(serviceStaking.fetchTokenAllowance.mock.calls).toHaveLength(2),
+        );
+        await waitFor(() =>
+          expect(result.current.allowanceAvailable).toBe(true),
+        );
+      }
+      rerender(true);
+      serviceStaking.fetchTokenAllowance.mockRejectedValueOnce(
+        new Error('offline'),
+      );
+      rerender(false);
+      await waitFor(() => expect(result.current.allowanceError).toBe(true));
+      expect(result.current.allowanceAvailable).toBe(false);
+      expect(result.current.allowance).toBe('0');
+      expect(serviceStaking.fetchTokenAllowance.mock.calls).toHaveLength(
+        tracked ? 3 : 2,
+      );
+      serviceHistory.fetchTxDetails.mockResolvedValue(null);
+      act(() => result.current.retryAllowance());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.allowance).toBe('10');
+      expect(result.current.allowanceAvailable).toBe(true);
+      expect(serviceHistory.fetchTxDetails.mock.calls).toHaveLength(
+        tracked ? 1 : 0,
+      );
+    },
+  );
 
   it('uses a known initial allowance without fetching it again', () => {
     const { result } = renderHook(() =>
@@ -508,30 +619,7 @@ describe('useTrackTokenAllowance', () => {
 
   it('does not use a previous transaction result for a new approval', async () => {
     serviceHistory.fetchTxDetails
-      .mockResolvedValueOnce({
-        data: {
-          key: 'first-approval',
-          networkId: params.networkId,
-          tx: '0xfirst',
-          riskLevel: 0,
-          type: EOnChainHistoryTxType.Approve,
-          sends: [],
-          receives: [],
-          status: EOnChainHistoryTxStatus.Success,
-          from: '0xowner',
-          to: params.tokenAddress,
-          timestamp: 1,
-          nonce: 1,
-          gasFee: '0',
-          gasFeeFiatValue: '0',
-          functionCode: '',
-          params: [],
-          value: '0',
-          label: '',
-        },
-        tokens: {},
-        nfts: {},
-      })
+      .mockResolvedValueOnce(successfulApproval)
       .mockResolvedValue(null);
     const { result } = renderHook(() =>
       useTrackTokenAllowance({

@@ -117,6 +117,7 @@ const nativeContractDependencies = {
   ],
   ios: [
     '@onramper/onramper-react-native',
+    '@tiktok-for-business/react-native-sdk',
     'expo-apple-authentication',
     'expo-glass-effect',
     'expo-modules-jsi',
@@ -169,7 +170,6 @@ const nativeContractDependencies = {
     '@react-native-masked-view/masked-view',
     '@sentry/react-native',
     '@shopify/react-native-skia',
-    '@tiktok-for-business/react-native-sdk',
     '@walletconnect/react-native-compat',
     'expo',
     'expo-application',
@@ -327,6 +327,7 @@ const shellInputFiles = {
     'apps/mobile/ios/sentry.properties',
     'apps/mobile/scripts/build-ios-dev-shell.js',
     'apps/mobile/scripts/inject-sentry-native-config.sh',
+    'apps/mobile/scripts/inject-tiktok-config.rb',
     'apps/mobile/scripts/install-ios-dev-shell-pods.js',
     'apps/mobile/scripts/ios-simulator-signing.js',
     'apps/mobile/scripts/repair-ios-trunk-spec.py',

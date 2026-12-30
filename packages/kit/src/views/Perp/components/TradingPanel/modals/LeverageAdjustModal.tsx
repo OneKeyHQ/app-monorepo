@@ -124,148 +124,153 @@ const LeverageContent = memo(
     ]);
     const isDisabled = value <= 0 || loading;
     const intl = useIntl();
-    return (
-      <PerpKeyboardAwareDialogContent>
-        <YStack gap="$5" flex={1}>
-          <YStack p="$1" gap="$4" flex={1}>
-            <XStack justifyContent="center" alignItems="center">
-              <TradingIntegerInput
-                testID={PerpTestIDs.LeverageInput}
-                containerProps={{
-                  borderRadius: '$3',
-                  borderWidth: 0,
-                  p: 0,
-                  w: 80,
-                  justifyContent: 'flex-end',
-                  alignItems: 'flex-end',
-                }}
-                InputComponentStyle={{
-                  p: 0,
-                  h: platformEnv.isNativeAndroid ? 54 : undefined,
-                }}
-                fontSize={
-                  platformEnv.isNativeAndroid ? 34 : getFontSize('$heading5xl')
-                }
-                alignItems="center"
-                justifyContent="center"
-                value={value ? value.toString() : ''}
-                onChange={handleInputChange}
-                keyboardType="numeric"
-                textAlign="center"
-                disabled={loading}
-                addOns={[
-                  {
-                    renderContent: (
-                      <XStack
-                        alignItems="center"
-                        pr="$1"
-                        h={platformEnv.isNativeAndroid ? 36 : 24}
-                      >
-                        <Icon name="CrossedSmallOutline" size="$5" />
-                      </XStack>
-                    ),
-                  },
-                ]}
-              />
-            </XStack>
-            <XStack
-              testID={PerpTestIDs.LeverageSlider}
-              flex={1}
-              alignItems="center"
-              gap="$4"
-            >
-              <PerpsSlider
-                accessibilityLabel={intl.formatMessage({
-                  id: ETranslations.perp_trading_adjust_leverage,
-                })}
-                value={value || 1}
-                onChange={handleSliderChange}
-                min={1}
-                max={maxLeverage}
-                segments={0}
-                disabled={loading}
-                showBubble={false}
-              />
-            </XStack>
-          </YStack>
-          <YStack gap="$2">
-            <XStack gap="$1" alignItems="center" justifyContent="flex-start">
-              <Icon
-                name="InfoCircleSolid"
-                size="$3.5"
-                color="$iconSubdued"
-                flexShrink={0}
-              />
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage(
-                  {
-                    id: ETranslations.perp_leverage_desc_warning,
-                  },
-                  {
-                    token: parseDexCoin(tokenInfo.coin).displayName,
-                    leverage: `${maxLeverage}x`,
-                  },
-                )}
-              </SizableText>
-            </XStack>
-            <XStack gap="$1" alignItems="center" justifyContent="flex-start">
-              <Icon
-                name="InfoCircleSolid"
-                size="$3.5"
-                color="$iconSubdued"
-                flexShrink={0}
-              />
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.perp_leverage_warning_2,
-                })}
-              </SizableText>
-            </XStack>
-          </YStack>
-          <YStack gap="$3">
-            <XStack
-              gap="$1"
-              alignItems="center"
-              justifyContent="flex-start"
-              onPress={() => {
-                void dialogInstance.close();
-                setTimeout(() => {
-                  openGuideUrl(
-                    buildHelpUrl(`articles/${CONTEXTUAL_ARTICLE_IDS.leverage}`),
-                  );
-                }, 150);
+    const confirmButton = (
+      <TradingGuardWrapper buttonSize={dialogButtonSize}>
+        <Button
+          testID={PerpTestIDs.LeverageConfirmButton}
+          onPress={handleConfirm}
+          disabled={isDisabled}
+          loading={loading}
+          size={dialogButtonSize}
+          variant="primary"
+        >
+          {intl.formatMessage({ id: ETranslations.global_confirm })}
+        </Button>
+      </TradingGuardWrapper>
+    );
+
+    const renderForm = (actionPinned: boolean) => (
+      <YStack gap="$5" flex={1}>
+        <YStack p="$1" gap="$4" flex={1}>
+          <XStack justifyContent="center" alignItems="center">
+            <TradingIntegerInput
+              testID={PerpTestIDs.LeverageInput}
+              containerProps={{
+                borderRadius: '$3',
+                borderWidth: 0,
+                p: 0,
+                w: 80,
+                justifyContent: 'flex-end',
+                alignItems: 'flex-end',
               }}
-              cursor="default"
-            >
-              <Icon
-                name="QuestionmarkOutline"
-                size="$3.5"
-                color="$iconSubdued"
-              />
-              <SizableText
-                size="$bodySm"
-                color="$textSubdued"
-                hoverStyle={{ color: '$text' }}
-              >
-                {intl.formatMessage({
-                  id: ETranslations.perp_guide_article_basic_concepts,
-                })}
-              </SizableText>
-            </XStack>
-            <TradingGuardWrapper buttonSize={dialogButtonSize}>
-              <Button
-                testID={PerpTestIDs.LeverageConfirmButton}
-                onPress={handleConfirm}
-                disabled={isDisabled}
-                loading={loading}
-                size={dialogButtonSize}
-                variant="primary"
-              >
-                {intl.formatMessage({ id: ETranslations.global_confirm })}
-              </Button>
-            </TradingGuardWrapper>
-          </YStack>
+              InputComponentStyle={{
+                p: 0,
+                h: platformEnv.isNativeAndroid ? 54 : undefined,
+              }}
+              fontSize={
+                platformEnv.isNativeAndroid ? 34 : getFontSize('$heading5xl')
+              }
+              alignItems="center"
+              justifyContent="center"
+              value={value ? value.toString() : ''}
+              onChange={handleInputChange}
+              keyboardType="numeric"
+              textAlign="center"
+              disabled={loading}
+              addOns={[
+                {
+                  renderContent: (
+                    <XStack
+                      alignItems="center"
+                      pr="$1"
+                      h={platformEnv.isNativeAndroid ? 36 : 24}
+                    >
+                      <Icon name="CrossedSmallOutline" size="$5" />
+                    </XStack>
+                  ),
+                },
+              ]}
+            />
+          </XStack>
+          <XStack
+            testID={PerpTestIDs.LeverageSlider}
+            mx={platformEnv.isNative ? -4 : undefined}
+            flex={1}
+            alignItems="center"
+            gap="$4"
+          >
+            <PerpsSlider
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.perp_trading_adjust_leverage,
+              })}
+              value={value || 1}
+              onChange={handleSliderChange}
+              min={1}
+              max={maxLeverage}
+              segments={0}
+              disabled={loading}
+              showBubble={false}
+            />
+          </XStack>
         </YStack>
+        <YStack gap="$2">
+          <XStack gap="$1" alignItems="center" justifyContent="flex-start">
+            <Icon
+              name="InfoCircleSolid"
+              size="$3.5"
+              color="$iconSubdued"
+              flexShrink={0}
+            />
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {intl.formatMessage(
+                {
+                  id: ETranslations.perp_leverage_desc_warning,
+                },
+                {
+                  token: parseDexCoin(tokenInfo.coin).displayName,
+                  leverage: `${maxLeverage}x`,
+                },
+              )}
+            </SizableText>
+          </XStack>
+          <XStack gap="$1" alignItems="center" justifyContent="flex-start">
+            <Icon
+              name="InfoCircleSolid"
+              size="$3.5"
+              color="$iconSubdued"
+              flexShrink={0}
+            />
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {intl.formatMessage({
+                id: ETranslations.perp_leverage_warning_2,
+              })}
+            </SizableText>
+          </XStack>
+        </YStack>
+        <YStack gap="$3">
+          <XStack
+            gap="$1"
+            alignItems="center"
+            justifyContent="flex-start"
+            onPress={() => {
+              void dialogInstance.close();
+              setTimeout(() => {
+                openGuideUrl(
+                  buildHelpUrl(`articles/${CONTEXTUAL_ARTICLE_IDS.leverage}`),
+                );
+              }, 150);
+            }}
+            cursor="default"
+          >
+            <Icon name="QuestionmarkOutline" size="$3.5" color="$iconSubdued" />
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              hoverStyle={{ color: '$text' }}
+            >
+              {intl.formatMessage({
+                id: ETranslations.perp_guide_article_basic_concepts,
+              })}
+            </SizableText>
+          </XStack>
+          {actionPinned ? null : confirmButton}
+        </YStack>
+      </YStack>
+    );
+
+    return (
+      <PerpKeyboardAwareDialogContent keypadAction={confirmButton}>
+        {renderForm}
       </PerpKeyboardAwareDialogContent>
     );
   },

@@ -98,7 +98,9 @@ jest.mock(
     },
   }),
 );
+let mockInPanel = false;
 jest.mock('./supportUi', () => ({
+  opensSupportInPanel: () => mockInPanel,
   presentIntercomSupportUi: (route: unknown, options?: unknown) => {
     mockPresentOptions(options);
     return mockPresent(route);
@@ -137,6 +139,7 @@ beforeEach(async () => {
   mockUserId = null;
   mockLocked = false;
   mockLanguage = 'en';
+  mockInPanel = false;
   mockPolicy = undefined;
   mockVisitor = null;
   mockStorageEpoch = 0;
@@ -215,7 +218,10 @@ describe('support message notifications', () => {
     expect(mockPresent).toHaveBeenLastCalledWith(
       expect.objectContaining({ userId: 'A', conversationId: undefined }),
     );
-    expect(mockPresentOptions).toHaveBeenLastCalledWith({ hasUnread: true });
+    expect(mockPresentOptions).toHaveBeenLastCalledWith({
+      hasUnread: true,
+      inPanel: false,
+    });
   });
 
   it('shows an authenticated admin preview once per reply and opens the matching conversation', async () => {
@@ -362,6 +368,20 @@ it('opens the shared RN route without booting a remote SDK or sending a request'
   });
   expect(mockFetch).not.toHaveBeenCalled();
 });
+it.each([true, false])(
+  'opens in the form of the press (panel: %s) when the window has changed meanwhile',
+  async (inPanel) => {
+    mockInPanel = inPanel;
+    const opening = subject.showIntercom();
+    mockInPanel = !inPanel;
+    await opening;
+    expect(mockPresent).toHaveBeenCalledTimes(1);
+    expect(mockPresentOptions).toHaveBeenCalledWith({
+      hasUnread: false,
+      inPanel,
+    });
+  },
+);
 it('persists only the anonymous visitor and restores it on reload', async () => {
   await subject.createIntercomMessengerSession(null);
   expect(JSON.parse(mockVisitor || '{}')).toEqual({
@@ -812,7 +832,10 @@ it('allows an explicit support open before passive polling starts', async () => 
   expect(mockPresent).toHaveBeenCalledWith(
     expect.objectContaining({ userId: 'A' }),
   );
-  expect(mockPresentOptions).toHaveBeenLastCalledWith({ hasUnread: false });
+  expect(mockPresentOptions).toHaveBeenLastCalledWith({
+    hasUnread: false,
+    inPanel: false,
+  });
   await subject.createIntercomMessengerSession('A');
   expect(mockCredentials).toHaveBeenCalledTimes(1);
   expect(mockFetch).toHaveBeenCalledTimes(1);

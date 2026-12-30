@@ -1,7 +1,9 @@
 // cspell:ignore Postback
+import { ReactNativeDeviceUtils } from '@onekeyfe/react-native-device-utils';
+import { TurboModuleRegistry } from 'react-native';
 import { z } from 'zod';
 
-import { ANDROID_PACKAGE_NAME, APP_STORE_APP_ID } from '../../config/appConfig';
+import { APP_STORE_APP_ID } from '../../config/appConfig';
 import { OneKeyLocalError } from '../../errors';
 import {
   LogLevel,
@@ -19,9 +21,6 @@ const CONFIG_URL = 'https://config.onekeycn.com/tiktok-attribution.json';
 const CONFIG_TIMEOUT_MS = 5000;
 const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const INSTALL_ATTEMPT_KEY = 'onekey-tiktok-install-attempt-v1';
-
-const privacyAuditedPlatforms = { ios: true, android: false };
-const platformAppIds = { ios: APP_STORE_APP_ID, android: ANDROID_PACKAGE_NAME };
 
 const installAttemptSchema = z.object({
   revision: z.number().int().nonnegative(),
@@ -41,30 +40,41 @@ function log(message: string, level: number = LogLevel.Info) {
   }
 }
 
-async function fetchConfig(): Promise<{ value: unknown; testMode: boolean }> {
-  // A local file permits isolated SDK Test Events without publishing credentials
-  // to the OneKey config service. Never use it in a release build.
-  if (platformEnv.isDev && RNFS?.DocumentDirectoryPath) {
-    const testPath = `${RNFS.DocumentDirectoryPath}/tiktok-attribution-test.json`;
-    if (await RNFS.exists(testPath)) {
-      const contents = await RNFS.readFile(testPath, 'utf8');
-      return { value: JSON.parse(contents) as unknown, testMode: true };
-    }
-  }
+async function readConfigFile(path: string): Promise<unknown> {
+  if (!RNFS || !(await RNFS.exists(path))) return undefined;
+  return JSON.parse(await RNFS.readFile(path, 'utf8')) as unknown;
+}
 
+async function fetchConfig(): Promise<unknown> {
+  if (platformEnv.isDev) {
+    return readConfigFile(
+      `${RNFS?.DocumentDirectoryPath}/tiktok-attribution-test.json`,
+    );
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), CONFIG_TIMEOUT_MS);
   try {
     const response = await fetch(CONFIG_URL, {
       signal: controller.signal,
       credentials: 'omit',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
     });
-    if (!response.ok) {
-      return { value: undefined, testMode: false };
+    // Only an absent override selects the bundled defaults. A kill switch,
+    // bad response or network error must never reactivate a disabled SDK.
+    if (response.status === 404) {
+      const ios = await readConfigFile(
+        `${RNFS?.MainBundlePath}/tiktok-attribution.json`,
+      );
+      return {
+        version: 1,
+        enabled: true,
+        revision: 0,
+        measurementMode: 'nonTrackingInstall',
+        expiresAt: Date.now() + RETRY_WINDOW_MS,
+        ios,
+      };
     }
-    const value: unknown = await response.json();
-    return { value, testMode: false };
+    return response.ok ? await response.json() : undefined;
   } finally {
     clearTimeout(timeout);
   }
@@ -83,18 +93,17 @@ async function readInstallAttempt(): Promise<IInstallAttempt | undefined> {
   return result.data;
 }
 
-async function start() {
+type ICheckResetSuppression = () => Promise<boolean>;
+
+async function start(hasResetSuppression: ICheckResetSuppression) {
   if (
     !platformEnv.isNativeMainThread ||
+    !platformEnv.isNativeIOS ||
     platformEnv.isNativeIOSMacCatalyst ||
+    platformEnv.isE2E ||
+    (!platformEnv.isDev && !platformEnv.isNativeIOSStore) ||
     travelModeManager.isMaskingDataSync()
   ) {
-    return;
-  }
-  // The shared RN bridge builds for Android too. Its native privacy patch must
-  // be audited before initializing there; the first experiment is iOS-only.
-  const platform = platformEnv.isNativeIOS ? 'ios' : 'android';
-  if (!privacyAuditedPlatforms[platform]) {
     return;
   }
   const now = Date.now();
@@ -104,10 +113,23 @@ async function start() {
     return;
   }
 
-  const { value, testMode } = await fetchConfig();
+  if (
+    !TurboModuleRegistry.get('TiktokBusinessReactNativeSdk') ||
+    (await hasResetSuppression())
+  ) {
+    return;
+  }
+  const testMode = Boolean(platformEnv.isDev);
+  if (
+    !testMode &&
+    (await ReactNativeDeviceUtils.getInstallerPackageNameAsync()) !== 'appStore'
+  ) {
+    return;
+  }
+  const value = await fetchConfig();
   const config = parseTikTokAttributionConfig({
     value,
-    platform,
+    platform: 'ios',
     now: Date.now(),
   });
   if (!config || travelModeManager.isMaskingDataSync()) {
@@ -131,11 +153,15 @@ async function start() {
   // OTA shells. It is reached only for an eligible native installation.
   const { default: sdk } =
     await import('@tiktok-for-business/react-native-sdk');
-  if (travelModeManager.isMaskingDataSync() || config.expiresAt <= Date.now()) {
+  const canSubmit = () =>
+    !travelModeManager.isMaskingDataSync() &&
+    Date.now() <
+      Math.min(config.expiresAt, attempt?.retryUntil ?? config.expiresAt);
+  if (!canSubmit()) {
     return;
   }
   const result = await sdk.initialize({
-    appId: platformAppIds[platform],
+    appId: APP_STORE_APP_ID,
     accessToken: config.sdkAccessToken,
     tiktokAppId: config.appIds,
     disableAutoTrack: true,
@@ -152,7 +178,7 @@ async function start() {
     return;
   }
 
-  if (!attempt && !travelModeManager.isMaskingDataSync()) {
+  if (!attempt && canSubmit()) {
     // Record the attempt before handing it to the SDK to avoid duplicates
     // across JS reloads or an ambiguous native response. SDK retries own the
     // persisted event; do not manually generate another event on retry.
@@ -163,24 +189,23 @@ async function start() {
       testMode,
     };
     await appStorage.setItem(INSTALL_ATTEMPT_KEY, JSON.stringify(marker));
-    if (
-      travelModeManager.isMaskingDataSync() ||
-      config.expiresAt <= Date.now()
-    ) {
+    if (!canSubmit()) {
       return;
     }
     await sdk.trackEvent('InstallApp');
     log('Installation event accepted by SDK');
   }
-  if (!travelModeManager.isMaskingDataSync()) {
+  if (canSubmit()) {
     await sdk.flush();
     log('SDK flush requested');
   }
 }
 
-export function startTikTokInstallAttribution(): Promise<void> {
+export function startTikTokInstallAttribution(
+  hasResetSuppression: ICheckResetSuppression,
+): Promise<void> {
   if (!startTask) {
-    startTask = start().catch(() => {
+    startTask = start(hasResetSuppression).catch(() => {
       // SDK errors can contain the runtime app credential or request payload.
       log('Installation attribution attempt failed', LogLevel.Warning);
     });

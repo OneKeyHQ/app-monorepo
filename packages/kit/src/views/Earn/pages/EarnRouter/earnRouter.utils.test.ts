@@ -15,8 +15,10 @@ import {
   EARN_ROUTER_SWAP_IDLE,
   canFundEarnDepositOnNetwork,
   canPayEarnDepositWithOtherTokens,
+  canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
+  checkEarnVaultQuote,
   earnRouterSwapReducer,
   filterPayTokensBySwapNetworks,
   findOffer,
@@ -41,12 +43,14 @@ import {
   listPayTokensAcrossNetworks,
   listPayWithPickerNetworks,
   listWithPayTokens,
+  matchesEarnQuoteDiagnostic,
   matchesPayTokenKeyword,
   mergePickedPayTokens,
   parseEarnProtocolOfferKey,
   pickBetterOffer,
   pickDefaultPayToken,
   pickDefaultPayTokenAcrossNetworks,
+  readEarnSwapQuoteLimit,
   resolvePayMode,
   toPayTokenSwapToken,
   toPickedPayToken,
@@ -309,6 +313,14 @@ describe('listPayTokens', () => {
       ['AAPLx', '5', '1132.5'],
       ['TSLAx', '3', '900'],
     ]);
+    expect(tokens.map((item) => item.token.balanceMultiplier)).toEqual([
+      '1.25',
+      '1.5',
+    ]);
+    expect(toPayTokenSwapToken(tokens[1])).toMatchObject({
+      balanceParsed: '3',
+      balanceMultiplier: '1.5',
+    });
   });
 
   it('given the symbols Earn lists, keeps only those and the network coin', () => {
@@ -714,6 +726,35 @@ describe('picks in Pay with picker', () => {
 
   describe('withPickedTokenDetails', () => {
     const wbtc = pick(swapToken('WBTC', WBTC));
+
+    it('scales the fresh raw balance once and never rescales a cached display amount (OK-69814)', () => {
+      const detail = swapToken('WBTC', WBTC, {
+        balanceParsed: '2',
+        balanceMultiplier: '1.5',
+        fiatValue: '900',
+      });
+      const scaled = withPickedTokenDetails(wbtc, detail);
+      expect(scaled).toMatchObject({
+        amount: '3',
+        token: { balanceMultiplier: '1.5' },
+        fiatValueUsd: '900',
+      });
+      expect(wbtc.token.balanceMultiplier).toBeUndefined();
+      expect(withPickedTokenDetails(scaled, detail)).toEqual(scaled);
+      expect(
+        withPickedTokenDetails(scaled, { ...detail, balanceParsed: undefined }),
+      ).toEqual(scaled);
+      expect(
+        withPickedTokenDetails(scaled, { ...detail, balanceMultiplier: '0' }),
+      ).toEqual(scaled);
+      expect(
+        withPickedTokenDetails(scaled, {
+          ...detail,
+          balanceMultiplier: '1',
+          balanceParsed: undefined,
+        }),
+      ).toMatchObject({ amount: '0', token: { balanceMultiplier: '1' } });
+    });
 
     it('takes the balance, value and price read in USD', () => {
       expect(
@@ -1451,6 +1492,89 @@ describe('isUsableEarnSwapQuote', () => {
     expect(check({ isWrapped: true })).toBe(false);
     expect(check({ errorMessage: 'No liquidity' })).toBe(false);
     expect(check({ toAmount: '0' })).toBe(false);
+    expect(check({ shouldWrappedToken: USDC_TOKEN })).toBe(false);
+    expect(check({ limit: { min: '0.001000000000000001' } })).toBe(false);
+    expect(check({ limit: { max: '0.000999999999999999' } })).toBe(false);
+    expect(check({ limit: { min: '0.001', max: '0.001' } })).toBe(true);
+    expect(
+      check({
+        fromTokenInfo: {
+          ...ETH_TOKEN,
+          decimals: 6,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      matchesEarnQuoteDiagnostic({
+        quote: quote({
+          fromTokenInfo: {
+            ...ETH_TOKEN,
+            balanceMultiplier: '8',
+          },
+        }),
+        fromToken: ETH_TOKEN,
+        toToken: USDC_TOKEN,
+        amount: '0.001',
+      }),
+    ).toBe(false);
+  });
+
+  it('parses enterable min/max thresholds and rejects invalid limits in readEarnSwapQuoteLimit', () => {
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: '5.004679' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      value: '5.004679',
+      source: 'structured',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '5.004679',
+        limit: { min: '5.0046791' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      value: '5.00468',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '22',
+        limit: { max: '20.0000009' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'max',
+      value: '20',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '5.004679',
+        limit: { min: '5.004679', max: '10' },
+        decimals: 6,
+      }),
+    ).toBeUndefined();
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: '10', max: '5' },
+        decimals: 6,
+      }),
+    ).toBe('invalid');
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: 'NaN' },
+        decimals: 6,
+      }),
+    ).toBe('invalid');
   });
 
   it('accepts self-contained SPL payments and permits ERC20 providers to supply the spender at build time', () => {
@@ -1776,6 +1900,29 @@ describe('Pay with across networks (11-05)', () => {
       ),
     ).toBe(true);
     expect(canPayEarnDepositWithOtherTokens(funding)).toBe(true);
+    // Single-network deposit forms on desktop/phoneSheet unlock the picker for
+    // Solana contract reserves too, while native without standalone ways stays
+    // locked on the deposit token itself
+    const solContractFunding = {
+      depositNetworkId: 'sol--101',
+      depositToken: {
+        address: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+        isNative: false,
+        decimals: 6,
+      },
+    };
+    expect(
+      canPayEarnDepositWithOtherTokens({
+        ...solContractFunding,
+        supportsStandaloneSwap: true,
+      }),
+    ).toBe(true);
+    expect(
+      canPayEarnDepositWithOtherTokens({
+        ...solContractFunding,
+        supportsStandaloneSwap: false,
+      }),
+    ).toBe(false);
   });
 
   it('tells which holdings pay for the deposit on its own network', () => {
@@ -1829,6 +1976,72 @@ describe('Pay with across networks (11-05)', () => {
         supportsSwapFunding: false,
       }),
     ).toBe(true);
+    // Solana contract deposits (Kamino USDG/USDC) are funded on-network in two steps
+    const solTokens = listPayTokensAcrossNetworks({
+      depositToken: { address: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH' },
+      groups: [
+        ethereum,
+        {
+          networkId: 'sol--101',
+          accountId: 'sol-acc',
+          tokens: [
+            {
+              $key: 'sol--101|SOL',
+              address: '',
+              symbol: 'SOL',
+              name: 'Solana',
+              decimals: 9,
+              isNative: true,
+              networkId: 'sol--101',
+            },
+          ],
+          map: {
+            'sol--101|SOL': {
+              balance: '40000000',
+              balanceParsed: '0.04',
+              fiatValue: '2.4',
+              price: 60,
+              currency: 'usd',
+            },
+          },
+        },
+      ],
+      depositSymbol: 'USDG',
+      depositNetworkId: 'sol--101',
+    });
+    const solNative = solTokens.find((item) => item.networkId === 'sol--101');
+    if (!solNative) throw new OneKeyLocalError('no SOL on sol--101');
+    const solUsdgFunding = {
+      depositNetworkId: 'sol--101',
+      depositToken: {
+        address: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+        isNative: false,
+        decimals: 6,
+      },
+    };
+    expect(canFundEarnDepositOnNetwork(solNative, solUsdgFunding)).toBe(true);
+    expect(
+      canFundEarnDepositOnNetwork(solNative, {
+        ...solUsdgFunding,
+        supportsStandaloneSwap: false,
+      }),
+    ).toBe(false);
+    expect(
+      pickDefaultPayToken([solNative], {
+        ...solUsdgFunding,
+        supportsStandaloneSwap: false,
+      }),
+    ).toBeUndefined();
+    expect(
+      pickDefaultPayToken([solNative], {
+        ...solUsdgFunding,
+        supportsStandaloneSwap: true,
+      }),
+    ).toBe(solNative);
+    expect(
+      pickDefaultPayTokenAcrossNetworks(solTokens, 'USDG', solUsdgFunding)
+        ?.networkId,
+    ).toBe('sol--101');
   });
 
   it('bridges a token on another network, the deposit token too', () => {
@@ -2013,6 +2226,70 @@ describe('canVerifyEarnSwapOutput', () => {
     ],
   ])('rejects %s', (_case, token, payNetworkId) => {
     expect(canVerifyEarnSwapOutput({ payNetworkId, token })).toBe(false);
+  });
+});
+
+describe('canVerifyEarnStandaloneSwapOutput', () => {
+  type IOutput = Parameters<
+    typeof canVerifyEarnStandaloneSwapOutput
+  >[0]['token'];
+  const solUsdg: IOutput = {
+    networkId: 'sol--101',
+    contractAddress: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+    isNative: false,
+    decimals: 6,
+  };
+
+  it('accepts non-native contract tokens with plain balances on non-EVM and EVM networks', () => {
+    expect(
+      canVerifyEarnStandaloneSwapOutput({
+        payNetworkId: 'sol--101',
+        token: solUsdg,
+      }),
+    ).toBe(true);
+    expect(
+      canVerifyEarnStandaloneSwapOutput({
+        payNetworkId: 'evm--1',
+        token: {
+          networkId: 'evm--1',
+          contractAddress: USDC,
+          isNative: false,
+          decimals: 6,
+          balanceMultiplier: '1',
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it.each<[string, IOutput, string]>([
+    [
+      'a native gas coin',
+      { ...solUsdg, contractAddress: '', isNative: true },
+      'sol--101',
+    ],
+    [
+      'an empty contract address',
+      { ...solUsdg, contractAddress: '   ' },
+      'sol--101',
+    ],
+    [
+      'an invalid EVM contract address',
+      {
+        networkId: 'evm--1',
+        contractAddress: '0xone',
+        isNative: false,
+        decimals: 6,
+      },
+      'evm--1',
+    ],
+    ['an output on another network', solUsdg, 'evm--1'],
+    ['fractional decimals', { ...solUsdg, decimals: 6.5 }, 'sol--101'],
+    ['out-of-range decimals', { ...solUsdg, decimals: 256 }, 'sol--101'],
+    ['a scaled balance', { ...solUsdg, balanceMultiplier: '1.5' }, 'sol--101'],
+  ])('rejects %s', (_case, token, payNetworkId) => {
+    expect(canVerifyEarnStandaloneSwapOutput({ payNetworkId, token })).toBe(
+      false,
+    );
   });
 });
 
@@ -2230,5 +2507,88 @@ describe('Pay with across networks follows Swap networks', () => {
         heldTokens: [on('evm--42161'), on('evm--59144'), on('zec--0')],
       }).map((item) => item.networkId),
     ).toEqual(['evm--42161', 'aptos--1']);
+  });
+});
+
+describe('checkEarnVaultQuote (OK-70757)', () => {
+  it('accepts estimate-only Swap quotes without minToAmount (undefined, null, empty, or "0") when toAmount meets vault limits', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '13.415885858048146358' },
+        { precision: 18, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '13.415885858048146358' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '', toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1', remainingCap: '10' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: null as unknown as undefined, toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0', toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+  });
+
+  it('reports belowMinimum when an estimate-only, sub-precision, or guaranteed quote falls under minimumDeposit', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '0.85' },
+        { precision: 18, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0.999999', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0.0000009', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '0.0000009' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+  });
+
+  it('rejects malformed, inverted, or over-cap quotes as unavailable', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: 'invalid', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: 0 as unknown as string, toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '1.21', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '1.31' },
+        { precision: 6, minimumDeposit: '1', remainingCap: '1.30' },
+      ),
+    ).toEqual({ error: 'unavailable' });
   });
 });

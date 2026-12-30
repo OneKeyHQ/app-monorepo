@@ -882,6 +882,16 @@ export default class Vault extends VaultBase {
       throw new OneKeyInternalError('encodedTx is required');
     }
 
+    // Every keyring hashes with the passphrase carried by the encoded tx, and
+    // that hash is all that binds the signature to a network.
+    if (
+      builtEncodedTx.networkPassphrase !== getNetworkPassphrase(this.networkId)
+    ) {
+      throw new OneKeyInternalError(
+        'Stellar network passphrase does not match the account network',
+      );
+    }
+
     const unsignedTx: IUnsignedTxPro =
       params.unsignedTx ??
       ({

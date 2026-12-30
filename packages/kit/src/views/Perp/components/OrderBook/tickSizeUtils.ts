@@ -8,7 +8,10 @@
 import BigNumber from 'bignumber.js';
 
 import { OneKeyError } from '@onekeyhq/shared/src/errors';
-import type { IL2BookOptions } from '@onekeyhq/shared/types/hyperliquid/types';
+import type {
+  IL2BookOptions,
+  IPerpOrderBookTickOptionPersist,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 
 type INSig = 2 | 3 | 4 | 5 | null;
 type IMantissa = 2 | 5;
@@ -33,6 +36,27 @@ export interface IReferenceTickOptionsData {
   // tick differently; callers use it to refuse that list where the labelling
   // has to be right.
   isFallback?: boolean;
+}
+
+export function selectTickOption(
+  {
+    tickOptions,
+    defaultTickOption,
+  }: Pick<IReferenceTickOptionsData, 'tickOptions' | 'defaultTickOption'>,
+  saved?: IPerpOrderBookTickOptionPersist,
+) {
+  if (!saved) return defaultTickOption;
+  // The same step can require a different precision across a power of ten.
+  return (
+    tickOptions.find((option) => option.value === saved.value) ??
+    tickOptions.find(
+      (option) =>
+        option.nSigFigs === saved.nSigFigs &&
+        (option.nSigFigs !== 5 ||
+          (option.mantissa ?? null) === (saved.mantissa ?? null)),
+    ) ??
+    defaultTickOption
+  );
 }
 
 export function shouldSeedOrderBookTickOption({
@@ -80,6 +104,28 @@ export function getTickOptionsDataDuringTransition<
 
 function floorLog10(x: number): number {
   return Math.floor(Math.log10(x));
+}
+
+function priceBand(price?: string) {
+  const value = Number(price);
+  return Number.isFinite(value) && value > 0
+    ? String(10 ** floorLog10(value))
+    : undefined;
+}
+
+// Significant-digit subscriptions change step at powers of ten. A live book
+// can cross before allMids, so use the mid to settle a straddling spread only.
+export function getOrderBookTickPriceBand(
+  mid?: string,
+  bid?: string,
+  ask?: string,
+) {
+  const buy = priceBand(bid);
+  const sell = priceBand(ask);
+  if (buy && sell && buy !== sell) {
+    return priceBand(mid) ?? buy;
+  }
+  return buy ?? sell ?? priceBand(mid);
 }
 
 function getReferencePriceDecimals(
@@ -217,23 +263,30 @@ export function getOrderBookSubscriptionTickLabel({
   options: IL2BookOptions;
 }) {
   const priceNumber = Number(price);
+  if (!Number.isFinite(priceNumber) || priceNumber <= 0) return undefined;
   const priceDecimals = getReferencePriceDecimals(
     priceNumber,
     szDecimals,
     isSpot,
   );
-  if (priceDecimals === undefined) return undefined;
-
-  const minimumTick = new BigNumber(10).pow(-priceDecimals);
+  // A significant-digit subscription determines its step even while the
+  // instrument metadata that sets the minimum price increment is loading.
+  const minimumTick =
+    priceDecimals === undefined
+      ? undefined
+      : new BigNumber(10).pow(-priceDecimals);
   const { nSigFigs, mantissa } = options;
-  if (nSigFigs === null || nSigFigs === undefined) return minimumTick.toFixed();
+  if (nSigFigs === null || nSigFigs === undefined)
+    return minimumTick?.toFixed();
 
   const pair = allowedPairs(priceNumber).find(
     (option) =>
       option.n === nSigFigs &&
       ('m' in option ? option.m : null) === (mantissa ?? null),
   );
-  return pair ? BigNumber.max(pair.step, minimumTick).toFixed() : undefined;
+  return pair
+    ? BigNumber.max(pair.step, minimumTick ?? 0).toFixed()
+    : undefined;
 }
 
 /**

@@ -9,6 +9,9 @@ export const AssetDetailsTestIDs = {
   // --- Token Details Footer ---
   marketFooter: 'asset-details-market-footer',
 
+  // --- Market pages opened from the footer ---
+  viewInMarketBtn: 'asset-details-view-in-market-btn',
+
   // --- Token Details Page ---
   headerMoreBtn: 'asset-details-header-more-btn',
   headerInfoBtn: 'asset-details-header-info-btn',

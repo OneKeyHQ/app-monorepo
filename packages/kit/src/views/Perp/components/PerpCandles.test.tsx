@@ -439,7 +439,6 @@ jest.mock('./PerpRecentTrades', () => ({
 }));
 
 jest.mock('./MarketDetail/PerpMarketDetailContent', () => ({
-  PERP_MARKET_INFO_TAB_KEYS: [],
   PerpMarketDetailContent: () => null,
 }));
 
@@ -1922,6 +1921,9 @@ it('puts only the depth chart expand toggle in the workspace header while depth 
     expect(depthToggles()).toHaveLength(0);
 
     act(() => mockWorkspaceSelect?.onChange('depth'));
+    expect(mockSetTradeRouteViewState).toHaveBeenCalledWith({
+      desktopDepthChartActive: true,
+    });
     // The hidden candles keep theirs out of it, and depth puts its toggle in.
     expect(mockChartHeaderActions).not.toBe(renderInHeader);
     expect(mockChartHeaderActions?.('candle actions')).toBeNull();
@@ -1939,6 +1941,9 @@ it('puts only the depth chart expand toggle in the workspace header while depth 
     expect(update({ chartExpanded: false })).toEqual({ chartExpanded: true });
 
     act(() => mockWorkspaceSelect?.onChange('native'));
+    expect(mockSetTradeRouteViewState).toHaveBeenCalledWith({
+      desktopDepthChartActive: false,
+    });
     expect(mockChartHeaderActions).toBe(renderInHeader);
     expect(depthToggles()).toHaveLength(0);
   } finally {

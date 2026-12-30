@@ -1,3 +1,6 @@
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { ETransactionType } from '@onekeyhq/shared/types/signatureRecord';
+
 import localDb from '../dbs/local/localDb';
 
 import ServiceSignature from './ServiceSignature';
@@ -6,6 +9,8 @@ jest.mock('../dbs/local/localDb', () => ({
   __esModule: true,
   default: {
     addSignedMessage: jest.fn(),
+    addSignedTransaction: jest.fn(),
+    addConnectedSite: jest.fn(),
     getAllRecords: jest.fn(),
     getRecordsByIds: jest.fn(),
     getRecordsCount: jest.fn(),
@@ -175,6 +180,45 @@ describe('signature history pagination', () => {
         offset: 10,
       }),
     ).toEqual([]);
+  });
+
+  it('logs the name of the error when a record cannot be saved', async () => {
+    const error = new TypeError('RECORD-TEXT');
+    jest.spyOn(localDb, 'addSignedMessage').mockRejectedValue(error);
+    jest.spyOn(localDb, 'addSignedTransaction').mockRejectedValue(error);
+    jest.spyOn(localDb, 'addConnectedSite').mockRejectedValue(error);
+    jest.spyOn(console, 'error').mockImplementation();
+    const { normal } = defaultLogger.signatureRecord;
+    const logs = [
+      jest.spyOn(normal, 'failToCreateSignedMessage'),
+      jest.spyOn(normal, 'failToCreateSignedTransaction'),
+      jest.spyOn(normal, 'failToAddConnectedSite'),
+    ];
+    const record = { networkId, address, title: 'site.example' };
+    const url = 'https://site.example';
+
+    await service.addSignedMessage({
+      ...record,
+      contentType: 'text',
+      message: 'RECORD-TEXT',
+    });
+    await service.addSignedTransaction({
+      ...record,
+      hash: 'RECORD-HASH',
+      data: { type: ETransactionType.CONTRACT_INTERACTION },
+    });
+    await (
+      service as unknown as {
+        _addConnectedSiteToDb: (...args: unknown[]) => Promise<void>;
+      }
+    )._addConnectedSiteToDb(url, [networkId], [address]);
+
+    const { title } = record;
+    expect(logs.map((log) => log.mock.results[0].value as unknown)).toEqual([
+      [{ title, networkId, error: 'TypeError' }],
+      [{ title, networkId, error: 'TypeError' }],
+      [{ url, networkIds: [networkId], error: 'TypeError' }],
+    ]);
   });
 
   afterEach(() => {

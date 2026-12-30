@@ -139,6 +139,7 @@ import {
 } from '../../utils/perpsMarketDataFreshness';
 import {
   type IPerpsOrderPanelEnableTradingMode,
+  getPerpsOrderPanelActivationReview,
   getPerpsOrderPanelPostEnableTradingResult,
   shouldBlockPerpsOrderPanelPreEnableTradingForMargin,
   shouldDisablePerpsOrderPanelTradingButton,
@@ -156,6 +157,7 @@ import {
 import { showEnableTradingStepsDialog } from './modals/EnableTradingStepsDialog';
 import { showOrderConfirmDialog } from './modals/OrderConfirmModal';
 
+import type { IUseOrderConfirmReturn } from '../../hooks/useOrderConfirm';
 import type { LayoutChangeEvent } from 'react-native';
 
 interface ITradingButtonGroupProps {
@@ -166,6 +168,18 @@ interface ITradingButtonGroupProps {
   minimumOrderActionRef?: MutableRefObject<
     ISizeInputMinimumOrderAction | undefined
   >;
+}
+
+// A wallet change can remove this group before it renders the next account.
+function useShouldIgnoreAccountResult(accountKey: string | undefined) {
+  const currentKey = useRef<string | null | undefined>(accountKey);
+  useLayoutEffect(() => {
+    currentKey.current = accountKey;
+    return () => {
+      currentKey.current = null;
+    };
+  }, [accountKey]);
+  return useCallback(() => currentKey.current !== accountKey, [accountKey]);
 }
 
 function IpRestrictedSingleButton({ isMobile }: { isMobile: boolean }) {
@@ -204,7 +218,7 @@ interface ISideButtonProps {
   isLiveStatusPending?: boolean;
   enableTradingModeOverride?: IPerpsOrderPanelEnableTradingMode;
   marketDataFreshness: IPerpsMarketDataFreshness;
-  handleConfirm: (overrideSide?: 'long' | 'short') => Promise<void>;
+  handleConfirm: IUseOrderConfirmReturn['handleConfirm'];
   onRequestSizeInputFocus?: () => void;
   minimumOrderActionRef?: MutableRefObject<
     ISizeInputMinimumOrderAction | undefined
@@ -220,9 +234,8 @@ interface ISideButtonProps {
 }
 
 const PERPS_WEBSOCKET_OPEN_READY_STATE = 1;
-const noopHandleConfirm: (
-  overrideSide?: 'long' | 'short',
-) => Promise<void> = async () => undefined;
+const noopHandleConfirm: ISideButtonProps['handleConfirm'] = async () =>
+  undefined;
 
 function hasPerpsOrderSizeInput(
   formData: Pick<ITradingFormData, 'sizeInputMode' | 'size' | 'sizePercent'>,
@@ -437,6 +450,7 @@ function logPerpTradeButtonClick({
   orderValue?: BigNumber;
 }) {
   defaultLogger.perp.common.perpTradeButtonClick({
+    tradingUiMode: 'pro',
     side,
     isTradingEnabled: canTrade,
     buttonState: getPerpTradeButtonState({ canTrade, activatedOk }),
@@ -532,9 +546,14 @@ function SideButtonInternal({
     useRequestEnableTradingWithDepositFallback();
   const { showDepositWithdrawModal, isDepositDisabled } =
     useShowDepositWithdrawModal('tradingPanel');
+  const shouldIgnoreEnableTradingResult = useShouldIgnoreAccountResult(
+    getPerpsAccountKey(perpsAccount),
+  );
   const handleDepositFromToast = useCallback(() => {
-    void showDepositWithdrawModal('deposit');
-  }, [showDepositWithdrawModal]);
+    if (!shouldIgnoreEnableTradingResult()) {
+      void showDepositWithdrawModal('deposit');
+    }
+  }, [shouldIgnoreEnableTradingResult, showDepositWithdrawModal]);
   const showNoEnoughMarginToast = useCallback(
     (latestIsSpot: boolean) => {
       Toast.error({
@@ -556,12 +575,6 @@ function SideButtonInternal({
     },
     [handleDepositFromToast, intl, isDepositDisabled],
   );
-  const perpsAccountKey = useMemo(
-    () => getPerpsAccountKey(perpsAccount),
-    [perpsAccount],
-  );
-  const perpsAccountKeyRef = useRef(perpsAccountKey);
-  perpsAccountKeyRef.current = perpsAccountKey;
   // handleConfirmRef: always points to the latest handleConfirm so that
   // after an async await we use fresh formData, not a stale closure.
   const handleConfirmRef = useRef(handleConfirm);
@@ -818,6 +831,7 @@ function SideButtonInternal({
     activePositionsValue,
     activeTradeInstrument,
     computedSizeForSide,
+    maxPositionSize: calculations.maxPositionSize,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -846,6 +860,7 @@ function SideButtonInternal({
     activePositionsValue,
     activeTradeInstrument,
     computedSizeForSide,
+    maxPositionSize: calculations.maxPositionSize,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -1516,15 +1531,9 @@ function SideButtonInternal({
         });
         hasLoggedDeferredClick = !preEnableOrderPanelState.isSpot;
 
-        const enableTradingAccountKey = perpsAccountKey;
         const enableTradingSide = side;
         const enableTradingOrderContextKey =
           preEnableOrderPanelState.orderContextKey;
-        const shouldIgnoreEnableTradingResult = () =>
-          Boolean(
-            enableTradingAccountKey &&
-            perpsAccountKeyRef.current !== enableTradingAccountKey,
-          );
 
         // Enable trading MUST run before the order confirm dialog: the order
         // panel first resolves the trading-enabled state (auto-enable or the
@@ -1559,7 +1568,48 @@ function SideButtonInternal({
       // wrongly raise the "minimum $10" toast and swallow the enable-trading
       // dialog. Running validation here covers both the just-enabled path and
       // accounts that can already trade.
-      const validationState = latestOrderPanelStateRef.current;
+      const submitState = latestOrderPanelStateRef.current;
+      const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
+        formData: submitState.formData,
+        side,
+        price: submitState.effectivePriceBN.toFixed(),
+      });
+      const showConfirmation = shouldShowOrderConfirm({
+        skipOrderConfirm: submitState.perpsCustomSettings.skipOrderConfirm,
+        aggressiveLimitPriceWarning,
+      });
+      const review =
+        shouldEnableTradingBeforeOrder && !showConfirmation
+          ? getPerpsOrderPanelActivationReview(
+              preEnableOrderPanelState,
+              submitState,
+              !submitState.isSpot &&
+                Boolean(getPerpTradeReduceOnly(submitState.formData)),
+            )
+          : undefined;
+      if (review?.blocked) {
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.target_market_data_changed__msg,
+          }),
+        });
+        return;
+      }
+      // Validate the same quantity that will be sent, at the latest price.
+      const validationState =
+        review?.reviewedSize === undefined
+          ? submitState
+          : {
+              ...submitState,
+              computedSizeForSide: preEnableOrderPanelState.computedSizeForSide,
+              isMinimumOrderNotMetForSide: isBelowMinimumOrderValue(
+                preEnableOrderPanelState.computedSizeForSide.multipliedBy(
+                  submitState.isTwapMode
+                    ? submitState.twapReferencePriceBN
+                    : submitState.effectivePriceBN,
+                ),
+              ),
+            };
       const localInvalidReason = validateOrderPanelState({
         orderPanelState: validationState,
         validationSide: side,
@@ -1575,7 +1625,6 @@ function SideButtonInternal({
         }
         return;
       }
-      const submitState = latestOrderPanelStateRef.current;
       const reduceOnly =
         !submitState.isSpot &&
         ((submitState.isScaleMode && submitState.formData.scaleReduceOnly) ||
@@ -1641,17 +1690,7 @@ function SideButtonInternal({
         });
       }
 
-      const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
-        formData: submitState.formData,
-        side,
-        price: submitState.effectivePriceBN.toFixed(),
-      });
-      if (
-        shouldShowOrderConfirm({
-          skipOrderConfirm: submitState.perpsCustomSettings.skipOrderConfirm,
-          aggressiveLimitPriceWarning,
-        })
-      ) {
+      if (showConfirmation) {
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
@@ -1661,7 +1700,7 @@ function SideButtonInternal({
           aggressiveLimitPriceWarning,
         });
       } else {
-        void handleConfirmRef.current(side);
+        void handleConfirmRef.current(side, review?.reviewedSize);
       }
     },
     1000,
@@ -2012,12 +2051,9 @@ function EmptySizeSideButton({
     useRequestEnableTradingWithDepositFallback();
   const { showDepositWithdrawModal } =
     useShowDepositWithdrawModal('tradingPanel');
-  const perpsAccountKey = useMemo(
-    () => getPerpsAccountKey(perpsAccount),
-    [perpsAccount],
+  const shouldIgnoreEnableTradingResult = useShouldIgnoreAccountResult(
+    getPerpsAccountKey(perpsAccount),
   );
-  const perpsAccountKeyRef = useRef(perpsAccountKey);
-  perpsAccountKeyRef.current = perpsAccountKey;
   const isAccountLoading =
     perpsAccountLoading.enableTradingLoading ||
     perpsAccountLoading.selectAccountLoading;
@@ -2231,12 +2267,6 @@ function EmptySizeSideButton({
       }
 
       if (shouldEnableTradingBeforeOrder) {
-        const enableTradingAccountKey = perpsAccountKey;
-        const shouldIgnoreEnableTradingResult = () =>
-          Boolean(
-            enableTradingAccountKey &&
-            perpsAccountKeyRef.current !== enableTradingAccountKey,
-          );
         const result = await requestEmptySizeEnableTrading({
           shouldIgnoreResult: shouldIgnoreEnableTradingResult,
           showLoadingToast: shouldAutoEnableTrading,
@@ -2558,9 +2588,7 @@ const TradingButtonGroupConfirmRef = memo(
     handleConfirmRef,
     marketDataFreshness,
   }: {
-    handleConfirmRef: MutableRefObject<
-      (overrideSide?: 'long' | 'short') => Promise<void>
-    >;
+    handleConfirmRef: MutableRefObject<ISideButtonProps['handleConfirm']>;
     marketDataFreshness: IPerpsMarketDataFreshness;
   }) => {
     const { handleConfirm } = useOrderConfirmWithMarketDataFreshness({
@@ -2589,9 +2617,8 @@ function TradingButtonGroupLive({
   const tradingSide = useTradingFormSide();
   const marketDataFreshness = usePerpsOrderFormMarketDataFreshness();
   const liveHandleConfirmRef = useRef(noopHandleConfirm);
-  const handleConfirm = useCallback(
-    (overrideSide?: 'long' | 'short') =>
-      liveHandleConfirmRef.current(overrideSide),
+  const handleConfirm = useCallback<ISideButtonProps['handleConfirm']>(
+    (...args) => liveHandleConfirmRef.current(...args),
     [],
   );
   const isSpot = tradingMode === 'spot';
@@ -2784,9 +2811,9 @@ function TradingButtonGroup({
   const [perpsAccount] = usePerpsActiveAccountAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
   const requestFirstDepositAction = useFirstDepositAction();
-  const firstDepositAccountKey = getPerpsAccountKey(perpsAccount);
-  const firstDepositAccountKeyRef = useRef(firstDepositAccountKey);
-  firstDepositAccountKeyRef.current = firstDepositAccountKey;
+  const shouldIgnoreDepositResult = useShouldIgnoreAccountResult(
+    getPerpsAccountKey(perpsAccount),
+  );
   const shouldShowFirstDepositPrompt = shouldShowPerpsFirstDepositPrompt({
     status: perpsAccountStatus,
     isLiveStatusPending,
@@ -2798,12 +2825,10 @@ function TradingButtonGroup({
       perpConfigCommon?.unifoldDepositEnabled === true,
   );
   const handleFirstDepositPress = useCallback(() => {
-    const accountKey = firstDepositAccountKey;
     void requestFirstDepositAction({
-      shouldIgnoreResult: () =>
-        Boolean(accountKey && firstDepositAccountKeyRef.current !== accountKey),
+      shouldIgnoreResult: shouldIgnoreDepositResult,
     });
-  }, [firstDepositAccountKey, requestFirstDepositAction]);
+  }, [requestFirstDepositAction, shouldIgnoreDepositResult]);
 
   if (perpConfigCommon?.ipDisablePerp) {
     return <IpRestrictedSingleButton isMobile={isMobile} />;

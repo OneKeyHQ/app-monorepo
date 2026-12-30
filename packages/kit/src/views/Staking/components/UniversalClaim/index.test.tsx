@@ -10,10 +10,13 @@ import {
 } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
 
 const mockCheckAmount = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockConfirm = jest.fn<Promise<void>, [string]>();
+// What the form answered to the last amount typed
+let mockAmountAnswer: boolean | void;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -35,30 +38,6 @@ jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Box = ({ children }: { children?: import('react').ReactNode }) =>
     React.createElement('div', null, children);
-  const Page = Object.assign(Box, {
-    Footer: Box,
-    FooterActions: ({
-      onConfirmText,
-      confirmButtonProps,
-    }: {
-      onConfirmText?: string;
-      confirmButtonProps?: {
-        onPress?: () => void;
-        disabled?: boolean;
-        loading?: boolean;
-      };
-    }) =>
-      React.createElement(
-        'button',
-        {
-          type: 'button',
-          disabled: confirmButtonProps?.disabled,
-          'data-loading': String(Boolean(confirmButtonProps?.loading)),
-          onClick: confirmButtonProps?.onPress,
-        },
-        onConfirmText,
-      ),
-  });
   return {
     Image: Box,
     Notice: ({
@@ -81,7 +60,6 @@ jest.mock('@onekeyhq/components', () => {
           : null,
       ),
     NoticeGroup: Box,
-    Page,
     SizableText: Box,
     Stack: Box,
     XStack: Box,
@@ -95,19 +73,41 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
   },
 }));
-jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
-  calcPercentBalance: () => '0',
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children?: import('react').ReactNode }) =>
+    children,
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({
-    useAmountInputFocus: () => ({
-      isAmountFocused: false,
-      onAmountFocusChange: () => undefined,
-    }),
-  }),
-);
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    tokenSymbol,
+    onSelectStage,
+  }: {
+    balance: string;
+    maxDecimals?: number;
+    tokenSymbol?: string;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="in-app-keypad"
+      onClick={() => onSelectStage(25)}
+    >
+      {`${balance} ${tokenSymbol ?? ''}, ${maxDecimals ?? ''} decimals`}
+    </button>
+  ),
+}));
+jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
+  calcPercentBalance: ({
+    balance,
+    percent,
+  }: {
+    balance: string;
+    percent: number;
+  }) => String((Number(balance) * percent) / 100),
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({}),
@@ -131,8 +131,33 @@ jest.mock('../CalculationList', () => {
   };
 });
 jest.mock('../EarnFormFooter', () => ({
-  EARN_FULL_WIDTH_BUTTONS: {},
-  EARN_HALF_BUTTON: {},
+  EarnFormFooter: ({
+    confirmText,
+    confirmButtonProps,
+    keypad,
+    keypadRaised,
+  }: {
+    confirmText?: string;
+    confirmButtonProps: {
+      onPress?: () => void;
+      disabled?: boolean;
+      loading?: boolean;
+    };
+    keypad?: import('react').ReactNode;
+    keypadRaised?: boolean;
+  }) => (
+    <div>
+      <button
+        type="button"
+        disabled={confirmButtonProps.disabled}
+        data-loading={String(Boolean(confirmButtonProps.loading))}
+        onClick={confirmButtonProps.onPress}
+      >
+        {confirmText}
+      </button>
+      {keypadRaised ? keypad : null}
+    </div>
+  ),
 }));
 jest.mock('../EstimateNetworkFee', () => ({ EstimateNetworkFee: () => null }));
 jest.mock('../ProtocolDetails/EarnText', () => ({
@@ -144,14 +169,23 @@ jest.mock('../StakingAmountInput', () => ({
   StakingAmountInput: ({
     value,
     onChange,
+    onKeypadFocusChange,
+    inAppKeypad,
   }: {
     value: string;
-    onChange: (value: string) => void;
+    onChange: (value: string) => boolean | void;
+    onKeypadFocusChange?: (focused: boolean) => void;
+    inAppKeypad?: boolean;
   }) => (
     <input
       aria-label="amount"
+      data-in-app-keypad={inAppKeypad}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => {
+        mockAmountAnswer = onChange(event.target.value);
+      }}
+      onFocus={() => onKeypadFocusChange?.(true)}
+      onBlur={() => onKeypadFocusChange?.(false)}
     />
   ),
   useOnBlurAmountValue: () => () => undefined,
@@ -364,4 +398,64 @@ it('checks an amount typed again instead of reusing its earlier verdict', async 
   await act(async () => again.resolve({ code: 1, message: 'Claim paused' }));
   expect(screen.getByText('Claim paused')).toBeTruthy();
   expectClaimBlocked();
+});
+
+// This form kept the system keyboard, which hid its button from the start
+// (OK-70031)
+describe('the keypad under the amount', () => {
+  const initialNative = platformEnv.isNative;
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const amount = () => screen.getByLabelText<HTMLInputElement>('amount');
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockAmountAnswer = undefined;
+  });
+
+  it('is the in-app one on native, up from a tap on the amount', async () => {
+    platformEnv.isNative = true;
+    render(<UniversalClaim {...props} />);
+    expect(amount().dataset.inAppKeypad).toBe('true');
+    expect(keypad()).toBeNull();
+
+    fireEvent.focus(amount());
+    expect(keypad()?.textContent).toBe('10 APT, 8 decimals');
+    fireEvent.click(screen.getByTestId('in-app-keypad'));
+    expect(amount().value).toBe('2.5');
+    await waitFor(() =>
+      expect(claimButton().hasAttribute('disabled')).toBe(false),
+    );
+
+    fireEvent.blur(amount());
+    expect(keypad()).toBeNull();
+  });
+
+  // Unanswered, the keypad moves its caret past a digit the amount never got
+  it('hears of an amount the form refuses', async () => {
+    platformEnv.isNative = true;
+    render(<UniversalClaim {...props} />);
+    typeAmount('1.5');
+    expect(mockAmountAnswer).toBe(true);
+    typeAmount('1.123456789');
+    expect(mockAmountAnswer).toBe(false);
+    expect(amount().value).toBe('1.5');
+    typeAmount('');
+    expect(mockAmountAnswer).toBe(true);
+    await act(async () => undefined);
+  });
+
+  it('is not there for a claim of a set amount', async () => {
+    platformEnv.isNative = true;
+    render(<UniversalClaim {...props} initialAmount="2" />);
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
+    await act(async () => undefined);
+  });
+
+  it('is the system keyboard off native', () => {
+    platformEnv.isNative = false;
+    render(<UniversalClaim {...props} />);
+    expect(amount().dataset.inAppKeypad).toBeUndefined();
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
+  });
 });

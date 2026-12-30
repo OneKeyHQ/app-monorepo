@@ -34,10 +34,11 @@ let mockRoute = {
   expectedAccountAddress: mockAccountAddress,
 };
 const mockGetSymbolMeta = jest.fn<Promise<{ assetId: number }>, []>();
-const mockMidPrice = createContext('1830');
+const mockMidPrice = createContext<string | undefined>('1830');
 const mockPositionSize = createContext('1');
 const mockOpenOrders = createContext<IPerpsFrontendOrder[]>([]);
 const mockSetPositionTpsl = jest.fn();
+const mockEnsureTradingEnabled = jest.fn();
 const mockGetOrderSigner = jest.fn();
 const mockCancel = jest.fn();
 
@@ -174,7 +175,7 @@ jest.mock('../../hooks/usePerpsMidPrice', () => ({
   usePerpsMidPrice: () => ({ mid: useContext(mockMidPrice) }),
 }));
 jest.mock('../../hooks/useEnableTradingWithDepositFallback', () => ({
-  useEnsureTradingEnabled: () => jest.fn(),
+  useEnsureTradingEnabled: () => mockEnsureTradingEnabled,
 }));
 jest.mock('../../PerpsAccountSelectorProviderMirror', () => ({
   PerpsAccountSelectorProviderMirror: mockContainer,
@@ -189,12 +190,15 @@ jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
   TradingFormInput: ({
     value,
     onChange,
+    keypadShortcuts,
   }: {
     value: string;
     onChange: (text: string) => void;
+    keypadShortcuts?: unknown[];
   }) => (
     <input
       aria-label="Partial amount"
+      data-shortcut-count={keypadShortcuts?.length ?? 0}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -203,7 +207,7 @@ jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
 jest.mock('../PerpsSlider', () => ({ PerpsSlider: () => null }));
 
 function modalAtMid(
-  mid: string,
+  mid: string | undefined,
   {
     positionSize = '1',
     orders = [],
@@ -304,6 +308,7 @@ describe('position TP/SL confirmation', () => {
       fireEvent.click(screen.getByRole('button', { name: '+10%' }));
       fireEvent.click(screen.getByRole('checkbox'));
       const amount = screen.getByLabelText<HTMLInputElement>('Partial amount');
+      expect(amount.dataset.shortcutCount).toBe('0');
       fireEvent.change(amount, { target: { value: '21' } });
       expect(amount.value).toBe('20');
       fireEvent.change(amount, { target: { value: '' } });
@@ -322,6 +327,15 @@ describe('position TP/SL confirmation', () => {
     }
   });
 
+  it('omits keypad shortcuts for partial amounts in simple mode', () => {
+    mockRoute.tradingUiMode = 'simple';
+    render(modalAtMid('1830'));
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByLabelText('Partial amount').dataset.shortcutCount).toBe(
+      '0',
+    );
+  });
+
   it('drops a TP/SL confirmation started before the native app backgrounded', async () => {
     const native = platformEnv.isNative;
     platformEnv.isNative = true;
@@ -336,6 +350,50 @@ describe('position TP/SL confirmation', () => {
     } finally {
       platformEnv.isNative = native;
     }
+  });
+
+  it.each(['simple', 'pro'] as const)(
+    'keeps the TP draft until the position mid is valid in %s mode',
+    async (mode) => {
+      mockRoute.tradingUiMode = mode;
+      const { rerender } = render(modalAtMid(undefined));
+      const input = screen.getByPlaceholderText<HTMLInputElement>('TP Price');
+      fireEvent.change(input, { target: { value: '1840' } });
+      const confirm = screen.getByRole<HTMLButtonElement>('button', {
+        name: 'Confirm Order',
+      });
+      expect(confirm.disabled).toBe(true);
+      rerender(modalAtMid('1850'));
+      expect(confirm.disabled).toBe(true);
+      rerender(modalAtMid('1830'));
+      expect(input.value).toBe('1840');
+      expect(confirm.disabled).toBe(false);
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+      expect(mockSetPositionTpsl).toHaveBeenCalledWith(
+        expect.objectContaining({ assetId: 1, tpTriggerPx: '1840' }),
+      );
+    },
+  );
+
+  it('stops a TP submission if the mid disappears during the trading check', async () => {
+    const check = Promise.withResolvers<void>();
+    mockEnsureTradingEnabled.mockReturnValueOnce(check.promise);
+    const { rerender } = render(modalAtMid('1830'));
+    fireEvent.change(screen.getByPlaceholderText('TP Price'), {
+      target: { value: '1840' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+    expect(mockEnsureTradingEnabled).toHaveReturnedWith(check.promise);
+    rerender(modalAtMid(undefined));
+    await act(async () => {
+      check.resolve();
+    });
+    expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue('1840')).toBeTruthy();
   });
 
   it('rechecks the mid when a confirmation is already pending', async () => {

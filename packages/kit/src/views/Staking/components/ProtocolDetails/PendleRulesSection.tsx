@@ -5,6 +5,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
 import { EarnText } from './EarnText';
@@ -53,8 +54,10 @@ export function PendleRulesSection({
   impliedApyHistory,
   isHistoryLoading,
   maturityDate,
+  titleSize = '$headingLg',
 }: {
   data?: IStakeEarnDetail['rules'];
+  titleSize?: ISizableTextProps['size'];
 } & Omit<IPendlePtConvergenceChartProps, 'chart'>) {
   if (!data?.items?.length) {
     return null;
@@ -63,7 +66,7 @@ export function PendleRulesSection({
   return (
     <>
       <YStack gap="$6">
-        <EarnText text={data.title} size="$headingLg" />
+        <EarnText text={data.title} size={titleSize} />
         <YStack>
           {data.items.map((item, index) => (
             <RuleItem

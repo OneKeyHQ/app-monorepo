@@ -22,17 +22,19 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import {
   EarnText,
   getCheckAmountAlertProps,
 } from '@onekeyhq/kit/src/components/EarnAlertContent';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
-import { EarnFormFooter } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
+import {
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { StakeProgress } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
@@ -40,6 +42,9 @@ import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/Staki
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { readEarnCheckAmountResponse } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { getServerApiErrorMessage } from '@onekeyhq/shared/src/errors/utils/serverApiErrorMessage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -241,12 +246,18 @@ function createCollateralSelectPopoverContent({
   };
 }
 
+function hasRemainingCollateralContent(
+  data: IBorrowTransactionConfirmation['remainingCollateral'],
+): data is NonNullable<IBorrowTransactionConfirmation['remainingCollateral']> {
+  return Boolean(data?.title?.text && data?.description?.text);
+}
+
 function RemainingCollateralInfo({
   data,
 }: {
   data: NonNullable<IBorrowTransactionConfirmation['remainingCollateral']>;
 }) {
-  if (!data.title?.text || !data.description?.text) {
+  if (!hasRemainingCollateralContent(data)) {
     return null;
   }
 
@@ -257,6 +268,53 @@ function RemainingCollateralInfo({
       </YStack>
     </BorrowInfoItem>
   );
+}
+
+// Native IPC keeps the localized message but strips the response body.
+// Empty business messages (e.g. 70018) get an internal interceptor fallback.
+function takeRepayBusinessMessage(error: unknown) {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'className' in error &&
+    error.className === EOneKeyErrorClassNames.OneKeyLocalError &&
+    'key' in error &&
+    error.key === ETranslations.buy_error_no_quote__msg &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  if (
+    !error ||
+    typeof error !== 'object' ||
+    !('className' in error) ||
+    error.className !== EOneKeyErrorClassNames.OneKeyServerApiError ||
+    !('httpStatusCode' in error) ||
+    error.httpStatusCode !== 200 ||
+    !('code' in error) ||
+    typeof error.code !== 'number' ||
+    error.code <= 0 ||
+    !('message' in error) ||
+    typeof error.message !== 'string'
+  ) {
+    return undefined;
+  }
+  // The form handles business errors, including late responses. Preserve
+  // separate transport notices, such as the regional restriction on HTTP 403.
+  errorToastUtils.toastIfErrorDisable(error);
+  const message = error.message.trim();
+  return message === getServerApiErrorMessage({}) ? undefined : message;
+}
+
+type IRepayPreviewResult<T> =
+  | { data: T; errorMessage?: never }
+  | { data?: never; errorMessage: string | undefined };
+
+function repayAlertTexts(alert: ICheckAmountAlert) {
+  return [alert?.title, alert?.text, alert?.description]
+    .map((item) => (typeof item?.text === 'string' ? item.text.trim() : ''))
+    .filter(Boolean);
 }
 
 function RepayWithCollateralForm({
@@ -305,14 +363,11 @@ function RepayWithCollateralForm({
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
   const [amountValue, setAmountValue] = useState('');
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const [submitting, setSubmitting] = useState(false);
-  const [storedQuote, setQuote] = useState<
-    IRepayWithCollateralQuote | undefined
-  >();
-  const [storedTransactionConfirmation, setTransactionConfirmation] = useState<
-    IBorrowTransactionConfirmation | undefined
-  >();
+  const [storedQuoteResult, setQuoteResult] =
+    useState<IRepayPreviewResult<IRepayWithCollateralQuote>>();
+  const [storedConfirmationResult, setConfirmationResult] =
+    useState<IRepayPreviewResult<IBorrowTransactionConfirmation>>();
   const [storedCheckAmountMessage, setCheckAmountMessage] = useState('');
   const [storedCheckAmountAlerts, setCheckAmountAlerts] = useState<
     ICheckAmountAlert[]
@@ -375,6 +430,21 @@ function RepayWithCollateralForm({
     maxBalance,
     amountValue,
     setAmountValue,
+  });
+  // Typed as the repay from the wallet beside it (ManagePosition), so the
+  // keypad stays the same as the two are switched. 100% is Max
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'borrow-collateral-repay-amount',
+    value: amountValue,
+    onChange: onChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: (stage) =>
+      stage === 100 ? onMax() : onSelectPercentageStage(stage),
+    tokenSymbol,
+    disabled: Boolean(isDisabled) || submitting,
   });
 
   const { tokenSelectorTriggerProps } = useTokenSelector({
@@ -596,11 +666,12 @@ function RepayWithCollateralForm({
             },
           );
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setQuote(resp);
+          setQuoteResult({ data: resp });
         }
-      } catch {
+      } catch (error) {
+        const message = takeRepayBusinessMessage(error);
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setQuote(undefined);
+          setQuoteResult({ errorMessage: message });
         }
       }
     },
@@ -610,7 +681,7 @@ function RepayWithCollateralForm({
   useEffect(() => {
     debouncedFetchQuote.cancel();
     repayRequestKeyRef.current = repayRequestKey;
-    setQuote(undefined);
+    setQuoteResult(undefined);
 
     if (!repayRequestKey || !selectedCollateral) {
       return;
@@ -672,11 +743,12 @@ function RepayWithCollateralForm({
             },
           );
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setTransactionConfirmation(resp);
+          setConfirmationResult({ data: resp });
         }
-      } catch {
+      } catch (error) {
+        const message = takeRepayBusinessMessage(error);
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setTransactionConfirmation(undefined);
+          setConfirmationResult({ errorMessage: message });
         }
       }
     },
@@ -686,7 +758,7 @@ function RepayWithCollateralForm({
   useEffect(() => {
     debouncedFetchConfirmation.cancel();
     repayRequestKeyRef.current = repayRequestKey;
-    setTransactionConfirmation(undefined);
+    setConfirmationResult(undefined);
 
     if (!repayRequestKey || !selectedCollateral) {
       return;
@@ -751,8 +823,21 @@ function RepayWithCollateralForm({
         const verdict = readEarnCheckAmountResponse(resp);
         const result: unknown = resp.data?.result;
         if (verdict.passed && typeof result === 'boolean') {
-          setCheckAmountMessage('');
-          setCheckAmountAlerts(verdict.alerts);
+          const alerts = verdict.alerts.filter((alert) => {
+            const label = alert?.button?.text?.text;
+            return (
+              repayAlertTexts(alert).length ||
+              (typeof label === 'string' && label.trim())
+            );
+          });
+          setCheckAmountMessage(
+            !result && !alerts.some((alert) => repayAlertTexts(alert).length)
+              ? intl.formatMessage({
+                  id: ETranslations.defi_action_invalid_amount__msg,
+                })
+              : '',
+          );
+          setCheckAmountAlerts(alerts);
           setCheckAmountResult(result);
         } else {
           // A success that says neither yes nor no holds the repay as a
@@ -766,10 +851,12 @@ function RepayWithCollateralForm({
           setCheckAmountAlerts([]);
           setCheckAmountResult(false);
         }
-      } catch {
+      } catch (error) {
+        const message = takeRepayBusinessMessage(error);
         if (checkAmountRequestKeyRef.current === requestKey && isCurrent()) {
           setCheckAmountMessage(
-            intl.formatMessage({ id: ETranslations.global_network_error }),
+            message ||
+              intl.formatMessage({ id: ETranslations.global_network_error }),
           );
           setCheckAmountAlerts([]);
           setCheckAmountResult(false);
@@ -818,10 +905,14 @@ function RepayWithCollateralForm({
   ]);
 
   const isRepayRequestCurrent = repayRequestKeyRef.current === repayRequestKey;
-  const quote = isRepayRequestCurrent ? storedQuote : undefined;
-  const transactionConfirmation = isRepayRequestCurrent
-    ? storedTransactionConfirmation
+  const quoteResult = isRepayRequestCurrent ? storedQuoteResult : undefined;
+  const quote = quoteResult?.data;
+  const confirmationResult = isRepayRequestCurrent
+    ? storedConfirmationResult
     : undefined;
+  const transactionConfirmation = confirmationResult?.data;
+  const previewLoading =
+    !!repayRequestKey && (!quoteResult || !confirmationResult);
   const isCheckAmountRequestCurrent =
     checkAmountRequestKeyRef.current === checkAmountRequestKey;
   const checkAmountMessage = isCheckAmountRequestCurrent
@@ -841,6 +932,25 @@ function RepayWithCollateralForm({
     () => amountValue.length > 0 && !!checkAmountMessage,
     [amountValue.length, checkAmountMessage],
   );
+  // Parallel checks may report the same reason or different adjustments.
+  const previewErrors = new Set(
+    [quoteResult?.errorMessage, confirmationResult?.errorMessage].filter(
+      (message): message is string => !!message,
+    ),
+  );
+  if (
+    !previewErrors.size &&
+    ((quoteResult && !quote) ||
+      (confirmationResult && !transactionConfirmation))
+  ) {
+    previewErrors.add(
+      intl.formatMessage({ id: ETranslations.defi_action_unavailable__msg }),
+    );
+  }
+  previewErrors.delete(checkAmountMessage);
+  for (const text of checkAmountAlerts.flatMap(repayAlertTexts)) {
+    previewErrors.delete(text);
+  }
 
   const isAmountInvalid = useMemo(
     () =>
@@ -963,7 +1073,7 @@ function RepayWithCollateralForm({
     selectedCollateral,
   ]);
 
-  const usingAmountText = useMemo(() => quote?.swapIn ?? '0', [quote?.swapIn]);
+  const usingAmountText = quote?.swapIn ?? (repayRequestKey ? '-' : '0');
 
   const priceImpactInfo = useMemo(() => {
     if (!quote?.maxPriceImpact) {
@@ -1000,7 +1110,7 @@ function RepayWithCollateralForm({
   }, [quote?.fillPrice, selectedCollateral?.token.symbol, tokenSymbol]);
 
   const handleSubmit = async () => {
-    if (!selectedCollateral) {
+    if (!selectedCollateral || isButtonDisabled || submitting) {
       return;
     }
     try {
@@ -1047,40 +1157,41 @@ function RepayWithCollateralForm({
 
   return (
     <>
-      <StakingFormWrapper>
+      <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
         <YStack gap="$3">
           <Stack position="relative" opacity={isDisabled ? 0.7 : 1}>
-            <StakingAmountInput
-              title={inputTitle}
-              disabled={!!isDisabled}
-              hasError={isCheckAmountMessageError}
-              value={amountValue}
-              onChange={onChangeAmountValue}
-              onBlur={onBlurAmountValue}
-              tokenSelectorTriggerProps={tokenSelectorTriggerProps}
-              inputProps={{
-                placeholder: '0',
-                autoFocus: !isDisabled,
-              }}
-              balanceProps={{
-                value: balance,
-                iconText: intl.formatMessage({
-                  id: ETranslations.defi_borrow_repay_remaining_debt,
-                }),
-                onPress: isDisabled ? undefined : onMax,
-              }}
-              valueProps={{
-                value: currentValue,
-                currency: currentValue ? currencySymbol : undefined,
-              }}
-              enableMaxAmount
-              maxAmountText={intl.formatMessage({
-                id: ETranslations.global_max,
-              })}
-              usePercentageKeyboardAccessory
-              onAmountFocusChange={onAmountFocusChange}
-              onSelectPercentageStage={onSelectPercentageStage}
-            />
+            {amountKeypad.renderAmountBox(
+              <StakingAmountInput
+                title={inputTitle}
+                disabled={!!isDisabled}
+                hasError={isCheckAmountMessageError}
+                value={amountValue}
+                onChange={onChangeAmountValue}
+                onBlur={onBlurAmountValue}
+                tokenSelectorTriggerProps={tokenSelectorTriggerProps}
+                inputProps={{
+                  placeholder: '0',
+                  autoFocus: !isDisabled,
+                }}
+                balanceProps={{
+                  value: balance,
+                  iconText: intl.formatMessage({
+                    id: ETranslations.defi_borrow_repay_remaining_debt,
+                  }),
+                  onPress: isDisabled ? undefined : onMax,
+                }}
+                valueProps={{
+                  value: currentValue,
+                  currency: currentValue ? currencySymbol : undefined,
+                }}
+                enableMaxAmount
+                maxAmountText={intl.formatMessage({
+                  id: ETranslations.global_max,
+                })}
+                onSelectPercentageStage={onSelectPercentageStage}
+                {...amountKeypad.inputProps}
+              />,
+            )}
             <Stack mt="$2">
               <YStack borderRadius="$3" bg="$bgSubdued">
                 <XStack justifyContent="space-between" pt="$2.5" px="$3.5">
@@ -1168,6 +1279,9 @@ function RepayWithCollateralForm({
             {isCheckAmountMessageError ? (
               <Notice type="critical" announce title={checkAmountMessage} />
             ) : null}
+            {Array.from(previewErrors, (message) => (
+              <Notice key={message} type="critical" announce title={message} />
+            ))}
 
             {isRepayBlocked ? (
               <Notice
@@ -1259,13 +1373,17 @@ function RepayWithCollateralForm({
               />
             ) : null}
 
-            {transactionConfirmation?.remainingCollateral ? (
-              <>
-                <Divider />
-                <RemainingCollateralInfo
-                  data={transactionConfirmation.remainingCollateral}
-                />
-              </>
+            {transactionConfirmation?.healthFactor ||
+            transactionConfirmation?.myBorrow ? (
+              <Divider />
+            ) : null}
+
+            {hasRemainingCollateralContent(
+              transactionConfirmation?.remainingCollateral,
+            ) ? (
+              <RemainingCollateralInfo
+                data={transactionConfirmation.remainingCollateral}
+              />
             ) : null}
 
             <BorrowInfoItem
@@ -1334,17 +1452,11 @@ function RepayWithCollateralForm({
         confirmText={intl.formatMessage({ id: ETranslations.defi_repay })}
         confirmButtonProps={{
           onPress: handleSubmit,
-          loading: submitting || checkAmountLoading,
+          loading: submitting || checkAmountLoading || previewLoading,
           disabled: isButtonDisabled,
         }}
-        keyboardStage={
-          platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && !isDisabled}
-              onSelectPercentageStage={onSelectPercentageStage}
-            />
-          )
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </>
   );

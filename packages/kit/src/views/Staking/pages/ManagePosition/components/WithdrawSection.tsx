@@ -111,6 +111,12 @@ export type IWithdrawSuccessInfo = {
   receivedAmount?: string;
   // A loan's Repay or Withdraw collateral, for its done view
   borrowAction?: 'repay' | 'withdraw';
+  // Broadcast transaction context for the deposit result dialog
+  txid?: string;
+  accountId?: string;
+  expectedAccountAddress?: string;
+  skipDepositDoneDialog?: boolean;
+  serverOrderNavigatedToPortfolio?: boolean;
 };
 
 type IBorrowSelectedAssetState = {
@@ -590,9 +596,11 @@ export const WithdrawSection = ({
   const hasApprovalToken = Boolean(approvalToken);
   const approvalTokenAddress = approvalToken?.address;
   const approvalTokenIsNative = approvalToken?.isNative;
+  // Only the Borrow forms need a seed. EarnWithdrawForm tracks its own target.
   const { result: initialAllowanceResult } = usePromiseResult(
     async () => {
       if (
+        !useBorrowApi ||
         !effectiveApproveType ||
         !approveSpenderAddress ||
         !accountId ||
@@ -630,6 +638,7 @@ export const WithdrawSection = ({
       accountId,
       networkId,
       providerName,
+      useBorrowApi,
       hasApprovalToken,
       approvalTokenAddress,
       approvalTokenIsNative,
@@ -1786,7 +1795,6 @@ export const WithdrawSection = ({
           onQuoteRefreshingChange={onQuoteRefreshingChange}
           approveType={effectiveApproveType}
           approveTarget={approveTarget}
-          currentAllowance={initialAllowanceResult?.allowanceParsed}
           receiptTokenRate={
             protocolInfo?.withdrawApprove?.receiptTokenRate ??
             protocolInfo?.receiptTokenRate ??

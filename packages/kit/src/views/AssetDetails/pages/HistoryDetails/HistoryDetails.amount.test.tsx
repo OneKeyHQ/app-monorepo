@@ -14,6 +14,7 @@ import {
 } from '@onekeyhq/shared/src/utils/privacyChainHistoryAddressGate';
 import {
   EOnChainHistoryTransferType,
+  EOnChainHistoryTxStatus,
   EOnChainHistoryTxType,
   type IAccountHistoryTx,
   type IOnChainHistoryTx,
@@ -65,6 +66,7 @@ function mockGatedDetails() {
 let mockCurrency = 'usd';
 let mockDetailKey: string | undefined;
 let mockDeepLink = false;
+let mockNotificationAccountId: string | undefined;
 let mockRefreshedHistory: IAccountHistoryTx | undefined;
 let mockNativeSymbol: string | undefined;
 
@@ -73,6 +75,7 @@ beforeEach(() => {
   mockAccountAddresses = undefined;
   mockCurrency = 'usd';
   mockDeepLink = false;
+  mockNotificationAccountId = undefined;
   mockRefreshedHistory = undefined;
   mockNativeSymbol = 'XMR';
 });
@@ -104,6 +107,7 @@ jest.mock('@react-navigation/core', () => ({
       accountId: 'synthetic-account',
       networkId: mockHistory.decodedTx.networkId,
       historyTx: mockDeepLink ? undefined : mockGatedHistory(),
+      notificationAccountId: mockNotificationAccountId,
     },
   }),
 }));
@@ -423,6 +427,14 @@ it.each([
     expect(result.getByRole('heading').textContent).toBe(expected);
   },
 );
+
+// This page also stands in when a notification's transaction can't be loaded.
+it('names the account a notification is about as the account', () => {
+  mockHistory = history('evm--1', '1');
+  mockNotificationAccountId = 'synthetic-account';
+  const result = render(<HistoryDetails />);
+  expect(result.getByText(ETranslations.global_account)).toBeTruthy();
+});
 
 it('continues to show an exact known payment and its fiat value', () => {
   mockHistory = history('xmr--0', '1');
@@ -965,5 +977,39 @@ it.each([
     ).toBeNull();
     expect(result.queryByTestId('history-details-from-pool')).toBeNull();
     expect(result.getAllByText(external)).toHaveLength(1);
+  },
+);
+
+// History marks a pending tx dropped once its vault verified with the chain
+// that it can never land (isFinal), while the detail API keeps answering
+// Pending for a hash it does not know (OK-70011).
+it.each([
+  [
+    'Failed for a drop the vault verified',
+    EOnChainHistoryTxStatus.Pending,
+    true,
+    ETranslations.global_failed,
+  ],
+  [
+    'Confirming for a replaced tx nothing verified',
+    EOnChainHistoryTxStatus.Pending,
+    undefined,
+    ETranslations.global_confirming,
+  ],
+  [
+    'the final answer of the chain over a verified drop',
+    EOnChainHistoryTxStatus.Success,
+    true,
+    ETranslations.global_success,
+  ],
+])(
+  'shows %s on a chain without a local wallet',
+  (_, detailStatus, isFinal, expected) => {
+    mockHistory = history('evm--1', '1');
+    mockHistory.decodedTx.status = EDecodedTxStatus.Dropped;
+    mockHistory.decodedTx.isFinal = isFinal;
+    mockTxDetails = { status: detailStatus };
+    const result = render(<HistoryDetails />);
+    expect(result.getByText(expected)).toBeTruthy();
   },
 );

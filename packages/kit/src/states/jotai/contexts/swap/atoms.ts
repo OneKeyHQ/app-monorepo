@@ -4,7 +4,10 @@ import BigNumber from 'bignumber.js';
 
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
-import { buildSwapRecipientAddressSettingsUpdate } from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
+import {
+  buildSwapIncognitoSettingsUpdate,
+  buildSwapRecipientAddressSettingsUpdate,
+} from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
 import {
   type ISwapLimitPriceInput,
   type ISwapMaxAmountSnapshot,
@@ -255,6 +258,12 @@ export const {
 });
 
 // swap account
+const EMPTY_RECIPIENT_ADDRESS = {
+  networkId: undefined,
+  address: undefined,
+  accountInfo: undefined,
+};
+
 export const {
   atom: swapToAnotherAccountAddressAtom,
   use: useSwapToAnotherAccountAddressAtom,
@@ -268,7 +277,7 @@ export const {
   networkId: string | undefined;
   address: string | undefined;
   accountInfo: IAccountSelectorActiveAccountInfo | undefined;
-}>({ networkId: undefined, address: undefined, accountInfo: undefined });
+}>(EMPTY_RECIPIENT_ADDRESS);
 
 export function useSwapToAnotherAccountSwitch() {
   const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
@@ -311,9 +320,7 @@ export function useSwapToAnotherAccountSwitch() {
     setRecipient((prev) => ({
       ...prev,
       ...(platformEnv.isExtensionUi && !isScoped ? { selectionId: null } : {}),
-      address: undefined,
-      networkId: undefined,
-      accountInfo: undefined,
+      ...EMPTY_RECIPIENT_ADDRESS,
     }));
   }, [isScoped, setEnabled, setRecipient]);
   return [enabled, setEnabled, resetRecipient] as const;
@@ -343,6 +350,50 @@ export function useSwapRecipientAddressSetting() {
     [isScoped, setRecipient, setSettings, swapIncognitoMode],
   );
   return [visible, setVisible] as const;
+}
+
+export function useSwapIncognitoModeSetting() {
+  const [{ swapIncognitoMode }, setSettings] = useSettingsAtom();
+  const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
+  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+  const [swapToAnotherAccountSwitchOn, , resetRecipient] =
+    useSwapToAnotherAccountSwitch();
+  // Funding owns its switch locally and extension windows share a selection
+  // through the background service. Only ordinary swaps own both settings.
+  const usesGlobalRecipientSwitch =
+    recipient.enabled === undefined && !platformEnv.isExtensionUi;
+  const setSwapIncognitoMode = useCallback(
+    (value: boolean) => {
+      // Native reads the old settings until the background replies. A second
+      // settings write from resetRecipient would restore the old privacy flag.
+      setSettings((prev) => {
+        if (prev.swapIncognitoMode === value) return prev;
+        return usesGlobalRecipientSwitch
+          ? buildSwapIncognitoSettingsUpdate(prev, value)
+          : { ...prev, swapIncognitoMode: value };
+      });
+      if (value || swapEnableRecipientAddress) return;
+      if (usesGlobalRecipientSwitch) {
+        setRecipient((prev) => ({ ...prev, ...EMPTY_RECIPIENT_ADDRESS }));
+      } else {
+        resetRecipient();
+      }
+    },
+    [
+      resetRecipient,
+      setRecipient,
+      setSettings,
+      usesGlobalRecipientSwitch,
+      swapEnableRecipientAddress,
+    ],
+  );
+  return {
+    swapIncognitoMode,
+    setSwapIncognitoMode,
+    swapEnableRecipientAddress,
+    swapToAnotherAccountSwitchOn,
+    recipientAddress: recipient.address,
+  };
 }
 
 // swap select token
@@ -794,10 +845,10 @@ export const { atom: swapTokenMultiplierLookupFailureAtom } = contextAtom<
   Partial<Record<ESwapDirectionType, ISwapToken>>
 >({});
 
-export const {
-  atom: swapSelectedTokenMultiplierStatusAtom,
-  use: useSwapSelectedTokenMultiplierStatusAtom,
-} = contextAtomComputed<'ready' | 'checking' | 'failed'>((get) => {
+function getSwapDirectionMultiplierStatus(
+  get: <Value>(atom: import('jotai').Atom<Value>) => Value,
+  direction: 'from' | 'to',
+): 'ready' | 'checking' | 'failed' {
   const swapType = get(swapTypeSwitchAtom());
   if (
     swapType !== ESwapTabSwitchType.SWAP &&
@@ -805,31 +856,52 @@ export const {
   ) {
     return 'ready';
   }
+  const token =
+    direction === 'from'
+      ? get(swapSelectFromTokenAtom())
+      : get(swapSelectToTokenAtom());
+  if (
+    !token ||
+    token.isNative ||
+    !tokenRebaseUtils.supportsBalanceMultiplierLookup(token)
+  ) {
+    return 'ready';
+  }
   const requested = get(swapSelectedTokenBalanceRefreshRequestedAtom());
   const fetching = get(swapSelectTokenDetailFetchingAtom());
-  const failed = get(swapTokenMultiplierLookupFailureAtom());
-  const sides = [
-    ['from', get(swapSelectFromTokenAtom())],
-    ['to', get(swapSelectToTokenAtom())],
-  ] as const;
-  let hasFailure = false;
-  for (const [direction, token] of sides) {
-    if (
-      token &&
-      !token.isNative &&
-      tokenRebaseUtils.supportsBalanceMultiplierLookup(token)
-    ) {
-      if (requested[direction] || fetching[direction]) return 'checking';
-      if (
-        equalTokenNoCaseSensitive({ token1: token, token2: failed[direction] })
-      ) {
-        hasFailure = true;
-      } else if (tokenRebaseUtils.needsBalanceMultiplierLookup(token)) {
-        return 'checking';
-      }
-    }
+  if (requested[direction] || fetching[direction]) {
+    return 'checking';
   }
-  return hasFailure ? 'failed' : 'ready';
+  const failed = get(swapTokenMultiplierLookupFailureAtom());
+  if (equalTokenNoCaseSensitive({ token1: token, token2: failed[direction] })) {
+    return 'failed';
+  }
+  if (tokenRebaseUtils.needsBalanceMultiplierLookup(token)) {
+    return 'checking';
+  }
+  return 'ready';
+}
+
+export const {
+  atom: swapSelectedFromTokenMultiplierStatusAtom,
+  use: useSwapSelectedFromTokenMultiplierStatusAtom,
+} = contextAtomComputed<'ready' | 'checking' | 'failed'>((get) =>
+  getSwapDirectionMultiplierStatus(get, 'from'),
+);
+
+export const {
+  atom: swapSelectedTokenMultiplierStatusAtom,
+  use: useSwapSelectedTokenMultiplierStatusAtom,
+} = contextAtomComputed<'ready' | 'checking' | 'failed'>((get) => {
+  const fromStatus = getSwapDirectionMultiplierStatus(get, 'from');
+  const toStatus = getSwapDirectionMultiplierStatus(get, 'to');
+  if (fromStatus === 'checking' || toStatus === 'checking') {
+    return 'checking';
+  }
+  if (fromStatus === 'failed' || toStatus === 'failed') {
+    return 'failed';
+  }
+  return 'ready';
 });
 
 // Bookkeeping for the stored From/To balance: which token + account it was
@@ -1444,9 +1516,16 @@ export const {
 export const {
   atom: swapTwapPriceProtectionConfirmedAtom,
   use: useSwapTwapPriceProtectionConfirmedAtom,
-} = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
-  undefined,
-);
+} = contextAtom<
+  { orderKey: string; maxPercent: number; confirmedAtMs: number } | undefined
+>(undefined);
+
+// The detail loader is debounced, so "not fetching" also covers the time
+// before either token has had its first chance to supply a price.
+export const {
+  atom: swapTwapSettledTokenKeysAtom,
+  use: useSwapTwapSettledTokenKeysAtom,
+} = contextAtom<{ visit: number; from?: string; to?: string }>({ visit: 0 });
 
 export const {
   atom: swapTwapRateInvertedAtom,

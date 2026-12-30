@@ -1260,9 +1260,9 @@ describe('buildBasicOptions', () => {
       expect(onError).toHaveBeenCalledWith('Secret: **** **** ****', undefined);
     });
 
-    describe('request breadcrumb URLs keep only their origin and path', () => {
+    describe('request breadcrumb URLs keep only their host, and three path parts on the OneKey API', () => {
       const checkHostUrl = (pageUrl: string) =>
-        `https://wallet.onekey.so/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
+        `https://utility.onekeycn.com/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
       const sanitizeRequestUrls = (urls: string[]) => {
         const options = buildBasicOptions({ onError: jest.fn() });
         const result = callBeforeSend(options, {
@@ -1281,40 +1281,50 @@ describe('buildBasicOptions', () => {
       test.each([
         [
           'a search query',
-          `https://wallet.onekey.so/utility/v1/help-center/search?keyword=${encodeURIComponent(
+          `https://utility.onekeycn.com/utility/v1/help-center/search?keyword=${encodeURIComponent(
             TEST_MNEMONIC_12,
           )}&limit=5`,
-          'https://wallet.onekey.so/utility/v1/help-center/search',
+          'https://utility.onekeycn.com/utility/v1/help-center',
         ],
         [
           'wallet identifiers in the query',
-          'https://swap.onekey.so/swap/v1/tokens?networkId=btc--0&keywords=abc&accountAddress=bc1qexample&accountXpub=xpub6Example',
-          'https://swap.onekey.so/swap/v1/tokens',
+          'https://swap.onekeycn.com/swap/v1/tokens?networkId=btc--0&keywords=abc&accountAddress=bc1qexample&accountXpub=xpub6Example',
+          'https://swap.onekeycn.com/swap/v1/tokens',
+        ],
+        [
+          'the path after its first three parts',
+          'https://prime.onekeycn.com/prime/v1/user/device/device-1',
+          'https://prime.onekeycn.com/prime/v1/user',
+        ],
+        [
+          'the path of another host',
+          'https://rpc.example.com:8545/v2/key-1',
+          'https://rpc.example.com:8545',
         ],
         [
           'a fragment',
           'https://example.com/page#access_token=abc',
-          'https://example.com/page',
+          'https://example.com',
         ],
         [
           'a user name and password',
           'https://user:pass@example.com/v1?q=x',
-          'https://example.com/v1',
+          'https://example.com',
         ],
         [
           'a user name that holds an `@`',
           'https://alice@example.com:pass@example.com/v1?q=x',
-          'https://example.com/v1',
+          'https://example.com',
         ],
         [
           'a login written without `//`',
           'https:user:pass@example.com/v1?q=x',
-          'https://example.com/v1',
+          'https://example.com',
         ],
         [
-          'the query of a relative URL',
+          'a relative URL',
           '/utility/v2/market/search?Query=abandon%20ability#top',
-          '/utility/v2/market/search',
+          '<redacted-url>',
         ],
         [
           // The Perps guide search opens this page in the browser, whose risk
@@ -1325,7 +1335,7 @@ describe('buildBasicOptions', () => {
               `https://help.onekey.so?q=${encodeURIComponent(TEST_MNEMONIC_12)}`,
             ).replace(/%3A/g, ':'),
           ),
-          'https://wallet.onekey.so/utility/v1/discover/check-host',
+          'https://utility.onekeycn.com/utility/v1/discover',
         ],
       ])('drops %s', (_name, url, recorded) => {
         expect(sanitizeRequestUrls([url])).toEqual([recorded]);
@@ -1344,21 +1354,25 @@ describe('buildBasicOptions', () => {
         ).toEqual(
           Array.from(
             { length: 4 },
-            () => 'https://wallet.onekey.so/utility/v1/discover/check-host',
+            () => 'https://utility.onekeycn.com/utility/v1/discover',
           ),
         );
       });
 
-      test('keeps an encoded `?` or `#` in the path', () => {
-        const urls = [
-          'https://example.com/files/report%3Ffinal',
-          'https://example.com/files/a%23b',
-        ];
-        expect(sanitizeRequestUrls(urls)).toEqual(urls);
+      test('reads an encoded `?` or `#` as a part of the path', () => {
+        expect(
+          sanitizeRequestUrls([
+            'https://utility.onekeycn.com/utility/v1/a%3Fb/c',
+            'https://utility.onekeycn.com/utility/v1/a%23b/c',
+          ]),
+        ).toEqual([
+          'https://utility.onekeycn.com/utility/v1/a%3Fb',
+          'https://utility.onekeycn.com/utility/v1/a%23b',
+        ]);
       });
 
       test.each(['xhr', 'fetch', 'electron.net'])(
-        'drops the query of %s breadcrumbs recorded without a type',
+        'cuts the URL of %s breadcrumbs recorded without a type',
         (category) => {
           const options = buildBasicOptions({ onError: jest.fn() });
           const breadcrumb = (url: string) => ({
@@ -1369,13 +1383,13 @@ describe('buildBasicOptions', () => {
           const result = callBeforeSend(options, {
             breadcrumbs: [
               breadcrumb(
-                '/utility/v2/market/search?Query=abandon%20ability#top',
+                'https://utility.onekeycn.com/utility/v2/market/search?Query=abandon%20ability#top',
               ),
             ],
           });
 
           expect(result.breadcrumbs).toEqual([
-            breadcrumb('/utility/v2/market/search'),
+            breadcrumb('https://utility.onekeycn.com/utility/v2/market'),
           ]);
         },
       );
@@ -1392,7 +1406,7 @@ describe('buildBasicOptions', () => {
               type: 'http',
               category: 'http',
               data: {
-                url: 'https://example.com/v1/search',
+                url: 'https://utility.onekeycn.com/utility/v1/search',
                 'http.method': 'GET',
                 'http.query': query,
                 'http.fragment': '#access_token=abc',
@@ -1411,7 +1425,7 @@ describe('buildBasicOptions', () => {
             type: 'http',
             category: 'http',
             data: {
-              url: 'https://example.com/v1/search',
+              url: 'https://utility.onekeycn.com/utility/v1/search',
               'http.method': 'GET',
               status_code: 200,
             },
@@ -1421,7 +1435,7 @@ describe('buildBasicOptions', () => {
       });
     });
 
-    describe('web page URLs in other breadcrumbs keep only their origin and path', () => {
+    describe('web page URLs in other breadcrumbs keep only their host', () => {
       // A placeholder transaction ID: the public secp256k1 test key 1.
       const TEST_TXID = `${'0'.repeat(63)}1`;
       // On desktop, Discovery pages are <webview> guests, and the Electron
@@ -1437,12 +1451,17 @@ describe('buildBasicOptions', () => {
         [
           'a transaction ID',
           `https://www.f2pool.com/user/tx-acc?query=${TEST_TXID}`,
-          'https://www.f2pool.com/user/tx-acc',
+          'https://www.f2pool.com',
+        ],
+        [
+          'a transaction ID in the path',
+          `https://tx.onekey.so/evm--1/transaction/${TEST_TXID}`,
+          'https://tx.onekey.so',
         ],
         [
           'the text typed into the help center search',
           `https://help.onekey.so/?q=${encodeURIComponent(TEST_MNEMONIC_12)}`,
-          'https://help.onekey.so/',
+          'https://help.onekey.so',
         ],
         [
           'the address of a blob page',
@@ -1462,14 +1481,14 @@ describe('buildBasicOptions', () => {
 
       // A scheme added to the ones Discovery opens is covered too.
       test.each(PROTOCOLS_SUPPORTED_TO_OPEN)(
-        'drops the query and fragment of a page address with %s',
+        'drops the path, query and fragment of a page address with %s',
         (protocol) => {
           const options = buildBasicOptions({ onError: jest.fn() });
 
           const result = callBeforeSend(options, {
             breadcrumbs: [
               discoveryPageBreadcrumb(
-                `${protocol}//example.com/page?q=${TEST_TXID}#${TEST_TXID}`,
+                `${protocol}//example.com/${TEST_TXID}?q=${TEST_TXID}#${TEST_TXID}`,
               ),
             ],
           });
@@ -1478,7 +1497,7 @@ describe('buildBasicOptions', () => {
         },
       );
 
-      test('drops the query of web pages in from and to', () => {
+      test('keeps the host of web pages in from and to', () => {
         const options = buildBasicOptions({ onError: jest.fn() });
 
         const result = callBeforeSend(options, {
@@ -1499,8 +1518,8 @@ describe('buildBasicOptions', () => {
           {
             category: 'navigation',
             data: {
-              from: 'https://app.onekey.so/swap',
-              to: 'https://www.google.com/search',
+              from: 'https://app.onekey.so',
+              to: 'https://www.google.com',
             },
           },
         ]);
@@ -1582,7 +1601,7 @@ describe('buildBasicOptions', () => {
         {
           category: 'fetch',
           level: 'info',
-          data: { url: 'https://api.example/v1/market/prices' },
+          data: { url: 'https://api.example' },
         },
       ]);
     });

@@ -1,58 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
-
-interface IUseSyncedMarketTabOptions {
-  onBeforeJumpToTab?: (targetTabName: string) => void;
-  shouldDeferPageSync?: (params: {
-    targetTabName: string;
-    currentTabName: string;
-  }) => boolean;
-}
 
 export function useSyncedMarketTab(
   targetTabName: string,
   tabsRef?: RefObject<IAppPagerRef | null>,
   shouldResync = false,
-  options?: IUseSyncedMarketTabOptions,
 ) {
-  const { onBeforeJumpToTab, shouldDeferPageSync } = options ?? {};
   const internalTabsRef = useRef<IAppPagerRef | null>(null);
   const resolvedTabsRef = tabsRef ?? internalTabsRef;
   const [activeTabName, setActiveTabName] = useState(targetTabName);
   const pendingPageSyncRef = useRef(false);
   const wasResyncEnabledRef = useRef(shouldResync);
-  const targetTabNameRef = useRef(targetTabName);
-  targetTabNameRef.current = targetTabName;
-  const cancelledTargetTabNameRef = useRef<string | undefined>(undefined);
-  const [syncRequestVersion, setSyncRequestVersion] = useState(0);
-
-  const requestPageSync = useCallback(() => {
-    const wasPending = pendingPageSyncRef.current;
-    cancelledTargetTabNameRef.current = undefined;
-    pendingPageSyncRef.current = true;
-    if (!wasPending) {
-      setSyncRequestVersion((version) => version + 1);
-    }
-  }, []);
-
-  const cancelPageSync = useCallback(() => {
-    cancelledTargetTabNameRef.current = targetTabNameRef.current;
-    pendingPageSyncRef.current = false;
-    setSyncRequestVersion((version) => version + 1);
-  }, []);
 
   useEffect(() => {
     if (shouldResync && !wasResyncEnabledRef.current) {
-      cancelledTargetTabNameRef.current = undefined;
       pendingPageSyncRef.current = true;
     }
     if (!shouldResync) {
-      cancelledTargetTabNameRef.current = undefined;
       pendingPageSyncRef.current = false;
     }
-  }, [shouldResync, targetTabName]);
+  }, [shouldResync]);
 
   useEffect(() => {
     const currentTabsRef = resolvedTabsRef.current;
@@ -63,26 +32,13 @@ export function useSyncedMarketTab(
     }
     if (currentTabName !== targetTabName) {
       if (shouldResync) {
-        if (cancelledTargetTabNameRef.current === targetTabName) {
-          return;
-        }
         pendingPageSyncRef.current = true;
         return;
       }
-      onBeforeJumpToTab?.(targetTabName);
       currentTabsRef?.jumpToTab(targetTabName);
-      setActiveTabName(targetTabName);
-      return;
     }
-    cancelledTargetTabNameRef.current = undefined;
     setActiveTabName(targetTabName);
-  }, [
-    onBeforeJumpToTab,
-    resolvedTabsRef,
-    shouldResync,
-    syncRequestVersion,
-    targetTabName,
-  ]);
+  }, [resolvedTabsRef, shouldResync, targetTabName]);
 
   useEffect(() => {
     if (!shouldResync || !pendingPageSyncRef.current) {
@@ -113,16 +69,6 @@ export function useSyncedMarketTab(
       const currentTabName = currentTabsRef.getFocusedTab();
       pendingPageSyncRef.current = true;
 
-      if (
-        shouldDeferPageSync?.({
-          targetTabName,
-          currentTabName,
-        })
-      ) {
-        scheduleNextSync(runPageSync);
-        return;
-      }
-
       if (currentTabName === targetTabName) {
         currentTabsRef.syncCurrentPage();
         pendingPageSyncRef.current = false;
@@ -130,7 +76,6 @@ export function useSyncedMarketTab(
         return;
       }
 
-      onBeforeJumpToTab?.(targetTabName);
       currentTabsRef.jumpToTab(targetTabName);
 
       retryCount += 1;
@@ -155,14 +100,7 @@ export function useSyncedMarketTab(
         cancelAnimationFrame(rafId);
       }
     };
-  }, [
-    onBeforeJumpToTab,
-    resolvedTabsRef,
-    shouldDeferPageSync,
-    shouldResync,
-    syncRequestVersion,
-    targetTabName,
-  ]);
+  }, [resolvedTabsRef, shouldResync, targetTabName]);
 
   useEffect(() => {
     wasResyncEnabledRef.current = shouldResync;
@@ -170,8 +108,6 @@ export function useSyncedMarketTab(
 
   return {
     activeTabName,
-    cancelPageSync,
-    requestPageSync,
     setActiveTabName,
     tabsRef: resolvedTabsRef,
   };

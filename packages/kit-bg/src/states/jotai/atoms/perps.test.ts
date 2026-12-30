@@ -1,7 +1,10 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { EAtomNames, atomsConfig } from '../atomNames';
+import { initializePreferences } from '../initializePreferences';
+import { buildJotaiStorageKey } from '../jotaiStorage';
 import { jotaiDefaultStore } from '../utils/jotaiDefaultStore';
 
 import { hyperLiquidAgentPasswordStatusAtom } from './passwordLock';
@@ -21,10 +24,12 @@ import {
   perpsActiveAccountStatusAtom,
   perpsActiveAccountStatusInfoAtom,
   perpsActiveAccountSummaryAtom,
+  perpsActiveAssetAtom,
   perpsActiveAssetAvailableToTradeAtom,
   perpsActiveAssetDataAtom,
   perpsComputedAccountValueAtom,
   perpsCustomSettingsAtom,
+  perpsScopedActiveAssetDataAtom,
   perpsShouldShowEnableTradingButtonAtom,
   perpsSpotBalancesAtom,
   perpsTradingViewIndicatorSettingsPersistAtom,
@@ -110,6 +115,46 @@ describe('tradingModeAtom', () => {
 });
 
 describe('perpsCustomSettingsAtom', () => {
+  it('tags fresh and upgraded defaults without rewriting existing choices', () => {
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      const key = buildJotaiStorageKey(EAtomNames.perpsCustomSettingsAtom);
+      const storage = new Map<string, unknown>();
+      initializePreferences(storage);
+      expect(storage.get(key)).toEqual({
+        mobileTradingMode: 'simple',
+        mobileTradingModeOrigin: 'freshDefault',
+      });
+      storage.set(key, { skipOrderConfirm: true });
+      initializePreferences(storage);
+      expect(storage.get(key)).toEqual({
+        skipOrderConfirm: true,
+        mobileTradingModeOrigin: 'upgradeDefault',
+      });
+      const saved = { mobileTradingMode: 'pro' };
+      storage.set(key, saved);
+      initializePreferences(storage);
+      expect(storage.get(key)).toBe(saved);
+      storage.clear();
+      storage.set(buildJotaiStorageKey(EAtomNames.settingsPersistAtom), {});
+      initializePreferences(storage);
+      expect(storage.get(key)).toEqual({
+        mobileTradingModeOrigin: 'upgradeDefault',
+      });
+      storage.clear();
+      initializePreferences(storage, true);
+      expect(storage.get(key)).toEqual({
+        mobileTradingModeOrigin: 'upgradeDefault',
+      });
+      storage.clear();
+      native.replaceValue(false);
+      initializePreferences(storage);
+      expect(storage.has(key)).toBe(false);
+    } finally {
+      native.restore();
+    }
+  });
+
   it('persists Arbitrum as the initial USDC withdrawal destination', () => {
     const atom = perpsCustomSettingsAtom.atom() as unknown as IJotaiAtomPro<{
       lastUsdcWithdrawDestinationId: string;
@@ -276,6 +321,26 @@ describe('getPerpsAccountDisplaySnapshotEntry', () => {
         deriveType: 'default',
       }),
     ).toBe(entry);
+  });
+
+  it('requires an address match before reusing a connected wallet snapshot', () => {
+    const accountId = 'external--60--injected--wallet';
+    const entry = buildEntry({
+      accountAddress: '0xabc',
+      accountId,
+      indexedAccountId: null,
+    });
+    const snapshot = { entries: { '0xabc': entry } };
+    const lookup = (accountAddress?: string) =>
+      getPerpsAccountDisplaySnapshotEntry({
+        snapshot,
+        accountId,
+        accountAddress,
+      });
+
+    expect(lookup('0xABC')).toBe(entry);
+    expect(lookup('0xdef')).toBeUndefined();
+    expect(lookup()).toBeUndefined();
   });
 
   it('falls back to the newest matching account entry', () => {
@@ -1164,17 +1229,64 @@ describe('perpsAccountDisplayReadyAtom', () => {
 });
 
 describe('perpsActiveAssetAvailableToTradeAtom', () => {
+  const account = perpsActiveAccountAtom.atom();
+  const asset = perpsActiveAssetAtom.atom();
+  const raw = perpsActiveAssetDataAtom.atom();
+  const initialAccount = jotaiDefaultStore.get(account);
+  const initialAsset = jotaiDefaultStore.get(asset);
+  const initialData = jotaiDefaultStore.get(raw);
+  const data = {
+    accountAddress: '0xabc',
+    coin: 'BTC',
+    assetId: 0,
+    leverage: { type: 'cross', value: 10 },
+    maxTradeSzs: ['1', '1'],
+    availableToTrade: ['15', '15'],
+    markPx: '100',
+  } as NonNullable<Awaited<ReturnType<typeof perpsActiveAssetDataAtom.get>>>;
+
+  beforeEach(() => {
+    jotaiDefaultStore.set(account, {
+      ...initialAccount,
+      accountAddress: '0xABC',
+    });
+    jotaiDefaultStore.set(asset, { ...initialAsset, coin: 'BTC' });
+    jotaiDefaultStore.set(raw, data);
+  });
+
+  afterEach(() => {
+    jotaiDefaultStore.set(raw, initialData);
+    jotaiDefaultStore.set(asset, initialAsset);
+    jotaiDefaultStore.set(account, initialAccount);
+  });
+
+  it('stops exposing the previous capacity when the address or coin changes', () => {
+    const available = perpsActiveAssetAvailableToTradeAtom.atom();
+    const scoped = perpsScopedActiveAssetDataAtom.atom();
+    expect(jotaiDefaultStore.get(scoped)).toBe(data);
+    expect(jotaiDefaultStore.get(available)).toEqual(['15', '15']);
+    jotaiDefaultStore.set(account, {
+      ...initialAccount,
+      accountAddress: '0xdef',
+    });
+    expect(jotaiDefaultStore.get(scoped)).toBeUndefined();
+    expect(jotaiDefaultStore.get(available)).toBeUndefined();
+    jotaiDefaultStore.set(raw, { ...data, accountAddress: '0xdef' });
+    expect(jotaiDefaultStore.get(available)).toEqual(['15', '15']);
+    jotaiDefaultStore.set(asset, { ...initialAsset, coin: 'xyz:BTC' });
+    expect(jotaiDefaultStore.get(scoped)).toBeUndefined();
+    expect(jotaiDefaultStore.get(available)).toBeUndefined();
+    jotaiDefaultStore.set(raw, {
+      ...data,
+      accountAddress: '0xdef',
+      coin: 'xyz:BTC',
+    });
+    expect(jotaiDefaultStore.get(available)).toEqual(['15', '15']);
+    jotaiDefaultStore.set(account, { ...initialAccount, accountAddress: null });
+    expect(jotaiDefaultStore.get(available)).toBeUndefined();
+  });
+
   it('keeps the same tuple while a push only moves the mark price', () => {
-    const data = {
-      accountAddress: '0xabc',
-      coin: 'BTC',
-      assetId: 0,
-      leverage: { type: 'cross', value: 10 },
-      maxTradeSzs: ['1', '1'],
-      availableToTrade: ['15', '15'],
-      markPx: '100',
-    } as NonNullable<Awaited<ReturnType<typeof perpsActiveAssetDataAtom.get>>>;
-    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), data);
     const first = jotaiDefaultStore.get(
       perpsActiveAssetAvailableToTradeAtom.atom(),
     );

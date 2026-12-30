@@ -29,12 +29,12 @@ const EMPTY_DATA: IMarketStockPublicItem[] = [];
 
 type IMobileMarketStockFlatListProps = {
   selectedCategoryId: string;
-  shouldSuppressItemPress?: () => boolean;
+  isTabActive?: boolean;
 };
 
 function MobileMarketStockFlatListImpl({
   selectedCategoryId,
-  shouldSuppressItemPress,
+  isTabActive,
 }: IMobileMarketStockFlatListProps) {
   const intl = useIntl();
   const toMarketStockDetailPage = useToMarketStockDetailPage({
@@ -55,15 +55,14 @@ function MobileMarketStockFlatListImpl({
     refresh,
   } = useMarketStockList({
     category: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
+    isTabActive,
   });
 
   const handleItemPress = useCallback(
     (item: IMarketStockPublicItem) => {
-      if (!shouldSuppressItemPress?.()) {
-        void toMarketStockDetailPage(item);
-      }
+      void toMarketStockDetailPage(item);
     },
-    [shouldSuppressItemPress, toMarketStockDetailPage],
+    [toMarketStockDetailPage],
   );
 
   const handleEndReached = useCallback(() => {

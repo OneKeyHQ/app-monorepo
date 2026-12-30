@@ -52,6 +52,10 @@ jest.mock('../../states/jotai/atoms/devSettings', () => ({
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   default: {
+    getItem: async (key: string) => syncStorageBackingMap.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      syncStorageBackingMap.set(key, value);
+    },
     syncStorage: {
       getObject: jest.fn((key: string) => {
         if (syncStorageBackingMap.has(key)) {
@@ -109,8 +113,8 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
     switchBundle: jest.fn(async () => undefined),
     isBundleExists: jest.fn(async () => false),
     listLocalBundles: jest.fn(async () => []),
-    getNativeAppVersion: jest.fn(async () => ''),
-    getNativeBuildNumber: jest.fn(async () => ''),
+    getNativeAppVersion: jest.fn(async () => '1.0.0'),
+    getNativeBuildNumber: jest.fn(async () => '1'),
     getBuiltinBundleVersion: jest.fn(async () => ''),
     getJsBundlePath: jest.fn(async () => ''),
     verifyExtractedBundle: jest.fn(async () => undefined),
@@ -450,6 +454,7 @@ describe('ServiceAppUpdate OTA telemetry fixes', () => {
       Object.assign(platformEnv, { isDesktop: true });
       resetAtom({
         status: EAppUpdateStatus.ready,
+        readyAt: Date.now() - 1000,
         latestVersion: '2.0.0',
         downloadUrl: 'https://cdn.onekey.so/app.dmg',
         downloadedEvent: {

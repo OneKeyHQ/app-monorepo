@@ -100,10 +100,18 @@ index f459ad3..e83cf41 100644
  
  - (BOOL)hook_application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
 diff --git a/TikTokBusinessSDK/Core/TikTokBusiness.m b/TikTokBusinessSDK/Core/TikTokBusiness.m
-index 0b8b994..a830193 100644
+index 0b8b994..0e238e2 100644
 --- a/TikTokBusinessSDK/Core/TikTokBusiness.m
 +++ b/TikTokBusinessSDK/Core/TikTokBusiness.m
-@@ -88,10 +88,7 @@ @implementation TikTokBusiness: NSObject
+@@ -52,6 +52,7 @@ @interface TikTokBusiness()
+ 
+ @property (nonatomic, strong) TikTokLogger *logger;
+ @property (nonatomic) BOOL initialized;
++@property (nonatomic) BOOL pendingInstallFlush;
+ @property (nonatomic) BOOL enabled;
+ @property (nonatomic) BOOL trackingEnabled;
+ @property (nonatomic) BOOL automaticTrackingEnabled;
+@@ -88,10 +89,7 @@ @implementation TikTokBusiness: NSObject
  static dispatch_once_t onceToken = 0;
  
  + (void)load {
@@ -115,7 +123,44 @@ index 0b8b994..a830193 100644
  }
  
  + (instancetype)getInstance
-@@ -358,20 +355,6 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+@@ -282,29 +280,13 @@ + (BOOL)isInitialized {
+ 
+ + (void)requestTrackingAuthorizationWithCompletionHandler:(void (^_Nullable)(NSUInteger status))completion
+ {
+-    TTSDKRunOnMainThread(^{
+-        if (@available(iOS 14, *)) {
+-            NSString *trackingDesc = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSUserTrackingUsageDescription"];
+-            if (![trackingDesc isKindOfClass:NSString.class] || trackingDesc.length == 0) {
+-                [[TikTokFactory getLogger] warn:@"Please set NSUserTrackingUsageDescription in Property List before calling App Tracking Dialog"];
+-                if (completion) {
+-                    completion(ATTrackingManager.trackingAuthorizationStatus);
+-                }
+-                return;
+-            }
+-            [ATTrackingManager requestTrackingAuthorizationWithCompletionHandler:^(ATTrackingManagerAuthorizationStatus status) {
+-                if (completion) {
+-                    completion(status);
+-                }
+-            }];
+-            return;
+-        }
+-
+-        // ATT does not apply before iOS 14; tracking is treated as authorized.
+-        if (completion) {
+-            completion(3);
+-        }
+-    });
++    // OneKey: even an explicit bridge call must never prompt for ATT.
++    if (!completion) return;
++    if (@available(iOS 14, *)) {
++        completion(ATTrackingManager.trackingAuthorizationStatus);
++    } else {
++        completion(3);
++    }
+ }
+ 
+ + (TikTokEventLogger *)getEventLogger
+@@ -358,20 +340,6 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
      }
      NSNumber *initStartTimestamp = [TikTokAppEventUtility getCurrentTimestampAsNumber];
      if (!TTCheckValidString(tiktokConfig.appId) || !TTCheckValidString(tiktokConfig.tiktokAppId)) {
@@ -136,7 +181,7 @@ index 0b8b994..a830193 100644
          if (completionHandler) {
              NSError *error = [NSError errorWithDomain:@"com.TikTokBusinessSDK.error"
                                                   code:-2
-@@ -385,15 +368,15 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+@@ -385,15 +353,15 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
      
      self.config = tiktokConfig;
      self.trackingEnabled = tiktokConfig.trackingEnabled;
@@ -160,16 +205,28 @@ index 0b8b994..a830193 100644
      self.isDebugMode = tiktokConfig.debugModeEnabled;
      self.testEventCode = self.isDebugMode ? [self generateTestEventCodeWithConfig:tiktokConfig] : nil;
      self.isLDUMode = tiktokConfig.LDUModeEnabled;
-@@ -401,7 +384,7 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+@@ -401,7 +369,7 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
      self.requestHandler = [TikTokFactory getRequestHandler];
      self.eventLogger = [[TikTokEventLogger alloc] initWithConfig:tiktokConfig];
      self.initialized = NO;
 -    [self startTimer];
-+    // OneKey: the event logger owns the install event flush timer.
++    // OneKey: only the host may request a flush.
      
      NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
      [defaults setObject:@"true" forKey:@"AreTimersOn"];
-@@ -430,26 +413,6 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+@@ -410,10 +378,7 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+     
+     [self getGlobalConfig:tiktokConfig isFirstInitialization:YES];
+     
+-    NSNotificationCenter *defaultCenter = [NSNotificationCenter defaultCenter];
+-    [defaultCenter addObserver:self selector:@selector(applicationDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+-    [defaultCenter addObserver:self selector:@selector(applicationDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+-    
++    // OneKey: do not refresh configuration or retry on foreground transitions.
+     NSError *error = nil;
+     if (!tiktokConfig.trackingEnabled) {
+         error = [NSError errorWithDomain:@"com.TikTokBusinessSDK.error"
+@@ -430,26 +395,6 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
              completionHandler(YES, nil);
          }
      }
@@ -196,7 +253,7 @@ index 0b8b994..a830193 100644
  }
  
  - (void)setUpCrashMonitor {
-@@ -614,16 +577,11 @@ - (void)trackEvent:(NSString *)eventName
+@@ -614,16 +559,11 @@ - (void)trackEvent:(NSString *)eventName
          [[TikTokSKAdNetworkSupport sharedInstance] matchEventToSKANConfig:eventName withValue:valueString currency:TTSafeString(currency)];
      }
      
@@ -217,7 +274,42 @@ index 0b8b994..a830193 100644
  }
  
  - (void)addEvent:(TikTokAppEvent *)appEvent {
-@@ -904,7 +862,6 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+@@ -870,6 +810,13 @@ - (void)logout
+ 
+ - (void)explicitlyFlush
+ {
++    // The bridge can request a flush before the asynchronous SDK config arrives.
++    @synchronized (self) {
++        if (!self.isGlobalConfigFetched) {
++            self.pendingInstallFlush = YES;
++            return;
++        }
++    }
+     [self.eventLogger flush:TikTokAppEventsFlushReasonExplicitlyFlush];
+ }
+ 
+@@ -893,8 +840,18 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+     [self.requestHandler getRemoteSwitch:tiktokConfig
+                                  isRetry:NO
+                    withCompletionHandler:^(BOOL isRemoteSwitchOn, NSDictionary *globalConfig) {
+-        self.isRemoteSwitchOn = isRemoteSwitchOn;
+-        self.isGlobalConfigFetched = TTCheckValidDictionary(globalConfig);
++        BOOL flushInstall = NO;
++        @synchronized (self) {
++            self.isRemoteSwitchOn = isRemoteSwitchOn;
++            self.isGlobalConfigFetched = TTCheckValidDictionary(globalConfig);
++            if (self.isGlobalConfigFetched && self.pendingInstallFlush) {
++                self.pendingInstallFlush = NO;
++                flushInstall = isRemoteSwitchOn;
++            }
++        }
++        if (flushInstall) {
++            [self.eventLogger flush:TikTokAppEventsFlushReasonExplicitlyFlush];
++        }
+         
+         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+ 
+@@ -904,7 +861,6 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
              [defaults synchronize];
              return;
          }
@@ -225,7 +317,7 @@ index 0b8b994..a830193 100644
          [self.logger info:@"Remote switch is on"];
          
          // restart timers if they are off
-@@ -938,39 +895,13 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+@@ -938,39 +894,13 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
                  
              }
              
@@ -268,7 +360,7 @@ index 0b8b994..a830193 100644
              
              [self.logger info:@"TikTok SDK Initialized Successfully!"];
              [defaults setObject:@"true" forKey:@"HasBeenInitialized"];
-@@ -986,8 +917,8 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+@@ -986,8 +916,8 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
              
              BOOL globalConfigRetentionTrackingEnabled = [globalConfig objectForKey:@"auto_track_Retention_enable"]!=nil ? [[globalConfig objectForKey:@"auto_track_Retention_enable"] boolValue] : YES;
              self.retentionTrackingEnabled = self.retentionTrackingEnabled && globalConfigRetentionTrackingEnabled;
@@ -279,7 +371,7 @@ index 0b8b994..a830193 100644
              NSNumber *isStoreKit2ObserveEnabled = [globalConfig objectForKey:@"enable_ios_sk2_observe"];
              if (isStoreKit2ObserveEnabled && [isStoreKit2ObserveEnabled isKindOfClass:NSNumber.class]) {
                  self.isStoreKit2ObserveEnabled = [isStoreKit2ObserveEnabled boolValue];
-@@ -1027,17 +958,7 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+@@ -1027,17 +957,7 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
                  [self trackEvent:@"LaunchAPP" withProperties:@{@"type":@"auto"} withId:@""];
              }
              
@@ -298,7 +390,7 @@ index 0b8b994..a830193 100644
  
              // Enabled: Auto Tracking, 2DRetention Tracking
              // Install Date: Available
-@@ -1052,9 +973,6 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+@@ -1052,9 +972,6 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
                  [self stopStoreKitObserve];
              }
              
@@ -308,7 +400,7 @@ index 0b8b994..a830193 100644
          }
          if (self.isGlobalConfigFetched && self.automaticTrackingEnabled && self.installTrackingEnabled) {
              BOOL matchedInstall = [defaults boolForKey:@"tiktokMatchedInstall"];
-@@ -1066,12 +984,7 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+@@ -1066,12 +983,7 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
          }
      }];
      
@@ -409,10 +501,27 @@ index 628e3f4..d428e80 100644
  static NSString * DarwinVersion(void) {
      struct utsname u;
 diff --git a/TikTokBusinessSDK/Core/TikTokEventLogger.m b/TikTokBusinessSDK/Core/TikTokEventLogger.m
-index 6632218..3d24b53 100644
+index 6632218..2dd9663 100644
 --- a/TikTokBusinessSDK/Core/TikTokEventLogger.m
 +++ b/TikTokBusinessSDK/Core/TikTokEventLogger.m
-@@ -109,6 +109,9 @@ - (void)initializeFlushTimer
+@@ -53,15 +53,7 @@ - (id)initWithConfig:(TikTokConfig *)config
+         return nil;
+     }
+             
+-    NSUserDefaults *preferences = [NSUserDefaults standardUserDefaults];
+-    
+-    // flush timer logic
+-    if(config.initialFlushDelay && ![[preferences objectForKey:@"HasFirstFlushOccurred"]  isEqual: @"true"]) {
+-        [self initializeFlushTimerWithSeconds:config.initialFlushDelay];
+-    } else {
+-        [self initializeFlushTimer];
+-    }
+-    
++    // OneKey: no recurring timer outside the host's installation retry window.
+     self.config = config;
+     
+     self.logger = [TikTokFactory getLogger];
+@@ -109,6 +101,9 @@ - (void)initializeFlushTimer
  
  - (void)addEvent:(TikTokAppEvent *)event
  {
@@ -422,7 +531,7 @@ index 6632218..3d24b53 100644
      if([[TikTokBusiness getInstance] isRemoteSwitchOn] == NO) {
          [self.logger verbose:@"[TikTokAppEventQueue] Remote switch is off, no event added"];
          return;
-@@ -214,6 +217,9 @@ - (void)realFlushEvents:(NSMutableArray *)eventsToBeFlushed
+@@ -214,6 +209,9 @@ - (void)realFlushEvents:(NSMutableArray *)eventsToBeFlushed
                forReason:(TikTokAppEventsFlushReason)flushReason
                isMonitor:(BOOL)isMonitor
  {
@@ -433,10 +542,25 @@ index 6632218..3d24b53 100644
          [self.logger info:@"[TikTokAppEventQueue] Total number events to be flushed: %lu", eventsToBeFlushed.count];
          if(eventsToBeFlushed.count > 0) {
 diff --git a/TikTokBusinessSDK/Core/TikTokRequestHandler.m b/TikTokBusinessSDK/Core/TikTokRequestHandler.m
-index 08e5ea8..9534787 100644
+index 08e5ea8..ca16400 100644
 --- a/TikTokBusinessSDK/Core/TikTokRequestHandler.m
 +++ b/TikTokBusinessSDK/Core/TikTokRequestHandler.m
-@@ -82,10 +82,8 @@ - (void)getRemoteSwitch:(TikTokConfig *)config
+@@ -45,7 +45,13 @@ - (id)init
+         _apiDomain = @"analytics.us.tiktok.com";
+         _configTimeoutInterval = 2;
+         _eventTimeoutInterval = 10;
+-        _session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration]];
++        // OneKey: never share app cookies, credentials or disk cache.
++        NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration ephemeralSessionConfiguration];
++        sessionConfig.HTTPShouldSetCookies = NO;
++        sessionConfig.HTTPCookieStorage = nil;
++        sessionConfig.URLCredentialStorage = nil;
++        sessionConfig.URLCache = nil;
++        _session = [NSURLSession sessionWithConfiguration:sessionConfig];
+     }
+     
+     return self;
+@@ -82,10 +88,8 @@ - (void)getRemoteSwitch:(TikTokConfig *)config
          @"tiktok_app_id": TTSafeString(config.tiktokAppId),
          @"sdk_version": SDK_VERSION,
          @"platform": @"ios",
@@ -447,7 +571,7 @@ index 08e5ea8..9534787 100644
          @"namespace": TTSafeString(deviceInfo.appNamespace)
      }];
      
-@@ -360,41 +358,24 @@ - (void)sendBatchRequest:(NSArray *)eventsToBeFlushed
+@@ -360,41 +364,24 @@ - (void)sendBatchRequest:(NSArray *)eventsToBeFlushed
      // format events into object[]
      NSMutableArray *batch = [[NSMutableArray alloc] init];
      for (TikTokAppEvent* event in eventsToBeFlushed) {
@@ -497,7 +621,7 @@ index 08e5ea8..9534787 100644
              [batch addObject:eventDict];
          }
      }
-@@ -848,19 +829,13 @@ - (NSDictionary *)paramDictForConfig:(TikTokConfig *)config {
+@@ -848,19 +835,13 @@ - (NSDictionary *)paramDictForConfig:(TikTokConfig *)config {
      NSDictionary *device = [self getDeviceInfo:deviceInfo withConfig:config isMonitor:YES];
      // Library Info
      NSDictionary *library = [self getLibraryWithConfig:config];
@@ -520,7 +644,7 @@ index 08e5ea8..9534787 100644
      };
      
      return parametersDict;
-@@ -874,9 +849,6 @@ - (NSDictionary *)getAPPWithDeviceInfo:(TikTokDeviceInfo *)deviceInfo
+@@ -874,9 +855,6 @@ - (NSDictionary *)getAPPWithDeviceInfo:(TikTokDeviceInfo *)deviceInfo
          @"namespace": TTSafeString(deviceInfo.appNamespace),
          @"version": TTSafeString(deviceInfo.appVersion),
          @"build": TTSafeString(deviceInfo.appBuild),
@@ -530,7 +654,7 @@ index 08e5ea8..9534787 100644
      };
  
      NSMutableDictionary *app = [[NSMutableDictionary alloc] initWithDictionary:tempApp];
-@@ -915,12 +887,8 @@ - (NSDictionary *)getDeviceInfo:(TikTokDeviceInfo *)deviceInfo
+@@ -915,12 +893,8 @@ - (NSDictionary *)getDeviceInfo:(TikTokDeviceInfo *)deviceInfo
      NSDictionary *tempDevice = @{
          @"att_status": attAuthorizationStatus,
          @"platform" : TTSafeString(deviceInfo.devicePlatform),

@@ -10,13 +10,18 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { PerpTestIDs } from '../../testIDs';
 
-import { PerpMarketWorkspacePanel } from './PerpMarketWorkspacePanel';
+import {
+  PerpDesktopOrderBookPanel,
+  PerpMarketWorkspacePanel,
+} from './PerpMarketWorkspacePanel';
 
 const mockChartActionPress = jest.fn();
 
 type IMockStackProps = {
   children?: ReactNode;
   display?: CSSProperties['display'];
+  gap?: string;
+  flexGrow?: number;
   onPress?: () => void;
   render?: ReactElement;
   role?: string;
@@ -26,6 +31,8 @@ type IMockStackProps = {
 function mockStack({
   children,
   display,
+  gap,
+  flexGrow,
   onPress,
   role,
   testID,
@@ -35,6 +42,7 @@ function mockStack({
   return onPress ? (
     <button
       data-testid={testID}
+      data-grow={flexGrow}
       onClick={onPress}
       role={role}
       style={style}
@@ -43,7 +51,7 @@ function mockStack({
       {children}
     </button>
   ) : (
-    <div data-testid={testID} role={role} style={style}>
+    <div data-testid={testID} data-gap={gap} role={role} style={style}>
       {children}
     </div>
   );
@@ -112,12 +120,11 @@ jest.mock('../PerpCandles', () => ({
 
 jest.mock('../PerpOrderBook', () => ({ PerpOrderBook: () => null }));
 jest.mock('../PerpRecentTrades', () => ({
-  PerpRecentTrades: () => null,
+  PerpRecentTrades: () => <div>Recent trades</div>,
   useRecentTradesForeground: () => true,
 }));
 jest.mock('./PerpFundingChart', () => ({ PerpFundingChart: () => null }));
 jest.mock('./PerpMarketDetailContent', () => ({
-  PERP_MARKET_INFO_TAB_KEYS: [],
   PerpMarketDetailContent: () => null,
 }));
 
@@ -132,6 +139,50 @@ describe('chart view actions in the workspace tabs', () => {
 
   const slot = () => screen.getByTestId(PerpTestIDs.WorkspaceChartActions);
 
+  it('keeps the expand button after the chart actions even on other views', () => {
+    render(
+      <PerpMarketWorkspacePanel
+        headerLeading={<button type="button">Show market</button>}
+        headerTrailing={<button type="button">Show book</button>}
+      />,
+    );
+    const toggle = screen.getByText('Show book');
+    expect(slot().nextElementSibling?.contains(toggle)).toBe(true);
+    expect(slot().parentElement?.dataset.gap).toBe('$2');
+    const tabs = screen.getByRole('tablist');
+    expect(tabs.previousElementSibling).toBe(screen.getByText('Show market'));
+    expect(tabs.parentElement?.dataset.gap).toBe('$4');
+    expect(tabs.dataset.gap).toBe('$6');
+    fireEvent.click(screen.getByTestId('perp-workspace-tab-info'));
+    expect(screen.getByText('Show book')).toBe(toggle);
+    expect(slot().contains(toggle)).toBe(false);
+  });
+
+  it('keeps the collapse button outside the tabs and restores the selected tab on reopen', () => {
+    const panel = (collapsed: boolean) => (
+      <PerpDesktopOrderBookPanel
+        initialOrderBookHeight={400}
+        headerLeading={<button type="button">Hide book</button>}
+        collapsed={collapsed}
+      />
+    );
+    const view = render(panel(false));
+    const toggle = screen.getByText('Hide book');
+    const tabs = screen.getByRole('tablist');
+    expect(tabs.previousElementSibling).toBe(toggle);
+    expect(tabs.parentElement?.dataset.gap).toBe('$4');
+    expect(tabs.dataset.gap).toBe('$6');
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab.dataset.grow).toBe('0');
+    }
+    fireEvent.click(screen.getByTestId('perp-desktop-book-tab-trades'));
+    expect(screen.getByText('Recent trades')).toBeTruthy();
+    view.rerender(panel(true));
+    expect(screen.queryByText('Recent trades')).toBeNull();
+    view.rerender(panel(false));
+    expect(screen.getByText('Recent trades')).toBeTruthy();
+  });
+
   it('shows them at the end of the tabs row while the chart is selected', () => {
     render(<PerpMarketWorkspacePanel />);
 
@@ -139,9 +190,8 @@ describe('chart view actions in the workspace tabs', () => {
     expect(slot().contains(action)).toBe(true);
     expect(screen.getByTestId('chart-row').contains(action)).toBe(false);
     // After the tabs, in the same row.
-    const tabList = screen.getByRole('tablist');
-    expect(slot().parentElement).toBe(tabList.parentElement);
-    expect(tabList.nextElementSibling).toBe(slot());
+    const tabGroup = screen.getByRole('tablist').parentElement;
+    expect(tabGroup?.nextElementSibling).toBe(slot());
     expect(slot().style.display).toBe('flex');
     expect(slot().style.marginLeft).toBe('auto');
 

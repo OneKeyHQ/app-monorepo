@@ -4,27 +4,19 @@ import { Button, IconButton } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { getTwapExplorerUrl } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import type {
-  ISwapTwapLocalOrder,
-  ISwapTwapOrderPart,
-} from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { logTwapOrderAction } from '../utils/twapAnalytics';
 
 export function TwapOrderExplorerButton({
   order,
-  part,
   label,
 }: {
   order: Pick<ISwapTwapLocalOrder, 'networkId' | 'twapSupportUrl'>;
-  part?: ISwapTwapOrderPart;
   label?: string;
 }) {
   const intl = useIntl();
-  const url = getTwapExplorerUrl(
-    part ? part.orderSupportUrl : order.twapSupportUrl,
-    part,
-  );
+  const url = getTwapExplorerUrl(order.twapSupportUrl);
   if (!url) return null;
   const open = () => {
     logTwapOrderAction({ action: 'explorer', networkId: order.networkId });
@@ -49,11 +41,7 @@ export function TwapOrderExplorerButton({
 
   return (
     <IconButton
-      testID={
-        part
-          ? `swap-twap-part-explorer-${part.index}`
-          : 'swap-twap-detail-explorer'
-      }
+      testID="swap-twap-detail-explorer"
       title={title}
       aria-label={title}
       variant="tertiary"

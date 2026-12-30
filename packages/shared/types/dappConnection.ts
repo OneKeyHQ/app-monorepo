@@ -30,6 +30,8 @@ export interface IConnectionItem {
     [address in string]: number[];
   };
   walletConnectTopic?: string;
+  // Accounts whose messages this site may have decrypted without asking again.
+  decryptAllowedAccounts?: IConnectionAccountInfo[];
   updatedAt?: number;
 }
 

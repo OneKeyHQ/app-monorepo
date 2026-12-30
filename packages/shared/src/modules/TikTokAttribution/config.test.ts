@@ -8,9 +8,9 @@ const value = {
   measurementMode: 'nonTrackingInstall',
   ios: {
     appIds: [
-      '7722004877567803399',
-      '7722004877567803400',
-      '7722004877567803399',
+      '7000000000000000001',
+      '7000000000000000002',
+      '7000000000000000001',
     ],
     sdkAccessToken: 'test-sdk-credential',
   },
@@ -20,7 +20,7 @@ const value = {
 it('preserves large App IDs as strings and deduplicates in original order', () => {
   expect(
     parseTikTokAttributionConfig({ value, platform: 'ios', now: 1 })?.appIds,
-  ).toEqual(['7722004877567803399', '7722004877567803400']);
+  ).toEqual(['7000000000000000001', '7000000000000000002']);
   expect(
     parseTikTokAttributionConfig({ value, platform: 'android', now: 1 })
       ?.appIds,

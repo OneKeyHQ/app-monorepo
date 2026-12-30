@@ -4,6 +4,7 @@ import type { ReactElement, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { Toast } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IPrizeClaimConfig,
@@ -16,6 +17,9 @@ const mockResolve = jest.fn();
 const mockSubmit = jest.fn();
 const mockReplace = jest.fn();
 const mockToast = jest.fn();
+// The error toasts on screen.
+let mockVisibleToasts: { title: string; onClose?: () => void }[] = [];
+const visibleTitles = () => mockVisibleToasts.map(({ title }) => title);
 let mockConfig: IPrizeClaimConfig;
 let mockDialog:
   | {
@@ -113,7 +117,25 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Box,
     Stack: Box,
     TextAreaInput: Input,
-    Toast: { error: (params: unknown) => mockToast(params) as unknown },
+    Toast: {
+      error: (params: { title: string; onClose?: () => void }) => {
+        mockToast({ title: params.title });
+        // Like the real one: plain toasts with the same title share a card.
+        const shared = mockVisibleToasts.find(
+          (item) =>
+            item.title === params.title && !item.onClose && !params.onClose,
+        );
+        const toast = shared ?? params;
+        if (!shared) mockVisibleToasts.push(toast);
+        return {
+          close: () => {
+            mockVisibleToasts = mockVisibleToasts.filter(
+              (item) => item !== toast,
+            );
+          },
+        };
+      },
+    },
     XStack: Box,
     YStack: Box,
   };
@@ -188,6 +210,7 @@ const confirm = () =>
 beforeEach(() => {
   jest.clearAllMocks();
   mockDialog = undefined;
+  mockVisibleToasts = [];
 });
 
 describe('confirm dialog title', () => {
@@ -374,6 +397,64 @@ it.each([
   await submitForm();
   await confirm();
   expect(mockToast.mock.calls).toEqual([[{ title: 'Server reason.' }]]);
+});
+
+describe('retrying while the failure message is still visible', () => {
+  const GENERIC = ETranslations.redemption_prize_submit_failed__msg;
+
+  async function failOnce(otherTitle = 'other') {
+    mockSubmit.mockResolvedValueOnce(TIMEOUT);
+    open([]);
+    await submitForm();
+    await confirm();
+    expect(visibleTitles()).toEqual([GENERIC]);
+    // Something else reports an error meanwhile.
+    Toast.error({ title: otherTitle });
+    await submitForm();
+  }
+
+  it('removes it, and only it, when the retry succeeds', async () => {
+    await failOnce();
+    mockSubmit.mockResolvedValueOnce({ success: true, data: {} });
+    await confirm();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(visibleTitles()).toEqual(['other']);
+  });
+
+  it('keeps the same message reported by something else', async () => {
+    await failOnce(GENERIC);
+    mockSubmit.mockResolvedValueOnce({ success: true, data: {} });
+    await confirm();
+    expect(visibleTitles()).toEqual([GENERIC]);
+  });
+
+  it('removes it when the retry finds the stored claim', async () => {
+    await failOnce();
+    mockSubmit.mockResolvedValueOnce({
+      success: false,
+      error: { code: 100_703, message: 'Used.' },
+    });
+    mockResolve.mockResolvedValue({
+      success: true,
+      data: { prizeCampaign: { ...mockConfig, myClaim: { claimId: 'x' } } },
+    });
+    await confirm();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(visibleTitles()).toEqual(['other']);
+  });
+
+  it.each([
+    ['another reason', { code: 100_705, message: 'Ended.' }, 'Ended.'],
+    ['the same reason', TIMEOUT.error, GENERIC],
+  ])(
+    'shows only the latest failure when the retry fails for %s',
+    async (_name, error, latest) => {
+      await failOnce();
+      mockSubmit.mockResolvedValueOnce({ success: false, error });
+      await confirm();
+      expect(visibleTitles()).toEqual(['other', latest]);
+    },
+  );
 });
 
 it('shows the generic message when the submit itself times out', async () => {

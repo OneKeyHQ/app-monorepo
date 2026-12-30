@@ -2,12 +2,13 @@
 
 import type { ComponentType, ReactNode } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EOnChainHistoryTxType,
   type IAccountHistoryTx,
@@ -27,8 +28,12 @@ const mockWalletAddress = 'bc1q-fresh-29';
 const USED_ADDRESS = 'bc1q-spent-28';
 let mockRouteAccountAddress: string | undefined;
 let mockRouteAccountId = 'hd-1--btc';
+let mockNotificationAccountId: string | undefined;
 // What useAccountData holds: it keeps the previous account until the new one is read.
-let mockHeldAccount = { id: 'hd-1--btc', address: mockWalletAddress };
+let mockHeldAccount: { id: string; address: string } | undefined = {
+  id: 'hd-1--btc',
+  address: mockWalletAddress,
+};
 // What the ownership read was given and what it threw; usePromiseResult rethrows a failed read.
 let mockOwnershipOptions: Record<string, unknown> | undefined;
 const mockOwnershipErrors: unknown[] = [];
@@ -82,9 +87,32 @@ const mockHistory: IAccountHistoryTx = {
   },
 };
 
+const [mockSend] = mockHistory.decodedTx.actions[0].assetTransfer?.sends ?? [];
+// The same payment as the account it reached sees it.
+const mockReceivedHistory: IAccountHistoryTx = {
+  ...mockHistory,
+  decodedTx: {
+    ...mockHistory.decodedTx,
+    actions: [
+      {
+        type: EDecodedTxActionType.ASSET_TRANSFER,
+        assetTransfer: {
+          from: USED_ADDRESS,
+          to: 'bc1q-payee',
+          receives: [mockSend],
+          sends: [],
+        },
+      },
+    ],
+  },
+};
+let mockIsReceived = false;
+
 beforeEach(() => {
   mockRouteAccountAddress = undefined;
   mockRouteAccountId = 'hd-1--btc';
+  mockNotificationAccountId = undefined;
+  mockIsReceived = false;
   mockHeldAccount = { id: 'hd-1--btc', address: mockWalletAddress };
   mockIsBtcAccountAddress.mockReset();
   mockOwnershipOptions = undefined;
@@ -106,7 +134,8 @@ jest.mock('@react-navigation/core', () => ({
       accountId: mockRouteAccountId,
       networkId: 'btc--0',
       accountAddress: mockRouteAccountAddress,
-      historyTx: mockHistory,
+      notificationAccountId: mockNotificationAccountId,
+      historyTx: mockIsReceived ? mockReceivedHistory : mockHistory,
     },
   }),
 }));
@@ -277,12 +306,15 @@ jest.mock(
       '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmAddressZoom',
     ),
     SignatureConfirmAccountValue: ({
+      label,
       usedAddress,
     }: {
+      label: string;
       usedAddress?: string | null;
     }) => (
       <div
         data-testid="own-account-value"
+        data-label={label}
         data-used-address={String(usedAddress)}
       />
     ),
@@ -376,4 +408,55 @@ it('checks again once the fresh addresses sync', async () => {
     appEventBus.emit(EAppEventBusNames.BtcFreshAddressUpdated, undefined);
   });
   expect(usedAddressOnRow()).toBe(USED_ADDRESS);
+});
+
+// A notification can be about any of the wallet's accounts, not only the one in use, so the page it opens says which one
+// among the rows. "Notification received by" said it before, on a payment sent as well as on one received, and read as a
+// third address beside From and To.
+describe('opened from a notification', () => {
+  const ownInMore = () =>
+    within(screen.getByTestId('history-details-more')).queryByTestId(
+      'own-account-value',
+    );
+
+  beforeEach(() => {
+    mockIsBtcAccountAddress.mockResolvedValue(true);
+  });
+
+  it.each([
+    ['sent', false, ETranslations.global_from],
+    ['received', true, ETranslations.global_to],
+  ])(
+    'names the account of a payment it %s among the rows, From above To',
+    async (_name, isReceived, ownLabel) => {
+      mockIsReceived = isReceived;
+      mockNotificationAccountId = mockRouteAccountId;
+      render(<HistoryDetails />);
+      await act(async () => {});
+
+      expect(
+        screen.getByTestId('own-account-value').getAttribute('data-label'),
+      ).toBe(ownLabel);
+      expect(ownInMore()).toBeNull();
+      const from = screen.getByText(ETranslations.global_from);
+      const to = screen.getByText(ETranslations.global_to);
+      expect(
+        from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    },
+  );
+
+  it('keeps the account under Show more when the history opened the page', async () => {
+    render(<HistoryDetails />);
+    await act(async () => {});
+    expect(ownInMore()).not.toBeNull();
+  });
+
+  it('leaves an account since removed under Show more', async () => {
+    mockNotificationAccountId = mockRouteAccountId;
+    mockHeldAccount = undefined;
+    render(<HistoryDetails />);
+    await act(async () => {});
+    expect(ownInMore()).not.toBeNull();
+  });
 });

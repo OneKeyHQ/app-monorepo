@@ -1,27 +1,50 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
+import { isValidElement } from 'react';
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 
+import { Dialog } from '@onekeyhq/components';
+import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { EarnDepositDone } from './EarnDepositDone';
+import { EarnDepositDone, showEarnDepositDoneDialog } from './EarnDepositDone';
 
-let mockIsDesktopDesign = true;
+const mockDialogClose = jest.fn();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
-jest.mock('../../hooks/useEarnLayout', () => ({
-  ...jest.requireActual<typeof import('../../hooks/useEarnLayout')>(
-    '../../hooks/useEarnLayout',
-  ),
-  useIsEarnDesktopDesign: () => mockIsDesktopDesign,
-}));
 jest.mock('@onekeyhq/shared/src/utils/numberUtils', () => ({
   numberFormat: (value: string) => value,
+}));
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
+  openUrlExternal: jest.fn(),
+}));
+jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
+  opensSupportInPanel: jest.fn(() => false),
+  showIntercom: jest.fn(),
+}));
+jest.mock('@onekeyhq/kit/src/utils/waitForTxFinalStatus', () => ({
+  waitForTxFinalStatus: jest.fn(() => new Promise(() => undefined)),
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceExplorer: {
+      buildExplorerUrl: jest.fn().mockResolvedValue('https://scan.test/tx/0x1'),
+    },
+  },
 }));
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -29,54 +52,51 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     role,
     'aria-label': label,
-  }: {
-    children?: ReactNode;
+    onPress,
+  }: PropsWithChildren<{
     testID?: string;
-    role?: 'group';
+    role?: string;
     'aria-label'?: string;
-  }) => (
-    <div data-testid={testID} role={role} aria-label={label}>
-      {children}
-    </div>
-  );
+    onPress?: () => void;
+  }>) =>
+    onPress ? (
+      <button
+        type="button"
+        data-testid={testID}
+        role={role}
+        aria-label={label}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ) : (
+      <div data-testid={testID} role={role} aria-label={label}>
+        {children}
+      </div>
+    );
   return {
-    XStack: Box,
-    YStack: Box,
-    SizableText: Box,
+    AnimatePresence: Box,
+    Button: Box,
+    Dialog: {
+      show: jest.fn(() => ({ close: mockDialogClose })),
+    },
     Icon: () => null,
+    Illustration: () => null,
     Image: ({ source }: { source: { uri: string } }) => (
       <img alt="" src={source.uri} />
     ),
-    Page: {
-      Footer: Box,
-      FooterActions: ({
-        onCancel,
-        onConfirm,
-      }: {
-        onCancel: () => void;
-        onConfirm: () => void;
-      }) => (
-        <div>
-          <button type="button" onClick={onCancel}>
-            portfolio
-          </button>
-          <button type="button" onClick={onConfirm}>
-            done
-          </button>
-        </div>
-      ),
-    },
+    LottieView: jest
+      .requireActual<typeof import('react')>('react')
+      .forwardRef(function MockLottie() {
+        return <span data-testid="result-lottie" />;
+      }),
+    SizableText: Box,
+    XStack: Box,
+    YStack: Box,
+    useDialogInstance: () => ({ close: mockDialogClose }),
+    useMedia: () => ({ md: false }),
   };
 });
-jest.mock('../../../Staking/components/EarnFooterFade', () => ({
-  EarnFooterFade: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-}));
-jest.mock('../../../Staking/components/EarnFormFooter', () => ({
-  EARN_FULL_WIDTH_BUTTONS: {},
-  EARN_HALF_BUTTON: {},
-}));
 jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
   EarnOutcomeRow: ({ outcome }: { outcome: { label: string } }) => (
     <div>{outcome.label}</div>
@@ -97,14 +117,18 @@ const info = {
 };
 
 beforeEach(() => {
+  jest.clearAllMocks();
   platformEnv.isNative = false;
 });
 
-it('shows the desktop receipt and retains the supplied outcome and actions', () => {
-  mockIsDesktopDesign = true;
+it('renders the compact result receipt with vertically stacked Done and My portfolio actions', () => {
   const portfolio = jest.fn();
   const done = jest.fn();
   render(<EarnDepositDone info={info} onPortfolio={portfolio} onDone={done} />);
+
+  expect(
+    screen.getByText(ETranslations.feedback_transaction_submitted),
+  ).toBeTruthy();
   const row = screen.getByRole('group', {
     name: '1.9727 USDC to Morpho Pangolins USDC',
   });
@@ -114,50 +138,65 @@ it('shows the desktop receipt and retains the supplied outcome and actions', () 
     'https://example.test/morpho.png',
   );
   expect(screen.getByText('Est. annual earnings')).toBeTruthy();
-  fireEvent.click(screen.getByText('portfolio'));
-  fireEvent.click(screen.getByText('done'));
-  expect(portfolio).toHaveBeenCalledTimes(1);
-  expect(done).toHaveBeenCalledTimes(1);
-});
 
-// Below 768 px the done view keeps the receipt: the old description line is
-// gone on every non-native platform
-it('shows the receipt instead of the description line in a narrow window', () => {
-  mockIsDesktopDesign = false;
-  render(
-    <EarnDepositDone info={info} onPortfolio={jest.fn()} onDone={jest.fn()} />,
+  const buttons = screen.getAllByRole('button');
+  expect(buttons[0]?.getAttribute('data-testid')).toBe('earn-deposit-done');
+  expect(buttons[1]?.getAttribute('data-testid')).toBe(
+    'earn-deposit-done-portfolio',
   );
-  const row = screen.getByTestId('earn-done-receipt-row');
-  expect(
-    screen.getByRole('group', {
-      name: '1.9727 USDC to Morpho Pangolins USDC',
-    }),
-  ).toBe(row);
-  expect(within(row).getByText('1.9727 USDC')).toBeTruthy();
-  expect(screen.queryByText('1.9727 USDC to Morpho Pangolins USDC')).toBeNull();
-  expect(screen.getByText('Est. annual earnings')).toBeTruthy();
+
+  fireEvent.click(screen.getByTestId('earn-deposit-done'));
+  fireEvent.click(screen.getByTestId('earn-deposit-done-portfolio'));
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(portfolio).toHaveBeenCalledTimes(1);
 });
 
-// The phone design's done view is the same receipt (P416): native shows the
-// rows, not the old description line (GLOBAL-06)
-it('shows the receipt instead of the description line on native', () => {
-  platformEnv.isNative = true;
-  mockIsDesktopDesign = false;
-  const portfolio = jest.fn();
-  const done = jest.fn();
-  render(<EarnDepositDone info={info} onPortfolio={portfolio} onDone={done} />);
-  const row = screen.getByTestId('earn-done-receipt-row');
-  expect(
-    screen.getByRole('group', {
-      name: '1.9727 USDC to Morpho Pangolins USDC',
+it('tracks on-chain status and renders the explorer link when txid context is present', async () => {
+  render(
+    <EarnDepositDone
+      info={{
+        ...info,
+        txid: '0x1234567890abcdef',
+        networkId: 'evm--56',
+        accountId: 'hd-1--0',
+      }}
+      onPortfolio={jest.fn()}
+      onDone={jest.fn()}
+    />,
+  );
+
+  expect(waitForTxFinalStatus).toHaveBeenCalledWith(
+    expect.objectContaining({
+      accountId: 'hd-1--0',
+      networkId: 'evm--56',
+      txid: '0x1234567890abcdef',
     }),
-  ).toBe(row);
-  expect(within(row).getByText('Morpho Pangolins USDC')).toBeTruthy();
-  expect(within(row).getByText('1.9727 USDC')).toBeTruthy();
-  expect(screen.queryByText('1.9727 USDC to Morpho Pangolins USDC')).toBeNull();
-  expect(screen.getByText('Est. annual earnings')).toBeTruthy();
-  fireEvent.click(screen.getByText('portfolio'));
-  fireEvent.click(screen.getByText('done'));
+  );
+  await waitFor(() =>
+    expect(
+      screen
+        .getByTestId('transaction-result-explorer')
+        .hasAttribute('disabled'),
+    ).toBe(false),
+  );
+});
+
+it('opens the compact dialog and closes it when My portfolio is pressed', () => {
+  const portfolio = jest.fn();
+  void showEarnDepositDoneDialog({
+    info,
+    portfolioLabel: ETranslations.earn_my_portfolio__title,
+    onPortfolio: portfolio,
+  });
+
+  const dialogConfig = jest.mocked(Dialog.show).mock.calls[0]?.[0];
+  expect(dialogConfig?.showFooter).toBe(false);
+  const content: ReactNode = dialogConfig?.renderContent;
+  if (!isValidElement(content)) {
+    throw new OneKeyLocalError('Expected dialog content element');
+  }
+  render(content);
+  fireEvent.click(screen.getByTestId('earn-deposit-done-portfolio'));
+  expect(mockDialogClose).toHaveBeenCalledTimes(1);
   expect(portfolio).toHaveBeenCalledTimes(1);
-  expect(done).toHaveBeenCalledTimes(1);
 });

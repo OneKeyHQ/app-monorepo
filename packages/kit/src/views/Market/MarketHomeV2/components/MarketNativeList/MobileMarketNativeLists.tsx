@@ -44,7 +44,6 @@ import {
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -70,6 +69,7 @@ import { MarketRecommendList } from '../MarketRecommendList';
 import { useMarketStockList } from '../MarketStockList/hooks/useMarketStockList';
 import { useToMarketStockDetailPage } from '../MarketStockList/hooks/useToMarketStockDetailPage';
 import { InlineActionBar } from '../MarketTokenList/components/InlineActionBar';
+import { useMobileMarketTokenListLiveQuotes } from '../MarketTokenList/hooks/useMarketHomeTokenListWebSocket';
 import { useMarketTokenList } from '../MarketTokenList/hooks/useMarketTokenList';
 import {
   type IMarketWatchlistDataCache,
@@ -111,7 +111,6 @@ function prewarmTokenDetail(item: IMarketToken) {
   void preloadMarketDetailV2Page({
     includeBodyModules: !platformEnv.isNative || platformEnv.isNativeIOSPad,
     includeHeavyModules: true,
-    isStockRoute: Boolean(resolveMarketStockId(item)),
     layout: 'mobile',
   });
   prewarmMarketTokenImages(item);
@@ -244,6 +243,8 @@ export type IMobileMarketNativeTokenListProps = ISharedListProps & {
   selectedCategory?: string;
   stockCategory?: string;
   timeRange?: IMarketTimeRangeValue;
+  isTabActive?: boolean;
+  isRouteFocused?: boolean;
   onStockDataChange?: (categoryId: string, isStockData: boolean) => void;
 };
 
@@ -252,6 +253,8 @@ function MobileMarketNativeTokenListImpl({
   selectedCategory,
   stockCategory,
   timeRange,
+  isTabActive = true,
+  isRouteFocused = false,
   onStockDataChange,
   listContainerProps,
   onColumnModeChange,
@@ -274,10 +277,16 @@ function MobileMarketNativeTokenListImpl({
     type: selectedCategory,
     category: stockCategory,
     timeRange,
+    isTabActive,
   });
+  const { data: liveData, onVisibleRangeChanged } =
+    useMobileMarketTokenListLiveQuotes({
+      tokens: result.data,
+      enabled: Boolean(isRouteFocused && isTabActive),
+    });
   const isStockData = useMemo(
-    () => shouldUseStockMetadataColumnsForTokens(result.data),
-    [result.data],
+    () => shouldUseStockMetadataColumnsForTokens(liveData),
+    [liveData],
   );
   useEffect(() => {
     if (selectedCategory) {
@@ -289,7 +298,7 @@ function MobileMarketNativeTokenListImpl({
   const { getContextMenu } = favoriteMenu;
   const rows = useMemo(
     () =>
-      result.data.map((item) =>
+      liveData.map((item) =>
         withContextMenu(
           buildTokenMarketRow({
             item,
@@ -300,11 +309,11 @@ function MobileMarketNativeTokenListImpl({
           getContextMenu(tokenToFavoriteMenuTarget(item)),
         ),
       ),
-    [getContextMenu, isFavoriteMenuOn, presentation, result.data],
+    [getContextMenu, isFavoriteMenuOn, liveData, presentation],
   );
   const itemsByKey = useMemo(
-    () => new Map(result.data.map((item) => [marketTokenKey(item), item])),
-    [result.data],
+    () => new Map(liveData.map((item) => [marketTokenKey(item), item])),
+    [liveData],
   );
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
   const handleRowAction = useCallback(
@@ -381,6 +390,7 @@ function MobileMarketNativeTokenListImpl({
         emptyContentHeight={listContainerProps.emptyContentHeight}
         onRowAction={handleRowAction}
         onActionAnchorInvalidated={onTokenListAnchorInvalidated}
+        onVisibleRangeChanged={onVisibleRangeChanged}
         onEndReached={() => {
           if (
             result.canLoadMore &&
@@ -404,6 +414,8 @@ export const MobileMarketNativeTokenList = memo(
 export type IMobileMarketNativeWatchlistProps = ISharedListProps & {
   selectedFilter?: IWatchlistFilterType;
   dataCacheRef?: RefObject<IMarketWatchlistDataCache | undefined>;
+  isTabActive?: boolean;
+  isRouteFocused?: boolean;
   // Reports whether the list renders its empty state, so the owning layout
   // can hide the watchlist sub-header in step with the list body.
   onEmptyStateChange?: (showsEmptyState: boolean) => void;
@@ -412,6 +424,8 @@ export type IMobileMarketNativeWatchlistProps = ISharedListProps & {
 function MobileMarketNativeWatchlistImpl({
   selectedFilter = DEFAULT_WATCHLIST_FILTER,
   dataCacheRef,
+  isTabActive = true,
+  isRouteFocused = false,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -449,6 +463,7 @@ function MobileMarketNativeWatchlistImpl({
     isWatchlistReady: watchlistState.isMounted,
     pageSize: 999,
     dataCacheRef,
+    isTabActive,
   });
   const { showsEmptyState } = result;
   useEffect(() => {
@@ -458,10 +473,20 @@ function MobileMarketNativeWatchlistImpl({
 
   const filteredGroups = useWatchlistFilteredGroups(result.data);
   const filteredData = filteredGroups[selectedFilter];
+  const { data: liveFilteredData, onVisibleRangeChanged } =
+    useMobileMarketTokenListLiveQuotes({
+      tokens: filteredData,
+      enabled: Boolean(
+        isRouteFocused &&
+        isTabActive &&
+        watchlistState.isMounted &&
+        !showsEmptyState,
+      ),
+    });
   const contextMenus = useWatchlistContextMenus();
   const rows = useMemo(
     () =>
-      filteredData.map((item, index) =>
+      liveFilteredData.map((item, index) =>
         withContextMenu(
           buildTokenMarketRow({
             item,
@@ -473,11 +498,11 @@ function MobileMarketNativeWatchlistImpl({
           index === 0 ? contextMenus?.remove : contextMenus?.moveToTopOrRemove,
         ),
       ),
-    [contextMenus, filteredData, presentation],
+    [contextMenus, liveFilteredData, presentation],
   );
   const itemsByKey = useMemo(
-    () => new Map(filteredData.map((item) => [marketTokenKey(item), item])),
-    [filteredData],
+    () => new Map(liveFilteredData.map((item) => [marketTokenKey(item), item])),
+    [liveFilteredData],
   );
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
 
@@ -610,7 +635,7 @@ function MobileMarketNativeWatchlistImpl({
           event.anchor,
         );
       } else if (event.actionKey === 'watchlist-menu') {
-        showContextMenu(item, filteredData.indexOf(item), event.anchor);
+        showContextMenu(item, liveFilteredData.indexOf(item), event.anchor);
       } else if (event.actionKey === WATCHLIST_MOVE_TO_TOP_ACTION) {
         void moveToTop(item);
       } else if (event.actionKey === WATCHLIST_REMOVE_ACTION) {
@@ -635,8 +660,8 @@ function MobileMarketNativeWatchlistImpl({
     },
     [
       badgeInfo,
-      filteredData,
       itemsByKey,
+      liveFilteredData,
       moveToTop,
       navigateToPerps,
       removeFromWatchlist,
@@ -725,6 +750,7 @@ function MobileMarketNativeWatchlistImpl({
         testID={MarketTestIDs.watchList}
         onRowAction={handleRowAction}
         onActionAnchorInvalidated={onActionAnchorInvalidated}
+        onVisibleRangeChanged={onVisibleRangeChanged}
       />
       <NativeMarketBadgeInfo info={badgeInfo.info} onClose={badgeInfo.close} />
     </Stack>
@@ -737,10 +763,12 @@ export const MobileMarketNativeWatchlist = memo(
 
 export type IMobileMarketNativeStockListProps = ISharedListProps & {
   selectedCategoryId: string;
+  isTabActive?: boolean;
 };
 
 function MobileMarketNativeStockListImpl({
   selectedCategoryId,
+  isTabActive,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -756,6 +784,7 @@ function MobileMarketNativeStockListImpl({
   });
   const result = useMarketStockList({
     category: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
+    isTabActive,
   });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
   const favoriteMenu = useMarketFavoriteMenu(listRef);
@@ -799,7 +828,6 @@ function MobileMarketNativeStockListImpl({
           includeBodyModules:
             !platformEnv.isNative || platformEnv.isNativeIOSPad,
           includeHeavyModules: true,
-          isStockRoute: true,
           layout: 'mobile',
         });
       } else if (
@@ -864,11 +892,13 @@ export const MobileMarketNativeStockList = memo(
 export type IMobileMarketNativeTopCoinsListProps = ISharedListProps & {
   dataCacheRef: RefObject<IMarketTopCoinsDataCache | undefined>;
   selectedCategoryId: string;
+  isTabActive?: boolean;
 };
 
 function MobileMarketNativeTopCoinsListImpl({
   dataCacheRef,
   selectedCategoryId,
+  isTabActive,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -879,7 +909,11 @@ function MobileMarketNativeTopCoinsListImpl({
     labelVolumeSubtitle: true,
   });
   const { data, handleItemPress, isLoading, isError, refresh } =
-    useMarketTopCoins({ categoryId: selectedCategoryId, dataCacheRef });
+    useMarketTopCoins({
+      categoryId: selectedCategoryId,
+      dataCacheRef,
+      isTabActive,
+    });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
   const favoriteMenu = useMarketFavoriteMenu(listRef);
   const { getContextMenu } = favoriteMenu;
@@ -953,11 +987,13 @@ export const MobileMarketNativeTopCoinsList = memo(
 export type IMobileMarketNativePerpsListProps = ISharedListProps & {
   dataCacheRef: RefObject<IMarketPerpsDataCache | undefined>;
   selectedCategoryId: string;
+  isTabActive?: boolean;
 };
 
 function MobileMarketNativePerpsListImpl({
   dataCacheRef,
   selectedCategoryId,
+  isTabActive,
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
@@ -967,6 +1003,7 @@ function MobileMarketNativePerpsListImpl({
   const { tokens, isLoading, isError, refresh } = useMarketPerpsTokenList({
     dataCacheRef,
     selectedCategoryId,
+    isTabActive,
   });
   // A contract opens in the Perps tab, never beside this list. Its row key can
   // be the same as that of a stock that is open here.

@@ -41,6 +41,7 @@ const mockSwitchTab = jest.fn();
 const mockPushModal = jest.fn();
 const mockNavigate = jest.fn<void, unknown[]>();
 let mockIsTwoColumn = false;
+let mockIsTablet = false;
 const mockCaptureGuard = jest.fn(() => () => true);
 const mockPreloadModal = jest
   .fn<Promise<unknown>, []>()
@@ -180,8 +181,10 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: {},
 }));
 jest.mock('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource')
+  >('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource'),
   setPerpPageEnterSource: (...args: unknown[]) => mockPageEnterSource(...args),
-  EPerpPageEnterSource: {},
 }));
 jest.mock('../../../utils/marketDetailNavigation', () => ({
   dismissDiscoveryMarketDetailForTrade: (...args: unknown[]) =>
@@ -191,6 +194,7 @@ jest.mock('@onekeyhq/components', () => ({
   switchTabAsync: (...args: unknown[]) => mockSwitchTabAsync(...args),
   useMedia: () => ({ gtMd: false }),
   getIsInPageTwoColumn: () => mockIsTwoColumn,
+  isNativeTablet: () => mockIsTablet,
   rootNavigationRef: {
     current: {
       navigate: (...args: unknown[]) => mockNavigate(...args),
@@ -247,6 +251,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockProxyUnavailable = false;
   mockIsTwoColumn = false;
+  mockIsTablet = false;
   mockSwitchTabAsync.mockReset().mockResolvedValue(undefined);
   mockTicker = undefined;
   mockDismissed = false;
@@ -266,46 +271,29 @@ beforeEach(() => {
   mockCommitWebTarget.mockResolvedValue(true);
 });
 
-it('does not insert a banner on retry after initial detail failed or had no mapping', () => {
-  const { rerender } = render(<PerpetualTradingBanner stableLayout />);
-  mockTicker = 'xyz:AAPL';
-  rerender(<PerpetualTradingBanner stableLayout />);
-  expect(screen.queryByText(/Trade perpetuals/)).toBeNull();
-});
-it('preserves the slot if a refresh loses an existing mapping', () => {
-  mockTicker = 'xyz:AAPL';
-  const { rerender } = render(<PerpetualTradingBanner stableLayout />);
-  expect(screen.getByText(/Trade perpetuals/)).toBeTruthy();
-  mockTicker = undefined;
-  rerender(<PerpetualTradingBanner stableLayout />);
-  expect(
-    screen.getByText(/Trade perpetuals/).closest('[aria-hidden=true]'),
-  ).toBeTruthy();
-  mockTicker = 'xyz:AAPL';
-  rerender(<PerpetualTradingBanner stableLayout />);
-  expect(screen.getByText(/Trade perpetuals/)).toBeTruthy();
-});
 it('does not reserve space for a dismissed banner', () => {
   mockDismissed = true;
   mockTicker = 'xyz:AAPL';
-  const { container } = render(<PerpetualTradingBanner stableLayout />);
+  const { container } = render(<PerpetualTradingBanner />);
   expect(container.childElementCount).toBe(0);
 });
-it('preserves the existing dynamic behavior outside stable native layout', () => {
+it('follows the current ticker when a mapping arrives or disappears', () => {
   const { rerender } = render(<PerpetualTradingBanner />);
+  expect(screen.queryByText(/Trade perpetuals/)).toBeNull();
   mockTicker = 'xyz:AAPL';
   rerender(<PerpetualTradingBanner />);
   expect(screen.getByText(/Trade perpetuals/)).toBeTruthy();
+  mockTicker = undefined;
+  rerender(<PerpetualTradingBanner />);
+  expect(screen.queryByText(/Trade perpetuals/)).toBeNull();
 });
 
 it('does not reserve a stale perpetual slot in a request-skipping detail', () => {
   mockTicker = 'xyz:AAPL';
-  const { container, rerender } = render(
-    <PerpetualTradingBanner stableLayout disabled />,
-  );
+  const { container, rerender } = render(<PerpetualTradingBanner disabled />);
   expect(container.childElementCount).toBe(0);
   mockTicker = undefined;
-  rerender(<PerpetualTradingBanner stableLayout disabled />);
+  rerender(<PerpetualTradingBanner disabled />);
   expect(container.childElementCount).toBe(0);
 });
 
@@ -395,8 +383,36 @@ it.each([false, true])(
   },
 );
 
+it('opens a pair over the detail on a phone, which stays for the way back', async () => {
+  jest.useFakeTimers();
+  mockSimpleMode.mockResolvedValueOnce(true);
+  mockTicker = 'xyz:AAPL';
+  mockRouteKey = 'market-detail';
+  setTabState(ETabRoutes.Market);
+  render(<PerpetualTradingBanner />);
+  await act(async () => {
+    mockPress?.();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  expect(mockSwitchTab).not.toHaveBeenCalled();
+  expect(mockDismissDiscoveryDetail).not.toHaveBeenCalled();
+  expect(mockPendingInstrument).toHaveBeenCalledTimes(1);
+  expect(mockClearPendingInstrument).not.toHaveBeenCalled();
+  expect(mockPageEnterSource).toHaveBeenCalledWith('marketBanner');
+  expect(mockPushModal.mock.calls).toEqual([
+    [
+      EModalRoutes.PerpModal,
+      {
+        screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+        params: { coin: 'xyz:AAPL' },
+      },
+    ],
+  ]);
+});
+
 it('lets the focused Simple detail switch the contract without a background round trip after the tab switch', async () => {
   jest.useFakeTimers();
+  mockIsTablet = true;
   mockSimpleMode.mockResolvedValueOnce(true);
   mockPreloadSimpleMarket.mockReturnValueOnce(new Promise(() => {}));
   mockTicker = 'xyz:AAPL';
@@ -434,6 +450,7 @@ it.each([
   'waits for a delayed Easy tab switch and cleans up on $outcome',
   async ({ outcome, tab, modal, noEvent }) => {
     jest.useFakeTimers();
+    mockIsTablet = true;
     mockSimpleMode.mockResolvedValueOnce(true);
     mockIsTwoColumn = outcome === 'timeout';
     mockTicker = 'BTC';
@@ -485,6 +502,7 @@ it.each([true, false])(
   'opens Easy in the current layout after resizing during preparation (two columns at open: %s)',
   async (isTwoColumnAtOpen) => {
     jest.useFakeTimers();
+    mockIsTablet = true;
     mockSimpleMode.mockResolvedValueOnce(true);
     mockIsTwoColumn = !isTwoColumnAtOpen;
     mockRouteKey = 'market-list';
@@ -505,6 +523,7 @@ it.each([true, false])(
 
 it('opens Easy on the Perp stack on iPad landscape without preparing Pro actions', async () => {
   jest.useFakeTimers();
+  mockIsTablet = true;
   mockSimpleMode.mockResolvedValueOnce(true);
   mockIsTwoColumn = true;
   mockTicker = 'BTC';

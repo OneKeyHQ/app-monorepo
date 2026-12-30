@@ -146,6 +146,7 @@ export function LightweightChart({
   priceScaleMargins,
   priceScaleEntireTextOnly,
   priceScaleMinimumWidth,
+  monospaceAxis,
   onPlotWidthChange,
   priceScaleLabelAlign,
   crosshairVertLineColor,
@@ -375,6 +376,7 @@ export function LightweightChart({
             style: currentChartConfig.crosshairVertLineStyle,
           },
           currentChartConfig.timeScaleRightOffsetPixels,
+          monospaceAxis,
         );
         const gridOptions = {
           vertLines: { visible: false },
@@ -915,6 +917,7 @@ export function LightweightChart({
     chartConfig.lineType,
     chartConfig.patternColor,
     formatterCreateDependency,
+    monospaceAxis,
     chartConfig.priceTickFormatter,
     chartConfig.priceScalePosition,
     chartConfig.priceScaleLabelAlign,

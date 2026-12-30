@@ -7,6 +7,8 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { MobileMarketTokenFlatList } from './MobileMarketTokenFlatList';
 
 const mockLoadMore = jest.fn();
+const mockOpenDetail = jest.fn();
+const mockPreload = jest.fn<void, [unknown]>();
 let mockState = {
   data: [{ address: 'a', symbol: 'A', networkId: 'evm--1' }],
   isLoading: false,
@@ -55,7 +57,7 @@ jest.mock('./hooks/useMarketTokenList', () => ({
   },
 }));
 jest.mock('./hooks/useToMarketDetailPage', () => ({
-  useToDetailPage: () => jest.fn(),
+  useToDetailPage: () => mockOpenDetail,
 }));
 jest.mock('./utils/tokenListHelpers', () => ({
   shouldUseStockMetadataColumnsForTokens: () => false,
@@ -70,12 +72,31 @@ jest.mock('../MarketNativeList/WebMarketCompactList', () => ({
   WebMarketCompactList: ({
     footer,
     onEndReached,
+    data,
+    onPress,
+    onPressIn,
   }: {
+    data: typeof mockState.data;
+    onPress: (item: (typeof mockState.data)[number]) => void;
+    onPressIn: (item: (typeof mockState.data)[number]) => void;
     footer: React.ReactNode;
     onEndReached: () => boolean;
   }) => {
     mockEndReached = onEndReached;
-    return <div>{footer}</div>;
+    return (
+      <div>
+        {data.map((item) => (
+          <button
+            key={item.address}
+            onMouseDown={() => onPressIn(item)}
+            onClick={() => onPress(item)}
+          >
+            {item.symbol}
+          </button>
+        ))}
+        {footer}
+      </div>
+    );
   },
 }));
 jest.mock(
@@ -84,12 +105,27 @@ jest.mock(
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload',
-  () => ({ preloadMarketDetailV2Page: jest.fn() }),
+  () => ({
+    preloadMarketDetailV2Page: (options: unknown) => mockPreload(options),
+  }),
 );
-jest.mock(
-  '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken',
-  () => ({ resolveMarketStockId: jest.fn() }),
-);
+
+it('preloads on press-in and opens the selected token once on the compact web list', () => {
+  const view = render(<MobileMarketTokenFlatList networkId="evm--1" />);
+  const row = view.getByText('A');
+  fireEvent.mouseDown(row);
+  expect(mockPreload).toHaveBeenCalledWith({
+    layout: 'mobile',
+    includeBodyModules: true,
+    includeHeavyModules: true,
+  });
+  expect(mockOpenDetail).not.toHaveBeenCalled();
+  fireEvent.click(row);
+  expect(mockOpenDetail).toHaveBeenCalledTimes(1);
+  expect(mockOpenDetail).toHaveBeenCalledWith(
+    expect.objectContaining({ networkId: 'evm--1', tokenAddress: 'a' }),
+  );
+});
 
 it.each([375, 1920])(
   'offers one manual retry for failed same-row pagination at %ipx',
@@ -110,7 +146,7 @@ it.each([375, 1920])(
     fireEvent.click(view.getByRole('button', { name: 'Retry' }));
     act(() => mockUpdate());
     expect(mockLoadMore).toHaveBeenCalledTimes(1);
-    expect(view.queryByRole('button')).toBeNull();
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(mockEndReached?.()).toBe(false);
     mockState = { ...mockState, isLoadingMore: false, isLoadMoreError: true };
     act(() => mockUpdate());
@@ -129,6 +165,6 @@ it.each([375, 1920])(
       ],
     };
     act(() => mockUpdate());
-    expect(view.queryByRole('button')).toBeNull();
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
   },
 );

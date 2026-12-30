@@ -11,7 +11,10 @@ import {
   Toast,
   XStack,
 } from '@onekeyhq/components';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import type {
   IDBAccount,
   IDBDevice,
@@ -383,7 +386,7 @@ export function useAccountSelectorCreateAddress() {
                       <Button
                         variant="tertiary"
                         onPress={async () => {
-                          await dialog.close();
+                          if (!opensSupportInPanel()) await dialog.close();
                           await showIntercom();
                         }}
                         testID={AccountSelectorTestIDs.genericButton}

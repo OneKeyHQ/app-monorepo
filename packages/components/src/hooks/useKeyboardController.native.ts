@@ -6,6 +6,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export {
+  useKeyboardHandler,
   useReanimatedKeyboardAnimation,
   useKeyboardState,
 } from 'react-native-keyboard-controller';

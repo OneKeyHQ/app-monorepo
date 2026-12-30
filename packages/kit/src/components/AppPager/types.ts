@@ -60,6 +60,8 @@ export type IAppPagerProps = {
   testID?: string;
   // The pager's own tab bar (a DOM tab bar on web). It renders above the
   // `renderTabBar` output inside the same sticky slot.
+  // On native, omit selectedKey and onNativeTabPress on a controlled bar to follow the pager's
+  // page keys and let its controller handle presses and selection.
   nativeTabBar?: CollapsiblePagerViewProps['nativeTabBar'];
   onNativeTabPress?: CollapsiblePagerViewProps['onNativeTabPress'];
   onNativeToolbarPress?: CollapsiblePagerViewProps['onNativeToolbarPress'];

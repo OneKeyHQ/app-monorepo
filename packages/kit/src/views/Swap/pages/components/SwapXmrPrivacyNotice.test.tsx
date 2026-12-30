@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 
 import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
+import zhCN from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
 
@@ -145,9 +146,9 @@ jest.mock(
   }),
 );
 
-function notice(onBalanceVerified?: () => void) {
+function notice(onBalanceVerified?: () => void, locale: 'en' | 'zh-CN' = 'en') {
   return (
-    <IntlProvider locale="en" messages={enUS}>
+    <IntlProvider locale={locale} messages={locale === 'en' ? enUS : zhCN}>
       <SwapXmrPrivacyNotice
         accountId="fixture-account"
         networkId="xmr--0"
@@ -183,6 +184,20 @@ it.each([true, false])(
     expect(onBalanceVerified).toHaveBeenCalledTimes(1);
   },
 );
+
+it('updates the locked XMR amount and unlock time notice when the locale changes', () => {
+  mockConfirming = true;
+  const { rerender } = render(notice());
+  const warning = () =>
+    screen.getByTestId('swap-xmr-privacy-notice').textContent;
+  expect(warning()).toBe(
+    '0.4 XMR not yet spendable. Received funds and change unlock in about 20 minutes.',
+  );
+  rerender(notice(undefined, 'zh-CN'));
+  expect(warning()).toBe(
+    '0.4 XMR 暂不可用。收到的资金和找零约需 20 分钟解锁。',
+  );
+});
 
 it('shows the wallet sync card while the wallet is still syncing', () => {
   mockCanSend = false;
