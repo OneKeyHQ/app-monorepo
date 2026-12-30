@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { IDialogContainerProps } from '@onekeyhq/components';
 import { Dialog } from '@onekeyhq/components';
+import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import {
@@ -35,12 +36,14 @@ let mockPanel = false;
 let mockForceUpdate = true;
 let mockContainerProps: IDialogContainerProps;
 const mockUpdateInfo: {
+  status: EAppUpdateStatus;
   latestVersion: string;
   updateStrategy: number;
   storeUrl?: string;
   downloadUrl?: string;
   featuredChangelog: { features: Array<{ title: string }> };
 } = {
+  status: EAppUpdateStatus.notify,
   latestVersion: '99.0.0',
   updateStrategy: 1,
   featuredChangelog: { features: [{ title: 'Test update' }] },

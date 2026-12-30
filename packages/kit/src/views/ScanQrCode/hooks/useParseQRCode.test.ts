@@ -9,6 +9,8 @@ import {
 } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
+  EAppUpdateRoutes,
+  EModalRoutes,
   ERootRoutes,
   EScanQrCodeModalPages,
   type IScanQrCodeModalParamList,
@@ -124,6 +126,24 @@ beforeEach(() => {
   mockGetCurrentRoute.mockReset();
   mockGetRootState.mockReset();
   mockPushUrlAccountPage.mockReset();
+});
+
+it('keeps the update preview route on non-desktop platforms', async () => {
+  mockParse.mockResolvedValueOnce({
+    type: EQRCodeHandlerType.UPDATE_PREVIEW,
+    data: {},
+  });
+  await parseQRCodeWithDeps(
+    'https://app.onekey.so/modal/update/preview',
+    { autoExecuteParsedAction: true },
+    {
+      ...deps,
+      navigation: { ...deps.navigation, pushModal: mockPushModal },
+    },
+  );
+  expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
+    screen: EAppUpdateRoutes.UpdatePreview,
+  });
 });
 
 it.each([
