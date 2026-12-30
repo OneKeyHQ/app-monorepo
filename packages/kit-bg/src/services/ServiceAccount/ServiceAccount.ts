@@ -7756,16 +7756,25 @@ class ServiceAccount extends ServiceBase {
         void operation();
         return;
       }
-      void this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
-        operation,
-        {
-          deviceKey:
-            params.wallet?.associatedDevice ||
-            params.deviceId ||
-            params.connectId,
-          priority: params.withUserInteraction ? 'normal' : 'background',
-        },
-      );
+      const deviceKey =
+        params.wallet?.associatedDevice || params.deviceId || params.connectId;
+      if (params.withUserInteraction) {
+        void this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
+          operation,
+          {
+            deviceKey,
+            priority: 'normal',
+          },
+        );
+      } else {
+        void this.backgroundApi.serviceHardwareUI.tryRunExclusiveOneKeyOperation(
+          operation,
+          {
+            deviceKey,
+            priority: 'background',
+          },
+        );
+      }
     },
     3000,
     {

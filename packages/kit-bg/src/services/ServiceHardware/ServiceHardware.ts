@@ -2265,17 +2265,19 @@ class ServiceHardware extends ServiceBase {
   @backgroundMethod()
   async resetHardwareSDK() {
     await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
-    await this.runForegroundOneKeyOperation(async () => {
-      await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
-      return this.sdkInstanceMutex.runExclusive(async () => {
-        this.resetHardwareUiEventQueue();
-        this.clearTrackedConnectedDevices();
-        this.registeredEvents = false;
-        await resetHardwareSDKInstance();
-        this.activeHardwareSDKInstance = undefined;
-        this.activeHardwareTransportType = undefined;
-      });
-    });
+    await this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
+      async () => {
+        await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
+        return this.sdkInstanceMutex.runExclusive(async () => {
+          this.resetHardwareUiEventQueue();
+          this.clearTrackedConnectedDevices();
+          this.registeredEvents = false;
+          await resetHardwareSDKInstance();
+          this.activeHardwareSDKInstance = undefined;
+          this.activeHardwareTransportType = undefined;
+        });
+      },
+    );
   }
 
   @backgroundMethod()
@@ -3163,12 +3165,14 @@ class ServiceHardware extends ServiceBase {
     walletId,
     immediate,
     oneKeyOperationLease,
+    hardwareTransportType,
   }: {
     connectId?: string;
     walletId?: string;
     forceDeviceResetToHome?: boolean;
     immediate?: boolean;
     oneKeyOperationLease?: IOneKeyHardwareOperationLease;
+    hardwareTransportType?: EHardwareTransportType;
     deviceType?: string;
   }) {
     const manager =
@@ -3206,6 +3210,7 @@ class ServiceHardware extends ServiceBase {
             : await this.getSDKInstance({
                 connectId,
                 hardwareCallContext: EHardwareCallContext.SILENT_CALL,
+                ...(hardwareTransportType ? { hardwareTransportType } : {}),
               });
         if (!isCurrent()) return;
         // sdk.cancel() always cause device re-emit UI_EVENT:  ui-close_window
@@ -4787,49 +4792,51 @@ class ServiceHardware extends ServiceBase {
     transportType: EHardwareTransportType;
   }) {
     await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
-    return this.runForegroundOneKeyOperation(async () => {
-      await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
-      try {
-        if (platformEnv.isExtensionBackgroundServiceWorker) {
-          return await this.sdkInstanceMutex.runExclusive(async () => {
-            const targetType =
-              deviceUtils.normalizeHardwareTransportTypeForPlatform({
-                transportType,
+    return this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
+      async () => {
+        await this.backgroundApi.serviceHardwareUI?.assertNotFirmwareUpdating?.();
+        try {
+          if (platformEnv.isExtensionBackgroundServiceWorker) {
+            return await this.sdkInstanceMutex.runExclusive(async () => {
+              const targetType =
+                deviceUtils.normalizeHardwareTransportTypeForPlatform({
+                  transportType,
+                });
+              const instance = await this.getSDKInstanceWithLifecycleLock({
+                connectId: undefined,
+                hardwareTransportType: targetType,
+                persistTransportType: false,
               });
-            const instance = await this.getSDKInstanceWithLifecycleLock({
-              connectId: undefined,
-              hardwareTransportType: targetType,
-              persistTransportType: false,
+              if (this.activeHardwareTransportType !== targetType) {
+                throw new OneKeyLocalError('Hardware transport is locked');
+              }
+              await this.connectionManager.setCurrentTransportType(targetType);
+              return instance;
             });
-            if (this.activeHardwareTransportType !== targetType) {
-              throw new OneKeyLocalError('Hardware transport is locked');
-            }
-            await this.connectionManager.setCurrentTransportType(targetType);
-            return instance;
+          }
+
+          // 1. Update transport type setting
+          await this.backgroundApi.serviceSetting.setHardwareTransportType(
+            transportType,
+          );
+
+          // Recreate the SDK under the lifecycle lock when the transport changes.
+          const newInstance = await this.getSDKInstance({
+            connectId: undefined,
+            hardwareTransportType: transportType,
           });
+
+          console.log(
+            `Successfully switched hardware transport type to: ${transportType}`,
+          );
+
+          return newInstance;
+        } catch (error) {
+          console.error('Failed to switch hardware transport type:', error);
+          throw error;
         }
-
-        // 1. Update transport type setting
-        await this.backgroundApi.serviceSetting.setHardwareTransportType(
-          transportType,
-        );
-
-        // Recreate the SDK under the lifecycle lock when the transport changes.
-        const newInstance = await this.getSDKInstance({
-          connectId: undefined,
-          hardwareTransportType: transportType,
-        });
-
-        console.log(
-          `Successfully switched hardware transport type to: ${transportType}`,
-        );
-
-        return newInstance;
-      } catch (error) {
-        console.error('Failed to switch hardware transport type:', error);
-        throw error;
-      }
-    });
+      },
+    );
   }
 
   @backgroundMethod()
@@ -4937,7 +4944,7 @@ class ServiceHardware extends ServiceBase {
     bootloaderRecoveryDeviceType?: IDeviceType;
     expectedDeviceId?: string;
   }) {
-    return this.runForegroundOneKeyOperation(async () => {
+    const runProbe = async () => {
       if (platformEnv.isDesktop) {
         try {
           await this.getSingleFirmwareUsbDevice(params?.connectProtocol);
@@ -4955,7 +4962,15 @@ class ServiceHardware extends ServiceBase {
         params?.bootloaderRecoveryDeviceType,
         params?.expectedDeviceId,
       );
-    }, params?.connectId);
+    };
+    const serviceHardwareUI = this.backgroundApi?.serviceHardwareUI;
+    if (!serviceHardwareUI?.runExclusiveOneKeyOperation) {
+      return runProbe();
+    }
+    return serviceHardwareUI.runExclusiveOneKeyOperation(() => runProbe(), {
+      deviceKey: params?.connectId,
+      priority: 'normal',
+    });
   }
 
   private async getSingleFirmwareUsbDevice(

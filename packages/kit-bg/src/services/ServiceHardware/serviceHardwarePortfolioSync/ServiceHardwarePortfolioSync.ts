@@ -2816,6 +2816,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
         void this.backgroundApi.serviceHardware.cancel({
           connectId: hardwareConnectId,
           oneKeyOperationLease: lease,
+          ...(hardwareTransportType ? { hardwareTransportType } : {}),
         });
       };
       if (!isExecutionCurrent()) {
@@ -2898,6 +2899,13 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       // Keep the global hardware lock until the device call settles, even if
       // persisting the attempt state fails first.
       if (uploadResult.status === 'rejected') {
+        if (
+          abortSignal?.aborted &&
+          isGenerationCurrent() &&
+          syncMode === 'silent'
+        ) {
+          return scheduleBusyRetryResult();
+        }
         await this.reportPortfolioSyncResult({
           error: uploadResult.reason,
           eventPayload,

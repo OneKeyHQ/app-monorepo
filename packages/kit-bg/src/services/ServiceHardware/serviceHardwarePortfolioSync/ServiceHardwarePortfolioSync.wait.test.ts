@@ -4544,6 +4544,7 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
 
     expect(cancel).toHaveBeenCalledWith({
       connectId: 'PRO2_CONNECT_ID',
+      hardwareTransportType: EHardwareTransportType.WEBUSB,
       oneKeyOperationLease: lease,
     });
     expect(uploadPortfolioPackage).not.toHaveBeenCalled();
@@ -4601,8 +4602,12 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
 
     expect(cancel).toHaveBeenCalledWith({
       connectId: 'PRO2_CONNECT_ID',
+      hardwareTransportType: EHardwareTransportType.WEBUSB,
       oneKeyOperationLease: lease,
     });
+    expect((service as unknown as { lastResult: unknown }).lastResult).toEqual(
+      expect.objectContaining({ status: 'hardware-busy' }),
+    );
   });
 
   test('skips silent portfolio upload while firmware update workflow is running', async () => {
