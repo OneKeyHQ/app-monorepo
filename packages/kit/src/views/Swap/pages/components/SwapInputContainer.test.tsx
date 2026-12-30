@@ -1747,178 +1747,104 @@ describe('Android trade amounts', () => {
     });
   });
 
-  it('matches the true native selection across finite Android focus, selection, and touch orderings', () => {
-    // Exhaustively check direct non-Max tap event orders (selection-before-focus
-    // without re-emit, batched and split ticks, touch before/between/after/absent)
-    // against the invariant: next key edits the exact native selection while blur
-    // caret stays 0 and focus never emits a speculative end write or collapses ranges.
-    const cases: {
-      name: string;
-      text: string;
-      selections: [number, number][];
-      key: '6' | '9' | 'backspace';
-      expected: string;
-    }[] = [
-      {
-        name: 'end (5,5)',
-        text: '12345',
-        selections: [[5, 5]],
-        key: '6',
-        expected: '123456',
-      },
-      {
-        name: 'middle (2,2)',
-        text: '12345',
-        selections: [[2, 2]],
-        key: 'backspace',
-        expected: '1345',
-      },
-      {
-        name: 'start omitted',
-        text: '12345',
-        selections: [],
-        key: '9',
-        expected: '912345',
-      },
-      {
-        name: 'start (0,0)',
-        text: '12345',
-        selections: [[0, 0]],
-        key: '9',
-        expected: '912345',
-      },
-      {
-        name: 'range (1,4)',
-        text: '12345',
-        selections: [[1, 4]],
-        key: '9',
-        expected: '195',
-      },
-      {
-        name: 'two-step range (4,4)->(4,7)',
-        text: '1234567',
-        selections: [
-          [4, 4],
-          [4, 7],
-        ],
-        key: '9',
-        expected: '12349',
-      },
-    ];
-    const schedules = [
-      'sel-focus-batch',
-      'sel-rerender-focus',
-      'touch-sel-focus',
-      'sel-touch-focus',
-      'sel-focus-touch',
-      'focus-sel-batch',
-      'focus-then-sel',
-      'split-range-around-focus',
-    ] as const;
-
-    const runOrder = (
-      c: (typeof cases)[number],
-      schedule: (typeof schedules)[number],
-      stamp: number,
-    ) => {
-      if (schedule === 'split-range-around-focus' && c.selections.length < 2)
-        return;
-      const view = renderWithKeypad(ESwapDirectionType.FROM, c.text);
-      const emitSel = ([start, end]: [number, number]) =>
-        mockFieldEditor?.onSelection({ value: c.text, start, end });
-      const emitTouch = () => {
-        const t = touch(stamp);
-        mockKeypadTouchStart?.(t);
-        mockCardTouchStart?.(t);
+  it.each<
+    [string, string, [number, number][], '6' | '9' | 'backspace', string]
+  >([
+    ['end', '12345', [[5, 5]], '6', '123456'],
+    ['middle', '12345', [[2, 2]], 'backspace', '1345'],
+    ['start without a callback', '12345', [], '9', '912345'],
+    ['start', '12345', [[0, 0]], '9', '912345'],
+    ['range', '12345', [[1, 4]], '9', '195'],
+    [
+      'two-step range',
+      '1234567',
+      [
+        [4, 4],
+        [4, 7],
+      ],
+      '9',
+      '12349',
+    ],
+  ])(
+    'edits the native %s across focus and touch orders',
+    (_, text, selections, key, expected) => {
+      const select = ([start, end]: [number, number]) =>
+        mockFieldEditor?.onSelection({ value: text, start, end });
+      const selection = () => selections.forEach(select);
+      const fieldFocus = () => mockLastInputProps?.onFocus?.();
+      const fieldTouch = () => {
+        const event = touch(10);
+        mockKeypadTouchStart?.(event);
+        mockCardTouchStart?.(event);
       };
-      // Pre-gesture blur echo and stale wrong-value selection must not pollute.
-      act(() => {
-        mockFieldEditor?.onSelection({ value: c.text, start: 0, end: 0 });
-        mockFieldEditor?.onSelection({ value: '99999', start: 3, end: 3 });
-      });
-      expect(mockFieldEditor?.caret).toBe(0);
-
-      if (schedule === 'sel-focus-batch') {
+      const batch = (...events: (() => void)[]) =>
+        act(() => events.forEach((emit) => emit()));
+      const check = (
+        order: string,
+        gesture: (view: ReturnType<typeof renderWithKeypad>) => void,
+        caret = 0,
+      ) => {
+        const view = renderWithKeypad(ESwapDirectionType.FROM, text);
+        // A blur echo and a callback for an old value cannot affect the next tap.
         act(() => {
-          c.selections.forEach(emitSel);
-          mockLastInputProps?.onFocus?.();
+          select([0, 0]);
+          mockFieldEditor?.onSelection({ value: '99999', start: 3, end: 3 });
         });
-      } else if (schedule === 'sel-rerender-focus') {
-        act(() => {
-          c.selections.forEach(emitSel);
-        });
-        // Still blurred: visible blur caret stays 0 before focus arrives.
         expect(mockFieldEditor?.caret).toBe(0);
-        view.setAmount(c.text);
-        expect(mockFieldEditor?.caret).toBe(0);
-        focus();
-      } else if (schedule === 'touch-sel-focus') {
-        act(() => {
-          emitTouch();
-          c.selections.forEach(emitSel);
-          mockLastInputProps?.onFocus?.();
+        gesture(view);
+        expect({ order, caret: mockFieldEditor?.caret }).toEqual({
+          order,
+          caret,
         });
-      } else if (schedule === 'sel-touch-focus') {
         act(() => {
-          c.selections.forEach(emitSel);
-          emitTouch();
-          mockLastInputProps?.onFocus?.();
-        });
-      } else if (schedule === 'sel-focus-touch') {
-        act(() => {
-          c.selections.forEach(emitSel);
-          mockLastInputProps?.onFocus?.();
-        });
-        act(emitTouch);
-      } else if (schedule === 'focus-sel-batch') {
-        act(() => {
-          mockLastInputProps?.onFocus?.();
-          c.selections.forEach(emitSel);
-        });
-      } else if (schedule === 'focus-then-sel') {
-        focus();
-        if (c.selections.length > 0) {
-          act(() => {
-            c.selections.forEach(emitSel);
+          expect({
+            order,
+            edit: mockKeypadEditor?.applyKey(text, key),
+          }).toEqual({
+            order,
+            edit: { status: 'accepted', value: expected },
           });
-        }
-      } else if (schedule === 'split-range-around-focus') {
-        act(() => {
-          emitSel(c.selections[0]);
-          mockLastInputProps?.onFocus?.();
         });
-        act(() => {
-          emitSel(c.selections[1]);
-        });
-      }
+        view.unmount();
+      };
 
-      const lastSel = c.selections.at(-1);
-      const isRange = Boolean(lastSel && lastSel[0] !== lastSel[1]);
-      if (schedule !== 'focus-then-sel' || isRange || !lastSel) {
+      // Android can send a single selection before focus, with no later callback.
+      check('selection before focus', () => batch(selection, fieldFocus));
+      check('render before focus', (view) => {
+        batch(selection);
         expect(mockFieldEditor?.caret).toBe(0);
+        view.setAmount(text);
+        expect(mockFieldEditor?.caret).toBe(0);
+        focus();
+      });
+      check('touch first', () => batch(fieldTouch, selection, fieldFocus));
+      check('touch before focus', () =>
+        batch(selection, fieldTouch, fieldFocus),
+      );
+      check('touch after focus', () => {
+        batch(selection, fieldFocus);
+        batch(fieldTouch);
+      });
+      check('focus first in batch', () => batch(fieldFocus, selection));
+      // Only a collapsed caret arriving after focus commits can move the
+      // rendered caret. A write over a native range would collapse it.
+      const last = selections.at(-1);
+      check(
+        'focus commits first',
+        () => {
+          focus();
+          batch(selection);
+        },
+        last && last[0] === last[1] ? last[1] : 0,
+      );
+      if (selections.length === 2) {
+        check('range spans focus', () => {
+          batch(() => select(selections[0]), fieldFocus);
+          batch(() => select(selections[1]));
+        });
       }
-      let result;
-      act(() => {
-        result = mockKeypadEditor?.applyKey(c.text, c.key);
-      });
-      expect({ case: c.name, schedule, result }).toEqual({
-        case: c.name,
-        schedule,
-        result: { status: 'accepted', value: c.expected },
-      });
-      view.unmount();
-    };
-
-    cases.forEach((c, caseIndex) => {
-      schedules.forEach((schedule, scheduleIndex) => {
-        runOrder(
-          c,
-          schedule,
-          100 + caseIndex * schedules.length + scheduleIndex,
-        );
-      });
-    });
-  });
+    },
+  );
 
   it('drops stale post-blur/old-revision selections and keeps pre-focus Max and card-blank rules', () => {
     const view = renderWithKeypad(ESwapDirectionType.FROM, '12345');
@@ -2214,8 +2140,19 @@ describe('Android trade amounts', () => {
 
   it('leaves other platforms at their usual caret', () => {
     platformEnv.isNativeAndroid = false;
-    renderWithKeypad(ESwapDirectionType.FROM, value);
-    expect(mockFieldEditor?.caret).toBe(value.length);
+    const text = '12345';
+    const view = renderWithKeypad(ESwapDirectionType.FROM, text);
+    expect(mockFieldEditor?.caret).toBe(text.length);
+    focus();
+    act(() => mockFieldEditor?.onSelection({ value: text, start: 2, end: 3 }));
+    mockMaxSnapshot = { displayAmount: text };
+    view.setAmount(text);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(text, '9')).toEqual({
+        status: 'accepted',
+        value: '12945',
+      });
+    });
   });
 });
 

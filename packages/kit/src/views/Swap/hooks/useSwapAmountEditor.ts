@@ -56,7 +56,7 @@ export function useSwapAmountEditor({
     // a new value is already reset by useAmountEditor, and failed/pending taps
     // leave the user's manual selection untouched.
     const committedSameValueMax =
-      enabled &&
+      androidKeypad &&
       focused &&
       sameValue &&
       activeMaxSnapshot !== undefined &&
@@ -88,7 +88,6 @@ export function useSwapAmountEditor({
   }, [
     activeMaxSnapshot,
     androidKeypad,
-    enabled,
     focused,
     isMax,
     position,
