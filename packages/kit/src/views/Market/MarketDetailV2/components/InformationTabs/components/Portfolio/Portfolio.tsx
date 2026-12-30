@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -13,9 +13,8 @@ import { useCurrencyPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import type { ICurrencyItem } from '@onekeyhq/shared/types';
 import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
-
-import { MarketDetailList } from '../../layout/MarketDetailScroll';
 
 import {
   PnlUnsupportedHint,
@@ -26,13 +25,8 @@ import { PortfolioHeaderNormal } from './layout/PortfolioHeaderNormal';
 import { PortfolioHeaderSmall } from './layout/PortfolioHeaderSmall';
 import { PortfolioItemNormal } from './layout/PortfolioItemNormal';
 import { PortfolioItemSmall } from './layout/PortfolioItemSmall';
-
-import type { FlatListProps } from 'react-native';
-
-const CONTENT_CONTAINER_STYLE = {
-  flexGrow: 1,
-  paddingBottom: platformEnv.isNativeAndroid ? 84 : 32,
-};
+import { portfolioItemKey } from './portfolioItemKey';
+import { PortfolioList } from './PortfolioList';
 
 interface IPortfolioProps {
   accountAddress?: string;
@@ -55,6 +49,19 @@ interface IPortfolioProps {
   isMarketDetail?: boolean;
 }
 
+export interface IPortfolioListProps extends Pick<
+  IPortfolioProps,
+  'accountAddress' | 'onItemPress' | 'tokenLogoUrl'
+> {
+  data: IMarketAccountPortfolioDisplayItem[];
+  currencyMap: Record<string, ICurrencyItem>;
+  isStock: boolean;
+  wide: boolean;
+  scrollEnabled: boolean;
+  listEmpty: ReactElement;
+  listFooter?: ReactElement;
+}
+
 function PortfolioBase({
   accountAddress,
   hasAccount,
@@ -73,37 +80,8 @@ function PortfolioBase({
   const { gtLg } = useMedia();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const canShowPortfolio = hasAccount ?? Boolean(accountAddress);
-  const isMobileStock = platformEnv.isNative && isStock;
-
-  const renderPortfolioItem = useCallback(
-    (item: IMarketAccountPortfolioDisplayItem) => {
-      return gtLg && !isMobileStock ? (
-        <PortfolioItemNormal
-          item={item}
-          tokenLogoUrl={tokenLogoUrl}
-          onPress={onItemPress}
-        />
-      ) : (
-        <PortfolioItemSmall
-          item={item}
-          onPress={onItemPress}
-          isStock={isMobileStock}
-        />
-      );
-    },
-    [gtLg, isMobileStock, onItemPress, tokenLogoUrl],
-  );
-
-  const renderItem: FlatListProps<IMarketAccountPortfolioDisplayItem>['renderItem'] =
-    useCallback(({ item }) => renderPortfolioItem(item), [renderPortfolioItem]);
-
-  const keyExtractor = useCallback(
-    (item: IMarketAccountPortfolioDisplayItem) =>
-      [item.networkId, item.tokenId, item.accountAddress, item.tokenAddress]
-        .filter(Boolean)
-        .join('-'),
-    [],
-  );
+  const isMobileStock = Boolean(platformEnv.isNative && isStock);
+  const wide = gtLg && !isMobileStock;
 
   let emptyContent: ReactElement;
   if (isPending || (!isMarketDetail && canShowPortfolio && isRefreshing)) {
@@ -160,18 +138,23 @@ function PortfolioBase({
     ) : undefined;
 
   if (standalone) {
+    const Item = wide ? PortfolioItemNormal : PortfolioItemSmall;
     return (
       <YStack>
-        {gtLg && !isMobileStock ? (
+        {wide ? (
           <PortfolioHeaderNormal />
         ) : (
           <PortfolioHeaderSmall isStock={isMobileStock} />
         )}
         {data.length > 0
           ? data.map((item) => (
-              <Fragment key={keyExtractor(item)}>
-                {renderPortfolioItem(item)}
-              </Fragment>
+              <Item
+                key={portfolioItemKey(item)}
+                item={item}
+                tokenLogoUrl={tokenLogoUrl}
+                isStock={isMobileStock}
+                onPress={onItemPress}
+              />
             ))
           : emptyContent}
         {pnlUnsupportedHint}
@@ -180,17 +163,17 @@ function PortfolioBase({
   }
 
   return (
-    <MarketDetailList<IMarketAccountPortfolioDisplayItem>
-      testID="market-detail-portfolio-list"
-      showsVerticalScrollIndicator={false}
-      scrollEnabled={scrollEnabled}
+    <PortfolioList
       data={data}
-      windowSize={platformEnv.isNativeAndroid ? 3 : undefined}
-      contentContainerStyle={CONTENT_CONTAINER_STYLE}
-      renderItem={renderItem}
-      keyExtractor={keyExtractor}
-      ListEmptyComponent={emptyContent}
-      ListFooterComponent={pnlUnsupportedHint}
+      currencyMap={currencyMap}
+      accountAddress={accountAddress}
+      tokenLogoUrl={tokenLogoUrl}
+      isStock={isMobileStock}
+      wide={wide}
+      onItemPress={onItemPress}
+      scrollEnabled={scrollEnabled}
+      listEmpty={emptyContent}
+      listFooter={pnlUnsupportedHint}
     />
   );
 }

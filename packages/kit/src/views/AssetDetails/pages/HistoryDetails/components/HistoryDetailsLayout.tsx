@@ -12,6 +12,7 @@ import { StyleSheet } from 'react-native';
 
 import {
   Badge,
+  Button,
   HeightTransition,
   Icon,
   SizableText,
@@ -492,6 +493,10 @@ function HistoryHero({
   );
 }
 
+export type IHistoryDetailsTxKey =
+  | { status: 'available'; value: string }
+  | { status: 'requiresDevice'; isRevealing: boolean; onReveal: () => void };
+
 type IHistoryDetailsLayoutProps = {
   accountId: string;
   networkId: string;
@@ -531,6 +536,7 @@ type IHistoryDetailsLayoutProps = {
   // used several. Left out, the row shows the account's own address.
   ownAddress?: string | null;
   txid: string;
+  txKey?: IHistoryDetailsTxKey;
   onOpenAddressExplorer?: (address: string) => void;
   // Whether the server warns about an address, whose ends then stay plain as on the confirm page. It is on the
   // transaction's network unless one is given.
@@ -564,6 +570,7 @@ function HistoryDetailsContent({
   isFromNotification,
   ownAddress,
   txid,
+  txKey,
   onOpenAddressExplorer,
   isFlaggedAddress,
   onOpenTxExplorer,
@@ -748,6 +755,35 @@ function HistoryDetailsContent({
               : txid}
           </SizableText>
         </CopyRow>
+        {txKey?.status === 'available' ? (
+          <CopyRow
+            alignTop
+            label={intl.formatMessage({
+              id: ETranslations.tx_history_tx_key__title,
+            })}
+            text={txKey.value}
+            copyLabel={intl.formatMessage({ id: ETranslations.global_copy })}
+          >
+            <LongValueText value={txKey.value} />
+          </CopyRow>
+        ) : null}
+        {txKey?.status === 'requiresDevice' ? (
+          <SignatureConfirmRow
+            label={intl.formatMessage({
+              id: ETranslations.tx_history_tx_key__title,
+            })}
+          >
+            <Button
+              testID="history-details-xmr-tx-key-reveal"
+              size="small"
+              variant="secondary"
+              loading={txKey.isRevealing}
+              onPress={txKey.onReveal}
+            >
+              {intl.formatMessage({ id: ETranslations.global_view })}
+            </Button>
+          </SignatureConfirmRow>
+        ) : null}
       </YStack>
       {extra}
       {/* Nothing to fold (a Lightning payment names only its own side, among the rows): no Show more. */}

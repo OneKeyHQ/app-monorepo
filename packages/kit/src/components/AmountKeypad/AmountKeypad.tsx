@@ -170,6 +170,8 @@ function BasicAmountKeypadKeys({
   return (
     <YStack
       testID={testID}
+      // RN 0.88.0, 2026-12-30. Restoring opacity on exit moved the native keys.
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       opacity={disabled ? 0.4 : 1}
       pb={AMOUNT_KEYPAD_BOTTOM_ROOM}
     >

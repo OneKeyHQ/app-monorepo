@@ -3891,7 +3891,11 @@ export function UniversalWithdraw({
     );
 
   const amountBox = (
-    <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
+    <Stack
+      position="relative"
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      opacity={amountInputDisabled ? 0.7 : 1}
+    >
       <StakingAmountInput
         title={
           inputTitle ||
