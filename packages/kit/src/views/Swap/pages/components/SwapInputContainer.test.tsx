@@ -1912,6 +1912,130 @@ describe('Android trade amounts', () => {
         value: '1.3394673677352793',
       });
     });
+    // Finite-order invariant for blurred Max with a direct range and parent card
+    // focus: same-gesture card press must preserve (1, 4) across touch/selection/
+    // commit orders, while a direct point tap still opens at the end.
+    const maxText = '12345';
+    mockMaxSnapshot = { displayAmount: maxText };
+    view.setAmount(maxText);
+    blur();
+    const fieldTouch = (ts: number) => {
+      mockKeypadTouchStart?.(touch(ts));
+      mockCardTouchStart?.(touch(ts));
+    };
+    const selectRange = () =>
+      mockFieldEditor?.onSelection({ value: maxText, start: 1, end: 4 });
+    const cardPress = () => mockCardPress?.();
+    const fieldFocus = () => mockLastInputProps?.onFocus?.();
+    const batch = (...steps: (() => void)[]) =>
+      act(() => steps.forEach((step) => step()));
+    const maxRangeOrders: [string, () => void][] = [
+      [
+        'touch -> range -> cardPress -> focus (batched)',
+        () => batch(() => fieldTouch(20), selectRange, cardPress, fieldFocus),
+      ],
+      [
+        'touch -> rerender -> range -> rerender -> cardPress -> focus (split)',
+        () => {
+          batch(() => fieldTouch(21));
+          view.setAmount(maxText);
+          batch(selectRange);
+          view.setAmount(maxText);
+          batch(cardPress, fieldFocus);
+        },
+      ],
+      [
+        'range -> touch -> cardPress -> focus (selection before touch)',
+        () => batch(selectRange, () => fieldTouch(22), cardPress, fieldFocus),
+      ],
+      [
+        'range -> rerender -> touch -> cardPress -> focus (split)',
+        () => {
+          batch(selectRange);
+          view.setAmount(maxText);
+          batch(() => fieldTouch(23), cardPress, fieldFocus);
+        },
+      ],
+      [
+        'touch -> cardPress -> range -> focus',
+        () => batch(() => fieldTouch(24), cardPress, selectRange, fieldFocus),
+      ],
+      [
+        'touch -> cardPress -> focus -> range (batched)',
+        () => batch(() => fieldTouch(25), cardPress, fieldFocus, selectRange),
+      ],
+      [
+        'touch -> point -> cardPress -> focus -> range (two-step batched)',
+        () =>
+          batch(
+            () => fieldTouch(26),
+            () =>
+              mockFieldEditor?.onSelection({
+                value: maxText,
+                start: 1,
+                end: 1,
+              }),
+            cardPress,
+            fieldFocus,
+            selectRange,
+          ),
+      ],
+    ];
+    maxRangeOrders.forEach(([order, run]) => {
+      run();
+      expect({ order, caret: mockFieldEditor?.caret }).toEqual({
+        order,
+        caret: 0,
+      });
+      act(() => {
+        expect({
+          order,
+          edit: mockKeypadEditor?.applyKey(maxText, '9'),
+        }).toEqual({
+          order,
+          edit: { status: 'accepted', value: '195' },
+        });
+      });
+      blur();
+      view.setAmount(maxText);
+    });
+    // Same-gesture point tap + parent card press on blurred Max still opens at end.
+    batch(
+      () => fieldTouch(27),
+      () => mockFieldEditor?.onSelection({ value: maxText, start: 2, end: 2 }),
+      cardPress,
+      fieldFocus,
+    );
+    expect(mockFieldEditor?.caret).toBe(maxText.length);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(maxText, '9')).toEqual({
+        status: 'accepted',
+        value: '123459',
+      });
+    });
+    // Cancelled blurred Max range must not leak into a card-blank or new direct tap.
+    blur();
+    view.setAmount(maxText);
+    batch(() => fieldTouch(28), selectRange);
+    focusCard(29);
+    expect(mockFieldEditor?.caret).toBe(maxText.length);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(maxText, '9')).toEqual({
+        status: 'accepted',
+        value: '123459',
+      });
+    });
+    blur();
+    view.setAmount(maxText);
+    batch(() => fieldTouch(30), selectRange);
+    batch(() => fieldTouch(31), cardPress, fieldFocus);
+    expect(mockFieldEditor?.caret).toBe(maxText.length);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(maxText, '9')).toEqual({
+        status: 'accepted',
+        value: '123459',
+      });
+    });
   });
 
   it('lets real native selections override seeded 0 and opens at the end for card-blank, cancelled, and Max touches', () => {
@@ -1956,10 +2080,12 @@ describe('Android trade amounts', () => {
     });
     view.setAmount('13456');
     blur();
-    // Cancelled field touch (no focus) followed by a card-blank press opens at end.
+    // Cancelled field touch (even with a buffered range) must not leak into a
+    // subsequent card-blank touch, cancelled card touch, or new direct touch.
     act(() => {
       mockKeypadTouchStart?.(touch(12));
       mockCardTouchStart?.(touch(12));
+      mockFieldEditor?.onSelection({ value: '13456', start: 1, end: 4 });
     });
     mockFocus.mockClear();
     focusCard(13);
@@ -1973,12 +2099,46 @@ describe('Android trade amounts', () => {
     });
     view.setAmount('134567');
     blur();
-    // Direct tap on a blurred Max amount still opens at the end.
-    mockMaxSnapshot = { displayAmount: value };
-    view.setAmount(value);
     act(() => {
       mockKeypadTouchStart?.(touch(14));
       mockCardTouchStart?.(touch(14));
+      mockFieldEditor?.onSelection({ value: '134567', start: 1, end: 4 });
+    });
+    act(() => mockCardTouchStart?.(touch(15)));
+    focus();
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('134567', '8')).toEqual({
+        status: 'accepted',
+        value: '8134567',
+      });
+    });
+    view.setAmount('8134567');
+    blur();
+    act(() => {
+      mockKeypadTouchStart?.(touch(16));
+      mockCardTouchStart?.(touch(16));
+      mockFieldEditor?.onSelection({ value: '8134567', start: 1, end: 4 });
+    });
+    act(() => {
+      mockKeypadTouchStart?.(touch(17));
+      mockCardTouchStart?.(touch(17));
+      mockLastInputProps?.onFocus?.();
+    });
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('8134567', '9')).toEqual({
+        status: 'accepted',
+        value: '98134567',
+      });
+    });
+    view.setAmount('98134567');
+    blur();
+    // Direct tap (with or without parent card press) on blurred Max opens at end.
+    mockMaxSnapshot = { displayAmount: value };
+    view.setAmount(value);
+    act(() => {
+      mockKeypadTouchStart?.(touch(18));
+      mockCardTouchStart?.(touch(18));
+      mockCardPress?.();
       mockLastInputProps?.onFocus?.();
     });
     expect(mockFieldEditor?.caret).toBe(value.length);

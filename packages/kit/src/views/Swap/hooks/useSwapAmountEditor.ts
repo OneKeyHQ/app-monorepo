@@ -49,6 +49,13 @@ export function useSwapAmountEditor({
     pendingSelection: undefined as IPendingSelection | undefined,
   });
 
+  const clearPendingGesture = useCallback(() => {
+    const live = liveRef.current;
+    live.openAtEnd = false;
+    live.touchStamp = undefined;
+    live.pendingSelection = undefined;
+  }, []);
+
   useLayoutEffect(() => {
     const live = liveRef.current;
     const sameValue = live.value === value;
@@ -74,11 +81,7 @@ export function useSwapAmountEditor({
     live.isMax = isMax;
     live.value = value;
     if (!sameValue || activeMaxSnapshot) live.maxSnapshot = activeMaxSnapshot;
-    if (!pending) {
-      live.openAtEnd = false;
-      live.pendingSelection = undefined;
-    }
-    if (!pending || isMax) live.touchStamp = undefined;
+    if (!pending) clearPendingGesture();
     if (committedSameValueMax) {
       reset();
       if (position) setPosition(undefined);
@@ -88,6 +91,7 @@ export function useSwapAmountEditor({
   }, [
     activeMaxSnapshot,
     androidKeypad,
+    clearPendingGesture,
     focused,
     isMax,
     position,
@@ -113,8 +117,12 @@ export function useSwapAmountEditor({
   const onTouchStart = useCallback((event?: GestureResponderEvent) => {
     const live = liveRef.current;
     if (live.focused) return;
+    const stamp = event?.nativeEvent?.timestamp ?? null;
+    if (live.touchStamp !== undefined && live.touchStamp !== stamp) {
+      live.pendingSelection = undefined;
+    }
     live.openAtEnd = false;
-    if (!live.isMax) live.touchStamp = event?.nativeEvent?.timestamp ?? null;
+    live.touchStamp = stamp;
   }, []);
 
   const handleCardTouch = useCallback(
@@ -122,18 +130,16 @@ export function useSwapAmountEditor({
       if (
         (event?.nativeEvent?.timestamp ?? null) !== liveRef.current.touchStamp
       )
-        liveRef.current.touchStamp = undefined;
+        clearPendingGesture();
       onCardTouch?.(event);
     },
-    [onCardTouch],
+    [clearPendingGesture, onCardTouch],
   );
 
   const onFocus = useCallback(() => {
     const live = liveRef.current;
     const { openAtEnd, pendingSelection } = live;
-    live.openAtEnd = false;
-    live.touchStamp = undefined;
-    live.pendingSelection = undefined;
+    clearPendingGesture();
     if (!androidKeypad || live.focused) return;
     live.focused = true;
     // Blur parks Android's native caret at 0. Keep 0 on direct non-Max taps
@@ -150,15 +156,13 @@ export function useSwapAmountEditor({
         ? prev
         : { revision: live.revision, caret: 0 },
     );
-  }, [androidKeypad, commitSelection]);
+  }, [androidKeypad, clearPendingGesture, commitSelection]);
 
   const onBlur = useCallback(() => {
     liveRef.current.focused = false;
-    liveRef.current.openAtEnd = false;
-    liveRef.current.touchStamp = undefined;
-    liveRef.current.pendingSelection = undefined;
+    clearPendingGesture();
     if (enabled) reset();
-  }, [enabled, reset]);
+  }, [clearPendingGesture, enabled, reset]);
 
   // Android scrolls to the caret even after blur. Show the leading digits
   // for every amount, including one typed by hand or edited after Max.
