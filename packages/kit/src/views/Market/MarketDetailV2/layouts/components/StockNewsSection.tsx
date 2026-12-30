@@ -295,6 +295,7 @@ export function StockNewsSection({
       showFooter: false,
       disableDrag: true,
       boundedSheetLayout: true,
+      fixedHeaderFooterHeight: 'auto',
     });
   }, [allNews, intl, isMobile, openNewsUrl]);
 
