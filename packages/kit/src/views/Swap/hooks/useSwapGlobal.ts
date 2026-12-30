@@ -66,6 +66,7 @@ import {
   useSwapInitialSelectedTokensSyncedAtom,
   useSwapMevConfigAtom,
   useSwapNativeTokenReserveGasAtom,
+  useSwapPendingMarketPairAtom,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectedTokensColdStartContextAtom,
@@ -96,6 +97,7 @@ import {
   isSwapAccountSelectionSyncAccepted,
   isSwapColdStartAllNetworkContextNetworkId,
   isSwapSelectedTokensColdStartContextMatched,
+  isSwapTokenSupportedBySwapType,
   prepareSwapSelectedAccountSyncedFromHome,
   resolveSwapTokenNetworkLogoURI,
   shouldDeferSwapDefaultSelectedTokenSyncForNativePro,
@@ -160,8 +162,8 @@ const swapTabPrefillOwners = new WeakMap<
   ISwapTabPrefillOwner
 >();
 
-function claimSwapTabPrefillAccount(
-  owner: ISwapTabPrefillOwner,
+function claimSwapSelectionAccount(
+  owner: Pick<ISwapDefaultTokenOwner, 'account'>,
   currentAccount: IAccountSelectorSelectedAccount | undefined,
 ) {
   const account = owner.account;
@@ -261,6 +263,8 @@ export function useSwapInit(
     swapNetworksRef,
   } = useSwapNetworks();
   const revalidateRestoredMarketPair = useRevalidateRestoredMarketPair();
+  const [pendingMarketPair, setPendingMarketPair] =
+    useSwapPendingMarketPairAtom();
   const [swapFromToken, setSwapFromToken] = useSwapSelectFromTokenAtom();
   const swapProFromToken = useSwapProInputToken();
   const [toToken, setToToken] = useSwapSelectToTokenAtom();
@@ -548,8 +552,19 @@ export function useSwapInit(
     if (swapInitParamsConsumptionKey) {
       consumedSwapInitParamsKeyRef.current = swapInitParamsConsumptionKey;
       deferredImportedTokensRef.current = undefined;
+      if (params?.importFromToken || params?.importToToken) {
+        setPendingMarketPair((current) =>
+          current === pendingMarketPair ? undefined : current,
+        );
+      }
     }
-  }, [swapInitParamsConsumptionKey]);
+  }, [
+    swapInitParamsConsumptionKey,
+    params?.importFromToken,
+    params?.importToToken,
+    pendingMarketPair,
+    setPendingMarketPair,
+  ]);
   const shouldPreserveUserInputAmount = useCallback(() => {
     const hasImportParams = Boolean(
       params?.importFromToken ||
@@ -1263,6 +1278,10 @@ export function useSwapInit(
       swapType: swapTypeSwitchRef.current,
     };
   }, [getSelectedAccount]);
+  const restoredMarketOwner = useMemo(
+    () => pendingMarketPair && getDefaultTokenOwner(),
+    [pendingMarketPair, getDefaultTokenOwner],
+  );
 
   const syncSwapSelectedAccountFromLatestHomeStorage = useCallback(
     async (canCommit?: () => boolean, owner?: ISwapDefaultTokenOwner) => {
@@ -1669,7 +1688,7 @@ export function useSwapInit(
         getSwapTabPrefillEditRevision() === owner.editRevision;
       const ownsSelection = () =>
         ownsEdit() &&
-        claimSwapTabPrefillAccount(owner, getSelectedAccount({ num: 0 }));
+        claimSwapSelectionAccount(owner, getSelectedAccount({ num: 0 }));
       const ownsRoute = () =>
         latestSwapInitParamsRef.current.isFocused &&
         latestSwapInitParamsRef.current.key === swapInitParamsConsumptionKey &&
@@ -2094,18 +2113,29 @@ export function useSwapInit(
     const hasImportParams =
       Boolean(hasImportTokenParams || params?.importNetworkId) &&
       hasUnconsumedSwapInitParams;
-    const ownsEmptyPair = (owner: ISwapDefaultTokenOwner) =>
+    const ownsRoute = (owner: ISwapDefaultTokenOwner) =>
       latestSwapInitParamsRef.current.isFocused &&
       owner.key === latestSwapInitParamsRef.current.key &&
-      owner.swapType === swapTypeSwitchRef.current &&
+      owner.swapType === swapTypeSwitchRef.current;
+    const ownsEmptyPair = (owner: ISwapDefaultTokenOwner) =>
+      ownsRoute(owner) &&
+      isSelectedAccountMatched(owner.account, getSelectedAccount({ num: 0 })) &&
       !fromTokenRef.current &&
-      !toTokenRef.current &&
-      isSelectedAccountMatched(owner.account, getSelectedAccount({ num: 0 }));
+      !toTokenRef.current;
     const canSeedDefaults = (owner: ISwapDefaultTokenOwner) =>
       ownsEmptyPair(owner) &&
       !fromTokenAmountRef.current.value &&
       !toTokenAmountRef.current.value;
-    const rejection = !hasImportParams && revalidateRestoredMarketPair();
+    const rejection =
+      !hasImportParams &&
+      restoredMarketOwner &&
+      revalidateRestoredMarketPair(
+        ownsRoute(restoredMarketOwner) &&
+          claimSwapSelectionAccount(
+            restoredMarketOwner,
+            getSelectedAccount({ num: 0 }),
+          ),
+      );
     if (rejection) {
       rejectedMarketPairRef.current = {
         ...getDefaultTokenOwner(),
@@ -2416,16 +2446,12 @@ export function useSwapInit(
               ? params.importToToken
               : params.importFromToken,
           ].flatMap((candidate) => (candidate ? [candidate] : [])),
-          isSupported: (token, type) => {
-            const network = swapNetworksRef.current.find(
-              (item) => item.networkId === token.networkId,
-            );
-            const supported =
-              type === ESwapTabSwitchType.BRIDGE
-                ? network?.supportCrossChainSwap
-                : network?.supportSingleSwap;
-            return Boolean(supported);
-          },
+          isSupported: (token, swapType) =>
+            isSwapTokenSupportedBySwapType({
+              token,
+              swapType,
+              swapNetworks: swapNetworksRef.current,
+            }),
         });
         if (!pair.fromToken && !pair.toToken) {
           setFromTokenAmount({ value: '', isInput: false });
@@ -2968,6 +2994,7 @@ export function useSwapInit(
     finishSwapInitParamsSync,
     rememberImportedPair,
     revalidateRestoredMarketPair,
+    restoredMarketOwner,
     pendingSwapDraft,
     markInitialSelectedTokensSynced,
     hasRefreshedSwapNetworksRef,
@@ -3173,6 +3200,7 @@ export function useSwapInit(
   }, [
     swapAddressInfo.accountInfo?.ready,
     rootSwapInitType,
+    pendingMarketPair,
     swapNetworks,
     marketDraftNetworkStatus,
     defaultConfigStatus,
