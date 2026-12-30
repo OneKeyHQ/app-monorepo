@@ -81,6 +81,8 @@ import { AssetItem } from '../../../AssetDetails/pages/HistoryDetails';
 import {
   InfoItem,
   InfoItemGroup,
+  XmrTxKeyInfoItem,
+  useXmrSentTxKeys,
 } from '../../../AssetDetails/pages/HistoryDetails/components/TxDetailsInfoItem';
 import SwapTxHistoryViewInBrowser from '../../components/SwapHistoryTxViewInBrowser';
 import { SwapOrderProgress } from '../../components/SwapOrderProgress';
@@ -1020,6 +1022,17 @@ const SwapHistoryDetailModal = () => {
   const hasXmrSwapOrder =
     isXmrSwapNetwork(txHistory?.baseInfo.fromToken.networkId) ||
     isXmrSwapNetwork(txHistory?.baseInfo.toToken.networkId);
+  const xmrPaymentNetworkId =
+    txHistory?.accountInfo?.sender?.networkId ??
+    txHistory?.baseInfo.fromNetwork?.networkId ??
+    txHistory?.baseInfo.fromToken.networkId;
+  const xmrTxKeys = useXmrSentTxKeys({
+    enabled: isXmrSwapNetwork(xmrPaymentNetworkId),
+    networkId: xmrPaymentNetworkId,
+    accountId: txHistory?.accountInfo?.sender?.accountId,
+    txid: txHistory?.txInfo.txId,
+    fallbackTxid: txHistory?.swapOrderHash?.fromTxHash,
+  });
   const shouldRenderOrderId =
     !!providerOrderId &&
     (hasXmrSwapOrder || !!txHistory?.swapInfo.orderSupportUrl) &&
@@ -1759,6 +1772,10 @@ const SwapHistoryDetailModal = () => {
               />
             ) : null}
             {renderSwapTransactionIdRows()}
+            <XmrTxKeyInfoItem
+              xmrTxKeys={xmrTxKeys}
+              testID="swap-history-xmr-tx-key"
+            />
             <InfoItem
               label={intl.formatMessage({
                 id: ETranslations.swap_history_detail_network_fee,
@@ -1834,6 +1851,7 @@ const SwapHistoryDetailModal = () => {
     renderSwapOrderStatus,
     renderSwapProvider,
     renderSwapTransactionIdRows,
+    xmrTxKeys,
     shouldRenderOrderId,
     providerOrderId,
     providerOrderExplorerUrl,

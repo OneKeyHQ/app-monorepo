@@ -86,6 +86,7 @@ import {
   IMPL_STELLAR,
   IMPL_TON,
   IMPL_TRON,
+  IMPL_XMR,
   IMPL_XRP,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
@@ -149,7 +150,12 @@ import {
 } from './components/HistoryDetailsLayout';
 import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
 import { getTronResourceUsage } from './components/TronTxMeta';
-import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
+import {
+  InfoItem,
+  InfoItemGroup,
+  XmrTxKeyInfoItem,
+  useXmrSentTxKeys,
+} from './components/TxDetailsInfoItem';
 import { TxKYTRiskCheck } from './components/TxKYTRiskCheck';
 import { getTxConfirmSubtitle } from './txConfirmSubtitle';
 
@@ -157,6 +163,7 @@ import type {
   IHistoryDetailsEndpoint,
   IHistoryDetailsHero,
   IHistoryDetailsHeroRow,
+  IHistoryDetailsTxKey,
 } from './components/HistoryDetailsLayout';
 import type { RouteProp } from '@react-navigation/core';
 import type { ColorValue } from 'react-native';
@@ -534,6 +541,29 @@ function HistoryDetails() {
   }, [isLocalWalletHistory, networkId]);
   const accountAddress = route.params?.accountAddress || account?.address;
   const txid = transactionHash || historyTxParam?.decodedTx.txid || '';
+  const xmrTxKeys = useXmrSentTxKeys({
+    enabled:
+      network?.impl === IMPL_XMR ||
+      networkUtils.getNetworkImpl({ networkId }) === IMPL_XMR,
+    networkId,
+    accountId,
+    txid,
+  });
+  const newLayoutXmrTxKey = useMemo<IHistoryDetailsTxKey | undefined>(() => {
+    if (xmrTxKeys.status === 'available' && xmrTxKeys.txKey) {
+      return { status: 'available', value: xmrTxKeys.txKey };
+    }
+    if (xmrTxKeys.status === 'requiresDevice') {
+      return {
+        status: 'requiresDevice',
+        isRevealing: xmrTxKeys.isRevealing,
+        onReveal: () => {
+          void xmrTxKeys.reveal();
+        },
+      };
+    }
+    return undefined;
+  }, [xmrTxKeys]);
   const isInitialPrivateSendHistory = historyTxParam
     ? isPrivateSendHistoryTx(historyTxParam)
     : false;
@@ -2638,6 +2668,7 @@ function HistoryDetails() {
           return badge?.type === 'critical' || badge?.type === 'warning';
         }}
         txid={txid}
+        txKey={newLayoutXmrTxKey}
         notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={
           vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
@@ -2900,6 +2931,10 @@ function HistoryDetails() {
                     }
               }
             />
+            <XmrTxKeyInfoItem
+              xmrTxKeys={xmrTxKeys}
+              testID="history-details-xmr-tx-key"
+            />
             <InfoItem
               label={intl.formatMessage({
                 id:
@@ -2993,6 +3028,7 @@ function HistoryDetails() {
     txDetails?.binaryMemos,
     isLocalWalletHistory,
     txid,
+    xmrTxKeys,
     vaultSettings?.hideBlockExplorer,
     vaultSettings?.nonceRequired,
     vaultSettings?.isUtxo,

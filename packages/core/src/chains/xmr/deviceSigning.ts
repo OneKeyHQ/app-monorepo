@@ -1,5 +1,6 @@
 // cspell:ignore tsx clsag clsags varint subaddr rsig
 import { chacha20poly1305 } from '@noble/ciphers/chacha';
+import { hmac } from '@noble/hashes/hmac';
 import { keccak_256 as keccak256 } from '@noble/hashes/sha3';
 import { z } from 'zod';
 
@@ -207,4 +208,90 @@ export function openXmrDeviceSignatures({
     }
     return bufferUtils.bytesToHex(plain);
   });
+}
+
+const TX_KEY_NONCE_BYTES = 12;
+const TX_KEY_TAG_BYTES = 16;
+const TX_KEY_BYTES = 32;
+// 1 primary tx key + up to 16 additional tx keys (matches SimpleDbEntityPrivacyChainXmrSent).
+const MAX_TX_KEY_COUNT = 17;
+
+/**
+ * Opens the ChaCha20-Poly1305 packed tx keys returned by `MoneroGetTxKeyAck`
+ * (`nonce (12B) || ciphertext || poly1305 tag (16B)`).
+ * Matches trezor-firmware `apps/monero/get_tx_keys.py` (`keccak_2hash` +
+ * `compute_hmac(salt, passwd)` using Keccak-256 rate 136).
+ */
+export function openXmrDeviceTxKeys({
+  viewPrivateKeyHex,
+  txPrefixHash,
+  salt,
+  txEncKeys,
+}: {
+  viewPrivateKeyHex: string;
+  txPrefixHash: string;
+  salt: string;
+  txEncKeys: string;
+}): { txKey: string; additionalTxKeys: string[] } {
+  if (
+    !hex32.safeParse(viewPrivateKeyHex).success ||
+    !hex32.safeParse(txPrefixHash).success ||
+    !hex32.safeParse(salt).success ||
+    !hexBytes.safeParse(txEncKeys).success
+  ) {
+    throw new OneKeyLocalError('xmr: malformed hardware tx key material');
+  }
+  const viewKey = bufferUtils.hexToBytes(viewPrivateKeyHex);
+  const prefixHash = bufferUtils.hexToBytes(txPrefixHash);
+  const saltBytes = bufferUtils.hexToBytes(salt);
+  const packed = bufferUtils.hexToBytes(txEncKeys);
+  const cipherLen = packed.length - TX_KEY_NONCE_BYTES - TX_KEY_TAG_BYTES;
+  if (
+    cipherLen < TX_KEY_BYTES ||
+    cipherLen % TX_KEY_BYTES !== 0 ||
+    cipherLen > MAX_TX_KEY_COUNT * TX_KEY_BYTES
+  ) {
+    viewKey.fill(0);
+    throw new OneKeyLocalError('xmr: malformed hardware tx key ciphertext');
+  }
+  const passwdInput = new Uint8Array(viewKey.length + prefixHash.length);
+  let passwd: Uint8Array | undefined;
+  let encKey: Uint8Array | undefined;
+  let plain: Uint8Array | undefined;
+  try {
+    passwdInput.set(viewKey, 0);
+    passwdInput.set(prefixHash, viewKey.length);
+    passwd = keccak256(keccak256(passwdInput));
+    encKey = hmac(keccak256, saltBytes, passwd);
+    const nonce = packed.subarray(0, TX_KEY_NONCE_BYTES);
+    const ciphertextAndTag = packed.subarray(TX_KEY_NONCE_BYTES);
+    try {
+      plain = chacha20poly1305(encKey, nonce).decrypt(ciphertextAndTag);
+    } catch {
+      throw new OneKeyLocalError('xmr: tx key from the device does not open');
+    }
+    if (
+      plain.length < TX_KEY_BYTES ||
+      plain.length % TX_KEY_BYTES !== 0 ||
+      plain.length > MAX_TX_KEY_COUNT * TX_KEY_BYTES
+    ) {
+      throw new OneKeyLocalError('xmr: malformed tx key from the device');
+    }
+    const keys: string[] = [];
+    for (let offset = 0; offset < plain.length; offset += TX_KEY_BYTES) {
+      keys.push(
+        bufferUtils.bytesToHex(plain.subarray(offset, offset + TX_KEY_BYTES)),
+      );
+    }
+    return {
+      txKey: keys[0],
+      additionalTxKeys: keys.slice(1),
+    };
+  } finally {
+    viewKey.fill(0);
+    passwdInput.fill(0);
+    passwd?.fill(0);
+    encKey?.fill(0);
+    plain?.fill(0);
+  }
 }
