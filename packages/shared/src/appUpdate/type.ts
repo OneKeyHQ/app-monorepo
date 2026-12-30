@@ -47,7 +47,7 @@ export function isAllowedDesktopUpdateUrl(url: URL): boolean {
 }
 
 export enum EUpdateStrategy {
-  // Download and install silently in the background; only show UI when ready to install.
+  // Background download without a prompt. The desktop capsule can show progress before installation.
   silent = 0,
   // Block the user until update is applied. Shows a full-screen modal that cannot be dismissed.
   force = 1,

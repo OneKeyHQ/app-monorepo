@@ -8,7 +8,6 @@ import {
   ImpactFeedbackStyle,
   Page,
   Stack,
-  XStack,
   YStack,
 } from '@onekeyhq/components';
 import type { IButtonProps, IXStackProps } from '@onekeyhq/components';
@@ -20,11 +19,12 @@ import { EarnGuideFooterSlotContext } from '../../Earn/components/phoneGuide/ear
 import { EarnPhoneGuideCard } from '../../Earn/components/phoneGuide/EarnPhoneGuideCard';
 import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
 
+import { EarnColumnActions } from './EarnColumnActions';
 import { EarnFooterFade } from './EarnFooterFade';
 import { EARN_BUTTON_LOOK_TRANSITION } from './UniversalStake/EarnFormSummary';
 
 /**
- * A number reserves the side column's width in the modal footer.
+ * A number identifies the width of a separate offers column.
  */
 export const EarnFormActionPlacementContext = createContext<
   'footer' | 'inline' | 'fixed' | number
@@ -216,8 +216,10 @@ export function EarnFormFooter({
       }}
     />
   );
-  const content = (
-    <YStack bg="$bgApp">
+  // Fees, approval steps and funding options change height. Keep them in
+  // the scrolling form, above the fixed position summary and buttons.
+  const beforeAction = (
+    <>
       {guideSlot?.card && !isWide ? (
         <YStack px="$5" pt="$3">
           <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
@@ -234,6 +236,38 @@ export function EarnFormFooter({
           </Stack>
         )}
       </FooterPath>
+    </>
+  );
+  if (isWide) {
+    return (
+      <>
+        {beforeAction}
+        <EarnColumnActions>
+          <EarnFooterFade>
+            {action}
+            {guideSlot?.card ? (
+              <Stack
+                position="absolute"
+                left="100%"
+                ml="$3"
+                bottom="$3"
+                zIndex={1}
+              >
+                <EarnPhoneGuideCard
+                  {...guideSlot.card}
+                  arrow="left"
+                  arrowOffset={GUIDE_ARROW_BOTTOM}
+                />
+              </Stack>
+            ) : null}
+          </EarnFooterFade>
+        </EarnColumnActions>
+      </>
+    );
+  }
+  const content = (
+    <YStack bg="$bgApp">
+      {beforeAction}
       {keypad ? (
         // With the keypad's keys ticking, the button answers a press as well
         <ButtonPressHapticProvider value={ImpactFeedbackStyle.Light}>
@@ -256,27 +290,7 @@ export function EarnFormFooter({
     </EarnFooterFade>
   );
   let footer = actions;
-  if (isWide) {
-    footer = (
-      <XStack>
-        <YStack flex={1} minWidth={0}>
-          {actions}
-        </YStack>
-        <Stack w={placement} flexShrink={0} position="relative">
-          {/* Beside the button, over the offers' column, pointing at it */}
-          {guideSlot?.card ? (
-            <Stack position="absolute" left="$3" bottom="$3" zIndex={1}>
-              <EarnPhoneGuideCard
-                {...guideSlot.card}
-                arrow="left"
-                arrowOffset={GUIDE_ARROW_BOTTOM}
-              />
-            </Stack>
-          ) : null}
-        </Stack>
-      </XStack>
-    );
-  } else if (maxContentWidth) {
+  if (maxContentWidth) {
     footer = (
       <YStack w="100%" maxWidth={maxContentWidth} alignSelf="center">
         {actions}

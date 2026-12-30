@@ -345,12 +345,13 @@ function BasicUpdateReminder() {
     return null;
   }
 
-  // Desktop already shows a dedicated Update button in the header for hot
-  // updates; avoid a duplicate indicator inside the Action Center.
+  // Desktop already shows dedicated header controls for hot updates and
+  // capsule-managed app-shell updates; avoid a duplicate Action Center bar.
   if (
     isToolboxUpdateIndicatorRedundant({
       isDesktop: !!platformEnv.isDesktop,
       fileType,
+      appUpdateInfo: data,
     })
   ) {
     return null;
