@@ -17,6 +17,7 @@ type IUnobservedWrite = {
   seq: number;
   keys: ReadonlyArray<string>;
   sentValue: Record<string, unknown>;
+  maybeCoalescedWith?: Record<string, unknown>;
 };
 
 type IOptimisticAtomState = {
@@ -48,6 +49,21 @@ const matchesKeys = (
   );
 const isPending = (state: IOptimisticAtomState, seq: number) =>
   state.pending.some((write) => write.seq === seq);
+const isStaleAfterCoalesce = (
+  entry: IUnobservedWrite,
+  payload: Record<string, unknown>,
+) => {
+  const baseline = entry.maybeCoalescedWith;
+  return Boolean(
+    baseline &&
+    Object.keys({ ...baseline, ...entry.sentValue }).some(
+      (key) =>
+        !entry.keys.includes(key) &&
+        !matchesKeys(baseline, entry.sentValue, [key]) &&
+        matchesKeys(payload, baseline, [key]),
+    ),
+  );
+};
 
 function copyKeys(
   target: Record<string, unknown>,
@@ -286,6 +302,9 @@ export function resolveBgEchoForOptimisticWrite(
   if (exactIndex !== -1) {
     const { seq } = state.unobserved[exactIndex];
     state.unobserved.splice(0, exactIndex + 1);
+    for (const entry of state.unobserved) {
+      entry.maybeCoalescedWith = undefined;
+    }
     for (const write of state.pending) {
       if (write.seq <= seq) write.updater = identity;
     }
@@ -304,13 +323,17 @@ export function resolveBgEchoForOptimisticWrite(
   }
 
   // The background can coalesce writes with changes to other fields. Advance
-  // `witnessSeq` when a key change proves bg moved past earlier writes, and
-  // only retire remaining accepted writes together when none are left behind
-  // to replay a stale snapshot over a later confirmed scope.
+  // `witnessSeq` when a key change proves bg moved past earlier live writes,
+  // confirm externally-superseded scopes inside any causally consistent prefix,
+  // and mark remaining consistent writes against `payload` so delayed echoes
+  // still match while post-`payload` external edits retire them.
   const original = state.unobserved;
+  const liveEntries = original.filter(
+    (entry) => !isStaleAfterCoalesce(entry, payload),
+  );
   let witnessSeq = -1;
   const matchedKeys = new Set<string>();
-  for (const entry of original) {
+  for (const entry of liveEntries) {
     if (
       !entry.keys.every((key) => matchedKeys.has(key)) &&
       matchesKeys(payload, entry.sentValue, entry.keys) &&
@@ -322,34 +345,45 @@ export function resolveBgEchoForOptimisticWrite(
   }
   const isExternallySuperseded = (keys: ReadonlyArray<string>) =>
     !matchesKeys(prevBg, payload, keys) &&
-    !original.some((entry) => matchesKeys(payload, entry.sentValue, keys));
-  const acceptedTail = original.filter(
-    (entry) =>
-      entry.seq > witnessSeq &&
-      !isPending(state, entry.seq) &&
-      !isExternallySuperseded(entry.keys),
-  );
-  const tailKeys = [...new Set(acceptedTail.flatMap((entry) => entry.keys))];
-  const allAcceptedConfirmed =
-    !acceptedTail.length ||
-    (tailKeys.every((key) => !matchedKeys.has(key)) &&
-      matchesKeys(
-        payload,
-        acceptedTail.reduce<Record<string, unknown>>(
-          (acc, entry) => copyKeys(acc, entry.sentValue, entry.keys),
-          {},
-        ),
-        tailKeys,
-      ));
-  if (allAcceptedConfirmed && acceptedTail.length) {
-    witnessSeq = acceptedTail[acceptedTail.length - 1].seq;
+    !liveEntries.some((entry) => matchesKeys(payload, entry.sentValue, keys));
+
+  let consistentSeq = witnessSeq;
+  let prefixSnapshot: Record<string, unknown> = {};
+  const prefixKeys = new Set<string>();
+  for (const entry of original) {
+    if (entry.seq > witnessSeq) {
+      if (isExternallySuperseded(entry.keys)) {
+        for (const key of entry.keys) prefixKeys.delete(key);
+      } else {
+        prefixSnapshot = copyKeys(prefixSnapshot, entry.sentValue, entry.keys);
+        for (const key of entry.keys) prefixKeys.add(key);
+      }
+      if (
+        !prefixKeys.size ||
+        matchesKeys(payload, prefixSnapshot, [...prefixKeys])
+      ) {
+        consistentSeq = entry.seq;
+      }
+    }
+  }
+  const supersededSeqByKey = new Map<string, number>();
+  for (const entry of original) {
+    if (entry.seq <= consistentSeq && isExternallySuperseded(entry.keys)) {
+      for (const key of entry.keys) supersededSeqByKey.set(key, entry.seq);
+    }
   }
   const isConfirmed = (seq: number, keys: ReadonlyArray<string>) =>
-    seq <= witnessSeq || (allAcceptedConfirmed && isExternallySuperseded(keys));
+    seq <= witnessSeq ||
+    keys.every((key) => (supersededSeqByKey.get(key) ?? -1) >= seq) ||
+    (!original.length && isExternallySuperseded(keys));
 
   state.unobserved = original.filter(
     (entry) => !isConfirmed(entry.seq, entry.keys),
   );
+  for (const entry of state.unobserved) {
+    if (entry.seq <= consistentSeq) entry.maybeCoalescedWith = payload;
+    else if (witnessSeq !== -1) entry.maybeCoalescedWith = undefined;
+  }
   for (const write of state.pending) {
     if (write.keys && isConfirmed(write.seq, write.keys)) {
       write.updater = identity;
