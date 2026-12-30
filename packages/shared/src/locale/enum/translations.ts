@@ -7306,6 +7306,7 @@ export enum ETranslations {
   tx_confirm_watch_only_cant_sign__title = 'tx_confirm_watch_only_cant_sign__title',
   tx_history_payment_id__title = 'tx_history_payment_id__title',
   tx_history_preimage__title = 'tx_history_preimage__title',
+  tx_history_tx_key__title = 'tx_history_tx_key__title',
   universal_search_entry_placeholder__title = 'universal_search_entry_placeholder__title',
   universal_search_look_up_by_address__action = 'universal_search_look_up_by_address__action',
   universal_search_not_searched__desc = 'universal_search_not_searched__desc',

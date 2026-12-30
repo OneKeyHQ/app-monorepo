@@ -14,6 +14,11 @@ const addressSchema = z.object({
 const watchKeySchema = addressSchema.extend({
   watchKey: z.string().regex(/^[0-9a-fA-F]{64}$/),
 });
+const txKeySchema = z.object({
+  path: z.string().min(1),
+  salt: hex32,
+  txKeys: hexBytes,
+});
 const keyImageSyncSchema = z.object({
   encKey: z.string().regex(/^[0-9a-fA-F]{64}$/),
   keyImages: z.array(
@@ -62,6 +67,7 @@ const errorSchema = z.object({
 
 export type IXmrHardwareAddress = z.infer<typeof addressSchema>;
 export type IXmrHardwareWatchKey = z.infer<typeof watchKeySchema>;
+export type IXmrHardwareTxKey = z.infer<typeof txKeySchema>;
 export type IXmrHardwareKeyImageSync = z.infer<typeof keyImageSyncSchema>;
 export type IXmrHardwareSignedTransaction = z.infer<
   typeof signTransactionSchema
@@ -89,6 +95,12 @@ type IRawSdk = {
   ) => Promise<unknown>;
   // Newer SDKs only.
   moneroSignTransaction?: (
+    connectId: string,
+    deviceId: string,
+    params: IParams,
+  ) => Promise<unknown>;
+  // Newer SDKs only.
+  moneroGetTxKey?: (
     connectId: string,
     deviceId: string,
     params: IParams,
@@ -241,6 +253,28 @@ export function getXmrHardwareSdk(sdk: unknown) {
           throw new OneKeyLocalError(
             'xmr: malformed hardware signed transaction',
           );
+        return item.data;
+      });
+    },
+    async moneroGetTxKey(
+      connectId: string,
+      deviceId: string,
+      params: IParams,
+    ): Promise<IResponse<IXmrHardwareTxKey>> {
+      if (typeof supportedSdk.moneroGetTxKey !== 'function') {
+        throw new OneKeyLocalError(
+          'This app version cannot export Monero hardware transaction keys. Update the app before continuing.',
+        );
+      }
+      const result = await supportedSdk.moneroGetTxKey(
+        connectId,
+        deviceId,
+        params,
+      );
+      return parseResponse(result, (value) => {
+        const item = txKeySchema.safeParse(value);
+        if (!item.success)
+          throw new OneKeyLocalError('xmr: malformed hardware tx key');
         return item.data;
       });
     },
