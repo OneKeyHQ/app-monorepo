@@ -1998,6 +1998,48 @@ it('only reads health for the current Electron scope when two scopes await the s
   }
 });
 
+it('restores Supply in Portfolio when only Home refreshes the shared market', async () => {
+  const desktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const pending = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(pending.promise);
+    const open = () =>
+      renderHook(() =>
+        useEarnDesktopAccountMarkets({
+          markets,
+          sharedCurrency: 'usd',
+          isListReady: true,
+          isActive: false,
+        }),
+      );
+    const home = open();
+    await waitFor(() => expect(home.result.current.isLoaded).toBe(true));
+    const portfolio = open();
+    await waitFor(() => expect(portfolio.result.current.isLoaded).toBe(true));
+    const { entries } = portfolio.result.current;
+    expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1);
+    expect(portfolio.result.current.isRefreshPending).toBe(false);
+
+    act(() => {
+      void home.result.current.refresh();
+    });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(portfolio.result.current.entries).toBe(entries);
+    expect(portfolio.result.current.isRefreshPending).toBe(true);
+
+    await act(async () => pending.resolve(loan('2')));
+    expect(portfolio.result.current.entries[0]?.reserves).toEqual(loan('2'));
+    expect(portfolio.result.current.hasSettled).toBe(true);
+    expect(portfolio.result.current.isRefreshPending).toBe(false);
+    expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2);
+  } finally {
+    platformEnv.isDesktop = desktop;
+  }
+});
+
 it('reuses wide account reserves between home and portfolio until explicit refresh or currency change', async () => {
   mockGetBorrowReserves.mockResolvedValue(loan('1'));
   const open = (sharedCurrency: string) =>
