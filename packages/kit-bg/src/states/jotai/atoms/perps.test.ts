@@ -1,7 +1,10 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { EAtomNames, atomsConfig } from '../atomNames';
+import { initializePreferences } from '../initializePreferences';
+import { buildJotaiStorageKey } from '../jotaiStorage';
 import { jotaiDefaultStore } from '../utils/jotaiDefaultStore';
 
 import { hyperLiquidAgentPasswordStatusAtom } from './passwordLock';
@@ -112,6 +115,46 @@ describe('tradingModeAtom', () => {
 });
 
 describe('perpsCustomSettingsAtom', () => {
+  it('tags fresh and upgraded defaults without rewriting existing choices', () => {
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      const key = buildJotaiStorageKey(EAtomNames.perpsCustomSettingsAtom);
+      const storage = new Map<string, unknown>();
+      initializePreferences(storage);
+      expect(storage.get(key)).toEqual({
+        mobileTradingMode: 'simple',
+        mobileTradingModeOrigin: 'freshDefault',
+      });
+      storage.set(key, { skipOrderConfirm: true });
+      initializePreferences(storage);
+      expect(storage.get(key)).toEqual({
+        skipOrderConfirm: true,
+        mobileTradingModeOrigin: 'upgradeDefault',
+      });
+      const saved = { mobileTradingMode: 'pro' };
+      storage.set(key, saved);
+      initializePreferences(storage);
+      expect(storage.get(key)).toBe(saved);
+      storage.clear();
+      storage.set(buildJotaiStorageKey(EAtomNames.settingsPersistAtom), {});
+      initializePreferences(storage);
+      expect(storage.get(key)).toEqual({
+        mobileTradingModeOrigin: 'upgradeDefault',
+      });
+      storage.clear();
+      initializePreferences(storage, true);
+      expect(storage.get(key)).toEqual({
+        mobileTradingModeOrigin: 'upgradeDefault',
+      });
+      storage.clear();
+      native.replaceValue(false);
+      initializePreferences(storage);
+      expect(storage.has(key)).toBe(false);
+    } finally {
+      native.restore();
+    }
+  });
+
   it('persists Arbitrum as the initial USDC withdrawal destination', () => {
     const atom = perpsCustomSettingsAtom.atom() as unknown as IJotaiAtomPro<{
       lastUsdcWithdrawDestinationId: string;

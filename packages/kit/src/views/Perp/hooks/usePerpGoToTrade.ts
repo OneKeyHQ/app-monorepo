@@ -64,6 +64,7 @@ export function usePerpGoToTrade(
           setSettings((previous) => ({
             ...previous,
             mobileTradingMode: 'pro',
+            mobileTradingModeSource: 'spotEntry',
           }));
           closeToPro();
         } else if (sourceSimpleMarketCoin === coin) {

@@ -45,6 +45,7 @@ import {
 import {
   recipientBlockieVisual,
   recipientIdentityRow,
+  recipientSearchListKey,
   recipientSnapshot,
   recipientWalletAccountTitle,
   useRecipientNativeListTheme,
@@ -869,6 +870,7 @@ function RecentRecipients(props: IRecentRecipientsProps) {
   if (nativeList) {
     return (
       <NativeList
+        key={recipientSearchListKey(isSearchActive ? trimmedSearchKey : '')}
         style={{ flex: 1 }}
         snapshot={nativeSnapshot}
         keyboardShouldPersistTaps="handled"

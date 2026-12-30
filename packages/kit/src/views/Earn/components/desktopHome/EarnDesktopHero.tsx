@@ -155,6 +155,7 @@ function BasicEarnDesktopHero({
   totalEarned,
   isTotalEarnedPaused,
   shares,
+  cachedShares,
   isLoading,
   isRefreshing,
   hasPositions,
@@ -180,6 +181,8 @@ function BasicEarnDesktopHero({
   /** Total earned stands still while the page is off screen */
   isTotalEarnedPaused?: boolean;
   shares: IEarnDesktopShares;
+  /** Last complete protocol split for this desktop account, reused while loading or on partial read failure */
+  cachedShares?: IEarnDesktopShares;
   /** Until every source has answered for this account once */
   isLoading: boolean;
   isRefreshing?: boolean;
@@ -291,18 +294,28 @@ function BasicEarnDesktopHero({
     () => buildEarnHeroPortfolioSlices(shares),
     [shares],
   );
+  const cachedPortfolioSlices = useMemo(
+    () =>
+      cachedShares
+        ? buildEarnHeroPortfolioSlices(cachedShares)
+        : EMPTY_PORTFOLIO_SLICES,
+    [cachedShares],
+  );
   let split: ReactNode = null;
-  if (hidesSplit) {
+  if (hidesSplit || isEmptyPortfolio) {
     split = null;
   } else if (isEstimateLoading) {
-    split = (
+    split = cachedPortfolioSlices.length ? (
+      <DeFiPortfolioStackedBar slices={cachedPortfolioSlices} />
+    ) : (
       <DeFiPortfolioStackedBar slices={EMPTY_PORTFOLIO_SLICES} isLoading />
     );
   } else if (hasIncompleteValue && earnings24h === undefined) {
-    // A read that failed: the split of a part would pass for the whole
-    split = null;
-  } else if (isEmptyPortfolio) {
-    split = <DeFiPortfolioStackedBar slices={EMPTY_PORTFOLIO_SLICES} />;
+    // A read that failed: keep the last complete split when available;
+    // otherwise omit rather than passing a partial read for the whole
+    split = cachedPortfolioSlices.length ? (
+      <DeFiPortfolioStackedBar slices={cachedPortfolioSlices} />
+    ) : null;
   } else if (portfolioSlices.length) {
     split = <DeFiPortfolioStackedBar slices={portfolioSlices} />;
   }

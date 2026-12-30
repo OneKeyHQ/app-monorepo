@@ -3,6 +3,10 @@ name: release-app-bundles
 on:
   workflow_dispatch:
     inputs:
+      confirm_large_diff:
+        description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
+        type: string
+        required: false
       pr_number:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false

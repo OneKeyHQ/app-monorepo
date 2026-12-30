@@ -18,6 +18,7 @@ export const EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH = 400;
 // 700, as Pay with's picker and Swap's window are: the modal caps it at 90%
 // of a shorter screen
 export const EARN_ROUTER_MODAL_HEIGHT = 700;
+export const EARN_COLUMN_OFFER_HEIGHT = 60;
 
 // Pay with's picker, and the risk reminder pushed in its modal
 export const EARN_PAY_WITH_PICKER_SIZE = { width: 640, height: 700 };

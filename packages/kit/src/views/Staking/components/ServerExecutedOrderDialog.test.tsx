@@ -168,6 +168,9 @@ it('presents the unified deposit receipt and closes on My portfolio press', asyn
   expect(
     screen.getByTestId('server-order-deposit-receipt').textContent,
   ).toContain('Unitas USDu Vault 1 USDT');
+  expect(
+    screen.queryByRole('button', { name: /12345678\.\.\.abcdef/ }),
+  ).toBeNull();
   fireEvent.click(screen.getByTestId('earn-deposit-done-portfolio'));
   expect(onPortfolio).toHaveBeenCalledTimes(1);
   await expect(closed).resolves.toBeUndefined();

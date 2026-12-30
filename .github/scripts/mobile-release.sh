@@ -107,6 +107,7 @@ record_eas_build() {
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { easProjectIdentifiers } = require('../../development/scripts/eas-project');
 const [recordPath, outputPath, platform, profile, autoSubmitFlag] = process.argv.slice(2);
 const raw = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8').trim() : '';
 if (!raw) {
@@ -132,13 +133,9 @@ const skipGpg = process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION === 'true';
 
 for (const item of items) {
   if (!item || typeof item !== 'object') continue;
-  const project =
-    item.project?.fullName ||
-    item.project?.slug ||
-    item.projectId ||
-    '';
+  const { fullName, id } = easProjectIdentifiers(item);
   existing.push({
-    project,
+    project: fullName || id || '',
     buildId: item.id || '',
     platform,
     profile,

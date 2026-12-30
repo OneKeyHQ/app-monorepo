@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { BigNumber } from 'bignumber.js';
@@ -366,6 +373,15 @@ function DepositWithdrawContent({
         : undefined,
     [currentPerpsDepositSelectedToken],
   );
+  // An external wallet can change addresses without changing its account ID.
+  const withdrawAmountScope =
+    selectedAction === 'withdraw'
+      ? [
+          'withdraw',
+          selectedAccount.accountId,
+          selectedAccount.accountAddress?.toLowerCase(),
+        ].join(':')
+      : undefined;
   const {
     amount,
     setAmount,
@@ -378,8 +394,7 @@ function DepositWithdrawContent({
     unit: selectedAction === 'deposit' ? depositInputUnit : 'token',
     tokenPrice: currentPerpsDepositSelectedToken?.price,
     tokenDecimals: currentPerpsDepositSelectedToken?.decimals,
-    resetKey:
-      selectedAction === 'deposit' ? currentDepositTokenIdentity : undefined,
+    resetKey: withdrawAmountScope ?? currentDepositTokenIdentity,
   });
 
   const resetWithdrawAmount = useCallback(() => {
@@ -1283,9 +1298,14 @@ function DepositWithdrawContent({
     acceptKeypadAmount,
     Boolean(shouldUseNativeAmountKeypad && canEditAmount),
     inputDecimals,
-    selectedAction === 'deposit'
-      ? `deposit:${currentDepositTokenIdentity ?? ''}:${depositInputUnit}`
-      : selectedAction,
+    withdrawAmountScope ??
+      `deposit:${currentDepositTokenIdentity ?? ''}:${depositInputUnit}`,
+  );
+  // A key pressed during an account switch may not have reached the field yet.
+  const resetEditor = amountKeypad.inputProps.editor?.reset;
+  useLayoutEffect(
+    () => (withdrawAmountScope ? resetEditor : undefined),
+    [resetEditor, withdrawAmountScope],
   );
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {

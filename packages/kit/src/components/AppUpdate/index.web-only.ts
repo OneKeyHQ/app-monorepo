@@ -45,6 +45,12 @@ export const isToolboxUpdateIndicatorRedundant = (_params: {
   fileType: EUpdateFileType;
 }): boolean => false;
 
+export const shouldShowToolboxDot = ({
+  firmware,
+  xfpMissing,
+}: Parameters<typeof import('./updateStrategy').shouldShowToolboxDot>[0]) =>
+  firmware || xfpMissing;
+
 export const useAppChangeLog = () => {
   const response = usePromiseResult(
     () => backgroundApiProxy.serviceAppUpdate.fetchChangeLog(),

@@ -18,6 +18,7 @@ const mockSetPageWithoutAnimation = jest.fn();
 let mockInitialPage: number | undefined;
 let mockNativeRowAction: NativeListProps['onRowAction'];
 let mockNativeRows: NativeListProps['snapshot']['rows'] | undefined;
+let mockNativeListMounts = 0;
 let mockHeaderLayout:
   | ((event: { nativeEvent: { layout: { height: number } } }) => void)
   | undefined;
@@ -216,13 +217,19 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
-jest.mock('@onekeyfe/react-native-native-list', () => ({
-  NativeList: ({ onRowAction, snapshot }: Partial<NativeListProps>) => {
-    mockNativeRowAction = onRowAction;
-    if (snapshot) mockNativeRows = snapshot.rows;
-    return null;
-  },
-}));
+jest.mock('@onekeyfe/react-native-native-list', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
+  return {
+    NativeList: ({ onRowAction, snapshot }: Partial<NativeListProps>) => {
+      mockNativeRowAction = onRowAction;
+      if (snapshot) mockNativeRows = snapshot.rows;
+      useEffect(() => {
+        mockNativeListMounts += 1;
+      }, []);
+      return null;
+    },
+  };
+});
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -324,6 +331,13 @@ jest.mock('./QuickSelectListShared', () => ({
 }));
 jest.mock('./recipientNativeList', () => ({
   recipientIdentityRow: jest.fn((row: unknown) => row),
+  // As the module writes it, read from the platform this file mocks.
+  recipientSearchListKey: (appliedSearch: string) =>
+    jest.requireMock<{ default: { isNativeAndroid: boolean } }>(
+      '@onekeyhq/shared/src/platformEnv',
+    ).default.isNativeAndroid
+      ? `search:${appliedSearch}`
+      : undefined,
   recipientSnapshot: jest.fn((rows: unknown[]) => ({ rows })),
   useRecipientNativeListTheme: () => ({}),
 }));
@@ -778,6 +792,40 @@ describe('RecipientQuickSelect keyboard focus visibility', () => {
       } finally {
         jest.useRealTimers();
       }
+    },
+  );
+  // OK-70577: Android's list keeps a row that stays in the list where it is on
+  // screen. A search puts the wallets whose name matches above it, so the list
+  // was left scrolled under the open pager header and its rows were drawn over
+  // the address input. Each applied search has to start a new list there.
+  it.each([
+    { platform: 'Android', newLists: 1 },
+    { platform: 'iOS', newLists: 0 },
+  ])(
+    'starts a new account list for a new search on Android only ($platform)',
+    ({ platform, newLists }) => {
+      platformEnv.isNativeIOS = platform === 'iOS';
+      platformEnv.isNativeAndroid = platform === 'Android';
+      mockShowWalletAccounts = true;
+      const renderPicker = (searchKey?: string) => (
+        <RecipientQuickSelect
+          networkId="evm--1"
+          activeTab="account"
+          hideTabs={['recent', 'addressBook']}
+          pagerHeader={null}
+          searchKey={searchKey}
+          isSearchMode={!!searchKey}
+        />
+      );
+      const { rerender } = render(renderPicker());
+      mockNativeListMounts = 0;
+
+      rerender(renderPicker('a'));
+      expect(mockNativeListMounts).toBe(newLists);
+
+      // The same search keeps its list.
+      rerender(renderPicker('a'));
+      expect(mockNativeListMounts).toBe(newLists);
     },
   );
 });

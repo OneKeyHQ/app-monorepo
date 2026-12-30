@@ -576,6 +576,7 @@ export function useEarnHomeModel({
     retryAssets,
     // The account
     activeAccount,
+    currencyId: netWorthCurrencyId,
     hasNoWallet,
     isPortfolioSettled,
     refresh,

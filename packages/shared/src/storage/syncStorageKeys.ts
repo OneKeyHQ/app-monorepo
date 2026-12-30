@@ -40,6 +40,8 @@ export enum EAppSyncStorageKeys {
   onekey_onramper_pay_zone_height = 'onekey_onramper_pay_zone_height',
   // Desktop Earn home guide (demo): each account's step progress
   onekey_earn_desktop_guide_v1 = 'onekey_earn_desktop_guide_v1',
+  // Desktop Earn home per-account snapshot for protocol split & Hold-to-Earn
+  onekey_earn_desktop_home_snapshot_v1 = 'onekey_earn_desktop_home_snapshot_v1',
 }
 
 // Dev setting keys stored in the separate 'onekey-app-dev-setting' MMKV instance,

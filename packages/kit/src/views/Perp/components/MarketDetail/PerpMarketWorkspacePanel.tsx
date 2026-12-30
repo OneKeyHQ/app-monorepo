@@ -39,6 +39,9 @@ type IPerpMarketWorkspaceView =
   | 'orderBook'
   | 'trades';
 
+const SIDEBAR_TO_TABS_GAP = '$4';
+const HEADER_TAB_GAP = '$6';
+
 const MARKET_BOOK_TABS = [
   { key: 'orderBook', translationId: ETranslations.perps_order_book },
   { key: 'trades', translationId: ETranslations.perps_trades__title },
@@ -56,14 +59,14 @@ function WorkspaceTabButton({
   buttonProps,
   label,
   onPress,
-  fullWidth,
+  allowTruncation,
   testID,
 }: {
   active: boolean;
   buttonProps: ComponentProps<'button'>;
   label: string;
   onPress: () => void;
-  fullWidth?: boolean;
+  allowTruncation?: boolean;
   testID?: string;
 }) {
   return (
@@ -74,7 +77,7 @@ function WorkspaceTabButton({
           <button
             type="button"
             aria-label={label}
-            title={fullWidth ? label : undefined}
+            title={allowTruncation ? label : undefined}
             {...buttonProps}
           />
         )
@@ -83,11 +86,10 @@ function WorkspaceTabButton({
       aria-selected={active}
       focusable={platformEnv.isNative || undefined}
       minWidth={0}
-      flexGrow={fullWidth ? 1 : 0}
-      flexShrink={fullWidth ? 1 : 0}
+      flexGrow={0}
+      flexShrink={allowTruncation ? 1 : 0}
       h="100%"
       p="$0"
-      px={fullWidth ? '$1' : '$0'}
       bg="transparent"
       alignItems="center"
       justifyContent="center"
@@ -153,8 +155,12 @@ function DesktopRecentTrades({ selected }: { selected: boolean }) {
 }
 
 export function PerpDesktopOrderBookPanel({
+  collapsed = false,
+  headerLeading,
   initialOrderBookHeight,
 }: {
+  collapsed?: boolean;
+  headerLeading?: ReactNode;
   initialOrderBookHeight: number;
 }) {
   const intl = useIntl();
@@ -165,30 +171,43 @@ export function PerpDesktopOrderBookPanel({
   const selectedTab = showTabs ? activeTab : 'orderBook';
   const tabList = usePerpMarketTabList(
     selectedTab,
-    showTabs ? MARKET_BOOK_TABS : [],
+    showTabs && !collapsed ? MARKET_BOOK_TABS : [],
   );
+  // Keep the tab selection and unmount the recent trades watcher.
+  if (collapsed) return null;
+
   return (
     <>
       <XStack
-        role={showTabs ? 'tablist' : undefined}
         h={PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight}
         alignItems="center"
         borderBottomWidth="$px"
         borderBottomColor="$borderSubdued"
-        px={showTabs ? '$0' : '$2'}
+        px={showTabs ? '$4' : '$2'}
+        pl={headerLeading ? '$2.5' : undefined}
+        gap={showTabs ? SIDEBAR_TO_TABS_GAP : '$2'}
       >
+        {headerLeading}
         {showTabs ? (
-          MARKET_BOOK_TABS.map((item) => (
-            <WorkspaceTabButton
-              key={item.key}
-              fullWidth
-              testID={`perp-desktop-book-tab-${item.key}`}
-              active={selectedTab === item.key}
-              buttonProps={tabList.getButtonProps(item.key)}
-              label={intl.formatMessage({ id: item.translationId })}
-              onPress={() => setActiveTab(item.key)}
-            />
-          ))
+          <XStack
+            role="tablist"
+            flex={1}
+            minWidth={0}
+            h="100%"
+            gap={HEADER_TAB_GAP}
+          >
+            {MARKET_BOOK_TABS.map((item) => (
+              <WorkspaceTabButton
+                key={item.key}
+                allowTruncation
+                testID={`perp-desktop-book-tab-${item.key}`}
+                active={selectedTab === item.key}
+                buttonProps={tabList.getButtonProps(item.key)}
+                label={intl.formatMessage({ id: item.translationId })}
+                onPress={() => setActiveTab(item.key)}
+              />
+            ))}
+          </XStack>
         ) : (
           <SizableText size="$bodyMdMedium">
             {intl.formatMessage({ id: ETranslations.perps_order_book })}
@@ -223,9 +242,11 @@ export function PerpDesktopOrderBookPanel({
 
 export function PerpMarketWorkspacePanel({
   headerLeading,
+  headerTrailing,
   onTouchScroll,
 }: {
   headerLeading?: ReactNode;
+  headerTrailing?: ReactNode;
   onTouchScroll?: (deltaY: number) => void;
 }) {
   const intl = useIntl();
@@ -332,34 +353,46 @@ export function PerpMarketWorkspacePanel({
   const shouldRenderFunding =
     mode === 'perp' && mountedFundingMarketKey === marketKey;
   const isFundingActive = visibleActiveView === 'funding';
+  const showChartActions = visibleActiveView === 'chart' && !!chartActions.slot;
 
   return (
     <YStack flex={1} minHeight={0}>
       <XStack
         h={PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight}
         $platform-web={{ overflowX: 'auto', overflowY: 'hidden' }}
-        pl="$4"
-        // The icon button adds about 6px between its glyph and the right edge.
-        pr={visibleActiveView === 'chart' && chartActions.slot ? '$2.5' : '$4'}
-        gap="$6"
+        // Header buttons include their own padding on both sides.
+        pl={headerLeading ? '$2.5' : '$4'}
+        pr={showChartActions || headerTrailing ? '$2.5' : '$4'}
+        gap="$2"
         alignItems="stretch"
         borderBottomWidth="$px"
         borderBottomColor="$borderSubdued"
       >
-        {headerLeading}
-        <XStack role="tablist" gap="$6">
-          {workspaceViewItems.map((item) => (
-            <WorkspaceTabButton
-              key={item.key}
-              testID={`perp-workspace-tab-${item.key}`}
-              active={visibleActiveView === item.key}
-              buttonProps={tabList.getButtonProps(item.key)}
-              label={intl.formatMessage({ id: item.translationId })}
-              onPress={() => handleChangeActiveView(item.key)}
-            />
-          ))}
+        <XStack gap={SIDEBAR_TO_TABS_GAP} flexShrink={0} alignItems="stretch">
+          {headerLeading}
+          <XStack role="tablist" gap={HEADER_TAB_GAP}>
+            {workspaceViewItems.map((item) => (
+              <WorkspaceTabButton
+                key={item.key}
+                testID={`perp-workspace-tab-${item.key}`}
+                active={visibleActiveView === item.key}
+                buttonProps={tabList.getButtonProps(item.key)}
+                label={intl.formatMessage({ id: item.translationId })}
+                onPress={() => handleChangeActiveView(item.key)}
+              />
+            ))}
+          </XStack>
         </XStack>
         {chartActions.slot}
+        {headerTrailing ? (
+          <XStack
+            ml={showChartActions ? undefined : 'auto'}
+            flexShrink={0}
+            alignItems="center"
+          >
+            {headerTrailing}
+          </XStack>
+        ) : null}
       </XStack>
 
       <YStack flex={1} minHeight={0} position="relative">
