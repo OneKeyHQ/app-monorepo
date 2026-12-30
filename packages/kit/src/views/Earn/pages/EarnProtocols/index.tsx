@@ -327,6 +327,9 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
             : undefined,
           vaultName: protocol.provider.vaultName,
           logoURI,
+          ...(protocol.aprInfo?.button?.type === 'redeem'
+            ? { fromPortfolio: true }
+            : {}),
         });
       } catch (_error) {
         // ignore error

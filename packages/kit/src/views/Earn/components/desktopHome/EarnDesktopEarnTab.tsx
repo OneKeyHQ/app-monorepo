@@ -919,7 +919,7 @@ function TokenOffers({
   // A row opens its option's details page, a redeemable one's too: taking
   // out is on that page, with the position
   const handleProtocolPress = useCallback(
-    (item: IStakeProtocolListItem) => {
+    (item: IStakeProtocolListItem, fromPortfolio?: boolean) => {
       void EarnNavigation.pushToEarnProtocolDetails(navigation, {
         networkId: item.network.networkId,
         symbol: row.catalog ? item.symbol || asset.symbol : asset.symbol,
@@ -929,6 +929,7 @@ function TokenOffers({
           : undefined,
         vaultName: item.provider.vaultName,
         logoURI: asset.logoURI,
+        ...(fromPortfolio ? { fromPortfolio: true } : {}),
       });
     },
     [row.catalog, asset.logoURI, asset.symbol, navigation],
@@ -1299,7 +1300,12 @@ function TokenOffers({
               index={index + 1}
               entersFromSkeleton={entersFromSkeleton}
               testID={`earn-desktop-offer-${offer.key}`}
-              onPress={() => handleProtocolPress(item)}
+              onPress={() =>
+                handleProtocolPress(
+                  item,
+                  rateLabel === 'redeem' || deposited > 0,
+                )
+              }
               onWarm={warmEarnProtocolDetails}
             >
               <XStack {...COLUMNS.asset} ai="center" gap="$3">
