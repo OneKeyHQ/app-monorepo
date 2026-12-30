@@ -82,7 +82,10 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
-import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import {
+  getSwapDefaultCounterpartToken,
+  isSwapEntryCatalogUsable,
+} from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import {
   canNetworkEnterSwap,
   canSelectTwapNetwork,
@@ -5792,6 +5795,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             : undefined,
         );
       }
+      // A network list that is still loading or failed to load cannot rule out
+      // the Market pair.
+      const isMarketSupportUnknown =
+        normalizedType === ESwapTabSwitchType.SWAP &&
+        !isSwapEntryCatalogUsable(get(swapNetworks()));
       const isSwitchingFromStockToNonStock =
         oldType === ESwapTabSwitchType.STOCK &&
         normalizedType !== ESwapTabSwitchType.STOCK;
@@ -5804,6 +5812,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         );
         const supportsToken = (token?: ISwapToken) =>
           !token ||
+          isMarketSupportUnknown ||
           get(swapNetworks()).some((net) => {
             if (net.networkId !== token.networkId) {
               return false;
@@ -5965,6 +5974,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       const swapSupportNetworks = get(swapNetworksIncludeAllNetworkAtom());
       const supports = (token?: ISwapToken) =>
         !token ||
+        isMarketSupportUnknown ||
         swapSupportNetworks.some((net) => net.networkId === token.networkId);
       // Restore the destination tab's pair before matching its input. Only
       // Swap can restore an incomplete pair or tokens on different networks.
@@ -6053,21 +6063,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             })
           : swapAccountNetworkId;
       const fromNetworkDefault = swapDefaultSetTokens[defaultNetworkId ?? ''];
-      if (
-        fromToken &&
-        !isStockExitDefaultToken(fromToken) &&
-        !swapSupportNetworks.some(
-          (net) => net.networkId === fromToken?.networkId,
-        )
-      ) {
+      if (!isStockExitDefaultToken(fromToken) && !supports(fromToken)) {
         void this.resetSwapTokenData.call(set, ESwapDirectionType.FROM);
         fromToken = undefined;
       }
-      if (
-        toToken &&
-        !isStockExitDefaultToken(toToken) &&
-        !swapSupportNetworks.some((net) => net.networkId === toToken?.networkId)
-      ) {
+      if (!isStockExitDefaultToken(toToken) && !supports(toToken)) {
         void this.resetSwapTokenData.call(set, ESwapDirectionType.TO);
         toToken = undefined;
       }
