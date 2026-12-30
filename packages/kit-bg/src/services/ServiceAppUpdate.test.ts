@@ -5843,6 +5843,77 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(inspect).toHaveBeenCalledTimes(2);
       expect(read).toHaveBeenCalledTimes(1);
     });
+
+    test('promotes an already verified bundle to force without downloading again', async () => {
+      const jsBundle = {
+        downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'sig',
+        fileSize: 2048,
+      };
+      const receipt = {
+        ...jsBundle,
+        latestVersion: '1.0.0',
+        bundleVersion: '5',
+      };
+      resetAtom({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '5',
+        jsBundle,
+        updateStrategy: EUpdateStrategy.silent,
+        readyAt: Date.now(),
+        downloadedEvent: receipt,
+      });
+      resetPendingTask({
+        taskId: 'jsbundle:1.0.0:5',
+        revision: 1,
+        action: EPendingInstallTaskAction.switchBundle,
+        type: EPendingInstallTaskType.jsBundleSwitch,
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '5',
+        scheduledEnvAppVersion: '1.0.0',
+        scheduledEnvBundleVersion: '1',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 86_400_000,
+        retryCount: 0,
+        status: EPendingInstallTaskStatus.pending,
+        payload: { appVersion: '1.0.0', bundleVersion: '5', ...jsBundle },
+      });
+      mockLatestInfo({
+        version: '1.0.0',
+        jsBundleVersion: '5',
+        jsBundle,
+        updateStrategy: EUpdateStrategy.force,
+      });
+      jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+      const emit = jest.spyOn(appEventBus, 'emit');
+      await service.fetchAppUpdateInfo();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(atomValue).toMatchObject({
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.force,
+        downloadedEvent: receipt,
+      });
+      expect(emit).toHaveBeenCalledWith(
+        EAppEventBusNames.StartAutoDownloadUpdate,
+        {
+          decision: 'jsBundleUpgrade',
+          intent: updateIntent(atomValue),
+          promptForce: true,
+        },
+      );
+      expect(pendingInstallTaskValue).toBeUndefined();
+
+      emit.mockClear();
+      await service.fetchAppUpdateInfo();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(emit).not.toHaveBeenCalledWith(
+        EAppEventBusNames.StartAutoDownloadUpdate,
+        expect.anything(),
+      );
+    });
+
     test('preempts pending install task when server returns a newer target or force update', async () => {
       resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
       resetPendingTask({

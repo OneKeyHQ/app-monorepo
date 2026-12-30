@@ -5086,6 +5086,45 @@ describe('useAppUpdateInfo useEffect', () => {
       },
     );
 
+    test('opens the forced preview when a verified native bundle becomes mandatory', async () => {
+      mockPlatformEnv.isNative = true;
+      setAtom({ status: EAppUpdateStatus.done });
+      svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+      const hooks = requireFreshHooks();
+      const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      nav.pushFullModal.mockClear();
+      setAtom({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '5',
+        updateStrategy: EUpdateStrategy.force,
+        readyAt: Date.now(),
+      });
+      await act(async () => {
+        appEventBus.emitToSelf({
+          type: EAppEventBusNames.StartAutoDownloadUpdate,
+          payload: {
+            decision: 'jsBundleUpgrade',
+            intent: updateIntent(mockAtomHolder.value),
+            promptForce: true,
+          },
+        });
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).toHaveBeenCalledWith(
+        'AppUpdateModal',
+        expect.objectContaining({
+          screen: 'UpdatePreview',
+          params: expect.objectContaining({ isForceUpdate: true }),
+        }),
+      );
+      expect(svc.downloadPackage).not.toHaveBeenCalled();
+      hook.unmount();
+    });
+
     test.each(['desktop', 'extension', 'sidePanel'])(
       'mid-session periodic sync promptForce event opens mandatory force update preview on %s',
       async (surface) => {
