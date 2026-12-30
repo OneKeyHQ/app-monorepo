@@ -7,6 +7,11 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      confirm_large_diff:
+        description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
+        type: string
+        required: false
   workflow_call:
     inputs:
       build_number:
@@ -524,6 +529,9 @@ jobs:
           echo "ONEKEY_OTA_BASE_DIR=$BASE_DIR" >> "$GITHUB_ENV"
 
       - name: Generate Diff Bundle
+        env:
+          PLATFORM: electron
+          CONFIRM_LARGE_DIFF: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_large_diff || '' }}
         run: |
           set -euo pipefail
 
@@ -552,6 +560,21 @@ jobs:
             --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH" \
             --output-diff-manifest-path "$DIFF_MANIFEST_PATH"
           node development/scripts/verify-ota-diff-bundle.js electron "$BASE_DIR" apps/desktop/bundle-zip
+
+          # Keep the upload gate in the workflow even when the checkout predates it.
+          diff_bytes=$(wc -c < "$DIFF_ZIP_PATH")
+          mib=$((1024 * 1024))
+          if (( diff_bytes > 10 * mib )); then
+            commit=$(git rev-parse HEAD)
+            confirmation="${PLATFORM}@${commit}:$(((diff_bytes + mib - 1) / mib))MiB"
+            if [[ ",$CONFIRM_LARGE_DIFF," != *",$confirmation,"* ]]; then
+              message="$PLATFORM OTA diff is $diff_bytes bytes (>10 MiB). Review the size, then use Run workflow on the same commit with confirm_large_diff=$confirmation"
+              echo "::error::$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Confirmed oversized OTA diff for $confirmation ($diff_bytes bytes)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: upload bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
