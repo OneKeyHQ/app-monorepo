@@ -1528,18 +1528,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
               {...confirmModal.headerProps}
             />
             <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
-              {pqPayment?.pqAccountAddress ? (
-                <Notice
-                  mb="$3"
-                  type="info"
-                  title="Sepolia · Pro 2 PQ"
-                  description={
-                    intl.locale.startsWith('zh')
-                      ? '使用共享测试额度。Relayer 支付 ETH 和 Gas，mUSDC 直接铸给收款人。你的钱包和旧 PQ 账户均不扣款。每笔最多 0.001 ETH 或 10 mUSDC。请通过 USB 在 Pro 2 上确认一次 PQ 签名。'
-                      : 'Shared test allowance. The relayer pays ETH and gas. mUSDC is minted to the recipient. Your wallet and previous PQ account are not charged. Limit per payment: 0.001 ETH or 10 mUSDC. Confirm one PQ signature on Pro 2 over USB.'
-                  }
-                />
-              ) : null}
               {renderTxQueueController()}
               {renderTxConfirmContent()}
             </Page.Body>
