@@ -10,6 +10,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import {
   ProviderJotaiContextHyperliquid,
@@ -17,6 +18,7 @@ import {
   emptyPerpsPositions,
   getPerpsPositionSession,
   perpsActivePositionAtom,
+  perpsResumeSnapshotAtom,
 } from '../../states/jotai/contexts/hyperliquid/atoms';
 
 export function usePerpsContextStoreInitData() {
@@ -35,9 +37,24 @@ export const PerpsRootProvider = memo(() => {
   useLayoutEffect(() => {
     if (!platformEnv.isNative) return;
     let backgrounded = false;
+    let backgroundAt = 0;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    const clearPreview = () => store.set(perpsResumeSnapshotAtom(), undefined);
     const invalidate = () => {
+      clearTimeout(expiry);
+      backgroundAt = Date.now();
+      const previous = store.get(perpsActivePositionAtom());
       backgrounded = true;
       beginPerpsPositionSession();
+      store.set(
+        perpsResumeSnapshotAtom(),
+        previous.accountAddress
+          ? {
+              accountAddress: previous.accountAddress,
+              activePositions: previous.activePositions,
+            }
+          : undefined,
+      );
       store.set(perpsActivePositionAtom(), emptyPerpsPositions);
     };
     const requestSnapshot = () => {
@@ -60,6 +77,14 @@ export const PerpsRootProvider = memo(() => {
       if (state === 'background' && !backgrounded) invalidate();
       if (state === 'active' && backgrounded) {
         backgrounded = false;
+        if (
+          Date.now() - backgroundAt >
+          HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS
+        ) {
+          clearPreview();
+        } else if (store.get(perpsResumeSnapshotAtom())) {
+          expiry = setTimeout(clearPreview, 2000);
+        }
         requestSnapshot();
       }
     });
@@ -72,6 +97,8 @@ export const PerpsRootProvider = memo(() => {
     };
     appEventBus.on(EAppEventBusNames.HyperliquidConnectionChange, onConnection);
     return () => {
+      clearTimeout(expiry);
+      clearPreview();
       listener.remove();
       appEventBus.off(
         EAppEventBusNames.HyperliquidConnectionChange,

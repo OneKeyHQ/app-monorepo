@@ -1786,6 +1786,42 @@ describe('useBrowserTabActions', () => {
     });
   });
 
+  it('cancels the desktop notification tab switch when blocked during browser startup', async () => {
+    Object.assign(platformEnv, { isDesktop: true, isNative: false });
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [{ name: ERootRoutes.Main }],
+    });
+    const loading = createDeferred<{ tabs: IWebTab[] }>();
+    mockGetBrowserTabsRawData.mockReturnValueOnce(loading.promise);
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper({
+        tabs: [],
+        activeTabId: null,
+        browserDataReady: false,
+      }),
+    });
+    let allowed = true;
+    await act(async () => {
+      const opening = result.current.handleOpenWebSiteAndWait({
+        webSite: {
+          url: 'https://example.com/',
+          title: 'Example',
+          logo: undefined,
+          sortIndex: undefined,
+        },
+        shouldReturnToOrigin: false,
+        shouldContinue: () => allowed,
+      });
+      await flushMicrotasks();
+      expect(mockGetBrowserTabsRawData).toHaveBeenCalled();
+      allowed = false;
+      loading.resolve({ tabs: [] });
+      await expect(opening).resolves.toBe(false);
+    });
+    expect(mockSwitchTabAsync).not.toHaveBeenCalled();
+  });
+
   it('hydrates browser tab data before opening a desktop search result from cold start', async () => {
     Object.assign(platformEnv, {
       isDesktop: true,

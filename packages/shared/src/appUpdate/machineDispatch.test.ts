@@ -193,6 +193,8 @@ test('update entry points dispatch through Machine', () => {
       'updateRetry.ts',
       'updateDialogs.tsx',
       'updateStrategy.ts',
+      'useDesktopUpdateHandoff.ts',
+      'openDesktopUpdateDetails.desktop.tsx',
     ].map((name) => `kit/src/components/AppUpdate/${name}`),
     'kit/src/components/TabPageHeader/components/HeaderUpdateButton.desktop.tsx',
     'kit/src/components/TabPageHeader/components/UpdateCapsule.desktop.tsx',
@@ -215,11 +217,12 @@ test('update entry points dispatch through Machine', () => {
   ).toEqual([]);
 });
 
-test('web header and settings keep OTA dispatch behind the platform boundary', () => {
+test('web header, action center and settings keep OTA dispatch behind the platform boundary', () => {
   for (const file of [
     'components/TabPageHeader/components/HeaderUpdateButton.tsx',
     'views/Setting/pages/Tab/CustomElement.tsx',
     'components/AppUpdate/index.web-only.ts',
+    'components/MoreActionButton/index.tsx',
   ]) {
     const source = readFileSync(
       resolve(__dirname, '../../../kit/src', file),
@@ -235,7 +238,9 @@ test('web header and settings keep OTA dispatch behind the platform boundary', (
     );
     expect(
       imports.filter((path) =>
-        /appUpdate\/(formal|policy)|\.desktop$/.test(path),
+        /appUpdate\/(formal|policy)|AppUpdate\/updateStrategy|^\.\/updateStrategy$|\.desktop$/.test(
+          path,
+        ),
       ),
     ).toEqual([]);
   }
