@@ -187,6 +187,22 @@ function isWatchlistPerpsItem(item: IMarketWatchListItemV2) {
   return Boolean(item.perpsCoin);
 }
 
+function isConfirmedMissingListingError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null) {
+    const candidate = error as {
+      httpStatusCode?: unknown;
+      status?: unknown;
+      response?: { status?: unknown };
+    };
+    return (
+      candidate.httpStatusCode === 404 ||
+      candidate.status === 404 ||
+      candidate.response?.status === 404
+    );
+  }
+  return false;
+}
+
 // A remount may paint immediately only when the cache already covers every
 // source this watchlist needs. One populated source is not enough: the missing
 // source would insert later and reorder the first paint (OK-63895).
@@ -325,17 +341,18 @@ export function useMarketWatchlistTokenList({
       // from rendered rows, matching spot and perps watchlist behavior.
       const [assetQuotes, stockResult] = await Promise.all([
         typeof backgroundApiProxy.serviceMarketV2
-          .fetchMarketListingWatchlistQuotes === 'function'
+          .fetchMarketListingWatchlistQuoteResults === 'function'
           ? (async (): Promise<IMarketWatchlistListingQuoteEntry[]> => {
               if (assetItems.length === 0) return [];
               try {
-                const quotes =
-                  await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuotes(
+                const results =
+                  await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuoteResults(
                     assetItems,
                   );
                 return assetItems.map((item, idx) => ({
                   key: getMarketWatchlistKey(item),
-                  quote: quotes[idx],
+                  quote: results[idx]?.quote,
+                  ...(results[idx]?.failed ? { failed: true } : undefined),
                 }));
               } catch {
                 return assetItems.map((item) => ({
@@ -354,10 +371,13 @@ export function useMarketWatchlistTokenList({
                         item,
                       );
                     return { key: getMarketWatchlistKey(item), quote };
-                  } catch {
+                  } catch (error) {
                     return {
                       key: getMarketWatchlistKey(item),
                       quote: undefined,
+                      ...(isConfirmedMissingListingError(error)
+                        ? undefined
+                        : { failed: true }),
                     };
                   }
                 }),
@@ -1015,10 +1035,13 @@ export function useMarketWatchlistTokenList({
 
   const resultIsLoading =
     !isWatchlistReady || isLoading || isHoldingWatchlistFirstPaint;
-  // No favorites, or every source settled without rows (failed load, or
-  // favorites that resolve to nothing): the list renders its empty state.
+  // No favorites, or every source settled without error and without rows
+  // (e.g. delisted favorites): the list renders its empty/recommendation state.
+  // Keep cold request failures out of the empty state so native surfaces can
+  // display their error and retry UI instead of recommendations.
   const showsEmptyState =
-    watchlist.length === 0 || (!resultIsLoading && paginatedData.length === 0);
+    watchlist.length === 0 ||
+    (!resultIsLoading && !isError && paginatedData.length === 0);
 
   const [cacheOwner] = useState(() => Symbol('watchlist-token-cache'));
   useEffect(() => {

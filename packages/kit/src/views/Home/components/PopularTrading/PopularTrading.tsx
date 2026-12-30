@@ -108,35 +108,76 @@ import type { IMarketCategoryItem } from '../../../Market/MarketHomeV2/types';
 
 const HOME_FAVORITE_MAX_BACKFILL_PASSES = 5;
 
+function isConfirmedMissingHomeListingError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null) {
+    const candidate = error as {
+      httpStatusCode?: unknown;
+      status?: unknown;
+      response?: { status?: unknown };
+    };
+    return (
+      candidate.httpStatusCode === 404 ||
+      candidate.status === 404 ||
+      candidate.response?.status === 404
+    );
+  }
+  return false;
+}
+
 async function fetchHomeAssetListingQuotes(
   assetTargets: IMarketWatchListItemV2[],
-): Promise<Map<string, IMarketListingWatchlistQuote>> {
-  const assetQuoteMap = new Map<string, IMarketListingWatchlistQuote>();
-  if (assetTargets.length === 0) return assetQuoteMap;
-  const quotes =
+): Promise<{
+  quoteMap: Map<string, IMarketListingWatchlistQuote>;
+  failedKeys: Set<string>;
+}> {
+  const quoteMap = new Map<string, IMarketListingWatchlistQuote>();
+  const failedKeys = new Set<string>();
+  if (assetTargets.length === 0) return { quoteMap, failedKeys };
+  if (
     typeof backgroundApiProxy.serviceMarketV2
-      .fetchMarketListingWatchlistQuotes === 'function'
-      ? await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuotes(
-          assetTargets,
-        )
-      : await Promise.all(
-          assetTargets.map(async (item) => {
-            try {
-              return await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
-                item,
-              );
-            } catch {
-              return undefined;
-            }
-          }),
-        );
+      .fetchMarketListingWatchlistQuoteResults === 'function'
+  ) {
+    const results =
+      await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuoteResults(
+        assetTargets,
+      );
+    assetTargets.forEach((item, index) => {
+      const key = getMarketWatchlistKey(item);
+      const entry = results[index];
+      if (entry?.quote) {
+        quoteMap.set(key, entry.quote);
+      } else if (entry?.failed) {
+        failedKeys.add(key);
+      }
+    });
+    return { quoteMap, failedKeys };
+  }
+  const results = await Promise.all(
+    assetTargets.map(async (item) => {
+      try {
+        const quote =
+          await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
+            item,
+          );
+        return { quote, failed: false };
+      } catch (error) {
+        return {
+          quote: undefined,
+          failed: !isConfirmedMissingHomeListingError(error),
+        };
+      }
+    }),
+  );
   assetTargets.forEach((item, index) => {
-    const quote = quotes[index];
-    if (quote) {
-      assetQuoteMap.set(getMarketWatchlistKey(item), quote);
+    const key = getMarketWatchlistKey(item);
+    const entry = results[index];
+    if (entry?.quote) {
+      quoteMap.set(key, entry.quote);
+    } else if (entry?.failed) {
+      failedKeys.add(key);
     }
   });
-  return assetQuoteMap;
+  return { quoteMap, failedKeys };
 }
 
 async function fetchHomeStockListingQuotes(
@@ -962,8 +1003,13 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
 
           const spotFailed =
             spotTargets.length > 0 && spotResult.status === 'rejected';
-          const assetFailed =
+          const assetBatchFailed =
             assetTargets.length > 0 && assetResult.status === 'rejected';
+          const assetFailedKeys =
+            assetResult.status === 'fulfilled'
+              ? assetResult.value.failedKeys
+              : new Set(assetTargets.map(getMarketWatchlistKey));
+          const assetFailed = assetBatchFailed || assetFailedKeys.size > 0;
           const stockFailed =
             stockTargets.length > 0 && stockResult.status === 'rejected';
 
@@ -991,7 +1037,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
 
           const assetQuoteMap =
             assetResult.status === 'fulfilled'
-              ? assetResult.value
+              ? assetResult.value.quoteMap
               : new Map<string, IMarketListingWatchlistQuote>();
           const stockQuoteMap =
             stockResult.status === 'fulfilled'
@@ -1010,13 +1056,18 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
             spotTokenMap.set(key, item);
           });
 
-          // Merge in original watchlist order, omitting delisted items without quotes
+          // Merge in original watchlist order, omitting delisted items without quotes.
+          // On a transport/server failure, retain the last cached row instead of
+          // dropping an already-loaded favorite.
           for (const targetItem of targetItems) {
             const watchlistKey = getMarketWatchlistKey(targetItem);
             if (targetItem.assetId || targetItem.stockId) {
               const quote = targetItem.assetId
                 ? assetQuoteMap.get(watchlistKey)
                 : stockQuoteMap.get((targetItem.stockId ?? '').toUpperCase());
+              const failed = targetItem.assetId
+                ? assetFailedKeys.has(watchlistKey)
+                : stockFailed;
               if (quote) {
                 displayTokens.push({
                   assetId: targetItem.assetId,
@@ -1040,7 +1091,12 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                   marketCap: Number(quote.marketCap ?? NaN),
                   volume24h: Number(quote.volume24h ?? NaN),
                 });
-              } else if (!(targetItem.assetId ? assetFailed : stockFailed)) {
+              } else if (failed) {
+                const cached = displayTokenCacheRef.current.get(watchlistKey);
+                if (cached) {
+                  displayTokens.push(cached);
+                }
+              } else {
                 displayTokenCacheRef.current.delete(watchlistKey);
               }
             } else if (targetItem.perpsCoin) {
@@ -1052,7 +1108,12 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                     subtitle: getTokenSubtitle(perpsToken.name, perpsAliases),
                   }),
                 );
-              } else if (!perpsFailed) {
+              } else if (perpsFailed) {
+                const cached = displayTokenCacheRef.current.get(watchlistKey);
+                if (cached) {
+                  displayTokens.push(cached);
+                }
+              } else {
                 displayTokenCacheRef.current.delete(watchlistKey);
               }
             } else {
@@ -1079,7 +1140,12 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                   communityRecognized: item.communityRecognized,
                   stock: item.stock,
                 });
-              } else if (!spotFailed) {
+              } else if (spotFailed) {
+                const cached = displayTokenCacheRef.current.get(watchlistKey);
+                if (cached) {
+                  displayTokens.push(cached);
+                }
+              } else {
                 displayTokenCacheRef.current.delete(watchlistKey);
               }
             }
@@ -1091,8 +1157,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
         }
 
         nextHasMoreFavorites =
-          displayTokens.length >= userDisplayCount &&
-          cursor < visibleWatchlistItems.length;
+          displayTokens.length > 0 && cursor < visibleWatchlistItems.length;
 
         const recommendInstead = shouldShowHomeRecommendCards({
           hasStoredFavorites: true,

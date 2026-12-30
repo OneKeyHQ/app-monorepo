@@ -1,5 +1,6 @@
 // cspell:ignore financials
 import { Semaphore } from 'async-mutex';
+import { isAxiosError } from 'axios';
 import { chunk, isNil } from 'lodash';
 import pLimit from 'p-limit';
 
@@ -1294,10 +1295,34 @@ class ServiceMarketV2 extends ServiceBase {
     return undefined;
   }
 
+  private _isConfirmedMissingListingError(error: unknown): boolean {
+    if (isAxiosError(error)) {
+      return error.response?.status === 404;
+    }
+    if (typeof error === 'object' && error !== null) {
+      const candidate = error as {
+        httpStatusCode?: unknown;
+        status?: unknown;
+        response?: { status?: unknown };
+      };
+      return (
+        candidate.httpStatusCode === 404 ||
+        candidate.status === 404 ||
+        candidate.response?.status === 404
+      );
+    }
+    return false;
+  }
+
   @backgroundMethod()
-  async fetchMarketListingWatchlistQuotes(
+  async fetchMarketListingWatchlistQuoteResults(
     identities: Array<Pick<IMarketWatchListItemV2, 'assetId' | 'stockId'>>,
-  ): Promise<Array<IMarketListingWatchlistQuote | undefined>> {
+  ): Promise<
+    Array<{
+      quote: IMarketListingWatchlistQuote | undefined;
+      failed: boolean;
+    }>
+  > {
     if (identities.length === 0) {
       return [];
     }
@@ -1306,13 +1331,26 @@ class ServiceMarketV2 extends ServiceBase {
       identities.map((identity) =>
         limit(async () => {
           try {
-            return await this.fetchMarketListingWatchlistQuote(identity);
-          } catch {
-            return undefined;
+            const quote = await this.fetchMarketListingWatchlistQuote(identity);
+            return { quote, failed: false };
+          } catch (error) {
+            return {
+              quote: undefined,
+              failed: !this._isConfirmedMissingListingError(error),
+            };
           }
         }),
       ),
     );
+  }
+
+  @backgroundMethod()
+  async fetchMarketListingWatchlistQuotes(
+    identities: Array<Pick<IMarketWatchListItemV2, 'assetId' | 'stockId'>>,
+  ): Promise<Array<IMarketListingWatchlistQuote | undefined>> {
+    const results =
+      await this.fetchMarketListingWatchlistQuoteResults(identities);
+    return results.map((entry) => entry.quote);
   }
 
   @backgroundMethod()

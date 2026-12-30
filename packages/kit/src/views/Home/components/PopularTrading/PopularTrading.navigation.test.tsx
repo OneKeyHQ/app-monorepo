@@ -1124,4 +1124,52 @@ describe('delisted listing favorites (OK-64243)', () => {
     expect(fetchStockBatch).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('favorite-list')).toBeNull();
   });
+
+  it('retains previously loaded stock favorites when a refresh fails and clears them on confirmed omission', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [
+      { ...mockRecord, assetId: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
+    ];
+    getWatchList.mockResolvedValue({
+      data: [{ stockId: 'AAPL', chainId: '', contractAddress: '' }],
+    });
+    fetchStockBatch.mockResolvedValueOnce([stockQuote('AAPL')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL');
+
+    fetchStockBatch.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL');
+
+    fetchStockBatch.mockResolvedValueOnce([]);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
+    expect(screen.getByText('Ethereum')).toBeTruthy();
+  });
+
+  it('keeps View more visible when backfill reaches its pass cap with unchecked favorites remaining', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'DEL1', chainId: '', contractAddress: '' },
+        { stockId: 'DEL2', chainId: '', contractAddress: '' },
+        { stockId: 'DEL3', chainId: '', contractAddress: '' },
+        { stockId: 'DEL4', chainId: '', contractAddress: '' },
+        { stockId: 'DEL5', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+        { stockId: 'MSFT', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL'), stockQuote('NVDA')])
+      .mockResolvedValue([]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL, NVDA');
+    expect(screen.getByTestId('home-show-view-more-button-btn')).toBeTruthy();
+  });
 });

@@ -669,6 +669,7 @@ it.each([false, true])(
     expect(result.current.isStockListingError).toBe(isNative);
     expect(result.current.isListingError).toBe(isNative);
     expect(result.current.isError).toBe(isNative);
+    expect(result.current.showsEmptyState).toBe(!isNative);
   },
 );
 it('keeps cached stock rows on screen when a later stock batch refresh fails', async () => {
@@ -701,8 +702,10 @@ it('keeps cached stock rows on screen when a later stock batch refresh fails', a
   ]);
   expect(result.current.hasLoadedAllSources).toBe(false);
 });
-it('omits an unavailable asset instead of rendering a fallback placeholder row', async () => {
-  mockQuote.mockRejectedValue(new Error('delisted'));
+it('omits a confirmed 404 delisted asset instead of rendering a fallback placeholder row', async () => {
+  mockQuote.mockRejectedValue(
+    Object.assign(new Error('Not Found'), { httpStatusCode: 404 }),
+  );
   const watchlist = [{ assetId: 'delisted', chainId: '', contractAddress: '' }];
   const { result } = renderHook(() =>
     useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
@@ -710,8 +713,60 @@ it('omits an unavailable asset instead of rendering a fallback placeholder row',
   await waitFor(() => expect(result.current.isLoading).toBe(false));
   expect(result.current.data).toEqual([]);
   expect(result.current.hasLoadedAllSources).toBe(true);
+  expect(result.current.isError).toBe(false);
   expect(result.current.showsEmptyState).toBe(true);
 });
+it.each([false, true])(
+  'keeps cached asset quotes and reports transport failure on asset lookup errors, native=%s',
+  async (isNative) => {
+    platformEnv.isNative = isNative;
+    mockQuote.mockRejectedValue(new Error('offline'));
+    const watchlist = [
+      { assetId: 'bitcoin', chainId: '', contractAddress: '' },
+    ];
+    const cold = renderHook(() =>
+      useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+    );
+    await waitFor(() => expect(cold.result.current.isLoading).toBe(false));
+    expect(cold.result.current.data).toEqual([]);
+    expect(cold.result.current.hasLoadedAllSources).toBe(false);
+    expect(cold.result.current.isAssetListingError).toBe(isNative);
+    expect(cold.result.current.isError).toBe(isNative);
+    expect(cold.result.current.showsEmptyState).toBe(!isNative);
+    cold.unmount();
+
+    mockQuote.mockResolvedValue({
+      name: 'Bitcoin',
+      symbol: 'BTC',
+      logoUrl: '',
+      price: '50000',
+    });
+    const dataCacheRef: RefObject<IMarketWatchlistDataCache | undefined> = {
+      current: undefined,
+    };
+    const warm = renderHook(() =>
+      useMarketWatchlistTokenList({
+        watchlist,
+        pollingInterval: 0,
+        dataCacheRef,
+      }),
+    );
+    await waitFor(() =>
+      expect(warm.result.current.data.map((item) => item.symbol)).toEqual([
+        'BTC',
+      ]),
+    );
+    mockQuote.mockRejectedValue(new Error('timeout'));
+    await act(async () => warm.result.current.refetchAll());
+    await waitFor(() =>
+      expect(warm.result.current.hasLoadedAllSources).toBe(false),
+    );
+    expect(warm.result.current.data).toEqual([
+      expect.objectContaining({ id: 'asset:bitcoin', symbol: 'BTC' }),
+    ]);
+    expect(warm.result.current.isAssetListingError).toBe(isNative);
+  },
+);
 it('carries stock variants through for the company-name hover reveal', async () => {
   const variants = [
     { tokenId: 'sol-aaplx', issuer: 'xStocks', logoUrl: '' },
