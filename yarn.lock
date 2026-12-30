@@ -10368,14 +10368,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-lite-card@npm:6.9.0-39":
-  version: 6.9.0-39
-  resolution: "@onekeyfe/react-native-lite-card@npm:6.9.0-39"
+"@onekeyfe/react-native-lite-card@npm:6.9.0-40":
+  version: 6.9.0-40
+  resolution: "@onekeyfe/react-native-lite-card@npm:6.9.0-40"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/f14ee6699a109357026113d7e201c6e5f3767b502d79b074c10704173bba11e5d8eca4c3927c23acc3d0a815e7a8ad8812702e5dfa1ad79b202a7d957942c94f
+  checksum: 10/532e67ab422398c188b483263fe68df784bf19cb6523c587ed50abcbba1bda3fc77fef0f089262f5915535cb96828e1214c742c9c71a1acab606b43513a33131
   languageName: node
   linkType: hard
 
@@ -11176,7 +11176,7 @@ __metadata:
     "@onekeyfe/react-native-image": "npm:6.9.0-39"
     "@onekeyfe/react-native-image-crop-picker": "npm:6.9.0-39"
     "@onekeyfe/react-native-keychain-module": "npm:6.9.0-39"
-    "@onekeyfe/react-native-lite-card": "npm:6.9.0-39"
+    "@onekeyfe/react-native-lite-card": "npm:6.9.0-40"
     "@onekeyfe/react-native-native-list": "npm:6.9.0-39"
     "@onekeyfe/react-native-native-logger": "npm:6.9.0-39"
     "@onekeyfe/react-native-native-overlay": "npm:6.9.0-39"

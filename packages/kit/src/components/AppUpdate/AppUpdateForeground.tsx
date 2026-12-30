@@ -122,6 +122,19 @@ export function consumeDesktopUpdateBanner(version: string) {
 }
 const LOG_ARCHIVE_CLEANUP_CUTOFF_MS = Date.now();
 
+function isReadyForcedBundle(info: IAppUpdateInfo) {
+  return (
+    info.status === EAppUpdateStatus.ready &&
+    isForceUpdateStrategy(info.updateStrategy) &&
+    !info.isRollbackTarget &&
+    getUpdateFileType(info) === EUpdateFileType.jsBundle
+  );
+}
+
+function canPromptForce(info: IAppUpdateInfo) {
+  return info.status === EAppUpdateStatus.notify || isReadyForcedBundle(info);
+}
+
 /**
  * OK-58962: on the extension every UI surface is its own page load, so a window
  * opened purely to host a DApp approval boots the same first-launch dispatch as
@@ -667,7 +680,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               ? {
                   response: release.response,
                   isNeedUpdate: !!release.isNeedUpdate,
-                  pendingForce: pendingDesktopForce(),
+                  pendingForce:
+                    pendingDesktopForce() ||
+                    isReadyForcedBundle(release.response),
                   isRollback: !!release.isRollback,
                   shell: release.updateFileType === EUpdateFileType.appShell,
                   strategy:
@@ -736,7 +751,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 'SyncPrompt',
                 {
                   prompted: prompted(response),
-                  pendingForce: pendingDesktopForce(),
+                  pendingForce:
+                    pendingDesktopForce() || isReadyForcedBundle(response),
                   status: response.status,
                   forced: isForceUpdateStrategy(response.updateStrategy),
                   auto: isAutoUpdateStrategy(updateStrategy),
@@ -1316,7 +1332,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                     info.latestVersion,
                     (live) =>
                       !disposed &&
-                      live.status === EAppUpdateStatus.notify &&
+                      canPromptForce(live) &&
                       updateIntent(live) === capturedIntent,
                   );
                 }
@@ -1335,9 +1351,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                       !disposed &&
                       !!capturedIntent &&
                       capturedIntent === updateIntent(info) &&
-                      info.status === EAppUpdateStatus.notify,
+                      canPromptForce(info),
                     release: {
                       response: info,
+                      pendingForce: isReadyForcedBundle(info),
                       isNeedUpdate: !!evaluation.shouldUpdate,
                       isRollback:
                         !!info.isRollbackTarget || !!evaluation.isRollback,
