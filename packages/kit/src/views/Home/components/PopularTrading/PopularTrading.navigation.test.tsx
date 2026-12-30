@@ -1172,4 +1172,73 @@ describe('delisted listing favorites (OK-64243)', () => {
     expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL, NVDA');
     expect(screen.getByTestId('home-show-view-more-button-btn')).toBeTruthy();
   });
+
+  it('retains cached favorites from later batches when an earlier asset quote fails', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { assetId: 'flaky', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchListingQuote.mockResolvedValueOnce({
+      symbol: 'FLAKY',
+      name: 'Flaky',
+      logoUrl: '',
+      price: '10',
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL')])
+      .mockResolvedValueOnce([stockQuote('NVDA')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'FLAKY, AAPL, NVDA',
+    );
+
+    // Next refresh: the asset quote fails without a cache entry (simulated by a
+    // new failing asset replacing it), stopping further network batches while
+    // keeping already-cached NVDA visible from the tail.
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { assetId: 'new-flaky', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchListingQuote.mockRejectedValueOnce(new Error('timeout'));
+    fetchStockBatch.mockResolvedValueOnce([stockQuote('AAPL')]);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL, NVDA');
+    expect(fetchStockBatch).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not promote an unquoted recommendation into a favorite row when its quote fails', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [
+      {
+        ...mockRecord,
+        assetId: undefined,
+        stockId: 'ICBC',
+        symbol: 'ICBC',
+        name: 'ICBC',
+        price: NaN,
+        priceChange24h: NaN,
+        marketCap: NaN,
+        volume24h: NaN,
+      },
+    ];
+    getWatchList.mockResolvedValue({
+      data: [{ stockId: 'ICBC', chainId: '', contractAddress: '' }],
+    });
+    fetchStockBatch.mockRejectedValueOnce(new Error('offline'));
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
+  });
 });

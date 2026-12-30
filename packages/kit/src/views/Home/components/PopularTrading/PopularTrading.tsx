@@ -108,6 +108,12 @@ import type { IMarketCategoryItem } from '../../../Market/MarketHomeV2/types';
 
 const HOME_FAVORITE_MAX_BACKFILL_PASSES = 5;
 
+function hasValidHomeDisplayQuote(
+  token: IFavoriteTokenDisplay | undefined,
+): token is IFavoriteTokenDisplay {
+  return Boolean(token && Number.isFinite(token.price));
+}
+
 function isConfirmedMissingHomeListingError(error: unknown): boolean {
   if (typeof error === 'object' && error !== null) {
     const candidate = error as {
@@ -685,12 +691,13 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
   });
 
   useEffect(() => {
-    for (const token of [
-      ...favoriteTokens,
-      ...(recommendedDisplayTokens ?? []),
-      ...categoryTokens,
-    ]) {
+    for (const token of [...favoriteTokens, ...categoryTokens]) {
       displayTokenCacheRef.current.set(getMarketWatchlistKey(token), token);
+    }
+    for (const token of recommendedDisplayTokens ?? []) {
+      if (hasValidHomeDisplayQuote(token)) {
+        displayTokenCacheRef.current.set(getMarketWatchlistKey(token), token);
+      }
     }
   }, [categoryTokens, favoriteTokens, recommendedDisplayTokens]);
 
@@ -932,6 +939,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
         const displayTokens: IFavoriteTokenDisplay[] = [];
         let cursor = 0;
         let passes = 0;
+        let hasUncheckedAfterBreak = false;
         let perpsTokenMap: Map<string, IMarketPerpsTokenFromServer> | undefined;
         let perpsAliases:
           | NonNullable<
@@ -1093,7 +1101,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                 });
               } else if (failed) {
                 const cached = displayTokenCacheRef.current.get(watchlistKey);
-                if (cached) {
+                if (hasValidHomeDisplayQuote(cached)) {
                   displayTokens.push(cached);
                 }
               } else {
@@ -1110,7 +1118,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                 );
               } else if (perpsFailed) {
                 const cached = displayTokenCacheRef.current.get(watchlistKey);
-                if (cached) {
+                if (hasValidHomeDisplayQuote(cached)) {
                   displayTokens.push(cached);
                 }
               } else {
@@ -1142,7 +1150,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                 });
               } else if (spotFailed) {
                 const cached = displayTokenCacheRef.current.get(watchlistKey);
-                if (cached) {
+                if (hasValidHomeDisplayQuote(cached)) {
                   displayTokens.push(cached);
                 }
               } else {
@@ -1152,12 +1160,32 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
           }
 
           if (spotFailed || perpsFailed || assetFailed || stockFailed) {
+            for (
+              let index = cursor;
+              index < visibleWatchlistItems.length;
+              index += 1
+            ) {
+              if (displayTokens.length >= userDisplayCount) {
+                hasUncheckedAfterBreak = true;
+                break;
+              }
+              const cached = displayTokenCacheRef.current.get(
+                getMarketWatchlistKey(visibleWatchlistItems[index]),
+              );
+              if (hasValidHomeDisplayQuote(cached)) {
+                displayTokens.push(cached);
+              } else {
+                hasUncheckedAfterBreak = true;
+              }
+            }
+            cursor = visibleWatchlistItems.length;
             break;
           }
         }
 
         nextHasMoreFavorites =
-          displayTokens.length > 0 && cursor < visibleWatchlistItems.length;
+          displayTokens.length > 0 &&
+          (cursor < visibleWatchlistItems.length || hasUncheckedAfterBreak);
 
         const recommendInstead = shouldShowHomeRecommendCards({
           hasStoredFavorites: true,
