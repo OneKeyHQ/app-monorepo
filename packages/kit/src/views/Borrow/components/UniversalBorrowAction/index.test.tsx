@@ -254,6 +254,62 @@ describe('useUniversalBorrowAction', () => {
     expect(result.current.checkAmountResult).toBe(true);
   });
 
+  it('keeps the authorization a check names through the next amounts, until a check names none', async () => {
+    const answer = (approvals?: { type: string }[], isAllowed = true) =>
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+        code: 0,
+        data: {
+          result: isAllowed,
+          alerts: [],
+          ...(approvals ? { quote: { approvals } } : {}),
+        },
+      });
+    const check = async () =>
+      act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+    const { result, rerender } = renderHook(
+      (props: { amount: string; marketAddress: string }) =>
+        useUniversalBorrowAction({
+          ...baseParams,
+          action: 'withdraw',
+          provider: 'morpho-market',
+          reserveAddress: 'reserve',
+          ...props,
+        }),
+      { initialProps: { amount: '1', marketAddress: 'pair-1' } },
+    );
+    expect(result.current.isAuthorizationNeeded).toBe(false);
+
+    answer([{ type: 'authorize' }]);
+    await check();
+    expect(result.current.isAuthorizationNeeded).toBe(true);
+
+    // The button doesn't change its words on every key
+    rerender({ amount: '12', marketAddress: 'pair-1' });
+    expect(result.current.checkAmountLoading).toBe(true);
+    expect(result.current.isAuthorizationNeeded).toBe(true);
+
+    // A refused amount says nothing about it
+    answer(undefined, false);
+    await check();
+    expect(result.current.checkAmountResult).toBe(false);
+    expect(result.current.isAuthorizationNeeded).toBe(true);
+
+    rerender({ amount: '2', marketAddress: 'pair-1' });
+    answer([]);
+    await check();
+    expect(result.current.isAuthorizationNeeded).toBe(false);
+
+    // Another market waits for its own answer
+    rerender({ amount: '3', marketAddress: 'pair-1' });
+    answer([{ type: 'authorize' }]);
+    await check();
+    rerender({ amount: '3', marketAddress: 'pair-2' });
+    expect(result.current.isAuthorizationNeeded).toBe(false);
+  });
+
   it('fails closed when rendered params do not own the visible check result', () => {
     expect(
       resolveBorrowCheckAmountStateForRequest({

@@ -1,4 +1,7 @@
-import { EEarnLabels } from '@onekeyhq/shared/types/staking';
+import {
+  EBorrowProviderEnum,
+  EEarnLabels,
+} from '@onekeyhq/shared/types/staking';
 
 import {
   normalizeBorrowMarketAddress,
@@ -54,10 +57,12 @@ export function getPendingBorrowClaimIds({
       }
       // Legacy tags have no market scope, so retain their owner-scoped pending
       // state until those persisted transactions settle after an app upgrade.
+      // Morpho reward claims are network-wide per account and reward token.
       if (
         parsed.claimScope &&
         (parsed.claimScope.networkId !== networkId ||
-          parsed.claimScope.marketAddress !== normalizedMarketAddress)
+          (normalizedProvider !== EBorrowProviderEnum.MorphoMarket &&
+            parsed.claimScope.marketAddress !== normalizedMarketAddress))
       ) {
         return [];
       }

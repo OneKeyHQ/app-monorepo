@@ -607,7 +607,9 @@ export function useLendingCardRewards():
         rewards.viewOnly || actions?.isPendingHistoryAvailable(networkId),
       ),
       isPending: (row: IEarnLendingRewardRow) =>
-        !row.isElsewhere && pendingIds.has(row.claimId),
+        Boolean(
+          row.isAccruing || (!row.isElsewhere && pendingIds.has(row.claimId)),
+        ),
       open: () => {
         if (
           !actions ||
