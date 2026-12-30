@@ -1604,8 +1604,31 @@ export type IEarnVaultQuoteLimits = {
   remainingCap?: string;
 };
 
-// Check the guaranteed output against the floor and the full estimate against
-// capacity. Use the same spendable amounts when ranking and before signing.
+// Aligns with Swap's PreSwapInfoGroup (!isNil(minToAmount) && gt(0)):
+// undefined, null, empty string, and zero string mean the provider omitted a
+// minimum guarantee, whereas non-string non-nil values remain malformed.
+export function isOmittedEarnQuoteMinToAmount(
+  minToAmount: unknown,
+): minToAmount is undefined | null | '' {
+  if (minToAmount === undefined || minToAmount === null || minToAmount === '') {
+    return true;
+  }
+  return typeof minToAmount === 'string' && new BigNumber(minToAmount).isZero();
+}
+
+export function resolveEarnQuoteExpectedAmount(
+  minToAmount: unknown,
+  toAmount?: string,
+): string {
+  if (isOmittedEarnQuoteMinToAmount(minToAmount)) {
+    return typeof toAmount === 'string' && toAmount ? toAmount : '0';
+  }
+  return typeof minToAmount === 'string' ? minToAmount : 'invalid';
+}
+
+// Follow Swap's optional minToAmount contract: check an explicit guarantee
+// against the floor when present, or fall back to the quoted estimate for
+// estimate-only providers while checking the full estimate against capacity.
 export function checkEarnVaultQuote(
   {
     minToAmount,
@@ -1613,18 +1636,32 @@ export function checkEarnVaultQuote(
   }: Pick<IFetchQuoteResult, 'minToAmount' | 'toAmount'>,
   { precision, minimumDeposit, remainingCap }: IEarnVaultQuoteLimits,
 ) {
-  // Rounding to deposit precision can hide an inverted guarantee.
+  const hasExplicitMinimum = !isOmittedEarnQuoteMinToAmount(minToAmount);
   if (
-    minimumDeposit &&
-    (typeof minToAmount !== 'string' ||
-      typeof toAmount !== 'string' ||
-      new BigNumber(minToAmount).gt(toAmount))
+    typeof toAmount !== 'string' ||
+    (hasExplicitMinimum && typeof minToAmount !== 'string')
   ) {
     return { error: 'unavailable' as const };
   }
-  const minimum = getEarnSwapDepositPreviewAmount(minToAmount, precision);
+  const rawToAmount = new BigNumber(toAmount);
+  const rawMinimum = hasExplicitMinimum
+    ? new BigNumber(minToAmount)
+    : rawToAmount;
+  // Rounding to deposit precision can hide an inverted guarantee.
+  if (
+    !rawToAmount.isFinite() ||
+    !rawToAmount.gt(0) ||
+    !rawMinimum.isFinite() ||
+    !rawMinimum.gt(0) ||
+    rawMinimum.gt(rawToAmount)
+  ) {
+    return { error: 'unavailable' as const };
+  }
   const amount = getEarnSwapDepositPreviewAmount(toAmount, precision);
-  if (minimum && minimumDeposit && new BigNumber(minimum).lt(minimumDeposit)) {
+  const minimum = hasExplicitMinimum
+    ? getEarnSwapDepositPreviewAmount(minToAmount, precision)
+    : amount;
+  if (minimumDeposit && new BigNumber(minimum || '0').lt(minimumDeposit)) {
     return { error: 'belowMinimum' as const };
   }
   if (
