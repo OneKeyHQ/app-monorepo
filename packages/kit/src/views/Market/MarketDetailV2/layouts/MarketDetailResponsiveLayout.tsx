@@ -83,6 +83,7 @@ function MarketDetailResponsiveLayoutBase({
       pendingMarketAsset={pendingMarketAsset}
       retryMarketAsset={retryMarketAsset}
       isInitialContentPending={isInitialContentPending}
+      isTokenDetailRequestPending={isTokenDetailRequestPending}
       disablePerpsBanner={disablePerpsBanner}
       disableTrade={disableTrade}
       isChartFullscreen={isChartFullscreen}

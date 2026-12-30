@@ -91,6 +91,9 @@ type ISwapStockSelection = {
   availability: ISwapStockAvailability;
   selectionError: boolean;
   retrySelection: () => Promise<boolean>;
+  // The stock behind the current token is still unknown, which is not the same
+  // as a token that has no stock.
+  identityResolutionPending: boolean;
   identityResolutionError: boolean;
   retryIdentityResolution: () => void;
   selectStock: (
@@ -126,13 +129,16 @@ function withAutoVariantTimeout<T>(request: Promise<T>) {
 
 function SwapStockSelectionProvider({
   children,
+  identityResolutionPending,
   identityResolutionError,
   retryIdentityResolution,
   storeName,
 }: PropsWithChildren<
   Pick<
     ISwapStockSelection,
-    'identityResolutionError' | 'retryIdentityResolution'
+    | 'identityResolutionPending'
+    | 'identityResolutionError'
+    | 'retryIdentityResolution'
   > & { storeName: EJotaiContextStoreNames }
 >) {
   const locale = useLocaleVariant().toLowerCase();
@@ -780,6 +786,7 @@ function SwapStockSelectionProvider({
       availability,
       selectionError,
       retrySelection,
+      identityResolutionPending,
       identityResolutionError,
       retryIdentityResolution,
       selectStock,
@@ -800,6 +807,7 @@ function SwapStockSelectionProvider({
       availability,
       selectionError,
       retrySelection,
+      identityResolutionPending,
       identityResolutionError,
       retryIdentityResolution,
       selectStock,
@@ -819,7 +827,7 @@ export function SwapStockMarketProvider({
   children,
   storeName,
 }: PropsWithChildren<{ storeName: EJotaiContextStoreNames }>) {
-  const { currentStockToken, displayStockTokenDetail } =
+  const { currentStockToken, displayStockTokenDetail, stockTokenStatus } =
     useSwapStockTradeContext();
   const locale = useLocaleVariant().toLowerCase();
   const explicitStockId =
@@ -876,6 +884,12 @@ export function SwapStockMarketProvider({
     resolvedStock?.tokenIdentity === tokenIdentity &&
     resolvedStock?.failed,
   );
+  // Without a token there is nothing to look up until the default one loads.
+  const isIdentityUnsettled =
+    contractAddress && networkId
+      ? resolvedStock?.tokenIdentity !== tokenIdentity
+      : stockTokenStatus === ESwapStockChannelAsyncStatus.Initializing;
+  const identityResolutionPending = !explicitStockId && isIdentityUnsettled;
   return (
     <StockDetailProvider
       preserveInitialToken
@@ -885,6 +899,7 @@ export function SwapStockMarketProvider({
       initialTokenAddress={currentStockToken?.contractAddress}
     >
       <SwapStockSelectionProvider
+        identityResolutionPending={identityResolutionPending}
         identityResolutionError={identityResolutionError}
         retryIdentityResolution={retryIdentityResolution}
         storeName={storeName}

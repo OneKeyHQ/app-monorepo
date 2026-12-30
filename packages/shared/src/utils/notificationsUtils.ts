@@ -308,6 +308,9 @@ export async function navigateToNotificationDetailByLocalParams({
     }
   }
 
+  // Resolving account templates can outlive the screen that received the tap.
+  if (!canPresentNotification()) return false;
+
   // Guard WebView navigation: enforce URL safety and source tag after template
   // replacement so an attacker cannot smuggle a blocked URL via {local_xxx}
   // variables, and so mode=dialog callers (which bypass parseNotificationPayload)
@@ -432,6 +435,7 @@ export async function navigateToNotificationDetailByLocalParams({
     if (isStaleSwapTabNavigation()) return;
     await popToMainRoute();
     await timerUtils.wait(350);
+    if (!canPresentNotification()) return false;
     if (isStaleSwapTabNavigation()) return;
     const rootView = appGlobals.$navigationRef.current;
     if (isSwapTabNavigation) {
@@ -542,6 +546,7 @@ type INotificationPageNavigationRegistration = {
   processor: INotificationPageNavigationProcessor;
   consumePendingLegacyNavigation?: IConsumePendingLegacyNavigation;
   foregroundProcessors?: Partial<INotificationUiProcessors>;
+  canPresent?: () => boolean;
   retryCount: number;
   retryTimer?: ReturnType<typeof setTimeout>;
 };
@@ -676,10 +681,15 @@ function deliverNotificationPageNavigation(
   pendingNotificationPageNavigationEvent = event;
 }
 
+function canPresentNotification() {
+  return notificationPageNavigationRegistration?.canPresent?.() !== false;
+}
+
 export function registerNotificationPageNavigationProcessor(
   processor: INotificationPageNavigationProcessor,
   consumePendingLegacyNavigation?: IConsumePendingLegacyNavigation,
   foregroundProcessors?: Partial<INotificationUiProcessors>,
+  canPresent?: () => boolean,
 ) {
   const previousRegistration = notificationPageNavigationRegistration;
   if (previousRegistration?.retryTimer !== undefined) {
@@ -690,6 +700,7 @@ export function registerNotificationPageNavigationProcessor(
     processor,
     consumePendingLegacyNavigation,
     foregroundProcessors,
+    canPresent,
     retryCount: 0,
   };
   notificationPageNavigationRegistration = registration;
@@ -1146,6 +1157,7 @@ async function navigateToNotificationDetail({
   recordClick = true,
   openSupportConversation,
 }: INavigateToNotificationDetailParams) {
+  if (!canPresentNotification()) return false;
   let routes: string[] = [];
   let params: any = {};
   let shouldAckRead = true;

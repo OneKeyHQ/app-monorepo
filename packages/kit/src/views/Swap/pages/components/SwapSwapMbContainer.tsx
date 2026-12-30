@@ -1,11 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { EPageType } from '@onekeyhq/components';
 import {
-  EPageType,
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
   XStack,
   YStack,
+  isNativeTablet,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
@@ -35,6 +36,7 @@ import { useSwapLimitOrdersVisibilityRefresh } from '../../hooks/useSwapLimitOrd
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
+import { SwapKeypadForm } from './SwapAmountKeypad';
 import { useSwapAmountKeypadPane } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
@@ -51,12 +53,15 @@ import {
 
 import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
-import type { LayoutChangeEvent } from 'react-native';
+import type {
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+} from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
 interface ISwapSwapMbContainerProps {
-  pageType: EPageType;
-  swapTipsPageType?: EPageType;
+  pageType?: EPageType;
   onSelectToken: (type: ESwapDirectionType) => void;
   fetchLoading: boolean;
   onSelectPercentageStage: (stage: number) => void;
@@ -101,7 +106,6 @@ interface ISwapSwapMbContainerProps {
 
 const SwapSwapMbContainer = ({
   pageType,
-  swapTipsPageType,
   onSelectToken,
   fetchLoading,
   onSelectPercentageStage,
@@ -152,6 +156,11 @@ const SwapSwapMbContainer = ({
   const tabBarHeight = useScrollContentTabBarOffset();
   const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
+  const scrollMetricsRef = useRef({
+    offsetY: 0,
+    formTopY: 0,
+    pendingMeasure: false,
+  });
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const onSearchClickCallback = useCallback(() => {
@@ -172,14 +181,55 @@ const SwapSwapMbContainer = ({
     [onTokenPress],
   );
   const tips = (
-    <SwapTipsContainer
-      pageType={swapTipsPageType}
-      maxWidth={pane?.maxPageWidth}
-    />
+    <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
   );
-  const formContent = (
+  // Keep the same parent across folds and tab switches so the focused
+  // amount and recipient draft stay mounted. Tablet modals
+  // and embedded pages have no pane to identify them.
+  const phoneForm = keypadStore && (pane ? !pane.isEven : !isNativeTablet());
+  const keypadFormEnabled = Boolean(phoneForm && !isLimitMode && !showPane);
+  useEffect(() => {
+    if (!keypadStore || !keypadFormEnabled) {
+      scrollMetricsRef.current.pendingMeasure = false;
+      return undefined;
+    }
+    return keypadStore.registerFormRevealer(() => {
+      const metrics = scrollMetricsRef.current;
+      if (metrics.offsetY <= metrics.formTopY || !scrollViewRef.current) {
+        return;
+      }
+      metrics.pendingMeasure = true;
+      metrics.offsetY = metrics.formTopY;
+      scrollViewRef.current.scrollTo({
+        y: metrics.formTopY,
+        animated: false,
+      });
+    });
+  }, [keypadFormEnabled, keypadStore]);
+  const handleFormSectionLayout = useCallback((event: LayoutChangeEvent) => {
+    scrollMetricsRef.current.formTopY = event.nativeEvent.layout.y ?? 0;
+  }, []);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offsetY = event.nativeEvent?.contentOffset?.y;
+      if (typeof offsetY !== 'number') return;
+      const metrics = scrollMetricsRef.current;
+      metrics.offsetY = offsetY;
+      if (!keypadFormEnabled || !keypadStore) return;
+      if (metrics.pendingMeasure || keypadStore.getState().motion?.visible) {
+        if (offsetY <= metrics.formTopY + 1) {
+          metrics.pendingMeasure = false;
+        }
+        keypadStore.measureAction();
+      }
+    },
+    [keypadFormEnabled, keypadStore],
+  );
+  const orderType = hideOrderTypeSelect ? null : (
+    <SwapOrderTypeSelect pageType={pageType} />
+  );
+  const inputsAndActions = (
     <>
-      {hideOrderTypeSelect ? null : <SwapOrderTypeSelect pageType={pageType} />}
       <SwapQuoteInput
         fromAmount={fromTokenAmountValue}
         autoFocusFromInput={autoFocusFromInput}
@@ -196,6 +246,20 @@ const SwapSwapMbContainer = ({
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
+    </>
+  );
+  const formContent = (
+    <>
+      {phoneForm ? (
+        <SwapKeypadForm enabled={keypadFormEnabled} orderType={orderType}>
+          {inputsAndActions}
+        </SwapKeypadForm>
+      ) : (
+        <>
+          {orderType}
+          {inputsAndActions}
+        </>
+      )}
       <SwapQuoteResult
         hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
@@ -235,6 +299,8 @@ const SwapSwapMbContainer = ({
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      onScroll={handleScroll}
+      scrollEventThrottle={16}
       onScrollBeginDrag={keypadStore?.handleScrollBeginDrag}
       ref={scrollViewRef}
       showsVerticalScrollIndicator={false}
@@ -243,6 +309,7 @@ const SwapSwapMbContainer = ({
     >
       {pane?.topInset ? null : tips}
       <YStack
+        onLayout={handleFormSectionLayout}
         pt="$2.5"
         px="$5"
         gap="$5"
@@ -252,7 +319,6 @@ const SwapSwapMbContainer = ({
         alignSelf="center"
         $gtMd={{
           flex: 'unset',
-          pt: pageType === EPageType.modal ? '$2.5' : '$5',
         }}
         pb="$5"
       >

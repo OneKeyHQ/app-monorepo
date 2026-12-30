@@ -17,12 +17,15 @@ import {
   getEarnPayWithPickerModalSize,
   getEarnPayWithRiskModalSize,
 } from '../../Earn/pages/EarnRouter/earnRouterModalSize';
+import { EarnWindowSkeleton } from '../../Earn/pages/EarnRouter/EarnWindowSkeleton';
 
 const ManagePosition = LazyLoad(
   () =>
     import(
       /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/ManagePosition'
     ),
+  undefined,
+  <EarnWindowSkeleton />,
 );
 // Loaded as a home row is pointed at (or the holdings show on a narrow
 // screen), so the deposit modal's first open doesn't suspend
@@ -48,6 +51,8 @@ const BorrowManagePosition = LazyLoad(
 
 const EarnLoanRouter = LazyLoad(
   () => import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter'),
+  undefined,
+  <EarnWindowSkeleton />,
 );
 
 // The Earn panel's pages in the phone design (P412, P490)

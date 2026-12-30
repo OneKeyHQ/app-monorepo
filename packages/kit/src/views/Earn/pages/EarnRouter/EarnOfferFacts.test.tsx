@@ -93,6 +93,7 @@ jest.mock('@onekeyhq/components', () => {
       children?: ReactNode;
       hide?: boolean;
     }) => <div data-fold={hide ? 'shut' : 'open'}>{children}</div>,
+    Skeleton: () => <i data-testid="pending-position" />,
     Icon: ({ name }: { name: string }) => <i data-icon={name} />,
     Image: () => null,
     SizableText: ({
@@ -188,6 +189,31 @@ const market = {
   apr: 3,
   isFixedRate: false,
 } as IEarnDesktopHoldOffer;
+
+it('only reserves the deposit cell while its balance is pending', () => {
+  const facts = (
+    value: 'pending' | number | undefined,
+    showsPendingDeposit = true,
+  ) => (
+    <EarnOfferFacts
+      offer={vault}
+      symbol="USDC"
+      isShown={false}
+      showsPendingDeposit={showsPendingDeposit}
+      depositedFiatValue={value}
+      onDetails={jest.fn()}
+    />
+  );
+  const view = render(facts('pending', false));
+  expect(screen.queryByTestId('pending-position')).toBeNull();
+  view.rerender(facts('pending'));
+  expect(screen.getAllByTestId('pending-position')).toHaveLength(2);
+  for (const value of [0, undefined, 12]) {
+    view.rerender(facts(value));
+    expect(screen.queryByTestId('pending-position')).toBeNull();
+    expect(Boolean(screen.queryByText('earn.deposited'))).toBe(value === 12);
+  }
+});
 
 it('names what is in a market as supplied, and in a vault as deposited (EARN-20)', () => {
   const view = render(
@@ -296,6 +322,7 @@ describe('the lead tip in the card under the form', () => {
     offer: IEarnDesktopHoldOffer,
     props: {
       isPhoneStrip?: boolean;
+      hideWithdrawalFact?: boolean;
       depositedFiatValue?: number;
       name?: string;
       onDetails?: () => void;
@@ -378,13 +405,18 @@ describe('the lead tip in the card under the form', () => {
       return null;
     }
     warmEarnOfferFacts({ offer, symbol: 'USDC' });
-    render(
+    const drawCatalog = (hideWithdrawalFact: boolean) => (
       <EarnOfferPreviewProvider>
         <Form />
-        {draw(offer)}
-      </EarnOfferPreviewProvider>,
+        {draw(offer, { hideWithdrawalFact })}
+      </EarnOfferPreviewProvider>
     );
+    const view = render(drawCatalog(true));
     await settle();
+    expect(strip().textContent).not.toContain('global.withdraw');
+    expect(strip().textContent).not.toContain('content__fast');
+    expect(toggle().textContent).toBe('About redemption');
+    view.rerender(drawCatalog(false));
     expect(getProtocolDetailsV2).not.toHaveBeenCalled();
     expect(strip().textContent).toContain('Up to 2 days');
     expect(toggle().textContent).toBe('About redemption');
@@ -570,7 +602,8 @@ describe('the lead tip in the card under the form', () => {
 
   // The strip's cell under its own title (D200, P410), not a bare value
   it("says the way out as the server words it for the vault where it sends the strip's fact, the tip under it", async () => {
-    await showFacts(vaultAt('0xfact'), {
+    const offer = vaultAt('0xfact');
+    const { view } = await showFacts(offer, {
       detail: {
         ...twoTips,
         facts: [
@@ -585,7 +618,15 @@ describe('the lead tip in the card under the form', () => {
     });
     expect(screen.getByText('Withdraw')).toBeTruthy();
     expect(screen.getByText('Instant, any amount')).toBeTruthy();
+    const onDetails = jest.fn();
+    view.rerender(
+      draw(offer, { isPhoneStrip: true, hideWithdrawalFact: true, onDetails }),
+    );
+    expect(screen.queryByText('Withdraw')).toBeNull();
+    expect(screen.queryByText('Instant, any amount')).toBeNull();
     expect(toggle().textContent).toBe('About redemption');
+    fireEvent.click(strip());
+    expect(onDetails).toHaveBeenCalledWith(offer);
   });
 
   it("reads a fixed rate's page for its tip alone: its row keeps its maturity and takes no figure from the page", async () => {

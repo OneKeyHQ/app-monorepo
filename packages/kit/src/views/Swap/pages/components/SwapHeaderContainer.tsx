@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -57,6 +58,7 @@ import SwapHeaderRightActionContainer from './SwapHeaderRightActionContainer';
 import { useSwapHistoryTradeAgainHandler } from './SwapHistoryTradeAgainContext';
 
 import type { IMarketPresetSettingsState } from '../../../Market/MarketDetailV2/components/SwapPanel/hooks/useMarketPresetSettings';
+import type { ISwapTabSelection } from '../../hooks/useSwapTabSelection';
 
 type ICustomTabItemProps = IStackProps & {
   itemId: ESwapTabSwitchType;
@@ -136,6 +138,7 @@ interface ISwapHeaderContainerProps {
   storeName?: EJotaiContextStoreNames;
   pageType?: EPageType;
   defaultSwapType?: ESwapTabSwitchType;
+  swapTabSelectionRef?: RefObject<ISwapTabSelection>;
   onSwapTypeSwitch?: (nextType: ESwapTabSwitchType) => void;
   showSwapPro?: boolean;
   /** Hide right action buttons (settings/history) - used when they're shown elsewhere in desktop layout */
@@ -156,6 +159,7 @@ const SwapHeaderContainer = ({
   storeName,
   pageType,
   defaultSwapType,
+  swapTabSelectionRef,
   onSwapTypeSwitch,
   showSwapPro,
   hideRightActions,
@@ -307,10 +311,13 @@ const SwapHeaderContainer = ({
 
   const handleSwapTypeChange = useCallback(
     async (value: string | number) => {
-      const newType =
-        value === ESwapTabSwitchType.BRIDGE
-          ? ESwapTabSwitchType.SWAP
-          : (value as ESwapTabSwitchType);
+      const isSwapTab =
+        value === ESwapTabSwitchType.SWAP ||
+        value === ESwapTabSwitchType.BRIDGE;
+      const selection = isSwapTab ? swapTabSelectionRef?.current : undefined;
+      const newType = isSwapTab
+        ? (selection?.orderType ?? ESwapTabSwitchType.SWAP)
+        : (value as ESwapTabSwitchType);
       if (swapTypeSwitch === newType) return;
 
       twapEntry?.mark(newType === ESwapTabSwitchType.TWAP ? 'tab' : undefined);
@@ -328,34 +335,30 @@ const SwapHeaderContainer = ({
         enterFrom: getSwapAnalyticsEnterFrom(enterFrom),
       });
 
+      const switchOptions = {
+        carryTargetToken: true,
+        ...swapProTokenCarryOptions,
+        ...(selection?.limitPair && { recalledLimitPair: selection.limitPair }),
+      };
+      syncRouteTabParam(newType);
       if (swapTypeSwitch === ESwapTabSwitchType.STOCK) {
-        syncRouteTabParam(newType);
         await swapTypeSwitchAction(newType, networkId, {
-          carryTargetToken: true,
+          ...switchOptions,
           initializeSwapDefaultsFromHome: pageType !== 'modal',
-          ...swapProTokenCarryOptions,
         });
         return;
       }
-
-      syncRouteTabParam(newType);
 
       if (
         newType === ESwapTabSwitchType.LIMIT ||
         newType === ESwapTabSwitchType.STOCK
       ) {
-        void swapTypeSwitchAction(newType, networkId, {
-          carryTargetToken: true,
-          ...swapProTokenCarryOptions,
-        });
+        void swapTypeSwitchAction(newType, networkId, switchOptions);
       } else {
         const settledFromToken = await swapTypeSwitchAction(
           newType,
           fromToken?.networkId || networkId,
-          {
-            carryTargetToken: true,
-            ...swapProTokenCarryOptions,
-          },
+          switchOptions,
         );
         // Leave the Pro owner before awaiting account synchronization so its
         // network effect cannot switch the account back while this is in flight.
@@ -370,6 +373,7 @@ const SwapHeaderContainer = ({
     [
       swapTypeSwitch,
       swapTypeSwitchAction,
+      swapTabSelectionRef,
       onSwapTypeSwitch,
       twapEntry,
       syncRouteTabParam,

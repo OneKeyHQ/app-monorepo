@@ -212,6 +212,9 @@ function createApi(
   jest.resetModules();
   const Api = require('./DesktopApiAppUpdate')
     .default as typeof import('./DesktopApiAppUpdate').default;
+  // Let Jest resolve and transform modules with the real filesystem first.
+  if (platform === 'darwin')
+    jest.spyOn(fs, 'realpathSync').mockReturnValue('/Applications/OneKey.app');
   const api = new Api({ desktopApi: {} as never });
   instances.push(api);
   return api;
@@ -296,7 +299,7 @@ afterEach(async () => {
       macInstallInProgress: boolean;
       appImageInstallInProgress: boolean;
       installInProgress: boolean;
-      macStagedIdentity?: string;
+      macStagedIdentity?: unknown;
     };
     state.macInstallInProgress = false;
     state.appImageInstallInProgress = false;
@@ -701,6 +704,40 @@ test('clearing update cache cancels an active download and a new download waits 
   expect((await newDownload)?.downloadUrl).toBe(downloadUrl);
 });
 
+test('Settings cleanup rejects late package and ASC requests instead of starting them after deletion', async () => {
+  const { api, params } = await preparePackage('darwin');
+  const clear = api.clearUpdateCache({ cancelIncoming: true });
+  const download = api.downloadPackage({
+    downloadUrl: artifactUrlFor('darwin', '6.0.0'),
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  });
+  const asc = api.downloadASC(params);
+  await Promise.all([
+    clear,
+    expect(download).rejects.toThrow('"code":"CANCELLED"'),
+    expect(asc).rejects.toThrow('"code":"CANCELLED"'),
+  ]);
+  expect(api.downloadedEvent).toBeUndefined();
+});
+
+test('Settings cleanup also retires requests queued during routine cleanup', async () => {
+  const api = createApi('darwin');
+  const routine = api.clearUpdateCache();
+  const queued = api.downloadPackage({
+    downloadUrl: artifactUrlFor('darwin', '6.0.0'),
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  });
+  const settings = api.clearUpdateCache({ cancelIncoming: true });
+  await Promise.all([
+    routine,
+    settings,
+    expect(queued).rejects.toThrow('"code":"CANCELLED"'),
+  ]);
+  expect(mockDownloadNodeFile).not.toHaveBeenCalled();
+});
+
 test('clearing update cache cancels a stalled ASC request', async () => {
   const { api, params } = await preparePackage('darwin');
   delete process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION;
@@ -859,6 +896,10 @@ test('macOS staged package cannot be cleared and remains installable', async () 
     stageMacUpdate: (record: { downloadedFile: string }) => Promise<void>;
   };
   await internal.stageMacUpdate(internal.readRecord());
+  await expect(
+    api.prepareQuitInstall(undefined, undefined, { forCacheClear: true }),
+  ).rejects.toThrow('"code":"INSTALL_FAILED"');
+  await expect(api.prepareQuitInstall(undefined)).resolves.toBeUndefined();
   await expect(api.clearUpdateCache()).rejects.toThrow(
     '"code":"INSTALL_FAILED"',
   );
@@ -866,6 +907,33 @@ test('macOS staged package cannot be cleared and remains installable', async () 
   expect(api.downloadedEvent).toBeDefined();
   expect(await api.installPackage(params)).toBe(true);
   expect(mockNativeUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+});
+
+test('macOS refuses to acknowledge withdrawal of a staged target after failed quit and can retry it', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  mockNativeUpdater.quitAndInstall.mockImplementationOnce(() => {
+    throw new OneKeyLocalError('native handoff failed');
+  });
+  const install = () => api.installPackage({ ...params, userInitiated: true });
+  await expect(install()).rejects.toThrow('"code":"INSTALL_FAILED"');
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  await expect(api.prepareQuitInstall(undefined, params)).rejects.toMatchObject(
+    {
+      data: { updateError: { code: 'INSTALL_FAILED', step: 'install' } },
+    },
+  );
+  const other = { ...params, downloadUrl: `${params.downloadUrl}?new` };
+  await api.prepareQuitInstall(other);
+  await expect(api.prepareQuitInstall(undefined, params)).rejects.toThrow(
+    '"code":"INSTALL_FAILED"',
+  );
+  expect(api.hasPreparedQuitInstall()).toBe(true);
+  await api.prepareQuitInstall(undefined, other);
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  await expect(install()).resolves.toBe(true);
+  expect(mockNativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+  expect(mockNativeUpdater.quitAndInstall).toHaveBeenCalledTimes(2);
 });
 
 test('macOS restages when the checksum changes at the same cache path', async () => {
@@ -894,6 +962,38 @@ test('Windows launches only the verified NSIS installer and then quits', async (
   );
   expect(mockAppQuit).toHaveBeenCalledTimes(1);
 });
+
+test.each(['legacy', 'startup'] as const)(
+  'Windows %s handoff stays locked and quits once if recording the build fails',
+  async (installSource) => {
+    const { api, params } = await preparePackage('win32');
+    await api.prepareQuitInstall(params);
+    expect(api.hasPreparedQuitInstall()).toBe(true);
+    mockStore.setUpdateBuildNumber.mockImplementationOnce(() => {
+      throw new OneKeyLocalError('storage unavailable');
+    });
+    await expect(
+      api.installPackage({
+        ...params,
+        installSource,
+        userInitiated: installSource === 'legacy',
+      }),
+    ).resolves.toBe(true);
+    expect(mockStore.setUpdateBuildNumber).toHaveBeenCalledWith(
+      params.buildNumber,
+    );
+    expect(mockAppQuit).toHaveBeenCalledTimes(1);
+    expect(api.hasPreparedQuitInstall()).toBe(false);
+    await api.prepareQuitInstall(params);
+    expect(api.hasPreparedQuitInstall()).toBe(false);
+    await expect(api.installOnQuit()).resolves.toBe(false);
+    await expect(api.installPackage(params)).resolves.toBe(false);
+    await expect(
+      api.clearUpdateCache({ cancelIncoming: true }),
+    ).rejects.toThrow('"code":"INSTALL_FAILED"');
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+  },
+);
 
 test.each(['allUsers', 'unknown'] as const)(
   'Windows %s startup defers installation without elevation and preserves explicit installation',
@@ -994,6 +1094,7 @@ test('Windows quit update never asks for elevation after a direct launch error',
   expect(await api.installOnQuit()).toBe(false);
   expect(mockSpawn).toHaveBeenCalledTimes(1);
   expect(mockSpawn.mock.calls[0][0]).not.toContain('elevate.exe');
+  await expect(api.clearUpdateCache()).resolves.toBeUndefined();
 });
 
 test('Windows quit update hands off the verified installer without relaunching', async () => {
@@ -1014,18 +1115,93 @@ test('Windows quit update hands off the verified installer without relaunching',
   expect(mockSpawn).toHaveBeenCalledTimes(1);
 });
 
-test('macOS prepares a native quit update without quitting or relaunching early', async () => {
+test.each([false, true])(
+  'Windows quit handoff locks out a second installer and cache clear until exit (build write fails=%s)',
+  async (writeFails) => {
+    const { api, params } = await preparePackage('win32');
+    await api.prepareQuitInstall(params);
+    if (writeFails) {
+      mockStore.setUpdateBuildNumber.mockImplementationOnce(() => {
+        throw new OneKeyLocalError('storage unavailable');
+      });
+    }
+    await expect(api.installOnQuit()).resolves.toBe(true);
+    await expect(
+      api.installPackage({ ...params, userInitiated: true }),
+    ).resolves.toBe(false);
+    await expect(
+      api.clearUpdateCache({ cancelIncoming: true }),
+    ).rejects.toThrow('"code":"INSTALL_FAILED"');
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('macOS preflight and withdrawal never call Squirrel or write a build number', async () => {
   const { api, params } = await preparePackage('darwin');
-  jest.spyOn(fs, 'realpathSync').mockReturnValue('/Applications/OneKey.app');
-
   await api.prepareMacInstall(params);
-  await api.prepareMacInstall(params);
+  await api.prepareQuitInstall(params);
+  expect(api.hasPreparedQuitInstall()).toBe(true);
+  await api.prepareQuitInstall(undefined, params);
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  expect(await api.installOnQuit()).toBe(false);
+  expect(mockNativeUpdater.setFeedURL).not.toHaveBeenCalled();
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
+});
 
+test('macOS stages a committed package only at quit without relaunching', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(await api.installOnQuit()).toBe(true);
+  expect(await api.installOnQuit()).toBe(false);
   expect(mockNativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+  expect(mockStore.setUpdateBuildNumber).toHaveBeenCalledWith(
+    params.buildNumber,
+  );
   expect(mockNativeUpdater.quitAndInstall).not.toHaveBeenCalled();
   expect(mockShowMessageBox).not.toHaveBeenCalled();
   expect(mockAppQuit).not.toHaveBeenCalled();
   expect(mockAppRelaunch).not.toHaveBeenCalled();
+});
+
+test('macOS silent startup consumes a prepared quit intent without staging twice', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  expect(
+    await api.installPackage({ ...params, installSource: 'startup' }),
+  ).toBe(true);
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  expect(await api.installOnQuit()).toBe(false);
+  expect(mockNativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+  expect(mockNativeUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+  expect(mockShowMessageBox).not.toHaveBeenCalled();
+});
+
+test('macOS quit rechecks the package after publication', async () => {
+  const { api, params, file } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  fs.unlinkSync(file);
+  expect(await api.installOnQuit()).toBe(false);
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
+});
+
+test('macOS rechecks the installation location at preflight and handoff', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  jest.spyOn(fs, 'realpathSync').mockReturnValue('/Downloads/OneKey.app');
+  await expect(
+    api.getDownloadedFileAvailability({
+      ...params,
+      checkInstallLocation: true,
+    }),
+  ).rejects.toThrow('INSTALL_LOCATION');
+  expect(await api.installOnQuit()).toBe(false);
+  await expect(
+    api.installPackage({ ...params, userInitiated: true }),
+  ).rejects.toThrow('INSTALL_LOCATION');
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
 });
 
 test('Windows rejects a concurrent install before a second confirmation and keeps the handoff locked', async () => {
@@ -1076,10 +1252,31 @@ test('manual AppImage fallback releases the install lock for retry', async () =>
     getText: () => `${mockSha256}  ${path.basename(file)}`,
     verify: async () => [{ verified: Promise.resolve(true) }],
   });
-  expect(await api.installPackage(params)).toBe(true);
-  expect(await api.installPackage(params)).toBe(true);
+  expect(await api.installPackage(params)).toBe('ManualRequired');
+  expect(await api.installPackage(params)).toBe('ManualRequired');
   expect(mockOpenPath).toHaveBeenCalledTimes(2);
   expect(mockAppQuit).not.toHaveBeenCalled();
+});
+
+test('non-AppImage Linux startup and quit defer without opening download folder or reporting handoff', async () => {
+  const { api, file, params } = await preparePackage('linux');
+  mockStore.getASCFile.mockReturnValue('signed checksums');
+  mockReadKey.mockResolvedValue({});
+  mockReadCleartextMessage.mockResolvedValue({
+    getText: () => `${mockSha256}  ${path.basename(file)}`,
+    verify: async () => [{ verified: Promise.resolve(true) }],
+  });
+  expect(
+    await api.installPackage({ ...params, installSource: 'startup' }),
+  ).toBe(false);
+  expect(await api.installPackage({ ...params, installSource: 'quit' })).toBe(
+    false,
+  );
+  expect(mockOpenPath).not.toHaveBeenCalled();
+  expect(await api.installPackage({ ...params, userInitiated: true })).toBe(
+    'ManualRequired',
+  );
+  expect(mockOpenPath).toHaveBeenCalledWith(path.dirname(file));
 });
 
 test('Linux AppImage without a writable current path offers the verified download folder', async () => {
@@ -1091,7 +1288,7 @@ test('Linux AppImage without a writable current path offers the verified downloa
     getText: () => `${mockSha256}  ${path.basename(file)}`,
     verify: async () => [{ verified: Promise.resolve(true) }],
   });
-  expect(await api.installPackage(params)).toBe(true);
+  expect(await api.installPackage(params)).toBe('ManualRequired');
   expect(mockOpenPath).toHaveBeenCalledWith(path.dirname(file));
   expect(mockSpawn).not.toHaveBeenCalled();
 });
@@ -1125,12 +1322,15 @@ test.each(['missing', 'read-only-file', 'read-only-directory'] as const)(
     expect(
       await api.installPackage({ ...params, installSource: 'startup' }),
     ).toBe(false);
+    expect(await api.installPackage({ ...params, installSource: 'quit' })).toBe(
+      false,
+    );
     expect(mockOpenPath).not.toHaveBeenCalled();
     expect(mockAppQuit).not.toHaveBeenCalled();
     expect(mockAppRelaunch).not.toHaveBeenCalled();
     expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
     expect(await api.installPackage({ ...params, userInitiated: true })).toBe(
-      true,
+      'ManualRequired',
     );
     expect(mockOpenPath).toHaveBeenCalledWith(path.dirname(file));
   },
@@ -1694,7 +1894,7 @@ test('rebinds metadata HTTP failure to the public downloadASC step', async () =>
   expect(mockStore.setASCFile).not.toHaveBeenCalled();
 });
 
-describe('install-stage IPC error step rebinding (missing file & SHA mismatch)', () => {
+describe('desktop updater IPC error step rebinding', () => {
   function simulateElectronIpcRoundtrip(err: unknown): unknown {
     const { makeIpcSafeError, unwrapElectronIpcError } =
       require('@onekeyhq/shared/src/errors/utils/electronIpcError') as typeof import('@onekeyhq/shared/src/errors/utils/electronIpcError');
@@ -1704,6 +1904,37 @@ describe('install-stage IPC error step rebinding (missing file & SHA mismatch)',
     );
     return unwrapElectronIpcError(ipcWrapped);
   }
+
+  test('cache deletion failure reaches the renderer as a cleanup storage error and permits retry', async () => {
+    const { getUpdateError } =
+      require('@onekeyhq/shared/src/modules3rdParty/auto-update/error') as typeof import('@onekeyhq/shared/src/modules3rdParty/auto-update/error');
+    const { api, file, params } = await preparePackage('win32');
+    await api.prepareQuitInstall(params);
+    const remove = jest.spyOn(fs, 'rmSync').mockImplementationOnce(() => {
+      throw Object.assign(new OneKeyLocalError('file locked'), {
+        code: 'EACCES',
+      });
+    });
+    try {
+      const failure = await api
+        .clearUpdateCache({ cancelIncoming: true })
+        .catch(simulateElectronIpcRoundtrip);
+      expect(remove).toHaveBeenCalledWith(path.dirname(file), {
+        recursive: true,
+        force: true,
+      });
+      expect(getUpdateError(failure, 'cleanup')).toEqual({
+        code: 'STORAGE_ERROR',
+        step: 'cleanup',
+      });
+      expect(fs.existsSync(file)).toBe(true);
+      expect(api.hasPreparedQuitInstall()).toBe(false);
+    } finally {
+      remove.mockRestore();
+    }
+    await api.clearUpdateCache({ cancelIncoming: true });
+    expect(fs.existsSync(file)).toBe(false);
+  });
 
   test('prepareMacInstall rebinds SHA mismatch and missing installer to install step across IPC', async () => {
     const { getUpdateError } =

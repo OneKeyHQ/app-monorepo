@@ -1,4 +1,8 @@
-import { formatExactAmount, formatHeroAmount } from './exactAmount';
+import {
+  formatExactAmount,
+  formatHeroAmount,
+  formatHeroRefundAmount,
+} from './exactAmount';
 
 describe('formatExactAmount', () => {
   it('keeps every digit of an amount a balance would round', () => {
@@ -30,23 +34,24 @@ describe('formatExactAmount', () => {
 });
 
 describe('formatHeroAmount', () => {
-  it('writes what a transfer moves as a balance, leading zeros written out', () => {
-    // A Max send of 18 decimals keeps four significant digits.
-    expect(formatHeroAmount('0.001015714988809078', true)).toBe('0.001016');
-    expect(formatHeroAmount('1.23454', true)).toBe('1.2345');
-    expect(formatHeroAmount('1.23455', true)).toBe('1.2346');
+  it('writes what a transfer moves in full, to its last digit', () => {
+    // OK-70639: a send of 0.01000001 read as 0.01 on the page.
+    expect(formatHeroAmount('0.01000001', true)).toBe('0.01000001');
+    // A Max send of 18 decimals keeps every digit.
+    expect(formatHeroAmount('0.001015714988809078', true)).toBe(
+      '0.001015714988809078',
+    );
+    expect(formatHeroAmount('1.23455', true)).toBe('1.23455');
     expect(formatHeroAmount('1234567.89', true)).toBe('1,234,567.89');
     expect(formatHeroAmount('0.00000914', true)).toBe('0.00000914');
-    // From a billion up it takes a unit, as a balance does.
-    expect(formatHeroAmount('1234567890.123', true)).toBe('1.2346B');
+    // A billion and more is grouped, not shortened to a unit.
+    expect(formatHeroAmount('1234567890.123', true)).toBe('1,234,567,890.123');
   });
 
   it('writes an allowance in full, with the plus of an increase', () => {
-    expect(formatHeroAmount('1.23454', true, true)).toBe('1.23454');
-    expect(formatHeroAmount('+1234567890.5', true, true)).toBe(
-      '+1,234,567,890.5',
-    );
-    expect(formatHeroAmount('+Unlimited', true, true)).toBe('+Unlimited');
+    expect(formatHeroAmount('1.23454', true)).toBe('1.23454');
+    expect(formatHeroAmount('+1234567890.5', true)).toBe('+1,234,567,890.5');
+    expect(formatHeroAmount('+Unlimited', true)).toBe('+Unlimited');
   });
 
   it('passes through text that is not a number', () => {
@@ -56,5 +61,20 @@ describe('formatHeroAmount', () => {
   it("leaves today's page as it was: the amount as given", () => {
     expect(formatHeroAmount('1.23454', false)).toBe('1.23454');
     expect(formatHeroAmount('1.23454')).toBe('1.23454');
+  });
+});
+
+describe('formatHeroRefundAmount', () => {
+  it('writes an estimated refund as a balance, leading zeros written out', () => {
+    expect(formatHeroRefundAmount('0.001015714988809078')).toBe('0.001016');
+    expect(formatHeroRefundAmount('1.23454')).toBe('1.2345');
+    expect(formatHeroRefundAmount('1.23455')).toBe('1.2346');
+    expect(formatHeroRefundAmount('0.00000914')).toBe('0.00000914');
+    // From a billion up it takes a unit, as a balance does.
+    expect(formatHeroRefundAmount('1234567890.123')).toBe('1.2346B');
+  });
+
+  it('passes through text that is not a number', () => {
+    expect(formatHeroRefundAmount('Unlimited')).toBe('Unlimited');
   });
 });

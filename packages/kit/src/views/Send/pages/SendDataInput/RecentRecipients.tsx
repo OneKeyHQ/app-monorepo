@@ -44,6 +44,7 @@ import {
 } from './recipientListAddressUtils';
 import {
   recipientIdentityRow,
+  recipientSearchListKey,
   recipientSnapshot,
   recipientWalletAccountTitle,
   recipientWalletBadgeVisual,
@@ -851,6 +852,7 @@ function RecentRecipients(props: IRecentRecipientsProps) {
   if (nativeList) {
     return (
       <NativeList
+        key={recipientSearchListKey(isSearchActive ? trimmedSearchKey : '')}
         style={{ flex: 1 }}
         snapshot={nativeSnapshot}
         keyboardShouldPersistTaps="handled"

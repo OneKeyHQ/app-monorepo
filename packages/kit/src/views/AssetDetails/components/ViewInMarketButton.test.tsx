@@ -26,11 +26,18 @@ const mockUseToDetailPage = jest.fn((_options: unknown) => mockToDetailPage);
 let mockXmrUnavailable = false;
 const mockFetchDetail = jest.fn<Promise<unknown>, unknown[]>();
 const mockFetchVariants = jest.fn<Promise<unknown>, unknown[]>();
+// The cleanup that the navigator runs when the page loses focus.
+let mockBlurPage: () => void = () => {};
+const mockResolveAssetId = jest.fn<Promise<unknown>, unknown[]>();
 const quote = { data: { token: { name: 'ABC', price: '1' } } };
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceMarket: {
+      resolveNativeMarketAssetId: (...args: unknown[]) =>
+        mockResolveAssetId(...args),
+    },
     serviceMarketV2: {
       fetchMarketTokenDetailByTokenAddress: (...args: unknown[]) =>
         mockFetchDetail(...args),
@@ -45,14 +52,31 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   return {
     usePromiseResult: (method: () => Promise<unknown>, deps: unknown[]) => {
       const [result, setResult] = useState<unknown>();
+      const [isLoading, setIsLoading] = useState<boolean>();
       const methodRef = useRef(method);
       methodRef.current = method;
       const key = JSON.stringify(deps);
       useEffect(() => {
-        void methodRef.current().then(setResult, () => setResult(undefined));
+        setIsLoading(true);
+        void methodRef
+          .current()
+          .then(setResult, () => setResult(undefined))
+          .finally(() => setIsLoading(false));
       }, [key]);
-      return { result };
+      return { result, isLoading };
     },
+  };
+});
+
+jest.mock('@react-navigation/native', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
+  return {
+    useFocusEffect: (effect: () => () => void) =>
+      useEffect(() => {
+        const onBlur = effect();
+        mockBlurPage = onBlur;
+        return onBlur;
+      }, [effect]),
   };
 });
 
@@ -61,17 +85,50 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNativeIOS: false },
+  default: { isNative: false, isNativeIOS: false },
 }));
 jest.mock('@onekeyhq/components', () => ({
   resetAboveMainRoute: () => mockCalls.push('reset'),
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  Page: {
+    Footer: ({
+      onConfirm,
+      onConfirmText,
+      confirmButtonProps,
+    }: {
+      onConfirm: () => void;
+      onConfirmText: string;
+      confirmButtonProps: {
+        testID: string;
+        disabled: boolean;
+        loading: boolean;
+        opacity: number;
+      };
+    }) => (
+      <footer>
+        <button
+          data-testid={confirmButtonProps.testID}
+          disabled={confirmButtonProps.disabled}
+          aria-busy={confirmButtonProps.loading}
+          style={{ opacity: confirmButtonProps.opacity }}
+          onClick={onConfirm}
+        >
+          {onConfirmText}
+        </button>
+      </footer>
+    ),
+  },
   Button: ({
     children,
     testID,
+    loading,
     onPress,
-  }: PropsWithChildren<{ testID?: string; onPress: () => void }>) => (
-    <button data-testid={testID} onClick={onPress}>
+  }: PropsWithChildren<{
+    testID?: string;
+    loading: boolean;
+    onPress: () => void;
+  }>) => (
+    <button data-testid={testID} aria-busy={loading} onClick={onPress}>
       {children}
     </button>
   ),
@@ -106,6 +163,7 @@ const token = {
 
 beforeEach(() => {
   mockFetchDetail.mockResolvedValue(quote);
+  mockResolveAssetId.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -113,6 +171,7 @@ afterEach(() => {
   jest.clearAllMocks();
   mockCalls.length = 0;
   mockXmrUnavailable = false;
+  platformEnv.isNative = false;
   platformEnv.isNativeIOS = false;
 });
 
@@ -222,7 +281,6 @@ it.each([
     'an empty token',
     () => Promise.resolve({ data: { token: { name: '', price: '' } } }),
   ],
-  ['a failed request', () => Promise.reject(new Error('offline'))],
 ])('is hidden when Market answers with %s', async (_, answer) => {
   mockFetchDetail.mockImplementation(answer);
   const { container } = render(
@@ -235,6 +293,162 @@ it.each([
     autoHandleError: false,
   });
   expect(container.innerHTML).toBe('');
+});
+
+it('retries a failed quote request and hides only when all attempts fail', async () => {
+  jest.useFakeTimers();
+  try {
+    mockFetchDetail.mockRejectedValue(new Error('offline'));
+    const target = { networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' };
+    const { container, unmount } = render(
+      <ViewInMarketButton target={target} />,
+    );
+    await act(() => jest.advanceTimersByTimeAsync(4000));
+    expect(mockFetchDetail).toHaveBeenCalledTimes(3);
+    expect(container.innerHTML).toBe('');
+    unmount();
+
+    mockFetchDetail.mockReset();
+    mockFetchDetail
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(quote);
+    render(<ViewInMarketButton target={target} />);
+    await act(() => jest.advanceTimersByTimeAsync(1000));
+    expect(
+      screen.queryByTestId('asset-details-view-in-market-btn'),
+    ).not.toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+describe('a native coin with a Market asset', () => {
+  const target = {
+    networkId: 'btc--0',
+    tokenAddress: '',
+    isNative: true,
+    symbol: 'btc',
+  };
+  const assetTarget = { ...target, assetId: 'bitcoin', symbol: 'BTC' };
+
+  it('shows the button without waiting for the quote and opens the asset', async () => {
+    mockFetchDetail.mockReturnValue(new Promise(() => {}));
+    mockResolveAssetId.mockResolvedValue('bitcoin');
+    render(<ViewInMarketButton target={target} />);
+    fireEvent.click(
+      await screen.findByTestId('asset-details-view-in-market-btn'),
+    );
+    expect(mockResolveAssetId).toHaveBeenCalledWith({ networkId: 'btc--0' });
+    expect(mockToDetailPage).toHaveBeenCalledWith(
+      assetTarget,
+      expect.anything(),
+    );
+  });
+
+  it('waits for a running lookup when pressed early', async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockResolveAssetId.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<ViewInMarketButton target={target} />);
+    fireEvent.click(
+      await screen.findByTestId('asset-details-view-in-market-btn'),
+    );
+    expect(mockCalls).toEqual([]);
+    await act(async () => answer('bitcoin'));
+    expect(mockCalls).toEqual(['close', 'open']);
+    expect(mockToDetailPage).toHaveBeenCalledWith(
+      assetTarget,
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ['desktop', false],
+    ['native', true],
+  ])(
+    'shows loading and ignores more presses while it waits on %s',
+    async (_, isNative) => {
+      platformEnv.isNative = isNative;
+      let answer: (value: unknown) => void = () => {};
+      mockResolveAssetId.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      render(<ViewInMarketButton target={target} />);
+      await act(async () => {});
+      const button = screen.getByTestId('asset-details-view-in-market-btn');
+      expect(button.getAttribute('aria-busy')).toBe('false');
+      fireEvent.click(button);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      fireEvent.click(button);
+      await act(async () => answer('bitcoin'));
+      expect(mockCalls).toEqual(['close', 'open']);
+      expect(button.getAttribute('aria-busy')).toBe('false');
+    },
+  );
+
+  describe('drops a waiting press', () => {
+    const pressAndWait = async () => {
+      let answer: (value: unknown) => void = () => {};
+      mockResolveAssetId.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const view = render(<ViewInMarketButton target={target} />);
+      fireEvent.click(
+        await screen.findByTestId('asset-details-view-in-market-btn'),
+      );
+      return { ...view, answer: () => act(async () => answer('bitcoin')) };
+    };
+
+    it('when the page is closed', async () => {
+      const { unmount, answer } = await pressAndWait();
+      unmount();
+      await answer();
+      expect(mockCalls).toEqual([]);
+    });
+
+    it('when the page loses focus, and can be pressed again', async () => {
+      const { answer } = await pressAndWait();
+      act(() => mockBlurPage());
+      await answer();
+      expect(mockCalls).toEqual([]);
+      fireEvent.click(screen.getByTestId('asset-details-view-in-market-btn'));
+      expect(mockCalls).toEqual(['close', 'open']);
+    });
+
+    it('when the token changes', async () => {
+      const { rerender, answer } = await pressAndWait();
+      rerender(
+        <ViewInMarketButton
+          target={{ ...target, networkId: 'ltc--0', symbol: 'ltc' }}
+        />,
+      );
+      await answer();
+      expect(mockCalls).toEqual([]);
+    });
+  });
+
+  it('opens the plain token when the lookup takes too long', async () => {
+    mockResolveAssetId.mockReturnValue(new Promise(() => {}));
+    render(<ViewInMarketButton target={target} />);
+    const button = await screen.findByTestId(
+      'asset-details-view-in-market-btn',
+    );
+    jest.useFakeTimers();
+    try {
+      fireEvent.click(button);
+      await act(() => jest.advanceTimersByTimeAsync(1500));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(mockToDetailPage).toHaveBeenCalledWith(target, expect.anything());
+  });
 });
 
 it('does not keep the button of the previous token', async () => {
@@ -262,6 +476,47 @@ it('is hidden for an asset Market cannot show on this platform', async () => {
   );
   await act(async () => {});
   expect(container.innerHTML).toBe('');
+});
+
+describe('on native', () => {
+  const target = { networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' };
+  const getButton = () =>
+    screen.getByTestId<HTMLButtonElement>('asset-details-view-in-market-btn');
+  beforeEach(() => {
+    platformEnv.isNative = true;
+  });
+
+  it('keeps the footer place until the quote arrives', async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockFetchDetail.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<ViewInMarketButton target={target} />);
+    expect(getButton().disabled).toBe(true);
+    expect(getButton().style.opacity).toBe('0');
+    await act(async () => answer(quote));
+    expect(getButton().disabled).toBe(false);
+    expect(getButton().style.opacity).toBe('1');
+    fireEvent.click(getButton());
+    expect(mockCalls).toEqual(['close', 'open']);
+  });
+
+  it.each([
+    ['has no quote', () => Promise.resolve({ data: {} })],
+    ['cannot be reached', () => Promise.reject(new Error('offline'))],
+  ])('drops the footer when Market %s', async (_, answer) => {
+    jest.useFakeTimers();
+    try {
+      mockFetchDetail.mockImplementation(answer);
+      const { container } = render(<ViewInMarketButton target={target} />);
+      await act(() => jest.advanceTimersByTimeAsync(4000));
+      expect(container.innerHTML).toBe('');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 it('has no target for a coin that maps to no chain', () => {

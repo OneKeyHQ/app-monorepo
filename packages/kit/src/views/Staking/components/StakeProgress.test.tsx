@@ -13,7 +13,7 @@ import type { IStakeTaskProgressStep } from './StakeProgress';
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) =>
-      id === 'feedback.transaction_submitted' ? 'Submitted' : id,
+      id === 'feedback.transaction_submitted' ? 'Transaksi telah dikirim' : id,
   }),
 }));
 
@@ -37,8 +37,20 @@ const stepLineLayoutHandlers: Array<NonNullable<IMockStackProps['onLayout']>> =
   [];
 
 jest.mock('@onekeyhq/components', () => ({
-  XStack: ({ children, testID }: { children: ReactNode; testID?: string }) => (
-    <div data-testid={testID}>{children}</div>
+  XStack: ({
+    children,
+    testID,
+    role,
+    'aria-live': live,
+  }: {
+    children: ReactNode;
+    testID?: string;
+    role?: string;
+    'aria-live'?: 'polite';
+  }) => (
+    <div data-testid={testID} role={role} aria-live={live}>
+      {children}
+    </div>
   ),
   Stack: ({
     children,
@@ -69,11 +81,17 @@ jest.mock('@onekeyhq/components', () => ({
   SizableText: ({
     children,
     color,
+    'aria-label': ariaLabel,
   }: {
     children: ReactNode;
     color?: string;
+    'aria-label'?: string;
   }) => (
-    <span data-testid="task-step-label" data-color={color}>
+    <span
+      data-testid={color ? 'task-step-label' : undefined}
+      data-color={color}
+      aria-label={ariaLabel}
+    >
       {children}
     </span>
   ),
@@ -121,20 +139,28 @@ describe('StakeTaskProgress', () => {
     );
   });
 
-  it('marks a deposit as submitted without showing it as chain-confirmed', () => {
+  it('keeps the submitted status accessible without extending the label or showing confirmation', () => {
     const steps: IStakeTaskProgressStep[] = [
       { id: 'wrap', label: 'Wrap', status: 'completed' },
       { id: 'approve', label: 'Approve', status: 'completed' },
       { id: 'deposit', label: 'Deposit', status: 'submitted' },
     ];
-    render(<StakeTaskProgress steps={steps} />);
-
-    expect(labels()).toEqual(['Wrap', 'Approve', 'Deposit (Submitted)']);
+    const { rerender } = render(
+      <StakeTaskProgress
+        steps={[
+          ...steps.slice(0, 2),
+          { id: 'deposit', label: 'Deposit', status: 'current' },
+        ]}
+      />,
+    );
+    const live = within(stepContainer('Deposit')).getByRole('status');
+    expect(live.textContent).not.toContain('Transaksi');
+    rerender(<StakeTaskProgress steps={steps} />);
+    expect(labels()).toEqual(['Wrap', 'Approve', 'Deposit']);
+    expect(live.textContent).toContain('Transaksi telah dikirim');
     expect(screen.getAllByLabelText('Completed')).toHaveLength(2);
     expect(
-      within(stepContainer('Deposit (Submitted)')).queryByLabelText(
-        'Completed',
-      ),
+      within(stepContainer('Deposit')).queryByLabelText('Completed'),
     ).toBeNull();
   });
 

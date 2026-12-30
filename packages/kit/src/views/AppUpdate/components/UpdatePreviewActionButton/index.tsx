@@ -8,17 +8,20 @@ import {
   useAppUpdateInfo,
   useDownloadPackage,
 } from '@onekeyhq/kit/src/components/AppUpdate';
+import { openUpdateStore } from '@onekeyhq/kit/src/components/AppUpdate/updateDialogs';
+import { capsuleRouteFacts } from '@onekeyhq/kit/src/components/AppUpdate/updateStrategy';
+import { useDesktopUpdateHandoff } from '@onekeyhq/kit/src/components/AppUpdate/useDesktopUpdateHandoff';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   getUpdateFileType,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppUpdateRoutes } from '@onekeyhq/shared/src/routes/appUpdate';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { AppUpdateTestIDs } from '../../testIDs';
 
@@ -36,64 +39,96 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
 
   const navigation = useAppNavigation();
 
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const downloadActions = useDownloadPackage();
+  const { requestTransfer } = downloadActions;
+  const handoffDesktopUpdate = useDesktopUpdateHandoff(
+    navigation.pushFullModal,
+    downloadActions,
+  );
 
   const updateFileType = getUpdateFileType({
     latestVersion: appUpdateInfo.data?.latestVersion,
     jsBundleVersion: appUpdateInfo.data?.jsBundleVersion,
   });
 
-  const shouldOpenStore =
-    updateFileType === EUpdateFileType.appShell &&
-    !!appUpdateInfo.data?.storeUrl?.startsWith('https://');
-
+  const previewAction = Machine.rules.PreviewAction({
+    extension: false,
+    shell: updateFileType === EUpdateFileType.appShell,
+    store: !!appUpdateInfo.data?.storeUrl?.startsWith('https://'),
+    source: !!(
+      appUpdateInfo.data?.downloadUrl ||
+      appUpdateInfo.data?.jsBundle?.downloadUrl
+    ),
+  });
+  type IPreviewConfirmMeta = {
+    action: 'store' | 'download' | 'helpLink';
+    label: ETranslations;
+  };
+  const confirmMeta: IPreviewConfirmMeta = Machine.flow(
+    'PreviewAction',
+    {
+      extension: false,
+      shell: updateFileType === EUpdateFileType.appShell,
+      store: !!appUpdateInfo.data?.storeUrl?.startsWith('https://'),
+      source: !!(
+        appUpdateInfo.data?.downloadUrl ||
+        appUpdateInfo.data?.jsBundle?.downloadUrl
+      ),
+    },
+    {
+      Store: (): IPreviewConfirmMeta => ({
+        action: 'store',
+        label: ETranslations.update_update_now,
+      }),
+      HelpLink: (): IPreviewConfirmMeta => ({
+        action: 'helpLink',
+        label: ETranslations.update_manual_update,
+      }),
+      Ignore: (): IPreviewConfirmMeta => ({
+        action: 'download',
+        label: ETranslations.update_download_and_verify_text,
+      }),
+      Transfer: (): IPreviewConfirmMeta => ({
+        action: 'download',
+        label: ETranslations.update_download_and_verify_text,
+      }),
+    },
+  );
   const handleToUpdate: IPageFooterProps['onConfirm'] = useCallback(() => {
-    if (appUpdateInfo.data) {
-      defaultLogger.app.appUpdate.changelogUpdateClicked({
-        action: shouldOpenStore ? 'store' : 'download',
-      });
-      if (
-        shouldOpenStore &&
-        appUpdateInfo.data.storeUrl?.startsWith('https://')
-      ) {
-        // Server-driven store URL must reach the store app via the system
-        // browser; in-app browsers never trigger universal links.
-        openUrlExternal(appUpdateInfo.data.storeUrl, {
-          useSystemBrowser: true,
-        });
-      } else if (
-        appUpdateInfo.data.downloadUrl ||
-        appUpdateInfo.data.jsBundle?.downloadUrl
-      ) {
-        const currentStatus = appUpdateInfo.data.status;
-        if (currentStatus === EAppUpdateStatus.notify) {
-          void downloadPackage();
-        } else if (currentStatus === EAppUpdateStatus.downloadASCFailed) {
-          void downloadASC?.();
-        } else if (
-          [
-            EAppUpdateStatus.done,
-            EAppUpdateStatus.failed,
-            EAppUpdateStatus.updateIncomplete,
-            EAppUpdateStatus.downloadPackageFailed,
-            EAppUpdateStatus.verifyASCFailed,
-            EAppUpdateStatus.verifyPackageFailed,
-          ].includes(currentStatus)
-        ) {
-          void downloadPackage({ userInitiated: true });
-        }
-        navigation.push(EAppUpdateRoutes.DownloadVerify, {
-          isForceUpdate,
-        });
-      }
-    }
+    const data = appUpdateInfo.data;
+    if (!data) return;
+    defaultLogger.app.appUpdate.changelogUpdateClicked({
+      action: confirmMeta.action,
+    });
+    Machine.act(previewAction, {
+      Store: () => {
+        if (data.storeUrl?.startsWith('https://'))
+          void openUpdateStore(data.storeUrl, !!isForceUpdate);
+      },
+      Transfer: () =>
+        Machine.flow('CapsuleRoute', capsuleRouteFacts(data, !!isForceUpdate), {
+          Capsule: () => {
+            void handoffDesktopUpdate(data, navigation.popStack, (descriptor) =>
+              intl.formatMessage(descriptor),
+            );
+          },
+          Standard: () => {
+            void requestTransfer(data.status, updateIntent(data));
+            navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
+          },
+        }),
+      HelpLink: () => {},
+      Ignore: () => {},
+    });
   }, [
     appUpdateInfo.data,
-    downloadASC,
-    downloadPackage,
+    confirmMeta.action,
+    handoffDesktopUpdate,
+    intl,
+    requestTransfer,
     isForceUpdate,
     navigation,
-    shouldOpenStore,
+    previewAction,
   ]);
   const handleContactSupport = useCallback(() => {
     if (onContactSupport) {
@@ -102,37 +137,33 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     }
     void showIntercom();
   }, [onContactSupport]);
+  const help = Machine.flow(
+    'PreviewHelp',
+    { forced: !!isForceUpdate },
+    {
+      true: () => ({
+        stacked: true,
+        onCancelText: intl.formatMessage({
+          id: ETranslations.swap_review_tx_failed_2,
+        }),
+        onCancel: (_close: () => void) => {
+          handleContactSupport();
+        },
+        cancelButtonProps: {
+          testID: AppUpdateTestIDs.contactUsBtn,
+        },
+      }),
+      false: () => ({ stacked: false }),
+    },
+  );
 
   return (
     <Page.Footer>
       <YStack>
         <Page.FooterActions
-          stacked={isForceUpdate}
-          onCancelText={
-            isForceUpdate
-              ? intl.formatMessage({
-                  id: ETranslations.swap_review_tx_failed_2,
-                })
-              : undefined
-          }
-          onCancel={
-            isForceUpdate
-              ? (_close) => {
-                  handleContactSupport();
-                }
-              : undefined
-          }
-          cancelButtonProps={
-            isForceUpdate
-              ? {
-                  testID: AppUpdateTestIDs.contactUsBtn,
-                }
-              : undefined
-          }
+          {...help}
           onConfirmText={intl.formatMessage({
-            id: shouldOpenStore
-              ? ETranslations.update_update_now
-              : ETranslations.update_download_and_verify_text,
+            id: confirmMeta.label,
           })}
           onConfirm={handleToUpdate}
         />

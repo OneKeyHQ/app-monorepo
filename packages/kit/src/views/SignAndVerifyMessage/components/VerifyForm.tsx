@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
+import { Keyboard } from 'react-native';
 import { useThrottledCallback } from 'use-debounce';
 
 import {
@@ -19,11 +20,19 @@ import type { UseFormReturn } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isTaprootAddress } from '@onekeyhq/shared/src/utils/btcUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
+import {
+  inferBitcoinFormat,
+  parseInsertedMessage,
+  parseSignedMessage,
+} from '../signedMessage';
 import { SignAndVerifyMessageTestIDs } from '../testIDs';
+
+import type { TextInputSelectionChangeEvent } from 'react-native';
 
 type IVerifyFormData = {
   message: string;
@@ -35,7 +44,7 @@ type IVerifyFormData = {
 
 interface IVerifyFormProps {
   form: UseFormReturn<IVerifyFormData>;
-  onNetworkDetected?: (networkId: string | null) => void;
+  onNetworkDetected?: (address: string, networkId: string | null) => void;
 }
 
 export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
@@ -81,12 +90,11 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
     async (address: string) => {
       if (!address || address.length < 8) {
         setDetectedNetworkId(null);
-        onNetworkDetected?.(null);
         return;
       }
       const detectedNetwork = await detectNetworkByAddress(address);
-      setDetectedNetworkId(detectedNetwork);
-      onNetworkDetected?.(detectedNetwork);
+      if (form.getValues('address') === address)
+        setDetectedNetworkId(detectedNetwork);
     },
     500,
     { leading: false, trailing: true },
@@ -94,7 +102,9 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
 
   const watchedAddress = form.watch('address');
   useEffect(() => {
+    setDetectedNetworkId(null);
     void throttledAddressValidation(watchedAddress || '');
+    return () => throttledAddressValidation.cancel();
   }, [watchedAddress, throttledAddressValidation]);
 
   const displayFormatForm = useMemo(() => {
@@ -115,20 +125,81 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
     ];
   }, [detectedNetworkId, intl, watchedAddress]);
 
-  // Set default format when displayFormatForm changes
+  const watchedSignature = form.watch('signature');
   useEffect(() => {
-    if (displayFormatForm) {
-      const currentFormat = form.getValues('format');
-      if (!currentFormat) {
-        form.setValue(
-          'format',
-          isTaprootAddress(watchedAddress) ? 'bip322' : 'bip137',
-        );
+    form.setValue(
+      'format',
+      displayFormatForm
+        ? inferBitcoinFormat(watchedSignature, isTaprootAddress(watchedAddress))
+        : '',
+    );
+  }, [displayFormatForm, form, watchedAddress, watchedSignature]);
+
+  const fill = useCallback(
+    (fields: NonNullable<ReturnType<typeof parseSignedMessage>>) => {
+      const options = { shouldDirty: true, shouldTouch: true };
+      form.setValue('message', fields.message, options);
+      form.setValue('address', fields.address, options);
+      form.setValue('signature', fields.signature, options);
+      form.clearErrors(['message', 'address', 'signature']);
+      if (platformEnv.isNative) Keyboard.dismiss();
+    },
+    [form],
+  );
+
+  const onPasteText = useCallback(
+    (text: string) => {
+      const fields = parseSignedMessage(text);
+      if (!fields) return false;
+      fill(fields);
+      return true;
+    },
+    [fill],
+  );
+
+  // Native onChange can update RHF before onChangeText. Use the rendered
+  // value to identify the insertion, not the live form store.
+  const watchedMessage = form.watch('message');
+  const selectionRef = useRef<
+    | {
+        key: keyof IVerifyFormData;
+        previous: string;
+        selection: { start: number; end: number };
       }
-    } else {
-      form.setValue('format', '');
-    }
-  }, [displayFormatForm, form, watchedAddress]);
+    | undefined
+  >(undefined);
+  const pasteProps = (
+    key: 'message' | 'address' | 'signature',
+    previous: string,
+  ) =>
+    platformEnv.isNative
+      ? {
+          onSelectionChange: ({
+            nativeEvent,
+          }: TextInputSelectionChangeEvent) => {
+            selectionRef.current = {
+              key,
+              previous,
+              selection: nativeEvent.selection,
+            };
+          },
+          onChangeText: (value: string) => {
+            const edit = selectionRef.current;
+            selectionRef.current = undefined;
+            const fields = parseInsertedMessage(
+              previous,
+              value,
+              edit?.key === key && edit.previous === previous
+                ? edit.selection
+                : undefined,
+            );
+            if (!fields) return value;
+            fill(fields);
+            // Form.Field forwards the return value to React Hook Form.
+            return fields[key];
+          },
+        }
+      : { onPasteText };
 
   return (
     <Form form={form}>
@@ -238,6 +309,7 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
         }
       >
         <TextAreaInput
+          {...pasteProps('message', watchedMessage)}
           testID={SignAndVerifyMessageTestIDs.verifyMessageInput}
           // size="large"
           // placeholder={intl.formatMessage({
@@ -268,8 +340,21 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
               if (!value) return true;
 
               const detectedNetwork = await detectNetworkByAddress(value);
+              if (form.getValues('address') !== value) return false;
               setDetectedNetworkId(detectedNetwork);
-              onNetworkDetected?.(detectedNetwork);
+              onNetworkDetected?.(value, detectedNetwork);
+              if (
+                networkUtils.isBTCNetwork(detectedNetwork ?? undefined) &&
+                !form.getValues('format')
+              ) {
+                form.setValue(
+                  'format',
+                  inferBitcoinFormat(
+                    form.getValues('signature'),
+                    isTaprootAddress(value),
+                  ),
+                );
+              }
 
               if (!detectedNetwork) {
                 return intl.formatMessage({
@@ -279,11 +364,14 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
 
               return true;
             },
-            [detectNetworkByAddress, intl, onNetworkDetected],
+            [detectNetworkByAddress, form, intl, onNetworkDetected],
           ),
         }}
       >
-        <Input testID={SignAndVerifyMessageTestIDs.verifyAddressInput} />
+        <Input
+          {...pasteProps('address', watchedAddress)}
+          testID={SignAndVerifyMessageTestIDs.verifyAddressInput}
+        />
       </Form.Field>
 
       {displayFormatForm ? (
@@ -375,6 +463,7 @@ export const VerifyForm = ({ form, onNetworkDetected }: IVerifyFormProps) => {
         }}
       >
         <TextAreaInput
+          {...pasteProps('signature', watchedSignature)}
           testID={SignAndVerifyMessageTestIDs.verifySignatureInput}
         />
       </Form.Field>

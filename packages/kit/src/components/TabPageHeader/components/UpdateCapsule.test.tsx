@@ -6,16 +6,32 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { Toast } from '@onekeyhq/components';
 import {
   EAppUpdateStatus,
+  EUpdateFileType,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
+import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import { useDownloadProgressDetails } from '@onekeyhq/shared/src/modules3rdParty/auto-update/index.desktop';
 
 import { tryOpenUpdateDetails } from '../../AppUpdate/updateDetailsHost';
 
-import { UpdateCapsule as NonDesktopUpdateCapsule } from './UpdateCapsule';
+import { HeaderUpdateButton } from './HeaderUpdateButton.desktop';
 import { UpdateCapsule } from './UpdateCapsule.desktop';
+
+// Match desktop module resolution inside the lazy header import.
+jest.mock('./UpdateCapsule', () =>
+  jest.requireActual<typeof import('./UpdateCapsule.desktop')>(
+    './UpdateCapsule.desktop',
+  ),
+);
+const { UpdateCapsule: NonDesktopUpdateCapsule } =
+  jest.requireActual<typeof import('./UpdateCapsule')>('./UpdateCapsule');
+jest.mock('@onekeyhq/components/src/layouts/Navigation/Header', () => ({
+  HeaderIconButton: () => null,
+}));
+let mockHeaderData: IAppUpdateInfo;
 
 const mockInstallPackage = jest.fn(async () => {});
 const mockDownloadPackage = jest.fn();
@@ -27,6 +43,9 @@ const mockPrepareUserUpdateRetry = jest.fn(
   async (_opts?: { preserveArtifact?: boolean }) => ({}),
 );
 const mockStartBanner = jest.fn();
+const mockPushFullModal = jest.fn();
+const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
+let mockEnableAutoDownload = true;
 let mockBlockingOverlay = false;
 let mockRouteFocused = true;
 let mockWideHeader = false;
@@ -62,6 +81,7 @@ jest.mock('@onekeyhq/components', () => {
     id,
     variant,
     width,
+    pointerEvents,
     'aria-label': ariaLabel,
     'data-icon': dataIcon,
   }: {
@@ -72,6 +92,7 @@ jest.mock('@onekeyhq/components', () => {
     id?: string;
     variant?: string;
     width?: number;
+    pointerEvents?: React.CSSProperties['pointerEvents'];
     'aria-label'?: string;
     'data-icon'?: string;
   }) => (
@@ -80,7 +101,7 @@ jest.mock('@onekeyhq/components', () => {
       data-testid={testID}
       data-variant={variant}
       data-icon={dataIcon}
-      style={{ width }}
+      style={{ width, pointerEvents }}
       aria-label={ariaLabel}
       onClick={onPress}
       disabled={disabled}
@@ -89,6 +110,7 @@ jest.mock('@onekeyhq/components', () => {
     </button>
   );
   return {
+    acquireDeferredGuideBlocker: () => jest.fn(),
     Button: MockButton,
     IconButton: ({
       icon,
@@ -141,6 +163,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceAppUpdate: {
+      getUpdateInfo: () => mockGetUpdateInfo(),
       canDownloadCurrentTarget: () => mockCanDownload(),
       canRestartForUpdate: () => mockCanRestart(),
       prepareUserUpdateRetry: (opts?: { preserveArtifact?: boolean }) =>
@@ -149,12 +172,27 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => ({
+  useAppUpdateInfo: () => ({
+    data: mockHeaderData,
+    isNeedUpdate: true,
+    updateFileType: EUpdateFileType.appShell,
+    onViewReleaseInfo: jest.fn(),
+  }),
   useDownloadPackage: () => ({
     downloadPackage: mockDownloadPackage,
     downloadASC: mockDownloadASC,
     verifyASC: mockVerifyASC,
     installPackage: mockInstallPackage,
   }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ pushFullModal: mockPushFullModal }),
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/settings', () => ({
+  useSettingsPersistAtom: () => [
+    { enableAutoDownloadAppUpdate: mockEnableAutoDownload },
+  ],
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockRouteFocused,
@@ -189,11 +227,13 @@ jest.mock('../../AppUpdate/AppUpdateForeground', () => ({
 }));
 jest.mock('./UpdateVerifyReceipt', () => ({ UpdateVerifyReceipt: () => null }));
 
+let mockReducedMotion = true;
+
 beforeAll(() => {
   Object.defineProperty(globalThis, 'matchMedia', {
     configurable: true,
     value: () => ({
-      matches: true,
+      matches: mockReducedMotion,
       addEventListener: jest.fn(),
       removeEventListener: jest.fn(),
     }),
@@ -201,11 +241,16 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  mockReducedMotion = true;
   mockBlockingOverlay = false;
+  mockEnableAutoDownload = true;
+  mockPushFullModal.mockClear();
   mockRouteFocused = true;
   mockWideHeader = false;
   mockBanner = undefined;
   mockStartBanner.mockClear();
+  mockCanDownload.mockReset();
+  mockCanDownload.mockResolvedValue(true);
   mockCanRestart.mockClear();
   mockCanRestart.mockResolvedValue(true);
   mockInstallPackage.mockReset();
@@ -216,6 +261,100 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+test.each(['hidden', 'replaced'])(
+  'a %s silent package does not reopen the previous details',
+  (transition) => {
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.silent,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    const capsule = (info: IAppUpdateInfo) => (
+      <UpdateCapsule
+        data={info}
+        showUpdate={info.status !== EAppUpdateStatus.notify}
+        onWhatsNew={() => {}}
+      />
+    );
+    const view = render(capsule(data));
+    const isOpen = () =>
+      view.getByTestId('update-test-popover').getAttribute('data-open');
+    fireEvent.click(view.getByTestId('header-update-details'));
+    expect(isOpen()).toBe('true');
+    view.rerender(
+      capsule({ ...data, status: EAppUpdateStatus.ready, readyAt: 123 }),
+    );
+    expect(isOpen()).toBe('true');
+    if (transition === 'hidden') {
+      view.rerender(capsule({ ...data, status: EAppUpdateStatus.notify }));
+      expect(view.queryByTestId('header-update-details')).toBeNull();
+      view.rerender(capsule(data));
+    } else {
+      view.rerender(capsule({ ...data, latestVersion: '3.0.0' }));
+    }
+    expect(isOpen()).toBe('false');
+  },
+);
+
+test('silent auto-download exposes progress, exhausted retry and restart only after transfer starts', async () => {
+  mockDownloadPackage.mockClear();
+  mockReducedMotion = false;
+  const release = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.silent,
+    downloadUrl: 'https://example.com/app.dmg',
+  };
+  mockHeaderData = { ...release, status: EAppUpdateStatus.notify };
+  const view = render(<HeaderUpdateButton />);
+  await act(async () => {
+    await import('./UpdateCapsule');
+  });
+  expect(view.queryByTestId('header-update-button')).toBeNull();
+  expect(view.queryByTestId('header-update-details')).toBeNull();
+  const advance = (
+    status: EAppUpdateStatus,
+    extra?: Partial<IAppUpdateInfo>,
+  ) => {
+    mockHeaderData = { ...release, status, ...extra };
+    view.rerender(<HeaderUpdateButton />);
+    return view.getByTestId('header-update-details').getAttribute('aria-label');
+  };
+  expect(advance(EAppUpdateStatus.downloadPackage)).toContain(
+    ETranslations.update_downloading_package,
+  );
+  expect(view.queryByTestId('header-update-notify-exit')).toBeNull();
+  expect(
+    view.getByTestId('update-test-popover').getAttribute('data-open'),
+  ).toBe('false');
+  expect(
+    advance(EAppUpdateStatus.downloadPackageFailed, {
+      downloadRetryExhausted: true,
+      updateError: { code: EUpdateErrorCode.networkError, step: 'download' },
+    }),
+  ).toContain(ETranslations.app_update_cant_continue__msg);
+  fireEvent.click(view.getByTestId('header-update-details'));
+  expect(
+    view.getByTestId('update-test-popover').getAttribute('data-open'),
+  ).toBe('true');
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-retry'));
+  });
+  expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+  expect(mockDownloadPackage).toHaveBeenCalledWith(
+    expect.objectContaining({ userInitiated: true }),
+  );
+  expect(advance(EAppUpdateStatus.verifyPackage)).toContain(
+    ETranslations.update_verifying,
+  );
+  expect(advance(EAppUpdateStatus.ready)).toContain(
+    ETranslations.app_update_restart__action,
+  );
+  expect(view.getByTestId('header-update-restart')).toBeTruthy();
+  expect(mockPushFullModal).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(
@@ -277,11 +416,11 @@ test('keeps app-shell progress scope stable until the target version changes', (
 });
 
 test.each([
-  [EAppUpdateStatus.downloadPackageFailed, mockDownloadPackage],
-  [EAppUpdateStatus.downloadASCFailed, mockDownloadASC],
-  [EAppUpdateStatus.verifyASCFailed, mockVerifyASC],
-  [EAppUpdateStatus.verifyPackageFailed, mockDownloadPackage],
-])('retryable %s resumes the failed step', async (status, expected) => {
+  EAppUpdateStatus.downloadPackageFailed,
+  EAppUpdateStatus.downloadASCFailed,
+  EAppUpdateStatus.verifyASCFailed,
+  EAppUpdateStatus.verifyPackageFailed,
+])('retryable %s delegates stage selection to Transfer', async (status) => {
   mockDownloadPackage.mockClear();
   mockDownloadASC.mockClear();
   mockVerifyASC.mockClear();
@@ -304,33 +443,34 @@ test.each([
   expect(view.getByTestId('header-update-whats-new').textContent).toBe(
     ETranslations.settings_whats_new,
   );
-  expect(expected).toHaveBeenCalledTimes(1);
-  expect(mockDownloadPackage).toHaveBeenCalledTimes(
-    status === EAppUpdateStatus.downloadPackageFailed ||
-      status === EAppUpdateStatus.verifyPackageFailed
-      ? 1
-      : 0,
-  );
+  expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+  expect(mockDownloadPackage).toHaveBeenCalledWith({
+    userInitiated: true,
+    intent: expect.any(String),
+    onForceUpdate: expect.any(Function),
+  });
+  expect(mockDownloadASC).not.toHaveBeenCalled();
+  expect(mockVerifyASC).not.toHaveBeenCalled();
 });
 
 test.each([
-  [EAppUpdateStatus.downloadASCFailed, mockDownloadASC],
-  [EAppUpdateStatus.verifyASCFailed, mockVerifyASC],
+  EAppUpdateStatus.downloadASCFailed,
+  EAppUpdateStatus.verifyASCFailed,
 ])(
-  'overlapping retries while the target gate is pending run %s once',
-  async (status, expected) => {
-    mockCanDownload.mockReset();
+  'overlapping retries while the transfer is pending run %s once',
+  async (status) => {
+    mockDownloadPackage.mockReset();
     mockDownloadPackage.mockClear();
     mockDownloadASC.mockClear();
     mockVerifyASC.mockClear();
     let resolveGate: (allowed: boolean) => void = () => {};
-    mockCanDownload.mockImplementationOnce(
+    mockDownloadPackage.mockImplementationOnce(
       () =>
         new Promise<boolean>((resolve) => {
           resolveGate = resolve;
         }),
     );
-    mockCanDownload.mockResolvedValue(true);
+
     const view = render(
       <UpdateCapsule
         showUpdate
@@ -352,57 +492,17 @@ test.each([
       fireEvent.click(view.getByTestId('header-update-retry'));
     });
     // The second click must be rejected while the first one is still awaiting
-    // the target gate.
-    expect(mockCanDownload).toHaveBeenCalledTimes(1);
+    // the transfer.
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
     await act(async () => {
       resolveGate(true);
     });
-    expect(expected).toHaveBeenCalledTimes(1);
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
     // The guard must be released after the retry settles.
     await act(async () => {
       fireEvent.click(view.getByTestId('header-update-retry'));
     });
-    expect(expected).toHaveBeenCalledTimes(2);
-  },
-);
-
-test.each([
-  [EAppUpdateStatus.downloadASCFailed, mockDownloadASC],
-  [EAppUpdateStatus.verifyASCFailed, mockVerifyASC],
-])(
-  'denied target gate releases the in-flight retry guard for %s',
-  async (status, expected) => {
-    mockCanDownload.mockReset();
-    mockDownloadPackage.mockClear();
-    mockDownloadASC.mockClear();
-    mockVerifyASC.mockClear();
-    mockCanDownload.mockResolvedValueOnce(false);
-    mockCanDownload.mockResolvedValue(true);
-    const view = render(
-      <UpdateCapsule
-        showUpdate
-        onWhatsNew={() => {}}
-        data={{
-          latestVersion: '2.0.0',
-          updateAt: 0,
-          updateStrategy: EUpdateStrategy.manual,
-          status,
-          updateError: {
-            code: EUpdateErrorCode.networkError,
-            step: 'download',
-          },
-        }}
-      />,
-    );
-    await act(async () => {
-      fireEvent.click(view.getByTestId('header-update-retry'));
-    });
-    expect(expected).not.toHaveBeenCalled();
-    // A denied retry must still release the guard so the user can try again.
-    await act(async () => {
-      fireEvent.click(view.getByTestId('header-update-retry'));
-    });
-    expect(expected).toHaveBeenCalledTimes(1);
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -678,14 +778,18 @@ test('jsBundle integrity failure renders retry button instead of locking out to 
   await act(async () => {
     fireEvent.click(view.getByTestId('header-update-retry'));
   });
-  expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+  expect(mockDownloadPackage).toHaveBeenCalledWith({
+    userInitiated: true,
+    onForceUpdate: expect.any(Function),
+    intent: expect.any(String),
+  });
 });
 
 test.each([
   EUpdateErrorCode.integrityFailed,
   EUpdateErrorCode.securityRejected,
 ])(
-  'jsBundle verifyASCFailed with %s clears artifact and re-downloads cleanly instead of re-verifying rejected bytes',
+  'jsBundle verifyASCFailed with %s delegates rejected bytes to Transfer',
   async (errorCode) => {
     mockPrepareUserUpdateRetry.mockClear();
     mockDownloadPackage.mockClear();
@@ -710,78 +814,15 @@ test.each([
     await act(async () => {
       fireEvent.click(view.getByTestId('header-update-retry'));
     });
-    expect(mockPrepareUserUpdateRetry).toHaveBeenCalledWith({
-      preserveArtifact: false,
+    expect(mockPrepareUserUpdateRetry).not.toHaveBeenCalled();
+    expect(mockDownloadPackage).toHaveBeenCalledWith({
+      userInitiated: true,
+      intent: expect.any(String),
+      onForceUpdate: expect.any(Function),
     });
-    expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
     expect(mockVerifyASC).not.toHaveBeenCalled();
   },
 );
-
-test('capsule retry calls prepareUserUpdateRetry before target gate so frozen/exhausted targets recover', async () => {
-  let targetFrozen = true;
-  mockPrepareUserUpdateRetry.mockImplementationOnce(async () => {
-    targetFrozen = false;
-    return {};
-  });
-  mockCanDownload.mockImplementationOnce(async () => !targetFrozen);
-  mockDownloadPackage.mockClear();
-
-  const view = render(
-    <UpdateCapsule
-      showUpdate
-      onWhatsNew={() => {}}
-      data={{
-        latestVersion: '2.0.0',
-        downloadUrl: 'https://cdn.onekey.so/OneKey-Wallet-2.0.0.dmg',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.manual,
-        status: EAppUpdateStatus.downloadPackageFailed,
-        downloadRetryExhausted: true,
-        updateError: {
-          code: EUpdateErrorCode.networkError,
-          step: 'download',
-        },
-      }}
-    />,
-  );
-  await act(async () => {
-    fireEvent.click(view.getByTestId('header-update-retry'));
-  });
-  expect(mockPrepareUserUpdateRetry).toHaveBeenCalledWith({
-    preserveArtifact: false,
-  });
-  expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
-});
-
-test('capsule downloadASCFailed retry preserves artifact when clearing user retry freeze', async () => {
-  mockPrepareUserUpdateRetry.mockClear();
-  mockDownloadASC.mockClear();
-  const view = render(
-    <UpdateCapsule
-      showUpdate
-      onWhatsNew={() => {}}
-      data={{
-        latestVersion: '2.0.0',
-        downloadUrl: 'https://cdn.onekey.so/OneKey-Wallet-2.0.0.dmg',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.manual,
-        status: EAppUpdateStatus.downloadASCFailed,
-        updateError: {
-          code: EUpdateErrorCode.networkError,
-          step: 'downloadASC',
-        },
-      }}
-    />,
-  );
-  await act(async () => {
-    fireEvent.click(view.getByTestId('header-update-retry'));
-  });
-  expect(mockPrepareUserUpdateRetry).toHaveBeenCalledWith({
-    preserveArtifact: true,
-  });
-  expect(mockDownloadASC).toHaveBeenCalledTimes(1);
-});
 
 test('install-time integrityFailed marks receipt Contents as Changed instead of Unchanged', () => {
   const { UpdateVerifyReceipt: RealReceipt } = jest.requireActual(
@@ -1002,6 +1043,55 @@ test('menu details request opens the visible capsule and ignores an inactive rou
   Reflect.deleteProperty(document, 'elementFromPoint');
 });
 
+test.each([false, true])(
+  'the leaving notify decoration lets progress claim details with reduced motion=%s',
+  async (reducedMotion) => {
+    jest.useFakeTimers();
+    mockReducedMotion = reducedMotion;
+    jest
+      .spyOn(HTMLElement.prototype, 'offsetParent', 'get')
+      .mockReturnValue(document.body);
+    jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.manual,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    const view = render(
+      <UpdateCapsule
+        data={{ ...data, status: EAppUpdateStatus.notify }}
+        showUpdate
+        onWhatsNew={() => {}}
+      />,
+    );
+    view.rerender(
+      <UpdateCapsule data={data} showUpdate onWhatsNew={() => {}} />,
+    );
+    const exit = view.getByTestId('header-update-notify-exit');
+    const details = view.getByTestId('header-update-details');
+    const scrim = document.createElement('div');
+    let covered = false;
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: () => {
+        if (covered) return scrim;
+        return exit.style.pointerEvents === 'none' ? details : exit;
+      },
+    });
+    try {
+      expect(exit.style.pointerEvents).toBe('none');
+      expect(tryOpenUpdateDetails(data, false)).toBe(true);
+      covered = true;
+      expect(tryOpenUpdateDetails(data, false)).toBe(false);
+      await act(async () => jest.advanceTimersByTime(100));
+      expect(view.queryByTestId('header-update-notify-exit')).toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  },
+);
+
 test.each(['scrim', 'dialog', 'inactive', 'target'])(
   'does not open a background capsule for %s',
   (obstruction) => {
@@ -1097,6 +1187,89 @@ test('dialog details preserve signature quarantine without showing a capsule or 
   expect(view.getByTestId('header-update-github')).toBeTruthy();
 });
 
+test('the capsule checks for busy operations even for a forced update', async () => {
+  mockCanRestart.mockResolvedValue(false);
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.force,
+    status: EAppUpdateStatus.ready,
+  };
+  const view = render(
+    <UpdateCapsule data={data} showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-restart'));
+  });
+  expect(mockCanRestart).toHaveBeenCalledTimes(1);
+  expect(mockInstallPackage).not.toHaveBeenCalled();
+});
+
+test('a retry carries the displayed attempt even if the target is replaced', async () => {
+  mockDownloadPackage.mockClear();
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    currentUpdateAttemptId: 'shown',
+    updateStrategy: EUpdateStrategy.manual,
+    status: EAppUpdateStatus.downloadPackageFailed,
+  };
+  const view = render(
+    <UpdateCapsule data={data} showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-retry'));
+  });
+  const newer = { ...data, currentUpdateAttemptId: 'newer' };
+  view.rerender(
+    <UpdateCapsule data={newer} showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-retry'));
+  });
+  expect(mockDownloadPackage).toHaveBeenNthCalledWith(1, {
+    userInitiated: true,
+    onForceUpdate: expect.any(Function),
+    intent: updateIntent(data),
+  });
+  expect(mockDownloadPackage).toHaveBeenNthCalledWith(2, {
+    userInitiated: true,
+    onForceUpdate: expect.any(Function),
+    intent: updateIntent(newer),
+  });
+});
+
+test('fallback details retain a manual installation action after a silent package handoff', async () => {
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.silent,
+    status: EAppUpdateStatus.ready,
+  };
+  const onManualInstall = jest.fn();
+  const props = {
+    detailsOnly: true,
+    showUpdate: true,
+    onWhatsNew: jest.fn(),
+    onManualInstall,
+  };
+  const view = render(<UpdateCapsule {...props} data={data} />);
+  await act(async () => {
+    fireEvent.click(view.getByTestId('update-details-restart'));
+  });
+  expect(mockInstallPackage).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <UpdateCapsule
+      {...props}
+      data={{ ...data, status: EAppUpdateStatus.manualInstall }}
+    />,
+  );
+  expect(view.queryByTestId('update-details-restart')).toBeNull();
+  fireEvent.click(view.getByTestId('update-details-manual'));
+  expect(onManualInstall).toHaveBeenCalledTimes(1);
+  expect(mockInstallPackage).toHaveBeenCalledTimes(1);
+});
+
 test('fallback details gain a working restart action when the update becomes ready', async () => {
   let finishInstall = () => {};
   mockInstallPackage.mockImplementationOnce(
@@ -1132,7 +1305,11 @@ test('fallback details gain a working restart action when the update becomes rea
   expect(mockInstallPackage).toHaveBeenCalledWith(
     expect.any(Function),
     expect.any(Function),
-    { userInitiated: true, installSource: 'capsule' },
+    {
+      userInitiated: true,
+      installSource: 'capsule',
+      intent: updateIntent(data),
+    },
   );
   expect(button.hasAttribute('disabled')).toBe(true);
   fireEvent.click(button);
@@ -1238,4 +1415,99 @@ test('non-desktop capsule entry renders nothing', () => {
     />,
   );
   expect(view.container.childElementCount).toBe(0);
+});
+
+test.each([
+  [EUpdateStrategy.manual, true, true],
+  [EUpdateStrategy.silent, true, false],
+  [EUpdateStrategy.silent, false, true],
+])(
+  'fallback recovered to notify exposes manual download according to policy (%s, %s)',
+  async (strategy, autoDownload, available) => {
+    mockEnableAutoDownload = autoDownload;
+    mockDownloadPackage.mockClear();
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: strategy,
+      status: EAppUpdateStatus.verifyPackage,
+    };
+    const onWhatsNew = jest.fn();
+    const view = render(
+      <UpdateCapsule
+        data={data}
+        detailsOnly
+        showUpdate
+        onWhatsNew={onWhatsNew}
+      />,
+    );
+    expect(view.queryByTestId('update-details-download')).toBeNull();
+    view.rerender(
+      <UpdateCapsule
+        data={{ ...data, status: EAppUpdateStatus.notify }}
+        detailsOnly
+        showUpdate
+        onWhatsNew={onWhatsNew}
+      />,
+    );
+    expect(view.queryByTestId('update-details-restart')).toBeNull();
+    if (!available) {
+      expect(view.queryByTestId('update-details-download')).toBeNull();
+      return;
+    }
+    const download = view.getByTestId('update-details-download');
+    await act(async () => {
+      fireEvent.click(download);
+      fireEvent.click(download);
+    });
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+    expect(mockDownloadPackage).toHaveBeenCalledWith({
+      onForceUpdate: expect.any(Function),
+      intent: expect.any(String),
+      userInitiated: true,
+    });
+  },
+);
+
+test('the fallback notify action respects the target gate and hands off a replacement force target', async () => {
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.manual,
+    status: EAppUpdateStatus.notify,
+  };
+  mockDownloadPackage.mockClear();
+  mockDownloadPackage.mockResolvedValueOnce(undefined);
+  mockGetUpdateInfo.mockResolvedValueOnce({
+    ...data,
+    latestVersion: '3.0.0',
+    updateStrategy: EUpdateStrategy.force,
+  });
+  mockDownloadPackage.mockImplementationOnce(
+    async ({
+      onForceUpdate,
+    }: {
+      onForceUpdate: (version: string) => Promise<void>;
+    }) => {
+      await onForceUpdate('3.0.0');
+    },
+  );
+  const view = render(
+    <UpdateCapsule data={data} detailsOnly showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('update-details-download'));
+  });
+  expect(mockDownloadPackage).toHaveBeenCalledWith(
+    expect.objectContaining({ intent: updateIntent(data) }),
+  );
+  expect(mockPushFullModal).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(view.getByTestId('update-details-download'));
+  });
+  expect(mockPushFullModal).toHaveBeenCalledTimes(1);
+  expect(mockPushFullModal).toHaveBeenCalledWith('AppUpdateModal', {
+    screen: 'UpdatePreview',
+    params: { latestVersion: '3.0.0', isForceUpdate: true, autoClose: true },
+  });
 });

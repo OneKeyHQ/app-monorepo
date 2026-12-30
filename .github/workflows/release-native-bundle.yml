@@ -10,6 +10,11 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      confirm_large_diff:
+        description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
+        type: string
+        required: false
   workflow_call:
     inputs:
       build_number:
@@ -607,11 +612,12 @@ jobs:
       - name: Generate Diff Bundle
         env:
           PLATFORM: ${{ matrix.platform }}
+          CONFIRM_LARGE_DIFF: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_large_diff || '' }}
         run: |
           set -euo pipefail
 
           BASE_DIR="${ONEKEY_OTA_BASE_DIR:-}"
-          if [ -z "$BASE_DIR" ] || [ ! -s "$BASE_DIR/base-metadata.json" ] || [ ! -d "$BASE_DIR/base-bundle" ]; then
+          if [ -z "$BASE_DIR" ]; then
             echo "No verified OTA base bundle staged in ONEKEY_OTA_BASE_DIR; continuing with full-only archive."
             exit 0
           fi
@@ -639,9 +645,22 @@ jobs:
           if [ -s "$BASE_DIR/base-asset-index.json" ]; then
             DIFF_GEN_ARGS+=(--base-asset-index-path "$BASE_DIR/base-asset-index.json")
           fi
-          if ! node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"; then
-            echo "::warning::Optional diff bundle generation failed for ${PLATFORM} ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
-            rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
+          node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"
+          node development/scripts/verify-ota-diff-bundle.js "$PLATFORM" "$BASE_DIR" apps/mobile/out-dir-bundle-zip
+
+          # Keep the upload gate in the workflow even when the checkout predates it.
+          diff_bytes=$(wc -c < "$DIFF_ZIP_PATH")
+          mib=$((1024 * 1024))
+          if (( diff_bytes > 10 * mib )); then
+            commit=$(git rev-parse HEAD)
+            confirmation="${PLATFORM}@${commit}:$(((diff_bytes + mib - 1) / mib))MiB"
+            if [[ ",$CONFIRM_LARGE_DIFF," != *",$confirmation,"* ]]; then
+              message="$PLATFORM OTA diff is $diff_bytes bytes (>10 MiB). Review the size, then use Run workflow on the same commit with confirm_large_diff=$confirmation"
+              echo "::error::$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Confirmed oversized OTA diff for $confirmation ($diff_bytes bytes)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: upload zips
@@ -717,20 +736,14 @@ jobs:
   # iOS and Android upload independently and one slot's failure doesn't block
   # the other.
   #
-  # Two scenarios the `if:` has to thread:
-  # 1. Upstream `release-native-bundle` is *skipped* (workflow_run fired with a
-  #    failed daily-build, or prepare-bundle-version skipped). `!cancelled() &&
-  #    !failure()` is true for "skipped", so qa-upload would run and fail at
-  #    metadata download. Require explicit success-or-failure result.
-  # 2. Upstream is a matrix (ios + android). `needs.X.result` is the aggregate
-  #    — one slot failing reports 'failure' even when the other succeeded. We
-  #    still want to run qa-upload for the succeeded slot, so accept 'failure'
-  #    here. With `fail-fast: false` below, the failed-platform qa-upload slot
-  #    fails at "Download QA upload metadata" (its artifact never uploaded),
-  #    which is the right outcome and keeps the good platform unblocked.
+  # !cancelled() overrides the implicit success() check. Only a shared matrix
+  # can have a successful sibling after a failure. Each upload still requires
+  # its own metadata artifact. Skipped and cancelled builds must stay skipped.
   qa-upload:
     needs: release-native-bundle
-    if: ${{ needs.release-native-bundle.result == 'success' || needs.release-native-bundle.result == 'failure' }}
+    if: >-
+      ${{ !cancelled() && (needs.release-native-bundle.result == 'success' ||
+        (inputs.platform == '' && needs.release-native-bundle.result == 'failure')) }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -766,6 +779,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
+        id: qa_upload
         uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
@@ -774,3 +788,23 @@ jobs:
           commit-hash: ${{ steps.meta.outputs.commit }}
           branch: ${{ steps.meta.outputs.branch }}
           pr-title: ${{ steps.meta.outputs.commit_message }}
+
+      - name: Check QA bundle pairing
+        env:
+          RESULTS: ${{ steps.qa_upload.outputs.results }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "./bundle-zip/$PLATFORM-diff-bundle.zip" ]; then
+            exit 0
+          fi
+          jq -e '
+            map(select(.isDiff != true)) as $full |
+            map(select(.isDiff == true)) as $diff |
+            ($full | length) == 1 and ($diff | length) == 1 and
+            $full[0].bundleVersion == $diff[0].bundleVersion and
+            $full[0].downloadUrl != $diff[0].diffDownloadUrl
+          ' <<< "$RESULTS" >/dev/null || {
+            echo "::error::Expected a $PLATFORM full and diff bundle with the same version and distinct URLs"
+            exit 1
+          }

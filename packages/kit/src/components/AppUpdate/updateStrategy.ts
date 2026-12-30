@@ -14,27 +14,31 @@ import {
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
+  getUpdateFileType,
   isAutoUpdateStrategy,
+  isUsableUpdateDownloadUrl,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
+import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // Canonical `isAutoUpdateStrategy` now lives in `shared` so kit-bg services
 // can reuse it; re-export here so existing UI callers keep their import path.
 export { isAutoUpdateStrategy };
 
-/** Returns true when the strategy means "no user-visible toast on failure". */
+/** The policy controls error visibility. */
 export const isShowToastError = (updateStrategy: EUpdateStrategy) => {
-  return (
-    updateStrategy !== EUpdateStrategy.silent &&
-    updateStrategy !== EUpdateStrategy.seamless
-  );
+  return Machine.rules.ShowError({
+    silent: updateStrategy === EUpdateStrategy.silent,
+    seamless: updateStrategy === EUpdateStrategy.seamless,
+  });
 };
 
 /**
- * Whether the update-in-progress UI surface should be visible. seamless
- * is always invisible; manual / force are always visible; silent only
- * surfaces once the package is ready to install so background retries and
- * self-healing remain imperceptible to the user.
+ * Keep automatic retries hidden. A verified package that needs a manual
+ * installation must stay accessible even when delivery was silent.
  */
 export const isShowAppUpdateUIWhenUpdating = ({
   updateStrategy,
@@ -43,16 +47,12 @@ export const isShowAppUpdateUIWhenUpdating = ({
   updateStrategy: EUpdateStrategy;
   updateStatus: EAppUpdateStatus;
 }) => {
-  if (updateStrategy === EUpdateStrategy.seamless) {
-    return false;
-  }
-  if (
-    updateStrategy === EUpdateStrategy.manual ||
-    updateStrategy === EUpdateStrategy.force
-  ) {
-    return true;
-  }
-  return updateStatus === EAppUpdateStatus.ready;
+  return Machine.rules.Visible({
+    silent: updateStrategy === EUpdateStrategy.silent,
+    seamless: updateStrategy === EUpdateStrategy.seamless,
+    ready: updateStatus === EAppUpdateStatus.ready,
+    manualInstall: updateStatus === EAppUpdateStatus.manualInstall,
+  });
 };
 
 export const isForceUpdateStrategy = (updateStrategy: EUpdateStrategy) => {
@@ -72,22 +72,118 @@ export const getUpdateReminderActionLabelId = ({
   fileType: EUpdateFileType;
   updateStatus: EAppUpdateStatus;
 }): ETranslations =>
-  fileType === EUpdateFileType.jsBundle &&
-  updateStatus === EAppUpdateStatus.ready
-    ? ETranslations.update_update_now
-    : ETranslations.global_view;
+  Machine.flow(
+    'Reminder',
+    {
+      bundle: fileType === EUpdateFileType.jsBundle,
+      ready: updateStatus === EAppUpdateStatus.ready,
+    },
+    {
+      true: () => ETranslations.update_update_now,
+      false: () => ETranslations.global_view,
+    },
+  );
 
 /**
- * Desktop surfaces a dedicated "Update" button in the header for hot updates,
- * so the in-toolbox indicators (the Action Center reminder bar AND the
- * more-actions dot, which would otherwise open an empty Action Center) are
- * duplicates. Treat the desktop + jsBundle combination as redundant and hide
- * both. Native has no header button, so they remain the only affordance.
+ * Whether a desktop update is owned by the top-right update capsule:
+ * desktop app-shell update, neither force nor seamless, not in manualInstall,
+ * no store redirect, and a usable HTTPS download URL.
+ */
+export const canShowDesktopPackageDetails = (
+  info: IAppUpdateInfo,
+  isDesktop = Boolean(platformEnv.isDesktop),
+): boolean =>
+  isDesktop &&
+  Machine.rules.MenuDetails({
+    shell: getUpdateFileType(info) === EUpdateFileType.appShell,
+    forced: info.updateStrategy === EUpdateStrategy.force,
+    seamless: info.updateStrategy === EUpdateStrategy.seamless,
+    manual: info.status === EAppUpdateStatus.manualInstall,
+    store: !!info.storeUrl || !!platformEnv.isDesktopStore,
+    source: isUsableUpdateDownloadUrl(info.downloadUrl),
+  });
+
+/**
+ * Whether an update has already progressed past the initial states
+ * (`notify` / `done`) into downloading, verifying, failed, ready, or
+ * incomplete states.
+ */
+export const isAppUpdateStarted = (status: EAppUpdateStatus): boolean =>
+  Machine.rules.StartedUpdate({ status });
+
+// Presentation may follow a transfer as it progresses. Keep the artifact and
+// consent pinned, and use the full updateIntent for any transfer or install.
+export function presentationIntent(info: IAppUpdateInfo) {
+  return updateIntent({
+    ...info,
+    currentUpdateAttemptId: undefined,
+    downloadedEvent: undefined,
+    readyAt: undefined,
+  });
+}
+
+export function capsuleRouteFacts(
+  info: IAppUpdateInfo,
+  forced: boolean,
+  previewStatus?: EAppUpdateStatus,
+) {
+  return {
+    details: canShowDesktopPackageDetails(info),
+    forced,
+    preview: previewStatus !== undefined,
+    started: isAppUpdateStarted(previewStatus ?? info.status),
+  };
+}
+
+/**
+ * Desktop surfaces dedicated header controls for hot updates and
+ * capsule-managed app-shell updates, so the in-toolbox indicators (the Action
+ * Center reminder bar AND the more-actions dot) are duplicates and must be
+ * hidden. Native, store builds, manualInstall, and force updates keep them.
  */
 export const isToolboxUpdateIndicatorRedundant = ({
   isDesktop,
   fileType,
+  appUpdateInfo,
 }: {
   isDesktop: boolean;
   fileType: EUpdateFileType;
-}): boolean => isDesktop && fileType === EUpdateFileType.jsBundle;
+  appUpdateInfo?: IAppUpdateInfo;
+}): boolean => {
+  return Machine.rules.HideIndicator({
+    desktop: isDesktop,
+    bundle: fileType === EUpdateFileType.jsBundle,
+    details: appUpdateInfo
+      ? canShowDesktopPackageDetails(appUpdateInfo, isDesktop)
+      : false,
+  });
+};
+
+export function shouldShowToolboxDot({
+  isDesktop,
+  appUpdateInfo,
+  needUpdate,
+  firmware,
+  xfpMissing,
+}: {
+  isDesktop: boolean;
+  appUpdateInfo: IAppUpdateInfo;
+  needUpdate: boolean;
+  firmware: boolean;
+  xfpMissing: boolean;
+}) {
+  return Machine.rules.ToolboxDot({
+    firmware,
+    xfpMissing,
+    needUpdate,
+    visible: isShowAppUpdateUIWhenUpdating({
+      updateStrategy: appUpdateInfo.updateStrategy,
+      updateStatus: appUpdateInfo.status,
+    }),
+    redundant: isToolboxUpdateIndicatorRedundant({
+      isDesktop,
+      appUpdateInfo,
+      fileType: getUpdateFileType(appUpdateInfo),
+    }),
+  });
+}

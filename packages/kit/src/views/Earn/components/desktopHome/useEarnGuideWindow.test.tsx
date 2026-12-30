@@ -191,6 +191,7 @@ beforeEach(() => {
 it("shows nothing outside the guide's window, or for another account's guide", () => {
   const { result, rerender } = renderWindow({ isGuide: false });
   expect(result.current).toEqual({
+    isGuidedDeposit: false,
     footerAction: undefined,
     footerSlot: undefined,
     stripCard: undefined,
@@ -204,6 +205,7 @@ it("shows nothing outside the guide's window, or for another account's guide", (
   });
   mockGuide = guideAt('deposit', { scope: 'b' });
   rerender({ isGuide: true, isGuideOffer: true });
+  expect(result.current.isGuidedDeposit).toBe(false);
   expect(last(mockScopeParams)).toEqual({
     accountId: 'account-a',
     indexedAccountId: 'a',
@@ -211,8 +213,21 @@ it("shows nothing outside the guide's window, or for another account's guide", (
   expect(result.current.footerSlot).toBeUndefined();
   mockGuide = guideAt('deposit', { isShown: false });
   rerender({ isGuide: true, isGuideOffer: true });
+  expect(result.current.isGuidedDeposit).toBe(false);
   expect(result.current.footerSlot).toBeUndefined();
   expect(mockOpenWindowCard).not.toHaveBeenCalled();
+});
+
+it('limits the guided deposit to the target vault until submission or the view step', () => {
+  const { result, rerender } = renderWindow();
+  expect(result.current.isGuidedDeposit).toBe(true);
+  rerender({ isGuide: true, isGuideOffer: false });
+  expect(result.current.isGuidedDeposit).toBe(false);
+  rerender({ isGuide: true, isGuideOffer: true, isDepositSent: true });
+  expect(result.current.isGuidedDeposit).toBe(false);
+  mockGuide = guideAt('view');
+  rerender({ isGuide: true, isGuideOffer: true });
+  expect(result.current.isGuidedDeposit).toBe(false);
 });
 
 it("runs the fee step's ways from the window's button and the card's Add ETH (D121, P457)", () => {
@@ -351,15 +366,30 @@ it('closes only the card with its X, and keeps it off the button under the keybo
     button: { label: 'Buy ETH', loading: false, disabled: false },
   });
   const view = renderWindow();
+  expect(view.result.current.isGuidedDeposit).toBe(true);
   act(() => view.result.current.footerSlot?.card?.onClose());
+  expect(view.result.current.isGuidedDeposit).toBe(true);
   expect(view.result.current.footerSlot?.card).toBeUndefined();
   expect(view.result.current.footerSlot?.ways).toBe(mockFeeWays);
   expect(view.result.current.footerAction?.text).toBe('Buy ETH');
   view.unmount();
   mockKeyboard = true;
   const { result } = renderWindow();
+  expect(result.current.isGuidedDeposit).toBe(true);
   expect(result.current.footerSlot?.card).toBeUndefined();
   expect(result.current.footerSlot?.ways).toBe(mockFeeWays);
+});
+
+it('keeps the deposit guided after dismissing its card until submission', () => {
+  const { result, rerender } = renderWindow();
+  expect(result.current.footerSlot?.card?.testID).toBe(
+    'earn-guide-card-deposit',
+  );
+  act(() => result.current.footerSlot?.card?.onClose());
+  expect(result.current.footerSlot?.card).toBeUndefined();
+  expect(result.current.isGuidedDeposit).toBe(true);
+  rerender({ isGuide: true, isGuideOffer: true, isDepositSent: true });
+  expect(result.current.isGuidedDeposit).toBe(false);
 });
 
 // OK-70031: Android reports no keyboard for the form's in-app keypad

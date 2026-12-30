@@ -6,13 +6,27 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { buildEarnStakeConfirmation } from '../earnDepositTask/transactionBuilder';
 
 import { USD_AI_ARBITRUM_ADDRESSES, createUSDaiFundingPlan } from './planner';
-import { sendUSDaiContinuation, withUSDaiConfirmation } from './usdAiSend';
+import {
+  USDaiCancelled,
+  isUSDaiConfirmationExpiredError,
+  sendUSDaiContinuation,
+  withUSDaiConfirmation,
+} from './usdAiSend';
 
 jest.mock(
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
   () => ({}),
 );
 jest.mock('../../Earn/pages/EarnRouter/earnRouterSwap', () => ({}));
+jest.mock('../../Earn/pages/EarnRouter/earnFundingContinuation', () => ({
+  reserveEarnFundingContinuation: () => ({
+    beforeSend: jest.fn(),
+    onSafeCancel: jest.fn(),
+    onUncertain: jest.fn(),
+    onAccepted: jest.fn(),
+    onSent: jest.fn(),
+  }),
+}));
 jest.mock('../../Earn/pages/EarnRouter/earnFundingRegistry', () => ({
   refreshEarnFunding: async () => ({
     status: 'funded',
@@ -155,4 +169,68 @@ it('binds the reviewed call by value before fee edits and rejects a changed batc
     expect(send).toHaveBeenCalledTimes(1);
   });
   await navigate({ encodedTx: reviewed, onBeforeSend: send });
+});
+
+it('surfaces USDaiConfirmationExpired after 120s instead of swallowing it as cancel, while keeping user cancel as USDaiCancelled (OK-69509)', async () => {
+  jest.useFakeTimers();
+  try {
+    const record = createUSDaiFundingPlan({
+      ...account,
+      id: 'fixture-exp',
+      accountId: 'payer',
+      route: 'route_c_pyusd_mint',
+      amount: '0.5',
+    });
+
+    // 1) User clicks Confirm after 120s -> closes via BeforeSendAbortError and rejects with USDaiConfirmationExpired
+    const promise = sendUSDaiContinuation({
+      record,
+      kind: 'approve_pyusd',
+      amount: '0.4989',
+      spender: USD_AI_ARBITRUM_ADDRESSES.usdAi,
+      token: {
+        address: USD_AI_ARBITRUM_ADDRESSES.pyusd,
+        symbol: 'PYUSD',
+        name: 'PayPal USD',
+        decimals: 6,
+      },
+      fundingTxId: 'mint',
+      navigationToTxConfirm: async (confirmParams) => {
+        jest.advanceTimersByTime(120_000);
+        try {
+          await confirmParams.onBeforePreActions?.();
+        } catch (err: unknown) {
+          (err as { onAbort?: () => boolean })?.onAbort?.();
+        }
+      },
+      isCurrent: () => true,
+      signal: new AbortController().signal,
+    });
+    const caught = await promise.catch((err: unknown) => err);
+    expect(isUSDaiConfirmationExpiredError(caught)).toBe(true);
+
+    // 2) User manually cancels after 120s without confirming -> rejects with USDaiCancelled
+    const cancelledPromise = sendUSDaiContinuation({
+      record,
+      kind: 'approve_pyusd',
+      amount: '0.4989',
+      spender: USD_AI_ARBITRUM_ADDRESSES.usdAi,
+      token: {
+        address: USD_AI_ARBITRUM_ADDRESSES.pyusd,
+        symbol: 'PYUSD',
+        name: 'PayPal USD',
+        decimals: 6,
+      },
+      fundingTxId: 'mint',
+      navigationToTxConfirm: async (confirmParams) => {
+        jest.advanceTimersByTime(120_000);
+        confirmParams.onCancel?.();
+      },
+      isCurrent: () => true,
+      signal: new AbortController().signal,
+    });
+    await expect(cancelledPromise).rejects.toBeInstanceOf(USDaiCancelled);
+  } finally {
+    jest.useRealTimers();
+  }
 });

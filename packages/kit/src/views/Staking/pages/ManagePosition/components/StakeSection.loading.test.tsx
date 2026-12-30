@@ -637,6 +637,7 @@ import {
   ArbitrumSUSDai,
   ArbitrumUSDC,
   ArbitrumUSDai,
+  BinanceSmartChainUSDT,
   EthereumUSDC,
   EthereumUSDT,
   EthereumWETH,
@@ -782,6 +783,7 @@ beforeEach(() => {
 async function renderVaultFunding(
   protocol: Partial<IProtocolInfo> = {},
   bridge = false,
+  destination = { networkId: 'evm--1', address: EthereumUSDT, decimals: 6 },
 ) {
   const networkId = bridge ? 'evm--42161' : 'evm--1';
   mockPayToken = {
@@ -809,15 +811,15 @@ async function renderVaultFunding(
   render(
     <StakeSection
       accountId="account-1"
-      networkId="evm--1"
+      networkId={destination.networkId}
       tokenInfo={{
         ...tokenInfo,
         token: {
           ...tokenInfo.token,
-          address: EthereumUSDT,
+          address: destination.address,
           symbol: 'USDT',
           name: 'USDT',
-          decimals: 6,
+          decimals: destination.decimals,
         },
         balanceParsed: '0.5',
       }}
@@ -825,7 +827,7 @@ async function renderVaultFunding(
         ...nativeProtocol,
         provider: 'morpho',
         symbol: 'USDT',
-        earnAccount: fundingAccount,
+        earnAccount: { ...fundingAccount, networkId: destination.networkId },
         ...protocol,
       }}
       payWith={{ acrossNetworks: bridge }}
@@ -839,6 +841,7 @@ it.each(['beforeSwap', 'beforeTransfer'] as const)(
   'defers the Morpho destination balance check until USDT arrives (%s)',
   async (stage) => {
     const form = await renderVaultFunding({}, stage === 'beforeTransfer');
+    expect(form).not.toHaveProperty('transferLimits.minimumDeposit');
     expect(await form?.[stage]?.('5.009604')).toBe(true);
     expect(mockEnsureRiskAccepted).toHaveBeenCalledTimes(1);
     expect(mockCheckAmount).toHaveBeenCalledWith(
@@ -938,6 +941,112 @@ const sparkFunding = {
 };
 const depositLimit = (value: number) =>
   `0x${value.toString(16).padStart(64, '0')}`;
+const unitasVault = '0xe9e8573bb351da16c6ee7ddac0cbc70b7f9784ae';
+const unitasDestination = {
+  networkId: 'evm--56',
+  address: BinanceSmartChainUSDT,
+  decimals: 18,
+};
+it.each([false, true])(
+  'shares the Unitas deposit limits only with desktop transfers (native=%s)',
+  async (native) => {
+    platformEnv.isNative = native;
+    const form = await renderVaultFunding(
+      {
+        provider: 'unitas',
+        vault: unitasVault,
+        protocolInputDecimals: 6,
+        remainingCap: '1.3',
+      },
+      true,
+      unitasDestination,
+    );
+    expect(form).toHaveProperty(
+      'transferLimits',
+      native
+        ? undefined
+        : {
+            minimumDeposit: '1',
+            precision: 6,
+            remainingCap: '1.3',
+          },
+    );
+  },
+);
+
+it('checks the Unitas vault before bridging to a wallet short of destination USDT', async () => {
+  const form = await renderVaultFunding(
+    { provider: 'unitas', vault: unitasVault },
+    true,
+    unitasDestination,
+  );
+  mockProxyRpc.mockResolvedValueOnce([depositLimit(0)]);
+  expect(await form?.beforeTransfer?.('1.05435', '1.065')).toBe(true);
+  expect(mockCheckAmount).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount: '1.065',
+      symbol: 'USDT',
+      provider: 'unitas',
+      networkId: 'evm--56',
+    }),
+  );
+  expect(mockProxyRpc).toHaveBeenCalledWith(
+    expect.objectContaining({
+      networkId: 'evm--56',
+      request: expect.objectContaining({
+        method: 'eth_call',
+        params: [{ to: unitasVault, data: '0x5c975abb' }, 'latest'],
+      }),
+    }),
+  );
+  expect(await form?.beforeTransfer?.('', '1.065')).toBe(false);
+  expect(await form?.beforeTransfer?.('0.999999', '1.065')).toBe(false);
+  expect(await form?.beforeSwap?.('1.05')).toBe(false);
+  for (const result of [depositLimit(1), '0x0', '0x']) {
+    mockProxyRpc.mockResolvedValueOnce([result]);
+    expect(await form?.beforeTransfer?.('1.05')).toBe(false);
+  }
+  mockProxyRpc.mockRejectedValueOnce(new Error('offline'));
+  expect(await form?.beforeTransfer?.('1.05')).toBe(false);
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    data: { alerts: [{ text: { text: 'paused' } }] },
+  });
+  expect(await form?.beforeTransfer?.('1.05')).toBe(false);
+  mockCheckAmount.mockResolvedValueOnce({ code: 70_044 });
+  expect(await form?.beforeTransfer?.('1.05')).toBe(false);
+});
+
+it.each([
+  { vault: '0x0000000000000000000000000000000000000001' },
+  { vault: unitasVault, remainingCap: '1.06' },
+])(
+  'does not fund an unsupported or over-cap Unitas vault %j',
+  async (protocol) => {
+    const form = await renderVaultFunding(
+      { provider: 'unitas', ...protocol },
+      true,
+      unitasDestination,
+    );
+    expect(await form?.beforeTransfer?.('1.05', '1.065')).toBe(false);
+    expect(mockProxyRpc).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { ...unitasDestination, networkId: 'evm--1' },
+  { ...unitasDestination, address: EthereumUSDT },
+  { ...unitasDestination, decimals: 6 },
+])('does not defer a mismatched Unitas destination %j', async (destination) => {
+  const form = await renderVaultFunding(
+    { provider: 'unitas', vault: unitasVault },
+    true,
+    destination,
+  );
+  expect(await form?.beforeTransfer?.('1.05')).toBe(false);
+  expect(mockProxyRpc).not.toHaveBeenCalled();
+});
+
 it.each(['beforeSwap', 'beforeTransfer'] as const)(
   'verifies the Spark account limit before deferring destination balance (%s)',
   async (stage) => {

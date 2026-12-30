@@ -1,4 +1,7 @@
-import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
+import {
+  createMemoryStorage,
+  withMemoryStorage,
+} from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { ENetworkStatus, type IServerNetwork } from '@onekeyhq/shared/types';
 import type {
   ISwapToken,
@@ -390,6 +393,66 @@ it('keeps verified failure evidence within the bounded pending outbox', async ()
 });
 
 describe('guarded swap status persistence', () => {
+  async function setupSharedSettlement() {
+    const entity = withMemoryStorage(new SimpleDbEntitySwapHistory());
+    const order = (orderId: string) => ({
+      ...swapPending,
+      txInfo: { ...swapPending.txInfo, useOrderId: true, orderId },
+    });
+    const first = order('cow-1');
+    const second = order('cow-2');
+    const privateSend = {
+      ...swapPending,
+      protocol: EProtocolOfExchange.PRIVATE_SEND,
+    };
+    await entity.setRawData({
+      histories: [privateSend, first, second],
+      pendingWrites: [first, second],
+    });
+    return { entity, first, second, privateSend };
+  }
+
+  it('matches the order when two orders share the same settlement hash', async () => {
+    const { entity, first, second, privateSend } =
+      await setupSharedSettlement();
+    const updated = {
+      ...second,
+      txInfo: { ...second.txInfo, txId: 'new-settlement' },
+    };
+    await entity.updateSwapHistoryItemIfCurrent(
+      updated,
+      () => true,
+      undefined,
+      second.txInfo.txId,
+    );
+    expect(await entity.getRawData()).toMatchObject({
+      histories: [privateSend, first, updated],
+      pendingWrites: [first],
+    });
+    await expect(
+      entity.updateSwapHistoryItemIfCurrent(
+        updated,
+        () => true,
+        undefined,
+        second.txInfo.txId,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('does not mark another order or private send failed for the same settlement', async () => {
+    const { entity, first, second, privateSend } =
+      await setupSharedSettlement();
+    await entity.markEarnSwapSourceFailed(second);
+    expect(await entity.getRawData()).toMatchObject({
+      histories: [
+        privateSend,
+        first,
+        { sourceTxFailed: true, status: ESwapTxHistoryStatus.FAILED },
+      ],
+      pendingWrites: [first],
+    });
+  });
+
   it('matches an old deposit only within the source network', async () => {
     const entity = new SimpleDbEntitySwapHistory();
     const otherNetwork = {

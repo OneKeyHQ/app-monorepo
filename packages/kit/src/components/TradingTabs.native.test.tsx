@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { createRef, useImperativeHandle } from 'react';
 import type { PropsWithChildren, ReactElement, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -84,9 +85,20 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('./ScrollableFilterBar', () => ({}));
 jest.mock('./useTradingTabStyle', () => ({ useTradingTabStyle: () => ({}) }));
 const tabs = ['positions', 'orders', 'balances'];
-function Panel() {
-  const { activeTab, setActiveTab, pagerProps } =
-    useMobileTradingTabs<string>('orders');
+function Panel({
+  hidden = false,
+  selectRef,
+}: {
+  hidden?: boolean;
+  selectRef?: Ref<(tab: string) => void>;
+}) {
+  const { activeTab, setActiveTab, pagerProps } = useMobileTradingTabs<string>(
+    'orders',
+    0,
+    hidden,
+  );
+  useImperativeHandle(selectRef, () => setActiveTab, [setActiveTab]);
+  if (hidden) return null;
   return (
     <TradingTabs
       tabs={tabs}
@@ -168,6 +180,31 @@ it('drops row releases during and after a swipe and accepts a fresh tap immediat
   fireEvent.click(row);
   expect(press).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['cancel', [2], false, 2],
+  ['already open', [0, 1], true, 1],
+  ['switch while hidden', [0, 2], true, 1],
+] as const)(
+  'drops stale pager heights after hiding the form list (%s)',
+  (_, path, submit, expected) => {
+    const selectRef = createRef<(tab: string) => void>();
+    const view = render(<Panel selectRef={selectRef} />);
+    const body = screen.getByTestId('body-size');
+    jest
+      .spyOn(body, 'getBoundingClientRect')
+      .mockReturnValue({ top: 320, height: 1100 } as DOMRect);
+    for (const index of path) select(index);
+    expect(body.style.height).toBe('500px');
+    view.rerender(<Panel hidden selectRef={selectRef} />);
+    expect(screen.queryByTestId('body-size')).toBeNull();
+    if (submit) act(() => selectRef.current?.('orders'));
+    view.rerender(<Panel selectRef={selectRef} />);
+    expect(mockPager.initialPage).toBe(expected);
+    act(() => mockSizes[tabs[expected]](400, 120));
+    expect(screen.getByTestId('body-size').style.height).toBe('120px');
+  },
+);
 
 it('retains the visible height if the body briefly measures zero at selection', () => {
   render(<Panel />);

@@ -7,7 +7,10 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 
 import { EarnNavigation } from '../../earnUtils';
-import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
+import {
+  isEarnDesktopDesignPlatform,
+  usesDesktopEarnReads,
+} from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
@@ -76,7 +79,9 @@ export function useEarnDesktopHoldData({
   // Asked from the market list itself, not after the public reserves
   const accountResult = useEarnDesktopAccountMarkets({
     markets: marketList,
-    sharedCurrency: desktopCatalog ? currencyInfo.id : undefined,
+    sharedCurrency: usesDesktopEarnReads(desktopCatalog)
+      ? currencyInfo.id
+      : undefined,
     isListReady,
     isActive,
     listGeneration,

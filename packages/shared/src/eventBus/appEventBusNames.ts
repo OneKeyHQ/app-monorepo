@@ -202,6 +202,7 @@ export enum EAppEventBusNames {
   // hook, whose serviceAppUpdate.downloadPackage() flips `notify` →
   // `downloadPackage`. This event bridges the two runtimes.
   StartAutoDownloadUpdate = 'StartAutoDownloadUpdate',
+  CancelAppUpdateTransfer = 'CancelAppUpdateTransfer',
   OpenAppUpdateDetails = 'OpenAppUpdateDetails',
   AppUpdateCompleted = 'AppUpdateCompleted',
   BundleUpdateRestartFailed = 'BundleUpdateRestartFailed',
@@ -223,6 +224,7 @@ export enum EAppEventBusNames {
   HyperliquidConnectionChange = 'HyperliquidConnectionChange',
   PerpsReferralBound = 'PerpsReferralBound',
   PerpsWebSocketRecovered = 'PerpsWebSocketRecovered',
+  PerpsTradingUniverseUpdated = 'PerpsTradingUniverseUpdated',
   PerpsTvPriceScaleRefreshed = 'PerpsTvPriceScaleRefreshed',
   PerpsUnifoldDepositTerminalDelivery = 'PerpsUnifoldDepositTerminalDelivery',
   PerpsSubscriptionsRecovered = 'PerpsSubscriptionsRecovered',

@@ -53,7 +53,7 @@ export function DesktopInvestmentSection({
   );
   return (
     <YStack gap="$6" testID="earn-detail-investment">
-      <SizableText size="$headingLg">
+      <SizableText size="$headingXl">
         {intl.formatMessage({
           id: ETranslations.wallet_defi_position_module_investment,
         })}
@@ -69,7 +69,11 @@ export function DesktopInvestmentSection({
         <EarnPositionHealthFactorRow meta={holding.meta} />
       ) : null}
       <PortfolioPendingTxsProvider value={pendingTxsValue}>
-        <HoldingSectionsTable position={holding} redeem={redeem} />
+        <HoldingSectionsTable
+          position={holding}
+          redeem={redeem}
+          isUnderFigures
+        />
       </PortfolioPendingTxsProvider>
     </YStack>
   );

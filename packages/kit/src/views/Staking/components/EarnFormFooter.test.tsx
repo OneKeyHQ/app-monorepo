@@ -7,6 +7,10 @@ import { fireEvent, render } from '@testing-library/react';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnGuideFooterSlotContext } from '../../Earn/components/phoneGuide/earnGuideFooterSlot';
+import {
+  EarnOfferFormSkeleton,
+  EarnOffersBesideLayout,
+} from '../../Earn/pages/EarnRouter/EarnOffersBesideLayout';
 import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
 
 import {
@@ -26,10 +30,16 @@ jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
     maxWidth,
+    testID,
   }: {
     children?: ReactNode;
     maxWidth?: number;
-  }) => <div data-max-width={maxWidth}>{children}</div>;
+    testID?: string;
+  }) => (
+    <div data-testid={testID} data-max-width={maxWidth}>
+      {children}
+    </div>
+  );
   type IMockButtonProps = {
     flex?: number;
     w?: string;
@@ -107,6 +117,8 @@ jest.mock('@onekeyhq/components', () => {
     ImpactFeedbackStyle: { Light: 'light' },
     HeightTransition: Box,
     Page,
+    ScrollView: Box,
+    Skeleton: Object.assign(Box, { BodyMd: Box }),
     Stack: Box,
     XStack: Box,
     YStack: Box,
@@ -146,6 +158,82 @@ jest.mock('../../Earn/components/phoneGuide/EarnPhoneGuideCard', () => ({
     arrow?: string;
   }) => <div data-testid={testID} data-arrow={arrow} />,
 }));
+
+jest.mock('../../Earn/pages/EarnRouter/earnRouterModalSize', () => ({
+  EARN_COLUMN_OFFER_HEIGHT: 60,
+  EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH: 400,
+}));
+jest.mock('./EarnColumnActions', () =>
+  jest.requireActual<typeof import('./EarnColumnActions.web')>(
+    './EarnColumnActions.web',
+  ),
+);
+
+it('replaces the pending action outside the form scroll and releases it when absent', () => {
+  const layout = (form: ReactNode) => (
+    <EarnOffersBesideLayout form={form} column={null} />
+  );
+  const view = render(layout(<EarnOfferFormSkeleton />));
+  const action = view.getByTestId('earn-loading-action');
+  expect(view.getByTestId('earn-form-scroll').contains(action)).toBe(false);
+  expect(view.queryByRole('button')).toBeNull();
+  view.rerender(
+    layout(
+      <EarnFormFooter
+        isInModalContext
+        confirmText="Continue"
+        confirmButtonProps={{}}
+      />,
+    ),
+  );
+  expect(view.queryByTestId('earn-loading-action')).toBeNull();
+  expect(view.getByRole('button')).toBeTruthy();
+  view.rerender(layout(null));
+  expect(view.queryByRole('button')).toBeNull();
+  expect(view.queryByTestId('earn-loading-action')).toBeNull();
+});
+
+it.each([false, true])(
+  'pins position and action outside both scroll areas (loan=%s)',
+  (loan) => {
+    const windowWith = (fee: boolean) => (
+      <EarnOffersBesideLayout
+        loan={loan}
+        facts={<span>Position</span>}
+        column={<span>Rates</span>}
+        form={
+          <EarnFormFooter
+            isInModalContext
+            confirmText="Continue"
+            confirmButtonProps={{}}
+            extraContent={fee ? <span>Fee</span> : null}
+          />
+        }
+      />
+    );
+    const view = render(windowWith(false));
+    const button = view.getByRole('button');
+    view.rerender(windowWith(true));
+    const scroll = view.getByTestId('earn-form-scroll');
+    const position = view.getByText('Position');
+    expect(view.queryByTestId('page-footer')).toBeNull();
+    expect(scroll.contains(view.getByText('Fee'))).toBe(true);
+    expect(scroll.contains(button)).toBe(false);
+    expect(scroll.contains(position)).toBe(false);
+    expect(view.getByRole('button')).toBe(button);
+    expect(
+      position.compareDocumentPosition(button) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      view
+        .getByTestId(
+          loan ? 'earn-loan-routes-column' : 'earn-offer-routes-column',
+        )
+        .contains(view.getByText('Rates')),
+    ).toBe(true);
+  },
+);
 
 const footer = (
   <EarnFormFooter

@@ -1,0 +1,40 @@
+name: Check OTA pin GitHub App
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check-pin-app:
+    if: ${{ github.ref_protected && github.ref == 'refs/heads/x' }}
+    environment: ota-base-archive-publish
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check protected environment configuration
+        env:
+          HAS_CLIENT_ID: ${{ vars.OTA_BASE_PIN_PR_APP_CLIENT_ID != '' }}
+          HAS_PRIVATE_KEY: ${{ secrets.OTA_BASE_PIN_PR_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ "$HAS_CLIENT_ID" != true ]; then
+            echo "::error::Set OTA_BASE_PIN_PR_APP_CLIENT_ID in ota-base-archive-publish variables"
+            missing=1
+          fi
+          if [ "$HAS_PRIVATE_KEY" != true ]; then
+            echo "::error::Set OTA_BASE_PIN_PR_APP_PRIVATE_KEY in ota-base-archive-publish secrets"
+            missing=1
+          fi
+          exit "$missing"
+
+      # Request the exact live scope. The action revokes the token in its
+      # post step. No checkout, token consumers, packages or repository writes.
+      - name: Verify the installation can issue a digest-pin token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.OTA_BASE_PIN_PR_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OTA_BASE_PIN_PR_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { useTheme } from '@onekeyhq/components';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useAccountSelectorNativeListThemeV2 } from '../../../AccountManagerStacks/pages/AccountSelectorStack/accountSelectorNativeListV2';
 
@@ -177,6 +178,20 @@ export function useRecipientNativeListTheme(): NativeListTheme {
     () => ({ ...accountSelectorTheme, rowHoverBackground: theme.bgHover.val }),
     [accountSelectorTheme, theme],
   );
+}
+
+/**
+ * The React key of a recipient list for the search it shows. Android's list
+ * keeps a row that stays in the list where it is on screen, so when a search
+ * puts name matches above that row, or writes the rows above it taller with
+ * full addresses, the top of the list is pushed off its start. The pager header
+ * is still open then, and those rows were drawn over the address input
+ * (OK-70577). A list keyed by the search starts every result at its top.
+ */
+export function recipientSearchListKey(
+  appliedSearch: string,
+): string | undefined {
+  return platformEnv.isNativeAndroid ? `search:${appliedSearch}` : undefined;
 }
 
 export function recipientSnapshot(

@@ -197,13 +197,13 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
 // address of a web page, such as a page opened in the desktop Discovery
 // browser. Its query can hold what the user typed into a search field (a
 // pasted recovery phrase or private key), a wallet address and xpub or a
-// transaction ID, and finer rules for single parameters kept missing another
-// encoding or scheme. As in the request log, such a URL keeps only its origin
-// and path: never its query, fragment, user name or password. The app's own
-// pages (app:///, file:, extension pages, relative routes and route names) stay
-// as they are. A query or fragment kept in a field of its own beside the URL,
-// as Node's fetch in the desktop main process records them, is dropped from
-// every breadcrumb.
+// transaction ID, its path can hold an address or an ID, and finer rules for
+// single parameters kept missing another encoding or scheme. As in the request
+// log, such a URL keeps only its scheme, host and port, and on the OneKey API
+// the first three parts of its path. The app's own pages (app:///, file:,
+// extension pages, relative routes and route names) stay as they are. A query
+// or fragment kept in a field of its own beside the URL, as Node's fetch in the
+// desktop main process records them, is dropped from every breadcrumb.
 const REQUEST_BREADCRUMB_CATEGORIES = new Set(['xhr', 'fetch', 'electron.net']);
 const BREADCRUMB_URL_FIELDS = ['url', 'from', 'to'] as const;
 const BREADCRUMB_URL_PART_FIELDS = new Set(['http.query', 'http.fragment']);

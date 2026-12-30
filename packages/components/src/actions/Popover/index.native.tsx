@@ -228,6 +228,7 @@ function RawPopover({
   floatingPanelProps,
   sheetProps,
   sheetContentScrollable = true,
+  nativeSheetPageHeight,
   nativeSheetVariant = 'card',
   onOpenChange,
   openPopover,
@@ -378,15 +379,20 @@ function RawPopover({
   }
   const isSheetDraggedByContent =
     isEdgeSheet && !showHeader && sheetContentFitsRef.current;
+  // Resizing a native detent trails the React layout. Keep the frame stable
+  // for nested pages and let only the visible card shrink from the top.
+  const pageHeight =
+    isFitSheet && !isEdgeSheet ? nativeSheetPageHeight : undefined;
+  const fitContentHeight = pageHeight ?? sheetScrollContentHeight;
   const nativeFitSheetHeight =
     isFitSheet &&
     resolvedSheetHeaderHeight !== undefined &&
-    sheetScrollContentHeight !== undefined &&
+    fitContentHeight !== undefined &&
     sheetScrollViewMaxHeight !== undefined
       ? Math.min(
           nativeSheetDetentMaxHeight,
           resolvedSheetHeaderHeight +
-            Math.min(sheetScrollContentHeight, sheetScrollViewMaxHeight) +
+            Math.min(fitContentHeight, sheetScrollViewMaxHeight) +
             nativeSheetDetentBottomSpacing -
             (showHeader ? SHEET_HEADER_CONTENT_OVERLAP : 0),
         )
@@ -505,7 +511,22 @@ function RawPopover({
       onAnimationComplete={handleSheetAnimationComplete}
     >
       {/* The overlay caps the sheet width (OVERLAY_SHEET_MAX_WIDTH). */}
-      <YStack height={percentSheetHeight}>
+      <YStack
+        height={
+          pageHeight === undefined ? percentSheetHeight : nativeFitSheetHeight
+        }
+      >
+        {pageHeight !== undefined ? (
+          <YStack
+            flexGrow={1}
+            accessible={false}
+            onPress={
+              sheetProps?.dismissOnOverlayPress === false
+                ? undefined
+                : closePopover
+            }
+          />
+        ) : null}
         {/* The Dialog's grabber: follows the app theme, unlike the native one. */}
         {isEdgeSheet ? <SheetGrabber /> : null}
         {/* header */}
@@ -552,7 +573,9 @@ function RawPopover({
           </XStack>
         ) : null}
         <ScrollView
+          key={pageHeight === undefined ? 'content' : 'page'}
           flex={isFitSheet ? undefined : 1}
+          flexGrow={pageHeight === undefined ? undefined : 0}
           scrollEnabled={sheetContentScrollable}
           contentContainerStyle={
             sheetContentScrollable ? undefined : FIXED_SHEET_CONTENT_STYLE
