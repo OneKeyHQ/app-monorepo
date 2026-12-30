@@ -76,10 +76,12 @@ export function UniversalSearchTokenTab({
   tokens,
   itemByTokenId,
   onPress,
+  showTradeButton,
 }: {
   tokens: IMarketSearchResultToken[];
   itemByTokenId: Map<string, IUniversalSearchV2MarketToken>;
   onPress: (item: IUniversalSearchV2MarketToken) => void;
+  showTradeButton?: boolean;
 }) {
   const handlePress = useCallback(
     (token: IMarketSearchResultToken) => {
@@ -92,7 +94,12 @@ export function UniversalSearchTokenTab({
   );
   return (
     <YStack flex={1}>
-      <TokenTabList items={tokens} onPress={handlePress} headerBg="$bgApp" />
+      <TokenTabList
+        items={tokens}
+        onPress={handlePress}
+        headerBg="$bgApp"
+        showTradeButton={showTradeButton}
+      />
     </YStack>
   );
 }
