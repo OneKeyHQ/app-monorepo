@@ -1,5 +1,8 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import {
   recipientIdentityRow,
+  recipientSearchListKey,
   recipientWalletAccountTitle,
 } from './recipientNativeList';
 
@@ -88,5 +91,28 @@ describe('recipientIdentityRow', () => {
     expect(row.title).toBe('Main wallet / Account #1');
     expect(row.titleSegments).toHaveLength(3);
     expect(row.titleLeadingIcon).toEqual({ name: 'BookOpenOutline' });
+  });
+});
+
+describe('recipientSearchListKey', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('gives an Android list a key of its own for each applied search', () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+
+    expect(recipientSearchListKey('b')).toBe(recipientSearchListKey('b'));
+    expect(recipientSearchListKey('bf')).not.toBe(recipientSearchListKey('b'));
+    // Clearing the search puts the rows back in their own order: a new list too.
+    expect(recipientSearchListKey('')).toBeDefined();
+    expect(recipientSearchListKey('')).not.toBe(recipientSearchListKey('b'));
+  });
+
+  it('leaves the list of the other platforms in place', () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', false);
+
+    expect(recipientSearchListKey('b')).toBeUndefined();
+    expect(recipientSearchListKey('')).toBeUndefined();
   });
 });

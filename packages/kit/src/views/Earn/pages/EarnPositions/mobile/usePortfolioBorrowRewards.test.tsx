@@ -143,12 +143,12 @@ it('matches network, provider, exact Solana owner and each supported market', ()
       market: { ...market.market, marketAddress: 'other' },
     }),
   ).toBeUndefined();
-  expect(() =>
+  expect(
     parseBorrowRewardsBatch({
-      items: [{ ...identity, rewards: {} }],
+      items: [{ ...identity, rewards: {} }, successful],
       errors: [],
-    }),
-  ).toThrow();
+    }).items,
+  ).toEqual([successful]);
 });
 
 it('keeps an external-only reward viewable without enabling a transaction', () => {
@@ -185,6 +185,84 @@ it('keeps an external-only reward viewable without enabling a transaction', () =
     viewOnly: true,
     rows: [{ isElsewhere: true }],
   });
+});
+
+it('keeps Morpho pending unclaimable rewards without titles or link buttons, skips malformed reward entries, and excludes them from claimable total (OK-70670)', () => {
+  const morphoSource = {
+    networkId: 'evm--8453',
+    provider: 'morpho-market',
+    accountAddress: '0x7bee8d37fba61a6251a08b957d502c56e2a50fab',
+    marketAddresses: ['0xpair'],
+    rewards: {
+      title: text,
+      description: { text: '$47,346.23' },
+      button: {
+        type: 'rewardsDetails',
+        disabled: false,
+        text: { text: 'Claim' },
+        data: {
+          rewardsDetail: {
+            claimable: [
+              {
+                items: [
+                  {
+                    ...reward,
+                    id: '0xusde',
+                    fiatValue: '47346.23',
+                    title: { text: '47,346.23 USDe' },
+                  },
+                  { invalid: true },
+                ],
+              },
+            ],
+            unclaimable: [
+              {
+                items: [
+                  {
+                    ...reward,
+                    id: '0xusde-pending',
+                    fiatValue: '1200.50',
+                    title: { text: '1,200.50 USDe' },
+                  },
+                ],
+              },
+            ],
+            button: { type: 'claim', disabled: false, text: { text: 'Claim' } },
+          },
+        },
+      },
+    },
+  };
+  const aaveSource = {
+    networkId: 'evm--1',
+    provider: 'aave',
+    accountAddress: '0x7bee8d37fba61a6251a08b957d502c56e2a50fab',
+    marketAddresses: ['0xaave'],
+    rewards: {
+      title: text,
+      description: { text: '$10.00' },
+      button: {
+        ...button,
+        data: {
+          rewardsDetail: {
+            claimable: [{ items: [{ ...reward, fiatValue: '10' }] }],
+          },
+        },
+      },
+    },
+  };
+  const parsed = parseBorrowRewardsBatch({
+    items: [morphoSource, aaveSource],
+    errors: [],
+  });
+  expect(parsed.items).toHaveLength(2);
+  expect(sumBorrowRewardSources(parsed.items)).toBe('47356.23');
+  const section = lendingRewardsOf(parsed.items[0].rewards, true);
+  expect(section?.viewOnly).toBeUndefined();
+  expect(section?.rows).toMatchObject([
+    { claimId: '0xusde', isElsewhere: false },
+    { claimId: '0xusde-pending', isElsewhere: false, isAccruing: true },
+  ]);
 });
 
 it.each(['partial', 'failed'])(

@@ -853,6 +853,34 @@ describe('deriveLendingSupply', () => {
     ).toBe(2.9);
   });
 
+  it("counts Morpho's markets with its vaults", () => {
+    const { lendingSupplies, supplied } = deriveLendingSupply({
+      entries: [
+        {
+          market: market('morpho-market', 'evm--8453', 'cbBTC / USDC · 86%'),
+          reserves: reserves({
+            borrow: [],
+            supplied: [{ symbol: 'cbBTC', fiatValue: '6' }],
+          }),
+        },
+      ],
+      // Its vault in the same token is a deposit of its own
+      investments: [
+        mergedInvestment('morpho', [
+          { symbol: 'cbBTC', fiatValue: '4', networkId: 'evm--8453' },
+        ]),
+      ],
+    });
+    expect([...supplied.values()]).toEqual([6]);
+    const shares = buildProtocolShares({
+      investments: [investment('morpho', '4', 'evm--8453')],
+      lendingSupplies,
+    });
+    expect(shares.top.map((item) => [item.key, item.value])).toEqual([
+      ['morpho', 10],
+    ]);
+  });
+
   it("splits a market's supply net of what it borrows there", () => {
     const withLoan = [
       {

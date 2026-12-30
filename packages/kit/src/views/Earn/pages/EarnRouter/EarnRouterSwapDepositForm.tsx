@@ -35,6 +35,8 @@ import {
   fillLeadingZero,
   validateAmountInputForStaking,
 } from '@onekeyhq/kit/src/utils/validateAmountInput';
+import { getSwapDisplayAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
+import { getSwapQuoteLimitError } from '@onekeyhq/kit/src/views/Swap/utils/swapErrorUtils';
 import {
   useCurrencyPersistAtom,
   useSettingsPersistAtom,
@@ -45,7 +47,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import {
+  formatLocalizedNumberString,
+  numberFormat,
+} from '@onekeyhq/shared/src/utils/numberUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
 import type {
@@ -53,7 +58,10 @@ import type {
   IEarnTooltip,
   IStakeTransactionConfirmation,
 } from '@onekeyhq/shared/types/staking';
-import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
+import type {
+  IFetchQuoteResult,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
@@ -187,6 +195,7 @@ import type {
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import type { IManagePositionFooterAction } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import type { IEarnWaysSendTransfer } from '../../components/EarnWaysRow';
+import type { IntlShape } from 'react-intl';
 
 // The result line rounds down for display, unless this would hide a positive amount.
 const DISPLAY_DECIMALS = 6;
@@ -579,6 +588,7 @@ type IQuoteState = {
   attempt?: number;
   isLoading: boolean;
   reason?: IEarnSwapReason;
+  quoteIssue?: import('./earnRouter.utils').IEarnSwapQuoteIssue;
 };
 
 function getQuoteDeadline(quote: IFetchQuoteResult) {
@@ -603,6 +613,53 @@ const SWAP_ERROR_MESSAGE: Record<IEarnSwapReason, ETranslations | undefined> = {
   cancelled: undefined,
   unknown: ETranslations.global_an_error_occurred,
 };
+
+export function getEarnSwapQuoteIssueMessage({
+  intl,
+  issue,
+  fromToken,
+  amount,
+  action,
+}: {
+  intl: IntlShape;
+  issue: import('./earnRouter.utils').IEarnSwapQuoteIssue;
+  fromToken: ISwapToken;
+  amount: string;
+  action: string;
+}): string | undefined {
+  if (issue.kind === 'limit') {
+    const limit =
+      issue.side === 'min' ? { min: issue.raw } : { max: issue.raw };
+    const error = getSwapQuoteLimitError({
+      limit,
+      fromTokenAmount: amount,
+      fromTokenSymbol: fromToken.symbol,
+      fromTokenBalanceMultiplier: fromToken.balanceMultiplier,
+    });
+    if (!error) return undefined;
+    const display = getSwapDisplayAmount(
+      issue.value,
+      fromToken.balanceMultiplier,
+    );
+    if (!display) return undefined;
+    return intl.formatMessage(
+      { id: error.key },
+      {
+        amount: formatLocalizedNumberString(display),
+        token: fromToken.symbol,
+      },
+    );
+  }
+  const orderType =
+    issue.kind === 'signedOrderUnsupported'
+      ? ETranslations.dapp_connect_security_checks_order_signature_request__title
+      : ETranslations.swap_page_button_wrap;
+  return [
+    action,
+    intl.formatMessage({ id: orderType }),
+    intl.formatMessage({ id: ETranslations.provider_unavailable }),
+  ].join(' · ');
+}
 
 export type IEarnRouterSwapDepositToken = {
   symbol: string;
@@ -1087,8 +1144,16 @@ export function EarnRouterSwapDepositForm({
   // refresh of the market's data (a new price) builds them again but asks
   // nothing new, so the figures don't dim on their own (the press asks for
   // a fresh quote anyway)
-  const quoteTokensRef = useRef({ fromToken, toToken });
-  quoteTokensRef.current = { fromToken, toToken };
+  const quoteTokensRef = useRef({
+    fromToken,
+    toToken,
+    depositQuoteIntl: intl,
+  });
+  quoteTokensRef.current = {
+    fromToken,
+    toToken,
+    depositQuoteIntl: intl,
+  };
   const quoteTokensKey = [fromToken, toToken]
     .map((token) =>
       [
@@ -1096,6 +1161,8 @@ export function EarnRouterSwapDepositForm({
         token.contractAddress,
         token.isNative ? 'native' : '',
         token.decimals,
+        token.balanceMultiplier ?? '1',
+        token.symbol,
       ].join(':'),
     )
     .join('>');
@@ -1104,6 +1171,7 @@ export function EarnRouterSwapDepositForm({
     account,
     toAccount,
     quoteTokensKey,
+    intl.locale ?? '',
     isBridgeStep,
     isSwappable,
     transferLimits,
@@ -1178,7 +1246,8 @@ export function EarnRouterSwapDepositForm({
       amount,
       quote: previous?.quote,
       expiresAt: previous?.expiresAt,
-      reason: previous?.reason,
+      reason: previous?.reason === 'unknown' ? 'unknown' : undefined,
+      quoteIssue: undefined,
       isLoading: true,
     });
     const timer = setTimeout(() => {
@@ -1205,14 +1274,15 @@ export function EarnRouterSwapDepositForm({
         })
         .catch((error: unknown) => {
           if (!isCurrent()) return;
-          const reason: IEarnSwapReason =
-            error instanceof EarnSwapError ? error.reason : 'unknown';
+          const swapError = error instanceof EarnSwapError ? error : undefined;
+          if (swapError?.reason === 'cancelled') return;
           setQuoteState({
             scope: quoteScope,
             amount,
             attempt: previewAttempt,
             isLoading: false,
-            reason,
+            reason: swapError?.reason ?? 'unknown',
+            quoteIssue: swapError?.quoteIssue,
           });
         });
     }, QUOTE_DEBOUNCE_MS);
@@ -1276,6 +1346,10 @@ export function EarnRouterSwapDepositForm({
     quoteState.amount === amount &&
     !quoteState.isLoading &&
     quoteState.reason !== undefined;
+  const activeQuoteIssue =
+    hasNoRoute && !quote && quoteState.attempt === previewAttempt
+      ? quoteState.quoteIssue
+      : undefined;
 
   const depositDecimals = Math.min(
     depositToken.decimals,
@@ -1641,6 +1715,8 @@ export function EarnRouterSwapDepositForm({
         account,
         toAccount,
         signal,
+        distinguishQuoteErrors: true,
+        depositQuoteIntl: intl,
       });
       assertCurrent();
       const freshPreview = {
@@ -1856,6 +1932,32 @@ export function EarnRouterSwapDepositForm({
         void refreshEarnFunding(fundingKey).catch(() => undefined);
         return;
       }
+      if (
+        error instanceof EarnSwapError &&
+        error.quoteIssue &&
+        quoteScopeGuard.isCurrent()
+      ) {
+        const issue = error.quoteIssue;
+        const issueReason = error.reason;
+        setQuoteState((current) => {
+          if (
+            current.scope !== quoteScope ||
+            current.amount !== amount ||
+            current.attempt !== previewAttempt
+          ) {
+            return current;
+          }
+          return {
+            scope: quoteScope,
+            amount,
+            attempt: previewAttempt,
+            isLoading: false,
+            reason: issueReason,
+            quoteIssue: issue,
+          };
+        });
+        return;
+      }
       const reason: IEarnSwapReason =
         error instanceof EarnSwapError ? error.reason : 'failed';
       if (reason === 'expired') {
@@ -1905,6 +2007,7 @@ export function EarnRouterSwapDepositForm({
     recordSwap,
     previewAttempt,
     quoteScope,
+    quoteScopeGuard,
     toAccount,
     toToken,
     useGasAccountByDefault,
@@ -2960,10 +3063,23 @@ export function EarnRouterSwapDepositForm({
     (quoteState.isLoading || quoteState.amount !== amount);
   // The bridge step's quote is for its line: without one there is no route
   // to run either
-  const showsRouteAlert =
+  const routeIssueMessage = activeQuoteIssue
+    ? getEarnSwapQuoteIssueMessage({
+        intl,
+        issue: activeQuoteIssue,
+        fromToken,
+        amount,
+        action: isBridge
+          ? copy.bridgeAnd(actionLabel)
+          : copy.swapAnd(actionLabel),
+      })
+    : undefined;
+  const isRouteUnavailable = hasAmount && !isSwappable && !isBridgeStep;
+  const showsGenericRouteAlert =
     !isInsufficient &&
-    (hasNoRoute ||
-      (hasAmount && !isSwappable && !isBridgeStep) ||
+    !activeQuoteIssue &&
+    ((hasNoRoute && !quote) ||
+      isRouteUnavailable ||
       (routeAlertShownRef.current &&
         (isNextQuoteComing || isRouteAlertEmptiedRef.current)));
   if (
@@ -2972,23 +3088,26 @@ export function EarnRouterSwapDepositForm({
     (!supportsSwapFunding || !isFundingRouteAvailable)
   ) {
     routeAlertMessageRef.current = ETranslations.global_not_available;
-  } else if (hasNoRoute || (hasAmount && !isSwappable && !isBridgeStep)) {
+  } else if (hasNoRoute || isRouteUnavailable) {
     routeAlertMessageRef.current =
       quoteState.reason === 'unknown'
         ? ETranslations.global_an_error_occurred
         : ETranslations.swap_page_alert_no_provider_supports_trade;
   }
-  routeAlertShownRef.current = showsRouteAlert;
+  routeAlertShownRef.current = showsGenericRouteAlert;
+  const showsRouteAlert =
+    !isInsufficient && (Boolean(activeQuoteIssue) || showsGenericRouteAlert);
   // There as the form mounts, it shows at once (decided once: the height
   // transition lays its content out by it)
   const [routeAlertFromStart] = useState(showsRouteAlert);
-  const routeAlertMessage = routeAlertMessageRef.current;
-  const routeAlert = (
-    <Notice
-      type="warning"
-      title={intl.formatMessage({ id: routeAlertMessage })}
-    />
-  );
+  const routeAlertTitle =
+    routeIssueMessage ??
+    intl.formatMessage({
+      id: activeQuoteIssue
+        ? ETranslations.global_not_available
+        : routeAlertMessageRef.current,
+    });
+  const routeAlert = <Notice type="warning" title={routeAlertTitle} />;
 
   // What goes into the vault, under what pays for it; more than the
   // balance says so in its place, in red. Brought in by a pick in Pay with,

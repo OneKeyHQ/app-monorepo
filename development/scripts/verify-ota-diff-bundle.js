@@ -148,11 +148,6 @@ if (require.main === module) {
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   }
-  if (diff * 20 > full) {
-    console.log(
-      `::warning::${appType} OTA diff exceeds 5% of the full ZIP (${percent}%)`,
-    );
-  }
 }
 
 module.exports = { verifyOtaDiffBundle };

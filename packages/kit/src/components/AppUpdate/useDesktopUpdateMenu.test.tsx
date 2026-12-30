@@ -17,12 +17,23 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import {
+  __resetDesktopUpdateDetailsForTests,
+  isDesktopUpdateDetailsOpen,
+} from './openDesktopUpdateDetails.desktop';
 import { registerUpdateDetailsHost } from './updateDetailsHost';
 import { useDesktopUpdateMenu as useNonDesktopUpdateMenu } from './useDesktopUpdateMenu';
 import { useDesktopUpdateMenu } from './useDesktopUpdateMenu.desktop';
 
+jest.mock('../../hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ pushFullModal: jest.fn() }),
+}));
 const mockCheck = jest.fn();
-const mockAction = jest.fn();
+const mockAction = jest.fn<
+  void,
+  [IAppUpdateInfo, (live: IAppUpdateInfo) => Promise<boolean>]
+>();
 const mockDownload = jest.fn();
 const mockAutoDownload = jest.fn(async () => true);
 const mockLoadingClose = jest.fn();
@@ -147,7 +158,8 @@ const { defaultLogger } = jest.requireMock<{
   };
 }>('@onekeyhq/shared/src/logger/logger');
 
-beforeEach(() => {
+beforeEach(async () => {
+  await __resetDesktopUpdateDetailsForTests();
   jest.clearAllMocks();
   mockCommands = null;
   mockAfterReply = undefined;
@@ -279,6 +291,48 @@ test.each([EUpdateStrategy.manual, EUpdateStrategy.silent])(
   },
 );
 
+test.each([EUpdateStrategy.manual, EUpdateStrategy.silent])(
+  'a checked offer can follow the same package into details before or during preview (%s)',
+  async (strategy) => {
+    const response = {
+      ...mockInfo,
+      status: EAppUpdateStatus.notify,
+      updateStrategy: strategy,
+      sha256: 'a'.repeat(64),
+    };
+    const live = {
+      ...response,
+      status: EAppUpdateStatus.downloadPackage,
+      currentUpdateAttemptId: 'started',
+    };
+    mockCheck.mockResolvedValue({ isNeedUpdate: true, response });
+    mockAutoDownload.mockResolvedValue(false);
+    mockAfterReply = (reply) => {
+      if (
+        reply.kind === 'action' &&
+        (reply.method === 'onShowOffer' || reply.method === 'onShowOptIn')
+      )
+        mockLocalInfo.mockResolvedValue(live);
+    };
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => result.current());
+    expect(mockAction).toHaveBeenCalledWith(response, expect.any(Function));
+    const [, canOpen] = mockAction.mock.calls[0];
+    await expect(
+      canOpen({ ...live, status: EAppUpdateStatus.ready, readyAt: 123 }),
+    ).resolves.toBe(true);
+    await expect(canOpen({ ...live, sha256: 'b'.repeat(64) })).resolves.toBe(
+      false,
+    );
+    await expect(
+      canOpen({ ...live, updateStrategy: EUpdateStrategy.force }),
+    ).resolves.toBe(false);
+    mockLocked = true;
+    await expect(canOpen(live)).resolves.toBe(false);
+    expect(mockDownload).not.toHaveBeenCalled();
+  },
+);
+
 test('first silent discovery keeps background ownership and opens status instead of preview', async () => {
   mockCheck.mockResolvedValue({
     isNeedUpdate: true,
@@ -358,7 +412,7 @@ test.each([
         await result.current();
       });
       if (change === 'progress' || change === 'ready')
-        expect(host).toHaveBeenCalledWith(live);
+        expect(host).toHaveBeenCalledWith(live, true);
       else expect(host).not.toHaveBeenCalled();
       expect(mockLoadingClose).toHaveBeenCalledTimes(1);
       expect(mockDialog).not.toHaveBeenCalled();
@@ -380,7 +434,7 @@ test.each([true, false])(
     await act(async () => {
       await result.current();
     });
-    expect(host).toHaveBeenCalledWith(mockInfo);
+    expect(host).toHaveBeenCalledWith(mockInfo, true);
     if (handled) expect(mockDialog).not.toHaveBeenCalled();
     else {
       expect(mockDialog).toHaveBeenCalledWith(
@@ -426,6 +480,15 @@ test('a lock appearing during the first request prevents presenting its result',
   });
   expect(mockDialog).not.toHaveBeenCalled();
   expect(mockLoadingClose).toHaveBeenCalledTimes(1);
+});
+
+test('the fallback outlives its initiating menu', async () => {
+  mockCheck.mockResolvedValue({ isNeedUpdate: true, response: mockInfo });
+  const { result, unmount } = renderHook(useDesktopUpdateMenu);
+  await act(async () => result.current());
+  expect(mockDialog).toHaveBeenCalledTimes(1);
+  unmount();
+  expect(isDesktopUpdateDetailsOpen()).toBe(true);
 });
 
 test('closing modal fallback with Escape restores its underlying input and preserves the draft', async () => {
@@ -528,6 +591,9 @@ test('seamless updates retain the existing background path', async () => {
     await result.current();
   });
   expect(mockDownload).toHaveBeenCalledTimes(1);
+  expect(mockDownload).toHaveBeenCalledWith(
+    expect.objectContaining({ onForceUpdate: expect.any(Function) }),
+  );
   expect(mockDialog).not.toHaveBeenCalled();
   expect(mockAction).not.toHaveBeenCalled();
 });
@@ -540,6 +606,82 @@ test('ignores update menu checks outside desktop', async () => {
   expect(mockLoading).not.toHaveBeenCalled();
 });
 
+test.each(['latest', 'offline', 'empty'])(
+  'Escape closes the %s confirmation, consumes its keyup and allows another check',
+  async (outcome) => {
+    const previousAddListener = globalThis.addEventListener;
+    globalThis.addEventListener =
+      EventTarget.prototype.addEventListener.bind(globalThis);
+    const underlyingKeyUp = jest.fn();
+    globalThis.addEventListener('keyup', underlyingKeyUp);
+    try {
+      if (outcome === 'offline')
+        mockCheck.mockRejectedValueOnce(new Error('offline'));
+      else
+        mockCheck.mockResolvedValueOnce({
+          isNeedUpdate: false,
+          response: outcome === 'empty' ? undefined : mockInfo,
+        });
+      mockCheck.mockResolvedValue({ isNeedUpdate: false, response: mockInfo });
+      const { result, unmount } = renderHook(useDesktopUpdateMenu);
+      await act(async () => result.current());
+      const instance = mockDialog.mock.results.at(-1)?.value;
+      const close = jest.spyOn(instance, 'close');
+      const escape = (type: string, isComposing = false) =>
+        globalThis.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: 'Escape',
+            isComposing,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+
+      act(() => {
+        escape('keydown', true);
+        mockProtected = true;
+        escape('keydown');
+        mockProtected = false;
+      });
+      expect(close).not.toHaveBeenCalled();
+
+      await act(async () => {
+        escape('keydown');
+        escape('keyup');
+      });
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(underlyingKeyUp).not.toHaveBeenCalled();
+      await act(async () => result.current());
+      expect(mockCheck).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      globalThis.removeEventListener('keyup', underlyingKeyUp);
+      globalThis.addEventListener = previousAddListener;
+    }
+  },
+);
+
+test('a failed details lock lookup after a successful check does not show a network retry', async () => {
+  mockCheck.mockResolvedValue({ isNeedUpdate: true, response: mockInfo });
+  const { appIsLocked } = jest.requireMock<
+    typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock')
+  >('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock');
+  const locked = jest
+    .spyOn(appIsLocked, 'get')
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error('private details'));
+  try {
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => result.current());
+    expect(mockCheck).toHaveBeenCalledTimes(1);
+    expect(mockDialog).not.toHaveBeenCalled();
+    expect(mockLoadingClose).toHaveBeenCalledTimes(1);
+    expect(mockLocalInfo).toHaveBeenCalledTimes(1);
+  } finally {
+    locked.mockRestore();
+  }
+});
 test.each([EUpdateStrategy.silent, EUpdateStrategy.seamless])(
   'preference failure offers retry for %s',
   async (updateStrategy) => {

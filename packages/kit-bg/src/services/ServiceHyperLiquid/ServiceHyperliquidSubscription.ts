@@ -163,6 +163,11 @@ const ALL_MIDS_SUBSCRIPTION_KEY = generateSubscriptionKey(
 );
 // All-dex mids can be quiet for longer than the 10s critical stream timeout.
 const ALL_MIDS_SWITCH_STALE_MS = 30_000;
+// The global feed can push about 30s apart. Allow one additional 10s
+// health window only for idle checks after the subscription delivered data.
+const ASSET_CONTEXTS_IDLE_TIMEOUT_MS = 40_000;
+const CRITICAL_HEALTH_CHECK_MS =
+  HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000;
 
 const isOrderBookSpec = (spec: ISubscriptionSpec<ESubscriptionType>) =>
   spec.type === ESubscriptionType.L2 || spec.type === ESubscriptionType.L2_BOOK;
@@ -397,6 +402,8 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   private _fundedActivationConfirmedAddress: string | null = null;
 
   private _routeSubscriptionStateVersion = 0;
+
+  private _routeOrderBookEnabled = true;
 
   private async _refreshActivationFromFundedState({
     eventAddress,
@@ -869,7 +876,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
 
     const l2BookOptions: IPerpsActiveOrderBookOptionsAtom | undefined =
-      currentCoin
+      this._routeOrderBookEnabled && currentCoin
         ? {
             coin: currentCoin,
             assetId: currentAssetId,
@@ -961,7 +968,14 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     const staleCriticalTypes = this._getStaleCriticalOpenSubscriptionTypes(
       requiredSubInfo.requiredSubSpecsMap,
     );
-    if (staleCriticalTypes.length > 0) {
+    if (this._canRenewAssetContexts(staleCriticalTypes)) {
+      // A new book key is expected when switching coin or precision.
+      // Let the normal diff create it alongside the quiet feed renewal.
+      for (const sub of this._activeSubscriptions.values()) {
+        if (sub.type === ESubscriptionType.ALL_DEXS_ASSET_CTXS)
+          sub.needsRenewal = true;
+      }
+    } else if (staleCriticalTypes.length > 0) {
       console.log(
         `updateSubscriptions__rebuild_stale_critical__${staleCriticalTypes.join(
           ',',
@@ -1224,15 +1238,39 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     );
   }
 
+  private _getAssetContextsIdleDelayMs(): number {
+    if (this._assetContextsReceivedAt === undefined) return 0;
+    return Math.max(
+      0,
+      this._assetContextsReceivedAt +
+        ASSET_CONTEXTS_IDLE_TIMEOUT_MS -
+        Date.now(),
+    );
+  }
+
   private _hasHealthyOpenSocketDataFlow(
     requiredSubSpecsMap?: Record<string, ISubscriptionSpec<ESubscriptionType>>,
+    allowQuietAssetContexts = false,
   ): boolean {
     return (
       this._hasRecentDataFlow() &&
-      this._getStaleCriticalOpenSubscriptionTypes(requiredSubSpecsMap)
-        .length === 0 &&
+      this._getStaleCriticalOpenSubscriptionTypes(requiredSubSpecsMap).every(
+        (type) =>
+          allowQuietAssetContexts &&
+          type === ESubscriptionType.ALL_DEXS_ASSET_CTXS,
+      ) &&
       this._getMissingCriticalOpenSubscriptionTypes(requiredSubSpecsMap)
         .length === 0
+    );
+  }
+
+  // Global asset contexts can be quiet for tens of seconds while the book
+  // and account streams are live. Refresh them independently.
+  private _canRenewAssetContexts(stale: ESubscriptionType[]): boolean {
+    return (
+      stale.length === 1 &&
+      stale[0] === ESubscriptionType.ALL_DEXS_ASSET_CTXS &&
+      this._hasRecentDataFlow()
     );
   }
 
@@ -1251,15 +1289,19 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     return (
       this._activeSubscriptions.size > 0 &&
       (!this._hasRecentDataFlow() ||
-        this._getStaleCriticalOpenSubscriptionTypes(params?.requiredSubSpecsMap)
-          .length > 0 ||
+        this._getStaleCriticalOpenSubscriptionTypes(
+          params?.requiredSubSpecsMap,
+        ).some((type) => type !== ESubscriptionType.ALL_DEXS_ASSET_CTXS) ||
         this._getMissingCriticalOpenSubscriptionTypes(
           params?.requiredSubSpecsMap,
         ).length > 0)
     );
   }
 
-  private _scheduleCriticalSubscriptionHealthCheck(reason: string): void {
+  private _scheduleCriticalSubscriptionHealthCheck(
+    reason: string,
+    delayMs = CRITICAL_HEALTH_CHECK_MS,
+  ): void {
     if (!platformEnv.isNative && !platformEnv.isNativeBackgroundThread) {
       return;
     }
@@ -1322,9 +1364,10 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         requiredSubInfo.requiredSubSpecsMap,
       );
 
+      const renewContexts = this._canRenewAssetContexts(staleCriticalTypes);
       if (
         missingCriticalTypes.length === 0 &&
-        staleCriticalTypes.length === 0
+        (staleCriticalTypes.length === 0 || renewContexts)
       ) {
         const positionSpec = Object.values(
           requiredSubInfo.requiredSubSpecsMap,
@@ -1340,11 +1383,22 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         if (renewPosition && this._positionStream) {
           this._positionStream.session = undefined;
         }
+        const idleDelayMs = this._getAssetContextsIdleDelayMs();
         if (
           renewPosition ||
-          this._hasMissingNativeAccountSnapshot(requiredSubInfo)
+          this._hasMissingNativeAccountSnapshot(requiredSubInfo) ||
+          (renewContexts && idleDelayMs === 0)
         ) {
           await this._enqueueSubscriptionReconcile();
+        } else if (idleDelayMs > 0) {
+          // A fresh feed still needs an idle check. Keep the existing shorter
+          // book check while waiting for a quiet feed to recover.
+          this._scheduleCriticalSubscriptionHealthCheck(
+            reason,
+            renewContexts
+              ? Math.min(idleDelayMs, CRITICAL_HEALTH_CHECK_MS)
+              : idleDelayMs,
+          );
         }
         return;
       }
@@ -1361,7 +1415,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       await this._cleanupAllSubscriptions();
       await timerUtils.wait(50);
       await this.updateSubscriptions();
-    }, HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000);
+    }, delayMs);
   }
 
   private _clearCriticalSubscriptionHealthCheck(): void {
@@ -1383,18 +1437,21 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       });
       return;
     }
+    const disabledCount = this.subscriptionsHandlerDisabledCount;
     if (this._resumeRecoveryPromise) {
       await this._resumeRecoveryPromise;
       // A new pause can invalidate snapshots while the first resume is waiting
       // for ACKs. Only a subsequent foreground request should renew them.
       if (this._needsResumeSnapshots && !this.subscriptionsHandlerDisabled) {
         await this._reconcileOpenSocketSubscriptionsOnResume(params);
+      } else {
+        // Focus recovery may have installed the previous session before native resume.
+        await this._reconcilePositionSession(disabledCount);
       }
       return;
     }
 
     this._resumeRecoveryPromise = (async () => {
-      const disabledCount = this.subscriptionsHandlerDisabledCount;
       if (this._needsResumeSnapshots) {
         this._needsResumeSnapshots = false;
         this._hasInitialSubscription = false;
@@ -1478,6 +1535,8 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
 
   private _refreshAllPerpsDataPromise: Promise<boolean> | null = null;
 
+  private _assetContextsReceivedAt?: number;
+
   // Last allDexsAssetCtxs snapshot sent to the UI; later pushes go out as
   // field patches against it.
   private _allDexsAssetCtxsSync: IPerpsAllDexsAssetCtxsSyncState | null = null;
@@ -1486,6 +1545,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     data: IWsAllDexsAssetCtxs,
     receivedAt: number | undefined,
   ): void {
+    this._assetContextsReceivedAt = receivedAt;
     const prev = this._allDexsAssetCtxsSync;
     const patch = prev
       ? buildPerpsAllDexsAssetCtxsPatch(prev.snapshot, data)
@@ -1633,24 +1693,37 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
   }
 
-  @backgroundMethod()
-  async requestPositionSnapshot(session: IPerpsPositionSession): Promise<void> {
+  private _setPositionSession(session: IPerpsPositionSession) {
     const previous = this._requestedPositionSession;
     if (
       this._retiredPositionRuntimes.has(session.runtimeId) ||
       (previous?.runtimeId === session.runtimeId &&
         previous.revision >= session.revision)
     )
-      return;
+      return false;
     if (previous && previous.runtimeId !== session.runtimeId)
       this._retiredPositionRuntimes.add(previous.runtimeId);
     this._requestedPositionSession = session;
+    return true;
+  }
+
+  @backgroundMethod()
+  async requestPositionSnapshot(session: IPerpsPositionSession): Promise<void> {
+    if (!this._setPositionSession(session)) return;
+    await this._reconcilePositionSession(
+      this.subscriptionsHandlerDisabledCount,
+    );
+  }
+
+  private async _reconcilePositionSession(
+    disabledCount: number,
+  ): Promise<void> {
     // A paused route or disconnected socket will reconcile on its normal path.
     if (
-      !this.subscriptionsHandlerDisabled &&
+      this._isSubscriptionHandlerCurrent(disabledCount) &&
       this._client?.transport.socket.readyState === WebSocket.OPEN &&
-      Object.values(this.pendingSubSpecsMap).some(
-        (spec) => spec.type === ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE,
+      Object.values(this.pendingSubSpecsMap).some((spec) =>
+        this._needsNewPositionStream(spec),
       )
     ) {
       await this._enqueueSubscriptionReconcile();
@@ -1674,7 +1747,10 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   async resumeSubscriptions(params?: {
     forceRebuild?: boolean;
     forceReconnect?: boolean;
+    positionSession?: IPerpsPositionSession;
   }): Promise<void> {
+    if (params?.positionSession)
+      this._setPositionSession(params.positionSession);
     await this.enableSubscriptionsHandler();
     this._postOpenDataCheckRetries = 0;
     console.log('updateSubscriptions__by__resumeSubscriptions');
@@ -1735,11 +1811,44 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   private _needsResumeSnapshots = false;
 
   @backgroundMethod()
-  async disableSubscriptionsHandler(): Promise<void> {
+  async disableSubscriptionsHandler(options?: {
+    nativeBackground?: boolean;
+  }): Promise<void> {
     this.subscriptionsHandlerDisabled = true;
     this.subscriptionsHandlerDisabledCount += 1;
     this._needsResumeSnapshots = true;
     this._emitHyperliquidDataUpdate(ESubscriptionType.BBO, null);
+
+    const stream = this._positionStream;
+    const client = this._client;
+    if (
+      !options?.nativeBackground ||
+      (!platformEnv.isNative && !platformEnv.isNativeBackgroundThread) ||
+      !stream ||
+      !client
+    )
+      return;
+    const active = this._activeSubscriptions.get(stream.key);
+    if (!active || active.needsRenewal) return;
+
+    // Return to the native bridge immediately. A same-key renewal waits for
+    // the unsubscribe ACK in this queue.
+    const disabledCount = this.subscriptionsHandlerDisabledCount;
+    void this._subscriptionMutationQueue.enqueue(stream.key, async () => {
+      if (
+        !this.subscriptionsHandlerDisabled ||
+        this.subscriptionsHandlerDisabledCount !== disabledCount ||
+        this._positionStream !== stream ||
+        this._client !== client ||
+        client.transport.socket.readyState !== WebSocket.OPEN ||
+        this._shouldRebuildOpenSocketSubscriptionsOnResume({
+          requiredSubSpecsMap: this.pendingSubSpecsMap,
+        })
+      )
+        return;
+      active.needsRenewal = true;
+      await this._destroySubscriptionLocked(active.spec, client);
+    });
   }
 
   @backgroundMethod()
@@ -1804,7 +1913,10 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
 
     const otherStreams = { ...required };
     delete otherStreams[target.key];
-    return this._hasHealthyOpenSocketDataFlow(otherStreams);
+    return this._hasHealthyOpenSocketDataFlow(
+      otherStreams,
+      this._getAssetContextsIdleDelayMs() > 0,
+    );
   }
 
   @backgroundMethod()
@@ -1861,6 +1973,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   @backgroundMethod()
   async setRouteSubscriptionState(params: {
     enableLedgerUpdates: boolean;
+    orderBookEnabled?: boolean;
     routeStateVersion?: number;
     spotAssetCtxsEnabled: boolean;
     spotEnabled: boolean;
@@ -1881,6 +1994,9 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     // reliably compute this since infoPanelTab is not synced to real tab state.
     this._currentState.enableLedgerUpdates =
       params.enableLedgerUpdates || this._currentState.enableLedgerUpdates;
+    // Extension windows share this service. One hidden book cannot opt out for all of them.
+    this._routeOrderBookEnabled =
+      platformEnv.isExtension || (params.orderBookEnabled ?? true);
     this._currentState.spotAssetCtxsEnabled = params.spotAssetCtxsEnabled;
     this._currentState.spotEnabled = params.spotEnabled;
     return true;
@@ -3113,6 +3229,9 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
           : undefined,
       };
     }
+    if (spec.type === ESubscriptionType.ALL_DEXS_ASSET_CTXS) {
+      this._assetContextsReceivedAt = undefined;
+    }
     await client.subscribe(spec.type, spec.params);
     return client;
   }
@@ -3138,6 +3257,15 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     );
   }
 
+  // Recovery can finish subscribing after a backgrounded delta invalidated
+  // the book. Check again inside the per-key queue before reusing that ACK.
+  private _needsRenewal(active: IActiveSubscription): boolean {
+    return (
+      !!active.needsRenewal ||
+      (active.type === ESubscriptionType.L2 && !this._fastL2SubscriptionKey)
+    );
+  }
+
   private async _executeSubscriptionChanges(): Promise<void> {
     const toDestroySubscriptions: ISubscriptionSpec<ESubscriptionType>[] = [];
     Object.values(this.allSubSpecsMap).forEach((spec) => {
@@ -3151,7 +3279,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       const active = this._activeSubscriptions.get(spec.key);
       if (
         !active ||
-        active.needsRenewal ||
+        this._needsRenewal(active) ||
         this._destroyingSubscriptionKeys.has(spec.key) ||
         this._needsNewPositionStream(spec)
       ) {
@@ -3225,7 +3353,20 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   ): Promise<void> {
     // eslint-disable-next-line no-param-reassign
     spec = cloneDeep(spec);
+    const renewingPosition =
+      spec.type === ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE &&
+      this._activeSubscriptions.get(spec.key)?.needsRenewal;
+    const disabledCount = this.subscriptionsHandlerDisabledCount;
+    const lifecycleVersion = this._subscriptionLifecycleVersion;
     await this._subscriptionMutationQueue.enqueue(spec.key, async () => {
+      // An earlier foreground can still be waiting on the background ACK.
+      if (
+        renewingPosition &&
+        (!this._isSubscriptionHandlerCurrent(disabledCount) ||
+          lifecycleVersion !== this._subscriptionLifecycleVersion ||
+          this._client?.transport.socket.readyState !== WebSocket.OPEN)
+      )
+        return;
       await this._createSubscriptionLocked(spec);
     });
   }
@@ -3249,13 +3390,17 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     const lifecycleVersion = this._subscriptionLifecycleVersion;
     const active = this._activeSubscriptions.get(spec.key);
     if (
-      active?.needsRenewal ||
+      (active && this._needsRenewal(active)) ||
       (this._needsNewPositionStream(spec) &&
         (active || this._positionStream?.key === spec.key))
     ) {
-      // Drain the previous stream before reusing its key. A timed-out
-      // unsubscribe may already have succeeded on the server.
-      const removed = await this._destroySubscriptionLocked(spec);
+      // A successful background unsubscribe would have removed this entry
+      // before releasing the key. Avoid a second timeout on the same stream.
+      const positionRemovalFailed =
+        spec.type === ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE &&
+        active?.needsRenewal;
+      const removed =
+        !positionRemovalFailed && (await this._destroySubscriptionLocked(spec));
       if (
         this.subscriptionsHandlerDisabled ||
         lifecycleVersion !== this._subscriptionLifecycleVersion ||
@@ -3508,6 +3653,16 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       }
 
       if (this.subscriptionsHandlerDisabled) {
+        // Fast L2 removes levels by index. Once a delta is skipped, the next
+        // delta must wait for a new book instead of mutating the old levels.
+        if (
+          subscriptionType === ESubscriptionType.L2 &&
+          (platformEnv.isNative || platformEnv.isNativeBackgroundThread) &&
+          this._fastL2SubscriptionKey
+        ) {
+          this._invalidateFastL2RecoveryTask();
+          this._resetFastL2Book();
+        }
         if (subscriptionType === ESubscriptionType.USER_FILLS) {
           const userFills = event?.detail as IWsUserFills;
           const isSnapshot = userFills?.isSnapshot;

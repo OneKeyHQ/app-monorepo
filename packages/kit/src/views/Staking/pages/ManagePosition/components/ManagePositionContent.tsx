@@ -25,6 +25,10 @@ import { isEarnWideDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useE
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
 import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
+import {
+  EarnActionSkeleton,
+  EarnSummarySkeleton,
+} from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnWindowSkeleton';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
@@ -33,7 +37,9 @@ import type {
   IStakeProtocolListItem,
 } from '@onekeyhq/shared/types/staking';
 
+import { EarnColumnActions } from '../../../components/EarnColumnActions';
 import {
+  EarnFormActionPlacementContext,
   EarnFormFooter,
   useIsEarnActionInline,
 } from '../../../components/EarnFormFooter';
@@ -299,7 +305,14 @@ export const ManageSectionShell = ({
   const showsTabLine =
     !hidesTabLine &&
     !(isInModalContext && liftsHeaderControls && tabLabels.length === 1);
-  const shellAction = (
+  const columnPending =
+    typeof useContext(EarnFormActionPlacementContext) === 'number' &&
+    depositOnly;
+  const shellAction = columnPending ? (
+    <EarnColumnActions>
+      <EarnActionSkeleton />
+    </EarnColumnActions>
+  ) : (
     <EarnFormFooter
       isInModalContext={Boolean(isInModalContext)}
       confirmText={confirmLabel}
@@ -476,7 +489,8 @@ export const ManageSectionShell = ({
           </XStack>
         ) : null}
 
-        {isEarnDepositForm ? (
+        {columnPending ? <EarnSummarySkeleton /> : null}
+        {!columnPending && isEarnDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.estAnnualRewards,
@@ -511,7 +525,7 @@ export const ManageSectionShell = ({
             }
           />
         ) : null}
-        {isPendleDepositForm ? (
+        {!columnPending && isPendleDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.atMaturityYouGet,

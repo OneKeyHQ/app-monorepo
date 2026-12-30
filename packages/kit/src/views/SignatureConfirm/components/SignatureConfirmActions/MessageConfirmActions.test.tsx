@@ -12,6 +12,11 @@ import MessageConfirmActions from './MessageConfirmActions';
 const mockFooterActions = jest.fn();
 const mockSignMessage = jest.fn(async (_params: unknown) => '0xsigned');
 const mockDappReject = jest.fn();
+const mockReferralService = {
+  logReferralCheckboxInteraction: jest.fn(),
+  snoozeReferralBanner: jest.fn(),
+};
+let mockReferralAddress: string | undefined;
 let mockIsAccepted = false;
 // The new page's footer: nothing to wait for, nothing found.
 const mockGuardReady = {
@@ -54,6 +59,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceSend: { signMessage: (params: unknown) => mockSignMessage(params) },
     serviceSignature: { addItemFromSignMessage: jest.fn() },
+    get serviceHyperliquidReferral() {
+      return mockReferralService;
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
@@ -68,7 +76,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useDappApproveAction', () => ({
   default: () => ({ resolve: jest.fn(), reject: mockDappReject }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
-  usePromiseResult: () => ({ result: undefined }),
+  usePromiseResult: () => ({ result: mockReferralAddress }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useScopedAcknowledgement', () => ({
   useScopedAcknowledgement: () => ({
@@ -83,8 +91,8 @@ jest.mock('@onekeyhq/shared/src/utils/messageUtils', () => ({
 }));
 jest.mock('../../hooks/useHyperliquidReferralPromotion', () => ({
   useHyperliquidReferralPromotion: () => ({
-    shouldShowReferralCheckbox: false,
-    isReferralChecked: false,
+    shouldShowReferralCheckbox: !!mockReferralAddress,
+    isReferralChecked: !!mockReferralAddress,
     setIsReferralChecked: jest.fn(),
     bindReferralCodeAfterSign: jest.fn(),
   }),
@@ -125,6 +133,7 @@ jest.mock('./useConfirmGlyph', () => ({ useConfirmGlyph: () => undefined }));
 describe('MessageConfirmActions on the new page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockReferralAddress = undefined;
     mockIsAccepted = false;
   });
   afterEach(cleanup);
@@ -151,12 +160,37 @@ describe('MessageConfirmActions on the new page', () => {
       />,
     );
     const calls = mockFooterActions.mock.calls as [
-      { confirmButton?: { props: { onConfirm: () => void } } },
+      {
+        confirmButton?: {
+          props: {
+            onConfirm: () => void;
+            extra?: { props: { onChange: (checked: boolean) => void } };
+          };
+        };
+      },
     ][];
+    const button = calls[calls.length - 1][0].confirmButton;
     await act(async () => {
-      calls[calls.length - 1][0].confirmButton?.props.onConfirm();
+      button?.props.onConfirm();
     });
+    return button?.props.extra;
   };
+
+  it('keeps the address for snoozing but omits it from checkbox log calls', async () => {
+    mockReferralAddress = 'test-address';
+    const checkbox = await confirm({ isCard: true, isTickNeeded: true });
+    checkbox?.props.onChange(false);
+    expect(
+      mockReferralService.logReferralCheckboxInteraction.mock.calls,
+    ).toEqual([
+      [{ action: 'shown', isChecked: true }],
+      [{ action: 'unchecked', isChecked: false }],
+    ]);
+    expect(mockReferralService.snoozeReferralBanner).toHaveBeenCalledWith({
+      userAddress: mockReferralAddress,
+    });
+    expect(mockSignMessage).not.toHaveBeenCalled();
+  });
 
   it('signs once the check has ended with nothing to accept', async () => {
     await confirm({});

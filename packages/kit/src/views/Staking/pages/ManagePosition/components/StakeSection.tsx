@@ -69,6 +69,7 @@ import {
   getPayTokenAddress,
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
+  resolveEarnQuoteExpectedAmount,
   resolvePayMode,
   toPayTokenSwapToken,
   toPickedPayToken,
@@ -2368,12 +2369,11 @@ const StakeSectionContent = ({
         standaloneTransfer && isVaultFunding && !!vaultLimits.minimumDeposit;
       const checkVault = isMorphoFunding || isSparkFunding || isUnitasFunding;
       const decimals = payWithDepositToken?.decimals;
-      // Preserve estimate-only quotes for existing routes. Unitas requires an
-      // explicit lower bound at every review, including slippage changes.
-      let amount =
-        standaloneTransfer && !isUnitasFunding
-          ? expectedAmount || quotedAmount || '0'
-          : expectedAmount;
+      // Standalone transfers follow Swap's optional minToAmount contract and
+      // fall back to the quoted estimate when a provider omits minToAmount.
+      let amount = standaloneTransfer
+        ? resolveEarnQuoteExpectedAmount(expectedAmount, quotedAmount)
+        : expectedAmount;
       if (checkVault) {
         const checked = checkEarnVaultQuote(
           { minToAmount: amount, toAmount: quotedAmount },
@@ -2763,7 +2763,7 @@ const StakeSectionContent = ({
   const isStakeAssetComing = isWaitingForStakeAsset;
   if (canPayWith && pay.hasError) {
     return (
-      <YStack>
+      <YStack px="$5">
         <EarnAccountMarketsError
           testID="earn-deposit-wallet-retry"
           onRetry={() => pay.refresh()}
@@ -3019,6 +3019,10 @@ const StakeSectionContent = ({
               ...(accountId ? { accountId } : undefined),
               ...(result.txId ? { txid: result.txId } : undefined),
             });
+            if (isPaymentIntentCurrent()) {
+              setStartAmount(undefined);
+              handleAmountChange('');
+            }
           }}
         />
       );

@@ -167,9 +167,23 @@ const mockUseFeeShortfall = jest.fn(
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
+    locale: 'en-US',
     // The shortfall line names how much is missing
-    formatMessage: ({ id }: { id: string }, values?: { short?: string }) =>
-      values?.short ? `${id} ${values.short}` : id,
+    formatMessage: (
+      { id }: { id: string },
+      values?: { short?: string; amount?: string; token?: string },
+    ) => {
+      if (values?.short) {
+        return `${id} ${values.short}`;
+      }
+      if (
+        id === 'provider.min_amount_required' ||
+        id === 'provider.max_amount_required'
+      ) {
+        return `${id} ${values?.amount ?? ''} ${values?.token ?? ''}`;
+      }
+      return id;
+    },
   }),
 }));
 jest.mock('@onekeyhq/components', () => ({
@@ -534,14 +548,9 @@ jest.mock('./earnFundingRegistry', () => ({
   isEarnFundingActive: () => mockOwnConfirmationOpen,
 }));
 jest.mock('./earnRouterSwap', () => ({
-  EarnSwapError: class EarnSwapError extends Error {
-    reason: string;
-
-    constructor(reason: string) {
-      super(reason);
-      this.reason = reason;
-    }
-  },
+  EarnSwapError:
+    jest.requireActual<typeof import('./earnRouterSwap')>('./earnRouterSwap')
+      .EarnSwapError,
   fetchEarnSwapQuote: (params: IQuoteRequest) => mockQuote(params),
   readEarnSwapCredit: (params: unknown) => mockReadSwapCredit(params),
   readEarnSwapBalance: (params: unknown) => mockReadBalance(params),
@@ -2360,6 +2369,101 @@ it('keeps the payment-token picker available for an authoritative no-route resul
   fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
   expect(openPayWith).toHaveBeenCalledTimes(1);
   expect(mockQuote).toHaveBeenCalledTimes(1);
+});
+
+describe('Earn deposit quote notices', () => {
+  const { EarnSwapError } =
+    jest.requireMock<typeof import('./earnRouterSwap')>('./earnRouterSwap');
+
+  const settlePreview = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+
+  const minimumError = () =>
+    new EarnSwapError('unsupported', undefined, {
+      kind: 'limit',
+      side: 'min',
+      raw: '5.004679',
+      value: '5.004679',
+      source: 'structured',
+    });
+
+  it('shows the precise provider minimum and clears it immediately when the amount changes', async () => {
+    let resolveNext!: (value: IFetchQuoteResult) => void;
+    const next = new Promise<IFetchQuoteResult>((resolve) => {
+      resolveNext = resolve;
+    });
+    mockQuote.mockRejectedValueOnce(minimumError()).mockReturnValueOnce(next);
+
+    render(<EarnRouterSwapDepositForm {...props} />);
+    await settlePreview();
+
+    expect(screen.getByTestId('alert').textContent).toBe(
+      'provider.min_amount_required 5.004679 PAY',
+    );
+    expect(screen.queryByText('global.an_error_occurred')).toBeNull();
+    expect(
+      screen.queryByText('swap_page.alert.no_provider_supports_trade'),
+    ).toBeNull();
+
+    fireEvent.change(screen.getByTestId('amount'), {
+      target: { value: '6' },
+    });
+    expect(screen.queryByTestId('alert')).toBeNull();
+
+    await settlePreview();
+    expect(screen.queryByTestId('alert')).toBeNull();
+
+    await act(async () => {
+      resolveNext({
+        info: { provider: 'dex', providerName: 'DEX' },
+        fromTokenInfo: {
+          networkId: 'evm--1',
+          contractAddress: '0xpay',
+          symbol: 'PAY',
+          decimals: 18,
+        },
+        toTokenInfo: {
+          networkId: 'evm--1',
+          contractAddress: depositToken.address,
+          symbol: 'ONE',
+          decimals: 18,
+        },
+        fromAmount: '6',
+        toAmount: '5',
+      });
+      await next;
+    });
+    expect(screen.queryByTestId('alert')).toBeNull();
+  });
+
+  it('explains a signed-order-only quote without claiming Swap has no provider', async () => {
+    mockQuote.mockRejectedValueOnce(
+      new EarnSwapError('unsupported', undefined, {
+        kind: 'signedOrderUnsupported',
+      }),
+    );
+
+    render(<EarnRouterSwapDepositForm {...props} />);
+    await settlePreview();
+
+    const text = screen.getByTestId('alert').textContent ?? '';
+    expect(text).toContain(
+      'dapp_connect_security_checks_order_signature_request__title',
+    );
+    expect(text).toContain('provider.unavailable');
+    expect(text).not.toContain('swap_page.alert.no_provider_supports_trade');
+    expect(mockPrepareSwap).not.toHaveBeenCalled();
+    expect(mockConfirmSwap).not.toHaveBeenCalled();
+  });
 });
 
 it.each([

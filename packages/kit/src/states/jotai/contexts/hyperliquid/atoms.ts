@@ -441,6 +441,8 @@ export interface ITradeRouteViewState {
   infoPanelTab: string;
   openOrdersSubTab?: 'basic' | 'twap';
   favoritesBarSpotActive: boolean;
+  desktopOrderBookCollapsed?: boolean;
+  desktopDepthChartActive?: boolean;
   /** A split-view chart that is not trading shows a spot token's quote. */
   chartPanelsSpotActive: boolean;
   /** A split-view chart of the floating window shows a spot token's quote. */
@@ -793,6 +795,19 @@ export type IPerpsActivePositionAtom = {
   accountAddress: string | undefined;
   activePositions: HL.IPerpsAssetPosition[];
 };
+// Only the previous screen may paint these rows during a short native resume.
+// Never persist them or make them available to consumers of the trading atom.
+export const {
+  atom: perpsResumeSnapshotAtom,
+  use: usePerpsResumeSnapshotAtom,
+} = contextAtom<
+  | {
+      accountAddress: string;
+      activePositions: HL.IPerpsAssetPosition[];
+    }
+  | undefined
+>(undefined);
+
 export const emptyPerpsPositions: IPerpsActivePositionAtom = {
   accountAddress: undefined,
   activePositions: [],
