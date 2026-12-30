@@ -2,7 +2,14 @@
 
 import type { PropsWithChildren } from 'react';
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from '@testing-library/react';
 
 import { Dialog } from '@onekeyhq/components';
 import type { IButtonProps, IInputProps } from '@onekeyhq/components';
@@ -12,7 +19,9 @@ import { JotaiCrossAtom } from '@onekeyhq/kit-bg/src/states/jotai/utils/JotaiCro
 import { wrapAtomPro } from '@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
+import { useSwapSlippageActions } from '../../hooks/useSwapSlippageActions';
 import {
   buildSwapIncognitoSettingsUpdate,
   buildSwapRecipientAddressSettingsUpdate,
@@ -69,14 +78,22 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   get settingsAtom() {
     return new JotaiCrossAtom(mockName, () => mockProxy);
   },
-  useSettingsAtom: () => useAtom(mockSettings, { store: mockStore }),
+  useSettingsAtom: () =>
+    useAtom(
+      platformEnv.enableNativeBackgroundThread ? mockProxy : mockSettings,
+      { store: mockStore },
+    ),
   useSettingsPersistAtom: () => [{}],
+}));
+jest.mock('../../hooks/useSwapAccount', () => ({
+  useSwapAddressInfo: () => ({}),
 }));
 jest.mock('../../hooks/useSwapState', () => ({
   useSwapSlippagePercentageModeInfo: () => {
     const [s] = useAtom(mockSettings, { store: mockStore });
     const [preset] = useAtom(mockMarketPreset, { store: mockStore });
     return {
+      autoValue: 1,
       slippageItem: {
         key: preset === undefined ? s.swapSlippagePercentageMode : 'Custom',
         value: preset ?? s.swapSlippagePercentageCustomValue,
@@ -85,6 +102,8 @@ jest.mock('../../hooks/useSwapState', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapMevConfigAtom: () => [{ swapMevNetConfig: [] }],
+  useSwapSlippageDialogOpeningAtom: () => [{ status: false }, jest.fn()],
   useSwapTypeSwitchAtom: () => ['swap'],
   useSwapRecipientAddressSetting: (
     update: (change: (prev: ISettingsAtom) => ISettingsAtom) => void,
@@ -494,3 +513,58 @@ it('keeps edits under a Market preset and stays editable after Auto', async () =
   expectSaved('Custom', 3);
   expect(screen.getByDisplayValue('3')).toBe(field);
 });
+
+async function saveQuoteSlippage(key: ESwapSlippageSegmentKey, value: number) {
+  const { result, unmount } = renderHook(() =>
+    useSwapSlippageActions({ fromQuoteDetails: true }),
+  );
+  const close = jest.fn();
+  await act(async () => {
+    result.current.slippageOnSave({ key, value }, close);
+  });
+  unmount();
+  expect(close).toHaveBeenCalledWith({ flag: 'save' });
+}
+
+it('applies Quote Details Auto after coalesced Advanced Settings writes', async () => {
+  openDialog();
+  await press('Custom', 'Auto', 'Custom');
+  await receive(sent());
+  await saveQuoteSlippage(ESwapSlippageSegmentKey.AUTO, 1);
+  await receive(sent());
+  expectSaved('Auto', 1);
+});
+
+it.each([true, false])(
+  'keeps a pending preset over a late Quote Details save (accepted=%s)',
+  async (accepted) => {
+    await receive({ ...settings(), swapSlippagePercentageMode: 'Custom' });
+    await saveQuoteSlippage(ESwapSlippageSegmentKey.CUSTOM, 2);
+    const quoteSaved = sent();
+    const quoteWrites = mockSend.mock.calls.length;
+
+    openDialog();
+    const settlePreset = delayWrite();
+    await press('0.5%');
+    await receive(quoteSaved);
+    expect(screen.getByDisplayValue('0.5')).toBe(input());
+    expectSaved('Custom', 0.5);
+    expect(quoteWrites).toBe(1);
+
+    if (accepted) {
+      await press('Auto');
+      expect(sent()).toMatchObject({
+        swapSlippagePercentageMode: 'Auto',
+        swapSlippagePercentageCustomValue: 0.5,
+      });
+    }
+    await settlePreset(accepted);
+    if (accepted) {
+      await receive(sent());
+      expectSaved('Auto', 0.5);
+    } else {
+      expect(screen.getByDisplayValue('2')).toBe(input());
+      expectSaved('Custom', 2);
+    }
+  },
+);

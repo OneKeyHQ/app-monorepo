@@ -100,6 +100,7 @@ import {
   resolveSwapReviewResultStep,
   shouldShowSwapReviewToAmountSkeleton,
 } from '../../utils/swapReviewState';
+import { updateSwapSlippageSettings } from '../../utils/swapSlippageSettings';
 import { reconcileSwapStepWithHistory } from '../../utils/swapStepHistory';
 import { getSwapAnalyticsCategoryFromSwapType } from '../../utils/swapStockAnalytics';
 import { buildSwapStockReviewDisplay } from '../../utils/swapStockReviewUtils';
@@ -651,11 +652,11 @@ const PreSwapDialogContent = ({
             errorToastUtils.showToastOfError(error);
           });
         } else {
-          setSettings((prev) => ({
-            ...prev,
-            swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
-            swapSlippagePercentageCustomValue: slippagePercentage,
-          }));
+          updateSwapSlippageSettings({
+            setSettings,
+            mode: ESwapSlippageSegmentKey.CUSTOM,
+            customValue: slippagePercentage,
+          });
         }
       };
       try {

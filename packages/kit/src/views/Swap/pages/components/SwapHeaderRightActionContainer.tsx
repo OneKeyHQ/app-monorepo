@@ -74,7 +74,6 @@ import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetai
 import {
   EJotaiContextStoreNames,
   filterSwapHistoryPendingList,
-  settingsAtom,
   useInAppNotificationAtom,
   useSettingsAtom,
   useSettingsPersistAtom,
@@ -82,7 +81,6 @@ import {
 import type { ISettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -125,6 +123,10 @@ import {
   getSwapLimitOpenOrderCount,
   getSwapMarketPendingHistoryCount,
 } from '../../utils/swapMarketHistory';
+import {
+  updateSwapSettings,
+  updateSwapSlippageSettings,
+} from '../../utils/swapSlippageSettings';
 import { SwapKLineContentWithProvider } from '../modal/SwapKLineContent';
 import { prefetchSwapKLineMetadata } from '../modal/swapKLineTokenUtils';
 import { SwapProviderMirror } from '../SwapProviderMirror';
@@ -284,48 +286,10 @@ const SwapSlippageHeightTransition = ({
   );
 };
 
-const SLIPPAGE_SETTINGS_KEYS = [
-  'swapSlippagePercentageMode',
-  'swapSlippagePercentageCustomValue',
-] as const satisfies ReadonlyArray<keyof ISettingsAtom>;
-
 const RECIPIENT_SETTINGS_KEYS = [
   'swapEnableRecipientAddress',
   'swapToAnotherAccountSwitchOn',
 ] as const satisfies ReadonlyArray<keyof ISettingsAtom>;
-
-function useDialogSettings() {
-  const [settings, setSettings] = useSettingsAtom();
-  const updateSettings = useCallback(
-    (
-      update: (prev: ISettingsAtom) => ISettingsAtom,
-      keys: ReadonlyArray<keyof ISettingsAtom>,
-      onSettled?: (resolved: boolean) => void,
-    ) => {
-      if (
-        !platformEnv.isNativeAndroid ||
-        !platformEnv.enableNativeBackgroundThread
-      ) {
-        setSettings(update);
-        onSettled?.(true);
-        return;
-      }
-      // Recipient and slippage share one atom. Protect only the keys owned by
-      // this write so concurrent bg updates to sibling flags still land.
-      void settingsAtom.updateOptimistic(update, { keys }).then(
-        () => {
-          onSettled?.(true);
-        },
-        () => {
-          onSettled?.(false);
-          defaultLogger.app.error.log('Swap settings update failed');
-        },
-      );
-    },
-    [setSettings],
-  );
-  return { settings, updateSettings };
-}
 
 const NORMAL_SLIPPAGE_VALUE_STATE = {
   status: ESwapSlippageCustomStatus.NORMAL,
@@ -335,7 +299,7 @@ const NORMAL_SLIPPAGE_VALUE_STATE = {
 type IFinishSlippageEdit = (action: 'close' | 'cancel') => void;
 
 function useSlippageEditor(
-  { settings, updateSettings }: ReturnType<typeof useDialogSettings>,
+  [settings, setSettings]: ReturnType<typeof useSettingsAtom>,
   finishEdit: RefObject<IFinishSlippageEdit | null>,
 ) {
   // A batched Auto → Custom must discard the old edit and focus a new input.
@@ -372,24 +336,20 @@ function useSlippageEditor(
         }
       }
       const key = nextEditorKey.current;
-      updateSettings(
-        (previous) => ({
-          ...previous,
-          swapSlippagePercentageMode: mode,
-          swapSlippagePercentageCustomValue:
-            value ?? previous.swapSlippagePercentageCustomValue,
-        }),
-        SLIPPAGE_SETTINGS_KEYS,
-        (resolved) => {
+      updateSwapSlippageSettings({
+        setSettings,
+        mode,
+        customValue: value,
+        onSettled: (resolved) => {
           // A rejected Auto write restores Custom. Accept its next edit.
           if (!resolved && auto && nextEditorKey.current === key) {
             setEditorKey(key);
           }
           onSettled?.(resolved);
         },
-      );
+      });
     },
-    [updateSettings],
+    [setSettings],
   );
   return { editorKey, isCurrentEditor, setSlippage };
 }
@@ -643,17 +603,21 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const dialogSettings = useDialogSettings();
-  const { settings, updateSettings } = dialogSettings;
+  const dialogSettings = useSettingsAtom();
+  const [settings, setSettings] = dialogSettings;
   const { editorKey, isCurrentEditor, setSlippage } = useSlippageEditor(
     dialogSettings,
     finishEdit,
   );
   const updateRecipientSettings = useCallback(
     (update: (prev: ISettingsAtom) => ISettingsAtom) => {
-      updateSettings(update, RECIPIENT_SETTINGS_KEYS);
+      updateSwapSettings({
+        setSettings,
+        update,
+        keys: RECIPIENT_SETTINGS_KEYS,
+      });
     },
-    [updateSettings],
+    [setSettings],
   );
   const [swapEnableRecipientAddress, setRecipientAddressSetting] =
     useSwapRecipientAddressSetting(updateRecipientSettings);

@@ -28,6 +28,7 @@ import {
   createSwapReviewAnalytics,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapReviewAnalytics';
 import type { ISwapReviewAdapter } from '@onekeyhq/kit/src/views/Swap/utils/swapReviewState';
+import { updateSwapSlippageSettings } from '@onekeyhq/kit/src/views/Swap/utils/swapSlippageSettings';
 import { resolveSwapStockReviewToken } from '@onekeyhq/kit/src/views/Swap/utils/swapStockReviewUtils';
 import {
   EJotaiContextStoreNames,
@@ -682,11 +683,11 @@ function SwapPanelWrapContent({
     async (slippagePercentage: number) => {
       setSlippage(slippagePercentage);
       if (!marketPresetEnabled) {
-        setSettings((prev) => ({
-          ...prev,
-          swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
-          swapSlippagePercentageCustomValue: slippagePercentage,
-        }));
+        updateSwapSlippageSettings({
+          setSettings,
+          mode: ESwapSlippageSegmentKey.CUSTOM,
+          customValue: slippagePercentage,
+        });
         return;
       }
       await marketPresetSettings.onSavePresetDirectionSettings({
