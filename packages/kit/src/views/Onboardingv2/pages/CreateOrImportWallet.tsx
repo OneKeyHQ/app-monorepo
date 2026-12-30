@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { IKeyOfIcons } from '@onekeyhq/components';
-import { Dialog, SizableText, YStack, useMedia } from '@onekeyhq/components';
+import { SizableText, YStack, useMedia } from '@onekeyhq/components';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -23,7 +23,6 @@ import { ListItem } from '../../../components/ListItem';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useUserWalletProfile } from '../../../hooks/useUserWalletProfile';
-import { getLegacyKeylessRestoreCopy } from '../../KeylessMigration/keylessSunsetCopy';
 import useLiteCard from '../../LiteCard/hooks/useLiteCard';
 import {
   OnboardingHeading,
@@ -41,6 +40,7 @@ import { KeylessOnboardingDebugPanel } from './KeylessOnboardingDebugPanel';
 type IImportOption = {
   key: string;
   title: string;
+  subtitle?: string;
   icon: IKeyOfIcons;
   onPress: () => void | Promise<void>;
   isLoading?: boolean;
@@ -66,13 +66,13 @@ function CreateOrImportWallet() {
     void backgroundApiProxy.serviceSetting.fetchKeylessSunsetConfig?.();
   }, []);
   const [isResetMode, setIsResetMode] = useState(false);
-  const legacyKeylessRestoreCopy = getLegacyKeylessRestoreCopy(intl.locale);
 
   const {
     enableKeylessWalletLoading,
     loadingProvider,
     handleGoogleLogin,
     handleAppleLogin,
+    openKeylessLoginPage,
   } = useKeylessLocalExistenceLogin({
     isResetMode,
     onResetModeChange: setIsResetMode,
@@ -161,40 +161,6 @@ function CreateOrImportWallet() {
     });
   }, [navigation, isSoftwareWalletOnlyUser]);
 
-  const handleRestoreLegacyKeylessWallet = useCallback(() => {
-    const dialog = Dialog.show({
-      title: legacyKeylessRestoreCopy.title,
-      description: legacyKeylessRestoreCopy.description,
-      showFooter: false,
-      renderContent: (
-        <YStack gap="$3" pt="$2">
-          <OnboardingIconButton
-            testID={OnboardingTestIDs.googleSignInButton}
-            variant="secondary"
-            icon="GoogleIllus"
-            onPress={() => {
-              void dialog.close();
-              void handleGoogleLogin();
-            }}
-          >
-            {legacyKeylessRestoreCopy.google}
-          </OnboardingIconButton>
-          <OnboardingIconButton
-            testID={OnboardingTestIDs.appleSignInButton}
-            variant="secondary"
-            icon="AppleBrand"
-            onPress={() => {
-              void dialog.close();
-              void handleAppleLogin();
-            }}
-          >
-            {legacyKeylessRestoreCopy.apple}
-          </OnboardingIconButton>
-        </YStack>
-      ),
-    });
-  }, [legacyKeylessRestoreCopy, handleGoogleLogin, handleAppleLogin]);
-
   const options: IImportOption[] = useMemo(() => {
     const isGoogleLoading =
       loadingProvider === EOAuthSocialLoginProvider.Google;
@@ -237,6 +203,21 @@ function CreateOrImportWallet() {
         }),
         onPress: handleImportPhraseOrPrivateKey,
       },
+      !isKeylessWalletEnabled && canRecover
+        ? {
+            key: 'keyless',
+            icon: 'Wallet4Outline',
+            title: intl.formatMessage({
+              id: ETranslations.keyless_wallet_sign_in__title,
+            }),
+            subtitle: intl.formatMessage({
+              id: ETranslations.keyless_wallet_sign_in__desc,
+            }),
+            onPress: openKeylessLoginPage,
+            isLoading: isKeylessLoginInProgress,
+            disabled: isKeylessLoginInProgress,
+          }
+        : null,
       {
         key: 'external',
         icon: 'LinkOutline',
@@ -282,16 +263,6 @@ function CreateOrImportWallet() {
         }),
         onPress: handleImportWatchedAccount,
       },
-      !isKeylessWalletEnabled && canRecover
-        ? {
-            key: 'legacyKeylessRestore',
-            icon: 'CloudOutline',
-            title: legacyKeylessRestoreCopy.title,
-            onPress: handleRestoreLegacyKeylessWallet,
-            isLoading: isKeylessLoginInProgress,
-            disabled: isKeylessLoginInProgress,
-          }
-        : null,
     ].filter(Boolean) as IImportOption[];
   }, [
     intl,
@@ -301,6 +272,7 @@ function CreateOrImportWallet() {
     loadingProvider,
     handleGoogleLogin,
     handleAppleLogin,
+    openKeylessLoginPage,
     handleImportPhraseOrPrivateKey,
     handleImportByTransfer,
     cloudOption,
@@ -310,8 +282,6 @@ function CreateOrImportWallet() {
     handleImportByLite,
     handleConnectExternalWallet,
     handleImportWatchedAccount,
-    legacyKeylessRestoreCopy.title,
-    handleRestoreLegacyKeylessWallet,
   ]);
 
   const { gtMd } = useMedia();
@@ -355,6 +325,7 @@ function CreateOrImportWallet() {
     key,
     icon,
     title,
+    subtitle,
     onPress,
     isLoading,
     disabled,
@@ -362,12 +333,13 @@ function CreateOrImportWallet() {
     <ListItem
       key={key}
       testID={
-        key === 'external' || key === 'watch'
+        key === 'external' || key === 'watch' || key === 'keyless'
           ? OnboardingTestIDs.createOrImportWalletOptionBtn(key)
           : undefined
       }
       icon={icon}
       title={title}
+      subtitle={subtitle}
       drillIn
       onPress={onPress}
       isLoading={isLoading}

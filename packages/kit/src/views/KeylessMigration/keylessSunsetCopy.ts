@@ -73,27 +73,6 @@ export function getKeylessSunsetDisabledToastText(
   return disabledMessages[language(locale)][scene];
 }
 
-const restoreCopy = {
-  zh: {
-    title: '恢复旧版 Keyless 钱包',
-    description:
-      'Keyless 钱包功能即将下线，仅支持恢复已创建的旧版 Keyless 钱包以便转移资产。请选择之前使用的登录方式：',
-    google: '使用 Google 账号恢复',
-    apple: '使用 Apple 账号恢复',
-  },
-  en: {
-    title: 'Restore Legacy Keyless Wallet',
-    description:
-      'Keyless wallet is retiring. You can only restore an existing Keyless wallet to transfer your assets. Choose your original sign-in provider:',
-    google: 'Restore with Google',
-    apple: 'Restore with Apple',
-  },
-};
-
-export function getLegacyKeylessRestoreCopy(locale?: string) {
-  return restoreCopy[language(locale)];
-}
-
 const removalCopy = {
   zh: {
     description:

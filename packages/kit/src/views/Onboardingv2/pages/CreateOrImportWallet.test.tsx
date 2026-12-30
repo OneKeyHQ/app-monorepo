@@ -2,14 +2,16 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { OnboardingTestIDs } from '../testIDs';
 
 import CreateOrImportWallet from './CreateOrImportWallet';
 
 const mockFetchKeylessSunsetConfig = jest.fn<Promise<void>, []>();
+const mockOpenKeylessLoginPage = jest.fn<void, []>();
 let mockAccess = { canCreate: false, canRecover: false };
+let mockIsSigningIn = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -42,12 +44,19 @@ jest.mock('../../../components/ListItem', () => ({
     title,
     onPress,
     testID,
+    disabled,
   }: {
     title: string;
     onPress?: () => void;
     testID?: string;
+    disabled?: boolean;
   }) => (
-    <button type="button" data-testid={testID} onClick={onPress}>
+    <button
+      type="button"
+      data-testid={testID}
+      onClick={onPress}
+      disabled={disabled}
+    >
       {title}
     </button>
   ),
@@ -86,39 +95,50 @@ jest.mock('../components/Layout', () => ({
 }));
 jest.mock('../hooks/useCloudBackup', () => ({ useCloudBackup: () => ({}) }));
 jest.mock('../hooks/useKeylessLocalExistenceLogin', () => ({
-  useKeylessLocalExistenceLogin: () => ({}),
+  useKeylessLocalExistenceLogin: () => ({
+    enableKeylessWalletLoading: mockIsSigningIn,
+    loadingProvider: null,
+    openKeylessLoginPage: () => mockOpenKeylessLoginPage(),
+  }),
 }));
 jest.mock('./KeylessOnboardingDebugPanel', () => ({
   KeylessOnboardingDebugPanel: () => null,
 }));
 
 describe('CreateOrImportWallet Keyless access', () => {
-  it('updates the Keyless sign-in and restore options as the phase changes', () => {
-    const socialButtons = () =>
-      ['google', 'apple']
-        .map((provider) =>
-          screen.queryByTestId(
-            OnboardingTestIDs.createOrImportWalletOptionBtn(provider),
-          ),
-        )
-        .filter(Boolean);
-    const restore = () =>
-      screen.queryByRole('button', { name: 'Restore Legacy Keyless Wallet' });
+  it('updates the Keyless options as the phase changes', () => {
+    const option = (key: string) =>
+      screen.queryByTestId(
+        OnboardingTestIDs.createOrImportWalletOptionBtn(key),
+      );
 
     mockAccess = { canCreate: true, canRecover: true };
     const { rerender } = render(<CreateOrImportWallet />);
     expect(mockFetchKeylessSunsetConfig).toHaveBeenCalledTimes(1);
-    expect(socialButtons()).toHaveLength(2);
-    expect(restore()).toBeNull();
+    expect(option('google')).toBeTruthy();
+    expect(option('apple')).toBeTruthy();
+    expect(option('keyless')).toBeNull();
 
     mockAccess = { canCreate: false, canRecover: true };
     rerender(<CreateOrImportWallet />);
-    expect(socialButtons()).toHaveLength(0);
-    expect(restore()).toBeTruthy();
+    expect(option('google')).toBeNull();
+    expect(option('apple')).toBeNull();
+    // Import comes first, then Keyless leads the other options.
+    const [importButton, keylessRow] = screen.getAllByRole('button');
+    expect(importButton).toBe(option('phraseOrPrivateKey'));
+    expect(keylessRow).toBe(option('keyless'));
+    fireEvent.click(keylessRow);
+    expect(mockOpenKeylessLoginPage).toHaveBeenCalledTimes(1);
+    // A sign-in that began before the phase changed is still running.
+    mockIsSigningIn = true;
+    rerender(<CreateOrImportWallet />);
+    expect(option('keyless')).toHaveProperty('disabled', true);
+    mockIsSigningIn = false;
 
     mockAccess = { canCreate: false, canRecover: false };
     rerender(<CreateOrImportWallet />);
-    expect(socialButtons()).toHaveLength(0);
-    expect(restore()).toBeNull();
+    expect(option('google')).toBeNull();
+    expect(option('apple')).toBeNull();
+    expect(option('keyless')).toBeNull();
   });
 });

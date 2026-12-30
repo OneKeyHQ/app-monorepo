@@ -26171,6 +26171,7 @@
     "packages/kit/src/views/Onboardingv2/hooks/firmwareReconnectUtils.ts": 1931,
     "packages/kit/src/views/Onboardingv2/hooks/useAutoStartKeylessProvider.ts": 6338,
     "packages/kit/src/views/Onboardingv2/hooks/useCloudBackup.ts": 7000,
+    "packages/kit/src/views/Onboardingv2/hooks/useCreateSeedPhraseWallet.ts": 3040,
     "packages/kit/src/views/Onboardingv2/hooks/useDeviceConnect.tsx": 15506,
     "packages/kit/src/views/Onboardingv2/hooks/useKeylessLocalExistenceLogin.ts": 19961,
     "packages/kit/src/views/Onboardingv2/hooks/usePrepareUSBConnectForFirmwareUpdate.tsx": 4790,

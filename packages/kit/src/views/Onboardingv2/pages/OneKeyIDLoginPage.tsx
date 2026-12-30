@@ -29,6 +29,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector/AccountSelectorProvider';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import { useKeylessWallet } from '../../../components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '../../../components/ListItem';
 import { useOneKeyAuth } from '../../../components/OneKeyAuth/useOneKeyAuth';
@@ -143,15 +144,20 @@ function OneKeyIDLoginPage() {
   >();
   const loggingInProviderRef = useRef<EOAuthSocialLoginProvider | null>(null);
   loggingInProviderRef.current = loggingInProvider;
-  const mode: EOnboardingV2OneKeyIDLoginMode | undefined = route?.params?.mode;
-  const requiredProvider = route?.params?.provider;
+  // CreateNewWallet shows this page in its own place, without a mode.
+  const mode =
+    route?.params?.mode ??
+    EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
   const intl = useIntl();
+  const { canCreate } = useKeylessSunset();
 
   const isVerifyMode =
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessResetPin ||
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessVerifyPinOnly;
   const isCreateOrRestoreMode =
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
+  const isRecoveryOnly = isCreateOrRestoreMode && !canCreate;
+  const requiredProvider = route?.params?.provider;
 
   const { signInWithSocialLogin } = useOneKeyAuth();
   const {
@@ -191,6 +197,9 @@ function OneKeyIDLoginPage() {
         if (isCreateOrRestoreMode && !isResetMode) {
           await checkKeylessWalletLocalExistence({
             signInProvider: provider,
+            onTryOtherProvider: (otherProvider) => {
+              void handleSocialLogin(otherProvider);
+            },
           });
           return;
         }
@@ -261,19 +270,24 @@ function OneKeyIDLoginPage() {
     : intl.formatMessage({
         id: ETranslations.choose_keyless_account__title,
       });
-  const desc = isVerifyMode
-    ? intl.formatMessage(
-        { id: ETranslations.keyless_verify_identity_desc },
-        {
-          provider:
-            requiredProvider === EOAuthSocialLoginProvider.Apple
-              ? 'Apple'
-              : 'Google',
-        },
-      )
-    : intl.formatMessage({
-        id: ETranslations.choose_keyless_account__desc,
-      });
+  let desc = intl.formatMessage({
+    id: ETranslations.choose_keyless_account__desc,
+  });
+  if (isVerifyMode || (isRecoveryOnly && requiredProvider)) {
+    desc = intl.formatMessage(
+      { id: ETranslations.keyless_verify_identity_desc },
+      {
+        provider:
+          requiredProvider === EOAuthSocialLoginProvider.Apple
+            ? 'Apple'
+            : 'Google',
+      },
+    );
+  } else if (isRecoveryOnly) {
+    desc = intl.formatMessage({
+      id: ETranslations.keyless_wallet_linked_account__desc,
+    });
+  }
 
   return (
     <OnboardingPage

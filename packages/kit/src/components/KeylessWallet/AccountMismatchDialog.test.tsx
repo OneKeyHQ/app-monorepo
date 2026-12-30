@@ -1,11 +1,15 @@
 /** @jest-environment jsdom */
 
+import { createIntl } from 'react-intl';
+
 import { Dialog } from '@onekeyhq/components';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 
 import {
   showKeylessOAuthRefreshRecoveryDialog,
+  showKeylessWalletNotFoundDialog,
   showOneKeyIdOAuthAccountMismatchDialog,
 } from './AccountMismatchDialog';
 
@@ -133,6 +137,96 @@ describe('showKeylessOAuthRefreshRecoveryDialog', () => {
     await options.onClose?.();
 
     await expect(resultPromise).resolves.toBe('dismiss');
+  });
+});
+
+describe('showKeylessWalletNotFoundDialog', () => {
+  // Real English copy, so a value the message does not expect shows up here.
+  const messages: Record<string, string> = enMessages;
+  const enIntl = createIntl({ locale: 'en-US', messages });
+  const text = (id: ETranslations, values?: Record<string, string>) =>
+    enIntl.formatMessage({ id }, values);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('offers the other provider after the first miss', async () => {
+    const onTryNextProvider = jest.fn();
+    showKeylessWalletNotFoundDialog({
+      intl: enIntl,
+      email: 'alex@example.com',
+      provider: EOAuthSocialLoginProvider.Google,
+      nextProvider: EOAuthSocialLoginProvider.Apple,
+      onTryNextProvider,
+    });
+    const options = mockedDialogShow.mock.calls[0][0];
+
+    expect(options).toEqual(
+      expect.objectContaining({
+        title: text(ETranslations.keyless_wallet_not_found__title),
+        description: [
+          text(ETranslations.keyless_wallet_not_found__desc, {
+            email: 'alex@example.com',
+            provider: 'Google',
+          }),
+          text(ETranslations.keyless_wallet_not_found_other_provider__desc, {
+            provider: 'Apple',
+          }),
+        ].join('\n\n'),
+        showCancelButton: false,
+        onConfirmText: text(ETranslations.continue_with_social_platform, {
+          platform: 'Apple',
+        }),
+      }),
+    );
+
+    let finishClosing: () => void = () => undefined;
+    const close = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishClosing = resolve;
+        }),
+    );
+    const confirming = (
+      options.onConfirm as (dialog: {
+        close: () => Promise<void>;
+      }) => Promise<void>
+    )({ close });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(onTryNextProvider).not.toHaveBeenCalled();
+    finishClosing();
+    await confirming;
+    expect(onTryNextProvider).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['both accounts it checked', 'alex@example.com', undefined],
+    ['only the account it checked', 'alex@example.com', 'Apple'],
+    ['no account when it has no email', undefined, 'Apple'],
+  ])('only closes when nothing is left to try, naming %s', (...args) => {
+    const [, email, providerName] = args;
+    showKeylessWalletNotFoundDialog({
+      intl: enIntl,
+      email,
+      provider: providerName ? EOAuthSocialLoginProvider.Apple : undefined,
+    });
+
+    const discontinued = text(
+      ETranslations.keyless_wallet_creation_discontinued__desc,
+    );
+    const notFound = text(ETranslations.keyless_wallet_not_found__desc, {
+      email: 'alex@example.com',
+      provider: providerName ?? text(ETranslations.google_or_apple__label),
+    });
+    expect(mockedDialogShow.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        description: email ? `${notFound}\n\n${discontinued}` : discontinued,
+        showCancelButton: false,
+        onConfirmText: text(ETranslations.global_close),
+        onConfirm: undefined,
+      }),
+    );
   });
 });
 
