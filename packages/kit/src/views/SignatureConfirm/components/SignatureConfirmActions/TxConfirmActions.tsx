@@ -1000,6 +1000,7 @@ function TxConfirmActions(props: IProps) {
       if (
         vaultSettings?.replaceTxEnabled &&
         newUnsignedTxs.length === 1 &&
+        !newUnsignedTxs[0].transfersInfo?.[0]?.pqAccountAddress &&
         !isNil(newUnsignedTxs[0].nonce)
       ) {
         const encodedTx = unsignedTxs[0].encodedTx as IEncodedTxEvm;

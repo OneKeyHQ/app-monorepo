@@ -1,4 +1,5 @@
 import { defaultAbiCoder } from '@ethersproject/abi';
+import { EDeviceType } from '@onekeyfe/hd-shared';
 import BigNumber from 'bignumber.js';
 import { isEmpty, isNil, isNumber } from 'lodash';
 
@@ -11,12 +12,25 @@ import {
   EthersJsonRpcProvider,
   ethers,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
+import {
+  isPQEligiblePath,
+  parseSepoliaPQTransfer,
+} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqSepolia';
 import { verifyPersonalSignMessage } from '@onekeyhq/core/src/chains/evm/sdkEvm/signMessage';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import { ON_CHAIN_SERVICE_BUSY_ERROR_CODE } from '@onekeyhq/core/src/chains/sol/constants';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import {
+  PQ_PAYMENT_GAS,
+  PQ_SPONSOR,
+  sponsoredPayment,
+} from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqSponsored';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  PQ_PAYMENT_ADDRESS,
+  PQ_SEPOLIA_NETWORK_ID,
+} from '@onekeyhq/shared/src/config/pqSepolia';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
@@ -137,6 +151,7 @@ import type {
   IGetPrivateKeyFromImportedParams,
   IGetPrivateKeyFromImportedResult,
   INativeAmountInfo,
+  ISendConfirmationPreparation,
   ISignTransactionParams,
   ITokenApproveInfo,
   ITransferInfo,
@@ -1787,6 +1802,31 @@ export default class Vault extends VaultBase {
     );
   }
 
+  override async buildHistoryTx(
+    params: Parameters<VaultBase['buildHistoryTx']>[0],
+  ) {
+    const outer = params.signedTx?.encodedTx as IEncodedTxEvm | undefined;
+    if (
+      this.networkId === PQ_SEPOLIA_NETWORK_ID &&
+      outer?.from === PQ_SPONSOR &&
+      outer.to === PQ_PAYMENT_ADDRESS
+    ) {
+      // Track the receipt by hash only. This nonce does not belong to the
+      // selected account and must never replace a pending wallet transfer.
+      return super.buildHistoryTx({
+        ...params,
+        isSigner: false,
+        decodedTx: {
+          ...params.decodedTx,
+          signer: PQ_SPONSOR,
+          nonce: undefined,
+          encodedTx: outer,
+        },
+      });
+    }
+    return super.buildHistoryTx(params);
+  }
+
   override async buildReplaceEncodedTx({
     decodedTx,
     replaceType,
@@ -1794,6 +1834,15 @@ export default class Vault extends VaultBase {
     decodedTx: IDecodedTx;
     replaceType: EReplaceTxType;
   }) {
+    if (
+      this.networkId === PQ_SEPOLIA_NETWORK_ID &&
+      decodedTx.signer === PQ_SPONSOR &&
+      decodedTx.nonce === undefined
+    ) {
+      throw new OneKeyLocalError(
+        'Only the Sepolia sponsor can replace this payment',
+      );
+    }
     let encodedTxOrigin: IEncodedTxEvm | undefined;
     const { encodedTxEncrypted, nonce } = decodedTx;
     const encodedTx = decodedTx.encodedTx as IEncodedTxEvm;
@@ -2057,10 +2106,89 @@ export default class Vault extends VaultBase {
     return resp;
   }
 
+  override async prepareSendConfirmation(
+    unsignedTxs: IUnsignedTxPro[],
+    confirmPrerequisites: boolean,
+  ): Promise<ISendConfirmationPreparation> {
+    const unchanged = { unsignedTxs };
+    const [tx] = unsignedTxs;
+    const info = tx?.transfersInfo?.[0];
+    if (
+      this.networkId !== PQ_SEPOLIA_NETWORK_ID ||
+      !confirmPrerequisites ||
+      unsignedTxs.length !== 1 ||
+      !tx?.isInternalTransfer ||
+      tx.revokeDelegation ||
+      tx.transfersInfo?.length !== 1 ||
+      !info ||
+      info.nftInfo ||
+      !accountUtils.isHwWallet({ walletId: this.walletId })
+    )
+      return unchanged;
+    const transfer = parseSepoliaPQTransfer(tx.encodedTx as IEncodedTxEvm);
+    if (!transfer) return unchanged;
+    const device = await this.backgroundApi.serviceAccount.getWalletDeviceSafe({
+      walletId: this.walletId,
+    });
+    if (device?.deviceType !== EDeviceType.Pro2) return unchanged;
+    // All Pro 2 builds use the same Sepolia route. Missing PQ support
+    // must fail at the device, never silently turn a payment into an EOA send.
+    const owner = await this.getAccountAddress();
+    if (
+      info.from.toLowerCase() !== owner.toLowerCase() ||
+      !isPQEligiblePath(await this.getAccountPath())
+    ) {
+      throw new OneKeyLocalError('Check the Pro 2 account before sending');
+    }
+    const payment = sponsoredPayment(transfer);
+    if (info.to.toLowerCase() !== payment.recipient.toLowerCase()) {
+      throw new OneKeyLocalError('Check the Sepolia payment recipient');
+    }
+    return {
+      unsignedTxs: [
+        {
+          ...tx,
+          transfersInfo: [{ ...info, pqAccountAddress: PQ_PAYMENT_ADDRESS }],
+        },
+      ],
+    };
+  }
+
   override async estimateFee(
     params: IEstimateGasParams,
   ): Promise<IServerEstimateFeeResponse> {
     const tx = params.encodedTx as IEncodedTxEvm | undefined;
+    if (
+      this.networkId === PQ_SEPOLIA_NETWORK_ID &&
+      params.transfersInfo?.[0]?.pqAccountAddress === PQ_PAYMENT_ADDRESS &&
+      tx &&
+      parseSepoliaPQTransfer(tx)
+    ) {
+      // Quote only what this wallet owes. The sponsor fixes and pays the outer fees.
+      return {
+        data: {
+          data: {
+            nativeSymbol: 'ETH',
+            nativeDecimals: 18,
+            nativeTokenPrice: { price: 0, price24h: 0 },
+            feeSymbol: 'Gwei',
+            feeDecimals: 9,
+            baseFee: '0',
+            isEIP1559: true,
+            gasEIP1559: [
+              {
+                baseFeePerGas: '0',
+                maxFeePerGas: '0',
+                maxPriorityFeePerGas: '0',
+                gasLimit: PQ_PAYMENT_GAS,
+                gasLimitForDisplay: PQ_PAYMENT_GAS,
+              },
+            ],
+          },
+        },
+      } as unknown as IServerEstimateFeeResponse;
+    }
+
     if (tx?.txType !== 4) return super.estimateFee(params);
     const result = await super.estimateFee({
       ...params,

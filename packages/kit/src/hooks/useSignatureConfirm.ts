@@ -22,6 +22,7 @@ import type {
   ITransferPayload,
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
+import { PQ_SEPOLIA_NETWORK_ID } from '@onekeyhq/shared/src/config/pqSepolia';
 import {
   InvalidLightningPaymentRequest,
   OneKeyLocalError,
@@ -480,14 +481,19 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           await backgroundApiProxy.serviceNetwork.getVaultSettings({
             networkId,
           });
-        const prepared = settings.prepareSendConfirmation
-          ? await backgroundApiProxy.serviceSend.prepareSendConfirmation({
-              accountId,
-              networkId,
-              unsignedTxs,
-              confirmPrerequisites: Boolean(prerequisites),
-            })
-          : undefined;
+        const prepared =
+          settings.prepareSendConfirmation ||
+          (networkId === PQ_SEPOLIA_NETWORK_ID &&
+            prerequisites &&
+            params.isInternalTransfer &&
+            !signOnly)
+            ? await backgroundApiProxy.serviceSend.prepareSendConfirmation({
+                accountId,
+                networkId,
+                unsignedTxs,
+                confirmPrerequisites: Boolean(prerequisites),
+              })
+            : undefined;
         if (prepared) unsignedTxs = prepared.unsignedTxs;
 
         if (prepared?.prerequisite) {
@@ -607,7 +613,9 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           transferPayload,
           signOnly,
           useFeeInTx,
-          feeInfoEditable,
+          feeInfoEditable: unsignedTxs[0]?.transfersInfo?.[0]?.pqAccountAddress
+            ? false
+            : feeInfoEditable,
           gasAccountScenario,
           ...(popStack !== undefined ? { popStack } : {}),
           ...(transactionStep ? { transactionStep } : {}),

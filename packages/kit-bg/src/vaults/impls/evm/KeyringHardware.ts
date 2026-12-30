@@ -1,11 +1,16 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
+import { EDeviceType } from '@onekeyfe/hd-shared';
 
 import {
   buildHardwareEvmTransaction,
   buildSignedTxFromSignatureEvm,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm';
+import {
+  isPQEligiblePath,
+  parseSepoliaPQTransfer,
+} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqSepolia';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type {
@@ -16,6 +21,10 @@ import type {
   IUnsignedMessageEth,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import {
+  PQ_PAYMENT_ADDRESS,
+  PQ_SEPOLIA_CHAIN_ID,
+} from '@onekeyhq/shared/src/config/pqSepolia';
 import { NotImplemented, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   convertDeviceError,
@@ -28,6 +37,7 @@ import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
+import { signSponsoredPayment } from '../../../services/ServiceHardware/pqSponsored';
 import { buildOneKeyEip712Hashes } from '../../../utils/onekeyEip712';
 import { KeyringHardwareBase } from '../../base/KeyringHardwareBase';
 
@@ -88,7 +98,40 @@ export class KeyringHardware extends KeyringHardwareBase {
     });
     const path = await this.vault.getAccountPath();
     const chainId = await this.getNetworkChainId();
+    const numericChainId = Number(chainId);
     const { unsignedTx } = params;
+    const pqAccount = unsignedTx.transfersInfo?.[0]?.pqAccountAddress;
+    if (pqAccount) {
+      const { dbDevice, deviceCommonParams } = checkIsDefined(
+        params.deviceParams,
+      );
+      const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
+      const transfer = parseSepoliaPQTransfer(encodedTx);
+      if (
+        numericChainId !== PQ_SEPOLIA_CHAIN_ID ||
+        pqAccount !== PQ_PAYMENT_ADDRESS ||
+        !unsignedTx.isInternalTransfer ||
+        unsignedTx.transfersInfo?.length !== 1 ||
+        unsignedTx.revokeDelegation ||
+        params.signOnly ||
+        dbDevice.deviceType !== EDeviceType.Pro2 ||
+        !isPQEligiblePath(path) ||
+        !transfer ||
+        transfer.recipientAddress.toLowerCase() !==
+          unsignedTx.transfersInfo[0].to.toLowerCase()
+      ) {
+        throw new OneKeyLocalError('Invalid Pro 2 PQ transfer');
+      }
+      return signSponsoredPayment({
+        sdk,
+        connectId: dbDevice.connectId || '',
+        deviceId: dbDevice.deviceId,
+        expectedOwnerAddress: await this.vault.getAccountAddress(),
+        accountPath: path,
+        transfer,
+        deviceCommonParams,
+      });
+    }
     if (unsignedTx.revokeDelegation) {
       const { dbDevice, deviceCommonParams } = checkIsDefined(
         params.deviceParams,
