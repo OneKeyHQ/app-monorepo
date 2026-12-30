@@ -592,6 +592,7 @@ export function SupportInbox({
             gap="$4"
             {...CARD_STYLE}
             {...(open.data?.canCreateConversation ? CARD_PRESS_STYLE : null)}
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
             opacity={homeLoading || open.data?.canCreateConversation ? 1 : 0.5}
           >
             <YStack flex={1} gap="$1">

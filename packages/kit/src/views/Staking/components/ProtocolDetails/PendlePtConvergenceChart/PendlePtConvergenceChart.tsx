@@ -21,6 +21,7 @@ import {
 import { useApyChartColors } from '@onekeyhq/kit/src/components/LightweightChart/hooks/useApyChartColors';
 import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   DAY_MS,
@@ -450,7 +451,11 @@ export function PendlePtConvergenceChart({
       aria-label={`${todayText} ${currentText}, ${endText} ${targetText}`}
     >
       {width > 0 ? (
-        <Stack flex={1} opacity={isMeasured ? 1 : 0}>
+        <Stack
+          flex={1}
+          opacity={isMeasured ? 1 : 0}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        >
           <Svg width={width} height={height}>
             <Defs>
               <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
