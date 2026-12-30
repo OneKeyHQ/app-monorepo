@@ -112,6 +112,7 @@
     "_packageVersions": "node ./development/lint/package-versions.js",
     "_font": "node ./development/lint/font.js",
     "lint:background-api-contract": "node ./development/lint/background-api-contract.js",
+    "lint:android-fabric": "oxlint --config .oxlintrc.android-fabric.json",
     "lint:agent-context": "node ./development/lint/agent-context",
     "lint:module-id": "node ./development/lint/module-id.js",
     "lint:podfile": "node ./development/lint/podfile.js",

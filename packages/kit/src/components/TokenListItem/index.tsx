@@ -11,6 +11,7 @@ import type { IStackProps } from '@onekeyhq/components';
 import type { IListItemProps } from '@onekeyhq/kit/src/components/ListItem';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import type { IFuseResultMatch } from '@onekeyhq/shared/src/modules3rdParty/fuse';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { Token } from '../Token';
@@ -52,6 +53,12 @@ export function TokenListItem({
   tokenSize,
   ...rest
 }: ITokenListItemProps) {
+  // Android 16, RN 0.88.0 (2026-12-30): re-enabling a row during exit
+  // moved the icon and both text columns. Keep all three parents stable.
+  const dimmableProps = {
+    ...(platformEnv.isNativeAndroid && { collapsable: false }),
+    ...(disabled && { opacity: 0.5 }),
+  };
   const primaryContent =
     badgeText || tokenSymbolAccessory ? (
       <XStack alignItems="center" gap="$1" minWidth={0}>
@@ -84,11 +91,7 @@ export function TokenListItem({
       })}
       {...rest}
     >
-      <YStack
-        {...(disabled && {
-          opacity: 0.5,
-        })}
-      >
+      <YStack {...dimmableProps}>
         <Token
           size={tokenSize}
           tokenImageUri={tokenImageSrc}
@@ -97,9 +100,7 @@ export function TokenListItem({
         />
       </YStack>
       <ListItem.Text
-        {...(disabled && {
-          opacity: 0.5,
-        })}
+        {...dimmableProps}
         flex={1}
         primary={primaryContent}
         primaryMatch={titleMatchStr}
@@ -130,9 +131,7 @@ export function TokenListItem({
         }
       />
       <ListItem.Text
-        {...(disabled && {
-          opacity: 0.5,
-        })}
+        {...dimmableProps}
         align="right"
         primary={
           <PulseContainer isActive={isLoading}>

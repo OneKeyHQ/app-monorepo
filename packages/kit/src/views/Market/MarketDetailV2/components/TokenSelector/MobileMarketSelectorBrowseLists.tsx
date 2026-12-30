@@ -1110,6 +1110,7 @@ function LiquidityVolumeLine({
         // Kept in layout while hidden so its width stays measured.
         opacity={showVolume ? 1 : 0}
         onLayout={(event) => setVolumeWidth(event.nativeEvent.layout.width)}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
       >
         {/* A full bullet with 6px either side, like universal search's
            Liq • Vol, reads as a separator next to the 11px figures. */}
