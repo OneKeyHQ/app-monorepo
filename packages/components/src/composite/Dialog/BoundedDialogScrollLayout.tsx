@@ -39,6 +39,7 @@ export function BoundedDialogScrollLayout({
   closeButton,
   children,
   keyboardPaddingBottom,
+  keepAndroidResizeMode = false,
   isCentered = false,
   centeredInset,
   fixedHeaderFooterHeight,
@@ -49,6 +50,7 @@ export function BoundedDialogScrollLayout({
   closeButton?: ReactNode;
   children: ReactNode;
   keyboardPaddingBottom: number;
+  keepAndroidResizeMode?: boolean;
   isCentered?: boolean;
   centeredInset?: number;
   fixedHeaderFooterHeight?: IDialogProps['fixedHeaderFooterHeight'];
@@ -58,14 +60,15 @@ export function BoundedDialogScrollLayout({
   const { height: windowHeight } = useWindowDimensions();
   const { top: topInset } = useSafeAreaInsets();
   const { maxHeight: sheetMaxHeight } = useDialogSheetLayout();
-  // Android adjustPan would lift the window on top of Dialog's own keyboard
-  // padding. Adjust-nothing while this layout is mounted; restore on leave.
   useEffect(() => {
+    // Keep DialogFrame's adjustResize on older Android. Switching to
+    // adjustNothing would suppress the events that size the scroll view.
+    if (keepAndroidResizeMode) return;
     suspendAndroidSoftInputPan();
     return () => {
       restoreAndroidSoftInputMode();
     };
-  }, []);
+  }, [keepAndroidResizeMode]);
   const scrollMaxHeight = getBoundedDialogScrollMaxHeight({
     windowHeight,
     topInset: isCentered ? (centeredInset ?? topInset) : topInset,

@@ -181,6 +181,11 @@ const advance = () => {
   jest.advanceTimersByTime(500);
 };
 const press = (...labels: string[]) => act(async () => labels.forEach(tap));
+function delayWrite() {
+  const { promise, reject } = Promise.withResolvers<void>();
+  mockSend.mockReturnValueOnce(promise);
+  return () => act(async () => reject(new Error('write rejected')));
+}
 const broadcast = (payload: unknown) =>
   mockStore.set(mockProxy, {
     name: mockName,
@@ -260,6 +265,30 @@ it.each(['Auto', '0.5%'])(
   },
 );
 
+it('drops a partial edit when Custom rolls back to Auto', async () => {
+  openDialog();
+  const fail = delayWrite();
+  await press('Custom');
+  edit('2');
+  await fail();
+  await act(async () => advance());
+  expect(mockSend).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expectSaved('Auto', 1);
+});
+
+it('keeps a newer draft visible on preset rollback and saves it on close', async () => {
+  const { props } = openDialog();
+  await press('Custom');
+  const fail = delayWrite();
+  await press('0.5%');
+  edit('3');
+  await fail();
+  expect(screen.getByDisplayValue('3')).toBe(input());
+  await act(async () => props?.onCloseStart?.());
+  expectSaved('Custom', 3);
+});
+
 it.each(['0.5%', 'Auto'])(
   'recovers an editable value after a rejected %s write',
   async (label) => {
@@ -268,9 +297,12 @@ it.each(['0.5%', 'Auto'])(
     mockSend.mockRejectedValueOnce(new Error('background unavailable'));
     await press(label);
     expect(screen.getByDisplayValue('1')).toBe(input());
+    const fail = delayWrite();
     edit('0.27');
     await act(async () => advance());
     expectSaved('Custom', 0.27);
+    await fail();
+    expect(screen.getByDisplayValue('1')).toBe(input());
   },
 );
 
@@ -313,6 +345,10 @@ it('keeps the last preset and decimal draft across delayed background echoes', a
   for (const echo of echoes.slice(1)) await act(echo);
   expect(screen.getByDisplayValue('0.')).toBe(input());
   expect(echoes).toHaveLength(4);
+  mockSend.mockResolvedValue(undefined);
+  await act(async () => advance());
+  expectSaved('Custom', 0);
+  expect(screen.getByDisplayValue('0.')).toBe(input());
 });
 
 it('discards the previous draft on a batched Auto to Custom switch', () => {

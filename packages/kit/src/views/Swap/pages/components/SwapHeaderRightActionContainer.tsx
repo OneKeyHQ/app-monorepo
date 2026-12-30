@@ -53,6 +53,7 @@ import {
 } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import type { IActivityHubOpenReferral } from '@onekeyhq/kit/src/components/ActivityHub';
 import { SlippageInput } from '@onekeyhq/kit/src/components/SlippageSettingDialog';
+import { formatSlippageInputDisplayValue } from '@onekeyhq/kit/src/components/SlippageSettingDialog/SlippageInput';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useOpenReferralPage } from '@onekeyhq/kit/src/hooks/useReferFriends';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
@@ -289,13 +290,14 @@ function useDialogSettingsUpdate() {
   return useCallback(
     (
       update: (prev: ISettingsAtom) => ISettingsAtom,
-      onRejected?: () => void,
+      onSettled?: (resolved: boolean) => void,
     ) => {
       if (
         !platformEnv.isNativeAndroid ||
         !platformEnv.enableNativeBackgroundThread
       ) {
         setSettings(update);
+        onSettled?.(true);
         return;
       }
       // Recipient and slippage share one atom. Compose taps before the first
@@ -311,10 +313,15 @@ function useDialogSettingsUpdate() {
             if (pending.current === next) pending.current = undefined;
           }
         })
-        .catch(() => {
-          onRejected?.();
-          defaultLogger.app.error.log('Swap settings update failed');
-        });
+        .then(
+          () => {
+            onSettled?.(true);
+          },
+          () => {
+            onSettled?.(false);
+            defaultLogger.app.error.log('Swap settings update failed');
+          },
+        );
     },
     [setSettings],
   );
@@ -331,7 +338,11 @@ function useSlippageEditor(
     [editorKey],
   );
   const setSlippage = useCallback(
-    (mode: ESwapSlippageSegmentKey, value?: number) => {
+    (
+      mode: ESwapSlippageSegmentKey,
+      value?: number,
+      onSettled?: (resolved: boolean) => void,
+    ) => {
       const auto = mode === ESwapSlippageSegmentKey.AUTO;
       if (platformEnv.isNativeAndroid) {
         if (auto) {
@@ -348,9 +359,12 @@ function useSlippageEditor(
           swapSlippagePercentageCustomValue:
             value ?? previous.swapSlippagePercentageCustomValue,
         }),
-        () => {
+        (resolved) => {
           // A rejected Auto write restores Custom. Accept its next edit.
-          if (auto && nextEditorKey.current === key) setEditorKey(key);
+          if (!resolved && auto && nextEditorKey.current === key) {
+            setEditorKey(key);
+          }
+          onSettled?.(resolved);
         },
       );
     },
@@ -372,7 +386,8 @@ const SwapSlippageCustomContent = ({
   boundedSheetLayout: boolean;
   finishEdit: RefObject<(() => void) | null>;
 }) => {
-  const [showPreset, setShowPreset] = useState(false);
+  const [draft, setDraft] = useState<{ text: string; saved?: number }>();
+  const latestEdit = useRef(0);
   const intl = useIntl();
   const [customValueState, setCustomValueState] = useState<{
     status: ESwapSlippageCustomStatus;
@@ -387,6 +402,7 @@ const SwapSlippageCustomContent = ({
           (platformEnv.isNativeAndroid && !finishEdit.current)
         )
           return;
+        const version = latestEdit.current;
         const valueBN = new BigNumber(value);
         if (
           valueBN.isNaN() ||
@@ -401,7 +417,21 @@ const SwapSlippageCustomContent = ({
           });
           return;
         }
-        setSlippage(ESwapSlippageSegmentKey.CUSTOM, valueBN.toNumber());
+        const amount = valueBN.toNumber();
+        setSlippage(ESwapSlippageSegmentKey.CUSTOM, amount, (accepted) => {
+          // Older settings writes can roll back while a newer edit is pending.
+          if (!platformEnv.isNativeAndroid || version !== latestEdit.current)
+            return;
+          if (accepted) {
+            setDraft({ text: value, saved: amount });
+          } else {
+            setDraft(undefined);
+            setCustomValueState({
+              status: ESwapSlippageCustomStatus.NORMAL,
+              message: '',
+            });
+          }
+        });
         if (valueBN.lte(swapSlippageWillFailMinValue)) {
           setCustomValueState({
             status: ESwapSlippageCustomStatus.WRONG,
@@ -442,27 +472,41 @@ const SwapSlippageCustomContent = ({
       finishEdit.current = null;
     };
     return () => {
-      if (!isCurrentEditor()) {
-        dismissKeyboard();
-      } else if (finishEdit.current) {
-        handleSlippageChange.flush();
-      }
+      // A rollback to Auto can detach an editor without a tap. Only a
+      // real dialog close should flush a draft.
+      if (finishEdit.current) dismissKeyboard();
       handleSlippageChange.cancel();
       finishEdit.current = null;
     };
-  }, [finishEdit, handleSlippageChange, isCurrentEditor]);
+  }, [finishEdit, handleSlippageChange]);
+  const expired =
+    draft?.saved !== undefined && draft.saved !== swapSlippage.value;
+  useEffect(() => {
+    if (expired) setDraft(undefined);
+  }, [expired]);
   return (
     <YStack gap="$4">
       <XStack gap="$2.5">
         <SlippageInput
           swapSlippage={swapSlippage}
           onChangeText={(text) => {
-            setShowPreset(false);
+            if (platformEnv.isNativeAndroid) {
+              if (!isCurrentEditor() || !finishEdit.current) return;
+              latestEdit.current += 1;
+              setDraft({ text });
+            }
             handleSlippageChange(text);
           }}
           props={{
             ...(boundedSheetLayout ? { autoScrollToTop: false } : undefined),
-            ...(showPreset ? { value: String(swapSlippage.value) } : undefined),
+            ...(platformEnv.isNativeAndroid
+              ? {
+                  value:
+                    draft && !expired
+                      ? draft.text
+                      : formatSlippageInputDisplayValue(swapSlippage.value),
+                }
+              : undefined),
           }}
           testID={SwapTestIDs.slippageCustomInput}
         />
@@ -482,8 +526,9 @@ const SwapSlippageCustomContent = ({
                 borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
                 onPress={() => {
                   if (platformEnv.isNativeAndroid) {
+                    latestEdit.current += 1;
                     handleSlippageChange.cancel();
-                    setShowPreset(true);
+                    setDraft(undefined);
                   }
                   setCustomValueState({
                     status: ESwapSlippageCustomStatus.NORMAL,

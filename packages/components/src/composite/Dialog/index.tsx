@@ -23,7 +23,7 @@ import { FocusScope } from '@tamagui/focus-scope';
 import { setStringAsync } from 'expo-clipboard';
 import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
-import { Dimensions, Keyboard as NativeKeyboard } from 'react-native';
+import { Dimensions, Keyboard as NativeKeyboard, Platform } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -448,7 +448,7 @@ function DialogFrame({
   } = useSafeKeyboardAnimationStyle({
     useInitialSafeAreaBottomInsetFallback,
     trackKeyboardPadding: isBoundedDialogLayout,
-    trackKeyboardFrames: hasFixedHeaderFooter || anchorSheetContentToBottom,
+    trackKeyboardFrames: hasFixedHeaderFooter,
   });
   // The Tamagui floating panel's styling now lands on the centered card;
   // stacking and focus props are the overlay's business.
@@ -571,6 +571,11 @@ function DialogFrame({
     >
       {isBoundedDialogLayout ? (
         <BoundedDialogScrollLayout
+          keepAndroidResizeMode={
+            anchorSheetContentToBottom &&
+            platformEnv.isNativeAndroid &&
+            Number(Platform.Version) < 30
+          }
           keyboardPaddingBottom={
             isNativeCentered ? keyboardOffset : keyboardPaddingBottom
           }
