@@ -999,7 +999,20 @@ it('checks the Unitas vault before bridging to a wallet short of destination USD
       }),
     }),
   );
-  expect(await form?.beforeTransfer?.('', '1.065')).toBe(false);
+  mockProxyRpc.mockResolvedValueOnce([depositLimit(0)]);
+  expect(await form?.beforeTransfer?.('', '1.065')).toBe(true);
+  mockProxyRpc.mockResolvedValueOnce([depositLimit(0)]);
+  expect(await form?.beforeTransfer?.('0', '1.065')).toBe(true);
+  mockProxyRpc.mockResolvedValueOnce([depositLimit(0)]);
+  expect(
+    await form?.beforeTransfer?.(
+      '13.415885858048146358',
+      '13.415885858048146358',
+    ),
+  ).toBe(true);
+  expect(await form?.beforeTransfer?.('')).toBe(false);
+  expect(await form?.beforeTransfer?.('0')).toBe(false);
+  expect(await form?.beforeTransfer?.('', '0.85')).toBe(false);
   expect(await form?.beforeTransfer?.('0.999999', '1.065')).toBe(false);
   expect(await form?.beforeSwap?.('1.05')).toBe(false);
   for (const result of [depositLimit(1), '0x0', '0x']) {

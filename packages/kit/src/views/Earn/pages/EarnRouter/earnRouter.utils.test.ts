@@ -18,6 +18,7 @@ import {
   canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
+  checkEarnVaultQuote,
   earnRouterSwapReducer,
   filterPayTokensBySwapNetworks,
   findOffer,
@@ -2506,5 +2507,88 @@ describe('Pay with across networks follows Swap networks', () => {
         heldTokens: [on('evm--42161'), on('evm--59144'), on('zec--0')],
       }).map((item) => item.networkId),
     ).toEqual(['evm--42161', 'aptos--1']);
+  });
+});
+
+describe('checkEarnVaultQuote (OK-70757)', () => {
+  it('accepts estimate-only Swap quotes without minToAmount (undefined, null, empty, or "0") when toAmount meets vault limits', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '13.415885858048146358' },
+        { precision: 18, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '13.415885858048146358' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '', toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1', remainingCap: '10' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: null as unknown as undefined, toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0', toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+  });
+
+  it('reports belowMinimum when an estimate-only, sub-precision, or guaranteed quote falls under minimumDeposit', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '0.85' },
+        { precision: 18, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0.999999', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0.0000009', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '0.0000009' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+  });
+
+  it('rejects malformed, inverted, or over-cap quotes as unavailable', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: 'invalid', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: 0 as unknown as string, toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '1.21', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '1.31' },
+        { precision: 6, minimumDeposit: '1', remainingCap: '1.30' },
+      ),
+    ).toEqual({ error: 'unavailable' });
   });
 });
