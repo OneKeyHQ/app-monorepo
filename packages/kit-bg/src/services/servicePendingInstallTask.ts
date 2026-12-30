@@ -3281,10 +3281,15 @@ class ServicePendingInstallTask {
             NotDue: async () => PolicyEvent.NotDue as const,
             PendingValid: async () =>
               Machine.flow(
-                'ManualLaunch',
+                'ProcessLaunch',
                 {
                   desktop: !!platformEnv.isDesktop,
                   shell: task.type === EPendingInstallTaskType.appInstall,
+                  upgrade:
+                    task.type === EPendingInstallTaskType.jsBundleSwitch &&
+                    !task.restartOnly &&
+                    Number(task.targetBundleVersion) >
+                      Number(currentBundleVersion),
                   manual:
                     'updateStrategy' in task.payload &&
                     task.payload.updateStrategy === EUpdateStrategy.manual,
@@ -3293,13 +3298,16 @@ class ServicePendingInstallTask {
                   false: inspect,
                   true: async () => {
                     const start = globalThis.desktopApi?.processStartAt;
-                    const info = await updateStore.get();
+                    // A renderer recovery is still the same Electron process.
+                    const readyAt =
+                      task.type === EPendingInstallTaskType.jsBundleSwitch
+                        ? task.createdAt
+                        : (await updateStore.get()).readyAt;
                     return Machine.flow(
                       'ProcessAdmission',
                       {
                         valid: !!start && Number.isFinite(start) && start > 0,
-                        fresh:
-                          !!info.readyAt && !!start && info.readyAt >= start,
+                        fresh: !!readyAt && !!start && readyAt >= start,
                         attempted: task.startupProcessStartAt === start,
                       },
                       {

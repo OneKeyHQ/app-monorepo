@@ -294,6 +294,12 @@ function createDeferred<T = void>() {
   return { promise, resolve, reject };
 }
 
+const previousDesktopApi = globalThis.desktopApi;
+
+function mockColdStart() {
+  Object.assign(globalThis, { desktopApi: { processStartAt: Date.now() } });
+}
+
 describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
   let service: ReturnType<typeof createService>;
 
@@ -332,6 +338,7 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     failedOtaTarget = undefined;
+    mockColdStart();
     const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
     platformEnvMock.version = '1.0.0';
     platformEnvMock.bundleVersion = '1';
@@ -342,6 +349,7 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
   });
 
   afterEach(() => {
+    globalThis.desktopApi = previousDesktopApi;
     jest.useRealTimers();
   });
 
@@ -752,6 +760,8 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
         step: 'install',
       }),
     );
+    jest.setSystemTime(Date.now() + 1000);
+    mockColdStart();
     await createService().processPendingInstallTask();
     expect(pendingTaskValue?.retryCount).toBe(1);
     const nextRetryAt = Number(pendingTaskValue.nextRetryAt);
@@ -1270,6 +1280,7 @@ describe('processPendingInstallTask', () => {
     jest.useFakeTimers();
     failedOtaTarget = undefined;
     jest.setSystemTime(new Date('2026-03-12T00:00:00.000Z'));
+    mockColdStart();
     const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
     platformEnvMock.version = '1.0.0';
     platformEnvMock.bundleVersion = '1';
@@ -1284,6 +1295,7 @@ describe('processPendingInstallTask', () => {
   });
 
   afterEach(() => {
+    globalThis.desktopApi = previousDesktopApi;
     jest.useRealTimers();
   });
 

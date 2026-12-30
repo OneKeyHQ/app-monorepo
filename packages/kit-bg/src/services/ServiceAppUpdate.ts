@@ -4807,6 +4807,7 @@ class ServiceAppUpdate extends ServiceBase {
     decision,
     shell,
     published,
+    promoted,
     blocked,
   }: {
     forceUpdate: boolean;
@@ -4815,6 +4816,7 @@ class ServiceAppUpdate extends ServiceBase {
     decision: ReturnType<typeof resolveUpdateDecision>;
     shell: boolean;
     published: IAppUpdateInfo | undefined;
+    promoted: boolean;
     blocked: () => Promise<boolean> | string | undefined;
   }) {
     // Discovery and cold startup use the same pinned strategy. Store
@@ -4828,6 +4830,7 @@ class ServiceAppUpdate extends ServiceBase {
       'AutoPublish',
       {
         notify: expected?.status === EAppUpdateStatus.notify,
+        promoted,
         download: shouldDownloadRelease({
           decision: decision.decision,
           strategy: releaseInfo.updateStrategy,
@@ -4993,6 +4996,7 @@ class ServiceAppUpdate extends ServiceBase {
       let blockedByControl = false;
 
       let published: IAppUpdateInfo | undefined;
+      let promoted = false;
       await this.appShellTargetMutex.runExclusive(async () => {
         if (!pendingTaskMatches(pendingTask)) return;
         if (targetKey) {
@@ -5018,6 +5022,7 @@ class ServiceAppUpdate extends ServiceBase {
         let withdrawal: IAppUpdateInfo | undefined;
         const publishReleaseInfo = (prev: IAppUpdateInfo): IAppUpdateInfo => {
           published = undefined;
+          promoted = false;
           if (!pendingTaskMatches(expectedTask)) return prev;
           if (revalidation && !revalidation.matchesTarget(prev)) return prev;
           const consider = (shouldUpdate: boolean) => {
@@ -5129,6 +5134,11 @@ class ServiceAppUpdate extends ServiceBase {
                       return prev;
                     },
                     false: () => {
+                      const forceBundle =
+                        shouldUpdate &&
+                        decision.decision === 'jsBundleUpgrade' &&
+                        releaseInfo.updateStrategy === EUpdateStrategy.force &&
+                        prev.status === EAppUpdateStatus.ready;
                       let owned = true;
                       Machine.flow(
                         'DropPending',
@@ -5137,6 +5147,7 @@ class ServiceAppUpdate extends ServiceBase {
                             pendingTask?.status ===
                             EPendingInstallTaskStatus.pending,
                           same: isPendingTaskSameTarget,
+                          forceBundle,
                           publish: shouldTransitionToNotify,
                         },
                         {
@@ -5147,7 +5158,9 @@ class ServiceAppUpdate extends ServiceBase {
                               defaultLogger.app.appUpdate.pendingTaskCleared?.({
                                 traceId,
                                 requestSeq,
-                                reason: 'superseded_by_newer_target',
+                                reason: isPendingTaskSameTarget
+                                  ? 'superseded_by_force'
+                                  : 'superseded_by_newer_target',
                                 ...this.buildTaskLogFields(pendingTask),
                               });
                           },
@@ -5177,6 +5190,11 @@ class ServiceAppUpdate extends ServiceBase {
                         nextBundleVersion: effectiveJsBundleVersion ?? null,
                       });
 
+                      // The verified receipt survives a strategy change. Prompt only on promotion.
+                      promoted =
+                        forceBundle &&
+                        !shouldTransitionToNotify &&
+                        prev.updateStrategy !== EUpdateStrategy.force;
                       published = {
                         ...prev,
                         ...releaseInfo,
@@ -5304,6 +5322,7 @@ class ServiceAppUpdate extends ServiceBase {
         decision,
         shell,
         published,
+        promoted,
         blocked,
       });
       return updateStore.get();
