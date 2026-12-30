@@ -95,7 +95,12 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   const theme = useTheme();
   const themeVariant = useThemeVariant();
   const contexts = useSimpleMarketAssetCtxs(isSelected && !deferRows);
-  const markets = deferRows ? undefined : category.markets;
+  // Fill the visible list and a scroll buffer before formatting the full
+  // universe. The following commit expands it without waiting for a frame.
+  const markets = useMemo(() => {
+    if (!deferRows) return category.markets;
+    return isSelected ? category.markets.slice(0, 20) : undefined;
+  }, [category.markets, deferRows, isSelected]);
   const pending = !markets || !emptyState;
   // Keep identity and formatted quotes for unchanged contracts between feed ticks.
   const quoteReaders = useMemo(
@@ -170,7 +175,6 @@ type ISimpleMarketListProps = {
   hasShownHome: boolean;
   renderOverview: (preview: boolean) => ReactElement;
   categories: IMarketCategory[];
-  categoriesPending: boolean;
   selectedCategoryId: string;
   onOpen: IMarketPageProps['onOpen'];
   tokenSearchAliases?: ITokenSearchAliases;
@@ -191,7 +195,6 @@ export function SimpleMarketList({
   hasShownHome,
   renderOverview,
   categories,
-  categoriesPending,
   selectedCategoryId,
   onOpen,
   tokenSearchAliases,
@@ -210,12 +213,13 @@ export function SimpleMarketList({
   const isLayoutReady =
     hasViewport && overviewHeight !== null && categoriesHeight !== null;
   const isPagerVisible = !platformEnv.isNative || isLayoutReady;
-  const canBuildRows = isPagerVisible && isHomeFocused && !!emptyState;
+  const isListVisible = isPagerVisible && isHomeFocused;
+  const canBuildRows = isListVisible && !!emptyState;
   const [builtPages, setBuiltPages] = useState(() => new Set<string>());
   const themeVariant = useThemeVariant();
-  // iOS accepts initialPage until its first command. Keep it independent
-  // of swipes, but let the first server response move the selected slot.
-  const initialPage = useRef<{ index: number; pending: boolean } | undefined>(
+  // Until the first iOS page command, follow changes to the slot order
+  // (including cached categories), but never feed swipes back into initialPage.
+  const initialPage = useRef<{ index: number; order?: string } | undefined>(
     undefined,
   );
   const swipe = useRef<
@@ -253,7 +257,7 @@ export function SimpleMarketList({
     onBeforeCommand: (index, _, reason) => {
       if (pageOrder === undefined || !pagerRef.current) return;
       if (initialPage.current && !swipe.current)
-        initialPage.current.pending = false;
+        initialPage.current.order = undefined;
       if (reason === 'sync') return;
       // Ordinary taps already target mounted slots.
       if (reason === 'command' && !pendingSync.current) {
@@ -273,16 +277,14 @@ export function SimpleMarketList({
       scheduleSync();
     },
   });
-  const { jumpToTab, selectIndex, indexDecimal, selectedIndex } = controller;
-  if (hasShownHome) {
-    initialPage.current ??= {
-      index: selectedIndex,
-      pending: !!platformEnv.isNativeIOS && categoriesPending,
-    };
-    if (initialPage.current.pending && !categoriesPending && !swipe.current) {
-      initialPage.current.index = selectedIndex;
-      initialPage.current.pending = false;
-    }
+  const { jumpToTab, selectIndex, indexDecimal, selectedIndex, focusedName } =
+    controller;
+  if (
+    hasShownHome &&
+    (!initialPage.current ||
+      (initialPage.current.order && initialPage.current.order !== pageOrder))
+  ) {
+    initialPage.current = { index: selectedIndex, order: pageOrder };
   }
   const selectCategory = useCallback(
     (id: string) => {
@@ -290,7 +292,9 @@ export function SimpleMarketList({
         swipe.current.tappedKey = id;
         return;
       }
-      if (initialPage.current?.pending && !swipeRevision) {
+      // A tap on Favorites or All must not lock the initial slot before
+      // the dynamic categories have arrived.
+      if (initialPage.current?.order && pages.length === 2 && !swipeRevision) {
         const index = pages.findIndex(({ key }) => key === id);
         if (index < 0) return;
         initialPage.current.index = index;
@@ -329,10 +333,14 @@ export function SimpleMarketList({
       );
     });
   }
-  // Build the selected list first, then one more distance per frame. Already
-  // rendered categories keep their rows when a tap moves the center.
+  // The selected list renders with the first usable layout. Keep it mounted
+  // across taps and build the remaining categories one distance per frame.
   useEffect(() => {
     if (!platformEnv.isNative || !canBuildRows) return;
+    if (!builtPages.has(focusedName)) {
+      setBuiltPages(new Set(builtPages).add(focusedName));
+      return;
+    }
     const distances = pages.map(({ key }, index) =>
       builtPages.has(key) ? Infinity : Math.abs(index - selectedIndex),
     );
@@ -351,7 +359,7 @@ export function SimpleMarketList({
       );
     });
     return () => cancelAnimationFrame(frame);
-  }, [builtPages, canBuildRows, pages, selectedIndex]);
+  }, [builtPages, canBuildRows, focusedName, pages, selectedIndex]);
 
   // Native colors track the gesture on the UI thread, even while market data
   // is updating on the JS thread. Web supplies progress from its DOM pager.
@@ -521,14 +529,14 @@ export function SimpleMarketList({
           <SimpleMarketPage
             favorites={favorites}
             category={category}
-            isSelected={isHomeFocused && category.id === controller.focusedName}
+            isSelected={isListVisible && category.id === focusedName}
             deferRows={
               !!platformEnv.isNative &&
               !builtPages.has(category.id) &&
               (builtPages.size === 0 || index !== selectedIndex)
             }
             swipeRevision={
-              isHomeFocused && Math.abs(index - controller.selectedIndex) === 1
+              isListVisible && Math.abs(index - selectedIndex) === 1
                 ? swipeRevision
                 : undefined
             }
