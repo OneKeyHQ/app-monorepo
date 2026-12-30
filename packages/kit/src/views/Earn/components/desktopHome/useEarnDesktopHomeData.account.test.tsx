@@ -346,6 +346,49 @@ it.each([undefined, '5'])(
   },
 );
 
+it('keeps the desktop rows while only the latest explicit refresh can restore Supply', async () => {
+  const desktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const first = deferred<ReturnType<typeof loan>>();
+    const latest = deferred<ReturnType<typeof loan>>();
+    mockGetBorrowReserves
+      .mockResolvedValueOnce(loan('1'))
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(latest.promise);
+    const view = renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        sharedCurrency: 'usd',
+        isListReady: true,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    const { entries, refresh } = view.result.current;
+    act(() => {
+      void refresh();
+    });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2));
+    expect(view.result.current.entries).toBe(entries);
+    expect(view.result.current.hasSettled).toBe(true);
+    expect(view.result.current.isRefreshPending).toBe(true);
+
+    act(() => {
+      void refresh();
+    });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3));
+    await act(async () => first.resolve(loan('2')));
+    expect(view.result.current.isRefreshPending).toBe(true);
+    expect(view.result.current.entries).toBe(entries);
+    await act(async () => latest.resolve(loan('1')));
+    expect(view.result.current.isRefreshPending).toBe(false);
+    expect(view.result.current.entries).toBe(entries);
+  } finally {
+    platformEnv.isDesktop = desktop;
+  }
+});
+
 it('keeps the last desktop loan visible but reports a failed refresh until it recovers', async () => {
   mockGetBorrowReserves
     .mockResolvedValueOnce(loan('1'))

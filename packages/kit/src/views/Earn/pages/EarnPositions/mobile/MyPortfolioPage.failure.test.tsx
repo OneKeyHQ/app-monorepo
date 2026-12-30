@@ -19,6 +19,7 @@ let mockLendingError = false;
 let mockMarketListError = false;
 let mockMarketGeneration = 1;
 let mockLendingSettled = true;
+let mockLendingRefreshPending = false;
 let mockHasPosition = false;
 let mockRewardsError = false;
 let mockRewardsLoaded = false;
@@ -269,6 +270,7 @@ jest.mock('../../../components/desktopHome/useEarnDesktopHomeData', () => ({
       accountScope: 'scope',
       isLoaded: !mockLendingError,
       hasSettled: mockLendingSettled,
+      isRefreshPending: mockLendingRefreshPending,
       hasError: mockLendingError,
       refresh: mockRefreshLending,
     };
@@ -566,6 +568,7 @@ beforeEach(() => {
   mockMarketListError = false;
   mockMarketGeneration = 1;
   mockLendingSettled = true;
+  mockLendingRefreshPending = false;
   mockHasPosition = false;
   mockRewardsError = false;
   mockRewardsLoaded = false;
@@ -821,6 +824,14 @@ it("offers Supply on the lending rows in the desktop app alone, once the page's 
   const desktop = render(<MyPortfolioPage tableLayout />);
   expect(lastSupply()).toEqual({ isCurrent: false });
   mockLendingSettled = true;
+  desktop.rerender(<MyPortfolioPage tableLayout />);
+  expect(lastSupply()).toEqual({ isCurrent: true });
+
+  // Closing a lending window refreshes the same account and markets.
+  mockLendingRefreshPending = true;
+  desktop.rerender(<MyPortfolioPage tableLayout />);
+  expect(lastSupply()).toEqual({ isCurrent: false });
+  mockLendingRefreshPending = false;
   desktop.rerender(<MyPortfolioPage tableLayout />);
   expect(lastSupply()).toEqual({ isCurrent: true });
 });

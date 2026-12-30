@@ -336,6 +336,7 @@ type IAccountMarketsResult = {
 };
 type IAccountMarketsRunResult = IAccountMarketsResult & {
   requestGeneration?: object;
+  refreshStartedAt?: number;
 };
 const INITIAL_ACCOUNT_RESULT: IAccountMarketsRunResult = {
   entries: EMPTY_ACCOUNT_MARKETS,
@@ -940,6 +941,7 @@ export function useEarnDesktopAccountMarkets({
               )
             : entries,
         requestGeneration: isCurrentRefresh ? requestScope : undefined,
+        refreshStartedAt: accepted ? refreshStartedAt : undefined,
       };
     },
     // marketsKey stands in for the markets array, which is rebuilt on every poll
@@ -1001,6 +1003,8 @@ export function useEarnDesktopAccountMarkets({
     // They must agree on when an earlier read became stale after settlement.
     if (platformEnv.isDesktop || sharedCurrency !== undefined)
       desktopAccountRefreshStarts.set(scope, performance.now());
+    // An explicit refresh can start while an ordinary poll is already loading.
+    if (platformEnv.isDesktop) notifyDesktopAccountMarkets(scope);
     return run({ alwaysSetState: true });
   }, [isScopeUnavailable, run, scope, sharedCurrency]);
 
@@ -1030,6 +1034,10 @@ export function useEarnDesktopAccountMarkets({
     // Existing entries remain available while a changed market list loads.
     isLoaded,
     hasSettled,
+    // Keep the snapshot visible, but don't reuse pre-transaction eligibility.
+    isRefreshPending:
+      platformEnv.isDesktop &&
+      result.refreshStartedAt !== desktopAccountRefreshStarts.get(scope),
     // The guide can stay visible across polls for the same verified account
     // and market set. Transaction entry still requires the current generation.
     hasPositionSnapshot:
