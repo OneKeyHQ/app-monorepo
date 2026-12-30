@@ -28,16 +28,27 @@ const item = z.object({
   }),
   button: claim.optional(),
 });
-const external = item.extend({
-  description: text,
-  button: z.object({
-    type: z.literal('link'),
-    disabled: z.boolean().optional(),
-    text: text.optional(),
-    data: z.object({ link: z.string().url().startsWith('https://') }),
-  }),
+function filterValidElements<TOutput, TInput>(
+  schema: z.ZodType<TOutput, z.ZodTypeDef, TInput>,
+) {
+  return z.array(z.unknown()).transform((entries): TOutput[] =>
+    entries.flatMap((entry): TOutput[] => {
+      const parsed = schema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  );
+}
+
+const linkButton = z.object({
+  type: z.literal('link'),
+  disabled: z.boolean().optional(),
+  text: text.optional(),
+  data: z.object({ link: z.string().url().startsWith('https://') }),
 });
-const rewards: z.ZodType<IBorrowRewards> = z.object({
+const unclaimableItem = item.extend({
+  button: linkButton.optional(),
+});
+const rewards: z.ZodType<IBorrowRewards, z.ZodTypeDef, unknown> = z.object({
   title: text,
   description: text,
   button: z.object({
@@ -46,12 +57,18 @@ const rewards: z.ZodType<IBorrowRewards> = z.object({
     text,
     data: z.object({
       rewardsDetail: z.object({
-        claimable: z
-          .array(z.object({ title: text.optional(), items: z.array(item) }))
-          .nullish(),
-        unclaimable: z
-          .array(z.object({ title: text, items: z.array(external) }))
-          .nullish(),
+        claimable: filterValidElements(
+          z.object({
+            title: text.optional(),
+            items: filterValidElements(item),
+          }),
+        ).nullish(),
+        unclaimable: filterValidElements(
+          z.object({
+            title: text.optional(),
+            items: filterValidElements(unclaimableItem),
+          }),
+        ).nullish(),
         button: claim.optional(),
       }),
     }),
@@ -64,7 +81,7 @@ const source = z.object({
   marketAddresses: z.array(z.string().min(1)).min(1),
 });
 const batch = z.object({
-  items: z.array(source.extend({ rewards })),
+  items: filterValidElements(source.extend({ rewards })),
   errors: z.array(
     source.extend({
       code: z.literal(70_018),
