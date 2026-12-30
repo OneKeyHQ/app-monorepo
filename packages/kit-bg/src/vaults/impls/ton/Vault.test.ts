@@ -14,7 +14,10 @@ import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import { convertDecodedTxActionsToSignatureConfirmTxDisplayComponents } from '@onekeyhq/shared/src/utils/txActionUtils';
-import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
+import {
+  EParseTxComponentRole,
+  EParseTxComponentType,
+} from '@onekeyhq/shared/types/signatureConfirm';
 import type { IToken } from '@onekeyhq/shared/types/token';
 import { EDecodedTxActionType } from '@onekeyhq/shared/types/tx';
 
@@ -382,6 +385,130 @@ describe('TON Jetton confirmation integrity', () => {
     },
   );
 
+  it.each([
+    { name: 'no comment', forwardAmount: '0', comment: undefined },
+    { name: 'a comment', forwardAmount: '1', comment: 'thanks' },
+  ])(
+    'reads the TON a plain Jetton transfer with $name attaches as a refundable fee, its Jetton wallet as no payee',
+    async ({ forwardAmount, comment }) => {
+      const { vault } = setup();
+      const encodedTx = buildJettonTx();
+      const message = encodedTx.messages[0];
+      const jetton = checkIsDefined(decodePayload(message.payload).jetton);
+      message.payload = encodeDecodedJetton({
+        ...jetton,
+        forwardAmount,
+        forwardPayload: comment
+          ? beginCell().storeUint(0, 32).storeStringTail(comment).endCell()
+          : jetton.forwardPayload,
+      })
+        .toBoc()
+        .toString('base64');
+      const unsignedTx = { encodedTx };
+      const decodedTx = await vault.buildDecodedTx({ unsignedTx });
+      const sends = decodedTx.actions[0].assetTransfer?.sends ?? [];
+      expect(sends).toMatchObject([
+        { amount: '1.5', isNative: false, to: friendly(RECIPIENT) },
+        {
+          amount: '0.05',
+          isNative: true,
+          isRefundableFee: true,
+          to: friendly(JETTON_WALLET),
+        },
+      ]);
+      expect(sends[0]).not.toHaveProperty('isRefundableFee');
+      // Still a signed outflow of the coin, as the balance check counts it.
+      expect(decodedTx.actions[0].assetTransfer?.nativeAmount).toBe('0.05');
+      const components =
+        convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+          decodedTx,
+          unsignedTx,
+        });
+      expect(components).toMatchObject([
+        { type: EParseTxComponentType.InternalAssets, symbol: 'JETTON' },
+        {
+          type: EParseTxComponentType.InternalAssets,
+          symbol: 'TON',
+          amountParsed: '0.05',
+          isRefundableFee: true,
+        },
+        { type: EParseTxComponentType.Address, address: friendly(RECIPIENT) },
+        {
+          type: EParseTxComponentType.Address,
+          address: friendly(JETTON_WALLET),
+          role: EParseTxComponentRole.RefundableFee,
+        },
+      ]);
+      expect(components[0]).not.toHaveProperty('isRefundableFee');
+      expect(components[2]).not.toHaveProperty('role');
+    },
+  );
+
+  it.each([
+    {
+      name: 'what is left goes to another address',
+      change: { responseAddress: FORGED_RECIPIENT },
+    },
+    {
+      name: 'what is left goes to nobody',
+      change: { responseAddress: undefined },
+    },
+    {
+      name: 'some of it is forwarded to the recipient',
+      change: { forwardAmount: '10000000' },
+    },
+    {
+      name: 'the forward payload is no comment',
+      change: {
+        forwardPayload: beginCell().storeUint(0x12_34_56_78, 32).endCell(),
+      },
+    },
+  ])(
+    'keeps attached TON an amount sent to the Jetton wallet when $name',
+    async ({ change }) => {
+      const { vault } = setup();
+      const encodedTx = buildJettonTx();
+      const message = encodedTx.messages[0];
+      message.payload = encodeDecodedJetton({
+        ...checkIsDefined(decodePayload(message.payload).jetton),
+        ...change,
+      })
+        .toBoc()
+        .toString('base64');
+      const unsignedTx = { encodedTx };
+      const decodedTx = await vault.buildDecodedTx({ unsignedTx });
+      const sends = decodedTx.actions.flatMap(
+        (action) => action.assetTransfer?.sends ?? [],
+      );
+      expect(sends).toMatchObject([
+        { amount: '1.5', isNative: false },
+        { amount: '0.05', isNative: true, to: friendly(JETTON_WALLET) },
+      ]);
+      expect(sends[1]).not.toHaveProperty('isRefundableFee');
+      const components =
+        convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+          decodedTx,
+          unsignedTx,
+        });
+      const jettonWalletRow = components.find(
+        (component) =>
+          component.type === EParseTxComponentType.Address &&
+          component.address === friendly(JETTON_WALLET),
+      );
+      expect(jettonWalletRow).toBeDefined();
+      expect(jettonWalletRow).not.toHaveProperty('role');
+      expect(
+        components.filter(
+          (component) =>
+            component.type === EParseTxComponentType.InternalAssets,
+        ),
+      ).toMatchObject([{ symbol: 'JETTON' }, { symbol: 'TON' }]);
+      for (const component of components) {
+        expect(component).not.toHaveProperty('isRefundableFee');
+      }
+    },
+  );
+
   it('keeps a zero-attachment Jetton transfer to one asset', async () => {
     const { vault } = setup();
     const encodedTx = buildJettonTx();
@@ -637,11 +764,47 @@ describe('TON Jetton confirmation integrity', () => {
         to: friendly(RECIPIENT),
         sends: [
           { amount: balanceMultiplier ? '3' : '1.5', isNative: false },
-          { amount: '0.05', isNative: true },
+          { amount: '0.05', isNative: true, isRefundableFee: true },
         ],
       });
     },
   );
+
+  it('reads what the wallet’s own Jetton send with a memo attaches as a refundable fee', async () => {
+    const { vault } = setup();
+    const encodedTx = (await vault.buildEncodedTx({
+      transfersInfo: [
+        {
+          from: friendly(FROM),
+          to: friendly(RECIPIENT),
+          amount: '1.5',
+          memo: 'thanks',
+          tokenInfo: {
+            address: friendly(MASTER),
+            decimals: 6,
+            symbol: 'JETTON',
+            name: 'Jetton',
+            isNative: false,
+          },
+        },
+      ],
+    })) as IEncodedTxTon;
+    expect(encodedTx.messages[0].jetton?.fwdFee).toBe('1');
+    const decodedTx = await vault.buildDecodedTx({
+      unsignedTx: { encodedTx },
+    });
+    expect(decodedTx.actions).toHaveLength(1);
+    expect(decodedTx.actions[0].assetTransfer?.sends).toMatchObject([
+      { amount: '1.5', isNative: false, to: friendly(RECIPIENT) },
+      {
+        amount: '0.05',
+        isNative: true,
+        isRefundableFee: true,
+        // The wallet writes its Jetton wallet's address as a contract's.
+        to: new TonWeb.Address(JETTON_WALLET).toString(true, true, true),
+      },
+    ]);
+  });
 
   it('does not fall back to forged token metadata when the lookup fails', async () => {
     const { vault, getData, getToken } = setup();
