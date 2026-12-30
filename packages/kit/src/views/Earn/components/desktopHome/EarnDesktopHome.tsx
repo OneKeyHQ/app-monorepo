@@ -934,6 +934,11 @@ export function EarnDesktopHome({
                   hasNoWallet ||
                   (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
                 }
+                accountMarketsSettled={
+                  hasNoWallet ||
+                  accountMarkets.hasSettled ||
+                  accountMarkets.hasError
+                }
                 showWalletColumn={!hasNoWallet}
                 isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}

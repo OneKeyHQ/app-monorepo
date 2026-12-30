@@ -1807,6 +1807,7 @@ function BasicEarnDesktopEarnTab({
   walletHoldings,
   accountScope,
   accountRankReady,
+  accountMarketsSettled,
   showWalletColumn,
   isWalletKnown,
   openRequest,
@@ -1828,6 +1829,7 @@ function BasicEarnDesktopEarnTab({
   walletHoldings: Map<string, IEarnDesktopWalletHolding>;
   accountScope: string;
   accountRankReady: boolean;
+  accountMarketsSettled: boolean;
   /** False once it's known no wallet is connected */
   showWalletColumn: boolean;
   /** The wallet's balances are read, none of them failing */
@@ -2186,8 +2188,8 @@ function BasicEarnDesktopEarnTab({
     [isExpanded, listedKeys],
   );
   const moreCount = listedKeys.length - TOKEN_ROW_LIMIT;
-  // A breadcrumb or Compare all can arrive before deposits move to the top.
-  // Recheck a visible target once on the first ranking, without scrolling again.
+  // Lending deposits may arrive after the portfolio has already ranked rows.
+  // Keep a visible target until both reads settle, without delaying the sort.
   let expandAfterRanking = false;
   if (requestedRow) {
     const { key, rankScope } = requestedRow;
@@ -2206,17 +2208,17 @@ function BasicEarnDesktopEarnTab({
       (rankScope && rankScope !== scope)
     ) {
       setRequestedRow(undefined);
-    } else if (!rankScope || accountRankReady) {
-      if (index < TOKEN_ROW_LIMIT) {
-        setRequestedRow(
-          accountRankReady ? undefined : { key, rankScope: scope },
-        );
-      } else if (rankScope) {
-        expandAfterRanking = true;
-      } else {
-        setExpandedKey(filterKey);
+    } else if (index < TOKEN_ROW_LIMIT) {
+      if (accountRankReady && accountMarketsSettled) {
         setRequestedRow(undefined);
+      } else if (!rankScope) {
+        setRequestedRow({ key, rankScope: scope });
       }
+    } else if (!rankScope) {
+      setExpandedKey(filterKey);
+      setRequestedRow(undefined);
+    } else if (accountRankReady) {
+      expandAfterRanking = true;
     }
   }
   // Fade when entering or leaving search, not on every edit to the query.
@@ -2339,6 +2341,20 @@ function BasicEarnDesktopEarnTab({
   const [mountedRowCount, setMountedRowCount] = useState(
     INITIAL_MOUNTED_TOKEN_ROWS,
   );
+  // The new rows precede the toggle in tab order. Mount the first one even
+  // if the keyboard reaches the toggle before the next batch.
+  const focusOnExpand = useRef(false);
+  const expandWithKeyboard = () => {
+    focusOnExpand.current = true;
+    setMountedRowCount((count) => Math.max(count, TOKEN_ROW_LIMIT + 1));
+    setExpandedKey(filterKey);
+  };
+  useLayoutEffect(() => {
+    if (!focusOnExpand.current) return;
+    focusOnExpand.current = false;
+    const firstNewKey = listedKeys[TOKEN_ROW_LIMIT];
+    if (isExpanded && firstNewKey) findTokenRowElement(firstNewKey)?.focus();
+  }, [isExpanded, listedKeys]);
   const requiresAllRowsMounted =
     isFiltered ||
     Boolean(tokenSort || openKey || openRequest || categoryRequest);
@@ -2588,6 +2604,8 @@ function BasicEarnDesktopEarnTab({
                       <XStack px="$5">
                         <EarnMoreToggle
                           testID="earn-desktop-earn-more"
+                          pinScroll={pinScroll}
+                          onKeyboardExpand={expandWithKeyboard}
                           count={moreCount}
                           isExpanded={isExpanded}
                           onPress={() =>
