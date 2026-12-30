@@ -177,7 +177,6 @@ function SignatureAssetDetailItem({
   inSimulation,
   isSmallSize,
   isHero,
-  isAmountExact,
   price,
   priceCurrency,
   ...rest
@@ -204,8 +203,6 @@ function SignatureAssetDetailItem({
   inSimulation?: boolean;
   isSmallSize?: boolean;
   isHero?: boolean;
-  // A hero amount written to its last digit rather than as a balance: an allowance.
-  isAmountExact?: boolean;
   // The token's price: a hero amount shows what it is worth on its line.
   price?: number | string;
   // The currency that price is in, where it isn't the one the app shows.
@@ -452,7 +449,7 @@ function SignatureAssetDetailItem({
             color={textColor}
             {...textProps}
           >
-            {formatHeroAmount(shownAmount, isHero, isAmountExact)}
+            {formatHeroAmount(shownAmount, isHero)}
           </SizableText>
         ) : null}
         {labelText && !isLabelBelow ? (
@@ -538,7 +535,6 @@ function SignatureAssetDetailItem({
     isSmallSize,
     heroStep,
     isHero,
-    isAmountExact,
     isLastHeroStep,
     isSymbolBelow,
     inSimulation,
@@ -824,7 +820,6 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
       }}
       showNetwork={component.showNetwork ?? showNetwork}
       editable={isEditable}
-      isAmountExact
       {...rest}
     />
   );

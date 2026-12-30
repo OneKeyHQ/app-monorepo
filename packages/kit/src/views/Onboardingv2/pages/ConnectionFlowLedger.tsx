@@ -7,6 +7,7 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   EVideoResizeMode,
+  Empty,
   HeightTransition,
   type IVideoSource,
   LottieView,
@@ -40,6 +41,11 @@ import { ListItem } from '../../../components/ListItem';
 import { WalletAvatar } from '../../../components/WalletAvatar';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useThemeVariant } from '../../../hooks/useThemeVariant';
+import {
+  EBluetoothStatus,
+  useDesktopBluetoothStatusPolling,
+  useDesktopBluetoothUnavailableState,
+} from '../hooks/useDesktopBluetoothStatusPolling';
 import { OnboardingTestIDs } from '../testIDs';
 import { getThirdPartySearchTarget, sortDevicesData } from '../utils';
 
@@ -145,6 +151,26 @@ export default function LedgerConnectionFlow() {
     Boolean(platformEnv.isNative) ||
     tabValue === EConnectDeviceChannel.bluetooth;
   const transportType = isBle ? 'ble' : 'usb';
+  const isDesktopBleTab = Boolean(
+    platformEnv.isSupportDesktopBle &&
+    tabValue === EConnectDeviceChannel.bluetooth,
+  );
+  const [bluetoothStatus, setBluetoothStatus] = useState<EBluetoothStatus>(
+    EBluetoothStatus.checking,
+  );
+  const { checkBluetoothStatus } = useDesktopBluetoothStatusPolling(
+    tabValue,
+    setBluetoothStatus,
+  );
+  const unavailableState = useDesktopBluetoothUnavailableState({
+    bluetoothStatus,
+    checkBluetoothStatus,
+    enabled: isDesktopBleTab,
+  });
+  const isDesktopBleBlocked =
+    isDesktopBleTab && bluetoothStatus !== EBluetoothStatus.enabled;
+  const isDesktopBleBlockedRef = useRef(isDesktopBleBlocked);
+  isDesktopBleBlockedRef.current = isDesktopBleBlocked;
 
   // --- Device connection state (copied from useDeviceConnection) ---
   const [connectStatus, setConnectStatus] = useState(EConnectionStatus.init);
@@ -165,7 +191,7 @@ export default function LedgerConnectionFlow() {
 
   // --- Scan logic (copied from useDeviceConnection.scanDevice) ---
   const scanDevice = useCallback(async () => {
-    if (isSearchingRef.current) {
+    if (isSearchingRef.current || isDesktopBleBlockedRef.current) {
       return;
     }
 
@@ -308,11 +334,15 @@ export default function LedgerConnectionFlow() {
   // --- Device select ---
   const handleDeviceSelect = useCallback(
     async (data: IConnectYourDeviceItem) => {
-      if (!data.device) return;
+      if (!data.device || isDesktopBleBlockedRef.current) return;
       const stopping = ensureStopScan();
       const generation = scanGenerationRef.current;
       await stopping;
-      if (generation !== scanGenerationRef.current) return;
+      if (
+        generation !== scanGenerationRef.current ||
+        isDesktopBleBlockedRef.current
+      )
+        return;
 
       navigation.push(EOnboardingPagesV2.FinalizeWalletSetup, {
         deviceData: {
@@ -330,6 +360,9 @@ export default function LedgerConnectionFlow() {
   // Extension: HID permission popup first, then listing
   // Desktop: directly start listing (no permission needed)
   const onStartConnection = useCallback(async () => {
+    if (isDesktopBleBlockedRef.current) {
+      return;
+    }
     const generation = scanGenerationRef.current;
     if (!isBle && platformEnv.isExtension) {
       // Extension needs user gesture to call navigator.hid.requestDevice()
@@ -361,23 +394,46 @@ export default function LedgerConnectionFlow() {
         !tabOptions.some((option) => option.value === value)
       )
         return;
+      const nextTab = value as EConnectDeviceChannel;
       stopScan();
       setSearchedDevices([]);
       setConnectStatus(EConnectionStatus.init);
-      setTabValue(value as EConnectDeviceChannel);
+      if (
+        platformEnv.isSupportDesktopBle &&
+        nextTab === EConnectDeviceChannel.bluetooth
+      ) {
+        setBluetoothStatus(EBluetoothStatus.checking);
+        setTabValue(nextTab);
+        return;
+      }
+      setTabValue(nextTab);
       setScanRequest((request) => request + 1);
     },
     [tabValue, tabOptions, stopScan],
   );
 
+  // Desktop Bluetooth tab gate: only scan BLE once both app-level and system-level Bluetooth are enabled.
+  useEffect(() => {
+    if (!isDesktopBleTab) {
+      return;
+    }
+    if (isFocused && bluetoothStatus === EBluetoothStatus.enabled) {
+      setScanRequest((request) => request + 1);
+    } else {
+      stopScan();
+      setSearchedDevices([]);
+      setConnectStatus(EConnectionStatus.init);
+    }
+  }, [bluetoothStatus, isDesktopBleTab, isFocused, stopScan]);
+
   // Drain the old native scan before starting the selected tab. Rapid tab
   // changes and blur invalidate pending starts as well as late scan results.
   useEffect(() => {
-    if (!isFocused || scanRequest === 0) return;
+    if (!isFocused || scanRequest === 0 || isDesktopBleBlocked) return;
     let cancelled = false;
     void (async () => {
       await ensureStopScan();
-      if (cancelled) return;
+      if (cancelled || isDesktopBleBlockedRef.current) return;
       setSearchedDevices([]);
       setConnectStatus(EConnectionStatus.listing);
       await scanDevice();
@@ -386,7 +442,14 @@ export default function LedgerConnectionFlow() {
       cancelled = true;
       stopScan();
     };
-  }, [isFocused, scanRequest, ensureStopScan, scanDevice, stopScan]);
+  }, [
+    isDesktopBleBlocked,
+    isFocused,
+    scanRequest,
+    ensureStopScan,
+    scanDevice,
+    stopScan,
+  ]);
 
   useEffect(() => {
     if (!isFocused) stopScan();
@@ -404,105 +467,120 @@ export default function LedgerConnectionFlow() {
           options={tabOptions}
         />
       ) : null}
-      <ConnectionIndicator>
-        <ConnectionIndicator.Card>
-          <ConnectionIndicator.Animation>
-            <DevicePlaceholder isBle={isBle} themeVariant={themeVariant} />
-          </ConnectionIndicator.Animation>
-          <ConnectionIndicator.Content gap="$2">
-            <ConnectionIndicator.Title>
-              {isBle
-                ? intl.formatMessage({
-                    id: ETranslations.onboarding_bluetooth_prepare_to_connect,
-                  })
-                : intl.formatMessage(
-                    {
-                      id: ETranslations.connect_device_to_computer_via_usb,
-                    },
-                    { deviceLabel },
-                  )}
-            </ConnectionIndicator.Title>
-            <YStack gap="$1">
-              <SizableText color="$textSubdued">
-                {`1. ${intl.formatMessage({
-                  id: isBle
-                    ? ETranslations.hardware_third_party_connect_step_ble
-                    : ETranslations.hardware_third_party_connect_step_usb,
-                })}`}
-              </SizableText>
-              <SizableText color="$textSubdued">
-                {`2. ${intl.formatMessage({
-                  id: ETranslations.hardware_third_party_connect_step_power_on_and_unlock,
-                })}`}
-              </SizableText>
-            </YStack>
-            {connectStatus === EConnectionStatus.init ? (
-              <>
-                <Button
-                  testID={OnboardingTestIDs.connectionFlowLedgerStartBtn}
-                  variant="primary"
-                  mt="$2"
-                  onPress={onStartConnection}
-                  loading={isCheckingDeviceLoading}
-                  disabled={isCheckingDeviceLoading}
-                >
-                  {intl.formatMessage({
-                    id: ETranslations.global_start_connection,
-                  })}
-                </Button>
-              </>
-            ) : null}
-          </ConnectionIndicator.Content>
-        </ConnectionIndicator.Card>
-
-        {connectStatus === EConnectionStatus.listing ||
-        sortedDevicesData.length > 0 ? (
-          <ConnectionIndicator.Footer>
-            {connectStatus === EConnectionStatus.listing ? (
-              <YStack px="$5">
-                <XStack alignItems="center" justifyContent="space-between">
-                  <SizableText color="$textDisabled">
-                    {intl.formatMessage({
-                      id: ETranslations.onboarding_bluetooth_connect_help_text,
-                    })}
-                    ...
-                  </SizableText>
-                </XStack>
+      {unavailableState ? (
+        <Empty
+          title={intl.formatMessage({ id: unavailableState.title })}
+          description={intl.formatMessage({
+            id: unavailableState.description,
+          })}
+          buttonProps={{
+            variant: 'primary',
+            children: intl.formatMessage({ id: unavailableState.action }),
+            onPress: unavailableState.onPress,
+          }}
+        />
+      ) : (
+        <ConnectionIndicator>
+          <ConnectionIndicator.Card>
+            <ConnectionIndicator.Animation>
+              <DevicePlaceholder isBle={isBle} themeVariant={themeVariant} />
+            </ConnectionIndicator.Animation>
+            <ConnectionIndicator.Content gap="$2">
+              <ConnectionIndicator.Title>
+                {isBle
+                  ? intl.formatMessage({
+                      id: ETranslations.onboarding_bluetooth_prepare_to_connect,
+                    })
+                  : intl.formatMessage(
+                      {
+                        id: ETranslations.connect_device_to_computer_via_usb,
+                      },
+                      { deviceLabel },
+                    )}
+              </ConnectionIndicator.Title>
+              <YStack gap="$1">
+                <SizableText color="$textSubdued">
+                  {`1. ${intl.formatMessage({
+                    id: isBle
+                      ? ETranslations.hardware_third_party_connect_step_ble
+                      : ETranslations.hardware_third_party_connect_step_usb,
+                  })}`}
+                </SizableText>
+                <SizableText color="$textSubdued">
+                  {`2. ${intl.formatMessage({
+                    id: ETranslations.hardware_third_party_connect_step_power_on_and_unlock,
+                  })}`}
+                </SizableText>
               </YStack>
-            ) : null}
-            <HeightTransition initialHeight={0}>
-              {sortedDevicesData.length > 0 ? (
+              {connectStatus === EConnectionStatus.init &&
+              !isDesktopBleBlocked ? (
                 <>
-                  {sortedDevicesData.map((data, index) => (
-                    <ListItem
-                      testID={OnboardingTestIDs.connectionFlowLedgerDeviceOption(
-                        index,
-                      )}
-                      key={
-                        data.searchTarget?.searchTargetId ||
-                        data.device?.deviceId ||
-                        data.device?.connectId ||
-                        `ledger-usb-${index}`
-                      }
-                      drillIn
-                      onPress={async () => {
-                        await handleDeviceSelect(data);
-                      }}
-                      userSelect="none"
-                    >
-                      <WalletAvatar
-                        wallet={undefined}
-                        img={data.avatarImg ?? 'ledger'}
-                      />
-                      <ListItem.Text primary={data.device?.name} flex={1} />
-                    </ListItem>
-                  ))}
+                  <Button
+                    testID={OnboardingTestIDs.connectionFlowLedgerStartBtn}
+                    variant="primary"
+                    mt="$2"
+                    onPress={onStartConnection}
+                    loading={isCheckingDeviceLoading}
+                    disabled={isCheckingDeviceLoading}
+                  >
+                    {intl.formatMessage({
+                      id: ETranslations.global_start_connection,
+                    })}
+                  </Button>
                 </>
               ) : null}
-            </HeightTransition>
-          </ConnectionIndicator.Footer>
-        ) : null}
-      </ConnectionIndicator>
+            </ConnectionIndicator.Content>
+          </ConnectionIndicator.Card>
+
+          {connectStatus === EConnectionStatus.listing ||
+          sortedDevicesData.length > 0 ? (
+            <ConnectionIndicator.Footer>
+              {connectStatus === EConnectionStatus.listing ? (
+                <YStack px="$5">
+                  <XStack alignItems="center" justifyContent="space-between">
+                    <SizableText color="$textDisabled">
+                      {intl.formatMessage({
+                        id: ETranslations.onboarding_bluetooth_connect_help_text,
+                      })}
+                      ...
+                    </SizableText>
+                  </XStack>
+                </YStack>
+              ) : null}
+              <HeightTransition initialHeight={0}>
+                {sortedDevicesData.length > 0 ? (
+                  <>
+                    {sortedDevicesData.map((data, index) => (
+                      <ListItem
+                        testID={OnboardingTestIDs.connectionFlowLedgerDeviceOption(
+                          index,
+                        )}
+                        key={
+                          data.searchTarget?.searchTargetId ||
+                          data.device?.deviceId ||
+                          data.device?.connectId ||
+                          `ledger-usb-${index}`
+                        }
+                        drillIn
+                        onPress={async () => {
+                          await handleDeviceSelect(data);
+                        }}
+                        userSelect="none"
+                      >
+                        <WalletAvatar
+                          wallet={undefined}
+                          img={data.avatarImg ?? 'ledger'}
+                        />
+                        <ListItem.Text primary={data.device?.name} flex={1} />
+                      </ListItem>
+                    ))}
+                  </>
+                ) : null}
+              </HeightTransition>
+            </ConnectionIndicator.Footer>
+          ) : null}
+        </ConnectionIndicator>
+      )}
     </>
   );
 }

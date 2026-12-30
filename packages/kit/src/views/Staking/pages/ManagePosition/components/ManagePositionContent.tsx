@@ -25,6 +25,10 @@ import { isEarnWideDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useE
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
 import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
+import {
+  EarnActionSkeleton,
+  EarnSummarySkeleton,
+} from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnWindowSkeleton';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
@@ -33,7 +37,9 @@ import type {
   IStakeProtocolListItem,
 } from '@onekeyhq/shared/types/staking';
 
+import { EarnColumnActions } from '../../../components/EarnColumnActions';
 import {
+  EarnFormActionPlacementContext,
   EarnFormFooter,
   useIsEarnActionInline,
 } from '../../../components/EarnFormFooter';
@@ -177,11 +183,13 @@ export const ManageSectionShell = ({
   hidesTabLine,
   rewardTokens,
   initialAmount,
+  showApyDetail,
 }: {
   type: EManagePositionType;
   // The amount the form will open with: the Earn window's own, typed in
   // the last protocol's form
   initialAmount?: string;
+  showApyDetail?: boolean;
   // The tokens the offer's rewards come in, as last read: the result holds a
   // line for each, as the form will
   rewardTokens?: string[];
@@ -297,7 +305,14 @@ export const ManageSectionShell = ({
   const showsTabLine =
     !hidesTabLine &&
     !(isInModalContext && liftsHeaderControls && tabLabels.length === 1);
-  const shellAction = (
+  const columnPending =
+    typeof useContext(EarnFormActionPlacementContext) === 'number' &&
+    depositOnly;
+  const shellAction = columnPending ? (
+    <EarnColumnActions>
+      <EarnActionSkeleton />
+    </EarnColumnActions>
+  ) : (
     <EarnFormFooter
       isInModalContext={Boolean(isInModalContext)}
       confirmText={confirmLabel}
@@ -474,7 +489,8 @@ export const ManageSectionShell = ({
           </XStack>
         ) : null}
 
-        {isEarnDepositForm ? (
+        {columnPending ? <EarnSummarySkeleton /> : null}
+        {!columnPending && isEarnDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.estAnnualRewards,
@@ -509,7 +525,7 @@ export const ManageSectionShell = ({
             }
           />
         ) : null}
-        {isPendleDepositForm ? (
+        {!columnPending && isPendleDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.atMaturityYouGet,
@@ -524,7 +540,11 @@ export const ManageSectionShell = ({
           />
         ) : null}
         {!hasProtocolSwitch && borrowAction && !isEarnDepositForm ? (
-          <BorrowInfoSectionSkeleton action={borrowAction} />
+          <BorrowInfoSectionSkeleton
+            action={borrowAction}
+            amountValue={initialAmount ?? ''}
+            showApyDetail={showApyDetail}
+          />
         ) : null}
 
         {/* The loading form's button where the loaded form's will be: under
@@ -1170,6 +1190,7 @@ export function ManagePositionContent({
         hasProtocolSwitch={Boolean(stakeProtocolSwitchConfig)}
         isInModalContext={isInModalContext}
         initialAmount={initialAmount}
+        showApyDetail={showApyDetail}
       />
     );
   }

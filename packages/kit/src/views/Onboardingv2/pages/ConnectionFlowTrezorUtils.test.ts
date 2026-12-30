@@ -4,6 +4,7 @@ import {
   TREZOR_SCAN_MAX_TRY_COUNT,
   TREZOR_SCAN_POLL_INTERVAL_MS,
   getTrezorSearchTransportType,
+  getTrezorTabSearchTransportType,
   shouldRequestTrezorWebUsbPermissionBeforeListing,
   shouldShowTrezorScanTimeout,
 } from './ConnectionFlowTrezorUtils';
@@ -23,6 +24,30 @@ describe('ConnectionFlowTrezorUtils', () => {
       getTrezorSearchTransportType(EHardwareTransportType.Bridge),
     ).toBeUndefined();
     expect(getTrezorSearchTransportType(undefined)).toBeUndefined();
+  });
+
+  it('isolates desktop BLE discovery from the USB tab', () => {
+    expect(
+      getTrezorTabSearchTransportType({
+        isSupportDesktopBle: true,
+        isBle: false,
+        forceTransportType: undefined,
+      }),
+    ).toBe('usb');
+    expect(
+      getTrezorTabSearchTransportType({
+        isSupportDesktopBle: true,
+        isBle: true,
+        forceTransportType: undefined,
+      }),
+    ).toBe('ble');
+    expect(
+      getTrezorTabSearchTransportType({
+        isSupportDesktopBle: false,
+        isBle: false,
+        forceTransportType: EHardwareTransportType.BLE,
+      }),
+    ).toBe('ble');
   });
 
   it('requests WebUSB permission before listing only when the platform needs a picker', () => {

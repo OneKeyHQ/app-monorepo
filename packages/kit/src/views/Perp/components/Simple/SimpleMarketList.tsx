@@ -95,7 +95,12 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   const theme = useTheme();
   const themeVariant = useThemeVariant();
   const contexts = useSimpleMarketAssetCtxs(isSelected && !deferRows);
-  const markets = deferRows ? undefined : category.markets;
+  // Fill the visible list and a scroll buffer before formatting the full
+  // universe. The following commit expands it without waiting for a frame.
+  const markets = useMemo(() => {
+    if (!deferRows) return category.markets;
+    return isSelected ? category.markets.slice(0, 20) : undefined;
+  }, [category.markets, deferRows, isSelected]);
   const pending = !markets || !emptyState;
   // Keep identity and formatted quotes for unchanged contracts between feed ticks.
   const quoteReaders = useMemo(
@@ -177,6 +182,7 @@ type ISimpleMarketListProps = {
   renderCategories: (
     onSelect: (tabId: string) => void,
     indexDecimal: SharedValue<number>,
+    progressPageIds?: string[],
   ) => ReactElement;
   emptyState?: ReactElement;
   onCategoryChange: (tabId: string) => void;
@@ -207,26 +213,40 @@ export function SimpleMarketList({
   const isLayoutReady =
     hasViewport && overviewHeight !== null && categoriesHeight !== null;
   const isPagerVisible = !platformEnv.isNative || isLayoutReady;
-  // -1 leaves even the selected page empty through measurement and reveal.
-  // Build it on the next frame, then expand one page per side per frame.
-  const [builtDistance, setBuiltDistance] = useState(
-    platformEnv.isNative ? -1 : Infinity,
-  );
-  const canBuildRows = isPagerVisible && isHomeFocused && !!emptyState;
-  useEffect(() => {
-    if (!canBuildRows || builtDistance >= categories.length) return;
-    const frame = requestAnimationFrame(() =>
-      setBuiltDistance((distance) => distance + 1),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [builtDistance, categories.length, canBuildRows]);
+  const isListVisible = isPagerVisible && isHomeFocused;
+  const canBuildRows = isListVisible && !!emptyState;
+  const [builtPages, setBuiltPages] = useState(() => new Set<string>());
   const themeVariant = useThemeVariant();
-  const pages = useMemo(
-    () => categories.map(({ id }) => ({ key: id, name: id })),
-    [categories],
+  // Until the first iOS page command, follow changes to the slot order
+  // (including cached categories), but never feed swipes back into initialPage.
+  const initialPage = useRef<{ index: number; order?: string } | undefined>(
+    undefined,
   );
-  // Tap commands switch immediately; swipe progress still follows the native
-  // pager. The controller preserves identity when server categories change.
+  const swipe = useRef<
+    { categories: IMarketCategory[]; tappedKey?: string } | undefined
+  >(undefined);
+  // UIKit retains the old numeric slot until idle. Keep its rows attached
+  // until we know which category the swipe landed on.
+  const pagerCategories = swipe.current?.categories ?? categories;
+  const progressPageIds = useMemo(
+    () => pagerCategories.map(({ id }) => id),
+    [pagerCategories],
+  );
+  const pages = useMemo(
+    () => progressPageIds.map((id) => ({ key: id, name: id })),
+    [progressPageIds],
+  );
+  const pageOrder = platformEnv.isNativeIOS
+    ? JSON.stringify(progressPageIds)
+    : undefined;
+  const pendingSync = useRef<
+    | {
+        key: string;
+        order: string;
+        frame?: number;
+      }
+    | undefined
+  >(undefined);
   const controller = useAppPagerController({
     pages,
     initialTabName: selectedCategoryId,
@@ -234,14 +254,113 @@ export function SimpleMarketList({
     animationEnabled: false,
     removedPageFallback: { tabName: 'perps' },
     onSelectionChange: ({ tabName }) => onCategoryChange(tabName),
+    onBeforeCommand: (index, _, reason) => {
+      if (pageOrder === undefined || !pagerRef.current) return;
+      if (initialPage.current && !swipe.current)
+        initialPage.current.order = undefined;
+      if (reason === 'sync') return;
+      // Ordinary taps already target mounted slots.
+      if (reason === 'command' && !pendingSync.current) {
+        return;
+      }
+      // A reorder can land after idle but before the tap reaches UIKit.
+      // Rebase the outstanding selection until a gesture or native ack replaces it.
+      const requested =
+        reason === 'reconcile' && pendingSync.current
+          ? pendingSync.current.key
+          : pages[index].key;
+      pendingSync.current = {
+        key: progressPageIds.includes(requested) ? requested : 'perps',
+        order: pageOrder,
+      };
+      // A reorder with no size change won't emit a layout event.
+      scheduleSync();
+    },
   });
-  const { jumpToTab, indexDecimal } = controller;
-  // Tabs may reorder before mount. iOS can reapply a changed initialPage
-  // after mount, so leave subsequent navigation to the controller.
-  const initialPage = useRef<number | undefined>(undefined);
-  if (hasShownHome && initialPage.current === undefined) {
-    initialPage.current = controller.selectedIndex;
+  const { jumpToTab, selectIndex, indexDecimal, selectedIndex, focusedName } =
+    controller;
+  if (
+    hasShownHome &&
+    (!initialPage.current ||
+      (initialPage.current.order && initialPage.current.order !== pageOrder))
+  ) {
+    initialPage.current = { index: selectedIndex, order: pageOrder };
   }
+  const selectCategory = useCallback(
+    (id: string) => {
+      if (swipe.current) {
+        swipe.current.tappedKey = id;
+        return;
+      }
+      // A tap on Favorites or All must not lock the initial slot before
+      // the dynamic categories have arrived.
+      if (initialPage.current?.order && pages.length === 2 && !swipeRevision) {
+        const index = pages.findIndex(({ key }) => key === id);
+        if (index < 0) return;
+        initialPage.current.index = index;
+        indexDecimal.value = index;
+        selectIndex(index);
+        return;
+      }
+      jumpToTab(id);
+    },
+    [indexDecimal, jumpToTab, pages, selectIndex, swipeRevision],
+  );
+
+  // Fabric layout can precede UIKit's deferred slot rebuild. Coalesce the
+  // layout callbacks and wait for selection acknowledgement, not dispatch.
+  function scheduleSync() {
+    const pending = pendingSync.current;
+    if (
+      !pending ||
+      pending.order !== pageOrder ||
+      swipe.current ||
+      pending.frame !== undefined
+    ) {
+      return;
+    }
+    pending.frame = requestAnimationFrame(() => {
+      pending.frame = undefined;
+      if (
+        pendingSync.current !== pending ||
+        !pagerRef.current ||
+        swipe.current
+      ) {
+        return;
+      }
+      controller.syncCurrentPage(
+        pages.findIndex(({ key }) => key === pending.key),
+      );
+    });
+  }
+  // The selected list renders with the first usable layout. Keep it mounted
+  // across taps and build the remaining categories one distance per frame.
+  useEffect(() => {
+    if (!platformEnv.isNative || !canBuildRows) return;
+    if (!builtPages.has(focusedName)) {
+      setBuiltPages(new Set(builtPages).add(focusedName));
+      return;
+    }
+    const distances = pages.map(({ key }, index) =>
+      builtPages.has(key) ? Infinity : Math.abs(index - selectedIndex),
+    );
+    const nearest = Math.min(...distances);
+    if (!Number.isFinite(nearest)) return;
+    const frame = requestAnimationFrame(() => {
+      setBuiltPages(
+        new Set(
+          pages
+            .filter(
+              (_, index) =>
+                distances[index] === nearest || distances[index] === Infinity,
+            )
+            .map(({ key }) => key),
+        ),
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [builtPages, canBuildRows, focusedName, pages, selectedIndex]);
+
   // Native colors track the gesture on the UI thread, even while market data
   // is updating on the JS thread. Web supplies progress from its DOM pager.
   const nativePageScroll = useEvent<
@@ -275,7 +394,7 @@ export function SimpleMarketList({
       importantForAccessibility={
         isPagerVisible ? 'auto' : 'no-hide-descendants'
       }
-      initialPage={initialPage.current}
+      initialPage={initialPage.current?.index ?? selectedIndex}
       scrollEnabled={!platformEnv.isNative || isLayoutReady}
       onLayout={({ nativeEvent }) => {
         if (nativeEvent.layout.width > 0 && nativeEvent.layout.height > 0) {
@@ -284,7 +403,7 @@ export function SimpleMarketList({
       }}
       // Keep scroller ownership stable while switching categories, as the Home
       // pager does. Recreating a page also reattaches the shared native header.
-      pageRetentionDistance={categories.length}
+      pageRetentionDistance={pagerCategories.length}
       {...(platformEnv.isNative
         ? {
             nestedScrollEnabled: true,
@@ -347,7 +466,11 @@ export function SimpleMarketList({
             }
           }}
         >
-          {renderCategories(jumpToTab, indexDecimal)}
+          {renderCategories(
+            selectCategory,
+            indexDecimal,
+            pagerCategories !== categories ? progressPageIds : undefined,
+          )}
         </YStack>
       }
       onPageScroll={
@@ -357,28 +480,63 @@ export function SimpleMarketList({
           : handlePageScroll
       }
       onPageSelected={({ nativeEvent }) => {
-        if (categories[nativeEvent.position]) {
-          controller.selectIndex(nativeEvent.position);
+        const pending = pendingSync.current;
+        if (swipe.current?.tappedKey) return;
+        const id = pagerCategories[nativeEvent.position]?.id;
+        const index = pages.findIndex(({ key }) => key === id);
+        if (index < 0 || !id) return;
+        if (pending) {
+          if (swipe.current) pending.key = id;
+          else if (pending.key !== id) return;
+          else pendingSync.current = undefined;
         }
+        controller.selectIndex(index);
       }}
       onPageScrollStateChanged={({ nativeEvent }) => {
+        if (nativeEvent.pageScrollState === 'idle' && swipe.current) {
+          const { tappedKey } = swipe.current;
+          swipe.current = undefined;
+          if (pagerCategories !== categories) {
+            setSwipeRevision((revision) => revision + 1);
+          }
+          if (tappedKey && pageOrder !== undefined) {
+            pendingSync.current = {
+              key: categories.some(({ id }) => id === tappedKey)
+                ? tappedKey
+                : 'perps',
+              order: pageOrder,
+            };
+          }
+          scheduleSync();
+        }
         if (nativeEvent.pageScrollState === 'dragging') {
+          if (platformEnv.isNativeIOS) {
+            // A newer drag supersedes a tap but still uses the original slots.
+            swipe.current = { categories: pagerCategories };
+          }
           // Refresh the neighboring snapshots in case quotes arrived after mount.
           setSwipeRevision((revision) => revision + 1);
         }
       }}
     >
-      {categories.map((category, index) => (
-        <View key={category.id} collapsable={false} style={LIST_STYLE}>
+      {pagerCategories.map((category, index) => (
+        <View
+          key={category.id}
+          collapsable={false}
+          style={LIST_STYLE}
+          onLayout={platformEnv.isNativeIOS ? scheduleSync : undefined}
+        >
           <SimpleMarketPage
             favorites={favorites}
             category={category}
-            isSelected={isHomeFocused && category.id === controller.focusedName}
+            isSelected={isListVisible && category.id === focusedName}
             deferRows={
-              Math.abs(index - controller.selectedIndex) > builtDistance
+              !!platformEnv.isNative &&
+              !builtPages.has(category.id) &&
+              (builtPages.size === 0 || index !== selectedIndex)
             }
             swipeRevision={
-              isHomeFocused && Math.abs(index - controller.selectedIndex) === 1
+              isListVisible && Math.abs(index - selectedIndex) === 1
                 ? swipeRevision
                 : undefined
             }

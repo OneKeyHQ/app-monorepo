@@ -764,6 +764,7 @@ describe('TradingViewNative shared chart scene', () => {
       lastTradedPrice?: number,
       viewport = { offset: 0, zoomScale: 1 },
       others: IBuildTradingViewNativeChartSceneOptions['chartComponents'] = [],
+      options: Partial<IBuildTradingViewNativeChartSceneOptions> = {},
     ) =>
       buildTradingViewNativeChartScene({
         candleIntervalSeconds: 3600,
@@ -804,6 +805,7 @@ describe('TradingViewNative shared chart scene', () => {
         viewport,
         watermarkOpacity: 0.16,
         width: 320,
+        ...options,
       });
     const countHorizontalGridLines = (
       scene: ReturnType<typeof buildTradingViewNativeChartScene>,
@@ -1008,6 +1010,107 @@ describe('TradingViewNative shared chart scene', () => {
       expect(build(120)).toMatchObject({ long: rest.long, short: rest.short });
     });
 
+    // The label of the highest price covers the corner of the shorts total, or
+    // that of the lowest price the corner of the longs total.
+    describe.each([
+      ['a single chart', 637, 523],
+      ['a panel of a 2x2 split', 318, 230],
+      ['a small floating window', 420, 280],
+    ] as const)('in %s', (_, width, height) => {
+      const place = (
+        side: 'short' | 'long',
+        docked: 'left' | 'right',
+        // For shorts, between 100 and 200. Longs have it upside down.
+        { low, price }: { low: number; price: number },
+      ) => {
+        const at = (value: number) => (side === 'short' ? value : 300 - value);
+        const build = (count: number) => {
+          const corner = docked === 'left' ? 0 : count - 1;
+          const points = Array.from({ length: count }, (__, index) => {
+            const near = at(index === corner ? 200 : 199);
+            const far = at(index === count - 1 - corner ? 100 : low);
+            return {
+              c: at(price),
+              h: Math.max(near, far),
+              l: Math.min(near, far),
+              o: at(price),
+              t: 1_700_000_000 + index * 3600,
+              v: 10,
+            };
+          });
+          const labels = { longLabel: 'Longs', shortLabel: 'Shorts' };
+          const total = { notionalUsd: 1000 };
+          const buckets = [
+            { ...total, side: 'long' as const, priceLow: 101, priceHigh: 102 },
+            { ...total, side: 'short' as const, priceLow: 198, priceHigh: 199 },
+          ];
+          return buildWithMap(
+            {
+              cumulative: { ...labels, style: 'area' },
+              groups: [{ buckets }],
+              guideColor: '#111',
+              side: docked,
+            },
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { height, points, width },
+          );
+        };
+        // As many candles as fill the plot, 6px each.
+        const { commands, layout } = build(
+          Math.floor(build(3).layout!.priceAxisX / 6),
+        );
+        const topOf = (text: string) =>
+          commands.flatMap((command) =>
+            command.kind === 'text' && command.text === text
+              ? [command.y - 11]
+              : [],
+          )[0];
+        const top = TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
+        const corners = {
+          long: top + layout!.priceChartHeight - 18,
+          short: top + 3,
+        };
+        const totals = { long: topOf('Longs $1K'), short: topOf('Shorts $1K') };
+        const other = side === 'short' ? 'long' : 'short';
+        expect(totals[other]).toBeCloseTo(corners[other]);
+        return {
+          corner: corners[side],
+          total: totals[side],
+          // The first place past this price, or past the label of the highest.
+          past: (value: number, labelHeight = 0) => {
+            const y = getTradingViewNativePriceY(at(value), layout!);
+            return side === 'short'
+              ? y + labelHeight / 2 + 3
+              : y - labelHeight / 2 - 18;
+          },
+        };
+      };
+
+      it.each([
+        ['short', 'right'],
+        ['short', 'left'],
+        ['long', 'right'],
+        ['long', 'left'],
+      ] as const)(
+        'keeps the %s total on its side, on the %s',
+        (side, docked) => {
+          // Past the candles where they leave room before the price.
+          const free = place(side, docked, { low: 190, price: 130 });
+          expect(free.total).toBeCloseTo(free.past(190));
+          // Under the candles that reach past the price, clear of the label.
+          const covered = place(side, docked, { low: 140, price: 150 });
+          expect(covered.total).toBeCloseTo(covered.past(200, 11));
+          // In its corner with the price right beside it.
+          const none = place(side, docked, { low: 190, price: 196 });
+          expect(none.total).toBeCloseTo(none.corner);
+        },
+      );
+    });
+
     it('follows the pointer given for it, over the crosshair', () => {
       const { layout } = buildWithMap();
       const priceAxisX = layout?.priceAxisX ?? 0;
@@ -1055,6 +1158,116 @@ describe('TradingViewNative shared chart scene', () => {
       const byTrade = buildWithMap({}, point, undefined, 101);
       expect(byTrade.liquidationMapHover?.referencePrice).toBe(101);
       expect(isShortFaded(byTrade)).toBe(false);
+    });
+
+    describe.each([
+      ['no level in view', [{ notionalUsd: 1, priceHigh: 210, priceLow: 200 }]],
+      ['no data', []],
+    ])('that has %s', (_, levels) => {
+      const layout = buildWithMap().layout!;
+      const bottom =
+        TRADING_VIEW_NATIVE_CHART_TOP_PADDING + layout.priceChartHeight;
+      const build = (
+        side: 'left' | 'right',
+        lines: { offset: number; variant?: 'order'; y: number }[] = [],
+        viewport?: { offset: number; zoomScale: number },
+      ) => {
+        const { commands, referenceLineRects } = buildWithMap(
+          {
+            emptyNote: { backgroundColor: '#fff', color: '#999', text: 'None' },
+            groups: levels.map((level) => ({
+              buckets: [{ ...level, side: 'short' }],
+            })),
+            side,
+          },
+          undefined,
+          undefined,
+          101,
+          viewport,
+          lines.map(({ offset, variant, y }, index) => ({
+            id: `line-${index}`,
+            type: 'referenceLine',
+            props: {
+              anchor: {
+                type: 'price',
+                price: getTradingViewNativePriceAtY({ ...layout, y })!,
+              },
+              color: '#111',
+              interactive: false,
+              label: {
+                backgroundColor: '#fff',
+                color: '#111',
+                offset,
+                variant,
+              },
+              style: 'dashed',
+              title: 'Line',
+            },
+          })),
+        );
+        const [note] = commands.flatMap((command) =>
+          command.kind === 'rect' &&
+          command.customPaintId === 'liquidationMap:map:emptyBackground'
+            ? [command]
+            : [],
+        );
+        return { commands, note, rects: referenceLineRects! };
+      };
+
+      it.each(['left', 'right'] as const)(
+        'keeps its text off lines and their labels (%s)',
+        (side) => {
+          const rest = build(side).note;
+          expect(rest.y).toBe(bottom - 18);
+          const order = { variant: 'order' as const, up: 0 };
+          for (const lines of [
+            [{ ...order, offset: 10 }],
+            [{ ...order, offset: rest.x - 5 }],
+            // A position.
+            [{ offset: 16, up: 0 }],
+            // Labels that push each other away from their lines.
+            [
+              { ...order, offset: 10 },
+              { ...order, offset: 10, up: 6 },
+            ],
+          ]) {
+            const tops: number[] = [];
+            for (let y = bottom - 60; y <= bottom; y += 1) {
+              const { note, rects } = build(
+                side,
+                lines.map(({ up, ...line }) => ({ ...line, y: y - up })),
+              );
+              expect(rects).toHaveLength(lines.length * 2);
+              for (const rect of rects) {
+                expect(
+                  rect.x >= note.x + note.width ||
+                    rect.x + rect.width <= note.x ||
+                    rect.y >= note.y + note.height ||
+                    rect.y + rect.height <= note.y,
+                ).toBe(true);
+              }
+              tops.push(note.y);
+            }
+            // One step up, and then down along with what is on its place.
+            expect(tops[0]).toBe(rest.y);
+            expect(
+              tops.filter((top, index) => top < tops[index - 1]),
+            ).toHaveLength(1);
+          }
+        },
+      );
+
+      it('keeps its text in place under candles and the label of the lowest price', () => {
+        const { commands, note } = build('left', [], {
+          offset: -240,
+          zoomScale: 1,
+        });
+        // The label is 11 high, its middle at the end of the pane.
+        expect(commands).toContainEqual(
+          expect.objectContaining({ font: 'legend', text: '97.00', x: 24.5 }),
+        );
+        expect(note).toMatchObject({ width: 32, x: 0, y: bottom - 18 });
+      });
     });
   });
 

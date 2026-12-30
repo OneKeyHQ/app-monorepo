@@ -24,6 +24,13 @@ type IMockAllotmentProps = {
   vertical?: boolean;
 };
 
+const mockSetRouteState = jest.fn();
+const mockActions = { current: { setTradeRouteViewState: mockSetRouteState } };
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
+  useHyperliquidActions: () => mockActions,
+}));
+
+let mockWide = true;
 let mockExtraWide = false;
 let mockExtension = false;
 let mockLayoutState: IMockLayoutState;
@@ -69,12 +76,32 @@ jest.mock('@onekeyhq/components', () => {
   return {
     IconButton: ({
       accessibilityLabel,
+      icon,
+      iconProps,
+      iconSize,
+      m,
+      testID,
       onPress,
     }: {
       accessibilityLabel?: string;
+      icon: string;
+      iconProps?: { scaleX?: number; scaleY?: number };
+      iconSize?: string;
+      m?: string;
+      testID?: string;
       onPress?: () => void;
     }) => (
-      <button type="button" onClick={onPress} aria-label={accessibilityLabel}>
+      <button
+        type="button"
+        data-testid={testID}
+        data-icon={icon}
+        data-scale-x={iconProps?.scaleX}
+        data-scale-y={iconProps?.scaleY}
+        data-icon-size={iconSize}
+        data-margin={m}
+        onClick={onPress}
+        aria-label={accessibilityLabel}
+      >
         toggle
       </button>
     ),
@@ -84,7 +111,7 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Container,
     XStack: Container,
     YStack: Container,
-    useMedia: () => ({ gtXl: true, gt2xl: mockExtraWide }),
+    useMedia: () => ({ gtXl: mockWide, gt2xl: mockExtraWide }),
     useTheme: () => mockTheme,
   };
 });
@@ -128,22 +155,36 @@ jest.mock('../components/FavoritesBar/FavoritesBar.web', () => ({
   FavoritesBar: () => <div>Favorites</div>,
 }));
 jest.mock('../components/MarketDetail/PerpMarketWorkspacePanel', () => ({
-  PerpDesktopOrderBookPanel: () => <div>Order book</div>,
-  PerpMarketWorkspacePanel: ({
+  PerpDesktopOrderBookPanel: ({
+    collapsed,
     headerLeading,
   }: {
+    collapsed?: boolean;
     headerLeading?: ReactNode;
+  }) => (collapsed ? null : <div>{headerLeading}Order book</div>),
+  PerpMarketWorkspacePanel: ({
+    headerLeading,
+    headerTrailing,
+  }: {
+    headerLeading?: ReactNode;
+    headerTrailing?: ReactNode;
   }) => {
     const React = jest.requireActual<typeof import('react')>('react');
     React.useEffect(() => {
       mockMarketPanelMount();
       return mockMarketPanelUnmount;
     }, []);
-    return <div>{headerLeading}Market workspace</div>;
+    return (
+      <div>
+        {headerLeading}Market workspace{headerTrailing}
+      </div>
+    );
   },
 }));
 jest.mock('../components/OrderInfoPanel/PerpOrderInfoPanel', () => ({
-  PerpOrderInfoPanel: () => <div>Order info</div>,
+  PerpOrderInfoPanel: ({ isVisible }: { isVisible: boolean }) => (
+    <div data-visible={isVisible}>Order info</div>
+  ),
 }));
 jest.mock('../components/PerpNetworkAlert', () => ({
   PerpNetworkAlert: () => null,
@@ -194,6 +235,7 @@ jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({
 describe('PerpDesktopLayout web chart split', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockWide = true;
     mockExtraWide = false;
     mockExtension = false;
     mockAllotmentProps.clear();
@@ -242,7 +284,9 @@ describe('PerpDesktopLayout web chart split', () => {
       view.rerender(<PerpDesktopLayout />);
       expect(view.queryByRole('textbox')).toBeNull();
       fireEvent.click(
-        view.getByRole('button', { name: 'shortcut.show_sidebar' }),
+        view.getByRole('button', {
+          name: 'global.market shortcut.show_sidebar',
+        }),
       );
       view.rerender(<PerpDesktopLayout />);
       expect(view.getByDisplayValue('ETH')).toBe(input);
@@ -251,6 +295,76 @@ describe('PerpDesktopLayout web chart split', () => {
       expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
     },
   );
+
+  it('moves the order book toggle between headers independently of the market sidebar', () => {
+    mockExtraWide = true;
+    mockLayoutState.marketSidebarCollapsed = true;
+    const view = render(<PerpDesktopLayout />);
+    const workspace = view.getByText('Market workspace');
+    const collapse = view.getByTestId('perp-collapse-order-book');
+    expect(view.getByText('Order book').contains(collapse)).toBe(true);
+    expect(collapse.dataset.icon).toBe('SidebarLeftArrowCustom');
+    expect(collapse.dataset.scaleX).toBe('-1.1');
+    expect(view.queryByTestId('perp-icon-btn')).toBeNull();
+    fireEvent.click(collapse);
+    view.rerender(<PerpDesktopLayout />);
+    expect(view.queryByText('Order book')).toBeNull();
+    const expand = view.getByTestId('perp-expand-order-book');
+    expect(workspace.lastElementChild).toBe(expand);
+    const market = view.getByTestId('perp-expand-market-sidebar');
+    expect(workspace.firstElementChild).toBe(market);
+    expect(market.dataset.icon).toBe('SidebarRightArrowCustom');
+    expect(expand.dataset.icon).toBe(market.dataset.icon);
+    expect(market.dataset.scaleX).toBe('1.1');
+    expect(expand.dataset.scaleX).toBe('-1.1');
+    for (const button of [market, expand, collapse]) {
+      expect(button.dataset.scaleY).toBe('1.1');
+      expect(button.dataset.iconSize).toBe('$5');
+      expect(button.dataset.margin).toBe('$0');
+    }
+    fireEvent.click(expand);
+    view.rerender(<PerpDesktopLayout />);
+    expect(view.queryByTestId('perp-expand-order-book')).toBeNull();
+    expect(view.getByText('Order book')).toBeTruthy();
+    expect(mockLayoutState).toMatchObject({
+      chartHeight: 700,
+      marketSidebarCollapsed: true,
+      orderBook: { visible: true },
+    });
+    expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the collapsed state when the book moves into a tab or the layout unmounts', () => {
+    mockLayoutState.orderBook = { visible: false };
+    const view = render(<PerpDesktopLayout />);
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: true,
+    });
+    mockWide = false;
+    view.rerender(<PerpDesktopLayout />);
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: false,
+    });
+    mockWide = true;
+    view.rerender(<PerpDesktopLayout />);
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: true,
+    });
+    view.unmount();
+    expect(mockSetRouteState).toHaveBeenLastCalledWith({
+      desktopOrderBookCollapsed: false,
+    });
+  });
+
+  it('hides the order book controls on narrow screens and in fullscreen', () => {
+    mockWide = false;
+    const view = render(<PerpDesktopLayout />);
+    expect(view.queryByRole('button')).toBeNull();
+    mockWide = true;
+    mockLayoutState = { chartExpanded: true, orderBook: { visible: false } };
+    view.rerender(<PerpDesktopLayout />);
+    expect(view.queryByRole('button')).toBeNull();
+  });
 
   it('renders only the left chart boundary as draggable', () => {
     render(<PerpDesktopLayout />);
@@ -295,8 +409,10 @@ describe('PerpDesktopLayout web chart split', () => {
     ).toHaveBeenLastCalledWith([620, 448]);
   });
 
-  it('keeps the TradingView workspace mounted when fullscreen changes', () => {
+  it('keeps the workspace mounted and updates order panel visibility in fullscreen', () => {
     const view = render(<PerpDesktopLayout />);
+    const panel = view.getByText('Order info');
+    expect(panel.dataset.visible).toBe('true');
 
     expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
     expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
@@ -304,6 +420,10 @@ describe('PerpDesktopLayout web chart split', () => {
     mockLayoutState = { ...mockLayoutState, chartExpanded: true };
     view.rerender(<PerpDesktopLayout />);
 
+    expect(panel.dataset.visible).toBe('false');
+    mockLayoutState = { ...mockLayoutState, chartExpanded: false };
+    view.rerender(<PerpDesktopLayout />);
+    expect(panel.dataset.visible).toBe('true');
     expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
     expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
   });

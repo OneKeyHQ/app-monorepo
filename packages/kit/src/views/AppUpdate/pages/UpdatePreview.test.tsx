@@ -15,6 +15,11 @@
 //
 // yarn jest packages/kit/src/views/AppUpdate/pages/UpdatePreview.test.tsx
 
+type IRootState = ReturnType<
+  NonNullable<typeof rootNavigationRef.current>['getRootState']
+>;
+const mockGetRootState = jest.fn<IRootState, []>();
+
 jest.mock('@react-navigation/core', () => {
   const fn = jest.fn();
   (globalThis as any).__usePreventRemove = fn;
@@ -52,6 +57,7 @@ jest.mock('@onekeyhq/components', () => {
   Page.Body = ({ children }: any) =>
     React.createElement(React.Fragment, null, children);
   return {
+    rootNavigationRef: { current: { getRootState: () => mockGetRootState() } },
     Page,
     ScrollView: Passthrough,
     SizableText: Passthrough,
@@ -122,6 +128,14 @@ jest.mock('../components/ViewUpdateHistory', () => ({
 
 import { act, render, renderHook } from '@testing-library/react';
 
+import type { rootNavigationRef } from '@onekeyhq/components';
+import {
+  EAppUpdateRoutes,
+  EModalRoutes,
+  ERootRoutes,
+} from '@onekeyhq/shared/src/routes';
+
+import { isForceUpdateUiActive } from '../hooks/forceUpdateSurfaces';
 import {
   CONTACT_SUPPORT_HANDOFF_WAIT_MS,
   markPendingContactSupportHandoff,
@@ -140,15 +154,16 @@ const actionButtonFn = g.__actionButtonFn as jest.Mock;
 const pageHeaderFn = g.__pageHeaderFn as jest.Mock;
 const appStateAddEventListener = g.__appStateAddEventListener as jest.Mock;
 
-function renderPreview(params: Record<string, unknown>) {
+function renderPreview(params: Record<string, unknown>, key?: string) {
   return render(
     // route is the only prop the page reads.
-    <UpdatePreview route={{ params } as any} {...({} as any)} />,
+    <UpdatePreview route={{ params, key } as any} {...({} as any)} />,
   );
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockGetRootState.mockReset();
   // Reset the placeholder snapshot before each test.
   atomHolder.value = {
     status: 'done',
@@ -175,6 +190,64 @@ describe('UpdatePreview first-frame force lock', () => {
 
     expect(usePreventRemove).toHaveBeenCalled();
     expect(usePreventRemove.mock.calls[0][0]).toBe(false);
+    expect(isForceUpdateUiActive()).toBe(false);
+  });
+
+  test('recognizes a dispatched mandatory preview until its mounted whitelist decision takes over', async () => {
+    const params = { isForceUpdate: true };
+    const rootRoute = {
+      key: 'update-modal',
+      name: ERootRoutes.iOSFullScreen,
+      params: {
+        screen: EModalRoutes.AppUpdateModal,
+        params: { screen: EAppUpdateRoutes.UpdatePreview, params },
+      },
+    };
+    mockGetRootState.mockReturnValue({
+      routes: [rootRoute],
+    } as IRootState);
+    expect(isForceUpdateUiActive()).toBe(true);
+
+    const pageKey = 'update-preview';
+    mockGetRootState.mockReturnValue({
+      routes: [
+        {
+          ...rootRoute,
+          state: {
+            routes: [
+              {
+                name: EModalRoutes.AppUpdateModal,
+                state: {
+                  routes: [
+                    {
+                      key: pageKey,
+                      name: EAppUpdateRoutes.UpdatePreview,
+                      params,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    } as IRootState);
+    expect(isForceUpdateUiActive()).toBe(true);
+
+    fetchAppUpdateInfo.mockResolvedValue({
+      status: 'notify',
+      updateStrategy: 2,
+    });
+    const preview = renderPreview(params, pageKey);
+    expect(isForceUpdateUiActive()).toBe(true);
+    await act(async () => {});
+    expect(isForceUpdateUiActive()).toBe(false);
+
+    mockGetRootState.mockReturnValue({
+      routes: [{ name: ERootRoutes.Main }],
+    } as IRootState);
+    preview.unmount();
+    expect(isForceUpdateUiActive()).toBe(false);
   });
 
   test('unlocks a force-opened preview when remote response downgrades strategy to non-force (forceUpdateWhitelist)', async () => {

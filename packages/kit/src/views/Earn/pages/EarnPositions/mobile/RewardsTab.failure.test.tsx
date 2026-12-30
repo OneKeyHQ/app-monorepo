@@ -364,3 +364,17 @@ describe('a positions read that failed, where the page has no line of its own', 
     expect(screen.queryByText('referral_perks_load_failed__msg')).toBeNull();
   });
 });
+
+it('waits for the first stage ledger read before painting partial position rewards so rows do not jump on arrival (OK-69085)', () => {
+  mockHasGroups = true;
+  const view = render(
+    <RewardsTab {...props} stage="pending" rewards={undefined} isLoading />,
+  );
+  expect(screen.getByText('loading')).toBeTruthy();
+  expect(screen.queryByText('Available reward')).toBeNull();
+  view.rerender(
+    <RewardsTab {...props} stage="pending" rewards={emptyRewards('pending')} />,
+  );
+  expect(screen.queryByText('loading')).toBeNull();
+  expect(screen.getByText('Available reward')).toBeTruthy();
+});

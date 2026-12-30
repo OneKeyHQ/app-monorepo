@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 type IBoxProps = { children?: ReactNode };
 const mockNativeSnapshots: NativeListProps['snapshot'][] = [];
 let mockNativeRowAction: NativeListProps['onRowAction'];
+let mockNativeListMounts = 0;
 
 const mockRecentData = {
   recentRecipients: [
@@ -38,13 +39,19 @@ jest.mock('react-intl', () => ({
     locale: 'en',
   }),
 }));
-jest.mock('@onekeyfe/react-native-native-list', () => ({
-  NativeList: ({ snapshot, onRowAction }: NativeListProps) => {
-    mockNativeRowAction = onRowAction;
-    mockNativeSnapshots.push(snapshot);
-    return null;
-  },
-}));
+jest.mock('@onekeyfe/react-native-native-list', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
+  return {
+    NativeList: ({ snapshot, onRowAction }: NativeListProps) => {
+      mockNativeRowAction = onRowAction;
+      mockNativeSnapshots.push(snapshot);
+      useEffect(() => {
+        mockNativeListMounts += 1;
+      }, []);
+      return null;
+    },
+  };
+});
 jest.mock(
   '@onekeyhq/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/accountSelectorNativeListV2',
   () => ({
@@ -133,6 +140,7 @@ import {
 } from '@testing-library/react';
 
 import { ActionList } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import RecentRecipients from './RecentRecipients';
 
@@ -238,6 +246,54 @@ describe('RecentRecipients row press', () => {
         mockNativeRowAction?.({ ...event, rowKey: 'missing-recipient' }),
       );
       expect(ActionList.show).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+// OK-70577: Android's list keeps a row that stays in the list where it is on
+// screen. A search puts name matches above it, so the list was left scrolled
+// under a pager header that was still open, and rows were drawn over the
+// address input. Each applied search has to start a new list there.
+describe('RecentRecipients native list on a new search', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    { isAndroid: true, lists: 2 },
+    { isAndroid: false, lists: 1 },
+  ])(
+    'starts a new list on Android only (android=$isAndroid)',
+    ({ isAndroid, lists }) => {
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', isAndroid);
+      mockNativeListMounts = 0;
+      const { rerender } = render(
+        <RecentRecipients nativeList accountId="acc-1" networkId="evm--1" />,
+      );
+      expect(mockNativeListMounts).toBe(1);
+
+      rerender(
+        <RecentRecipients
+          nativeList
+          accountId="acc-1"
+          networkId="evm--1"
+          searchKey="hidden"
+          isSearchMode
+        />,
+      );
+      expect(mockNativeListMounts).toBe(lists);
+
+      // The same search keeps its list: rows are only redrawn.
+      rerender(
+        <RecentRecipients
+          nativeList
+          accountId="acc-1"
+          networkId="evm--1"
+          searchKey="hidden"
+          isSearchMode
+        />,
+      );
+      expect(mockNativeListMounts).toBe(lists);
     },
   );
 });

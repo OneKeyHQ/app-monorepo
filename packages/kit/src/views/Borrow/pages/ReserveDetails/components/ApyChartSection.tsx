@@ -3,6 +3,7 @@ import { memo } from 'react';
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack, YStack, useMedia } from '@onekeyhq/components';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ApyChartBase } from '@onekeyhq/kit/src/views/Staking/components/ApyChartBase';
 import { GridItem } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/GridItemV2';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -73,6 +74,7 @@ function ApyChartSectionComponent({
 }: IApyChartSectionProps) {
   const intl = useIntl();
   const media = useMedia();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
 
   return (
     <YStack gap="$6">
@@ -127,7 +129,12 @@ function ApyChartSectionComponent({
 
         {/* Supply Metrics (optional) */}
         {metrics ? (
-          <XStack flexWrap="wrap" mt="$6">
+          <XStack
+            flexWrap="wrap"
+            mt="$6"
+            // The cells' own $3 sits outside the page's edges
+            mx={isEarnDesktopDesign ? '$-3' : undefined}
+          >
             {metrics.maxLtv ? (
               <GridItem
                 title={{

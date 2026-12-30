@@ -267,7 +267,7 @@ const ReserveDetailsPage = () => {
       tabRoute={ETabRoutes.Earn}
       showBackButton
       header={
-        <XStack ml="auto" pr="$2">
+        <XStack ml="auto">
           <ManagersSection managers={details?.managers} />
         </XStack>
       }
@@ -286,6 +286,7 @@ const ReserveDetailsPage = () => {
             logoURI={logoURI}
             onShare={isShareMetadataReady ? handleShare : undefined}
             position={positionBlock}
+            onRetryPosition={position.isError ? position.refresh : undefined}
           />
         </Stack>
         {isModalPage ? null : (

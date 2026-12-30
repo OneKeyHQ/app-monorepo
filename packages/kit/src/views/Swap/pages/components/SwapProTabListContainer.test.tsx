@@ -6,6 +6,7 @@ import type { PropsWithChildren } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
+import { ETabName } from '@onekeyhq/kit/src/components/tradingTabNames';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -15,7 +16,9 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
-import SwapProTabListContainer from './SwapProTabListContainer';
+import SwapProTabListContainer, {
+  type ISelectOrderTab,
+} from './SwapProTabListContainer';
 
 let mockTab = ESwapTabSwitchType.SWAP;
 let mockNetworks: Partial<ISwapNetwork>[] = [];
@@ -194,13 +197,13 @@ describe('SwapProTabListContainer', () => {
 
   it('returns to the mobile TWAP history tab on Done', () => {
     mockTab = ESwapTabSwitchType.TWAP;
-    const orderHistoryRef = createRef<() => void>();
+    const orderTabRef = createRef<ISelectOrderTab>();
     render(
       <SwapProTabListContainer
         onTokenPress={jest.fn()}
         supportNetworksList={[]}
         supportNetworksReady
-        orderHistoryRef={orderHistoryRef}
+        orderTabRef={orderTabRef}
         customOpenOrdersContent={<span>open</span>}
         customOrderHistoryContent={<span>history</span>}
       />,
@@ -208,7 +211,7 @@ describe('SwapProTabListContainer', () => {
     fireEvent.click(screen.getByText('SwapProOpenOrders'));
     expect(selectedTab()).toBe('SwapProOpenOrders');
     act(() => {
-      orderHistoryRef.current?.();
+      orderTabRef.current?.(ETabName.SwapOrderHistory);
     });
     expect(selectedTab()).toBe('SwapOrderHistory');
   });

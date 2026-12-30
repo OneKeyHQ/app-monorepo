@@ -22,6 +22,7 @@ import type {
 
 import { MarketWatchListProviderMirrorV2 } from '../../../Market/MarketWatchListProviderMirrorV2';
 import {
+  ASSET_MARKET_PAGE_CONTENT_STYLE,
   AssetMarketPriceChange,
   AssetMarketSimpleChart,
 } from '../../components/AssetMarketSimpleChart';
@@ -97,7 +98,7 @@ function MarketChartContent() {
     <Page>
       <Page.Header headerTitle={renderHeaderTitle} />
       <Page.Body>
-        <ScrollView>
+        <ScrollView contentContainerStyle={ASSET_MARKET_PAGE_CONTENT_STYLE}>
           <YStack px="$5" py="$3" gap="$1">
             {price === undefined ? (
               <SizableText size="$heading3xl">--</SizableText>

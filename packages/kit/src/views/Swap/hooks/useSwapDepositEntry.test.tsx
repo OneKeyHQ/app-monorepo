@@ -26,7 +26,7 @@ const mockResolveSwapNetworkAccount = jest.fn<
     },
   ]
 >();
-jest.mock('./useSwapAccount', () => ({
+jest.mock('./resolveSwapNetworkAccount', () => ({
   resolveSwapNetworkAccount: (
     ...args: Parameters<typeof mockResolveSwapNetworkAccount>
   ) => mockResolveSwapNetworkAccount(...args),

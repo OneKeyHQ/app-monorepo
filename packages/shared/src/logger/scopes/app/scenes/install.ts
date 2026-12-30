@@ -1,3 +1,4 @@
+/* cspell:ignore gbraid gclid wbraid */
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
@@ -9,6 +10,15 @@ export type IInstallAttributionParams = {
   utmMedium?: string;
   utmSource?: string;
   utmTerm?: string;
+};
+
+type IGooglePlayInstallAttributionParams = IInstallAttributionParams & {
+  $insertId?: string;
+  $timestamp?: number;
+  gadSource?: string;
+  gbraid?: string;
+  gclid?: string;
+  wbraid?: string;
 };
 
 export type IAppClipInstallAttributionParams = IInstallAttributionParams & {
@@ -34,6 +44,46 @@ export type IDirectInstallAttributionParams = IInstallAttributionParams & {
   $timestamp?: number;
 };
 
+export type IAppleAdsAttributionLogParams = {
+  step:
+    | 'start'
+    | 'skip'
+    | 'request_token'
+    | 'exchange_start'
+    | 'retry'
+    | 'error'
+    | 'handled';
+  code?: number;
+  installedAt?: number;
+  installer?:
+    | 'appStore'
+    | 'testFlight'
+    | 'other'
+    | 'playStore'
+    | 'huaweiAppGallery'
+    | 'unknown'
+    | 'error';
+  reason?:
+    | 'travel_mode'
+    | 'unsupported_native'
+    | 'already_handled'
+    | 'invalid_installed_at'
+    | 'future_installed_at'
+    | 'install_too_old'
+    | 'token_request_failed'
+    | 'empty_token'
+    | 'exchange_request_failed'
+    | 'token_rejected'
+    | 'token_rejected_limit'
+    | 'permanent_400'
+    | 'incomplete_exchange'
+    | 'non_ios_store'
+    | 'non_main_thread'
+    | 'e2e';
+  session?: 'ready' | 'tokenRejected' | 'settled';
+  tokenLength?: number;
+};
+
 export class InstallScene extends BaseScene {
   @LogToServer({ level: 'info', waitForServer: true })
   private installAttribution(params: IInstallAttributionParams) {
@@ -51,9 +101,17 @@ export class InstallScene extends BaseScene {
   }
 
   public reportGooglePlayInstallAttribution(
-    params: IInstallAttributionParams,
+    params: IGooglePlayInstallAttributionParams,
   ): Promise<void> {
-    this.logInstallAttribution(params);
+    const {
+      $insertId: _insertId,
+      $timestamp: _timestamp,
+      gclid: _gclid,
+      gbraid: _gbraid,
+      wbraid: _wbraid,
+      ...localParams
+    } = params;
+    this.logInstallAttribution(localParams);
     return this.installAttribution(params) as unknown as Promise<void>;
   }
 
@@ -76,6 +134,11 @@ export class InstallScene extends BaseScene {
     } = params;
     this.logInstallAttribution(localParams);
     return this.installAttribution(params) as unknown as Promise<void>;
+  }
+
+  @LogToLocal({ level: 'info' })
+  public appleAdsAttribution(params: IAppleAdsAttributionLogParams) {
+    return params;
   }
 
   @LogToLocal({ level: 'error' })

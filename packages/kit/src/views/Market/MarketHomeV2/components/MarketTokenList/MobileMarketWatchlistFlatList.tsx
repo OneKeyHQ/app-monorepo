@@ -19,7 +19,6 @@ import {
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
-import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -54,7 +53,6 @@ interface IMobileMarketWatchlistFlatListProps {
   selectedFilter?: IWatchlistFilterType;
   isTabActive?: boolean;
   enableWebSocket?: boolean;
-  shouldSuppressItemPress?: () => boolean;
   // Reports whether the list renders its empty state, so the owning layout
   // can hide the watchlist sub-header in step with the list body.
   onEmptyStateChange?: (showsEmptyState: boolean) => void;
@@ -66,7 +64,6 @@ function MobileMarketWatchlistFlatListImpl({
   selectedFilter = DEFAULT_WATCHLIST_FILTER,
   isTabActive = true,
   enableWebSocket = false,
-  shouldSuppressItemPress,
   onEmptyStateChange,
 }: IMobileMarketWatchlistFlatListProps) {
   const intl = useIntl();
@@ -245,18 +242,15 @@ function MobileMarketWatchlistFlatListImpl({
     [],
   );
   const handleWebPressIn = useCallback((item: IMarketToken) => {
-    const token = item;
     void preloadMarketDetailV2Page({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: Boolean(resolveMarketStockId(token)),
       layout: 'mobile',
     });
-    prewarmMarketTokenImages(token);
+    prewarmMarketTokenImages(item);
   }, []);
   const handleWebPress = useCallback(
     (item: IMarketToken) => {
-      if (shouldSuppressItemPress?.()) return;
       if (item.perpsCoin) {
         navigateToPerps(item.perpsCoin);
         return;
@@ -269,7 +263,7 @@ function MobileMarketWatchlistFlatListImpl({
         isNative: item.isNative,
       });
     },
-    [navigateToPerps, shouldSuppressItemPress, toMarketDetailPage],
+    [navigateToPerps, toMarketDetailPage],
   );
 
   const Content = AppPagerContent;
@@ -285,7 +279,6 @@ function MobileMarketWatchlistFlatListImpl({
         <Stack
           justifyContent="center"
           {...getMarketEmptyWatchlistContainerProps({
-            isNativeAndroid: false,
             isWeb: Boolean(platformEnv.isWeb),
           })}
           alignItems="center"

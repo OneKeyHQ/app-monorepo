@@ -7,7 +7,11 @@ import {
 } from '@onekeyhq/shared/src/consts/addresses';
 import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 
-import { assertUSDaiSwapBatch, verifyUSDaiSwap } from './usdAiSwap';
+import {
+  assertUSDaiSwapBatch,
+  isUSDaiSwapQuoteExpiredError,
+  verifyUSDaiSwap,
+} from './usdAiSwap';
 
 const router = '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae';
 const owner = '0x1111111111111111111111111111111111111111';
@@ -209,6 +213,26 @@ describe('USD.AI USDC swaps', () => {
     expect(() => verifyUSDaiSwap(request)).toThrow();
   });
 
+  it('accepts empty or OneKey LI.FI calldata integrator values when all fund invariants hold (OK-70279)', () => {
+    const splitFeeLegs = [
+      leg('3000', ArbitrumUSDC),
+      leg('997000', ArbitrumSUSDai),
+    ];
+    for (const integrator of ['', 'onekey']) {
+      expect(
+        verifyUSDaiSwap(fixture({ direct: true, integrator }).request).spender,
+      ).toBe(router);
+      expect(
+        verifyUSDaiSwap(
+          fixture({ direct: true, integrator, legs: splitFeeLegs }).request,
+        ).spender,
+      ).toBe(router);
+      expect(verifyUSDaiSwap(fixture({ integrator }).request).spender).toBe(
+        router,
+      );
+    }
+  });
+
   it('checks the actual call even without approval', () => {
     const { request } = fixture();
     for (const patch of [
@@ -265,4 +289,240 @@ describe('USD.AI USDC swaps', () => {
       ).toThrow();
     }
   });
+
+  it('accepts sub-10 bps LI.FI build quote drift and marks larger adverse drift as quote expired (OK-69508)', () => {
+    const base = fixture({ direct: true });
+    // 0.0012 bps adverse drift (1.0 -> 0.99999988, 1% slippage -> 989999881200000000)
+    const minorDrift = fixture({
+      direct: true,
+      minimum: '989999881200000000',
+    });
+    expect(
+      verifyUSDaiSwap({
+        ...minorDrift.request,
+        quote: base.request.quote,
+        build: { ...minorDrift.request.build, toAmount: '0.99999988' },
+      }).spender,
+    ).toBe(router);
+
+    // Exactly 10 bps adverse drift (1.0 -> 0.999, 1% slippage -> 989010000000000000)
+    const boundary = fixture({
+      direct: true,
+      minimum: '989010000000000000',
+    });
+    expect(
+      verifyUSDaiSwap({
+        ...boundary.request,
+        quote: base.request.quote,
+        build: { ...boundary.request.build, toAmount: '0.999' },
+      }).spender,
+    ).toBe(router);
+
+    // > 10 bps adverse drift (1.0 -> 0.9989, 1% slippage -> 988911000000000000): structured expired error
+    const expired = fixture({
+      direct: true,
+      minimum: '988911000000000000',
+    });
+    let caught: unknown;
+    try {
+      verifyUSDaiSwap({
+        ...expired.request,
+        quote: base.request.quote,
+        build: { ...expired.request.build, toAmount: '0.9989' },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(isUSDaiSwapQuoteExpiredError(caught)).toBe(true);
+
+    // Malicious receiver alongside > 10 bps drift must still reject as Unsupported USD.AI swap, never expired
+    const malicious = fixture({
+      direct: true,
+      receiver: other,
+      minimum: '988911000000000000',
+    });
+    let maliciousError: unknown;
+    try {
+      verifyUSDaiSwap({
+        ...malicious.request,
+        quote: base.request.quote,
+        build: { ...malicious.request.build, toAmount: '0.9989' },
+      });
+    } catch (error) {
+      maliciousError = error;
+    }
+    expect(maliciousError).toBeDefined();
+    expect(isUSDaiSwapQuoteExpiredError(maliciousError)).toBe(false);
+  });
+
+  it.each([
+    {
+      label: '6-decimal Route C',
+      direct: false,
+      strictMinToAmount: '0.995',
+      strictUnits: '995000',
+      oneUnitBelowStrict: '994999',
+      driftedBelowStrict: '994005',
+      oneUnitBelowOrdinary: '989999',
+      expiredBuildAmount: '0.9989',
+    },
+    {
+      label: '18-decimal Route A',
+      direct: true,
+      strictMinToAmount: '0.995',
+      strictUnits: '995000000000000000',
+      oneUnitBelowStrict: '994999999999999999',
+      driftedBelowStrict: '994005000000000000',
+      oneUnitBelowOrdinary: '989999999999999999',
+      expiredBuildAmount: '0.9989',
+    },
+  ])(
+    'preserves stricter explicit quote floors without 1-unit relaxation or drift scaling ($label)',
+    ({
+      direct,
+      strictMinToAmount,
+      strictUnits,
+      oneUnitBelowStrict,
+      driftedBelowStrict,
+      oneUnitBelowOrdinary,
+      expiredBuildAmount,
+    }) => {
+      // Ordinary zero-drift floor rejects 1 base unit below 1% slippage floor
+      expect(() =>
+        verifyUSDaiSwap(
+          fixture({ direct, minimum: oneUnitBelowOrdinary }).request,
+        ),
+      ).toThrow('Unsupported USD.AI swap');
+
+      const strictQuote = {
+        ...fixture({ direct }).request.quote,
+        minToAmount: strictMinToAmount,
+      };
+      const strictEstimateQuote = {
+        ...fixture({ direct }).request.quote,
+        quoteResultCtx: {
+          lifiQuoteResultCtx: {
+            stepInfo: {
+              estimate: {
+                approvalAddress: router,
+                toAmountMin: strictUnits,
+              },
+            },
+          },
+        },
+      };
+
+      for (const quote of [strictQuote, strictEstimateQuote]) {
+        // Zero drift: 1 base unit below promised strict floor MUST reject
+        expect(() =>
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: oneUnitBelowStrict }).request,
+            quote,
+          }),
+        ).toThrow('Unsupported USD.AI swap');
+
+        // Zero drift: exact promised strict floor succeeds
+        expect(
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: strictUnits }).request,
+            quote,
+          }).spender,
+        ).toBe(router);
+
+        // 10 bps adverse drift: calldata above ordinary slippage floor but below strict floor MUST reject
+        expect(() =>
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: driftedBelowStrict }).request,
+            quote,
+            build: { ...fixture({ direct }).request.build, toAmount: '0.999' },
+          }),
+        ).toThrow('Unsupported USD.AI swap');
+
+        // 10 bps adverse drift: calldata still honoring the strict floor succeeds
+        expect(
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: strictUnits }).request,
+            quote,
+            build: { ...fixture({ direct }).request.build, toAmount: '0.999' },
+          }).spender,
+        ).toBe(router);
+
+        // > 10 bps adverse drift: expired only if calldata honored strict floor; otherwise hard reject
+        let expiredErr: unknown;
+        try {
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: strictUnits }).request,
+            quote,
+            build: {
+              ...fixture({ direct }).request.build,
+              toAmount: expiredBuildAmount,
+            },
+          });
+        } catch (err) {
+          expiredErr = err;
+        }
+        expect(isUSDaiSwapQuoteExpiredError(expiredErr)).toBe(true);
+
+        let hardRejectErr: unknown;
+        try {
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: oneUnitBelowStrict }).request,
+            quote,
+            build: {
+              ...fixture({ direct }).request.build,
+              toAmount: expiredBuildAmount,
+            },
+          });
+        } catch (err) {
+          hardRejectErr = err;
+        }
+        expect(hardRejectErr).toBeDefined();
+        expect(isUSDaiSwapQuoteExpiredError(hardRejectErr)).toBe(false);
+
+        // Tighter build.slippage (0.5%) must NOT reclassify the quote's 1%-slippage strict floor as ordinary
+        expect(() =>
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: driftedBelowStrict }).request,
+            quote,
+            build: {
+              ...fixture({ direct }).request.build,
+              toAmount: '0.999',
+              slippage: 0.5,
+            },
+          }),
+        ).toThrow('Unsupported USD.AI swap');
+
+        expect(
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: strictUnits }).request,
+            quote,
+            build: {
+              ...fixture({ direct }).request.build,
+              toAmount: '0.999',
+              slippage: 0.5,
+            },
+          }).spender,
+        ).toBe(router);
+
+        let mixedSlippageHardReject: unknown;
+        try {
+          verifyUSDaiSwap({
+            ...fixture({ direct, minimum: driftedBelowStrict }).request,
+            quote,
+            build: {
+              ...fixture({ direct }).request.build,
+              toAmount: expiredBuildAmount,
+              slippage: 0.5,
+            },
+          });
+        } catch (err) {
+          mixedSlippageHardReject = err;
+        }
+        expect(mixedSlippageHardReject).toBeDefined();
+        expect(isUSDaiSwapQuoteExpiredError(mixedSlippageHardReject)).toBe(
+          false,
+        );
+      }
+    },
+  );
 });

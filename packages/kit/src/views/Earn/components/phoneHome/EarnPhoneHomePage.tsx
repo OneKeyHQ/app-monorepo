@@ -709,10 +709,9 @@ export function EarnPhoneHomePage({
         <EarnEmptyState
           testID="earn-phone-list-no-match"
           kind="miss"
-          title={intl.formatMessage(
-            { id: ETranslations.earn_search_no_tokens_match__title },
-            { query: searchText.trim() },
-          )}
+          title={intl.formatMessage({
+            id: ETranslations.global_search_no_results_title,
+          })}
           action={{
             label: intl.formatMessage({
               id: ETranslations.earn_clear_search__action,

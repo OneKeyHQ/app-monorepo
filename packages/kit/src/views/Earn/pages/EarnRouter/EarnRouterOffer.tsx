@@ -24,7 +24,10 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 import { formatTvl } from '../../../Staking/components/ProtocolDisplayShared';
 import { getProtocolAprDisplay } from '../../../Staking/components/UniversalStake';
 import { AprText } from '../../components/AprText';
-import { getCatalogMaturity } from '../../components/desktopHome/desktopCatalog';
+import {
+  getCatalogMaturity,
+  getCatalogProviderName,
+} from '../../components/desktopHome/desktopCatalog';
 import {
   collectLendingOffers,
   collectNetworkOffers,
@@ -145,11 +148,21 @@ export const getOfferSymbol = (
 ) =>
   offer.kind === 'lending' ? offer.offer.symbol : offer.item.symbol || fallback;
 
-export const getOfferName = (offer: IEarnDesktopHoldOffer) =>
-  offer.catalogOffer?.providerName ||
-  (offer.kind === 'lending'
-    ? offer.offer.marketLabel
-    : getEarnProviderDisplayName(offer.item.provider.name));
+export const getOfferName = (offer: IEarnDesktopHoldOffer) => {
+  if (offer.kind === 'lending') {
+    return (
+      offer.catalogOffer?.providerName ||
+      offer.offer.displayLabel ||
+      offer.offer.marketLabel
+    );
+  }
+  return offer.catalogOffer
+    ? getCatalogProviderName(
+        offer.item.provider.name,
+        offer.catalogOffer.providerName,
+      )
+    : getEarnProviderDisplayName(offer.item.provider.name);
+};
 
 export const getOfferLogo = (offer: IEarnDesktopHoldOffer) =>
   offer.kind === 'lending'
@@ -163,6 +176,7 @@ export const getOfferSubtitle = (
   intl: IntlShape,
 ) => {
   if (offer.kind === 'lending') {
+    if (offer.offer.marketPair) return offer.offer.marketPair;
     return offer.catalogOffer?.kind === 'lending' &&
       offer.catalogOffer.providerName &&
       offer.catalogOffer.marketName !== offer.catalogOffer.providerName
@@ -183,15 +197,18 @@ export const getOfferSubtitle = (
     : undefined;
 };
 
-// Where a deposit goes, in a line: the protocol, then its vault where it has
-// one ("Morpho Pangolins USDC"). A vault already named after its protocol
-// ("Bitway Absolute Return") stands alone
+// Where a deposit goes, in a line: the protocol, then its vault or its pair
+// where it has one ("Morpho Pangolins USDC", "Morpho WETH / USDC 86%"). A
+// vault already named after its protocol ("Bitway Absolute Return") stands
+// alone
 export const getOfferTarget = (offer: IEarnDesktopHoldOffer) => {
   const name = getOfferName(offer);
-  const vaultName =
-    offer.kind === 'lending' || offer.isFixedRate
-      ? undefined
-      : offer.item.provider.vaultName?.trim();
+  if (offer.kind === 'lending') {
+    return [name, offer.offer.marketPair].filter(Boolean).join(' ');
+  }
+  const vaultName = offer.isFixedRate
+    ? undefined
+    : offer.item.provider.vaultName?.trim();
   if (!vaultName) {
     return name;
   }
@@ -425,7 +442,7 @@ export function getOfferMarkItems(
     items.push({
       key: 'bonus',
       label: bonus.tag,
-      icon: 'StarSolid',
+      icon: 'Ai2StarSolid',
       tone: 'success',
     });
   }

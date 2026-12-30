@@ -110,6 +110,7 @@ const mockPersistHistory = jest.fn<Promise<void>, [unknown]>();
 let mockWaysPhase: 'idle' | 'funding' | 'added' = 'idle';
 // What a whole payment brought, as the ways report it once it landed
 let mockWaysLanded: string | undefined;
+let mockLandedOrderAmount: string | undefined;
 // The ways row's hooks (WAYS-01/02): a short need gets one way, which takes
 // the button
 type IUseEarnWays = typeof import('../../components/EarnWaysRow').useEarnWays;
@@ -150,6 +151,7 @@ const mockUseEarnWays = jest.fn(
       secondary: isShort ? mockWaysSecondary : undefined,
       runWay: mockRunWayByKey,
       landed: mockWaysLanded,
+      landedOrderAmount: mockLandedOrderAmount,
       networkNames: {},
     };
   },
@@ -165,9 +167,23 @@ const mockUseFeeShortfall = jest.fn(
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
+    locale: 'en-US',
     // The shortfall line names how much is missing
-    formatMessage: ({ id }: { id: string }, values?: { short?: string }) =>
-      values?.short ? `${id} ${values.short}` : id,
+    formatMessage: (
+      { id }: { id: string },
+      values?: { short?: string; amount?: string; token?: string },
+    ) => {
+      if (values?.short) {
+        return `${id} ${values.short}`;
+      }
+      if (
+        id === 'provider.min_amount_required' ||
+        id === 'provider.max_amount_required'
+      ) {
+        return `${id} ${values?.amount ?? ''} ${values?.token ?? ''}`;
+      }
+      return id;
+    },
   }),
 }));
 jest.mock('@onekeyhq/components', () => ({
@@ -284,13 +300,11 @@ jest.mock('@onekeyhq/shared/src/utils/numberUtils', () => ({
   >('@onekeyhq/shared/src/utils/numberUtils'),
   numberFormat: (value: string) => value,
 }));
-jest.mock('@onekeyhq/shared/src/utils/tokenRebaseUtils', () => ({
-  __esModule: true,
-  default: {
-    isScalingBalanceMultiplier: () => false,
-    equalBalanceMultipliers: () => true,
-  },
-}));
+jest.mock('@onekeyhq/shared/src/utils/tokenRebaseUtils', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/shared/src/utils/tokenRebaseUtils')
+  >('@onekeyhq/shared/src/utils/tokenRebaseUtils'),
+);
 jest.mock(
   '../../../Borrow/components/ManagePosition/modules/InfoDisplaySection/EarnLendingSummary',
   () => ({
@@ -534,14 +548,9 @@ jest.mock('./earnFundingRegistry', () => ({
   isEarnFundingActive: () => mockOwnConfirmationOpen,
 }));
 jest.mock('./earnRouterSwap', () => ({
-  EarnSwapError: class EarnSwapError extends Error {
-    reason: string;
-
-    constructor(reason: string) {
-      super(reason);
-      this.reason = reason;
-    }
-  },
+  EarnSwapError:
+    jest.requireActual<typeof import('./earnRouterSwap')>('./earnRouterSwap')
+      .EarnSwapError,
   fetchEarnSwapQuote: (params: IQuoteRequest) => mockQuote(params),
   readEarnSwapCredit: (params: unknown) => mockReadSwapCredit(params),
   readEarnSwapBalance: (params: unknown) => mockReadBalance(params),
@@ -706,6 +715,7 @@ beforeEach(() => {
   mockAmountAnswer = undefined;
   mockWaysPhase = 'idle';
   mockWaysLanded = undefined;
+  mockLandedOrderAmount = undefined;
   mockUseFeeShortfall.mockClear();
   mockFeeShortfall = {
     feeShortfall: undefined,
@@ -1430,6 +1440,52 @@ describe.each([
       expect(openPicker).toHaveBeenCalledTimes(1);
     });
 
+    it.each([undefined, 'evm--56'])(
+      'drops an in-flight standalone quote when its payer becomes scaled on %s (OK-69814)',
+      async (payNetworkId) => {
+        mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+        const draw = (balanceMultiplier?: string) => (
+          <EarnRouterSwapDepositForm
+            {...props}
+            payNetworkId={payNetworkId}
+            payToken={{
+              ...payToken,
+              token: { ...payToken.token, balanceMultiplier },
+            }}
+            summaryRequest={sendable}
+            supportsSwapFunding={false}
+          />
+        );
+        const view = render(draw());
+        await settleQuote();
+        const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+        const delayed = Promise.withResolvers<IFetchQuoteResult>();
+        mockQuote.mockClear().mockReturnValueOnce(delayed.promise);
+        const onBroadcast = jest.fn();
+        const pending = ways?.sendTransfer?.(
+          {
+            key: 'swap:pay',
+            kind: payNetworkId ? 'bridge' : 'swap',
+            source: payToken,
+            fromAmount: '1',
+          },
+          { onBroadcast },
+        );
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(mockQuote).toHaveBeenCalledTimes(1);
+        view.rerender(draw('1.5'));
+        await act(async () => {
+          delayed.resolve({ toAmount: '0.99' } as IFetchQuoteResult);
+          await pending;
+        });
+        expect(mockPrepareSwap).not.toHaveBeenCalled();
+        expect(mockNavigateToConfirm).not.toHaveBeenCalled();
+        expect(onBroadcast).not.toHaveBeenCalled();
+      },
+    );
+
     // No combined order across networks (#312): the bridge is a step of
     // its own, run from the ways, then the offer's own form deposits
     // (PHONE-BUILD-PLAN Phase 1, the two-step table). Pay with's token pays
@@ -1648,11 +1704,21 @@ describe.each([
     });
 
     it.each([
-      { output: 'native coin', networkId: 'evm--1', isNativeOutput: true },
-      { output: 'non-EVM token', networkId: 'sol--101', isNativeOutput: false },
+      {
+        output: 'native coin',
+        networkId: 'evm--1',
+        isNativeOutput: true,
+        balanceMultiplier: undefined,
+      },
+      {
+        output: 'scaled token',
+        networkId: 'evm--1',
+        isNativeOutput: false,
+        balanceMultiplier: '1.5',
+      },
     ])(
       'blocks a swap into a $output before quoting while keeping its record recoverable',
-      async ({ networkId, isNativeOutput }) => {
+      async ({ networkId, isNativeOutput, balanceMultiplier }) => {
         const draw = () => (
           <EarnRouterSwapDepositForm
             {...props}
@@ -1661,6 +1727,7 @@ describe.each([
               ...depositToken,
               address: isNativeOutput ? '' : depositToken.address,
               isNative: isNativeOutput,
+              balanceMultiplier,
             }}
             summaryRequest={summary}
           />
@@ -1686,6 +1753,101 @@ describe.each([
         expect(unavailable.textContent).toBe('global.refresh');
         expect(unavailable.disabled).toBe(false);
         expect(mockQuote).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['settlement', 'recovery'])(
+      'runs a two-step Solana Kamino deposit through Swap: %s (OK-69814)',
+      async (scenario) => {
+        mockQuote.mockResolvedValue({ toAmount: '2.41' } as IFetchQuoteResult);
+        const solPayToken: ComponentProps<
+          typeof EarnRouterSwapDepositForm
+        >['payToken'] = {
+          ...payToken,
+          key: 'sol--101|SOL',
+          networkId: 'sol--101',
+          amount: '0.2649',
+          fiatValueUsd: '16.34',
+          priceUsd: '61.68',
+          token: {
+            ...payToken.token,
+            $key: 'sol--101|SOL',
+            networkId: 'sol--101',
+            address: '',
+            symbol: 'SOL',
+            name: 'Solana',
+            decimals: 9,
+            isNative: true,
+          },
+        };
+        const usdgAddress = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH';
+        const onBridgeLanded = jest.fn();
+        const draw = () => (
+          <EarnRouterSwapDepositForm
+            {...props}
+            networkId="sol--101"
+            onBridgeLanded={onBridgeLanded}
+            payToken={solPayToken}
+            depositToken={{
+              address: usdgAddress,
+              symbol: 'USDG',
+              decimals: 6,
+              priceUsd: '1',
+              isNative: false,
+            }}
+            initialAmount="0.03901829"
+            summaryRequest={{ ...sendable, symbol: 'USDG' }}
+          />
+        );
+        const view = render(draw());
+        await settleQuote();
+        const button = screen.getByTestId<HTMLButtonElement>(
+          'earn-router-swap-deposit',
+        );
+        expect(button.textContent).toBe('Deposit');
+        expect(button.disabled).toBe(false);
+        expect(amountLine()).toContain('2.41');
+        expect(screen.queryByTestId('alert')).toBeNull();
+        expect(mockQuote.mock.calls.at(-1)?.[0]).toMatchObject({
+          amount: '0.03901829',
+          standalone: true,
+          fromToken: { networkId: 'sol--101', isNative: true },
+          toToken: { networkId: 'sol--101', contractAddress: usdgAddress },
+        });
+        const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+        expect(ways?.transfer).toEqual({
+          source: solPayToken,
+          fromAmount: '0.03901829',
+        });
+        fireEvent.click(button);
+        expect(mockRunWays).toHaveBeenCalledTimes(1);
+        expect(mockReserveFunding).not.toHaveBeenCalled();
+
+        if (scenario === 'settlement') {
+          mockWaysPhase = 'funding';
+          view.rerender(draw());
+          mockWaysPhase = 'added';
+          mockWaysLanded = '2.45';
+          mockLandedOrderAmount = '2.45';
+          view.rerender(draw());
+          mockWaysPhase = 'idle';
+          view.rerender(draw());
+          expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+          expect(onBridgeLanded).toHaveBeenCalledWith('2.45');
+          return;
+        }
+        mockRetainedFunding = { status: 'submitted', txId: 'old-sol-swap' };
+        view.rerender(draw());
+        expect(button.textContent).toBe('global.refresh');
+        expect(button.disabled).toBe(false);
+        mockRetainedFunding = {
+          status: 'funded',
+          txId: 'old-sol-swap',
+          receivedAmount: '2.41',
+        };
+        view.rerender(draw());
+        expect(button.textContent).toBe('global.refresh');
+        expect(button.disabled).toBe(false);
       },
     );
 
@@ -2207,6 +2369,101 @@ it('keeps the payment-token picker available for an authoritative no-route resul
   fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
   expect(openPayWith).toHaveBeenCalledTimes(1);
   expect(mockQuote).toHaveBeenCalledTimes(1);
+});
+
+describe('Earn deposit quote notices', () => {
+  const { EarnSwapError } =
+    jest.requireMock<typeof import('./earnRouterSwap')>('./earnRouterSwap');
+
+  const settlePreview = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+
+  const minimumError = () =>
+    new EarnSwapError('unsupported', undefined, {
+      kind: 'limit',
+      side: 'min',
+      raw: '5.004679',
+      value: '5.004679',
+      source: 'structured',
+    });
+
+  it('shows the precise provider minimum and clears it immediately when the amount changes', async () => {
+    let resolveNext!: (value: IFetchQuoteResult) => void;
+    const next = new Promise<IFetchQuoteResult>((resolve) => {
+      resolveNext = resolve;
+    });
+    mockQuote.mockRejectedValueOnce(minimumError()).mockReturnValueOnce(next);
+
+    render(<EarnRouterSwapDepositForm {...props} />);
+    await settlePreview();
+
+    expect(screen.getByTestId('alert').textContent).toBe(
+      'provider.min_amount_required 5.004679 PAY',
+    );
+    expect(screen.queryByText('global.an_error_occurred')).toBeNull();
+    expect(
+      screen.queryByText('swap_page.alert.no_provider_supports_trade'),
+    ).toBeNull();
+
+    fireEvent.change(screen.getByTestId('amount'), {
+      target: { value: '6' },
+    });
+    expect(screen.queryByTestId('alert')).toBeNull();
+
+    await settlePreview();
+    expect(screen.queryByTestId('alert')).toBeNull();
+
+    await act(async () => {
+      resolveNext({
+        info: { provider: 'dex', providerName: 'DEX' },
+        fromTokenInfo: {
+          networkId: 'evm--1',
+          contractAddress: '0xpay',
+          symbol: 'PAY',
+          decimals: 18,
+        },
+        toTokenInfo: {
+          networkId: 'evm--1',
+          contractAddress: depositToken.address,
+          symbol: 'ONE',
+          decimals: 18,
+        },
+        fromAmount: '6',
+        toAmount: '5',
+      });
+      await next;
+    });
+    expect(screen.queryByTestId('alert')).toBeNull();
+  });
+
+  it('explains a signed-order-only quote without claiming Swap has no provider', async () => {
+    mockQuote.mockRejectedValueOnce(
+      new EarnSwapError('unsupported', undefined, {
+        kind: 'signedOrderUnsupported',
+      }),
+    );
+
+    render(<EarnRouterSwapDepositForm {...props} />);
+    await settlePreview();
+
+    const text = screen.getByTestId('alert').textContent ?? '';
+    expect(text).toContain(
+      'dapp_connect_security_checks_order_signature_request__title',
+    );
+    expect(text).toContain('provider.unavailable');
+    expect(text).not.toContain('swap_page.alert.no_provider_supports_trade');
+    expect(mockPrepareSwap).not.toHaveBeenCalled();
+    expect(mockConfirmSwap).not.toHaveBeenCalled();
+  });
 });
 
 it.each([

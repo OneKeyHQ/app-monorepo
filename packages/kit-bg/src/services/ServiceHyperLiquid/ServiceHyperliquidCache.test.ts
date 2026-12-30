@@ -567,6 +567,7 @@ describe('ServiceHyperliquidCache account display hydration', () => {
       await perpsActiveAccountSummaryAtom.set(undefined);
       await service.hydratePerpsAccountDisplayCache(account.accountAddress);
       await expect(perpsActiveAccountSummaryAtom.get()).resolves.toMatchObject({
+        isDisplayCache: true,
         accountValue: '20',
         withdrawable: '11',
       });
@@ -748,6 +749,7 @@ describe('ServiceHyperliquidCache account display hydration', () => {
     });
     await service.hydratePerpsAccountDisplayCache('0xabc');
     await expect(perpsSpotBalancesAtom.get()).resolves.toMatchObject({
+      isDisplayCache: true,
       balances: [holding],
       spotTotalUsd: '2.5',
       spotTokenTotalUsd: '0',

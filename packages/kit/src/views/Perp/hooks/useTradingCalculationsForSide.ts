@@ -112,59 +112,9 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
     spotSzDecimals,
   ]);
 
-  const effectiveMaxTradeSzs = useMemo(() => {
-    if (isSpot) {
-      return spotMaxTradeSzs;
-    }
-    if (formData.orderMode !== 'trigger') {
-      return activeAssetData?.maxTradeSzs;
-    }
-
-    const leverageBN = new BigNumber(
-      activeAssetData?.leverage?.value ??
-        activeAsset?.universe?.maxLeverage ??
-        1,
-    );
-    const effectivePrice =
-      effectivePriceBN.isFinite() && effectivePriceBN.gt(0)
-        ? effectivePriceBN
-        : new BigNumber(activeAssetData?.markPx ?? 0);
-    const availableIdx = side === 'long' ? 0 : 1;
-    const balanceBN = new BigNumber(
-      activeAssetData?.availableToTrade?.[availableIdx] ?? 0,
-    );
-
-    const markPriceBN = new BigNumber(activeAssetData?.markPx ?? 0);
-
-    if (
-      !effectivePrice.gt(0) ||
-      !leverageBN.gt(0) ||
-      !balanceBN.gt(0) ||
-      !markPriceBN.gt(0)
-    ) {
-      return activeAssetData?.maxTradeSzs;
-    }
-
-    // Produce tokens-at-markPrice so computeMaxTradeSize converts correctly
-    const triggerMax = balanceBN
-      .multipliedBy(leverageBN)
-      .dividedBy(markPriceBN);
-    return [
-      side === 'long' ? triggerMax.toFixed() : '0',
-      side === 'short' ? triggerMax.toFixed() : '0',
-    ] as [string, string];
-  }, [
-    formData.orderMode,
-    activeAssetData?.maxTradeSzs,
-    activeAssetData?.leverage?.value,
-    activeAssetData?.availableToTrade,
-    activeAssetData?.markPx,
-    activeAsset?.universe?.maxLeverage,
-    effectivePriceBN,
-    isSpot,
-    side,
-    spotMaxTradeSzs,
-  ]);
+  const effectiveMaxTradeSzs = isSpot
+    ? spotMaxTradeSzs
+    : activeAssetData?.maxTradeSzs;
 
   const maxTradeSzBN = useMemo(() => {
     const maxTradeSzs = effectiveMaxTradeSzs || [0, 0];
@@ -273,6 +223,11 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
       price: calculationPriceBN.isFinite() ? calculationPriceBN.toFixed() : '',
       markPrice: calculationMarkPrice,
       maxSize: scaleReduceOnlyMaxSizeBN,
+      availableToTrade:
+        formData.orderMode === 'trigger' &&
+        (formData.triggerReduceOnly === false || availableMarginBN.gt(0))
+          ? (activeAssetData?.availableToTrade ?? [])
+          : undefined,
       maxTradeSzs: effectiveMaxTradeSzs,
       leverageValue: activeAssetData?.leverage?.value,
       fallbackLeverage: activeAsset?.universe?.maxLeverage,
@@ -283,6 +238,10 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
     calculationPriceBN,
     calculationMarkPrice,
     scaleReduceOnlyMaxSizeBN,
+    formData.orderMode,
+    formData.triggerReduceOnly,
+    availableMarginBN,
+    activeAssetData?.availableToTrade,
     effectiveMaxTradeSzs,
     activeAssetData?.leverage?.value,
     activeAsset?.universe?.maxLeverage,
@@ -321,12 +280,7 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
       manualSize: formData.size,
       sizePercent: formData.sizePercent,
       side,
-      price: calculationPriceBN.isFinite() ? calculationPriceBN.toFixed() : '',
-      markPrice: calculationMarkPrice,
-      maxSize: scaleReduceOnlyMaxSizeBN,
-      maxTradeSzs: effectiveMaxTradeSzs,
-      leverageValue: activeAssetData?.leverage?.value,
-      fallbackLeverage: activeAsset?.universe?.maxLeverage,
+      maxSize: maxPositionSizeBN,
       szDecimals: activeAsset?.universe?.szDecimals,
     });
   }, [
@@ -334,12 +288,6 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
     formData.size,
     formData.sizePercent,
     side,
-    calculationPriceBN,
-    calculationMarkPrice,
-    scaleReduceOnlyMaxSizeBN,
-    effectiveMaxTradeSzs,
-    activeAssetData?.leverage?.value,
-    activeAsset?.universe?.maxLeverage,
     activeAsset?.universe?.szDecimals,
     isSpot,
     maxPositionSizeBN,

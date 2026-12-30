@@ -216,7 +216,8 @@ export function parseBorrowReservesPayload(
     payload[section] = {
       ...list,
       assets: usable,
-      ...(section === 'borrowed' && usable.length !== assets.length
+      ...((section === 'borrowed' || section === 'supplied') &&
+      usable.length !== assets.length
         ? { hasDroppedAssets: true }
         : {}),
     };

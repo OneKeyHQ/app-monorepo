@@ -53,7 +53,11 @@ const mockState = {
   isOnline: true,
   locale: 'en-US',
   walletAccount: 'a',
+  indexedId: '',
   perpsAccount: 'a',
+  walletAddress: '',
+  boundAddress: '',
+  statusReady: true,
 };
 const mockStateListeners = new Set<() => void>();
 const mockHooks = {
@@ -75,28 +79,56 @@ function update(next: Partial<typeof mockState>) {
 const mockAccountHooks = {
   useWalletAccount: () => {
     const id = mockHooks.useValue(({ walletAccount }) => walletAccount);
+    const indexedId = mockHooks.useValue((state) => state.indexedId);
+    const address = mockHooks.useValue(({ walletAddress }) => walletAddress);
     return {
       activeAccount: {
         ready: true,
-        account: { id, address: `0x${id}` },
+        indexedAccount: indexedId ? { id: indexedId } : undefined,
+        account: { id, address: address || `0x${id}` },
         wallet: { id: 'wallet' },
       },
     };
   },
   usePerpsAccount: () => {
     const id = mockHooks.useValue(({ perpsAccount }) => perpsAccount);
-    return [{ accountId: id, accountAddress: `0x${id}` }];
+    const indexedAccountId = mockHooks.useValue((state) => state.indexedId);
+    const address = mockHooks.useValue(({ boundAddress }) => boundAddress);
+    return [
+      { accountId: id, indexedAccountId, accountAddress: address || `0x${id}` },
+    ];
   },
 };
 
+const mockPreloadWithdrawal = jest
+  .fn<Promise<void>, [{ accountAddress?: string }]>()
+  .mockResolvedValue(undefined);
 const mockRootListeners = new Set<() => void>();
 const mockRouterCallbacks = new Set<(root: unknown) => void>();
 const mockAppStateListeners = new Set<(state: string) => void>();
 // What the background was told, in order.
 const mockCalls: string[] = [];
-const mockPrepareSymbol = jest.fn();
+type ITestCatalog = { universesByDex: { name: string }[][] };
+const mockPrepareSymbol = jest.fn<
+  { claimed: boolean; tradingUniverse: ITestCatalog } | undefined,
+  []
+>();
+const mockRefreshCatalog = jest.fn<Promise<void>, []>();
+const mockCheckStatus = jest
+  .fn<Promise<void>, []>()
+  .mockResolvedValue(undefined);
+const mockSetRoute = jest.fn(async () => true);
+
+const mockChart: { host?: object } = {};
+jest.mock('@onekeyhq/shared/src/modules/FloatingChart', () => ({
+  __esModule: true,
+  default: {
+    getState: () => mockChart,
+    subscribe: () => () => undefined,
+  },
+}));
 const mockChangeAccount = jest.fn<
-  Promise<{ accountAddress: string }>,
+  Promise<{ accountAddress: string | null } | undefined>,
   [{ accountId: string | null }]
 >();
 const mockSwitchInstrument = jest.fn<Promise<boolean>, unknown[]>();
@@ -163,12 +195,22 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
     default: {
       servicePassword: { refreshHyperLiquidAgentPasswordStatus: jest.fn() },
       serviceHyperliquid: {
-        checkPerpsAccountStatus: jest.fn(),
+        checkPerpsAccountStatus: () => mockCheckStatus(),
         getActiveTradeInstrumentTarget: async () => target,
         prepareInitialSymbolSelect: async () => {
-          mockPrepareSymbol();
-          return { claimed: false, instrumentTarget: target };
+          return {
+            claimed: false,
+            instrumentTarget: target,
+            ...mockPrepareSymbol(),
+          };
         },
+        refreshTradingMeta: () => mockRefreshCatalog(),
+        refreshActiveAssetCtxSnapshot: async () => undefined,
+        hydrateActiveAssetCtxSnapshotCache: async () => undefined,
+      },
+      serviceHyperliquidExchange: {
+        preloadUsdcWithdrawal: (params: { accountAddress?: string }) =>
+          mockPreloadWithdrawal(params),
       },
       serviceHyperliquidSubscription: {
         enableSubscriptionsHandler: call('enable'),
@@ -177,7 +219,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
         pauseSubscriptions: call('pause'),
         forceReloadCandlesWebview: call('reload chart'),
         requestAllDexsAssetCtxsSnapshot: jest.fn(),
-        setRouteSubscriptionState: jest.fn(async () => true),
+        setRouteSubscriptionState: () => mockSetRoute(),
       },
     },
   };
@@ -236,7 +278,8 @@ jest.mock(
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => {
   const none = [{}, jest.fn()];
   return {
-    useOrderBookTickOptionsAtom: () => none,
+    getPerpsPositionSession: () => ({ runtimeId: 'main', revision: 2 }),
+    useEffectiveOrderBookTickOptionsAtom: () => none,
     usePerpsActiveAssetCtxColdCacheAtom: () => none,
     useSubscriptionActiveAtom: () => none,
   };
@@ -258,7 +301,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/perps', () => {
   const asset = [{ coin: 'ETH' }];
   return {
     perpsActiveOrderBookOptionsAtom: { get: async () => undefined },
-    usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
+    usePerpsAccountDisplayReadyAtom: () => [
+      { statusReady: mockHooks.useValue(({ statusReady }) => statusReady) },
+    ],
     usePerpsActiveAccountAtom: () => mockAccountHooks.usePerpsAccount(),
     usePerpsActiveAccountRefreshHookAtom: () => [{ refreshHook: 0 }],
     usePerpsActiveAssetAtom: () => asset,
@@ -315,13 +360,30 @@ beforeEach(() => {
     isLocked: false,
     isOnline: true,
     walletAccount: 'a',
+    indexedId: '',
     perpsAccount: 'a',
+    walletAddress: '',
+    boundAddress: '',
+    statusReady: true,
   });
+  mockChart.host = undefined;
+  mockCheckStatus.mockReset().mockImplementation(async () => {
+    update({ statusReady: true });
+  });
+  mockSetRoute.mockClear();
+
+  mockPreloadWithdrawal.mockClear();
   mockPrepareSymbol.mockClear();
+  mockRefreshCatalog.mockReset();
   mockSwitchInstrument.mockReset().mockResolvedValue(true);
   mockChangeAccount.mockReset().mockImplementation(async ({ accountId }) => {
-    update({ perpsAccount: accountId ?? '' });
-    return { accountAddress: `0x${accountId ?? ''}` };
+    update({
+      perpsAccount: accountId ?? '',
+      boundAddress: mockState.walletAddress,
+    });
+    return {
+      accountAddress: mockState.walletAddress || `0x${accountId ?? ''}`,
+    };
   });
 });
 afterEach(() => {
@@ -330,6 +392,51 @@ afterEach(() => {
 });
 
 describe('the live data of Perps', () => {
+  it('refreshes the persisted trading catalog after initial symbol selection', async () => {
+    const initial = ['BTC', 'xyz:A', 'para:B', 'io:C'].map((name) => [
+      { name },
+    ]);
+    mockPrepareSymbol.mockReturnValueOnce({
+      claimed: true,
+      tradingUniverse: { universesByDex: initial },
+    });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    expect(mockRefreshCatalog).not.toHaveBeenCalled();
+    await act(() => jest.advanceTimersByTimeAsync(1200));
+    expect(mockRefreshCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('warms withdrawals on Perps focus without blocking the trading session', async () => {
+    render(<PerpsGlobalEffects />);
+    await takeCalls();
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
+    mockPreloadWithdrawal.mockRejectedValueOnce(new Error('offline'));
+    expect(await show(ETabRoutes.Perp)).toEqual(STARTED);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(1);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledWith({
+      accountAddress: '0xa',
+    });
+    await show(ETabRoutes.Home);
+    await show(ETabRoutes.Home, PAIR);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a connected account before warming withdrawals on the active tab', async () => {
+    update({ walletAccount: '', perpsAccount: '' });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
+    expect(mockChangeAccount).not.toHaveBeenCalled();
+
+    act(() => update({ walletAccount: 'b', perpsAccount: 'b' }));
+    await takeCalls();
+    expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(1);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledWith({
+      accountAddress: '0xb',
+    });
+  });
+
   it('runs while a pair is open over another tab', async () => {
     render(<PerpsGlobalEffects />);
     expect(await takeCalls()).toEqual(['disable']);
@@ -389,9 +496,9 @@ describe('the live data of Perps', () => {
       const setAppState = (state: string) =>
         act(() => mockAppStateListeners.forEach((listener) => listener(state)));
       setAppState('background');
-      expect(await takeCalls()).toEqual(['disable']);
+      expect(await takeCalls()).toEqual(['disable nativeBackground']);
       setAppState('active');
-      expect(await takeCalls()).toEqual(STARTED);
+      expect(await takeCalls()).toEqual(['resume positionSession']);
     },
   );
 
@@ -429,6 +536,169 @@ describe('the live data of Perps', () => {
 });
 
 describe('the account of Perps', () => {
+  it('stays idle until first use, then follows wallet changes even on Home', async () => {
+    render(<PerpsGlobalEffects />);
+    await settle();
+    expect(mockChangeAccount).not.toHaveBeenCalled();
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home);
+    act(() => update({ walletAccount: 'b' }));
+    await settle();
+    expect(mockState.perpsAccount).toBe('b');
+    await show(ETabRoutes.Perp);
+    await act(() => jest.advanceTimersByTimeAsync(600));
+    expect(mockChangeAccount).toHaveBeenCalledTimes(2);
+    expect(mockCheckStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not restart trading checks when Home changes networks on the same indexed account', async () => {
+    update({ indexedId: 'hd-1--0' });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home);
+    act(() => update({ walletAccount: 'btc', walletAddress: 'bc1' }));
+    await show(ETabRoutes.Perp);
+    await act(() => jest.advanceTimersByTimeAsync(600));
+    expect(mockChangeAccount).toHaveBeenCalledTimes(1);
+    expect(mockCheckStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('only restores missing live status on return to the same address', async () => {
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    for (const statusReady of [true, false]) {
+      await show(ETabRoutes.Home);
+      // A Home deposit on B, then opening a market on A, can leave the
+      // same final binding with the previous trading session torn down.
+      act(() => update({ perpsAccount: 'a', statusReady }));
+      await show(ETabRoutes.Perp);
+      await act(() => jest.advanceTimersByTimeAsync(600));
+      expect(mockChangeAccount).toHaveBeenCalledTimes(1);
+      expect(mockCheckStatus).toHaveBeenCalledTimes(statusReady ? 1 : 2);
+    }
+  });
+
+  it('ignores an older result after switching back during selection', async () => {
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    const pending = Promise.withResolvers<{ accountAddress: string }>();
+    mockChangeAccount.mockReturnValueOnce(pending.promise);
+    act(() => update({ walletAccount: 'b' }));
+    act(() => update({ walletAddress: '0xbb' }));
+    await show(ETabRoutes.Home);
+    act(() => update({ walletAccount: 'a' }));
+    await show(ETabRoutes.Perp);
+    await act(async () => pending.resolve({ accountAddress: '0xb' }));
+    expect(
+      mockChangeAccount.mock.calls.map(([params]) => params.accountId),
+    ).toEqual(['a', 'b', 'a']);
+    expect(mockCheckStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('repairs a late Home binding even during a status check', async () => {
+    const checking = Promise.withResolvers<void>();
+    mockCheckStatus.mockReturnValueOnce(checking.promise);
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home);
+    await show(ETabRoutes.Perp);
+    expect(mockChangeAccount).toHaveBeenCalledTimes(1);
+    act(() => update({ perpsAccount: 'b' }));
+    await settle();
+    expect(mockState.perpsAccount).toBe('a');
+    await act(async () => checking.resolve());
+  });
+
+  it('cancels a stale focus check if the user leaves during its delay', async () => {
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home);
+    await act(() =>
+      jest.advanceTimersByTimeAsync(timerUtils.getTimeDurationMs({ hour: 2 })),
+    );
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home);
+    await act(() => jest.advanceTimersByTimeAsync(600));
+    expect(mockCheckStatus).toHaveBeenCalledTimes(1);
+    await show(ETabRoutes.Perp);
+    await act(() => jest.advanceTimersByTimeAsync(600));
+    expect(mockCheckStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('still follows a connected wallet changing its address under a deposit', async () => {
+    const external = 'external--60--wallet';
+    update({
+      walletAccount: external,
+      perpsAccount: external,
+      walletAddress: '0xa',
+      boundAddress: '0xa',
+    });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home, DEPOSIT);
+    act(() => update({ walletAddress: '0xb' }));
+    await settle();
+    expect(mockChangeAccount).toHaveBeenCalledTimes(2);
+    act(() => update({ walletAccount: '', walletAddress: '' }));
+    await settle();
+    expect(mockState.perpsAccount).toBe('');
+  });
+
+  it('checks the connected address if Home won the concurrent selection', async () => {
+    const external = 'external--60--wallet';
+    update({
+      walletAccount: external,
+      perpsAccount: external,
+      walletAddress: '0xa',
+      boundAddress: '0xa',
+    });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    mockChangeAccount.mockResolvedValueOnce(undefined);
+    act(() => update({ walletAddress: '0xb' }));
+    await settle();
+    act(() => update({ boundAddress: '0xb', statusReady: false }));
+    await act(() => jest.advanceTimersByTimeAsync(600));
+    expect(mockCheckStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the account in sync for a floating chart over another tab', async () => {
+    mockChart.host = {};
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home);
+    act(() => update({ walletAccount: 'b' }));
+    await settle();
+    expect(mockState.perpsAccount).toBe('b');
+  });
+
+  it('retries an interrupted wallet change on the next visit', async () => {
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    await show(ETabRoutes.Home);
+    mockChangeAccount.mockResolvedValueOnce(undefined);
+    act(() => update({ walletAccount: 'b' }));
+    await settle();
+    expect(mockState.perpsAccount).toBe('a');
+    await show(ETabRoutes.Perp);
+    expect(mockState.perpsAccount).toBe('b');
+    expect(mockCheckStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips a status check on a superseded or unavailable selection', async () => {
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    mockCheckStatus.mockClear();
+    mockChangeAccount
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ accountAddress: null });
+    act(() => update({ walletAccount: 'b' }));
+    await settle();
+    act(() => update({ walletAccount: 'c' }));
+    await settle();
+    expect(mockCheckStatus).not.toHaveBeenCalled();
+  });
+
   let shown: { canSubmit: boolean; positions: unknown[] } | undefined;
   function PairPage() {
     const canSubmit = useIsPerpsAccountSelectionResolved();
@@ -455,6 +725,7 @@ describe('the account of Perps', () => {
       return { accountAddress: `0x${accountId ?? ''}` };
     });
     act(() => update({ walletAccount: 'b' }));
+    mockPreloadWithdrawal.mockClear();
     await show(ETabRoutes.Home, PAIR);
     render(<PairPage />);
     expect(mockChangeAccount).toHaveBeenLastCalledWith(
@@ -462,8 +733,12 @@ describe('the account of Perps', () => {
     );
     // Until then nothing of the former account shows, nor can be traded.
     expect(shown).toEqual({ canSubmit: false, positions: [] });
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
 
     await act(async () => selection.resolve());
     expect(shown).toEqual({ canSubmit: true, positions: ['position of b'] });
+    expect(mockPreloadWithdrawal).toHaveBeenLastCalledWith({
+      accountAddress: '0xb',
+    });
   });
 });

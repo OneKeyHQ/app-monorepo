@@ -94,7 +94,7 @@ const ROW_INSET_WIDE = { mx: '$4', px: '$1' } as const;
 
 const formatRate = (rate: number) => `${rate.toFixed(2)}%`;
 // From the figures' right edge to the row's: the check, the menu, their gaps
-const FIGURE_END_INSET = 20 + 24 + 12 * 2;
+const FIGURE_END_INSET = { narrow: 20 + 24 + 12 * 2, wide: 20 + 26 + 12 * 2 };
 // The picked row, which the list opens on
 const SELECTED_ROW_TEST_ID = 'earn-asset-select-picked';
 // A token row's second line, which the figure's second line matches
@@ -103,8 +103,8 @@ const SECOND_LINE_HEIGHT = 20;
 const ALL_NETWORKS_ID = getNetworkIdsMap().onekeyall;
 // What the row's right side says: Earn's best rate, a loan's lowest, or what
 // the wallet holds of a collateral. Under it, what the wallet holds in the
-// currency; its line is kept where it holds none, so every figure sits on
-// its symbol's line
+// currency. Keep loan amounts on the symbol line, but center a single
+// Earn rate when there is no fiat value underneath.
 function RowFigure({
   purpose,
   rate,
@@ -176,9 +176,10 @@ function RowFigure({
         >
           {String(fiatValue)}
         </Currency>
-      ) : (
+      ) : null}
+      {!showsHeld && purpose !== 'earn' ? (
         <Stack h={SECOND_LINE_HEIGHT} />
-      )}
+      ) : null}
     </YStack>
   );
 }
@@ -1026,9 +1027,8 @@ function EarnRouterAssetSelectPage() {
         size={isWide ? '$bodyMdMedium' : '$bodyMd'}
         color="$textSubdued"
         flexShrink={0}
-        // Over the figures: they end before the check's place and the
-        // menu's (20 + 24, with a 12 gap before each)
-        pr={FIGURE_END_INSET}
+        // Over the figures
+        pr={isWide ? FIGURE_END_INSET.wide : FIGURE_END_INSET.narrow}
       >
         {figureLabel}
       </SizableText>

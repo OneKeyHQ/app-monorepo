@@ -124,6 +124,7 @@ export function ReserveDetailsPhone({
             symbol={symbol}
             logoURI={logoURI}
             position={positionBlock}
+            onRetryPosition={position.isError ? position.refresh : undefined}
             initialTab={initialTab}
             onTabChange={handleTabChange}
           />

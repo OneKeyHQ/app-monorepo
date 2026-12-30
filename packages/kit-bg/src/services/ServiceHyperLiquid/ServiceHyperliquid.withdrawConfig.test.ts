@@ -98,6 +98,20 @@ describe('withdrawal policy configuration', () => {
     expect(configState.perpConfigCommon.withdrawChannel).toBe('legacy');
   });
 
+  it('reuses the startup configuration on focus and open but refreshes it before signing', async () => {
+    respond({ withdrawChannel: 'cctp' });
+    await service.updatePerpsConfigByServerWithCache();
+    await service.updatePerpsConfigByServerSilently();
+    await service.updatePerpsConfigByServerSilently({ ignoreCache: false });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(configState.perpConfigCommon.withdrawChannel).toBe('cctp');
+
+    respond({ withdrawChannel: 'legacy' });
+    await service.updatePerpsConfigByServerSilently({ ignoreCache: true });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(configState.perpConfigCommon.withdrawChannel).toBe('legacy');
+  });
+
   it('shares a single in-flight request even when a caller bypasses the cache', async () => {
     let resolveRequest!: (value: unknown) => void;
     request.mockReturnValueOnce(

@@ -169,7 +169,6 @@ function MessageConfirmActions(props: IProps) {
       hasLoggedShownRef.current = true;
       void backgroundApiProxy.serviceHyperliquidReferral.logReferralCheckboxInteraction(
         {
-          userAddress: accountAddress,
           isChecked: isReferralChecked,
           action: 'shown',
         },
@@ -185,7 +184,6 @@ function MessageConfirmActions(props: IProps) {
       if (accountAddress) {
         void backgroundApiProxy.serviceHyperliquidReferral.logReferralCheckboxInteraction(
           {
-            userAddress: accountAddress,
             isChecked,
             action: isChecked ? 'checked' : 'unchecked',
           },

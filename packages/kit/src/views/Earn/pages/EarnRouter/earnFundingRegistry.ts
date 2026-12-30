@@ -368,12 +368,14 @@ export function reserveEarnFunding(
   scope: string,
   {
     amount,
+    conflictScopes,
     group,
     positionBefore,
     source,
     startsGroup,
   }: {
     amount?: string;
+    conflictScopes?: string[];
     group?: string;
     positionBefore?: string;
     source?: IEarnFundingReceipt;
@@ -414,6 +416,7 @@ export function reserveEarnFunding(
       const { applied } = await changeFunding(scope, {
         type: 'claim',
         attemptId,
+        ...(conflictScopes === undefined ? {} : { conflictScopes }),
         group,
         intentAmount: amount,
         positionBefore,

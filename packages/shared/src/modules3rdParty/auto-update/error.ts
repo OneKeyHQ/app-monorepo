@@ -1,3 +1,4 @@
+import { Machine } from '../../appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '../../errors';
 import { UPDATE_ERROR_WIRE_PREFIX } from '../../errors/utils/electronIpcError';
 import { ETranslations } from '../../locale';
@@ -116,7 +117,7 @@ export function getUpdateError(
       const decoded = decodeUpdateErrorWire(error.message, step);
       if (decoded.code !== EUpdateErrorCode.unknown) return decoded;
       if (
-        ['maxAttempts', 'deadline', 'fallbackFailed', 'urlDead'].includes(
+        ['maxAttempts', 'deadline', 'urlDead'].includes(
           error.reason as string,
         ) &&
         error.downloadCause !== error
@@ -139,32 +140,45 @@ export function getUpdateError(
   }
 }
 
-export function isRetryableUpdateError(dto: IUpdateErrorDTO): boolean {
-  if (
-    dto.code === EUpdateErrorCode.networkError ||
-    dto.code === EUpdateErrorCode.timeout
-  ) {
-    return true;
+// Only normalize the open HTTP status domain. The policy assigns retry and renewal.
+function httpFact(status?: number) {
+  switch (status) {
+    case 401:
+      return 'unauthorized';
+    case 403:
+      return 'forbidden';
+    case 408:
+      return 'timeout';
+    case 416:
+      return 'range';
+    case 429:
+      return 'rate';
+    case 501:
+      return 'notImplemented';
+    case 505:
+      return 'unsupported';
+    default:
+      return status !== undefined &&
+        Number.isInteger(status) &&
+        status >= 500 &&
+        status <= 599
+        ? 'server'
+        : 'ordinary';
   }
-  if (dto.code !== EUpdateErrorCode.httpError) return false;
-  const status = dto.httpStatus;
-  return (
-    status === 408 ||
-    status === 416 ||
-    status === 429 ||
-    (status !== undefined &&
-      status >= 500 &&
-      status <= 599 &&
-      status !== 501 &&
-      status !== 505)
-  );
+}
+
+export function isRetryableUpdateError(dto: IUpdateErrorDTO): boolean {
+  return Machine.rules.Retryable({
+    code: dto.code,
+    http: httpFact(dto.httpStatus),
+  });
 }
 
 export function shouldRefreshUpdateUrl(dto: IUpdateErrorDTO): boolean {
-  return (
-    dto.code === EUpdateErrorCode.httpError &&
-    (dto.httpStatus === 401 || dto.httpStatus === 403)
-  );
+  return Machine.rules.Expired({
+    code: dto.code,
+    http: httpFact(dto.httpStatus),
+  });
 }
 
 export function getUpdateErrorI18nKey(

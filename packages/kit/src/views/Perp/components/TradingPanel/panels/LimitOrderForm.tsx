@@ -86,6 +86,7 @@ import {
 } from '../../../hooks/useEnableTradingWithDepositFallback';
 import { calculateOrderPrice } from '../../../hooks/useOrderPrice';
 import { usePerpsAccountScopedActivePositions } from '../../../hooks/usePerpsAccountScopedActivePositions';
+import { useIsPerpsAccountSelectionResolved } from '../../../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsCrossAvailableAfterMaintenance } from '../../../hooks/usePerpsCrossAvailableAfterMaintenance';
 import { usePerpsOrderFormMarketDataFreshness } from '../../../hooks/usePerpsMarketDataFreshness';
 import {
@@ -188,6 +189,7 @@ export function LimitOrderForm({
   const navigation = useAppNavigation();
   const { selectedAccount } = useSelectedAccount({ num: 0 });
 
+  const selectionResolved = useIsPerpsAccountSelectionResolved();
   const [perpsAccount] = usePerpsActiveAccountAtom();
   const [activeAsset] = usePerpsActiveAssetAtom();
   const [activeAssetCtx] = usePerpsActiveAssetCtxAtom();
@@ -622,6 +624,7 @@ export function LimitOrderForm({
     perpConfigCommon?.disablePerpActionPerp || perpConfigCommon?.ipDisablePerp,
   );
   const shouldDisableActionButtons = Boolean(
+    !selectionResolved ||
     shouldDisableForAccountLoading ||
     perpsAccountStatus.accountNotSupport ||
     isPerpActionDisabled,
@@ -1316,6 +1319,7 @@ export function LimitOrderForm({
       borderRadius="$full"
       variant="primary"
       onPress={handleFirstDepositPress}
+      disabled={!selectionResolved}
       testID="chart-limit-deposit-to-trade"
       h={36}
     >

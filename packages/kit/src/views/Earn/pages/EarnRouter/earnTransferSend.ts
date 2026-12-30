@@ -27,6 +27,7 @@ import {
   persistEarnSwapHistory,
 } from './earnRouterSwapHistory';
 
+import type { IEarnVaultQuoteLimits } from './earnRouter.utils';
 import type { IEarnSwapAccount } from './earnRouterSwap';
 import type { IEarnSwapReviewDialogOptions } from './EarnSwapReviewDialog';
 
@@ -41,6 +42,8 @@ export async function sendEarnTransfer({
   currencyInfo,
   navigateToConfirm,
   isCurrent,
+  conflictScopes,
+  transferLimits,
   beforeSend,
   onQuote,
   onBroadcast,
@@ -59,7 +62,10 @@ export async function sendEarnTransfer({
   >['navigationToTxConfirm'];
   // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
-  // The provider's own check of the least that will arrive; false stops it
+  conflictScopes?: string[];
+  transferLimits?: IEarnVaultQuoteLimits;
+  // An empty minimum means the quote makes no guarantee. Only the receiving
+  // protocol can decide whether the estimate alone is enough.
   beforeSend?: (
     expectedAmount: string,
     quotedAmount?: string,
@@ -67,7 +73,7 @@ export async function sendEarnTransfer({
   // The quote the wallet is asked to confirm, for the window to show
   onQuote?: (quote: IFetchQuoteResult) => void;
   // The moment the wallet has sent it
-  onBroadcast: () => void;
+  onBroadcast: (txId: string) => void;
   reviewDialog?: Omit<IEarnSwapReviewDialogOptions, 'rebuildPrepared'>;
 }): Promise<boolean> {
   const receiver =
@@ -92,9 +98,9 @@ export async function sendEarnTransfer({
       { flow: 'funding', step: 'recordTransfer', networkId: account.networkId },
       error,
     );
-  const notifyBroadcast = () => {
+  const notifyBroadcast = (txId: string) => {
     try {
-      onBroadcast();
+      onBroadcast(txId);
     } catch (error) {
       log(error);
     }
@@ -111,7 +117,7 @@ export async function sendEarnTransfer({
       }))
     )
       throw new EarnSwapError('unknown');
-    notifyBroadcast();
+    notifyBroadcast(held.txId);
     await releaseEarnFunding(fundingKey, held.txId);
     return true;
   }
@@ -121,15 +127,13 @@ export async function sendEarnTransfer({
     amount,
     account,
     toAccount,
+    standalone: true,
+    transferLimits,
   });
   if (!isCurrent()) return false;
   onQuote?.(quote);
   const mayProceed =
-    !beforeSend ||
-    (await beforeSend(
-      quote.minToAmount || quote.toAmount || '0',
-      quote.toAmount,
-    ));
+    !beforeSend || (await beforeSend(quote.minToAmount || '', quote.toAmount));
   if (!mayProceed || !isCurrent()) return false;
   const prepared = await prepareEarnSwap({
     quote,
@@ -142,11 +146,26 @@ export async function sendEarnTransfer({
   });
   let activePrepared = prepared;
   if (!isCurrent()) return false;
+  // The builder can reduce the quoted minimum before the first review,
+  // just as it can when the user edits slippage.
+  const built = prepared.buildRes.result;
+  const minimum = built.minToAmount || '';
+  if (
+    beforeSend &&
+    (minimum !== (quote.minToAmount || '') ||
+      built.toAmount !== quote.toAmount) &&
+    (!(await beforeSend(minimum, built.toAmount)) || !isCurrent())
+  ) {
+    return false;
+  }
   const swapRecovery = createEarnSwapRecovery({
     prepared: activePrepared,
     currencyInfo,
   });
-  const reservation = reserveEarnFunding(fundingKey, { amount });
+  const reservation = reserveEarnFunding(fundingKey, {
+    amount,
+    conflictScopes,
+  });
   if (!reservation) throw new EarnSwapError('unknown');
   let broadcast = false;
   try {
@@ -179,10 +198,7 @@ export async function sendEarnTransfer({
               const mayUseRebuilt =
                 !beforeSend ||
                 (await beforeSend(
-                  rebuiltResult.minToAmount ||
-                    rebuiltResult.toAmount ||
-                    quote.toAmount ||
-                    '0',
+                  rebuiltResult.minToAmount || '',
                   rebuiltResult.toAmount || quote.toAmount,
                 ));
               if (!mayUseRebuilt) {
@@ -203,7 +219,7 @@ export async function sendEarnTransfer({
       onAccepted: async (txId, sent) => {
         broadcast = true;
         try {
-          notifyBroadcast();
+          notifyBroadcast(txId);
           await persistEarnSwapHistory({
             txId,
             swapInfo: activePrepared.execution.swapInfo,

@@ -202,6 +202,7 @@ import {
 } from '../../hooks/useSwapState';
 import { useSwapStockFunding } from '../../hooks/useSwapStockFunding';
 import { useSwapStockTopUpOnTarget } from '../../hooks/useSwapStockTopUp';
+import { useSwapTabSelection } from '../../hooks/useSwapTabSelection';
 import { useSwapTokenSelectorPreload } from '../../hooks/useSwapTokenSelectorPreload';
 import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
@@ -713,6 +714,13 @@ const SwapMainLoad = ({
   const focusSwapPro = useMemo(() => {
     return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
+  const swapTabSelectionRef = useSwapTabSelection(
+    storeName === EJotaiContextStoreNames.swap && !focusSwapPro
+      ? swapTypeSwitch
+      : undefined,
+    fromSelectTokenAtom,
+    toSelectTokenAtom,
+  );
   const [marketPresetTokenContext, setMarketPresetTokenContext] = useState<
     IMarketPresetTokenContext | undefined
   >(
@@ -2520,6 +2528,7 @@ const SwapMainLoad = ({
           headerContent={
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
+                swapTabSelectionRef={swapTabSelectionRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2595,6 +2604,7 @@ const SwapMainLoad = ({
             pageType !== EPageType.modal &&
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
+                swapTabSelectionRef={swapTabSelectionRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2652,6 +2662,7 @@ const SwapMainLoad = ({
             pageType !== EPageType.modal &&
             !shouldRenderDesktopSwapHeader ? (
               <SwapHeaderContainer
+                swapTabSelectionRef={swapTabSelectionRef}
                 storeName={storeName}
                 pageType={pageType}
                 defaultSwapType={
@@ -2672,8 +2683,7 @@ const SwapMainLoad = ({
     }
     return (
       <SwapSwapMbContainer
-        pageType={pageType ?? EPageType.modal}
-        swapTipsPageType={pageType}
+        pageType={pageType}
         onSelectToken={onSelectToken}
         fetchLoading={fetchLoading}
         onSelectPercentageStage={onSelectPercentageStage}
@@ -2742,6 +2752,7 @@ const SwapMainLoad = ({
     swapRecentTokenPairs,
     swapBridgeSupportNetworksFilterAllNet,
     storeName,
+    swapTabSelectionRef,
     isWrapped,
     hideOrderTypeSelect,
     swapInitParams?.swapTabSwitchType,
@@ -2826,6 +2837,7 @@ const SwapMainLoad = ({
     }
     const header = (
       <SwapHeaderContainer
+        swapTabSelectionRef={swapTabSelectionRef}
         storeName={storeName}
         pageType={pageType}
         defaultSwapType={

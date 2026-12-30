@@ -12,8 +12,16 @@ import type {
 import SwapProviderListItem from './SwapProviderListItem';
 
 jest.mock('@onekeyhq/components', () => {
-  function MockStack({ children }: PropsWithChildren) {
-    return <div>{children}</div>;
+  function MockStack({
+    children,
+    role,
+    opacity,
+  }: PropsWithChildren<{ role?: string; opacity?: number }>) {
+    return (
+      <div role={role} style={{ opacity }}>
+        {children}
+      </div>
+    );
   }
   return {
     Badge: MockStack,
@@ -63,11 +71,11 @@ const quote: IFetchQuoteResult = {
 function renderQuote({
   result,
   amount = '100000',
-  disabled = true,
+  isUnavailable = true,
 }: {
   result: IFetchQuoteResult;
   amount?: string;
-  disabled?: boolean;
+  isUnavailable?: boolean;
 }) {
   return render(
     <SwapProviderListItem
@@ -76,7 +84,7 @@ function renderQuote({
       fromToken={token}
       toToken={token}
       fromTokenAmount={amount}
-      disabled={disabled}
+      isUnavailable={isUnavailable}
     />,
   );
 }
@@ -98,6 +106,7 @@ it.each([
   'shows the actual limit for an unavailable quote without toAmount (%j)',
   ({ amount, limit, expectedId, displayedAmount }) => {
     renderQuote({ result: { ...quote, limit }, amount });
+    expect(screen.getByRole('button').style.opacity).toBe('0.5');
 
     expect(
       screen.getByText(`${expectedId}: ${displayedAmount} USDT`),
@@ -150,8 +159,11 @@ it('displays an available quote when the amount is within its limit', () => {
   renderQuote({
     result: { ...quote, limit: { max: '9000' }, toAmount: '10' },
     amount: '1',
-    disabled: false,
+    isUnavailable: false,
   });
 
   expect(screen.getByText('10 USDT')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /10 USDT/ }).style.opacity).toBe(
+    '1',
+  );
 });

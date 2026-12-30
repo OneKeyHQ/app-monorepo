@@ -213,6 +213,7 @@ export const TradingViewNativeChart = memo(
     onCompareLegendAction,
     onReferenceLineAction,
     onLiquidationMapHover,
+    onPriceRangeDrawn,
     onPriceSelect,
     priceSelectionLabel,
     onInteractionChange,
@@ -747,8 +748,9 @@ export const TradingViewNativeChart = memo(
     const hasLiquidationMap = useMemo(
       () =>
         chartComponents.some(
-          (component) =>
-            component.type === 'liquidationMap' && !component.props.emptyNote,
+          ({ type, props }) =>
+            type === 'liquidationMap' &&
+            (!props.emptyNote || props.groups.length > 0),
         ),
       [chartComponents],
     );
@@ -877,7 +879,12 @@ export const TradingViewNativeChart = memo(
           indicatorSeries,
           isMobileLayout,
           lastTradedPrice,
-          liquidationMapPointer: liquidationMapPointerRef.current,
+          liquidationMapPointer: liquidationMapPointerRef.current
+            ? {
+                ...liquidationMapPointerRef.current,
+                activeComponentId: liquidationMapHoverRef.current?.componentId,
+              }
+            : null,
           cornerControl: isToggleOver
             ? {
                 top: toggleBottom - TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
@@ -1060,6 +1067,9 @@ export const TradingViewNativeChart = memo(
         setMeasuredChartWidth((currentWidth) =>
           currentWidth === nextChartWidth ? currentWidth : nextChartWidth,
         );
+        if (scene?.layout && points.length) {
+          onPriceRangeDrawn?.(scene.layout, candleIntervalSeconds);
+        }
         // Last: the charts following this one redraw inside these calls.
         publishViewport(
           scene?.layout
@@ -1087,6 +1097,7 @@ export const TradingViewNativeChart = memo(
         getDrawingRenderState,
         getReferenceLinePriceRange,
         getSyncedCrosshair,
+        onPriceRangeDrawn,
         publishCrosshair,
         publishViewport,
         chartSettings,

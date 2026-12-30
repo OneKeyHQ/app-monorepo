@@ -13,6 +13,7 @@ import type {
   IPerpShareActionClickParams,
   IPerpShareParams,
   IPerpTradeButtonClickParams,
+  IPerpTradingModeAnalytics,
   IPerpTradingModeSwitchParams,
 } from '../type';
 
@@ -61,7 +62,26 @@ export class CommonScene extends BaseScene {
   @LogToServer()
   @LogToLocal({ level: 'info' })
   public perpTradingModeSelectorOpen(params: {
+    selectorId: string;
     tradingUiMode: IPerpsTradingUiMode;
+  }) {
+    return params;
+  }
+
+  @LogToServer()
+  public perpTradingModeOptionClick(params: {
+    selectorId: string;
+    tradingUiMode: IPerpsTradingUiMode;
+    selectedMode: IPerpsTradingUiMode;
+  }) {
+    return params;
+  }
+
+  @LogToServer()
+  public perpSimpleMarketCategoryClick(params: {
+    tradingUiMode: 'simple';
+    tab: string;
+    previousTab: string;
   }) {
     return params;
   }
@@ -96,14 +116,20 @@ export class CommonScene extends BaseScene {
 
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public perpPageView({
-    source,
-    walletType,
-  }: {
-    source: EPerpPageEnterSource;
-    walletType: string;
-  }) {
-    return { source, walletType, pageName: 'Perp' };
+  public perpPageView(
+    params: IPerpTradingModeAnalytics & {
+      source: EPerpPageEnterSource;
+      walletType: string;
+    },
+  ) {
+    return {
+      pageName: 'Perp',
+      source: params.source,
+      walletType: params.walletType,
+      tradingUiMode: params.tradingUiMode,
+      tradingUiModeOrigin: params.tradingUiModeOrigin,
+      tradingUiModeSource: params.tradingUiModeSource,
+    };
   }
 
   @LogToServer()
@@ -114,7 +140,9 @@ export class CommonScene extends BaseScene {
 
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public perpAccountStatus(params: IPerpAccountStatusParams) {
+  public perpAccountStatus(
+    params: IPerpAccountStatusParams & IPerpTradingModeAnalytics,
+  ) {
     return params;
   }
 

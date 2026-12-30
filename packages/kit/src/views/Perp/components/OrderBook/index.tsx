@@ -52,9 +52,13 @@ import { usePerpMarketForeground } from '../../hooks/usePerpMarketForeground';
 import { usePerpsActiveAssetCtxDisplay } from '../../hooks/usePerpsActiveAssetCtxDisplay';
 import { useTradingPrice } from '../../hooks/useTradingPrice';
 import {
+  ORDER_BOOK_CONTAINER_PADDING,
+  ORDER_BOOK_HORIZONTAL_HEADER_HEIGHT,
+  ORDER_BOOK_HORIZONTAL_SIDE_RATIO_HEIGHT,
   ORDER_BOOK_SIDE_RATIO_GAP,
   ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT,
   ORDER_BOOK_SUMMARY_HEIGHT,
+  getHorizontalOrderBookHeight,
   getVerticalOrderBookLayout,
 } from '../../layouts/perpLayoutUtils';
 import {
@@ -116,10 +120,7 @@ export function PerpBookText({ children, style, ...props }: TextProps) {
   );
 }
 
-export const rowHeight = 24;
-const ORDER_BOOK_CONTAINER_PADDING = 8;
-const ORDER_BOOK_HORIZONTAL_HEADER_HEIGHT = 16;
-const ORDER_BOOK_HORIZONTAL_SIDE_RATIO_HEIGHT = 24;
+export const rowHeight = ORDER_BOOK_HORIZONTAL_ROW_HEIGHT;
 
 type IWebPointerStyle = ViewStyle & { cursor?: string };
 type IWebRectElement = {
@@ -1701,16 +1702,7 @@ export function OrderBook({
     // height with 100%, which can keep the book collapsed after a coin switch.
     const intrinsicHeightStyle =
       platformEnv.isNativeAndroid && variant === 'mobileHorizontal'
-        ? {
-            height:
-              resolvedMaxLevelsPerSide *
-                (ORDER_BOOK_HORIZONTAL_ROW_HEIGHT +
-                  ORDER_BOOK_HORIZONTAL_ROW_MARGIN_TOP) +
-              ORDER_BOOK_HORIZONTAL_HEADER_HEIGHT +
-              ORDER_BOOK_HORIZONTAL_SIDE_RATIO_HEIGHT +
-              ORDER_BOOK_SIDE_RATIO_GAP +
-              ORDER_BOOK_CONTAINER_PADDING * 2,
-          }
+        ? { height: getHorizontalOrderBookHeight(resolvedMaxLevelsPerSide) }
         : undefined;
     return (
       <View

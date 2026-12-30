@@ -195,7 +195,8 @@ export default function ClearAppCache() {
             ) {
               return;
             }
-            await backgroundApiProxy.serviceSetting.clearCacheOnApp(values);
+            const clearResult =
+              await backgroundApiProxy.serviceSetting.clearCacheOnApp(values);
             // The native image disk cache (token logos, NFT full-res images,
             // dApp favicons, and DeFi/market icons) is not cleared by
             // clearCacheOnApp, which only clears DB/simpleDb.
@@ -220,11 +221,19 @@ export default function ClearAppCache() {
                 invalidateBorrowImagePrewarmCache();
               }
             }
-            Toast.success({
-              title: intl.formatMessage({
-                id: ETranslations.global_success,
-              }),
-            });
+            if (clearResult?.appUpdateCacheSkipped) {
+              Toast.message({
+                title: intl.formatMessage({
+                  id: ETranslations.app_update_finish_first__msg,
+                }),
+              });
+            } else {
+              Toast.success({
+                title: intl.formatMessage({
+                  id: ETranslations.global_success,
+                }),
+              });
+            }
             if (
               values?.browserCache &&
               (platformEnv.isWeb || platformEnv.isExtension)
