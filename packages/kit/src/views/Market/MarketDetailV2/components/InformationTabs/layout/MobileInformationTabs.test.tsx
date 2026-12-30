@@ -10,6 +10,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IStockFinancials } from '@onekeyhq/shared/types/marketStockFinancials';
 import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
 
+import { LiquidityPoolsTab } from '../../TokenLiquidityPools/LiquidityPoolsTab';
 import { Portfolio } from '../components/Portfolio';
 
 import { MobileInformationTabs } from './MobileInformationTabs';
@@ -184,15 +185,26 @@ jest.mock('../../../hooks/useTokenDetail', () => ({
     networkId: mockNetworkId,
     tokenAddress: mockTokenAddress,
     isNative: mockIsNativeToken,
-    tokenDetail: { holders: mockHolders },
+    tokenDetail: {
+      holders: mockHolders,
+      networkId: mockNetworkId,
+      address: mockTokenAddress,
+    },
+    isLoading: false,
   }),
 }));
 jest.mock('../hooks/useBottomTabAnalytics', () => ({
   useBottomTabAnalytics: () => ({ handleTabChange: mockTrackTabChange }),
 }));
-jest.mock('../../TokenLiquidityPools', () => ({
+jest.mock('../../TokenLiquidityPools/TokenLiquidityPools', () => ({
   TokenLiquidityPools: () => <div>Liquidity pools</div>,
 }));
+jest.mock('../../TokenLiquidityPools/LiquidityPoolsTab', () => {
+  const actual = jest.requireActual<
+    typeof import('../../TokenLiquidityPools/LiquidityPoolsTab')
+  >('../../TokenLiquidityPools/LiquidityPoolsTab');
+  return { LiquidityPoolsTab: jest.fn(actual.LiquidityPoolsTab) };
+});
 jest.mock('../components/Holders', () => ({ Holders: () => null }));
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   Currency: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -325,6 +337,29 @@ it('keeps the native pager when optional tabs change for the same token', () => 
   expect(pager.initialStickyHeaderHeight).toBe(89);
   expect(screen.getByTestId('information-scroll-container')).toBe(container);
   expect(mockChartMount).toHaveBeenCalledTimes(1);
+});
+
+it('scopes liquidity to the layout token while the store still holds the previous asset', () => {
+  const renderTabs = (networkId: string, tokenAddress: string) => (
+    <MobileInformationTabs
+      renderHeader={() => null}
+      portfolioData={[]}
+      scrollEnabled={false}
+      tokenIdentity={{ networkId, tokenAddress, isNative: false }}
+    />
+  );
+  const latest = () => jest.mocked(LiquidityPoolsTab).mock.lastCall?.[0];
+  const { rerender } = render(renderTabs('evm--1', '0xdef'));
+  expect(latest()).toEqual({
+    networkId: 'evm--1',
+    tokenAddress: '0xdef',
+    isTokenPending: false,
+    scrollEnabled: false,
+  });
+  rerender(renderTabs('evm--56', ''));
+  expect(latest()).toMatchObject({ networkId: 'evm--56', tokenAddress: '' });
+  rerender(renderTabs('evm--1', ''));
+  expect(latest()?.tokenAddress).toBe(mockTokenAddress);
 });
 
 it('registers Liquidity content directly with the Web pager', () => {

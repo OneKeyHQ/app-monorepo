@@ -8,7 +8,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketListingWatchlistQuote } from '@onekeyhq/shared/types/market';
-import type { IMarketBasicConfigResponse } from '@onekeyhq/shared/types/marketV2';
+import type {
+  IMarketBasicConfigResponse,
+  IMarketStockPublicItem,
+} from '@onekeyhq/shared/types/marketV2';
 
 import { PopularTrading } from './PopularTrading';
 
@@ -133,6 +136,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getMarketWatchListV2: jest.fn(),
       fetchMarketBasicConfig: jest.fn(),
       fetchMarketListingWatchlistQuote: jest.fn(),
+      fetchMarketStockBatch: jest.fn(),
       addMarketWatchListV2: jest.fn(),
       removeMarketWatchListV2: jest.fn(),
     },
@@ -225,13 +229,31 @@ jest.mock('./utils', () => ({
     mockShowFavorites
       ? [favoritesCategory]
       : [{ id: 'top_coins', name: 'Top Coins' }],
-  getTokenKey: (token: IFavoriteTokenDisplay) => token.assetId,
+  getTokenKey: (token: IFavoriteTokenDisplay) =>
+    token.assetId ?? token.stockId ?? token.perpsCoin ?? token.symbol,
   buildHomeRecommendAddSortIndexes: () => [1000, 1001, 1002, 1003],
   shouldShowHomeRecommendCards: ({
     visibleFavoriteCount,
   }: {
     visibleFavoriteCount: number;
   }) => visibleFavoriteCount === 0,
+  mapMarketPerpsTokenToDisplay: ({
+    token,
+  }: {
+    token: { name: string; displayName: string; markPrice: string };
+  }): IFavoriteTokenDisplay => ({
+    chainId: '',
+    contractAddress: '',
+    isNative: false,
+    symbol: token.displayName,
+    name: token.displayName,
+    logoUrl: '',
+    price: Number(token.markPrice),
+    priceChange24h: 0,
+    marketCap: 0,
+    volume24h: 0,
+    perpsCoin: token.name,
+  }),
 }));
 jest.mock('./MarketCategoryTokenList', () => ({
   PopularTradingTokenListRows: ({
@@ -244,7 +266,13 @@ jest.mock('./MarketCategoryTokenList', () => ({
     <div data-testid="favorite-list">
       {tokens.map((token) => token.symbol).join(', ')}
       {tokens.map((token) => (
-        <span key={token.assetId}>{renderStarButton(token)}</span>
+        <span
+          key={
+            token.assetId ?? token.stockId ?? token.perpsCoin ?? token.symbol
+          }
+        >
+          {renderStarButton(token)}
+        </span>
       ))}
     </div>
   ),
@@ -289,6 +317,10 @@ const fetchListingQuote = jest.spyOn(
   backgroundApiProxy.serviceMarketV2,
   'fetchMarketListingWatchlistQuote',
 );
+const fetchStockBatch = jest.spyOn(
+  backgroundApiProxy.serviceMarketV2,
+  'fetchMarketStockBatch',
+);
 const addWatchList = jest.spyOn(
   backgroundApiProxy.serviceMarketV2,
   'addMarketWatchListV2',
@@ -316,6 +348,7 @@ beforeEach(() => {
   getWatchList.mockReset().mockResolvedValue({ data: [] });
   fetchRecommendations.mockReset();
   fetchListingQuote.mockReset();
+  fetchStockBatch.mockReset().mockResolvedValue([]);
   addWatchList.mockReset().mockResolvedValue(undefined);
   removeWatchList.mockReset().mockResolvedValue(undefined);
   openDetail.mockReset().mockResolvedValue(undefined);
@@ -428,6 +461,12 @@ it('keeps Android category height unchanged when favorites become nonempty or em
         contractAddress: '',
       })),
     });
+    fetchListingQuote.mockImplementation(async ({ assetId }) => ({
+      symbol: assetId ?? '',
+      name: assetId ?? '',
+      logoUrl: '',
+      price: '1',
+    }));
     await act(mockRefreshFavorites);
     expect(screen.getByText('Open token')).toBeTruthy();
     expect(screen.getByTestId('home-market-content')).toBe(content);
@@ -455,6 +494,12 @@ it.each(
         contractAddress: '',
       })),
     });
+    fetchListingQuote.mockImplementation(async ({ assetId }) => ({
+      symbol: assetId ?? '',
+      name: assetId ?? '',
+      logoUrl: '',
+      price: '1',
+    }));
     render(<PopularTrading tableLayout={tableLayout} />);
     await act(async () => mockRefreshFavorites());
 
@@ -983,5 +1028,285 @@ it('preserves recommendation deselections while polling an unchanged cached favo
   expect(addWatchList).toHaveBeenCalledWith({
     callerName: 'PopularTrading',
     watchList: [expect.objectContaining({ assetId: 'solana' })],
+  });
+});
+
+describe('delisted listing favorites (OK-64243)', () => {
+  const stockQuote = (stockId: string): IMarketStockPublicItem => ({
+    stockId,
+    symbol: stockId,
+    name: stockId,
+    logoUrl: `https://cdn.example/${stockId}.png`,
+    assetType: 'stock',
+    currency: 'USD',
+    price: '100',
+    priceChange24hPercent: '1.5',
+    volume24h: '1000000',
+  });
+
+  it('omits delisted stock favorites from Home favorites without rendering placeholder rows', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch.mockResolvedValue([stockQuote('AAPL'), stockQuote('NVDA')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL, NVDA');
+    expect(screen.queryByTestId('home-show-view-more-button-btn')).toBeNull();
+    expect(fetchStockBatch).toHaveBeenCalledWith({
+      stockIds: ['ICBC', 'AAPL', 'NVDA'],
+    });
+  });
+
+  it('backfills valid favorites past delisted stocks and updates View more accurately', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL'), stockQuote('NVDA')])
+      .mockResolvedValueOnce([stockQuote('TSLA')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'AAPL, NVDA, TSLA',
+    );
+    expect(screen.queryByTestId('home-show-view-more-button-btn')).toBeNull();
+    expect(fetchStockBatch).toHaveBeenNthCalledWith(1, {
+      stockIds: ['ICBC', 'AAPL', 'NVDA'],
+    });
+    expect(fetchStockBatch).toHaveBeenNthCalledWith(2, {
+      stockIds: ['TSLA'],
+    });
+
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+        { stockId: 'MSFT', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL'), stockQuote('NVDA')])
+      .mockResolvedValueOnce([stockQuote('TSLA')]);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'AAPL, NVDA, TSLA',
+    );
+    expect(screen.getByTestId('home-show-view-more-button-btn')).toBeTruthy();
+  });
+
+  it('falls back to recommendation cards when every stored stock favorite is delisted', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [
+      { ...mockRecord, assetId: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
+    ];
+    getWatchList.mockResolvedValue({
+      data: [{ stockId: 'ICBC', chainId: '', contractAddress: '' }],
+    });
+    fetchStockBatch.mockResolvedValue([]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
+    expect(screen.getByText('Ethereum')).toBeTruthy();
+  });
+
+  it('stops backfilling when the stock batch request fails', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [mockRecord];
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+        { stockId: 'MSFT', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch.mockRejectedValue(new Error('offline'));
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(fetchStockBatch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
+  });
+
+  it('retains previously loaded stock favorites when a refresh fails and clears them on confirmed omission', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [
+      { ...mockRecord, assetId: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
+    ];
+    getWatchList.mockResolvedValue({
+      data: [{ stockId: 'AAPL', chainId: '', contractAddress: '' }],
+    });
+    fetchStockBatch.mockResolvedValueOnce([stockQuote('AAPL')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL');
+
+    fetchStockBatch.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL');
+
+    fetchStockBatch.mockResolvedValueOnce([]);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
+    expect(screen.getByText('Ethereum')).toBeTruthy();
+  });
+
+  it('keeps View more visible when backfill reaches its pass cap with unchecked favorites remaining', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+        { stockId: 'DEL1', chainId: '', contractAddress: '' },
+        { stockId: 'DEL2', chainId: '', contractAddress: '' },
+        { stockId: 'DEL3', chainId: '', contractAddress: '' },
+        { stockId: 'DEL4', chainId: '', contractAddress: '' },
+        { stockId: 'DEL5', chainId: '', contractAddress: '' },
+        { stockId: 'TSLA', chainId: '', contractAddress: '' },
+        { stockId: 'MSFT', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL'), stockQuote('NVDA')])
+      .mockResolvedValue([]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL, NVDA');
+    expect(screen.getByTestId('home-show-view-more-button-btn')).toBeTruthy();
+  });
+
+  it('retains cached favorites from later batches when an earlier asset quote fails', async () => {
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { assetId: 'flaky', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchListingQuote.mockResolvedValueOnce({
+      symbol: 'FLAKY',
+      name: 'Flaky',
+      logoUrl: '',
+      price: '10',
+    });
+    fetchStockBatch
+      .mockResolvedValueOnce([stockQuote('AAPL')])
+      .mockResolvedValueOnce([stockQuote('NVDA')]);
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'FLAKY, AAPL, NVDA',
+    );
+
+    // Next refresh: the asset quote fails without a cache entry (simulated by a
+    // new failing asset replacing it), stopping further network batches while
+    // keeping already-cached NVDA visible from the tail.
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { assetId: 'new-flaky', chainId: '', contractAddress: '' },
+        { stockId: 'AAPL', chainId: '', contractAddress: '' },
+        { stockId: 'NVDA', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchListingQuote.mockRejectedValueOnce(new Error('timeout'));
+    fetchStockBatch.mockResolvedValueOnce([stockQuote('AAPL')]);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('AAPL, NVDA');
+    expect(fetchStockBatch).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not promote an unquoted recommendation into a favorite row when its quote fails', async () => {
+    mockShowFavorites = true;
+    mockRecommendationResult = [
+      {
+        ...mockRecord,
+        assetId: undefined,
+        stockId: 'ICBC',
+        symbol: 'ICBC',
+        name: 'ICBC',
+        price: NaN,
+        priceChange24h: NaN,
+        marketCap: NaN,
+        volume24h: NaN,
+      },
+    ];
+    getWatchList.mockResolvedValue({
+      data: [{ stockId: 'ICBC', chainId: '', contractAddress: '' }],
+    });
+    fetchStockBatch.mockRejectedValueOnce(new Error('offline'));
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.queryByTestId('favorite-list')).toBeNull();
+  });
+
+  it('uses the current Perps universe instead of restoring a delisted tail Perps row when stocks fail', async () => {
+    const perpsToken = (name: string) => ({
+      name,
+      displayName: name,
+      maxLeverage: 20,
+      tokenImageUrl: '',
+      markPrice: '100',
+      prevDayPrice: '99',
+      change24hPercent: 1,
+      volume24h: '1000',
+      openInterest: '500',
+      fundingRate: '0.0001',
+    });
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { perpsCoin: 'BTC', chainId: '', contractAddress: '' },
+        { perpsCoin: 'ETH', chainId: '', contractAddress: '' },
+        { perpsCoin: 'SOL', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch.mockResolvedValueOnce([]);
+    fetchPerps.mockResolvedValueOnce({
+      tokens: [perpsToken('BTC'), perpsToken('ETH'), perpsToken('SOL')],
+      updatedAt: 1,
+    });
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'BTC, ETH, SOL',
+    );
+
+    // Next poll: stock batch fails while the authoritative category='all' Perps
+    // response succeeds and omits delisted SOL. SOL must be evicted, not
+    // restored from cache.
+    fetchStockBatch.mockRejectedValueOnce(new Error('offline'));
+    fetchPerps.mockResolvedValueOnce({
+      tokens: [perpsToken('BTC'), perpsToken('ETH')],
+      updatedAt: 2,
+    });
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('BTC, ETH');
+    expect(screen.queryByTestId('home-show-view-more-button-btn')).toBeNull();
   });
 });
