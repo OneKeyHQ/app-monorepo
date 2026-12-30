@@ -117,6 +117,7 @@ import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { warmEarnProtocolDetails, warmLendingReserve } from './earnDesktopWarm';
+import { EarnMoreToggle } from './EarnMoreToggle';
 import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useStableItems } from './useContentStable';
 import { useDesktopCatalog } from './useDesktopCatalog';
@@ -166,6 +167,8 @@ const ROW_GAP = '$3';
 // Every row is as tall as one with a "Deposited" line, so the list keeps one
 // rhythm whichever tokens hold deposits
 const ROW_HEIGHT = 56;
+// The rows listed over "Show N more", as many as Loans lists at first
+const TOKEN_ROW_LIMIT = 20;
 // Mount the first visible page synchronously and slice off-screen rows across
 // short timer batches so a 100+ token catalog never blocks cold start in one
 // >50ms long task while still reaching full DOM presence for instant filters.
@@ -1838,6 +1841,20 @@ function BasicEarnDesktopEarnTab({
   const [searchText, setSearchText] = useState('');
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
   const [openKey, setOpenKey] = useState<string>();
+  // The filters the whole list shows under: another kind, network or search
+  // folds it again, a sort or a refresh leaves it as it is
+  const filterKey = JSON.stringify([
+    category,
+    selectedNetworkIds,
+    searchText.trim(),
+  ]);
+  const [expandedKey, setExpandedKey] = useState<string>();
+  const isExpanded = expandedKey === filterKey;
+  if (expandedKey && !isExpanded) {
+    setExpandedKey(undefined);
+  }
+  // The row a request comes back to
+  const [requestedKey, setRequestedKey] = useState<string>();
   // No sort: tokens you hold or have deposited first, then by TVL
   const [tokenSort, setTokenSort] = useState<
     IEarnDesktopSortState<ITokenSort> | undefined
@@ -2153,6 +2170,25 @@ function BasicEarnDesktopEarnTab({
       (a, b) => sign * (getSortApr(a) - getSortApr(b)) || b.tvl - a.tvl,
     );
   }, [catalogRows, shownRows, tokenSort]);
+  // The rows the filters leave, in order: the first ones show, and the rest
+  // once the list is expanded
+  const listedKeys = useMemo(
+    () => sortedRows.map(getRowKey).filter((key) => visibleKeys.has(key)),
+    [sortedRows, visibleKeys],
+  );
+  const shownKeys = useMemo(
+    () =>
+      new Set(listedKeys.slice(0, isExpanded ? undefined : TOKEN_ROW_LIMIT)),
+    [isExpanded, listedKeys],
+  );
+  const moreCount = listedKeys.length - TOKEN_ROW_LIMIT;
+  // A requested row past the first ones expands the list, its filters let go
+  if (requestedKey) {
+    setRequestedKey(undefined);
+    if (listedKeys.indexOf(requestedKey) >= TOKEN_ROW_LIMIT) {
+      setExpandedKey(filterKey);
+    }
+  }
   // Fade when entering or leaving search, not on every edit to the query.
   const isSearching = Boolean(searchText.trim());
   const listOrderKey = useMemo(
@@ -2211,6 +2247,7 @@ function BasicEarnDesktopEarnTab({
     setSearchText('');
     setSelectedNetworkIds([]);
     setOpenKey(row.key);
+    setRequestedKey(row.key);
     // Web and desktop only: the page scrolls as the document
     clearTimeout(openScrollTimerRef.current);
     openScrollTimerRef.current = setTimeout(() => {
@@ -2248,6 +2285,7 @@ function BasicEarnDesktopEarnTab({
     );
     if (keepsOpenRow) {
       pinScroll(openRowElement);
+      setRequestedKey(openKey);
     }
     setCategory(categoryRequest.category);
     setSearchText('');
@@ -2297,7 +2335,7 @@ function BasicEarnDesktopEarnTab({
       ? sortedRows
       : sortedRows.slice(0, effectiveMountedRowCount);
   const unmountedRowsSpacerHeight =
-    (sortedRows.length - mountedRows.length) * ROW_HEIGHT;
+    Math.max(0, shownKeys.size - mountedRows.length) * ROW_HEIGHT;
   let catalogState =
     catalogStates[
       category === 'all' || category === 'fixedIncome' ? category : 'trending'
@@ -2489,7 +2527,7 @@ function BasicEarnDesktopEarnTab({
                       <TokenRow
                         key={row.key}
                         row={row}
-                        isHidden={!visibleKeys.has(row.key)}
+                        isHidden={!shownKeys.has(row.key)}
                         isOpen={row.key === openKey}
                         onToggle={handleToggle}
                         lendingOffers={lendingOffers.get(
@@ -2503,6 +2541,18 @@ function BasicEarnDesktopEarnTab({
                         testID="earn-desktop-unmounted-rows-spacer"
                         h={unmountedRowsSpacerHeight}
                       />
+                    ) : null}
+                    {moreCount > 0 ? (
+                      <XStack px="$5">
+                        <EarnMoreToggle
+                          testID="earn-desktop-earn-more"
+                          count={moreCount}
+                          isExpanded={isExpanded}
+                          onPress={() =>
+                            setExpandedKey(isExpanded ? undefined : filterKey)
+                          }
+                        />
+                      </XStack>
                     ) : null}
                   </>
                 ) : null}

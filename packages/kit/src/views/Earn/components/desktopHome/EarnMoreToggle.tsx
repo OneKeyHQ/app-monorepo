@@ -13,7 +13,7 @@ import { useEarnDesktopScrollPin } from './useEarnDesktopScrollPin';
 /**
  * "Show N more" under a list's first rows, "Show less" once they are out:
  * the rest open in place over the list's fold. The holdings list and Your
- * loans share it
+ * loans share it, and so does the Earn list
  */
 export function EarnMoreToggle({
   count,

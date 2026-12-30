@@ -17,18 +17,22 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     display,
     position,
+    onPress,
   }: {
     children?: ReactNode;
     ref?: ComponentProps<'div'>['ref'];
     testID?: string;
     display?: string;
     position?: string;
+    onPress?: () => void;
   }) => (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
     <div
       ref={ref}
       data-testid={testID}
       data-position={position}
       hidden={display === 'none'}
+      onClick={onPress}
     >
       {children}
     </div>
@@ -44,6 +48,7 @@ jest.mock('@onekeyhq/components', () => {
     View: Box,
     Button: Box,
     SizableText: Box,
+    Skeleton: () => null,
     Icon: () => null,
     SearchBar: ({
       value,
@@ -86,7 +91,10 @@ jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
   ),
 }));
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }, values?: { count?: number }) =>
+      values?.count ? `${id} ${values.count}` : id,
+  }),
 }));
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -138,8 +146,12 @@ jest.mock('../../pages/EarnRouter/useWarmOffersDeposit', () => ({
   useWarmOffersDeposit: () => () => undefined,
 }));
 jest.mock('../AprText', () => ({ AprText: () => null }));
+const mockNetworkFilter = { onSelectionChange: (_ids: string[]) => {} };
 jest.mock('../NetworkFilterControl', () => ({
-  NetworkFilterControl: () => null,
+  NetworkFilterControl: (filter: typeof mockNetworkFilter) => {
+    mockNetworkFilter.onSelectionChange = filter.onSelectionChange;
+    return null;
+  },
 }));
 jest.mock('../EarnListEmptyState', () => ({
   EarnListEmptyState: () => null,
@@ -153,7 +165,11 @@ jest.mock('./EarnDesktopPillScroller', () => ({
   }>('@onekeyhq/components').Stack,
 }));
 jest.mock('./EarnDesktopSortLabel', () => ({
-  EarnDesktopSortLabel: () => null,
+  EarnDesktopSortLabel: ({ onPress }: { onPress: (sort: string) => void }) => (
+    <button type="button" data-testid="sort" onClick={() => onPress('apr')}>
+      sort
+    </button>
+  ),
 }));
 jest.mock('./earnDesktopPressable', () => ({
   buildKeyboardPressProps: () => undefined,
@@ -166,8 +182,14 @@ jest.mock('./earnDesktopWarm', () => ({}));
 jest.mock('./useEarnDesktopSurfaces', () => ({
   useEarnDesktopSurfaces: () => ({}),
 }));
+// The catalog read for the networks picked
+const mockNetworkCatalog = { rows: [] as unknown[] };
 jest.mock('./useDesktopCatalog', () => ({
-  useDesktopCatalog: () => ({ rows: [], isLoading: false, failed: false }),
+  useDesktopCatalog: ({ enabled }: { enabled: boolean }) => ({
+    rows: enabled ? mockNetworkCatalog.rows : [],
+    isLoading: false,
+    failed: false,
+  }),
 }));
 jest.mock('./useEarnPageAvailableAssets', () => ({
   useEarnStableAssetList: () => ({
@@ -581,4 +603,181 @@ it('labels a dated Pendle offer inside a flexible asset without renaming its sib
     screen.getByTestId('earn-desktop-offer-undated').textContent,
   ).toContain('PT-USDG');
   expect(screen.getAllByText(`${label} ${date}`)).toHaveLength(1);
+});
+
+// OK-69812: every token in one long column pushed the FAQ many screens down
+describe('the list past its first twenty tokens', () => {
+  // T1, T2 and so on, each paying a point more than the one before
+  const catalog = (count: number, name = 'T', kind: object = {}) => {
+    const { items, currency } = parseEarnCatalog({
+      currency: 'usd',
+      items: Array.from({ length: count }, (_, index) => {
+        const symbol = `${name}${index + 1}`;
+        return {
+          assetId: symbol,
+          symbol,
+          logoURI: '',
+          category: 'stable',
+          productType: 'flexible',
+          rateRange: { kind: 'apy', min: '0', max: `${index + 1}` },
+          tvlFiatValue: null,
+          offers: [{ ...catalogProtocol, symbol }],
+          ...kind,
+        };
+      }),
+    });
+    return items.map((item) => projectCatalog(item, new Map(), currency));
+  };
+  const renderList = (list: Partial<typeof props>) => {
+    const view = render(<EarnDesktopEarnTab {...props} {...list} />, {
+      wrapper: PageScroller,
+    });
+    // The rows mount a batch at a time
+    for (let batch = 0; batch < 10; batch += 1) {
+      act(() => jest.advanceTimersByTime(16));
+    }
+    return (next: Partial<typeof props>) =>
+      view.rerender(<EarnDesktopEarnTab {...props} {...list} {...next} />);
+  };
+  const shown = () =>
+    screen
+      .queryAllByTestId(/^earn-desktop-row-/)
+      .filter((row) => !row.closest('[hidden]'))
+      .map((row) => row.dataset.testid?.split(':')[1]);
+  const names = (from: number, to: number, name = 'T') =>
+    Array.from({ length: to - from + 1 }, (_, i) => `${name}${from + i}`);
+  const press = (testID: string) => fireEvent.click(screen.getByTestId(testID));
+  const search = (value: string) =>
+    fireEvent.change(screen.getByRole('textbox'), { target: { value } });
+  const pickNetworks = (ids: string[]) =>
+    act(() => mockNetworkFilter.onSelectionChange(ids));
+  const MORE = 'earn-desktop-earn-more';
+  const LESS = ETranslations.global_show_less;
+  const more = (count: number) =>
+    `${ETranslations.address_risk_check_show_more_exposures__action} ${count}`;
+  const label = () => screen.queryByTestId(MORE)?.textContent;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+  });
+
+  it('lists twenty, all after one press, and the twenty again, the page still at their end', () => {
+    renderList({ catalogRows: catalog(45) });
+    expect(shown()).toEqual(names(1, 20));
+    expect(label()).toBe(more(25));
+    press(MORE);
+    expect(shown()).toEqual(names(1, 45));
+    expect(label()).toBe(LESS);
+
+    let scrollTop = 2000;
+    const scrollBy = jest.fn(({ top = 0 }: ScrollToOptions) => {
+      scrollTop += top;
+    });
+    Object.defineProperties(screen.getByTestId('earn-page-scroller'), {
+      scrollHeight: { value: 4000 },
+      scrollBy: { value: scrollBy },
+    });
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => box(shown().length * 56 - scrollTop, 768));
+    press(MORE);
+    act(() => jest.advanceTimersByTime(1000));
+    expect(shown()).toEqual(names(1, 20));
+    expect(label()).toBe(more(25));
+    expect(scrollBy.mock.calls).toEqual([
+      [{ top: -25 * 56, behavior: 'instant' }],
+    ]);
+  });
+
+  it.each([
+    ['twenty tokens', 20, 'ready'],
+    ['no token', 0, 'ready'],
+    ['a list on its way', 0, 'loading'],
+    ['a list that could not be read', 0, 'unavailable'],
+  ] as const)('offers no more under %s', (_case, count, all) => {
+    renderList({
+      catalogRows: catalog(count),
+      catalogStates: { all, trending: all, fixedIncome: all },
+    });
+    expect(shown()).toHaveLength(count);
+    expect(label()).toBeUndefined();
+  });
+
+  it('folds again over what another kind, network or search leaves', () => {
+    const stable = catalog(30, 'S');
+    mockNetworkCatalog.rows = stable.slice(0, 24);
+    renderList({
+      catalogRows: [
+        ...stable,
+        ...catalog(21, 'E', { category: 'eth' }),
+        ...catalog(22, 'F', { productType: 'fixed' }),
+      ],
+    });
+    const steps: [change: () => void, name: string, count: number][] = [
+      [() => press('earn-desktop-category-eth'), 'E', 1],
+      [() => press('earn-desktop-category-all'), 'S', 53],
+      [() => press('earn-desktop-category-fixedIncome'), 'F', 2],
+      [() => press('earn-desktop-category-stable'), 'S', 10],
+      [() => pickNetworks(['evm--1']), 'S', 4],
+      [() => pickNetworks([]), 'S', 10],
+      [() => search('s'), 'S', 10],
+      [() => search(''), 'S', 10],
+    ];
+    steps.forEach(([change, name, count]) => {
+      press(MORE);
+      expect(label()).toBe(LESS);
+      change();
+      expect(shown()).toEqual(names(1, 20, name));
+      expect(label()).toBe(more(count));
+    });
+    // Few enough to need no fold; the list left expanded is back folded
+    press(MORE);
+    search('s2');
+    expect(shown()).toEqual(['S2', ...names(20, 29, 'S')]);
+    expect(label()).toBeUndefined();
+    search('');
+    expect(label()).toBe(more(10));
+  });
+
+  it('stays as it is through a sort and a refresh that ranks a deposit first', () => {
+    const update = renderList({ catalogRows: catalog(45) });
+    update({
+      catalogRows: catalog(45),
+      positionReadState: (_provider, _networkId, symbol) =>
+        symbol === 'T40' ? 10 : 0,
+    });
+    expect(shown()).toEqual(['T40', ...names(1, 19)]);
+    press('sort');
+    expect(shown()).toEqual(names(26, 45).toReversed());
+    press(MORE);
+    press('sort');
+    expect(shown()).toEqual(names(1, 45));
+    update({ catalogRows: catalog(44) });
+    expect(shown()).toHaveLength(44);
+    expect(label()).toBe(LESS);
+  });
+
+  it.each([
+    ['past them, the list unfolded', 'T30', 101, 45],
+    ['among them, the list folded', 'T5', 102, 20],
+  ])("shows a breadcrumb's row %s", (_case, symbol, at, count) => {
+    renderList({ catalogRows: catalog(45), openRequest: { symbol, at } });
+    const row = screen.getByTestId(`earn-desktop-row-earn:${symbol}`);
+    expect(isOpen(row)).toBe(true);
+    expect(shown()).toContain(symbol);
+    expect(shown()).toHaveLength(count);
+  });
+
+  it('keeps the row Compare all came from in view when it is past them', () => {
+    const update = renderList({ catalogRows: catalog(45) });
+    placeRows(300);
+    search('T30');
+    press('earn-desktop-row-earn:T30');
+    update({
+      categoryRequest: { category: 'stable', at: 1, keepsPlace: true },
+    });
+    expect(isOpen(screen.getByTestId('earn-desktop-row-earn:T30'))).toBe(true);
+    expect(shown()).toEqual(names(1, 45));
+  });
 });
