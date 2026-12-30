@@ -976,9 +976,10 @@ describe('Trade tab prefills from page navigation', () => {
 });
 
 describe('Market pair restored before the network list arrives', () => {
-  const { SWAP, LIMIT, STOCK, TWAP } = ESwapTabSwitchType;
+  const { SWAP, BRIDGE, LIMIT, STOCK, TWAP } = ESwapTabSwitchType;
   const ethPair = swapDefaultSetTokens['evm--1'];
   const bnbPair = swapDefaultSetTokens[bnb.networkId];
+  const polygonPair = swapDefaultSetTokens['evm--137'];
   const { fromToken, toToken } = ethPair;
   const nextAccount: IAccountSelectorSelectedAccount = {
     walletId: 'new-wallet',
@@ -997,6 +998,7 @@ describe('Market pair restored before the network list arrives', () => {
     tab: ESwapTabSwitchType,
     pair: { fromToken?: ISwapToken; toToken?: ISwapToken } = ethPair,
     amount?: { from: string } | { to: string },
+    swapTabSwitchType = SWAP,
   ) {
     await writeContextAtomColdStartCacheValues({
       entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
@@ -1027,9 +1029,9 @@ describe('Market pair restored before the network list arrives', () => {
     }
     mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
     await mockStore.set(getSwapTypeSwitchActionAtom(), tab);
-    renderMarket({ swapTabSwitchType: SWAP }, 'store:swap');
+    renderMarket({ swapTabSwitchType }, 'store:swap');
     await act(async () => {
-      await mockStore.set(getSwapTypeSwitchActionAtom(), SWAP);
+      await mockStore.set(getSwapTypeSwitchActionAtom(), swapTabSwitchType);
     });
     expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('pending');
     expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(pair.fromToken);
@@ -1095,6 +1097,47 @@ describe('Market pair restored before the network list arrives', () => {
     expect(mockStore.get(swapSelectToTokenAtom())?.symbol).toBe('USDC');
     expectEmptyAmounts();
   });
+
+  it('loads cross-chain defaults in Market after a Bridge link restores an unsupported pair', async () => {
+    const request = await returnToMarket(
+      LIMIT,
+      polygonPair,
+      { from: '25' },
+      BRIDGE,
+    );
+    await act(async () => request.resolve([freshNetwork, cachedBsc]));
+    expect(mockStore.get(swapTypeSwitchAtom())).toBe(SWAP);
+    expect(mockStore.get(swapSelectFromTokenAtom())).toMatchObject({
+      networkId: 'evm--1',
+      symbol: 'ETH',
+    });
+    expect(mockStore.get(swapSelectToTokenAtom())).toMatchObject(bnb);
+    expectEmptyAmounts();
+  });
+
+  it.each(['source', 'destination'])(
+    'skips Bridge defaults when the %s network only supports same-chain swaps',
+    async (side) => {
+      const request = await returnToMarket(
+        LIMIT,
+        polygonPair,
+        undefined,
+        BRIDGE,
+      );
+      await act(async () =>
+        request.resolve([
+          { ...freshNetwork, supportCrossChainSwap: side !== 'source' },
+          {
+            ...cachedBsc,
+            supportSingleSwap: true,
+            supportCrossChainSwap: side !== 'destination',
+          },
+        ]),
+      );
+      expect(mockStore.get(swapTypeSwitchAtom())).toBe(SWAP);
+      expectEmptyPair();
+    },
+  );
 
   it('does not seed same-chain defaults on a bridge-only network', async () => {
     const request = await returnToMarket(LIMIT, bnbPair);

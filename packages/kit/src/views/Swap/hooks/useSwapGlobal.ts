@@ -2745,7 +2745,8 @@ export function useSwapInit(
     const defaultToToken = defaultSelectedTokens.toToken;
     if (rejected) {
       if (
-        preferredDefaultSwapType !== ESwapTabSwitchType.SWAP ||
+        getVisibleSwapTabSwitchType(preferredDefaultSwapType) !==
+          ESwapTabSwitchType.SWAP ||
         !defaultFromToken ||
         !defaultToToken ||
         !isHomeSwapPairSupported(
