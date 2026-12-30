@@ -284,10 +284,10 @@ const SwapSlippageHeightTransition = ({
   );
 };
 
-function useDialogSettingsUpdate() {
-  const [, setSettings] = useSettingsAtom();
+function useDialogSettings() {
+  const [settings, setSettings] = useSettingsAtom();
   const pending = useRef<ISettingsAtom | undefined>(undefined);
-  return useCallback(
+  const updateSettings = useCallback(
     (
       update: (prev: ISettingsAtom) => ISettingsAtom,
       onSettled?: (resolved: boolean) => void,
@@ -325,10 +325,19 @@ function useDialogSettingsUpdate() {
     },
     [setSettings],
   );
+  return { settings, updateSettings };
 }
 
+const NORMAL_SLIPPAGE_VALUE_STATE = {
+  status: ESwapSlippageCustomStatus.NORMAL,
+  message: '',
+};
+
+type IFinishSlippageEdit = (action: 'close' | 'cancel') => void;
+
 function useSlippageEditor(
-  updateSettings: ReturnType<typeof useDialogSettingsUpdate>,
+  { settings, updateSettings }: ReturnType<typeof useDialogSettings>,
+  finishEdit: RefObject<IFinishSlippageEdit | null>,
 ) {
   // A batched Auto → Custom must discard the old edit and focus a new input.
   const nextEditorKey = useRef(0);
@@ -337,6 +346,18 @@ function useSlippageEditor(
     () => editorKey === nextEditorKey.current,
     [editorKey],
   );
+  useLayoutEffect(() => {
+    if (
+      platformEnv.isNativeAndroid &&
+      settings.swapSlippagePercentageMode === ESwapSlippageSegmentKey.AUTO &&
+      nextEditorKey.current !== editorKey
+    ) {
+      // A session override can keep Custom mounted after Auto applies. Clear
+      // the cancelled edit and restore editing without remounting.
+      finishEdit.current?.('cancel');
+      nextEditorKey.current = editorKey;
+    }
+  }, [editorKey, finishEdit, settings]);
   const setSlippage = useCallback(
     (
       mode: ESwapSlippageSegmentKey,
@@ -375,24 +396,27 @@ function useSlippageEditor(
 
 const SwapSlippageCustomContent = ({
   swapSlippage,
+  savedSlippageValue,
   setSlippage,
   isCurrentEditor,
   finishEdit,
   boundedSheetLayout,
 }: {
   swapSlippage: ISwapSlippageSegmentItem;
+  savedSlippageValue: number;
   setSlippage: ReturnType<typeof useSlippageEditor>['setSlippage'];
   isCurrentEditor: () => boolean;
   boundedSheetLayout: boolean;
-  finishEdit: RefObject<(() => void) | null>;
+  finishEdit: RefObject<IFinishSlippageEdit | null>;
 }) => {
   const [draft, setDraft] = useState<{ text: string; saved?: number }>();
+  const effectiveAtEdit = useRef(swapSlippage.value);
   const latestEdit = useRef(0);
   const intl = useIntl();
   const [customValueState, setCustomValueState] = useState<{
     status: ESwapSlippageCustomStatus;
     message: string;
-  }>({ status: ESwapSlippageCustomStatus.NORMAL, message: '' });
+  }>(NORMAL_SLIPPAGE_VALUE_STATE);
   const handleSlippageChange = useMemo(
     () =>
       debounce((value: string) => {
@@ -426,10 +450,7 @@ const SwapSlippageCustomContent = ({
             setDraft({ text: value, saved: amount });
           } else {
             setDraft(undefined);
-            setCustomValueState({
-              status: ESwapSlippageCustomStatus.NORMAL,
-              message: '',
-            });
+            setCustomValueState(NORMAL_SLIPPAGE_VALUE_STATE);
           }
         });
         if (valueBN.lte(swapSlippageWillFailMinValue)) {
@@ -456,10 +477,7 @@ const SwapSlippageCustomContent = ({
           });
           return;
         }
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.NORMAL,
-          message: '',
-        });
+        setCustomValueState(NORMAL_SLIPPAGE_VALUE_STATE);
       }, 350),
     [finishEdit, intl, isCurrentEditor, setSlippage],
   );
@@ -467,9 +485,16 @@ const SwapSlippageCustomContent = ({
     if (!platformEnv.isNativeAndroid) return;
     // The portal remains mounted during exit. Commit once at close start so
     // an old draft cannot overwrite the next dialog's mode or preset.
-    finishEdit.current = () => {
-      handleSlippageChange.flush();
-      finishEdit.current = null;
+    finishEdit.current = (action) => {
+      if (action === 'cancel') {
+        latestEdit.current += 1;
+        handleSlippageChange.cancel();
+        setDraft(undefined);
+        setCustomValueState(NORMAL_SLIPPAGE_VALUE_STATE);
+      } else {
+        handleSlippageChange.flush();
+        finishEdit.current = null;
+      }
     };
     return () => {
       // A rollback to Auto can detach an editor without a tap. Only a
@@ -479,11 +504,21 @@ const SwapSlippageCustomContent = ({
       finishEdit.current = null;
     };
   }, [finishEdit, handleSlippageChange]);
-  const expired =
-    draft?.saved !== undefined && draft.saved !== swapSlippage.value;
-  useEffect(() => {
-    if (expired) setDraft(undefined);
-  }, [expired]);
+  useLayoutEffect(() => {
+    const saved = draft?.saved;
+    if (saved === undefined) return;
+    // A Market preset can mask the global value we just saved. Keep the
+    // edit until the saved preference or the effective slippage changes.
+    if (
+      saved !== savedSlippageValue ||
+      (swapSlippage.value !== saved &&
+        swapSlippage.value !== effectiveAtEdit.current)
+    ) {
+      setDraft(undefined);
+      setCustomValueState(NORMAL_SLIPPAGE_VALUE_STATE);
+    }
+    effectiveAtEdit.current = swapSlippage.value;
+  }, [draft?.saved, savedSlippageValue, swapSlippage.value]);
   return (
     <YStack gap="$4">
       <XStack gap="$2.5">
@@ -493,6 +528,7 @@ const SwapSlippageCustomContent = ({
             if (platformEnv.isNativeAndroid) {
               if (!isCurrentEditor() || !finishEdit.current) return;
               latestEdit.current += 1;
+              effectiveAtEdit.current = swapSlippage.value;
               setDraft({ text });
             }
             handleSlippageChange(text);
@@ -502,9 +538,8 @@ const SwapSlippageCustomContent = ({
             ...(platformEnv.isNativeAndroid
               ? {
                   value:
-                    draft && !expired
-                      ? draft.text
-                      : formatSlippageInputDisplayValue(swapSlippage.value),
+                    draft?.text ??
+                    formatSlippageInputDisplayValue(swapSlippage.value),
                 }
               : undefined),
           }}
@@ -526,14 +561,10 @@ const SwapSlippageCustomContent = ({
                 borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
                 onPress={() => {
                   if (platformEnv.isNativeAndroid) {
-                    latestEdit.current += 1;
-                    handleSlippageChange.cancel();
-                    setDraft(undefined);
+                    finishEdit.current?.('cancel');
+                  } else {
+                    setCustomValueState(NORMAL_SLIPPAGE_VALUE_STATE);
                   }
-                  setCustomValueState({
-                    status: ESwapSlippageCustomStatus.NORMAL,
-                    message: '',
-                  });
                   setSlippage(ESwapSlippageSegmentKey.CUSTOM, item);
                 }}
               >{`${item}${
@@ -603,7 +634,7 @@ const SwapSettingsDialogContent = ({
   swapType,
 }: {
   boundedSheetLayout: boolean;
-  finishEdit: RefObject<(() => void) | null>;
+  finishEdit: RefObject<IFinishSlippageEdit | null>;
   activityHubAction?: {
     onOpenReferral: IActivityHubOpenReferral;
   };
@@ -612,9 +643,12 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const updateSettings = useDialogSettingsUpdate();
-  const { editorKey, isCurrentEditor, setSlippage } =
-    useSlippageEditor(updateSettings);
+  const dialogSettings = useDialogSettings();
+  const { settings, updateSettings } = dialogSettings;
+  const { editorKey, isCurrentEditor, setSlippage } = useSlippageEditor(
+    dialogSettings,
+    finishEdit,
+  );
   const [swapEnableRecipientAddress, setRecipientAddressSetting] =
     useSwapRecipientAddressSetting(updateSettings);
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
@@ -718,6 +752,7 @@ const SwapSettingsDialogContent = ({
           <SwapSlippageCustomContent
             key={editorKey}
             swapSlippage={slippageItem}
+            savedSlippageValue={settings.swapSlippagePercentageCustomValue}
             setSlippage={setSlippage}
             isCurrentEditor={isCurrentEditor}
             finishEdit={finishEdit}
@@ -734,6 +769,7 @@ const SwapSettingsDialogContent = ({
       isCurrentEditor,
       rightTrigger,
       setSlippage,
+      settings.swapSlippagePercentageCustomValue,
       slippageItem,
     ],
   );
@@ -1164,9 +1200,9 @@ export function SwapSettingsHeaderButton({
       (resolvedSwapType === ESwapTabSwitchType.SWAP ||
         resolvedSwapType === ESwapTabSwitchType.BRIDGE) &&
       getOverlayWidthClass(Dimensions.get('window').width) !== 'expanded';
-    const finishEdit = createRef<() => void>();
+    const finishEdit = createRef<IFinishSlippageEdit>();
     Dialog.show({
-      onCloseStart: () => finishEdit.current?.(),
+      onCloseStart: () => finishEdit.current?.('close'),
       boundedSheetLayout,
       anchorSheetContentToBottom: boundedSheetLayout,
       title: intl.formatMessage({

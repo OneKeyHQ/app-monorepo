@@ -21,6 +21,7 @@ const mockSettings = atom({
   swapSlippagePercentageMode: 'Auto',
   swapSlippagePercentageCustomValue: 1,
 });
+const mockMarketPreset = atom<number | undefined>(undefined);
 let mockStore: ReturnType<typeof createStore>;
 const settings = () => mockStore.get(mockSettings);
 const mockName = EAtomNames.settingsAtom;
@@ -66,10 +67,11 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('../../hooks/useSwapState', () => ({
   useSwapSlippagePercentageModeInfo: () => {
     const [s] = useAtom(mockSettings, { store: mockStore });
+    const [preset] = useAtom(mockMarketPreset, { store: mockStore });
     return {
       slippageItem: {
-        key: s.swapSlippagePercentageMode,
-        value: s.swapSlippagePercentageCustomValue,
+        key: preset === undefined ? s.swapSlippagePercentageMode : 'Custom',
+        value: preset ?? s.swapSlippagePercentageCustomValue,
       },
     };
   },
@@ -363,4 +365,26 @@ it('discards the previous draft on a batched Auto to Custom switch', () => {
   act(advance);
   expectSaved('Custom', 1);
   expect(screen.getByDisplayValue('1')).toBe(document.activeElement);
+});
+
+it('keeps edits under a Market preset and stays editable after Auto', async () => {
+  act(() => mockStore.set(mockMarketPreset, 2));
+  openDialog();
+  const field = input();
+  edit('11');
+  await act(async () => advance());
+  expectSaved('Custom', 11);
+  expect(screen.getByDisplayValue('11')).toBe(field);
+  act(() => mockStore.set(mockMarketPreset, 5));
+  expect(screen.getByDisplayValue('5')).toBe(field);
+  expect(
+    screen.queryByText(/slippage_tolerance\.warning_message_1/),
+  ).toBeNull();
+  edit('7');
+  await press('Auto');
+  expectSaved('Auto', 11);
+  edit('3');
+  await act(async () => advance());
+  expectSaved('Custom', 3);
+  expect(screen.getByDisplayValue('3')).toBe(field);
 });
