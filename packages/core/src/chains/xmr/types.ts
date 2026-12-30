@@ -37,6 +37,14 @@ export type IEncodedTxXmr = {
   privacyEpoch?: string;
 };
 
+/** A hardware send's keys, sealed by the device; it opens them with these again. */
+export type IXmrDeviceSealedTxKeys = {
+  salt: string;
+  randMult: string;
+  txEncKeys: string;
+  txPrefixHash: string;
+};
+
 /**
  * A send's tx private keys, kept for payment proofs as wallet2 keeps them. Never part of the
  * transaction: the XMR vault moves them into its sent record when signing.
@@ -49,13 +57,7 @@ export type IXmrSentTxKeys =
       additionalTxKeys: string[];
     }
   | {
-      /** A hardware send's keys, sealed by the device; it opens them with these again. */
-      device: {
-        salt: string;
-        randMult: string;
-        txEncKeys: string;
-        txPrefixHash: string;
-      };
+      device: IXmrDeviceSealedTxKeys;
     };
 
 /** Fee tiers as monerod names them; strings, since a number cannot be validated on arrival. */
