@@ -10,7 +10,11 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { ILiteCardDiagnostic } from '@onekeyhq/shared/src/logger/scopes/hardware/scenes/litecard';
-import { EModalRoutes, EOnboardingPages } from '@onekeyhq/shared/src/routes';
+import {
+  ELiteCardRoutes,
+  EModalRoutes,
+  EOnboardingPages,
+} from '@onekeyhq/shared/src/routes';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import useAppNavigation from '../../../hooks/useAppNavigation';
@@ -41,12 +45,29 @@ function createFlowLogger(
   };
 }
 
-export default function useLiteCard() {
+// Older binaries do not identify the card generation. Never request
+// overwrite on one of those binaries, even if Android reports no backup.
+function backupAction(card: NonNullable<CardInfo>) {
+  const version = card.cardVersion;
+  if (version === 1) return card.isNewCard ? 'new' : 'overwrite';
+  if (version !== 2) {
+    return version === undefined && card.isNewCard && card.hasBackup === false
+      ? 'new'
+      : 'update';
+  }
+  if (typeof card.hasBackup !== 'boolean' || (card.isNewCard && card.hasBackup))
+    return 'invalid';
+  if (card.hasBackup) return 'manage';
+  return card.isNewCard ? 'new' : 'resume';
+}
+
+export default function useLiteCard({ isLiteCardHome = false } = {}) {
   const nfc = useNFC();
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const { showPINFormDialog } = usePIN();
   const { readMnemonicWithWalletId } = useReadMnemonic();
   const {
+    showBackupChoice,
     showBackupOverwrittenDialog,
     showResetWarningDialog,
     showBackupSuccessDialog,
@@ -115,14 +136,36 @@ export default function useLiteCard() {
             if (!card?.serialNum || typeof card.isNewCard !== 'boolean')
               throw new OneKeyLocalError('Lite card information missing');
             expectedCard = expectedCard ?? card;
-            if (!card.isNewCard || card.hasBackup === true)
-              await showBackupOverwrittenDialog();
+            const action = backupAction(card);
+            if (
+              action === 'manage' ||
+              action === 'update' ||
+              action === 'invalid'
+            ) {
+              const confirmed = await showBackupChoice(action);
+              if (
+                confirmed &&
+                action === 'manage' &&
+                !isLiteCardHome &&
+                mounted.current
+              ) {
+                navigation.pushModal(EModalRoutes.LiteCardModal, {
+                  screen: ELiteCardRoutes.LiteCardHome,
+                });
+              }
+              return false;
+            }
+            if (action === 'overwrite') await showBackupOverwrittenDialog();
+            if (action === 'resume' && !(await showBackupChoice('resume')))
+              return false;
             if (!mounted.current) return false;
             const pin = await showPINFormDialog(card.isNewCard);
             if (!mounted.current) return false;
             if (card.isNewCard) await showPINFormDialog(true, pin);
             if (!mounted.current) return false;
-            const overwrite = !card.isNewCard || card.hasBackup === true;
+            // The existing native flag selects an activated card. On V2 the
+            // SDK only accepts PIN verification on a confirmed empty slot.
+            const overwrite = action === 'overwrite' || action === 'resume';
             log('native-start', {
               nativeMethod: 'setMnemonic',
               attempt,
@@ -198,8 +241,11 @@ export default function useLiteCard() {
     },
     [
       nfc,
+      isLiteCardHome,
+      navigation,
       showPINFormDialog,
       readMnemonicWithWalletId,
+      showBackupChoice,
       showBackupOverwrittenDialog,
       showBackupSuccessDialog,
     ],

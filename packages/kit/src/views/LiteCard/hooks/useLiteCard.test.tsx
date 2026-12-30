@@ -4,6 +4,8 @@ import { renderHook, waitFor } from '@testing-library/react';
 
 import useLiteCard from './useLiteCard';
 
+import type { CardInfo } from '@onekeyfe/react-native-lite-card';
+
 jest.mock('./useLiteCard', () =>
   jest.requireActual<typeof import('./useLiteCard')>('./useLiteCard.tsx'),
 );
@@ -12,16 +14,11 @@ jest.mock('@onekeyhq/components', () => ({
   Toast: { success: jest.fn() },
 }));
 
-type ICard = {
-  serialNum: string;
-  hasBackup: boolean | null;
-  isNewCard: boolean;
-  pinRetryCount: number;
-};
+type ICard = NonNullable<CardInfo>;
 type IResult = {
   error: { code: number } | null;
-  data: boolean | string;
-  cardInfo: ICard;
+  data: boolean | string | null;
+  cardInfo: ICard | null;
 };
 const mockReadMnemonic = jest.fn<
   Promise<{ mnemonic: string; walletId: string }>,
@@ -31,9 +28,16 @@ const mockRead = jest.fn<Promise<IResult>, []>();
 const mockWrite = jest.fn<Promise<IResult>, unknown[]>();
 const mockDecision = jest.fn<
   Promise<'continue' | 'retry' | 'retryPin' | 'cancel'>,
-  [{ error?: { code: number } | null; cardInfo?: ICard; lastCardInfo?: ICard }]
+  [
+    {
+      error?: { code: number } | null;
+      cardInfo?: ICard | null;
+      lastCardInfo?: ICard;
+    },
+  ]
 >();
 const mockPIN = jest.fn<Promise<string>, unknown[]>();
+const mockBackupChoice = jest.fn<Promise<boolean>, [string]>();
 const mockOverwrite = jest.fn<Promise<void>, []>();
 const mockSuccess = jest.fn<void, []>();
 const mockBackupResult = jest.fn<void, unknown[]>();
@@ -78,6 +82,7 @@ jest.mock('./useReadMnemonic', () => ({
 jest.mock('./useOperationDialog', () => ({
   __esModule: true,
   default: () => ({
+    showBackupChoice: (action: string) => mockBackupChoice(action),
     showBackupOverwrittenDialog: () => mockOverwrite(),
     showBackupSuccessDialog: () => mockSuccess(),
     showChangePINSuccessDialog: () => mockPinSuccess(),
@@ -127,6 +132,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 }));
 
 const freshCard = {
+  cardVersion: 2,
   serialNum: 'fixture-card',
   hasBackup: false,
   isNewCard: true,
@@ -146,9 +152,14 @@ beforeEach(() => {
     mnemonic: 'fixture',
     walletId: 'wallet',
   });
+  mockBackupChoice.mockResolvedValue(true);
   mockPIN.mockResolvedValue('000000');
   mockDecision.mockImplementation(async ({ error, cardInfo, lastCardInfo }) => {
-    if (lastCardInfo && cardInfo?.serialNum !== lastCardInfo.serialNum)
+    if (
+      lastCardInfo &&
+      cardInfo &&
+      cardInfo.serialNum !== lastCardInfo.serialNum
+    )
       return 'cancel';
     return error ? 'retry' : 'continue';
   });
@@ -195,16 +206,17 @@ it('does not report a successful PIN change when native rejects another card', a
   expect(mockPinSuccess).not.toHaveBeenCalled();
 });
 
-it('refreshes initialized card state after an unsuccessful new-card write and confirms overwrite', async () => {
+it('resumes a V2 backup interrupted after PIN setup using the existing PIN', async () => {
   mockRead
     .mockResolvedValueOnce(success())
     .mockResolvedValueOnce(success(initializedCard));
   mockWrite
     .mockResolvedValueOnce({
-      ...success(initializedCard),
+      cardInfo: null,
+      data: null,
       error: { code: 4000 },
     })
-    .mockResolvedValueOnce(success(initializedCard));
+    .mockResolvedValueOnce(success(backedUpCard));
   const { result } = renderHook(() => useLiteCard());
   await expect(result.current.backupWallet()).resolves.toBe(true);
   expect(mockRead).toHaveBeenCalledTimes(2);
@@ -212,7 +224,8 @@ it('refreshes initialized card state after an unsuccessful new-card write and co
     ['encoded-fixture', '000000', false, 'fixture-card'],
     ['encoded-fixture', '000000', true, 'fixture-card'],
   ]);
-  expect(mockOverwrite).toHaveBeenCalledTimes(1);
+  expect(mockOverwrite).not.toHaveBeenCalled();
+  expect(mockBackupChoice).toHaveBeenCalledWith('resume');
   expect(mockPIN.mock.calls).toEqual([[true], [true, '000000'], [false]]);
   expect(mockSuccess).toHaveBeenCalledTimes(1);
   expect(mockUpdateBackup).toHaveBeenCalledTimes(1);
@@ -240,7 +253,7 @@ it('waits for native completion before success state and ignores reentry', async
 });
 
 it('does not overwrite or mark backup when confirmation is cancelled', async () => {
-  mockRead.mockResolvedValue(success(initializedCard));
+  mockRead.mockResolvedValue(success({ ...backedUpCard, cardVersion: 1 }));
   mockOverwrite.mockRejectedValue(new Error('cancelled'));
   const { result } = renderHook(() => useLiteCard());
   await expect(result.current.backupWallet()).resolves.toBe(false);
@@ -362,8 +375,10 @@ it('does not import or report success until validation completes', async () => {
   expect(mockPushModal).not.toHaveBeenCalled();
 });
 
-it('accepts the iOS unknown backup flag on a fresh card without losing the native identity guard', async () => {
-  mockRead.mockResolvedValue(success({ ...freshCard, hasBackup: null }));
+it('accepts the iOS V1 unknown backup flag on a fresh card without losing the native identity guard', async () => {
+  mockRead.mockResolvedValue(
+    success({ ...freshCard, cardVersion: 1, hasBackup: null }),
+  );
   const { result } = renderHook(() => useLiteCard());
   await expect(result.current.backupWallet()).resolves.toBe(true);
   expect(mockWrite).toHaveBeenCalledWith(
@@ -375,13 +390,107 @@ it('accepts the iOS unknown backup flag on a fresh card without losing the nativ
   expect(mockOverwrite).not.toHaveBeenCalled();
 });
 
-it('requires explicit confirmation for an initialized iOS card with unknown backup state', async () => {
-  mockRead.mockResolvedValue(success({ ...initializedCard, hasBackup: null }));
-  mockOverwrite.mockRejectedValue(new Error('cancelled'));
+it.each([
+  { ...backedUpCard },
+  { ...freshCard, hasBackup: true },
+  { ...initializedCard, hasBackup: null },
+  { ...freshCard, hasBackup: null },
+  { ...initializedCard, cardVersion: undefined },
+  { ...initializedCard, cardVersion: undefined, hasBackup: null },
+  { ...initializedCard, cardVersion: 3 },
+])('prevents unsafe V2 or unknown writes on %j', async (card) => {
+  mockRead.mockResolvedValue(success(card));
   const { result } = renderHook(() => useLiteCard());
   await expect(result.current.backupWallet()).resolves.toBe(false);
-  expect(mockOverwrite).toHaveBeenCalledTimes(1);
+  expect(mockOverwrite).not.toHaveBeenCalled();
+  expect(mockPIN).not.toHaveBeenCalled();
   expect(mockWrite).not.toHaveBeenCalled();
+  expect(mockUpdateBackup).not.toHaveBeenCalled();
+  expect(mockSuccess).not.toHaveBeenCalled();
+});
+
+it('routes an occupied card to management without resetting it', async () => {
+  mockRead.mockResolvedValue(success(backedUpCard));
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(false);
+  expect(mockBackupChoice).toHaveBeenCalledWith('manage');
+  expect(mockPushModal).toHaveBeenCalledTimes(1);
+  expect(mockWrite).not.toHaveBeenCalled();
+});
+
+it('stays on the management screen when backup was started there', async () => {
+  mockRead.mockResolvedValue(success(backedUpCard));
+  const { result } = renderHook(() => useLiteCard({ isLiteCardHome: true }));
+  await expect(result.current.backupWallet()).resolves.toBe(false);
+  expect(mockBackupChoice).toHaveBeenCalledWith('manage');
+  expect(mockPushModal).not.toHaveBeenCalled();
+  expect(mockWrite).not.toHaveBeenCalled();
+});
+
+it('allows a legacy fresh Android card only in non-overwrite mode', async () => {
+  mockRead.mockResolvedValue(success({ ...freshCard, cardVersion: undefined }));
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(true);
+  expect(mockWrite).toHaveBeenCalledWith(
+    'encoded-fixture',
+    '000000',
+    false,
+    'fixture-card',
+  );
+  expect(mockOverwrite).not.toHaveBeenCalled();
+  expect(mockBackupChoice).not.toHaveBeenCalled();
+});
+
+it('asks for a native upgrade on legacy iOS without a backup flag', async () => {
+  mockRead.mockResolvedValue(
+    success({ ...freshCard, cardVersion: undefined, hasBackup: null }),
+  );
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(false);
+  expect(mockBackupChoice).toHaveBeenCalledWith('update');
+  expect(mockWrite).not.toHaveBeenCalled();
+});
+
+it('stops when a retry finds that the first write actually committed', async () => {
+  mockRead
+    .mockResolvedValueOnce(success())
+    .mockResolvedValueOnce(success(backedUpCard));
+  mockWrite.mockResolvedValueOnce({
+    cardInfo: null,
+    data: null,
+    error: { code: 2001 },
+  });
+  mockBackupChoice.mockResolvedValue(false);
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(false);
+  expect(mockRead).toHaveBeenCalledTimes(2);
+  expect(mockWrite).toHaveBeenCalledTimes(1);
+  expect(mockUpdateBackup).not.toHaveBeenCalled();
+  expect(mockPushModal).not.toHaveBeenCalled();
+});
+
+it('cancels continuation before requesting a PIN', async () => {
+  mockRead.mockResolvedValue(success(initializedCard));
+  mockBackupChoice.mockResolvedValue(false);
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(false);
+  expect(mockPIN).not.toHaveBeenCalled();
+  expect(mockWrite).not.toHaveBeenCalled();
+});
+
+it('keeps explicit confirmed V1 overwrite with the original identity guard', async () => {
+  mockRead.mockResolvedValue(
+    success({ ...backedUpCard, cardVersion: 1, hasBackup: null }),
+  );
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(true);
+  expect(mockOverwrite).toHaveBeenCalledTimes(1);
+  expect(mockWrite).toHaveBeenCalledWith(
+    'encoded-fixture',
+    '000000',
+    true,
+    'fixture-card',
+  );
 });
 
 it('does not open the second PIN prompt when confirmation also unmounts the flow', async () => {
@@ -394,6 +503,41 @@ it('does not open the second PIN prompt when confirmation also unmounts the flow
   expect(mockPIN).toHaveBeenCalledTimes(1);
   expect(mockWrite).not.toHaveBeenCalled();
   expect(mockBackupResult.mock.calls).toEqual([[{ isSuccess: false }]]);
+});
+
+it.each(['importWallet', 'changePIN'] as const)(
+  'does not reuse the PIN after a terminal card error during %s',
+  async (operation) => {
+    mockDecision.mockResolvedValueOnce('cancel');
+    mockImport.mockResolvedValueOnce({
+      error: { code: 3005 },
+      data: null,
+      cardInfo: null,
+    });
+    const { result } = renderHook(() => useLiteCard());
+    await result.current[operation]();
+    expect(mockImport).toHaveBeenCalledTimes(1);
+    expect(mockPIN).toHaveBeenCalledTimes(1);
+    expect(mockValidate).not.toHaveBeenCalled();
+    expect(mockChangePin).not.toHaveBeenCalled();
+  },
+);
+
+it('stops a locked V2 continuation before another read or write', async () => {
+  mockRead.mockResolvedValue(success(initializedCard));
+  mockWrite.mockResolvedValueOnce({
+    error: { code: 3005 },
+    data: null,
+    cardInfo: { ...initializedCard, pinRetryCount: 0 },
+  });
+  mockDecision
+    .mockResolvedValueOnce('continue')
+    .mockResolvedValueOnce('cancel');
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(false);
+  expect(mockRead).toHaveBeenCalledTimes(1);
+  expect(mockWrite).toHaveBeenCalledTimes(1);
+  expect(mockUpdateBackup).not.toHaveBeenCalled();
 });
 
 it('retries an import PIN without reporting intermediate failure or importing the failed payload', async () => {
