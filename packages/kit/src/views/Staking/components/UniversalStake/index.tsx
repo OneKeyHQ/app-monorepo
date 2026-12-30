@@ -6197,6 +6197,7 @@ export function UniversalStake({
   const amountBox = (
     <Stack
       position="relative"
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
     >
       <StakingAmountInput

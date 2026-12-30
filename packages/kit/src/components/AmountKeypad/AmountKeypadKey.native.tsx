@@ -159,7 +159,19 @@ export const AmountKeypadKey = memo(function AmountKeypadKey({
               feedbackStyle,
             ]}
           />
-          <Stack opacity={dimmed ? 0.3 : 1}>{face}</Stack>
+          <Stack
+            // Only these two keys dim independently. Keep their faces mounted
+            // across both states, even when the keypad itself stays enabled.
+            collapsable={
+              Platform.OS === 'android' &&
+              (value === '.' || value === 'backspace')
+                ? false
+                : undefined
+            }
+            opacity={dimmed ? 0.3 : 1}
+          >
+            {face}
+          </Stack>
         </Stack>
       </Animated.View>
     </GestureDetector>
