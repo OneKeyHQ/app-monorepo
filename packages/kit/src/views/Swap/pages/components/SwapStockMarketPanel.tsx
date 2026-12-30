@@ -19,6 +19,7 @@ import {
   SizableText,
   Skeleton,
   Stack,
+  Tooltip,
   XStack,
   YStack,
   useMedia,
@@ -302,6 +303,9 @@ function StockPrice({
           </XStack>
           <SizableText
             testID="swap-stock-price-change-label"
+            // Desktop matches the Market header: 10px from the change, past
+            // the row's 6px gap.
+            ml={mobile ? undefined : '$1'}
             size={size}
             color="$textSubdued"
           >
@@ -1138,29 +1142,47 @@ export function SwapStockMarketPanel({
           {sharePriceAvailable ? (
             <XStack py="$1" gap="$0.5">
               {(['share', 'token'] as const).map((mode) => (
-                <Button
+                <Tooltip
                   key={mode}
-                  testID={`swap-stock-price-mode-${mode}`}
-                  size="small"
-                  variant="tertiary"
-                  m="$0"
-                  h={30}
-                  px="$2.5"
-                  borderRadius="$full"
-                  bg={
-                    isPriceSourceReady && priceMode === mode
-                      ? '$bgActive'
-                      : '$transparent'
+                  placement="top"
+                  renderTrigger={
+                    // eslint-disable-next-line props-checker/validator -- Tooltip injects the trigger handlers.
+                    <Button
+                      testID={`swap-stock-price-mode-${mode}`}
+                      height={30}
+                      m="$0"
+                      px="$2.5"
+                      borderWidth={0}
+                      flexShrink={0}
+                      textEllipsis
+                      size="small"
+                      variant={
+                        isPriceSourceReady && priceMode === mode
+                          ? 'secondary'
+                          : 'tertiary'
+                      }
+                      borderRadius="$full"
+                      onPress={() => handlePriceModeChange(mode)}
+                    >
+                      {intl.formatMessage({
+                        id:
+                          mode === 'share'
+                            ? ETranslations.market_share_price
+                            : ETranslations.market_token_price,
+                      })}
+                    </Button>
                   }
-                  onPress={() => handlePriceModeChange(mode)}
-                >
-                  {intl.formatMessage({
-                    id:
-                      mode === 'share'
-                        ? ETranslations.market_share_price
-                        : ETranslations.market_token_price,
-                  })}
-                </Button>
+                  renderContent={
+                    <SizableText size="$bodySm">
+                      {intl.formatMessage({
+                        id:
+                          mode === 'share'
+                            ? ETranslations.market_toggle_share_price_tooltip
+                            : ETranslations.market_toggle_token_price_tooltip,
+                      })}
+                    </SizableText>
+                  }
+                />
               ))}
             </XStack>
           ) : null}

@@ -16,6 +16,20 @@ describe('the holding tables columns', () => {
     expect(without.action).toBeUndefined();
   });
 
+  // OK-69316: the pair fits on one line, and a narrow window gives the room
+  // back to the amounts
+  it('widens only the button cell for Supply beside Withdraw', () => {
+    const pair = positionTableColumns({
+      hasActions: true,
+      hasSupplyAction: true,
+    });
+    const { action, ...columns } = positionTableColumns({ hasActions: true });
+    expect(pair).toEqual({
+      ...columns,
+      action: { ...action, width: 'clamp(112px, 100% - 512px, 192px)' },
+    });
+  });
+
   it('starts the amounts at one x in every table, with buttons or without', () => {
     const withButtons = positionTableColumns({ hasActions: true });
     const without = positionTableColumns({ hasActions: false });

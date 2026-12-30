@@ -495,3 +495,25 @@ it('caps the height of the line only where the chart is taller', () => {
   expect(lineHeight(500, 250)).toBeCloseTo(250);
   expect(lineHeight(300, 250)).toBeCloseTo(234);
 });
+
+it('draws a series below the least price range proportionally lower', () => {
+  const lineRatio = (prices: number[], previousClose?: number) => {
+    render(
+      <StockPriceLineChart
+        data={prices.map((price, index) => [1000 + index * 300, price])}
+        height={456}
+        minPriceRangeRatio={0.006}
+        previousClose={previousClose}
+      />,
+    );
+    const { top, bottom } = mockChartProps.priceScaleMargins;
+    return 1 - top - bottom;
+  };
+  // Half of the 0.6% range takes half of the usual height.
+  expect(lineRatio([998.5, 1001.5])).toBeCloseTo(0.39);
+  // The previous close is on the axis too, so it counts towards the range.
+  expect(lineRatio([1000, 1001], 995)).toBeCloseTo(0.78);
+  expect(lineRatio([990, 1010])).toBeCloseTo(0.78);
+  expect(lineRatio([1000, 1000.01])).toBeCloseTo(0.2);
+  expect(lineRatio([1000, 1000])).toBeCloseTo(0.78);
+});
