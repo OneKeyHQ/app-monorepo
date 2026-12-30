@@ -564,6 +564,11 @@ MachineRules == [
   RevisionPlan |-> [f \in [hold:BOOLEAN,preserve:BOOLEAN,relax:BOOLEAN] |->
     IF f.hold /\ f.relax THEN "Relax" ELSE IF f.hold \/ f.preserve THEN "Keep" ELSE "Publish"],
   RevokeQuit |-> [f \in [desktop:BOOLEAN,clear:BOOLEAN,url:BOOLEAN,revoked:BOOLEAN] |-> f.desktop /\ f.clear /\ f.url /\ ~f.revoked],
+  ReadyBundleSync |-> [f \in [readyUpgrade:BOOLEAN,update:BOOLEAN,blocked:BOOLEAN,wasForced:BOOLEAN,forced:BOOLEAN,auto:BOOLEAN,empty:BOOLEAN] |->
+    IF ~f.readyUpgrade \/ ~f.update \/ f.blocked THEN "Ignore"
+    ELSE IF f.forced /\ ~f.wasForced THEN "Promote"
+    ELSE IF ~f.forced /\ f.wasForced /\ f.auto /\ f.empty THEN "Restore"
+    ELSE "Ignore"],
   AutoPublish |-> [f \in [notify:BOOLEAN,promoted:BOOLEAN,download:BOOLEAN,background:BOOLEAN,forced:BOOLEAN] |->
     IF f.notify /\ f.download THEN "Download"
     ELSE IF (f.notify \/ f.promoted) /\ f.background /\ f.forced THEN "Force"
@@ -1178,6 +1183,9 @@ PolicyChecks ==
         Decide(MachineRules.WithdrawSeed[f],"Withdraw") = <<"Stopped","Retire">>)
   /\ (\A f \in DOMAIN MachineRules.FailureTimer :
         (MachineRules.FailureTimer[f] = "Freeze") <=> (f.downloading /\ f.terminal /\ f.exhausted))
+  /\ (\A f \in DOMAIN MachineRules.ReadyBundleSync :
+        /\ (MachineRules.ReadyBundleSync[f] = "Restore" => f.readyUpgrade /\ f.update /\ ~f.blocked /\ f.auto /\ f.empty /\ ~f.forced)
+        /\ (MachineRules.ReadyBundleSync[f] = "Promote" <=> f.readyUpgrade /\ f.update /\ ~f.blocked /\ f.forced /\ ~f.wasForced))
   /\ (\A f \in DOMAIN MachineRules.AutoPublish :
         /\ (MachineRules.AutoPublish[f] = "Download" => f.notify /\ f.download)
         /\ (MachineRules.AutoPublish[f] = "Force" => (f.notify \/ f.promoted) /\ f.background /\ f.forced)

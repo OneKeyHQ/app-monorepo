@@ -5,6 +5,10 @@ import {
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
   EUpdateErrorCode,
   createUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
@@ -744,6 +748,72 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     await service.fetchAppUpdateInfo(true);
     expect(pendingTaskValue?.targetBundleVersion).toBe('0');
   });
+
+  test('renderer recovery keeps polling while the verified OTA waits for relaunch', async () => {
+    setReadyState();
+    await service.readyToInstall();
+    const poll = jest
+      .spyOn(service, 'getAppLatestInfo')
+      .mockResolvedValue(undefined);
+    expect(await service.reconcileForeground()).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(pendingTaskValue?.status).toBe('pending');
+    poll.mockClear().mockResolvedValue({
+      version: '1.0.0',
+      jsBundleCount: 0,
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    await jest.advanceTimersByTimeAsync(91 * 60_000);
+    expect(poll).toHaveBeenCalled();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.done);
+  });
+
+  test('a changelog refresh presents a newly mandatory verified OTA', async () => {
+    setReadyState({ updateStrategy: EUpdateStrategy.silent });
+    await service.readyToInstall();
+    mockReleaseInfoForFetch({
+      version: '1.0.0',
+      jsBundleVersion: '2',
+      jsBundle: appUpdateState.jsBundle,
+      updateStrategy: EUpdateStrategy.force,
+    });
+    const emit = jest.spyOn(appEventBus, 'emit');
+    await service.fetchAppUpdateInfo(true, { background: true });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(appUpdateState.updateStrategy).toBe(EUpdateStrategy.force);
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.StartAutoDownloadUpdate,
+      expect.objectContaining({ promptForce: true }),
+    );
+  });
+
+  test.each([EUpdateStrategy.silent, EUpdateStrategy.seamless])(
+    'restores a verified OTA after force withdrawal to strategy %s',
+    async (updateStrategy) => {
+      setReadyState({ updateStrategy });
+      await service.readyToInstall();
+      const { jsBundle, downloadedEvent } = appUpdateState;
+      const release = { version: '1.0.0', jsBundleVersion: '2', jsBundle };
+      mockReleaseInfoForFetch({
+        ...release,
+        updateStrategy: EUpdateStrategy.force,
+      });
+      await service.fetchAppUpdateInfo();
+      expect(pendingTaskValue).toBeUndefined();
+      mockReleaseInfoForFetch({ ...release, updateStrategy });
+      await service.fetchAppUpdateInfo();
+      expect(appUpdateState).toMatchObject({
+        status: EAppUpdateStatus.ready,
+        updateStrategy,
+        downloadedEvent,
+      });
+      expect(pendingTaskValue).toMatchObject({
+        status: 'pending',
+        targetBundleVersion: '2',
+      });
+    },
+  );
 
   test('a manual OTA can retire its exact queued revision after isolated atom loss', async () => {
     const {

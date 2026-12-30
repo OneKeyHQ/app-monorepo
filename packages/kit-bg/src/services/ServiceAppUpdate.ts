@@ -123,6 +123,7 @@ import {
   getMatchingInstallerUrl,
   getPendingInstallTask,
   getTargetKey,
+  isForwardBundleSwitch,
   pendingTaskMatches,
   readNativeBuildIdentity,
   replacePendingTask,
@@ -169,6 +170,13 @@ function matchesFailedPackageSnapshot(
     current.downloadedEvent?.sha512 === snapshot.downloadedEvent?.sha512
   );
 }
+
+type IReleaseSyncOptions = {
+  isManualCheck?: boolean;
+  // Fire-and-forget callers bypass the cache but have no UI to present a force response.
+  background?: boolean;
+  allowInFlightDiffMetadataRefresh?: boolean;
+};
 
 type IReleasePolicy = {
   decision: ReturnType<typeof resolveUpdateDecision>;
@@ -1474,6 +1482,17 @@ class ServiceAppUpdate extends ServiceBase {
           },
           {
             Wait: async () => {
+              // A recovered renderer has lost its polling timer. Keep the queue as
+              // the sole installer while checking for withdrawals and strategy changes.
+              if (
+                platformEnv.isDesktop &&
+                bundle &&
+                matches(task) &&
+                task?.status === EPendingInstallTaskStatus.pending &&
+                isForwardBundleSwitch(task)
+              ) {
+                void this.fetchAppUpdateInfo().catch(() => undefined);
+              }
               await this.resumePendingQuitInstall(info, task);
               return undefined;
             },
@@ -4698,7 +4717,7 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async fetchAppUpdateInfo(
     forceUpdate = false,
-    options?: { isManualCheck?: boolean },
+    options?: Pick<IReleaseSyncOptions, 'isManualCheck' | 'background'>,
   ) {
     const allowInFlightDiffMetadataRefresh =
       this.nextFetchAllowInFlightDiffRefresh;
@@ -4801,8 +4820,7 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   private async publishPostSyncSignal({
-    forceUpdate,
-    revalidation,
+    background,
     releaseInfo,
     decision,
     shell,
@@ -4810,8 +4828,7 @@ class ServiceAppUpdate extends ServiceBase {
     promoted,
     blocked,
   }: {
-    forceUpdate: boolean;
-    revalidation: boolean;
+    background: boolean;
     releaseInfo: IResponseAppUpdateInfo;
     decision: ReturnType<typeof resolveUpdateDecision>;
     shell: boolean;
@@ -4839,7 +4856,7 @@ class ServiceAppUpdate extends ServiceBase {
             !!platformEnv.isDesktopStore,
           autoEnabled: autoDownloadEnabled,
         }),
-        background: !forceUpdate && !revalidation,
+        background,
         forced: expected?.updateStrategy === EUpdateStrategy.force,
       },
       {
@@ -4912,10 +4929,7 @@ class ServiceAppUpdate extends ServiceBase {
     traceId: string;
     requestSeq: number;
     forceUpdate: boolean;
-    options?: {
-      isManualCheck?: boolean;
-      allowInFlightDiffMetadataRefresh?: boolean;
-    };
+    options?: IReleaseSyncOptions;
     revalidation?: {
       generation: number;
       release: IResponseAppUpdateInfo;
@@ -4996,6 +5010,7 @@ class ServiceAppUpdate extends ServiceBase {
       let blockedByControl = false;
 
       let published: IAppUpdateInfo | undefined;
+      let wasForced = false;
       let promoted = false;
       await this.appShellTargetMutex.runExclusive(async () => {
         if (!pendingTaskMatches(pendingTask)) return;
@@ -5022,7 +5037,7 @@ class ServiceAppUpdate extends ServiceBase {
         let withdrawal: IAppUpdateInfo | undefined;
         const publishReleaseInfo = (prev: IAppUpdateInfo): IAppUpdateInfo => {
           published = undefined;
-          promoted = false;
+          wasForced = prev.updateStrategy === EUpdateStrategy.force;
           if (!pendingTaskMatches(expectedTask)) return prev;
           if (revalidation && !revalidation.matchesTarget(prev)) return prev;
           const consider = (shouldUpdate: boolean) => {
@@ -5190,11 +5205,6 @@ class ServiceAppUpdate extends ServiceBase {
                         nextBundleVersion: effectiveJsBundleVersion ?? null,
                       });
 
-                      // The verified receipt survives a strategy change. Prompt only on promotion.
-                      promoted =
-                        forceBundle &&
-                        !shouldTransitionToNotify &&
-                        prev.updateStrategy !== EUpdateStrategy.force;
                       published = {
                         ...prev,
                         ...releaseInfo,
@@ -5313,11 +5323,44 @@ class ServiceAppUpdate extends ServiceBase {
             revokedQuitTarget = supersededQuitTarget;
           }
         });
+        const ready = published;
+        if (!ready) return;
+        await Machine.flow(
+          'ReadyBundleSync',
+          {
+            readyUpgrade:
+              ready.status === EAppUpdateStatus.ready &&
+              decision.decision === 'jsBundleUpgrade',
+            update: accepted,
+            blocked: blockedByControl,
+            wasForced,
+            forced: ready.updateStrategy === EUpdateStrategy.force,
+            auto: isAutoUpdateStrategy(ready.updateStrategy),
+            empty: pendingTaskMatches(undefined),
+          },
+          {
+            Ignore: () => undefined,
+            Promote: () => {
+              promoted = true;
+            },
+            Restore: async () => {
+              await this.pendingInstallTaskService.syncPendingInstallTaskWithReleaseInfo(
+                {
+                  releaseInfo,
+                  appInfo: ready,
+                  traceId,
+                  requestSeq,
+                  stage: 'ready_to_install',
+                  restoreReady: true,
+                },
+              );
+            },
+          },
+        );
       });
 
       await this.publishPostSyncSignal({
-        forceUpdate,
-        revalidation: !!revalidation,
+        background: (!forceUpdate || !!options?.background) && !revalidation,
         releaseInfo,
         decision,
         shell,
@@ -5399,10 +5442,7 @@ class ServiceAppUpdate extends ServiceBase {
     traceId: string;
     requestSeq: number;
     forceUpdate: boolean;
-    options?: {
-      isManualCheck?: boolean;
-      allowInFlightDiffMetadataRefresh?: boolean;
-    };
+    options?: IReleaseSyncOptions;
     revalidation?: {
       generation: number;
       release: IResponseAppUpdateInfo;
@@ -5618,10 +5658,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   private async syncAppUpdateInfo(
     forceUpdate: boolean,
-    options?: {
-      isManualCheck?: boolean;
-      allowInFlightDiffMetadataRefresh?: boolean;
-    },
+    options?: IReleaseSyncOptions,
     revalidation?: {
       generation: number;
       release: IResponseAppUpdateInfo;

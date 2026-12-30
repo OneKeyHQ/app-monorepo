@@ -110,6 +110,14 @@ const TERMINAL_REASON_FULL_FLOW_RETRY_EXHAUSTED = 'FULL_FLOW_RETRY_EXHAUSTED';
 const PENDING_ACTION_SWITCH_BUNDLE = EPendingInstallTaskAction.switchBundle;
 const PENDING_ACTION_INSTALL_APP = EPendingInstallTaskAction.installApp;
 
+export function isForwardBundleSwitch(task: IPendingInstallTask) {
+  return (
+    task.type === EPendingInstallTaskType.jsBundleSwitch &&
+    !task.restartOnly &&
+    Number(task.targetBundleVersion) > Number(platformEnv.bundleVersion || '0')
+  );
+}
+
 export function getTargetKey(taskOrTarget: {
   targetAppVersion: string;
   targetBundleVersion: string;
@@ -1035,10 +1043,10 @@ class ServicePendingInstallTask {
     traceId,
     stage,
     appInfo,
-    legacyMigration = false,
+    restoreReady = false,
   }: {
     releaseInfo: IResponseAppUpdateInfo | undefined;
-    legacyMigration?: boolean;
+    restoreReady?: boolean;
     requestSeq: number;
     traceId: string;
     stage: 'fetch' | 'ready_to_install';
@@ -1182,12 +1190,12 @@ class ServicePendingInstallTask {
           const targetKey = getTargetKey(task);
           const commit = async () => {
             const existingRaw = await getPendingInstallTask();
-            // Migration can only fill the empty slot observed at startup.
-            if (legacyMigration && existingRaw) return;
+            // Restoring a ready receipt must never replace a newer queue entry.
+            if (restoreReady && existingRaw) return;
             const isCurrentTarget = async () => {
               const current = await updateStore.get();
               const sameTarget =
-                (!legacyMigration ||
+                (!restoreReady ||
                   (current.status === EAppUpdateStatus.ready &&
                     current.readyAt === runtimeAppInfo.readyAt &&
                     !current.storeUrl)) &&
@@ -3285,11 +3293,7 @@ class ServicePendingInstallTask {
                 {
                   desktop: !!platformEnv.isDesktop,
                   shell: task.type === EPendingInstallTaskType.appInstall,
-                  upgrade:
-                    task.type === EPendingInstallTaskType.jsBundleSwitch &&
-                    !task.restartOnly &&
-                    Number(task.targetBundleVersion) >
-                      Number(currentBundleVersion),
+                  upgrade: isForwardBundleSwitch(task),
                   manual:
                     'updateStrategy' in task.payload &&
                     task.payload.updateStrategy === EUpdateStrategy.manual,
@@ -3363,7 +3367,7 @@ class ServicePendingInstallTask {
           await ensureControlCleaned();
           if (!legacyAppInfo) return PolicyEvent.Rejected as const;
           const { written } = await this.syncPendingInstallTaskWithReleaseInfo({
-            legacyMigration: true,
+            restoreReady: true,
             releaseInfo: {
               version: legacyAppInfo.latestVersion,
               jsBundleVersion: legacyAppInfo.jsBundleVersion,
