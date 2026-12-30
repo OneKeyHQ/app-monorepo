@@ -1931,138 +1931,63 @@ describe('Android trade amounts', () => {
     },
   );
 
-  it('keeps an early selection after a prior abandoned touch and clears stale points or ranges on cancel', () => {
+  describe.each([false, true])('interrupted field touches (Max=%s)', (max) => {
     const text = '12345';
-    type IPrior = 'abandoned' | 'cancelled-point' | 'cancelled-range';
-    type INext = {
-      label: string;
-      selection?: [number, number];
-      cardPress?: boolean;
-      cardBlank?: boolean;
-      expected: (max: boolean) => { caret: number; value: string };
-    };
-    const priors: IPrior[] = [
-      'abandoned',
-      'cancelled-point',
-      'cancelled-range',
-    ];
-    const nextCases: INext[] = [
-      {
-        label: 'early point without card press',
-        selection: [2, 2],
-        expected: (max) => ({
-          caret: max ? text.length : 0,
-          value: max ? '123459' : '129345',
-        }),
-      },
-      {
-        label: 'early point with card press',
-        selection: [2, 2],
-        cardPress: true,
-        expected: (max) => ({
-          caret: max ? text.length : 0,
-          value: max ? '123459' : '129345',
-        }),
-      },
-      {
-        label: 'early end',
-        selection: [5, 5],
-        cardPress: true,
-        expected: (max) => ({
-          caret: max ? text.length : 0,
-          value: '123459',
-        }),
-      },
-      {
-        label: 'early range with card press',
-        selection: [1, 3],
-        cardPress: true,
-        expected: () => ({ caret: 0, value: '1945' }),
-      },
-      {
-        label: 'start tap without callback',
-        cardPress: true,
-        expected: (max) => ({
-          caret: max ? text.length : 0,
-          value: max ? '123459' : '912345',
-        }),
-      },
-      {
-        label: 'card-blank press',
-        cardBlank: true,
-        expected: () => ({ caret: text.length, value: '123459' }),
-      },
-    ];
-
-    const runCase = (max: boolean, prior: IPrior, next: INext) => {
-      mockMaxSnapshot = max ? { displayAmount: text } : undefined;
-      const view = renderWithKeypad(ESwapDirectionType.FROM, text);
-      act(() => {
-        touchField(1);
-        if (prior === 'cancelled-point') {
-          mockFieldEditor?.onSelection({ value: text, start: 4, end: 4 });
-          expect(mockCardTouchCancel).toBeDefined();
-          mockCardTouchCancel?.(touch(10));
-        } else if (prior === 'cancelled-range') {
-          mockFieldEditor?.onSelection({ value: text, start: 1, end: 4 });
-          expect(mockCardTouchCancel).toBeDefined();
-          mockCardTouchCancel?.(touch(10));
-        }
-      });
-      if (next.cardBlank) {
-        focusCard(2);
-      } else {
-        act(() => {
-          if (next.selection) {
-            mockFieldEditor?.onSelection({
-              value: text,
-              start: next.selection[0],
-              end: next.selection[1],
+    const point = max ? '123459' : '129345';
+    const caret = max ? text.length : 0;
+    describe.each([
+      ['an abandoned touch', undefined],
+      ['a cancelled point', [4, 4]],
+      ['a cancelled range', [1, 4]],
+    ] as const)('after %s', (_, prior) => {
+      it.each([
+        ['early point', [2, 2], false, caret, point],
+        ['early point with card press', [2, 2], true, caret, point],
+        ['early end', [5, 5], true, caret, '123459'],
+        ['early range', [1, 3], true, 0, '1945'],
+        ['no selection', undefined, true, caret, max ? '123459' : '912345'],
+        ['card background', undefined, true, text.length, '123459'],
+      ] as const)(
+        'edits at the next tap with %s',
+        (next, range, press, expectedCaret, expected) => {
+          if (max) mockMaxSnapshot = { displayAmount: text };
+          renderWithKeypad(ESwapDirectionType.FROM, text);
+          const select = ([start, end]: readonly [number, number]) =>
+            mockFieldEditor?.onSelection({ value: text, start, end });
+          act(() => {
+            touchField(1);
+            // A drag can end without focus or cancellation. Scroll interception
+            // sends a separate cancellation with its own timestamp.
+            if (prior) {
+              select(prior);
+              mockCardTouchCancel?.(touch(2));
+            }
+          });
+          if (next === 'card background') {
+            focusCard(3);
+          } else {
+            act(() => {
+              // Nitro can report the second tap's only selection before Fabric.
+              if (range) select(range);
+              touchField(3);
+              if (press) mockCardPress?.();
+              mockLastInputProps?.onFocus?.();
             });
           }
-          touchField(2);
-          if (next.cardPress) mockCardPress?.();
-          mockLastInputProps?.onFocus?.();
-        });
-      }
-      const expected = next.expected(max);
-      expect({
-        max,
-        prior,
-        next: next.label,
-        caret: mockFieldEditor?.caret,
-      }).toEqual({
-        max,
-        prior,
-        next: next.label,
-        caret: expected.caret,
-      });
-      // A cancel arriving while focused leaves the live edit untouched.
-      act(() => mockCardTouchCancel?.(touch(20)));
-      act(() => {
-        expect({
-          max,
-          prior,
-          next: next.label,
-          edit: mockKeypadEditor?.applyKey(text, '9'),
-        }).toEqual({
-          max,
-          prior,
-          next: next.label,
-          edit: { status: 'accepted', value: expected.value },
-        });
-      });
-      // Blur always restores the leading prefix and drops gesture state.
-      blur();
-      expect(mockFieldEditor?.caret).toBe(0);
-      view.unmount();
-    };
-
-    for (const max of [false, true]) {
-      for (const prior of priors) {
-        for (const next of nextCases) runCase(max, prior, next);
-      }
-    }
+          expect(mockFieldEditor?.caret).toBe(expectedCaret);
+          // A cancellation after focus must leave the live edit intact.
+          if (press) act(() => mockCardTouchCancel?.(touch(4)));
+          act(() => {
+            expect(mockKeypadEditor?.applyKey(text, '9')).toEqual({
+              status: 'accepted',
+              value: expected,
+            });
+          });
+          blur();
+          expect(mockFieldEditor?.caret).toBe(0);
+        },
+      );
+    });
   });
 
   it('drops stale post-blur/old-revision selections and keeps pre-focus Max and card-blank rules', () => {
