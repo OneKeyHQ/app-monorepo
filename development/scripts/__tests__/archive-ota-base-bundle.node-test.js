@@ -113,6 +113,52 @@ function makeEasRecord(overrides = {}) {
   };
 }
 
+test('EAS build:view app identity supports UUID and qualified name on both platforms', () => {
+  const { expo } = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, 'apps/mobile/app.json'), 'utf8'),
+  );
+  const id = expo.extra.eas.projectId;
+  const fullName = `@${expo.owner}/${expo.slug}`;
+  const app = { id, ownerAccount: { name: expo.owner }, slug: expo.slug };
+  const other = '11111111-1111-4111-8111-111111111111';
+  for (const platform of ['ios', 'android']) {
+    const record = makeEasRecord({
+      platform: platform.toUpperCase(),
+      project: undefined,
+      app,
+    });
+    const check = (overrides, requiredProjects = []) =>
+      validateEasBuildRecord(
+        { ...record, ...overrides },
+        {
+          platform,
+          appVersion: record.appVersion,
+          buildId: record.id,
+          sourceCommit: VALID_COMMIT,
+          requiredProjects,
+        },
+      );
+    assert.equal(check({}).project, fullName);
+    assert.equal(check({}, [id, fullName]).project, fullName);
+    assert.equal(check({ app: { id } }, [id]).project, id);
+    assert.equal(check({ app: undefined, projectId: id }, [id]).project, id);
+    assert.throws(() => check({}, [other, fullName]), /project mismatch/);
+    assert.throws(
+      () => check({ app: { ...app, id: other } }),
+      /project mismatch/,
+    );
+    assert.throws(
+      () => check({ app: { slug: expo.slug } }),
+      /project mismatch/,
+    );
+    assert.throws(() => check({ projectId: other }), /Conflicting EAS project/);
+    assert.throws(
+      () => check({ project: { fullName: '@another/app' } }),
+      /Conflicting EAS project/,
+    );
+  }
+});
+
 test('validateEasBuildRecord rejects failed, non-production-store, skip-GPG, wrong-project, wrong-commit, and wrong-version builds', () => {
   const valid = validateEasBuildRecord(makeEasRecord(), {
     platform: 'ios',
@@ -2507,6 +2553,7 @@ test('release-ota-base-archive resolve-targets YAML script resolves 3-platform m
     });
     for (const scriptName of [
       'archive-ota-base-bundle.js',
+      'eas-project.js',
       'ota-base-bundle-oci.js',
       'ota-hermes-optimize.js',
       'generate-ota-diff-bundle.js',

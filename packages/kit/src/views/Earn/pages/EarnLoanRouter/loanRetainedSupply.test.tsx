@@ -381,7 +381,10 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: View,
     Skeleton: Object.assign(() => null, {
       BodyMd: () => null,
-      HeadingXl: () => null,
+      HeadingXl: () =>
+        React.createElement('span', {
+          'data-testid': 'loan-figure-placeholder',
+        }),
     }),
     Stack: View,
     XStack: View,
@@ -1039,6 +1042,8 @@ jest.mock('./useLoanRouterFacts', () => ({
       byRoute,
       trackingByRoute: new Map([['route', mockFacts]]),
       isLoaded: mockFactsLoaded,
+      isRoutePending: (key: string) =>
+        !byRoute.has(key) && !mockHasFailedRoutes,
       hasFailedRoutes: mockHasFailedRoutes,
       factsRevision: mockFactsRevision,
       nextFactsRevision: () => mockFactsRevision + 1,
@@ -3824,6 +3829,22 @@ it('reads the LTV red past Max LTV, whatever tone the health factor gives (LOANS
   mockLtvBar = { ...mockLtvBar, value: 0.5 };
   view.rerender(<EarnLoanRouter />);
   expect(ltvTone()).toBe('green');
+});
+
+it('replaces pending market figures with Retry after a failed read', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockHasFacts = false;
+  mockFactsLoaded = false;
+  const view = render(<EarnLoanRouter />);
+  expect(
+    screen.getAllByTestId('loan-figure-placeholder').length,
+  ).toBeGreaterThan(0);
+  mockHasFailedRoutes = true;
+  mockFactsLoaded = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.queryAllByTestId('loan-figure-placeholder')).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('loan-refresh-positions'));
+  expect(mockRefreshFacts).toHaveBeenCalledTimes(1);
 });
 
 // A read that failed says what it couldn't load, with its Retry (GLOBAL-08)

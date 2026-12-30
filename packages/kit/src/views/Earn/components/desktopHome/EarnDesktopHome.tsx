@@ -32,6 +32,11 @@ import {
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 import { EarnDesktopGuideController } from './EarnDesktopGuideController';
 import { EarnDesktopHero } from './EarnDesktopHero';
+import {
+  earnDesktopHomeSnapshotStore,
+  getEarnDesktopHomeSnapshotScope,
+  useEarnDesktopHomeSnapshot,
+} from './earnDesktopHomeSnapshotStore';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 import { EarnDesktopRewardPills } from './EarnDesktopRewardPills';
 import { EarnDesktopTiles } from './EarnDesktopTiles';
@@ -517,7 +522,112 @@ export function EarnDesktopHome({
     [claimableRewards, onOpenRewards, rewardsReadOnly],
   );
 
-  const hasHoldError = Boolean(hold.failedSymbols?.length);
+  const desktopSnapshotScope =
+    isWideDesktop && model.hasCurrentDesktopOwner && !hasNoWallet
+      ? getEarnDesktopHomeSnapshotScope({
+          accountId: model.activeAccount.account?.id,
+          indexedAccountId:
+            model.activeAccount.account?.indexedAccountId ||
+            model.activeAccount.indexedAccount?.id,
+          accountMarketsScope: accountMarkets.accountScope,
+          currencyId: model.currencyId,
+        })
+      : '';
+  const cachedHomeSnapshot = useEarnDesktopHomeSnapshot(desktopSnapshotScope);
+  const isCompleteHeroValuation =
+    Boolean(desktopSnapshotScope) &&
+    !isBalanceLoading &&
+    !isValueUpdating &&
+    !hasUnavailableTotal &&
+    !hasHeroReadError &&
+    earnings24h !== undefined;
+  const isHoldDisplayReady = hold.isLoaded && !hold.isDisplayUnavailable;
+
+  useEffect(() => {
+    if (!desktopSnapshotScope) return;
+    if (isEmptyPortfolio) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: false,
+        shares: null,
+        holdRows: [],
+      });
+      return;
+    }
+    if (isCompleteHeroValuation && hasPositions) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: true,
+        shares,
+      });
+    }
+  }, [
+    desktopSnapshotScope,
+    hasPositions,
+    isCompleteHeroValuation,
+    isEmptyPortfolio,
+    shares,
+  ]);
+
+  useEffect(() => {
+    if (!desktopSnapshotScope || isEmptyPortfolio || !isHoldDisplayReady) {
+      return;
+    }
+    if (hasPositions) {
+      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+        hasPositions: true,
+        holdRows: hold.rows,
+      });
+    }
+  }, [
+    desktopSnapshotScope,
+    hasPositions,
+    hold.rows,
+    isEmptyPortfolio,
+    isHoldDisplayReady,
+  ]);
+
+  const isConfirmedOrCachedEmpty =
+    hasNoWallet ||
+    isEmptyPortfolio ||
+    (!hasPositions &&
+      !arePositionsSettled &&
+      cachedHomeSnapshot?.hasPositions === false);
+  const effectiveDesktopHasPositions =
+    !isConfirmedOrCachedEmpty &&
+    (hasPositions || cachedHomeSnapshot?.hasPositions === true);
+
+  const cachedReadOnlyHoldRows = useMemo(
+    () =>
+      cachedHomeSnapshot?.holdRows?.map((row) =>
+        row.offersUnavailable ? row : { ...row, offersUnavailable: true },
+      ),
+    [cachedHomeSnapshot?.holdRows],
+  );
+
+  let desktopHoldRows = hold.rows;
+  let desktopTilesLoading = false;
+  if (isConfirmedOrCachedEmpty) {
+    desktopHoldRows = [];
+    desktopTilesLoading = false;
+  } else if (!effectiveDesktopHasPositions && !arePositionsSettled) {
+    desktopHoldRows = [];
+    desktopTilesLoading = true;
+  } else if (isHoldDisplayReady) {
+    desktopHoldRows = hold.rows;
+    desktopTilesLoading = false;
+  } else if (cachedReadOnlyHoldRows !== undefined) {
+    desktopHoldRows = cachedReadOnlyHoldRows;
+    desktopTilesLoading = false;
+  } else if (hold.isDisplayUnavailable) {
+    desktopHoldRows = [];
+    desktopTilesLoading = false;
+  } else {
+    desktopHoldRows = [];
+    desktopTilesLoading = true;
+  }
+
+  const hasHoldError =
+    !(isWideDesktop && isConfirmedOrCachedEmpty) &&
+    Boolean(hold.failedSymbols?.length);
   // One Retry for one read (OK-69806): on a wide screen the Earn tab's list
   // says the tokens it is missing and reads them again itself, as the phone
   // home's list does, so this line leaves them to it while that list is in
@@ -693,6 +803,7 @@ export function EarnDesktopHome({
       totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}
       shares={shares}
+      cachedShares={!isEmptyPortfolio ? cachedHomeSnapshot?.shares : undefined}
       isLoading={isBalanceLoading}
       isRefreshing={isRefreshing}
       hasPositions={hasPositions}
@@ -777,12 +888,9 @@ export function EarnDesktopHome({
               isActive={isActive}
               refreshGeneration={model.refreshGeneration}
               catalogRows={catalogRows}
-              holdRows={hold.rows}
-              hasPositions={hasPositions}
-              isLoading={
-                !hasNoWallet &&
-                (!hold.isLoaded || (!hold.rows.length && !arePositionsSettled))
-              }
+              holdRows={desktopHoldRows}
+              hasPositions={effectiveDesktopHasPositions}
+              isLoading={desktopTilesLoading}
               trendingAssets={trendingAssets}
               fixedRateAssets={fixedRateAssets}
               isTrendingLoading={isAssetsLoading}

@@ -1503,10 +1503,6 @@ it('keeps the preview until all native sizes are measured, then builds the selec
     expect(view.queryByTestId('perps-simple-home-preview')).toBeNull();
     expect(pager.style.opacity).toBe('');
     expect(pager.getAttribute('data-pointer-events')).toBe('auto');
-    expect(view.queryByText('BTC')).toBeNull();
-    act(() => {
-      jest.advanceTimersByTime(16);
-    });
     expect(within(view.getByRole('tabpanel')).getByText('BTC')).toBeTruthy();
     expect(within(majors).queryByText('ETH')).toBeNull();
     expect(within(majors).queryByText(ETranslations.global_no_data)).toBeNull();
@@ -1536,11 +1532,15 @@ it('starts with the selected category even when markets arrive many frames after
         jest.advanceTimersByTime(16);
       });
     for (let i = 0; i < 6; i += 1) frame();
-    mockMarketList(['BTC', 'ETH']);
+    mockMarketList([
+      'BTC',
+      ...Array.from({ length: 19 }, (_, i) => `COIN${i}`),
+      'ETH',
+    ]);
     view.rerender(<PerpSimpleLayout />);
-    expect(view.queryByText('ETH')).toBeNull();
-    frame();
-    expect(within(view.getByRole('tabpanel')).getByText('BTC')).toBeTruthy();
+    const all = within(view.getByRole('tabpanel'));
+    expect(all.getByText('BTC')).toBeTruthy();
+    expect(all.getByText('ETH')).toBeTruthy();
     const majors = within(view.getByTestId('perps-simple-market-list-majors'));
     expect(majors.queryByText('ETH')).toBeNull();
     frame();
@@ -1614,7 +1614,6 @@ it('keeps the rendered All rows during early category switches on native', () =>
         jest.advanceTimersByTime(16);
       });
     frame();
-    frame();
     const all = within(view.getByTestId('perps-simple-market-list-perps'));
     const btc = all.getByText('BTC');
     fireEvent.click(view.getByTestId('category-majors'));
@@ -1629,13 +1628,21 @@ it('keeps the rendered All rows during early category switches on native', () =>
   }
 });
 
-it.each(['never', 'before', 'before and after', 'after Favorites', 'swiped'])(
-  'keeps All visible when iOS inserts Hot and New (interaction: %s)',
-  (tapped) => {
+it.each([
+  ['never', null],
+  ['before', null],
+  ['before and after', null],
+  ['after Favorites', null],
+  ['swiped', null],
+  ['never', []],
+  ['before', []],
+])(
+  'keeps All visible when iOS inserts Hot and New (interaction: %s, cached tabs: %j)',
+  (tapped, cachedTabs) => {
     jest.useFakeTimers();
     const ios = jest.replaceProperty(platformEnv, 'isNativeIOS', true);
     mockMarketList(['BTC', 'ETH']);
-    tabs = null;
+    tabs = cachedTabs;
     try {
       const view = render(<PerpSimpleLayout />);
       const active = () => within(view.getByRole('tabpanel'));

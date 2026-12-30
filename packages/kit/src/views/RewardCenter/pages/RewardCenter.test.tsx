@@ -7,6 +7,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from '@testing-library/react';
@@ -17,11 +18,17 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IModalRewardCenterParamList } from '@onekeyhq/shared/src/routes';
+import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 
 import { RewardCenterTestIDs } from '../testIDs';
 
 import { TronRewardCenterContent, clearTronPoolCache } from './RewardCenter';
 import { TronBenefitCard } from './SubsidyCenter/BenefitCard';
+import SubsidyBenefitDetails from './SubsidyCenter/SubsidyBenefitDetails';
+import SubsidyCenterModal from './SubsidyCenter/SubsidyCenter';
+import { useSubsidyPanels } from './SubsidyCenter/subsidyCenterHooks';
+import { DesktopGuestLayout } from './SubsidyCenter/SubsidyGuest';
 
 const mockConfirmAccountSelect = jest.fn(async (_params: unknown) => true);
 const mockWaitForAutoSelectUnlock = jest.fn(async () => undefined);
@@ -64,6 +71,24 @@ let mockInventoryFails = false;
 let mockTronAccountsInDb: (typeof mockAccount)[] = [];
 // Whether the page that hosts the view has the route focus.
 let mockIsFocused = true;
+type IBenefitParams =
+  IModalRewardCenterParamList[EModalRewardCenterRoutes.SubsidyBenefitDetails];
+const mockPush = jest.fn<void, [EModalRewardCenterRoutes, IBenefitParams]>();
+const mockPop = jest.fn();
+const mockLogin = jest.fn<Promise<void>, []>();
+
+let mockBottomInset = 0;
+const mockCloseDialog = jest.fn(async () => undefined);
+const mockShowDialog = jest.fn(
+  (_: {
+    title: string;
+    renderContent: ReactNode;
+    onConfirmText: string;
+    footerProps?: { pb?: string };
+    onConfirm: (args: { preventClose: () => void }) => Promise<void>;
+  }) => ({ close: mockCloseDialog }),
+);
+
 const mockPushModal = jest.fn();
 const mockResetField = jest.fn();
 const mockRedeem = jest.fn<Promise<IMockIssuanceResponse>, [unknown]>();
@@ -88,6 +113,10 @@ const mockDefer = {
   resolve: jest.fn(),
   reset: jest.fn(),
 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  initialWindowMetrics: { insets: { bottom: 34 } },
+}));
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -130,8 +159,14 @@ jest.mock('@onekeyhq/components', () => {
       return null;
     },
     NavCloseButton: Null,
-    Page: Object.assign(Passthrough, { Header: Null, Body: Passthrough }),
-    SizableText: Null,
+    Page: Object.assign(Passthrough, {
+      Header: Null,
+      Body: Passthrough,
+      Footer: Passthrough,
+    }),
+    SizableText: ({ children }: { children?: ReactNode }) => (
+      <span>{children}</span>
+    ),
     Skeleton: Object.assign(Null, { BodyLg: Null, BodySm: Null }),
     Stack: Passthrough,
     Toast: { error: jest.fn(), success: jest.fn() },
@@ -139,6 +174,10 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Passthrough,
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => () => {},
+    ScrollView: Passthrough,
+    useMedia: () => ({ gtMd: false }),
+    useSafeAreaInsets: () => ({ bottom: mockBottomInset }),
+    useInModalDialog: () => ({ show: mockShowDialog }),
     useDeferredPromise: () => mockDefer,
     useNetInfo: () => ({ isRawInternetReachable: true }),
     useForm: () => ({
@@ -263,10 +302,50 @@ jest.mock(
   }),
 );
 
+jest.mock(
+  '../../../components/AccountSelector/AccountSelectorProvider',
+  () => ({
+    AccountSelectorProviderMirror: ({ children }: { children?: ReactNode }) =>
+      children,
+  }),
+);
+jest.mock('../../Setting/pages/Tab/useSettingsPageStyle', () => ({
+  useSettingsPageStyle: () => ({}),
+}));
+jest.mock('./SubsidyCenter/SubsidyRecords', () => ({
+  SubsidyRecentRecords: () => null,
+  SubsidySummaryIssue: () => null,
+}));
+jest.mock('./SubsidyCenter/useSubsidyRecords', () => ({
+  useSubsidyIdentity: () => undefined,
+  useSubsidyRecentHistory: () => ({}),
+  useSubsidySummary: () => ({}),
+}));
+jest.mock('./SubsidyCenter/InventoryProgress', () => ({
+  InventoryProgress: () => null,
+}));
+jest.mock('@react-navigation/core', () => ({
+  useIsFocused: () => true,
+  useRoute: () => ({ params: mockPush.mock.calls[0]?.[1] }),
+}));
+jest.mock('./SubsidyCenter/EnergyArtwork', () => ({
+  EnergyArtwork: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
+  useOneKeyAuth: () => ({ isLoggedIn: false, loginOneKeyId: mockLogin }),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Prime/components/oneKeyIdLoginToastUtils',
+  () => ({
+    showOneKeyIdLoginFailedToast: jest.fn(),
+  }),
+);
+
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({
-    pop: jest.fn(),
+    pop: mockPop,
+    push: mockPush,
     pushModal: mockPushModal,
   }),
 }));
@@ -322,6 +401,134 @@ async function renderAndFlushSync() {
     }
   });
 }
+
+describe('narrow subsidy guest navigation', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockBottomInset = 0;
+  });
+
+  it('omits guest login labels and keeps the default footer without an inset', () => {
+    render(<SubsidyCenterModal />);
+    expect(
+      screen.queryAllByText(ETranslations.subsidy_login_required__title),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('subsidy-tron-claim'));
+    expect(mockShowDialog.mock.calls[0][0].footerProps?.pb).toBeUndefined();
+  });
+
+  it.each([
+    [
+      'subsidy-tron-claim',
+      ETranslations.subsidy_tron_energy__title,
+      ETranslations.subsidy_daily_reset__desc,
+    ],
+    [
+      'subsidy-detail-multichain',
+      ETranslations.subsidy_multichain__title,
+      ETranslations.subsidy_coverage_rules__desc,
+    ],
+  ] as const)(
+    'previews %s and waits for the login button',
+    async (card, title, rule) => {
+      mockBottomInset = 34;
+      render(<SubsidyCenterModal />);
+      fireEvent.click(screen.getByTestId(card));
+      expect(mockShowDialog).toHaveBeenCalledTimes(1);
+      const [dialog] = mockShowDialog.mock.calls[0];
+      expect(dialog.title).toBe(title);
+      expect(dialog.footerProps?.pb).toBe('$2');
+      expect(dialog.onConfirmText).toBe(
+        ETranslations.sign_in_to_onekey_id__title,
+      );
+      render(<>{dialog.renderContent}</>);
+      expect(screen.getByText(rule)).toBeTruthy();
+      expect(mockLogin).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+
+      const preventClose = jest.fn();
+      await act(async () => {
+        await dialog.onConfirm({ preventClose });
+      });
+      expect(preventClose).toHaveBeenCalledTimes(1);
+      expect(mockCloseDialog).toHaveBeenCalledTimes(1);
+      expect(mockLogin).toHaveBeenCalledTimes(1);
+      expect(mockCloseDialog.mock.invocationCallOrder[0]).toBeLessThan(
+        mockLogin.mock.invocationCallOrder[0],
+      );
+      expect(mockClaim).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('desktop subsidy guest navigation', () => {
+  it('resumes TRON once on the current layout after returning from sign-in', () => {
+    const { result, rerender } = renderHook(
+      ({ wide, canResume }) =>
+        useSubsidyPanels({ wide, canResume, opensTronClaim: false }),
+      { initialProps: { wide: true, canResume: false } },
+    );
+    const resume = result.current.resumeAfterLogin;
+    rerender({ wide: false, canResume: false });
+    act(() => resume('tron'));
+    expect(result.current.claimDialog.open).toBe(false);
+    rerender({ wide: false, canResume: true });
+    expect(result.current.claimDialog.open).toBe(true);
+    act(() => result.current.claimDialog.onClose());
+    rerender({ wide: false, canResume: false });
+    rerender({ wide: false, canResume: true });
+    expect(result.current.claimDialog.open).toBe(false);
+    act(() => resume('multichain'));
+    expect(result.current.activePanel).toBe('multichain');
+    expect(result.current.claimDialog.open).toBe(false);
+    rerender({ wide: true, canResume: true });
+    act(() => resume('tron'));
+    expect(result.current.activePanel).toBe('tron');
+    expect(result.current.claimDialog.open).toBe(false);
+  });
+
+  it.each([
+    ['subsidy-tron-claim', 'tron', ETranslations.subsidy_daily_reset__desc],
+    [
+      'subsidy-detail-multichain',
+      'multichain',
+      ETranslations.subsidy_coverage_rules__desc,
+    ],
+  ] as const)(
+    'previews %s before login and resumes the same benefit',
+    async (card, benefit, rule) => {
+      jest.clearAllMocks();
+      const onSignedIn = jest.fn();
+      const view = render(<DesktopGuestLayout onSignedIn={onSignedIn} />);
+      fireEvent.click(screen.getByTestId(card));
+      expect(mockPush).toHaveBeenCalledWith(
+        EModalRewardCenterRoutes.SubsidyBenefitDetails,
+        {
+          benefit,
+          onSignedIn,
+        },
+      );
+      view.rerender(<SubsidyBenefitDetails />);
+      expect(screen.getByText(rule)).toBeTruthy();
+      expect(mockLogin).not.toHaveBeenCalled();
+
+      mockLogin.mockRejectedValueOnce(new OneKeyLocalError('cancelled'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('subsidy-login'));
+      });
+      expect(mockLogin).toHaveBeenCalledTimes(1);
+      expect(onSignedIn).not.toHaveBeenCalled();
+      expect(mockPop).not.toHaveBeenCalled();
+
+      mockLogin.mockResolvedValueOnce(undefined);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('subsidy-login'));
+      });
+      expect(onSignedIn).toHaveBeenCalledWith(benefit);
+      expect(mockPop).toHaveBeenCalledTimes(1);
+    },
+  );
+});
 
 describe('RewardCenter account selector sync', () => {
   beforeEach(() => {

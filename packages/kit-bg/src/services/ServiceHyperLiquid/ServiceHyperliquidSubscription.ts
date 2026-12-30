@@ -403,6 +403,8 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
 
   private _routeSubscriptionStateVersion = 0;
 
+  private _routeOrderBookEnabled = true;
+
   private async _refreshActivationFromFundedState({
     eventAddress,
     hasFundedBalance,
@@ -874,7 +876,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
 
     const l2BookOptions: IPerpsActiveOrderBookOptionsAtom | undefined =
-      currentCoin
+      this._routeOrderBookEnabled && currentCoin
         ? {
             coin: currentCoin,
             assetId: currentAssetId,
@@ -1971,6 +1973,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   @backgroundMethod()
   async setRouteSubscriptionState(params: {
     enableLedgerUpdates: boolean;
+    orderBookEnabled?: boolean;
     routeStateVersion?: number;
     spotAssetCtxsEnabled: boolean;
     spotEnabled: boolean;
@@ -1991,6 +1994,9 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     // reliably compute this since infoPanelTab is not synced to real tab state.
     this._currentState.enableLedgerUpdates =
       params.enableLedgerUpdates || this._currentState.enableLedgerUpdates;
+    // Extension windows share this service. One hidden book cannot opt out for all of them.
+    this._routeOrderBookEnabled =
+      platformEnv.isExtension || (params.orderBookEnabled ?? true);
     this._currentState.spotAssetCtxsEnabled = params.spotAssetCtxsEnabled;
     this._currentState.spotEnabled = params.spotEnabled;
     return true;

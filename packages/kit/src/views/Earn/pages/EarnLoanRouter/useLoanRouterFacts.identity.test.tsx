@@ -347,8 +347,18 @@ it('does not publish account facts when final address verification fails', async
   mockReserves.mockResolvedValue(reserves('1'));
   mockGetAddress.mockRejectedValue(new Error('unavailable'));
   const view = renderHook(() => useLoanRouterFacts({ routes: [route] }));
+  expect(view.result.current.isRoutePending('market')).toBe(true);
   await waitFor(() => expect(view.result.current.hasFailedRoutes).toBe(true));
+  expect(view.result.current.isLoaded).toBe(true);
   expect(view.result.current.byRoute.has('market')).toBe(false);
+  expect(view.result.current.isRoutePending('market')).toBe(false);
+  mockGetAddress.mockResolvedValue('0xowner');
+  await act(async () => {
+    await view.result.current.refresh();
+  });
+  expect(view.result.current.hasFailedRoutes).toBe(false);
+  expect(view.result.current.isRoutePending('market')).toBe(false);
+  expect(view.result.current.byRoute.has('market')).toBe(true);
 });
 
 it('does not publish a late result from before an A to B to A update', async () => {

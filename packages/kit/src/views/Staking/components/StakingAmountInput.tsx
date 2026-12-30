@@ -95,6 +95,7 @@ function useHoldAutoFocus(
 // grey bars and back (QA 054). Its token and balance wait only when the next
 // form pays with another token
 export type IEarnAmountBoxCarry = {
+  nativeNetworkId?: string;
   title: string;
   tokenSymbol?: string;
   tokenImageUri?: string;
