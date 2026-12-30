@@ -37,6 +37,7 @@ let mockKeypadField:
     }
   | undefined;
 let mockKeypadSelectStage: ((stage: number) => void) | undefined;
+let mockCardTouchCancel: (() => void) | undefined;
 let mockLastInputProps: IMockInputProps | undefined;
 let mockKeypadStore: { markPayCardTouch: () => void } | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
@@ -126,8 +127,16 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/shared/src/locale', () => ({ ETranslations: {} }));
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const Box = ({ children }: { children?: ReactNode }) =>
-    createElement('div', null, children);
+  const Box = ({
+    children,
+    onTouchCancel,
+  }: {
+    children?: ReactNode;
+    onTouchCancel?: () => void;
+  }) => {
+    if (onTouchCancel) mockCardTouchCancel = onTouchCancel;
+    return createElement('div', null, children);
+  };
   const stub = () => null;
   return new Proxy(
     { XStack: Box, YStack: Box, SizableText: Box } as Record<string, unknown>,
@@ -295,6 +304,7 @@ beforeEach(() => {
   mockLastInputProps = undefined;
   mockKeypadField = undefined;
   mockKeypadSelectStage = undefined;
+  mockCardTouchCancel = undefined;
   mockKeypadStore = undefined;
   mockSetInAppNotification.mockClear();
 });
@@ -538,6 +548,25 @@ it.each([true, false])(
         expect(mockKeypadField?.editor.applyKey(inputValue, '9')).toEqual({
           status: 'accepted',
           value: '195',
+        });
+      });
+      act(() => mockLastInputProps?.onBlur?.());
+      // Cancelled pre-focus selection is discarded before the next focus.
+      expect(mockCardTouchCancel).toBeDefined();
+      act(() => {
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: 1,
+          end: 4,
+        });
+        mockCardTouchCancel?.();
+        mockLastInputProps?.onFocus?.();
+      });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      act(() => {
+        expect(mockKeypadField?.editor.applyKey(inputValue, '9')).toEqual({
+          status: 'accepted',
+          value: '912345',
         });
       });
     } finally {

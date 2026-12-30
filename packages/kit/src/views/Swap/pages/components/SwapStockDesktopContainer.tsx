@@ -950,6 +950,7 @@ export function StockAmountInput({
     editor,
     onFocus: handleKeypadFocus,
     onBlur: handleKeypadBlur,
+    onTouchCancel: handleKeypadTouchCancel,
   } = useSwapAmountEditor({
     value: inputValue ?? '',
     maxAmountSnapshot: amountInputState.maxAmountSnapshot,
@@ -1038,6 +1039,7 @@ export function StockAmountInput({
       onTouchStart={
         keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
       }
+      onTouchCancel={keypadApplies ? handleKeypadTouchCancel : undefined}
     >
       <XStack
         pt="$3.5"

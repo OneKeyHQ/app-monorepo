@@ -117,12 +117,8 @@ export function useSwapAmountEditor({
   const onTouchStart = useCallback((event?: GestureResponderEvent) => {
     const live = liveRef.current;
     if (live.focused) return;
-    const stamp = event?.nativeEvent?.timestamp ?? null;
-    if (live.touchStamp !== undefined && live.touchStamp !== stamp) {
-      live.pendingSelection = undefined;
-    }
     live.openAtEnd = false;
-    live.touchStamp = stamp;
+    live.touchStamp = event?.nativeEvent?.timestamp ?? null;
   }, []);
 
   const handleCardTouch = useCallback(
@@ -230,6 +226,7 @@ export function useSwapAmountEditor({
     onFocus,
     onBlur,
     onTouchStart: androidKeypad ? onTouchStart : undefined,
+    onTouchCancel: androidKeypad ? clearPendingGesture : undefined,
     onCardTouch: androidKeypad ? handleCardTouch : onCardTouch,
   };
 }

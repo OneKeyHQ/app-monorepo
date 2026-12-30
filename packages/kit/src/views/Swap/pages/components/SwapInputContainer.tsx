@@ -978,6 +978,7 @@ const SwapInputContainer = ({
           ? swapEditor.onCardTouch
           : undefined
       }
+      onTouchCancel={keypadApplies ? swapEditor.onTouchCancel : undefined}
     >
       {direction === ESwapDirectionType.FROM
         ? highlightFrom?.(

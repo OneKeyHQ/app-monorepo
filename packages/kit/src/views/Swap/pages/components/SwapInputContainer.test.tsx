@@ -138,6 +138,7 @@ type IMockInputProps = {
 let mockFieldEditor: typeof mockKeypadEditor;
 let mockKeypadTouchStart: ((event: GestureResponderEvent) => void) | undefined;
 let mockCardTouchStart: ((event: GestureResponderEvent) => void) | undefined;
+let mockCardTouchCancel: ((event: GestureResponderEvent) => void) | undefined;
 let mockCardPress: (() => void) | undefined;
 let mockLastInputProps: IMockInputProps | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
@@ -158,15 +159,18 @@ jest.mock('@onekeyhq/components', () => {
     pb,
     onPress,
     onTouchStart,
+    onTouchCancel,
   }: {
     children?: ReactNode;
     pt?: string;
     pb?: string;
     onPress?: () => void;
     onTouchStart?: (event: GestureResponderEvent) => void;
+    onTouchCancel?: (event: GestureResponderEvent) => void;
   }) => {
     if (onPress) mockCardPress = onPress;
     if (onTouchStart) mockCardTouchStart = onTouchStart;
+    if (onTouchCancel) mockCardTouchCancel = onTouchCancel;
     return createElement('div', { 'data-pt': pt, 'data-pb': pb }, children);
   };
   return {
@@ -540,6 +544,7 @@ beforeEach(() => {
   mockLastInputProps = undefined;
   mockKeypadTouchStart = undefined;
   mockCardTouchStart = undefined;
+  mockCardTouchCancel = undefined;
   mockCardPress = undefined;
   mockSetInAppNotification.mockClear();
   mockLoadSwapSelectTokenDetail.mockClear();
@@ -1905,6 +1910,10 @@ describe('Android trade amounts', () => {
       act(() => {
         touchField(1);
         mockFieldEditor?.onSelection({ value: text, start: 1, end: 4 });
+        if (next === 'field tap') {
+          expect(mockCardTouchCancel).toBeDefined();
+          mockCardTouchCancel?.(touch(10));
+        }
       });
       act(() => {
         if (next === 'field tap') touchField(2);
@@ -1921,6 +1930,140 @@ describe('Android trade amounts', () => {
       });
     },
   );
+
+  it('keeps an early selection after a prior abandoned touch and clears stale points or ranges on cancel', () => {
+    const text = '12345';
+    type IPrior = 'abandoned' | 'cancelled-point' | 'cancelled-range';
+    type INext = {
+      label: string;
+      selection?: [number, number];
+      cardPress?: boolean;
+      cardBlank?: boolean;
+      expected: (max: boolean) => { caret: number; value: string };
+    };
+    const priors: IPrior[] = [
+      'abandoned',
+      'cancelled-point',
+      'cancelled-range',
+    ];
+    const nextCases: INext[] = [
+      {
+        label: 'early point without card press',
+        selection: [2, 2],
+        expected: (max) => ({
+          caret: max ? text.length : 0,
+          value: max ? '123459' : '129345',
+        }),
+      },
+      {
+        label: 'early point with card press',
+        selection: [2, 2],
+        cardPress: true,
+        expected: (max) => ({
+          caret: max ? text.length : 0,
+          value: max ? '123459' : '129345',
+        }),
+      },
+      {
+        label: 'early end',
+        selection: [5, 5],
+        cardPress: true,
+        expected: (max) => ({
+          caret: max ? text.length : 0,
+          value: '123459',
+        }),
+      },
+      {
+        label: 'early range with card press',
+        selection: [1, 3],
+        cardPress: true,
+        expected: () => ({ caret: 0, value: '1945' }),
+      },
+      {
+        label: 'start tap without callback',
+        cardPress: true,
+        expected: (max) => ({
+          caret: max ? text.length : 0,
+          value: max ? '123459' : '912345',
+        }),
+      },
+      {
+        label: 'card-blank press',
+        cardBlank: true,
+        expected: () => ({ caret: text.length, value: '123459' }),
+      },
+    ];
+
+    const runCase = (max: boolean, prior: IPrior, next: INext) => {
+      mockMaxSnapshot = max ? { displayAmount: text } : undefined;
+      const view = renderWithKeypad(ESwapDirectionType.FROM, text);
+      act(() => {
+        touchField(1);
+        if (prior === 'cancelled-point') {
+          mockFieldEditor?.onSelection({ value: text, start: 4, end: 4 });
+          expect(mockCardTouchCancel).toBeDefined();
+          mockCardTouchCancel?.(touch(10));
+        } else if (prior === 'cancelled-range') {
+          mockFieldEditor?.onSelection({ value: text, start: 1, end: 4 });
+          expect(mockCardTouchCancel).toBeDefined();
+          mockCardTouchCancel?.(touch(10));
+        }
+      });
+      if (next.cardBlank) {
+        focusCard(2);
+      } else {
+        act(() => {
+          if (next.selection) {
+            mockFieldEditor?.onSelection({
+              value: text,
+              start: next.selection[0],
+              end: next.selection[1],
+            });
+          }
+          touchField(2);
+          if (next.cardPress) mockCardPress?.();
+          mockLastInputProps?.onFocus?.();
+        });
+      }
+      const expected = next.expected(max);
+      expect({
+        max,
+        prior,
+        next: next.label,
+        caret: mockFieldEditor?.caret,
+      }).toEqual({
+        max,
+        prior,
+        next: next.label,
+        caret: expected.caret,
+      });
+      // A cancel arriving while focused leaves the live edit untouched.
+      act(() => mockCardTouchCancel?.(touch(20)));
+      act(() => {
+        expect({
+          max,
+          prior,
+          next: next.label,
+          edit: mockKeypadEditor?.applyKey(text, '9'),
+        }).toEqual({
+          max,
+          prior,
+          next: next.label,
+          edit: { status: 'accepted', value: expected.value },
+        });
+      });
+      // Blur always restores the leading prefix and drops gesture state.
+      blur();
+      expect(mockFieldEditor?.caret).toBe(0);
+      view.unmount();
+    };
+
+    for (const max of [false, true]) {
+      for (const prior of priors) {
+        for (const next of nextCases) runCase(max, prior, next);
+      }
+    }
+  });
 
   it('drops stale post-blur/old-revision selections and keeps pre-focus Max and card-blank rules', () => {
     const view = renderWithKeypad(ESwapDirectionType.FROM, '12345');
@@ -2225,6 +2368,7 @@ describe('Android trade amounts', () => {
     platformEnv.isNativeAndroid = false;
     const text = '12345';
     const view = renderWithKeypad(ESwapDirectionType.FROM, text);
+    expect(mockCardTouchCancel).toBeUndefined();
     expect(mockFieldEditor?.caret).toBe(text.length);
     focus();
     act(() => mockFieldEditor?.onSelection({ value: text, start: 2, end: 3 }));
