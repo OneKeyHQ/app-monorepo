@@ -2,6 +2,7 @@ import type { ERookieTaskType } from '@onekeyhq/shared/types/rookieGuide';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal } from '../../../base/decorators';
+import { NO_LOG_OUTPUT } from '../../../types';
 
 export class GuideScene extends BaseScene {
   @LogToLocal({ level: 'info' })
@@ -56,16 +57,18 @@ export class GuideScene extends BaseScene {
   }
 
   @LogToLocal({ level: 'info' })
-  public hyperliquidReferralResolved(params: {
-    accountId?: string;
-    indexedAccountId?: string;
-    deriveType?: string;
-    eligible?: boolean;
-    reason?: string;
-    address?: string;
-    skipped?: 'no_account' | 'catch_error';
-    catchError?: string;
-  }) {
-    return params;
+  public hyperliquidReferralResolved(
+    params: { eligible: boolean } | { skipped: 'no_account' | 'catch_error' },
+  ) {
+    if ('eligible' in params && typeof params.eligible === 'boolean') {
+      return { eligible: params.eligible };
+    }
+    if (
+      'skipped' in params &&
+      (params.skipped === 'no_account' || params.skipped === 'catch_error')
+    ) {
+      return { skipped: params.skipped };
+    }
+    return NO_LOG_OUTPUT;
   }
 }

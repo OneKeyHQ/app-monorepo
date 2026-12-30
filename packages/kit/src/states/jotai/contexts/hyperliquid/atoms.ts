@@ -793,6 +793,19 @@ export type IPerpsActivePositionAtom = {
   accountAddress: string | undefined;
   activePositions: HL.IPerpsAssetPosition[];
 };
+// Only the previous screen may paint these rows during a short native resume.
+// Never persist them or make them available to consumers of the trading atom.
+export const {
+  atom: perpsResumeSnapshotAtom,
+  use: usePerpsResumeSnapshotAtom,
+} = contextAtom<
+  | {
+      accountAddress: string;
+      activePositions: HL.IPerpsAssetPosition[];
+    }
+  | undefined
+>(undefined);
+
 export const emptyPerpsPositions: IPerpsActivePositionAtom = {
   accountAddress: undefined,
   activePositions: [],
