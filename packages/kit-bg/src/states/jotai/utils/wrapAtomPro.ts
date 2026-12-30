@@ -102,6 +102,7 @@ export function wrapAtomPro(
           const resolved = resolveBgEchoForOptimisticWrite(
             name,
             nextValueFromBg.payload,
+            () => get(baseAtom),
           );
           if (resolved.ignore) {
             return;

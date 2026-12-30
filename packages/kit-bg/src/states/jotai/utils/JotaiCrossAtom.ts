@@ -80,9 +80,9 @@ export class JotaiCrossAtom<T extends () => any> {
     value: AtomValue,
   ) => this.applyOptimisticWrite({ value });
 
-  // Field-scoped variant of `setOptimistic`: computes the next object from the
-  // latest optimistic state so same-tick updates compose, and protects only
-  // `keys` while in flight so bg broadcasts for untouched fields still apply.
+  // Field-scoped variant of `setOptimistic`: computes each write from the
+  // latest optimistic state, replays pending updaters over bg broadcasts, and
+  // shields `keys` against superseded unobserved echoes still in transit.
   updateOptimistic = async <
     AtomValue extends ExtractAtomValue<ReturnType<T>> = ExtractAtomValue<
       ReturnType<T>

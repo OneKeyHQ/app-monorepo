@@ -1,56 +1,92 @@
 import { isEqual } from 'lodash';
 
-// Bookkeeping for `JotaiCrossAtom.setOptimistic` on split runtimes (extension
-// UI, native main with the background thread). The UI applies a value locally
-// and forwards it to bg; bg later echoes every accepted write back. Two things
-// go wrong without this record: an echo of an older write arrives after the
-// user already changed the value again and flips the UI back until the newer
-// echo lands, and a rejected forward (Travel Mode, bridge not ready) leaves
-// the UI on a value bg never accepted.
+// Bookkeeping for `JotaiCrossAtom.setOptimistic` / `updateOptimistic` on split
+// runtimes (extension UI, native main with the background thread). RPC
+// settlement (`pending`) and bg broadcast observation (`unobserved`) are
+// tracked separately because broadcasts can arrive before or after RPC reply
+// and may coalesce multiple writes.
 
 type IPendingOptimisticWrite = {
   seq: number;
   value: unknown;
-  keys?: ReadonlyArray<string>;
+  updater?: (prev: unknown) => unknown;
+};
+
+type IUnobservedWrite = {
+  seq: number;
+  keys: ReadonlyArray<string>;
+  sentValue: Record<string, unknown>;
 };
 
 type IOptimisticAtomState = {
-  // Forwards to bg that have not settled yet, oldest first.
   pending: IPendingOptimisticWrite[];
-  // The last value bg is known to hold: the UI value before the first
-  // optimistic apply, then the payload of every forward that resolved (and any
-  // unprotected fields updated by bg broadcasts during field-scoped writes).
+  unobserved: IUnobservedWrite[];
   authoritativeValue: unknown;
+  uiValue: unknown;
 };
 
+// Bound retained snapshots if the bridge stops broadcasting. Normally each
+// echo retires its entry before the next tap.
+const MAX_UNOBSERVED_WRITES = 8;
 const stateByAtom = new Map<string, IOptimisticAtomState>();
 let seqCounter = 0;
 
+const identity = (value: unknown) => value;
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+const hasOwn = (record: Record<string, unknown>, key: string) =>
+  Object.prototype.hasOwnProperty.call(record, key);
+const matchesKeys = (
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+  keys: ReadonlyArray<string>,
+) =>
+  keys.every(
+    (k) => hasOwn(left, k) === hasOwn(right, k) && isEqual(left[k], right[k]),
+  );
 
-function copyKeys(
-  target: Record<string, unknown>,
-  source: Record<string, unknown>,
-  keys: Iterable<string>,
-) {
-  const next = { ...target };
-  for (const key of keys) {
-    if (Object.prototype.hasOwnProperty.call(source, key)) {
-      next[key] = source[key];
-    } else {
-      delete next[key];
-    }
+// A store reset can replace an idle atom while echoes are still outstanding.
+// Read lazily so unrelated broadcasts never have to read the backing atom.
+function getActiveState(name: string, readCurrent: () => unknown) {
+  const state = stateByAtom.get(name);
+  if (!state || state.pending.length) return state;
+  const currentValue = readCurrent();
+  if (
+    !(currentValue instanceof Promise) &&
+    currentValue !== state.uiValue &&
+    currentValue !== state.authoritativeValue
+  ) {
+    stateByAtom.delete(name);
+    return undefined;
   }
-  return next;
+  return state;
 }
 
-// What the UI should show: the newest write still waiting on bg, otherwise the
-// last value bg accepted.
 function getExpectedValue(state: IOptimisticAtomState) {
   return state.pending.length
     ? state.pending[state.pending.length - 1].value
     : state.authoritativeValue;
+}
+
+function applyBaseAndReplay(
+  name: string,
+  state: IOptimisticAtomState,
+  base: Record<string, unknown>,
+): { ignore: true } | { ignore: false; payload: unknown } {
+  state.authoritativeValue = base;
+  let nextValue: unknown = base;
+  for (const write of state.pending) {
+    if (write.updater) {
+      nextValue = write.updater(nextValue);
+      write.value = nextValue;
+    }
+  }
+  if (!state.pending.length && !state.unobserved.length) {
+    stateByAtom.delete(name);
+  }
+  if (isEqual(nextValue, state.uiValue)) return { ignore: true };
+  state.uiValue = nextValue;
+  return { ignore: false, payload: nextValue };
 }
 
 export function beginOptimisticAtomWrite({
@@ -66,20 +102,36 @@ export function beginOptimisticAtomWrite({
   currentValue: unknown;
   keys?: ReadonlyArray<string>;
 }) {
-  const existing = stateByAtom.get(name);
+  const existing = getActiveState(name, () => currentValue);
   const nextValue = updater
     ? updater(existing ? getExpectedValue(existing) : currentValue)
     : value;
-  const state = existing ?? { pending: [], authoritativeValue: currentValue };
-  if (!existing) {
-    stateByAtom.set(name, state);
-  }
+  const state = existing ?? {
+    pending: [],
+    unobserved: [],
+    authoritativeValue: currentValue,
+    uiValue: currentValue,
+  };
+  if (!existing) stateByAtom.set(name, state);
   seqCounter += 1;
   state.pending.push({
     seq: seqCounter,
     value: nextValue,
-    ...(keys?.length ? { keys: [...keys] } : undefined),
+    ...(updater ? { updater } : undefined),
   });
+  if (updater && keys?.length && isPlainRecord(nextValue)) {
+    state.unobserved.push({
+      seq: seqCounter,
+      keys: [...keys],
+      sentValue: nextValue,
+    });
+    if (state.unobserved.length > MAX_UNOBSERVED_WRITES) {
+      state.unobserved.shift();
+    }
+  } else {
+    state.unobserved.length = 0;
+  }
+  state.uiValue = nextValue;
   return { seq: seqCounter, value: nextValue };
 }
 
@@ -95,70 +147,143 @@ export function settleOptimisticAtomWrite({
   resolved: boolean;
 }): { expectedValue: unknown } | undefined {
   const state = stateByAtom.get(name);
-  if (!state) {
-    return undefined;
-  }
-  const index = state.pending.findIndex((write) => write.seq === seq);
-  if (index === -1) {
-    return undefined;
-  }
+  const index = state?.pending.findIndex((write) => write.seq === seq) ?? -1;
+  if (!state || index === -1) return undefined;
   const [write] = state.pending.splice(index, 1);
   if (resolved) {
     state.authoritativeValue = write.value;
-    // A scoped write still sends a full snapshot, including earlier taps.
-    // An older RPC finishing late must not restore its superseded snapshot.
-    if (write.keys) {
+    // A scoped write sends a full snapshot including earlier taps; an older RPC
+    // finishing late must not restore its superseded snapshot.
+    if (write.updater) {
       for (const earlier of state.pending.slice(0, index)) {
         earlier.value = write.value;
+        earlier.updater = identity;
+      }
+    } else {
+      state.unobserved.length = 0;
+    }
+  } else {
+    const echoIndex = state.unobserved.findIndex((entry) => entry.seq === seq);
+    const [dropped] =
+      echoIndex !== -1 ? state.unobserved.splice(echoIndex, 1) : [];
+    // Fold a rejected write's transition into the newer pending snapshot built on it.
+    const next = write.updater ? state.pending[index] : undefined;
+    if (write.updater && next?.updater) {
+      const prevUpdater = write.updater;
+      const nextUpdater = next.updater;
+      next.updater = (prev) => nextUpdater(prevUpdater(prev));
+      const successor = dropped
+        ? state.unobserved.find((entry) => entry.seq === next.seq)
+        : undefined;
+      if (dropped && successor) {
+        successor.keys = [...new Set([...successor.keys, ...dropped.keys])];
       }
     }
   }
   const expectedValue = getExpectedValue(state);
-  if (!state.pending.length) {
+  if (!isEqual(state.uiValue, expectedValue)) state.uiValue = expectedValue;
+  if (!state.pending.length && !state.unobserved.length) {
     stateByAtom.delete(name);
   }
   return { expectedValue };
 }
 
-// While forwards are in flight, whole-value writes drop bg echoes that do not
-// carry the newest local value. Field-scoped writes only protect their owned
-// keys, absorbing bg updates to untouched fields without retiring any pending
-// write early. Once nothing is pending every echo applies again.
+// Whole-value writes drop non-matching echoes while in flight. Scoped writes
+// track unobserved echoes separately from RPC settlement, shield superseded
+// echoes (including sibling-merged ones), and replay pending updaters over
+// bg broadcasts so sibling and derived fields stay consistent.
 export function resolveBgEchoForOptimisticWrite(
   name: string,
   payload: unknown,
+  readCurrent: () => unknown,
 ): { ignore: true } | { ignore: false; payload: unknown } {
-  const state = stateByAtom.get(name);
-  if (!state?.pending.length) {
-    return { ignore: false, payload };
-  }
+  const state = getActiveState(name, readCurrent);
+  if (!state) return { ignore: false, payload };
   const prevExpected = getExpectedValue(state);
   if (
-    state.pending.some((write) => !write.keys) ||
+    state.pending.some((write) => !write.updater) ||
     !isPlainRecord(payload) ||
     !isPlainRecord(state.authoritativeValue)
   ) {
-    return isEqual(payload, prevExpected)
-      ? { ignore: false, payload }
-      : { ignore: true };
+    if (!state.pending.length) stateByAtom.delete(name);
+    else if (!isEqual(payload, prevExpected)) return { ignore: true };
+    state.uiValue = payload;
+    return { ignore: false, payload };
   }
-  const protectedKeys = new Set(
-    state.pending.flatMap((write) => write.keys ?? []),
+
+  // Match earliest unobserved exact echo so A-B-A does not prematurely clear a
+  // newer identical write while coalesced echoes still retire earlier ones.
+  const exactIndex = state.unobserved.findIndex((entry) =>
+    isEqual(entry.sentValue, payload),
   );
-  // Refresh both the rollback value and the snapshots that may still be
-  // accepted. Never mutate the payload already sent across the bridge.
-  state.authoritativeValue = copyKeys(
-    payload,
-    state.authoritativeValue,
-    protectedKeys,
+  if (exactIndex !== -1) {
+    const { seq } = state.unobserved[exactIndex];
+    state.unobserved.splice(0, exactIndex + 1);
+    // A later successful write already includes this snapshot.
+    if (
+      state.unobserved.some(
+        (later) => !state.pending.some((w) => w.seq === later.seq),
+      )
+    ) {
+      return { ignore: true };
+    }
+    const pending = state.pending.find((write) => write.seq === seq);
+    if (!pending) {
+      if (!state.unobserved.length)
+        return applyBaseAndReplay(name, state, payload);
+      state.authoritativeValue = payload;
+      for (const write of state.pending) {
+        if (write.seq < seq) write.value = payload;
+      }
+      return { ignore: true };
+    }
+    // The echo includes all older edits. Retain their rollback snapshots
+    // until the separate RPC results arrive, without replaying them again.
+    for (const write of state.pending) {
+      if (write.seq <= seq) write.updater = identity;
+    }
+    pending.value = payload;
+    if (state.unobserved.length) return { ignore: true };
+    if (isEqual(payload, prevExpected)) return { ignore: true };
+    state.uiValue = payload;
+    return { ignore: false, payload };
+  }
+
+  // The background can coalesce writes with a change to another field.
+  // Match the earliest remaining scope and replay only newer local edits.
+  const auth = state.authoritativeValue;
+  const matchIndex = state.unobserved.findIndex(({ keys, sentValue }) =>
+    matchesKeys(payload, sentValue, keys),
   );
-  for (const write of state.pending) {
-    if (isPlainRecord(write.value)) {
-      write.value = copyKeys(payload, write.value, protectedKeys);
+  // A new value not present in any sent snapshot supersedes that scope.
+  for (const { seq, keys } of state.unobserved) {
+    if (seq === state.unobserved[matchIndex]?.seq) break;
+    if (
+      !matchesKeys(auth, payload, keys) &&
+      !state.unobserved.some((entry) =>
+        matchesKeys(payload, entry.sentValue, keys),
+      )
+    ) {
+      const pending = state.pending.find((write) => write.seq === seq);
+      if (pending) pending.updater = identity;
     }
   }
-  const nextExpected = getExpectedValue(state);
-  return isEqual(nextExpected, prevExpected)
-    ? { ignore: true }
-    : { ignore: false, payload: nextExpected };
+
+  let base = payload;
+  if (matchIndex >= 0) {
+    const { keys, sentValue } = state.unobserved[matchIndex];
+    state.unobserved.splice(0, matchIndex + 1);
+    if (
+      state.unobserved.some(
+        (later) => !matchesKeys(later.sentValue, sentValue, keys),
+      )
+    ) {
+      base = { ...payload };
+      for (const key of keys) {
+        if (hasOwn(auth, key)) base[key] = auth[key];
+        else delete base[key];
+      }
+    }
+  }
+  return applyBaseAndReplay(name, state, base);
 }
