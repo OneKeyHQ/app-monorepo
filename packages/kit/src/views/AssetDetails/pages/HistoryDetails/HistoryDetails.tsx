@@ -452,9 +452,7 @@ function NotificationAccountInfo({
       <Divider mx="$5" />
       <InfoItemGroup>
         <InfoItem
-          label={intl.formatMessage({
-            id: ETranslations.history_notification_receiver_label,
-          })}
+          label={intl.formatMessage({ id: ETranslations.global_account })}
           renderContent={notificationAccountAddress}
           compact
           description={
@@ -1257,8 +1255,12 @@ function HistoryDetails() {
   // The tx's status as both layouts show it; read at render time, so the confirming subtitle follows the clock.
   const resolveTxStatus = useCallback(() => {
     let status = txDetails?.status ?? historyTx?.decodedTx.status;
+    // The detail API answers Pending for a hash it does not know. A drop the
+    // wallet verified outranks that placeholder: a local wallet's own record,
+    // or one the vault checked against the chain (isFinal). A replaced tx is
+    // dropped without that check and keeps the answer of the API.
     if (
-      isLocalWalletHistory &&
+      (isLocalWalletHistory || historyTx?.decodedTx.isFinal) &&
       status === EOnChainHistoryTxStatus.Pending &&
       historyTx?.decodedTx.status === EDecodedTxStatus.Dropped
     )
@@ -1294,6 +1296,7 @@ function HistoryDetails() {
     return { key, color, isConfirming, subtitle, badgeId };
   }, [
     isLocalWalletHistory,
+    historyTx?.decodedTx.isFinal,
     historyTx?.decodedTx.status,
     historyTx?.decodedTx.updatedAt,
     historyTx?.decodedTx.createdAt,
@@ -2655,9 +2658,9 @@ function HistoryDetails() {
           newLayoutSwapEndpoints ??
           newLayoutLightningEndpoints
         }
-        ownLabel={intl.formatMessage({
-          id: isReceived ? ETranslations.global_to : ETranslations.global_from,
-        })}
+        isReceived={isReceived}
+        // An account since removed has no name to show.
+        isFromNotification={Boolean(notificationAccountId && account)}
         ownAddress={ownUtxoAddress}
         // A red or amber badge stands under the address.
         isFlaggedAddress={(address, addressNetworkId = networkId) => {
@@ -2669,7 +2672,6 @@ function HistoryDetails() {
         }}
         txid={txid}
         txKey={newLayoutXmrTxKey}
-        notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={
           vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
         }

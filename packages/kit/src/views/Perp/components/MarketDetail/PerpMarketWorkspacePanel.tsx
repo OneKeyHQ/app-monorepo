@@ -29,10 +29,7 @@ import {
 } from '../PerpRecentTrades';
 
 import { PerpFundingChart } from './PerpFundingChart';
-import {
-  PERP_MARKET_INFO_TAB_KEYS,
-  PerpMarketDetailContent,
-} from './PerpMarketDetailContent';
+import { PerpMarketDetailContent } from './PerpMarketDetailContent';
 import { usePerpWorkspaceHeaderActions } from './usePerpWorkspaceHeaderActions';
 
 type IPerpMarketWorkspaceView =
@@ -453,11 +450,7 @@ export function PerpMarketWorkspacePanel({
                 key={mountedInfoMarketKey}
                 coin={coin}
                 displayName={baseName || displayName}
-                tabKeys={PERP_MARKET_INFO_TAB_KEYS}
-                initialTab="overview"
                 paddingX="$5"
-                paddingTop="$5"
-                combineInfoData
               />
             ) : null}
           </YStack>

@@ -24,6 +24,7 @@ import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/util
 import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { SwapFromTokenHighlightContext } from '@onekeyhq/kit/src/components/SwapFromTokenHighlight';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -101,6 +102,7 @@ import { getSwapTokenDisplayFiatValue } from '../../utils/swapDisplayFiatValue';
 import SwapAccountAddressContainer from './SwapAccountAddressContainer';
 import { SwapAmountKeypad } from './SwapAmountKeypad';
 import {
+  SwapKeypadFormContext,
   useSwapAmountKeypadStore,
   useSwapUsesAmountKeypad,
 } from './SwapAmountKeypadContext';
@@ -256,6 +258,7 @@ const SwapInputContainer = ({
     tokenSelectionState.status === 'ready'
       ? tokenSelectionState.token
       : undefined;
+  const highlightFrom = useContext(SwapFromTokenHighlightContext);
   const selectedTokenImageRecyclingKey = platformEnv.isDesktop
     ? getTokenIdentityKey(tokenSelectorDisplayToken) || undefined
     : undefined;
@@ -567,6 +570,7 @@ const SwapInputContainer = ({
   // in-app keypad (SwapAmountKeypad), up while the amount holds the focus,
   // and both cards drop their From / To row
   const amountKeypadStore = useSwapAmountKeypadStore();
+  const shortForm = useContext(SwapKeypadFormContext) === 'short';
   const usesAmountKeypad = useSwapUsesAmountKeypad();
   const keypadApplies =
     usesAmountKeypad && direction === ESwapDirectionType.FROM;
@@ -669,6 +673,9 @@ const SwapInputContainer = ({
   const onFromInputFocus = () => {
     setPercentageInputStageShow(true);
     if (keypadApplies) {
+      if (!amountFocused) {
+        amountKeypadStore?.revealForm();
+      }
       setAmountFocused(true);
       return;
     }
@@ -925,22 +932,32 @@ const SwapInputContainer = ({
       borderRadius="$3"
       // An even 14pt inset: the header row's top padding, and under the
       // footer row its own 8pt plus this.
-      pb="$1.5"
+      pb={shortForm ? '$0' : '$1.5'}
       {...(direction === ESwapDirectionType.FROM
         ? payCardProps
         : SWAP_RECEIVE_CARD_SURFACE)}
       // Without the From / To row, 8pt on top puts the token pill 14pt in,
-      // as on its right
-      {...(usesAmountKeypad ? { pt: '$2' } : {})}
+      // as on its right. The receive amount needs this space under the arrow.
+      {...(usesAmountKeypad && !(shortForm && keypadApplies)
+        ? { pt: '$2' }
+        : {})}
       // The keypad's 44pt switch arrow reaches 18pt up into the pay card, so
       // 22pt under the balance row keeps a Top up or address chip there, which
       // grows toward the middle with the balance, clear of it
-      {...(keypadApplies ? { pb: '$3.5' } : {})}
+      // Keep 18pt below the balance even on short phones.
+      {...(keypadApplies ? { pb: shortForm ? '$2.5' : '$3.5' } : {})}
       // Touches here keep the keypad up
       onTouchStart={
         keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
       }
     >
+      {direction === ESwapDirectionType.FROM
+        ? highlightFrom?.(
+            fromToken,
+            tokenSelectorDisplayToken,
+            themeVariant === 'dark',
+          )
+        : null}
       {usesAmountKeypad ? null : (
         <XStack
           pt="$3.5"

@@ -37,6 +37,34 @@ import type {
 } from '@alephium/web3';
 import type { IJsBridgeMessagePayload } from '@onekeyfe/cross-inpage-provider-types';
 
+const ALPH_NODE_URL = 'https://node.mainnet.alephium.org';
+const ALPH_EXPLORER_URL = 'https://backend.mainnet.alephium.org';
+
+// Every SDK request goes through customFetch. Request arguments may override
+// the request URL and options, so only requests under the fixed base URL are
+// sent, and redirects are not followed.
+function createFetchForBaseUrl(baseUrl: string): typeof fetch {
+  const allowedPrefix = `${baseUrl}/`;
+  return (input, init) => {
+    if (typeof input !== 'string' || !input.startsWith(allowedPrefix)) {
+      throw web3Errors.rpc.invalidParams();
+    }
+    return fetch(input, { ...init, redirect: 'error' });
+  };
+}
+
+function getOwnProperty(target: unknown, key: unknown): unknown {
+  if (
+    typeof key !== 'string' ||
+    target === null ||
+    typeof target !== 'object' ||
+    !Object.prototype.hasOwnProperty.call(target, key)
+  ) {
+    return undefined;
+  }
+  return (target as Record<string, unknown>)[key];
+}
+
 @backgroundClass()
 class ProviderApiAlph extends ProviderApiBase {
   public providerName = IInjectedProviderNames.alephium;
@@ -465,19 +493,21 @@ class ProviderApiAlph extends ProviderApiBase {
     let result: unknown;
     if (method) {
       // Namespace call: provider.addresses.getAddressesAddressBalance(...)
-      const namespace = (provider as any)[path];
-      if (!namespace || typeof namespace[method] !== 'function') {
-        throw web3Errors.rpc.methodNotFound();
-      }
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-      result = await namespace[method](...args);
-    } else {
-      // Direct call: provider.fetchFungibleTokenMetaData(...)
-      const fn = (provider as any)[path];
+      const namespace = getOwnProperty(provider, path);
+      const fn = getOwnProperty(namespace, method);
       if (typeof fn !== 'function') {
         throw web3Errors.rpc.methodNotFound();
       }
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call
+      result = await fn.call(namespace, ...args);
+    } else {
+      // Direct call: provider.fetchFungibleTokenMetaData(...)
+      // `request` resolves its target without these checks; dApps reach the
+      // same API through namespace calls.
+      const fn =
+        path === 'request' ? undefined : getOwnProperty(provider, path);
+      if (typeof fn !== 'function') {
+        throw web3Errors.rpc.methodNotFound();
+      }
       result = await fn.call(provider, ...args);
     }
 
@@ -489,7 +519,11 @@ class ProviderApiAlph extends ProviderApiBase {
     request: IJsBridgeMessagePayload,
     params: { path: string; method?: string; params: unknown[] },
   ) {
-    const nodeProvider = new NodeProvider('https://node.mainnet.alephium.org');
+    const nodeProvider = new NodeProvider(
+      ALPH_NODE_URL,
+      undefined,
+      createFetchForBaseUrl(ALPH_NODE_URL),
+    );
     return this._executeProviderMethod(nodeProvider, params);
   }
 
@@ -499,7 +533,9 @@ class ProviderApiAlph extends ProviderApiBase {
     params: { path: string; method?: string; params: unknown[] },
   ) {
     const explorerProvider = new ExplorerProvider(
-      'https://backend.mainnet.alephium.org',
+      ALPH_EXPLORER_URL,
+      undefined,
+      createFetchForBaseUrl(ALPH_EXPLORER_URL),
     );
     return this._executeProviderMethod(explorerProvider, params);
   }

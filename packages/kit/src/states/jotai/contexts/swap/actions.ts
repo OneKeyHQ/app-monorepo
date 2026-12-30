@@ -2164,6 +2164,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                 eventId,
                 count: totalQuoteCount,
                 totalQuoteCountReceived: true,
+                userMarketPriceRate: event.params.userMarketPriceRate,
               });
               const currentEventProviderKeys = get(
                 swapQuoteCurrentEventProviderKeysAtom(),
@@ -5594,6 +5595,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       options?: {
         carryTargetToken?: boolean;
         initializeSwapDefaultsFromHome?: boolean;
+        recalledLimitPair?: ISwapTokenPair;
         proSupportedNetworkIds?: ReadonlySet<string>;
         stableTokenKeys?: ReadonlySet<string>;
         tokenCarryUtils?: ISwapProTokenCarryUtils;
@@ -5961,6 +5963,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         return finishTokenSwitch();
       }
       const swapSupportNetworks = get(swapNetworksIncludeAllNetworkAtom());
+      const supports = (token?: ISwapToken) =>
+        !token ||
+        swapSupportNetworks.some((net) => net.networkId === token.networkId);
       // Restore the destination tab's pair before matching its input. Only
       // Swap can restore an incomplete pair or tokens on different networks.
       let savedPair: Partial<ISwapTokenPair> | undefined;
@@ -5977,19 +5982,26 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           savedPair = marketPair;
         }
       } else if (
-        (normalizedType === ESwapTabSwitchType.TWAP ||
-          normalizedType === ESwapTabSwitchType.LIMIT) &&
-        targetInputAmountDraft?.fromToken?.networkId &&
-        targetInputAmountDraft.fromToken.networkId ===
-          targetInputAmountDraft.toToken?.networkId
+        normalizedType === ESwapTabSwitchType.TWAP ||
+        normalizedType === ESwapTabSwitchType.LIMIT
       ) {
-        savedPair = targetInputAmountDraft;
+        // Only a manual return to Limit can supply a fallback for a missing
+        // or unsupported draft. Both pairs must pass the same network checks.
+        const recalledPair =
+          normalizedType === ESwapTabSwitchType.LIMIT &&
+          (oldVisibleType === ESwapTabSwitchType.STOCK ||
+            oldVisibleType === ESwapTabSwitchType.TWAP)
+            ? options?.recalledLimitPair
+            : undefined;
+        savedPair = [targetInputAmountDraft, recalledPair].find(
+          (pair) =>
+            pair?.fromToken?.networkId &&
+            pair.fromToken.networkId === pair.toToken?.networkId &&
+            supports(pair.fromToken),
+        );
       }
       if (savedPair?.fromToken || savedPair?.toToken) {
         const { fromToken, toToken } = savedPair;
-        const supports = (token?: ISwapToken) =>
-          !token ||
-          swapSupportNetworks.some((net) => net.networkId === token.networkId);
         if (supports(fromToken) && supports(toToken)) {
           this.cleanManualSelectQuoteProviders.call(set);
           set(

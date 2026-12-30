@@ -10,6 +10,7 @@ export enum EAppSyncStorageKeys {
   onekey_dev_settings_search_history = 'onekey_dev_settings_search_history',
   onekey_db_perf_monitor = 'onekey_db_perf_monitor',
   onekey_developer_mode_enabled = 'onekey_developer_mode_enabled',
+  onekey_update_launch = 'onekey_update_launch',
   onekey_pending_install_task = 'onekey_pending_install_task',
   // Written by bg from the real wallet count, read by main on cold start to
   // pick the first route without waiting for bg (OK-46368).

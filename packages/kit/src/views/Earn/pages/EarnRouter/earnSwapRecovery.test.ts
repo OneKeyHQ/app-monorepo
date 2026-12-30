@@ -17,7 +17,7 @@ const mockRefresh = jest.fn<Promise<IEarnFundingState | undefined>, [string]>();
 const mockGetFunding = jest.fn<IEarnFundingState | undefined, [string]>();
 const mockGetHistory = jest.fn<
   Promise<ISwapTxHistory | undefined>,
-  [{ txId: string }]
+  [{ txId: string; replacementNetworkId?: string }]
 >();
 const mockRestoreHistory = jest.fn<
   Promise<boolean>,
@@ -588,6 +588,28 @@ it('lets go of a remotely failed swap whose receipt cannot be read here', async 
   expect(mockFetchState).toHaveBeenCalled();
   expect(mockRpc).not.toHaveBeenCalled();
   expectLetGo();
+});
+
+it('reuses a renamed deposit but still verifies the original source transaction (OK-69814)', async () => {
+  const renamed = buildRecoveredEarnSwapHistory(recovery, 'provider-tx');
+  renamed.txInfo.replacedOriginalTxId = 'swap-tx';
+  mockGetHistory.mockImplementation(async ({ txId, replacementNetworkId }) =>
+    replacementNetworkId === renamed.baseInfo.fromToken.networkId &&
+    txId === renamed.txInfo.replacedOriginalTxId
+      ? renamed
+      : undefined,
+  );
+  await reconcileEarnSwapFunding({
+    scope: 'scope',
+    fromToken,
+    toToken,
+    account,
+  });
+  expect(mockRestoreHistory).not.toHaveBeenCalled();
+  expect(mockFetchState).toHaveBeenCalledWith(
+    expect.objectContaining({ txId: 'swap-tx', provider: 'provider' }),
+  );
+  expect(mockSettle).not.toHaveBeenCalled();
 });
 
 it('recreates a missing history from the persisted same-scope submitted receipt', async () => {

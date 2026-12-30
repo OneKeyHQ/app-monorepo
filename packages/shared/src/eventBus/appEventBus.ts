@@ -71,6 +71,7 @@ import type {
 import type { IAccountToken, ITokenFiat } from '../../types/token';
 import type { EDecodedTxStatus } from '../../types/tx';
 import type { EHomeWalletTab } from '../../types/wallet';
+import type { IRecoveryStep } from '../appUpdate/policy';
 import type { IOneKeyError } from '../errors/types/errorTypes';
 import type { IWebViewPageParams } from '../routes';
 import type { INativeStorageContractViolation } from '../storage/nativeStorageTypes';
@@ -728,6 +729,7 @@ export interface IAppEventBusPayload {
     | { status: 'disconnected' | 'error' }
   );
   [EAppEventBusNames.PerpsWebSocketRecovered]: undefined;
+  [EAppEventBusNames.PerpsTradingUniverseUpdated]: undefined;
   [EAppEventBusNames.PerpsTvPriceScaleRefreshed]: {
     symbol: string;
     priceScale: number;
@@ -762,16 +764,20 @@ export interface IAppEventBusPayload {
     version: string | null | undefined;
   };
   [EAppEventBusNames.StartAutoDownloadUpdate]: {
+    intent?: string;
     // The resolved update decision (jsBundleUpgrade / appShellUpdate /
     // jsBundleRollback) — carried for foreground logging / diagnostics only.
     decision: string;
     // Optional stage to resume instead of restarting from downloadPackage
     // (e.g. jsBundle verifyASCFailed recovery retains downloadedEvent/fallback).
-    step?: 'downloadPackage' | 'verifyASC';
+    step?: IRecoveryStep;
+    recoveryId?: string;
+    promptForce?: boolean;
   };
+  [EAppEventBusNames.CancelAppUpdateTransfer]: undefined;
   [EAppEventBusNames.OpenAppUpdateDetails]: undefined;
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };
-  [EAppEventBusNames.ShowAppUpdateIncompleteDialog]: undefined;
+  [EAppEventBusNames.ShowAppUpdateIncompleteDialog]: { intent: string };
   [EAppEventBusNames.BundleUpdateRestartFailed]: undefined;
   [EAppEventBusNames.BundleUpdateInstallLockReset]: undefined;
   [EAppEventBusNames.PendingInstallTaskProcessFinished]: undefined;

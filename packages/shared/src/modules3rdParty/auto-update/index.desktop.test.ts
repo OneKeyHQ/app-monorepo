@@ -184,6 +184,7 @@ describe('desktop app update adapter', () => {
   const getDownloadedFileAvailability = jest.fn();
   const installPackage = jest.fn();
   const prepareQuitInstall = jest.fn(async () => undefined);
+  const clearUpdateCache = jest.fn(async () => undefined);
   const manualInstallPackage = jest.fn();
   const verifyPackage = jest.fn();
   const onUpdateError = (
@@ -203,6 +204,7 @@ describe('desktop app update adapter', () => {
         getDownloadedFileAvailability,
         installPackage,
         prepareQuitInstall,
+        clearUpdateCache,
         manualInstallPackage,
         verifyPackage,
       },
@@ -215,6 +217,31 @@ describe('desktop app update adapter', () => {
   afterEach(() => {
     jest.runOnlyPendingTimers();
     jest.useRealTimers();
+  });
+
+  test('macOS preflight uses only the read-only availability IPC on legacy desktops', async () => {
+    const receipt = {
+      latestVersion: '6.6.0',
+      downloadUrl: 'https://example.com/artifact.zip',
+    };
+    const info: IAppUpdateInfo = {
+      ...receipt,
+      downloadedEvent: receipt,
+      status: EAppUpdateStatus.verifyPackage,
+      updateStrategy: EUpdateStrategy.manual,
+      updateAt: 0,
+    };
+    await AppUpdate.preflightMacInstall?.(info);
+    expect(getDownloadedFileAvailability).toHaveBeenCalledWith({
+      ...receipt,
+      checkInstallLocation: true,
+    });
+    expect(prepareQuitInstall).not.toHaveBeenCalled();
+    expect(installPackage).not.toHaveBeenCalled();
+    getDownloadedFileAvailability.mockResolvedValueOnce({ status: 'missing' });
+    await expect(AppUpdate.preflightMacInstall?.(info)).rejects.toMatchObject({
+      data: { updateError: { code: EUpdateErrorCode.packageMissing } },
+    });
   });
 
   test('quit preparation uses the verified artifact identity and forwards targeted revocation', async () => {
@@ -241,6 +268,17 @@ describe('desktop app update adapter', () => {
     };
     await AppUpdate.prepareQuitInstall?.(undefined, target);
     expect(prepareQuitInstall).toHaveBeenLastCalledWith(undefined, target);
+  });
+
+  test('forwards the Settings preflight and cache cancellation options', async () => {
+    await AppUpdate.prepareQuitInstall?.(undefined, undefined, {
+      forCacheClear: true,
+    });
+    expect(prepareQuitInstall).toHaveBeenCalledWith(undefined, undefined, {
+      forCacheClear: true,
+    });
+    await AppUpdate.clearPackage({ cancelIncoming: true });
+    expect(clearUpdateCache).toHaveBeenCalledWith({ cancelIncoming: true });
   });
 
   test('downloadPackage forwards direct artifact params to main process', async () => {

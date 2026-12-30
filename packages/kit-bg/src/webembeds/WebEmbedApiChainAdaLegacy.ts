@@ -3,6 +3,7 @@ import type { IAdaPublicAccountAddressesParams } from '@onekeyhq/core/src/chains
 import type { IAdaSdkApi } from '@onekeyhq/core/src/chains/ada/sdkAda/sdk/types';
 import type { IHdCredentialDecryptCacheParams } from '@onekeyhq/core/src/secret';
 import type { ICoreHdCredentialEncryptHex } from '@onekeyhq/core/src/types';
+import { attachAdaRemoteErrorDiagnostics } from '@onekeyhq/shared/src/utils/adaComposeTxPlanDiagnostics';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 
 import type IAdaLib from '@onekeyfe/cardano-coin-selection-asmjs';
@@ -76,7 +77,11 @@ class WebEmbedApiChainAdaLegacy implements IAdaSdkApi {
 
   async composeTxPlan(...args: Parameters<IAdaComposeTxPlan>) {
     const cardanoApi = await getCardanoApi();
-    return cardanoApi.composeTxPlan(...args);
+    try {
+      return await cardanoApi.composeTxPlan(...args);
+    } catch (error) {
+      throw attachAdaRemoteErrorDiagnostics(error);
+    }
   }
 
   async signTransaction(...args: Parameters<IAdaSignTransaction>) {

@@ -8,15 +8,22 @@
  * keeps no such column. What only says something about a row (a Pending
  * mark, the info mark of an explanation) is no button: it stays with the
  * words it is about. The first column is as wide in every table, so the
- * amounts start at one x down a page
+ * amounts start at one x down a page; on a detail page they start under the
+ * second of the figures above the table (OK-69518)
  */
 
-// The rows' own inset, the wallet table's ($2)
-const ROW_INSET = 8;
 export const PROTOCOL_TABLE_COLUMN_GAP = '$5' as const;
 // A fixed first column, so every table on a page starts its amounts at the
 // same x, with buttons or without
 const POSITION_COLUMN_WIDTH = 240;
+const DETAIL_TABLE = {
+  inset: { px: '$2' },
+  header: { bg: '$bgSubdued', borderRadius: '$1' },
+} as const;
+// The second figure starts at (table width + 24px) / 3. The 8px left
+// inset covers 24px / 3, so restore both insets to the content width
+// before taking a third and subtracting the column gap.
+const COLUMN_UNDER_FIGURES = 'calc((100% + 16px) / 3 - 20px)' as const;
 // The amounts can be long and stacked; the value is a single number
 const BALANCE_FLEX = 1.5;
 const USD_FLEX = 1;
@@ -35,7 +42,7 @@ export const POSITION_COLLATERAL_SLOT_WIDTH = 56;
 export const TOTAL_CHEVRON_SLOT = 24;
 
 type IColumnProps = {
-  width?: number;
+  width?: number | typeof COLUMN_UNDER_FIGURES;
   flex?: number;
   flexBasis?: number;
   flexShrink?: number;
@@ -44,8 +51,9 @@ type IColumnProps = {
 };
 
 export type IPositionTableColumns = {
-  /** the strip's and the rows' insets */
-  inset: { pl: number; pr: number };
+  /** Shared by the header and its rows. Only detail tables have a shaded header. */
+  inset: { pr: number } | typeof DETAIL_TABLE.inset;
+  header?: typeof DETAIL_TABLE.header;
   /** the token and its name, and what is said of the row */
   first: IColumnProps;
   second: IColumnProps;
@@ -57,16 +65,23 @@ export type IPositionTableColumns = {
 
 export function positionTableColumns({
   hasActions,
-  endInset = ROW_INSET,
+  endInset = 0,
+  isUnderFigures = false,
 }: {
   /** whether any row of the table has a button */
   hasActions: boolean;
   /** the room kept at the right: TOTAL_CHEVRON_SLOT under a total */
   endInset?: number;
+  /** a detail page's table, under the figures of its holding */
+  isUnderFigures?: boolean;
 }): IPositionTableColumns {
   return {
-    inset: { pl: ROW_INSET, pr: Math.max(endInset, ROW_INSET) },
-    first: { width: POSITION_COLUMN_WIDTH, flexShrink: 0, minWidth: 0 },
+    ...(isUnderFigures ? DETAIL_TABLE : { inset: { pr: endInset } }),
+    first: {
+      width: isUnderFigures ? COLUMN_UNDER_FIGURES : POSITION_COLUMN_WIDTH,
+      flexShrink: 0,
+      minWidth: 0,
+    },
     second: {
       flex: BALANCE_FLEX,
       flexBasis: 0,

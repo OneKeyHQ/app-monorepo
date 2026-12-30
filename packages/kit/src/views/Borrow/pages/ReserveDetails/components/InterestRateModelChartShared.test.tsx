@@ -4,14 +4,21 @@ import type { PropsWithChildren } from 'react';
 import { render } from '@testing-library/react';
 
 import {
-  INTEREST_RATE_CHART_COLORS,
   InterestRateModelLegend,
   InterestRateModelTooltip,
 } from './InterestRateModelChartShared';
 
+let mockIsDesktopDesign = true;
+let mockThemeVariant: 'light' | 'dark' = 'dark';
+
+jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
+  useThemeVariant: () => mockThemeVariant,
+}));
+
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
+    useIsWebHorizontalLayout: () => mockIsDesktopDesign,
     XStack: Box,
     YStack: Box,
     SizableText: ({ children }: PropsWithChildren) => <span>{children}</span>,
@@ -24,26 +31,52 @@ const readTexts = (container: HTMLElement) =>
 
 // LEND-06 (12-04): the model reads in the page's order, supply first
 describe('InterestRateModelLegend', () => {
-  it('lists Supply, Borrow, then the current utilization, each in its line colour', () => {
-    const { container } = render(
+  const renderLegend = () =>
+    render(
       <InterestRateModelLegend
         supplyApyLabel="Supply APY"
         borrowApyLabel="Borrow APY"
         currentUtilizationLabel="Current utilization"
       />,
+    ).container;
+  const readColors = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('i'), (node) =>
+      node.getAttribute('data-color'),
     );
-    expect(readTexts(container)).toEqual([
+
+  beforeEach(() => {
+    mockIsDesktopDesign = true;
+    mockThemeVariant = 'dark';
+  });
+
+  it('lists Supply, Borrow, then the current utilization', () => {
+    expect(readTexts(renderLegend())).toEqual([
       'Supply APY',
       'Borrow APY',
       'Current utilization',
     ]);
-    expect(
-      Array.from(container.querySelectorAll('i'), (node) =>
-        node.getAttribute('data-color'),
-      ),
-    ).toEqual([
-      INTEREST_RATE_CHART_COLORS.supply.line,
-      INTEREST_RATE_CHART_COLORS.borrow.line,
+  });
+
+  // OK-70463: the model's green was a darker one than the chart above it
+  it("takes the rate charts' colors on the desktop design, per theme", () => {
+    expect(readColors(renderLegend())).toEqual([
+      '#43FEA4AB',
+      '#DA8A00C9',
+      '$iconSubdued',
+    ]);
+    mockThemeVariant = 'light';
+    expect(readColors(renderLegend())).toEqual([
+      '#008647D4',
+      '#DA8A00C9',
+      '$iconSubdued',
+    ]);
+  });
+
+  it('keeps its own colors on the phone', () => {
+    mockIsDesktopDesign = false;
+    expect(readColors(renderLegend())).toEqual([
+      '#008347D6',
+      '#DA8A00C9',
       '$iconSubdued',
     ]);
   });

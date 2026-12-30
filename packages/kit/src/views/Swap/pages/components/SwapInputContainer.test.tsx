@@ -13,6 +13,10 @@ import { useEffect, useState } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import {
+  SwapFromTokenHighlightContext,
+  createSwapFromTokenHighlight,
+} from '@onekeyhq/kit/src/components/SwapFromTokenHighlight';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapDirectionType,
@@ -20,7 +24,9 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  type ISwapKeypadSpacing,
   SwapAmountKeypadContext,
+  SwapKeypadFormContext,
   createSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
 import SwapInputContainer from './SwapInputContainer';
@@ -117,8 +123,15 @@ const mockUseXmrBalanceDetails = jest.fn((params: IMockBalanceDetailsParams) =>
 
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const Box = ({ children }: { children?: ReactNode }) =>
-    createElement('div', null, children);
+  const Box = ({
+    children,
+    pt,
+    pb,
+  }: {
+    children?: ReactNode;
+    pt?: string;
+    pb?: string;
+  }) => createElement('div', { 'data-pt': pt, 'data-pb': pb }, children);
   return { XStack: Box, YStack: Box, getFontSize: () => 20 };
 });
 // SwapHistoryTradeAgainContext imports the background API for its stock
@@ -284,6 +297,7 @@ jest.mock('@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils', () => ({
   buildSwapSelectedTokensColdStartAccountKey: () => 'k',
 }));
 jest.mock('@onekeyhq/shared/src/utils/tokenUtils', () => ({
+  ...jest.requireActual<object>('@onekeyhq/shared/src/utils/tokenUtils'),
   checkWrappedTokenPair: () => false,
 }));
 jest.mock('../../components/SwapRateDifferenceText', () => ({
@@ -464,6 +478,223 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.useRealTimers();
+});
+
+it('keeps a static outline for 600ms when the moving edge is unavailable', () => {
+  const token = {
+    networkId: 'sol--101',
+    contractAddress: '',
+    isNative: true,
+    symbol: 'SOL',
+    decimals: 9,
+  };
+  const highlight = createSwapFromTokenHighlight(token);
+  const view = render(<>{highlight(token, token, true)}</>);
+  const ring = view.getByTestId('swap-from-token-highlight');
+  const edge = view.getByTestId('swap-from-token-edge');
+  const animate = jest.fn();
+  Object.assign(ring, { animate });
+  Object.assign(edge, { animate: undefined });
+  act(() => {
+    jest.advanceTimersByTime(130);
+  });
+  expect(ring.style.opacity).toBe('0.8');
+  expect(edge.style.opacity).toBe('0');
+  expect(animate).not.toHaveBeenCalled();
+  act(() => {
+    jest.advanceTimersByTime(600);
+  });
+  expect(ring.style.opacity).toBe('0');
+});
+
+describe('home From token highlight', () => {
+  const token = {
+    networkId: 'sol--101',
+    contractAddress: 'Mint',
+    symbol: 'USDC',
+    decimals: 6,
+  };
+
+  it('softens the neutral outline when switching to dark mode', () => {
+    const highlight = createSwapFromTokenHighlight(token);
+    const view = render(<>{highlight(token, token)}</>);
+    const ring = view.getByTestId('swap-from-token-highlight');
+    expect(ring.style.boxShadow).toContain('var(--borderActive) 56%');
+    view.rerender(<>{highlight(token, token, true)}</>);
+    expect(ring.style.boxShadow).toContain('var(--borderActive) 44%');
+  });
+
+  function advance(ms: number) {
+    act(() => {
+      jest.advanceTimersByTime(ms);
+    });
+  }
+
+  function renderFrom() {
+    const highlight = createSwapFromTokenHighlight(token);
+    const card = (intent = highlight) => (
+      <SwapFromTokenHighlightContext.Provider value={intent}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={mockFromToken}
+          amountValue=""
+          balance=""
+          onSelectToken={jest.fn()}
+        />
+      </SwapFromTokenHighlightContext.Provider>
+    );
+    const view = render(card());
+    const outline = () => view.queryByTestId('swap-from-token-highlight');
+    const cancel = jest.fn();
+    const animate = jest.fn(() => ({ cancel }));
+    const cancelEdge = jest.fn();
+    const moveEdge = jest.fn(() => ({ cancel: cancelEdge }));
+    const attach = () => {
+      const ring = view.getByTestId('swap-from-token-highlight');
+      Object.assign(ring, { animate });
+      Object.assign(view.getByTestId('swap-from-token-edge'), {
+        animate: moveEdge,
+      });
+    };
+    const update = (intent = highlight) => {
+      view.rerender(card(intent));
+      if (outline()) attach();
+    };
+    const match = () => {
+      mockFromTokenState = { status: 'ready', token };
+      mockFromToken = token;
+      update();
+    };
+    return {
+      view,
+      update,
+      match,
+      outline,
+      animate,
+      moveEdge,
+      cancel,
+      cancelEdge,
+    };
+  }
+
+  function expectNoInputSideEffects() {
+    expect(mockFocus).not.toHaveBeenCalled();
+    expect(mockLoadSwapSelectTokenDetail).not.toHaveBeenCalled();
+  }
+
+  it('waits for both selected and displayed tokens to match', () => {
+    const { update, match, outline } = renderFrom();
+    expect(outline()).toBeNull();
+    mockFromTokenState = { status: 'ready', token };
+    mockFromToken = { ...token, networkId: 'evm--1' };
+    update();
+    expect(outline()).toBeNull();
+    mockFromToken = token;
+    mockFromTokenState = {
+      status: 'ready',
+      token: { ...token, contractAddress: 'mint' },
+    };
+    update();
+    expect(outline()).toBeNull();
+    match();
+    expect(outline()).not.toBeNull();
+    expectNoInputSideEffects();
+  });
+
+  it('does not replay after reversing a pair before the outline starts', () => {
+    const { match, update, animate, moveEdge } = renderFrom();
+    match();
+    advance(90);
+    mockFromToken = undefined;
+    update();
+    advance(1000);
+    mockFromToken = token;
+    update();
+    advance(200);
+    expect(animate).not.toHaveBeenCalled();
+    expect(moveEdge).not.toHaveBeenCalled();
+    expectNoInputSideEffects();
+  });
+
+  it('coalesces pending handoffs into one outline and moving edge', () => {
+    const { match, update, animate, moveEdge } = renderFrom();
+    match();
+    update(createSwapFromTokenHighlight(token));
+    advance(200);
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ offset: 0.15, opacity: 0.53 }),
+        { offset: 1, opacity: 0 },
+      ]),
+      expect.objectContaining({ duration: 600 }),
+    );
+    expect(moveEdge).toHaveBeenCalledTimes(1);
+    expect(moveEdge).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ offset: 0, maskPosition: '-162% 50%' }),
+        expect.objectContaining({ offset: 0.54, maskPosition: '221% 50%' }),
+        expect.objectContaining({ offset: 0.65, maskPosition: '221% 50%' }),
+        expect.objectContaining({ offset: 1, opacity: 0 }),
+      ]),
+      expect.objectContaining({ duration: 600 }),
+    );
+    expectNoInputSideEffects();
+  });
+
+  it('preserves feedback across refreshes and replays only on a new press', () => {
+    const { match, update, outline, animate, moveEdge, cancel, cancelEdge } =
+      renderFrom();
+    match();
+    advance(200);
+    mockFromToken = { ...token, price: '1' };
+    update();
+    advance(800);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(cancelEdge).not.toHaveBeenCalled();
+    expect(moveEdge).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledTimes(1);
+    mockFromToken = undefined;
+    update();
+    expect(outline()).toBeNull();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancelEdge).toHaveBeenCalledTimes(1);
+    mockFromToken = token;
+    update();
+    advance(200);
+    expect(animate).toHaveBeenCalledTimes(1);
+    update(createSwapFromTokenHighlight(token));
+    advance(200);
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(moveEdge).toHaveBeenCalledTimes(2);
+    expectNoInputSideEffects();
+  });
+
+  it('honors reduced motion even with animation support and clears the static timer on unmount', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+    Object.defineProperty(globalThis, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+      }),
+    });
+    try {
+      const { view, match, animate, moveEdge } = renderFrom();
+      match();
+      const ring = view.getByTestId('swap-from-token-highlight');
+      advance(130);
+      expect(ring.style.opacity).toBe('0.8');
+      expect(animate).not.toHaveBeenCalled();
+      expect(moveEdge).not.toHaveBeenCalled();
+      view.unmount();
+      expect(ring.style.opacity).toBe('0');
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'matchMedia', original);
+      else Reflect.deleteProperty(globalThis, 'matchMedia');
+    }
+    expectNoInputSideEffects();
+  });
 });
 
 it('control: with no amount the pay input is focused 350ms after the page gains focus', () => {
@@ -1057,6 +1288,43 @@ function renderWithKeypad(direction: ESwapDirectionType, value = '') {
   );
 }
 
+it('reclaims 18pt from card padding only on the short phone form', () => {
+  const store = createSwapAmountKeypadStore();
+  const cards = (mode: ISwapKeypadSpacing) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapKeypadFormContext.Provider value={mode}>
+        {[ESwapDirectionType.FROM, ESwapDirectionType.TO].map((direction) => (
+          <SwapInputContainer
+            key={direction}
+            direction={direction}
+            amountValue=""
+            balance=""
+            onSelectToken={jest.fn()}
+          />
+        ))}
+      </SwapKeypadFormContext.Provider>
+    </SwapAmountKeypadContext.Provider>
+  );
+  const { container, rerender } = render(cards('normal'));
+  const padding = () =>
+    Array.from(container.children, (node) => [
+      node.getAttribute('data-pt'),
+      node.getAttribute('data-pb'),
+    ]);
+  for (const mode of ['normal', 'compact'] as const) {
+    rerender(cards(mode));
+    expect(padding()).toEqual([
+      ['$2', '$3.5'],
+      ['$2', '$1.5'],
+    ]);
+  }
+  rerender(cards('short'));
+  expect(padding()).toEqual([
+    [null, '$2.5'],
+    ['$2', '$0'],
+  ]);
+});
+
 it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
   const view = renderWithKeypad(ESwapDirectionType.FROM);
 
@@ -1074,6 +1342,49 @@ it('with the in-app keypad focusing the pay amount leaves the Android percentage
   act(() => mockLastInputProps?.onFocus?.());
 
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
+});
+
+it('reveals the scrolled phone form once on keypad focus and not on quote refresh or Limit', () => {
+  const store = createSwapAmountKeypadStore();
+  const reveal = jest.fn();
+  store.registerFormRevealer(reveal);
+  const renderPay = (value: string, inputLoading = false) => (
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapInputContainer
+        direction={ESwapDirectionType.FROM}
+        amountValue={value}
+        inputLoading={inputLoading}
+        balance=""
+        onSelectToken={jest.fn()}
+      />
+    </SwapAmountKeypadContext.Provider>
+  );
+
+  const view = render(renderPay('10'));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // Quote refresh and redundant focus while already open do not scroll again.
+  view.rerender(renderPay('10', true));
+  view.rerender(renderPay('10', false));
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(1);
+
+  // After blur, focusing again reveals once more.
+  act(() => mockLastInputProps?.onBlur?.());
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(reveal).toHaveBeenCalledTimes(2);
+  view.unmount();
+
+  // Limit uses the system keyboard instead of the in-app keypad.
+  mockSwapType = ESwapTabSwitchType.LIMIT;
+  try {
+    render(renderPay('10'));
+    act(() => mockLastInputProps?.onFocus?.());
+    expect(reveal).toHaveBeenCalledTimes(2);
+  } finally {
+    mockSwapType = ESwapTabSwitchType.SWAP;
+  }
 });
 
 it('with the in-app keypad each card names its amount for screen readers', () => {

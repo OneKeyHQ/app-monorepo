@@ -214,10 +214,11 @@ export function PortfolioPhoneSharesBar({
           userSelect="none"
         >
           <XStack h={BAR_HEIGHT} gap="$1">
+            {/* A sum of grow factors below 1 leaves part of the track unused. */}
             {entries.map((entry) => (
               <Stack
                 key={entry.key}
-                flexGrow={entry.value}
+                flexGrow={entry.value / shares.total}
                 flexBasis={0}
                 minWidth={MIN_SEGMENT_WIDTH}
                 borderRadius="$full"

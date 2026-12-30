@@ -1,3 +1,4 @@
+import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { presetNetworksMap } from '../config/presetNetworks';
@@ -13,7 +14,7 @@ export const PERPS_ROUTE_PATH = '/perps';
 export const DEFAULT_PERPS_SLIPPAGE = 0.08;
 export const PERP_USER_FUNDING_HISTORY_LIMIT = 2000;
 export const HYPERLIQUID_AGENT_CREDENTIAL_PREFIX = 'hyperliquid-agent';
-export const HYPERLIQUID_REFERRAL_CODE = '1KREF';
+export { HYPERLIQUID_REFERRAL_CODE };
 export const HYPERLIQUID_AGENT_TTL_DEFAULT = timerUtils.getTimeDurationMs({
   month: 1,
 });
@@ -92,6 +93,13 @@ export const DISABLE_PERPS_WALLET_BIND = false;
 // Perps config fetch retry
 export const PERPS_CONFIG_FETCH_MAX_RETRIES = 3;
 export const PERPS_CONFIG_FETCH_RETRY_INTERVAL_MS = 3000;
+
+// How long a deposit that is still being prepared or sent can keep the next one
+// out, so that a request nobody ever answers does not do it for good. Longer
+// than the 15 minutes after which WalletConnect ends a request by itself.
+export const PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS = timerUtils.getTimeDurationMs({
+  minute: 20,
+});
 
 // Product-configured fixed fee for Unifold conversion routes. Keep the value
 // outside the UI until the supported-assets response exposes a per-route fee.

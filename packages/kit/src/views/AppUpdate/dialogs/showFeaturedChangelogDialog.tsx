@@ -34,30 +34,35 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   getUpdateFileType,
   isAllowedFeaturedHref,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type {
   IFeaturedChangelog,
   IFeaturedItem,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
 import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import { useHelpLink } from '../../../hooks/useHelpLink';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
 import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
 import { FeaturedFooter } from '../components/FeaturedFooter';
+import { holdForceUpdateForDownload } from '../hooks/forceUpdateSurfaces';
 import {
   markPendingContactSupportHandoff,
   useForceUpdateContactSupport,
@@ -140,7 +145,8 @@ function useFeaturedCta({
   const navigation = useAppNavigation();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const { requestTransfer } = useDownloadPackage();
+  const helpLink = useHelpLink({ path: 'articles/11461166' });
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -162,17 +168,36 @@ function useFeaturedCta({
       }),
     [latestVersion, jsBundleVersion],
   );
-  const shouldOpenStore =
-    isPreInstall && updateFileType === EUpdateFileType.appShell && !!storeUrl;
+  const previewAction = Machine.rules.PreviewAction({
+    extension: !!platformEnv.isExtension,
+    shell: updateFileType === EUpdateFileType.appShell,
+    store: !!storeUrl?.startsWith('https://'),
+    source: !!(downloadUrl || jsBundle?.downloadUrl),
+  });
+  const preInstallLabelId = Machine.flow(
+    'PreviewAction',
+    {
+      extension: !!platformEnv.isExtension,
+      shell: updateFileType === EUpdateFileType.appShell,
+      store: !!storeUrl?.startsWith('https://'),
+      source: !!(downloadUrl || jsBundle?.downloadUrl),
+    },
+    {
+      Store: (): ETranslations => ETranslations.update_update_now,
+      HelpLink: (): ETranslations => ETranslations.update_manual_update,
+      Ignore: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+      Transfer: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+    },
+  );
 
   let ctaText =
     activeFeature?.ctaText ??
     intl.formatMessage({ id: ETranslations.global_done });
   if (isPreInstall) {
     ctaText = intl.formatMessage({
-      id: shouldOpenStore
-        ? ETranslations.update_update_now
-        : ETranslations.update_download_and_verify_text,
+      id: preInstallLabelId,
     });
   } else if (activeFeature?.ctaAction === 'next') {
     ctaText = intl.formatMessage({
@@ -209,51 +234,40 @@ function useFeaturedCta({
     const closeIfUnlocked = isLocked ? () => undefined : closeDialog;
 
     if (isPreInstall) {
-      if (shouldOpenStore && storeUrl) {
-        // Server-driven store URL must reach the store app via the system
-        // browser; in-app browsers never trigger universal links.
-        openUrlExternal(storeUrl, { useSystemBrowser: true });
-        await closeIfUnlocked();
-        return;
-      }
-      if (downloadUrl || jsBundle?.downloadUrl) {
-        if (status === EAppUpdateStatus.notify) {
-          void downloadPackage();
-        } else if (status === EAppUpdateStatus.downloadASCFailed) {
-          void downloadASC?.();
-        } else if (
-          status &&
-          [
-            EAppUpdateStatus.done,
-            EAppUpdateStatus.failed,
-            EAppUpdateStatus.updateIncomplete,
-            EAppUpdateStatus.downloadPackageFailed,
-            EAppUpdateStatus.verifyASCFailed,
-            EAppUpdateStatus.verifyPackageFailed,
-          ].includes(status)
-        ) {
-          void downloadPackage({ userInitiated: true });
-        }
-        const release = acquireDeferredGuideBlocker();
-        try {
-          await closeDialog();
-        } catch (error) {
-          release();
-          throw error;
-        }
-        setTimeout(() => {
+      await Machine.act(previewAction, {
+        Store: async () => {
+          if (storeUrl?.startsWith('https://')) {
+            await openUpdateStore(storeUrl, isLocked);
+          }
+          await closeIfUnlocked();
+        },
+        HelpLink: async () => {
+          openUrlExternal(helpLink);
+          await closeIfUnlocked();
+        },
+        Ignore: async () => {
+          await closeIfUnlocked();
+        },
+        Transfer: async () => {
+          void requestTransfer(status, updateIntent(appUpdateInfo));
+          const release = acquireDeferredGuideBlocker();
+          // The dialog unmounts before the download route takes over.
+          const releaseLock = isLocked
+            ? holdForceUpdateForDownload()
+            : undefined;
           try {
+            await closeDialog();
+            await timerUtils.wait(300);
             navigation.pushModal(EModalRoutes.AppUpdateModal, {
               screen: EAppUpdateRoutes.DownloadVerify,
               params: { isForceUpdate: isLocked },
             });
           } finally {
+            releaseLock?.();
             release();
           }
-        }, 300);
-        return;
-      }
-      await closeIfUnlocked();
+        },
+      });
       return;
     }
 
@@ -263,13 +277,12 @@ function useFeaturedCta({
     preview,
     isPreInstall,
     isLocked,
-    shouldOpenStore,
+    previewAction,
     storeUrl,
-    downloadUrl,
-    jsBundle?.downloadUrl,
     status,
-    downloadASC,
-    downloadPackage,
+    appUpdateInfo,
+    requestTransfer,
+    helpLink,
     navigation,
     closeDialog,
     activeFeature,

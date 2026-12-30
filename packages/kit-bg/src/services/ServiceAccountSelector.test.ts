@@ -107,9 +107,11 @@ const allNetworksMockAccount = {
 function buildAllNetworksService({
   accounts,
   walletOverrides,
+  removed = false,
 }: {
   accounts: IDBAccount[];
   walletOverrides?: Partial<IDBWallet>;
+  removed?: boolean;
 }) {
   const allNetworkId = getNetworkIdsMap().onekeyall;
   const getAccountsInSameIndexedAccountId = jest.fn(async () => ({
@@ -144,7 +146,7 @@ function buildAllNetworksService({
         getNetworkAccount,
         getMockedAllNetworkAccount,
         getAccountsInSameIndexedAccountId,
-        isTempWalletRemoved: jest.fn(async () => false),
+        isTempWalletRemoved: jest.fn(async () => removed),
       },
       serviceNetwork: {
         getNetwork: jest.fn(async () => ({
@@ -251,6 +253,19 @@ describe('ServiceAccountSelector', () => {
     } finally {
       formatMessage.mockRestore();
     }
+  });
+
+  it('reports an intentionally removed wallet separately from a failed read', async () => {
+    const { service, selectedAccount } = buildAllNetworksService({
+      accounts: [],
+      removed: true,
+    });
+    const result = await service.buildActiveAccountInfoFromSelectedAccount({
+      selectedAccount,
+    });
+    expect(result.isTempWalletRemoved).toBe(true);
+    expect(result.activeAccount.indexedAccount).toBeUndefined();
+    expect(result.activeAccount.wallet).toBeUndefined();
   });
 
   it('does not expose an all-networks mock account when the indexed account has no chain addresses', async () => {

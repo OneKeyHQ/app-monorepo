@@ -1,11 +1,14 @@
 import { useCallback, useMemo, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
+import { Dimensions } from 'react-native';
 
 import type { IDialogInstance } from '@onekeyhq/components';
 import { Dialog } from '@onekeyhq/components';
+import { getOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
 import {
@@ -22,7 +25,9 @@ import {
 import { useSwapAddressInfo } from './useSwapAccount';
 import { useSwapSlippagePercentageModeInfo } from './useSwapState';
 
-export function useSwapSlippageActions() {
+export function useSwapSlippageActions({
+  fromQuoteDetails = false,
+}: { fromQuoteDetails?: boolean } = {}) {
   const intl = useIntl();
   const { slippageItem, autoValue } = useSwapSlippagePercentageModeInfo();
   const [, setSwapSlippageDialogOpening] = useSwapSlippageDialogOpeningAtom();
@@ -59,7 +64,17 @@ export function useSwapSlippageActions() {
     [setSettings],
   );
   const onSlippageHandleClick = useCallback(() => {
+    const { width, height } = Dimensions.get('window');
+    const useSheetLayout =
+      fromQuoteDetails &&
+      !!platformEnv.isNativeAndroid &&
+      getOverlayWidthClass(width) !== 'expanded';
+    // Budget room for the MEV explanation and decimal keyboard on short phones.
+    const sheetLayout = useSheetLayout ? { compact: height < 800 } : undefined;
     dialogRef.current = Dialog.show({
+      boundedSheetLayout: useSheetLayout,
+      fixedHeaderFooterHeight: useSheetLayout ? 'auto' : undefined,
+      contentContainerProps: sheetLayout?.compact ? { pb: '$2' } : undefined,
       title: intl.formatMessage({ id: ETranslations.slippage_tolerance_title }),
       renderContent: (
         <SlippageSettingDialog
@@ -67,6 +82,7 @@ export function useSwapSlippageActions() {
           autoValue={autoValue}
           onSave={slippageOnSave}
           isMEV={isMEV}
+          sheetLayout={sheetLayout}
         />
       ),
       onOpen: () => {
@@ -83,6 +99,7 @@ export function useSwapSlippageActions() {
     setSwapSlippageDialogOpening,
     slippageItem,
     slippageOnSave,
+    fromQuoteDetails,
   ]);
   return {
     onSlippageHandleClick,

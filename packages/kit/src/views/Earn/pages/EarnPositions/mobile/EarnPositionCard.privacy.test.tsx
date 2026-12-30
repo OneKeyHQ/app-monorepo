@@ -48,7 +48,8 @@ function position(
   investment: IEarnPortfolioPosition['earn']['investment'],
   pnl?: IEarnPortfolioPosition['earn']['pnl'],
 ) {
-  return { earn: { investment, pnl } } as IEarnPortfolioPosition;
+  const manage = { networkId: 'evm--1', provider: 'pendle', symbol: 'USDC' };
+  return { earn: { manage, investment, pnl } } as IEarnPortfolioPosition;
 }
 
 const investment = { totalFiatValue: '1', earnings24hFiatValue: '0' };

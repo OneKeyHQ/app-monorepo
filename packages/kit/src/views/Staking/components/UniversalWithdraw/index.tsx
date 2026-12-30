@@ -212,6 +212,7 @@ type IUniversalWithdrawProps = {
   initialAmount?: string;
   /** Stands in the amount box's place: a whole-stake withdrawal lists its stakes there (D397) */
   amountSlot?: ReactNode;
+  preserveSubmittedAmount?: boolean;
   tokenImageUri?: string;
   tokenSymbol?: string;
   requestSymbol?: string;
@@ -382,6 +383,7 @@ export function UniversalWithdraw({
   providerName,
   initialAmount,
   amountSlot,
+  preserveSubmittedAmount,
   minAmount = '0',
   decimals,
   protocolVault,
@@ -1076,6 +1078,7 @@ export function UniversalWithdraw({
     tokenAddress: approveTarget?.token?.address ?? '',
     spenderAddress: approveTarget?.spenderAddress ?? '',
     initialValue: currentAllowance,
+    deferInitialRead: footerActionOverride?.loading,
     refreshOnMount: requiresConfirmedWithdrawal,
     retryTrackingOnError: requiresConfirmedWithdrawal,
     approveType,
@@ -1243,7 +1246,9 @@ export function UniversalWithdraw({
         return;
       }
       if (!amountBN.isNaN() && allowanceBN.gte(amountBN)) {
-        if (requiresConfirmedWithdrawal) retryAllowance();
+        // The initial read may have failed. Reconcile the displayed allowance
+        // before leaving the approval step, including for legacy withdrawals.
+        retryAllowance();
         return;
       }
       const account = await backgroundApiProxy.serviceAccount.getAccount({
@@ -1864,15 +1869,27 @@ export function UniversalWithdraw({
     [networkId],
   ).result;
 
+  // Whole-stake order withdrawals (no editable amount box, or a disabled fixed
+  // order input) pass preserveSubmittedAmount so closing the wallet
+  // confirmation without signing returns to the picked stake ready to retry
+  // (OK-70089)
+  const keepsSubmittedAmount = Boolean(preserveSubmittedAmount);
+
   const resetAmount = useCallback(() => {
-    setAmountValue(isCancelWithdrawal ? '0' : '');
-    setCheckoutAmountMessage('');
-    setCheckAmountAlerts([]);
+    if (!keepsSubmittedAmount) {
+      setAmountValue(isCancelWithdrawal ? '0' : '');
+      setCheckoutAmountMessage('');
+      setCheckAmountAlerts([]);
+      withdrawAllRef.current = false;
+      setIsWithdrawAll(false);
+    } else if (initialAmount !== undefined) {
+      setAmountValue(isCancelWithdrawal ? '0' : initialAmount);
+      withdrawAllRef.current = false;
+      setIsWithdrawAll(false);
+    }
     setIgnoreAllowanceCheck(false);
     setPendingEthenaCooldownUnstake(false);
-    withdrawAllRef.current = false;
-    setIsWithdrawAll(false);
-  }, [isCancelWithdrawal]);
+  }, [initialAmount, isCancelWithdrawal, keepsSubmittedAmount]);
 
   const handleSelectWithdrawPath = useCallback(
     (index: number) => {
@@ -2191,19 +2208,48 @@ export function UniversalWithdraw({
       ]),
     [accountAddress, requiresConfirmedWithdrawal, checkAmountRequestParams],
   );
+  // USDai has one queued path. Its share minimum is the same before and
+  // after the quote selects that path. Keep only that message across the
+  // automatic rechecks, without reusing a verdict or skipping a check.
+  const minimumScope =
+    earnUtils.isUSDaiProvider({ providerName: providerName ?? '' }) &&
+    (!selectedWithdrawType || selectedWithdrawType === 'queued') &&
+    areWithdrawAssetsReady &&
+    !isDisabled
+      ? JSON.stringify([
+          { ...checkAmountRequestParams, withdrawType: undefined },
+          accountAddress,
+          amountUnit,
+          checkAmountRetrySequence,
+          claimRefreshKey,
+          intl.locale,
+        ])
+      : undefined;
   const checkAmountLifecycleKey = JSON.stringify([
     checkAmountRequestKey,
     checkAmountRetrySequence,
     isWithdrawPathReady,
     areWithdrawAssetsReady,
     isDisabled,
+    minimumScope,
   ]);
-  const [checkAmountSettlement, setCheckAmountSettlement] = useState({
+  const [checkAmountSettlement, setCheckAmountSettlement] = useState<{
+    key: string;
+    settled: boolean;
+    minimumScope?: string;
+  }>({
     key: checkAmountLifecycleKey,
     settled: false,
   });
   if (checkAmountSettlement.key !== checkAmountLifecycleKey) {
-    setCheckAmountSettlement({ key: checkAmountLifecycleKey, settled: false });
+    setCheckAmountSettlement({
+      key: checkAmountLifecycleKey,
+      settled: false,
+      minimumScope:
+        checkAmountSettlement.minimumScope === minimumScope
+          ? minimumScope
+          : undefined,
+    });
   }
   useLayoutEffect(() => {
     checkAmountRequestKeyRef.current = checkAmountRequestKey;
@@ -2215,12 +2261,15 @@ export function UniversalWithdraw({
       requestKey,
       settlementKey,
       params,
+      messageScope,
     }: {
       requestId: number;
       requestKey: string;
       settlementKey: string;
       params: typeof checkAmountRequestParams;
+      messageScope?: string;
     }) => {
+      let minimumMessageScope: string | undefined;
       try {
         const response =
           await backgroundApiProxy.serviceStaking.checkAmount(params);
@@ -2240,6 +2289,9 @@ export function UniversalWithdraw({
           setCheckoutAmountMessage('');
           setCheckAmountAlerts(verdict.alerts);
         } else {
+          if (response.code === 70_044 && verdict.message) {
+            minimumMessageScope = messageScope;
+          }
           setCheckoutAmountMessage(
             verdict.message ??
               intl.formatMessage({
@@ -2272,7 +2324,11 @@ export function UniversalWithdraw({
             requestKey,
           })
         ) {
-          setCheckAmountSettlement({ key: settlementKey, settled: true });
+          setCheckAmountSettlement({
+            key: settlementKey,
+            settled: true,
+            minimumScope: minimumMessageScope,
+          });
           setCheckAmountLoading(false);
         }
       }
@@ -2307,6 +2363,7 @@ export function UniversalWithdraw({
       requestId,
       requestKey,
       settlementKey: checkAmountLifecycleKey,
+      messageScope: minimumScope,
     });
 
     return () => {
@@ -2326,6 +2383,7 @@ export function UniversalWithdraw({
     checkAmountRetrySequence,
     checkAmountRequestParams,
     debouncedCheckAmount,
+    minimumScope,
     isCancelWithdrawal,
   ]);
 
@@ -2687,7 +2745,7 @@ export function UniversalWithdraw({
   );
 
   // Only the settled check of the amount, path and retry on screen counts:
-  // until it settles the form shows no verdict and holds its button. Pending
+  // pending checks hold the button even when a minimum stays visible. Pending
   // mirrors isCheckableAmount in the check effect, so it never waits for a
   // check that is not made.
   const hasCurrentCheckAmountResult =
@@ -2710,9 +2768,13 @@ export function UniversalWithdraw({
     availableAmount.isFinite() &&
     availableAmount.gte(0) &&
     new BigNumber(amountValue).gt(availableAmount);
+  const recheckingMinimum =
+    isCurrentCheckAmountPending &&
+    !!minimumScope &&
+    checkAmountSettlement.minimumScope === minimumScope;
   const isCheckAmountMessageError =
     isOverBalance ||
-    (hasCurrentCheckAmountResult &&
+    ((hasCurrentCheckAmountResult || recheckingMinimum) &&
       amountValue.length > 0 &&
       !!checkAmountMessage);
   const amountErrorText = isOverBalance
@@ -3808,8 +3870,8 @@ export function UniversalWithdraw({
   // the form needs, with Retry where one helps (GLOBAL-12), then the server's
   // warnings, then its tips
   const formLines: ReactElement[] = [];
-  if (showAmountError && amountErrorText) {
-    formLines.push(
+  const amountErrorLine =
+    showAmountError && amountErrorText ? (
       <WithdrawFormLine
         key="amount-error"
         testID="earn-amount-error"
@@ -3823,8 +3885,13 @@ export function UniversalWithdraw({
               )
             : undefined
         }
-      />,
-    );
+      />
+    ) : null;
+  // Keep a balance error next to the amount, above the protocol card.
+  const showErrorByAmount = isOverBalance && Boolean(offerSwitch);
+  const showLegacyAmountError = isCheckAmountMessageError && !showErrorByAmount;
+  if (amountErrorLine && !showErrorByAmount) {
+    formLines.push(amountErrorLine);
   }
   if (
     amountUnit === 'shares' &&
@@ -4035,6 +4102,7 @@ export function UniversalWithdraw({
         ) : null}
       </Stack>
 
+      {showErrorByAmount ? <Stack px="$3.5">{amountErrorLine}</Stack> : null}
       {offerSwitch}
       {usesWithdrawRedesign ? (
         <>
@@ -4176,7 +4244,7 @@ export function UniversalWithdraw({
               })
             : null}
           <HeightTransition duration={200}>
-            {isCheckAmountMessageError && !checkAmountFetchFailed ? (
+            {showLegacyAmountError && !checkAmountFetchFailed ? (
               <YStack pt="$2" px="$3.5">
                 <SizableText
                   testID="earn-amount-error"
@@ -4188,7 +4256,7 @@ export function UniversalWithdraw({
               </YStack>
             ) : null}
           </HeightTransition>
-          {isCheckAmountMessageError && checkAmountFetchFailed ? (
+          {showLegacyAmountError && checkAmountFetchFailed ? (
             <Notice
               type="critical"
               announce

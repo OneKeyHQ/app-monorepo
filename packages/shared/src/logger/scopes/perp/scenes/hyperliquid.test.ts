@@ -1,3 +1,5 @@
+import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/src/consts/perp';
+
 import { AgentLifeCycleScene } from './agentLifeCycle';
 import { HyperLiquidScene, stripSensitiveFields } from './hyperliquid';
 
@@ -5,6 +7,116 @@ const accountAddress = '0x1111111111111111111111111111111111111111';
 const exchangeAccountAddress = '0x2222222222222222222222222222222222222222';
 
 describe('hyperliquid log payload', () => {
+  test.each(['setReferrer', 'userRole', 'referral'])(
+    'omits response text from %s API failure logs',
+    (action) => {
+      const scene = new HyperLiquidScene();
+      const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+      const endpoint = action === 'setReferrer' ? 'exchange' : 'info';
+      scene.apiRequestFailure({
+        endpoint,
+        action,
+        message: 'Referrer already set',
+        response: { user: accountAddress },
+      });
+      expect(emit).toHaveBeenCalledWith(
+        'apiRequestFailure',
+        [{ endpoint, action }],
+        [expect.objectContaining({ type: 'local', level: 'error' })],
+      );
+    },
+  );
+
+  test('emits only referral metadata even if callers pass the old payload', () => {
+    const scene = new HyperLiquidScene();
+    const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+    const legacy = {
+      userAddress: accountAddress,
+      accountId: 'test-account',
+      message: `0x${'a'.repeat(130)}`,
+      reason: exchangeAccountAddress,
+      referralCode: accountAddress,
+      error: 'b'.repeat(130),
+      errorMessage: 'raw diagnostic text',
+      response: { signedData: 'test-data' },
+    };
+    scene.referralBindingStep({ ...legacy, step: 'submit_request' });
+    scene.referralCheckboxInteraction({
+      ...legacy,
+      action: 'checked',
+      isChecked: true,
+      walletType: 'hd',
+    });
+    scene.referralConditionCheck({
+      ...legacy,
+      condition: 'get_referral_info',
+      passed: false,
+    });
+    scene.referralBindingResult({
+      ...legacy,
+      success: false,
+      walletType: 'hw',
+      errorCode: 'action_cancelled',
+    });
+    const local = [expect.objectContaining({ type: 'local' })];
+    expect(emit.mock.calls).toEqual([
+      ['referralBindingStep', [{ step: 'submit_request' }], local],
+      [
+        'referralCheckboxInteraction',
+        [{ action: 'checked', isChecked: true, walletType: 'hd' }],
+        [
+          expect.objectContaining({ type: 'local' }),
+          expect.objectContaining({ type: 'server' }),
+        ],
+      ],
+      [
+        'referralConditionCheck',
+        [{ condition: 'get_referral_info', passed: false }],
+        local,
+      ],
+      [
+        'referralBindingResult',
+        [
+          {
+            success: false,
+            walletType: 'hw',
+            referralCode: HYPERLIQUID_REFERRAL_CODE,
+            errorMessage: 'action_cancelled',
+          },
+        ],
+        [expect.objectContaining({ type: 'server' })],
+      ],
+    ]);
+  });
+
+  test('rejects unexpected referral category values at runtime', () => {
+    const scene = new HyperLiquidScene();
+    const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+    scene.referralBindingStep({ step: accountAddress as 'start' });
+    scene.referralConditionCheck({
+      condition: accountAddress as 'account_type',
+      passed: true,
+    });
+    scene.referralBindingResult({
+      success: false,
+      walletType: accountAddress,
+      errorCode: accountAddress as 'invalid_signature',
+    });
+    expect(emit.mock.calls).toEqual([
+      [
+        'referralBindingResult',
+        [
+          {
+            success: false,
+            walletType: 'unknown',
+            referralCode: HYPERLIQUID_REFERRAL_CODE,
+          },
+        ],
+        [expect.objectContaining({ type: 'server' })],
+      ],
+    ]);
+  });
+
   test('sends precheck failures through the server and local error loggers', () => {
     const scene = new HyperLiquidScene();
     const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});

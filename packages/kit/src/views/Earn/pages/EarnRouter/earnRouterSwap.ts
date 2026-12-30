@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { buildSwapQuoteProviderKey } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { checkSwapLatestBalanceSufficient } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
 import { buildCustomSlippageQuoteResultCtx } from '@onekeyhq/kit/src/views/Swap/utils/swapReviewState';
@@ -21,6 +22,7 @@ import { isReceiptFinalized } from '@onekeyhq/shared/src/utils/earnSwapRecovery'
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   USD_AI_SWAP_MAX_SLIPPAGE_PERCENT,
   getUSDaiSwapSlippage,
@@ -74,16 +76,21 @@ import {
   readEarnTxReceipt,
 } from './earnFundingTxReaders';
 import {
+  canVerifyEarnBridgeAmounts,
+  canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
+  checkEarnVaultQuote,
   getEarnSwapSlippage,
   getEarnSwapSpender,
   isEarnBridge,
   isUsableEarnSwapQuote,
+  matchesEarnQuoteRequest,
 } from './earnRouter.utils';
 import { getEarnSwapSettlement } from './earnSwapSettlement';
 
 import type { reserveEarnFunding } from './earnFundingRegistry';
+import type { IEarnVaultQuoteLimits } from './earnRouter.utils';
 import type {
   IEarnSwapFallbackConfirmRequest,
   IEarnSwapReviewDialogOptions,
@@ -138,8 +145,10 @@ export function fetchEarnSwapQuote({
   onBest,
   distinguishQuoteErrors,
   acceptQuote,
+  transferLimits,
   source = ESwapQuoteSource.EARN,
   usdAiRoute,
+  standalone = false,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -153,18 +162,32 @@ export function fetchEarnSwapQuote({
   onBest?: (quote: IFetchQuoteResult) => void;
   distinguishQuoteErrors?: boolean;
   acceptQuote?: (quote: IFetchQuoteResult) => boolean;
+  transferLimits?: IEarnVaultQuoteLimits;
   source?: ESwapQuoteSource;
   usdAiRoute?: IUSDaiSwapRequest['route'];
+  // True when the swap settles as its own order through Swap history and
+  // balance arrival (12-10), rather than chaining directly from an EVM receipt
+  standalone?: boolean;
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
-  // A same-network swap funds the next step only with an output its receipt
-  // can prove; any other would stop after the swap, before the deposit
+  // A combined same-network swap funds the next step only with an output its
+  // receipt can prove; a standalone two-step swap checks balance arrival
+  const canVerifySameNetworkOutput = standalone
+    ? !tokenRebaseUtils.isScalingBalanceMultiplier(
+        fromToken.balanceMultiplier,
+      ) &&
+      canVerifyEarnStandaloneSwapOutput({
+        payNetworkId: fromToken.networkId,
+        token: toToken,
+      })
+    : canVerifyEarnSwapOutput({
+        payNetworkId: fromToken.networkId,
+        token: toToken,
+      });
   if (
-    !isBridge &&
-    !canVerifyEarnSwapOutput({
-      payNetworkId: fromToken.networkId,
-      token: toToken,
-    })
+    isBridge
+      ? !canVerifyEarnBridgeAmounts(fromToken, toToken)
+      : !canVerifySameNetworkOutput
   ) {
     return Promise.reject(new EarnSwapError('unsupported'));
   }
@@ -237,21 +260,44 @@ export function fetchEarnSwapQuote({
               quoteHadError = true;
               return;
             }
-            if (quote.errorMessage) quoteHadError = true;
+            if (quote?.errorMessage) quoteHadError = true;
+            if (!quote?.info?.provider) return;
+            // A provider can return several named routes in one stream.
+            const key = transferLimits
+              ? buildSwapQuoteProviderKey(quote)
+              : quote.info.provider;
+            const request = { quote, fromToken, toToken, amount };
             if (
-              quote.info?.provider &&
-              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount }) &&
+              isUsableEarnSwapQuote(request) &&
               (acceptQuote?.(quote) ?? true)
             ) {
-              quotes.set(quote.info.provider, quote);
+              quotes.set(key, quote);
+            } else if (
+              transferLimits &&
+              quotes.has(key) &&
+              matchesEarnQuoteRequest(request)
+            ) {
+              // A withdrawal of this route supersedes its last usable quote.
+              quotes.delete(key);
             }
           });
-          const [top] = sortSwapQuotes([...quotes.values()], {
-            fromTokenAmount: amount,
-          });
-          if (top && top !== best) {
+          const candidates = [...quotes.values()];
+          // Rank the latest quote per route. If none qualify, keep the
+          // original estimate so the vault can explain why payment is blocked.
+          const eligible = transferLimits
+            ? candidates.filter(
+                (item) => !checkEarnVaultQuote(item, transferLimits).error,
+              )
+            : candidates;
+          const [top] = sortSwapQuotes(
+            eligible.length ? eligible : candidates,
+            {
+              fromTokenAmount: amount,
+            },
+          );
+          if (top !== best) {
             best = top;
-            onBest?.(top);
+            if (top) onBest?.(top);
           }
         }
       } catch {
@@ -1465,14 +1511,18 @@ export async function reconcileEarnSwapFunding({
       }
     }
   }
+  // A provider may rename the history row. Only follow it on the source
+  // network; the wallet's own hash still determines the receipt below.
   let history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
     txId: sourceTxId,
+    replacementNetworkId: account.networkId,
   });
   // History moves a replaced swap's entry along to the newest hash
   for (const { txId: replacedBy } of replacements.toReversed()) {
     if (history) break;
     history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
       txId: replacedBy,
+      replacementNetworkId: account.networkId,
     });
   }
   if (
@@ -1497,6 +1547,7 @@ export async function reconcileEarnSwapFunding({
     if (!restored) return current;
     history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
       txId: current.txId,
+      replacementNetworkId: account.networkId,
     });
   }
   if (

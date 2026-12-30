@@ -143,6 +143,8 @@ import { usePublishEarnOfferPreview } from './EarnOfferPreview';
 import {
   EARN_ROUTER_SWAP_IDLE,
   buildEarnSwapToken,
+  canVerifyEarnBridgeAmounts,
+  canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   earnRouterSwapReducer,
   getEarnBridgeStepAmount,
@@ -175,6 +177,7 @@ import { sendEarnTransfer } from './earnTransferSend';
 import type {
   IEarnRouterPayToken,
   IEarnRouterSwapState,
+  IEarnVaultQuoteLimits,
 } from './earnRouter.utils';
 import type {
   IEarnSwapAccount,
@@ -609,6 +612,7 @@ export type IEarnRouterSwapDepositToken = {
   address: string;
   decimals: number;
   isNative?: boolean;
+  balanceMultiplier?: string;
   /** The decimals the provider takes, where they differ from the token's */
   inputDecimals?: number;
 };
@@ -638,6 +642,7 @@ export function EarnRouterSwapDepositForm({
   onSwapped,
   beforeSwap,
   beforeTransfer,
+  transferLimits,
   footerActionOverride,
   isInModalContext,
   protocolSwitch,
@@ -709,6 +714,7 @@ export function EarnRouterSwapDepositForm({
     expectedAmount: string,
     quotedAmount?: string,
   ) => Promise<boolean>;
+  transferLimits?: IEarnVaultQuoteLimits;
   /** The guide's preview: the press goes there and nothing is sent */
   footerActionOverride?: IManagePositionFooterAction;
   // In a modal the action goes in the page footer, as the deposit form's does
@@ -1003,6 +1009,15 @@ export function EarnRouterSwapDepositForm({
   const isFundingRouteAvailable =
     !isBridge &&
     canVerifyEarnSwapOutput({ payNetworkId: fromNetworkId, token: toToken });
+  const canRunStandaloneSwap =
+    !isBridge &&
+    !tokenRebaseUtils.isScalingBalanceMultiplier(
+      payToken.token.balanceMultiplier,
+    ) &&
+    canVerifyEarnStandaloneSwapOutput({
+      payNetworkId: fromNetworkId,
+      token: toToken,
+    });
   const isSwappable =
     supportsSwapFunding &&
     isFundingRouteAvailable &&
@@ -1012,13 +1027,13 @@ export function EarnRouterSwapDepositForm({
   // With no combined order across networks, the bridge is a step of its own:
   // the ways row runs it for what the offer's network lacks, then the offer's
   // own form deposits (PHONE-BUILD-PLAN Phase 1, the two-step table). Where
-  // the protocol runs the deposit itself (Unitas), no combined order can
-  // follow a swap on its own network either: Swap brings its token in the
-  // same way first, and the deposit is the next press (12-10)
+  // the protocol runs the deposit itself (Unitas), or on a non-EVM network
+  // whose receipt can't prove the delivered amount (Solana Kamino), Swap
+  // brings its token in the same way first, and the deposit is the next press
   const isBridgeStep =
-    isBridge ||
-    (!supportsSwapFunding &&
-      isFundingRouteAvailable &&
+    (isBridge && canVerifyEarnBridgeAmounts(fromToken, toToken)) ||
+    (!isSwappable &&
+      canRunStandaloneSwap &&
       (isEarnDesktopDesignPlatform() || isPhoneSheet));
 
   // USD to the currency the app shows
@@ -1089,6 +1104,9 @@ export function EarnRouterSwapDepositForm({
     account,
     toAccount,
     quoteTokensKey,
+    isBridgeStep,
+    isSwappable,
+    transferLimits,
   ]);
   const quoteScopeGuard = useCommittedEarnScopeGuard(quoteScope);
   const quoteState =
@@ -1171,6 +1189,8 @@ export function EarnRouterSwapDepositForm({
         toAccount,
         signal: controller.signal,
         distinguishQuoteErrors: true,
+        standalone: isBridgeStep,
+        transferLimits: isBridgeStep ? transferLimits : undefined,
       })
         .then((quote) => {
           if (!isCurrent()) return;
@@ -1205,6 +1225,7 @@ export function EarnRouterSwapDepositForm({
     amount,
     canQuote,
     externalOwner,
+    isBridgeStep,
     isIdle,
     previewAttempt,
     quoteScope,
@@ -1212,6 +1233,7 @@ export function EarnRouterSwapDepositForm({
     quoteScopeGuard,
     requiresExternalOwner,
     toAccount,
+    transferLimits,
   ]);
   // A quote moved off, taken back from the frame its amount is typed again
   const leftQuote = ownerReady
@@ -2021,7 +2043,7 @@ export function EarnRouterSwapDepositForm({
   );
   const landedBalance =
     payTokens?.find((item) => item.isDepositToken)?.amount ?? '0';
-  const bridgeStepAmount = isBridgeStep
+  const priceBridgeStepAmount = isBridgeStep
     ? getEarnBridgeStepAmount({
         amount,
         paySymbol: payToken.token.symbol,
@@ -2030,6 +2052,16 @@ export function EarnRouterSwapDepositForm({
         depositPriceUsd: depositToken.priceUsd,
       })
     : undefined;
+  const liveQuotedDeposit = depositAmount || undefined;
+  const transferCapAmount =
+    priceBridgeStepAmount && liveQuotedDeposit
+      ? BigNumber.maximum(priceBridgeStepAmount, liveQuotedDeposit).toFixed()
+      : (priceBridgeStepAmount ?? liveQuotedDeposit);
+  // Keep a positive need amount once a transfer is sent or resumed, even when
+  // the paying balance drops to 0 or USD prices are unavailable in another
+  // display currency (CNY/EUR)
+  const bridgeStepAmount =
+    transferCapAmount ?? (isBridgeStep && hasAmount ? amount : undefined);
   // Pay with's token holds the amount: the payment goes across. Short of
   // it, that token comes in first, on its own network (P443). Short by this
   // very payment, sent before the window closed, it stays on it (12-10)
@@ -2115,7 +2147,10 @@ export function EarnRouterSwapDepositForm({
     async (way, { onBroadcast }) => {
       const sendAmount = way.fromAmount;
       if (!account || !sendAmount || (isBridge && !toAccount)) return false;
+      const quoteIsCurrent = quoteScopeGuard.capture();
       const isSendCurrent = () =>
+        isBridgeStep &&
+        quoteIsCurrent() &&
         (isPaymentIntentCurrent?.() ?? true) &&
         (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
       try {
@@ -2129,6 +2164,7 @@ export function EarnRouterSwapDepositForm({
           navigateToConfirm: navigationToTxConfirm,
           isCurrent: isSendCurrent,
           beforeSend: beforeTransferRef.current,
+          transferLimits,
           // What the wallet is asked to confirm is what the form shows: the
           // fresh quote takes the place of the one on screen, which may be
           // a while old
@@ -2175,10 +2211,13 @@ export function EarnRouterSwapDepositForm({
       currencyMap,
       navigationToTxConfirm,
       previewAttempt,
+      isBridgeStep,
       quoteScope,
+      quoteScopeGuard,
       requiresExternalOwner,
       toAccount,
       toToken,
+      transferLimits,
       useGasAccountByDefault,
     ],
   );
@@ -2220,32 +2259,41 @@ export function EarnRouterSwapDepositForm({
   const onBridgeLandedRef = useRef(onBridgeLanded);
   onBridgeLandedRef.current = onBridgeLanded;
   // What the payment brought, from its landing until Pay with takes it
-  const [landedAmount, setLandedAmount] = useState<string>();
+  const [landedTransfer, setLandedTransfer] = useState<{
+    amount: string;
+    cap?: string;
+  }>();
   useEffect(() => {
     if (isTransfer && ways.phase === 'added' && ways.landed)
-      setLandedAmount(ways.landed);
-  }, [isTransfer, ways.landed, ways.phase]);
+      setLandedTransfer({
+        amount: ways.landed,
+        cap: isBridge
+          ? transferCapAmount
+          : (ways.landedOrderAmount ?? transferCapAmount),
+      });
+  }, [
+    isBridge,
+    isTransfer,
+    transferCapAmount,
+    ways.landed,
+    ways.landedOrderAmount,
+    ways.phase,
+  ]);
   // Once it has shown as added, Pay with takes the money on the offer's
   // network with what came: no more than was sent, in the deposit's
   // decimals (the two-step table)
   useEffect(() => {
-    if (!landedAmount || ways.phase === 'added') return;
-    setLandedAmount(undefined);
+    if (!landedTransfer || ways.phase === 'added') return;
+    setLandedTransfer(undefined);
     if (isPaymentIntentCurrent?.() === false) return;
-    const sent = new BigNumber(bridgeStepAmount ?? '');
-    let next = new BigNumber(landedAmount);
+    const sent = new BigNumber(landedTransfer.cap ?? '');
+    let next = new BigNumber(landedTransfer.amount);
     if (sent.isFinite() && sent.gt(0) && next.gt(sent)) next = sent;
     next = next.decimalPlaces(depositDecimals, BigNumber.ROUND_DOWN);
     if (next.gt(0)) onBridgeLandedRef.current?.(next.toFixed());
-  }, [
-    bridgeStepAmount,
-    depositDecimals,
-    isPaymentIntentCurrent,
-    landedAmount,
-    ways.phase,
-  ]);
+  }, [depositDecimals, isPaymentIntentCurrent, landedTransfer, ways.phase]);
   // Landed, until Pay with takes it: the button stays as added
-  const isHandingOver = Boolean(landedAmount) && ways.phase !== 'added';
+  const isHandingOver = Boolean(landedTransfer) && ways.phase !== 'added';
   const isBusy = !isIdle || isReconciling;
   // The window around the form holds still meanwhile
   useReportEarnFormRunning(isBusy);
@@ -2499,7 +2547,7 @@ export function EarnRouterSwapDepositForm({
     confirmText = isBridge
       ? copy.bridgeAnd(actionLabel)
       : copy.swapAnd(actionLabel);
-  } else if (!isFundingRouteAvailable) {
+  } else if (!isSwappable) {
     confirmText = intl.formatMessage({
       id: ETranslations.global_not_available,
     });
@@ -2507,7 +2555,7 @@ export function EarnRouterSwapDepositForm({
   if (overridesState && !effectiveFooterOverride.isSwitchWait) {
     confirmText = effectiveFooterOverride.text;
   }
-  if (canReconcile || (canResume && isBridge)) {
+  if (canReconcile || (canResume && !isFundingRouteAvailable)) {
     confirmText = intl.formatMessage({ id: ETranslations.global_refresh });
   } else if (canResume) {
     confirmText = actionLabel;

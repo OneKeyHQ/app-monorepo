@@ -10,32 +10,45 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { shouldInvalidateAccountScopedData } from '@onekeyhq/kit/src/utils/accountUpdate';
+import {
+  canConvertFiat,
+  convertFiat,
+} from '@onekeyhq/kit/src/utils/fiatConvert';
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
+import {
+  currencyPersistAtom,
+  settingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowBalanceRawAmount } from '../../../Borrow/components/borrowBalance.utils';
 import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
+import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   countsAsLoanCollateral,
+  isSameLoanAsset,
   readLoanHealth,
   summarizeLoanPosition,
   summarizeLoanPositionYield,
   toLtvFraction,
 } from '../../components/desktopHome/earnDesktopHome.utils';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
-import { parseFormattedLiquidityValue } from '../../utils/availableAssetsUtils';
+import { parseReserveLiquidity } from '../../utils/availableAssetsUtils';
 
 import {
   getLoanRouteMetrics,
   isSameReserve,
   parseLoanFigure,
 } from './loanRouter.utils';
+import { isAaveWrappedNativeCollateralRoute } from './loanWrappedFunding';
 
 import type { ILoanRoute, ILoanRouteFacts } from './loanRouter.utils';
 
@@ -177,6 +190,7 @@ export type ILoanRoutePosition = Omit<
     | 'collateralSupplied'
     | 'collateralWeighted'
     | 'borrowableNow'
+    | 'borrowPower'
     | 'collateralAssets'
     | 'debtAssets'
     | 'positionNetValue'
@@ -206,11 +220,50 @@ const readMarketPosition = (params: IPositionParams) =>
   Promise.all([
     backgroundApiProxy.serviceStaking
       .getBorrowReserves(params)
-      .catch(() => undefined),
+      .catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'borrow',
+            step: 'readLoanMarketPosition',
+            reason: 'reserveReadFailed',
+            networkId: params.networkId,
+          },
+          error,
+        );
+        return undefined;
+      }),
     backgroundApiProxy.serviceStaking
       .getBorrowHealthFactor(params)
       .catch(() => undefined),
   ]);
+
+async function readUsdRate() {
+  const { currencyInfo } = await settingsPersistAtom.get();
+  if (currencyInfo.id === USD_CURRENCY_ID) return '1';
+  const { currencyMap } = await currencyPersistAtom.get();
+  const conversion = {
+    sourceCurrency: USD_CURRENCY_ID,
+    targetCurrency: currencyInfo.id,
+    currencyMap,
+  };
+  return canConvertFiat(conversion)
+    ? convertFiat({ ...conversion, value: '1' })
+    : undefined;
+}
+
+function readRiskDecimal(raw: unknown) {
+  if (
+    typeof raw !== 'string' ||
+    !/^-?\d+(?:\.\d+)?(?:e[+-]?\d{1,3})?$/i.test(raw)
+  ) {
+    return undefined;
+  }
+  const value = new BigNumber(raw);
+  const numeric = value.toNumber();
+  return Number.isFinite(numeric) && (numeric !== 0 || value.isZero())
+    ? value
+    : undefined;
+}
 
 /**
  * One read of every route's figures asks each thing once: a kind of token
@@ -230,6 +283,7 @@ export function createLoanReads() {
   const marketKey = (params: IMarketParams) =>
     `${params.provider}|${params.networkId}|${params.marketAddress}`;
   return {
+    usdRate: () => once('usdRate', readUsdRate),
     networkAccount: (account: ILoanRouterAccount, networkId: string) =>
       once(`account|${networkId}`, () =>
         readMarketAccount(account, networkId).catch(() => undefined),
@@ -290,13 +344,26 @@ export async function readLoanRoutePosition({
   const [reserves, healthFactor] = reads
     ? await reads.position(marketParams)
     : await readMarketPosition(marketParams);
-  if (!reserves) {
+  if (
+    !reserves ||
+    reserves.supplied?.hasDroppedAssets ||
+    reserves.borrowed?.hasDroppedAssets
+  ) {
     return undefined;
   }
   const collateralKey = {
     reserveAddress: route.collateral.reserveAddress,
     symbol: route.collateral.symbol,
   };
+  const isAaveWrappedNative = isAaveWrappedNativeCollateralRoute(route);
+  const suppliedAssets = reserves.supplied?.assets ?? [];
+  const hasExactCollateralSupplied = suppliedAssets.some((asset) =>
+    isSameReserve(
+      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+      collateralKey,
+      market.networkId,
+    ),
+  );
   const borrowKey = {
     reserveAddress: route.borrow.reserveAddress,
     symbol: route.borrow.symbol,
@@ -306,7 +373,7 @@ export async function readLoanRoutePosition({
   let invalidCollateralAmount = false;
   let collateralWeighted = 0;
   let collateralOff: true | undefined;
-  (reserves.supplied?.assets ?? []).forEach((asset) => {
+  suppliedAssets.forEach((asset) => {
     const value = toNumber(asset.suppliedAmount?.fiatValue);
     // Off as collateral (a switch, or an asset that never counts)
     const weighted = countsAsLoanCollateral(asset)
@@ -318,7 +385,12 @@ export async function readLoanRoutePosition({
         { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
         collateralKey,
         market.networkId,
-      )
+      ) ||
+      (isAaveWrappedNative &&
+        !hasExactCollateralSupplied &&
+        asset.reserveAddress === '' &&
+        !asset.token.address &&
+        isSameLoanAsset(asset.token.symbol, route.collateral.symbol))
     ) {
       const supplied = new BigNumber(
         getBorrowBalanceRawAmount(asset.suppliedAmount) ?? '',
@@ -349,12 +421,14 @@ export async function readLoanRoutePosition({
     summarizeLoanPositionYield(reserves);
   // With an account the list holds only what it can borrow here: Aave's
   // E-Mode leaves out the assets outside its category
-  const lent = (reserves.borrow?.assets ?? []).find((asset) =>
-    isSameReserve(
-      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
-      borrowKey,
-      market.networkId,
-    ),
+  const lent = (reserves.borrow?.assets ?? []).find(
+    (asset) =>
+      isBorrowAssetVisible(asset) &&
+      isSameReserve(
+        { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+        borrowKey,
+        market.networkId,
+      ),
   );
   const supplyAssets = reserves.supply?.assets ?? [];
   const held = supplyAssets.find((asset) =>
@@ -364,35 +438,75 @@ export async function readLoanRoutePosition({
       market.networkId,
     ),
   );
-  const wrapped =
+  let wrapped: typeof supplyAssets = [];
+  if (
     !route.collateral.address &&
     shouldUseAaveNativeGateway({
       networkId: market.networkId,
       providerName: market.provider,
       reserveAddress: route.collateral.reserveAddress,
     })
-      ? supplyAssets.filter(
-          ({ token, reserveAddress }) =>
-            token.address.toLowerCase() === reserveAddress.toLowerCase() &&
-            token.decimals === route.collateral.decimals &&
-            checkWrappedTokenPair({
-              fromToken: {
-                networkId: market.networkId,
-                contractAddress: token.address,
-                isNative: false,
-              },
-              toToken: {
-                networkId: market.networkId,
-                contractAddress: '',
-                isNative: true,
-              },
-            }),
-        )
-      : [];
+  ) {
+    wrapped = supplyAssets.filter(
+      ({ token, reserveAddress }) =>
+        token.address.toLowerCase() === reserveAddress.toLowerCase() &&
+        token.decimals === route.collateral.decimals &&
+        checkWrappedTokenPair({
+          fromToken: {
+            networkId: market.networkId,
+            contractAddress: token.address,
+            isNative: false,
+          },
+          toToken: {
+            networkId: market.networkId,
+            contractAddress: '',
+            isNative: true,
+          },
+        }),
+    );
+  } else if (isAaveWrappedNative) {
+    wrapped = supplyAssets.filter(
+      ({ token, reserveAddress }) =>
+        reserveAddress === '' &&
+        token.address === '' &&
+        token.decimals === route.collateral.decimals &&
+        isSameLoanAsset(token.symbol, route.collateral.symbol),
+    );
+  }
   const wrappedAsset = wrapped.length === 1 ? wrapped[0] : undefined;
   const wrappedAmount = new BigNumber(
     getBorrowBalanceRawAmount(wrappedAsset?.walletBalance) ?? '',
   );
+  const { netBorrowPowerUsd, bufferRatio } = reserves.borrow ?? {};
+  let borrowPower: ILoanRoutePosition['borrowPower'];
+  if (netBorrowPowerUsd !== undefined || bufferRatio !== undefined) {
+    const rate = await (reads?.usdRate() ?? readUsdRate());
+    const net = readRiskDecimal(netBorrowPowerUsd);
+    const buffer = readRiskDecimal(bufferRatio);
+    const factor = readRiskDecimal(
+      lent?.borrowFactor ?? String(route.borrow.borrowFactor),
+    );
+    const limit = readRiskDecimal(held?.maxLtv);
+    const accountLtv =
+      limit?.gte(0) && limit.lte(100)
+        ? limit.shiftedBy(-2).toNumber()
+        : undefined;
+    borrowPower = {
+      netFiat: net && rate ? net.times(rate).toFixed() : undefined,
+      bufferRatio:
+        buffer?.gte(0) && buffer.lt(1) ? buffer.toFixed() : undefined,
+      borrowFactor: factor?.gt(0) ? factor.toNumber() : undefined,
+      // available.amount can be rounded for display. With no raw balance,
+      // keep the server's fiatValue as the current limit.
+      availableTokens: getBorrowBalanceRawAmount({
+        number: lent?.available?.number,
+      }),
+      maxLtv: held?.canBeCollateral === false ? 0 : accountLtv,
+    };
+    if (held?.maxLtv !== undefined && borrowPower.maxLtv === undefined) {
+      borrowPower.maxLtv = null;
+    }
+  }
   return {
     weightedCollateral,
     debt,
@@ -401,6 +515,7 @@ export async function readLoanRoutePosition({
     collateralSupplied: collateralSupplied.toFixed(),
     collateralWeighted,
     borrowableNow: toNumber(lent?.available?.fiatValue),
+    borrowPower,
     collateralAssets,
     debtAssets,
     positionNetValue,
@@ -456,11 +571,20 @@ async function readLoanRisk({
     }),
   ]);
   const supply = collateral?.supply;
-  // Some markets return zero when current liquidity is unavailable.
-  const liquidity = parseFormattedLiquidityValue(borrowed?.liquidity);
+  // Aave supplies unrounded USD prices alongside the localized display text.
+  const rate =
+    collateral?.oraclePriceUsd || borrowed?.oraclePriceUsd
+      ? await reads.usdRate()
+      : undefined;
+  const price = (detail?: typeof collateral) => {
+    if (detail?.oraclePriceUsd === undefined)
+      return parseLoanFigure(detail?.oraclePrice);
+    const usd = readRiskDecimal(detail.oraclePriceUsd);
+    return rate && usd?.gt(0) ? usd.times(rate).toNumber() : undefined;
+  };
   return {
-    collateralPrice: parseLoanFigure(collateral?.oraclePrice),
-    borrowPrice: parseLoanFigure(borrowed?.oraclePrice),
+    collateralPrice: price(collateral),
+    borrowPrice: price(borrowed),
     maxLtv:
       supply?.canBeCollateral === false
         ? 0
@@ -469,12 +593,13 @@ async function readLoanRisk({
       supply?.canBeCollateral === false
         ? 0
         : readRiskFraction(supply?.liquidationLtv?.text?.text),
-    liquidity: liquidity > 0 ? liquidity : undefined,
+    liquidity: parseReserveLiquidity(borrowed?.liquidity),
   };
 }
 
 export async function canSupplyForLoan({
   route,
+  reads,
   accountId,
   expectedAccountAddress,
   position,
@@ -482,6 +607,7 @@ export async function canSupplyForLoan({
   borrowAmount,
 }: {
   route: ILoanRoute;
+  reads: ILoanReads;
   accountId: string;
   expectedAccountAddress: string;
   position: ILoanRoutePosition;
@@ -492,7 +618,7 @@ export async function canSupplyForLoan({
     route,
     accountId,
     expectedAccountAddress,
-    reads: createLoanReads(),
+    reads,
   });
   const metrics = getLoanRouteMetrics({
     route,
@@ -582,6 +708,7 @@ export async function readRouteFacts({
     collateralSupplied: toNumber(position?.collateralSupplied),
     collateralWeighted: position?.collateralWeighted ?? 0,
     borrowableNow: position?.borrowableNow ?? 0,
+    borrowPower: position?.borrowPower,
     collateralAssets: position?.collateralAssets ?? [],
     debtAssets: position?.debtAssets ?? [],
     positionNetValue: position?.positionNetValue ?? 0,
@@ -601,7 +728,13 @@ export async function readRouteFacts({
  * what the market has left to lend, and the account's position there. A
  * route keeps its last answer while the next one is read
  */
-export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
+export function useLoanRouterFacts({
+  routes,
+  currencyId,
+}: {
+  routes: ILoanRoute[];
+  currencyId?: string;
+}) {
   const account = useLoanRouterAccount();
   const {
     version: selectorVersion,
@@ -628,14 +761,14 @@ export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
     account.accountId,
     account.indexedAccountId,
   ]);
-  const scope = JSON.stringify([
-    account.accountId,
-    account.indexedAccountId,
-    accountRevision,
-    selectorVersion,
-  ]);
+  // Each change retires earlier snapshots, including a return to the same
+  // currency while another request is still pending.
+  const scope = useMemo(
+    () => ({ account, accountRevision, selectorVersion, currencyId }),
+    [account, accountRevision, selectorVersion, currencyId],
+  );
   const lastRef = useRef<{
-    scope: string;
+    scope: typeof scope;
     byRoute: Map<string, ILoanRouteFacts>;
   }>({ scope, byRoute: new Map() });
   const trackingRef = useRef<{
@@ -714,6 +847,7 @@ export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
   }, [accountRevision, result, scope]);
   const isFactsCurrent = useCallback(
     () =>
+      lastRef.current.scope === scope &&
       accountRevisionRef.current === accountRevision &&
       isSelectorAligned &&
       isSelectorCurrent() &&

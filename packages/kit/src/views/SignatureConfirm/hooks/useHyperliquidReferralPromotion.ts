@@ -10,6 +10,7 @@ import {
   PERPS_NETWORK_ID,
 } from '@onekeyhq/shared/src/consts/perp';
 import type { OneKeyHardwareError } from '@onekeyhq/shared/src/errors';
+import type { IReferralBindingErrorCode } from '@onekeyhq/shared/src/logger/scopes/perp/scenes/hyperliquid';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 interface IUseHyperliquidReferralPromotionParams {
@@ -104,20 +105,29 @@ export function useHyperliquidReferralPromotion({
   const bindReferralCodeAfterSign = useCallback(async () => {
     if (!userAddress || !accountId) return;
 
+    const logFailure = (errorCode: IReferralBindingErrorCode) => {
+      void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
+        {
+          step: 'error',
+          errorCode,
+        },
+      );
+      void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingResult(
+        {
+          success: false,
+          errorCode,
+        },
+      );
+    };
+
     void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep({
       step: 'start',
-      userAddress,
-      message: 'Starting referral code binding flow',
     });
 
     try {
       // Step 1: Build the TypedData for setReferrer
       void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-        {
-          step: 'build_typed_data',
-          userAddress,
-          message: `Building typed data for referral code: ${HYPERLIQUID_REFERRAL_CODE}`,
-        },
+        { step: 'build_typed_data' },
       );
 
       const { typedData, action, nonce } =
@@ -129,13 +139,7 @@ export function useHyperliquidReferralPromotion({
 
       // Step 2: Sign the TypedData using serviceSend.signMessage
       void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-        {
-          step: 'sign_message',
-          userAddress,
-          message: `Signing setReferrer typed data: ${JSON.stringify(
-            typedData,
-          )}`,
-        },
+        { step: 'sign_message' },
       );
 
       const signatureHex = await backgroundApiProxy.serviceSend.signMessage({
@@ -149,31 +153,13 @@ export function useHyperliquidReferralPromotion({
       });
 
       if (!signatureHex || typeof signatureHex !== 'string') {
-        void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-          {
-            step: 'error',
-            userAddress,
-            error: 'Failed to sign setReferrer - invalid signature',
-          },
-        );
-        void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingResult(
-          {
-            userAddress,
-            success: false,
-            referralCode: HYPERLIQUID_REFERRAL_CODE,
-            errorMessage: 'Invalid signature returned',
-          },
-        );
+        logFailure('invalid_signature');
         return;
       }
 
       // Step 3: Submit the signed request to Hyperliquid API
       void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-        {
-          step: 'submit_request',
-          userAddress,
-          message: `Submitting setReferrer request to Hyperliquid API, signature: ${signatureHex}`,
-        },
+        { step: 'submit_request' },
       );
 
       const submitResult =
@@ -187,42 +173,16 @@ export function useHyperliquidReferralPromotion({
 
       if (submitResult.status === 'ok') {
         void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-          {
-            step: 'complete',
-            userAddress,
-            message: `Successfully bound referral code: ${JSON.stringify(
-              submitResult,
-            )}`,
-          },
+          { step: 'complete' },
         );
         void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingResult(
-          {
-            userAddress,
-            success: true,
-            referralCode: HYPERLIQUID_REFERRAL_CODE,
-          },
+          { success: true },
         );
         await backgroundApiProxy.serviceHyperliquidReferral.invalidateBannerCache(
           { userAddress },
         );
       } else {
-        void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-          {
-            step: 'error',
-            userAddress,
-            error: `API returned non-ok status: ${JSON.stringify(
-              submitResult,
-            )}`,
-          },
-        );
-        void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingResult(
-          {
-            userAddress,
-            success: false,
-            referralCode: HYPERLIQUID_REFERRAL_CODE,
-            errorMessage: `API status: ${submitResult.status}`,
-          },
-        );
+        logFailure('api_non_ok');
       }
     } catch (error) {
       if (
@@ -233,44 +193,19 @@ export function useHyperliquidReferralPromotion({
           { userAddress },
         );
         void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-          {
-            step: 'complete',
-            userAddress,
-            message: 'Referrer already set; reconciled local banner cache',
-          },
+          { step: 'complete' },
         );
         void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingResult(
-          {
-            userAddress,
-            success: true,
-            referralCode: HYPERLIQUID_REFERRAL_CODE,
-          },
+          { success: true },
         );
         return;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingStep(
-        {
-          step: 'error',
-          userAddress,
-          error: errorMessage,
-        },
-      );
-      void backgroundApiProxy.serviceHyperliquidReferral.logReferralBindingResult(
-        {
-          userAddress,
-          success: false,
-          referralCode: HYPERLIQUID_REFERRAL_CODE,
-          errorMessage,
-        },
-      );
-
       // If user rejected/cancelled signing (HW wallet rejection or user cancel),
       // snooze the banner so checkbox defaults to unchecked next time
       const isUserRejection =
         (error as OneKeyHardwareError)?.code ===
         HardwareErrorCode.ActionCancelled;
+      logFailure(isUserRejection ? 'action_cancelled' : 'binding_failed');
       if (isUserRejection) {
         void backgroundApiProxy.serviceHyperliquidReferral.snoozeReferralBanner(
           { userAddress },

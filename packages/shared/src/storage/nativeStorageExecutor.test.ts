@@ -2448,7 +2448,7 @@ describe('nativeStorageExecutor', () => {
     expect(mockLegacyStorage.multiRemove).not.toHaveBeenCalled();
   });
 
-  it('requires separate emergency confirmation for an empty legacy source after marker loss', async () => {
+  it('repairs an empty store after marker loss and stays repaired across a bg restart', async () => {
     mockMigrationLedger.set('app-storage-v1', 'complete-v1');
     const archiveKey = `${REPAIR_JOURNAL_BACKUP_PREFIX}previous-attempt`;
     const archive = JSON.stringify({
@@ -2457,6 +2457,12 @@ describe('nativeStorageExecutor', () => {
     });
     mockAppMMKV.set(archiveKey, archive);
     const { executeNativeStorageRequest } = loadExecutor();
+    await expect(
+      executeNativeStorageRequest({
+        scope: 'asyncStorage',
+        operation: 'getAllKeys',
+      }),
+    ).rejects.toThrow('migration marker is missing');
     const summary = (await executeNativeStorageRequest({
       scope: 'recovery',
       operation: 'prepareMigrationRepair',
@@ -2476,33 +2482,27 @@ describe('nativeStorageExecutor', () => {
       recoveredCount: 0,
       scanComplete: true,
     });
-    await expect(
-      executeNativeStorageRequest({
-        scope: 'recovery',
-        operation: 'completeMigrationRepair',
-        target: 'appStorage',
-        repairId: summary.repairId,
-        force: false,
-      }),
-    ).rejects.toThrow('explicit confirmation');
     expect(mockAppMMKV.getString(MIGRATION_KEY)).toBeUndefined();
-    expect(mockSetMigrationLedgerComplete).not.toHaveBeenCalled();
-    expect(mockAppMMKV.getString(archiveKey)).toBe(archive);
-    expect(mockLegacyData.size).toBe(0);
-    expect(mockLegacyStorage.multiRemove).not.toHaveBeenCalled();
+    await executeNativeStorageRequest({
+      scope: 'recovery',
+      operation: 'completeMigrationRepair',
+      target: 'appStorage',
+      repairId: summary.repairId,
+      force: false,
+    });
+    expect(mockAppMMKV.getString(MIGRATION_KEY)).toBe('1');
+    expect(mockAppMMKV.getString(LEGACY_RETENTION_KEY)).toBe('retained-v1');
+
+    jest.resetModules();
+    const restarted = loadExecutor();
     await expect(
-      executeNativeStorageRequest({
+      restarted.executeNativeStorageRequest({
         scope: 'asyncStorage',
         operation: 'getAllKeys',
       }),
-    ).rejects.toThrow('migration marker is missing');
-    await executeNativeStorageRequest({
-      scope: 'recovery',
-      operation: 'enableEmergencyAppStorage',
-      confirmed: true,
-    });
-    expect(mockAppMMKV.getString(MIGRATION_KEY)).toBeUndefined();
-    await executeNativeStorageRequest({
+    ).resolves.toEqual([]);
+    expect(mockLegacyStorage.getAllKeys).toHaveBeenCalledTimes(1);
+    await restarted.executeNativeStorageRequest({
       scope: 'asyncStorage',
       operation: 'setItem',
       key: 'after-empty-repair',
@@ -2512,6 +2512,57 @@ describe('nativeStorageExecutor', () => {
     expect(mockAppMMKV.getString(archiveKey)).toBe(archive);
     expect(mockLegacyData.size).toBe(0);
     expect(mockLegacyStorage.multiRemove).not.toHaveBeenCalled();
+  });
+
+  it('blocks an otherwise empty repair with an unfinished batch', async () => {
+    mockMigrationLedger.set('app-storage-v1', 'complete-v1');
+    mockAppMMKV.set(BATCH_JOURNAL_KEY, 'interrupted');
+    const { executeNativeStorageRequest } = loadExecutor();
+    const summary = (await executeNativeStorageRequest({
+      scope: 'recovery',
+      operation: 'prepareMigrationRepair',
+      target: 'appStorage',
+    })) as INativeAppStorageRepairSummary;
+    expect(summary).toMatchObject({
+      successfulCount: 0,
+      failedCount: 0,
+      scanComplete: false,
+    });
+    await expect(
+      executeNativeStorageRequest({
+        scope: 'recovery',
+        operation: 'completeMigrationRepair',
+        target: 'appStorage',
+        repairId: summary.repairId,
+        force: false,
+      }),
+    ).rejects.toThrow('explicit confirmation');
+    expect(mockAppMMKV.getString(BATCH_JOURNAL_KEY)).toBe('interrupted');
+    expect(mockAppMMKV.getString(MIGRATION_KEY)).toBeUndefined();
+  });
+
+  it('keeps the marker missing if an empty repair fails its MMKV write probe', async () => {
+    mockMigrationLedger.set('app-storage-v1', 'complete-v1');
+    const { executeNativeStorageRequest } = loadExecutor();
+    const summary = (await executeNativeStorageRequest({
+      scope: 'recovery',
+      operation: 'prepareMigrationRepair',
+      target: 'appStorage',
+    })) as INativeAppStorageRepairSummary;
+    mockAppMMKV.failOnSetKey =
+      '__onekey_internal_app_storage_repair_probe_v1__';
+    await expect(
+      executeNativeStorageRequest({
+        scope: 'recovery',
+        operation: 'completeMigrationRepair',
+        target: 'appStorage',
+        repairId: summary.repairId,
+        force: false,
+      }),
+    ).rejects.toThrow('set failed');
+    expect(mockAppMMKV.getString(MIGRATION_KEY)).toBeUndefined();
+    expect(mockSetMigrationLedgerComplete).not.toHaveBeenCalled();
+    expect(mockAppMMKV.getAllKeys()).toEqual([]);
   });
 
   it('allows emergency continuation when every legacy record fails, retaining all source records', async () => {

@@ -96,6 +96,9 @@ let mockSelectedAccountId: string | undefined;
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useAccountSelectorStorageInitDoneAtom: () => [mockSelectionReady],
+  useActiveAccount: () => ({
+    activeAccount: { ready: true, account: { id: 'account' } },
+  }),
   useIsAccountSelectorActiveAccountInitDone: () => mockSelectionReady,
   useSelectedAccount: () => ({
     selectedAccount: { othersWalletAccountId: mockSelectedAccountId },
@@ -326,6 +329,26 @@ describe('TWAP order list reconciliation', () => {
     expect(result.current.loading).toBe(false);
     expect(result.current.historyOrders).toEqual([cancelled]);
     await act(async () => refresh.resolve([cancelled]));
+    expect(result.current.openOrders).toEqual([]);
+  });
+
+  it('retries an unconfirmed empty snapshot and shows a successful empty result', async () => {
+    const remote = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    mockGet.mockRejectedValue(new Error('local read failed'));
+    mockRefresh
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(remote.promise);
+    const { result } = renderHook(() => useSwapTwapOrders());
+    await waitFor(() => expect(result.current.onRetry).toBeDefined());
+    await act(async () => {
+      result.current.onRetry?.();
+    });
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    expect(result.current.loading).toBe(true);
+    expect(result.current.onRetry).toBeUndefined();
+    await act(async () => remote.resolve([]));
+    expect(result.current.onRetry).toBeUndefined();
+    expect(result.current.loading).toBe(false);
     expect(result.current.openOrders).toEqual([]);
   });
 

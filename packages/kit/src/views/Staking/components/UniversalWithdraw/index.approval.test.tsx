@@ -19,6 +19,10 @@ import {
 } from '@testing-library/react';
 
 import { keepFirstFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
+import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -395,6 +399,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     serviceStaking: {
       getEarnFunding: async () => null,
+      fetchTokenAllowance: () => mockFetchAllowance(),
       assertEarnApproval: (params: unknown) => mockAssertEarnApproval(params),
       getStakingConfigs: jest.fn().mockResolvedValue({}),
       buildUnstakeTransaction: (params: unknown) => mockBuildUnstake(params),
@@ -1158,25 +1163,40 @@ describe('UniversalWithdraw share approval continuation', () => {
     });
   });
 
-  it('disables a withdrawal immediately when the typed amount exceeds the displayed balance', async () => {
-    const screen = render(
-      <UniversalWithdraw
-        {...props}
-        approveTarget={undefined}
-        initialAmount={undefined}
-      />,
-    );
-    const input = screen.getByLabelText('amount');
-    fireEvent.change(input, { target: { value: '2.1' } });
-    expect(
-      screen.getByText(ETranslations.earn_insufficient_balance),
-    ).toBeTruthy();
-    const button = screen.getByRole('button', { name: 'global.withdraw' });
-    expect(button.hasAttribute('disabled')).toBe(true);
-    fireEvent.click(button);
-    expect(mockConfirm).not.toHaveBeenCalled();
-    expect(mockNavigate).not.toHaveBeenCalled();
-  });
+  it.each([
+    ['desktop', false, false],
+    ['native with the sheet on', true, true],
+    ['native with the sheet off', true, false],
+  ] as const)(
+    'disables a withdrawal immediately when the typed amount exceeds the displayed balance on %s',
+    async (_layout, isNative, phoneWithdraw) => {
+      platformEnv.isNative = isNative;
+      mockPhoneWithdraw.current = phoneWithdraw;
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          offerSwitch={<div>Selected protocol</div>}
+          approveTarget={undefined}
+          initialAmount={undefined}
+        />,
+      );
+      const input = screen.getByLabelText('amount');
+      fireEvent.change(input, { target: { value: '2.1' } });
+      const error = screen.getByText(ETranslations.earn_insufficient_balance);
+      expect(
+        input.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        error.compareDocumentPosition(screen.getByText('Selected protocol')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const button = screen.getByRole('button', { name: 'global.withdraw' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockConfirm).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    },
+  );
 
   // QA 049: the result and the server's notes stood for an amount no one holds
   it('says nothing of what an amount over the balance would bring', async () => {
@@ -3607,6 +3627,44 @@ describe('UniversalWithdraw share approval continuation', () => {
     },
   );
 
+  it('recovers when the live Pendle read finds sufficient allowance after the initial lookup failed', async () => {
+    const hooks = jest.requireMock<typeof import('../../hooks/useUtilsHooks')>(
+      '../../hooks/useUtilsHooks',
+    );
+    const actual = jest.requireActual<
+      typeof import('../../hooks/useUtilsHooks')
+    >('../../hooks/useUtilsHooks');
+    const track = jest
+      .spyOn(hooks, 'useTrackTokenAllowance')
+      .mockImplementation(actual.useTrackTokenAllowance);
+    try {
+      mockFetchAllowance
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue({ allowanceParsed: '2' });
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          providerName="pendle"
+          withdrawalSafetyPolicy={undefined}
+        />,
+      );
+      const button = await screen.findByRole('button', {
+        name: 'global.approve',
+      });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      expect(mockFetchAllowance).toHaveBeenCalledTimes(1);
+      fireEvent.click(button);
+      await screen.findByRole('button', { name: 'global.swap' });
+      expect(mockFetchAllowance).toHaveBeenCalledTimes(3);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockConfirm).not.toHaveBeenCalled();
+    } finally {
+      track.mockRestore();
+    }
+  });
+
   it('continues a legacy Pendle approval without a transaction id after allowance is available', async () => {
     mockFetchAllowance
       .mockResolvedValueOnce({ allowanceParsed: '0' })
@@ -5107,7 +5165,7 @@ describe('UniversalWithdraw share approval continuation', () => {
         );
       });
 
-      it('still starts over after a withdrawal of the stake that stays picked', async () => {
+      it('still starts over after a withdrawal of the stake that stays picked unless preserveSubmittedAmount is set', async () => {
         const screen = render(
           <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
         );
@@ -5119,6 +5177,127 @@ describe('UniversalWithdraw share approval continuation', () => {
             (screen.getByLabelText('amount') as unknown as { value: string })
               .value,
           ).toBe(''),
+        );
+      });
+
+      // OK-70089: opening the transaction confirmation resolves onConfirm on
+      // handoff; closing that confirmation without signing must return to the
+      // picked stake with its summary, fee and Withdraw button intact
+      it('keeps a whole-stake order’s summary, fee and Withdraw button active after returning from transaction confirmation without signing (OK-70089)', async () => {
+        mockConfirm.mockResolvedValue(true);
+        mockGetAccount.mockResolvedValue({ address: 'sol-address' });
+        mockQuote.mockResolvedValue({
+          withdrawPath: {
+            data: {
+              confirmBoxes: [
+                {
+                  withdrawType: 'queued',
+                  title: { text: 'Claimable' },
+                  subtitle: { text: '~2 days' },
+                  description: { text: '2.9878 SOL' },
+                },
+              ],
+            },
+          },
+        });
+        mockEstimateFee.mockResolvedValue({ feeFiatValue: '0.01' });
+        const orderModalProps: IProps = {
+          ...stakeProps('stake-1', '2.9878'),
+          isInModalContext: true,
+          preserveSubmittedAmount: true,
+          amountSlot: <div data-testid="earn-withdraw-orders" />,
+        };
+        const screen = render(<UniversalWithdraw {...orderModalProps} />);
+        const button = await settle(screen);
+        await act(async () => {
+          mockEstimateResult = await mockEstimateRequest?.();
+        });
+        screen.rerender(<UniversalWithdraw {...orderModalProps} />);
+
+        const footer = screen.getByTestId('form-footer');
+        await waitFor(
+          () =>
+            expect(
+              within(footer).getByTestId('summary-outcome').textContent,
+            ).toBe('2.9878 SOL'),
+          { timeout: 3000 },
+        );
+        expect(footer.textContent).toContain('Claimable~2 days');
+        expect(
+          within(footer).getByTestId('earn-withdraw-network-fee').textContent,
+        ).toBe('global.est_network_fee0.01');
+
+        // First press opens SendConfirm (detached handoff resolves true)
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2.9878' }),
+        );
+
+        // Returning from SendConfirm without signing: Receive, Claimable, fee and button stay active
+        await settle(screen);
+        const footerAfterReturn = screen.getByTestId('form-footer');
+        expect(
+          within(footerAfterReturn).getByTestId('summary-outcome').textContent,
+        ).toBe('2.9878 SOL');
+        expect(footerAfterReturn.textContent).toContain('Claimable~2 days');
+        expect(
+          within(footerAfterReturn).getByTestId('earn-withdraw-network-fee')
+            .textContent,
+        ).toBe('global.est_network_fee0.01');
+        expect(button.hasAttribute('disabled')).toBe(false);
+
+        // Pressing Withdraw a second time re-opens SendConfirm for the same picked stake
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2.9878' }),
+        );
+      });
+
+      it('keeps a fixed order amount on the two-page order withdraw form when preserveSubmittedAmount is enabled (OK-70089)', async () => {
+        mockConfirm.mockResolvedValue(true);
+        const screen = render(
+          <UniversalWithdraw
+            {...stakeProps('babylon-order-1', '0.05')}
+            preserveSubmittedAmount
+          />,
+        );
+        const button = await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        await settle(screen);
+        expect(
+          (screen.getByLabelText('amount') as unknown as { value: string })
+            .value,
+        ).toBe('0.05');
+        expect(button.hasAttribute('disabled')).toBe(false);
+      });
+
+      it('keeps withdrawAll when preserveSubmittedAmount preserves an editable Max input across handoff (OK-70089)', async () => {
+        mockConfirm.mockResolvedValue(true);
+        const screen = render(
+          <UniversalWithdraw
+            {...stakeProps('stake-1')}
+            identity={undefined}
+            initialAmount={undefined}
+            balance="2"
+            preserveSubmittedAmount
+          />,
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'max' }));
+        const button = await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2', withdrawAll: true }),
+        );
+
+        await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2', withdrawAll: true }),
         );
       });
 
@@ -5418,6 +5597,96 @@ describe('UniversalWithdraw share approval continuation', () => {
     };
     const footerButton = (screen: ReturnType<typeof render>) =>
       within(screen.getByTestId('form-footer')).getByRole('button');
+
+    it.each([
+      { isNative: false, code: 70_044 },
+      { isNative: true, code: 70_044 },
+      { isNative: false, code: 70_006 },
+    ])(
+      'holds only the USDai minimum across path checks (native=$isNative, code=$code, OK-70437)',
+      async ({ isNative, code }) => {
+        platformEnv.isNative = isNative;
+        const firstQuote = deferred<unknown>();
+        const nextQuote = deferred<unknown>();
+        const finalCheck = deferred<unknown>();
+        const feedback = {
+          code,
+          message:
+            code === 70_044
+              ? 'Minimum 1 sUSDai'
+              : 'Insufficient deposit balance',
+        };
+        const path = {
+          withdrawPath: {
+            data: {
+              confirmBoxes: [
+                {
+                  withdrawType: 'queued',
+                  title: { text: 'Processed on' },
+                  description: { text: '0.427 USDai' },
+                  subtitle: { text: 'Dec 31, 2026' },
+                },
+              ],
+            },
+          },
+        };
+        mockQuote
+          .mockReturnValueOnce(firstQuote.promise)
+          .mockReturnValue(nextQuote.promise);
+        mockCheckAmount
+          .mockResolvedValueOnce(feedback)
+          .mockResolvedValueOnce(feedback)
+          .mockReturnValue(finalCheck.promise);
+        const screen = render(
+          <UniversalWithdraw
+            {...underlyingProps}
+            networkId="evm--42161"
+            providerName="USDai"
+            tokenSymbol="sUSDai"
+            requestSymbol="USDai"
+            balance="1.692488"
+            initialAmount={undefined}
+            amountUnit="shares"
+            minAmount="1"
+            transactionInputTokenAddress={ArbitrumSUSDai}
+            transactionOutputTokenAddress={ArbitrumUSDai}
+            protocolVault={ArbitrumSUSDai}
+            withdrawalSafetyPolicy={undefined}
+            showSingleWithdrawPath={false}
+            protocolInfo={{
+              stakeTag: '',
+              networkId: 'evm--42161',
+              vault: ArbitrumSUSDai,
+              provider: 'USDai',
+              symbol: 'USDai',
+              providerDetail: { name: 'USD.AI', logoURI: '' },
+            }}
+          />,
+        );
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '0.423122' },
+        });
+        await screen.findByText(feedback.message);
+        await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(1));
+        await act(async () => firstQuote.resolve(path));
+        expect(Boolean(screen.queryByText(feedback.message))).toBe(
+          code === 70_044,
+        );
+        await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(2));
+        await act(async () => nextQuote.resolve(path));
+        await waitFor(() => expect(mockCheckAmount).toHaveBeenCalledTimes(3));
+        expect(Boolean(screen.queryByText(feedback.message))).toBe(
+          code === 70_044,
+        );
+        expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '1.2' },
+        });
+        expect(screen.queryByText(feedback.message)).toBeNull();
+        await act(async () => finalCheck.resolve(feedback));
+        expect(screen.queryByText(feedback.message)).toBeNull();
+      },
+    );
 
     const goldProps: IProps = {
       ...underlyingProps,

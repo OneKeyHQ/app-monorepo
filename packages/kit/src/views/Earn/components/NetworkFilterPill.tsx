@@ -99,6 +99,7 @@ function NetworkFilterPill({
   selectedNetworkIds,
   networkAssetCounts,
   countLabel,
+  allNetworksCount,
   isOpen,
   onOpenChange,
   onSelect,
@@ -110,8 +111,9 @@ function NetworkFilterPill({
   /** The network picked, or none for all of them */
   selectedNetworkIds: string[];
   networkAssetCounts: Record<string, number>;
-  /** What the list's numbers count ("Tokens"), over their column */
+  /** Omit the label for a compact list without the counts column. */
   countLabel?: string;
+  allNetworksCount?: number;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   /** Picks the network, or goes back to All when it is the one picked */
@@ -137,6 +139,17 @@ function NetworkFilterPill({
       .map((networkId) => byId.get(networkId))
       .filter((network): network is IServerNetwork => Boolean(network));
   }, [networks, selectedNetworkIds]);
+
+  const renderCount = (count = 0) =>
+    countLabel && count > 0 ? (
+      <SizableText
+        size="$bodyMd"
+        color="$textSubdued"
+        fontVariant={['tabular-nums']}
+      >
+        {String(count)}
+      </SizableText>
+    ) : null;
 
   const list = (
     <YStack
@@ -189,6 +202,7 @@ function NetworkFilterPill({
             }
           : undefined)}
       >
+        {renderCount(allNetworksCount)}
         <NetworkOptionCheck isSelected={isAllSelected} />
       </ListItem>
       {networks.map((network) => {
@@ -221,15 +235,7 @@ function NetworkFilterPill({
                 }
               : undefined)}
           >
-            {count > 0 ? (
-              <SizableText
-                size="$bodyMd"
-                color="$textSubdued"
-                fontVariant={['tabular-nums']}
-              >
-                {String(count)}
-              </SizableText>
-            ) : null}
+            {renderCount(count)}
             <NetworkOptionCheck isSelected={isSelected} />
           </ListItem>
         );
@@ -242,8 +248,9 @@ function NetworkFilterPill({
       testID={testID}
       bg="$bgStrong"
       borderRadius="$full"
-      // The segmented track's 2 pt inset (the canvases' .seg)
-      p="$0.5"
+      // 32 px with its 24 px segments, as tall as the pills and the search
+      // it shares a row with
+      p="$1"
       gap="$1"
       ai="center"
       flexShrink={0}
@@ -280,8 +287,8 @@ function NetworkFilterPill({
               p="$1"
             >
               <Image
-                width={17}
-                height={17}
+                width={16}
+                height={16}
                 borderRadius="$full"
                 source={{ uri: network.logoURI }}
               />
@@ -295,7 +302,10 @@ function NetworkFilterPill({
         open={isOpen}
         onOpenChange={onOpenChange}
         placement="bottom-end"
-        floatingPanelProps={{ width: 320, maxHeight: LIST_MAX_HEIGHT }}
+        floatingPanelProps={{
+          width: countLabel ? 320 : 272,
+          maxHeight: LIST_MAX_HEIGHT,
+        }}
         renderTrigger={
           <Stack
             testID={`${testID}-more`}

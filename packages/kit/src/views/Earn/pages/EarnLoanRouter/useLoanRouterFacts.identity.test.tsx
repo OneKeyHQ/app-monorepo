@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useLoanRouterFacts } from './useLoanRouterFacts';
@@ -186,6 +187,62 @@ it('requires fresh facts after a selector A to B to A change', async () => {
   expect(view.result.current.byRoute.get('market')?.collateralSupplied).toBe(2);
 });
 
+it('retires the prior currency and its captured action before refreshing the same account', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockReserves
+    .mockResolvedValueOnce(reserves('1'))
+    .mockReturnValueOnce(pending.promise);
+  const view = renderHook(
+    (currencyId: string) => useLoanRouterFacts({ routes: [route], currencyId }),
+    { initialProps: 'usd' },
+  );
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  const previous = view.result.current.isFactsCurrent;
+  view.rerender('cny');
+  expect(previous()).toBe(false);
+  expect(view.result.current.byRoute.has('market')).toBe(false);
+  await act(async () => {
+    pending.resolve(reserves('2'));
+    await pending.promise;
+  });
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  expect(previous()).toBe(false);
+});
+
+it('requires a new USD result after returning from a pending CNY request', async () => {
+  const cny = Promise.withResolvers<unknown>();
+  const usd = Promise.withResolvers<unknown>();
+  mockReserves
+    .mockResolvedValueOnce(reserves('1'))
+    .mockReturnValueOnce(cny.promise)
+    .mockReturnValueOnce(usd.promise);
+  const view = renderHook(
+    (currencyId: string) => useLoanRouterFacts({ routes: [route], currencyId }),
+    { initialProps: 'usd' },
+  );
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  const previous = view.result.current.isFactsCurrent;
+  view.rerender('cny');
+  await waitFor(() => expect(mockReserves).toHaveBeenCalledTimes(2));
+  view.rerender('usd');
+  await waitFor(() => expect(mockReserves).toHaveBeenCalledTimes(3));
+  expect(previous()).toBe(false);
+  expect(view.result.current.byRoute.has('market')).toBe(false);
+  expect(view.result.current.isFactsCurrent()).toBe(false);
+  await act(async () => {
+    cny.resolve(reserves('99'));
+    await cny.promise;
+  });
+  expect(view.result.current.byRoute.has('market')).toBe(false);
+  await act(async () => {
+    usd.resolve(reserves('2'));
+    await usd.promise;
+  });
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  expect(previous()).toBe(false);
+  expect(view.result.current.byRoute.get('market')?.collateralSupplied).toBe(2);
+});
+
 it('does not authorize facts while selected and active accounts are out of sync', async () => {
   mockReserves.mockResolvedValue(reserves('1'));
   mockSelectorAligned = false;
@@ -347,4 +404,49 @@ it('pauses only the timed read while another page covers the window', async () =
   mockRouteFocused = true;
   view.rerender({ routes: [route, other] });
   expect(mockSetStopPolling).toHaveBeenLastCalledWith(false);
+});
+
+it('reports a failed reserve read once for shared routes and recovers on refresh (OK-69814)', async () => {
+  const log = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  try {
+    const failure = new Error('synthetic reserve failure');
+    mockReserves
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue(reserves('2'));
+    const routes = [
+      route,
+      { ...route, key: 'same-market' },
+      {
+        ...route,
+        key: 'another',
+        market: { ...route.market, marketAddress: 'another' },
+      },
+    ];
+    const view = renderHook(() => useLoanRouterFacts({ routes }));
+    await waitFor(() => expect(view.result.current.hasFailedRoutes).toBe(true));
+    expect(mockReserves).toHaveBeenCalledTimes(2);
+    expect(view.result.current.byRoute.has('market')).toBe(false);
+    expect(view.result.current.byRoute.has('same-market')).toBe(false);
+    expect(view.result.current.byRoute.has('another')).toBe(true);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      {
+        flow: 'borrow',
+        step: 'readLoanMarketPosition',
+        reason: 'reserveReadFailed',
+        networkId: 'evm--1',
+      },
+      failure,
+    );
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.hasFailedRoutes).toBe(false);
+    expect(view.result.current.byRoute.get('market')?.collateralSupplied).toBe(
+      2,
+    );
+    expect(log).toHaveBeenCalledTimes(1);
+  } finally {
+    log.mockRestore();
+  }
 });

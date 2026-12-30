@@ -22,7 +22,7 @@ const STOCK_LIST: IBannerDetailMobileListKind<IMarketStockPublicItem> = {
   keyExtractor: (item) => item.stockId,
   renderRow: (props) => <MobileMarketStockListItem {...props} />,
   buildRow: buildStockMarketRow,
-  onItemPressIn: () => preloadBannerItemDetail(true),
+  onItemPressIn: preloadBannerItemDetail,
 };
 
 // The mobile list for stock banners: the mobile Stocks tab's rows. The change

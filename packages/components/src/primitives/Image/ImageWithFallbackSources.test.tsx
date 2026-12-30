@@ -17,6 +17,10 @@ const mockImageV2 = jest.fn<null, [IMockImageV2Props]>(() => null);
 const mockImageV2Mount = jest.fn();
 const spiedFallbackRender = jest.fn();
 
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  isNativeAndroid: true,
+}));
+
 jest.mock('./ImageV2', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
   return {
@@ -150,6 +154,51 @@ describe('ImageWithFallbackSources', () => {
       expect(mockImageV2Mount).toHaveBeenCalledTimes(1);
     },
   );
+
+  it.each([
+    ['a late fallback', primaryThenSecondarySources, secondaryUri],
+    ['a different token', nextPrimaryOnlySources, nextPrimaryUri],
+  ] as const)(
+    'keeps Android onLoad attached after switching to %s',
+    (_, sources, src) => {
+      const { rerender } = render(
+        <ImageWithFallbackSources sources={primaryOnlySources} />,
+      );
+      failLastLoad();
+      expect(mockImageV2.mock.lastCall?.[0].onLoad).toEqual(
+        expect.any(Function),
+      );
+
+      rerender(<ImageWithFallbackSources sources={sources} />);
+
+      expect(mockImageV2Mount).toHaveBeenCalledTimes(1);
+      expect(mockImageV2.mock.lastCall?.[0]).toMatchObject({
+        src,
+        onLoad: expect.any(Function),
+      });
+    },
+  );
+
+  it('keeps Android onLoad attached after recovery and caller removal', () => {
+    const onLoad = jest.fn();
+    const { rerender } = render(
+      <ImageWithFallbackSources sources={primaryOnlySources} onLoad={onLoad} />,
+    );
+    failLastLoad();
+    const event: IImageLoadEventData = {
+      cacheType: 'memory',
+      source: { url: primaryUri, width: 40, height: 40 },
+    };
+    act(() => mockImageV2.mock.lastCall?.[0].onLoad?.(event));
+    expect(onLoad).toHaveBeenCalledTimes(1);
+
+    rerender(<ImageWithFallbackSources sources={primaryOnlySources} />);
+    const idleOnLoad = mockImageV2.mock.lastCall?.[0].onLoad;
+    expect(idleOnLoad).toEqual(expect.any(Function));
+    act(() => idleOnLoad?.(event));
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(mockImageV2Mount).toHaveBeenCalledTimes(1);
+  });
 
   it('keeps a recovered primary image when a fallback arrives', () => {
     const onLoad = jest.fn();
