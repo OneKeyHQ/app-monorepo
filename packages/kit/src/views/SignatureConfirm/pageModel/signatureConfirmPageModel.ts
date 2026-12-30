@@ -1545,6 +1545,59 @@ export function keepWalletSendTokenImage(
   return isChanged ? { ...model, hero } : model;
 }
 
+// The wallet's own send keeps the price its form knew where the app reads the request itself (a network the parse
+// request shows nothing for): that line names no price, so the worth the preview showed would go out as the request is
+// read. Only the form's token takes it, told as the page tells assets apart and never by its symbol alone: a token by
+// its network and address, the address compared as that network compares addresses, so a line that names no address
+// is no token's; the network's coin, which has no one address to go by (none, or its denomination), by the decoder's
+// mark, and a line it left unmarked only where it names no other token. A line the parse request read keeps what that
+// request says of its price.
+export function keepWalletSendPrice(
+  model: ISignatureConfirmPageModel,
+  {
+    tokenInfo,
+    price,
+    networkId,
+  }: { tokenInfo: IToken; price?: string; networkId: string },
+): ISignatureConfirmPageModel {
+  if (!price || !new BigNumber(price).gt(0)) {
+    return model;
+  }
+  const addressOnNetwork = (contractAddress: string | undefined) =>
+    normalizeTokenContractAddress({ networkId, contractAddress });
+  const isFormToken = (asset: IDisplayComponentInternalAssets) => {
+    if (
+      asset.isNFT ||
+      asset.symbol.toLowerCase() !== tokenInfo.symbol.toLowerCase() ||
+      (asset.networkId !== undefined && asset.networkId !== networkId)
+    ) {
+      return false;
+    }
+    const isAtFormAddress =
+      Boolean(asset.tokenIdOnNetwork) &&
+      addressOnNetwork(asset.tokenIdOnNetwork) ===
+        addressOnNetwork(tokenInfo.address);
+    if (tokenInfo.isNative) {
+      return asset.isNative ?? (!asset.tokenIdOnNetwork || isAtFormAddress);
+    }
+    return asset.isNative !== true && isAtFormAddress;
+  };
+  let isChanged = false;
+  const hero = model.hero.map((line) => {
+    if (
+      line.kind !== 'asset' ||
+      line.asset.type !== EParseTxComponentType.InternalAssets ||
+      line.asset.price !== undefined ||
+      !isFormToken(line.asset)
+    ) {
+      return line;
+    }
+    isChanged = true;
+    return { ...line, asset: { ...line.asset, price } };
+  });
+  return isChanged ? { ...model, hero } : model;
+}
+
 // The wallet's own send while its request is still being read: what the form knew — the amount, the network, the
 // account and the recipient — shows at once, and the fee fills in place (S1.3). The read page takes over in place, its
 // tags joining the recipient.

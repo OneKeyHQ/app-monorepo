@@ -13,6 +13,7 @@ export type ILoanMarketsSheet = {
   selectedKey?: string;
   // The markets are still on their way: the cards' shapes
   isLoading: boolean;
+  comingCount?: number;
   // Every market's figures are in: until then nothing is picked
   isSettled: boolean;
   currency: string;
@@ -24,6 +25,8 @@ export type ILoanMarketsSheet = {
   notices?: ReactNode;
   // The network both picks are on, over the cards (P450)
   networkField?: ReactNode;
+  // "Show N more" / "Show less" when a leading market folds the pair's list
+  moreToggle?: ReactNode;
   // A press runs: nothing is picked until it ends
   disabled: boolean;
   onSelect: (key: string) => void;

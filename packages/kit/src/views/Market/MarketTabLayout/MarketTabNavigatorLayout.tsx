@@ -19,6 +19,7 @@ import {
   useTabSceneWindow,
 } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
@@ -345,9 +346,13 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
         >
           <YStack
             flex={1}
+            // Android 16, RN 0.88.0 (2026-12-30): leaving both stacks in
+            // one commit reattached the ScreenStack before its old parent
+            // released it. Retest this overlap after an RN upgrade.
             opacity={isLeavingColumns ? 0 : 1}
             borderLeftWidth={isTwoColumnDetail ? StyleSheet.hairlineWidth : 0}
             borderLeftColor="$borderSubdued"
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
           >
             <MarketTwoColumnContext.Provider value={twoColumnContext}>
               {children}

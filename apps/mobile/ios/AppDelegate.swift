@@ -6,6 +6,7 @@ import MMKV
 import React
 import ReactAppDependencyProvider
 import RNSentry
+import Sentry
 // NOTE: Cannot directly import Nitro modules (ReactNativeDeviceUtils, ReactNativeBundleUpdate,
 // NativeLogger) because their umbrella headers contain C++ (.hpp) files that cause Clang
 // dependency scanner failures. Using NSClassFromString + KVC as a workaround.
@@ -316,28 +317,18 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     // === Recovery Check ===
     let defaults = UserDefaults.standard
 
-    // Version-aware counter reset
     let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-    let storedVersion = defaults.string(forKey: BootRecoveryKeys.bootFailAppVersion) ?? ""
-    if !storedVersion.isEmpty && storedVersion != currentVersion {
-      defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    }
-    defaults.set(currentVersion, forKey: BootRecoveryKeys.bootFailAppVersion)
-
-    // Increment boot fail count; counter is reset in applicationDidEnterBackground
-    // on graceful exit, so only consecutive crashes accumulate
-    let oldCount = defaults.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    let newCount = oldCount + 1
-    defaults.set(newCount, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    defaults.synchronize()
-
-    NitroModuleBridge.logInfo("BootRecovery", "boot_fail_count: \(oldCount) -> \(newCount), shouldShowRecovery: \(newCount >= 3)")
+    // Decide recovery before loading a potentially broken OTA, even on a headless launch.
+    let failures = BootRecoveryCounter.beginLaunch(
+      defaults: defaults, version: currentVersion, crashedLastRun: SentrySDK.crashedLastRun
+    )
+    NitroModuleBridge.logInfo("BootRecovery", "prior boot failures: \(failures)")
 
     // Harness tests set this flag via globalSetup so the recovery page
     // never blocks React Native from starting during test runs.
     let isHarnessMode = defaults.bool(forKey: "onekey_harness_mode")
 
-    if !isHarnessMode && newCount >= 3 {
+    if !isHarnessMode && failures >= 2 {
       var rolledBack = false
       if let activeOtaVersion = NitroModuleBridge.currentBundleVersion(), !activeOtaVersion.isEmpty {
         let prefix = currentVersion + "-"
@@ -352,12 +343,12 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
            settings.set(failedTarget, forKey: "onekey_failed_ota_bundle") {
           settings.sync()
           NitroModuleBridge.clearUpdateBundleData()
-          defaults.set(1, forKey: BootRecoveryKeys.consecutiveBootFailCount)
+          defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
           defaults.synchronize()
           rolledBack = true
           NitroModuleBridge.logInfo(
             "BootRecovery",
-            "Rolled back active OTA bundle (\(activeOtaVersion)) after \(newCount) consecutive boot failures; continuing normal boot with built-in bundle"
+            "Rolled back active OTA bundle (\(activeOtaVersion)) after \(failures) consecutive boot failures; continuing normal boot with built-in bundle"
           )
         }
       }
@@ -435,7 +426,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     super.applicationDidEnterBackground(application)
     MarketWidgetQuoteReloader.shared.flushForBackground()
     let count = UserDefaults.standard.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    if count < 3 {
+    if count < 3 && !UserDefaults.standard.bool(forKey: BootRecoveryKeys.awaitingForeground) {
       UserDefaults.standard.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
       UserDefaults.standard.synchronize()
     }
@@ -521,6 +512,11 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
 
 class SceneDelegate: ExpoAppSceneDelegate {
+  override func sceneWillEnterForeground(_ scene: UIScene) {
+    BootRecoveryCounter.enterForeground(defaults: .standard)
+    super.sceneWillEnterForeground(scene)
+  }
+
   override func scene(
     _ scene: UIScene,
     willConnectTo session: UISceneSession,

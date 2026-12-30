@@ -3,6 +3,8 @@ import BigNumber from 'bignumber.js';
 import { EApproveType } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { MORPHO_MARKET_PROVIDER } from '../../borrowMarketDisplayName';
+
 import type {
   IBorrowActionType,
   IBorrowApproveTarget,
@@ -57,6 +59,40 @@ export function isBorrowTokenApprovalEnabled({
   );
 }
 
+/**
+ * Morpho lends and gives collateral back through its router, which acts for
+ * the account once allowed to: in full, or not at all
+ */
+export function getMorphoDelegationAllowance({
+  isAllowed,
+}: {
+  isAllowed: boolean;
+}) {
+  return isAllowed ? borrowMaxApprovalAllowanceThreshold.toFixed() : '0';
+}
+
+export function buildMorphoDelegationApproveTarget({
+  action,
+  provider,
+  isAllowed,
+  ...market
+}: Omit<IBorrowDelegationApproveTarget, 'allowance'> & {
+  action: IBorrowActionType;
+  isAllowed: boolean;
+}): IBorrowDelegationApproveTarget | undefined {
+  if (
+    provider !== MORPHO_MARKET_PROVIDER ||
+    (action !== 'borrow' && action !== 'withdraw')
+  ) {
+    return undefined;
+  }
+  return {
+    ...market,
+    provider,
+    allowance: getMorphoDelegationAllowance({ isAllowed }),
+  };
+}
+
 export function isBorrowDelegationApprovalEnabled({
   action,
   approveTarget,
@@ -65,7 +101,7 @@ export function isBorrowDelegationApprovalEnabled({
   approveTarget?: IBorrowDelegationApproveTarget;
 }) {
   return (
-    action === 'borrow' &&
+    (action === 'borrow' || action === 'withdraw') &&
     !!approveTarget?.provider &&
     !!approveTarget.marketAddress &&
     approveTarget.reserveAddress !== undefined

@@ -93,6 +93,7 @@ import type {
   IGasAccountActionParams,
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ERootRoutes,
   EScanQrCodeModalPages,
@@ -2102,6 +2103,13 @@ function TxConfirmActions(props: IProps) {
           readOnly || isGuardButton
             ? undefined
             : {
+                // 2026-12-30, Android 16 emulator, RN 0.88.0 (REACT-NATIVE-3RP).
+                // When fees arrive but Confirm stays disabled, opacity returns from 0.4 to 1.
+                // Fabric can lift the label into the footer while the exiting screen still
+                // owns it, so addViewAt throws. Keep the parent stable across both states.
+                // Same-frame dismissal passed 8/8 on 6.8.0 and 5/5 in the 6.9.0 footer repro.
+                // A later RN may fix this. Retest without the guard on upgrade.
+                collapsable: platformEnv.isNativeAndroid ? false : undefined,
                 disabled: decodeFailed || isSubmitDisabled,
                 loading:
                   sendTxStatus.isSubmitting ||
