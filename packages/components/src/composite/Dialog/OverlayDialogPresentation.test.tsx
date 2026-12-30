@@ -1,9 +1,13 @@
 /** @jest-environment jsdom */
+import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
+import { Animated } from 'react-native';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { useKeyboardTranslation } from '../../hooks/useKeyboardAnimation.native';
 
 import { OverlayDialogPresentation } from './OverlayDialogPresentation';
 
@@ -21,6 +25,9 @@ let mockPlatformOS = 'android';
 const mockSafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 const mockContentFrame = { x: 0, y: 0, width: 1000, height: 800 };
 jest.mock('react-native', () => ({
+  Animated:
+    jest.requireActual<typeof import('react-native')>('react-native-web')
+      .Animated,
   View: ({ children }: { children?: ReactNode }) => children,
   Platform: {
     select: (spec: Record<string, unknown>) =>
@@ -28,6 +35,18 @@ jest.mock('react-native', () => ({
   },
   useWindowDimensions: () => ({ width: 1000, height: 800 }),
 }));
+const mockImeHeight = new Animated.Value(0);
+const mockImeProgress = new Animated.Value(0);
+jest.mock('react-native-keyboard-controller', () => ({
+  useKeyboardContext: () => ({
+    animated: { height: mockImeHeight, progress: mockImeProgress },
+  }),
+}));
+jest.mock('../../hooks/useKeyboardAnimation', () =>
+  jest.requireActual<typeof import('../../hooks/useKeyboardAnimation.native')>(
+    '../../hooks/useKeyboardAnimation.native',
+  ),
+);
 jest.mock('../../hooks/useLayout', () => ({
   useSafeAreaFrame: () => mockContentFrame,
   useSafeAreaInsets: () => mockSafeAreaInsets,
@@ -411,6 +430,113 @@ it.each(['ios', 'android', 'web'])(
     expect(mockProps.scope).toBe('page');
   },
 );
+
+it('keeps moving when the closing IME is shorter than the navigation bar', () => {
+  const Sheet = () => {
+    const translateY = useKeyboardTranslation(48);
+    const style = useMemo(
+      () => ({ transform: [{ translateY }] }),
+      [translateY],
+    );
+    return <Animated.View testID="sheet-position" style={style} />;
+  };
+  const view = render(<Sheet />);
+  for (const [progress, offset] of [
+    [1, -256],
+    [0.5, -128],
+    [0.125, -32],
+    [0, 0],
+  ]) {
+    act(() => {
+      mockImeHeight.setValue(-304 * progress);
+      mockImeProgress.setValue(progress);
+    });
+    expect(view.getByTestId('sheet-position').style.transform).toBe(
+      `translateY(${offset}px)`,
+    );
+  }
+});
+
+it.each([0, 24, 48])(
+  'moves the Android sheet surface and title together with a %i dp system inset',
+  (inset) => {
+    mockSafeAreaInsets.bottom = inset;
+    const props = {
+      ...dialogProps,
+      isSheet: true,
+      disableDrag: true,
+      anchorSheetContentToBottom: true,
+    };
+    const view = render(<OverlayDialogPresentation {...props} />);
+    const body = view.getByTestId('dialog-body');
+    for (const height of [372, 428, 372]) {
+      view.rerender(
+        <OverlayDialogPresentation {...props} sheetBodyHeight={height} />,
+      );
+      expect(mockProps.presentation).toBe('fullscreen');
+      expect(mockProps.sheet).toBeUndefined();
+      expect(mockProps.animation?.enter).toMatchObject({
+        type: 'slide',
+        edge: 'bottom',
+        distance: 800,
+      });
+      expect(mockProps.children).toMatchObject({
+        props: {
+          collapsable: false,
+          pointerEvents: 'box-none',
+          style: {
+            flex: 1,
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+          },
+        },
+      });
+      // A negative margin leaves the painted bottom strip outside the
+      // native touch target and sends those taps to the backdrop.
+      expect(mockSurfaceProps).not.toHaveProperty('mb');
+      expect(mockSurfaceProps).toMatchObject({
+        pb: inset,
+        maxHeight: 736 + inset,
+      });
+      expect(view.getByTestId('dialog-body')).toBe(body);
+    }
+  },
+);
+
+it('keeps the native sheet for opt-outs, page sheets, draggable sheets and iOS', () => {
+  const props = {
+    ...dialogProps,
+    isSheet: true,
+    disableDrag: true,
+    sheetBodyHeight: 428,
+  };
+  const view = render(<OverlayDialogPresentation {...props} />);
+  expect(mockProps.presentation).toBe('sheet');
+  expect(mockProps.sheet?.height).toBeUndefined();
+  view.rerender(
+    <OverlayDialogPresentation
+      {...props}
+      anchorSheetContentToBottom
+      page={pageScope}
+    />,
+  );
+  expect(mockProps.presentation).toBe('sheet');
+  view.rerender(
+    <OverlayDialogPresentation
+      {...props}
+      anchorSheetContentToBottom
+      disableDrag={false}
+    />,
+  );
+  expect(mockProps.presentation).toBe('sheet');
+  mockPlatformOS = 'ios';
+  nativeEnv.isNativeAndroid = false;
+  view.rerender(
+    <OverlayDialogPresentation {...props} anchorSheetContentToBottom />,
+  );
+  expect(mockProps.presentation).toBe('sheet');
+  expect(mockProps.sheet?.height).toBeUndefined();
+});
 
 it('fits an Android global sheet to the app content beside a side navigation bar', () => {
   mockContentFrame.width = 952;

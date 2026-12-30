@@ -337,6 +337,7 @@ function DialogFrame({
   useInitialSafeAreaBottomInsetFallback = false,
   boundedSheetLayout = false,
   fixedHeaderFooterHeight,
+  anchorSheetContentToBottom,
 }: IDialogProps) {
   const intl = useIntl();
   // A dialog declared inside another overlay opens above it.
@@ -447,7 +448,7 @@ function DialogFrame({
   } = useSafeKeyboardAnimationStyle({
     useInitialSafeAreaBottomInsetFallback,
     trackKeyboardPadding: isBoundedDialogLayout,
-    trackKeyboardFrames: hasFixedHeaderFooter,
+    trackKeyboardFrames: hasFixedHeaderFooter || anchorSheetContentToBottom,
   });
   // The Tamagui floating panel's styling now lands on the centered card;
   // stacking and focus props are the overlay's business.
@@ -662,6 +663,7 @@ function DialogFrame({
       isSheet={useSheetPresentation}
       iosSheetWithInlineKeyboard={iosSheetWithInlineKeyboard}
       sheetBodyHeight={measuresSheetBody ? sheetBodyHeight : 0}
+      anchorSheetContentToBottom={anchorSheetContentToBottom}
       bg={contentContainerBg}
       dismissOnOverlayPress={dismissOnOverlayPress}
       dismissOnBackPress={!disableSystemClose}

@@ -150,6 +150,8 @@ interface IBasicDialogProps {
    * the close button fixed. No effect on web, desktop, or extension.
    */
   boundedSheetLayout?: boolean;
+  /** Anchor a non-draggable Android sheet to the window as its content resizes. */
+  anchorSheetContentToBottom?: boolean;
   /**
    * Native bounded-layout opt-in: keep the header and footer outside the
    * scrolling body. A number keeps the frame at its preferred height, while

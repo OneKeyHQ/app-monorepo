@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import {
+  Fragment,
+  createRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { debounce } from 'lodash';
@@ -37,6 +46,7 @@ import {
   useMedia,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
+import { getOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import {
   HeaderButtonGroup,
   HeaderIconButton,
@@ -63,12 +73,15 @@ import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetai
 import {
   EJotaiContextStoreNames,
   filterSwapHistoryPendingList,
+  settingsAtom,
   useInAppNotificationAtom,
   useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ISettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -270,13 +283,97 @@ const SwapSlippageHeightTransition = ({
   );
 };
 
+function useDialogSettingsUpdate() {
+  const [, setSettings] = useSettingsAtom();
+  const pending = useRef<ISettingsAtom | undefined>(undefined);
+  return useCallback(
+    (
+      update: (prev: ISettingsAtom) => ISettingsAtom,
+      onRejected?: () => void,
+    ) => {
+      if (
+        !platformEnv.isNativeAndroid ||
+        !platformEnv.enableNativeBackgroundThread
+      ) {
+        setSettings(update);
+        return;
+      }
+      // Recipient and slippage share one atom. Compose taps before the first
+      // local write lands, then read the live atom rather than a render snapshot.
+      void settingsAtom
+        .get()
+        .then(async (current) => {
+          const next = update(pending.current ?? current);
+          pending.current = next;
+          try {
+            await settingsAtom.setOptimistic(next);
+          } finally {
+            if (pending.current === next) pending.current = undefined;
+          }
+        })
+        .catch(() => {
+          onRejected?.();
+          defaultLogger.app.error.log('Swap settings update failed');
+        });
+    },
+    [setSettings],
+  );
+}
+
+function useSlippageEditor(
+  updateSettings: ReturnType<typeof useDialogSettingsUpdate>,
+) {
+  // A batched Auto → Custom must discard the old edit and focus a new input.
+  const nextEditorKey = useRef(0);
+  const [editorKey, setEditorKey] = useState(0);
+  const isCurrentEditor = useCallback(
+    () => editorKey === nextEditorKey.current,
+    [editorKey],
+  );
+  const setSlippage = useCallback(
+    (mode: ESwapSlippageSegmentKey, value?: number) => {
+      const auto = mode === ESwapSlippageSegmentKey.AUTO;
+      if (platformEnv.isNativeAndroid) {
+        if (auto) {
+          nextEditorKey.current += 1;
+        } else {
+          setEditorKey(nextEditorKey.current);
+        }
+      }
+      const key = nextEditorKey.current;
+      updateSettings(
+        (previous) => ({
+          ...previous,
+          swapSlippagePercentageMode: mode,
+          swapSlippagePercentageCustomValue:
+            value ?? previous.swapSlippagePercentageCustomValue,
+        }),
+        () => {
+          // A rejected Auto write restores Custom. Accept its next edit.
+          if (auto && nextEditorKey.current === key) setEditorKey(key);
+        },
+      );
+    },
+    [updateSettings],
+  );
+  return { editorKey, isCurrentEditor, setSlippage };
+}
+
 const SwapSlippageCustomContent = ({
   swapSlippage,
+  setSlippage,
+  isCurrentEditor,
+  finishEdit,
+  boundedSheetLayout,
 }: {
   swapSlippage: ISwapSlippageSegmentItem;
+  setSlippage: ReturnType<typeof useSlippageEditor>['setSlippage'];
+  isCurrentEditor: () => boolean;
+  boundedSheetLayout: boolean;
+  finishEdit: RefObject<(() => void) | null>;
 }) => {
+  const [showPreset, setShowPreset] = useState(false);
   const intl = useIntl();
-  const [, setSettings] = useSettingsAtom();
   const [customValueState, setCustomValueState] = useState<{
     status: ESwapSlippageCustomStatus;
     message: string;
@@ -284,6 +381,12 @@ const SwapSlippageCustomContent = ({
   const handleSlippageChange = useMemo(
     () =>
       debounce((value: string) => {
+        // An edit can arrive after Auto was pressed but before the editor unmounts.
+        if (
+          !isCurrentEditor() ||
+          (platformEnv.isNativeAndroid && !finishEdit.current)
+        )
+          return;
         const valueBN = new BigNumber(value);
         if (
           valueBN.isNaN() ||
@@ -298,11 +401,7 @@ const SwapSlippageCustomContent = ({
           });
           return;
         }
-        setSettings((s) => ({
-          ...s,
-          swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
-          swapSlippagePercentageCustomValue: valueBN.toNumber(),
-        }));
+        setSlippage(ESwapSlippageSegmentKey.CUSTOM, valueBN.toNumber());
         if (valueBN.lte(swapSlippageWillFailMinValue)) {
           setCustomValueState({
             status: ESwapSlippageCustomStatus.WRONG,
@@ -332,22 +431,49 @@ const SwapSlippageCustomContent = ({
           message: '',
         });
       }, 350),
-    [intl, setSettings],
+    [finishEdit, intl, isCurrentEditor, setSlippage],
   );
+  useLayoutEffect(() => {
+    if (!platformEnv.isNativeAndroid) return;
+    // The portal remains mounted during exit. Commit once at close start so
+    // an old draft cannot overwrite the next dialog's mode or preset.
+    finishEdit.current = () => {
+      handleSlippageChange.flush();
+      finishEdit.current = null;
+    };
+    return () => {
+      if (!isCurrentEditor()) {
+        dismissKeyboard();
+      } else if (finishEdit.current) {
+        handleSlippageChange.flush();
+      }
+      handleSlippageChange.cancel();
+      finishEdit.current = null;
+    };
+  }, [finishEdit, handleSlippageChange, isCurrentEditor]);
   return (
     <YStack gap="$4">
       <XStack gap="$2.5">
         <SlippageInput
           swapSlippage={swapSlippage}
-          onChangeText={handleSlippageChange}
+          onChangeText={(text) => {
+            setShowPreset(false);
+            handleSlippageChange(text);
+          }}
+          props={{
+            ...(boundedSheetLayout ? { autoScrollToTop: false } : undefined),
+            ...(showPreset ? { value: String(swapSlippage.value) } : undefined),
+          }}
           testID={SwapTestIDs.slippageCustomInput}
         />
         <XStack>
           {swapSlippageCustomDefaultList.map((item, index) => (
-            <>
+            <Fragment key={item}>
               <Button
                 testID="swap-btn"
-                key={item}
+                // A positive debounce runs on the leading edge. The default
+                // defers the preset until after a subsequent Auto tap.
+                onPressDebounce={platformEnv.isNativeAndroid ? 1 : undefined}
                 variant="secondary"
                 size="medium"
                 borderTopRightRadius={index !== 2 ? 0 : '$2'}
@@ -355,15 +481,15 @@ const SwapSlippageCustomContent = ({
                 borderTopLeftRadius={index !== 0 ? 0 : '$2'}
                 borderBottomLeftRadius={index !== 0 ? 0 : '$2'}
                 onPress={() => {
+                  if (platformEnv.isNativeAndroid) {
+                    handleSlippageChange.cancel();
+                    setShowPreset(true);
+                  }
                   setCustomValueState({
                     status: ESwapSlippageCustomStatus.NORMAL,
                     message: '',
                   });
-                  setSettings((s) => ({
-                    ...s,
-                    swapSlippagePercentageCustomValue: item,
-                    swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
-                  }));
+                  setSlippage(ESwapSlippageSegmentKey.CUSTOM, item);
                 }}
               >{`${item}${
                 index === swapSlippageCustomDefaultList.length - 1 ? '  ' : ''
@@ -371,7 +497,7 @@ const SwapSlippageCustomContent = ({
               {index !== swapSlippageCustomDefaultList.length - 1 ? (
                 <Divider vertical />
               ) : null}
-            </>
+            </Fragment>
           ))}
         </XStack>
       </XStack>
@@ -392,11 +518,47 @@ const SwapSlippageCustomContent = ({
   );
 };
 
+const SwapSettingsScrollView = ({ children }: { children: ReactNode }) => {
+  const keyboardHeight = useKeyboardHeight();
+  const { top: safeAreaTop } = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const dialogContentMaxHeight = useMemo(() => {
+    if (!platformEnv.isNative || keyboardHeight <= 0) {
+      return undefined;
+    }
+
+    const availableHeight =
+      windowHeight -
+      keyboardHeight -
+      safeAreaTop -
+      SWAP_SETTINGS_DIALOG_TOP_SAFE_GAP -
+      SWAP_SETTINGS_DIALOG_CHROME_HEIGHT;
+
+    return Math.max(availableHeight, SWAP_SETTINGS_DIALOG_MIN_CONTENT_HEIGHT);
+  }, [keyboardHeight, safeAreaTop, windowHeight]);
+  return (
+    <ScrollView
+      mx="$-5"
+      px="$5"
+      pb="$5"
+      maxHeight={dialogContentMaxHeight}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      {children}
+    </ScrollView>
+  );
+};
+
 const SwapSettingsDialogContent = ({
+  boundedSheetLayout,
+  finishEdit,
   activityHubAction,
   marketPresetSettings,
   swapType,
 }: {
+  boundedSheetLayout: boolean;
+  finishEdit: RefObject<(() => void) | null>;
   activityHubAction?: {
     onOpenReferral: IActivityHubOpenReferral;
   };
@@ -405,9 +567,11 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const [, setNoPersistSettings] = useSettingsAtom();
+  const updateSettings = useDialogSettingsUpdate();
+  const { editorKey, isCurrentEditor, setSlippage } =
+    useSlippageEditor(updateSettings);
   const [swapEnableRecipientAddress, setRecipientAddressSetting] =
-    useSwapRecipientAddressSetting();
+    useSwapRecipientAddressSetting(updateSettings);
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
     useSettingsPersistAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -415,9 +579,6 @@ const SwapSettingsDialogContent = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const { cleanQuoteInterval, closeQuoteEvent, quoteAction, resetQuoteAction } =
     useSwapActions().current;
-  const keyboardHeight = useKeyboardHeight();
-  const { top: safeAreaTop } = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const focusSwapPro = useMemo(() => {
     return isSwapProModeActive(resolvedSwapType, platformEnv.isNative);
   }, [resolvedSwapType]);
@@ -439,20 +600,6 @@ const SwapSettingsDialogContent = ({
     resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
     resolvedSwapType !== ESwapTabSwitchType.STOCK &&
     resolvedSwapType !== ESwapTabSwitchType.TWAP;
-  const dialogContentMaxHeight = useMemo(() => {
-    if (!platformEnv.isNative || keyboardHeight <= 0) {
-      return undefined;
-    }
-
-    const availableHeight =
-      windowHeight -
-      keyboardHeight -
-      safeAreaTop -
-      SWAP_SETTINGS_DIALOG_TOP_SAFE_GAP -
-      SWAP_SETTINGS_DIALOG_CHROME_HEIGHT;
-
-    return Math.max(availableHeight, SWAP_SETTINGS_DIALOG_MIN_CONTENT_HEIGHT);
-  }, [keyboardHeight, safeAreaTop, windowHeight]);
   const rightTrigger = useMemo(
     () => (
       <SegmentControl
@@ -480,16 +627,10 @@ const SwapSettingsDialogContent = ({
           ),
           value: item.key,
         }))}
-        onChange={(value) => {
-          const keyValue = value as ESwapSlippageSegmentKey;
-          setNoPersistSettings((s) => ({
-            ...s,
-            swapSlippagePercentageMode: keyValue,
-          }));
-        }}
+        onChange={(value) => setSlippage(value as ESwapSlippageSegmentKey)}
       />
     ),
-    [intl, setNoPersistSettings, slippageItem.key],
+    [intl, setSlippage, slippageItem.key],
   );
   const dialogRef = useRef<ReturnType<typeof Dialog.show> | null>(null);
   const handleProviderManagerSaved = useCallback(async () => {
@@ -521,7 +662,7 @@ const SwapSettingsDialogContent = ({
   ]);
   const slippageContent = useMemo(
     () => (
-      <YStack gap="$5">
+      <YStack gap={boundedSheetLayout ? '$4' : '$5'}>
         <SwapSettingsSlippageItem
           title={intl.formatMessage({
             id: ETranslations.swap_page_provider_slippage_tolerance,
@@ -529,120 +670,143 @@ const SwapSettingsDialogContent = ({
           rightTrigger={rightTrigger}
         />
         {slippageItem.key === ESwapSlippageSegmentKey.CUSTOM ? (
-          <SwapSlippageCustomContent swapSlippage={slippageItem} />
+          <SwapSlippageCustomContent
+            key={editorKey}
+            swapSlippage={slippageItem}
+            setSlippage={setSlippage}
+            isCurrentEditor={isCurrentEditor}
+            finishEdit={finishEdit}
+            boundedSheetLayout={boundedSheetLayout}
+          />
         ) : null}
       </YStack>
     ),
-    [intl, rightTrigger, slippageItem],
+    [
+      editorKey,
+      finishEdit,
+      boundedSheetLayout,
+      intl,
+      isCurrentEditor,
+      rightTrigger,
+      setSlippage,
+      slippageItem,
+    ],
   );
-  return (
-    <ScrollView
-      mx="$-5"
-      px="$5"
-      pb="$5"
-      maxHeight={dialogContentMaxHeight}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-    >
-      <YStack gap="$5">
-        {showSwapSettingsSlippage ? (
-          <>
-            {platformEnv.isNative ? (
-              <HeightTransition>{slippageContent}</HeightTransition>
-            ) : (
-              <SwapSlippageHeightTransition>
-                {slippageContent}
-              </SwapSlippageHeightTransition>
-            )}
-            <Divider {...swapSettingsDividerProps} />
-          </>
-        ) : null}
-        {showSmartModeSetting ? (
-          <SwapSettingsCommonItem
+  const content = (
+    <YStack gap="$5">
+      {showSwapSettingsSlippage ? (
+        <>
+          {platformEnv.isNative ? (
+            <HeightTransition
+              skipInitialAnimation={boundedSheetLayout}
+              // Let the row finish expanding as Android starts lifting the sheet.
+              duration={
+                boundedSheetLayout &&
+                slippageItem.key === ESwapSlippageSegmentKey.CUSTOM
+                  ? 110
+                  : undefined
+              }
+            >
+              {slippageContent}
+            </HeightTransition>
+          ) : (
+            <SwapSlippageHeightTransition>
+              {slippageContent}
+            </SwapSlippageHeightTransition>
+          )}
+          <Divider {...swapSettingsDividerProps} />
+        </>
+      ) : null}
+      {showSmartModeSetting ? (
+        <SwapSettingsCommonItem
+          title={intl.formatMessage({
+            id: ETranslations.swap_page_settings_simple_mode,
+          })}
+          content={intl.formatMessage({
+            id: ETranslations.description_sim_swap_smart_mode,
+          })}
+          badgeContent="Beta"
+          value={swapBatchApproveAndSwap}
+          onChange={(v) => {
+            setPersistSettings((s) => ({
+              ...s,
+              swapBatchApproveAndSwap: v,
+            }));
+          }}
+        />
+      ) : null}
+      {focusSwapPro ? null : (
+        <SwapSettingsCommonItem
+          title={intl.formatMessage({
+            id: ETranslations.swap_page_settings_recipient_title,
+          })}
+          content={intl.formatMessage({
+            id: ETranslations.swap_page_settings_recipient_content,
+          })}
+          value={swapEnableRecipientAddress}
+          onChange={setRecipientAddressSetting}
+        />
+      )}
+      {showProviderSettings ? (
+        <>
+          <SwapProviderSettingItem
             title={intl.formatMessage({
-              id: ETranslations.swap_page_settings_simple_mode,
+              id: ETranslations.swap_settings_manage_swap,
             })}
-            content={intl.formatMessage({
-              id: ETranslations.description_sim_swap_smart_mode,
-            })}
-            badgeContent="Beta"
-            value={swapBatchApproveAndSwap}
-            onChange={(v) => {
-              setPersistSettings((s) => ({
-                ...s,
-                swapBatchApproveAndSwap: v,
-              }));
+            onPress={() => {
+              dialogRef.current = Dialog.show({
+                title: intl.formatMessage({
+                  id: ETranslations.swap_settings_manage_swap,
+                }),
+                disableDrag: true,
+                renderContent: (
+                  <ProviderManageContainer
+                    mode="singleSwap"
+                    onSaved={handleProviderManagerSaved}
+                  />
+                ),
+                showConfirmButton: false,
+                showCancelButton: false,
+              });
             }}
           />
-        ) : null}
-        {focusSwapPro ? null : (
-          <SwapSettingsCommonItem
+          <SwapProviderSettingItem
             title={intl.formatMessage({
-              id: ETranslations.swap_page_settings_recipient_title,
+              id: ETranslations.swap_settings_manage_bridge,
             })}
-            content={intl.formatMessage({
-              id: ETranslations.swap_page_settings_recipient_content,
-            })}
-            value={swapEnableRecipientAddress}
-            onChange={setRecipientAddressSetting}
+            onPress={() => {
+              dialogRef.current = Dialog.show({
+                title: intl.formatMessage({
+                  id: ETranslations.swap_settings_manage_bridge,
+                }),
+                disableDrag: true,
+                renderContent: (
+                  <ProviderManageContainer
+                    mode="crossChain"
+                    onSaved={handleProviderManagerSaved}
+                  />
+                ),
+                showConfirmButton: false,
+                showCancelButton: false,
+              });
+            }}
           />
-        )}
-        {showProviderSettings ? (
-          <>
-            <SwapProviderSettingItem
-              title={intl.formatMessage({
-                id: ETranslations.swap_settings_manage_swap,
-              })}
-              onPress={() => {
-                dialogRef.current = Dialog.show({
-                  title: intl.formatMessage({
-                    id: ETranslations.swap_settings_manage_swap,
-                  }),
-                  disableDrag: true,
-                  renderContent: (
-                    <ProviderManageContainer
-                      mode="singleSwap"
-                      onSaved={handleProviderManagerSaved}
-                    />
-                  ),
-                  showConfirmButton: false,
-                  showCancelButton: false,
-                });
-              }}
-            />
-            <SwapProviderSettingItem
-              title={intl.formatMessage({
-                id: ETranslations.swap_settings_manage_bridge,
-              })}
-              onPress={() => {
-                dialogRef.current = Dialog.show({
-                  title: intl.formatMessage({
-                    id: ETranslations.swap_settings_manage_bridge,
-                  }),
-                  disableDrag: true,
-                  renderContent: (
-                    <ProviderManageContainer
-                      mode="crossChain"
-                      onSaved={handleProviderManagerSaved}
-                    />
-                  ),
-                  showConfirmButton: false,
-                  showCancelButton: false,
-                });
-              }}
-            />
-          </>
-        ) : null}
-        {activityHubAction ? (
-          <>
-            <Divider {...swapSettingsDividerProps} />
-            <SwapActivityHubSettingsItem
-              onOpenReferral={activityHubAction.onOpenReferral}
-            />
-          </>
-        ) : null}
-      </YStack>
-    </ScrollView>
+        </>
+      ) : null}
+      {activityHubAction ? (
+        <>
+          <Divider {...swapSettingsDividerProps} />
+          <SwapActivityHubSettingsItem
+            onOpenReferral={activityHubAction.onOpenReferral}
+          />
+        </>
+      ) : null}
+    </YStack>
+  );
+  return boundedSheetLayout ? (
+    content
+  ) : (
+    <SwapSettingsScrollView>{content}</SwapSettingsScrollView>
   );
 };
 
@@ -948,7 +1112,18 @@ export function SwapSettingsHeaderButton({
       return;
     }
 
+    // Let the native sheet own keyboard avoidance. A second height cap
+    // applied on keyboardDidShow makes the opening sheet jump back down.
+    const boundedSheetLayout =
+      !!platformEnv.isNativeAndroid &&
+      (resolvedSwapType === ESwapTabSwitchType.SWAP ||
+        resolvedSwapType === ESwapTabSwitchType.BRIDGE) &&
+      getOverlayWidthClass(Dimensions.get('window').width) !== 'expanded';
+    const finishEdit = createRef<() => void>();
     Dialog.show({
+      onCloseStart: () => finishEdit.current?.(),
+      boundedSheetLayout,
+      anchorSheetContentToBottom: boundedSheetLayout,
       title: intl.formatMessage({
         id: ETranslations.swap_page_settings,
       }),
@@ -956,6 +1131,8 @@ export function SwapSettingsHeaderButton({
       renderContent: (
         <SwapProviderMirror storeName={swapStoreName}>
           <SwapSettingsDialogContent
+            finishEdit={finishEdit}
+            boundedSheetLayout={boundedSheetLayout}
             activityHubAction={activityHubAction}
             marketPresetSettings={marketPresetSettings}
             swapType={swapType}
@@ -969,7 +1146,14 @@ export function SwapSettingsHeaderButton({
       }),
       showFooter: true,
     });
-  }, [activityHubAction, intl, marketPresetSettings, swapStoreName, swapType]);
+  }, [
+    activityHubAction,
+    intl,
+    marketPresetSettings,
+    resolvedSwapType,
+    swapStoreName,
+    swapType,
+  ]);
 
   if (slippageTitle) {
     return (
