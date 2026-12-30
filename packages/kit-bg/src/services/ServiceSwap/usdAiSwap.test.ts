@@ -525,4 +525,87 @@ describe('USD.AI USDC swaps', () => {
       }
     },
   );
+
+  it('accepts LI.FI ceiling-rounded estimate.toAmountMin under tiny adverse build drift while preserving explicit 1-unit stricter floors (OK-69508)', () => {
+    // Real 100,000 USDC -> sUSDai quote from OK-69508 retest CSV (0.5% slippage):
+    // quoteExpected * 0.995 = 87490383595011452631611.445
+    // App floor = ...11, LI.FI ceiling estimate.toAmountMin = ...12 (+1 wei)
+    const usdcAtoms = '100000000000';
+    const quoteToAmount = '87930.033763830605659911';
+    const buildToAmount = '87930.033760969102659911'; // -3.25e-7 bps drift
+    const lifiRoundedQuoteMin = '87490383595011452631612';
+    const lifiRoundedBuildMin = '87490383592164257146612';
+    const base = fixture({
+      direct: true,
+      minimum: lifiRoundedBuildMin,
+      legs: [leg(usdcAtoms, ArbitrumSUSDai)],
+    }).request;
+    const roundedQuote = {
+      ...base.quote,
+      fromAmount: '100000',
+      toAmount: quoteToAmount,
+      quoteResultCtx: {
+        lifiQuoteResultCtx: {
+          stepInfo: {
+            action: { slippage: 0.005 },
+            estimate: {
+              approvalAddress: router,
+              toAmountMin: lifiRoundedQuoteMin,
+            },
+          },
+        },
+      },
+    };
+    const driftedBuild = {
+      ...base.build,
+      fromAmount: '100000',
+      toAmount: buildToAmount,
+      slippage: 0.5,
+    };
+
+    expect(
+      verifyUSDaiSwap({
+        ...base,
+        amount: '100000',
+        quote: roundedQuote,
+        build: driftedBuild,
+      }).spender,
+    ).toBe(router);
+
+    // Explicit quote.minToAmount at the exact same +1 wei value IS an explicit promise and MUST reject
+    expect(() =>
+      verifyUSDaiSwap({
+        ...base,
+        amount: '100000',
+        quote: {
+          ...roundedQuote,
+          minToAmount: '87490.383595011452631612',
+        },
+        build: driftedBuild,
+      }),
+    ).toThrow('Unsupported USD.AI swap');
+
+    // estimate.toAmountMin 1 wei ABOVE LI.FI's own slippage ceiling (...13) MUST still reject
+    expect(() =>
+      verifyUSDaiSwap({
+        ...base,
+        amount: '100000',
+        quote: {
+          ...roundedQuote,
+          quoteResultCtx: {
+            lifiQuoteResultCtx: {
+              stepInfo: {
+                action: { slippage: 0.005 },
+                estimate: {
+                  approvalAddress: router,
+                  toAmountMin: '87490383595011452631613',
+                },
+              },
+            },
+          },
+        },
+        build: driftedBuild,
+      }),
+    ).toThrow('Unsupported USD.AI swap');
+  });
 });
