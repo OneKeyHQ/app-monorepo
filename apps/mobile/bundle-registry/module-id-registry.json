@@ -28705,6 +28705,7 @@
     "packages/kit/src/views/Swap/hooks/useSwapStockTokenDetail.ts": 20635,
     "packages/kit/src/views/Swap/hooks/useSwapStockTopUp.ts": 3709,
     "packages/kit/src/views/Swap/hooks/useSwapStockTradeInputs.ts": 4990,
+    "packages/kit/src/views/Swap/hooks/useSwapTabSelection.ts": 9876,
     "packages/kit/src/views/Swap/hooks/useSwapTokenContractLookup.ts": 21410,
     "packages/kit/src/views/Swap/hooks/useSwapTokenRiskCheck.ts": 16628,
     "packages/kit/src/views/Swap/hooks/useSwapTokenSelectorFavorites.ts": 3224,
