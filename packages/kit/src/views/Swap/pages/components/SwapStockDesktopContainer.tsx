@@ -950,15 +950,11 @@ export function StockAmountInput({
     editor,
     onFocus: handleKeypadFocus,
     onBlur: handleKeypadBlur,
-    onMax,
-    onSelectStage,
   } = useSwapAmountEditor({
     value: inputValue ?? '',
-    isMax: amountInputState.isMax,
+    maxAmountSnapshot: amountInputState.maxAmountSnapshot,
     focused: amountFocused,
     enabled: keypadApplies,
-    onBalanceMaxPress,
-    onSelectPercentageStage,
   });
   // Bumped when the keypad refuses a key, which shakes the card
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
@@ -1027,7 +1023,8 @@ export function StockAmountInput({
     isUnavailable: !contentLoading && balanceRetryAvailable,
     refreshing: balanceRefreshing,
     onRefresh: onBalanceRefreshPress,
-    onMax: !contentLoading && balanceActionsReady ? onMax : undefined,
+    onMax:
+      !contentLoading && balanceActionsReady ? onBalanceMaxPress : undefined,
   });
 
   const card = (
@@ -1176,7 +1173,7 @@ export function StockAmountInput({
           onReject={handleKeypadReject}
           disabled={contentLoading}
           stagesDisabled={!balanceActionsReady}
-          onSelectStage={onSelectStage}
+          onSelectStage={onSelectPercentageStage}
         />
       ) : null}
     </YStack>

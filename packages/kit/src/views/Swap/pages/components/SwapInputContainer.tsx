@@ -581,14 +581,14 @@ const SwapInputContainer = ({
   );
   const swapEditor = useSwapAmountEditor({
     value: amountValue ?? '',
-    isMax: fromTokenAmount.maxAmountSnapshot?.displayAmount === amountValue,
+    maxAmountSnapshot: isPayField
+      ? fromTokenAmount.maxAmountSnapshot
+      : undefined,
     focused: amountFocused,
     enabled: keypadApplies,
     onCardTouch: amountKeypadStore?.markPayCardTouch,
-    onBalanceMaxPress,
-    onSelectPercentageStage,
   });
-  const { editor, focus: focusKeypadInput, onMax, onSelectStage } = swapEditor;
+  const { editor, focus: focusKeypadInput } = swapEditor;
   // Bumped when the keypad refuses a key, which shakes the amount
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
   const handleKeypadChange = useCallback(
@@ -765,7 +765,7 @@ const SwapInputContainer = ({
           onMax:
             isScopedSourceBalanceUnavailable || isBalanceScaleUnknown
               ? undefined
-              : onMax,
+              : onBalanceMaxPress,
         })
       : undefined;
 
@@ -1043,7 +1043,7 @@ const SwapInputContainer = ({
           onReject={handleKeypadReject}
           disabled={readOnly || inputIsLoading}
           stagesDisabled={isPercentageInputBlocked}
-          onSelectStage={onSelectStage}
+          onSelectStage={onSelectPercentageStage}
         />
       ) : null}
     </YStack>
