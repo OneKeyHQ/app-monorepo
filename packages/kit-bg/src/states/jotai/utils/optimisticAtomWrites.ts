@@ -10,6 +10,7 @@ type IPendingOptimisticWrite = {
   seq: number;
   value: unknown;
   updater?: (prev: unknown) => unknown;
+  keys?: ReadonlyArray<string>;
 };
 
 type IUnobservedWrite = {
@@ -45,6 +46,25 @@ const matchesKeys = (
   keys.every(
     (k) => hasOwn(left, k) === hasOwn(right, k) && isEqual(left[k], right[k]),
   );
+const isPending = (state: IOptimisticAtomState, seq: number) =>
+  state.pending.some((write) => write.seq === seq);
+
+function applyAcceptedWrites(
+  state: IOptimisticAtomState,
+  payload: Record<string, unknown>,
+) {
+  let base: Record<string, unknown> | undefined;
+  for (const entry of state.unobserved) {
+    if (!isPending(state, entry.seq)) {
+      base ??= { ...payload };
+      for (const key of entry.keys) {
+        if (hasOwn(entry.sentValue, key)) base[key] = entry.sentValue[key];
+        else delete base[key];
+      }
+    }
+  }
+  return base ?? payload;
+}
 
 // A store reset can replace an idle atom while echoes are still outstanding.
 // Read lazily so unrelated broadcasts never have to read the backing atom.
@@ -116,15 +136,18 @@ export function beginOptimisticAtomWrite({
   };
   if (!existing) stateByAtom.set(name, state);
   seqCounter += 1;
+  const scopeKeys =
+    updater && keys?.length && isPlainRecord(nextValue) ? [...keys] : undefined;
   state.pending.push({
     seq: seqCounter,
     value: nextValue,
     ...(updater ? { updater } : undefined),
+    ...(scopeKeys ? { keys: scopeKeys } : undefined),
   });
-  if (updater && keys?.length && isPlainRecord(nextValue)) {
+  if (scopeKeys && isPlainRecord(nextValue)) {
     state.unobserved.push({
       seq: seqCounter,
-      keys: [...keys],
+      keys: scopeKeys,
       sentValue: nextValue,
     });
     if (state.unobserved.length > MAX_UNOBSERVED_WRITES) {
@@ -157,10 +180,7 @@ export function settleOptimisticAtomWrite({
     // A scoped write sends a full snapshot including earlier taps; an older RPC
     // finishing late must not restore its superseded snapshot.
     if (write.updater) {
-      for (const earlier of state.pending.slice(0, index)) {
-        earlier.value = write.value;
-        earlier.updater = identity;
-      }
+      state.pending.splice(0, index);
     } else {
       state.unobserved.length = 0;
     }
@@ -170,15 +190,22 @@ export function settleOptimisticAtomWrite({
       echoIndex !== -1 ? state.unobserved.splice(echoIndex, 1) : [];
     // Fold a rejected write's transition into the newer pending snapshot built on it.
     const next = write.updater ? state.pending[index] : undefined;
-    if (write.updater && next?.updater) {
+    if (write.updater && write.updater !== identity && next?.updater) {
       const prevUpdater = write.updater;
       const nextUpdater = next.updater;
       next.updater = (prev) => nextUpdater(prevUpdater(prev));
+      const mergedKeys =
+        write.keys?.length && next.keys?.length
+          ? [...new Set([...next.keys, ...write.keys])]
+          : undefined;
+      if (mergedKeys) next.keys = mergedKeys;
       const successor = dropped
         ? state.unobserved.find((entry) => entry.seq === next.seq)
         : undefined;
       if (dropped && successor) {
-        successor.keys = [...new Set([...successor.keys, ...dropped.keys])];
+        successor.keys = mergedKeys ?? [
+          ...new Set([...successor.keys, ...dropped.keys]),
+        ];
       }
     }
   }
@@ -226,71 +253,44 @@ export function resolveBgEchoForOptimisticWrite(
   if (exactIndex !== -1) {
     const { seq } = state.unobserved[exactIndex];
     state.unobserved.splice(0, exactIndex + 1);
-    // A later completed write supersedes this echo, unless the same snapshot
-    // could also be the last broadcast of a coalesced batch (A → B → A).
-    for (let i = state.unobserved.length - 1; i >= 0; i -= 1) {
-      const entry = state.unobserved[i];
-      if (isEqual(entry.sentValue, payload)) break;
-      if (!state.pending.some((w) => w.seq === entry.seq)) {
-        return { ignore: true };
-      }
-    }
     for (const write of state.pending) {
       if (write.seq <= seq) write.updater = identity;
     }
-    return applyBaseAndReplay(name, state, payload);
+    return applyBaseAndReplay(name, state, applyAcceptedWrites(state, payload));
   }
 
-  // The background can coalesce writes with a change to another field.
-  // Match the earliest remaining scope and replay only newer local edits.
-  const matchIndex = state.unobserved.findIndex(({ keys, sentValue }) =>
-    matchesKeys(payload, sentValue, keys),
+  // The background can coalesce writes with changes to other fields. Confirm
+  // a scope when its keys match (unless still pending with unchanged bg keys),
+  // confirm earlier writes when a key change proves bg moved past them, and
+  // supersede scopes replaced by a brand-new external value.
+  const original = state.unobserved;
+  let witnessSeq = -1;
+  const matchedSeqByKey = new Map<string, number>();
+  for (const entry of original) {
+    if (
+      !entry.keys.every((key) => matchedSeqByKey.has(key)) &&
+      matchesKeys(payload, entry.sentValue, entry.keys)
+    ) {
+      const changed = !matchesKeys(prevBg, payload, entry.keys);
+      if (changed || !isPending(state, entry.seq)) {
+        for (const key of entry.keys) matchedSeqByKey.set(key, entry.seq);
+        if (changed) witnessSeq = entry.seq;
+      }
+    }
+  }
+  const isConfirmed = (seq: number, keys: ReadonlyArray<string>) =>
+    seq <= witnessSeq ||
+    keys.every((key) => (matchedSeqByKey.get(key) ?? -1) >= seq) ||
+    (!matchesKeys(prevBg, payload, keys) &&
+      !original.some((entry) => matchesKeys(payload, entry.sentValue, keys)));
+
+  state.unobserved = original.filter(
+    (entry) => !isConfirmed(entry.seq, entry.keys),
   );
-  // A new value not present in the last bg broadcast or any sent snapshot
-  // supersedes that scope.
-  for (const { seq, keys } of state.unobserved) {
-    if (seq === state.unobserved[matchIndex]?.seq) break;
-    if (
-      !matchesKeys(prevBg, payload, keys) &&
-      !state.unobserved.some((entry) =>
-        matchesKeys(payload, entry.sentValue, keys),
-      )
-    ) {
-      const pending = state.pending.find((write) => write.seq === seq);
-      if (pending) pending.updater = identity;
+  for (const write of state.pending) {
+    if (write.keys && isConfirmed(write.seq, write.keys)) {
+      write.updater = identity;
     }
   }
-
-  let base = payload;
-  if (matchIndex >= 0) {
-    const { seq, keys, sentValue } = state.unobserved[matchIndex];
-    state.unobserved.splice(0, matchIndex + 1);
-    for (const write of state.pending) {
-      if (write.seq <= seq) write.updater = identity;
-    }
-    // Pending edits will be replayed below. A newer accepted edit to these
-    // keys must survive even if its broadcast is still in transit.
-    let lastForKeys: IUnobservedWrite | undefined;
-    for (let i = state.unobserved.length - 1; i >= 0; i -= 1) {
-      if (state.unobserved[i].keys.some((k) => keys.includes(k))) {
-        lastForKeys = state.unobserved[i];
-        break;
-      }
-    }
-    if (
-      lastForKeys &&
-      !state.pending.some((w) => w.seq === lastForKeys.seq) &&
-      !matchesKeys(lastForKeys.sentValue, sentValue, keys)
-    ) {
-      base = { ...payload };
-      for (const key of keys) {
-        if (hasOwn(lastForKeys.sentValue, key)) {
-          base[key] = lastForKeys.sentValue[key];
-        } else {
-          delete base[key];
-        }
-      }
-    }
-  }
-  return applyBaseAndReplay(name, state, base);
+  return applyBaseAndReplay(name, state, applyAcceptedWrites(state, payload));
 }

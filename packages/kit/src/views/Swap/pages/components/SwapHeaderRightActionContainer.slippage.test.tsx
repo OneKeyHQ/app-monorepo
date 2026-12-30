@@ -573,28 +573,79 @@ it.each([
   { taps: ['0.5%'], early: 0 },
   { taps: ['0.5%'], early: 2 },
   { taps: ['0.5%', '0.1%'], early: 1 },
+  { taps: ['0.5%', '0.1%'], early: 2 },
 ])(
   'uses the coalesced preset snapshot after a delayed privacy broadcast ($early early replies)',
   async ({ taps, early }) => {
     const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
     await receive(initial);
     openDialog();
-    const replies = Array.from({ length: taps.length + 1 }, () => {
-      const reply = Promise.withResolvers<void>();
-      mockSend.mockReturnValueOnce(reply.promise);
-      return reply.resolve;
-    });
+    const replies = Array.from({ length: taps.length + 1 }, delayWrite);
     await press(...taps);
     jest.advanceTimersByTime(1);
     await press('0.5%');
     expect(mockSend).toHaveBeenCalledTimes(replies.length);
     const coalesced = sent();
-    await act(async () =>
-      replies.slice(0, early).forEach((resolve) => resolve()),
-    );
+    for (const settle of replies.slice(0, early)) await settle(true);
     await receive(buildSwapIncognitoSettingsUpdate(initial, true));
     await receive(coalesced);
-    await act(async () => replies.slice(early).forEach((resolve) => resolve()));
+    for (const settle of replies.slice(early)) await settle(true);
     expect(settings()).toEqual(coalesced);
   },
 );
+
+it.each([
+  { settled: [], pending: ['Recipient', '0.5%'], next: '0.1%', rec: true },
+  { settled: ['0.5%', '0.1%'], pending: ['Auto'], next: 'Custom', rec: false },
+  { settled: ['0.1%'], pending: ['Auto'], next: 'Custom', rec: false },
+])(
+  'keeps prior edits across a delayed privacy echo ($settled / $pending -> $next)',
+  async ({ settled, pending, next, rec }) => {
+    const initial = {
+      ...settings(),
+      swapSlippagePercentageMode: 'Custom',
+      swapSlippagePercentageCustomValue: 0.5,
+    };
+    await receive(initial);
+    openDialog();
+    if (settled.length) await press(...settled);
+    const replies = [...pending, next].map(() => delayWrite());
+    await press(...pending);
+    await receive(buildSwapIncognitoSettingsUpdate(initial, true));
+    await press(next);
+    const finalSnapshot = sent();
+    expect(finalSnapshot).toMatchObject({
+      swapSlippagePercentageMode: 'Custom',
+      swapSlippagePercentageCustomValue: 0.1,
+      swapEnableRecipientAddress: rec,
+      swapIncognitoMode: true,
+    });
+    for (let i = 0; i < mockSend.mock.calls.length; i += 1)
+      await receive(sent(i));
+    for (const settle of replies) await settle(true);
+    expect(settings()).toEqual(finalSnapshot);
+  },
+);
+
+it('rolls back to the accepted middle preset after an early A-B-A echo and final rejection', async () => {
+  await receive({ ...settings(), swapSlippagePercentageMode: 'Custom' });
+  openDialog();
+  await press('0.5%', '0.1%');
+  jest.advanceTimersByTime(1);
+  const failThird = delayWrite();
+  await press('0.5%');
+  expect(mockSend).toHaveBeenCalledTimes(3);
+  await receive(sent(0));
+  await failThird();
+  expectSaved('Custom', 0.1);
+  await press('Recipient');
+  const recipient = sent();
+  expect(recipient).toMatchObject({
+    swapSlippagePercentageMode: 'Custom',
+    swapSlippagePercentageCustomValue: 0.1,
+    swapEnableRecipientAddress: true,
+  });
+  await receive(sent(1));
+  await receive(recipient);
+  expect(settings()).toEqual(recipient);
+});
