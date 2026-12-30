@@ -20,7 +20,12 @@ import type {
 
 type IOptimisticWritableAtom<AtomValue> = IJotaiWritableAtomPro<
   AtomValue,
-  [update: AtomValue | IJotaiAtomSetWithoutProxy],
+  [
+    update:
+      | AtomValue
+      | ((prev: AtomValue) => AtomValue)
+      | IJotaiAtomSetWithoutProxy,
+  ],
   unknown
 >;
 
@@ -73,19 +78,53 @@ export class JotaiCrossAtom<T extends () => any> {
   // rethrown.
   setOptimistic = async <AtomValue extends ExtractAtomValue<ReturnType<T>>>(
     value: AtomValue,
-  ) => {
+  ) => this.applyOptimisticWrite({ value });
+
+  // Field-scoped variant of `setOptimistic`: computes the next object from the
+  // latest optimistic state so same-tick updates compose, and protects only
+  // `keys` while in flight so bg broadcasts for untouched fields still apply.
+  updateOptimistic = async <
+    AtomValue extends ExtractAtomValue<ReturnType<T>> = ExtractAtomValue<
+      ReturnType<T>
+    >,
+  >(
+    updater: (prev: AtomValue) => AtomValue,
+    options: {
+      keys: ReadonlyArray<Extract<keyof AtomValue, string>>;
+    },
+  ) => this.applyOptimisticWrite({ updater, keys: options.keys });
+
+  private applyOptimisticWrite = async <
+    AtomValue extends ExtractAtomValue<ReturnType<T>>,
+  >({
+    value,
+    updater,
+    keys,
+  }: {
+    value?: AtomValue;
+    updater?: (prev: AtomValue) => AtomValue;
+    keys?: ReadonlyArray<string>;
+  }) => {
     const a = (await this.ready()) as IOptimisticWritableAtom<AtomValue>;
     if (!shouldProxyAtomUpdateFromUiToBg()) {
-      return jotaiDefaultStore.set(a, value);
+      return jotaiDefaultStore.set(a, updater ?? (value as AtomValue));
     }
-    const seq = beginOptimisticAtomWrite({
+    let currentValue: unknown = jotaiDefaultStore.get(a);
+    if (currentValue instanceof Promise) {
+      const settled: unknown = await currentValue;
+      const latest: unknown = jotaiDefaultStore.get(a);
+      currentValue = latest instanceof Promise ? settled : latest;
+    }
+    const { seq, value: nextValue } = beginOptimisticAtomWrite({
       name: this.name,
       value,
-      currentValue: await this.readSettledValue(a),
+      updater: updater as ((prev: unknown) => unknown) | undefined,
+      currentValue,
+      keys,
     });
-    await this.setWithoutProxy(a, value);
+    await this.setWithoutProxy(a, nextValue);
     try {
-      const result = await jotaiDefaultStore.set(a, value);
+      const result = await jotaiDefaultStore.set(a, nextValue as AtomValue);
       await this.reconcileOptimisticWrite(a, seq, true);
       return result;
     } catch (error) {
@@ -97,16 +136,6 @@ export class JotaiCrossAtom<T extends () => any> {
   sub = (callback: () => void): (() => void) => {
     const a = this.atom();
     return jotaiDefaultStore.sub(a, callback);
-  };
-
-  private readSettledValue = async <AtomValue>(
-    a: IOptimisticWritableAtom<AtomValue>,
-  ): Promise<unknown> => {
-    const current: unknown = jotaiDefaultStore.get(a);
-    if (current instanceof Promise) {
-      return (current as Promise<unknown>).then((settled) => settled);
-    }
-    return current;
   };
 
   private setWithoutProxy = <AtomValue>(
@@ -138,7 +167,9 @@ export class JotaiCrossAtom<T extends () => any> {
     if (!settled) {
       return;
     }
-    const current = await this.readSettledValue(a);
+    const rawCurrent: unknown = jotaiDefaultStore.get(a);
+    const current =
+      rawCurrent instanceof Promise ? await rawCurrent : rawCurrent;
     if (isEqual(current, settled.expectedValue)) {
       return;
     }

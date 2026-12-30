@@ -284,12 +284,22 @@ const SwapSlippageHeightTransition = ({
   );
 };
 
+const SLIPPAGE_SETTINGS_KEYS = [
+  'swapSlippagePercentageMode',
+  'swapSlippagePercentageCustomValue',
+] as const satisfies ReadonlyArray<keyof ISettingsAtom>;
+
+const RECIPIENT_SETTINGS_KEYS = [
+  'swapEnableRecipientAddress',
+  'swapToAnotherAccountSwitchOn',
+] as const satisfies ReadonlyArray<keyof ISettingsAtom>;
+
 function useDialogSettings() {
   const [settings, setSettings] = useSettingsAtom();
-  const pending = useRef<ISettingsAtom | undefined>(undefined);
   const updateSettings = useCallback(
     (
       update: (prev: ISettingsAtom) => ISettingsAtom,
+      keys: ReadonlyArray<keyof ISettingsAtom>,
       onSettled?: (resolved: boolean) => void,
     ) => {
       if (
@@ -300,28 +310,17 @@ function useDialogSettings() {
         onSettled?.(true);
         return;
       }
-      // Recipient and slippage share one atom. Compose taps before the first
-      // local write lands, then read the live atom rather than a render snapshot.
-      void settingsAtom
-        .get()
-        .then(async (current) => {
-          const next = update(pending.current ?? current);
-          pending.current = next;
-          try {
-            await settingsAtom.setOptimistic(next);
-          } finally {
-            if (pending.current === next) pending.current = undefined;
-          }
-        })
-        .then(
-          () => {
-            onSettled?.(true);
-          },
-          () => {
-            onSettled?.(false);
-            defaultLogger.app.error.log('Swap settings update failed');
-          },
-        );
+      // Recipient and slippage share one atom. Protect only the keys owned by
+      // this write so concurrent bg updates to sibling flags still land.
+      void settingsAtom.updateOptimistic(update, { keys }).then(
+        () => {
+          onSettled?.(true);
+        },
+        () => {
+          onSettled?.(false);
+          defaultLogger.app.error.log('Swap settings update failed');
+        },
+      );
     },
     [setSettings],
   );
@@ -380,6 +379,7 @@ function useSlippageEditor(
           swapSlippagePercentageCustomValue:
             value ?? previous.swapSlippagePercentageCustomValue,
         }),
+        SLIPPAGE_SETTINGS_KEYS,
         (resolved) => {
           // A rejected Auto write restores Custom. Accept its next edit.
           if (!resolved && auto && nextEditorKey.current === key) {
@@ -649,8 +649,14 @@ const SwapSettingsDialogContent = ({
     dialogSettings,
     finishEdit,
   );
+  const updateRecipientSettings = useCallback(
+    (update: (prev: ISettingsAtom) => ISettingsAtom) => {
+      updateSettings(update, RECIPIENT_SETTINGS_KEYS);
+    },
+    [updateSettings],
+  );
   const [swapEnableRecipientAddress, setRecipientAddressSetting] =
-    useSwapRecipientAddressSetting(updateSettings);
+    useSwapRecipientAddressSetting(updateRecipientSettings);
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
     useSettingsPersistAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();

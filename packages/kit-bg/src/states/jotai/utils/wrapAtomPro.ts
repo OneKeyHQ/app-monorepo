@@ -8,7 +8,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { JOTAI_RESET } from '../types';
 
 import jotaiVerify from './jotaiVerify';
-import { shouldIgnoreBgEchoForOptimisticWrite } from './optimisticAtomWrites';
+import { resolveBgEchoForOptimisticWrite } from './optimisticAtomWrites';
 
 import type { EAtomNames } from '../atomNames';
 import type {
@@ -99,12 +99,14 @@ export function wrapAtomPro(
           nextValueFromBg?.$$isFromBgStatesSyncBroadcast &&
           nextValueFromBg?.name === name
         ) {
-          if (
-            shouldIgnoreBgEchoForOptimisticWrite(name, nextValueFromBg.payload)
-          ) {
+          const resolved = resolveBgEchoForOptimisticWrite(
+            name,
+            nextValueFromBg.payload,
+          );
+          if (resolved.ignore) {
             return;
           }
-          nextValue = nextValueFromBg.payload;
+          nextValue = resolved.payload;
           proxyToBg = false;
         }
         const nextValueFromUiInit = nextValue as IJotaiAtomSetWithoutProxy;

@@ -235,8 +235,18 @@ it('dismisses before detach and refocuses without bringing back a pending edit',
   expect(dismissKeyboard).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('textbox')).toBeNull();
   expectSaved('Auto', 1);
+  const latest = Promise.withResolvers<void>();
+  mockSend.mockReturnValueOnce(latest.promise);
   await press('Custom');
-  expect(screen.getByDisplayValue('1')).toBe(document.activeElement);
+  const editor = screen.getByDisplayValue('1');
+  expect(editor).toBe(document.activeElement);
+  edit('0.');
+  // The earlier Custom and Auto echoes can arrive after their RPC replies.
+  await act(async () => broadcast(mockSend.mock.calls[0][0].payload));
+  await act(async () => broadcast(mockSend.mock.calls[1][0].payload));
+  expect(document.activeElement).toBe(editor);
+  await act(async () => latest.resolve());
+  expect(screen.getByDisplayValue('0.')).toBe(editor);
 });
 
 it.each(['Auto', '0.5%'])(
@@ -308,21 +318,54 @@ it.each(['0.5%', 'Auto'])(
   },
 );
 
-it('composes simultaneous updates and preserves recipient changes before rerender', async () => {
-  openDialog();
-  await press('Recipient', 'Custom');
-  expect(settings()).toMatchObject({
-    swapEnableRecipientAddress: true,
-    swapSlippagePercentageMode: 'Custom',
-  });
-  edit('0.31');
-  await act(async () => {
-    await broadcast({ ...settings(), swapEnableRecipientAddress: false });
-    advance();
-  });
-  expectSaved('Custom', 0.31);
-  expect(settings()).toMatchObject({ swapEnableRecipientAddress: false });
-});
+it.each([
+  ['Recipient', 'Custom'],
+  ['Custom', 'Recipient'],
+])(
+  'keeps the combined %s + %s snapshot if only the first write fails',
+  async (first, second) => {
+    openDialog();
+    const rejectFirst = delayWrite();
+    const last = Promise.withResolvers<void>();
+    mockSend.mockReturnValueOnce(last.promise);
+    await press(first, second);
+    const accepted = mockSend.mock.calls[1][0].payload;
+    expect(accepted).toMatchObject({
+      swapEnableRecipientAddress: true,
+      swapSlippagePercentageMode: 'Custom',
+    });
+    await act(async () => broadcast(accepted));
+    await rejectFirst();
+    await act(async () => last.resolve());
+    expect(settings()).toEqual(accepted);
+  },
+);
+
+it.each(['pending', 'accepted', 'rejected'])(
+  'keeps external recipient and privacy changes when a slippage write is %s',
+  async (status) => {
+    openDialog();
+    await press('Recipient', 'Custom');
+    const write = Promise.withResolvers<void>();
+    mockSend.mockReturnValueOnce(write.promise);
+    await press('0.5%');
+    const changes = {
+      swapEnableRecipientAddress: false,
+      swapIncognitoMode: true,
+    };
+    await act(async () => broadcast({ ...settings(), ...changes }));
+    expect(settings()).toMatchObject(changes);
+    if (status === 'rejected')
+      await act(async () => write.reject(new Error('rejected')));
+    if (status === 'accepted') await act(async () => write.resolve());
+    edit('0.31');
+    await act(async () => advance());
+    expect(mockSend.mock.lastCall?.[0].payload).toMatchObject(changes);
+    if (status === 'pending') await act(async () => write.resolve());
+    expectSaved('Custom', 0.31);
+    expect(settings()).toMatchObject(changes);
+  },
+);
 
 it('keeps the last preset and decimal draft across delayed background echoes', async () => {
   const echoes: (() => Promise<void>)[] = [];
