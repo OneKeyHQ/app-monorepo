@@ -7,6 +7,7 @@ import {
   Icon,
   Image,
   SizableText,
+  Skeleton,
   Stack,
   Tooltip,
   XStack,
@@ -323,7 +324,10 @@ function OfferTips({
         userSelect={isOneTarget ? 'none' : undefined}
         collapsable={platformEnv.isNativeAndroid ? false : undefined}
       >
-        <YStack onLayout={isWhole ? undefined : measure('cut')}>
+        <YStack
+          testID={isWhole ? 'earn-expanded-tip-body' : undefined}
+          onLayout={isWhole ? undefined : measure('cut')}
+        >
           <EarnText
             text={lead.description}
             size="$bodyMd"
@@ -368,6 +372,7 @@ export function EarnOfferFacts({
   symbol,
   isShown,
   depositedFiatValue,
+  showsPendingDeposit = false,
   onDetails,
   logoURI,
   name,
@@ -385,7 +390,8 @@ export function EarnOfferFacts({
   // The card is the one picked: its facts are read and show
   isShown: boolean;
   // What the portfolio holds in this offer, in the display currency
-  depositedFiatValue?: number;
+  depositedFiatValue?: number | 'pending';
+  showsPendingDeposit?: boolean;
   onDetails: (offer: IEarnDesktopHoldOffer) => void;
   // A deposit or a swap is running: the window stays until it ends
   disabled?: boolean;
@@ -467,7 +473,14 @@ export function EarnOfferFacts({
   const cells: ReactNode[] = [];
   // What is already in it leads: the one figure that is the user's own,
   // named as its kind of position is (a market's is supplied)
-  if (depositedFiatValue && depositedFiatValue > 0) {
+  if (showsPendingDeposit && depositedFiatValue === 'pending') {
+    cells.push(
+      <YStack key="deposited" aria-hidden gap="$1" flexShrink={0}>
+        <Skeleton w={48} h={16} />
+        <Skeleton w={72} h={FACT_ROW_HEIGHT} />
+      </YStack>,
+    );
+  } else if (typeof depositedFiatValue === 'number' && depositedFiatValue > 0) {
     cells.push(
       <FactCell
         key="deposited"

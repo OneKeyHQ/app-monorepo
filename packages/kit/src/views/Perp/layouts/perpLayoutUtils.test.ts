@@ -1,6 +1,8 @@
 import {
   PERP_DESKTOP_CHART_MIN_HEIGHT,
   PERP_DESKTOP_INFO_MIN_HEIGHT,
+  getHorizontalOrderBookHeight,
+  getHorizontalOrderBookLevels,
   getPerpDesktopChartSplitSizes,
   getVerticalOrderBookLayout,
   resetPerpDesktopLeftSplit,
@@ -60,6 +62,23 @@ describe('getPerpDesktopChartSplitSizes', () => {
       1068 - PERP_DESKTOP_CHART_MIN_HEIGHT,
     ]);
   });
+});
+
+describe('horizontal order book layout', () => {
+  it('uses the initial size until measured and always allows at least one row', () => {
+    expect(getHorizontalOrderBookLevels(0)).toBe(13);
+    expect(getHorizontalOrderBookLevels(40)).toBe(1);
+  });
+
+  it.each([5, 13, 25, 32])(
+    'fits exactly %i rows, counting the header and ratio once',
+    (rows) => {
+      const height = getHorizontalOrderBookHeight(rows);
+      expect(height).toBe(60 + rows * 24);
+      expect(getHorizontalOrderBookLevels(height)).toBe(rows);
+      expect(getHorizontalOrderBookLevels(height - 0.5)).toBe(rows - 1);
+    },
+  );
 });
 
 describe('getVerticalOrderBookLayout', () => {

@@ -16,7 +16,12 @@ import { ETabName } from './perpMobileTabName';
 import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKeypad';
 
 let mockPager: IAppPagerProps;
+type IViewportLayout = (event: {
+  nativeEvent: { layout: { height: number } };
+}) => void;
+let mockPageViewportLayout: IViewportLayout | undefined;
 let mockOuterPager: {
+  onLayout?: IViewportLayout;
   initialPage?: number;
   scrollEnabled?: boolean;
   onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
@@ -38,6 +43,13 @@ let mockFocusedTab: string;
 const mockJump = jest.fn();
 const mockCloseAll = jest.fn<void, unknown[]>();
 const mockOwner = '0xabc';
+let mockResumeSnapshot:
+  | {
+      accountAddress: string;
+      activePositions: { position: { coin: string } }[];
+    }
+  | undefined;
+let mockPositionFilter = false;
 const mockOrders = [
   { coin: 'ETH', oid: 1 },
   { coin: 'BTC', oid: 2 },
@@ -89,6 +101,7 @@ jest.mock('react-native-pager-view', () => {
     ref,
     scrollEnabled,
     initialPage,
+    onLayout,
     onPageSelected,
     onPageScroll,
     testID,
@@ -96,11 +109,13 @@ jest.mock('react-native-pager-view', () => {
     ref?: React.Ref<{ setPage: (index: number) => void }>;
     scrollEnabled?: boolean;
     initialPage?: number;
+    onLayout?: IViewportLayout;
     onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
     onPageScroll?: (event: { position: number; offset: number }) => void;
     testID?: string;
   }>) => {
     mockOuterPager = {
+      onLayout,
       scrollEnabled,
       initialPage,
       onPageSelected,
@@ -184,7 +199,18 @@ jest.mock('../components/TradingPanel/inputs/TradingFormKeypad', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    Page: Object.assign(Stack, { Header: () => null, Body: Stack }),
+    Page: Object.assign(
+      ({
+        children,
+        scrollProps,
+      }: PropsWithChildren<{
+        scrollProps?: { onLayout?: IViewportLayout };
+      }>) => {
+        mockPageViewportLayout = scrollProps?.onLayout;
+        return <Stack>{children}</Stack>;
+      },
+      { Header: () => null, Body: Stack },
+    ),
     rootNavigationRef: {
       current: {
         getRootState: () => ({
@@ -381,6 +407,9 @@ jest.mock('../hooks/usePerpsAccountScopedCacheAddress', () => ({
   usePerpsAccountScopedCacheAddress: () => mockOwner,
   usePerpsAccountSelectionState: () => ({ isAccountSelectionResolved: true }),
 }));
+jest.mock('../hooks/usePerpsResumeSnapshot', () => ({
+  usePerpsResumeSnapshot: () => mockResumeSnapshot,
+}));
 jest.mock('../hooks/usePerpsAccountScopedActiveTwapOrders', () => ({
   usePerpsAccountScopedActiveTwapOrders: () => ({
     activeRuntimeInfoById: new Map(),
@@ -423,7 +452,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
   ],
   usePerpsActiveTwapOrdersAtom: () => [{ accountAddress: mockOwner }],
   useOrderFilterByCurrentTokenAtom: () => [true],
-  usePositionFilterByCurrentTokenAtom: () => [false],
+  usePositionFilterByCurrentTokenAtom: () => [mockPositionFilter],
 }));
 jest.mock('../components/OrderInfoPanel/List/SpotBalanceList', () => ({
   SpotBalanceList: () => <button type="button">Balances</button>,
@@ -456,13 +485,21 @@ jest.mock('../components/OrderInfoPanel/utils', () => ({
 jest.mock('../components/OrderInfoPanel/Components/PositionsRow', () => ({
   PositionRow: ({
     mockedPosition,
+    isResuming,
   }: {
-    mockedPosition: { accountAddress?: string };
+    mockedPosition: {
+      accountAddress?: string;
+      activePosition: { position: { coin: string } };
+    };
+    isResuming?: boolean;
   }) => (
     <div
       data-testid="position-row"
       data-owner={mockedPosition.accountAddress}
-    />
+      data-resuming={isResuming}
+    >
+      {mockedPosition.activePosition.position.coin}
+    </div>
   ),
 }));
 jest.mock('../components/OrderInfoPanel/Components/OpenOrdersRow', () => ({
@@ -625,11 +662,13 @@ jest.mock('../components/PerpCandles', () => ({
 }));
 jest.mock('../components/PerpOrderBook', () => ({
   PerpOrderBook: ({
+    horizontalMaxLevelsPerSide,
     visualUpdatesEnabled = true,
     depthChartPagerPreview,
     depthChartVisible,
     depthChart,
   }: {
+    horizontalMaxLevelsPerSide?: number;
     visualUpdatesEnabled?: boolean;
     depthChartPagerPreview?: boolean;
     depthChartVisible?: boolean;
@@ -642,7 +681,11 @@ jest.mock('../components/PerpOrderBook', () => ({
         data-active={depthChartVisible}
       />
     ) : (
-      <div data-testid="ladder" data-active={visualUpdatesEnabled} />
+      <div
+        data-testid="ladder"
+        data-levels={horizontalMaxLevelsPerSide}
+        data-active={visualUpdatesEnabled}
+      />
     ),
 }));
 jest.mock('../components/PerpMarketFooter', () => ({
@@ -696,6 +739,8 @@ const pressNativeTab = (key: string) =>
   );
 
 afterEach(() => {
+  mockResumeSnapshot = undefined;
+  mockPositionFilter = false;
   mockPane = undefined;
   mockCoin = 'ETH';
   jest.restoreAllMocks();
@@ -746,6 +791,35 @@ const selectTab = (tabName: ETabName, index: number) => {
     mockPager.onTabChange?.({ tabName, index, prevIndex: 0, prevTabName }),
   );
 };
+
+it('keeps the full position count and filters retained rows by the current coin', () => {
+  mockFocusedTab = ETabName.Positions;
+  mockPositionFilter = true;
+  mockResumeSnapshot = {
+    accountAddress: mockOwner,
+    activePositions: ['BTC', 'ETH'].map((coin) => ({ position: { coin } })),
+  };
+  const view = render(<PerpMobilePagerLayout />);
+  const positions = within(view.getByTestId(ETabName.Positions));
+  expect(mockPager.nativeTabBar?.items?.[0]?.title).toMatch(/\(2\)$/);
+  expect(positions.getByTestId('position-row').textContent).toBe('ETH');
+  expect(
+    positions.getByTestId('position-row').getAttribute('data-resuming'),
+  ).toBe('true');
+  expect(positions.getByTestId('perp-btn').hasAttribute('disabled')).toBe(true);
+
+  selectTab(ETabName.OpenOrders, 1);
+  mockCoin = 'BTC';
+  selectTab(ETabName.Positions, 0);
+  expect(positions.getByTestId('position-row').textContent).toBe('BTC');
+
+  selectTab(ETabName.OpenOrders, 1);
+  mockResumeSnapshot = { ...mockResumeSnapshot, activePositions: [] };
+  selectTab(ETabName.Positions, 0);
+  expect(positions.queryByTestId('position-row')).toBeNull();
+  expect(positions.queryByTestId('list-loading')).toBeNull();
+  expect(mockPager.nativeTabBar?.items?.[0]?.title).not.toMatch(/\(2\)$/);
+});
 
 it('previews unvisited tabs and retains filtered orders without interaction between visits', () => {
   mockFocusedTab = ETabName.Positions;
@@ -982,6 +1056,10 @@ it('keeps legacy book tabs keyboard-linked and clears the trades visit when the 
   jest.replaceProperty(platformEnv, 'isNativeIOS', false);
   jest.replaceProperty(platformEnv, 'isWeb', true);
   const view = render(<MobilePerpMarket />);
+  act(() =>
+    mockPageViewportLayout?.({ nativeEvent: { layout: { height: 580 } } }),
+  );
+  expect(view.getByTestId('ladder').dataset.levels).toBe('20');
   const orderBook = view.getByTestId('perp-market-order-book-tab');
   const trades = view.getByTestId('perp-market-recent-trades-tab');
   const depth = view.getByTestId('perp-market-depth-tab');
@@ -1032,6 +1110,27 @@ function selectBookPage(index: number) {
     }),
   );
 }
+
+it.each([true, false])(
+  'fits full rows below the sticky tabs when the viewport resizes (iOS: %s)',
+  (ios) => {
+    jest.replaceProperty(platformEnv, 'isNativeIOS', ios);
+    const view = render(<MobilePerpMarket />);
+    const ladder = view.getByTestId('ladder');
+    const { onLayout } = mockOuterPager;
+    expect(ladder.dataset.levels).toBe('13');
+    for (const [height, levels] of [
+      [712, 25],
+      [0, 25],
+      [411, 12],
+      [412, 13],
+      [712, 25],
+    ]) {
+      act(() => onLayout?.({ nativeEvent: { layout: { height } } }));
+      expect(ladder.dataset.levels).toBe(String(levels));
+    }
+  },
+);
 
 it('routes native book pill taps through the same selection as swipes', () => {
   render(<MobilePerpMarket />);

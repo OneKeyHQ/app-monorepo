@@ -58,6 +58,7 @@ import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
 import { usePerpMobileInfoPanel } from '../hooks/usePerpMobileInfoPanel';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
+import { usePerpsResumeSnapshot } from '../hooks/usePerpsResumeSnapshot';
 import { useVisibleSpotHoldingsCount } from '../hooks/useVisibleSpotHoldingsCount';
 import { useVisitedTabs } from '../hooks/useVisitedTabs';
 import { isHyperLiquidUnifiedAccountMode } from '../utils';
@@ -86,7 +87,8 @@ export function usePerpMobileInfoTabTitles(
   const intl = useIntl();
   const [perpOpenOrdersState] = usePerpsActiveOpenOrdersAtom();
   const [spotOpenOrdersState] = useSpotActiveOpenOrdersAtom();
-  const [positionsState] = usePerpsActivePositionAtom();
+  const [livePositions] = usePerpsActivePositionAtom();
+  const positionsState = usePerpsResumeSnapshot() ?? livePositions;
   const [{ balances, isLoaded: isSpotBalancesLoaded }] = useSpotBalancesAtom();
   const [cachedSpotBalances] = usePerpsSpotBalancesAtom();
   const [accountSummary] = usePerpsActiveAccountSummaryAtom();

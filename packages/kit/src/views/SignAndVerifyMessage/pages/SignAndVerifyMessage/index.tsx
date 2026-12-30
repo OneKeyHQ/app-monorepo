@@ -23,28 +23,12 @@ import { ESignAndVerifyAction } from '@onekeyhq/shared/types/signAndVerify';
 
 import { SignForm } from '../../components/SignForm';
 import { VerifyForm } from '../../components/VerifyForm';
+import { formatSignedMessage } from '../../signedMessage';
 import { SignAndVerifyMessageTestIDs } from '../../testIDs';
 
 import type { ISignFormData } from '../../components/SignForm';
 import type { IVerifyFormData } from '../../components/VerifyForm';
 import type { RouteProp } from '@react-navigation/core';
-
-const formatSignedMessage = ({
-  message,
-  address,
-  signature,
-  network,
-}: {
-  message: string;
-  address: string;
-  signature: string;
-  network: string;
-}) => `-----BEGIN ${network} SIGNED MESSAGE-----
-${message}
------BEGIN SIGNATURE-----
-${address}
-${signature}
------END ${network} SIGNED MESSAGE-----`;
 
 function SignAndVerifyMessage() {
   const intl = useIntl();
@@ -91,9 +75,15 @@ function SignAndVerifyMessage() {
   const [currentSignAccount, setCurrentSignAccount] = useState<
     ISignAccount | undefined
   >();
-  const [verifyDetectedNetworkId, setVerifyDetectedNetworkId] = useState<
-    string | null
-  >(null);
+  const verifiedAddress = useRef<
+    { address: string; networkId: string | null } | undefined
+  >(undefined);
+  const onNetworkDetected = useCallback(
+    (address: string, detectedId: string | null) => {
+      verifiedAddress.current = { address, networkId: detectedId };
+    },
+    [],
+  );
 
   useEffect(() => {
     if (action === ESignAndVerifyAction.Verify) {
@@ -199,8 +189,8 @@ function SignAndVerifyMessage() {
     if (isValid) {
       const { message, address, signature, hexFormat, format } =
         verifyForm.getValues();
-      if (!verifyDetectedNetworkId) {
-        console.error('No network detected for address:', address);
+      const detected = verifiedAddress.current;
+      if (!detected?.networkId || detected.address !== address) {
         Toast.error({
           title: intl.formatMessage({
             id: ETranslations.message_signing_verification_failed,
@@ -211,11 +201,9 @@ function SignAndVerifyMessage() {
 
       try {
         setIsSigning(true);
-        // Note: Need to implement verifyInternalMessage method in serviceInternalSignAndVerify
-        // For now, using a placeholder that always returns false
         const result =
           await backgroundApiProxy.serviceInternalSignAndVerify.verifyMessage({
-            networkId: verifyDetectedNetworkId,
+            networkId: detected.networkId,
             message,
             address,
             signature,
@@ -247,7 +235,7 @@ function SignAndVerifyMessage() {
         setIsSigning(false);
       }
     }
-  }, [intl, verifyDetectedNetworkId, verifyForm]);
+  }, [intl, verifyForm]);
 
   const renderContent = useCallback(() => {
     if (action === ESignAndVerifyAction.Sign) {
@@ -270,7 +258,7 @@ function SignAndVerifyMessage() {
       <VerifyForm
         key="verify-form"
         form={verifyForm}
-        onNetworkDetected={setVerifyDetectedNetworkId}
+        onNetworkDetected={onNetworkDetected}
       />
     );
   }, [
@@ -283,6 +271,7 @@ function SignAndVerifyMessage() {
     indexedAccountId,
     isOthersWallet,
     handleCopySignature,
+    onNetworkDetected,
   ]);
 
   return (
@@ -320,7 +309,7 @@ function SignAndVerifyMessage() {
                   hexFormat: false,
                   format: '',
                 });
-                setVerifyDetectedNetworkId(null);
+                verifiedAddress.current = undefined;
               }
             }}
             options={[

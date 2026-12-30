@@ -14,6 +14,7 @@ import type { IDialogInstance, useInTabDialog } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { TPerpDepositEntrySource } from '@onekeyhq/shared/src/logger/scopes/perp/type';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { DepositMethodIllustration } from './DepositMethodIllustration';
@@ -159,12 +160,16 @@ function MenuActionRow({
   );
 }
 
+type IDialogInTab = ReturnType<typeof useInTabDialog>;
+
 export function showPerpsUnifoldDepositMenuDialog({
+  dialogInTab,
   onAction,
   showTrackerAction = true,
   intl,
   walletName,
 }: {
+  dialogInTab?: Pick<IDialogInTab, 'show'>;
   onAction: (action: IUnifoldDepositMenuAction) => void;
   showTrackerAction?: boolean;
   intl: IntlShape;
@@ -179,7 +184,13 @@ export function showPerpsUnifoldDepositMenuDialog({
     await holder.instance?.close();
     onAction(action);
   };
-  holder.instance = Dialog.show({
+  // iOS 26 shifts short system sheets above the bottom edge. The page
+  // sheet anchors to the host and still supports swipe-to-dismiss.
+  const menuDialog =
+    platformEnv.isNativeIOS26Plus && platformEnv.isNativeIOSPhone && dialogInTab
+      ? dialogInTab
+      : Dialog;
+  holder.instance = menuDialog.show({
     title: intl.formatMessage({
       id: ETranslations.perp_unifold_deposit_menu__title,
     }),
@@ -243,8 +254,6 @@ export function showPerpsUnifoldDepositMenuDialog({
   });
   return holder.instance;
 }
-
-type IDialogInTab = ReturnType<typeof useInTabDialog>;
 
 function showUnifoldTrackerDialogContent({
   dialogInTab,

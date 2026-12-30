@@ -863,23 +863,22 @@ export function useLoanRouterFacts({
     ],
   );
 
+  // A failed read is settled. Its retry notice stays visible until a
+  // successful read replaces it, even when another market is still pending.
+  const failedRoutes =
+    result?.scope === scope && result.routesKey === routesKey
+      ? result.failedRoutes
+      : undefined;
+  const isRoutePending = (key: string) =>
+    !byRoute.has(key) && !failedRoutes?.has(key);
+
   return {
     account,
     byRoute,
     trackingByRoute: trackingRef.current.byRoute,
-    // Every route asked for has an answer
-    isLoaded: routes.every(
-      (route) =>
-        byRoute.has(route.key) ||
-        (result?.scope === scope &&
-          result.routesKey === routesKey &&
-          result.failedRoutes.has(route.key)),
-    ),
-    hasFailedRoutes: Boolean(
-      result?.scope === scope &&
-      result.routesKey === routesKey &&
-      result.failedRoutes.size,
-    ),
+    isRoutePending,
+    isLoaded: routes.every((route) => !isRoutePending(route.key)),
+    hasFailedRoutes: Boolean(failedRoutes?.size),
     isLoading: Boolean(isLoading),
     factsRevision:
       result?.scope === scope && result.routesKey === routesKey

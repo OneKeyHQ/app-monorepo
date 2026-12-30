@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { useBorrowReserveDetailData } from './useBorrowReserveDetailData';
 
 const mockGetDetails = jest.fn<Promise<unknown>, [unknown]>();
+const mockGetReserves = jest.fn<Promise<unknown>, [unknown]>();
 const mockRefreshAccount = jest.fn();
 const mockAccount: {
   address: string;
@@ -18,7 +19,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceStaking: {
       getBorrowReserveDetails: (params: unknown) => mockGetDetails(params),
-      getBorrowReserves: jest.fn(),
+      getBorrowReserves: (params: unknown) => mockGetReserves(params),
     },
   },
 }));
@@ -45,25 +46,19 @@ jest.mock('@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount', () => ({
     refreshAccount: mockRefreshAccount,
   }),
 }));
-jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
-  const React = jest.requireActual<typeof import('react')>('react');
-  return {
-    usePromiseResult: (fn: () => Promise<unknown>, deps: unknown[]) => {
-      const [result, setResult] = React.useState<unknown>();
-      const method = React.useRef(fn);
-      method.current = fn;
-      const depsKey = JSON.stringify(deps);
-      React.useEffect(() => {
-        void method.current().then(setResult, () => undefined);
-      }, [depsKey]);
-      const run = React.useCallback(
-        () => method.current().then(setResult, () => undefined),
-        [],
-      );
-      return { result, isLoading: false, run };
-    },
-  };
-});
+let mockFocused = true;
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => mockFocused,
+}));
+jest.mock('@onekeyhq/components', () => ({
+  getCurrentVisibilityState: () => true,
+  onVisibilityStateChange: () => () => undefined,
+  useDeferredPromise: jest.requireActual<
+    typeof import('../../../../../../../components/src/hooks/useDeferredPromise')
+  >('../../../../../../../components/src/hooks/useDeferredPromise')
+    .useDeferredPromise,
+  useNetInfo: () => ({ isRawInternetReachable: true }),
+}));
 
 const reserve = {
   supply: { apyDetail: { apy: '1' } },
@@ -79,6 +74,7 @@ const params = {
 };
 
 beforeEach(() => {
+  mockFocused = true;
   mockAccount.address = '0xA';
   mockAccount.id = 'account-1';
   mockAccount.indexedAccountId = undefined;
@@ -116,6 +112,8 @@ it('does not expose a previous account or market result while the new read fails
   );
   hook.rerender({ ...params, marketAddress: 'market-b' });
   expect(hook.result.current.userInfo).toBeUndefined();
+  await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+  expect(hook.result.current.details).toBeUndefined();
 });
 
 it('does not expose an old address response arriving after a new address', async () => {
@@ -157,11 +155,18 @@ it('retries a failed wallet lookup instead of treating it as public access', asy
   mockAccount.id = undefined;
   mockAccount.isError = true;
   mockGetDetails.mockReset();
-  const hook = renderHook(() => useBorrowReserveDetailData(params));
+  mockGetReserves.mockReset();
+  const hook = renderHook(() =>
+    useBorrowReserveDetailData({
+      ...params,
+      resolveTokenMetadata: 'public-only',
+    }),
+  );
   await act(async () => {
     await hook.result.current.refreshData();
   });
   expect(mockGetDetails).not.toHaveBeenCalled();
+  expect(mockGetReserves).not.toHaveBeenCalled();
   expect(mockRefreshAccount).toHaveBeenCalledTimes(1);
   expect(hook.result.current.isLoading).toBe(false);
   expect(hook.result.current.details).toBeUndefined();
@@ -174,6 +179,55 @@ it('retries a failed wallet lookup instead of treating it as public access', asy
   hook.rerender();
   await waitFor(() =>
     expect(hook.result.current.userInfo?.suppliedBalance).toBe('3'),
+  );
+});
+
+it('only looks up share metadata separately when there is no position reader', async () => {
+  mockGetDetails.mockReset().mockResolvedValue(reserve);
+  const title = { text: '0' };
+  mockGetReserves.mockReset().mockResolvedValue({
+    overview: { netWorth: title, netApy: title },
+    supplied: {
+      suppliedBalance: { title },
+      suppliedApy: { title },
+      assets: [],
+    },
+    borrowed: {
+      borrowedBalance: { title },
+      borrowedApy: { title },
+      assets: [],
+    },
+    borrow: { assets: [] },
+    supply: {
+      assets: [
+        {
+          reserveAddress: 'reserve',
+          token: { symbol: 'USDC', logoURI: 'usdc.png' },
+          walletBalance: { title, description: title },
+        },
+      ],
+    },
+  });
+  const hook = renderHook(() =>
+    useBorrowReserveDetailData({
+      ...params,
+      resolveTokenMetadata: 'public-only',
+    }),
+  );
+  await waitFor(() => expect(hook.result.current.details).toEqual(reserve));
+  expect(mockGetReserves).not.toHaveBeenCalled();
+  mockAccount.id = undefined;
+  mockAccount.isLoading = true;
+  hook.rerender();
+  expect(mockGetReserves).not.toHaveBeenCalled();
+  mockAccount.isLoading = false;
+  hook.rerender();
+  await waitFor(() =>
+    expect(hook.result.current.reserveToken?.logoURI).toBe('usdc.png'),
+  );
+  expect(mockGetReserves).toHaveBeenCalledTimes(1);
+  expect(mockGetReserves).toHaveBeenCalledWith(
+    expect.not.objectContaining({ accountId: expect.anything() }),
   );
 });
 
@@ -202,6 +256,41 @@ describe("a market on another network than the route's account", () => {
     networkId: 'sol--101',
     provider: 'kamino',
   };
+
+  it('keeps one pending read through account verification and forces a fresh read on refresh', async () => {
+    mockAccount.id = 'sol-account';
+    mockAccount.address = 'So1ana';
+    mockAccount.indexedAccountId = 'hd-1--0';
+    let finishOld: (value: unknown) => void = () => undefined;
+    const old = new Promise<unknown>((resolve) => {
+      finishOld = resolve;
+    });
+    mockGetDetails
+      .mockReset()
+      .mockReturnValueOnce(old)
+      .mockResolvedValueOnce({ ...reserve, userInfo: { suppliedBalance: '2' } })
+      .mockRejectedValue(new Error('offline'));
+    const hook = renderHook(() => useBorrowReserveDetailData(solana));
+    mockAccount.isLoading = true;
+    hook.rerender();
+    expect(hook.result.current.earnAccount).toBeUndefined();
+    mockAccount.isLoading = false;
+    hook.rerender();
+    expect(mockGetDetails).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await hook.result.current.refreshData();
+    });
+    expect(hook.result.current.userInfo?.suppliedBalance).toBe('2');
+    await act(async () => {
+      finishOld({ ...reserve, userInfo: { suppliedBalance: '1' } });
+      await old;
+    });
+    await act(async () => {
+      await hook.result.current.refreshData();
+    });
+    expect(mockGetDetails).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.userInfo?.suppliedBalance).toBe('2');
+  });
 
   it("reads with the same wallet's account on the market's network", async () => {
     mockAccount.id = 'sol-account';

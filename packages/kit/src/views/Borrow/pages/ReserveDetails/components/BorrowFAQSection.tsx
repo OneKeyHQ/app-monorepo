@@ -1,12 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import {
-  SizableText,
-  Skeleton,
-  XStack,
-  YStack,
-  useMedia,
-} from '@onekeyhq/components';
+import { SizableText, Skeleton, XStack, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
@@ -16,10 +10,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { DetailsSectionContainer } from './DetailsSectionContainer';
 
 function FAQPanelSkeleton() {
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   return (
     <YStack>
       {Array.from({ length: 4 }).map((_, index) => (
-        <XStack key={index} py="$5">
+        <XStack key={index} py={isEarnDesktopDesign ? '$4' : '$5'}>
           <Skeleton width="100%" height={24} borderRadius="$2" />
         </XStack>
       ))}
@@ -39,7 +34,6 @@ export function BorrowFAQSection({
   reserveAddress: string;
 }) {
   const intl = useIntl();
-  const media = useMedia();
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const { result: faqData, isLoading } = usePromiseResult(
     async () => {
@@ -78,34 +72,27 @@ export function BorrowFAQSection({
       }}
       showDivider={false}
     >
-      {isLoading && !hasFaqList ? (
-        <FAQPanelSkeleton />
-      ) : (
-        <FAQAccordion
-          items={faqList}
-          highlightsRows
-          renderTitle={(item) => (
-            <SizableText
-              textAlign="left"
-              flex={1}
-              size={media.gtMd ? '$headingLg' : '$headingMd'}
-              color="$text"
-              pr="$2"
-            >
-              {item.question}
-            </SizableText>
-          )}
-          renderContent={(item) => (
-            <SizableText
-              size="$bodyLg"
-              color="$textSubdued"
-              whiteSpace="pre-line"
-            >
-              {item.answer}
-            </SizableText>
-          )}
-        />
-      )}
+      {/* The first question's own 16 px are part of the section's gap */}
+      <YStack mt={isEarnDesktopDesign ? '$-4' : undefined}>
+        {isLoading && !hasFaqList ? (
+          <FAQPanelSkeleton />
+        ) : (
+          <FAQAccordion
+            items={faqList}
+            highlightsRows
+            getQuestion={(item) => item.question}
+            renderContent={(item) => (
+              <SizableText
+                size="$bodyLg"
+                color="$textSubdued"
+                whiteSpace="pre-line"
+              >
+                {item.answer}
+              </SizableText>
+            )}
+          />
+        )}
+      </YStack>
     </DetailsSectionContainer>
   );
 }

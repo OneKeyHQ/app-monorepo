@@ -10,6 +10,8 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { showClosePositionDialog } from '../ClosePositionModal';
+
 import { PositionRow } from './PositionsRow';
 
 import type { IPositionRowItem } from './PositionsRow';
@@ -35,18 +37,21 @@ jest.mock('@onekeyhq/components', () => {
     children,
     onPress,
     testID,
+    disabled,
   }: {
     children?: ReactNode;
     onPress?: () => void;
     testID?: string;
+    disabled?: boolean;
   }) => {
     if (testID === 'perp-position-set-tpsl-button') mockActionRender();
-    const Element = onPress ? 'button' : 'div';
+    const Element = onPress || disabled ? 'button' : 'div';
     return (
       <Element
         data-testid={testID}
         onClick={onPress}
-        type={onPress ? 'button' : undefined}
+        type={Element === 'button' ? 'button' : undefined}
+        disabled={disabled}
       >
         {children}
       </Element>
@@ -60,7 +65,9 @@ jest.mock('@onekeyhq/components', () => {
     DebugRenderTracker: Stack,
     Button: Stack,
     Icon: () => null,
-    IconButton: ({ icon }: { icon: string }) => <span aria-label={icon} />,
+    IconButton: ({ icon, disabled }: { icon: string; disabled?: boolean }) => (
+      <span aria-label={icon} aria-disabled={disabled} />
+    ),
     Divider: () => null,
     Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
     useInPageDialog: () => ({ show: jest.fn() }),
@@ -142,19 +149,28 @@ const columns = Array.from({ length: 10 }, (_, index) => ({
   title: String(index),
 }));
 
-function renderPosition(isMobile = false) {
-  return render(
+function positionElement(
+  isMobile = false,
+  isResuming = false,
+  mockedPosition = row,
+) {
+  return (
     <PositionRow
       isMobile={isMobile}
-      mockedPosition={row}
+      mockedPosition={mockedPosition}
+      isResuming={isResuming}
       cellMinWidth={900}
       columnConfigs={columns}
       handleViewTpslOrders={mockViewOrders}
       fundingHistory={[]}
       isFundingHistoryLoading={false}
       isFundingHistoryError={false}
-    />,
+    />
   );
+}
+
+function renderPosition(isMobile = false) {
+  return render(positionElement(isMobile));
 }
 
 describe('desktop position action visibility', () => {
@@ -239,4 +255,47 @@ it('skips mobile action renders for chart changes but applies visibility changes
   act(() => setSettings({ tpsl: false }, false));
   expect(view.queryByTestId('perp-position-set-tpsl-button')).toBeNull();
   expect(view.getByTestId('perp-position-add-button')).toBeTruthy();
+});
+
+it('keeps the same controls but disables position actions until live data returns', () => {
+  setSettings({});
+  const position = {
+    ...row.activePosition.position,
+    entryPx: '1900',
+    szi: '-2',
+    positionValue: '4200',
+    leverage: { type: 'isolated' as const, value: 10, rawUsd: '200' },
+  };
+  const retained = {
+    ...row,
+    activePosition: { ...row.activePosition, position },
+  };
+  const view = render(positionElement(true, false, retained));
+  const liveText = view.container.textContent;
+  view.rerender(positionElement(true, true, retained));
+  expect(view.container.textContent).toBe(liveText);
+  for (const icon of ['ShareOutline', 'PencilOutline']) {
+    expect(view.getByLabelText(icon).getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+  }
+  for (const action of ['add', 'reverse', 'set-tpsl', 'close-market']) {
+    expect(
+      view
+        .getByTestId(`perp-position-${action}-button`)
+        .hasAttribute('disabled'),
+    ).toBe(true);
+  }
+  fireEvent.click(view.getByTestId('perp-position-close-market-button'));
+  expect(showClosePositionDialog).not.toHaveBeenCalled();
+
+  view.rerender(positionElement(true));
+  fireEvent.click(view.getByTestId('perp-position-close-market-button'));
+  expect(showClosePositionDialog).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedAccountAddress: row.accountAddress,
+      position: row.activePosition.position,
+      type: 'market',
+    }),
+  );
 });

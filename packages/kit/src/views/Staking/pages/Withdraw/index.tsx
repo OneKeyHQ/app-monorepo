@@ -4,7 +4,6 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { Page, YStack, usePreventRemove } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import {
   EarnFormPageTouchContext,
@@ -12,7 +11,6 @@ import {
 } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -257,26 +255,6 @@ const WithdrawPage = () => {
     token,
   ]);
   const withdrawApproveSpender = protocolInfo?.withdrawApprove?.approveTarget;
-  const { result: withdrawAllowance } = usePromiseResult(
-    async () => {
-      if (!withdrawApproveToken?.address || !withdrawApproveSpender) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceStaking.fetchTokenAllowance({
-        accountId,
-        networkId,
-        spenderAddress: withdrawApproveSpender,
-        tokenAddress: withdrawApproveToken.address,
-      });
-    },
-    [
-      accountId,
-      networkId,
-      withdrawApproveSpender,
-      withdrawApproveToken?.address,
-    ],
-    { watchLoading: true, undefinedResultIfReRun: true },
-  );
 
   useEffect(
     () => () => {
@@ -571,7 +549,6 @@ const WithdrawPage = () => {
                   }
                 : undefined
             }
-            currentAllowance={withdrawAllowance?.allowanceParsed}
             receiptTokenRate={
               protocolInfo?.withdrawApprove?.receiptTokenRate ??
               protocolInfo?.receiptTokenRate ??

@@ -222,7 +222,7 @@ function useOrderConfirmWithMarketDataFreshness({
             expectedAccountAddress,
             expectedSigner,
             formData: formDataSnapshot,
-            price: '0', // not used for trigger orders
+            price: midPriceBN.toFixed(),
           });
           options?.onSuccess?.();
         } catch (error) {

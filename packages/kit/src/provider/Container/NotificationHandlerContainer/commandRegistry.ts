@@ -1,3 +1,4 @@
+import { isForceUpdateUiActive } from '@onekeyhq/kit/src/views/AppUpdate/hooks/forceUpdateSurfaces';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -60,6 +61,7 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
     if (!pending) {
       return 'handled';
     }
+    if (isForceUpdateUiActive()) return 'skipped';
     await showIntercom({ conversationId: pending.conversationId });
     return 'handled';
   },

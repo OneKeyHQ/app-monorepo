@@ -54,7 +54,6 @@ import {
   useHardwareWalletXfpStatusAtom,
   useNotificationsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { getUpdateFileType } from '@onekeyhq/shared/src/appUpdate';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -99,11 +98,7 @@ import { usePrimeToolNavigation } from '../../views/Prime/hooks/usePrimeToolNavi
 import useScanQrCodeLazy from '../../views/ScanQrCode/hooks/useScanQrCodeLazy';
 import { logSettingCategoryOpened } from '../../views/Setting/pages/Tab/settingsAnalytics';
 import { AccountSelectorProviderMirror } from '../AccountSelector/AccountSelectorProvider';
-import {
-  isShowAppUpdateUIWhenUpdating,
-  isToolboxUpdateIndicatorRedundant,
-  useAppUpdateInfo,
-} from '../AppUpdate';
+import { shouldShowToolboxDot, useAppUpdateInfo } from '../AppUpdate';
 import { MultipleClickStack } from '../MultipleClickStack';
 import { OneKeyIdAvatar } from '../OneKeyIdAvatar';
 import { useReviewControl } from '../ReviewControl';
@@ -985,32 +980,18 @@ export function useWalletMetaSilentRepair() {
 // to prevent unnecessary API calls and improve performance
 export const useIsShowAppUpdateDot = () => {
   const appUpdateInfo = useAppUpdateInfo(true);
-  const isAppNeedUpdate = appUpdateInfo.isNeedUpdate;
-  const isShowAppUpdateUI = useMemo(() => {
-    return isShowAppUpdateUIWhenUpdating({
-      updateStrategy: appUpdateInfo.data.updateStrategy,
-      updateStatus: appUpdateInfo.data.status,
-    });
-  }, [appUpdateInfo.data.updateStrategy, appUpdateInfo.data.status]);
-  // On desktop, hot updates are surfaced by the dedicated header Update button,
-  // so the more-actions dot would open an empty Action Center — suppress it.
-  const isAppUpdateIndicatorRedundant = useMemo(
+  const firmware = useIsNeedUpgradeFirmware();
+  const xfpMissing = useIsShowWalletXfpStatus();
+  return useMemo(
     () =>
-      isToolboxUpdateIndicatorRedundant({
+      shouldShowToolboxDot({
         isDesktop: !!platformEnv.isDesktop,
-        fileType: getUpdateFileType({
-          latestVersion: appUpdateInfo.data.latestVersion,
-          jsBundleVersion: appUpdateInfo.data.jsBundleVersion,
-        }),
+        appUpdateInfo: appUpdateInfo.data,
+        needUpdate: appUpdateInfo.isNeedUpdate,
+        firmware: !!firmware,
+        xfpMissing: !!xfpMissing,
       }),
-    [appUpdateInfo.data.latestVersion, appUpdateInfo.data.jsBundleVersion],
-  );
-  const isNeedUpgradeFirmware = useIsNeedUpgradeFirmware();
-  const isShowWalletXfpStatus = useIsShowWalletXfpStatus();
-  return (
-    (isShowAppUpdateUI && isAppNeedUpdate && !isAppUpdateIndicatorRedundant) ||
-    isNeedUpgradeFirmware ||
-    isShowWalletXfpStatus
+    [appUpdateInfo.data, appUpdateInfo.isNeedUpdate, firmware, xfpMissing],
   );
 };
 

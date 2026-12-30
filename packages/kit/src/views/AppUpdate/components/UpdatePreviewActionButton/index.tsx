@@ -9,6 +9,8 @@ import {
   useDownloadPackage,
 } from '@onekeyhq/kit/src/components/AppUpdate';
 import { openUpdateStore } from '@onekeyhq/kit/src/components/AppUpdate/updateDialogs';
+import { capsuleRouteFacts } from '@onekeyhq/kit/src/components/AppUpdate/updateStrategy';
+import { useDesktopUpdateHandoff } from '@onekeyhq/kit/src/components/AppUpdate/useDesktopUpdateHandoff';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
@@ -37,7 +39,12 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
 
   const navigation = useAppNavigation();
 
-  const { requestTransfer } = useDownloadPackage();
+  const downloadActions = useDownloadPackage();
+  const { requestTransfer } = downloadActions;
+  const handoffDesktopUpdate = useDesktopUpdateHandoff(
+    navigation.pushFullModal,
+    downloadActions,
+  );
 
   const updateFileType = getUpdateFileType({
     latestVersion: appUpdateInfo.data?.latestVersion,
@@ -98,16 +105,26 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
         if (data.storeUrl?.startsWith('https://'))
           void openUpdateStore(data.storeUrl, !!isForceUpdate);
       },
-      Transfer: () => {
-        void requestTransfer(data.status, updateIntent(data));
-        navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
-      },
+      Transfer: () =>
+        Machine.flow('CapsuleRoute', capsuleRouteFacts(data, !!isForceUpdate), {
+          Capsule: () => {
+            void handoffDesktopUpdate(data, navigation.popStack, (descriptor) =>
+              intl.formatMessage(descriptor),
+            );
+          },
+          Standard: () => {
+            void requestTransfer(data.status, updateIntent(data));
+            navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
+          },
+        }),
       HelpLink: () => {},
       Ignore: () => {},
     });
   }, [
     appUpdateInfo.data,
     confirmMeta.action,
+    handoffDesktopUpdate,
+    intl,
     requestTransfer,
     isForceUpdate,
     navigation,

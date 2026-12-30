@@ -14,26 +14,26 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
   },
 }));
-jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
-  const React = jest.requireActual<typeof import('react')>('react');
-  return {
-    usePromiseResult: (fn: () => Promise<unknown>, deps: unknown[]) => {
-      const [result, setResult] = React.useState<unknown>();
-      const method = React.useRef(fn);
-      method.current = fn;
-      const key = JSON.stringify(deps);
-      React.useEffect(() => {
-        void method.current().then(setResult);
-      }, [key]);
-      return {
-        result,
-        run: async () => {
-          const value = await method.current();
-          setResult(value);
-        },
-      };
-    },
-  };
+let mockCurrency = 'usd';
+jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
+  useCurrency: () => ({ id: mockCurrency }),
+}));
+let mockFocused = true;
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => mockFocused,
+}));
+jest.mock('@onekeyhq/components', () => ({
+  getCurrentVisibilityState: () => true,
+  onVisibilityStateChange: () => () => undefined,
+  useDeferredPromise: jest.requireActual<
+    typeof import('../../../../../../../components/src/hooks/useDeferredPromise')
+  >('../../../../../../../components/src/hooks/useDeferredPromise')
+    .useDeferredPromise,
+  useNetInfo: () => ({ isRawInternetReachable: true }),
+}));
+beforeEach(() => {
+  mockFocused = true;
+  mockCurrency = 'usd';
 });
 
 const title = { text: '0' };
@@ -172,6 +172,154 @@ it('retries dropped debt rows and keeps the last complete position on refresh', 
   expect(hook.result.current.hasSupplied).toBe(true);
 });
 
+it('keeps valid share metadata separate from incomplete positions in the same market', async () => {
+  const market = parseBorrowReservesPayload({
+    ...supplied('5'),
+    supply: {
+      assets: [
+        {
+          reserveAddress: 'reserve',
+          token: { symbol: 'USDT', logoURI: 'usdt.png' },
+          walletBalance: { title },
+        },
+      ],
+    },
+    borrowed: { ...emptyMarket.borrowed, assets: [null] },
+  });
+  expect(market?.borrowed.hasDroppedAssets).toBe(true);
+  mockReserves
+    .mockReset()
+    .mockResolvedValueOnce(market)
+    .mockRejectedValue(new Error('offline'));
+  const view = renderHook(
+    (accountAddress: string) =>
+      useReserveAccountPosition({
+        accountId: 'account',
+        accountAddress,
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: 'market',
+        reserveAddress: 'reserve',
+        resolveTokenMetadata: true,
+      }),
+    { initialProps: '0xA' },
+  );
+  await waitFor(() => expect(view.result.current.isError).toBe(true));
+  expect(view.result.current.isReady).toBe(false);
+  expect(view.result.current.hasSupplied).toBe(false);
+  expect(view.result.current.reserveToken?.logoURI).toBe('usdt.png');
+  expect(mockReserves).toHaveBeenCalledTimes(1);
+  view.rerender('0xB');
+  expect(view.result.current.reserveToken).toBeUndefined();
+  await waitFor(() => expect(view.result.current.isError).toBe(true));
+  expect(view.result.current.reserveToken).toBeUndefined();
+});
+
+it('reuses only an in-flight read for the same verified address', async () => {
+  let finish: (value: unknown) => void = () => undefined;
+  const pending = new Promise<unknown>((resolve) => {
+    finish = resolve;
+  });
+  mockReserves
+    .mockReset()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValue(emptyMarket);
+  const hook = renderHook(
+    (address: string) =>
+      useReserveAccountPosition({
+        accountId: address ? 'same-id' : undefined,
+        accountAddress: address,
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: 'market',
+        reserveAddress: 'reserve',
+      }),
+    { initialProps: '0xA' },
+  );
+  hook.rerender('');
+  hook.rerender('0xA');
+  expect(mockReserves).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finish(emptyMarket);
+    await pending;
+  });
+  await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+  hook.rerender('');
+  hook.rerender('0xA');
+  await waitFor(() => expect(mockReserves).toHaveBeenCalledTimes(2));
+});
+
+it('does not show the previous fiat value when currency changes during a read', async () => {
+  let finish: (value: unknown) => void = () => undefined;
+  const pending = new Promise<unknown>((resolve) => {
+    finish = resolve;
+  });
+  mockReserves
+    .mockReset()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValue(emptyMarket);
+  const view = renderHook(() =>
+    useReserveAccountPosition({
+      accountId: 'same-id',
+      accountAddress: '0xA',
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    }),
+  );
+  mockCurrency = 'eur';
+  view.rerender();
+  expect(mockReserves).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    finish(supplied('1'));
+    await pending;
+  });
+  expect(view.result.current.hasSupplied).toBe(false);
+});
+
+it.each([true, false])(
+  'revalidates on focus even with a pending read (background refresh: %s)',
+  async (refreshOnBlur) => {
+    let finish: (value: unknown) => void = () => undefined;
+    const pending = new Promise<unknown>((resolve) => {
+      finish = resolve;
+    });
+    mockReserves
+      .mockReset()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue(emptyMarket);
+    const view = renderHook(() =>
+      useReserveAccountPosition({
+        accountId: 'same-id',
+        accountAddress: '0xA',
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: 'market',
+        reserveAddress: 'reserve',
+      }),
+    );
+    mockFocused = false;
+    view.rerender();
+    if (refreshOnBlur) {
+      mockReserves.mockReturnValueOnce(pending);
+      act(() => {
+        void view.result.current.refresh();
+      });
+      expect(mockReserves).toHaveBeenCalledTimes(2);
+    }
+    mockFocused = true;
+    view.rerender();
+    await waitFor(() =>
+      expect(mockReserves).toHaveBeenCalledTimes(refreshOnBlur ? 3 : 2),
+    );
+    await act(async () => {
+      finish(emptyMarket);
+      await pending;
+    });
+  },
+);
+
 it('reads nothing held, and is ready, when no account is selected', async () => {
   mockReserves.mockReset();
   const hook = renderHook(() =>
@@ -194,6 +342,30 @@ it('reads nothing held, and is ready, when no account is selected', async () => 
     }),
   );
   expect(mockReserves).not.toHaveBeenCalled();
+});
+
+it('keeps position rows when the optional share metadata is malformed', async () => {
+  mockReserves.mockReset().mockResolvedValue(
+    parseBorrowReservesPayload({
+      ...supplied('5'),
+      supply: { assets: [null] },
+      borrow: { assets: [null] },
+    }),
+  );
+  const hook = renderHook(() =>
+    useReserveAccountPosition({
+      accountId: 'same-id',
+      accountAddress: '0xA',
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+      resolveTokenMetadata: true,
+    }),
+  );
+  await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+  expect(hook.result.current.supplied?.balance.number).toBe('5');
+  expect(hook.result.current.reserveToken?.symbol).toBe('USDT');
 });
 
 it("returns this reserve's rows, the market's debt and its largest collateral", async () => {
@@ -258,6 +430,7 @@ it("returns this reserve's rows, the market's debt and its largest collateral", 
       provider: 'aave',
       marketAddress: 'market',
       reserveAddress: 'reserve',
+      resolveTokenMetadata: true,
     }),
   );
   await waitFor(() => expect(hook.result.current.isReady).toBe(true));
@@ -268,6 +441,7 @@ it("returns this reserve's rows, the market's debt and its largest collateral", 
   expect(position.supplied?.apy).toBe('4');
   expect(position.borrowed).toBeUndefined();
   // A loan of another token in the market: the Health Factor applies
+  expect(position.reserveToken?.symbol).toBe('USDC');
   expect(position.hasMarketDebt).toBe(true);
   expect(position.marketCollateral).toEqual({
     symbol: 'WETH',

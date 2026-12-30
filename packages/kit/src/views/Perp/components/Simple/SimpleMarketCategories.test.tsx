@@ -48,8 +48,17 @@ jest.mock('@onekeyhq/components', () => ({
     textInverse: {},
   }),
 }));
+const mockCategoryClick = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { ui: { button: { click: jest.fn() } } },
+  defaultLogger: {
+    perp: {
+      common: {
+        perpSimpleMarketCategoryClick: (params: unknown) =>
+          mockCategoryClick(params),
+      },
+    },
+    ui: { button: { click: jest.fn() } },
+  },
 }));
 
 it('keeps a newly inserted Hot tab inactive while progress still points at the old All index', () => {
@@ -143,6 +152,11 @@ it.each(['tap', 'swipe'])(
     if (interaction === 'tap') {
       fireEvent.press(tab('perps'), { stopPropagation: jest.fn() });
       expect(onSelect).toHaveBeenCalledWith('perps');
+      expect(mockCategoryClick).toHaveBeenCalledWith({
+        tradingUiMode: 'simple',
+        tab: 'perps',
+        previousTab: 'perps',
+      });
     } else {
       view.rerender(categories(ids, 'stocks'));
       expect(scrollTo).toHaveBeenLastCalledWith({ x: 184, animated: false });

@@ -74,6 +74,8 @@ export function usePerpPagerNativeTabBarStyle(
   );
 }
 
+export const PERP_MARKET_BOOK_TAB_HEIGHT = 28 + 2 * s(6);
+
 export function usePerpMarketBookTabBarStyle(): CollapsiblePagerNativeTabBarStyle {
   const theme = useTheme();
   const bgApp = theme.bgApp.val;
@@ -84,7 +86,7 @@ export function usePerpMarketBookTabBarStyle(): CollapsiblePagerNativeTabBarStyl
   return useMemo(
     () => ({
       variant: 'pill',
-      height: 28 + 2 * s(6),
+      height: PERP_MARKET_BOOK_TAB_HEIGHT,
       contentPaddingHorizontal: s(16),
       contentPaddingVertical: s(6),
       itemSpacing: s(4),

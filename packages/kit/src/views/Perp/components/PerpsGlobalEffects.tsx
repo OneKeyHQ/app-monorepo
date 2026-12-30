@@ -79,7 +79,6 @@ import type {
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import type {
   EPerpsSubscriptionCategory,
-  IPerpOrderBookTickOptionPersist,
   IPerpsPositionSession,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
@@ -99,7 +98,8 @@ import {
 } from '../../../states/jotai/contexts/hyperliquid';
 import { capturePerpsInstrumentChangeGuard } from '../../../states/jotai/contexts/hyperliquid/actions';
 import {
-  useOrderBookTickOptionsAtom,
+  getPerpsPositionSession,
+  useEffectiveOrderBookTickOptionsAtom,
   usePerpsActiveAssetCtxColdCacheAtom,
 } from '../../../states/jotai/contexts/hyperliquid/atoms';
 import { markPerpsL2BookReceived } from '../../../states/jotai/contexts/hyperliquid/utils/l2BookUtils';
@@ -204,7 +204,7 @@ async function buildActiveInstrumentSwitchParamsFromGlobal(options?: {
 function useSyncContextOrderBookOptionsToGlobal() {
   const actions = useHyperliquidActions();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
-  const [orderBookTickOptions] = useOrderBookTickOptionsAtom();
+  const [orderBookTickOptions] = useEffectiveOrderBookTickOptionsAtom();
 
   const orderBookTickOptionsRef = useRef(orderBookTickOptions);
   orderBookTickOptionsRef.current = orderBookTickOptions;
@@ -213,50 +213,46 @@ function useSyncContextOrderBookOptionsToGlobal() {
 
   const isFocusedRef = useRef(shouldTreatPerpAsFocusedOnMount);
 
-  const updateGlobalOrderBookOptions = useCallback(
-    async (
-      _orderBookTickOptions: Record<string, IPerpOrderBookTickOptionPersist>,
-    ) => {
-      if (!isFocusedRef.current) {
-        return;
-      }
-      const prev = await perpsActiveOrderBookOptionsAtom.get();
-      const _activeInstrument = activeTradeInstrumentRef.current;
-      const effectiveOrderBookTickOptions =
-        getPerpsOrderBookTickOptionsWithCache(_orderBookTickOptions);
+  const updateGlobalOrderBookOptions = useCallback(async () => {
+    if (!isFocusedRef.current) {
+      return;
+    }
+    const prev = await perpsActiveOrderBookOptionsAtom.get();
+    const _activeInstrument = activeTradeInstrumentRef.current;
+    const effectiveOrderBookTickOptions = getPerpsOrderBookTickOptionsWithCache(
+      orderBookTickOptionsRef.current,
+    );
 
-      const l2SubscriptionOptions = (() => {
-        const coin = _activeInstrument?.coin;
-        if (!coin) {
-          return { nSigFigs: null, mantissa: null };
-        }
-        const stored = effectiveOrderBookTickOptions[coin];
-        const nSigFigs = stored?.nSigFigs ?? null;
-        const mantissa =
-          stored?.mantissa === undefined ? undefined : stored.mantissa;
-        return { nSigFigs: nSigFigs ?? null, mantissa: mantissa ?? null };
-      })();
-
-      const next: NonNullable<IPerpsActiveOrderBookOptionsAtom> = {
-        coin: _activeInstrument?.coin,
-        assetId: _activeInstrument?.assetId,
-        ...l2SubscriptionOptions,
-      };
-      if (isEqual(prev, next)) {
-        return;
+    const l2SubscriptionOptions = (() => {
+      const coin = _activeInstrument?.coin;
+      if (!coin) {
+        return { nSigFigs: null, mantissa: null };
       }
-      // Through the service, which takes it only from the page that holds
-      // the market: the target of a page another one took it from, e.g. an
-      // extension tab, would stop that page's subscriptions.
-      await actions.current.publishOrderBookOptions(next);
-    },
-    [actions],
-  );
+      const stored = effectiveOrderBookTickOptions[coin];
+      const nSigFigs = stored?.nSigFigs ?? null;
+      const mantissa =
+        stored?.mantissa === undefined ? undefined : stored.mantissa;
+      return { nSigFigs: nSigFigs ?? null, mantissa: mantissa ?? null };
+    })();
+
+    const next: NonNullable<IPerpsActiveOrderBookOptionsAtom> = {
+      coin: _activeInstrument?.coin,
+      assetId: _activeInstrument?.assetId,
+      ...l2SubscriptionOptions,
+    };
+    if (isEqual(prev, next)) {
+      return;
+    }
+    // Through the service, which takes it only from the page that holds
+    // the market: the target of a page another one took it from, e.g. an
+    // extension tab, would stop that page's subscriptions.
+    await actions.current.publishOrderBookOptions(next);
+  }, [actions]);
 
   useEffect(() => {
     noop(orderBookTickOptions);
     noop(activeTradeInstrument?.coin);
-    void updateGlobalOrderBookOptions(orderBookTickOptions);
+    void updateGlobalOrderBookOptions();
   }, [
     orderBookTickOptions,
     activeTradeInstrument?.coin,
@@ -271,7 +267,7 @@ function useSyncContextOrderBookOptionsToGlobal() {
       const isFocusedPrev = isFocusedRef.current;
       isFocusedRef.current = nextFocused;
       if (nextFocused !== isFocusedPrev) {
-        void updateGlobalOrderBookOptions(orderBookTickOptionsRef.current);
+        void updateGlobalOrderBookOptions();
       }
     },
   );
@@ -1058,6 +1054,7 @@ function WebSocketSubscriptionUpdate() {
           await backgroundApiProxy.serviceHyperliquidSubscription.setRouteSubscriptionState(
             {
               enableLedgerUpdates: subscriptionPlan.enableLedgerUpdates,
+              orderBookEnabled: subscriptionPlan.orderBookEnabled,
               routeStateVersion,
               spotAssetCtxsEnabled: subscriptionPlan.spotAssetCtxsEnabled,
               spotEnabled: subscriptionPlan.spotEnabled,
@@ -1107,6 +1104,7 @@ function WebSocketSubscriptionUpdate() {
     tradingMode,
     isInstrumentBackedBySubscriptionState,
     subscriptionPlan.enableLedgerUpdates,
+    subscriptionPlan.orderBookEnabled,
     subscriptionPlan.spotAssetCtxsEnabled,
     subscriptionPlan.spotEnabled,
     subscriptionPlan.subscriptionStateKey,
@@ -1474,9 +1472,11 @@ function AutoPauseSubscriptions() {
   const onFocusHandler = useCallback(
     async ({
       isFocus,
+      nativeResume,
       pauseDelay,
     }: {
       isFocus: boolean;
+      nativeResume?: boolean;
       pauseDelay?: number;
     }) => {
       if (lastFocusStateRef.current === isFocus && pauseDelay === undefined) {
@@ -1486,8 +1486,17 @@ function AutoPauseSubscriptions() {
 
       if (isFocus) {
         clearTimeout(pauseSubscriptionsTimerRef.current);
-        void backgroundApiProxy.serviceHyperliquidSubscription.enableSubscriptionsHandler();
-        void backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions();
+        if (nativeResume) {
+          // The provider's snapshot RPC can arrive after resume on the other JS thread.
+          void backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions(
+            {
+              positionSession: getPerpsPositionSession(),
+            },
+          );
+        } else {
+          void backgroundApiProxy.serviceHyperliquidSubscription.enableSubscriptionsHandler();
+          void backgroundApiProxy.serviceHyperliquidSubscription.resumeSubscriptions();
+        }
       } else {
         void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler();
         clearTimeout(pauseSubscriptionsTimerRef.current);
@@ -1536,8 +1545,9 @@ function AutoPauseSubscriptions() {
       if (state === 'background' && !backgrounded) {
         backgrounded = true;
         if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
-          // The socket can keep delivering frames while the native UI is suspended.
-          void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler();
+          void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler(
+            { nativeBackground: true },
+          );
         }
       } else if (state === 'active' && backgrounded) {
         backgrounded = false;
@@ -1546,7 +1556,7 @@ function AutoPauseSubscriptions() {
           (isFocusedRef.current || recoveredWhileBlurredRef.current)
         ) {
           lastFocusStateRef.current = false;
-          void onFocusHandler({ isFocus: true });
+          void onFocusHandler({ isFocus: true, nativeResume: true });
         }
       }
     });

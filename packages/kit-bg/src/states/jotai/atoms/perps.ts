@@ -33,6 +33,10 @@ import {
   DEFAULT_USDC_WITHDRAW_DESTINATION_ID,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IUsdcWithdrawDestinationId } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import type {
+  IPerpsTradingUiModeOrigin,
+  IPerpsTradingUiModeSwitchSource,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 import type { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import {
   type ITradingViewNativeChartSettings,
@@ -166,6 +170,7 @@ export type IPerpsActiveAccountSummaryAtom =
       totalRawUsd: string | undefined;
       withdrawable: string | undefined;
       usdcWithdrawable?: string;
+      isDisplayCache?: boolean;
       totalUnrealizedPnl: string | undefined;
     }
   | undefined;
@@ -403,6 +408,7 @@ export const { target: perpsSpotBalancesAtom, use: usePerpsSpotBalancesAtom } =
     | {
         accountAddress: IHex | undefined;
         balances: ISpotBalanceItem[];
+        isDisplayCache?: boolean;
         spotTotalUsd: string | undefined;
         spotTokenTotalUsd?: string;
       }
@@ -1365,6 +1371,9 @@ export interface IPerpsCustomSettings {
     Record<'add' | 'tpsl' | 'close' | 'reverse', boolean>
   >;
   mobileTradingMode?: 'simple' | 'pro';
+  // Keep the initial cohort when the user changes modes. Older choices have no known origin.
+  mobileTradingModeOrigin?: IPerpsTradingUiModeOrigin;
+  mobileTradingModeSource?: IPerpsTradingUiModeSwitchSource;
   skipOrderConfirm: boolean;
   showTradeMarks: boolean;
   animateNewOrderBookLevels?: boolean;

@@ -82,7 +82,7 @@ import {
   TRANSFER_SUPERSEDED,
   runDownloadWithRetry,
 } from './updateRetry';
-import { isShowToastError } from './updateStrategy';
+import { isShowToastError, presentationIntent } from './updateStrategy';
 
 const MIN_EXECUTION_DURATION = Machine.rules.Timing({ kind: 'Display' }); // 3 seconds minimum execution time
 
@@ -387,6 +387,7 @@ export function resetDiffFallbackTargetsForTest() {
 }
 
 type ITransferOptions = {
+  onDownloadStarted?: (target: IAppUpdateInfo) => Promise<void>;
   automatic?: boolean;
   intent?: string;
   expectedStatus?: EAppUpdateStatus;
@@ -1187,6 +1188,14 @@ const useDownloadPackageImpl = () => {
             terminal?: boolean;
           }
         | undefined;
+      // A retry may start by verifying an existing installer. Publish just the
+      // first admitted stage, including to callers joining the same transfer.
+      let publishStart = options?.onDownloadStarted;
+      const publishAccepted = async (info: IAppUpdateInfo) => {
+        const publish = publishStart;
+        publishStart = undefined;
+        await publish?.(info);
+      };
       let resuming = entry !== 'download';
       const transferAbortController = new AbortController();
       const onCancelTransfer = () => {
@@ -1255,6 +1264,12 @@ const useDownloadPackageImpl = () => {
                 }
                 const skip = await getSkipGPGVerification(isJsBundle);
                 if (!(await admit(step))) return Outcome.Rejected;
+                if (isDesktopAppShell && publishStart) {
+                  await publishAccepted({
+                    ...observed,
+                    status: EAppUpdateStatus[step],
+                  });
+                }
                 if (step === 'verifyASC') {
                   log.startVerifyASC(receipt);
                   await verifySignature(
@@ -1472,6 +1487,10 @@ const useDownloadPackageImpl = () => {
             !!options?.automatic,
           );
           if (!canStart) return Outcome.Superseded;
+          await publishAccepted({
+            ...params,
+            status: EAppUpdateStatus.downloadPackage,
+          });
           const result = await downloadArtifact(
             params,
             allowDiff,
@@ -1629,22 +1648,63 @@ const useDownloadPackageImpl = () => {
                   latestVersion: params.latestVersion,
                   isManualCheck: options?.userInitiated,
                 });
-              const forced =
-                'forceUpdateVersion' in checkResult
-                  ? checkResult.forceUpdateVersion
-                  : undefined;
+              const refreshed = checkResult.allowed
+                ? checkResult.updateInfo
+                : undefined;
+              // Preflight can publish new metadata at the same version. Only
+              // the confirmed optional installer may proceed on this click.
+              const changed =
+                !!options?.userInitiated &&
+                !!options.intent &&
+                !!refreshed &&
+                params.updateStrategy !== EUpdateStrategy.force &&
+                presentationIntent(refreshed) !== presentationIntent(params);
+              const promoted =
+                changed && refreshed?.updateStrategy === EUpdateStrategy.force;
+              const forced = checkResult.allowed
+                ? undefined
+                : checkResult.forceUpdateVersion;
+              const forceVersion = promoted ? refreshed.latestVersion : forced;
               return Machine.flow(
                 'DesktopArtifact',
-                { allowed: checkResult.allowed, force: !!forced },
                 {
+                  allowed: checkResult.allowed,
+                  force: !!forceVersion,
+                  changed,
+                  manualToSilent:
+                    params.status === EAppUpdateStatus.notify &&
+                    params.updateStrategy === EUpdateStrategy.manual &&
+                    refreshed?.status === EAppUpdateStatus.notify &&
+                    refreshed.updateStrategy === EUpdateStrategy.silent,
+                  sameArtifact:
+                    !!refreshed &&
+                    updateIntent({
+                      ...refreshed,
+                      updateStrategy: params.updateStrategy,
+                    }) === updateIntent(params),
+                },
+                {
+                  RecheckAuto: () => {
+                    // The foreground waits for this transfer to release its slot
+                    // before checking the new intent, preference and eligibility.
+                    if (refreshed && !transferAbortController.signal.aborted) {
+                      appEventBus.emit(
+                        EAppEventBusNames.StartAutoDownloadUpdate,
+                        {
+                          decision: 'appShellUpdate',
+                          intent: updateIntent(refreshed),
+                        },
+                      );
+                    }
+                    return Outcome.Rejected as const;
+                  },
                   Stop: () => Outcome.Rejected as const,
                   Prompt: () => {
-                    if (forced) options?.onForceUpdate?.(forced);
+                    if (forceVersion) options?.onForceUpdate?.(forceVersion);
                     return Outcome.Rejected as const;
                   },
                   Continue: () => {
-                    if ('updateInfo' in checkResult)
-                      setTarget(checkResult.updateInfo ?? params);
+                    if (refreshed) setTarget(refreshed);
                     return select();
                   },
                 },
@@ -1892,7 +1952,9 @@ const useDownloadPackageImpl = () => {
     async (
       entry: 'download' | ICheckStep,
       options?: ITransferOptions,
-      claim?: () => Promise<'executed' | 'skipped'>,
+      claim?: (
+        publishStarted?: ITransferOptions['onDownloadStarted'],
+      ) => Promise<'executed' | 'skipped'>,
     ) => {
       defaultLogger.app.appUpdate.log(
         `${entry}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts`,
@@ -1902,10 +1964,12 @@ const useDownloadPackageImpl = () => {
       const defer = async (next: 'download' | 'verifyASC') => {
         const target = await readPendingSignatureTarget(options);
         if (!target) return;
-        const resume = async () =>
+        const resume = async (onDownloadStarted = options?.onDownloadStarted) =>
           claim
-            ? claim()
-            : runTransfer(next, options).then(() => 'executed' as const);
+            ? claim(onDownloadStarted)
+            : runTransfer(next, { ...options, onDownloadStarted }).then(
+                () => 'executed' as const,
+              );
         await Machine.flow(
           'Defer',
           { pending: hasPendingNativeOperation() },
@@ -1926,10 +1990,10 @@ const useDownloadPackageImpl = () => {
                     Skip: () => undefined,
                     Continue: () =>
                       withDownloadMutex(
-                        async () =>
+                        async (publishStarted) =>
                           Machine.flow('DeferredTarget', await current(), {
                             Skip: () => 'skipped' as const,
-                            Continue: resume,
+                            Continue: () => resume(publishStarted),
                           }),
                         { isDeferredRecovery: true },
                       ),
@@ -1964,9 +2028,14 @@ const useDownloadPackageImpl = () => {
       entry: 'download' | ICheckStep,
       options?: ITransferOptions,
     ) {
-      return withDownloadMutex(() => runTransfer(entry, options), {
-        onPendingTimeout: () => onBlocked(entry, options),
-      });
+      return withDownloadMutex(
+        (publishStarted) =>
+          runTransfer(entry, { ...options, onDownloadStarted: publishStarted }),
+        {
+          onDownloadStarted: options?.onDownloadStarted,
+          onPendingTimeout: () => onBlocked(entry, options),
+        },
+      );
     }
     return {
       downloadPackage: (options?: ITransferOptions) =>
@@ -1981,7 +2050,9 @@ const useDownloadPackageImpl = () => {
         request?: { step?: IRecoveryStep; recoveryId?: string },
         cancelled?: () => boolean,
       ) => {
-        const claim = async () => {
+        const claim = async (
+          onDownloadStarted?: ITransferOptions['onDownloadStarted'],
+        ) => {
           const service = backgroundApiProxy.serviceAppUpdate;
           const expected = await service.getUpdateInfo();
           const cancelledBeforeClaim = !!cancelled?.();
@@ -2000,7 +2071,7 @@ const useDownloadPackageImpl = () => {
                 if (!step) return 'skipped' as const;
                 await runTransfer(
                   Machine.rules.ResumeAction({ entry: step }),
-                  { onForceUpdate, automatic: true },
+                  { onForceUpdate, automatic: true, onDownloadStarted },
                   expected,
                 );
                 return 'executed' as const;

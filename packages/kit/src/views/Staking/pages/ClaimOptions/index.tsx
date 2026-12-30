@@ -50,7 +50,7 @@ const ClaimOptions = () => {
 
   const finalProvider = provider || protocolInfo?.provider || '';
   const finalSymbol = symbol || tokenInfo?.token.symbol || '';
-  const { result, isLoading, run } = usePromiseResult(
+  const { result, isLoading, run, setResult } = usePromiseResult(
     () =>
       backgroundApiProxy.serviceStaking.getClaimableList({
         networkId,
@@ -78,6 +78,21 @@ const ClaimOptions = () => {
         vault: protocolInfo?.vault || '',
         claimApprove: result?.claimApprove,
         claimFollowUp: result?.claimFollowUp,
+        onConversionUnconfirmed: () => {
+          // Keep other claims available, but never resubmit this snapshot.
+          // Reopening Claim Options fetches eligibility from the server again.
+          setResult((current) => {
+            if (!current?.items.includes(item)) return current;
+            return {
+              ...current,
+              items: current.items.map((entry) =>
+                entry === item
+                  ? { ...entry, extra: { ...entry.extra, disabled: true } }
+                  : entry,
+              ),
+            };
+          });
+        },
         taskAccountAddress:
           protocolInfo?.earnAccount?.accountId === accountId &&
           protocolInfo.earnAccount.networkId === networkId
@@ -137,6 +152,7 @@ const ClaimOptions = () => {
     },
     [
       handleClaim,
+      setResult,
       result?.claimApprove,
       result?.claimFollowUp,
       finalSymbol,

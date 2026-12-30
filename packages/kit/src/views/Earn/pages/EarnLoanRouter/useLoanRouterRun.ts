@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import { Toast } from '@onekeyhq/components';
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { getEarnPlainText } from '@onekeyhq/kit/src/components/EarnAlertContent';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
@@ -37,7 +38,10 @@ import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
-import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
+import {
+  isAaveBorrowProvider,
+  shouldUseAaveNativeGateway,
+} from '../../../Borrow/components/borrowNativeReserve.utils';
 import { resolveBorrowTokenApproveSpenderAddress } from '../../../Borrow/components/borrowReserve.utils';
 import {
   attachBorrowOrderId,
@@ -46,7 +50,10 @@ import {
 } from '../../../Borrow/hooks/useUniversalBorrowWithdrawRepayHooks';
 import { useEarnRiskWarningGate } from '../../../Staking/components/EarnRiskWarningDialog';
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
-import { buildBorrowTag } from '../../../Staking/utils/utils';
+import {
+  buildBorrowTag,
+  readEarnCheckAmountResponse,
+} from '../../../Staking/utils/utils';
 import { showEarnErrorToast } from '../../components/EarnWaysRow/earnErrorToast';
 import {
   EarnFundingUnavailableError,
@@ -836,6 +843,40 @@ export function useLoanRouterRun({
       };
       await assertLoanAccount(plan);
       setPhase('borrowing');
+      // The preview includes the proposed collateral. Once the supply lands,
+      // only a fresh check of the exact loan can authorize the next step.
+      const checkLoanAmount = async () => {
+        if (signal.aborted || !plan.isCurrent()) throw LOAN_STOPPED;
+        assertLoanSendCurrent(plan);
+        const response =
+          await backgroundApiProxy.serviceStaking.getBorrowCheckAmount({
+            ...marketParams,
+            action: 'borrow',
+            amount: plan.borrowAmount,
+          });
+        await assertLoanAccount(plan);
+        if (signal.aborted) throw LOAN_STOPPED;
+        assertLoanSendCurrent(plan);
+        const verdict = readEarnCheckAmountResponse(response);
+        if (verdict.passed && response.data?.result === true) return true;
+
+        if (!verdict.passed || response.data?.result !== false) {
+          throw new OneKeyLocalError({
+            key: ETranslations.global_an_error_occurred,
+          });
+        }
+        const reason = verdict.alerts
+          .flatMap((alert) => [alert?.description, alert?.text, alert?.title])
+          .find((item) => typeof item?.text === 'string' && item.text.trim());
+        Toast.error({
+          title:
+            getEarnPlainText(reason)?.trim() ||
+            intl.formatMessage({
+              id: ETranslations.defi_action_invalid_amount__msg,
+            }),
+        });
+        return false;
+      };
       // An ETH loan on Aave comes through its gateway, which borrows on the
       // account's behalf once allowed to
       const isNativeLoan = shouldUseAaveNativeGateway({
@@ -850,6 +891,7 @@ export function useLoanRouterRun({
             type: 'borrow',
           });
         if (new BigNumber(page.borrowAllowance ?? 0).lt(plan.borrowAmount)) {
+          if (!(await checkLoanAmount())) return 'rejected';
           const resp =
             await backgroundApiProxy.serviceStaking.borrowBuildApproveDelegationTransaction(
               marketParams,
@@ -872,6 +914,15 @@ export function useLoanRouterRun({
       let resp;
       let encodedTx;
       try {
+        // Hold the borrow step during the check. An ETH delegation may
+        // have taken long enough for borrowing power to change again.
+        if (
+          isAaveBorrowProvider({ providerName: market.provider }) &&
+          !(await checkLoanAmount())
+        ) {
+          await reservation.release();
+          return 'rejected';
+        }
         resp =
           await backgroundApiProxy.serviceStaking.borrowBuildBorrowTransaction({
             ...marketParams,
@@ -905,7 +956,7 @@ export function useLoanRouterRun({
       await reservation.markFunded(plan.borrowAmount);
       return 'done';
     },
-    [buildStakingInfo, confirm, waitForFinal],
+    [buildStakingInfo, confirm, intl, waitForFinal],
   );
 
   // The supply out and final, then the market's figures caught up with it
@@ -1004,10 +1055,8 @@ export function useLoanRouterRun({
         }
         return outcome;
       }
-      // The chain ran the supply, so it is in. The loan's build reads the
-      // market's figures, which mostly catch up within seconds: the run gives
-      // them that long, then goes on. A build that still finds them behind
-      // fails like any other, and its Borrow is pressed again
+      // Give the position time to reflect the confirmed supply. sendLoan
+      // checks borrowing power independently even if these figures lag.
       for (let attempt = 0; attempt < POSITION_SETTLE_ATTEMPTS; attempt += 1) {
         const position = await readLoanRoutePosition({
           route: planRoute,

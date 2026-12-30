@@ -865,7 +865,7 @@ function MetricCell({ metric }: { metric: IEarnProtocolIntroMetric }) {
     <YStack
       flexBasis="50%"
       $gtMd={{ flexBasis: '33.33%' }}
-      pr="$2"
+      pr={isDesktopDesign ? '$6' : '$2'}
       gap={isDesktopDesign ? '$2' : '$1.5'}
     >
       <EarnText
@@ -1334,7 +1334,7 @@ function PreviewCell({
     <YStack
       flexBasis={fullRow ? '100%' : '50%'}
       $gtMd={fullRow ? undefined : { flexBasis: '33.33%' }}
-      pr="$2"
+      pr={isDesktopDesign ? '$6' : '$2'}
       gap={isDesktopDesign ? '$2' : '$1.5'}
     >
       <EarnText text={toEarnText(title)} size="$bodyMd" color="$textSubdued" />
@@ -1455,7 +1455,13 @@ function ProtocolFactsGrid({
     />
   );
   return (
-    <XStack flexWrap="wrap" py="$3" rowGap="$6">
+    <XStack
+      flexWrap="wrap"
+      py="$3"
+      rowGap="$6"
+      // Under the page's other figures: three columns with $6 between them
+      mr={isDesktopDesign ? '$-6' : undefined}
+    >
       {visibleMetrics.map((metric, index) => (
         <MetricCell
           key={`${getText(metric.title) || getText(metric.value)}-${index}`}

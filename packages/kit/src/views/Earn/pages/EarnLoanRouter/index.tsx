@@ -23,7 +23,6 @@ import {
   Icon,
   IconButton,
   Page,
-  ScrollView,
   SizableText,
   Skeleton,
   Stack,
@@ -90,7 +89,6 @@ import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/Di
 import {
   EARN_FULL_WIDTH_BUTTONS,
   EARN_HALF_BUTTON,
-  EarnFormActionPlacementContext,
   EarnFormFooter,
 } from '../../../Staking/components/EarnFormFooter';
 import { useEarnRiskWarningGate } from '../../../Staking/components/EarnRiskWarningDialog';
@@ -154,6 +152,7 @@ import {
 import { useDeferredAssetSelect } from '../EarnAssetSelect/useDeferredAssetSelect';
 import { formatDoneAmount } from '../EarnRouter/EarnDepositDone';
 import { getEarnFunding } from '../EarnRouter/earnFundingRegistry';
+import { EarnOffersBesideLayout } from '../EarnRouter/EarnOffersBesideLayout';
 import {
   buildLoanSwapOutput,
   canVerifyEarnStandaloneSwapOutput,
@@ -170,6 +169,10 @@ import {
   EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH,
   isEarnDoneWindowFrame,
 } from '../EarnRouter/earnRouterModalSize';
+import {
+  EarnPositionSkeleton,
+  EarnWindowPlaceholder,
+} from '../EarnRouter/EarnWindowSkeleton';
 import { EarnPhoneContentWidthContext } from '../EarnRouter/phone/earnSheetPageContext';
 import { EARN_PHONE_MAX_CONTENT_WIDTH } from '../EarnRouter/phone/EarnSheetPhoneLayout';
 
@@ -1296,6 +1299,7 @@ function EarnLoanRouterPage() {
     byRoute,
     trackingByRoute,
     isLoaded: isFactsLoaded,
+    isRoutePending,
     hasFailedRoutes,
     factsRevision,
     nextFactsRevision,
@@ -2785,6 +2789,16 @@ function EarnLoanRouterPage() {
       {recoveredSupply}
     </YStack>
   );
+  // A retained swap can resume before its actual proceeds are loaded.
+  // A new quote for that pair cannot explain the retained loan's limit.
+  const hasSupplyEstimate =
+    !isSwapping ||
+    !hasCollateral ||
+    (!payWith.hasFundedSwap &&
+      payWith.canSwap &&
+      Boolean(payWith.estimatedSupply) &&
+      !payWith.isQuoting &&
+      !payWith.hasNoRoute);
   const borrowRestriction = (() => {
     if (!selectedRoute || needsAccount) return undefined;
     if (planBlock?.kind === 'borrowable') {
@@ -2797,11 +2811,11 @@ function EarnLoanRouterPage() {
     }
     if (
       isFormBusy ||
-      (isSwapping &&
-        hasCollateral &&
-        (payWith.isQuoting || !payWith.estimatedSupply))
-    )
+      (isHandoffAwaitingVerification && !isBorrowOnlyContinuation) ||
+      !hasSupplyEstimate
+    ) {
       return undefined;
+    }
     if (planMetrics?.supplyThreshold && availableToBorrow === '0') {
       const threshold = numberFormat(planMetrics.supplyThreshold, {
         formatter: 'value',
@@ -2809,10 +2823,11 @@ function EarnLoanRouterPage() {
       });
       return `${intl.formatMessage({ id: ETranslations.defi_supply })} > ${threshold} → ${intl.formatMessage({ id: ETranslations.global_borrow })}`;
     }
+    // The phone sheet already shows the market's reason under the inputs.
     if (
       !isPhoneSheet &&
-      planBlock?.kind === 'maxLtv' &&
-      selectedFacts?.borrowPower
+      hasLoan &&
+      (planBlock?.kind === 'liquidity' || planBlock?.kind === 'maxLtv')
     ) {
       return getLoanBlockText({
         block: planBlock,
@@ -2887,16 +2902,22 @@ function EarnLoanRouterPage() {
 
   // ---------- The market position: the LTV bar ----------
 
-  const selectedNewCollateralValue = selectedFacts?.collateralPrice
-    ? toBigNumber(supplyAmountOf(selectedRoute))
-        .times(selectedFacts.collateralPrice)
-        .toNumber()
-    : 0;
+  // A closed loan cannot change either side of the position. Clearing the
+  // loan restores the supply-only preview, even for a restricted asset.
+  const previewsSupply = hasCollateral && !isClosed;
+  const previewsLoan = hasLoan && !isClosed;
+  const selectedNewCollateralValue =
+    previewsSupply && selectedFacts?.collateralPrice
+      ? toBigNumber(supplyAmountOf(selectedRoute))
+          .times(selectedFacts.collateralPrice)
+          .toNumber()
+      : 0;
   // A supply into a market whose collateral switch is off adds no collateral
-  const addsCollateral = hasCollateral && !selectedFacts?.collateralOff;
-  const selectedLoanValue = selectedFacts?.borrowPrice
-    ? toBigNumber(borrowAmount).times(selectedFacts.borrowPrice).toNumber()
-    : 0;
+  const addsCollateral = previewsSupply && !selectedFacts?.collateralOff;
+  const selectedLoanValue =
+    previewsLoan && selectedFacts?.borrowPrice
+      ? toBigNumber(borrowAmount).times(selectedFacts.borrowPrice).toNumber()
+      : 0;
   const ltvBar =
     selectedRoute && selectedFacts
       ? getLoanLtvBar({
@@ -2916,7 +2937,9 @@ function EarnLoanRouterPage() {
   // the position's. A preview rate shown meanwhile would turn into a dash
   // once the market turned out not to lend the token
   const isFiguresLoading =
-    !isMarketsLoaded || (Boolean(selectedRoute) && !selectedFacts);
+    !hasListError &&
+    (!isMarketsLoaded ||
+      (selectedRoute !== undefined && isRoutePending(selectedRoute.key)));
   // A position's health factor is the server's, the Borrow page's figure;
   // the window's own reading of it (from the reserves' prices, a hair off)
   // only scales what typed amounts do to it, so before and after agree with
@@ -2932,7 +2955,7 @@ function EarnLoanRouterPage() {
     selectedFacts &&
     (selectedFacts.collateralValue > 0 || selectedFacts.debtValue > 0),
   );
-  const isChanging = hasLoan || hasCollateral;
+  const isChanging = previewsLoan || previewsSupply;
   // The market's LTV as it stands, where the account has collateral there
   const currentLtv =
     selectedFacts && selectedFacts.collateralValue > 0
@@ -2984,12 +3007,10 @@ function EarnLoanRouterPage() {
           ? (ltvBar.liquidation / ltvBar.value) * healthScale
           : undefined,
       );
-  const isLtvChanging = isChanging && !isClosed;
-
   // Before anything is typed the bar is the position as it stands, not a
   // loan on offer
   const ltvLabel =
-    hasPosition && !isLtvChanging ? earnCopy.loanCurrentLtv : earnCopy.loanLtv;
+    hasPosition && !isChanging ? earnCopy.loanCurrentLtv : earnCopy.loanLtv;
   const ltvBlock = needsAccount ? null : (
     <YStack testID="earn-loan-ltv" px={figurePadding} pt="$3" gap="$1">
       <XStack jc="space-between" ai="center">
@@ -3027,7 +3048,7 @@ function EarnLoanRouterPage() {
         <LtvValue
           before={currentLtv}
           after={isClosed ? undefined : ltvBar?.value}
-          isChanging={isLtvChanging}
+          isChanging={isChanging}
           isLoading={isFiguresLoading}
           // Past Max LTV the number is red with the bar (LOANS-20)
           color={
@@ -3053,7 +3074,7 @@ function EarnLoanRouterPage() {
         onSlideStart={handleSlideStart}
         onSlideEnd={handleSlideEnd}
         valueText={
-          ltvBar ? `${ltvLabel} ${formatLoanLtv(ltvBar.value)}` : undefined
+          barShown ? `${ltvLabel} ${formatLoanLtv(barShown.value)}` : undefined
         }
         capLabel={
           ltvBar?.cap !== undefined
@@ -3545,11 +3566,11 @@ function EarnLoanRouterPage() {
                   <PositionValue
                     assets={withAsset(
                       selectedFacts.debtAssets,
-                      hasLoan ? selectedRoute.borrow : undefined,
+                      previewsLoan ? selectedRoute.borrow : undefined,
                     )}
                     before={selectedFacts.debtValue}
                     after={selectedFacts.debtValue + selectedLoanValue}
-                    isChanging={hasLoan}
+                    isChanging={previewsLoan}
                     currency={currency}
                   />
                 }
@@ -3575,6 +3596,7 @@ function EarnLoanRouterPage() {
     hasLoan,
     conversion,
     hasApproval: false,
+    emptyFormBorrowLimit: isEarnDesktopDesign ? availableToBorrow : undefined,
   });
   const supplyWord = intl.formatMessage({ id: ETranslations.defi_supply });
   // The button names every step, the bridge's too: from another network the
@@ -3615,16 +3637,10 @@ function EarnLoanRouterPage() {
       id: ETranslations.earn_insufficient_balance,
     });
   }
-  // A new conversion needs its quote for exactly this amount.
   const isSwapReady =
-    !isSwapping ||
-    !hasCollateral ||
     payWith.hasFundedSwap ||
     Boolean(run.fundedSupplyAmount) ||
-    (payWith.canSwap &&
-      Boolean(payWith.estimatedSupply) &&
-      !payWith.isQuoting &&
-      !payWith.hasNoRoute);
+    hasSupplyEstimate;
   // Render from this result. Event handlers recheck the committed market after each await.
   const selectedMarketAvailable = Boolean(
     selectedRoute &&
@@ -5365,18 +5381,10 @@ function EarnLoanRouterPage() {
           {ltvBlock}
         </YStack>
         {isMarketsUnderBoxes ? routeList : null}
-        {/* In one column the markets come after what the amounts make, so
-          typing or dragging shows its result without a scroll. Beside them
-          the button comes after the result and the account's position, so
-          the Health Factor it leaves is read before the press (demo 10-29) */}
         {summary}
         {isBeside ? null : details}
         {isBeside ? notes : null}
         {isBeside ? action : null}
-        {/* Beside the markets, what is read after the press is decided
-          stands under the button, which keeps its place: the position's
-          own rows, then the picked market's pages */}
-        {isBeside ? details : null}
         {isBeside && selectedRoute && !isLocked ? (
           <LoanMarketLinks
             route={selectedRoute}
@@ -5414,24 +5422,31 @@ function EarnLoanRouterPage() {
   );
 
   if (!isSelectorStorageReady || (isExternalLoan && !ownerReady)) {
+    const waiting = isBeside ? (
+      <EarnWindowPlaceholder loan />
+    ) : (
+      <YStack p="$5">
+        <Skeleton h="$10" />
+      </YStack>
+    );
     return (
       <Page>
         <Page.Header
           title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
         />
         <Page.Body>
-          <YStack p="$5">
-            {owner.hasError ? (
+          {owner.hasError ? (
+            <YStack p="$5">
               <EarnAccountMarketsError
                 testID="earn-loan-owner-retry"
                 onRetry={async () => {
                   await owner.retry();
                 }}
               />
-            ) : (
-              <Skeleton h="$10" />
-            )}
-          </YStack>
+            </YStack>
+          ) : (
+            waiting
+          )}
         </Page.Body>
       </Page>
     );
@@ -5476,38 +5491,23 @@ function EarnLoanRouterPage() {
       <Page.Body>
         <YStack flex={isBeside || isDoneFrame ? 1 : undefined}>
           {isBeside && !done ? (
-            // The picks stand in the header, so both columns start right
-            // under it, the markets level with the Supply box. Each column
-            // scrolls by itself: the markets move under the pointer while
-            // the form and its button stay
-            <YStack flex={1}>
-              <XStack testID="earn-loan-router" flex={1} ai="stretch">
-                <ScrollView
-                  flex={1}
-                  minWidth={0}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <EarnFormActionPlacementContext.Provider value="inline">
-                    <YStack px="$5" pt={needsAccount ? '$2.5' : '$2'} pb="$5">
-                      {form}
-                    </YStack>
-                  </EarnFormActionPlacementContext.Provider>
-                </ScrollView>
-                <ScrollView
-                  testID="earn-loan-routes-column"
-                  w={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
-                  // Its own width whatever the form's content asks for, as
-                  // the Earn window's column: a scroll view grows otherwise
-                  flexGrow={0}
-                  flexShrink={0}
-                >
-                  <YStack pt={needsAccount ? '$2.5' : '$2'} pb="$5" pr="$5">
-                    {routeList}
-                  </YStack>
-                </ScrollView>
-              </XStack>
-            </YStack>
+            <EarnOffersBesideLayout
+              loan
+              top={needsAccount ? '$2.5' : '$2'}
+              form={
+                <YStack px="$5" pt={needsAccount ? '$2.5' : '$2'} pb="$5">
+                  {form}
+                </YStack>
+              }
+              facts={
+                isFiguresLoading && !needsAccount ? (
+                  <EarnPositionSkeleton />
+                ) : (
+                  details
+                )
+              }
+              column={routeList}
+            />
           ) : (
             formBody
           )}
