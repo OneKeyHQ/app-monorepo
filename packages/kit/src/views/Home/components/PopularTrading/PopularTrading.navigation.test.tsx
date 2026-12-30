@@ -230,13 +230,30 @@ jest.mock('./utils', () => ({
       ? [favoritesCategory]
       : [{ id: 'top_coins', name: 'Top Coins' }],
   getTokenKey: (token: IFavoriteTokenDisplay) =>
-    token.assetId ?? token.stockId ?? token.symbol,
+    token.assetId ?? token.stockId ?? token.perpsCoin ?? token.symbol,
   buildHomeRecommendAddSortIndexes: () => [1000, 1001, 1002, 1003],
   shouldShowHomeRecommendCards: ({
     visibleFavoriteCount,
   }: {
     visibleFavoriteCount: number;
   }) => visibleFavoriteCount === 0,
+  mapMarketPerpsTokenToDisplay: ({
+    token,
+  }: {
+    token: { name: string; displayName: string; markPrice: string };
+  }): IFavoriteTokenDisplay => ({
+    chainId: '',
+    contractAddress: '',
+    isNative: false,
+    symbol: token.displayName,
+    name: token.displayName,
+    logoUrl: '',
+    price: Number(token.markPrice),
+    priceChange24h: 0,
+    marketCap: 0,
+    volume24h: 0,
+    perpsCoin: token.name,
+  }),
 }));
 jest.mock('./MarketCategoryTokenList', () => ({
   PopularTradingTokenListRows: ({
@@ -249,7 +266,11 @@ jest.mock('./MarketCategoryTokenList', () => ({
     <div data-testid="favorite-list">
       {tokens.map((token) => token.symbol).join(', ')}
       {tokens.map((token) => (
-        <span key={token.assetId ?? token.stockId ?? token.symbol}>
+        <span
+          key={
+            token.assetId ?? token.stockId ?? token.perpsCoin ?? token.symbol
+          }
+        >
           {renderStarButton(token)}
         </span>
       ))}
@@ -1240,5 +1261,52 @@ describe('delisted listing favorites (OK-64243)', () => {
     await act(async () => mockRefreshFavorites());
 
     expect(screen.queryByTestId('favorite-list')).toBeNull();
+  });
+
+  it('uses the current Perps universe instead of restoring a delisted tail Perps row when stocks fail', async () => {
+    const perpsToken = (name: string) => ({
+      name,
+      displayName: name,
+      maxLeverage: 20,
+      tokenImageUrl: '',
+      markPrice: '100',
+      prevDayPrice: '99',
+      change24hPercent: 1,
+      volume24h: '1000',
+      openInterest: '500',
+      fundingRate: '0.0001',
+    });
+    mockShowFavorites = true;
+    getWatchList.mockResolvedValue({
+      data: [
+        { stockId: 'ICBC', chainId: '', contractAddress: '' },
+        { perpsCoin: 'BTC', chainId: '', contractAddress: '' },
+        { perpsCoin: 'ETH', chainId: '', contractAddress: '' },
+        { perpsCoin: 'SOL', chainId: '', contractAddress: '' },
+      ],
+    });
+    fetchStockBatch.mockResolvedValueOnce([]);
+    fetchPerps.mockResolvedValueOnce({
+      tokens: [perpsToken('BTC'), perpsToken('ETH'), perpsToken('SOL')],
+      updatedAt: 1,
+    });
+    render(<PopularTrading tableLayout />);
+    await act(async () => mockRefreshFavorites());
+    expect(screen.getByTestId('favorite-list').textContent).toBe(
+      'BTC, ETH, SOL',
+    );
+
+    // Next poll: stock batch fails while the authoritative category='all' Perps
+    // response succeeds and omits delisted SOL. SOL must be evicted, not
+    // restored from cache.
+    fetchStockBatch.mockRejectedValueOnce(new Error('offline'));
+    fetchPerps.mockResolvedValueOnce({
+      tokens: [perpsToken('BTC'), perpsToken('ETH')],
+      updatedAt: 2,
+    });
+    await act(async () => mockRefreshFavorites());
+
+    expect(screen.getByTestId('favorite-list').textContent).toBe('BTC, ETH');
+    expect(screen.queryByTestId('home-show-view-more-button-btn')).toBeNull();
   });
 });

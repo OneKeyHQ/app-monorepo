@@ -1169,13 +1169,27 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
                 hasUncheckedAfterBreak = true;
                 break;
               }
-              const cached = displayTokenCacheRef.current.get(
-                getMarketWatchlistKey(visibleWatchlistItems[index]),
-              );
-              if (hasValidHomeDisplayQuote(cached)) {
-                displayTokens.push(cached);
+              const tailItem = visibleWatchlistItems[index];
+              const tailKey = getMarketWatchlistKey(tailItem);
+              if (tailItem.perpsCoin && perpsFetched && !perpsFailed) {
+                const perpsToken = perpsTokenMap?.get(tailItem.perpsCoin);
+                if (perpsToken) {
+                  displayTokens.push(
+                    mapMarketPerpsTokenToDisplay({
+                      token: perpsToken,
+                      subtitle: getTokenSubtitle(perpsToken.name, perpsAliases),
+                    }),
+                  );
+                } else {
+                  displayTokenCacheRef.current.delete(tailKey);
+                }
               } else {
-                hasUncheckedAfterBreak = true;
+                const cached = displayTokenCacheRef.current.get(tailKey);
+                if (hasValidHomeDisplayQuote(cached)) {
+                  displayTokens.push(cached);
+                } else {
+                  hasUncheckedAfterBreak = true;
+                }
               }
             }
             cursor = visibleWatchlistItems.length;
