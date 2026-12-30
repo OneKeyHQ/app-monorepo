@@ -23,13 +23,21 @@ let mockKeypadField:
   | {
       editor: {
         caret: number;
+        applyKey: (
+          source: string,
+          key: string,
+        ) => { status: string; value?: string };
         onSelection: (range: {
           value: string;
           start: number;
           end: number;
         }) => void;
       };
+      onTouchStart?: (event: { nativeEvent: { timestamp: number } }) => void;
     }
+  | undefined;
+let mockCardTouchStart:
+  | ((event: { nativeEvent: { timestamp: number } }) => void)
   | undefined;
 let mockLastInputProps: IMockInputProps | undefined;
 let mockKeypadStore: { markPayCardTouch: () => void } | undefined;
@@ -120,8 +128,16 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/shared/src/locale', () => ({ ETranslations: {} }));
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const Box = ({ children }: { children?: ReactNode }) =>
-    createElement('div', null, children);
+  const Box = ({
+    children,
+    onTouchStart,
+  }: {
+    children?: ReactNode;
+    onTouchStart?: (event: { nativeEvent: { timestamp: number } }) => void;
+  }) => {
+    if (onTouchStart) mockCardTouchStart = onTouchStart;
+    return createElement('div', null, children);
+  };
   const stub = () => null;
   return new Proxy(
     { XStack: Box, YStack: Box, SizableText: Box } as Record<string, unknown>,
@@ -268,6 +284,8 @@ const lastBarFlag = () =>
 
 beforeEach(() => {
   mockLastInputProps = undefined;
+  mockKeypadField = undefined;
+  mockCardTouchStart = undefined;
   mockKeypadStore = undefined;
   mockSetInAppNotification.mockClear();
 });
@@ -378,6 +396,54 @@ it.each([true, false])(
       act(() => tap(15));
       expect(mockKeypadField?.editor.caret).toBe(15);
       act(() => tap(inputValue.length));
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+    } finally {
+      platformEnv.isNativeAndroid = android;
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      jest.useRealTimers();
+    }
+  },
+);
+
+it.each([true, false])(
+  'Android Stocks keeps direct index-0 taps without selection change while card touches open at the end (buy=%s)',
+  (isBuySide) => {
+    const android = platformEnv.isNativeAndroid;
+    jest.useFakeTimers();
+    platformEnv.isNativeAndroid = true;
+    try {
+      mockKeypadStore = { markPayCardTouch: jest.fn() };
+      const inputValue = '12345';
+      const touchEvent = (timestamp: number) => ({
+        nativeEvent: { timestamp },
+      });
+      renderPayCard({ isBuySide, inputValue, isMax: false });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      // Direct tap before digit 0: native keeps 0 and skips onSelectionChanged.
+      act(() => {
+        mockKeypadField?.onTouchStart?.(touchEvent(1));
+        mockCardTouchStart?.(touchEvent(1));
+        mockLastInputProps?.onFocus?.();
+      });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      act(() => {
+        expect(mockKeypadField?.editor.applyKey(inputValue, '9')).toEqual({
+          status: 'accepted',
+          value: '912345',
+        });
+      });
+      act(() => mockLastInputProps?.onBlur?.());
+      // Cancelled field touch followed by another card touch opens at the end.
+      act(() => {
+        mockKeypadField?.onTouchStart?.(touchEvent(2));
+        mockCardTouchStart?.(touchEvent(2));
+      });
+      act(() => {
+        mockCardTouchStart?.(touchEvent(3));
+        mockLastInputProps?.onFocus?.();
+      });
       expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
     } finally {
       platformEnv.isNativeAndroid = android;

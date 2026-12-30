@@ -136,6 +136,8 @@ type IMockInputProps = {
   onBlur?: () => void;
 };
 let mockFieldEditor: typeof mockKeypadEditor;
+let mockKeypadTouchStart: ((event: GestureResponderEvent) => void) | undefined;
+let mockCardTouchStart: ((event: GestureResponderEvent) => void) | undefined;
 let mockLastInputProps: IMockInputProps | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
 const mockSetInAppNotification = jest.fn<
@@ -153,11 +155,16 @@ jest.mock('@onekeyhq/components', () => {
     children,
     pt,
     pb,
+    onTouchStart,
   }: {
     children?: ReactNode;
     pt?: string;
     pb?: string;
-  }) => createElement('div', { 'data-pt': pt, 'data-pb': pb }, children);
+    onTouchStart?: (event: GestureResponderEvent) => void;
+  }) => {
+    if (onTouchStart) mockCardTouchStart = onTouchStart;
+    return createElement('div', { 'data-pt': pt, 'data-pb': pb }, children);
+  };
   return {
     XStack: Box,
     YStack: Box,
@@ -202,7 +209,10 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
         value?: string;
       };
       hasError?: boolean;
-      keypad?: { editor: typeof mockKeypadEditor };
+      keypad?: {
+        editor: typeof mockKeypadEditor;
+        onTouchStart?: (event: GestureResponderEvent) => void;
+      };
       inputProps?: IMockInputProps;
       tokenSelectorTriggerProps?: {
         'aria-label'?: string;
@@ -215,6 +225,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
       // container passes through inputProps.
       mockFieldEditor = keypad?.editor;
+      mockKeypadTouchStart = keypad?.onTouchStart;
       mockLastInputProps = inputProps;
       React.useLayoutEffect(() => {
         if (keypad?.editor)
@@ -523,6 +534,8 @@ beforeEach(() => {
   mockBalanceDetailsPress.mockClear();
   mockUseXmrBalanceDetails.mockClear();
   mockLastInputProps = undefined;
+  mockKeypadTouchStart = undefined;
+  mockCardTouchStart = undefined;
   mockSetInAppNotification.mockClear();
   mockLoadSwapSelectTokenDetail.mockClear();
 });
@@ -1478,6 +1491,284 @@ describe('Android trade amounts', () => {
       expect(mockKeypadEditor?.applyKey(text, 'backspace')).toEqual({
         status: 'accepted',
         value: '1345',
+      });
+    });
+  });
+
+  it('keeps a non-Max tap before the first digit while ignoring blur echoes and Max prefix taps', () => {
+    const text = '12345';
+    const view = renderWithKeypad(ESwapDirectionType.FROM, text);
+    const before = mockFieldEditor?.caret;
+    act(() => {
+      mockLastInputProps?.onFocus?.();
+      mockFieldEditor?.onSelection({ value: text, start: 0, end: 0 });
+    });
+    expect(mockFieldEditor?.caret).toBe(before);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(text, '9')).toEqual({
+        status: 'accepted',
+        value: '912345',
+      });
+    });
+    view.setAmount('912345');
+    expect(mockFieldEditor?.caret).toBe(1);
+    blur();
+    expect(mockFieldEditor?.caret).toBe(0);
+    // Android echoes (0, 0) for the same text after blur; a plain refocus must
+    // still open at the end.
+    act(() =>
+      mockFieldEditor?.onSelection({ value: '912345', start: 0, end: 0 }),
+    );
+    focus();
+    expect(mockFieldEditor?.caret).toBe('912345'.length);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('912345', '8')).toEqual({
+        status: 'accepted',
+        value: '9123458',
+      });
+    });
+    view.setAmount('9123458');
+    blur();
+    // Focus, tap before the first digit, and a batched key in the same tick.
+    act(() => {
+      mockLastInputProps?.onFocus?.();
+      mockFieldEditor?.onSelection({ value: '9123458', start: 0, end: 0 });
+      expect(mockKeypadEditor?.applyKey('9123458', '7')).toEqual({
+        status: 'accepted',
+        value: '79123458',
+      });
+    });
+    view.setAmount('79123458');
+    expect(mockFieldEditor?.caret).toBe(1);
+    blur();
+    mockMaxSnapshot = { displayAmount: value };
+    view.setAmount(value);
+    act(() => {
+      mockLastInputProps?.onFocus?.();
+      mockFieldEditor?.onSelection({ value, start: 4, end: 7 });
+      mockFieldEditor?.onSelection({ value, start: 0, end: 0 });
+    });
+    expect(mockFieldEditor?.caret).toBe(value.length);
+    blur();
+    act(() => {
+      mockLastInputProps?.onFocus?.();
+      mockFieldEditor?.onSelection({ value, start: 4, end: 4 });
+      mockFieldEditor?.onSelection({ value, start: 4, end: 7 });
+    });
+    expect(mockFieldEditor?.caret).toBe(0);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(value, '9')).toEqual({
+        status: 'accepted',
+        value: '1.3394673677352793',
+      });
+    });
+  });
+
+  it('inserts at index 0 on direct non-Max field taps when Android omits onSelectionChanged across bridge orders', () => {
+    const view = renderWithKeypad(ESwapDirectionType.FROM, '12345');
+    expect(mockFieldEditor?.caret).toBe(0);
+    // Order 1: Fabric onTouchStart arrives before Nitro onFocus (no selection event).
+    act(() => {
+      mockKeypadTouchStart?.(touch(1));
+      mockCardTouchStart?.(touch(1));
+      mockLastInputProps?.onFocus?.();
+    });
+    expect(mockFieldEditor?.caret).toBe(0);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('12345', '9')).toEqual({
+        status: 'accepted',
+        value: '912345',
+      });
+    });
+    view.setAmount('912345');
+    expect(mockFieldEditor?.caret).toBe(1);
+    blur();
+    // Blur echo while unfocused must not leak into focus state.
+    act(() =>
+      mockFieldEditor?.onSelection({ value: '912345', start: 0, end: 0 }),
+    );
+    // Order 2: Nitro onFocus arrives right before Fabric onTouchStart in the same batch.
+    act(() => {
+      mockLastInputProps?.onFocus?.();
+      mockKeypadTouchStart?.(touch(2));
+      mockCardTouchStart?.(touch(2));
+    });
+    expect(mockFieldEditor?.caret).toBe(0);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('912345', '8')).toEqual({
+        status: 'accepted',
+        value: '8912345',
+      });
+    });
+    view.setAmount('8912345');
+    expect(mockFieldEditor?.caret).toBe(1);
+    blur();
+    // Order 3: Nitro onFocus commits caret=end before Fabric flushes onTouchStart;
+    // the late touch reverts to 0 and drops the one in-flight end echo.
+    focus();
+    expect(mockFieldEditor?.caret).toBe('8912345'.length);
+    act(() => {
+      mockKeypadTouchStart?.(touch(3));
+      mockCardTouchStart?.(touch(3));
+    });
+    expect(mockFieldEditor?.caret).toBe(0);
+    act(() => {
+      mockFieldEditor?.onSelection({
+        value: '8912345',
+        start: '8912345'.length,
+        end: '8912345'.length,
+      });
+    });
+    expect(mockFieldEditor?.caret).toBe(0);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('8912345', '7')).toEqual({
+        status: 'accepted',
+        value: '78912345',
+      });
+    });
+    view.setAmount('78912345');
+    expect(mockFieldEditor?.caret).toBe(1);
+    blur();
+    // If Fabric coalesced the commit (no end echo), a subsequent tap to the end
+    // still moves the caret to the end.
+    focus();
+    act(() => {
+      mockKeypadTouchStart?.(touch(4));
+      mockCardTouchStart?.(touch(4));
+    });
+    expect(mockFieldEditor?.caret).toBe(0);
+    act(() => {
+      mockKeypadTouchStart?.(touch(5));
+      mockFieldEditor?.onSelection({
+        value: '78912345',
+        start: '78912345'.length,
+        end: '78912345'.length,
+      });
+    });
+    expect(mockFieldEditor?.caret).toBe('78912345'.length);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('78912345', '6')).toEqual({
+        status: 'accepted',
+        value: '789123456',
+      });
+    });
+  });
+
+  it('lets real native selections override seeded 0 and opens at the end for card-blank, cancelled, and Max touches', () => {
+    const view = renderWithKeypad(ESwapDirectionType.FROM, '12345');
+    // Unrelated rerender between touch and focus keeps the direct touch valid.
+    act(() => {
+      mockKeypadTouchStart?.(touch(10));
+      mockCardTouchStart?.(touch(10));
+    });
+    view.setAmount('12345');
+    focus();
+    expect(mockFieldEditor?.caret).toBe(0);
+    // Subsequent middle selection overrides the seeded 0.
+    act(() => {
+      mockFieldEditor?.onSelection({ value: '12345', start: 2, end: 2 });
+    });
+    expect(mockFieldEditor?.caret).toBe(2);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('12345', 'backspace')).toEqual({
+        status: 'accepted',
+        value: '1345',
+      });
+    });
+    view.setAmount('1345');
+    blur();
+    // Direct tap right of digits: native emits selection at end, overriding seeded 0.
+    act(() => {
+      mockKeypadTouchStart?.(touch(11));
+      mockCardTouchStart?.(touch(11));
+      mockLastInputProps?.onFocus?.();
+    });
+    expect(mockFieldEditor?.caret).toBe(0);
+    act(() => {
+      mockFieldEditor?.onSelection({ value: '1345', start: 4, end: 4 });
+    });
+    expect(mockFieldEditor?.caret).toBe(4);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('1345', '6')).toEqual({
+        status: 'accepted',
+        value: '13456',
+      });
+    });
+    view.setAmount('13456');
+    blur();
+    // Cancelled field touch (no focus) followed by a card-blank touch opens at end.
+    act(() => {
+      mockKeypadTouchStart?.(touch(12));
+      mockCardTouchStart?.(touch(12));
+    });
+    act(() => {
+      mockCardTouchStart?.(touch(13));
+      mockLastInputProps?.onFocus?.();
+    });
+    expect(mockFieldEditor?.caret).toBe('13456'.length);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey('13456', '7')).toEqual({
+        status: 'accepted',
+        value: '134567',
+      });
+    });
+    view.setAmount('134567');
+    blur();
+    // Direct tap on a blurred Max amount still opens at the end.
+    mockMaxSnapshot = { displayAmount: value };
+    view.setAmount(value);
+    act(() => {
+      mockKeypadTouchStart?.(touch(14));
+      mockCardTouchStart?.(touch(14));
+      mockLastInputProps?.onFocus?.();
+    });
+    expect(mockFieldEditor?.caret).toBe(value.length);
+  });
+
+  it('preserves a live range when Android batches a caret move and selection while focused', () => {
+    const view = renderWithKeypad(ESwapDirectionType.FROM, value);
+    focus();
+    const initial = mockFieldEditor?.caret;
+    act(() => {
+      mockFieldEditor?.onSelection({ value, start: 4, end: 4 });
+      mockFieldEditor?.onSelection({ value, start: 4, end: 7 });
+    });
+    expect(mockFieldEditor?.caret).toBe(initial);
+    const stale = mockFieldEditor?.onSelection;
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(value, '9')).toEqual({
+        status: 'accepted',
+        value: '1.3394673677352793',
+      });
+    });
+    const edited = '1.3394673677352793';
+    view.setAmount(edited);
+    expect(mockFieldEditor?.caret).toBe(5);
+    act(() => stale?.({ value, start: 2, end: 2 }));
+    expect(mockFieldEditor?.caret).toBe(5);
+    act(() =>
+      mockFieldEditor?.onSelection({ value: edited, start: 10, end: 10 }),
+    );
+    expect(mockFieldEditor?.caret).toBe(10);
+    act(() => {
+      mockFieldEditor?.onSelection({ value: edited, start: 4, end: 4 });
+      mockFieldEditor?.onSelection({ value: edited, start: 4, end: 7 });
+    });
+    expect(mockFieldEditor?.caret).toBe(10);
+    act(() => {
+      mockFieldEditor?.onSelection({ value: edited, start: 4, end: 7 });
+      mockFieldEditor?.onSelection({ value: edited, start: 12, end: 12 });
+    });
+    expect(mockFieldEditor?.caret).toBe(12);
+    act(() => {
+      mockFieldEditor?.onSelection({ value: edited, start: 4, end: 4 });
+      mockFieldEditor?.onSelection({ value: edited, start: 4, end: 7 });
+    });
+    expect(mockFieldEditor?.caret).toBe(12);
+    act(() => {
+      expect(mockKeypadEditor?.applyKey(edited, '0')).toEqual({
+        status: 'accepted',
+        value: '1.33073677352793',
       });
     });
   });

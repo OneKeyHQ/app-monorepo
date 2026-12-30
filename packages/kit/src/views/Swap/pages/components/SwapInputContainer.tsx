@@ -579,14 +579,16 @@ const SwapInputContainer = ({
   const [amountFocused, setAmountFocused] = useSwapInputFocus(
     keypadApplies ? 'keypad' : 'system',
   );
-  const { editor, onMax, onSelectStage } = useSwapAmountEditor({
+  const swapEditor = useSwapAmountEditor({
     value: amountValue ?? '',
     isMax: fromTokenAmount.maxAmountSnapshot?.displayAmount === amountValue,
     focused: amountFocused,
     enabled: keypadApplies,
+    onCardTouch: amountKeypadStore?.markPayCardTouch,
     onBalanceMaxPress,
     onSelectPercentageStage,
   });
+  const { editor, onMax, onSelectStage } = swapEditor;
   // Bumped when the keypad refuses a key, which shakes the amount
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
   const handleKeypadChange = useCallback(
@@ -689,6 +691,7 @@ const SwapInputContainer = ({
   const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
 
   const onFromInputFocus = () => {
+    if (keypadApplies) swapEditor.onFocus();
     setPercentageInputStageShow(true);
     if (keypadApplies || platformEnv.isNativeAndroid) setAmountFocused(true);
     if (keypadApplies) {
@@ -701,7 +704,7 @@ const SwapInputContainer = ({
   };
 
   const onFromInputBlur = () => {
-    if (keypadApplies) editor.reset();
+    if (keypadApplies) swapEditor.onBlur();
     setAmountFocused(false);
     // delay to avoid blur when select percentage stage
     if (isPayField) lowerPercentageBar();
@@ -856,6 +859,10 @@ const SwapInputContainer = ({
                   token?.decimals,
                   token?.balanceMultiplier,
                 ) ?? 6,
+              onTouchStart:
+                readOnly || inputIsLoading
+                  ? undefined
+                  : swapEditor.onTouchStart,
               onFocus: onFromInputFocus,
               onBlur: onFromInputBlur,
             }
@@ -967,7 +974,7 @@ const SwapInputContainer = ({
       // balance/Max presses, including Limit with a hardware keyboard.
       onTouchStart={
         isPayField && (keypadApplies || amountFocused)
-          ? amountKeypadStore?.markPayCardTouch
+          ? swapEditor.onCardTouch
           : undefined
       }
     >
