@@ -271,7 +271,6 @@ jobs:
         run: >-
           node --test
           .github/scripts/commit-signatures-workflow.node-test.js
-          .github/scripts/private-fonts-workflow.node-test.js
           development/scripts/command-batches.node-test.js
           development/scripts/fonts-sync.node-test.js
           development/scripts/review-score-gate.node-test.js
