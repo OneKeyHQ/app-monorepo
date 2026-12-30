@@ -8,6 +8,7 @@ import { SEARCH_CSS } from './searchCss';
 import { SHADOW_VARS } from './shadows';
 import { MENU_VARS, ROOT_VARS, fillVars } from './tokens';
 import { TW } from './tw';
+import { UPDATE_CSS } from './updateCss';
 
 export const FOUNDATION_CSS = `
 :root { ${ROOT_VARS} --ws-font: OneKeySans, ui-sans-serif, system-ui, sans-serif; }
@@ -37,5 +38,6 @@ export function putStyles() {
     BROWSER_CSS,
     SEARCH_CSS,
     LOCK_CSS,
+    UPDATE_CSS,
   ].join('\n');
 }

@@ -94,6 +94,8 @@ export const MS = {
   'load-rest': 200,
   // Before the sidebar's edge lights up under the pointer.
   'edge-wait': 100,
+  // A tick being drawn: what was waited for is done.
+  draw: 240,
   // The lock's door opening, and fading instead where motion is to be spared.
   'lock-open': 960,
   'lock-open-still': 200,

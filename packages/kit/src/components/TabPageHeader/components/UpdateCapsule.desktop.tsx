@@ -59,7 +59,8 @@ import { HEADER_WIDE_MEDIA_KEY } from '../headerLayout';
 
 import { UpdateVerifyReceipt } from './UpdateVerifyReceipt';
 
-const GITHUB_RELEASES = 'https://github.com/OneKeyHQ/app-monorepo/releases';
+export const GITHUB_RELEASES =
+  'https://github.com/OneKeyHQ/app-monorepo/releases';
 const FOCUS_STYLE = {
   outlineColor: '$focusRing',
   outlineStyle: 'solid',
@@ -126,7 +127,12 @@ function DownloadCircle({ percent }: { percent: number }) {
   );
 }
 
-type ICapsuleMode = 'download' | 'verify' | 'ready' | 'securityError' | 'error';
+export type ICapsuleMode =
+  | 'download'
+  | 'verify'
+  | 'ready'
+  | 'securityError'
+  | 'error';
 
 function getCapsuleMode(data: IAppUpdateInfo): ICapsuleMode {
   if (data.status === EAppUpdateStatus.ready) return 'ready';
@@ -169,22 +175,23 @@ function getCapsuleMode(data: IAppUpdateInfo): ICapsuleMode {
   return 'download';
 }
 
-export function UpdateCapsule({
-  data,
-  showUpdate,
-  onWhatsNew,
-  detailsOnly = false,
-}: {
+type IUpdateCapsuleProps = {
   data: IAppUpdateInfo;
   showUpdate: boolean;
   onWhatsNew: () => void;
   detailsOnly?: boolean;
-}) {
+};
+
+// All it does, apart from how it looks: the window's sidebar draws it as a card (DesktopFrame/update).
+export function useUpdateCapsule({
+  data,
+  showUpdate,
+  onWhatsNew,
+  detailsOnly = false,
+}: IUpdateCapsuleProps) {
   const intl = useIntl();
   const anchorId = useId();
   const isRouteFocused = useRouteIsFocused();
-  const reducedMotion = useReducedMotion();
-  const wide = useMedia()[HEADER_WIDE_MEDIA_KEY];
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
@@ -214,7 +221,6 @@ export function UpdateCapsule({
     [data.latestVersion, data.jsBundleVersion],
   );
   const progress = useDownloadProgressDetails(progressScope);
-  const { percent } = progress;
   const mode = getCapsuleMode(data);
 
   const isVisibleHost = useCallback(() => {
@@ -489,6 +495,64 @@ export function UpdateCapsule({
       EAppUpdateStatus.verifyASCFailed,
       EAppUpdateStatus.verifyPackageFailed,
     ].includes(data.status);
+
+  return {
+    anchorId,
+    mode,
+    progress,
+    isReady,
+    isError,
+    isRetrying,
+    open,
+    setOpen,
+    busy,
+    showBusy,
+    starting,
+    startDownload,
+    restarting,
+    restart,
+    moving,
+    moveToApplications,
+    retry,
+    closeAndShowWhatsNew,
+    completedVersion,
+    visibleCompleted,
+    showCompletedWhatsNew,
+    leavingNotify,
+    keyboardStarting,
+  };
+}
+
+export function UpdateCapsule(props: IUpdateCapsuleProps) {
+  const { data, showUpdate, detailsOnly = false } = props;
+  const intl = useIntl();
+  const reducedMotion = useReducedMotion();
+  const wide = useMedia()[HEADER_WIDE_MEDIA_KEY];
+  const {
+    anchorId,
+    mode,
+    progress,
+    isReady,
+    isError,
+    isRetrying,
+    open,
+    setOpen,
+    busy,
+    starting,
+    startDownload,
+    restarting,
+    restart,
+    moving,
+    moveToApplications,
+    retry,
+    closeAndShowWhatsNew,
+    completedVersion,
+    visibleCompleted,
+    showCompletedWhatsNew,
+    leavingNotify,
+    keyboardStarting,
+  } = useUpdateCapsule(props);
+  const { percent } = progress;
   const detailsLabel = intl.formatMessage({
     id: ETranslations.app_update_details__title,
   });

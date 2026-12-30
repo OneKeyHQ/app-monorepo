@@ -42,7 +42,6 @@ import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 import { BrowserRow } from '../../views/Discovery/desktop/BrowserRow';
 import { TabKeeper } from '../../views/Discovery/desktop/TabKeeper';
-import { HeaderUpdateButton } from '../TabPageHeader/components';
 
 import { frame, useFrame } from './frame';
 import { usePeek } from './peek';
@@ -98,6 +97,11 @@ const PROFILE_FALLBACK = (
 const LazyProfile = lazy(async () => {
   const { Profile } = await import('./Profile');
   return { default: Profile };
+});
+// Most of the time there is no update, so it is not waited for.
+const LazyUpdate = lazy(async () => {
+  const { SidebarUpdate } = await import('./update/SidebarUpdate');
+  return { default: SidebarUpdate };
 });
 
 const toggleSidebar = () => frame.set({ collapsed: !frame.get().collapsed });
@@ -282,9 +286,9 @@ export function Sidebar({
               })}
             </div>
             <div className="ws-space" />
-            <div className="ws-update">
-              <HeaderUpdateButton />
-            </div>
+            <Suspense fallback={null}>
+              <LazyUpdate />
+            </Suspense>
             <div className="ws-foot">
               <div className="ws-account">
                 <Suspense fallback={PROFILE_FALLBACK}>
