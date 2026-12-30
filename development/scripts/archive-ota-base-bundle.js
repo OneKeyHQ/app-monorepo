@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 
+const { easProjectIdentifiers } = require('./eas-project');
 const {
   deterministicStringify,
   extractAndroidStaticAssetIndex,
@@ -203,13 +204,8 @@ function validateEasBuildRecord(
       );
     }
   }
-  const projectCandidates = [
-    record.project?.fullName,
-    record.project?.id,
-    record.projectId,
-  ]
-    .filter((v) => typeof v === 'string' && v.trim().length > 0)
-    .map((v) => v.trim());
+  const { fullName, id } = easProjectIdentifiers(record);
+  const projectCandidates = [fullName, id].filter(Boolean);
   const candidateLower = new Set(projectCandidates.map((c) => c.toLowerCase()));
   if (uniqueRequired.length > 0) {
     for (const reqProj of uniqueRequired) {
@@ -223,7 +219,16 @@ function validateEasBuildRecord(
     const allowedLower = new Set(
       DEFAULT_TRUSTED_EAS_PROJECTS.map((p) => p.toLowerCase()),
     );
-    if (!projectCandidates.some((c) => allowedLower.has(c.toLowerCase()))) {
+    // Prefer the immutable project UUID over the display name when both exist.
+    const projectMatches =
+      id &&
+      EAS_PROJECT_UUID_RE.test(id) &&
+      DEFAULT_TRUSTED_EAS_PROJECTS.some((value) =>
+        EAS_PROJECT_UUID_RE.test(value),
+      )
+        ? allowedLower.has(id.toLowerCase())
+        : projectCandidates.some((c) => allowedLower.has(c.toLowerCase()));
+    if (!projectMatches) {
       throw new Error(
         `EAS build ${actualId} project mismatch: expected one of [${DEFAULT_TRUSTED_EAS_PROJECTS.join(', ')}], got [${projectCandidates.join(', ')}]`,
       );

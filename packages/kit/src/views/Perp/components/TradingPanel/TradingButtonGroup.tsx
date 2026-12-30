@@ -450,6 +450,7 @@ function logPerpTradeButtonClick({
   orderValue?: BigNumber;
 }) {
   defaultLogger.perp.common.perpTradeButtonClick({
+    tradingUiMode: 'pro',
     side,
     isTradingEnabled: canTrade,
     buttonState: getPerpTradeButtonState({ canTrade, activatedOk }),

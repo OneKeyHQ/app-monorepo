@@ -11,6 +11,10 @@ const SubsidyCenterModal = LazyLoadPage(
   () => import('../pages/SubsidyCenter/SubsidyCenter'),
 );
 
+const SubsidyBenefitDetails = LazyLoadPage(
+  () => import('../pages/SubsidyCenter/SubsidyBenefitDetails'),
+);
+
 const SubsidyHistoryModal = LazyLoadPage(
   () => import('../pages/SubsidyCenter/SubsidyHistory'),
 );
@@ -42,6 +46,11 @@ export const RewardCenterStack: IModalFlowNavigatorConfig<
         ? subsidyModalSize
         : subsidyGuestModalSize;
     },
+  },
+  {
+    name: EModalRewardCenterRoutes.SubsidyBenefitDetails,
+    component: SubsidyBenefitDetails,
+    ...subsidyGuestModalSize,
   },
   {
     name: EModalRewardCenterRoutes.SubsidyHistory,

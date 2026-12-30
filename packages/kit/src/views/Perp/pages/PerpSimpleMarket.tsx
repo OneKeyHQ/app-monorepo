@@ -29,6 +29,7 @@ import {
   Skeleton,
   XStack,
   YStack,
+  useInGlassHeader,
   useInPageDialog,
   useIsModalPage,
   useTabSceneWindow,
@@ -773,6 +774,44 @@ type ISimpleMarketRoute = RouteProp<
   EModalPerpRoutes.MobilePerpSimpleMarket
 >;
 
+function SimpleMarketHeaderActions({
+  coin,
+  onHistory,
+}: {
+  coin: string;
+  onHistory: () => void;
+}) {
+  const intl = useIntl();
+  const inGlassHeader = useInGlassHeader();
+  const size = inGlassHeader ? 'medium' : 'small';
+  const historyTitle = intl.formatMessage(
+    { id: ETranslations.perp_simple_coin_trade_history__title },
+    { coin: parseDexCoin(coin).displayName },
+  );
+
+  return (
+    <XStack alignItems="center" gap={inGlassHeader ? '$2.5' : '$5'}>
+      <HeaderIconButton
+        testID="perps-simple-history"
+        icon="ClockTimeHistoryOutline"
+        size={size}
+        iconSize="$6"
+        title={historyTitle}
+        accessibilityLabel={historyTitle}
+        onPress={onHistory}
+      />
+      {/* The star fills more of its viewBox than the home search icon.
+          Scale only the glyph so both buttons keep the same hit area. */}
+      <FavoriteButton
+        coin={coin}
+        size={size}
+        iconSize="$6"
+        iconScale={inGlassHeader ? 20 / 24 : undefined}
+      />
+    </XStack>
+  );
+}
+
 function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const theme = useTheme();
   const isModal = useIsModalPage();
@@ -894,34 +933,22 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   );
   const renderHeaderRight = useCallback(() => {
     const { coin } = route.params;
-    const historyTitle = intl.formatMessage(
-      { id: ETranslations.perp_simple_coin_trade_history__title },
-      { coin: parseDexCoin(coin).displayName },
-    );
     return (
-      <XStack alignItems="center" gap="$5">
-        <HeaderIconButton
-          testID="perps-simple-history"
-          icon="ClockTimeHistoryOutline"
-          size="small"
-          iconSize="$6"
-          title={historyTitle}
-          accessibilityLabel={historyTitle}
-          onPress={() =>
-            navigation.pushModal(EModalRoutes.PerpModal, {
-              screen: EModalPerpRoutes.PerpTradersHistoryList,
-              params: {
-                initialTab: 'Trades',
-                coin,
-                sourceSimpleMarketCoin: coin,
-              },
-            })
-          }
-        />
-        <FavoriteButton coin={coin} iconSize="$6" />
-      </XStack>
+      <SimpleMarketHeaderActions
+        coin={coin}
+        onHistory={() =>
+          navigation.pushModal(EModalRoutes.PerpModal, {
+            screen: EModalPerpRoutes.PerpTradersHistoryList,
+            params: {
+              initialTab: 'Trades',
+              coin,
+              sourceSimpleMarketCoin: coin,
+            },
+          })
+        }
+      />
     );
-  }, [intl, navigation, route.params]);
+  }, [navigation, route.params]);
   const renderHeaderLeft = useCallback(
     () =>
       isBesideList ? (

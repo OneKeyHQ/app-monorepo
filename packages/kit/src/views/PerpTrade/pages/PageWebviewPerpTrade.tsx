@@ -95,6 +95,9 @@ function WebviewPerpTradeView() {
         firedRef.current = true;
         defaultLogger.perp.common.perpPageView({
           source: consumePerpPageEnterSource(),
+          tradingUiMode: 'pro',
+          tradingUiModeOrigin: 'platformDefault',
+          tradingUiModeSource: 'platformDefault',
           walletType: walletTypeRef.current ?? 'unknown',
         });
       }

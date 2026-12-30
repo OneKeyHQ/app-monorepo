@@ -1493,6 +1493,9 @@ function EarnOffersDepositContent({
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       typedAmountRef.current = value;
+      if (value === '') {
+        setStartAmount(undefined);
+      }
       // A box with no amount left (emptied, or "0." after a Backspace) has
       // no figures to carry to the next protocol, nor to the next amount
       if (!new BigNumber(value).gt(0)) {
@@ -2433,12 +2436,14 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   // The owner check failed: say so, with Retry, rather than turn for ever
   if (owner.hasError)
     return (
-      <EarnAccountMarketsError
-        testID="earn-deposit-owner-retry"
-        onRetry={async () => {
-          await owner.retry();
-        }}
-      />
+      <YStack px="$5">
+        <EarnAccountMarketsError
+          testID="earn-deposit-owner-retry"
+          onRetry={async () => {
+            await owner.retry();
+          }}
+        />
+      </YStack>
     );
   return props.routesBeside && columns ? (
     <EarnWindowPlaceholder />

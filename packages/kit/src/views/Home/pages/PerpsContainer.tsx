@@ -312,6 +312,7 @@ function useOpenPerpAsset() {
             await perpsCustomSettingsAtom.set((previous) => ({
               ...previous,
               mobileTradingMode: 'pro',
+              mobileTradingModeSource: 'spotEntry',
             }));
             defaultLogger.perp.common.perpTradingModeSwitch({
               fromMode: 'simple',
