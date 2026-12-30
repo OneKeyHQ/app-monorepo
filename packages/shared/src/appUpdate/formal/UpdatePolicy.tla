@@ -564,10 +564,14 @@ MachineRules == [
   RevisionPlan |-> [f \in [hold:BOOLEAN,preserve:BOOLEAN,relax:BOOLEAN] |->
     IF f.hold /\ f.relax THEN "Relax" ELSE IF f.hold \/ f.preserve THEN "Keep" ELSE "Publish"],
   RevokeQuit |-> [f \in [desktop:BOOLEAN,clear:BOOLEAN,url:BOOLEAN,revoked:BOOLEAN] |-> f.desktop /\ f.clear /\ f.url /\ ~f.revoked],
-  AutoPublish |-> [f \in [notify:BOOLEAN,download:BOOLEAN,background:BOOLEAN,forced:BOOLEAN] |->
-    IF ~f.notify THEN "Ignore"
-    ELSE IF f.download THEN "Download"
-    ELSE IF f.background /\ f.forced THEN "Force"
+  ReadyBundleSync |-> [f \in [readyUpgrade:BOOLEAN,update:BOOLEAN,blocked:BOOLEAN,wasForced:BOOLEAN,forced:BOOLEAN,auto:BOOLEAN,empty:BOOLEAN] |->
+    IF ~f.readyUpgrade \/ ~f.update \/ f.blocked THEN "Ignore"
+    ELSE IF f.forced /\ ~f.wasForced THEN "Promote"
+    ELSE IF ~f.forced /\ f.wasForced /\ f.auto /\ f.empty THEN "Restore"
+    ELSE "Ignore"],
+  AutoPublish |-> [f \in [notify:BOOLEAN,promoted:BOOLEAN,download:BOOLEAN,background:BOOLEAN,forced:BOOLEAN] |->
+    IF f.notify /\ f.download THEN "Download"
+    ELSE IF (f.notify \/ f.promoted) /\ f.background /\ f.forced THEN "Force"
     ELSE "Ignore"],
   GuardRevision |-> [f \in [same:BOOLEAN] |-> IF f.same THEN "Commit" ELSE "Discard"],
   PublicationResult |-> [f \in [event:{"Stored","Rejected","Manual","Force","Replaced"}] |->
@@ -662,7 +666,8 @@ MachineRules == [
   RetainTask |-> [f \in [same:BOOLEAN,forced:BOOLEAN,rollback:BOOLEAN,consent:BOOLEAN] |->
     IF f.same /\ ~f.rollback /\ f.consent THEN "Retire"
     ELSE IF f.same /\ ~f.forced /\ ~f.rollback THEN "Retain" ELSE "Review"],
-  DropPending |-> [f \in [pending:BOOLEAN,same:BOOLEAN,publish:BOOLEAN] |-> f.pending /\ ~f.same /\ f.publish],
+  DropPending |-> [f \in [pending:BOOLEAN,same:BOOLEAN,publish:BOOLEAN,forceBundle:BOOLEAN] |->
+    f.pending /\ ((~f.same /\ f.publish) \/ (f.same /\ f.forceBundle))],
   ProbeBuiltin |-> [f \in [bundle:BOOLEAN,empty:BOOLEAN] |-> f.bundle \/ f.empty],
   Sync |-> [f \in [launch:BOOLEAN,forced:BOOLEAN,extension:BOOLEAN,hour:BOOLEAN,day:BOOLEAN] |->
     f.launch \/ f.forced \/ (IF f.extension THEN f.day ELSE f.hour)],
@@ -686,7 +691,8 @@ MachineRules == [
     ELSE IF f.aligned THEN "Complete"
     ELSE IF f.phase = "running" THEN IF f.stale THEN "Recover" ELSE "Running"
     ELSE IF f.shell /\ f.grace THEN "Wait" ELSE IF f.shell THEN "Interrupted" ELSE "Mismatch"],
-  ManualLaunch |-> [f \in [desktop:BOOLEAN,shell:BOOLEAN,manual:BOOLEAN] |-> f.desktop /\ f.shell /\ f.manual],
+  ProcessLaunch |-> [f \in [desktop:BOOLEAN,shell:BOOLEAN,manual:BOOLEAN,upgrade:BOOLEAN] |->
+    f.desktop /\ (IF f.shell THEN f.manual ELSE f.upgrade)],
   ProcessAdmission |-> [f \in [valid:BOOLEAN,fresh:BOOLEAN,attempted:BOOLEAN] |-> f.valid /\ ~f.fresh /\ ~f.attempted],
   TaskFailure |-> [f \in [code:Codes,interrupted:BOOLEAN,retryable:BOOLEAN] |->
     IF f.code = "PACKAGE_MISSING" THEN "Missing" ELSE IF f.interrupted \/ f.retryable THEN "Retry"
@@ -1177,8 +1183,17 @@ PolicyChecks ==
         Decide(MachineRules.WithdrawSeed[f],"Withdraw") = <<"Stopped","Retire">>)
   /\ (\A f \in DOMAIN MachineRules.FailureTimer :
         (MachineRules.FailureTimer[f] = "Freeze") <=> (f.downloading /\ f.terminal /\ f.exhausted))
+  /\ (\A f \in DOMAIN MachineRules.ReadyBundleSync :
+        /\ (MachineRules.ReadyBundleSync[f] = "Restore" => f.readyUpgrade /\ f.update /\ ~f.blocked /\ f.auto /\ f.empty /\ ~f.forced)
+        /\ (MachineRules.ReadyBundleSync[f] = "Promote" <=> f.readyUpgrade /\ f.update /\ ~f.blocked /\ f.forced /\ ~f.wasForced))
   /\ (\A f \in DOMAIN MachineRules.AutoPublish :
-        MachineRules.AutoPublish[f] # "Ignore" => f.notify /\ (f.download \/ (f.background /\ f.forced)))
+        /\ (MachineRules.AutoPublish[f] = "Download" => f.notify /\ f.download)
+        /\ (MachineRules.AutoPublish[f] = "Force" => (f.notify \/ f.promoted) /\ f.background /\ f.forced)
+        /\ (~f.notify /\ f.promoted /\ f.background /\ f.forced => MachineRules.AutoPublish[f] = "Force"))
+  /\ (\A f \in DOMAIN MachineRules.ProcessLaunch :
+        f.desktop /\ ~f.shell /\ f.upgrade => MachineRules.ProcessLaunch[f])
+  /\ (\A f \in DOMAIN MachineRules.DropPending :
+        f.pending /\ f.same => MachineRules.DropPending[f] = f.forceBundle)
   /\ (\A f \in DOMAIN MachineRules.PreviewAction :
         f.extension => MachineRules.PreviewAction[f] = "HelpLink")
   /\ (\A f \in DOMAIN MachineRules.VersionUpToDate :
