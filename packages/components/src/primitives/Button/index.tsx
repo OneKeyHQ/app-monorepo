@@ -239,8 +239,6 @@ export const ButtonFrame = styled(ThemeableStack, {
   // eslint-disable-next-line jsx-a11y/control-has-associated-label
   render: <button type="button" />,
   role: 'button',
-  // Keep children under the button when loading opacity changes during screen dismissal.
-  ...(platformEnv.isNativeAndroid && { collapsable: false }),
   flexDirection: 'row',
   justifyContent: 'center',
   alignItems: 'center',

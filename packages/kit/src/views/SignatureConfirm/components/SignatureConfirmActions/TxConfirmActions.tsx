@@ -93,6 +93,7 @@ import type {
   IGasAccountActionParams,
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ERootRoutes,
   EScanQrCodeModalPages,
@@ -2102,6 +2103,8 @@ function TxConfirmActions(props: IProps) {
           readOnly || isGuardButton
             ? undefined
             : {
+                // Keep the label under the same native parent if loading ends during dismissal.
+                collapsable: platformEnv.isNativeAndroid ? false : undefined,
                 disabled: decodeFailed || isSubmitDisabled,
                 loading:
                   sendTxStatus.isSubmitting ||
