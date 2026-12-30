@@ -225,6 +225,47 @@ it('does not send after app reset', async () => {
   expect(mockInitialize).not.toHaveBeenCalled();
 });
 
+it('stops before SDK initialization if reset starts during the config fetch', async () => {
+  mockFetch.mockImplementationOnce(async () => {
+    mockSuppressed.mockResolvedValue(true);
+    return { ok: true, json: async () => config() };
+  });
+  await start();
+  expect(mockInitialize).not.toHaveBeenCalled();
+});
+
+it('does not flush if reset begins while the SDK accepts the event', async () => {
+  mockTrackEvent.mockImplementationOnce(async () => {
+    mockSuppressed.mockResolvedValue(true);
+    return undefined;
+  });
+  await start();
+  expect(mockTrackEvent).toHaveBeenCalledTimes(1);
+  expect(mockFlush).not.toHaveBeenCalled();
+});
+
+it('caps the first submission at 24 hours even for a longer override', async () => {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ...config(), expiresAt: now + 2 * day }),
+    });
+    mockSetItem.mockImplementationOnce(async () => {
+      clock.mockReturnValue(now + day);
+      return undefined;
+    });
+    await start();
+    expect(mockSetItem).toHaveBeenCalledTimes(1);
+    expect(mockTrackEvent).not.toHaveBeenCalled();
+    expect(mockFlush).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('fails closed if reset state cannot be read', async () => {
   mockSuppressed.mockRejectedValue(new Error('unavailable'));
   await start();

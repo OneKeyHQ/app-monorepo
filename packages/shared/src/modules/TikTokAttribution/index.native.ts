@@ -153,11 +153,16 @@ async function start(hasResetSuppression: ICheckResetSuppression) {
   // OTA shells. It is reached only for an eligible native installation.
   const { default: sdk } =
     await import('@tiktok-for-business/react-native-sdk');
-  const canSubmit = () =>
+  const retryUntil = Math.min(
+    config.expiresAt,
+    attempt?.retryUntil ?? now + RETRY_WINDOW_MS,
+  );
+  // Reset can start in the background runtime during any native or network await.
+  const canSubmit = async () =>
+    !(await hasResetSuppression()) &&
     !travelModeManager.isMaskingDataSync() &&
-    Date.now() <
-      Math.min(config.expiresAt, attempt?.retryUntil ?? config.expiresAt);
-  if (!canSubmit()) {
+    Date.now() < retryUntil;
+  if (!(await canSubmit())) {
     return;
   }
   const result = await sdk.initialize({
@@ -178,24 +183,27 @@ async function start(hasResetSuppression: ICheckResetSuppression) {
     return;
   }
 
-  if (!attempt && canSubmit()) {
+  if (!attempt) {
+    if (!(await canSubmit())) {
+      return;
+    }
     // Record the attempt before handing it to the SDK to avoid duplicates
     // across JS reloads or an ambiguous native response. SDK retries own the
     // persisted event; do not manually generate another event on retry.
     const marker: IInstallAttempt = {
       revision: config.revision,
       appIds: config.appIds,
-      retryUntil: Math.min(config.expiresAt, now + RETRY_WINDOW_MS),
+      retryUntil,
       testMode,
     };
     await appStorage.setItem(INSTALL_ATTEMPT_KEY, JSON.stringify(marker));
-    if (!canSubmit()) {
+    if (!(await canSubmit())) {
       return;
     }
     await sdk.trackEvent('InstallApp');
     log('Installation event accepted by SDK');
   }
-  if (canSubmit()) {
+  if (await canSubmit()) {
     await sdk.flush();
     log('SDK flush requested');
   }
