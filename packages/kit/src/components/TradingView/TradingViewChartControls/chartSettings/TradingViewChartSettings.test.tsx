@@ -242,6 +242,38 @@ describe('TradingViewChartSettings', () => {
     jest.restoreAllMocks();
   });
 
+  it('keeps both Android control rows mounted when toggling their options', () => {
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+      />,
+    );
+
+    const checkParents = () => {
+      const price = screen.getByTestId('latest-price-up-color-trigger');
+      const style = screen.getByTestId(
+        'trading-view-settings-select-crosshair-line-style',
+      );
+      expect(
+        price.parentElement?.parentElement?.getAttribute('data-collapsable'),
+      ).toBe('false');
+      expect(style.parentElement?.getAttribute('data-collapsable')).toBe(
+        'false',
+      );
+    };
+    checkParents();
+    fireEvent.click(
+      screen.getByTestId('trading-view-settings-checkbox-latest-price'),
+    );
+    fireEvent.click(
+      screen.getByTestId('trading-view-settings-checkbox-crosshair'),
+    );
+    checkParents();
+  });
+
   it('updates latest-price up and down colors independently', () => {
     const initialValue = createTradingViewChartSettingsValue();
     const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();

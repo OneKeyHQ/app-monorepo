@@ -91,6 +91,7 @@ export function getUSDaiProgress(
     return { kind: 'blocked' } as const;
   const step = record.steps[index];
   const { funding } = row;
+  let sourceCredit: string | undefined;
   if (funding.source) {
     const sourceKind =
       step.kind === 'approve_pyusd' || step.kind === 'mint_usdai'
@@ -106,6 +107,7 @@ export function getUSDaiProgress(
       source.funding.txId !== funding.source.txId
     )
       return { kind: 'blocked' } as const;
+    sourceCredit = source.funding.receivedAmount;
   }
   for (const prior of record.steps.slice(0, index)) prior.status = 'confirmed';
   step.inputAmount = funding.intentAmount;
@@ -116,7 +118,14 @@ export function getUSDaiProgress(
     route === 'route_a_direct_susdai'
   ) {
     step.status = 'pending';
-    return { kind: 'recheck', record, row, step: step.kind } as const;
+    return {
+      kind: 'recheck',
+      record,
+      row,
+      step: step.kind,
+      workingAmount:
+        funding.intentAmount || sourceCredit || record.initialAmount,
+    } as const;
   }
   if (step.kind !== 'swap' && step.kind !== 'mint_usdai')
     return { kind: 'blocked' } as const;
@@ -263,24 +272,125 @@ function findStep(
   return record?.steps.find((item) => item.kind === kind);
 }
 
+export type IUSDaiRewardDisplayValue = {
+  main: string;
+  suffix?: string;
+};
+
+export function buildUSDaiRewardDisplayValues(
+  rewards:
+    | ReadonlyArray<{
+        title?: { text?: string };
+        description?: { text?: string };
+      }>
+    | undefined,
+  withoutValues: boolean,
+): IUSDaiRewardDisplayValue[] {
+  if (withoutValues || !rewards?.length) return [];
+  return rewards
+    .map((reward) => {
+      const main = reward.title?.text?.trim() ?? '';
+      const rawDesc = reward.description?.text?.trim();
+      const suffix = rawDesc
+        ? rawDesc.replace(/^\((.*)\)$/, '$1').trim() || undefined
+        : undefined;
+      return { main, suffix };
+    })
+    .filter((item) => Boolean(item.main));
+}
+
+export type TUSDaiApprovalRequirement = 'unknown' | 'required' | 'satisfied';
+
+export type IUSDaiApprovalPreview = {
+  pyusd?: TUSDaiApprovalRequirement;
+  usdAi?: TUSDaiApprovalRequirement;
+};
+
+export type TUSDaiApprovalStepDecision =
+  | 'include'
+  | 'exclude'
+  | 'indeterminate';
+
+export function resolveUSDaiApprovalStepDecision(
+  step: IUSDaiFundingStep | undefined,
+  requirement: TUSDaiApprovalRequirement | undefined,
+): TUSDaiApprovalStepDecision {
+  if (
+    step?.status === 'signing' ||
+    step?.status === 'pending' ||
+    step?.status === 'failed'
+  ) {
+    return 'include';
+  }
+  if (step?.status === 'skipped') {
+    return 'exclude';
+  }
+  if (step?.status === 'confirmed') {
+    // Reconstructed resume records mark all prior steps confirmed without txId;
+    // only keep an approval step in the completed chain when it actually ran.
+    return step.txId ? 'include' : 'exclude';
+  }
+  if (requirement === 'required') {
+    return 'include';
+  }
+  if (requirement === 'satisfied') {
+    return 'exclude';
+  }
+  return 'indeterminate';
+}
+
+export function isUSDaiRouteCProjectionDeterminate({
+  route,
+  record,
+  approvals,
+}: {
+  route: TUSDaiFundingRoute;
+  record?: IUSDaiFundingRecord;
+  approvals?: IUSDaiApprovalPreview;
+}): boolean {
+  if (route !== 'route_c_pyusd_mint') {
+    return true;
+  }
+  const effectiveRecord = record?.route === route ? record : undefined;
+  const approvePyusd = findStep(effectiveRecord, 'approve_pyusd');
+  const approveUSDai = findStep(effectiveRecord, 'approve_usdai');
+  return (
+    resolveUSDaiApprovalStepDecision(approvePyusd, approvals?.pyusd) !==
+      'indeterminate' &&
+    resolveUSDaiApprovalStepDecision(approveUSDai, approvals?.usdAi) !==
+      'indeterminate'
+  );
+}
+
+function shouldShowUSDaiApprovalStep(
+  step: IUSDaiFundingStep | undefined,
+  requirement: TUSDaiApprovalRequirement | undefined,
+): boolean {
+  return resolveUSDaiApprovalStepDecision(step, requirement) === 'include';
+}
+
 /**
- * Maps a live or idle USD.AI funding state onto `<StakeTaskProgress>` stages:
- * - Route C: `1. Swap -> 2. Mint -> 3. Deposit` (approval sub-steps fold into their stage)
- * - Route A: `1. Approve -> 2. Swap` when approval is required, or `1. Swap` otherwise.
+ * Maps a live, resumed or idle USD.AI funding state onto `<StakeTaskProgress>` stages:
+ * - Route C: dynamically includes PYUSD / USDai approval steps (3, 4 or 5 steps)
+ *   based on live step state and allowance requirements.
+ * - Route A: single combined operation (`1. Swap` or `1. Approve and Swap`).
  */
 export function buildUSDaiProgressSteps({
   route,
   record,
   isRunning,
   needsSwapApproval = false,
+  approvals,
   labels,
 }: {
   route: TUSDaiFundingRoute;
   record?: IUSDaiFundingRecord;
   isRunning: boolean;
   needsSwapApproval?: boolean;
+  approvals?: IUSDaiApprovalPreview;
   labels: {
     approve: string;
+    approveSwap?: string;
     swap: string;
     mint: string;
     deposit: string;
@@ -295,75 +405,141 @@ export function buildUSDaiProgressSteps({
     const approveUSDai = findStep(effectiveRecord, 'approve_usdai');
     const stakeStep = findStep(effectiveRecord, 'stake');
 
-    const swapDone = isStepDone(swapStep);
-    const mintDone = isStepDone(mintStep);
-    const depositDone = isStepDone(stakeStep);
-
-    const swapRunning = isRunning && isStepActive(swapStep);
-    const mintRunning =
-      isRunning && (isStepActive(approvePyusd) || isStepActive(mintStep));
-    const depositRunning =
-      isRunning && (isStepActive(approveUSDai) || isStepActive(stakeStep));
-
-    const getStageStatus = (
-      done: boolean,
-      prevDone: boolean,
-      running: boolean,
-    ): IStakeTaskProgressStep['status'] => {
-      if (done) return 'completed';
-      if (running || prevDone) return 'current';
-      return 'waiting';
-    };
-
-    return [
+    const rawSteps: Array<{
+      id: TUSDaiFundingStepKind;
+      baseLabel: string;
+      step: IUSDaiFundingStep | undefined;
+    }> = [
       {
         id: 'swap',
-        label: `1. ${labels.swap}`,
-        status: getStageStatus(swapDone, true, swapRunning),
-        isRunning: swapRunning || (isRunning && !swapDone),
-      },
-      {
-        id: 'mint',
-        label: `2. ${labels.mint}`,
-        status: getStageStatus(mintDone, swapDone, mintRunning),
-        isRunning: mintRunning,
-      },
-      {
-        id: 'deposit',
-        label: `3. ${labels.deposit}`,
-        status: getStageStatus(depositDone, mintDone, depositRunning),
-        isRunning: depositRunning,
+        baseLabel:
+          needsSwapApproval && labels.approveSwap
+            ? labels.approveSwap
+            : labels.swap,
+        step: swapStep,
       },
     ];
+    if (shouldShowUSDaiApprovalStep(approvePyusd, approvals?.pyusd)) {
+      rawSteps.push({
+        id: 'approve_pyusd',
+        baseLabel: labels.approve,
+        step: approvePyusd,
+      });
+    }
+    rawSteps.push({
+      id: 'mint_usdai',
+      baseLabel: labels.mint,
+      step: mintStep,
+    });
+    if (shouldShowUSDaiApprovalStep(approveUSDai, approvals?.usdAi)) {
+      rawSteps.push({
+        id: 'approve_usdai',
+        baseLabel: labels.approve,
+        step: approveUSDai,
+      });
+    }
+    rawSteps.push({
+      id: 'stake',
+      baseLabel: labels.deposit,
+      step: stakeStep,
+    });
+
+    let foundCurrent = false;
+    return rawSteps.map((entry, index) => {
+      const done = isStepDone(entry.step);
+      let status: IStakeTaskProgressStep['status'] = 'waiting';
+      let stepRunning = false;
+      if (done) {
+        status = 'completed';
+      } else if (!foundCurrent) {
+        foundCurrent = true;
+        status = 'current';
+        stepRunning =
+          isRunning &&
+          (isStepActive(entry.step) ||
+            index === 0 ||
+            rawSteps.slice(0, index).every((prev) => isStepDone(prev.step)));
+      }
+      return {
+        id: entry.id,
+        label: `${index + 1}. ${entry.baseLabel}`,
+        status,
+        isRunning: stepRunning,
+      };
+    });
   }
 
   const swapStep = findStep(effectiveRecord, 'swap');
   const swapDone = isStepDone(swapStep);
   const swapRunning = isRunning && !swapDone;
 
-  if (needsSwapApproval) {
-    return [
-      {
-        id: 'approve',
-        label: `1. ${labels.approve}`,
-        status: swapDone ? 'completed' : 'current',
-        isRunning: swapRunning,
-      },
-      {
-        id: 'swap',
-        label: `2. ${labels.deposit}`,
-        status: swapDone ? 'completed' : 'waiting',
-        isRunning: false,
-      },
-    ];
-  }
-
   return [
     {
       id: 'swap',
-      label: `1. ${labels.swap}`,
+      label: `1. ${
+        needsSwapApproval && labels.approveSwap
+          ? labels.approveSwap
+          : labels.swap
+      }`,
       status: swapDone ? 'completed' : 'current',
       isRunning: swapRunning,
     },
   ];
+}
+
+export type IUSDaiFeeStageSummary = {
+  needsContinuationApproval: boolean;
+  resumeFrom?: 'PYUSD' | 'USDai' | 'stake';
+};
+
+/**
+ * Derives remaining fee stage metadata from the exact same funding record and
+ * allowance requirements used by `buildUSDaiProgressSteps`, so `<USDaiNetworkFees>`
+ * and `<StakeTaskProgress>` stay 100% synchronized across `new`, `resume`, and `recheck`.
+ */
+export function deriveUSDaiFeeSummary({
+  route,
+  record,
+  approvals,
+}: {
+  route: TUSDaiFundingRoute;
+  record?: IUSDaiFundingRecord;
+  approvals?: IUSDaiApprovalPreview;
+}): IUSDaiFeeStageSummary {
+  const effectiveRecord = record?.route === route ? record : undefined;
+  const swapStep = findStep(effectiveRecord, 'swap');
+  const swapStartedOrDone = isStepDone(swapStep) || isStepActive(swapStep);
+
+  if (route !== 'route_c_pyusd_mint') {
+    return {
+      needsContinuationApproval: false,
+      resumeFrom: swapStartedOrDone ? 'stake' : undefined,
+    };
+  }
+
+  const approvePyusd = findStep(effectiveRecord, 'approve_pyusd');
+  const mintStep = findStep(effectiveRecord, 'mint_usdai');
+  const approveUSDai = findStep(effectiveRecord, 'approve_usdai');
+  const stakeStep = findStep(effectiveRecord, 'stake');
+
+  const pyusdRemaining =
+    !isStepDone(approvePyusd) &&
+    shouldShowUSDaiApprovalStep(approvePyusd, approvals?.pyusd);
+  const usdAiRemaining =
+    !isStepDone(approveUSDai) &&
+    shouldShowUSDaiApprovalStep(approveUSDai, approvals?.usdAi);
+
+  let resumeFrom: IUSDaiFeeStageSummary['resumeFrom'];
+  if (isStepDone(stakeStep)) {
+    resumeFrom = 'stake';
+  } else if (isStepDone(mintStep)) {
+    resumeFrom = 'USDai';
+  } else if (swapStartedOrDone) {
+    resumeFrom = 'PYUSD';
+  }
+
+  return {
+    needsContinuationApproval: pyusdRemaining || usdAiRemaining,
+    resumeFrom,
+  };
 }

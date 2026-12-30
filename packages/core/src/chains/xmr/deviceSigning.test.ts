@@ -6,6 +6,7 @@ import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 
 import {
   openXmrDeviceSignatures,
+  openXmrDeviceTxKeys,
   parseXmrAssembledTransaction,
   parseXmrDevicePlan,
 } from './deviceSigning';
@@ -312,5 +313,117 @@ describe('parseXmrAssembledTransaction', () => {
         JSON.stringify({ txid: 'ab', rawHex: '0200' }),
       ),
     ).toThrow('invalid assembled transaction response');
+  });
+});
+
+// Independent RFC 2104 HMAC-Keccak256 (blockSize=136) + ChaCha20-Poly1305,
+// mirroring trezor-firmware apps/monero/get_tx_keys.py + crypto_helpers.py.
+function sealDeviceTxKeysForTest(
+  viewPrivateKeyHex: string,
+  txPrefixHash: string,
+  salt: string,
+  txKeysHex: string[],
+): string {
+  const blockSize = 136;
+  const key = bufferUtils.hexToBytes(salt);
+  const innerPad = new Uint8Array(blockSize).fill(0x36);
+  const outerPad = new Uint8Array(blockSize).fill(0x5c);
+  for (let i = 0; i < key.length; i += 1) {
+    innerPad[i] ^= key[i];
+    outerPad[i] ^= key[i];
+  }
+  const passwd = keccak256(
+    keccak256(
+      Uint8Array.from([
+        ...bufferUtils.hexToBytes(viewPrivateKeyHex),
+        ...bufferUtils.hexToBytes(txPrefixHash),
+      ]),
+    ),
+  );
+  const inner = keccak256(Uint8Array.from([...innerPad, ...passwd]));
+  const encKey = keccak256(Uint8Array.from([...outerPad, ...inner]));
+  const nonce = bufferUtils.hexToBytes('4d'.repeat(12));
+  const ct = chacha20poly1305(encKey, nonce).encrypt(
+    bufferUtils.hexToBytes(txKeysHex.join('')),
+  );
+  return bufferUtils.bytesToHex(Uint8Array.from([...nonce, ...ct]));
+}
+
+describe('openXmrDeviceTxKeys', () => {
+  const viewKey = '1a'.repeat(32);
+  const prefixHash = '2b'.repeat(32);
+  const salt = '3c'.repeat(32);
+  const k0 = 'aa'.repeat(32);
+  const k1 = 'bb'.repeat(32);
+  const k2 = 'cc'.repeat(32);
+
+  it('opens single and multi-key firmware ciphertexts and normalizes uppercase hex', () => {
+    const single = sealDeviceTxKeysForTest(viewKey, prefixHash, salt, [k0]);
+    expect(
+      openXmrDeviceTxKeys({
+        viewPrivateKeyHex: viewKey,
+        txPrefixHash: prefixHash,
+        salt,
+        txEncKeys: single,
+      }),
+    ).toEqual({ txKey: k0, additionalTxKeys: [] });
+
+    const multi = sealDeviceTxKeysForTest(viewKey, prefixHash, salt, [
+      k0,
+      k1,
+      k2,
+    ]);
+    expect(
+      openXmrDeviceTxKeys({
+        viewPrivateKeyHex: viewKey.toUpperCase(),
+        txPrefixHash: prefixHash.toUpperCase(),
+        salt: salt.toUpperCase(),
+        txEncKeys: multi.toUpperCase(),
+      }),
+    ).toEqual({ txKey: k0, additionalTxKeys: [k1, k2] });
+  });
+
+  it('rejects tampered ciphertext, wrong keys/salt/hash, and invalid lengths', () => {
+    const valid = sealDeviceTxKeysForTest(viewKey, prefixHash, salt, [k0]);
+    const tampered = `${valid.slice(0, -2)}${(
+      parseInt(valid.slice(-2), 16) ^ 0xff
+    )
+      .toString(16)
+      .padStart(2, '0')}`;
+    const base = {
+      viewPrivateKeyHex: viewKey,
+      txPrefixHash: prefixHash,
+      salt,
+      txEncKeys: valid,
+    };
+
+    for (const override of [
+      { txEncKeys: tampered },
+      { viewPrivateKeyHex: '99'.repeat(32) },
+      { txPrefixHash: '88'.repeat(32) },
+      { salt: '77'.repeat(32) },
+    ]) {
+      expect(() => openXmrDeviceTxKeys({ ...base, ...override })).toThrow(
+        'tx key from the device does not open',
+      );
+    }
+
+    expect(() =>
+      openXmrDeviceTxKeys({ ...base, viewPrivateKeyHex: '1a'.repeat(31) }),
+    ).toThrow('malformed hardware tx key material');
+    for (const badCipher of [
+      '00'.repeat(59),
+      sealDeviceTxKeysForTest(viewKey, prefixHash, salt, ['aa'.repeat(33)]),
+      sealDeviceTxKeysForTest(
+        viewKey,
+        prefixHash,
+        salt,
+        Array.from({ length: 18 }, () => k0),
+      ),
+    ]) {
+      expect(() =>
+        openXmrDeviceTxKeys({ ...base, txEncKeys: badCipher }),
+      ).toThrow('malformed hardware tx key ciphertext');
+    }
   });
 });

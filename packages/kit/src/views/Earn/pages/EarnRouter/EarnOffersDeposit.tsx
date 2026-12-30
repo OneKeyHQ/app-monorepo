@@ -88,6 +88,7 @@ import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
   useIsEarnWindowColumns,
+  usesDesktopEarnReads,
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
@@ -114,7 +115,7 @@ import {
 import { EarnOfferFacts, warmEarnOfferFacts } from './EarnOfferFacts';
 import { EarnOfferOptionCard } from './EarnOfferOptionCard';
 import {
-  EarnOfferCardsSkeleton,
+  EARN_COLUMN_FADE,
   EarnOfferFormSkeleton,
   EarnOffersBesideLayout,
 } from './EarnOffersBesideLayout';
@@ -127,6 +128,11 @@ import {
   useEarnRouterOffers,
 } from './EarnRouterOffer';
 import {
+  EarnOfferCardsSkeleton,
+  EarnPositionSkeleton,
+  EarnWindowPlaceholder,
+} from './EarnWindowSkeleton';
+import {
   clearEarnOffersSheet,
   publishEarnOffersSheet,
 } from './phone/earnOffersSheetStore';
@@ -138,6 +144,7 @@ import {
   matchesOfferAssetPick,
 } from './useEarnNetworkAssets';
 import { useEarnOfferDeposit } from './useEarnOfferDeposit';
+import { useEarnOfferVisibility } from './useEarnOfferVisibility';
 import { warmEarnDepositFormData } from './warmEarnDepositFormData';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
@@ -218,7 +225,11 @@ function DesktopOfferFacts({
   ...props
 }: ComponentProps<typeof EarnOfferFacts> &
   Pick<IEarnNetworkAssets, 'catalogRows'>) {
-  const depositedFiatValue = useEarnOfferDeposit(props.offer, catalogRows);
+  const depositedFiatValue = useEarnOfferDeposit(
+    props.offer,
+    catalogRows,
+    props.symbol,
+  );
   return <EarnOfferFacts {...props} depositedFiatValue={depositedFiatValue} />;
 }
 
@@ -267,25 +278,11 @@ function EarnOfferRoutes({
   onHoverIn: (offer: IEarnDesktopHoldOffer) => void;
 }) {
   const intl = useIntl();
-  // The card picked comes whole into view: one half under the column's edge
-  // kept its frame cut off there (QA 108). The list scrolls in a browser
-  // window alone, where the cards are elements
-  const listRef = useRef<unknown>(null);
-  const hasPickedRef = useRef(false);
-  useEffect(() => {
-    const list = listRef.current as Partial<HTMLElement> | null;
-    if (!selectedKey || !list?.querySelectorAll) return;
-    const isFirstPick = !hasPickedRef.current;
-    hasPickedRef.current = true;
-    const testID = `earn-offer-${selectedKey}`;
-    const card = Array.from(
-      list.querySelectorAll<HTMLElement>('[data-testid^="earn-offer-"]'),
-    ).find((element) => element.getAttribute('data-testid') === testID);
-    card?.scrollIntoView?.({
-      block: 'nearest',
-      behavior: isFirstPick ? 'auto' : 'smooth',
-    });
-  }, [selectedKey]);
+  const listRef = useEarnOfferVisibility(
+    selectedKey,
+    offers,
+    compactSpacing ? EARN_COLUMN_FADE : 0,
+  );
   return (
     <YStack gap="$3">
       <YStack
@@ -293,11 +290,12 @@ function EarnOfferRoutes({
         testID="earn-offer-routes"
         role="radiogroup"
         aria-label={intl.formatMessage({ id: ETranslations.global_protocol })}
-        gap={compactSpacing ? '$2' : '$3'}
+        gap={compactSpacing ? '$1.5' : '$3'}
       >
         {offers.map((offer) => (
           <EarnOfferOptionCard
             key={offer.key}
+            compact={compactSpacing}
             testID={`earn-offer-${offer.key}`}
             offer={offer}
             networkLogoURI={getOfferNetwork(offer).logoURI || networkLogoURI}
@@ -1431,14 +1429,31 @@ function EarnOffersDepositContent({
   // The amount box as the last protocol's form left it, drawn by the next
   // one's loading form: whole while Pay with stays on the token it shows,
   // else with its token and balance waiting (QA 054)
-  const amountBox = useMemo<{ current?: IEarnAmountBoxCarry }>(() => ({}), []);
-  const nextPayPlace = selected ? payPlaceOf(selected) : undefined;
-  const keepsPayToken = Boolean(
-    payToken &&
-    nextPayPlace &&
-    nextPayPlace.symbol.toLowerCase() === payToken.symbol.toLowerCase() &&
-    nextPayPlace.networkId === payToken.networkId,
+  const amountBox = useMemo<{ current?: IEarnAmountBoxCarry; owner: string }>(
+    () => ({ owner: frameScope }),
+    [frameScope],
   );
+  const nextPayPlace = selected ? payPlaceOf(selected) : undefined;
+  // When the wallet's payment list is still empty, the deposit form can
+  // already display the chain's native asset from the manage page. Match
+  // that exact network and native asset, never namesakes or a manual pick.
+  const keepsNativeToken = Boolean(
+    desktopCatalog &&
+    !payToken &&
+    !payKey &&
+    !pickedClass &&
+    selected?.catalogOffer?.token?.address === '' &&
+    amountBox.current?.nativeNetworkId === getOfferNetworkId(selected) &&
+    amountBox.current?.tokenSymbol === selectedSymbol,
+  );
+  const keepsPayToken =
+    keepsNativeToken ||
+    Boolean(
+      payToken &&
+      nextPayPlace &&
+      nextPayPlace.symbol.toLowerCase() === payToken.symbol.toLowerCase() &&
+      nextPayPlace.networkId === payToken.networkId,
+    );
   const amountBoxCarry = useMemo(
     () => ({ box: amountBox, keepsToken: keepsPayToken }),
     [amountBox, keepsPayToken],
@@ -1457,6 +1472,7 @@ function EarnOffersDepositContent({
       });
     }
   }, [assetScope, pickedKey, pickedRoute, selected]);
+  const isWindowColumns = useIsEarnWindowColumns();
   const selectedKey = selected?.key;
   useEffect(() => {
     if (selectedKey) {
@@ -1464,15 +1480,22 @@ function EarnOffersDepositContent({
     }
   }, [onOfferChange, selectedKey]);
 
-  // The last protocol's result, shown dimmed by the next one's form until its
-  // own figures are in, so a switch doesn't blank the rows
-  const outcomeCarry = useMemo<{ current?: IEarnOutcome }>(() => ({}), []);
+  // The column layout has placeholders for unresolved quotes. Only the
+  // amount and its verified token balance can follow a different offer.
+  const quoteKey = routesBeside && isWindowColumns ? selectedKey : undefined;
+  const outcomeCarry = useMemo<{ current?: IEarnOutcome; quoteKey?: string }>(
+    () => ({ quoteKey }),
+    [quoteKey],
+  );
   // An offer filling another form starts it over, and the typed amount goes
   // along (typedAmountRef and startAmount above)
   const handleAmountChange = useCallback(
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       typedAmountRef.current = value;
+      if (value === '') {
+        setStartAmount(undefined);
+      }
       // A box with no amount left (emptied, or "0." after a Backspace) has
       // no figures to carry to the next protocol, nor to the next amount
       if (!new BigNumber(value).gt(0)) {
@@ -1732,13 +1755,14 @@ function EarnOffersDepositContent({
     account: activeAccount.account,
     indexedAccountId: activeAccount.indexedAccount?.id,
   });
+  const desktopReads = usesDesktopEarnReads(desktopCatalog);
   const portfolioDeposits = useMemo(() => {
-    if (desktopCatalog) return undefined;
+    if (desktopReads) return undefined;
     const entry = earnAccountKey ? portfolioCache[earnAccountKey] : undefined;
     return sumPortfolioDeposits(
       entry?.accountScope === accountScope ? entry.investments : [],
     );
-  }, [accountScope, desktopCatalog, earnAccountKey, portfolioCache]);
+  }, [accountScope, desktopReads, earnAccountKey, portfolioCache]);
   // The picked card's Details: the window closes and the offer's details
   // page opens, its form on what was typed here and Pay with's token
   const navigation = useAppNavigation();
@@ -1970,20 +1994,21 @@ function EarnOffersDepositContent({
         isPhoneStrip: isUnderForm && isPhoneSheet,
       };
       let legacyDeposit: number | undefined;
-      if (portfolioDeposits) {
-        legacyDeposit =
-          offer.kind === 'lending'
-            ? offer.offer.depositedFiatValue
-            : findPositionDeposit(portfolioDeposits, {
-                provider: offer.item.provider.name,
-                networkId: offer.item.network.networkId,
-                symbol: getOfferSymbol(offer, tokenSymbol),
-                vault: offer.item.provider.vault,
-              });
+      if (offer.kind === 'lending') {
+        legacyDeposit = offer.offer.depositedFiatValue;
+      } else if (portfolioDeposits) {
+        legacyDeposit = findPositionDeposit(portfolioDeposits, {
+          provider: offer.item.provider.name,
+          networkId: offer.item.network.networkId,
+          symbol: getOfferSymbol(offer, tokenSymbol),
+          vault: offer.item.provider.vault,
+        });
       }
       const facts =
-        desktopCatalog && isSelected ? (
+        isSelected &&
+        (desktopCatalog || (offer.kind === 'protocol' && desktopReads)) ? (
           <DesktopOfferFacts
+            showsPendingDeposit={isUnderForm && !isPhoneSheet}
             {...factsProps}
             catalogRows={networkAssets?.catalogRows}
           />
@@ -2001,6 +2026,7 @@ function EarnOffersDepositContent({
     },
     [
       desktopCatalog,
+      desktopReads,
       guideStripCard,
       handleGuideStripDetails,
       handleOpenDetails,
@@ -2015,7 +2041,6 @@ function EarnOffersDepositContent({
     ],
   );
 
-  const isWindowColumns = useIsEarnWindowColumns();
   // The full router lists its offers whatever their number
   const listsRoutes =
     allDisabled ||
@@ -2228,6 +2253,7 @@ function EarnOffersDepositContent({
         <EarnOffersBesideLayout
           header={pickRow}
           form={<EarnOfferFormSkeleton />}
+          facts={<EarnPositionSkeleton />}
           column={<EarnOfferCardsSkeleton />}
         />
       );
@@ -2382,6 +2408,7 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
     if (initialDraft) seeded.current = true;
   }, [ready, ownerKey, initialDraft]);
 
+  const columns = useIsEarnWindowColumns();
   if (!isExternal) return <EarnOffersDepositContent {...props} />;
   const isScopedDraftCurrent = () =>
     ready && owner.isCurrent() && selector.isCurrent();
@@ -2409,12 +2436,18 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   // The owner check failed: say so, with Retry, rather than turn for ever
   if (owner.hasError)
     return (
-      <EarnAccountMarketsError
-        testID="earn-deposit-owner-retry"
-        onRetry={async () => {
-          await owner.retry();
-        }}
-      />
+      <YStack px="$5">
+        <EarnAccountMarketsError
+          testID="earn-deposit-owner-retry"
+          onRetry={async () => {
+            await owner.retry();
+          }}
+        />
+      </YStack>
     );
-  return <Spinner />;
+  return props.routesBeside && columns ? (
+    <EarnWindowPlaceholder />
+  ) : (
+    <Spinner />
+  );
 }

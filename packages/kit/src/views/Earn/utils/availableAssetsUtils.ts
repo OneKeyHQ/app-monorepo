@@ -81,6 +81,27 @@ const liquidityUnitMultiplierMap: Record<string, number> = {
   t: 10 ** 12,
 };
 
+// Reserve limits need the whole amount. A dash means unknown. Display
+// lists below also sort free-form labels and use zero for missing values.
+export function parseReserveLiquidity(value?: string): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim().replace(/^[$¥￥£\u20A0-\u20C0]\s*/, '');
+  const match =
+    /^(-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:e[+-]?\d+)?)([kmbt%])?$/i.exec(
+      text,
+    );
+  if (!match) return undefined;
+
+  const amount = Number(match[1].replaceAll(',', ''));
+  // Preserve zero in legacy formats, including -0 and 0%. A nonzero
+  // percentage cannot express how much the market has left to lend.
+  if (amount === 0) return 0;
+  const unit = match[2]?.toLowerCase();
+  if (amount < 0 || unit === '%') return undefined;
+  const liquidity = unit ? amount * liquidityUnitMultiplierMap[unit] : amount;
+  return Number.isFinite(liquidity) ? liquidity : undefined;
+}
+
 export function parseFormattedLiquidityValue(value?: string): number {
   if (!value) {
     return 0;

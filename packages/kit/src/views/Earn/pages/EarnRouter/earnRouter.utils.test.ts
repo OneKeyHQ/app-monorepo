@@ -18,6 +18,7 @@ import {
   canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
+  checkEarnVaultQuote,
   earnRouterSwapReducer,
   filterPayTokensBySwapNetworks,
   findOffer,
@@ -42,12 +43,14 @@ import {
   listPayTokensAcrossNetworks,
   listPayWithPickerNetworks,
   listWithPayTokens,
+  matchesEarnQuoteDiagnostic,
   matchesPayTokenKeyword,
   mergePickedPayTokens,
   parseEarnProtocolOfferKey,
   pickBetterOffer,
   pickDefaultPayToken,
   pickDefaultPayTokenAcrossNetworks,
+  readEarnSwapQuoteLimit,
   resolvePayMode,
   toPayTokenSwapToken,
   toPickedPayToken,
@@ -1489,6 +1492,89 @@ describe('isUsableEarnSwapQuote', () => {
     expect(check({ isWrapped: true })).toBe(false);
     expect(check({ errorMessage: 'No liquidity' })).toBe(false);
     expect(check({ toAmount: '0' })).toBe(false);
+    expect(check({ shouldWrappedToken: USDC_TOKEN })).toBe(false);
+    expect(check({ limit: { min: '0.001000000000000001' } })).toBe(false);
+    expect(check({ limit: { max: '0.000999999999999999' } })).toBe(false);
+    expect(check({ limit: { min: '0.001', max: '0.001' } })).toBe(true);
+    expect(
+      check({
+        fromTokenInfo: {
+          ...ETH_TOKEN,
+          decimals: 6,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      matchesEarnQuoteDiagnostic({
+        quote: quote({
+          fromTokenInfo: {
+            ...ETH_TOKEN,
+            balanceMultiplier: '8',
+          },
+        }),
+        fromToken: ETH_TOKEN,
+        toToken: USDC_TOKEN,
+        amount: '0.001',
+      }),
+    ).toBe(false);
+  });
+
+  it('parses enterable min/max thresholds and rejects invalid limits in readEarnSwapQuoteLimit', () => {
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: '5.004679' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      value: '5.004679',
+      source: 'structured',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '5.004679',
+        limit: { min: '5.0046791' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      value: '5.00468',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '22',
+        limit: { max: '20.0000009' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'max',
+      value: '20',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '5.004679',
+        limit: { min: '5.004679', max: '10' },
+        decimals: 6,
+      }),
+    ).toBeUndefined();
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: '10', max: '5' },
+        decimals: 6,
+      }),
+    ).toBe('invalid');
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: 'NaN' },
+        decimals: 6,
+      }),
+    ).toBe('invalid');
   });
 
   it('accepts self-contained SPL payments and permits ERC20 providers to supply the spender at build time', () => {
@@ -2421,5 +2507,88 @@ describe('Pay with across networks follows Swap networks', () => {
         heldTokens: [on('evm--42161'), on('evm--59144'), on('zec--0')],
       }).map((item) => item.networkId),
     ).toEqual(['evm--42161', 'aptos--1']);
+  });
+});
+
+describe('checkEarnVaultQuote (OK-70757)', () => {
+  it('accepts estimate-only Swap quotes without minToAmount (undefined, null, empty, or "0") when toAmount meets vault limits', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '13.415885858048146358' },
+        { precision: 18, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '13.415885858048146358' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '', toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1', remainingCap: '10' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: null as unknown as undefined, toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0', toAmount: '2.0205' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ amount: '2.0205' });
+  });
+
+  it('reports belowMinimum when an estimate-only, sub-precision, or guaranteed quote falls under minimumDeposit', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '0.85' },
+        { precision: 18, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0.999999', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '0.0000009', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '0.0000009' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'belowMinimum' });
+  });
+
+  it('rejects malformed, inverted, or over-cap quotes as unavailable', () => {
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: 'invalid', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: 0 as unknown as string, toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: '1.21', toAmount: '1.20' },
+        { precision: 6, minimumDeposit: '1' },
+      ),
+    ).toEqual({ error: 'unavailable' });
+    expect(
+      checkEarnVaultQuote(
+        { minToAmount: undefined, toAmount: '1.31' },
+        { precision: 6, minimumDeposit: '1', remainingCap: '1.30' },
+      ),
+    ).toEqual({ error: 'unavailable' });
   });
 });

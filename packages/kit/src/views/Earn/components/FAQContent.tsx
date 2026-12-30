@@ -2,7 +2,7 @@ import { memo } from 'react';
 
 import { isEmpty } from 'lodash';
 
-import { SizableText, Skeleton, YStack, useMedia } from '@onekeyhq/components';
+import { SizableText, Skeleton, YStack } from '@onekeyhq/components';
 
 import { FAQAccordion } from '../../Staking/components/FAQAccordion';
 import { EarnTestIDs } from '../testIDs';
@@ -29,8 +29,6 @@ function BaseFAQContent({
   faqList?: Array<{ question: string; answer: string }>;
   isLoading?: boolean;
 }) {
-  const media = useMedia();
-
   if (isLoading && isEmpty(faqList)) {
     return <FAQPanelSkeleton />;
   }
@@ -44,17 +42,7 @@ function BaseFAQContent({
       <FAQAccordion
         items={faqList}
         getItemKey={(item) => item.question}
-        renderTitle={(item) => (
-          <SizableText
-            textAlign="left"
-            flex={1}
-            size={media.gtMd ? '$headingLg' : '$headingMd'}
-            color="$text"
-            pr="$2"
-          >
-            {item.question}
-          </SizableText>
-        )}
+        getQuestion={(item) => item.question}
         renderContent={(item) => (
           <SizableText
             size="$bodyLg"

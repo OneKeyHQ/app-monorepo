@@ -649,6 +649,7 @@ const StockIsOpenBadge = memo(
                 alignItems="center"
                 gap="$2"
                 opacity={showNextOpen ? 1 : 0}
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
               >
                 <Stack width="$px" height={12} bg="$borderSubdued" />
                 <SizableText

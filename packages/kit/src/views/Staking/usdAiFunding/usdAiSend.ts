@@ -7,6 +7,7 @@ import {
   verifyUSDaiCall,
 } from '@onekeyhq/kit-bg/src/services/utils/usdAiTransaction';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
@@ -25,6 +26,27 @@ import { pendingFunding } from './usdAiSettlement';
 import type { IUSDaiFundingRecord, TUSDaiFundingStepKind } from './types';
 
 export class USDaiCancelled extends OneKeyLocalError {}
+
+const USD_AI_CONFIRMATION_EXPIRED_MESSAGE = 'USD.AI confirmation expired';
+
+export function createUSDaiConfirmationExpiredError() {
+  return new OneKeyLocalError({
+    message: USD_AI_CONFIRMATION_EXPIRED_MESSAGE,
+    data: { usdAiReason: 'confirmation_expired' },
+  });
+}
+
+export function isUSDaiConfirmationExpiredError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    message?: unknown;
+    data?: { usdAiReason?: unknown };
+  };
+  return (
+    candidate.data?.usdAiReason === 'confirmation_expired' ||
+    candidate.message === USD_AI_CONFIRMATION_EXPIRED_MESSAGE
+  );
+}
 
 type INavigate = ReturnType<
   typeof useSignatureConfirm
@@ -111,11 +133,27 @@ export async function sendUSDaiContinuation({
     throw pendingFunding();
 
   const validUntil = Date.now() + 120_000;
-  const canSend = () => isCurrent() && Date.now() < validUntil;
-  const expiredMessage = 'USD.AI confirmation expired';
-  const checkAccount = async () => {
-    if (!canSend() || !(await isTaskAccountCurrent(record)) || !canSend())
-      throw new OneKeyLocalError(expiredMessage);
+  const isNavigationStillCurrent = () => isCurrent() && !signal.aborted;
+  let abortError: Error | undefined;
+  const failCheck = (error: Error, closeModal: boolean): never => {
+    if (closeModal) {
+      abortError = error;
+      throw new BeforeSendAbortError(error.message, () => true);
+    }
+    throw error;
+  };
+  const checkAccount = async (closeModal = false) => {
+    if (!isNavigationStillCurrent()) {
+      return failCheck(new USDaiCancelled(), closeModal);
+    }
+    const accountMatches = await isTaskAccountCurrent(record);
+    if (!isNavigationStillCurrent() || !accountMatches) {
+      return failCheck(new USDaiCancelled(), closeModal);
+    }
+    if (Date.now() >= validUntil) {
+      return failCheck(createUSDaiConfirmationExpiredError(), closeModal);
+    }
+    return undefined;
   };
   await checkAccount();
   const built = spender
@@ -167,8 +205,18 @@ export async function sendUSDaiContinuation({
     const result = await waitForEarnTransactionConfirm({
       navigationToTxConfirm,
       signal,
-      isNavigationCurrent: canSend,
-      canSendNow: canSend,
+      isNavigationCurrent: isNavigationStillCurrent,
+      canSendNow: () => {
+        if (!isNavigationStillCurrent()) {
+          abortError = new USDaiCancelled();
+          return false;
+        }
+        if (Date.now() >= validUntil) {
+          abortError = createUSDaiConfirmationExpiredError();
+          return false;
+        }
+        return true;
+      },
       encodedTx: built?.encodedTx,
       stakingInfo: built?.stakeInfoWithOrderId,
       approvesInfo: spender
@@ -182,12 +230,12 @@ export async function sendUSDaiContinuation({
             },
           ]
         : undefined,
-      onBeforePreActions: checkAccount,
+      onBeforePreActions: () => checkAccount(true),
       beforeSendGuard: async (params) => {
         if (checking || uuid) throw pendingFunding();
         checking = true;
         try {
-          await checkAccount();
+          await checkAccount(true);
           const unsigned = params?.unsignedTxs?.[0];
           if (built)
             verifyUSDaiCall(
@@ -220,7 +268,7 @@ export async function sendUSDaiContinuation({
             );
           await guard.beforeSend(params);
           uuid = params?.unsignedTxs?.[0]?.uuid;
-          await checkAccount();
+          await checkAccount(true);
         } finally {
           checking = false;
         }
@@ -263,7 +311,9 @@ export async function sendUSDaiContinuation({
         }).catch(log);
       },
     });
-    if (result.status === 'cancel') throw new USDaiCancelled();
+    if (result.status === 'cancel') {
+      throw abortError ?? new USDaiCancelled();
+    }
     const sent = result.data.at(-1);
     const txId = (sent?.signedTx?.txid || sent?.decodedTx?.txid)?.trim();
     if (!txId || !started || !uuid) throw pendingFunding();

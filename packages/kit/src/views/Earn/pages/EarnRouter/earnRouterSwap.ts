@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { buildSwapQuoteProviderKey } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { checkSwapLatestBalanceSufficient } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
 import { buildCustomSlippageQuoteResultCtx } from '@onekeyhq/kit/src/views/Swap/utils/swapReviewState';
@@ -16,6 +17,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { isReceiptFinalized } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -25,6 +27,7 @@ import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   USD_AI_SWAP_MAX_SLIPPAGE_PERCENT,
   getUSDaiSwapSlippage,
+  isUSDaiSwapQuoteExpiredError,
 } from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
 import type {
   IEarnFundingState,
@@ -79,18 +82,30 @@ import {
   canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
+  checkEarnVaultQuote,
   getEarnSwapSlippage,
   getEarnSwapSpender,
+  getEarnUnsupportedOrderKind,
   isEarnBridge,
+  isOmittedEarnQuoteMinToAmount,
   isUsableEarnSwapQuote,
+  matchesEarnQuoteDiagnostic,
+  matchesEarnQuoteRequest,
+  readEarnSwapQuoteLimit,
 } from './earnRouter.utils';
 import { getEarnSwapSettlement } from './earnSwapSettlement';
 
 import type { reserveEarnFunding } from './earnFundingRegistry';
 import type {
+  IEarnSwapLimitIssue,
+  IEarnSwapQuoteIssue,
+  IEarnVaultQuoteLimits,
+} from './earnRouter.utils';
+import type {
   IEarnSwapFallbackConfirmRequest,
   IEarnSwapReviewDialogOptions,
 } from './EarnSwapReviewDialog';
+import type { IntlShape } from 'react-intl';
 
 // Paying with another token on a provider that takes only its own: a real
 // swap through the app's swap service, then the provider's own deposit form
@@ -111,9 +126,16 @@ export type IEarnSwapReason =
 export class EarnSwapError extends OneKeyLocalError {
   reason: IEarnSwapReason;
 
-  constructor(reason: IEarnSwapReason, message?: string) {
+  quoteIssue?: IEarnSwapQuoteIssue;
+
+  constructor(
+    reason: IEarnSwapReason,
+    message?: string,
+    quoteIssue?: IEarnSwapQuoteIssue,
+  ) {
     super(message ?? reason);
     this.reason = reason;
+    this.quoteIssue = quoteIssue;
   }
 }
 
@@ -125,6 +147,86 @@ export type IEarnSwapAccount = {
 
 const QUOTE_TIMEOUT_MS = 15_000;
 const PREPARATION_VALIDITY_MS = 60_000;
+
+export function readEarnProviderMinimum({
+  intl,
+  message,
+  fromToken,
+  amount,
+}: {
+  intl: IntlShape;
+  message: unknown;
+  fromToken: ISwapToken;
+  amount: string;
+}): IEarnSwapLimitIssue | undefined {
+  if (
+    typeof message !== 'string' ||
+    message.length > 256 ||
+    !fromToken.symbol ||
+    !tokenRebaseUtils.equalBalanceMultipliers(fromToken.balanceMultiplier, '1')
+  ) {
+    return undefined;
+  }
+  const marker = '__earn_min_amount__';
+  const template = intl.formatMessage(
+    { id: ETranslations.provider_min_amount_required },
+    { amount: marker, token: fromToken.symbol },
+  );
+  const parts = template.split(marker);
+  if (parts.length !== 2) return undefined;
+  const [prefix, suffix] = parts;
+  if (
+    !message.startsWith(prefix) ||
+    !message.endsWith(suffix) ||
+    message.length <= prefix.length + suffix.length
+  ) {
+    return undefined;
+  }
+  const value = message.slice(prefix.length, message.length - suffix.length);
+  const result = readEarnSwapQuoteLimit({
+    limit: { min: value },
+    amount,
+    decimals: fromToken.decimals,
+    source: 'providerText',
+  });
+  if (!result || result === 'invalid') return undefined;
+  return result.side === 'min' ? result : undefined;
+}
+
+export function selectEarnSwapQuoteIssue(
+  issues: Iterable<IEarnSwapQuoteIssue>,
+  amount: string,
+): IEarnSwapQuoteIssue | undefined {
+  const input = new BigNumber(amount);
+  let wrap: IEarnSwapQuoteIssue | undefined;
+  let selected: IEarnSwapLimitIssue | undefined;
+  let selectedDistance: BigNumber | undefined;
+
+  for (const issue of issues) {
+    if (issue.kind === 'signedOrderUnsupported') {
+      return issue;
+    }
+    if (issue.kind === 'wrapUnsupported') {
+      wrap = issue;
+    } else {
+      const distance = new BigNumber(issue.value).minus(input).abs();
+      const preferMin = selected?.side === 'max' && issue.side === 'min';
+      const preferStructured =
+        selected?.side === issue.side &&
+        selected.source === 'providerText' &&
+        issue.source === 'structured';
+      if (
+        !selectedDistance ||
+        distance.lt(selectedDistance) ||
+        (distance.eq(selectedDistance) && (preferMin || preferStructured))
+      ) {
+        selected = issue;
+        selectedDistance = distance;
+      }
+    }
+  }
+  return wrap ?? selected;
+}
 
 /**
  * Asks the swap service for the pair and keeps the best quote it can carry
@@ -140,7 +242,9 @@ export function fetchEarnSwapQuote({
   signal,
   onBest,
   distinguishQuoteErrors,
+  depositQuoteIntl,
   acceptQuote,
+  transferLimits,
   source = ESwapQuoteSource.EARN,
   usdAiRoute,
   standalone = false,
@@ -156,7 +260,9 @@ export function fetchEarnSwapQuote({
   signal?: AbortSignal;
   onBest?: (quote: IFetchQuoteResult) => void;
   distinguishQuoteErrors?: boolean;
+  depositQuoteIntl?: IntlShape;
   acceptQuote?: (quote: IFetchQuoteResult) => boolean;
+  transferLimits?: IEarnVaultQuoteLimits;
   source?: ESwapQuoteSource;
   usdAiRoute?: IUSDaiSwapRequest['route'];
   // True when the swap settles as its own order through Swap history and
@@ -189,12 +295,37 @@ export function fetchEarnSwapQuote({
   const quoteRequestId = `earn-swap-${generateUUID()}`;
   return new Promise((resolve, reject) => {
     const quotes = new Map<string, IFetchQuoteResult>();
+    const quoteIssues = new Map<string, IEarnSwapQuoteIssue>();
     let isDone = false;
     let best: IFetchQuoteResult | undefined;
     let quoteHadError = false;
     let receivedQuoteResults = false;
     const finishRef: { current: (error?: Error) => void } = {
       current: () => undefined,
+    };
+    const finishQuoteResults = (end: 'done' | 'close' | 'empty') => {
+      if (best) {
+        finishRef.current();
+        return;
+      }
+      if (!distinguishQuoteErrors) {
+        finishRef.current();
+        return;
+      }
+      if (end === 'close') {
+        finishRef.current(new EarnSwapError('unknown'));
+        return;
+      }
+      const issue = selectEarnSwapQuoteIssue(quoteIssues.values(), amount);
+      if (issue) {
+        finishRef.current(new EarnSwapError('unsupported', undefined, issue));
+        return;
+      }
+      if (quoteHadError || (end === 'done' && !receivedQuoteResults)) {
+        finishRef.current(new EarnSwapError('unknown'));
+        return;
+      }
+      finishRef.current();
     };
     const abort = () => finishRef.current(new EarnSwapError('cancelled'));
     const listener = (event: ISwapQuoteEventPayload) => {
@@ -210,16 +341,11 @@ export function fetchEarnSwapQuote({
         return;
       }
       if (event.type === 'done' || event.type === 'close') {
+        const end = event.type;
         // The last quotes can trail the done event by a tick
-        void Promise.resolve().then(() =>
-          finishRef.current(
-            distinguishQuoteErrors &&
-              !best &&
-              (quoteHadError || !receivedQuoteResults || event.type === 'close')
-              ? new EarnSwapError('unknown')
-              : undefined,
-          ),
-        );
+        void Promise.resolve().then(() => {
+          finishQuoteResults(end);
+        });
         return;
       }
       if (event.type !== 'message') {
@@ -234,11 +360,7 @@ export function fetchEarnSwapQuote({
           if (distinguishQuoteErrors) return;
         }
         if ('totalQuoteCount' in payload && payload.totalQuoteCount === 0) {
-          finishRef.current(
-            distinguishQuoteErrors && quoteHadError && !best
-              ? new EarnSwapError('unknown')
-              : undefined,
-          );
+          finishQuoteResults('empty');
           return;
         }
         if ('data' in payload && Array.isArray(payload.data)) {
@@ -254,21 +376,106 @@ export function fetchEarnSwapQuote({
               quoteHadError = true;
               return;
             }
-            if (quote.errorMessage) quoteHadError = true;
+            if (quote?.errorMessage) quoteHadError = true;
+            if (!quote?.info?.provider) return;
+            const routeKey = buildSwapQuoteProviderKey(quote);
+            // A provider can return several named routes in one stream.
+            const key = transferLimits ? routeKey : quote.info.provider;
+            const request = { quote, fromToken, toToken, amount };
             if (
-              quote.info?.provider &&
-              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount }) &&
+              isUsableEarnSwapQuote(request) &&
               (acceptQuote?.(quote) ?? true)
             ) {
-              quotes.set(quote.info.provider, quote);
+              quotes.set(key, quote);
+              quoteIssues.delete(routeKey);
+              return;
+            }
+            const stored = quotes.get(key);
+            const evictSupersededRoute = () => {
+              if (stored && buildSwapQuoteProviderKey(stored) === routeKey) {
+                quotes.delete(key);
+              }
+            };
+            if (transferLimits && stored && matchesEarnQuoteRequest(request)) {
+              // A withdrawal of this route supersedes its last usable quote.
+              quotes.delete(key);
+            }
+            if (!matchesEarnQuoteDiagnostic(request)) {
+              return;
+            }
+            let limit: ReturnType<typeof readEarnSwapQuoteLimit>;
+            if (typeof fromToken.decimals === 'number') {
+              limit = readEarnSwapQuoteLimit({
+                limit: quote.limit,
+                amount,
+                decimals: fromToken.decimals,
+              });
+            } else if (quote.limit !== undefined) {
+              limit = 'invalid';
+            }
+            if (limit === 'invalid') {
+              evictSupersededRoute();
+              if (depositQuoteIntl) {
+                quoteIssues.delete(routeKey);
+                quoteHadError = true;
+              }
+              return;
+            }
+            if (limit) {
+              evictSupersededRoute();
+              if (depositQuoteIntl) {
+                quoteIssues.set(routeKey, limit);
+              }
+              return;
+            }
+            if (!depositQuoteIntl) {
+              return;
+            }
+            quoteIssues.delete(routeKey);
+            if (quote.limit === undefined && quote.errorMessage) {
+              const minimum = readEarnProviderMinimum({
+                intl: depositQuoteIntl,
+                message: quote.errorMessage,
+                fromToken,
+                amount,
+              });
+              if (minimum) {
+                evictSupersededRoute();
+                quoteIssues.set(routeKey, minimum);
+              }
+              return;
+            }
+            const toAmount = new BigNumber(quote.toAmount ?? '');
+            if (
+              quote.errorMessage ||
+              !matchesEarnQuoteRequest(request) ||
+              !toAmount.isFinite() ||
+              !toAmount.gt(0)
+            ) {
+              return;
+            }
+            const kind = getEarnUnsupportedOrderKind(quote);
+            if (kind) {
+              quoteIssues.set(routeKey, { kind });
             }
           });
-          const [top] = sortSwapQuotes([...quotes.values()], {
-            fromTokenAmount: amount,
-          });
-          if (top && top !== best) {
+          const candidates = [...quotes.values()];
+          // Rank the latest quote per route. If none qualify, keep the
+          // original estimate so the vault can explain why payment is blocked.
+          const eligible = transferLimits
+            ? candidates.filter(
+                (item) => !checkEarnVaultQuote(item, transferLimits).error,
+              )
+            : candidates;
+          const [top] = sortSwapQuotes(
+            eligible.length ? eligible : candidates,
+            {
+              fromTokenAmount: amount,
+            },
+          );
+          if (top !== best) {
             best = top;
-            onBest?.(top);
+            if (top) onBest?.(top);
           }
         }
       } catch {
@@ -871,15 +1078,32 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('noRoute');
   }
   // Confirmation prefers the build's slippage over the requested value.
-  const buildRes = usdAiRoute
-    ? {
-        ...response,
-        result: {
-          ...response.result,
-          slippage: getUSDaiSwapSlippage(quote, response.result.slippage),
-        },
-      }
-    : response;
+  let buildRes = response;
+  if (usdAiRoute) {
+    buildRes = {
+      ...response,
+      result: {
+        ...response.result,
+        slippage: getUSDaiSwapSlippage(quote, response.result.slippage),
+      },
+    };
+  } else if (
+    slippageOverride === undefined &&
+    isOmittedEarnQuoteMinToAmount(response.result.minToAmount) &&
+    !isOmittedEarnQuoteMinToAmount(quote.minToAmount) &&
+    typeof quote.minToAmount === 'string' &&
+    new BigNumber(quote.minToAmount).lte(response.result.toAmount ?? '')
+  ) {
+    // Preserve the quoted guarantee when build-tx omits minToAmount, matching
+    // Swap's mergeMarketBuildResultWithQuote behavior.
+    buildRes = {
+      ...response,
+      result: {
+        ...response.result,
+        minToAmount: quote.minToAmount,
+      },
+    };
+  }
   const approvalQuote =
     buildRes.result.allowanceResult || buildRes.result.approvedInfo
       ? buildRes.result
@@ -993,16 +1217,23 @@ export async function prepareEarnSwap({
     };
   }
   const verifiedUSDaiSwap = usdAiRoute
-    ? await backgroundApiProxy.serviceSwap.verifyUSDaiSwap({
-        route: usdAiRoute,
-        accountId: account.accountId,
-        networkId: account.networkId,
-        owner: account.address,
-        amount,
-        quote,
-        build: response.result,
-        encodedTx: execution.encodedTx,
-      })
+    ? await backgroundApiProxy.serviceSwap
+        .verifyUSDaiSwap({
+          route: usdAiRoute,
+          accountId: account.accountId,
+          networkId: account.networkId,
+          owner: account.address,
+          amount,
+          quote,
+          build: response.result,
+          encodedTx: execution.encodedTx,
+        })
+        .catch((error: unknown) => {
+          if (isUSDaiSwapQuoteExpiredError(error)) {
+            throw new EarnSwapError('expired');
+          }
+          throw error;
+        })
     : undefined;
   if (verifiedUSDaiSwap) {
     // The verified debit already includes all USDC fee legs. Local decoding

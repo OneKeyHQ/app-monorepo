@@ -161,6 +161,29 @@ describe('Earn transaction confirmation', () => {
     await expect(result).resolves.toEqual({ status: 'cancel' });
   });
 
+  it('settles as cancelled when an async onBeforePreActions aborts the confirmation', async () => {
+    const { navigate, getParams } = captureNavigation();
+    const result = waitForEarnTransactionConfirm({
+      navigationToTxConfirm: navigate,
+      onBeforePreActions: async () => {
+        throw new BeforeSendAbortError(
+          'USD.AI confirmation expired',
+          () => true,
+        );
+      },
+    });
+    await Promise.resolve();
+    let caught: unknown;
+    try {
+      await getParams()?.onBeforePreActions?.();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(BeforeSendAbortError);
+    expect((caught as BeforeSendAbortError).onAbort()).toBe(true);
+    await expect(result).resolves.toEqual({ status: 'cancel' });
+  });
+
   it('keeps an ordinary guard failure on the open confirmation', async () => {
     const { navigate, getParams } = captureNavigation();
     const refused = new OneKeyLocalError('account changed');

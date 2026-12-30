@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -11,6 +12,7 @@ import {
 } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 
 import { BaseMarketTokenPrice } from '../../../components/MarketTokenPrice';
@@ -173,6 +175,20 @@ function StockClosedAt({
 }
 
 /**
+ * Says what the time beside a price that is not live stands for: the last
+ * moment it moved. The close already says so in its own words. Desktop only:
+ * on mobile the words push the time onto a second line in most languages.
+ */
+function useLastUpdatedText() {
+  const intl = useIntl();
+  return useCallback(
+    (time: string) =>
+      `${intl.formatMessage({ id: ETranslations.market_last_updated })} ${time}`,
+    [intl],
+  );
+}
+
+/**
  * Names the session of the newest trade and opens the trading hours. Once that
  * session is over it reads as a muted record of when the price last moved.
  */
@@ -257,20 +273,26 @@ function StockRegularStatus({
   inlineSize: 'md' | 'sm';
 }) {
   const { time } = quote.main;
+  const getLastUpdatedText = useLastUpdatedText();
+  let timeText: string | undefined;
+  if (time !== undefined) {
+    timeText = formatStockTradeTime(time, {
+      hideDate: !quote.isHalted,
+      hideTimeZone: inlineSize === 'sm',
+    });
+    // A live price needs no such note: its time is now. The mobile line has
+    // no room for it.
+    if (quote.isHalted && inlineSize === 'md') {
+      timeText = getLastUpdatedText(timeText);
+    }
+  }
   return (
     <StockMarketStatusBadge
       stock={stock}
       variant="inline"
       inlineSize={inlineSize}
       showLastUpdate={false}
-      timeText={
-        time === undefined
-          ? undefined
-          : formatStockTradeTime(time, {
-              hideDate: !quote.isHalted,
-              hideTimeZone: inlineSize === 'sm',
-            })
-      }
+      timeText={timeText}
     />
   );
 }
@@ -397,6 +419,7 @@ function DesktopPriceColumn({
           flexWrap="wrap"
           columnGap={isCompact ? '$2' : '$3.5'}
           opacity={isPending ? 0 : 1}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
         >
           {renderPrice ? renderPrice(price) : price}
           {isChangePending ? (
@@ -451,6 +474,7 @@ export function StockShareTitleDesktop({
     textKey: `${getPriceTextKey(main)}|${second ? getPriceTextKey(second) : ''}`,
     columnGaps: DESKTOP_COLUMN_GAPS,
   });
+  const getLastUpdatedText = useLastUpdatedText();
   // One price always has room for the full size.
   const size = second ? twoPriceSize : 'full';
   const isCompact = size === 'compact';
@@ -527,9 +551,11 @@ export function StockShareTitleDesktop({
                     isHalted={quote.isHalted}
                     stock={stock}
                     inlineSize="md"
-                    timeText={formatStockTradeTime(latest.time, {
-                      hideDate: latest.isCurrent,
-                    })}
+                    timeText={getLastUpdatedText(
+                      formatStockTradeTime(latest.time, {
+                        hideDate: latest.isCurrent,
+                      }),
+                    )}
                   />
                 ) : (
                   <Stack height={20} justifyContent="center">

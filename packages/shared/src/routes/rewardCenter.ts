@@ -1,5 +1,6 @@
 export enum EModalRewardCenterRoutes {
   RewardCenter = 'RewardCenter',
+  SubsidyBenefitDetails = 'SubsidyBenefitDetails',
   SubsidyHistory = 'SubsidyHistory',
 }
 
@@ -7,6 +8,8 @@ export type IRewardCenterCloseResult = {
   isResourceClaimed: boolean;
   isResourceRedeemed: boolean;
 };
+
+export type ISubsidyBenefit = 'tron' | 'multichain';
 
 export type IModalRewardCenterParamList = {
   // The route name and the /reward-center path predate the subsidy center and
@@ -22,5 +25,9 @@ export type IModalRewardCenterParamList = {
         onClose?: (result: IRewardCenterCloseResult) => void;
       }
     | undefined;
+  [EModalRewardCenterRoutes.SubsidyBenefitDetails]: {
+    benefit: ISubsidyBenefit;
+    onSignedIn: (benefit: ISubsidyBenefit) => void;
+  };
   [EModalRewardCenterRoutes.SubsidyHistory]: undefined;
 };

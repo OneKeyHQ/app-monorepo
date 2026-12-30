@@ -19,6 +19,7 @@ import {
   useEarnAmountBoxCarry,
 } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from '../ManagePositionContext';
 
@@ -191,7 +192,11 @@ export function AmountInputSection({
   );
 
   const amountBox = amountKeypad.renderAmountBox(
-    <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
+    <Stack
+      position="relative"
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      opacity={amountInputDisabled ? 0.7 : 1}
+    >
       <StakingAmountInput
         title={actionLabel}
         disabled={amountInputDisabled}

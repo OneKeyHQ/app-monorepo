@@ -7,8 +7,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { multichainBenefit } from './MultichainDetails';
 
-const loginRequiredLabel = ETranslations.subsidy_login_required__title;
-
 type IBenefitCardEntryProps = {
   wide: boolean;
   signedIn: boolean;
@@ -125,9 +123,10 @@ export function TronBenefitCard({
         id: ETranslations.subsidy_daily_per_address__desc,
       })
     : intl.formatMessage({ id: ETranslations.subsidy_daily_limit__desc });
-  let actionLabel: string | undefined = signedIn
-    ? intl.formatMessage({ id: ETranslations.subsidy_claim__action })
-    : intl.formatMessage({ id: loginRequiredLabel });
+  let actionLabel =
+    signedIn && !wide
+      ? intl.formatMessage({ id: ETranslations.subsidy_claim__action })
+      : undefined;
   if (signedIn && claimed === undefined) {
     description = accountName || description;
     actionLabel = undefined;
@@ -169,9 +168,7 @@ export function TronBenefitCard({
       })}
       description={description}
       descriptionMaxWidth={wide && claimed ? 168 : undefined}
-      actionLabel={
-        wide && signedIn && !claimed && !exhausted ? undefined : actionLabel
-      }
+      actionLabel={actionLabel}
       onPress={onPress}
     />
   );
@@ -184,9 +181,10 @@ export function MultichainBenefitCard({
   onPress,
 }: IBenefitCardEntryProps) {
   const intl = useIntl();
-  const actionLabel = signedIn
-    ? intl.formatMessage({ id: ETranslations.global_details })
-    : intl.formatMessage({ id: loginRequiredLabel });
+  const actionLabel =
+    signedIn && !wide
+      ? intl.formatMessage({ id: ETranslations.global_details })
+      : undefined;
   return (
     <BenefitCard
       testID="subsidy-detail-multichain"
@@ -203,7 +201,7 @@ export function MultichainBenefitCard({
               id: ETranslations.subsidy_selected_transfers__desc,
             })
       }
-      actionLabel={signedIn && wide ? undefined : actionLabel}
+      actionLabel={actionLabel}
       onPress={onPress}
     />
   );

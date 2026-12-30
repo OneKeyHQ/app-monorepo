@@ -23,6 +23,7 @@ import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import { LIST_FOLD_MS } from '../../utils/earnListMotion';
 
+import { EARN_COLUMN_OFFER_HEIGHT } from './earnRouterModalSize';
 import {
   OfferMark,
   OfferMarks,
@@ -95,6 +96,7 @@ function TokenOnProtocolImage({
 export function EarnOfferOptionCard({
   offer,
   networkLogoURI,
+  compact = false,
   isSelected = false,
   accountWarning,
   onSelect,
@@ -110,6 +112,7 @@ export function EarnOfferOptionCard({
 }: {
   offer: IEarnDesktopHoldOffer;
   networkLogoURI?: string;
+  compact?: boolean;
   isSelected?: boolean;
   accountWarning?: string;
   // A choice; without it the card only names the offer
@@ -247,7 +250,13 @@ export function EarnOfferOptionCard({
       aria-disabled={(isChoice || isOpener) && disabled ? true : undefined}
       px="$4"
       // The border's own width comes off the padding: every card one height
-      py={CARD_PY - 1}
+      py={
+        CARD_PY -
+        1 -
+        (compact
+          ? (EARN_OFFER_OPTION_HEIGHT - EARN_COLUMN_OFFER_HEIGHT) / 2
+          : 0)
+      }
       // Usable offers stay white in the light theme (QA 12-10).
       bg={selectedBg}
       borderWidth={1}

@@ -3,7 +3,6 @@ import {
   EUpdateStrategy,
   type IAppUpdateInfo,
   isStoreUpdateChannel,
-  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   Machine,
@@ -20,6 +19,7 @@ import { isAutoUpdateStrategy } from './updateStrategy';
 export type IAssessedRelease = {
   response?: IAppUpdateInfo;
   isNeedUpdate: boolean;
+  pendingForce?: boolean;
   isRollback: boolean;
   shell: boolean;
   strategy: EUpdateStrategy;
@@ -27,16 +27,7 @@ export type IAssessedRelease = {
 
 export type IUpdateDetailsSource = 'active' | 'preference' | 'offline';
 
-// Presentation may follow a transfer as it progresses. Keep the artifact and
-// consent pinned, and use the full updateIntent for any transfer or install.
-export function presentationIntent(info: IAppUpdateInfo) {
-  return updateIntent({
-    ...info,
-    currentUpdateAttemptId: undefined,
-    downloadedEvent: undefined,
-    readyAt: undefined,
-  });
-}
+export { presentationIntent } from './updateStrategy';
 
 export type IReleaseAssessmentOptions = {
   manual?: boolean;
@@ -139,6 +130,8 @@ export async function runReleaseAssessment(options: IReleaseAssessmentOptions) {
           update: !!assessed?.isNeedUpdate,
           ready: response?.status === EAppUpdateStatus.ready,
           prompted: !!response && !!options.prompted?.(response),
+          retryForce:
+            !!assessed?.pendingForce && strategy === EUpdateStrategy.force,
           shell,
           rollback: !!assessed?.isRollback,
           notify: response?.status === EAppUpdateStatus.notify,

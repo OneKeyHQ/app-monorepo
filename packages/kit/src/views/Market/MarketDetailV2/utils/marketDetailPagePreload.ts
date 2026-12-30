@@ -4,7 +4,6 @@ export type IMarketDetailLayoutPreloadTarget = 'desktop' | 'mobile';
 type IMarketDetailV2Module = typeof import('../index');
 type IPreloadOptions = {
   includeHeavyModules?: boolean;
-  isStockRoute?: boolean;
   layout?: IMarketDetailLayoutPreloadTarget;
 };
 
@@ -129,7 +128,6 @@ export function preloadMarketDetailV2Page({
   includeBodyModules,
   includeHeavyModules,
   layout = resolveDefaultLayoutTarget(),
-  isStockRoute,
 }: IPreloadOptions & { includeBodyModules?: boolean } = {}) {
   const shellPreloadPromise = preloadMarketDetailV2Shell();
 
@@ -137,7 +135,6 @@ export function preloadMarketDetailV2Page({
     preloadMarketDetailV2BodyModules({
       layout,
       includeHeavyModules,
-      isStockRoute,
     });
   }
 

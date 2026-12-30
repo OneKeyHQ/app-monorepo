@@ -195,6 +195,36 @@ describe('isPredictionMarketInstrument', () => {
 });
 
 describe('trading size helpers', () => {
+  test.each(['long', 'short'] as const)(
+    'preserves the last executable lot at exactly the reviewed %s capacity',
+    (side) => {
+      const context = {
+        side,
+        price: '1',
+        markPrice: '1',
+        leverageValue: 7,
+        szDecimals: 2,
+      };
+      const reviewed = resolveTradingSizeBN({
+        ...context,
+        maxTradeSzs: ['30', '30'],
+        sizeInputMode: EPerpsSizeInputMode.SLIDER,
+        sizePercent: 50,
+      });
+      expect(reviewed.toFixed()).toBe('15');
+      const capacity = (size: string, price = '1') =>
+        computeMaxTradeSize({
+          ...context,
+          price,
+          maxTradeSzs: side === 'long' ? [size, '0'] : ['0', size],
+        }).toFixed();
+      expect(capacity('15')).toBe(reviewed.toFixed());
+      expect(capacity('14.999')).toBe('14.99');
+      expect(capacity('15', '2')).toBe('7.5');
+      expect(capacity('15', '0.5')).toBe('30');
+    },
+  );
+
   test('uses direct maxSize for slider sizing without mark/reference price conversion', () => {
     const maxSize = computeMaxTradeSize({
       side: 'short',

@@ -255,7 +255,6 @@ describe('market widget destination mapping', () => {
     expect(preloadMarketDetailV2Page).toHaveBeenCalledWith({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: true,
       layout: 'mobile',
     });
   });
@@ -621,7 +620,6 @@ describe('market widget destination mapping', () => {
       expect(preloadMarketDetailV2Page).toHaveBeenCalledWith({
         includeBodyModules: true,
         includeHeavyModules: true,
-        isStockRoute: false,
         layout: 'mobile',
       });
     },
@@ -684,7 +682,6 @@ describe('market widget destination mapping', () => {
       expect(preloadMarketDetailV2Page).toHaveBeenCalledWith({
         includeBodyModules: false,
         includeHeavyModules: true,
-        isStockRoute: false,
         layout: 'mobile',
       });
       expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {

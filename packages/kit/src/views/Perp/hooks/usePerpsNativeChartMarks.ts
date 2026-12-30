@@ -77,11 +77,12 @@ export function usePerpsNativeChartMarks(
     const previousRefresh = lastRefresh.current;
     if (!active || !accountAddress || showTradeMarks === false) return;
     let disposed = false;
-    const mergeFills = (fills: IFill[]) => {
+    const mergeFills = (fills: IFill[], isUpdate = false) => {
       if (disposed) return;
       const currentFills = fills.filter(
         (fill) => request.coins.has(fill.coin) && Number.isFinite(fill.time),
       );
+      if (isUpdate && !currentFills.length) return;
       setResult((previous) => {
         const merged = new Map(
           (previous?.request === request ? previous.fills : []).map((fill) => [
@@ -112,7 +113,7 @@ export function usePerpsNativeChartMarks(
         normalizePerpsAccountAddress(accountAddress)
       )
         return;
-      mergeFills(data.fills);
+      mergeFills(data.fills, true);
     };
     // Subscribe before loading history so fills arriving during the request survive.
     appEventBus.on(EAppEventBusNames.HyperliquidDataUpdate, onFills);

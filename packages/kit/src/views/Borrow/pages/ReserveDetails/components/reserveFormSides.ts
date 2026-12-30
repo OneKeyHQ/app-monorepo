@@ -29,6 +29,8 @@ export type IReserveSideButtons = {
 export type IReserveHolding = {
   hasSupplied: boolean;
   hasBorrowed: boolean;
+  // Whether deposits of this reserve are offered (Earn's Morpho whitelist)
+  canSupply?: boolean;
   // Whether the reserve lends: Borrow is off where it doesn't
   canBorrow: boolean;
   // An Aave native reserve without gateway support: a window would resolve
@@ -68,6 +70,7 @@ export function getReserveSideButtons({
   primarySide,
   hasSupplied,
   hasBorrowed,
+  canSupply = true,
   canBorrow,
   isNativeActionUnsupported,
 }: IReserveHolding & {
@@ -88,7 +91,9 @@ export function getReserveSideButtons({
       action: side,
       isPrimary: side === primarySide,
       isDisabled:
-        isNativeActionUnsupported || (side === 'borrow' && !canBorrow),
+        isNativeActionUnsupported ||
+        (side === 'borrow' && !canBorrow) ||
+        (side === 'supply' && !canSupply),
     },
   };
 }

@@ -6,6 +6,7 @@ import { Button } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import {
+  EClaimType,
   EEarnLabels,
   EStakingActionType,
   type IEarnActionIcon,
@@ -17,7 +18,10 @@ import {
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
 import { EarnText } from '../../Staking/components/ProtocolDetails/EarnText';
 import { buildLocalTxStatusSyncId } from '../../Staking/utils/utils';
-import { useIsEarnDesktopDesign } from '../hooks/useEarnLayout';
+import {
+  useIsEarnDesktopDesign,
+  usesDesktopEarnReads,
+} from '../hooks/useEarnLayout';
 import { usePortfolioAction } from '../hooks/usePortfolioAction';
 import {
   STAKING_TX_SETTLE_DELAY_MS,
@@ -202,23 +206,11 @@ const WrappedActionButtonCmp = ({
     },
     [stakeTag, rewardSymbol, reward.button.type],
   );
-  const { filteredTxs: pendingTxs = [], isSettling } =
-    useStakingPendingTxsByInfo({
-      filter: pendingTxsFilter,
-      positionAssets,
-      onRefresh: handleActionSuccess,
-      // As every other read after a transaction (OK-63659): fired the moment
-      // the transaction confirms, a refresh reads the figures from before it
-      // and has the server keep them
-      onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
-    });
-  // The button waits on its transaction and then on the read after it:
-  // offered again in between, it claimed a reward already claimed (QA 103)
-  const isPending = pendingTxs.length > 0 || isSettling;
   // The indexed account the way the positions are read: a wallet without a
   // network account (all networks on an HD or hardware wallet) still claims.
   const indexedAccountId = account?.indexedAccountId || indexedAccount?.id;
   const {
+    earnAccountId,
     loading,
     accountResolutionFailed,
     accountUnavailable,
@@ -236,6 +228,49 @@ const WrappedActionButtonCmp = ({
     onSuccess: handleActionSuccess,
   });
 
+  const isDesktopLayout = useIsEarnDesktopDesign();
+  const trackClaim =
+    usesDesktopEarnReads(isDesktopLayout) &&
+    !!stakeTag &&
+    (reward.button.type === EClaimType.Claim ||
+      reward.button.type === EClaimType.ClaimAirdrop);
+  // Airdrop rewards need not be part of the wallet's position asset list.
+  const matchesClaimTag = useCallback(
+    (tag: string) => tag === stakeTag,
+    [stakeTag],
+  );
+  const {
+    filteredTxs: pendingTxs = [],
+    isSettling,
+    isPendingHistoryVerified,
+    isLoading: checkingPending,
+    refreshLocalPending,
+  } = useStakingPendingTxsByInfo({
+    filter: pendingTxsFilter,
+    // The active chain may differ from the reward chain, particularly for
+    // imported accounts without an indexed wallet. Follow the actual sender.
+    accountId: trackClaim ? earnAccountId : undefined,
+    networkIds:
+      trackClaim && earnAccountId
+        ? [asset.metadata.network.networkId]
+        : undefined,
+    tagMatcher: trackClaim ? matchesClaimTag : undefined,
+    positionAssets,
+    onRefresh: handleActionSuccess,
+    // As every other read after a transaction (OK-63659): fired the moment
+    // the transaction confirms, a refresh reads the figures from before it
+    // and has the server keep them
+    onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
+  });
+  // Keep account retry available, but never offer a claim between the
+  // pending-history read and the post-confirmation portfolio refresh.
+  const isPending =
+    pendingTxs.length > 0 ||
+    isSettling ||
+    (trackClaim &&
+      !accountResolutionFailed &&
+      !accountUnavailable &&
+      (checkingPending || !isPendingHistoryVerified));
   const onPress = useCallback(() => {
     if (isPending || loading || isClaimIdentityUnavailable) {
       return;
@@ -259,6 +294,8 @@ const WrappedActionButtonCmp = ({
     onBeforeAction?.();
     handleAction({
       actionIcon: reward.button,
+      // Read local history at broadcast, before the order write finishes.
+      onSubmitted: trackClaim ? refreshLocalPending : undefined,
       token: getRewardButtonToken(reward.button),
       rewardTokenAddress,
       claimRequestType,
@@ -268,6 +305,8 @@ const WrappedActionButtonCmp = ({
     });
   }, [
     handleAction,
+    trackClaim,
+    refreshLocalPending,
     accountResolutionFailed,
     retryAccount,
     reward,
@@ -281,7 +320,6 @@ const WrappedActionButtonCmp = ({
     isPending,
     onBeforeAction,
   ]);
-  const isDesktopLayout = useIsEarnDesktopDesign();
 
   const buttonDisabled =
     isPending ||
@@ -293,11 +331,16 @@ const WrappedActionButtonCmp = ({
   if (!buttonText) {
     return null;
   }
-  const displayButtonText = accountResolutionFailed
-    ? {
-        text: `${intl.formatMessage({ id: ETranslations.global_failed })} · ${intl.formatMessage({ id: ETranslations.global_retry })}`,
-      }
-    : buttonText;
+  let displayButtonText = buttonText;
+  if (trackClaim && pendingTxs.length > 0) {
+    displayButtonText = {
+      text: intl.formatMessage({ id: ETranslations.global_pending }),
+    };
+  } else if (accountResolutionFailed) {
+    displayButtonText = {
+      text: `${intl.formatMessage({ id: ETranslations.global_failed })} · ${intl.formatMessage({ id: ETranslations.global_retry })}`,
+    };
+  }
   if (renderTrigger) {
     return renderTrigger({
       onPress,

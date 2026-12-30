@@ -7,6 +7,7 @@ import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ContextJotaiActionsBase } from '@onekeyhq/kit/src/states/jotai/utils/ContextJotaiActionsBase';
+import { getOrderBookTickPriceBand } from '@onekeyhq/kit/src/views/Perp/components/OrderBook/tickSizeUtils';
 import { readPerpsMarketSnapshot } from '@onekeyhq/kit/src/views/Perp/utils/perpsCachedData';
 import { isPerpsOrderFormDataOfInstrument } from '@onekeyhq/kit/src/views/Perp/utils/perpsMarketDataFreshness';
 import { buildPerpsAssetCtxsByDexFromAllDexsSnapshot } from '@onekeyhq/kit/src/views/Perp/utils/tokenSelectorInitialListCache';
@@ -121,6 +122,7 @@ import {
   confirmedTradeInstrumentAtom,
   connectionStateAtom,
   contextAtomMethod,
+  effectiveOrderBookTickOptionsAtom,
   emptyPerpsPositions,
   getPerpsPositionSession,
   isCurrentPerpsPositionSession,
@@ -129,6 +131,7 @@ import {
   limitPriceSeedAtom,
   openTokenSelectorsAtom,
   orderBookTickOptionsAtom,
+  orderBookTickPriceAtom,
   orderFormBeforeSwitchAtom,
   perpsActiveOpenOrdersAtom,
   perpsActivePositionAtom,
@@ -137,6 +140,7 @@ import {
   perpsAllMidsAtom,
   perpsL2BookColdCacheAtom,
   perpsLedgerUpdatesAtom,
+  perpsResumeSnapshotAtom,
   perpsTwapHistoryAtom,
   perpsTwapSliceFillsAtom,
   subscriptionActiveAtom,
@@ -328,6 +332,30 @@ function resolveOrderSize(
     throw new OneKeyLocalError(getPerpsTargetMarketDataChangedMessage());
   }
   return reviewedSize;
+}
+
+function resolveSubmittedSize(
+  form: IOrderFormData,
+  {
+    openingPerp,
+    capacityMarkPrice,
+    ...context
+  }: Omit<Parameters<typeof computeMaxTradeSize>[0], 'side'> & {
+    openingPerp: boolean;
+    spot?: IActiveTradeInstrument;
+    capacityMarkPrice?: string;
+  },
+) {
+  const reviewed =
+    form.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
+    form.reviewedSize !== undefined;
+  const size = resolveOrderSize(
+    form,
+    reviewed && !context.spot && capacityMarkPrice !== undefined
+      ? { ...context, markPrice: capacityMarkPrice }
+      : context,
+  );
+  return openingPerp && reviewed ? { size, fromPerpSlider: true } : { size };
 }
 
 function resolveSubmitOrderTradeInstrument({
@@ -544,6 +572,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     | undefined;
 
   private loadTwapDataRequestId = 0;
+
+  private ledgerRequestId = 0;
 
   private loadTwapDataInFlightByAccount = new Map<
     string,
@@ -1128,6 +1158,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         });
       }
       if (positionSession && positionConfirmation) {
+        set(perpsResumeSnapshotAtom(), undefined);
         // The background keeps retrying until the current owner is accepted in main.
         await backgroundApiProxy.serviceHyperliquidSubscription
           .acknowledgePositionSnapshot(positionConfirmation)
@@ -1439,17 +1470,13 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         const newUpdates = incomingUpdates.filter((update) => {
           return !existingKeys.has(getLedgerUpdateKey(update));
         });
-        let isLoaded = false;
-        if (isSnapshot) {
-          isLoaded = true;
-        } else if (current.accountAddress === activeAccountAddress) {
-          isLoaded = current.isLoaded;
-        }
-
+        const sameAccount = current.accountAddress === activeAccountAddress;
         set(perpsLedgerUpdatesAtom(), {
           accountAddress: activeAccountAddress,
           updates: mergeLedgerUpdates(incomingUpdates, existingUpdates),
-          isLoaded,
+          isLoaded: isSnapshot || (sameAccount && current.isLoaded),
+          isError: !isSnapshot && sameAccount && current.isError,
+          pendingRequestId: sameAccount ? current.pendingRequestId : undefined,
         });
 
         await clearMatchedDepositOrders(newUpdates);
@@ -1474,15 +1501,17 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       }
 
       if (
-        !params?.force &&
         current.accountAddress === normalizedAccountAddress &&
-        current.isLoaded
+        (current.pendingRequestId || (!params?.force && current.isLoaded))
       ) {
         return;
       }
 
+      this.ledgerRequestId += 1;
+      const requestId = this.ledgerRequestId;
       set(perpsLedgerUpdatesAtom(), {
         accountAddress: normalizedAccountAddress,
+        pendingRequestId: requestId,
         updates:
           current.accountAddress === normalizedAccountAddress
             ? current.updates
@@ -1496,20 +1525,23 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             activeAccountAddress,
           );
         const latestActiveAccount = await perpsActiveAccountAtom.get();
+        // Preserve any WS updates received while REST was pending.
+        const latestCurrent = get(perpsLedgerUpdatesAtom());
+        if (latestCurrent.pendingRequestId !== requestId) return;
         if (
           latestActiveAccount?.accountAddress?.toLowerCase() !==
           normalizedAccountAddress
         ) {
+          set(perpsLedgerUpdatesAtom(), {
+            ...latestCurrent,
+            pendingRequestId: undefined,
+          });
           return;
         }
-
-        // Merge with the latest atom after REST returns so WS updates received
-        // during the request are preserved.
-        const latestCurrent = get(perpsLedgerUpdatesAtom());
-        const mergedUpdates =
-          latestCurrent.accountAddress === normalizedAccountAddress
-            ? mergeLedgerUpdates(updates, latestCurrent.updates)
-            : updates;
+        const mergedUpdates = mergeLedgerUpdates(
+          updates,
+          latestCurrent.updates,
+        );
 
         set(perpsLedgerUpdatesAtom(), {
           accountAddress: normalizedAccountAddress,
@@ -1523,8 +1555,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             error instanceof Error ? error.message : String(error)
           }`,
         );
-        // Keep loading state intact. This path represents a real request failure,
-        // not a successful empty history.
+        const latest = get(perpsLedgerUpdatesAtom());
+        if (latest.pendingRequestId !== requestId) return;
+        // A full snapshot can have completed the load while REST was pending.
+        set(perpsLedgerUpdatesAtom(), {
+          ...latest,
+          pendingRequestId: undefined,
+          isError: !latest.isLoaded,
+        });
       }
     },
   );
@@ -1654,6 +1692,17 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     }
     if (activeCoin === data.coin) {
       const currentBook = get(l2BookAtom());
+      // While the mid lags a live crossing, replacing the book with a
+      // snapshot would switch the subscription back to the old price band.
+      if (
+        'isCachedSnapshot' in data &&
+        data.isCachedSnapshot &&
+        currentBook?.coin === data.coin &&
+        get(orderBookTickPriceAtom()) !==
+          getOrderBookTickPriceBand(get(perpsAllMidsAtom())?.mids?.[data.coin])
+      ) {
+        return;
+      }
       if (
         !shouldUpdatePerpsL2Book({
           currentBook,
@@ -1680,7 +1729,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       const now = Date.now();
       const storedTickOptions = getPerpsOrderBookTickOptionWithCache({
         coin: data.coin,
-        options: get(orderBookTickOptionsAtom()),
+        options: get(effectiveOrderBookTickOptionsAtom()),
       });
       const keys = getPerpsL2BookSnapshotCacheKeys({
         coin: data.coin,
@@ -1896,7 +1945,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         const hydrateL2BookFromSwr = (targetCoin: string) => {
           const storedTickOptions = getPerpsOrderBookTickOptionWithCache({
             coin: targetCoin,
-            options: get(orderBookTickOptionsAtom()),
+            options: get(effectiveOrderBookTickOptionsAtom()),
           });
           const cachedEntry = swrCacheUtils.getFreshPerpsL2BookSnapshot({
             coin: targetCoin,
@@ -2141,7 +2190,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         this.seedLimitPrice.call(set, nextInstrument);
         void this.syncSubscriptionsAfterInstrumentChange({
           instrument: nextInstrument,
-          orderBookTickOptions: get(orderBookTickOptionsAtom()),
+          orderBookTickOptions: get(effectiveOrderBookTickOptionsAtom()),
           requestId,
           assetChangeRequestId,
           viewState: get(tradeRouteViewStateAtom()),
@@ -2253,7 +2302,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (!isLatest()) return;
       void this.syncSubscriptionsAfterInstrumentChange({
         instrument: restored,
-        orderBookTickOptions: get(orderBookTickOptionsAtom()),
+        orderBookTickOptions: get(effectiveOrderBookTickOptionsAtom()),
         requestId,
         assetChangeRequestId,
         viewState: get(tradeRouteViewStateAtom()),
@@ -2385,7 +2434,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (assetChangeRequestId === undefined) return false;
       await this.syncSubscriptionsAfterInstrumentChange({
         instrument,
-        orderBookTickOptions: get(orderBookTickOptionsAtom()),
+        orderBookTickOptions: get(effectiveOrderBookTickOptionsAtom()),
         requestId,
         assetChangeRequestId,
         viewState: get(tradeRouteViewStateAtom()),
@@ -2553,7 +2602,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (holdsMarket) {
         void this.syncSubscriptionsAfterInstrumentChange({
           instrument: optimisticInstrument,
-          orderBookTickOptions: get(orderBookTickOptionsAtom()),
+          orderBookTickOptions: get(effectiveOrderBookTickOptionsAtom()),
           requestId,
           assetChangeRequestId,
           viewState: get(tradeRouteViewStateAtom()),
@@ -3524,7 +3573,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         price: string;
       },
     ) => {
-      const formData = params.formData || get(tradingFormAtom());
+      const formData: IOrderFormData =
+        params.formData || get(tradingFormAtom());
       const slippage = params.slippage;
 
       return withToast({
@@ -3550,11 +3600,29 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 formData.sizeInputMode === EPerpsSizeInputMode.SLIDER,
             });
 
-            const resolvedSize = resolveOrderSize(formData, {
-              price: params.price,
-              markPrice:
-                activeAssetDataValue?.markPx ??
-                activeAssetCtxValue?.ctx?.markPrice,
+            const openingPerp =
+              params.tradingUiMode !== 'simple' && !formData.reduceOnly;
+            const checkMarket =
+              openingPerp &&
+              formData.type === 'market' &&
+              formData.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
+              formData.reviewedSize !== undefined;
+            const capacityPrice = checkMarket
+              ? (getValidPerpsPrice(activeAssetCtxValue?.ctx?.midPrice) ??
+                getValidPerpsPrice(
+                  get(perpsAllMidsAtom())?.mids?.[activeAssetValue.coin],
+                ))
+              : params.price;
+            if (checkMarket && !capacityPrice) {
+              throw new OneKeyLocalError(
+                getPerpsTargetMarketDataChangedMessage(),
+              );
+            }
+            const orderSize = resolveSubmittedSize(formData, {
+              openingPerp,
+              capacityMarkPrice: activeAssetDataValue?.markPx,
+              price: capacityPrice,
+              markPrice: activeAssetCtxValue?.ctx?.markPrice,
               maxTradeSzs: activeAssetDataValue?.maxTradeSzs,
               leverageValue: activeAssetDataValue?.leverage?.value,
               fallbackLeverage: activeAssetValue?.universe?.maxLeverage,
@@ -3569,7 +3637,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 expectedAccountAddress: params.expectedAccountAddress,
                 expectedSigner: params.expectedSigner,
                 isBuy: formData.side === 'long',
-                size: resolvedSize,
+                ...orderSize,
                 price: params.price,
                 type: formData.type,
                 tif:
@@ -3623,7 +3691,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         slippage?: number;
       },
     ) => {
-      const formData = params.formData || get(tradingFormAtom());
+      const formData: IOrderFormData =
+        params.formData || get(tradingFormAtom());
       const slippage = params.slippage;
       const triggerOrderType =
         formData.triggerOrderType ?? ETriggerOrderType.TRIGGER_MARKET;
@@ -3651,67 +3720,87 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 formData.sizeInputMode === EPerpsSizeInputMode.SLIDER,
             });
 
-            // Use trigger effective price for size resolution
+            // Match the form's reference price for both size and TP/SL direction.
+            const midPrice =
+              getValidPerpsPrice(activeAssetCtxValue?.ctx?.midPrice) ??
+              getValidPerpsPrice(
+                get(perpsAllMidsAtom())?.mids?.[activeAssetValue.coin],
+              );
+            if (!midPrice) {
+              throw new OneKeyLocalError(
+                getPerpsTargetMarketDataChangedMessage(),
+              );
+            }
+            const reviewedMid = getValidPerpsPrice(formData.price);
+            const reduceOnly = formData.triggerReduceOnly ?? true;
             const effectivePrice = getTriggerEffectivePrice({
               triggerOrderType,
               triggerPrice: formData.triggerPrice,
               executionPrice: formData.executionPrice,
-              midPrice:
-                getValidPerpsPrice(activeAssetCtxValue?.ctx?.midPrice) ??
-                getValidPerpsPrice(
-                  get(perpsAllMidsAtom())?.mids?.[activeAssetValue.coin],
-                ) ??
-                activeAssetCtxValue?.ctx?.markPrice,
+              // Reductions have no opening-margin check. A quote update
+              // alone must not reprice their percentage after confirmation.
+              midPrice: reduceOnly ? (reviewedMid ?? midPrice) : midPrice,
             });
 
-            // Converting margin to tokens at the mark and back can round a
-            // full slider one lot below the reviewed size when the mark moves.
-            const leverageValue = activeAssetDataValue?.leverage?.value;
-            const fallbackLeverage = activeAssetValue?.universe?.maxLeverage;
-            const leverage = new BigNumber(
-              leverageValue ?? fallbackLeverage ?? 1,
-            );
-            const availableIdx = formData.side === 'long' ? 0 : 1;
-            const balance = new BigNumber(
-              activeAssetDataValue?.availableToTrade?.[availableIdx] ?? 0,
-            );
-            const markPrice = activeAssetCtxValue?.ctx?.markPrice;
-            const price = effectivePrice.gt(0)
-              ? effectivePrice
-              : new BigNumber(markPrice ?? 0);
-            const maxSize =
-              balance.gt(0) &&
-              leverage.gt(0) &&
-              price.gt(0) &&
-              getValidPerpsPrice(markPrice)
-                ? balance.multipliedBy(leverage).dividedBy(price)
-                : undefined;
-
-            const resolvedSize = resolveOrderSize(formData, {
-              price: price.toFixed(),
-              markPrice,
-              maxSize,
+            const balance = activeAssetDataValue?.availableToTrade;
+            // A reduction can still use the position-side limit without free
+            // margin. Opening triggers must never fall back to a stale size.
+            const usePositionLimit =
+              reduceOnly &&
+              !new BigNumber(
+                balance?.[formData.side === 'long' ? 0 : 1] ?? 0,
+              ).gt(0);
+            const positions = get(perpsActivePositionAtom());
+            let positionLimit: BigNumber | undefined;
+            if (
+              reduceOnly &&
+              formData.reviewedSize !== undefined &&
+              formData.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
+              positions.accountAddress
+            ) {
+              if (
+                positions.accountAddress.toLowerCase() !==
+                params.expectedAccountAddress?.toLowerCase()
+              ) {
+                throw new OneKeyLocalError(
+                  getPerpsTargetMarketDataChangedMessage(),
+                );
+              }
+              const position = positions.activePositions.find(
+                (pos) => pos.position.coin === activeAssetValue.coin,
+              )?.position;
+              const closable = getReduceOnlyPositionMaxSize({
+                reduceOnly,
+                side: formData.side,
+                positionSize: position?.szi,
+                szDecimals: activeAssetValue.universe?.szDecimals,
+              });
+              // A fully covered reduction needs no opening margin. Otherwise
+              // retain the original trigger sizing checks and reduce-only flag.
+              if (closable?.gte(formData.reviewedSize))
+                positionLimit = closable;
+            }
+            const orderSize = resolveSubmittedSize(formData, {
+              openingPerp: !reduceOnly,
+              maxSize: positionLimit,
+              price: effectivePrice.toFixed(),
+              // The position-side limit is quoted at the account's mark.
+              markPrice:
+                getValidPerpsPrice(activeAssetDataValue?.markPx) ??
+                activeAssetCtxValue?.ctx?.markPrice,
+              availableToTrade: usePositionLimit ? undefined : (balance ?? []),
               maxTradeSzs: activeAssetDataValue?.maxTradeSzs,
-              leverageValue,
-              fallbackLeverage,
+              leverageValue: activeAssetDataValue?.leverage?.value,
+              fallbackLeverage: activeAssetValue?.universe?.maxLeverage,
               szDecimals: activeAssetValue?.universe?.szDecimals,
             });
 
             const isLimitTrigger =
               triggerOrderType === ETriggerOrderType.TRIGGER_LIMIT;
 
-            // Infer TP/SL from side + triggerPrice vs midPrice
-            const midPriceBN = new BigNumber(
-              activeAssetCtxValue?.ctx?.midPrice ?? 0,
-            );
+            const midPriceBN = new BigNumber(midPrice);
             const triggerPriceBN = new BigNumber(formData.triggerPrice ?? 0);
-            if (
-              triggerPriceBN.isFinite() &&
-              triggerPriceBN.gt(0) &&
-              midPriceBN.isFinite() &&
-              midPriceBN.gt(0) &&
-              triggerPriceBN.eq(midPriceBN)
-            ) {
+            if (triggerPriceBN.eq(midPriceBN)) {
               throw new OneKeyLocalError(
                 'Trigger price must differ from current price',
               );
@@ -3721,6 +3810,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               triggerPrice: triggerPriceBN,
               currentPrice: midPriceBN,
             });
+            if (
+              reviewedMid &&
+              triggerPriceBN.comparedTo(reviewedMid) !==
+                triggerPriceBN.comparedTo(midPriceBN)
+            ) {
+              throw new OneKeyLocalError(
+                getPerpsTargetMarketDataChangedMessage(),
+              );
+            }
 
             const result =
               await backgroundApiProxy.serviceHyperliquidExchange.orderTrigger({
@@ -3728,14 +3826,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 expectedAccountAddress: params.expectedAccountAddress,
                 expectedSigner: params.expectedSigner,
                 isBuy: formData.side === 'long',
-                size: resolvedSize,
+                ...orderSize,
                 triggerPx: formData.triggerPrice ?? '',
                 triggerOrderType,
                 tpsl,
                 executionPx: isLimitTrigger
                   ? formData.executionPrice
                   : undefined,
-                reduceOnly: formData.triggerReduceOnly ?? true,
+                reduceOnly,
                 slippage,
               });
             return result;
@@ -3832,12 +3930,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               positionSize: position?.szi,
               szDecimals,
             });
-            const resolvedSize = resolveOrderSize(formData, {
+            const orderSize = resolveSubmittedSize(formData, {
+              openingPerp: !isSpot && !reduceOnly,
+              capacityMarkPrice: activeAssetDataValue?.markPx,
               spot: isSpot ? activeTradeInstrument : undefined,
               price: referencePrice.toFixed(),
-              markPrice:
-                activeAssetDataValue?.markPx ??
-                activeAssetCtxValue?.ctx?.markPrice,
+              markPrice: activeAssetCtxValue?.ctx?.markPrice,
               maxSize: reduceOnlyMaxSize,
               maxTradeSzs: isSpot
                 ? env.maxTradeSzs
@@ -3860,7 +3958,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               const reduceOnlyError = getReduceOnlyOrderGuardError({
                 reduceOnly,
                 side: formData.side,
-                size: resolvedSize,
+                size: orderSize.size,
                 positionSize: position?.szi,
                 missingPositionMessage:
                   'Reduce-only scale requires an opposite open position',
@@ -3880,7 +3978,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                   expectedSigner: params.expectedSigner,
                   coin: activeTradeInstrument.coin,
                   isBuy: formData.side === 'long',
-                  size: resolvedSize,
+                  ...orderSize,
                   lowerPrice: formData.scaleLowerPrice ?? '',
                   upperPrice: formData.scaleUpperPrice ?? '',
                   orderCount: Number(formData.scaleOrderCount ?? 0),
@@ -4010,8 +4108,24 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 env.szDecimals ??
                 2)
               : (activeAssetValue?.universe?.szDecimals ?? env.szDecimals ?? 2);
-            const resolvedSize = resolveOrderSize(formData, {
+            const reduceOnly = !isSpot && Boolean(formData.twapReduceOnly);
+            const position = reduceOnly
+              ? activePositionsValue.activePositions.find(
+                  (pos) => pos.position.coin === activeTradeInstrument.coin,
+                )?.position
+              : undefined;
+            const orderSize = resolveSubmittedSize(formData, {
               spot: isSpot ? activeTradeInstrument : undefined,
+              openingPerp: !isSpot && !reduceOnly,
+              maxSize:
+                params.formData?.reviewedSize !== undefined
+                  ? getReduceOnlyPositionMaxSize({
+                      reduceOnly,
+                      side: formData.side,
+                      positionSize: position?.szi,
+                      szDecimals,
+                    })
+                  : undefined,
               price: sizePriceBN.toFixed(),
               markPrice: sizePriceBN.toFixed(),
               maxTradeSzs: isSpot
@@ -4023,7 +4137,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 : activeAssetValue?.universe?.maxLeverage,
               szDecimals,
             });
-            const resolvedSizeBN = new BigNumber(resolvedSize);
+            const resolvedSizeBN = new BigNumber(orderSize.size);
             if (!resolvedSizeBN.isFinite() || resolvedSizeBN.lte(0)) {
               throw new OneKeyLocalError('Order size is required');
             }
@@ -4043,9 +4157,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               );
             }
 
-            const reduceOnly = isSpot
-              ? false
-              : Boolean(formData.twapReduceOnly);
             if (reduceOnly) {
               const snapshotError = getReduceOnlyPositionSnapshotError({
                 reduceOnly,
@@ -4055,9 +4166,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               if (snapshotError) {
                 throw new OneKeyLocalError(snapshotError);
               }
-              const position = activePositionsValue.activePositions.find(
-                (pos) => pos.position.coin === activeTradeInstrument.coin,
-              )?.position;
               const reduceOnlyError = getReduceOnlyOrderGuardError({
                 reduceOnly,
                 side: formData.side,
@@ -4080,7 +4188,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                   expectedAccountAddress: params.expectedAccountAddress,
                   expectedSigner: params.expectedSigner,
                   isBuy: formData.side === 'long',
-                  size: resolvedSize,
+                  ...orderSize,
                   reduceOnly,
                   minutes,
                   randomize: formData.twapRandomize ?? true,
@@ -4116,7 +4224,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         slippage?: number;
       },
     ) => {
-      const formData = params.formData || get(tradingFormAtom());
+      const formData: IOrderFormData =
+        params.formData || get(tradingFormAtom());
       const env = get(tradingFormEnvAtom());
 
       // If spot meta failed to load, assetId is undefined —
@@ -4148,6 +4257,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 expectedSigner: params.expectedSigner,
                 isBuy: formData.side === 'long',
                 sz: resolvedSize,
+                ...(formData.type === 'limit' &&
+                  formData.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
+                  formData.reviewedSize !== undefined && {
+                    fromSpotSlider: true,
+                  }),
                 limitPx: params.price,
                 orderType: formData.type,
                 slippage: params.slippage,
@@ -4273,6 +4387,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (formData.orderMode === 'trigger') {
         return this.triggerOrder.call(set, {
           ...order,
+          // Use the reviewed mid, never a limit input left over from another mode.
+          // The trigger and its execution price have their own fields.
+          formData: { ...formData, price: params.price },
           slippage: params.slippage,
         });
       }

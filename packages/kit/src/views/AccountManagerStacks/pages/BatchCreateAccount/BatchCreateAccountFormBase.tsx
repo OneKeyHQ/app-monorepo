@@ -15,6 +15,7 @@ import {
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
 import type { UseFormReturn } from 'react-hook-form';
@@ -101,6 +102,7 @@ function AdvancedSettingsFormField({
         height={collapse ? 0 : undefined}
         opacity={collapse ? 0 : undefined}
         overflow={collapse ? 'hidden' : undefined}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
       >
         <Stack mt={!alwaysShowAdvancedSettings ? '$4' : undefined}>
           <Form.Field

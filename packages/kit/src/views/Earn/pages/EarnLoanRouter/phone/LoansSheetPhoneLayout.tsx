@@ -10,6 +10,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnDesktopHomeCopy } from '../../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
@@ -74,17 +75,18 @@ export function LoanPhoneMarketCard({
   } else if (isLoanGain(rate)) {
     rateColor = '$textSuccess';
   }
-  // One card shows no Max LTV figure to turn red: every reason is a line
-  const blockText = block
-    ? getLoanBlockText({
-        block,
-        route,
-        currency,
-        earnCopy,
-        intl,
-        canCreateAddress: Boolean(item.facts?.createAddress),
-      })
-    : undefined;
+  // The borrow input already explains how much supply clears a deficit.
+  const blockText =
+    block && !(block.kind === 'maxLtv' && metrics.supplyThreshold)
+      ? getLoanBlockText({
+          block,
+          route,
+          currency,
+          earnCopy,
+          intl,
+          canCreateAddress: Boolean(item.facts?.createAddress),
+        })
+      : undefined;
   const isPressable = !disabled;
   return (
     <YStack
@@ -110,8 +112,8 @@ export function LoanPhoneMarketCard({
         ai="center"
         gap="$3"
         minHeight={CARD_TOP_HEIGHT}
-        // Dimmed where the market can't take the plan; its reason keeps its
-        // own color
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        // Dim only the market row so its reason keeps its own color.
         opacity={isBlocked ? 0.6 : 1}
       >
         <LoanMarketCell
