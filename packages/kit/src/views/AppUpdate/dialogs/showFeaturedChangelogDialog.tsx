@@ -682,7 +682,9 @@ export function showFeaturedChangelogDialog(
         });
         if (!isPreInstall) {
           setTimeout(() => {
-            void backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfo(true);
+            void backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfo(true, {
+              background: true,
+            });
           }, 250);
         }
       }

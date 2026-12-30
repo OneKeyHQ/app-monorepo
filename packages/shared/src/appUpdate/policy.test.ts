@@ -134,6 +134,7 @@ describe('App-owned update policy', () => {
 
     expect(
       Machine.rules.AutoPublish({
+        promoted: false,
         notify: true,
         download: false,
         background: true,
@@ -142,6 +143,7 @@ describe('App-owned update policy', () => {
     ).toBe('Force');
     expect(
       Machine.rules.AutoPublish({
+        promoted: false,
         notify: true,
         download: true,
         background: true,
@@ -150,6 +152,7 @@ describe('App-owned update policy', () => {
     ).toBe('Download');
     expect(
       Machine.rules.AutoPublish({
+        promoted: false,
         notify: true,
         download: false,
         background: false,
