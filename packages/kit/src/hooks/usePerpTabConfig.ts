@@ -2,6 +2,9 @@ import { useMemo } from 'react';
 
 import { usePerpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
+// QA-only marker for the 31410213 OTA test, independent of remote config.
+const hidePerpsForOtaQA = true;
+
 export function usePerpTabConfig() {
   const [{ perpConfigCommon, perpConfigLoaded }] =
     usePerpsCommonConfigPersistAtom();
@@ -13,7 +16,7 @@ export function usePerpTabConfig() {
   const usePerpWeb = perpConfigCommon?.usePerpWeb;
 
   return useMemo(() => {
-    if (disablePerp) {
+    if (hidePerpsForOtaQA || disablePerp) {
       return { perpDisabled: true as const };
     }
     if (usePerpWeb) {

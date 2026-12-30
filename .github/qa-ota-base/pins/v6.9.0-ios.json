@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "6.9.0",
+  "platform": "ios",
+  "registry": "qa-actions.invalid",
+  "repository": "ota-31410213/ios",
+  "manifestDigest": "sha256:d6b4a77da3c4bd5e3b1ad3ae2c6e96511b2467283a5885860dc37c088e39e953",
+  "publishedReference": "qa-actions.invalid/ota-31410213/ios@sha256:d6b4a77da3c4bd5e3b1ad3ae2c6e96511b2467283a5885860dc37c088e39e953",
+  "metadataSha256": "139364e05a6fbb18772c0b144bf85db7911845d84366018a91a3875732aefd51",
+  "baseBundleSha256": "9171ca7449eb02a03adf7e8a5bda940d90dfd53da2d780b54c004bf2de1c166a",
+  "sourceCommit": "0f4177f799860c1a1685b3584c6f8dbcdc67972f",
+  "buildId": "2a52253c-2f6e-4b2a-be88-3c2253af999e",
+  "buildNumber": "2026123006",
+  "profile": "qa-internal-store",
+  "project": "640c3c38-d160-48c3-b4a3-40d4fc8aeb08",
+  "packageSha256": "27e21f717b6e7b73c475ab67d7b9e4eb55ab0a0002b2ea6ae8b46c928dcc9d24",
+  "hermesBytecodeVersion": 99,
+  "channel": "qa",
+  "bundleVersion": "31410213",
+  "archiveRunId": "52768846528"
+}

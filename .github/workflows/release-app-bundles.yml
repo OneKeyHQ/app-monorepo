@@ -7,6 +7,10 @@ on:
         description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
         type: string
         required: false
+      qa_pinned:
+        description: 'Use QA 31410213 OCI digests from the QA pin commit'
+        type: boolean
+        default: false
       qa_archive:
         description: 'Archive QA 2026123006 to isolated OCI layouts only'
         type: boolean
@@ -614,6 +618,7 @@ jobs:
     if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/release-desktop-bundle.yml
     with:
+      qa_pinned: ${{ inputs.qa_pinned && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-pinned-31410213' && github.actor == 'huhuanming' }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
       build_source: ${{ needs.prepare-params.outputs.build_source }}
@@ -647,6 +652,7 @@ jobs:
     if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      qa_pinned: ${{ inputs.qa_pinned && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-pinned-31410213' && github.actor == 'huhuanming' }}
       platform: ios
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -681,6 +687,7 @@ jobs:
     if: ${{ !inputs.qa_archive && !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      qa_pinned: ${{ inputs.qa_pinned && !inputs.pr_number && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-pinned-31410213' && github.actor == 'huhuanming' }}
       platform: android
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}

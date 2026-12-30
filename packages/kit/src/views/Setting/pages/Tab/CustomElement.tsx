@@ -839,7 +839,7 @@ function useAppVersionDetails() {
       ),
     );
   }, [copyText, versionString]);
-  const formattedVersion = upperFirst(versionString);
+  const formattedVersion = `OTA QA · Perps OFF · ${upperFirst(versionString)}`;
   const { latestVersion, jsBundleVersion } = appUpdateInfo;
   const renderUpToDateNotice = useCallback(
     (render: () => ReactNode, hidden = false) =>
