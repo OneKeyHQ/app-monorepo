@@ -29,6 +29,7 @@ import type {
   LeadingVisual,
   NativeListTheme,
   TextTone,
+  TrailingAccessory,
 } from '@onekeyfe/react-native-native-list';
 
 type IRowOptions = Pick<
@@ -211,6 +212,12 @@ function buildPortfolioRow(
     ) {
       secondary = formatAmount(pnl.unrealizedPnlPercent, 'priceChange').text;
     }
+    // Separate value slots keep the return in the smaller secondary type.
+    const trailing: TrailingAccessory[] = [{ kind: 'value', ...value }];
+    if (secondary) {
+      trailing.push({ kind: 'value', text: secondary, secondary: true });
+    }
+    const tone = hideValue ? 'secondary' : pnlTone(change);
     return {
       ...row,
       type: 'identity',
@@ -219,30 +226,29 @@ function buildPortfolioRow(
       title: item.symbol,
       subtitle: amount.text,
       subtitleSegments: amount.textSegments ? [amount] : undefined,
-      trailing: secondary
-        ? [
-            {
-              kind: 'valuePair',
-              primary: value.text,
-              primaryTextSegments: value.textSegments,
-              secondary,
-              secondaryTone: hideValue ? 'secondary' : pnlTone(change),
-            },
-          ]
-        : [{ kind: 'value', ...value }],
+      trailing,
       accessibilityLabel: [item.symbol, amount.text, value.text, secondary]
         .filter(Boolean)
         .join(', '),
       style: {
         image,
         horizontalPadding: s(20),
-        verticalPadding: s(8),
+        verticalPadding: s(4),
         leadingGap: s(12),
         lineGap: s(2),
+        trailingDirection: 'vertical',
+        trailingGap: 0,
         title: large,
-        subtitle: medium,
-        value: large,
-        valueSecondary: small,
+        subtitle: { ...medium, lines: 1, truncate: 'tail' },
+        value: { ...large, lines: 1, truncate: 'tail' },
+        valueSecondary: {
+          ...small,
+          fontWeight: 'regular',
+          color:
+            tone === 'positive' || tone === 'negative'
+              ? options.theme[tone]
+              : options.theme.secondaryText,
+        },
       },
     };
   }
@@ -310,7 +316,12 @@ function buildPortfolioRow(
       leadingGap: s(10),
       columnGap: wide ? s(24) : 0,
       lineGap: wide ? s(2) : 0,
-      columns: { ...(wide ? medium : small), fontWeight: 'medium' },
+      columns: {
+        ...(wide ? medium : small),
+        fontWeight: 'medium',
+        lines: 2,
+        truncate: 'tail',
+      },
       columnSecondary: { ...small, fontWeight: 'regular' },
     },
   };

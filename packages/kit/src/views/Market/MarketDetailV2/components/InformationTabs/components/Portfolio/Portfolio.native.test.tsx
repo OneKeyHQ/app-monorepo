@@ -107,7 +107,11 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 jest.mock('@onekeyhq/kit/src/hooks/useNativeListTheme', () => ({
-  useNativeListTheme: () => ({ positive: '#008800', negative: '#cc3333' }),
+  useNativeListTheme: () => ({
+    positive: '#008800',
+    negative: '#cc3333',
+    secondaryText: '#808080',
+  }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: mockCurrencyMap }],
@@ -241,6 +245,24 @@ it('preserves subscript runs, spoken zeros and signs through value patches and m
   );
 });
 
+it('carries the same values and privacy state for hosts that only read columns', () => {
+  const view = render(position([item]));
+  const first = mockSnapshot.rows[0];
+  expect(first).toMatchObject({
+    type: 'dataRow',
+    columns: [
+      { text: '$1K', secondaryText: '123.45' },
+      { text: '-$2.35', secondaryText: '-2.1%' },
+      { text: '+$10.53', secondaryText: '12.3456%' },
+    ],
+  });
+  mockHideValue = true;
+  view.rerender(position([item]));
+  const masked = mockSnapshot.rows[0];
+  const hidden = { text: '****', secondaryText: '****' };
+  expect(masked).toMatchObject({ columns: [hidden, hidden, hidden] });
+});
+
 it('keeps long and repeated identities distinct when a price update reorders the list', () => {
   // jsdom lacks the encoder used by toMarketRowKey for long identities.
   Object.assign(globalThis, { TextEncoder });
@@ -279,12 +301,18 @@ it('handles extreme values and switches between token and stock templates before
     text: '$98,765,432,109.88T',
     secondaryText: '0.0000000000000003456',
   });
+  expect(token).toMatchObject({
+    style: { columns: { lines: 2, truncate: 'tail' } },
+  });
+  expect(token.accessibilityLabel).toContain('$98,765,432,109.88T');
   view.rerender(position([extreme], { isStock: true }));
   expect(mockSnapshot.rows[0]).toMatchObject({
     type: 'identity',
     trailing: [
-      { kind: 'valuePair', secondary: '+0.01%', secondaryTone: 'positive' },
+      { kind: 'value' },
+      { kind: 'value', text: '+0.01%', secondary: true },
     ],
+    style: { valueSecondary: { color: '#008800' } },
   });
   view.rerender(position([item]));
   expect(mockSnapshot.rows[0]).toMatchObject({
@@ -346,13 +374,14 @@ it('keeps stock identities and two lines, and clears a stale action across accou
       networkImage: { uri: stock.networkLogoUrl },
     },
     trailing: [
-      {
-        kind: 'valuePair',
-        primary: '$1,000.00',
-        secondary: '-2.10%',
-        secondaryTone: 'negative',
-      },
+      { kind: 'value', text: '$1,000.00' },
+      { kind: 'value', text: '-2.10%', secondary: true },
     ],
+    style: {
+      trailingDirection: 'vertical',
+      value: { fontSize: 16 },
+      valueSecondary: { fontSize: 12, color: '#cc3333' },
+    },
   });
   mockList.onRowAction?.({ actionKey: 'press', rowKey: first.key });
   expect(onItemPress).toHaveBeenCalledWith(stock);
@@ -377,6 +406,9 @@ it('keeps stock identities and two lines, and clears a stale action across accou
   expect(onItemPress).toHaveBeenCalledTimes(1);
   mockHideValue = true;
   view.rerender(position([stock], { isStock: true }));
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    style: { valueSecondary: { color: '#808080' } },
+  });
   expect(JSON.stringify(mockSnapshot.rows)).not.toMatch(
     /2\.10%|1,000|0243|subscript/,
   );
