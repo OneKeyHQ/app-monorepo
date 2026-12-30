@@ -8,6 +8,8 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { StockAmountInput } from './SwapStockDesktopContainer';
 
 type IMockInputProps = {
@@ -17,7 +19,18 @@ type IMockInputProps = {
   onFocus?: () => void;
   onBlur?: () => void;
 };
-let mockKeypadField: { editor: unknown } | undefined;
+let mockKeypadField:
+  | {
+      editor: {
+        caret: number;
+        onSelection: (range: {
+          value: string;
+          start: number;
+          end: number;
+        }) => void;
+      };
+    }
+  | undefined;
 let mockLastInputProps: IMockInputProps | undefined;
 let mockKeypadStore: { markPayCardTouch: () => void } | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
@@ -216,12 +229,22 @@ type IAmountInputState = ComponentProps<
 function renderPayCard({
   balanceActionsReady = true,
   forceLoading = false,
-}: { balanceActionsReady?: boolean; forceLoading?: boolean } = {}) {
+  inputValue = '',
+  isMax = false,
+  isBuySide = true,
+}: {
+  balanceActionsReady?: boolean;
+  forceLoading?: boolean;
+  inputValue?: string;
+  isMax?: boolean;
+  isBuySide?: boolean;
+} = {}) {
   const onSelectPercentageStage = jest.fn();
   const amountInputState = {
     balanceActionsReady,
-    inputValue: '',
-    isBuySide: true,
+    inputValue,
+    isMax,
+    isBuySide,
     onSelectPercentageStage,
     payTokens: [],
     selectablePayTokens: [],
@@ -326,3 +349,42 @@ it("on the Trade tab's keypad the pay amount has no keyboard bar and focus raise
   });
   jest.useRealTimers();
 });
+
+it.each([true, false])(
+  'Android Stocks shows the start on blur and reveals the Max tail on re-entry (buy=%s)',
+  (isBuySide) => {
+    const android = platformEnv.isNativeAndroid;
+    jest.useFakeTimers();
+    platformEnv.isNativeAndroid = true;
+    try {
+      mockKeypadStore = { markPayCardTouch: jest.fn() };
+      const inputValue = '635.933735076166428812';
+      renderPayCard({ isBuySide, inputValue, isMax: true });
+      act(() => mockLastInputProps?.onFocus?.());
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+      act(() => mockLastInputProps?.onBlur?.());
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      const tap = (at: number) =>
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: at,
+          end: at,
+        });
+      act(() => {
+        mockLastInputProps?.onFocus?.();
+        tap(12);
+      });
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+      act(() => tap(15));
+      expect(mockKeypadField?.editor.caret).toBe(15);
+      act(() => tap(inputValue.length));
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+    } finally {
+      platformEnv.isNativeAndroid = android;
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      jest.useRealTimers();
+    }
+  },
+);

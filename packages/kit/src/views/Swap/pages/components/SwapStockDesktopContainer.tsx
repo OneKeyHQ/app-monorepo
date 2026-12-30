@@ -28,7 +28,6 @@ import {
   usePopoverContext,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
@@ -98,6 +97,7 @@ import { getStockTokenFiatValue } from '../../hooks/swapStockFiatValueUtils';
 import { useRefreshQuoteWhenStockMarketReopens } from '../../hooks/useRefreshQuoteWhenStockMarketReopens';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '../../hooks/useSwapAccount.utils';
+import { useSwapAmountEditor } from '../../hooks/useSwapAmountEditor';
 import { useShouldShowSwapLocalData } from '../../hooks/useSwapLocalDataVisibility';
 import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import {
@@ -945,8 +945,15 @@ export function StockAmountInput({
   const amountKeypadStore = useSwapAmountKeypadStore();
   const keypadApplies = Boolean(amountKeypadStore);
   const isRouteFocused = useRouteIsFocused();
-  const editor = useAmountEditor(inputValue ?? '');
   const [amountFocused, setAmountFocused] = useState(false);
+  const { editor, onMax, onSelectStage } = useSwapAmountEditor({
+    value: inputValue ?? '',
+    isMax: amountInputState.isMax,
+    focused: amountFocused,
+    enabled: keypadApplies,
+    onBalanceMaxPress,
+    onSelectPercentageStage,
+  });
   // Bumped when the keypad refuses a key, which shakes the card
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
   const handleKeypadReject = useCallback(
@@ -1013,8 +1020,7 @@ export function StockAmountInput({
     isUnavailable: !contentLoading && balanceRetryAvailable,
     refreshing: balanceRefreshing,
     onRefresh: onBalanceRefreshPress,
-    onMax:
-      !contentLoading && balanceActionsReady ? onBalanceMaxPress : undefined,
+    onMax: !contentLoading && balanceActionsReady ? onMax : undefined,
   });
 
   const card = (
@@ -1163,7 +1169,7 @@ export function StockAmountInput({
           onReject={handleKeypadReject}
           disabled={contentLoading}
           stagesDisabled={!balanceActionsReady}
-          onSelectStage={onSelectPercentageStage}
+          onSelectStage={onSelectStage}
         />
       ) : null}
     </YStack>

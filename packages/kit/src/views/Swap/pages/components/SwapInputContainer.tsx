@@ -18,8 +18,6 @@ import {
 } from 'react-native';
 
 import { XStack, YStack, getFontSize } from '@onekeyhq/components';
-import type { IInputRef } from '@onekeyhq/components';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/utils/sidebar';
 import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
@@ -72,11 +70,16 @@ import {
 import { SwapRateDifferenceText } from '../../components/SwapRateDifferenceText';
 import { getTokenIdentityKey } from '../../hooks/swapStockChannelUtils';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { useSwapAmountEditor } from '../../hooks/useSwapAmountEditor';
 import {
   getSwapBalanceDisplayEntryFromGlobalSnapshot,
   useSwapColdStartDisplayTokens,
 } from '../../hooks/useSwapColdStartDisplayTokens';
 import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
+import {
+  useSwapInputFocus,
+  useSwapSystemInput,
+} from '../../hooks/useSwapSystemInput';
 import { useSwapSelectedTokenInfo } from '../../hooks/useSwapTokens';
 import { useSwapXmrBalanceDetails } from '../../hooks/useSwapXmrBalanceDetails';
 import { SwapTestIDs } from '../../testIDs';
@@ -566,16 +569,24 @@ const SwapInputContainer = ({
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
   const intl = useIntl();
-  // Swap & Bridge on phones and tablets: the pay amount is typed on the
-  // in-app keypad (SwapAmountKeypad), up while the amount holds the focus,
-  // and both cards drop their From / To row
+  // All forms using the in-app keypad share the pay field's focus and
+  // caret rules, regardless of the order type or where the form opened.
   const amountKeypadStore = useSwapAmountKeypadStore();
   const shortForm = useContext(SwapKeypadFormContext) === 'short';
   const usesAmountKeypad = useSwapUsesAmountKeypad();
-  const keypadApplies =
-    usesAmountKeypad && direction === ESwapDirectionType.FROM;
-  const editor = useAmountEditor(amountValue ?? '');
-  const [amountFocused, setAmountFocused] = useState(false);
+  const isPayField = direction === ESwapDirectionType.FROM;
+  const keypadApplies = usesAmountKeypad && isPayField;
+  const [amountFocused, setAmountFocused] = useSwapInputFocus(
+    keypadApplies ? 'keypad' : 'system',
+  );
+  const { editor, onMax, onSelectStage } = useSwapAmountEditor({
+    value: amountValue ?? '',
+    isMax: fromTokenAmount.maxAmountSnapshot?.displayAmount === amountValue,
+    focused: amountFocused,
+    enabled: keypadApplies,
+    onBalanceMaxPress,
+    onSelectPercentageStage,
+  });
   // Bumped when the keypad refuses a key, which shakes the amount
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
   const handleKeypadChange = useCallback(
@@ -589,10 +600,17 @@ const SwapInputContainer = ({
   // iPhones carry the percentage stages on a bar attached to the pay amount's
   // keyboard; the in-app keypad has its own.
   const keyboardBarID = useSwapAmountKeyboardBarID(
-    direction === ESwapDirectionType.FROM && !keypadApplies,
+    isPayField && !keypadApplies,
   );
 
-  const amountInputRef = useRef<IInputRef>(null);
+  const { ref: amountInputRef, onTouchStart } = useSwapSystemInput({
+    enabled: !keypadApplies,
+    focused: amountFocused,
+    value: amountValue,
+    maxAmountSnapshot: isPayField
+      ? fromTokenAmount.maxAmountSnapshot
+      : undefined,
+  });
   const activeInputRef = keypadApplies ? editor.fieldRef : amountInputRef;
   // Set each render: true while the amount can't be typed, e.g. while a quote
   // works it out from the receive amount.
@@ -672,25 +690,21 @@ const SwapInputContainer = ({
 
   const onFromInputFocus = () => {
     setPercentageInputStageShow(true);
+    if (keypadApplies || platformEnv.isNativeAndroid) setAmountFocused(true);
     if (keypadApplies) {
       if (!amountFocused) {
         amountKeypadStore?.revealForm();
       }
-      setAmountFocused(true);
       return;
     }
-    if (direction === ESwapDirectionType.FROM) {
-      raisePercentageBar();
-    }
+    if (isPayField) raisePercentageBar();
   };
 
   const onFromInputBlur = () => {
     if (keypadApplies) editor.reset();
     setAmountFocused(false);
     // delay to avoid blur when select percentage stage
-    if (direction === ESwapDirectionType.FROM) {
-      lowerPercentageBar();
-    }
+    if (isPayField) lowerPercentageBar();
     setTimeout(() => {
       setPercentageInputStageShow(false);
     }, 200);
@@ -747,7 +761,7 @@ const SwapInputContainer = ({
           onMax:
             isScopedSourceBalanceUnavailable || isBalanceScaleUnknown
               ? undefined
-              : onBalanceMaxPress,
+              : onMax,
         })
       : undefined;
 
@@ -832,6 +846,7 @@ const SwapInputContainer = ({
     canRefreshScopedSourceBalance || isBalanceScaleUnavailable;
   const amountInput = (
     <AmountInput
+      useNativeSelection={swapTypeSwitch === ESwapTabSwitchType.LIMIT}
       keypad={
         keypadApplies
           ? {
@@ -875,6 +890,8 @@ const SwapInputContainer = ({
       inputProps={{
         loading: isSourceLookupPending,
         ref: amountInputRef,
+        autoScrollToTop: swapTypeSwitch !== ESwapTabSwitchType.LIMIT,
+        onTouchStart: readOnly || inputIsLoading ? undefined : onTouchStart,
         height: SWAP_AMOUNT_INPUT_HEIGHT,
         fontSize: getFontSize(SWAP_AMOUNT_FONT_SIZE_TOKEN),
         // Native text fields clip the amount to the box inside their
@@ -946,9 +963,12 @@ const SwapInputContainer = ({
       // grows toward the middle with the balance, clear of it
       // Keep 18pt below the balance even on short phones.
       {...(keypadApplies ? { pb: shortForm ? '$2.5' : '$3.5' } : {})}
-      // Touches here keep the keypad up
+      // The whole pay card focuses its input. Keep that edit alive for
+      // balance/Max presses, including Limit with a hardware keyboard.
       onTouchStart={
-        keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
+        isPayField && (keypadApplies || amountFocused)
+          ? amountKeypadStore?.markPayCardTouch
+          : undefined
       }
     >
       {direction === ESwapDirectionType.FROM
@@ -1015,7 +1035,7 @@ const SwapInputContainer = ({
           onReject={handleKeypadReject}
           disabled={readOnly || inputIsLoading}
           stagesDisabled={isPercentageInputBlocked}
-          onSelectStage={onSelectPercentageStage}
+          onSelectStage={onSelectStage}
         />
       ) : null}
     </YStack>
