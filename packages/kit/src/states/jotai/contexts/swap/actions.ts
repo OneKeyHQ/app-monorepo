@@ -5601,7 +5601,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       get(swapNetworkConfigStatusAtom()) !== 'success' ||
       !isSwapEntryCatalogUsable(get(swapNetworks()))
     ) {
-      return false;
+      return;
     }
     set(swapPendingMarketPairAtom(), undefined);
 
@@ -5614,18 +5614,25 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       pending.fromKey !== getTokenIdentityKey(fromToken) ||
       pending.toKey !== getTokenIdentityKey(toToken)
     ) {
-      return false;
+      return;
     }
     const networks = get(swapNetworksIncludeAllNetworkAtom());
     const resetFrom = !supportsSwapToken(networks, fromToken);
     const resetTo = !supportsSwapToken(networks, toToken);
+    if (!resetFrom && !resetTo) return;
     if (resetFrom) {
       void this.resetSwapTokenData.call(set, ESwapDirectionType.FROM);
     }
     if (resetTo) {
       void this.resetSwapTokenData.call(set, ESwapDirectionType.TO);
     }
-    return resetFrom || resetTo;
+    // Both amounts belong to the restored pair, even if one token survives.
+    set(swapFromTokenAmountAtom(), { value: '', isInput: false });
+    set(swapToTokenAmountAtom(), { value: '', isInput: false });
+    return {
+      bothRejected: resetFrom && resetTo,
+      editRevision: pending.editRevision,
+    };
   });
 
   swapTypeSwitchAction = contextAtomMethod(
