@@ -16,7 +16,12 @@ import { ETabName } from './perpMobileTabName';
 import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKeypad';
 
 let mockPager: IAppPagerProps;
+type IViewportLayout = (event: {
+  nativeEvent: { layout: { height: number } };
+}) => void;
+let mockPageViewportLayout: IViewportLayout | undefined;
 let mockOuterPager: {
+  onLayout?: IViewportLayout;
   initialPage?: number;
   scrollEnabled?: boolean;
   onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
@@ -96,6 +101,7 @@ jest.mock('react-native-pager-view', () => {
     ref,
     scrollEnabled,
     initialPage,
+    onLayout,
     onPageSelected,
     onPageScroll,
     testID,
@@ -103,11 +109,13 @@ jest.mock('react-native-pager-view', () => {
     ref?: React.Ref<{ setPage: (index: number) => void }>;
     scrollEnabled?: boolean;
     initialPage?: number;
+    onLayout?: IViewportLayout;
     onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
     onPageScroll?: (event: { position: number; offset: number }) => void;
     testID?: string;
   }>) => {
     mockOuterPager = {
+      onLayout,
       scrollEnabled,
       initialPage,
       onPageSelected,
@@ -191,7 +199,18 @@ jest.mock('../components/TradingPanel/inputs/TradingFormKeypad', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    Page: Object.assign(Stack, { Header: () => null, Body: Stack }),
+    Page: Object.assign(
+      ({
+        children,
+        scrollProps,
+      }: PropsWithChildren<{
+        scrollProps?: { onLayout?: IViewportLayout };
+      }>) => {
+        mockPageViewportLayout = scrollProps?.onLayout;
+        return <Stack>{children}</Stack>;
+      },
+      { Header: () => null, Body: Stack },
+    ),
     rootNavigationRef: {
       current: {
         getRootState: () => ({
@@ -643,11 +662,13 @@ jest.mock('../components/PerpCandles', () => ({
 }));
 jest.mock('../components/PerpOrderBook', () => ({
   PerpOrderBook: ({
+    horizontalMaxLevelsPerSide,
     visualUpdatesEnabled = true,
     depthChartPagerPreview,
     depthChartVisible,
     depthChart,
   }: {
+    horizontalMaxLevelsPerSide?: number;
     visualUpdatesEnabled?: boolean;
     depthChartPagerPreview?: boolean;
     depthChartVisible?: boolean;
@@ -660,7 +681,11 @@ jest.mock('../components/PerpOrderBook', () => ({
         data-active={depthChartVisible}
       />
     ) : (
-      <div data-testid="ladder" data-active={visualUpdatesEnabled} />
+      <div
+        data-testid="ladder"
+        data-levels={horizontalMaxLevelsPerSide}
+        data-active={visualUpdatesEnabled}
+      />
     ),
 }));
 jest.mock('../components/PerpMarketFooter', () => ({
@@ -1031,6 +1056,10 @@ it('keeps legacy book tabs keyboard-linked and clears the trades visit when the 
   jest.replaceProperty(platformEnv, 'isNativeIOS', false);
   jest.replaceProperty(platformEnv, 'isWeb', true);
   const view = render(<MobilePerpMarket />);
+  act(() =>
+    mockPageViewportLayout?.({ nativeEvent: { layout: { height: 580 } } }),
+  );
+  expect(view.getByTestId('ladder').dataset.levels).toBe('20');
   const orderBook = view.getByTestId('perp-market-order-book-tab');
   const trades = view.getByTestId('perp-market-recent-trades-tab');
   const depth = view.getByTestId('perp-market-depth-tab');
@@ -1081,6 +1110,27 @@ function selectBookPage(index: number) {
     }),
   );
 }
+
+it.each([true, false])(
+  'fits full rows below the sticky tabs when the viewport resizes (iOS: %s)',
+  (ios) => {
+    jest.replaceProperty(platformEnv, 'isNativeIOS', ios);
+    const view = render(<MobilePerpMarket />);
+    const ladder = view.getByTestId('ladder');
+    const { onLayout } = mockOuterPager;
+    expect(ladder.dataset.levels).toBe('13');
+    for (const [height, levels] of [
+      [712, 25],
+      [0, 25],
+      [411, 12],
+      [412, 13],
+      [712, 25],
+    ]) {
+      act(() => onLayout?.({ nativeEvent: { layout: { height } } }));
+      expect(ladder.dataset.levels).toBe(String(levels));
+    }
+  },
+);
 
 it('routes native book pill taps through the same selection as swipes', () => {
   render(<MobilePerpMarket />);

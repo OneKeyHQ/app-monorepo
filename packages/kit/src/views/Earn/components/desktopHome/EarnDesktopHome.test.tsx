@@ -11,6 +11,7 @@ import type { IEarnPortfolioInvestment } from '@onekeyhq/shared/types/staking';
 import { useEarnHomeSelectionRequest } from '../../hooks/useEarnHomeSelectionRequest';
 
 import { EarnDesktopHome } from './EarnDesktopHome';
+import { earnDesktopHomeSnapshotStore } from './earnDesktopHomeSnapshotStore';
 import { publishHomeNetWorth } from './earnNetWorthStore';
 
 import type { EarnDesktopHero } from './EarnDesktopHero';
@@ -148,6 +149,9 @@ jest.mock('./EarnDesktopHero', () => ({
       data-priced={props.hasPricedPrincipal}
       data-unpriced={props.hasUnpricedPosition}
       data-protocols={props.shares.top.map((item) => item.key).join(',')}
+      data-cached-protocols={
+        props.cachedShares?.top.map((item) => item.key).join(',') ?? ''
+      }
     />
   ),
 }));
@@ -156,8 +160,29 @@ jest.mock('./earnDesktopPressable', () => ({
 }));
 jest.mock('./EarnDesktopRewardPills', () => ({}));
 jest.mock('./EarnDesktopTiles', () => ({
-  EarnDesktopTiles: ({ onOpenLoans }: { onOpenLoans: () => void }) => (
-    <button type="button" onClick={onOpenLoans}>
+  EarnDesktopTiles: ({
+    onOpenLoans,
+    holdRows,
+    hasPositions,
+    isLoading,
+  }: {
+    onOpenLoans: () => void;
+    holdRows: Array<{ offersUnavailable?: boolean }>;
+    hasPositions: boolean;
+    isLoading: boolean;
+  }) => (
+    <button
+      type="button"
+      data-testid="tiles"
+      data-hold-count={holdRows.length}
+      data-hold-disabled={
+        holdRows.length > 0 &&
+        holdRows.every((row) => row.offersUnavailable === true)
+      }
+      data-has-positions={hasPositions}
+      data-loading={isLoading}
+      onClick={onOpenLoans}
+    >
       Loans tile
     </button>
   ),
@@ -289,6 +314,7 @@ const position = (
 beforeEach(() => {
   mockWide = true;
   mockAccountAligned = true;
+  earnDesktopHomeSnapshotStore.resetForTest();
   jest.mocked(publishHomeNetWorth).mockClear();
   mockMarkets.mockReturnValue(markets());
   mockAssets.mockReturnValue({});
@@ -920,5 +946,162 @@ describe('net worth when the home changes readers', () => {
     mockMarkets.mockReturnValue(markets());
     view.rerender(<Home data={{ ...settled, investments: [] }} />);
     expect(hero()).toMatchObject({ loading: 'false', empty: 'true' });
+  });
+});
+
+describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () => {
+  const settledPositionData: typeof portfolioData = {
+    ...portfolioData,
+    investments: [
+      {
+        ...position('morpho', '60'),
+        assets: [
+          {
+            token: {
+              info: {
+                symbol: 'USDC',
+                name: 'USDC',
+                address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+                decimals: 6,
+                logoURI: '',
+              },
+              amount: '60',
+              price: '1',
+            },
+            metadata: {
+              fiatValue: '60',
+              protocol: {
+                providerDetail: { code: 'morpho', name: 'Morpho', logoURI: '' },
+              },
+              network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
+            },
+          } as unknown as IEarnPortfolioInvestment['assets'][number],
+        ],
+      },
+    ],
+    isSettled: true,
+    principalRead: 'complete',
+  };
+
+  it('skips waiting for Hold-to-Earn balances once an empty portfolio is confirmed and on revisit', () => {
+    mockHold.mockReturnValue({
+      rows: [],
+      isLoaded: false,
+      isDisplayUnavailable: false,
+    });
+    const emptySettled: typeof portfolioData = {
+      ...portfolioData,
+      investments: [],
+      isSettled: true,
+      principalRead: 'complete',
+    };
+    const view = render(<Home data={emptySettled} value="0" income="0" />);
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      hasPositions: 'false',
+      holdCount: '0',
+    });
+
+    // Revisit while positions and hold are still loading: uses saved empty snapshot
+    view.unmount();
+    render(
+      <Home data={{ ...portfolioData, isLoading: true, isSettled: false }} />,
+    );
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      hasPositions: 'false',
+      holdCount: '0',
+    });
+  });
+
+  it('reuses cached protocol split and read-only Hold-to-Earn rows on revisit until live offers settle, and isolates snapshots per account scope', () => {
+    const sampleHoldRow = {
+      key: 'usdc',
+      token: { symbol: 'USDC', logoURI: 'https://example.org/usdc-wallet.png' },
+      asset: { symbol: 'USDC', logoURI: 'https://example.org/usdc.png' },
+      networkIds: ['evm--1'],
+      offers: [],
+      amount: '60',
+      fiatValueUsd: '60',
+    };
+    mockHold.mockReturnValue({
+      rows: [sampleHoldRow],
+      isLoaded: true,
+      isDisplayUnavailable: false,
+    });
+    const first = render(
+      <Home data={settledPositionData} value="60" income="1.2" />,
+    );
+    expect(screen.getByTestId('hero').dataset.protocols).toBe('morpho');
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      hasPositions: 'true',
+      holdCount: '1',
+      holdDisabled: 'false',
+    });
+    first.unmount();
+
+    // Revisit account A while both portfolio and hold are loading: cached row is marked offersUnavailable (read-only)
+    mockHold.mockReturnValue({
+      rows: [],
+      isLoaded: false,
+      isDisplayUnavailable: false,
+    });
+    const revisit = render(
+      <Home data={{ ...portfolioData, isLoading: true, isSettled: false }} />,
+    );
+    expect(screen.getByTestId('hero').dataset.cachedProtocols).toBe('morpho');
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      hasPositions: 'true',
+      holdCount: '1',
+      holdDisabled: 'true',
+    });
+
+    // If live hold request fails, cached row stays read-only while retry banner is shown
+    mockHold.mockReturnValue({
+      rows: [],
+      isLoaded: true,
+      isDisplayUnavailable: true,
+      failedSymbols: ['USDC'],
+      retry: jest.fn(async () => undefined),
+    });
+    revisit.rerender(
+      <Home data={settledPositionData} value="60" income="1.2" />,
+    );
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      holdCount: '1',
+      holdDisabled: 'true',
+    });
+    expect(screen.getByTestId('earn-assets-retry')).toBeTruthy();
+
+    // Once live hold settles, rows become actionable again
+    mockHold.mockReturnValue({
+      rows: [sampleHoldRow],
+      isLoaded: true,
+      isDisplayUnavailable: false,
+    });
+    revisit.rerender(
+      <Home data={settledPositionData} value="60" income="1.2" />,
+    );
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      holdCount: '1',
+      holdDisabled: 'false',
+    });
+
+    // Switch to uncached account B: must not leak account A's snapshot
+    mockMarkets.mockReturnValue(markets([], 'B'));
+    mockHold.mockReturnValue({
+      rows: [],
+      isLoaded: false,
+      isDisplayUnavailable: false,
+    });
+    revisit.rerender(
+      <Home data={{ ...portfolioData, isLoading: true, isSettled: false }} />,
+    );
+    expect(screen.getByTestId('hero').dataset.cachedProtocols).toBe('');
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'true',
+    });
   });
 });

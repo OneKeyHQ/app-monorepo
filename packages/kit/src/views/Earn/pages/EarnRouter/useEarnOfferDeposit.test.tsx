@@ -133,7 +133,7 @@ it('reads the canonical vault, waits for every owner and distinguishes a verifie
   expect(result.current).toBe(4.2);
   publish({ requestedScopes });
   rerender();
-  expect(result.current).toBeUndefined();
+  expect(result.current).toBe('pending');
   publish({
     requestedScopes,
     scopes: {

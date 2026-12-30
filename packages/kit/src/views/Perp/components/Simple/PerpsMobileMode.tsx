@@ -22,6 +22,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import { usePerpsSavedTradingUiMode } from '../../hooks/usePerpsTradingUiMode';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
@@ -63,7 +64,7 @@ export function PerpsMobileModeSelector() {
     undefined,
   );
   const select = useCallback(
-    (mode: 'simple' | 'pro') => {
+    (mode: 'simple' | 'pro', selectorId: string) => {
       void dialogRef.current?.close();
       const fromMode = settings.mobileTradingMode ?? 'pro';
       if (fromMode !== mode) {
@@ -71,19 +72,26 @@ export function PerpsMobileModeSelector() {
           fromMode,
           toMode: mode,
           source: 'modeSelector',
+          selectorId,
         });
       }
       setSettings((prev) =>
         prev.mobileTradingMode === mode
           ? prev
-          : { ...prev, mobileTradingMode: mode },
+          : {
+              ...prev,
+              mobileTradingMode: mode,
+              mobileTradingModeSource: 'modeSelector',
+            },
       );
     },
     [setSettings, settings.mobileTradingMode],
   );
   const open = useCallback(() => {
     if (disabled || dialogRef.current) return;
+    const selectorId = generateUUID();
     defaultLogger.perp.common.perpTradingModeSelectorOpen({
+      selectorId,
       tradingUiMode: settings.mobileTradingMode ?? 'pro',
     });
     dialogRef.current = Dialog.show({
@@ -93,7 +101,10 @@ export function PerpsMobileModeSelector() {
       contentContainerProps: { px: '$0', pb: '$2' },
       renderContent: (
         <PerpsProviderMirror>
-          <TradingModeOptions onSelect={select} />
+          <TradingModeOptions
+            selectorId={selectorId}
+            onSelect={(mode) => select(mode, selectorId)}
+          />
         </PerpsProviderMirror>
       ),
       onClose: () => {

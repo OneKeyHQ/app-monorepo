@@ -341,3 +341,43 @@ it('uses only positive wallet token identities and never sends an unfiltered wal
     }),
   );
 });
+
+it('keeps availableNetworkIds and networkPairCounts stable while switching network filters (OK-70091)', async () => {
+  const pendingNetwork = Promise.withResolvers<IEarnLoanPairs>();
+  const pendingAll = Promise.withResolvers<IEarnLoanPairs>();
+  mockGetPairs
+    .mockResolvedValueOnce(response(['all-1']))
+    .mockReturnValueOnce(pendingNetwork.promise)
+    .mockReturnValueOnce(pendingAll.promise);
+
+  const { result } = renderHook(() =>
+    useEarnLoanDirectory({ walletNetworkGroups: [] }),
+  );
+  await waitFor(() =>
+    expect(result.current.availableNetworkIds).toEqual(['evm--1', 'sol--101']),
+  );
+  const initialIdsRef = result.current.availableNetworkIds;
+
+  act(() => result.current.selectNetworks(['evm--1']));
+  expect(result.current.isLoading).toBe(true);
+  expect(result.current.availableNetworkIds).toEqual(['evm--1', 'sol--101']);
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
+  expect(result.current.networkPairCounts).toEqual({
+    'evm--1': 51,
+    'sol--101': 3,
+  });
+
+  await act(async () => {
+    pendingNetwork.resolve(response(['eth-1']));
+  });
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
+
+  act(() => result.current.selectNetworks([]));
+  expect(result.current.isLoading).toBe(true);
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
+
+  await act(async () => {
+    pendingAll.resolve(response(['all-2']));
+  });
+  expect(result.current.availableNetworkIds).toBe(initialIdsRef);
+});

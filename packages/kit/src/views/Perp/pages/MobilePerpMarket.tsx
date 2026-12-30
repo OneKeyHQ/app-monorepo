@@ -81,7 +81,10 @@ import { PerpMarketIntroContent } from '../components/MarketDetail/PerpMarketInt
 import { PerpCandles } from '../components/PerpCandles';
 import PerpMarketFooter from '../components/PerpMarketFooter';
 import { PerpOrderBook } from '../components/PerpOrderBook';
-import { usePerpMarketBookTabBarStyle } from '../components/perpPagerNativeTabBar';
+import {
+  PERP_MARKET_BOOK_TAB_HEIGHT,
+  usePerpMarketBookTabBarStyle,
+} from '../components/perpPagerNativeTabBar';
 import { PerpRecentTrades } from '../components/PerpRecentTrades';
 import { MobilePerpMarketHeader } from '../components/TickerBar/MobilePerpMarketHeader';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
@@ -89,6 +92,7 @@ import { useActiveTradeDisplay } from '../hooks/useActiveTradeDisplay';
 import { usePerpResolvedMarketDetail } from '../hooks/usePerpMarketDetail';
 import { usePerpMarketTabList } from '../hooks/usePerpMarketTabList';
 import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsTokenSelectorImages';
+import { getHorizontalOrderBookLevels } from '../layouts/perpLayoutUtils';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import {
@@ -319,12 +323,14 @@ function MobilePerpMarketOuterPager({
   items,
   initialTab,
   onSelectTab,
+  onLayout,
   scrollEnabled,
   children,
 }: {
   items: typeof MOBILE_PERP_MARKET_TAB_ITEMS;
   initialTab: IMobilePerpMarketTab;
   onSelectTab: (tab: IMobilePerpMarketTab) => void;
+  onLayout: (event: LayoutChangeEvent) => void;
   scrollEnabled: boolean;
   children: ReactNode;
 }) {
@@ -373,6 +379,7 @@ function MobilePerpMarketOuterPager({
       <AnimatedPagerView
         ref={pagerRef}
         testID="perp-market-pager"
+        onLayout={onLayout}
         style={{ flex: 1 }}
         initialPage={initialIndex}
         offscreenPageLimit={items.length}
@@ -494,10 +501,12 @@ function MobileMarketBookTabBar({
 function MobilePerpMarketBookPanel({
   coin,
   isChartActive,
+  bookLevels,
   usesNativePager,
 }: {
   coin: string;
   isChartActive: boolean;
+  bookLevels: number;
   usesNativePager: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<IMobileMarketBookTab>('orderBook');
@@ -544,7 +553,10 @@ function MobilePerpMarketBookPanel({
       >
         {activeTab === 'orderBook' ? (
           <YStack onLayout={handleOrderBookLayout}>
-            <PerpOrderBook entry="perpMobileMarket" />
+            <PerpOrderBook
+              entry="perpMobileMarket"
+              horizontalMaxLevelsPerSide={bookLevels}
+            />
           </YStack>
         ) : null}
       </YStack>
@@ -588,8 +600,10 @@ function MobilePerpCandlesHeader({
   isInteractionOverlayOpen,
   onInteractionOverlayOpenChange,
   pagerScrollKey,
+  onViewportLayout,
 }: {
   children: ReactNode;
+  onViewportLayout?: (event: LayoutChangeEvent) => void;
   isInteractionOverlayOpen: boolean;
   onInteractionOverlayOpenChange: (isOpen: boolean) => void;
   pagerScrollKey?: string;
@@ -619,6 +633,7 @@ function MobilePerpCandlesHeader({
   return (
     <NativeScroller
       testID="perps-market-chart-scroll"
+      onLayout={onViewportLayout}
       pagerScrollKey={pagerScrollKey}
       style={{ flex: 1 }}
       scrollEnabled={!isInteractionOverlayOpen}
@@ -681,11 +696,13 @@ function MobilePerpCandlesStatic({
 function MobilePerpMarketChartPager({
   coin,
   isChartActive,
+  bookLevels,
   isInteractionOverlayOpen,
   onInteractionOverlayOpenChange,
 }: {
   coin: string;
   isChartActive: boolean;
+  bookLevels: number;
   isInteractionOverlayOpen: boolean;
   onInteractionOverlayOpenChange: (isOpen: boolean) => void;
 }) {
@@ -766,6 +783,7 @@ function MobilePerpMarketChartPager({
             >
               <PerpOrderBook
                 entry="perpMobileMarket"
+                horizontalMaxLevelsPerSide={bookLevels}
                 visualUpdatesEnabled={isOrderBookActive}
               />
             </YStack>
@@ -833,6 +851,7 @@ function MobilePerpMarketChartPager({
     ];
   }, [
     activeBookTab,
+    bookLevels,
     coin,
     handleOrderBookLayout,
     isChartActive,
@@ -1191,21 +1210,36 @@ function MobilePerpMarket({
     mode === 'perp' &&
     (platformEnv.isNative || platformEnv.isWeb) &&
     !shouldRedirectOnboardingToTravelMode();
+  // Measure the viewport above the trade footer, never the book content:
+  // the chart scrolls away, leaving just the book tabs above the rows.
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const handleViewportLayout = useCallback((event: LayoutChangeEvent) => {
+    const { height } = event.nativeEvent.layout;
+    if (height > 0) setViewportHeight(height);
+  }, []);
+  const bookLevels = getHorizontalOrderBookLevels(
+    viewportHeight - (showMarketBookTabs ? PERP_MARKET_BOOK_TAB_HEIGHT : 0),
+  );
   const orderBookContent = useMemo(
     () =>
       showMarketBookTabs ? (
         <MobilePerpMarketBookPanel
+          bookLevels={bookLevels}
           coin={activeTradeInstrument.coin}
           isChartActive={isChartActive}
           usesNativePager={usesNativePager}
         />
       ) : (
         <YStack bg="$bgApp">
-          <PerpOrderBook entry="perpMobileMarket" />
+          <PerpOrderBook
+            entry="perpMobileMarket"
+            horizontalMaxLevelsPerSide={bookLevels}
+          />
         </YStack>
       ),
     [
       activeTradeInstrument.coin,
+      bookLevels,
       isChartActive,
       showMarketBookTabs,
       usesNativePager,
@@ -1251,8 +1285,9 @@ function MobilePerpMarket({
     () => ({
       showsVerticalScrollIndicator: false,
       scrollEnabled: pageNativeScrollEnabled,
+      onLayout: handleViewportLayout,
     }),
-    [pageNativeScrollEnabled],
+    [handleViewportLayout, pageNativeScrollEnabled],
   );
 
   return (
@@ -1301,6 +1336,7 @@ function MobilePerpMarket({
               items={mobileMarketTabItems}
               initialTab={activeTab}
               onSelectTab={selectTab}
+              onLayout={handleViewportLayout}
               // Chart crosshair and drawing gestures own horizontal drags.
               scrollEnabled={!chartOwnsGesture}
             >
@@ -1309,6 +1345,7 @@ function MobilePerpMarket({
                 if (key === 'orderbook') {
                   pageNode = showMarketBookTabs ? (
                     <MobilePerpMarketChartPager
+                      bookLevels={bookLevels}
                       coin={activeTradeInstrument.coin}
                       isChartActive={isChartActive}
                       isInteractionOverlayOpen={
@@ -1329,7 +1366,10 @@ function MobilePerpMarket({
                       }
                     >
                       <YStack bg="$bgApp">
-                        <PerpOrderBook entry="perpMobileMarket" />
+                        <PerpOrderBook
+                          entry="perpMobileMarket"
+                          horizontalMaxLevelsPerSide={bookLevels}
+                        />
                       </YStack>
                     </MobilePerpCandlesHeader>
                   );
@@ -1426,6 +1466,7 @@ function MobilePerpMarket({
                       </YStack>
                     ) : platformEnv.isNativeIOS ? (
                       <MobilePerpCandlesHeader
+                        onViewportLayout={handleViewportLayout}
                         isInteractionOverlayOpen={
                           isTradingViewInteractionOverlayOpen
                         }

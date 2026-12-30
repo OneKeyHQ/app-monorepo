@@ -132,16 +132,19 @@ function ServerExecutedOrderResult({
       }
       onConfirm={onDone}
     >
-      {depositOptions ? <EarnDepositDoneReceipt info={depositOptions} /> : null}
-      <Button
-        testID="earn-server-order-id"
-        size="small"
-        variant="tertiary"
-        iconAfter="Copy3Outline"
-        onPress={() => copyText(scope.orderId)}
-      >
-        {`${intl.formatMessage({ id: ETranslations.Limit_order_history_order_id })} · ${truncateMiddle(scope.orderId, 8, 6)}`}
-      </Button>
+      {depositOptions ? (
+        <EarnDepositDoneReceipt info={depositOptions} />
+      ) : (
+        <Button
+          testID="earn-server-order-id"
+          size="small"
+          variant="tertiary"
+          iconAfter="Copy3Outline"
+          onPress={() => copyText(scope.orderId)}
+        >
+          {`${intl.formatMessage({ id: ETranslations.Limit_order_history_order_id })} · ${truncateMiddle(scope.orderId, 8, 6)}`}
+        </Button>
+      )}
     </PreSwapConfirmResult>
   );
 }
