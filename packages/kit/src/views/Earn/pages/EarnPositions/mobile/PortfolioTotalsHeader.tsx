@@ -99,9 +99,11 @@ function TotalCell({
         </SizableText>
       )}
       {action ? (
-        <XStack ai="center" gap="$1">
-          {figure}
-          {action}
+        <XStack ai="center" gap="$1" minWidth={0}>
+          <YStack flexShrink={1} minWidth={0}>
+            {figure}
+          </YStack>
+          <YStack flexShrink={0}>{action}</YStack>
         </XStack>
       ) : (
         figure

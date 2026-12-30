@@ -16,6 +16,8 @@ const state = {
   isFocused: false,
   isPairOverOtherTab: false,
   perpDisabled: false,
+  hydrated: true,
+  simple: true,
 };
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -63,8 +65,22 @@ const mocks: Record<string, object> = {
   },
   '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode': {
     usePerpsTradingUiMode: () => 'simple',
+    usePerpsSavedTradingUiMode: () => {
+      const hydrated = useValue('hydrated');
+      const simple = useValue('simple');
+      if (!hydrated) return undefined;
+      return simple ? 'simple' : 'pro';
+    },
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpsCustomSettingsAtom: () => [
+      {
+        mobileTradingModeOrigin: 'freshDefault',
+        mobileTradingModeSource: useValue('simple')
+          ? undefined
+          : 'modeSelector',
+      },
+    ],
     useAccountIsAutoCreatingAtom: () => [undefined],
     useIndexedAccountAddressCreationStateAtom: () => [undefined],
     usePerpsAbstractionModeAtom: () => [undefined],
@@ -142,11 +158,20 @@ const mocks: Record<string, object> = {
 Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
 const { default: Perp } = jest.requireActual<typeof import('./Perp')>('./Perp');
 
+const modeInfo = {
+  tradingUiMode: 'simple',
+  tradingUiModeOrigin: 'freshDefault',
+  tradingUiModeSource: 'freshDefault',
+};
 const AWAY = { isFocused: false, isPairOverOtherTab: false };
 
 beforeEach(() => {
   jest.clearAllMocks();
-  Object.assign(state, AWAY, { perpDisabled: false });
+  Object.assign(state, AWAY, {
+    perpDisabled: false,
+    hydrated: true,
+    simple: true,
+  });
 });
 
 it.each([
@@ -157,7 +182,7 @@ it.each([
   expect(perpPageView).not.toHaveBeenCalled();
   expect(refreshConfig).not.toHaveBeenCalled();
 
-  const first = { source: EPerpPageEnterSource.UniversalSearch };
+  const first = { ...modeInfo, source: EPerpPageEnterSource.UniversalSearch };
   setPerpPageEnterSource(first.source);
   update(inUse);
   const { calls: pageViews } = perpPageView.mock;
@@ -169,7 +194,7 @@ it.each([
   update(AWAY);
   expect(perpPageView).toHaveBeenCalledTimes(1);
   // The account is known by now, so its status is sent at once.
-  const second = { source: EPerpPageEnterSource.MarketBanner };
+  const second = { ...modeInfo, source: EPerpPageEnterSource.MarketBanner };
   setPerpPageEnterSource(second.source);
   update(inUse);
   expect(pageViews.slice(1)).toEqual([[{ ...second, walletType: 'hd' }]]);
@@ -184,4 +209,25 @@ it('sends the user to the wallet from its own tab only when Perps is disabled', 
   expect(switchTab).not.toHaveBeenCalled();
   update({ isFocused: true });
   expect(switchTab).toHaveBeenCalledTimes(1);
+});
+
+it('waits for saved settings and does not count a mode switch as another visit', () => {
+  update({ hydrated: false, isFocused: true });
+  render(<Perp />);
+  expect(perpPageView).not.toHaveBeenCalled();
+  expect(perpAccountStatus).not.toHaveBeenCalled();
+  update({ hydrated: true });
+  expect(perpPageView).toHaveBeenCalledWith(expect.objectContaining(modeInfo));
+  update({ simple: false });
+  expect(perpPageView).toHaveBeenCalledTimes(1);
+  expect(perpAccountStatus).toHaveBeenCalledTimes(1);
+  update(AWAY);
+  update({ isFocused: true });
+  expect(perpPageView).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      tradingUiMode: 'pro',
+      tradingUiModeOrigin: 'freshDefault',
+      tradingUiModeSource: 'modeSelector',
+    }),
+  );
 });

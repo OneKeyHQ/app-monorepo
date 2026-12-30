@@ -50,12 +50,30 @@ type IPage = {
 // reading it (the service shares the request), so one Retry brings both back
 const failedFirstPages = new Map<string, Map<object, () => void>>();
 
+// Network facets on the server depend only on collateral/borrow/search filters,
+// never on networkIds or sort order. Keeping them across network pill switches
+// prevents the network selector from collapsing while a filtered page loads.
+function getNetworkFacetScopeKey(query: IQuery | undefined) {
+  if (!query) return undefined;
+  const {
+    networkIds: _networkIds,
+    sortBy: _sortBy,
+    sortOrder: _sortOrder,
+    ...facetScope
+  } = query;
+  return stableStringify(facetScope);
+}
+
 function useLoanPages(
   query: IQuery | undefined,
   refreshGeneration = 0,
   isActive = true,
 ) {
   const [data, setData] = useState<IPage>();
+  const [networkFacets, setNetworkFacets] = useState<{
+    scopeKey: string;
+    networks: IEarnLoanPairs['facets']['networks'];
+  }>();
   const [request, setRequest] = useState<{
     query: IQuery;
     refreshGeneration: number;
@@ -65,6 +83,7 @@ function useLoanPages(
   const firstPageKey = query
     ? stableStringify([refreshGeneration, query])
     : undefined;
+  const networkFacetScopeKey = getNetworkFacetScopeKey(query);
 
   const load = useCallback(
     async (previous?: IPage, toldByAnother = false) => {
@@ -72,6 +91,7 @@ function useLoanPages(
       sequence.current += 1;
       const id = sequence.current;
       const page = (previous?.page ?? 0) + 1;
+      const scopeKey = getNetworkFacetScopeKey(query);
       setRequest({ query, refreshGeneration, status: 'loading' });
       if (!previous && firstPageKey && !toldByAnother) {
         failedFirstPages.get(firstPageKey)?.forEach((readAgain, reader) => {
@@ -100,6 +120,12 @@ function useLoanPages(
           rows: [...rows.values()],
           facets: result.facets,
         });
+        if (scopeKey) {
+          setNetworkFacets({
+            scopeKey,
+            networks: result.facets.networks,
+          });
+        }
         setRequest({ query, refreshGeneration, status: 'ready' });
       } catch {
         if (id === sequence.current)
@@ -148,11 +174,15 @@ function useLoanPages(
     };
   }, [firstPageKey, firstPageFailed, load]);
   const remaining = current ? current.total - current.page * PAGE_SIZE : 0;
+  const retainedNetworks =
+    networkFacetScopeKey && networkFacets?.scopeKey === networkFacetScopeKey
+      ? networkFacets.networks
+      : undefined;
   return {
     rows: current?.rows ?? [],
-    // Category choices are global. Network counts belong to the current query.
+    // Category choices are global. Network counts belong to the facet scope.
     categories: data?.facets,
-    networks: current?.facets.networks,
+    networks: current?.facets.networks ?? retainedNetworks,
     isLoading: Boolean(query && !current && status !== 'failed'),
     hasError: status === 'failed',
     retry,
@@ -236,9 +266,8 @@ export function useEarnLoanDirectory({
     moreCount,
     showMore,
   } = useLoanPages(query, refreshGeneration, isActive);
-  const availableNetworkIds = useMemo(
-    () => networks?.map((item) => item.networkId) ?? [],
-    [networks],
+  const availableNetworkIds = useContentStable(
+    useMemo(() => networks?.map((item) => item.networkId) ?? [], [networks]),
   );
   const networkPairCounts = useMemo(
     () =>

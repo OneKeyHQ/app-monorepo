@@ -58,6 +58,7 @@ const route = {
     addPositionAccountAddress: undefined as string | undefined,
   },
 };
+const mockTradeClick = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     app: {
@@ -66,7 +67,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
       },
     },
     perp: {
-      common: { perpTradingModeSwitch: jest.fn() },
+      common: {
+        perpTradingModeSwitch: jest.fn(),
+        perpTradeButtonClick: (params: unknown) => mockTradeClick(params),
+      },
       hyperliquid: {
         orderOpen: jest.fn(),
         updateLeverage: jest.fn(),
@@ -139,7 +143,7 @@ let mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
 >({});
-const quoteFresh = true;
+let quoteFresh = true;
 let dialogContent: ReactNode;
 const closeSettings = jest.fn((onClose?: () => void) => onClose?.());
 const closeOrderType = jest.fn();
@@ -744,6 +748,7 @@ beforeEach(() => {
   getMarketOrderReferencePrice.mockImplementation(async (coin) =>
     coin === 'BTC' ? midPrice : undefined,
   );
+  quoteFresh = true;
   midPrice = '50000';
   maxTradeSize = '1';
   shortMaxTradeSize = undefined;
@@ -1028,6 +1033,7 @@ it('offers a deposit for a nonzero percentage only when directional capacity is 
   tapPercentage(view, 50);
   fireEvent.click(view.getByRole('button', { name: depositLabel }));
   expect(showDepositWithdrawModal).toHaveBeenCalledWith('deposit');
+  expect(mockTradeClick).not.toHaveBeenCalled();
   tapPercentage(view, 0);
   expect(view.queryByRole('button', { name: depositLabel })).toBeNull();
   expect(view.getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
@@ -1347,6 +1353,33 @@ async function reviewWithDialog(
   return { page, dialog };
 }
 
+it('reports a limit click only once while confirmation is open', () => {
+  const page = render(<PerpSimpleOrder />);
+  fireEvent.click(page.getByTestId('perps-simple-order-type'));
+  const submit = page.getByTestId('perps-simple-submit');
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  expect(mockTradeClick).toHaveBeenCalledTimes(1);
+  expect(mockTradeClick).toHaveBeenCalledWith({
+    tradingUiMode: 'simple',
+    validationState: 'valid',
+  });
+  expect(showOrderConfirmDialog).toHaveBeenCalledTimes(1);
+});
+
+it('reports a stale quote once without opening confirmation', () => {
+  quoteFresh = false;
+  const page = render(<PerpSimpleOrder />);
+  fireEvent.click(page.getByTestId('perps-simple-submit'));
+  expect(mockTradeClick).toHaveBeenCalledTimes(1);
+  expect(mockTradeClick).toHaveBeenCalledWith({
+    tradingUiMode: 'simple',
+    validationState: 'invalid',
+    localInvalidReason: 'marketDataUnavailable',
+  });
+  expect(showOrderConfirmDialog).not.toHaveBeenCalled();
+});
+
 describe('Easy orders at the exchange SDK', () => {
   const previousScope = globalThis.$onekeyIsInBackground;
   const readExchangeAsset = jest.fn();
@@ -1492,6 +1525,11 @@ describe('Easy orders at the exchange SDK', () => {
     });
     const page = render(<PerpSimpleOrder />);
     fireEvent.click(page.getByTestId('perps-simple-submit'));
+    expect(mockTradeClick).toHaveBeenCalledTimes(1);
+    expect(mockTradeClick).toHaveBeenCalledWith({
+      tradingUiMode: 'simple',
+      validationState: 'valid',
+    });
     expect(getMarketOrderReferencePrice).toHaveBeenCalledTimes(1);
     act(() =>
       testStore.set(activeSignerAtom, {

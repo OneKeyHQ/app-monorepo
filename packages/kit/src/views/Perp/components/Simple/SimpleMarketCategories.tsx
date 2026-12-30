@@ -200,10 +200,15 @@ export const SimpleMarketCategories = memo(function SimpleMarketCategories({
   );
   const handleSelect = useCallback(
     (tabId: string) => {
+      defaultLogger.perp.common.perpSimpleMarketCategoryClick({
+        tradingUiMode: 'simple',
+        tab: tabId,
+        previousTab: selectedId,
+      });
       onSelect(tabId);
       revealTab(tabId, true);
     },
-    [onSelect, revealTab],
+    [onSelect, revealTab, selectedId],
   );
   useEffect(revealSelected, [revealSelected]);
 

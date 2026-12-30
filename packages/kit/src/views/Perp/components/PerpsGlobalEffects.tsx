@@ -1054,6 +1054,7 @@ function WebSocketSubscriptionUpdate() {
           await backgroundApiProxy.serviceHyperliquidSubscription.setRouteSubscriptionState(
             {
               enableLedgerUpdates: subscriptionPlan.enableLedgerUpdates,
+              orderBookEnabled: subscriptionPlan.orderBookEnabled,
               routeStateVersion,
               spotAssetCtxsEnabled: subscriptionPlan.spotAssetCtxsEnabled,
               spotEnabled: subscriptionPlan.spotEnabled,
@@ -1103,6 +1104,7 @@ function WebSocketSubscriptionUpdate() {
     tradingMode,
     isInstrumentBackedBySubscriptionState,
     subscriptionPlan.enableLedgerUpdates,
+    subscriptionPlan.orderBookEnabled,
     subscriptionPlan.spotAssetCtxsEnabled,
     subscriptionPlan.spotEnabled,
     subscriptionPlan.subscriptionStateKey,

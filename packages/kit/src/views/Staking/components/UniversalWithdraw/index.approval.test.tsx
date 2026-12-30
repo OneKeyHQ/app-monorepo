@@ -5598,6 +5598,117 @@ describe('UniversalWithdraw share approval continuation', () => {
     const footerButton = (screen: ReturnType<typeof render>) =>
       within(screen.getByTestId('form-footer')).getByRole('button');
 
+    const usdAiProps: IProps = {
+      ...props,
+      providerName: 'USDai',
+      networkId: 'evm--42161',
+      requestSymbol: 'USDai',
+      tokenSymbol: 'sUSDai',
+      decimals: 18,
+      minAmount: '1',
+      initialAmount: '1.1',
+      balance: '1.6925',
+      amountUnit: 'shares',
+      approveTarget: undefined,
+      withdrawalSafetyPolicy: undefined,
+      showSingleWithdrawPath: false,
+      transactionInputTokenAddress: ArbitrumSUSDai,
+      transactionOutputTokenAddress: ArbitrumUSDai,
+      protocolVault: ArbitrumSUSDai,
+      protocolInfo: {
+        stakeTag: '',
+        providerDetail: { name: 'USD.AI', logoURI: '' },
+        vault: ArbitrumSUSDai,
+        provider: 'USDai',
+        networkId: 'evm--42161',
+        symbol: 'USDai',
+        withdrawApprove: undefined,
+      },
+    };
+
+    it('uses the full USDai balance for the warning, checks, quote and submission (OK-69516)', async () => {
+      const screen = render(<UniversalWithdraw {...usdAiProps} />);
+      expect(screen.getByTestId('earn-withdraw-min-amount')).toBeTruthy();
+      const button = footerButton(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      const full = { amount: '1.6925', withdrawAll: true };
+      expect(mockCheckAmount).toHaveBeenLastCalledWith(
+        expect.objectContaining(full),
+      );
+      expect(mockQuote).toHaveBeenLastCalledWith(
+        expect.objectContaining({ amount: full.amount }),
+      );
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining(full)),
+      );
+    });
+
+    it('recomputes the USDai remainder at share precision when the balance changes and ignores below-minimum input (OK-69516)', async () => {
+      const screen = render(
+        <UniversalWithdraw {...usdAiProps} balance="2.099999999999999999" />,
+      );
+      await waitFor(
+        () =>
+          expect(mockCheckAmount).toHaveBeenCalledWith(
+            expect.objectContaining({
+              amount: '2.099999999999999999',
+              withdrawAll: true,
+            }),
+          ),
+        { timeout: 5000 },
+      );
+      screen.rerender(<UniversalWithdraw {...usdAiProps} balance="2.1" />);
+      expect(screen.queryByTestId('earn-withdraw-min-amount')).toBeNull();
+      await waitFor(() => {
+        expect(mockCheckAmount).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '1.1', withdrawAll: false }),
+        );
+        expect(mockQuote).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '1.1' }),
+        );
+      });
+
+      screen.rerender(
+        <UniversalWithdraw {...usdAiProps} initialAmount="0.99" />,
+      );
+      expect(screen.queryByTestId('earn-withdraw-min-amount')).toBeNull();
+      await waitFor(() =>
+        expect(mockCheckAmount).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: '0.99', withdrawAll: false }),
+        ),
+      );
+    });
+
+    it('invalidates USDai preparation when a balance change reverses full redemption (OK-69516)', async () => {
+      const pending = deferred<boolean>();
+      mockConfirm.mockReturnValueOnce(pending.promise);
+      const screen = render(<UniversalWithdraw {...usdAiProps} />);
+      const button = footerButton(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      const { isActionCurrent, isSendCurrent } = mockConfirm.mock.calls[0][0];
+      expect(isActionCurrent?.()).toBe(true);
+      screen.rerender(<UniversalWithdraw {...usdAiProps} balance="2.1" />);
+      expect(isActionCurrent?.()).toBe(false);
+      expect(isSendCurrent?.()).toBe(false);
+      screen.rerender(<UniversalWithdraw {...usdAiProps} />);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      expect(isActionCurrent?.()).toBe(false);
+      expect(isSendCurrent?.()).toBe(false);
+      await act(async () => pending.resolve(true));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '1.1',
+      );
+    });
+
     it.each([
       { isNative: false, code: 70_044 },
       { isNative: true, code: 70_044 },
