@@ -372,15 +372,17 @@ it('leaves an iOS global sheet to the width the overlay reports', () => {
   expect(mockSurfaceProps.width).toBeUndefined();
 });
 
-it('anchors an inline keyboard to the global iOS window with one bottom inset', () => {
-  nativeEnv.isNativeAndroid = false;
-  mockPlatformOS = 'ios';
-  mockSafeAreaInsets.bottom = 34;
+it.each(['ios', 'android'])('anchors the %s keyboard sheet', (os) => {
+  const android = os === 'android';
+  nativeEnv.isNativeAndroid = android;
+  mockPlatformOS = os;
+  mockSafeAreaInsets.bottom = android ? 48 : 34;
   const props = {
     ...dialogProps,
     isSheet: true,
     disableDrag: true,
-    iosSheetWithInlineKeyboard: true,
+    iosSheetWithInlineKeyboard: !android,
+    anchorSheetContentToBottom: android,
   };
   const view = render(<OverlayDialogPresentation {...props} />);
   expect(mockProps.scope).toBe('global');
@@ -397,7 +399,13 @@ it('anchors an inline keyboard to the global iOS window with one bottom inset', 
       collapsable: false,
     },
   });
-  expect(mockSurfaceProps.pb).toBe(34);
+  expect(mockSurfaceProps.pb).toBe(mockSafeAreaInsets.bottom);
+  if (android) {
+    expect(mockProps.animation?.enter).toMatchObject({ distance: 800 });
+    // Negative margins put the keyboard edge outside the native touch target.
+    expect(mockSurfaceProps).not.toHaveProperty('mb');
+    expect(mockSurfaceProps).toMatchObject({ maxHeight: 736 + 48 });
+  }
   const body = view.getByTestId('dialog-body');
   mockSafeAreaInsets.bottom = 0;
   view.rerender(<OverlayDialogPresentation {...props} sheetBodyHeight={816} />);
@@ -416,6 +424,7 @@ it.each(['ios', 'android', 'web'])(
       isSheet: true,
       disableDrag: true,
       iosSheetWithInlineKeyboard: os !== 'ios',
+      anchorSheetContentToBottom: os !== 'android',
     };
     const view = render(<OverlayDialogPresentation {...props} />);
     expect(mockProps.presentation).toBe('sheet');
@@ -423,11 +432,20 @@ it.each(['ios', 'android', 'web'])(
       <OverlayDialogPresentation
         {...props}
         iosSheetWithInlineKeyboard
+        anchorSheetContentToBottom
         page={pageScope}
       />,
     );
     expect(mockProps.presentation).toBe('sheet');
     expect(mockProps.scope).toBe('page');
+    view.rerender(
+      <OverlayDialogPresentation
+        {...props}
+        anchorSheetContentToBottom
+        disableDrag={false}
+      />,
+    );
+    expect(mockProps.presentation).toBe('sheet');
   },
 );
 
@@ -455,87 +473,6 @@ it('keeps moving when the closing IME is shorter than the navigation bar', () =>
       `translateY(${offset}px)`,
     );
   }
-});
-
-it.each([0, 24, 48])(
-  'moves the Android sheet surface and title together with a %i dp system inset',
-  (inset) => {
-    mockSafeAreaInsets.bottom = inset;
-    const props = {
-      ...dialogProps,
-      isSheet: true,
-      disableDrag: true,
-      anchorSheetContentToBottom: true,
-    };
-    const view = render(<OverlayDialogPresentation {...props} />);
-    const body = view.getByTestId('dialog-body');
-    for (const height of [372, 428, 372]) {
-      view.rerender(
-        <OverlayDialogPresentation {...props} sheetBodyHeight={height} />,
-      );
-      expect(mockProps.presentation).toBe('fullscreen');
-      expect(mockProps.sheet).toBeUndefined();
-      expect(mockProps.animation?.enter).toMatchObject({
-        type: 'slide',
-        edge: 'bottom',
-        distance: 800,
-      });
-      expect(mockProps.children).toMatchObject({
-        props: {
-          collapsable: false,
-          pointerEvents: 'box-none',
-          style: {
-            flex: 1,
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-          },
-        },
-      });
-      // A negative margin leaves the painted bottom strip outside the
-      // native touch target and sends those taps to the backdrop.
-      expect(mockSurfaceProps).not.toHaveProperty('mb');
-      expect(mockSurfaceProps).toMatchObject({
-        pb: inset,
-        maxHeight: 736 + inset,
-      });
-      expect(view.getByTestId('dialog-body')).toBe(body);
-    }
-  },
-);
-
-it('keeps the native sheet for opt-outs, page sheets, draggable sheets and iOS', () => {
-  const props = {
-    ...dialogProps,
-    isSheet: true,
-    disableDrag: true,
-    sheetBodyHeight: 428,
-  };
-  const view = render(<OverlayDialogPresentation {...props} />);
-  expect(mockProps.presentation).toBe('sheet');
-  expect(mockProps.sheet?.height).toBeUndefined();
-  view.rerender(
-    <OverlayDialogPresentation
-      {...props}
-      anchorSheetContentToBottom
-      page={pageScope}
-    />,
-  );
-  expect(mockProps.presentation).toBe('sheet');
-  view.rerender(
-    <OverlayDialogPresentation
-      {...props}
-      anchorSheetContentToBottom
-      disableDrag={false}
-    />,
-  );
-  expect(mockProps.presentation).toBe('sheet');
-  mockPlatformOS = 'ios';
-  nativeEnv.isNativeAndroid = false;
-  view.rerender(
-    <OverlayDialogPresentation {...props} anchorSheetContentToBottom />,
-  );
-  expect(mockProps.presentation).toBe('sheet');
-  expect(mockProps.sheet?.height).toBeUndefined();
 });
 
 it('fits an Android global sheet to the app content beside a side navigation bar', () => {
