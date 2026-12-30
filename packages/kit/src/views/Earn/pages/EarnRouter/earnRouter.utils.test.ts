@@ -42,12 +42,14 @@ import {
   listPayTokensAcrossNetworks,
   listPayWithPickerNetworks,
   listWithPayTokens,
+  matchesEarnQuoteDiagnostic,
   matchesPayTokenKeyword,
   mergePickedPayTokens,
   parseEarnProtocolOfferKey,
   pickBetterOffer,
   pickDefaultPayToken,
   pickDefaultPayTokenAcrossNetworks,
+  readEarnSwapQuoteLimit,
   resolvePayMode,
   toPayTokenSwapToken,
   toPickedPayToken,
@@ -1489,6 +1491,89 @@ describe('isUsableEarnSwapQuote', () => {
     expect(check({ isWrapped: true })).toBe(false);
     expect(check({ errorMessage: 'No liquidity' })).toBe(false);
     expect(check({ toAmount: '0' })).toBe(false);
+    expect(check({ shouldWrappedToken: USDC_TOKEN })).toBe(false);
+    expect(check({ limit: { min: '0.001000000000000001' } })).toBe(false);
+    expect(check({ limit: { max: '0.000999999999999999' } })).toBe(false);
+    expect(check({ limit: { min: '0.001', max: '0.001' } })).toBe(true);
+    expect(
+      check({
+        fromTokenInfo: {
+          ...ETH_TOKEN,
+          decimals: 6,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      matchesEarnQuoteDiagnostic({
+        quote: quote({
+          fromTokenInfo: {
+            ...ETH_TOKEN,
+            balanceMultiplier: '8',
+          },
+        }),
+        fromToken: ETH_TOKEN,
+        toToken: USDC_TOKEN,
+        amount: '0.001',
+      }),
+    ).toBe(false);
+  });
+
+  it('parses enterable min/max thresholds and rejects invalid limits in readEarnSwapQuoteLimit', () => {
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: '5.004679' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      value: '5.004679',
+      source: 'structured',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '5.004679',
+        limit: { min: '5.0046791' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      value: '5.00468',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '22',
+        limit: { max: '20.0000009' },
+        decimals: 6,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'max',
+      value: '20',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '5.004679',
+        limit: { min: '5.004679', max: '10' },
+        decimals: 6,
+      }),
+    ).toBeUndefined();
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: '10', max: '5' },
+        decimals: 6,
+      }),
+    ).toBe('invalid');
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '3',
+        limit: { min: 'NaN' },
+        decimals: 6,
+      }),
+    ).toBe('invalid');
   });
 
   it('accepts self-contained SPL payments and permits ERC20 providers to supply the spender at build time', () => {

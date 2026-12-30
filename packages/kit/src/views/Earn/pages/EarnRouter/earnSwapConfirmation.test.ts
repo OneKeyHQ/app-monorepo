@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { createIntl } from 'react-intl';
 
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
@@ -10,6 +11,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { LOCALE_LOADERS } from '@onekeyhq/shared/src/locale/localeLoaders';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
 import type {
@@ -1490,6 +1492,252 @@ it('does not overwrite an earlier stream error with a later zero count', async (
     url: '',
   });
   await expect(quote).rejects.toMatchObject({ reason: 'unknown' });
+});
+
+describe('Earn deposit provider diagnostics', () => {
+  const usdt = {
+    ...fromToken,
+    symbol: 'USDT',
+    decimals: 6,
+  };
+  const steth = {
+    ...toToken,
+    symbol: 'stETH',
+    decimals: 18,
+  };
+  const row = (provider: string, extra: Record<string, unknown> = {}) => ({
+    info: {
+      provider,
+      providerName: provider,
+    },
+    fromTokenInfo: usdt,
+    toTokenInfo: steth,
+    ...extra,
+  });
+  const send = (data: unknown[]) => {
+    emitQuoteEvent({
+      type: 'message',
+      data: JSON.stringify({ data }),
+      lastEventId: null,
+      url: '',
+    });
+  };
+  const finish = () => {
+    emitQuoteEvent({ type: 'done' });
+  };
+  const setup = async (amount: string, locale: 'en-US' | 'zh-CN' = 'zh-CN') => {
+    const intl = createIntl({
+      locale,
+      messages: await LOCALE_LOADERS[locale](),
+    });
+    return {
+      request: fetchEarnSwapQuote({
+        fromToken: usdt,
+        toToken: steth,
+        account: payer,
+        amount,
+        distinguishQuoteErrors: true,
+        depositQuoteIntl: intl,
+      }),
+    };
+  };
+  const signed = (amount = '22') =>
+    row('cow', {
+      fromAmount: amount,
+      toAmount: '0.0143',
+      swapShouldSignedData: {
+        unSignedInfo: {
+          origin: 'fixture',
+          scope: 'fixture',
+          signedType: 'ETH_SIGN_TYPED_DATA_V4',
+        },
+      },
+    });
+  const usable = (amount = '22') =>
+    row('dex', {
+      fromAmount: amount,
+      toAmount: '0.014',
+    });
+
+  it('preserves a limit-only row without fromAmount', async () => {
+    const { request } = await setup('3');
+    send([row('okx', { limit: { min: '5.004679' } })]);
+    finish();
+    await expect(request).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.004679',
+        value: '5.004679',
+        source: 'structured',
+      },
+    });
+  });
+
+  it.each([
+    ['zh-CN', '最低金额要求 5.004679 USDT'],
+    ['en-US', 'Min amount requires 5.004679 USDT'],
+  ] as const)(
+    'recognizes the provider minimum in %s',
+    async (locale, errorMessage) => {
+      const { request } = await setup('3', locale);
+      send([row('cow', { errorMessage })]);
+      finish();
+      await expect(request).rejects.toMatchObject({
+        reason: 'unsupported',
+        quoteIssue: {
+          kind: 'limit',
+          side: 'min',
+          value: '5.004679',
+          source: 'providerText',
+        },
+      });
+    },
+  );
+
+  it('picks the lowest actionable minimum across routes and prefers executable quotes', async () => {
+    const { request } = await setup('3');
+    send([row('a', { limit: { min: '20' } })]);
+    send([row('b', { limit: { min: '5.004679' } })]);
+    send([row('c', { limit: { min: '10' } })]);
+    finish();
+    await expect(request).rejects.toMatchObject({
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        value: '5.004679',
+      },
+    });
+
+    const { request: withUsable } = await setup('22');
+    send([signed(), row('limited', { limit: { min: '50' } })]);
+    send([usable()]);
+    finish();
+    await expect(withUsable).resolves.toMatchObject({
+      info: { provider: 'dex' },
+      fromAmount: '22',
+    });
+  });
+
+  it('reports a signed-order-only quote distinctly from an empty route', async () => {
+    const { request } = await setup('22');
+    send([signed()]);
+    send([row('other', { errorMessage: 'unavailable' })]);
+    finish();
+    await expect(request).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'signedOrderUnsupported',
+      },
+    });
+  });
+
+  it('does not turn arbitrary provider text or interrupted streams into a minimum', async () => {
+    const { request } = await setup('3');
+    send([row('cow', { errorMessage: 'provider unavailable' })]);
+    finish();
+    await expect(request).rejects.toMatchObject({ reason: 'unknown' });
+
+    const { request: interrupted } = await setup('3');
+    send([row('a', { limit: { min: '5' } })]);
+    emitQuoteEvent({
+      type: 'error',
+      message: 'disconnected',
+      xhrState: 0,
+      xhrStatus: 0,
+    });
+    await expect(interrupted).rejects.toMatchObject({ reason: 'unknown' });
+  });
+
+  it('evicts a superseded quote when the same route later reports a binding limit while preserving sibling named routes', async () => {
+    const onBest = jest.fn();
+    const intl = createIntl({
+      locale: 'en-US',
+      messages: await LOCALE_LOADERS['en-US'](),
+    });
+    const superseded = fetchEarnSwapQuote({
+      fromToken: usdt,
+      toToken: steth,
+      account: payer,
+      amount: '3',
+      distinguishQuoteErrors: true,
+      depositQuoteIntl: intl,
+      onBest,
+    });
+    send([
+      row('routeA', { fromAmount: '3', toAmount: '10' }),
+      row('routeB', { fromAmount: '3', toAmount: '9' }),
+    ]);
+    expect(onBest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        info: expect.objectContaining({ provider: 'routeA' }),
+        toAmount: '10',
+      }),
+    );
+    send([
+      row('routeA', {
+        fromAmount: '3',
+        toAmount: '8',
+        limit: { min: '5' },
+      }),
+    ]);
+    expect(onBest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        info: expect.objectContaining({ provider: 'routeB' }),
+        toAmount: '9',
+      }),
+    );
+    finish();
+    await expect(superseded).resolves.toMatchObject({
+      info: { provider: 'routeB' },
+      toAmount: '9',
+    });
+
+    // When the sole usable route withdraws via a binding limit, finish surfaces the limit issue
+    const { request: soleWithdrawn } = await setup('3', 'en-US');
+    send([row('routeA', { fromAmount: '3', toAmount: '10' })]);
+    send([
+      row('routeA', {
+        fromAmount: '3',
+        toAmount: '8',
+        limit: { min: '5' },
+      }),
+    ]);
+    finish();
+    await expect(soleWithdrawn).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        value: '5',
+      },
+    });
+
+    // Another named route under the same provider key survives a sibling route's limit
+    const { request: multiRoute } = await setup('3', 'en-US');
+    send([
+      {
+        ...row('agg', { fromAmount: '3', toAmount: '9.5' }),
+        info: { provider: 'agg', providerName: 'agg-fast' },
+      },
+    ]);
+    send([
+      {
+        ...row('agg', {
+          fromAmount: '3',
+          toAmount: '8',
+          limit: { min: '5' },
+        }),
+        info: { provider: 'agg', providerName: 'agg-deep' },
+      },
+    ]);
+    finish();
+    await expect(multiRoute).resolves.toMatchObject({
+      info: { provider: 'agg', providerName: 'agg-fast' },
+      toAmount: '9.5',
+    });
+  });
 });
 
 it('releases a setup failure without claiming a possible broadcast', async () => {
