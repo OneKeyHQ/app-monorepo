@@ -1,12 +1,13 @@
 import BigNumber from 'bignumber.js';
 
-import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IReserveAction } from '@onekeyhq/kit/src/utils/borrowReserveActions';
 import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
-import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
-// What the reserve page's buttons do (12-04). The page only reads: each
-// button opens its own window, one action per window
-export type IReserveAction = 'supply' | 'withdraw' | 'borrow' | 'repay';
+export {
+  RESERVE_ACTION_LABEL,
+  getReserveActionWindow,
+} from '@onekeyhq/kit/src/utils/borrowReserveActions';
+export type { IReserveAction } from '@onekeyhq/kit/src/utils/borrowReserveActions';
 
 // The narrow page's tabs (P290-P296)
 export type IReserveInfoTab = IBorrowReserveSide | 'more';
@@ -34,13 +35,6 @@ export type IReserveHolding = {
   // An Aave native reserve without gateway support: a window would resolve
   // it to the wrong token, so every button is off
   isNativeActionUnsupported: boolean;
-};
-
-export const RESERVE_ACTION_LABEL: Record<IReserveAction, ETranslations> = {
-  supply: ETranslations.defi_supply,
-  withdraw: ETranslations.global_withdraw,
-  borrow: ETranslations.global_borrow,
-  repay: ETranslations.defi_repay,
 };
 
 /** A side's rate over its buttons, as the charts write it: "2.69%" */
@@ -131,28 +125,6 @@ export function getReserveFootButtons({
 }): IReserveSideButtons {
   const side = getReserveFootSide({ tab, lastSide });
   return getReserveSideButtons({ ...holding, side, primarySide: side });
-}
-
-/**
- * The window each action opens (12-04): Supply alone (D341), Withdraw alone
- * (D473), Repay alone (D470). Borrow opens the Loans window instead
- */
-export function getReserveActionWindow(
-  action: Exclude<IReserveAction, 'borrow'>,
-): {
-  type: EManagePositionType;
-  depositOnly?: boolean;
-  withdrawOnly?: boolean;
-} {
-  switch (action) {
-    case 'withdraw':
-      return { type: EManagePositionType.Withdraw, withdrawOnly: true };
-    case 'repay':
-      return { type: EManagePositionType.Repay, withdrawOnly: true };
-    case 'supply':
-    default:
-      return { type: EManagePositionType.Supply, depositOnly: true };
-  }
 }
 
 /**

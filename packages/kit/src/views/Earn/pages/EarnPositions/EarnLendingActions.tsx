@@ -27,6 +27,10 @@ import type {
   IXStackProps,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import {
+  RESERVE_ACTION_LABEL,
+  getReserveActionWindow,
+} from '@onekeyhq/kit/src/utils/borrowReserveActions';
 import { getBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
 import { BorrowNavigation } from '@onekeyhq/kit/src/views/Borrow/borrowUtils';
 import { BorrowBonusTooltip } from '@onekeyhq/kit/src/views/Borrow/components/BorrowBonusTooltip';
@@ -36,10 +40,6 @@ import { CollateralSwitch } from '@onekeyhq/kit/src/views/Borrow/components/Coll
 import { useBorrowEModeStatus } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowEModeStatus';
 import { useBorrowRewards } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowRewards';
 import { useBorrowRewardsClaimDialog } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowRewardsClaimDialog';
-import {
-  RESERVE_ACTION_LABEL,
-  getReserveActionWindow,
-} from '@onekeyhq/kit/src/views/Borrow/pages/ReserveDetails/components/reserveFormSides';
 import {
   EarnText,
   resolveEarnAlertType,
