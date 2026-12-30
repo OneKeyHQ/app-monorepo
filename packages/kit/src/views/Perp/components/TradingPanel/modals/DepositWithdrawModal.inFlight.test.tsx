@@ -3,7 +3,7 @@
 // Closes the deposit form while a deposit is on its way and opens it again. The
 // form and the hooks that build and send the deposit are the real ones; the
 // background, the navigation and the look of the page are stand-ins.
-import type { ReactElement, ReactNode } from 'react';
+import type { ComponentProps, ReactElement, ReactNode } from 'react';
 
 import {
   act,
@@ -13,6 +13,7 @@ import {
   renderHook,
 } from '@testing-library/react';
 
+import type { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import type {
   IPerpsDepositSending,
   IPerpsDepositToken,
@@ -120,6 +121,7 @@ const mockAccount = mockStore(ACCOUNT_1);
 const mockWithdraw = jest.fn();
 let mockWithdrawReady = false;
 let mockPressKey: (key: string) => void;
+let mockAmountInput: ComponentProps<typeof AutoSizeAmountInput>;
 const mockFetchMode = jest.fn<Promise<string | undefined>, [string]>();
 const mockModeError = jest.fn<void, [string]>();
 const mockTokens = mockStore<object>({ tokens: {} });
@@ -187,6 +189,10 @@ const mockBackground = mockWithFallback(
     serviceSwap: mockService({
       fetchPerpDepositQuote: mockFetchQuote,
       cancelFetchPerpDepositQuote: mockCancelQuote,
+      fetchSwapNativeTokenConfig: async () => ({
+        networkId: ETH.networkId,
+        reserveGas: '0.0001',
+      }),
     }),
     serviceWebviewPerp: mockService({
       fetchPerpsDepositTokensFromWalletTokenList: async () => ({ tokens: [] }),
@@ -335,18 +341,16 @@ jest.mock(
     const { createElement } =
       jest.requireActual<typeof import('react')>('react');
     return {
-      AutoSizeAmountInput: (props: {
-        value: string;
-        onChange: (value: string) => void;
-        inputProps: { editable: boolean };
-      }) =>
-        createElement('input', {
+      AutoSizeAmountInput: (props: typeof mockAmountInput) => {
+        mockAmountInput = props;
+        return createElement('input', {
           'data-testid': 'amount',
           value: props.value,
-          disabled: !props.inputProps.editable,
+          disabled: !props.inputProps?.editable,
           onChange: (event: { target: { value: string } }) =>
-            props.onChange(event.target.value),
-        }),
+            props.onChange?.(event.target.value),
+        });
+      },
     };
   },
 );
@@ -355,15 +359,18 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
     mockPressKey = props.onKeyPress;
     return null;
   },
-  AmountKeypadShortcut: () => null,
+  AmountKeypadShortcut: jest.requireMock<typeof import('@onekeyhq/components')>(
+    '@onekeyhq/components',
+  ).Button,
   AmountKeypadPanel: (props: {
     showAction: boolean;
     action: ReactNode;
+    shortcuts: ReactNode;
     children: ReactNode;
   }) => (
     <>
       {props.children}
-      {props.showAction ? props.action : null}
+      {props.showAction ? props.action : props.shortcuts}
     </>
   ),
 }));
@@ -452,6 +459,10 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
   };
   return {
     text: () => button()?.textContent,
+    fillPercent: async (percent: number) => {
+      fireEvent.click(form.getByTestId(`perp-dw-shortcut-${percent}`));
+      await settle();
+    },
     amount: () => (form.getByTestId('amount') as HTMLInputElement).value,
     openHistory: () => {
       fireEvent.click(form.getByTestId('perp-deposit-withdraw-history'));
@@ -477,6 +488,14 @@ const useToken = (token: IPerpsDepositToken) =>
     defaultTokens: [token],
     currentPerpsDepositSelectedToken: token,
   });
+
+const refreshSelectedToken = (token: IPerpsDepositToken) =>
+  act(() =>
+    mockTokens.set((prev) => ({
+      ...prev,
+      currentPerpsDepositSelectedToken: token,
+    })),
+  );
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -586,6 +605,30 @@ it('logs a failed withdrawal mode refresh without the account and lets the user 
 
 describe('a deposit through a swap', () => {
   beforeEach(() => useToken(ETH));
+
+  it('fits long native deposit amounts and keeps the token suffix and keypad', async () => {
+    platformEnv.isNative = true;
+    useToken({ ...ETH, price: '1999.87' });
+    const form = await openForm();
+    await form.enterAmount('200');
+    act(() => mockAmountInput.valueProps?.onPress?.());
+    expect(form.amount()).toBe('0.100006500422527464');
+    expect(mockAmountInput).toMatchObject({
+      autoSize: true,
+      maxFontSize: 48,
+      tokenSymbol: 'ETH',
+    });
+    act(() => mockPressKey('backspace'));
+    expect(form.amount()).toBe('0.10000650042252746');
+  });
+
+  it('still reserves gas and rounds down in USD for swap shortcuts', async () => {
+    platformEnv.isNative = true;
+    useToken({ ...ETH, price: '1999.87', balanceParsed: '0.01' });
+    const form = await openForm();
+    await form.fillPercent(50);
+    expect(form.amount()).toBe('9.89');
+  });
 
   it.each([false, true])(
     'keeps the button fetching from debounce to response and allows retry (native: %s)',
@@ -950,6 +993,85 @@ describe('a deposit through a swap', () => {
 
 describe('a direct USDC deposit', () => {
   beforeEach(() => useToken(ARB_USDC));
+
+  it.each([
+    [25, '20', '0.999'],
+    [50, '10', '1.001'],
+    [50, '10.000001', '0.999894'],
+    [100, '5', '0.999'],
+  ] as const)(
+    'previews and confirms 5 USDC for %i%% of %s at $%s',
+    async (percent, balanceParsed, price) => {
+      platformEnv.isNative = true;
+      const token = { ...ARB_USDC, balanceParsed, price };
+      useToken(token);
+      const form = await openForm();
+      await form.fillPercent(percent);
+      expect(mockAmountInput.valueProps?.value).toBe('5');
+      refreshSelectedToken({ ...token, price: '1.003' });
+      expect(form.amount()).toBe('5.02');
+      act(() => mockAmountInput.valueProps?.onPress?.());
+      expect(form.amount()).toBe('5');
+      await form.press();
+      expect(mockPrepareTx).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transfersInfo: [expect.objectContaining({ amount: '5' })],
+          perpsDepositInfo: expect.objectContaining({
+            fromAmount: '5',
+            amount: '5',
+          }),
+        }),
+      );
+      expect(mockSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [25, '20', '5', '.', '5.5'],
+    [50, '10.2', '5.1', '', '5.15'],
+  ] as const)(
+    'keeps the USD keypad editable after %i%% of %s USDC',
+    async (percent, balanceParsed, draft, decimal, edited) => {
+      platformEnv.isNative = true;
+      useToken({ ...ARB_USDC, balanceParsed });
+      const form = await openForm();
+      await form.fillPercent(percent);
+      expect(form.amount()).toBe(draft);
+      if (decimal) act(() => mockPressKey(decimal));
+      act(() => mockPressKey('5'));
+      expect(form.amount()).toBe(edited);
+      expect(mockAmountInput.valueProps?.value).toBe(edited);
+      act(() => mockPressKey('backspace'));
+      expect(form.amount()).toBe(draft + decimal);
+    },
+  );
+
+  it('keeps a share under the direct minimum ineligible even when it displays $5', async () => {
+    platformEnv.isNative = true;
+    useToken({ ...ARB_USDC, balanceParsed: '9.999999' });
+    const form = await openForm();
+    await form.fillPercent(50);
+    expect(form.amount()).toBe('5');
+    expect(mockAmountInput.valueProps?.value).toBe('4.999999');
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the balance after a shortcut and accepts a new USD edit', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '100', price: '0.999' };
+    useToken(token);
+    const form = await openForm();
+    await form.fillPercent(25);
+    expect(mockAmountInput.valueProps?.value).toBe('25');
+    refreshSelectedToken({ ...token, balanceParsed: '24.999999' });
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+    await form.enterAmount('4.99');
+    expect(mockAmountInput.valueProps?.value).toBe('4.994994');
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+  });
 
   it('leaves nothing behind when its confirm page is left unconfirmed', async () => {
     const form = await openForm();
