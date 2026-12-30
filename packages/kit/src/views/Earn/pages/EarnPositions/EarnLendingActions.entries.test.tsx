@@ -25,13 +25,20 @@ jest.mock('@onekeyhq/components', () => ({
   Button: ({
     children,
     testID,
+    disabled,
     onPress,
   }: {
     children: ReactNode;
     testID?: string;
+    disabled?: boolean;
     onPress?: () => void;
   }) => (
-    <button type="button" data-testid={testID} onClick={onPress}>
+    <button
+      type="button"
+      data-testid={testID}
+      disabled={disabled}
+      onClick={onPress}
+    >
       {children}
     </button>
   ),
@@ -107,10 +114,6 @@ jest.mock(
         ? badge
         : fallback,
   }),
-);
-jest.mock(
-  '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage',
-  () => ({ EManagePositionType: { Repay: 'repay', Withdraw: 'withdraw' } }),
 );
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -190,4 +193,63 @@ it.each([
     type,
     withdrawOnly: true,
   });
+});
+
+// OK-69316: in the desktop app a supply is added to from its own row
+it('opens Supply beside Withdraw for the same reserve, each on or off by itself', () => {
+  const lendingOf = (supply?: { disabled: boolean }) => ({
+    side: 'supplied' as const,
+    market,
+    reserve: {
+      token: { symbol: 'weETH', logoURI: 'weeth.png' },
+      reserveAddress: '0xweeth',
+    } as IEarnLendingSuppliedReserve,
+    supply,
+  });
+  const target = {
+    accountId: 'acc',
+    indexedAccountId: 'indexed',
+    networkId: 'evm--1',
+    provider: 'aave',
+    marketAddress: '0xmarket',
+    reserveAddress: '0xweeth',
+    symbol: 'weETH',
+    logoURI: 'weeth.png',
+    providerDisplayName: 'Aave Core',
+    providerLogoURI: 'aave.png',
+  };
+  const press = (action: 'supply' | 'withdraw') =>
+    fireEvent.click(
+      screen.getByTestId(`earn-portfolio-lending-${action}-weETH`),
+    );
+
+  // Withdraw is off: only Supply opens
+  const { rerender } = render(
+    <LendingRowButton lending={lendingOf({ disabled: false })} disabled />,
+  );
+  press('withdraw');
+  press('supply');
+  expect(mockPushToBorrowManagePosition.mock.calls).toEqual([
+    [mockNavigation, { ...target, type: 'supply', depositOnly: true }],
+  ]);
+
+  // Supply is off: only Withdraw opens
+  mockPushToBorrowManagePosition.mockClear();
+  rerender(
+    <LendingRowButton
+      lending={lendingOf({ disabled: true })}
+      disabled={false}
+    />,
+  );
+  press('supply');
+  press('withdraw');
+  expect(mockPushToBorrowManagePosition.mock.calls).toEqual([
+    [mockNavigation, { ...target, type: 'withdraw', withdrawOnly: true }],
+  ]);
+
+  // No Supply for the row: Withdraw alone, as before
+  rerender(<LendingRowButton lending={lendingOf()} disabled={false} />);
+  expect(screen.getAllByRole('button').map((node) => node.textContent)).toEqual(
+    ['global.withdraw'],
+  );
 });

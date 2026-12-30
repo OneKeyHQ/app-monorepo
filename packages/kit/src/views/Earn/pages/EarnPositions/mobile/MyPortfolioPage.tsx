@@ -429,6 +429,12 @@ export function MyPortfolioPage({
           response: loadedResponse,
           getRewards: batchRewards?.get,
           entries: lendingMarkets.entries,
+          supply: platformEnv.isDesktop
+            ? {
+                isCurrent:
+                  lendingMarkets.hasSettled && !lendingMarkets.isRefreshPending,
+              }
+            : undefined,
           indexedAccountId: lendingIndexedAccountId,
         })
       : loadedResponse;
@@ -439,6 +445,8 @@ export function MyPortfolioPage({
     readsLendingMarkets,
     lendingIndexedAccountId,
     lendingMarkets.entries,
+    lendingMarkets.hasSettled,
+    lendingMarkets.isRefreshPending,
     loadedResponse,
   ]);
   const {
