@@ -451,6 +451,11 @@ export const {
   | undefined
 >(undefined);
 
+// Only the Market selection restored before network support was known.
+export const { atom: swapPendingMarketPairAtom } = contextAtom<
+  { fromKey: string; toKey: string; editRevision: number } | undefined
+>(undefined);
+
 export const {
   atom: swapStockExecutionTokenSyncIdAtom,
   use: useSwapStockExecutionTokenSyncIdAtom,

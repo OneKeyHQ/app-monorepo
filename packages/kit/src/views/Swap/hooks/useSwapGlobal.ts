@@ -24,6 +24,7 @@ import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapEntryDefaultToToken,
+  getSwapEntryNetworkSupport,
   isSwapTabPrefillRetired,
   shouldReserveSwapGas,
 } from '@onekeyhq/shared/src/utils/swapEntryUtils';
@@ -75,7 +76,10 @@ import {
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
-import { isSwapInputAmountDraftForTokenPair } from '../../../states/jotai/contexts/swap/actions';
+import {
+  isSwapInputAmountDraftForTokenPair,
+  useRevalidateRestoredMarketPair,
+} from '../../../states/jotai/contexts/swap/actions';
 import { getMarketSwapDefaultPair } from '../utils/marketSwapDefaultPair';
 import {
   SWAP_COLD_START_HOME_SCENE_NAME,
@@ -251,6 +255,7 @@ export function useSwapInit(
     swapNetworks,
     swapNetworksRef,
   } = useSwapNetworks();
+  const revalidateRestoredMarketPair = useRevalidateRestoredMarketPair();
   const [swapFromToken, setSwapFromToken] = useSwapSelectFromTokenAtom();
   const swapProFromToken = useSwapProInputToken();
   const [toToken, setToToken] = useSwapSelectToTokenAtom();
@@ -471,6 +476,13 @@ export function useSwapInit(
   const consumedSwapInitParamsKeyRef = useRef<string | undefined>(undefined);
   const getSwapTabPrefillEditRevision = useGetSwapTabPrefillEditRevision();
   const [swapTabPrefillEditRevision] = useSwapTabPrefillEditRevisionAtom();
+  const rejectedMarketPairRef = useRef<
+    | {
+        account: IAccountSelectorSelectedAccount | undefined;
+        editRevision: number;
+      }
+    | undefined
+  >(undefined);
   const activeSwapTabPrefillEditRevision = swapTabPrefill
     ? swapTabPrefillEditRevision
     : undefined;
@@ -2083,6 +2095,21 @@ export function useSwapInit(
     const hasImportParams =
       Boolean(hasImportTokenParams || params?.importNetworkId) &&
       hasUnconsumedSwapInitParams;
+    if (!hasImportParams && revalidateRestoredMarketPair()) {
+      rejectedMarketPairRef.current = {
+        account: getSelectedAccount({ num: 0 }),
+        editRevision: getSwapTabPrefillEditRevision(),
+      };
+      return;
+    }
+    if (
+      hasImportParams ||
+      swapTypeSwitchRef.current !== ESwapTabSwitchType.SWAP ||
+      fromTokenRef.current ||
+      toTokenRef.current
+    ) {
+      rejectedMarketPairRef.current = undefined;
+    }
     // A network-only entry still owns an automatic pair that can refresh.
     if (
       (hasImportTokenParams || hasInitFromAmount) &&
@@ -2709,6 +2736,29 @@ export function useSwapInit(
       }
       return;
     }
+    // A second initialization can run after the rejected pair was cleared.
+    // Only guard automatic defaults for that same untouched Market selection.
+    const rejected = rejectedMarketPairRef.current;
+    if (
+      rejected &&
+      preferredDefaultSwapType === ESwapTabSwitchType.SWAP &&
+      rejected.editRevision === getSwapTabPrefillEditRevision() &&
+      isSelectedAccountMatched(
+        rejected.account,
+        getSelectedAccount({ num: 0 }),
+      ) &&
+      [defaultSelectedTokens.fromToken, defaultSelectedTokens.toToken].some(
+        (token) =>
+          token &&
+          getSwapEntryNetworkSupport({
+            networkId: token.networkId,
+            swapNetworks: swapNetworksRef.current,
+          }) !== 'supported',
+      )
+    ) {
+      return;
+    }
+    rejectedMarketPairRef.current = undefined;
     const isAllNet = networkUtils.isAllNetwork({
       networkId: defaultTokenNetworkId,
     });
@@ -2913,6 +2963,7 @@ export function useSwapInit(
     markSwapInitParamsConsumed,
     finishSwapInitParamsSync,
     rememberImportedPair,
+    revalidateRestoredMarketPair,
     pendingSwapDraft,
     markInitialSelectedTokensSynced,
     hasRefreshedSwapNetworksRef,

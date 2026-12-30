@@ -177,6 +177,7 @@ import {
   swapNetworkConfigStatusAtom,
   swapNetworks,
   swapNetworksIncludeAllNetworkAtom,
+  swapPendingMarketPairAtom,
   swapProDirectionAtom,
   swapProInputAmountStateAtom,
   swapProPositionsCacheAtom,
@@ -324,6 +325,10 @@ function restoreSwapToken(saved?: ISwapToken, current?: ISwapToken) {
   return current && getTokenIdentityKey(current) === getTokenIdentityKey(saved)
     ? current
     : stripSwapTokenAccountFields(saved);
+}
+
+function supportsSwapToken(networks: ISwapNetwork[], token?: ISwapToken) {
+  return !token || networks.some((net) => net.networkId === token.networkId);
 }
 
 function isSameOptionalSwapToken({
@@ -5589,6 +5594,40 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     },
   );
 
+  revalidateRestoredMarketPair = contextAtomMethod((get, set) => {
+    const pending = get(swapPendingMarketPairAtom());
+    if (
+      !pending ||
+      get(swapNetworkConfigStatusAtom()) !== 'success' ||
+      !isSwapEntryCatalogUsable(get(swapNetworks()))
+    ) {
+      return false;
+    }
+    set(swapPendingMarketPairAtom(), undefined);
+
+    // A newer pick, prefill or edit owns the form, even for the same tokens.
+    const fromToken = get(swapSelectFromTokenAtom());
+    const toToken = get(swapSelectToTokenAtom());
+    if (
+      get(swapTypeSwitchAtom()) !== ESwapTabSwitchType.SWAP ||
+      pending.editRevision !== get(swapTabPrefillEditRevisionAtom()) ||
+      pending.fromKey !== getTokenIdentityKey(fromToken) ||
+      pending.toKey !== getTokenIdentityKey(toToken)
+    ) {
+      return false;
+    }
+    const networks = get(swapNetworksIncludeAllNetworkAtom());
+    const resetFrom = !supportsSwapToken(networks, fromToken);
+    const resetTo = !supportsSwapToken(networks, toToken);
+    if (resetFrom) {
+      void this.resetSwapTokenData.call(set, ESwapDirectionType.FROM);
+    }
+    if (resetTo) {
+      void this.resetSwapTokenData.call(set, ESwapDirectionType.TO);
+    }
+    return resetFrom || resetTo;
+  });
+
   swapTypeSwitchAction = contextAtomMethod(
     async (
       get,
@@ -5926,6 +5965,20 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         carrySwapProTargetToSwap();
         const fromToken = get(swapSelectFromTokenAtom());
         const toToken = get(swapSelectToTokenAtom());
+        if (oldVisibleType !== normalizedType) {
+          set(
+            swapPendingMarketPairAtom(),
+            isMarketSupportUnknown &&
+              !stockExitDefaultTokens &&
+              (fromToken || toToken)
+              ? {
+                  fromKey: getTokenIdentityKey(fromToken),
+                  toKey: getTokenIdentityKey(toToken),
+                  editRevision: get(swapTabPrefillEditRevisionAtom()),
+                }
+              : undefined,
+          );
+        }
         // Max and percentage shortcuts can run before the debounced balance
         // refresh. Stock keeps the market balances while showing its own pair.
         if (normalizedType !== ESwapTabSwitchType.STOCK) {
@@ -5973,9 +6026,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       }
       const swapSupportNetworks = get(swapNetworksIncludeAllNetworkAtom());
       const supports = (token?: ISwapToken) =>
-        !token ||
-        isMarketSupportUnknown ||
-        swapSupportNetworks.some((net) => net.networkId === token.networkId);
+        isMarketSupportUnknown || supportsSwapToken(swapSupportNetworks, token);
       // Restore the destination tab's pair before matching its input. Only
       // Swap can restore an incomplete pair or tokens on different networks.
       let savedPair: Partial<ISwapTokenPair> | undefined;
@@ -6384,6 +6435,9 @@ export const useSwapRecentTokenPairAttribution = () => {
 
 export const useInvalidateSwapSourceAccountQuote = () =>
   createActions().invalidateSourceAccountQuote.use();
+
+export const useRevalidateRestoredMarketPair = () =>
+  createActions().revalidateRestoredMarketPair.use();
 
 export const useSwapActions = () => {
   const actions = createActions();

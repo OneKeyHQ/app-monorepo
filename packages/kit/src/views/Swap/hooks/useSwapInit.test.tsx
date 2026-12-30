@@ -33,6 +33,10 @@ import type {
 
 import { ESelectionUpdateOutcome } from '../../../states/jotai/contexts/accountSelector/outcomes';
 import {
+  getSwapTypeSwitchActionAtom,
+  useSwapActions,
+} from '../../../states/jotai/contexts/swap/actions';
+import {
   ProviderJotaiContextSwap,
   swapDefaultConfigStatusAtom,
   swapFromTokenAmountAtom,
@@ -969,6 +973,191 @@ describe('Trade tab prefills from page navigation', () => {
       expect(mockStore.get(swapFromTokenAmountAtom())).toEqual(fromInput);
     },
   );
+});
+
+describe('Market pair restored before the network list arrives', () => {
+  const { SWAP, LIMIT, STOCK, TWAP } = ESwapTabSwitchType;
+  const { fromToken, toToken } = swapDefaultSetTokens['evm--1'];
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  async function returnToMarket(tab: ESwapTabSwitchType, target = toToken) {
+    await writeContextAtomColdStartCacheValues({
+      entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
+        (coldStartCacheKey) => ({
+          coldStartScopeKey: 'store:swap',
+          coldStartCacheKey,
+          value: undefined,
+        }),
+      ),
+      flushImmediately: true,
+    });
+    const request = deferred<ISwapNetwork[]>();
+    mockIsFocused = true;
+    mockGetSelectedAccount.mockReset();
+    mockGetNetworkCache.mockReset().mockResolvedValue({ data: [] });
+    mockFetchNetworks.mockReset().mockReturnValue(request.promise);
+    jest
+      .mocked(getLatestHomeSelectedAccountInfo)
+      .mockResolvedValue(emptyHomeAccountInfo);
+    mockStore = createStore();
+    mockStore.set(swapSelectFromTokenAtom(), fromToken);
+    mockStore.set(swapSelectToTokenAtom(), target);
+    mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+    await mockStore.set(getSwapTypeSwitchActionAtom(), tab);
+    renderMarket({ swapTabSwitchType: SWAP }, 'store:swap');
+    await act(async () => {
+      await mockStore.set(getSwapTypeSwitchActionAtom(), SWAP);
+    });
+    expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('pending');
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(target);
+    return request;
+  }
+
+  it.each([LIMIT, STOCK, TWAP])(
+    'drops the pair restored from %s when only BNB Chain supports Swap',
+    async (tab) => {
+      const request = await returnToMarket(tab);
+      await act(async () => request.resolve([cachedBsc]));
+      expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success');
+      expect(mockStore.get(swapTypeSwitchAtom())).toBe(SWAP);
+      expectEmptyPair();
+    },
+  );
+
+  it('does not reseed the rejected default pair on a second initialization', async () => {
+    const request = await returnToMarket(LIMIT);
+    await act(async () => request.resolve([cachedBsc]));
+    expectEmptyPair();
+
+    await act(async () => {
+      mockStore.set(swapNetworks(), [{ ...cachedBsc }]);
+    });
+    expectEmptyPair();
+
+    await act(async () => {
+      mockStore.set(swapNetworkConfigStatusAtom(), 'pending');
+      mockStore.set(swapNetworks(), []);
+    });
+    expectEmptyPair();
+
+    await act(async () => {
+      mockStore.set(swapNetworkConfigStatusAtom(), 'success');
+      mockStore.set(swapNetworks(), [freshNetwork]);
+    });
+    expect(mockStore.get(swapSelectFromTokenAtom())?.symbol).toBe('ETH');
+    expect(mockStore.get(swapSelectToTokenAtom())?.symbol).toBe('USDC');
+  });
+
+  it('allows the next account to initialize on its supported network', async () => {
+    const request = await returnToMarket(LIMIT);
+    await act(async () => request.resolve([cachedBsc]));
+    expectEmptyPair();
+
+    const addressMock = jest.requireMock<{
+      useSwapAddressInfo: () => {
+        networkId: string;
+        accountInfo: { ready: boolean };
+      };
+    }>('./useSwapAccount');
+    const address = jest.spyOn(addressMock, 'useSwapAddressInfo');
+    try {
+      mockGetSelectedAccount.mockReturnValue({
+        walletId: 'new-wallet',
+        indexedAccountId: 'new-account',
+        othersWalletAccountId: undefined,
+        focusedWallet: undefined,
+        deriveType: undefined,
+        networkId: bnb.networkId,
+      });
+      address.mockReturnValue({
+        networkId: bnb.networkId,
+        accountInfo: { ready: true },
+      });
+      await act(async () => {
+        mockStore.set(swapNetworks(), [{ ...cachedBsc }]);
+      });
+      expect(mockStore.get(swapSelectFromTokenAtom())?.networkId).toBe(
+        bnb.networkId,
+      );
+      expect(mockStore.get(swapSelectToTokenAtom())?.networkId).toBe(
+        bnb.networkId,
+      );
+    } finally {
+      address.mockRestore();
+    }
+  });
+
+  it('keeps the supported receive token through a second initialization', async () => {
+    const request = await returnToMarket(LIMIT, bnb);
+    await act(async () => request.resolve([cachedBsc]));
+    await act(async () => {
+      mockStore.set(swapNetworks(), [{ ...cachedBsc }]);
+    });
+    expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(bnb);
+  });
+
+  it('checks the receive chain independently and keeps the supported pay token', async () => {
+    const request = await returnToMarket(LIMIT, bnb);
+    await act(async () => request.resolve([freshNetwork]));
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+    expect(mockStore.get(swapSelectToTokenAtom())).toBeUndefined();
+  });
+
+  it.each([
+    { status: 'supports Ethereum', list: [freshNetwork] },
+    { status: 'has no usable Swap network', list: [cachedNetwork] },
+  ])('keeps a chosen pair when the response $status', async ({ list }) => {
+    const request = await returnToMarket(LIMIT, marketToken);
+    await act(async () => request.resolve(list));
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(marketToken);
+  });
+
+  it('keeps the pair through a failed request and checks the first successful retry', async () => {
+    jest.useFakeTimers();
+    const request = await returnToMarket(LIMIT);
+    await act(async () => request.reject(new Error('offline')));
+    expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('failed');
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+    mockFetchNetworks.mockResolvedValue([cachedBsc]);
+    await act(async () => jest.advanceTimersByTime(30_000));
+    expectEmptyPair();
+  });
+
+  it('does not clear a pair replaced while the list was pending', async () => {
+    const request = await returnToMarket(LIMIT);
+    act(() => mockStore.set(swapSelectToTokenAtom(), marketToken));
+    await act(async () => request.resolve([cachedBsc]));
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(marketToken);
+  });
+
+  it('respects a later explicit prefill even if the header repeats the Market switch', async () => {
+    const request = await returnToMarket(LIMIT);
+    if (!fromToken || !toToken) {
+      throw new OneKeyLocalError('Ethereum default pair unavailable');
+    }
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <ProviderJotaiContextSwap store={mockStore}>
+          {children}
+        </ProviderJotaiContextSwap>
+      ),
+    });
+    await act(async () => {
+      result.current.applySwapTabPrefill({ fromToken, toToken });
+      await result.current.swapTypeSwitchAction(SWAP);
+    });
+    await act(async () => request.resolve([cachedBsc]));
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+  });
 });
 
 describe('Market import with cached network capabilities', () => {
