@@ -229,6 +229,57 @@ describe('withLendingMarketPositions', () => {
     expect(added.earn.vault).toBe(AAVE_CORE.marketAddress);
   });
 
+  it("groups Morpho's markets with its vaults, each under its own name", () => {
+    const market: IBorrowMarketItem = {
+      ...AAVE_CORE,
+      provider: 'morpho-market',
+      name: 'cbBTC / USDC · 86%',
+      marketAddress: '0xcbbtc',
+    };
+    const api: IEarnPortfolioPositionsResponse = {
+      ...EMPTY,
+      positions: {
+        'evm--1': [
+          position({
+            networkId: 'evm--1',
+            chain: 'evm',
+            protocol: 'morpho',
+            protocolName: 'Morpho',
+            category: 'staked',
+            groupId: 'morpho:evm--1:usdc',
+            name: 'Gauntlet USDC Prime',
+            assets: [token({ symbol: 'USDC', amount: '5', price: 1 })],
+          }),
+        ],
+      },
+    };
+    const { protocols } = buildEarnPortfolioView({
+      response: withLendingMarketPositions({
+        response: api,
+        entries: [
+          { ...loan, accountId: 'account-1', market },
+          {
+            ...loan,
+            accountId: 'account-1',
+            market: {
+              ...market,
+              name: 'WETH / USDC · 86%',
+              marketAddress: '0xweth',
+            },
+          },
+        ],
+      }),
+      translate,
+    });
+    expect(protocols).toHaveLength(1);
+    expect(protocols[0].positions).toHaveLength(3);
+    expect(
+      protocols[0].positions
+        .map((card) => lendingMarketOf(card)?.market.name)
+        .filter(Boolean),
+    ).toEqual(['cbBTC / USDC · 86%', 'WETH / USDC · 86%']);
+  });
+
   it('keeps the address that owns the market reserves on the lending position', () => {
     const merged = withLendingMarketPositions({
       response: EMPTY,
@@ -817,16 +868,31 @@ describe('lendingRewardsOf', () => {
     expect(new Set(section?.rows.map((row) => row.key)).size).toBe(2);
   });
 
-  it("lists the rewards claimed on the protocol's own site after the others", () => {
+  it("lists the rewards claimed on the protocol's own site after the others, and marks unlinked unclaimable rewards as accruing", () => {
+    const externalKmno = {
+      ...item('KMNO', '5 KMNO'),
+      button: {
+        type: 'link',
+        data: { link: 'https://app.kamino.finance/season-5' },
+      },
+    };
+    const pendingUsde = item('USDe', '100 USDe');
     const section = lendingRewardsOf(
       rewards({
         claimable: [item('ARB', '1.2 ARB')],
-        unclaimable: [item('KMNO', '5 KMNO')],
+        unclaimable: [externalKmno, pendingUsde],
       }),
     );
-    expect(section?.rows.map((row) => [row.symbol, row.isElsewhere])).toEqual([
-      ['ARB', false],
-      ['KMNO', true],
+    expect(
+      section?.rows.map((row) => [
+        row.symbol,
+        row.isElsewhere,
+        Boolean(row.isAccruing),
+      ]),
+    ).toEqual([
+      ['ARB', false, false],
+      ['KMNO', true, false],
+      ['USDe', false, true],
     ]);
   });
 });
