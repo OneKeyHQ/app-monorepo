@@ -623,7 +623,6 @@ function PerpSimpleLayoutContent() {
       hasShownHome={hasShownHome || isBesideDetail}
       favorites={favorites}
       categories={marketCategories}
-      categoriesPending={dynamicTabs === null}
       selectedCategoryId={selectedMarketTab.tabId}
       isHomeFocused={isHomeFocused}
       tokenSearchAliases={tokenSearchAliases}
