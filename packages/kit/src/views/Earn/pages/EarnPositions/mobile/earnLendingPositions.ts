@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import { getBorrowMarketAlerts } from '@onekeyhq/kit/src/utils/borrowMarketAlerts';
 import {
+  MORPHO_MARKET_PROVIDER,
   getBorrowMarketLabel,
   getMarketProtocol,
 } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
@@ -655,18 +656,27 @@ export function lendingPendingTxsOf({
       (tag) => tag.provider.toLowerCase() === provider,
     );
     if (!matching.length) return false;
-    const scopes = matching
-      .map((tag) => tag.claimScope ?? tag.setCollateralScope)
-      .filter((scope) => scope !== undefined);
-    if (!scopes.length) return true;
+    const scopedEntries = matching
+      .map((tag) => {
+        if (tag.claimScope) {
+          return { scope: tag.claimScope, isClaim: true };
+        }
+        if (tag.setCollateralScope) {
+          return { scope: tag.setCollateralScope, isClaim: false };
+        }
+        return undefined;
+      })
+      .filter((entry) => entry !== undefined);
+    if (!scopedEntries.length) return true;
     const marketAddress = normalizeBorrowMarketAddress({
       networkId: market.market.networkId,
       marketAddress: market.market.marketAddress,
     });
-    return scopes.some(
-      (scope) =>
+    return scopedEntries.some(
+      ({ scope, isClaim }) =>
         scope.networkId === market.market.networkId &&
-        normalizeBorrowMarketAddress(scope) === marketAddress,
+        ((isClaim && provider === MORPHO_MARKET_PROVIDER) ||
+          normalizeBorrowMarketAddress(scope) === marketAddress),
     );
   });
 }
@@ -683,6 +693,8 @@ export type IEarnLendingRewardRow = {
   value?: IEarnText;
   /** Claimed on the protocol's own site, which the window links to */
   isElsewhere: boolean;
+  /** Earned but not claimable yet (no link button and no proof yet) */
+  isAccruing?: boolean;
 };
 
 /** A lending card's Rewards section: a line per reward, as its other panels */
@@ -728,14 +740,16 @@ export function lendingRewardsOf(
   );
   (detail?.unclaimable ?? []).forEach((group) =>
     group.items.forEach((item) => {
+      const hasExternalLink = Boolean(item.button?.data?.link);
       rows.push({
-        key: `elsewhere:${rows.length}:${item.id}`,
+        key: `${hasExternalLink ? 'elsewhere' : 'accruing'}:${rows.length}:${item.id}`,
         claimId: item.id,
         symbol: item.token.symbol,
         logoURI: item.token.logoURI,
         amount: item.title,
         value: item.description,
-        isElsewhere: true,
+        isElsewhere: hasExternalLink,
+        ...(hasExternalLink ? {} : { isAccruing: true }),
       });
     }),
   );
@@ -746,7 +760,10 @@ export function lendingRewardsOf(
     title: borrowRewards.title?.text || undefined,
     buttonText: borrowRewards.button.text?.text || undefined,
     ...(showExternal &&
-      rows.every((row) => row.isElsewhere) && { viewOnly: true }),
+      rows.some((row) => row.isElsewhere) &&
+      rows.every((row) => row.isElsewhere || Boolean(row.isAccruing)) && {
+        viewOnly: true,
+      }),
     rows,
   };
 }
