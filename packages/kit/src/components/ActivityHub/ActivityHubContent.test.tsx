@@ -1818,12 +1818,16 @@ describe('Perps recall activity integration', () => {
       );
 
       mockLocale = 'zh-CN';
-      view.rerender(<PerpsRecallProgressCard progress={invitedB} hasEnded={false} />);
+      view.rerender(
+        <PerpsRecallProgressCard progress={invitedB} hasEnded={false} />,
+      );
       expect(
         screen.getByTestId('perps-recall-join-countdown').textContent,
       ).toBe('报名还剩 6 天 6 小时');
       mockLocale = 'en-US';
-      view.rerender(<PerpsRecallProgressCard progress={invitedB} hasEnded={false} />);
+      view.rerender(
+        <PerpsRecallProgressCard progress={invitedB} hasEnded={false} />,
+      );
 
       act(() => {
         jest.advanceTimersByTime(6 * 24 * 60 * 60 * 1000);
