@@ -868,16 +868,31 @@ describe('lendingRewardsOf', () => {
     expect(new Set(section?.rows.map((row) => row.key)).size).toBe(2);
   });
 
-  it("lists the rewards claimed on the protocol's own site after the others", () => {
+  it("lists the rewards claimed on the protocol's own site after the others, and marks unlinked unclaimable rewards as accruing", () => {
+    const externalKmno = {
+      ...item('KMNO', '5 KMNO'),
+      button: {
+        type: 'link',
+        data: { link: 'https://app.kamino.finance/season-5' },
+      },
+    };
+    const pendingUsde = item('USDe', '100 USDe');
     const section = lendingRewardsOf(
       rewards({
         claimable: [item('ARB', '1.2 ARB')],
-        unclaimable: [item('KMNO', '5 KMNO')],
+        unclaimable: [externalKmno, pendingUsde],
       }),
     );
-    expect(section?.rows.map((row) => [row.symbol, row.isElsewhere])).toEqual([
-      ['ARB', false],
-      ['KMNO', true],
+    expect(
+      section?.rows.map((row) => [
+        row.symbol,
+        row.isElsewhere,
+        Boolean(row.isAccruing),
+      ]),
+    ).toEqual([
+      ['ARB', false, false],
+      ['KMNO', true, false],
+      ['USDe', false, true],
     ]);
   });
 });

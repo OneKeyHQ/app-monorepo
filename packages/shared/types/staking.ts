@@ -1025,13 +1025,14 @@ export interface IEarnRewardClaimGroup {
 }
 
 export interface IEarnBorrowUnclaimableReward {
-  title: IEarnText;
+  title?: IEarnText;
   items: {
     id: string;
+    fiatValue?: string;
     title: IEarnText;
-    description: IEarnText;
+    description?: IEarnText;
     token: IBorrowToken;
-    button: IEarnLinkActionIcon;
+    button?: IEarnLinkActionIcon;
   }[];
 }
 

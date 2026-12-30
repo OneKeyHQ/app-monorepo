@@ -52,14 +52,21 @@ export function findPortfolioBorrowRewards(
   const { networkId, provider, marketAddress } = market;
   const normalize = (address: string) =>
     normalizeTaskAccountAddress(networkId, address);
+  const isMorphoGroup =
+    provider.toLowerCase() === 'morpho-market' &&
+    marketAddress.toLowerCase() === 'morpho-market';
   return items.find(
     (source) =>
       source.networkId === networkId &&
       source.provider.toLowerCase() === provider.toLowerCase() &&
       normalize(source.accountAddress) === normalize(accountAddress) &&
-      source.marketAddresses.some(
-        (address) => normalize(address) === normalize(marketAddress),
-      ),
+      (isMorphoGroup ||
+        source.marketAddresses.some(
+          (address) =>
+            normalize(address) === normalize(marketAddress) ||
+            (provider.toLowerCase() === 'morpho-market' &&
+              address.toLowerCase() === 'morpho-market'),
+        )),
   );
 }
 
