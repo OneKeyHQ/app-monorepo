@@ -505,6 +505,41 @@ it('does not open the second PIN prompt when confirmation also unmounts the flow
   expect(mockBackupResult.mock.calls).toEqual([[{ isSuccess: false }]]);
 });
 
+it.each(['importWallet', 'changePIN'] as const)(
+  'does not reuse the PIN after a terminal card error during %s',
+  async (operation) => {
+    mockDecision.mockResolvedValueOnce('cancel');
+    mockImport.mockResolvedValueOnce({
+      error: { code: 3005 },
+      data: null,
+      cardInfo: null,
+    });
+    const { result } = renderHook(() => useLiteCard());
+    await result.current[operation]();
+    expect(mockImport).toHaveBeenCalledTimes(1);
+    expect(mockPIN).toHaveBeenCalledTimes(1);
+    expect(mockValidate).not.toHaveBeenCalled();
+    expect(mockChangePin).not.toHaveBeenCalled();
+  },
+);
+
+it('stops a locked V2 continuation before another read or write', async () => {
+  mockRead.mockResolvedValue(success(initializedCard));
+  mockWrite.mockResolvedValueOnce({
+    error: { code: 3005 },
+    data: null,
+    cardInfo: { ...initializedCard, pinRetryCount: 0 },
+  });
+  mockDecision
+    .mockResolvedValueOnce('continue')
+    .mockResolvedValueOnce('cancel');
+  const { result } = renderHook(() => useLiteCard());
+  await expect(result.current.backupWallet()).resolves.toBe(false);
+  expect(mockRead).toHaveBeenCalledTimes(1);
+  expect(mockWrite).toHaveBeenCalledTimes(1);
+  expect(mockUpdateBackup).not.toHaveBeenCalled();
+});
+
 it('retries an import PIN without reporting intermediate failure or importing the failed payload', async () => {
   mockDecision
     .mockResolvedValueOnce('retryPin')

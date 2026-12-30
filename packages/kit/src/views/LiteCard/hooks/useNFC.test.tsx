@@ -51,8 +51,9 @@ jest.mock('../components/PasswordKeyboard', () => ({
   PasswordKeyboard: () => null,
 }));
 
+const mockFormatMessage = jest.fn(({ id }: { id: string }) => id);
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({ formatMessage: mockFormatMessage }),
 }));
 jest.mock('@onekeyfe/react-native-lite-card', () => ({
   __esModule: true,
@@ -66,7 +67,14 @@ jest.mock('@onekeyfe/react-native-lite-card', () => ({
       mockRemoveConnectListeners();
     },
   },
-  CardErrors: { UserCancel: 2004, InitializedError: 4001, PasswordWrong: 3001 },
+  CardErrors: {
+    InterruptError: 2002,
+    UserCancel: 2004,
+    InitializedError: 4001,
+    PasswordWrong: 3001,
+    CardLock: 3005,
+    UpperErrorAutoReset: 3006,
+  },
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -295,6 +303,62 @@ it('keeps a retry decision pending until confirmation without running a nested o
   mockDialogContent?.onConfirm?.({ preventClose: jest.fn() });
   mockDialogContent?.onClose?.({ flag: 'confirm' });
   await expect(decision).resolves.toBe('retry');
+});
+
+it.each(['android', 'ios'])(
+  'ends a locked card operation on %s without offering retry or claiming a wipe',
+  async (platform) => {
+    mockAndroid = platform === 'android';
+    const { result } = renderHook(() => useNFC());
+    const decision = result.current.handlerLiteCardError({
+      error: { code: 3005, message: null },
+      cardInfo: mockAndroid
+        ? {
+            serialNum: 'fixture',
+            isNewCard: false,
+            hasBackup: true,
+            pinRetryCount: 0,
+          }
+        : null,
+    });
+    mockDialogContent?.onConfirm?.({ preventClose: jest.fn() });
+    await expect(decision).resolves.toBe('cancel');
+    expect(mockDialogContent).toMatchObject({
+      title: 'hardware.onekey_lite_pin_error',
+      description: 'pin_attempts_remaining',
+      onConfirmText: 'global.i_got_it',
+    });
+    expect(mockFormatMessage).toHaveBeenCalledWith(
+      { id: 'pin_attempts_remaining' },
+      { attemptsRemaining: 0 },
+    );
+  },
+);
+
+it('keeps the legacy wipe notice exclusive to an automatic reset', async () => {
+  const { result } = renderHook(() => useNFC());
+  const decision = result.current.handlerLiteCardError({
+    error: { code: 3006, message: null },
+  });
+  expect(mockDialogContent).toMatchObject({
+    title: 'hardware.onekey_lite_reset',
+    description: 'hardware.pin_incorrect_data_erased',
+  });
+  mockDialogContent?.onConfirm?.({ preventClose: jest.fn() });
+  await expect(decision).resolves.toBe('cancel');
+});
+
+it.each([
+  [2001, 'retry'],
+  [2002, 'retry'],
+  [3001, 'retryPin'],
+] as const)('preserves the retry action for %i', async (code, action) => {
+  const { result } = renderHook(() => useNFC());
+  const decision = result.current.handlerLiteCardError({
+    error: { code, message: null },
+  });
+  mockDialogContent?.onConfirm?.({ preventClose: jest.fn() });
+  await expect(decision).resolves.toBe(action);
 });
 
 it('rejects mismatched card information even when the native result has no error', async () => {
