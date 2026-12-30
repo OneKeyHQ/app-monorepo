@@ -39,14 +39,16 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const hasOwn = (record: Record<string, unknown>, key: string) =>
   Object.prototype.hasOwnProperty.call(record, key);
+const matchesKey = (
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+  key: string,
+) => hasOwn(left, key) === hasOwn(right, key) && isEqual(left[key], right[key]);
 const matchesKeys = (
   left: Record<string, unknown>,
   right: Record<string, unknown>,
   keys: ReadonlyArray<string>,
-) =>
-  keys.every(
-    (k) => hasOwn(left, k) === hasOwn(right, k) && isEqual(left[k], right[k]),
-  );
+) => keys.every((key) => matchesKey(left, right, key));
 const isPending = (state: IOptimisticAtomState, seq: number) =>
   state.pending.some((write) => write.seq === seq);
 const isStaleAfterCoalesce = (
@@ -59,8 +61,8 @@ const isStaleAfterCoalesce = (
     Object.keys({ ...baseline, ...entry.sentValue }).some(
       (key) =>
         !entry.keys.includes(key) &&
-        !matchesKeys(baseline, entry.sentValue, [key]) &&
-        matchesKeys(payload, baseline, [key]),
+        !matchesKey(baseline, entry.sentValue, key) &&
+        matchesKey(payload, baseline, key),
     ),
   );
 };
@@ -343,16 +345,28 @@ export function resolveBgEchoForOptimisticWrite(
       witnessSeq = entry.seq;
     }
   }
-  const isExternallySuperseded = (keys: ReadonlyArray<string>) =>
-    !matchesKeys(prevBg, payload, keys) &&
-    !liveEntries.some((entry) => matchesKeys(payload, entry.sentValue, keys));
+  // An account reset can agree with one field of a pending recipient edit.
+  // Only a field that changed away from the sent value proves a conflict.
+  const superseded = new Set(
+    original.filter(
+      ({ keys, sentValue }) =>
+        keys.some(
+          (key) =>
+            !matchesKey(prevBg, payload, key) &&
+            !matchesKey(sentValue, payload, key),
+        ) &&
+        !liveEntries.some((entry) =>
+          matchesKeys(payload, entry.sentValue, keys),
+        ),
+    ),
+  );
 
   let consistentSeq = witnessSeq;
   let prefixSnapshot: Record<string, unknown> = {};
   const prefixKeys = new Set<string>();
   for (const entry of original) {
     if (entry.seq > witnessSeq) {
-      if (isExternallySuperseded(entry.keys)) {
+      if (superseded.has(entry)) {
         for (const key of entry.keys) prefixKeys.delete(key);
       } else {
         prefixSnapshot = copyKeys(prefixSnapshot, entry.sentValue, entry.keys);
@@ -368,14 +382,14 @@ export function resolveBgEchoForOptimisticWrite(
   }
   const supersededSeqByKey = new Map<string, number>();
   for (const entry of original) {
-    if (entry.seq <= consistentSeq && isExternallySuperseded(entry.keys)) {
+    if (entry.seq <= consistentSeq && superseded.has(entry)) {
       for (const key of entry.keys) supersededSeqByKey.set(key, entry.seq);
     }
   }
   const isConfirmed = (seq: number, keys: ReadonlyArray<string>) =>
     seq <= witnessSeq ||
     keys.every((key) => (supersededSeqByKey.get(key) ?? -1) >= seq) ||
-    (!original.length && isExternallySuperseded(keys));
+    (!original.length && !matchesKeys(prevBg, payload, keys));
 
   state.unobserved = original.filter(
     (entry) => !isConfirmed(entry.seq, entry.keys),

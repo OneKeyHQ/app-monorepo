@@ -243,6 +243,19 @@ function openDialog() {
   return { props, ...render(props?.renderContent) };
 }
 
+async function openCustomDialog(
+  overrides: Partial<ReturnType<typeof settings>> = {},
+) {
+  const initial = {
+    ...settings(),
+    swapSlippagePercentageMode: 'Custom',
+    ...overrides,
+  };
+  await receive(initial);
+  openDialog();
+  return initial;
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockSend.mockReset();
@@ -426,15 +439,11 @@ it.each(['early', 'coalesced'])(
 it.each([true, false])(
   'recomputes the alternate-account switch on privacy changes (accepted=%s)',
   async (accepted) => {
-    const initial = {
-      ...settings(),
-      swapSlippagePercentageMode: 'Custom',
+    const initial = await openCustomDialog({
       swapEnableRecipientAddress: true,
       swapIncognitoMode: true,
       swapToAnotherAccountSwitchOn: true,
-    };
-    await receive(initial);
-    openDialog();
+    });
     const settle = delayWrite();
     await press('Recipient');
     const privacyOff = buildSwapIncognitoSettingsUpdate(initial, false);
@@ -577,9 +586,7 @@ it.each([
 ])(
   'uses the coalesced preset snapshot after a delayed privacy broadcast ($early early replies)',
   async ({ taps, early }) => {
-    const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
-    await receive(initial);
-    openDialog();
+    const initial = await openCustomDialog();
     const replies = Array.from({ length: taps.length + 1 }, delayWrite);
     await press(...taps);
     jest.advanceTimersByTime(1);
@@ -601,13 +608,9 @@ it.each([
 ])(
   'keeps prior edits across a delayed privacy echo ($settled / $pending -> $next)',
   async ({ settled, pending, next, rec }) => {
-    const initial = {
-      ...settings(),
-      swapSlippagePercentageMode: 'Custom',
+    const initial = await openCustomDialog({
       swapSlippagePercentageCustomValue: 0.5,
-    };
-    await receive(initial);
-    openDialog();
+    });
     if (settled.length) await press(...settled);
     const replies = [...pending, next].map(() => delayWrite());
     await press(...pending);
@@ -628,8 +631,7 @@ it.each([
 );
 
 it('rolls back to the accepted middle preset after an early A-B-A echo and final rejection', async () => {
-  await receive({ ...settings(), swapSlippagePercentageMode: 'Custom' });
-  openDialog();
+  await openCustomDialog();
   await press('0.5%', '0.1%');
   jest.advanceTimersByTime(1);
   const failThird = delayWrite();
@@ -651,9 +653,7 @@ it('rolls back to the accepted middle preset after an early A-B-A echo and final
 });
 
 it('ignores a stale exact echo superseded by a newer accepted snapshot', async () => {
-  const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
-  await receive(initial);
-  openDialog();
+  const initial = await openCustomDialog();
   const [first, second] = [delayWrite(), delayWrite()];
   await press('0.5%');
   await receive(buildSwapIncognitoSettingsUpdate(initial, true));
@@ -675,14 +675,10 @@ it('ignores a stale exact echo superseded by a newer accepted snapshot', async (
 it.each([true, false])(
   'keeps a cleared alternate-account switch across earlier exact echoes (accepted=%s)',
   async (accepted) => {
-    const initial = {
-      ...settings(),
-      swapSlippagePercentageMode: 'Custom',
+    const initial = await openCustomDialog({
       swapEnableRecipientAddress: true,
       swapToAnotherAccountSwitchOn: true,
-    };
-    await receive(initial);
-    openDialog();
+    });
     const [first, second, third] = [delayWrite(), delayWrite(), delayWrite()];
     await press('0.5%');
     await receive({ ...initial, swapToAnotherAccountSwitchOn: false });
@@ -734,10 +730,8 @@ it.each([true, false])(
 const toggleAroundPresets = ['Recipient', '0.5%', '0.1%', 'Recipient'];
 
 async function acceptCustomEdits(taps: string[]) {
-  const initial = { ...settings(), swapSlippagePercentageMode: 'Custom' };
-  await receive(initial);
-  openDialog();
-  // Render each accepted edit before the next tap reads the switch state.
+  const initial = await openCustomDialog();
+  // Render between taps and let the 1 ms preset debounce expire.
   for (const label of taps) {
     jest.advanceTimersByTime(1);
     await press(label);
@@ -804,27 +798,40 @@ it('keeps a custom draft across delayed echoes after repeated Auto toggles', asy
   expect(settings()).toEqual(sent(3));
 });
 
-it.each(['Auto', 'external'] as const)(
-  'keeps an externally enabled alternate-account switch after coalesced preset echoes (%s)',
-  async (followUp) => {
+it('keeps the accepted recipient snapshot when an account reset precedes a rejected preset', async () => {
+  const initial = await openCustomDialog({
+    swapSlippagePercentageCustomValue: 0.5,
+    swapEnableRecipientAddress: true,
+    swapToAnotherAccountSwitchOn: true,
+  });
+  await press('0.1%');
+  const rejectPreset = delayWrite();
+  const saveRecipient = delayWrite();
+  await press('0.5%', 'Recipient');
+  await receive({ ...initial, swapToAnotherAccountSwitchOn: false });
+  await rejectPreset();
+  await saveRecipient(true);
+  await receive(sent(2));
+  expect(settings()).toEqual(sent(2));
+});
+
+it.each([false, true])(
+  'keeps a new account selection across repeated presets and Auto (external edit=%s)',
+  async (externalEdit) => {
     await acceptCustomEdits(['0.5%', 'Recipient', '0.1%', '0.5%']);
     expect(mockSend).toHaveBeenCalledTimes(4);
-    const coalesced = { ...sent(), swapToAnotherAccountSwitchOn: true };
-    await receive(coalesced);
-    expect(settings()).toEqual(coalesced);
-    if (followUp === 'Auto') {
-      await press('Auto');
-      expect(sent()).toMatchObject({
-        swapSlippagePercentageMode: 'Auto',
-        swapEnableRecipientAddress: true,
-        swapToAnotherAccountSwitchOn: true,
-      });
-      await receive(sent());
-      expect(settings()).toEqual(sent());
-    } else {
-      const external = { ...coalesced, swapSlippagePercentageCustomValue: 0.1 };
-      await receive(external);
-      expect(settings()).toEqual(external);
+    expect(sent().swapEnableRecipientAddress).toBe(true);
+    let current = { ...sent(), swapToAnotherAccountSwitchOn: true };
+    await receive(current);
+    expect(settings()).toEqual(current);
+    if (externalEdit) {
+      current = { ...current, swapSlippagePercentageCustomValue: 0.1 };
+      await receive(current);
+      expect(settings()).toEqual(current);
     }
+    await press('Auto');
+    expect(sent()).toEqual({ ...current, swapSlippagePercentageMode: 'Auto' });
+    await receive(sent());
+    expect(settings()).toEqual(sent());
   },
 );
