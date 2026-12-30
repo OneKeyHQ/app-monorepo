@@ -179,6 +179,8 @@ function mockGetIntl() {
     'global.learn_more',
     'global.network_error',
     'global.update_to_continue_desc_fallback',
+    'market_trading_hours_duration_days__title',
+    'market_trading_hours_duration_hours__title',
     'oauth_account_already_linked__title',
     'rebate.awaiting_payout',
     'referral.perps_trading_volume',
@@ -1782,6 +1784,77 @@ describe('Perps recall activity integration', () => {
       );
     },
   );
+
+  it('shows the campaign B join countdown instead of the campaign end date', () => {
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2030-01-14T04:30:00.000Z'));
+      const invitedB: IPerpsRecallProgress = {
+        ...progress,
+        status: 'invited',
+        joinStatus: 'invited',
+        campaignType: 'new_user_b',
+        joinDeadlineAt: '2030-01-20T10:00:00.000Z',
+        deadline: '2030-01-20T10:00:00.000Z',
+        blogUrl: null,
+      };
+      const view = render(
+        <PerpsRecallProgressCard progress={invitedB} hasEnded={false} />,
+      );
+      expect(
+        screen.getByTestId('perps-recall-join-countdown').textContent,
+      ).toBe('6d 6h left to join');
+      expect(screen.queryByTestId('perps-recall-details')).toBeNull();
+
+      // Campaign B with blogUrl but no sheetDescription renders Learn more without leading whitespace.
+      view.rerender(
+        <PerpsRecallProgressCard
+          progress={{ ...invitedB, blogUrl: 'https://onekey.so/blog/recall' }}
+          hasEnded={false}
+        />,
+      );
+      expect(screen.getByTestId('perps-recall-details').textContent).toBe(
+        'Learn more',
+      );
+
+      mockLocale = 'zh-CN';
+      view.rerender(<PerpsRecallProgressCard progress={invitedB} hasEnded={false} />);
+      expect(
+        screen.getByTestId('perps-recall-join-countdown').textContent,
+      ).toBe('报名还剩 6 天 6 小时');
+      mockLocale = 'en-US';
+      view.rerender(<PerpsRecallProgressCard progress={invitedB} hasEnded={false} />);
+
+      act(() => {
+        jest.advanceTimersByTime(6 * 24 * 60 * 60 * 1000);
+      });
+      expect(
+        screen.getByTestId('perps-recall-join-countdown').textContent,
+      ).toBe('6h left to join');
+
+      // Advancing past joinDeadlineAt hides countdown even before hasEnded toggles.
+      act(() => {
+        jest.advanceTimersByTime(6 * 60 * 60 * 1000);
+      });
+      expect(screen.queryByTestId('perps-recall-join-countdown')).toBeNull();
+
+      view.rerender(<PerpsRecallProgressCard progress={invitedB} hasEnded />);
+      expect(screen.queryByTestId('perps-recall-join-countdown')).toBeNull();
+
+      view.rerender(
+        <PerpsRecallProgressCard
+          progress={{ ...invitedB, campaignType: 'recall_a' }}
+          hasEnded={false}
+        />,
+      );
+      expect(screen.queryByTestId('perps-recall-join-countdown')).toBeNull();
+      expect(screen.getByTestId('perps-recall-details').textContent).toBe(
+        'Campaign ends on 01/20/2030 10:00 UTC.',
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('updates the banner illustration and progress ring with the active theme', () => {
     const renderContent = () => (

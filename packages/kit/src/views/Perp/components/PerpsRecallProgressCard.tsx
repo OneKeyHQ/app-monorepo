@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import Svg, { Circle } from 'react-native-svg';
@@ -20,8 +22,69 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { openGuideUrl } from './Guide/perpGuideData';
+
+import type { IntlShape } from 'react-intl';
+
+const HOUR_MS = timerUtils.getTimeDurationMs({ hour: 1 });
+
+// Campaign B invitations show the time left to join, rounded up to whole hours
+// so the last hour still reads "1h" instead of disappearing early.
+export function formatPerpsRecallJoinCountdown(
+  intl: IntlShape,
+  remainingMs: number,
+): string | null {
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return null;
+  const totalHours = Math.ceil(remainingMs / HOUR_MS);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  const parts: string[] = [];
+  if (days > 0) {
+    parts.push(
+      intl.formatMessage(
+        { id: ETranslations.market_trading_hours_duration_days__title },
+        { days },
+      ),
+    );
+  }
+  if (hours > 0) {
+    parts.push(
+      intl.formatMessage(
+        { id: ETranslations.market_trading_hours_duration_hours__title },
+        { hours },
+      ),
+    );
+  }
+  return intl.formatMessage(
+    { id: ETranslations.perps_recall_join_countdown__desc },
+    { time: parts.join(' ') },
+  );
+}
+
+function usePerpsRecallJoinCountdown(
+  joinDeadlineMs: number | undefined,
+  enabled: boolean,
+) {
+  const [now, setNow] = useState(Date.now);
+  const active =
+    enabled && joinDeadlineMs !== undefined && joinDeadlineMs > now;
+  useEffect(() => {
+    if (!active) return;
+    const interval = setInterval(
+      () => setNow(Date.now()),
+      timerUtils.getTimeDurationMs({ minute: 1 }),
+    );
+    return () => clearInterval(interval);
+  }, [active]);
+  useEffect(() => {
+    if (enabled && joinDeadlineMs !== undefined) {
+      setNow(Date.now());
+    }
+  }, [enabled, joinDeadlineMs]);
+  return joinDeadlineMs === undefined ? undefined : joinDeadlineMs - now;
+}
 
 function formatJoinedAccountText(
   progress: Pick<IPerpsRecallProgress, 'copy' | 'onekeyIdDisplay'>,
@@ -112,29 +175,59 @@ export function PerpsRecallProgressCard({
   }
 
   const helpLink = progress.blogUrl ? (
-    <>
-      {' '}
-      <SizableText
-        testID="perps-recall-help"
-        size="$bodySm"
-        color="$textInteractive"
-        textDecorationLine="underline"
-        cursor="pointer"
-        accessibilityRole="link"
-        onPress={
-          onOpenHelp ??
-          (() => {
-            if (progress.blogUrl) openGuideUrl(progress.blogUrl);
-          })
-        }
-      >
-        {intl.formatMessage({ id: ETranslations.global_learn_more })}
-      </SizableText>
-    </>
+    <SizableText
+      testID="perps-recall-help"
+      size="$bodySm"
+      color="$textInteractive"
+      textDecorationLine="underline"
+      cursor="pointer"
+      accessibilityRole="link"
+      onPress={
+        onOpenHelp ??
+        (() => {
+          if (progress.blogUrl) openGuideUrl(progress.blogUrl);
+        })
+      }
+    >
+      {intl.formatMessage({ id: ETranslations.global_learn_more })}
+    </SizableText>
   ) : null;
 
   const sheetDescription = progress.copy?.sheetDescription?.trim();
   const sheetFootnote = progress.copy?.sheetFootnote?.trim();
+  // Campaign B: `deadline` is the sign-up cutoff while invited, so the generic
+  // "campaign ends" line would be wrong; show the time left to join instead.
+  const parsedJoinDeadline =
+    isInvited &&
+    progress.campaignType === 'new_user_b' &&
+    progress.joinDeadlineAt
+      ? Date.parse(progress.joinDeadlineAt)
+      : NaN;
+  const joinDeadlineMs = Number.isFinite(parsedJoinDeadline)
+    ? parsedJoinDeadline
+    : undefined;
+  const joinRemainingMs = usePerpsRecallJoinCountdown(
+    joinDeadlineMs,
+    !hasEnded,
+  );
+  const joinCountdownText =
+    joinRemainingMs !== undefined && !hasEnded
+      ? formatPerpsRecallJoinCountdown(intl, joinRemainingMs)
+      : null;
+  let invitedDescription: string | null = sheetDescription || null;
+  if (!invitedDescription && joinDeadlineMs === undefined) {
+    invitedDescription = intl.formatMessage(
+      {
+        id: hasEnded
+          ? ETranslations.perps_recall_campaign_ended__desc
+          : ETranslations.perps_recall_campaign_ends__desc,
+      },
+      { date: deadline },
+    );
+  }
+  const hasInvitedFooter = Boolean(
+    invitedDescription || helpLink || joinCountdownText || sheetFootnote,
+  );
   const confirmButtonText =
     progress.copy?.confirmButton?.trim() ||
     intl.formatMessage({ id: ETranslations.global_confirm });
@@ -239,25 +332,30 @@ export function PerpsRecallProgressCard({
                 {`$${formatLocalizedNumberString(target)}`}
               </SizableText>
             </XStack>
-            <Divider
-              borderColor={isDarkTheme ? '$borderStrong' : '$borderSubdued'}
-            />
-            <SizableText
-              testID="perps-recall-details"
-              size="$bodySm"
-              color="$textSubdued"
-            >
-              {sheetDescription ||
-                intl.formatMessage(
-                  {
-                    id: hasEnded
-                      ? ETranslations.perps_recall_campaign_ended__desc
-                      : ETranslations.perps_recall_campaign_ends__desc,
-                  },
-                  { date: deadline },
-                )}
-              {helpLink}
-            </SizableText>
+            {hasInvitedFooter ? (
+              <Divider
+                borderColor={isDarkTheme ? '$borderStrong' : '$borderSubdued'}
+              />
+            ) : null}
+            {invitedDescription || helpLink ? (
+              <SizableText
+                testID="perps-recall-details"
+                size="$bodySm"
+                color="$textSubdued"
+              >
+                {invitedDescription}
+                {invitedDescription && helpLink ? ' ' : null}
+                {helpLink}
+              </SizableText>
+            ) : null}
+            {joinCountdownText ? (
+              <SizableText
+                testID="perps-recall-join-countdown"
+                size="$bodySmMedium"
+              >
+                {joinCountdownText}
+              </SizableText>
+            ) : null}
             {sheetFootnote ? (
               <SizableText
                 testID="perps-recall-footnote"
@@ -331,7 +429,7 @@ export function PerpsRecallProgressCard({
                 },
                 { date: deadline },
               )}
-              {helpLink}
+              {helpLink ? <> {helpLink}</> : null}
             </SizableText>
           </YStack>
 
