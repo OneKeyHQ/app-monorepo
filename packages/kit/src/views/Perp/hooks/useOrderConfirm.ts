@@ -66,6 +66,7 @@ import { useTwapReferencePrice } from './useTwapReferencePrice';
 interface IUseOrderConfirmOptions {
   expectedAccountAddress?: string;
   expectedSigner?: IPerpsOrderSigner;
+  expectedTwapTriggerAbove?: boolean;
   onSuccess?: () => void;
   onError?: (error: unknown) => void;
 }
@@ -437,6 +438,18 @@ function useOrderConfirmWithMarketDataFreshness({
                 : intl.formatMessage({
                     id: ETranslations.perps_input_trigger_price,
                   }),
+          });
+          return;
+        }
+        // A mark crossing while the dialog is open must not reverse the trigger.
+        if (
+          options.expectedTwapTriggerAbove !== undefined &&
+          triggerAbove !== options.expectedTwapTriggerAbove
+        ) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.target_market_data_changed__msg,
+            }),
           });
           return;
         }
