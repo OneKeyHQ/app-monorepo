@@ -180,6 +180,8 @@ function rowText(row: ISignatureConfirmPageRow) {
       return 'network';
     case 'rent':
       return `rent ${row.amount} ${row.symbol}`;
+    case 'refundableFee':
+      return `refundableFee ${row.amount} ${row.symbol}`;
     case 'address':
       return `${row.role} ${short(row.address)}${tagsText(row.tags)}`;
     case 'time':
@@ -1713,6 +1715,155 @@ describe('buildSignatureConfirmPageModel', () => {
       'ltc1qf… 0.01 LTC',
       'ltc1qs… 0.02 LTC',
     ]);
+  });
+
+  describe('the coin a Jetton send attaches (OK-70349)', () => {
+    const OWN_ACCOUNT = 'UQOwnAccount';
+    const PAYEE = 'UQPayee';
+    const OWN_JETTON_WALLET = 'EQOwnJettonWallet';
+    const account = addressComponent(OWN_ACCOUNT, {
+      role: EParseTxComponentRole.Account,
+      label: 'Account address',
+    });
+    const usdt = (amountParsed: string): IDisplayComponent => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'Tether USD',
+      icon: '',
+      symbol: 'USD₮',
+      amount: '',
+      amountParsed,
+      isNFT: false,
+      transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: 'EQJettonMaster',
+      isNative: false,
+    });
+    const attached: IDisplayComponent = {
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'GRAM',
+      icon: '',
+      symbol: 'GRAM',
+      amount: '',
+      amountParsed: '0.05',
+      isNFT: false,
+      transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: '',
+      isNative: true,
+      isRefundableFee: true,
+    };
+    const to = (address: string) =>
+      addressComponent(address, { label: 'To', highlight: true });
+    const toOwnJettonWallet = (
+      extra: Parameters<typeof addressComponent>[1] = {},
+    ) =>
+      addressComponent(OWN_JETTON_WALLET, {
+        role: EParseTxComponentRole.RefundableFee,
+        label: 'To',
+        highlight: true,
+        ...extra,
+      });
+    // As the app reads the wallet's own send of 0.009 USD₮: the token to who is paid, and 0.05 of the coin to the
+    // sender's own Jetton wallet.
+    const send = [
+      account,
+      usdt('0.009'),
+      attached,
+      to(PAYEE),
+      toOwnJettonWallet(),
+    ];
+    const walletSend: Partial<ISignatureConfirmPageInput> = {
+      isLocalParsed: true,
+      parseType: 'send',
+      networkId: 'ton--mainnet',
+      accountAddress: OWN_ACCOUNT,
+      origin: undefined,
+      toAddress: undefined,
+      hasTxData: false,
+    };
+
+    it('says the token once, to who is paid, with the coin as a refundable fee under the network fee', () => {
+      const { hero, rows, recipients, more } = page(send, walletSend);
+      expect({ hero, rows, recipients, more }).toEqual({
+        hero: ['−0.009 USD₮'],
+        rows: [
+          'network',
+          'fee',
+          'refundableFee 0.05 GRAM',
+          'from',
+          'recipient UQPaye…',
+        ],
+        recipients: undefined,
+        more: [],
+      });
+    });
+
+    it('adds up what several Jetton sends in one transaction attach, each still by the address it goes to', () => {
+      const { hero, rows, recipients } = page(
+        [
+          account,
+          usdt('1'),
+          attached,
+          to('UQFirst'),
+          toOwnJettonWallet(),
+          usdt('2'),
+          attached,
+          to('UQSecond'),
+          toOwnJettonWallet(),
+        ],
+        walletSend,
+      );
+      expect({ hero, rows, recipients }).toEqual({
+        hero: ['−3 USD₮'],
+        rows: ['network', 'fee', 'refundableFee 0.1 GRAM', 'from'],
+        recipients: ['UQFirs… 1 USD₮', 'UQSeco… 2 USD₮'],
+      });
+    });
+
+    it('keeps a site’s request as it is read: the site picks what is attached', () => {
+      const { hero, rows, recipients } = page(send, {
+        ...walletSend,
+        origin: 'https://app.example.org',
+      });
+      expect({ hero, rows, recipients }).toEqual({
+        hero: ['−0.009 USD₮', '−0.05 GRAM'],
+        rows: ['network', 'fee', 'from'],
+        recipients: ['UQPaye… 0.009 USD₮', 'EQOwnJ… 0.05 GRAM'],
+      });
+    });
+
+    it('keeps the Jetton wallet on the page when the server flags it', () => {
+      const { hero, rows } = page(
+        [
+          account,
+          usdt('0.009'),
+          attached,
+          to(PAYEE),
+          toOwnJettonWallet({
+            tags: [{ value: 'Malicious', displayType: 'critical' }],
+          }),
+        ],
+        walletSend,
+      );
+      expect(hero).toEqual(['−0.009 USD₮']);
+      expect(rows).toEqual([
+        'network',
+        'fee',
+        'refundableFee 0.05 GRAM',
+        'from',
+        'recipient UQPaye…',
+        'recipient EQOwnJ… [Malicious!]',
+      ]);
+    });
+
+    it('leaves the coin as the amount sent when nothing else leaves with it', () => {
+      const { hero, rows } = page(
+        [account, attached, toOwnJettonWallet()],
+        walletSend,
+      );
+      expect(hero).toEqual(['−0.05 GRAM']);
+      expect(rows).toEqual(['network', 'fee', 'from', 'recipient EQOwnJ…']);
+    });
   });
 
   it('takes one row of a server reply as the account, by the name the server gives it: who is paid still shows', () => {
