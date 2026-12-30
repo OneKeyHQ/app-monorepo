@@ -312,6 +312,36 @@ describe('listing watchlist quote timeout recovery', () => {
     ).rejects.toBe(error);
     expect(get).toHaveBeenCalledTimes(1);
   });
+
+  it('distinguishes confirmed 404 omissions from transport failures in quote results', async () => {
+    const { service, get } = createService();
+    get
+      .mockResolvedValueOnce({ data: { code: 0, data: detail } })
+      .mockRejectedValueOnce(
+        new OneKeyServerApiError({
+          autoToast: false,
+          code: 404,
+          httpStatusCode: 404,
+          message: 'Not Found',
+        }),
+      )
+      .mockRejectedValueOnce(new Error('offline'));
+    const market = new ServiceMarketV2({
+      backgroundApi: { serviceMarket: service },
+    });
+
+    await expect(
+      market.fetchMarketListingWatchlistQuoteResults([
+        { assetId: 'btc' },
+        { assetId: 'delisted' },
+        { assetId: 'flaky' },
+      ]),
+    ).resolves.toEqual([
+      { quote: { symbol: 'BTC', price: '50000' }, failed: false },
+      { quote: undefined, failed: false },
+      { quote: undefined, failed: true },
+    ]);
+  });
 });
 
 it('pins compact modal quotes to USD without changing other callers currency', async () => {

@@ -88,12 +88,31 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
       const [isLoading, setLoading] = React.useState(true);
       const methodRef = React.useRef(method);
       methodRef.current = method;
+      const activeRef = React.useRef(true);
+      const execute = React.useCallback(async () => {
+        setLoading(true);
+        try {
+          const value = await methodRef.current();
+          if (activeRef.current) {
+            setResult(value);
+            setLoading(false);
+          }
+          return value;
+        } catch {
+          // A rejected request keeps the previous result and stops loading.
+          if (activeRef.current) {
+            setLoading(false);
+          }
+          return undefined;
+        }
+      }, []);
       // oxlint-disable-next-line react-hooks/exhaustive-deps -- dynamic deps, same contract as usePromiseResult
       React.useEffect(() => {
-        let active = true;
+        activeRef.current = true;
         // Match usePromiseResult: a new dependency generation marks loading
         // before the request resolves. The flag stays false on the render
         // that changed the deps.
+        let active = true;
         setLoading(true);
         void methodRef.current().then(
           (value) => {
@@ -111,11 +130,12 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
         );
         return () => {
           active = false;
+          activeRef.current = false;
         };
         // The mock follows the dynamic dependency contract of usePromiseResult.
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, deps);
-      return { result, isLoading, run: () => methodRef.current() };
+      return { result, isLoading, run: execute };
     },
   };
 });
@@ -594,53 +614,159 @@ it('skips the stock batch call when no stock is favorited', async () => {
   await waitFor(() => expect(result.current.isLoading).toBe(false));
   expect(mockStockBatch).not.toHaveBeenCalled();
 });
-it('retains a stock the batch omits so it can still be removed', async () => {
+it('omits a delisted stock that the batch omits and marks sources loaded', async () => {
   mockStockBatch.mockResolvedValue([stockItem('AAPL', { name: 'Apple' })]);
   const watchlist = [
-    { stockId: 'AAPL', chainId: '', contractAddress: '', sortIndex: 0 },
-    { stockId: 'DELISTED', chainId: '', contractAddress: '', sortIndex: 1 },
+    { stockId: 'ICBC', chainId: '', contractAddress: '', sortIndex: 0 },
+    { stockId: 'AAPL', chainId: '', contractAddress: '', sortIndex: 1 },
   ];
   const { result } = renderHook(() =>
     useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
   );
-  await waitFor(() =>
-    expect(result.current.data.map((item) => item.name)).toEqual([
-      'Apple',
-      'DELISTED',
-    ]),
-  );
-  expect(result.current.data[1]).toMatchObject({
-    id: 'stock:DELISTED',
-    stockId: 'DELISTED',
-    priceChangeRaw: '-',
-  });
-});
-it('retains stocks when the batch call fails', async () => {
-  mockStockBatch.mockRejectedValue(new Error('unavailable'));
-  const watchlist = [{ stockId: 'AAPL', chainId: '', contractAddress: '' }];
-  const { result } = renderHook(() =>
-    useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
-  );
   await waitFor(() => expect(result.current.isLoading).toBe(false));
-  expect(result.current.data).toEqual([
-    expect.objectContaining({
-      id: 'stock:AAPL',
-      stockId: 'AAPL',
-      priceChangeRaw: '-',
-    }),
-  ]);
+  expect(result.current.data.map((item) => item.name)).toEqual(['Apple']);
+  expect(result.current.hasLoadedAllSources).toBe(true);
+  expect(result.current.isError).toBe(false);
 });
-it('retains an unavailable asset so it can still be removed', async () => {
-  mockQuote.mockRejectedValue(new Error('delisted'));
+it('shows empty state when every favorited stock is delisted and clears stale cached quotes', async () => {
+  mockStockBatch.mockResolvedValue([stockItem('ICBC', { name: 'ICBC' })]);
+  const dataCacheRef: RefObject<IMarketWatchlistDataCache | undefined> = {
+    current: undefined,
+  };
+  const watchlist = [
+    { stockId: 'ICBC', chainId: '', contractAddress: '', sortIndex: 0 },
+  ];
+  const { result } = renderHook(() =>
+    useMarketWatchlistTokenList({
+      watchlist,
+      pollingInterval: 0,
+      dataCacheRef,
+    }),
+  );
+  await waitFor(() =>
+    expect(result.current.data.map((item) => item.symbol)).toEqual(['ICBC']),
+  );
+
+  mockStockBatch.mockResolvedValue([]);
+  await act(async () => result.current.refetchAll());
+  await waitFor(() => expect(result.current.data).toEqual([]));
+  expect(result.current.hasLoadedAllSources).toBe(true);
+  expect(result.current.showsEmptyState).toBe(true);
+  expect(result.current.isError).toBe(false);
+});
+it.each([false, true])(
+  'omits cold stocks and reports failure when the stock batch fails, native=%s',
+  async (isNative) => {
+    platformEnv.isNative = isNative;
+    mockStockBatch.mockRejectedValue(new Error('unavailable'));
+    const watchlist = [{ stockId: 'AAPL', chainId: '', contractAddress: '' }];
+    const { result } = renderHook(() =>
+      useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.data).toEqual([]);
+    expect(result.current.hasLoadedAllSources).toBe(false);
+    expect(result.current.isStockListingError).toBe(isNative);
+    expect(result.current.isListingError).toBe(isNative);
+    expect(result.current.isError).toBe(isNative);
+    expect(result.current.showsEmptyState).toBe(!isNative);
+  },
+);
+it('keeps cached stock rows on screen when a later stock batch refresh fails', async () => {
+  platformEnv.isNative = true;
+  mockStockBatch.mockResolvedValue([
+    stockItem('AAPL', { name: 'Apple', price: '321' }),
+  ]);
+  const dataCacheRef: RefObject<IMarketWatchlistDataCache | undefined> = {
+    current: undefined,
+  };
+  const watchlist = [
+    { stockId: 'AAPL', chainId: '', contractAddress: '', sortIndex: 0 },
+  ];
+  const { result } = renderHook(() =>
+    useMarketWatchlistTokenList({
+      watchlist,
+      pollingInterval: 0,
+      dataCacheRef,
+    }),
+  );
+  await waitFor(() =>
+    expect(result.current.data.map((item) => item.symbol)).toEqual(['AAPL']),
+  );
+
+  mockStockBatch.mockRejectedValue(new Error('offline'));
+  await act(async () => result.current.refetchAll());
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(result.current.data).toEqual([
+    expect.objectContaining({ id: 'stock:AAPL', name: 'Apple', price: 321 }),
+  ]);
+  expect(result.current.hasLoadedAllSources).toBe(false);
+});
+it('omits a confirmed 404 delisted asset instead of rendering a fallback placeholder row', async () => {
+  mockQuote.mockRejectedValue(
+    Object.assign(new Error('Not Found'), { httpStatusCode: 404 }),
+  );
   const watchlist = [{ assetId: 'delisted', chainId: '', contractAddress: '' }];
   const { result } = renderHook(() =>
     useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
   );
   await waitFor(() => expect(result.current.isLoading).toBe(false));
-  expect(result.current.data).toEqual([
-    expect.objectContaining({ id: 'asset:delisted', priceChangeRaw: '-' }),
-  ]);
+  expect(result.current.data).toEqual([]);
+  expect(result.current.hasLoadedAllSources).toBe(true);
+  expect(result.current.isError).toBe(false);
+  expect(result.current.showsEmptyState).toBe(true);
 });
+it.each([false, true])(
+  'keeps cached asset quotes and reports transport failure on asset lookup errors, native=%s',
+  async (isNative) => {
+    platformEnv.isNative = isNative;
+    mockQuote.mockRejectedValue(new Error('offline'));
+    const watchlist = [
+      { assetId: 'bitcoin', chainId: '', contractAddress: '' },
+    ];
+    const cold = renderHook(() =>
+      useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+    );
+    await waitFor(() => expect(cold.result.current.isLoading).toBe(false));
+    expect(cold.result.current.data).toEqual([]);
+    expect(cold.result.current.hasLoadedAllSources).toBe(false);
+    expect(cold.result.current.isAssetListingError).toBe(isNative);
+    expect(cold.result.current.isError).toBe(isNative);
+    expect(cold.result.current.showsEmptyState).toBe(!isNative);
+    cold.unmount();
+
+    mockQuote.mockResolvedValue({
+      name: 'Bitcoin',
+      symbol: 'BTC',
+      logoUrl: '',
+      price: '50000',
+    });
+    const dataCacheRef: RefObject<IMarketWatchlistDataCache | undefined> = {
+      current: undefined,
+    };
+    const warm = renderHook(() =>
+      useMarketWatchlistTokenList({
+        watchlist,
+        pollingInterval: 0,
+        dataCacheRef,
+      }),
+    );
+    await waitFor(() =>
+      expect(warm.result.current.data.map((item) => item.symbol)).toEqual([
+        'BTC',
+      ]),
+    );
+    mockQuote.mockRejectedValue(new Error('timeout'));
+    await act(async () => warm.result.current.refetchAll());
+    await waitFor(() =>
+      expect(warm.result.current.hasLoadedAllSources).toBe(false),
+    );
+    expect(warm.result.current.data).toEqual([
+      expect.objectContaining({ id: 'asset:bitcoin', symbol: 'BTC' }),
+    ]);
+    expect(warm.result.current.isAssetListingError).toBe(isNative);
+  },
+);
 it('carries stock variants through for the company-name hover reveal', async () => {
   const variants = [
     { tokenId: 'sol-aaplx', issuer: 'xStocks', logoUrl: '' },

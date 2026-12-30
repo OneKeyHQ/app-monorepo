@@ -112,3 +112,17 @@ export function isValidMarketWatchlistItem(
   }
   return Boolean(item.chainId?.trim());
 }
+
+export function isConfirmedMissingListingError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as {
+    httpStatusCode?: unknown;
+    status?: unknown;
+    response?: { status?: unknown };
+  };
+  return (
+    candidate.httpStatusCode === 404 ||
+    candidate.status === 404 ||
+    candidate.response?.status === 404
+  );
+}
