@@ -45,6 +45,7 @@ describe('module ID registry CLI helpers', () => {
     `${marketDetailTabs}/components/Portfolio/portfolioNativeRows.ts`,
     `${marketDetailTabs}/layout/MarketDetailPager.tsx`,
     `${marketDetailTabs}/layout/MarketDetailScrollView.native.tsx`,
+    'packages/kit/src/views/Market/MarketDetailV2/components/TokenLiquidityPools/LiquidityPoolsTab.native.tsx',
     'packages/kit/src/components/AppPager/index.native.tsx',
     'packages/kit/src/hooks/useNativeListSnapshot.ts',
     'packages/kit/src/hooks/useNativeListTheme.ts',

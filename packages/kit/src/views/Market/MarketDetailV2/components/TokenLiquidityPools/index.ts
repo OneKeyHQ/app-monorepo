@@ -1,1 +1,1 @@
-export * from './TokenLiquidityPools';
+export { TokenLiquidityPools } from './TokenLiquidityPools';
