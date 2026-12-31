@@ -93,6 +93,7 @@ jest.mock('@onekeyhq/components', () => {
       children?: ReactNode;
       hide?: boolean;
     }) => <div data-fold={hide ? 'shut' : 'open'}>{children}</div>,
+    Skeleton: () => <i data-testid="pending-position" />,
     Icon: ({ name }: { name: string }) => <i data-icon={name} />,
     Image: () => null,
     SizableText: ({
@@ -188,6 +189,31 @@ const market = {
   apr: 3,
   isFixedRate: false,
 } as IEarnDesktopHoldOffer;
+
+it('only reserves the deposit cell while its balance is pending', () => {
+  const facts = (
+    value: 'pending' | number | undefined,
+    showsPendingDeposit = true,
+  ) => (
+    <EarnOfferFacts
+      offer={vault}
+      symbol="USDC"
+      isShown={false}
+      showsPendingDeposit={showsPendingDeposit}
+      depositedFiatValue={value}
+      onDetails={jest.fn()}
+    />
+  );
+  const view = render(facts('pending', false));
+  expect(screen.queryByTestId('pending-position')).toBeNull();
+  view.rerender(facts('pending'));
+  expect(screen.getAllByTestId('pending-position')).toHaveLength(2);
+  for (const value of [0, undefined, 12]) {
+    view.rerender(facts(value));
+    expect(screen.queryByTestId('pending-position')).toBeNull();
+    expect(Boolean(screen.queryByText('earn.deposited'))).toBe(value === 12);
+  }
+});
 
 it('names what is in a market as supplied, and in a vault as deposited (EARN-20)', () => {
   const view = render(

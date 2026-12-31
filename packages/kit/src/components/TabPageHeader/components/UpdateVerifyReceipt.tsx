@@ -11,13 +11,32 @@ import {
 } from '@onekeyhq/components';
 import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EUpdateErrorCode,
   isRetryableUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import type { IUpdateProgressUpdate } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
+
 type IReceiptState = 'pending' | 'processing' | 'done' | 'failed';
+type IReceiptStep =
+  | 'none'
+  | 'download'
+  | 'verifyASC'
+  | 'verifyPackage'
+  | 'install';
+
+const RECEIPT_STEPS: ReadonlySet<string> = new Set<IReceiptStep>([
+  'download',
+  'verifyASC',
+  'verifyPackage',
+  'install',
+]);
+
+function toReceiptStep(step?: string): IReceiptStep {
+  return step && RECEIPT_STEPS.has(step) ? (step as IReceiptStep) : 'none';
+}
 
 function ReceiptRow({
   label,
@@ -96,121 +115,113 @@ export function UpdateVerifyReceipt({
 }) {
   const intl = useIntl();
   const status = data.status;
-  const integrityFailed =
-    data.updateError?.code === EUpdateErrorCode.integrityFailed ||
-    data.updateError?.code === EUpdateErrorCode.securityRejected;
-  const downloadFailed =
-    status === EAppUpdateStatus.downloadPackageFailed ||
-    (integrityFailed && data.updateError?.step === 'download');
-  const signatureFailed =
-    integrityFailed && data.updateError?.step === 'verifyASC';
-  const contentFailed =
-    integrityFailed &&
-    (data.updateError?.step === 'verifyPackage' ||
-      data.updateError?.step === 'install');
-  const postVerificationFailed =
-    !integrityFailed &&
-    (data.updateError?.code === EUpdateErrorCode.installLocation ||
-      data.updateError?.step === 'install');
-  const retrying =
-    !data.downloadRetryExhausted &&
-    Boolean(data.updateError && isRetryableUpdateError(data.updateError));
-  const downloaded =
-    [
-      EAppUpdateStatus.downloadASC,
-      EAppUpdateStatus.downloadASCFailed,
-      EAppUpdateStatus.verifyASC,
-      EAppUpdateStatus.verifyASCFailed,
-      EAppUpdateStatus.verifyPackage,
-      EAppUpdateStatus.verifyPackageFailed,
-      EAppUpdateStatus.ready,
-    ].includes(status) ||
-    postVerificationFailed ||
-    signatureFailed ||
-    contentFailed;
-  const signed =
-    [
-      EAppUpdateStatus.verifyPackage,
-      EAppUpdateStatus.verifyPackageFailed,
-      EAppUpdateStatus.ready,
-    ].includes(status) ||
-    postVerificationFailed ||
-    contentFailed;
-  let downloadState: IReceiptState = 'pending';
-  if (downloadFailed) {
-    downloadState = !retrying || integrityFailed ? 'failed' : 'processing';
-  } else if (status === EAppUpdateStatus.downloadPackage) {
-    downloadState = 'processing';
-  } else if (downloaded) {
-    downloadState = 'done';
-  }
-  let signatureState: IReceiptState = 'pending';
-  if (signatureFailed) {
-    signatureState = 'failed';
-  } else if (
-    status === EAppUpdateStatus.downloadASC ||
-    status === EAppUpdateStatus.verifyASC ||
-    (retrying &&
-      (status === EAppUpdateStatus.downloadASCFailed ||
-        status === EAppUpdateStatus.verifyASCFailed))
-  ) {
-    signatureState = 'processing';
-  } else if (signed) {
-    signatureState = 'done';
-  }
-  let contentState: IReceiptState = 'pending';
-  if (contentFailed) {
-    contentState = 'failed';
-  } else if (
-    status === EAppUpdateStatus.verifyPackage ||
-    (retrying && status === EAppUpdateStatus.verifyPackageFailed)
-  ) {
-    contentState = 'processing';
-  } else if (status === EAppUpdateStatus.ready || postVerificationFailed) {
-    contentState = 'done';
-  }
-  let totalBytes = progress.total;
-  if (totalBytes <= 0 && downloadState === 'done') {
-    totalBytes = data.fileSize ?? 0;
-  }
-  const totalMb =
-    totalBytes > 0 ? Math.round(totalBytes / (1024 * 1024)) : undefined;
+  const baseFacts = {
+    status,
+    code: data.updateError?.code ?? EUpdateErrorCode.unknown,
+    step: toReceiptStep(data.updateError?.step),
+    retrying:
+      !data.downloadRetryExhausted &&
+      !!data.updateError &&
+      isRetryableUpdateError(data.updateError),
+  };
+  const formatMb = (bytes: number) =>
+    bytes > 0 ? Math.round(bytes / (1024 * 1024)) : undefined;
   const downloadedMb = Math.round(progress.transferred / (1024 * 1024));
-  let downloadResult: string | undefined;
-  if (status === EAppUpdateStatus.downloadPackageFailed) {
-    downloadResult = intl.formatMessage({
-      id: ETranslations.app_update_download_paused__msg,
-    });
-  } else if (downloadState === 'done' && totalMb !== undefined) {
-    downloadResult = `${intl.formatNumber(totalMb)} MB`;
-  } else if (downloadState === 'processing') {
-    downloadResult =
-      totalMb === undefined
-        ? intl.formatNumber(progress.percent / 100, { style: 'percent' })
-        : `${intl.formatNumber(downloadedMb)}/${intl.formatNumber(totalMb)} MB`;
-  }
-  let signatureResult: string | undefined;
-  if (signatureState === 'done') {
-    signatureResult = 'OneKey';
-  } else if (signatureState === 'failed') {
-    signatureResult = intl.formatMessage({ id: ETranslations.global_unknown });
-  }
-  let contentResult: string | undefined;
-  if (contentState === 'done') {
-    contentResult = intl.formatMessage({
-      id: ETranslations.app_update_contents_unchanged__msg,
-    });
-  } else if (contentState === 'failed') {
-    contentResult = intl.formatMessage({
-      id: ETranslations.app_update_contents_changed__msg,
-    });
-  }
+  const pausedLabel =
+    status === EAppUpdateStatus.downloadPackageFailed
+      ? intl.formatMessage({
+          id: ETranslations.app_update_download_paused__msg,
+        })
+      : undefined;
+
+  const downloadRow = Machine.flow(
+    'VerifyReceipt',
+    { ...baseFacts, row: 'download' },
+    {
+      pending: (): { state: IReceiptState; result?: string } => ({
+        state: 'pending',
+        result: pausedLabel,
+      }),
+      processing: (): { state: IReceiptState; result?: string } => {
+        const totalMb = formatMb(progress.total);
+        return {
+          state: 'processing',
+          result:
+            pausedLabel ??
+            (totalMb === undefined
+              ? intl.formatNumber(progress.percent / 100, { style: 'percent' })
+              : `${intl.formatNumber(downloadedMb)}/${intl.formatNumber(totalMb)} MB`),
+        };
+      },
+      done: (): { state: IReceiptState; result?: string } => {
+        const totalBytes =
+          progress.total > 0 ? progress.total : (data.fileSize ?? 0);
+        const totalMb = formatMb(totalBytes);
+        return {
+          state: 'done',
+          result:
+            pausedLabel ??
+            (totalMb !== undefined
+              ? `${intl.formatNumber(totalMb)} MB`
+              : undefined),
+        };
+      },
+      failed: (): { state: IReceiptState; result?: string } => ({
+        state: 'failed',
+        result: pausedLabel,
+      }),
+    },
+  );
+  const signatureRow = Machine.flow(
+    'VerifyReceipt',
+    { ...baseFacts, row: 'signature' },
+    {
+      pending: (): { state: IReceiptState; result?: string } => ({
+        state: 'pending',
+      }),
+      processing: (): { state: IReceiptState; result?: string } => ({
+        state: 'processing',
+      }),
+      done: (): { state: IReceiptState; result?: string } => ({
+        state: 'done',
+        result: 'OneKey',
+      }),
+      failed: (): { state: IReceiptState; result?: string } => ({
+        state: 'failed',
+        result: intl.formatMessage({ id: ETranslations.global_unknown }),
+      }),
+    },
+  );
+  const contentRow = Machine.flow(
+    'VerifyReceipt',
+    { ...baseFacts, row: 'content' },
+    {
+      pending: (): { state: IReceiptState; result?: string } => ({
+        state: 'pending',
+      }),
+      processing: (): { state: IReceiptState; result?: string } => ({
+        state: 'processing',
+      }),
+      done: (): { state: IReceiptState; result?: string } => ({
+        state: 'done',
+        result: intl.formatMessage({
+          id: ETranslations.app_update_contents_unchanged__msg,
+        }),
+      }),
+      failed: (): { state: IReceiptState; result?: string } => ({
+        state: 'failed',
+        result: intl.formatMessage({
+          id: ETranslations.app_update_contents_changed__msg,
+        }),
+      }),
+    },
+  );
   return (
     <YStack>
       <ReceiptRow
         label={intl.formatMessage({ id: ETranslations.global_download })}
-        state={downloadState}
-        result={downloadResult}
+        state={downloadRow.state}
+        result={downloadRow.result}
         reducedMotion={reducedMotion}
       />
       <Divider />
@@ -218,8 +229,8 @@ export function UpdateVerifyReceipt({
         label={intl.formatMessage({
           id: ETranslations.app_update_signed_by__title,
         })}
-        state={signatureState}
-        result={signatureResult}
+        state={signatureRow.state}
+        result={signatureRow.result}
         reducedMotion={reducedMotion}
       />
       <Divider />
@@ -227,8 +238,8 @@ export function UpdateVerifyReceipt({
         label={intl.formatMessage({
           id: ETranslations.app_update_contents__title,
         })}
-        state={contentState}
-        result={contentResult}
+        state={contentRow.state}
+        result={contentRow.result}
         reducedMotion={reducedMotion}
       />
     </YStack>

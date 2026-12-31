@@ -6,6 +6,7 @@ import type {
 } from '@onekeyhq/core/src/chains/xmr/deviceKeyImages';
 import {
   openXmrDeviceSignatures,
+  openXmrDeviceTxKeys,
   parseXmrAssembledTransaction,
   parseXmrDevicePlan,
 } from '@onekeyhq/core/src/chains/xmr/deviceSigning';
@@ -13,6 +14,7 @@ import {
   getXmrReviewRequest,
   parseXmrTransaction,
 } from '@onekeyhq/core/src/chains/xmr/transactionReview';
+import type { IXmrDeviceSealedTxKeys } from '@onekeyhq/core/src/chains/xmr/types';
 import {
   getXmrSpendPublicKeyFromAddress,
   serializeXmrViewingKeyPair,
@@ -201,6 +203,41 @@ export class KeyringHardware extends KeyringHardwareBase {
       throw convertDeviceError(response.payload);
     }
     return openXmrDeviceKeyImages(response.payload);
+  }
+
+  // Re-encrypts the tx private key(s) on device for this account's view key
+  // after user confirmation, then opens them ephemerally in memory.
+  async xmrGetTxKeysFromDevice({
+    deviceParams,
+    deviceMaterial,
+    viewPrivateKeyHex,
+  }: {
+    deviceParams: IDeviceSharedCallParams;
+    deviceMaterial: IXmrDeviceSealedTxKeys;
+    viewPrivateKeyHex: string;
+  }): Promise<{ txKey: string; additionalTxKeys: string[] }> {
+    const account = await this.vault.getAccount();
+    const { connectId, deviceId } = deviceParams.dbDevice;
+    const sdk = await this.getXmrSdk({ connectId });
+    const response = await sdk.moneroGetTxKey(connectId, deviceId, {
+      ...deviceParams.deviceCommonParams,
+      path: account.path,
+      networkType: await this.getNetworkType(),
+      salt: deviceMaterial.salt,
+      randMult: deviceMaterial.randMult,
+      txEncKeys: deviceMaterial.txEncKeys,
+      txPrefixHash: deviceMaterial.txPrefixHash,
+      reason: 0,
+    });
+    if (!response.success) {
+      throw convertDeviceError(response.payload);
+    }
+    return openXmrDeviceTxKeys({
+      viewPrivateKeyHex,
+      txPrefixHash: deviceMaterial.txPrefixHash,
+      salt: response.payload.salt,
+      txEncKeys: response.payload.txKeys,
+    });
   }
 
   // The device shows the payment and builds the outputs; the runtime then

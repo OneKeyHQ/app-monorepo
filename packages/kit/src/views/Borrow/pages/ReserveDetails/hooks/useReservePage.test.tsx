@@ -121,7 +121,9 @@ jest.mock('../../../../Earn/pages/EarnLoanRouter/loanRouter.utils', () => ({
   getLoanHealthTone: () => 'success',
 }));
 jest.mock('../../../borrowMarketDisplayName', () => ({
-  getBorrowMarketLabel: () => 'Aave Core',
+  MORPHO_MARKET_PROVIDER: 'morpho-market',
+  getBorrowMarketLabel: ({ provider }: { provider: string }) =>
+    provider === 'aave' ? 'Aave Core' : 'Morpho',
 }));
 jest.mock('../../../borrowUtils', () => ({
   BorrowNavigation: {
@@ -148,6 +150,12 @@ jest.mock('../../../hooks/useBorrowMarkets', () => ({
         networkId: 'evm--1',
         marketAddress: '0xMarket',
         logoURI: 'aave.png',
+      },
+      {
+        provider: 'morpho-market',
+        networkId: 'evm--8453',
+        marketAddress: '0xMorpho',
+        logoURI: 'morpho.png',
       },
     ],
   }),
@@ -232,6 +240,22 @@ beforeEach(() => {
   }));
 });
 
+it('retries both failed reads from the page refresh button', () => {
+  const refreshDetails = jest.fn();
+  const refreshPosition = jest.fn();
+  mockUseBorrowReserveDetailData.mockReturnValue({
+    earnAccount: mockDetailEarnAccount,
+    details: undefined,
+    isLoading: false,
+    refreshData: refreshDetails,
+  });
+  mockPosition = { ...nothingHeld, isError: true, refresh: refreshPosition };
+  const { result } = renderHook(() => useReservePage());
+  act(() => result.current.refreshData());
+  expect(refreshDetails).toHaveBeenCalledTimes(1);
+  expect(refreshPosition).toHaveBeenCalledTimes(1);
+});
+
 it('goes back to the Loans window that opened it for Borrow, with no narrow foot (D360, P290, P291)', () => {
   mockRoute = {
     name: ETabEarnRoutes.BorrowReserveDetails,
@@ -285,6 +309,52 @@ it('opens the Loans window on this market and token where the page was opened on
     routeKey: 'aave:evm--1:0xmarket|0xweth-reserve|0xusdc-reserve',
   });
 });
+
+it("names a page of one of Morpho's markets after its network's entry", () => {
+  mockRoute = {
+    name: ETabEarnRoutes.BorrowReserveDetails,
+    params: {
+      ...params,
+      networkId: 'evm--8453',
+      provider: 'morpho-market',
+      marketAddress: '0xPair',
+    },
+  };
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.marketLabel).toBe('Morpho');
+  act(() => result.current.handleAction('repay'));
+  expect(mockPushToBorrowManagePosition).toHaveBeenCalledWith(
+    mockNavigation,
+    expect.objectContaining({
+      marketAddress: '0xPair',
+      providerDisplayName: 'Morpho',
+      providerLogoURI: 'morpho.png',
+    }),
+  );
+});
+
+it.each([
+  ["a market's collateral", { canSupply: false }, true, true],
+  ['the token it lends, in Earn', { canSupply: true }, false, true],
+  ['the token it lends, not in Earn', { canSupply: false }, false, false],
+  ["Aave's or Kamino's reserve", undefined, false, true],
+])(
+  'takes a supply of %s: %j, %s, %s',
+  (_name, market, canBeCollateral, expected) => {
+    mockUseBorrowReserveDetailData.mockReturnValue({
+      earnAccount: mockDetailEarnAccount,
+      details: { market, supply: { canBeCollateral }, borrow: {} },
+      isLoading: false,
+      refreshData: jest.fn(),
+    });
+    const { result } = renderHook(() => useReservePage());
+    expect(result.current.canSupply).toBe(expected);
+    if (!expected) {
+      expect(result.current.initialTab).toBe('borrow');
+      expect(result.current.footButtons.side).toBe('borrow');
+    }
+  },
+);
 
 it('opens the borrow form on native while the Loans phase is off', () => {
   mockPlatform.isNative = true;

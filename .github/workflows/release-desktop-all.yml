@@ -88,16 +88,16 @@ jobs:
   # Stage 1: Build renderer once on ubuntu
   # ──────────────────────────────────────────────────
   renderer:
-    needs: [windows-signing-source]
+    needs: [windows-signing-source, private-fonts]
     uses: ./.github/workflows/build-desktop-renderer.yml
     with:
+      private_fonts_artifact: ${{ needs.private-fonts.outputs.artifact }}
       build_number: ${{ github.event.inputs.build_number || '' }}
       build_bundle_version: ${{ github.event.inputs.build_bundle_version || '' }}
       source_ref_name: ${{ needs.windows-signing-source.outputs.source_ref_name }}
       checkout_ref: ${{ needs.windows-signing-source.outputs.checkout_sha }}
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
     secrets:
-      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
       SENTRY_TOKEN: ${{ secrets.SENTRY_TOKEN }}

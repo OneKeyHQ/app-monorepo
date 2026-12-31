@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
@@ -169,13 +169,45 @@ function LiquidationDetails({
   );
 }
 
+export function SimpleLiquidationDistanceRow({
+  position,
+  assetId,
+  syncing,
+}: {
+  position: IPosition;
+  assetId?: number;
+  syncing?: boolean;
+}) {
+  const intl = useIntl();
+  const focused = useIsFocused();
+  const distance = useLiquidationDistance(
+    syncing ? undefined : position,
+    assetId,
+    focused && !syncing,
+  );
+  // A fresh mark against an old liquidation price gives a misleading distance.
+  const lastLabel = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!syncing) lastLabel.current = distance?.label;
+  }, [distance?.label, syncing]);
+  const value = syncing ? lastLabel.current : distance?.label;
+  return value ? (
+    <SimpleValue
+      compact
+      testID={`perps-simple-liquidation-${position.coin}`}
+      label={intl.formatMessage({
+        id: ETranslations.perp_liquidation_distance__title,
+      })}
+      value={value}
+    />
+  ) : null;
+}
+
 export function SimpleLiquidationDistance({
-  variant = 'badge',
   position,
   assetId,
   accountAddress,
 }: {
-  variant?: 'badge' | 'row';
   position: IPosition;
   assetId?: number;
   accountAddress: string;
@@ -228,16 +260,6 @@ export function SimpleLiquidationDistance({
     });
     dialogRef.current = instance;
   };
-  if (variant === 'row') {
-    return (
-      <SimpleValue
-        compact
-        testID={testID}
-        label={label}
-        value={distance.label}
-      />
-    );
-  }
   let badgeLabel = distance.label;
   if (distance.percent?.gte(100)) {
     badgeLabel = distance.percent.gt(100) ? '≥100%' : '100%';

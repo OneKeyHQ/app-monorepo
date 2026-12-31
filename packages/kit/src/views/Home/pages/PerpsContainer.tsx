@@ -74,6 +74,7 @@ import {
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
   type INumberFormatProps,
@@ -184,6 +185,11 @@ function useEnsureHomePerpsAccount() {
     activeAccount: { account, indexedAccount, wallet },
   } = useActiveAccount({ num: 0 });
 
+  const externalAddress =
+    account?.id && accountUtils.isExternalAccount({ accountId: account.id })
+      ? account.address?.toLowerCase()
+      : undefined;
+
   return useCallback(
     async (isCurrent?: () => boolean) => {
       if (!account?.id && !indexedAccount?.id) {
@@ -194,14 +200,22 @@ function useEnsureHomePerpsAccount() {
           networkId: PERPS_NETWORK_ID,
         });
       if (isCurrent && !isCurrent()) return undefined;
-      return backgroundApiProxy.serviceHyperliquid.changeActivePerpsAccount({
-        indexedAccountId: indexedAccount?.id ?? null,
-        accountId: account?.id ?? null,
-        walletId: wallet?.id ?? null,
-        deriveType: deriveType ?? 'default',
-      });
+      const bound =
+        await backgroundApiProxy.serviceHyperliquid.changeActivePerpsAccount({
+          indexedAccountId: indexedAccount?.id ?? null,
+          accountId: account?.id ?? null,
+          walletId: wallet?.id ?? null,
+          deriveType: deriveType ?? 'default',
+        });
+      if (
+        externalAddress &&
+        bound?.accountAddress?.toLowerCase() !== externalAddress
+      ) {
+        return undefined;
+      }
+      return bound;
     },
-    [account?.id, indexedAccount?.id, wallet?.id],
+    [account?.id, indexedAccount?.id, wallet?.id, externalAddress],
   );
 }
 
@@ -298,6 +312,7 @@ function useOpenPerpAsset() {
             await perpsCustomSettingsAtom.set((previous) => ({
               ...previous,
               mobileTradingMode: 'pro',
+              mobileTradingModeSource: 'spotEntry',
             }));
             defaultLogger.perp.common.perpTradingModeSwitch({
               fromMode: 'simple',
@@ -1042,12 +1057,27 @@ function PerpsDepositButton({
   const { showDepositWithdrawModal } = useShowDepositWithdrawModal('home');
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
 
+  const { isFocused } = useNavigation();
+  const current = useRef<typeof ensureHomePerpsAccount | null>(null);
+  useLayoutEffect(() => {
+    current.current = ensureHomePerpsAccount;
+    return () => {
+      current.current = null;
+    };
+  }, [ensureHomePerpsAccount]);
+
   const handleDeposit = useCallback(async () => {
     if (!canDeposit || isDepositDisabled) {
       return;
     }
-    const activePerpsAccount = await ensureHomePerpsAccount();
-    if (!activePerpsAccount?.accountId || !activePerpsAccount.accountAddress) {
+    const isCurrent = () =>
+      isFocused() && current.current === ensureHomePerpsAccount;
+    const activePerpsAccount = await ensureHomePerpsAccount(isCurrent);
+    if (
+      !isCurrent() ||
+      !activePerpsAccount?.accountId ||
+      !activePerpsAccount.accountAddress
+    ) {
       return;
     }
     await showDepositWithdrawModal('deposit');
@@ -1055,6 +1085,7 @@ function PerpsDepositButton({
     canDeposit,
     ensureHomePerpsAccount,
     isDepositDisabled,
+    isFocused,
     showDepositWithdrawModal,
   ]);
 

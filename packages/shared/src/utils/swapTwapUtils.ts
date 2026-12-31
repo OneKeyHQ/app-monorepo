@@ -9,8 +9,10 @@ import {
   SWAP_TWAP_MIN_INTERVAL_SECONDS,
   SWAP_TWAP_MIN_PARTS,
   SWAP_TWAP_MIN_PROTECTION_PERCENT,
+  SWAP_TWAP_PROVIDER,
 } from '../../types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '../../types/swap/types';
+import { OneKeyLocalError } from '../errors';
 
 import type {
   ISwapCowTwapQuoteCtx,
@@ -409,9 +411,14 @@ export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
     ? windows[0]
     : (state.parts.find((part) => part.status === ESwapTwapPartStatus.OPEN) ??
       nextPendingPart);
-  const unsoldSellAmount = BigNumber.max(
-    new BigNumber(state.totalSellAmount).minus(state.executedSellAmount),
-    0,
+  const totalBN = new BigNumber(state.totalSellAmount);
+  const executedBN = new BigNumber(state.executedSellAmount);
+  const safeExecuted =
+    executedBN.isFinite() && executedBN.gt(0) ? executedBN : new BigNumber(0);
+  const unsoldSellAmount = (
+    totalBN.isFinite() && totalBN.gt(0)
+      ? BigNumber.min(totalBN, BigNumber.max(totalBN.minus(safeExecuted), 0))
+      : new BigNumber(0)
   ).toFixed(0);
   return {
     skippedParts,
@@ -869,7 +876,7 @@ function parseToken(value: unknown): ISwapToken | undefined {
   return value as unknown as ISwapToken;
 }
 
-// Narrow the raw `/swap/v1/quote` item; the raw object is kept for build-tx.
+// Keep the raw provider item from quote/events for build-tx.
 export function parseSwapTwapQuote(
   raw: Record<string, unknown>,
 ): ISwapTwapQuoteResult | undefined {
@@ -908,4 +915,77 @@ export function parseSwapTwapQuote(
       : undefined,
     raw,
   };
+}
+
+// TwapActionSection shows its localized rate-unavailable notice for a key,
+// without exposing internal parser diagnostics in the description.
+function twapQuoteStreamError() {
+  return new OneKeyLocalError({
+    message: 'twap_quote_unavailable',
+    autoToast: false,
+  });
+}
+
+function parseTwapEvent(frame: string) {
+  const payload = frame
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5))
+    .join('\n');
+  if (!payload) return undefined;
+  let event: unknown;
+  try {
+    event = JSON.parse(payload);
+  } catch {
+    throw twapQuoteStreamError();
+  }
+  if (!isRecord(event)) {
+    throw twapQuoteStreamError();
+  }
+  return event;
+}
+
+// TWAP has a single provider. The server closes its SSE response after the
+// quote (or a zero-provider event), so each request owns its complete stream.
+export function parseSwapTwapQuoteEvents(
+  raw: unknown,
+): ISwapTwapQuoteResult | { errorMessage: string } | undefined {
+  if (typeof raw !== 'string') {
+    throw twapQuoteStreamError();
+  }
+  const frames = raw.replace(/\r\n?/g, '\n').split(/\n\n+/);
+  if (frames.pop()?.trim()) {
+    throw twapQuoteStreamError();
+  }
+  let noRoutes = false;
+  let fallback: ISwapTwapQuoteResult | undefined;
+  let rejection: string | undefined;
+  for (const frame of frames) {
+    const event = parseTwapEvent(frame);
+    rejection ||= readString(event?.errorMessage)?.trim();
+    if (event?.totalQuoteCount === 0) noRoutes = true;
+    const items: unknown[] = Array.isArray(event?.data) ? event.data : [];
+    for (const item of items) {
+      if (
+        isRecord(item) &&
+        isRecord(item.info) &&
+        item.info.provider === SWAP_TWAP_PROVIDER
+      ) {
+        const quote = parseSwapTwapQuote(item);
+        if (
+          quote?.errorMessage ||
+          (quote?.shouldWrappedToken && !quote.toAmount)
+        ) {
+          fallback = quote;
+        } else if (quote?.toAmount && quote.quoteResultCtx?.cowTwap) {
+          const amount = new BigNumber(quote.toAmount);
+          if (amount.isFinite() && amount.gt(0)) return quote;
+        }
+      }
+    }
+  }
+  if (fallback) return fallback;
+  if (rejection) return { errorMessage: rejection };
+  if (noRoutes) return undefined;
+  throw twapQuoteStreamError();
 }

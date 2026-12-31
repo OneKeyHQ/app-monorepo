@@ -1017,6 +1017,13 @@ export function UniversalStake({
     initialValue: preparationPolicy
       ? currentAllowance
       : (currentAllowance ?? '0'),
+    expectedAccountAddress: preparationPolicy ? taskAccountAddress : undefined,
+    refreshVersion: preparationPolicy
+      ? protocolInfo?.allowanceRefreshVersion
+      : undefined,
+    deferInitialRead: Boolean(
+      preparationPolicy && footerActionOverride?.loading,
+    ),
     refreshOnMount: Boolean(preparationPolicy),
     retryTrackingOnError: Boolean(preparationPolicy),
     approveType,
@@ -2458,6 +2465,11 @@ export function UniversalStake({
       amountBoxToken.selectedTokenSymbol
       ? {
           title: amountBoxTitle,
+          nativeNetworkId:
+            tokenInfo?.token.isNative &&
+            tokenInfo.token.symbol === amountBoxToken.selectedTokenSymbol
+              ? networkId
+              : undefined,
           tokenSymbol: amountBoxToken.selectedTokenSymbol,
           tokenImageUri: amountBoxToken.selectedTokenImageUri,
           networkImageUri: amountBoxToken.selectedNetworkImageUri,
@@ -2499,7 +2511,13 @@ export function UniversalStake({
     holdsAmountBoxLook &&
     isOwnBalanceLoading &&
     carriedAmountBox?.tokenSymbol === amountBoxToken.selectedTokenSymbol &&
-    carriedAmountBox?.networkImageUri === amountBoxToken.selectedNetworkImageUri
+    // Network icons can be absent until the asset read finishes. For a
+    // confirmed native asset, use its network identity throughout that read.
+    (carriedAmountBox?.nativeNetworkId
+      ? amountBoxCarry?.keepsToken &&
+        carriedAmountBox.nativeNetworkId === networkId
+      : carriedAmountBox?.networkImageUri ===
+        amountBoxToken.selectedNetworkImageUri)
       ? carriedAmountBox?.balance
       : undefined;
 
@@ -6190,6 +6208,7 @@ export function UniversalStake({
   const amountBox = (
     <Stack
       position="relative"
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
     >
       <StakingAmountInput

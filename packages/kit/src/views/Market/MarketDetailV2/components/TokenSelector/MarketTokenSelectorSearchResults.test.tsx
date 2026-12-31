@@ -6,7 +6,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
-import { MarketTokenSelectorSearchResults } from './MarketTokenSelectorSearchResults';
+import {
+  MarketTokenSelectorSearchResults,
+  TokenTabList,
+} from './MarketTokenSelectorSearchResults';
+
+import type { IMarketSearchResultToken } from './MarketTokenSelectorSearchResults';
 
 const mockStockPress = jest.fn();
 const mockMarketPress = jest.fn();
@@ -222,7 +227,17 @@ jest.mock(
   () => ({ MarketStockStar: () => null }),
 );
 jest.mock('./selectorTable', () => ({
-  SelectorTableHeader: () => null,
+  SelectorTableHeader: ({
+    cells,
+    nameColumnWidth,
+  }: {
+    cells: { key: string }[];
+    nameColumnWidth: number;
+  }) => (
+    <span data-testid="table-header" data-name-width={nameColumnWidth}>
+      {cells.map(({ key }) => key).join()}
+    </span>
+  ),
   SelectorPriceChangeCell: () => null,
   SelectorAmountCell: () => null,
   getNextSelectorSortOrder: () => undefined,
@@ -250,12 +265,18 @@ jest.mock('./MarketTokenSelectorRow', () => ({
   MarketTokenSelectorRow: ({
     item,
     onPress,
+    nameColumnWidth,
+    showTradeButton,
   }: {
     item: { id: string };
     onPress: (item: { id: string }) => void;
+    nameColumnWidth: number;
+    showTradeButton?: boolean;
   }) => (
     <button
       data-testid={`search-row-${item.id}`}
+      data-name-width={nameColumnWidth}
+      data-trade={String(Boolean(showTradeButton))}
       type="button"
       onClick={() => onPress(item)}
     >
@@ -284,6 +305,27 @@ const marketItem = {
   volume_24h: '500',
   networkLogoURI: '',
 };
+
+it.each([
+  [undefined, 'liquidity,priceChange,marketCap,turnover'],
+  [true, 'liquidity,priceChange,marketCap,turnover,trade'],
+])(
+  'keeps the Tokens tab header over its rows with showTradeButton=%s',
+  (showTradeButton, columns) => {
+    render(
+      <TokenTabList
+        items={[{ id: 'pepe' } as IMarketSearchResultToken]}
+        onPress={jest.fn()}
+        showTradeButton={showTradeButton}
+      />,
+    );
+    const header = screen.getByTestId('table-header');
+    const row = screen.getByTestId('search-row-pepe');
+    expect(header.textContent).toBe(columns);
+    expect(row.dataset.trade).toBe(String(Boolean(showTradeButton)));
+    expect(row.dataset.nameWidth).toBe(header.dataset.nameWidth);
+  },
+);
 
 describe('MarketTokenSelectorSearchResults', () => {
   beforeEach(() => {

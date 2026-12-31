@@ -46,6 +46,9 @@ function runRelease(t, platform, overrides = {}) {
   for (const dir of [path.dirname(script), path.dirname(cli), mobile])
     fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(ROOT, '.github/scripts/mobile-release.sh'), script);
+  const helper = 'development/scripts/eas-project.js';
+  fs.mkdirSync(path.dirname(path.join(root, helper)), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, helper), path.join(root, helper));
   fs.writeFileSync(
     cli,
     `
@@ -66,7 +69,9 @@ function runRelease(t, platform, overrides = {}) {
     if (process.env.EMIT_EAS_JSON === 'true' && process.env.FAIL_EAS !== 'true') {
       process.stdout.write(JSON.stringify([{
         id: 'eas-build-' + profile,
-        project: { fullName: '@onekeyhq/onekey-wallet', slug: 'onekey-wallet' },
+        ...(profile === 'production'
+          ? { project: { fullName: '@onekeyhq/onekey-wallet', slug: 'onekey-wallet' } }
+          : { app: { id: '640c3c38-d160-48c3-b4a3-40d4fc8aeb08', ownerAccount: { name: 'onekeyhq' }, slug: 'onekey-wallet' } }),
       }]) + '\\n');
     }
     process.exitCode = process.env.FAIL_EAS === 'true' ? 17 : 0;

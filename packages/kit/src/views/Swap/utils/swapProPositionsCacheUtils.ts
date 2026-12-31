@@ -6,7 +6,10 @@ import {
   SWAP_PRO_POSITIONS_CACHE_VERSION,
   pruneSwapProPositionsCacheValue,
 } from '@onekeyhq/shared/src/utils/coldStartCacheSnapshotUtils';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import type {
+  ESwapTabSwitchType,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 
 import { compareTradePositionFiatValues } from './tradePositionUtils';
 
@@ -36,6 +39,10 @@ export type ISwapProPositionsRuntimeEntry = {
   status: 'loading' | 'refreshing' | 'success' | 'error';
   tokens: ISwapToken[];
   resolvedNetworkIds?: string[];
+  // Only settled network requests have IDs. Account discovery can fail earlier.
+  failedNetworkIds?: string[];
+  // Identifies an explicit retry even when cached rows make this a background refresh.
+  retryMode?: ESwapTabSwitchType;
   accountScope?: string;
   networkAccounts?: Record<string, { accountId: string; apiAddress: string }>;
   // Leaving a non-default override changes the effective account set.

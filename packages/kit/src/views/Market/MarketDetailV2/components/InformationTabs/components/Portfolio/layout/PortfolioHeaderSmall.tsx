@@ -6,6 +6,11 @@ import { DashText, SizableText, Stack, XStack } from '@onekeyhq/components';
 import SwapProPositionListHeader from '@onekeyhq/kit/src/views/Swap/components/SwapProPositionListHeader';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import {
+  PORTFOLIO_BALANCE_COLUMN_WIDTH,
+  PORTFOLIO_TOTAL_PNL_COLUMN_WIDTH,
+} from './portfolioColumnConstants';
+
 const commonTextProps = { size: '$bodySm', color: '$textSubdued' } as const;
 
 function PortfolioHeaderSmallBase({ isStock = false }: { isStock?: boolean }) {
@@ -21,7 +26,11 @@ function PortfolioHeaderSmallBase({ isStock = false }: { isStock?: boolean }) {
 
   return (
     <XStack px="$5" py="$2" alignItems="center">
-      <SizableText {...commonTextProps} w={100} minWidth={0}>
+      <SizableText
+        {...commonTextProps}
+        w={PORTFOLIO_BALANCE_COLUMN_WIDTH}
+        minWidth={0}
+      >
         {intl.formatMessage({ id: ETranslations.global_balance })}
       </SizableText>
       <XStack flex={1} flexBasis={0} minWidth={0} justifyContent="flex-end">
@@ -40,7 +49,7 @@ function PortfolioHeaderSmallBase({ isStock = false }: { isStock?: boolean }) {
           })}
         </DashText>
       </XStack>
-      <XStack w={110} justifyContent="flex-end">
+      <XStack w={PORTFOLIO_TOTAL_PNL_COLUMN_WIDTH} justifyContent="flex-end">
         <DashText
           size="$bodySm"
           color="$textSubdued"

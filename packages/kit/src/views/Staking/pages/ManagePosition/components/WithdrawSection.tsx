@@ -596,9 +596,11 @@ export const WithdrawSection = ({
   const hasApprovalToken = Boolean(approvalToken);
   const approvalTokenAddress = approvalToken?.address;
   const approvalTokenIsNative = approvalToken?.isNative;
+  // Only the Borrow forms need a seed. EarnWithdrawForm tracks its own target.
   const { result: initialAllowanceResult } = usePromiseResult(
     async () => {
       if (
+        !useBorrowApi ||
         !effectiveApproveType ||
         !approveSpenderAddress ||
         !accountId ||
@@ -636,6 +638,7 @@ export const WithdrawSection = ({
       accountId,
       networkId,
       providerName,
+      useBorrowApi,
       hasApprovalToken,
       approvalTokenAddress,
       approvalTokenIsNative,
@@ -1158,6 +1161,7 @@ export const WithdrawSection = ({
       const isQueued = Boolean(useEthenaCooldown) || withdrawType === 'queued';
       const isShareTokenWithdraw = amountUnit === 'shares';
       const notifySuccess = (result?: IUniversalWithdrawResult) => {
+        const effectiveIsQueued = result?.isQueued ?? isQueued;
         onSuccess?.({
           amount,
           symbol:
@@ -1166,8 +1170,8 @@ export const WithdrawSection = ({
               : protocolInfo?.withdrawApprove?.inputToken?.symbol) ??
             effectiveTokenSymbol,
           logoURI: token?.logoURI,
-          isQueued,
-          claimableAt: isQueued ? result?.claimableAt : undefined,
+          isQueued: effectiveIsQueued,
+          claimableAt: effectiveIsQueued ? result?.claimableAt : undefined,
           isShareAmount: isShareTokenWithdraw,
           receivedAmount: isShareTokenWithdraw ? undefined : receiveAmount,
         });
@@ -1792,7 +1796,6 @@ export const WithdrawSection = ({
           onQuoteRefreshingChange={onQuoteRefreshingChange}
           approveType={effectiveApproveType}
           approveTarget={approveTarget}
-          currentAllowance={initialAllowanceResult?.allowanceParsed}
           receiptTokenRate={
             protocolInfo?.withdrawApprove?.receiptTokenRate ??
             protocolInfo?.receiptTokenRate ??

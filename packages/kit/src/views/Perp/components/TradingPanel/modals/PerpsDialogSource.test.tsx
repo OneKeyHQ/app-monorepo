@@ -7,6 +7,7 @@ import { showAddPositionDialog } from '../../OrderInfoPanel/AddPositionDialog';
 import { showLimitOrderDialog } from '../panels/LimitOrderForm';
 
 import { showOrderConfirmDialog } from './OrderConfirmModal';
+import { showPerpsUnifoldDepositMenuDialog } from './UnifoldDeposit/showUnifoldDepositModals';
 
 import type { IntlShape } from 'react-intl';
 
@@ -57,6 +58,9 @@ jest.mock('../components/LiquidationPriceDisplay', () => ({}));
 jest.mock('../selectors/bboDisplay', () => ({}));
 jest.mock('./AggressiveLimitPriceWarning', () => ({}));
 jest.mock('./EnableTradingStepsDialog', () => ({}));
+jest.mock('./UnifoldDeposit/DepositMethodIllustration', () => ({}));
+jest.mock('./UnifoldDeposit/UnifoldTrackerContent', () => ({}));
+jest.mock('./UnifoldDeposit/UnifoldTransferContent', () => ({}));
 jest.mock('../panels/PerpTradingForm', () => ({}));
 jest.mock('../components/PerpsAccountNumberValue', () => ({}));
 jest.mock('../components/PerpsFirstDepositPromptCard', () => ({}));
@@ -70,6 +74,37 @@ jest.mock('../../PerpsSlider', () => ({}));
 const intl = { formatMessage: ({ id }: { id: string }) => id } as IntlShape;
 const sourcePage = { hostKey: 'main-host', ownerKey: 'perps-page' };
 const orderOptions = { intl, expectedAccountAddress: '0xabc' };
+
+describe('Perps deposit menu presentation', () => {
+  beforeEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    { ios26: true, pad: false, inPage: true, scoped: true },
+    { ios26: true, pad: false, inPage: false, scoped: false },
+    { ios26: true, pad: true, inPage: true, scoped: false },
+    { ios26: false, pad: false, inPage: true, scoped: false },
+  ])(
+    'uses the bottom-aligned page sheet only on iOS 26 phones with a page host ($ios26, $pad, $inPage)',
+    ({ ios26, pad, inPage, scoped }) => {
+      jest.replaceProperty(platformEnv, 'isNativeIOS26Plus', ios26);
+      jest.replaceProperty(platformEnv, 'isNativeIOSPhone', !pad);
+      const pageShow = jest.fn(() => ({
+        ...mockDialog,
+        getForm: () => undefined,
+      }));
+      showPerpsUnifoldDepositMenuDialog({
+        intl,
+        walletName: 'OneKey',
+        showTrackerAction: false,
+        onAction: jest.fn(),
+        dialogInTab: inPage ? { show: pageShow } : undefined,
+      });
+      expect(pageShow).toHaveBeenCalledTimes(scoped ? 1 : 0);
+      expect(Dialog.show).toHaveBeenCalledTimes(scoped ? 0 : 1);
+    },
+  );
+});
 
 describe('Perps global tickets restore their source page inside content', () => {
   beforeEach(() => jest.clearAllMocks());

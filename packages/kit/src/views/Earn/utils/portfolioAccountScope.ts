@@ -20,6 +20,14 @@ export function earnPortfolioAccountScope({
   ]);
 }
 
+// Home, the portfolio, offer facts and detail must all open the same bucket.
+// Legacy readers have no fiat namespace; an absent key stays absent.
+export function earnPositionCacheKey(key: string, sharedCurrency?: string) {
+  return key && sharedCurrency !== undefined
+    ? stableStringify([key, sharedCurrency])
+    : key;
+}
+
 export function earnPortfolioDataScope({
   earnAccountKey,
   account,

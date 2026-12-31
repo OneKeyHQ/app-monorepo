@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioPositionsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
-import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import type { IEarnPositionManageTarget } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
@@ -14,7 +13,10 @@ import {
 import { useRememberedAccountMarket } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { homePositionReadState } from '../../hooks/earnHomePositions';
 import { useEarnAccountKey } from '../../hooks/useEarnAccountKey';
-import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
+import {
+  earnPortfolioAccountScope,
+  earnPositionCacheKey,
+} from '../../utils/portfolioAccountScope';
 
 import type { IDesktopCatalogRow } from '../../components/desktopHome/desktopCatalog';
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
@@ -26,15 +28,18 @@ type IPositionBucket = ReturnType<
 function readProtocolDeposit(
   bucket: IPositionBucket,
   { networkId, provider, symbol, vault }: IEarnPositionManageTarget,
+  allowMissingVault: boolean,
 ) {
   const { requestedScopes, scopes, failures } = bucket;
   const readState = homePositionReadState({
     requests: requestedScopes,
+    allowMissingVault,
     results: scopes,
     failures,
     isLoading: !requestedScopes,
   });
   const value = readState(provider, networkId, symbol, vault);
+  if (value === 'pending' && requestedScopes?.length) return 'pending' as const;
   return typeof value === 'number' ? value : undefined;
 }
 
@@ -68,6 +73,7 @@ function getPositionRef(
 export function useEarnOfferDeposit(
   offer: IEarnDesktopHoldOffer,
   rows?: IDesktopCatalogRow[],
+  fallbackSymbol?: string,
 ) {
   const { id: currency } = useCurrency();
   const {
@@ -80,12 +86,22 @@ export function useEarnOfferDeposit(
     indexedAccountId: account?.indexedAccountId || indexedAccount?.id,
   });
   const bucket = walletKey
-    ? cache[stableStringify([walletKey, currency])]
+    ? cache[earnPositionCacheKey(walletKey, currency)]
     : undefined;
-  const ref = useMemo(
-    () => getPositionRef(offer, rows, currency),
-    [offer, rows, currency],
-  );
+  const ref = useMemo(() => {
+    // The phone product list on Electron has no catalog id. Only the offer
+    // identity changes here. Balances still come from the scoped reader.
+    if (!offer.catalogOffer && offer.kind === 'protocol' && fallbackSymbol) {
+      const { network, provider, symbol } = offer.item;
+      return {
+        networkId: network.networkId,
+        provider: provider.name,
+        symbol: symbol || fallbackSymbol,
+        vault: provider.vault,
+      };
+    }
+    return getPositionRef(offer, rows, currency);
+  }, [offer, rows, currency, fallbackSymbol]);
   const market = useRememberedAccountMarket(
     ref && 'reserveAddress' in ref ? buildBorrowMarketKey(ref) : '',
     currency,
@@ -94,8 +110,8 @@ export function useEarnOfferDeposit(
     if (!ref) return undefined;
     if ('reserveAddress' in ref)
       return getCatalogSupplyDeposit(market, ref.networkId, ref.reserveAddress);
-    if (bucket?.accountScope !== stableStringify([owner, currency]))
+    if (bucket?.accountScope !== earnPositionCacheKey(owner, currency))
       return undefined;
-    return readProtocolDeposit(bucket, ref);
-  }, [bucket, owner, currency, market, ref]);
+    return readProtocolDeposit(bucket, ref, !offer.catalogOffer);
+  }, [bucket, owner, currency, market, ref, offer.catalogOffer]);
 }

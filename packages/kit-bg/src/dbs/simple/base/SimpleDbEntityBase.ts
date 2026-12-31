@@ -192,7 +192,7 @@ abstract class SimpleDbEntityBase<T> {
       } catch (error) {
         if (
           !this.enableUnreadableRecordSelfHeal ||
-          !isUnreadableStorageValueError(error)
+          !isUnreadableStorageValueError(error, this.entityName)
         ) {
           throw error;
         }
@@ -208,6 +208,7 @@ abstract class SimpleDbEntityBase<T> {
         // vetoes the delete: pending at read start, still pending now, or
         // started since.
         savedDataStr = await retryUnreadableStorageRead({
+          entityName: this.entityName,
           read: () => this.appStorage.getItem(this.entityKey),
           shouldDelete: () =>
             pendingWritesBefore === 0 &&

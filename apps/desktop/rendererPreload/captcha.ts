@@ -6,7 +6,8 @@ import {
   parseCaptchaMessage,
 } from '@onekeyhq/shared/src/utils/captchaMessage';
 
-// This guest preload ships in the signed renderer bundle, not the app shell.
+// Packaged builds always load this guest preload from app.asar; renderer
+// bundle updates do not replace it.
 export function installCaptchaBridge(): boolean {
   const url = globalThis.location.href;
   if (!isDesktopCaptchaPage(url)) return false;

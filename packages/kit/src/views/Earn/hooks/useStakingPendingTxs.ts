@@ -1253,6 +1253,14 @@ export const useStakingPendingTxsByInfo = ({
     };
   }, []);
 
+  // Send has written the local record, but its confirmation modal can still
+  // cover this page. Read it before allowing a second claim, without an RPC.
+  const refreshLocalPending = useCallback(async () => {
+    if (mountedRef.current && isActive) {
+      await refreshPendingTxs({ alwaysSetState: true });
+    }
+  }, [isActive, refreshPendingTxs]);
+
   // Refresh both account history and pending transactions
   const refreshPendingWithHistory = useCallback(async () => {
     const accounts = Object.entries(networkAccountMapRef.current).filter(
@@ -1333,6 +1341,7 @@ export const useStakingPendingTxsByInfo = ({
       accountMetaLoading !== false ||
       filteredTxsLoading !== false ||
       isSettling,
+    refreshLocalPending,
     refreshPending: refreshPendingWithHistory,
   };
 };

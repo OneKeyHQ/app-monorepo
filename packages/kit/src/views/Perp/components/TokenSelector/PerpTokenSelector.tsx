@@ -23,7 +23,6 @@ import {
   type IInputProps,
   type IListViewRef,
   Icon,
-  IconButton,
   ListView,
   NATIVE_HIT_SLOP,
   NumberSizeableText,
@@ -149,6 +148,7 @@ import {
   isPerpTokenSelectorSpotTab,
 } from '../../utils/tokenSelectorTabs';
 import { PerpOverlayScrollbar } from '../PerpOverlayScrollbar';
+import { PerpSidebarToggle } from '../PerpSidebarToggle';
 
 import { FavoritesEmptyState } from './FavoritesEmptyState';
 import {
@@ -2067,9 +2067,6 @@ export function PerpTokenSelectorSidebar({
   const market = useActiveTradeDisplay();
   const intl = useIntl();
   const [{ routeFocused }] = useTradeRouteViewStateAtom();
-  const collapseLabel = intl.formatMessage({
-    id: ETranslations.shortcut_hide_sidebar,
-  });
   const isActive = routeFocused && !collapsed;
   useTokenSelectorOpen(isActive);
   return (
@@ -2078,7 +2075,8 @@ export function PerpTokenSelectorSidebar({
         h={PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight}
         justifyContent="space-between"
         flexShrink={0}
-        {...TOKEN_SELECTOR_SIDEBAR_PADDING}
+        pl="$4"
+        pr={onCollapse ? '$2.5' : '$4'}
         borderBottomWidth="$px"
         borderBottomColor="$borderSubdued"
       >
@@ -2086,17 +2084,7 @@ export function PerpTokenSelectorSidebar({
           name={intl.formatMessage({ id: ETranslations.global_market })}
         />
         {onCollapse ? (
-          <IconButton
-            alignSelf="center"
-            testID={PerpTestIDs.CollapseMarketSidebar}
-            icon="SidebarLeftArrowCustom"
-            size="small"
-            variant="tertiary"
-            accessibilityLabel={collapseLabel}
-            title={collapseLabel}
-            tooltipProps={{ triggerAsChild: 'except-style' }}
-            onPress={onCollapse}
-          />
+          <PerpSidebarToggle panel="market" onPress={onCollapse} />
         ) : null}
       </XStack>
       <PerpTokenSelectorContent sidebarMarket={market} isActive={isActive} />

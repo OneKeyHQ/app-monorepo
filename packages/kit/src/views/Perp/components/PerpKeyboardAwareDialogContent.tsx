@@ -39,7 +39,11 @@ function NativeDialogContent({
   keypadAction,
 }: IContentProps) {
   const scroll = useRef<ScrollViewInstance>(null);
-  const [keypad] = useState(() => createTradingKeypad(scroll));
+  const [keypad] = useState(() =>
+    createTradingKeypad(scroll, {
+      holdOnBlur: inPage && platformEnv.isNativeIOS,
+    }),
+  );
   const activeId = useSyncExternalStore(
     keypad.subscribe,
     keypad.getActiveId,

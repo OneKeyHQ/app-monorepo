@@ -90,6 +90,7 @@ import type { IBackgroundApi } from '../apis/IBackgroundApi';
 import type { EDBAccountType } from '../dbs/local/consts';
 import type { IDBAccount, IDBWalletId } from '../dbs/local/types';
 import type { HardwareAllNetworkGetAddressResponse } from '../services/ServiceHardware/HardwareAllNetworkGetAddressResponse';
+import type { IPerpsDepositOrderAtom } from '../states/jotai/atoms';
 import type { AllNetworkAddressParams, IDeviceType } from '@onekeyfe/hd-core';
 import type { HDNodeType } from '@onekeyfe/hd-transport';
 import type { ChainForFingerprint } from '@onekeyfe/hwk-adapter-core';
@@ -743,6 +744,12 @@ export type ITransferInfo = {
   // BTC Coin Control
   selectedUtxoKeys?: string[]; // Format: "txid:vout" for manually selected UTXOs
   utxoSelectionStrategy?: EUtxoSelectionStrategy; // Strategy for UTXO selection
+  // BTC forks: the amount was picked with "Max". Kept on the transfer, which is all a fee change rebuilds the
+  // transaction from.
+  isMaxSend?: boolean;
+  // BTC forks: the coins that "Max" send swept when it was first built, as "txid:vout". A rebuild sweeps the same
+  // ones, whatever has confirmed or arrived since.
+  maxSendUtxoKeys?: string[];
 
   // Bulk send: fee-on-transfer tokens require direct transferFrom per recipient
   isFeeOnTransferToken?: boolean;
@@ -864,6 +871,17 @@ export type ISendConfirmationPreparation = {
   };
 };
 
+// Goes with the transaction of a Perps deposit, so that the background can
+// follow the deposit without the form that started it.
+export type IPerpsDepositInfo = Omit<
+  IPerpsDepositOrderAtom,
+  'fromTxId' | 'toTxId' | 'status' | 'time' | 'keepForHistoryConfirmation'
+> & {
+  // The Perps account that gets the money, whatever network it comes from.
+  receiverAddress: string;
+  fromAmount: string;
+};
+
 export interface IBuildUnsignedTxParams {
   unsignedTx?: IUnsignedTxPro;
   encodedTx?: IEncodedTx;
@@ -872,6 +890,7 @@ export interface IBuildUnsignedTxParams {
   wrappedInfo?: IWrappedInfo;
   swapInfo?: ISwapTxInfo;
   stakingInfo?: IStakingInfo;
+  perpsDepositInfo?: IPerpsDepositInfo;
   specifiedFeeRate?: string;
   prevNonce?: number;
   prefetchedOnChainNonce?: {

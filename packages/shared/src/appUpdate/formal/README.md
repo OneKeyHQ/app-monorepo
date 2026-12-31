@@ -137,6 +137,27 @@ independent invocation without forwarding a stale command or resetting a live
 machine. Review new states and inputs in the HTML matrix. Unclassified pairs,
 conflicting classifications and invalid entry points fail verification.
 
+## Desktop capsule acceptance checks
+
+Use a direct desktop app-shell release with a usable download source.
+Run the silent cases with automatic downloads enabled. Check the header
+with no other windows covering it first.
+
+| Scenario                     | Expected result                                                                                                                                                               |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Silent discovery             | At `notify`, no update button, popover or dialog appears.                                                                                                                     |
+| Manual offer becomes silent  | If preflight changes only the strategy, recheck automatic download preference and eligibility. Start once if allowed. A changed package needs fresh consent.                  |
+| Transfer and verification    | Once the download starts, the capsule displays progress, then verification. Details stay closed until requested.                                                              |
+| Network retries exhausted    | The capsule shows an error. Open details and retry once. The transfer resumes without opening the full-page flow. Integrity failures retain their existing security handling. |
+| Ready                        | The capsule offers restart. After installation the completion banner follows its existing lifetime.                                                                           |
+| Automatic downloads disabled | The silent offer remains available for manual download. Seamless transfers stay hidden.                                                                                       |
+| User starts a download       | Close the preview. If the capsule is usable after the preview exits, leave details closed. If settings still covers the header, show one fallback details dialog.             |
+| User requests details        | Open the capsule or use the same fallback if covered. Never present details over a lock screen or protected overlay.                                                          |
+
+`HeaderSurface` controls visibility. The existing `Capsule` rule selects
+progress, error and restart controls. These checks do not change the transfer
+or installation policy. Force, store and manual-install flows keep their own UI.
+
 ## Generate and review
 
 Run from the App root with Node, Java 17, Kotlin, Swift, Git and the normal immutable Yarn

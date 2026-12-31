@@ -1090,6 +1090,7 @@ export function useSwapStockAmountInputState({
     inputToken: amountInputToken,
     inputTokenNetworkLogoURI,
     inputValue: fromTokenAmount.value,
+    maxAmountSnapshot: fromTokenAmount.maxAmountSnapshot,
     isBalanceLoadedZero,
     isBuySide,
     onBalanceMaxPress,

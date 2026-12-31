@@ -176,6 +176,22 @@ function hasPageSections(value: unknown): value is IRecord {
   );
 }
 
+function isPairUsable(entry: unknown): boolean {
+  if (!isRecord(entry)) {
+    return false;
+  }
+  return (
+    typeof entry.marketAddress === 'string' &&
+    typeof entry.marketName === 'string' &&
+    [entry.collateral, entry.loan].every(
+      (token) =>
+        isRecord(token) &&
+        typeof token.reserveAddress === 'string' &&
+        typeof token.symbol === 'string',
+    )
+  );
+}
+
 // The page's sections, every asset row usable: what parseBorrowReservesPayload
 // hands out
 export function isBorrowReservesPayloadUsable(
@@ -183,6 +199,8 @@ export function isBorrowReservesPayloadUsable(
 ): value is IBorrowReserveItem {
   return (
     hasPageSections(value) &&
+    (value.pairs === undefined ||
+      (Array.isArray(value.pairs) && value.pairs.every(isPairUsable))) &&
     ASSET_SECTIONS.every((section) =>
       (readAssets(value, section) ?? []).every((entry) =>
         isAssetUsable(entry, ASSET_AMOUNT_KEYS[section]),
@@ -194,7 +212,8 @@ export function isBorrowReservesPayloadUsable(
 /**
  * GET /earn/v1/borrow/reserves' payload, or undefined without the sections
  * the page needs. An asset row without its reserve, token symbol or amount
- * title is left out alone; an amount without a description gets an empty one.
+ * title is left out alone, as is a pair without its market or its tokens; an
+ * amount without a description gets an empty one.
  */
 export function parseBorrowReservesPayload(
   value: unknown,
@@ -203,6 +222,11 @@ export function parseBorrowReservesPayload(
     return undefined;
   }
   const payload: IRecord = { ...value };
+  if (value.pairs !== undefined) {
+    payload.pairs = Array.isArray(value.pairs)
+      ? value.pairs.filter(isPairUsable)
+      : undefined;
+  }
   for (const section of ASSET_SECTIONS) {
     const list = value[section];
     const assets = readAssets(value, section);
@@ -216,7 +240,8 @@ export function parseBorrowReservesPayload(
     payload[section] = {
       ...list,
       assets: usable,
-      ...(section === 'borrowed' && usable.length !== assets.length
+      ...((section === 'borrowed' || section === 'supplied') &&
+      usable.length !== assets.length
         ? { hasDroppedAssets: true }
         : {}),
     };

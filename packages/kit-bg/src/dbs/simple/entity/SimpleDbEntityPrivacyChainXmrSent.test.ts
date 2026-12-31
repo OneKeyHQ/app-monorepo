@@ -207,4 +207,35 @@ describe('privacy chain xmr sent records', () => {
       x2: { recipient: '4kept' },
     });
   });
+
+  it('matches tx keys case-insensitively and trims whitespace', async () => {
+    const { entity } = createEntity();
+    const software = { txKey: '22'.repeat(32), additionalTxKeys: [] };
+    const txid = `${'aBcDeF'.repeat(10)}1234`;
+    await entity.recordXmrSent({
+      accountId: 'account',
+      txid,
+      recipient: '4soft',
+      txKeys: software,
+    });
+
+    await expect(
+      entity.getXmrSentTxKeys({
+        accountId: 'account',
+        txid: `  ${txid.toUpperCase()}  `,
+      }),
+    ).resolves.toEqual(software);
+    await expect(
+      entity.getXmrSentTxKeys({
+        accountId: 'account',
+        txid: txid.toLowerCase(),
+      }),
+    ).resolves.toEqual(software);
+    await expect(
+      entity.getXmrSentTxKeys({
+        accountId: 'account',
+        txid: '   ',
+      }),
+    ).resolves.toBeUndefined();
+  });
 });

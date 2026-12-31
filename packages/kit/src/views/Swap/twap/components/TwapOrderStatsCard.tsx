@@ -88,11 +88,13 @@ export function TwapOrderStatsCard({
   state,
   progress,
   isEnded,
+  isCancelPending,
 }: {
   order: ISwapTwapLocalOrder;
   state: ISwapTwapOrderState;
   progress: ReturnType<typeof getTwapDisplayProgress>;
   isEnded: boolean;
+  isCancelPending: boolean;
 }) {
   const intl = useIntl();
   const [inverted, setInverted] = useState(false);
@@ -102,7 +104,10 @@ export function TwapOrderStatsCard({
     toToken: order.toToken,
     inverted,
   });
-  const orderBadge = getTwapOrderStatusBadgeConfig(state.status, order);
+  const orderBadge = getTwapOrderStatusBadgeConfig(
+    state.status,
+    isCancelPending,
+  );
   const isHistory = isEnded || order.manualCancel;
   const surplus = formatTwapSurplusPercent(state);
   const surplusTitle = intl.formatMessage({

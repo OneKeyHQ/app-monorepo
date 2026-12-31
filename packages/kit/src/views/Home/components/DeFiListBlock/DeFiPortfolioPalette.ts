@@ -22,7 +22,7 @@ export const PORTFOLIO_PALETTE_TOKENS = [
 ] as const;
 
 /** Token for the "Others" (aggregated remainder) slice. */
-export const PORTFOLIO_OTHERS_TOKEN = '$neutral6';
+export const PORTFOLIO_OTHERS_TOKEN = '$neutral8';
 
 /** Token for the empty-ring state (when no DeFi positions exist). */
 export const PORTFOLIO_EMPTY_RING_TOKEN = '$neutral5';

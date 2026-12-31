@@ -367,8 +367,10 @@ export function isLendingRowActionDisabled(
  * market's rows read from the market itself (web, demo 11-03) open the
  * market page's own windows: Withdraw on a supply and Repay on a loan, each
  * off where the market page has it off; the windows show what the health
- * factor becomes. A claim or cancel acts on its whole server position, so
- * only the position's first row in the section carries it.
+ * factor becomes. In the desktop app a supply has Supply beside its Withdraw,
+ * on or off by itself (`disabled` here is Withdraw's or Repay's). A claim or
+ * cancel acts on its whole server position, so only the position's first row
+ * in the section carries it.
  */
 export type IEarnHoldingRowAction =
   | { kind: 'redeem' }

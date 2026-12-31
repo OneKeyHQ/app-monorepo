@@ -32,7 +32,10 @@ import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/Trad
 import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
 import { useMobileChartAxes } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useMobileChartAxes';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
-import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import {
+  useActiveTradeInstrumentAtom,
+  useHyperliquidActions,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveAccountAtom,
   usePerpsCandlesWebviewReloadHookAtom,
@@ -105,6 +108,15 @@ export function PerpCandles({
     !!(platformEnv.isWeb || platformEnv.isDesktop);
   const [depthSelected, setDepthSelected] = useState(false);
   const showDepthChart = supportsDepthChart && depthSelected;
+  const actions = useHyperliquidActions();
+  useEffect(() => {
+    if (!showDepthChart || !isVisible) return;
+    const { setTradeRouteViewState } = actions.current;
+    setTradeRouteViewState({ desktopDepthChartActive: true });
+    return () => {
+      setTradeRouteViewState({ desktopDepthChartActive: false });
+    };
+  }, [actions, showDepthChart, isVisible]);
   useEffect(() => {
     if (!supportsDepthChart) setDepthSelected(false);
   }, [supportsDepthChart]);

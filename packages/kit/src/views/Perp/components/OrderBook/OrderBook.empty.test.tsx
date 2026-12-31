@@ -596,6 +596,49 @@ describe('OrderBook mobile display modes', () => {
   });
 });
 
+it('resizes both horizontal ladders beyond 13 levels without filling missing prices', () => {
+  const asks = Array.from({ length: 30 }, (_, i) => ({
+    n: 1,
+    px: String(101 + i),
+    sz: '1',
+  }));
+  const bids = Array.from({ length: 18 }, (_, i) => ({
+    n: 1,
+    px: String(99 - i),
+    sz: '1',
+  }));
+  const book = (levels: number) => (
+    <OrderBook
+      horizontal
+      variant="mobileHorizontal"
+      showTickSelector={false}
+      priceDecimals={0}
+      selectedTickOption={{
+        targetTick: 1,
+        apiTick: 1,
+        exact: true,
+        nSigFigs: 3,
+        multiplier: 1,
+        label: '1',
+        value: '1',
+      }}
+      maxLevelsPerSide={levels}
+      bids={bids}
+      asks={asks}
+    />
+  );
+  const view = render(book(25));
+  expect(view.getByText('125')).toBeTruthy();
+  expect(view.queryByText('126')).toBeNull();
+  expect(view.getByText('82')).toBeTruthy();
+  expect(view.queryByText('81')).toBeNull();
+  view.rerender(book(10));
+  expect(view.getByText('110')).toBeTruthy();
+  expect(view.queryByText('111')).toBeNull();
+  expect(view.getByText('90')).toBeTruthy();
+  expect(view.queryByText('89')).toBeNull();
+});
+
 describe('OrderBook Android horizontal layout', () => {
   afterEach(() => {
     mockIsNativeAndroid = false;

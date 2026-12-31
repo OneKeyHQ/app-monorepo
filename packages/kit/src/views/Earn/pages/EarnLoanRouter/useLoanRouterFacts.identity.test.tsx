@@ -187,6 +187,62 @@ it('requires fresh facts after a selector A to B to A change', async () => {
   expect(view.result.current.byRoute.get('market')?.collateralSupplied).toBe(2);
 });
 
+it('retires the prior currency and its captured action before refreshing the same account', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  mockReserves
+    .mockResolvedValueOnce(reserves('1'))
+    .mockReturnValueOnce(pending.promise);
+  const view = renderHook(
+    (currencyId: string) => useLoanRouterFacts({ routes: [route], currencyId }),
+    { initialProps: 'usd' },
+  );
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  const previous = view.result.current.isFactsCurrent;
+  view.rerender('cny');
+  expect(previous()).toBe(false);
+  expect(view.result.current.byRoute.has('market')).toBe(false);
+  await act(async () => {
+    pending.resolve(reserves('2'));
+    await pending.promise;
+  });
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  expect(previous()).toBe(false);
+});
+
+it('requires a new USD result after returning from a pending CNY request', async () => {
+  const cny = Promise.withResolvers<unknown>();
+  const usd = Promise.withResolvers<unknown>();
+  mockReserves
+    .mockResolvedValueOnce(reserves('1'))
+    .mockReturnValueOnce(cny.promise)
+    .mockReturnValueOnce(usd.promise);
+  const view = renderHook(
+    (currencyId: string) => useLoanRouterFacts({ routes: [route], currencyId }),
+    { initialProps: 'usd' },
+  );
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  const previous = view.result.current.isFactsCurrent;
+  view.rerender('cny');
+  await waitFor(() => expect(mockReserves).toHaveBeenCalledTimes(2));
+  view.rerender('usd');
+  await waitFor(() => expect(mockReserves).toHaveBeenCalledTimes(3));
+  expect(previous()).toBe(false);
+  expect(view.result.current.byRoute.has('market')).toBe(false);
+  expect(view.result.current.isFactsCurrent()).toBe(false);
+  await act(async () => {
+    cny.resolve(reserves('99'));
+    await cny.promise;
+  });
+  expect(view.result.current.byRoute.has('market')).toBe(false);
+  await act(async () => {
+    usd.resolve(reserves('2'));
+    await usd.promise;
+  });
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  expect(previous()).toBe(false);
+  expect(view.result.current.byRoute.get('market')?.collateralSupplied).toBe(2);
+});
+
 it('does not authorize facts while selected and active accounts are out of sync', async () => {
   mockReserves.mockResolvedValue(reserves('1'));
   mockSelectorAligned = false;
@@ -291,8 +347,18 @@ it('does not publish account facts when final address verification fails', async
   mockReserves.mockResolvedValue(reserves('1'));
   mockGetAddress.mockRejectedValue(new Error('unavailable'));
   const view = renderHook(() => useLoanRouterFacts({ routes: [route] }));
+  expect(view.result.current.isRoutePending('market')).toBe(true);
   await waitFor(() => expect(view.result.current.hasFailedRoutes).toBe(true));
+  expect(view.result.current.isLoaded).toBe(true);
   expect(view.result.current.byRoute.has('market')).toBe(false);
+  expect(view.result.current.isRoutePending('market')).toBe(false);
+  mockGetAddress.mockResolvedValue('0xowner');
+  await act(async () => {
+    await view.result.current.refresh();
+  });
+  expect(view.result.current.hasFailedRoutes).toBe(false);
+  expect(view.result.current.isRoutePending('market')).toBe(false);
+  expect(view.result.current.byRoute.has('market')).toBe(true);
 });
 
 it('does not publish a late result from before an A to B to A update', async () => {

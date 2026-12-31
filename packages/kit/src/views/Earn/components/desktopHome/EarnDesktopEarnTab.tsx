@@ -88,6 +88,7 @@ import {
   getCatalogDepositRoute,
   getCatalogDeposits,
   getCatalogMaturity,
+  getCatalogProviderName,
   getOfferRateLabel,
   isCatalogEntryAvailable,
   sortTokenOffers,
@@ -116,6 +117,7 @@ import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { warmEarnProtocolDetails, warmLendingReserve } from './earnDesktopWarm';
+import { EarnMoreToggle } from './EarnMoreToggle';
 import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useStableItems } from './useContentStable';
 import { useDesktopCatalog } from './useDesktopCatalog';
@@ -165,6 +167,8 @@ const ROW_GAP = '$3';
 // Every row is as tall as one with a "Deposited" line, so the list keeps one
 // rhythm whichever tokens hold deposits
 const ROW_HEIGHT = 56;
+// The rows listed over "Show N more", as many as Loans lists at first
+const TOKEN_ROW_LIMIT = 20;
 // Mount the first visible page synchronously and slice off-screen rows across
 // short timer batches so a 100+ token catalog never blocks cold start in one
 // >50ms long task while still reaching full DOM presence for instant filters.
@@ -918,7 +922,7 @@ function TokenOffers({
   // A row opens its option's details page, a redeemable one's too: taking
   // out is on that page, with the position
   const handleProtocolPress = useCallback(
-    (item: IStakeProtocolListItem) => {
+    (item: IStakeProtocolListItem, fromPortfolio?: boolean) => {
       void EarnNavigation.pushToEarnProtocolDetails(navigation, {
         networkId: item.network.networkId,
         symbol: row.catalog ? item.symbol || asset.symbol : asset.symbol,
@@ -928,6 +932,7 @@ function TokenOffers({
           : undefined,
         vaultName: item.provider.vaultName,
         logoURI: asset.logoURI,
+        ...(fromPortfolio ? { fromPortfolio: true } : {}),
       });
     },
     [row.catalog, asset.logoURI, asset.symbol, navigation],
@@ -1168,8 +1173,17 @@ function TokenOffers({
                   />
                   <YStack flex={1} minWidth={0}>
                     <SizableText size="$bodyLgMedium" numberOfLines={1}>
-                      {lending.marketLabel}
+                      {lending.displayLabel ?? lending.marketLabel}
                     </SizableText>
+                    {lending.marketPair ? (
+                      <SizableText
+                        size="$bodySm"
+                        color="$textSubdued"
+                        numberOfLines={1}
+                      >
+                        {lending.marketPair}
+                      </SizableText>
+                    ) : null}
                   </YStack>
                 </XStack>
                 <WalletColumn column={COLUMNS.network}>
@@ -1215,7 +1229,7 @@ function TokenOffers({
           }
           const { item } = offer;
           const providerName = row.catalog
-            ? getEarnProviderDisplayName(item.provider.name)
+            ? getCatalogProviderName(item.provider.name)
             : (normalizeToEarnProvider(item.provider.name) ??
               item.provider.name);
           const rateLabel = getOfferRateLabel(offer);
@@ -1289,7 +1303,12 @@ function TokenOffers({
               index={index + 1}
               entersFromSkeleton={entersFromSkeleton}
               testID={`earn-desktop-offer-${offer.key}`}
-              onPress={() => handleProtocolPress(item)}
+              onPress={() =>
+                handleProtocolPress(
+                  item,
+                  rateLabel === 'redeem' || deposited > 0,
+                )
+              }
               onWarm={warmEarnProtocolDetails}
             >
               <XStack {...COLUMNS.asset} ai="center" gap="$3">
@@ -1792,7 +1811,9 @@ function BasicEarnDesktopEarnTab({
   deposits,
   lendingOffers,
   walletHoldings,
+  accountScope,
   accountRankReady,
+  accountMarketsSettled,
   showWalletColumn,
   isWalletKnown,
   openRequest,
@@ -1812,7 +1833,9 @@ function BasicEarnDesktopEarnTab({
   deposits: IEarnDesktopPortfolioDeposits;
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
   walletHoldings: Map<string, IEarnDesktopWalletHolding>;
+  accountScope: string;
   accountRankReady: boolean;
+  accountMarketsSettled: boolean;
   /** False once it's known no wallet is connected */
   showWalletColumn: boolean;
   /** The wallet's balances are read, none of them failing */
@@ -1828,6 +1851,22 @@ function BasicEarnDesktopEarnTab({
   const [searchText, setSearchText] = useState('');
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
   const [openKey, setOpenKey] = useState<string>();
+  // The filters the whole list shows under: another kind, network or search
+  // folds it again, a sort or a refresh leaves it as it is
+  const filterKey = JSON.stringify([
+    category,
+    selectedNetworkIds,
+    searchText.trim(),
+  ]);
+  const [expandedKey, setExpandedKey] = useState<string>();
+  const isExpanded = expandedKey === filterKey;
+  if (expandedKey && !isExpanded) {
+    setExpandedKey(undefined);
+  }
+  const [requestedRow, setRequestedRow] = useState<{
+    key: string;
+    rankScope?: string;
+  }>();
   // No sort: tokens you hold or have deposited first, then by TVL
   const [tokenSort, setTokenSort] = useState<
     IEarnDesktopSortState<ITokenSort> | undefined
@@ -2143,6 +2182,51 @@ function BasicEarnDesktopEarnTab({
       (a, b) => sign * (getSortApr(a) - getSortApr(b)) || b.tvl - a.tvl,
     );
   }, [catalogRows, shownRows, tokenSort]);
+  // The rows the filters leave, in order: the first ones show, and the rest
+  // once the list is expanded
+  const listedKeys = useMemo(
+    () => sortedRows.map(getRowKey).filter((key) => visibleKeys.has(key)),
+    [sortedRows, visibleKeys],
+  );
+  const shownKeys = useMemo(
+    () =>
+      new Set(listedKeys.slice(0, isExpanded ? undefined : TOKEN_ROW_LIMIT)),
+    [isExpanded, listedKeys],
+  );
+  const moreCount = listedKeys.length - TOKEN_ROW_LIMIT;
+  // Lending deposits may arrive after the portfolio has already ranked rows.
+  // Keep a visible target until both reads settle, without delaying the sort.
+  let expandAfterRanking = false;
+  if (requestedRow) {
+    const { key, rankScope } = requestedRow;
+    const scope = JSON.stringify([
+      accountScope,
+      filterKey,
+      tokenSort,
+      openRequest?.at,
+      categoryRequest?.at,
+    ]);
+    const index = listedKeys.indexOf(key);
+    if (
+      isExpanded ||
+      key !== openKey ||
+      index < 0 ||
+      (rankScope && rankScope !== scope)
+    ) {
+      setRequestedRow(undefined);
+    } else if (index < TOKEN_ROW_LIMIT) {
+      if (accountRankReady && accountMarketsSettled) {
+        setRequestedRow(undefined);
+      } else if (!rankScope) {
+        setRequestedRow({ key, rankScope: scope });
+      }
+    } else if (!rankScope) {
+      setExpandedKey(filterKey);
+      setRequestedRow(undefined);
+    } else if (accountRankReady) {
+      expandAfterRanking = true;
+    }
+  }
   // Fade when entering or leaving search, not on every edit to the query.
   const isSearching = Boolean(searchText.trim());
   const listOrderKey = useMemo(
@@ -2201,6 +2285,7 @@ function BasicEarnDesktopEarnTab({
     setSearchText('');
     setSelectedNetworkIds([]);
     setOpenKey(row.key);
+    setRequestedRow({ key: row.key });
     // Web and desktop only: the page scrolls as the document
     clearTimeout(openScrollTimerRef.current);
     openScrollTimerRef.current = setTimeout(() => {
@@ -2236,8 +2321,9 @@ function BasicEarnDesktopEarnTab({
     const keepsOpenRow = Boolean(
       openRowElement && isElementOnScreen(openRowElement),
     );
-    if (keepsOpenRow) {
+    if (keepsOpenRow && openKey) {
       pinScroll(openRowElement);
+      setRequestedRow({ key: openKey });
     }
     setCategory(categoryRequest.category);
     setSearchText('');
@@ -2261,6 +2347,20 @@ function BasicEarnDesktopEarnTab({
   const [mountedRowCount, setMountedRowCount] = useState(
     INITIAL_MOUNTED_TOKEN_ROWS,
   );
+  // The new rows precede the toggle in tab order. Mount the first one even
+  // if the keyboard reaches the toggle before the next batch.
+  const focusOnExpand = useRef(false);
+  const expandWithKeyboard = () => {
+    focusOnExpand.current = true;
+    setMountedRowCount((count) => Math.max(count, TOKEN_ROW_LIMIT + 1));
+    setExpandedKey(filterKey);
+  };
+  useLayoutEffect(() => {
+    if (!focusOnExpand.current) return;
+    focusOnExpand.current = false;
+    const firstNewKey = listedKeys[TOKEN_ROW_LIMIT];
+    if (isExpanded && firstNewKey) findTokenRowElement(firstNewKey)?.focus();
+  }, [isExpanded, listedKeys]);
   const requiresAllRowsMounted =
     isFiltered ||
     Boolean(tokenSort || openKey || openRequest || categoryRequest);
@@ -2287,7 +2387,7 @@ function BasicEarnDesktopEarnTab({
       ? sortedRows
       : sortedRows.slice(0, effectiveMountedRowCount);
   const unmountedRowsSpacerHeight =
-    (sortedRows.length - mountedRows.length) * ROW_HEIGHT;
+    Math.max(0, shownKeys.size - mountedRows.length) * ROW_HEIGHT;
   let catalogState =
     catalogStates[
       category === 'all' || category === 'fixedIncome' ? category : 'trending'
@@ -2326,6 +2426,14 @@ function BasicEarnDesktopEarnTab({
   const listRef = useEarnDesktopFadeIn(listOrderKey, {
     isEnabled: !isEmpty,
   });
+  useLayoutEffect(() => {
+    if (expandAfterRanking) {
+      // Keep the pin through the first paint. Restoring anchoring before
+      // that paint lets the browser follow the FAQ past the requested row.
+      pinScroll(listRef.current, 0);
+      setExpandedKey(filterKey);
+    }
+  }, [expandAfterRanking, filterKey, listRef, pinScroll]);
   // A miss gets a way back to every token, as the Loans tab's does
   const handleResetFilters = useCallback(() => {
     setCategory('all');
@@ -2479,7 +2587,11 @@ function BasicEarnDesktopEarnTab({
                       <TokenRow
                         key={row.key}
                         row={row}
-                        isHidden={!visibleKeys.has(row.key)}
+                        // Keep the open offers in the layout until the list expands.
+                        isHidden={
+                          !shownKeys.has(row.key) &&
+                          !(expandAfterRanking && row.key === openKey)
+                        }
                         isOpen={row.key === openKey}
                         onToggle={handleToggle}
                         lendingOffers={lendingOffers.get(
@@ -2493,6 +2605,20 @@ function BasicEarnDesktopEarnTab({
                         testID="earn-desktop-unmounted-rows-spacer"
                         h={unmountedRowsSpacerHeight}
                       />
+                    ) : null}
+                    {moreCount > 0 ? (
+                      <XStack px="$5">
+                        <EarnMoreToggle
+                          testID="earn-desktop-earn-more"
+                          pinScroll={pinScroll}
+                          onKeyboardExpand={expandWithKeyboard}
+                          count={moreCount}
+                          isExpanded={isExpanded}
+                          onPress={() =>
+                            setExpandedKey(isExpanded ? undefined : filterKey)
+                          }
+                        />
+                      </XStack>
                     ) : null}
                   </>
                 ) : null}

@@ -109,31 +109,14 @@ describe('resolveMarketBannerHeaderDecision', () => {
 });
 
 describe('getMarketEmptyWatchlistContainerProps', () => {
-  it('keeps a 16px visual gap below the stable header on Android', () => {
-    expect(
-      getMarketEmptyWatchlistContainerProps({
-        isNativeAndroid: true,
-        isWeb: false,
-      }),
-    ).toEqual({ y: -40 });
-  });
-
   it('uses the recommendation list intrinsic spacing on mobile Web', () => {
-    expect(
-      getMarketEmptyWatchlistContainerProps({
-        isNativeAndroid: false,
-        isWeb: true,
-      }),
-    ).toEqual({});
+    expect(getMarketEmptyWatchlistContainerProps({ isWeb: true })).toEqual({});
   });
 
-  it('keeps a 16px visual gap below the stable header on iOS', () => {
-    expect(
-      getMarketEmptyWatchlistContainerProps({
-        isNativeAndroid: false,
-        isWeb: false,
-      }),
-    ).toEqual({ y: -40 });
+  it('keeps a 16px visual gap below the header in the extension', () => {
+    expect(getMarketEmptyWatchlistContainerProps({ isWeb: false })).toEqual({
+      y: -40,
+    });
   });
 });
 

@@ -24,7 +24,7 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
   const navigateToPerpsAsync = useCallback(
     async (
       coin: string | undefined,
-      options?: { dismissOverlays?: boolean },
+      options?: { dismissOverlays?: boolean; shouldContinue?: () => boolean },
     ) => {
       if (perpDisabled || (coin !== undefined && !coin.trim())) return;
       const requestId = generateUUID();
@@ -42,7 +42,8 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
         : (routeBelowSelector?.key ?? entryRoute?.key);
       if (closingSelector && entryRouteKey === entryRoute.key) return;
       const isCurrentRequest = () =>
-        latestPerpsNavigationRequestId === requestId;
+        latestPerpsNavigationRequestId === requestId &&
+        options?.shouldContinue?.() !== false;
       const isCurrentNavigation = () =>
         isCurrentRequest() &&
         (!entryRouteKey ||
@@ -60,6 +61,7 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
       try {
         const { navigateToPerps: navigate } =
           await import('../utils/navigateToPerps');
+        if (!isCurrentRequest()) return false;
         return await navigate({
           coin,
           dismissOverlays: options?.dismissOverlays,

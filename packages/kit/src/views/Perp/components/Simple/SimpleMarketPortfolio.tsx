@@ -34,6 +34,7 @@ export function SimpleMarketPortfolio({
   assetId,
   position,
   positionAccountAddress,
+  syncing,
   entry,
   initialTab,
 }: {
@@ -41,13 +42,14 @@ export function SimpleMarketPortfolio({
   assetId?: number;
   position?: IPerpsAssetPosition;
   positionAccountAddress?: string;
+  syncing?: boolean;
   entry?: object;
   initialTab?: IPerpSimplePortfolioTab;
 }) {
   const intl = useIntl();
   const { showPositionShare } = useShowPositionShare();
   const handleShare = async () => {
-    if (!position) return;
+    if (!position || syncing) return;
     defaultLogger.perp.common.perpShareClick({ source: 'position' });
     const currentPosition = position.position;
     try {
@@ -88,6 +90,7 @@ export function SimpleMarketPortfolio({
     handleChaseOrderPress,
   } = useOpenOrderActions(accountAddress, 'simple');
   const tpslOrders =
+    !syncing &&
     position?.position.coin === coin &&
     isPerpsAccountAddressMatched({
       activeAccountAddress: accountAddress,
@@ -133,6 +136,7 @@ export function SimpleMarketPortfolio({
                 item={position}
                 assetId={assetId}
                 accountAddress={positionAccountAddress}
+                syncing={syncing}
                 onShare={handleShare}
                 tpslOrders={tpslOrders}
               />

@@ -1,6 +1,7 @@
 import { isTagElement, parse } from '@formatjs/icu-messageformat-parser';
 import BigNumber from 'bignumber.js';
 
+import { isSwapQuoteMultiplierCompatible } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -1172,20 +1173,194 @@ export function getEarnSwapSpender(
   return undefined;
 }
 
-// A quote this path can carry out: one on-chain swap of exactly this pair
-// and amount, settled by its own transaction. Signed orders settle later,
-// wraps aren't swaps
-export function isUsableEarnSwapQuote({
-  quote,
-  fromToken,
-  toToken,
-  amount,
-}: {
+type IEarnQuoteRequest = {
   quote: IFetchQuoteResult;
   fromToken: ISwapTokenBase;
   toToken: ISwapTokenBase;
   amount: string;
-}) {
+};
+
+export type IEarnSwapLimitIssue = {
+  kind: 'limit';
+  side: 'min' | 'max';
+  raw: string;
+  value: string;
+  source: 'structured' | 'providerText';
+};
+
+export type IEarnSwapQuoteIssue =
+  | IEarnSwapLimitIssue
+  | { kind: 'signedOrderUnsupported' }
+  | { kind: 'wrapUnsupported' };
+
+function matchesEarnQuoteToken(
+  actual: ISwapTokenBase | undefined,
+  expected: ISwapTokenBase,
+) {
+  if (
+    !actual ||
+    typeof actual.networkId !== 'string' ||
+    typeof actual.contractAddress !== 'string'
+  ) {
+    return false;
+  }
+  if (
+    actual.decimals !== undefined &&
+    expected.decimals !== undefined &&
+    actual.decimals !== expected.decimals
+  ) {
+    return false;
+  }
+  if (
+    expected.balanceMultiplier !== undefined &&
+    !tokenRebaseUtils.isValidBalanceMultiplier(expected.balanceMultiplier)
+  ) {
+    return false;
+  }
+  if (
+    !isSwapQuoteMultiplierCompatible(
+      actual.balanceMultiplier,
+      expected.balanceMultiplier,
+    )
+  ) {
+    return false;
+  }
+  return isSameSwapToken(actual, expected);
+}
+
+export function matchesEarnQuotePair({
+  quote,
+  fromToken,
+  toToken,
+}: IEarnQuoteRequest) {
+  return (
+    matchesEarnQuoteToken(quote.fromTokenInfo, fromToken) &&
+    matchesEarnQuoteToken(quote.toTokenInfo, toToken)
+  );
+}
+
+export function matchesEarnQuoteRequest({
+  quote,
+  fromToken,
+  toToken,
+  amount,
+}: IEarnQuoteRequest) {
+  if (!quote.fromTokenInfo || !quote.toTokenInfo) return false;
+  if (
+    (quote.fromTokenInfo.decimals !== undefined &&
+      fromToken.decimals !== undefined &&
+      quote.fromTokenInfo.decimals !== fromToken.decimals) ||
+    (quote.toTokenInfo.decimals !== undefined &&
+      toToken.decimals !== undefined &&
+      quote.toTokenInfo.decimals !== toToken.decimals)
+  ) {
+    return false;
+  }
+  return (
+    isSameSwapToken(quote.fromTokenInfo, fromToken) &&
+    isSameSwapToken(quote.toTokenInfo, toToken) &&
+    typeof quote.fromAmount === 'string' &&
+    new BigNumber(quote.fromAmount).eq(amount)
+  );
+}
+
+export function matchesEarnQuoteDiagnostic(request: IEarnQuoteRequest) {
+  const { quote, amount } = request;
+  if (!matchesEarnQuotePair(request)) return false;
+  return (
+    quote.fromAmount === undefined ||
+    (typeof quote.fromAmount === 'string' &&
+      new BigNumber(quote.fromAmount).eq(amount))
+  );
+}
+
+function parsePositiveLimit(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    value.length > 256 ||
+    !/^\d+(?:\.\d+)?$/.test(value)
+  ) {
+    return undefined;
+  }
+  const number = new BigNumber(value);
+  return number.isFinite() && number.gt(0) ? number : undefined;
+}
+
+export function readEarnSwapQuoteLimit({
+  limit,
+  amount,
+  decimals,
+  source = 'structured',
+}: {
+  limit: unknown;
+  amount: string;
+  decimals: number;
+  source?: IEarnSwapLimitIssue['source'];
+}): IEarnSwapLimitIssue | 'invalid' | undefined {
+  if (limit === undefined) return undefined;
+  if (
+    typeof limit !== 'object' ||
+    limit === null ||
+    Array.isArray(limit) ||
+    !Number.isInteger(decimals) ||
+    decimals < 0 ||
+    decimals > 255
+  ) {
+    return 'invalid';
+  }
+  const rawMin = 'min' in limit ? limit.min : undefined;
+  const rawMax = 'max' in limit ? limit.max : undefined;
+  const min = parsePositiveLimit(rawMin);
+  const max = parsePositiveLimit(rawMax);
+  if ((rawMin !== undefined && !min) || (rawMax !== undefined && !max)) {
+    return 'invalid';
+  }
+  const input = new BigNumber(amount);
+  if (!input.isFinite() || !input.gt(0)) return 'invalid';
+
+  const lower = min?.decimalPlaces(decimals, BigNumber.ROUND_CEIL);
+  const upper = max?.decimalPlaces(decimals, BigNumber.ROUND_FLOOR);
+  if (upper?.isZero() || (lower && upper && lower.gt(upper))) {
+    return 'invalid';
+  }
+  if (min && lower && input.lt(min)) {
+    return {
+      kind: 'limit',
+      side: 'min',
+      raw: min.toFixed(),
+      value: lower.toFixed(),
+      source,
+    };
+  }
+  if (max && upper && input.gt(max)) {
+    return {
+      kind: 'limit',
+      side: 'max',
+      raw: max.toFixed(),
+      value: upper.toFixed(),
+      source,
+    };
+  }
+  return undefined;
+}
+
+export function getEarnUnsupportedOrderKind(
+  quote: IFetchQuoteResult,
+): 'signedOrderUnsupported' | 'wrapUnsupported' | undefined {
+  if (quote.swapShouldSignedData) {
+    return 'signedOrderUnsupported';
+  }
+  if (quote.isWrapped || quote.shouldWrappedToken) {
+    return 'wrapUnsupported';
+  }
+  return undefined;
+}
+
+// A quote this path can carry out: one on-chain swap of exactly this pair
+// and amount, settled by its own transaction. Signed orders settle later,
+// wraps aren't swaps
+export function isUsableEarnSwapQuote(request: IEarnQuoteRequest) {
+  const { quote, fromToken, amount } = request;
   // EVM providers may supply the allowance target only when building the swap.
   if (
     networkUtils.isSolanaNetworkByNetworkId(fromToken.networkId) &&
@@ -1193,25 +1368,26 @@ export function isUsableEarnSwapQuote({
   )
     return false;
   const toAmount = new BigNumber(quote.toAmount ?? '');
-  if (quote.errorMessage || !toAmount.isFinite() || toAmount.lte(0)) {
-    return false;
-  }
   if (
-    quote.swapShouldSignedData ||
-    quote.isWrapped ||
-    quote.shouldWrappedToken
+    quote.errorMessage ||
+    !toAmount.isFinite() ||
+    toAmount.lte(0) ||
+    getEarnUnsupportedOrderKind(quote) ||
+    !matchesEarnQuoteRequest(request)
   ) {
     return false;
   }
-  if (
-    !quote.fromTokenInfo ||
-    !quote.toTokenInfo ||
-    !isSameSwapToken(quote.fromTokenInfo, fromToken) ||
-    !isSameSwapToken(quote.toTokenInfo, toToken)
-  ) {
-    return false;
+  if (quote.limit !== undefined) {
+    return (
+      typeof fromToken.decimals === 'number' &&
+      readEarnSwapQuoteLimit({
+        limit: quote.limit,
+        amount,
+        decimals: fromToken.decimals,
+      }) === undefined
+    );
   }
-  return new BigNumber(quote.fromAmount ?? '').eq(amount);
+  return true;
 }
 
 /**
@@ -1420,6 +1596,85 @@ export function getEarnSwapDepositPreviewAmount(
   }
   const spendable = received.decimalPlaces(decimals, BigNumber.ROUND_DOWN);
   return spendable.gt(0) ? spendable.toFixed() : '';
+}
+
+export type IEarnVaultQuoteLimits = {
+  precision: number;
+  minimumDeposit?: string;
+  remainingCap?: string;
+};
+
+// Aligns with Swap's PreSwapInfoGroup (!isNil(minToAmount) && gt(0)):
+// undefined, null, empty string, and zero string mean the provider omitted a
+// minimum guarantee, whereas non-string non-nil values remain malformed.
+export function isOmittedEarnQuoteMinToAmount(
+  minToAmount: unknown,
+): minToAmount is undefined | null | '' {
+  if (minToAmount === undefined || minToAmount === null || minToAmount === '') {
+    return true;
+  }
+  return typeof minToAmount === 'string' && new BigNumber(minToAmount).isZero();
+}
+
+export function resolveEarnQuoteExpectedAmount(
+  minToAmount: unknown,
+  toAmount?: string,
+): string {
+  if (isOmittedEarnQuoteMinToAmount(minToAmount)) {
+    return typeof toAmount === 'string' && toAmount ? toAmount : '0';
+  }
+  return typeof minToAmount === 'string' ? minToAmount : 'invalid';
+}
+
+// Follow Swap's optional minToAmount contract: check an explicit guarantee
+// against the floor when present, or fall back to the quoted estimate for
+// estimate-only providers while checking the full estimate against capacity.
+export function checkEarnVaultQuote(
+  {
+    minToAmount,
+    toAmount,
+  }: Pick<IFetchQuoteResult, 'minToAmount' | 'toAmount'>,
+  { precision, minimumDeposit, remainingCap }: IEarnVaultQuoteLimits,
+) {
+  const hasExplicitMinimum = !isOmittedEarnQuoteMinToAmount(minToAmount);
+  if (
+    typeof toAmount !== 'string' ||
+    (hasExplicitMinimum && typeof minToAmount !== 'string')
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  const rawToAmount = new BigNumber(toAmount);
+  const rawMinimum = hasExplicitMinimum
+    ? new BigNumber(minToAmount)
+    : rawToAmount;
+  // Rounding to deposit precision can hide an inverted guarantee.
+  if (
+    !rawToAmount.isFinite() ||
+    !rawToAmount.gt(0) ||
+    !rawMinimum.isFinite() ||
+    !rawMinimum.gt(0) ||
+    rawMinimum.gt(rawToAmount)
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  const amount = getEarnSwapDepositPreviewAmount(toAmount, precision);
+  const minimum = hasExplicitMinimum
+    ? getEarnSwapDepositPreviewAmount(minToAmount, precision)
+    : amount;
+  if (minimumDeposit && new BigNumber(minimum || '0').lt(minimumDeposit)) {
+    return { error: 'belowMinimum' as const };
+  }
+  if (
+    !minimum ||
+    !amount ||
+    new BigNumber(amount).lt(minimum) ||
+    (remainingCap !== undefined &&
+      (!new BigNumber(remainingCap).isFinite() ||
+        new BigNumber(amount).gt(remainingCap)))
+  ) {
+    return { error: 'unavailable' as const };
+  }
+  return { amount };
 }
 
 /**

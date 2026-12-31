@@ -24,6 +24,7 @@ import { EHardwareUiStateAction } from '@onekeyhq/shared/types/hardwareUi';
 import localDb from '../../dbs/local/localDb';
 import simpleDb from '../../dbs/simple/simpleDb';
 import { hardwareForceTransportAtom } from '../../states/jotai/atoms';
+import { HardwareProcessingManager } from '../ServiceHardwareUI/HardwareProcessingManager';
 
 import { HardwareConnectionManager } from './HardwareConnectionManager';
 import ServiceHardware from './ServiceHardware';
@@ -1930,5 +1931,122 @@ describe('ServiceHardware.specialProcessingEvent PIN preference lookup', () => {
     );
     expect(unknownResult.payload.pinSwitchToAppAvailable).toBe(false);
     expect(showEnterPinOnDevice).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ServiceHardware foreground preemption (OK-70189)', () => {
+  const createLeaseHarness = () => {
+    const manager = new HardwareProcessingManager();
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceSetting: {
+          getHardwareTransportType: jest.fn(
+            async () => EHardwareTransportType.WEBUSB,
+          ),
+        },
+        serviceHardwareUI: {
+          hardwareProcessingManager: manager,
+          runExclusiveOneKeyOperation: (
+            fn: (lease: unknown) => Promise<unknown>,
+            opts?: {
+              deviceKey?: string;
+              lease?: unknown;
+              priority?: 'normal' | 'background';
+            },
+          ) =>
+            manager.runExclusiveOneKeyOperation({
+              deviceKey: opts?.deviceKey,
+              lease: opts?.lease as never,
+              priority: opts?.priority,
+              operation: fn,
+            }),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    return { manager, service };
+  };
+
+  it('preempts active background lease before searchDevices, detectUSBDeviceAvailability, and unlockDevice', async () => {
+    const { manager, service } = createLeaseHarness();
+    const runPreempted = async (
+      name: string,
+      invoke: () => Promise<unknown>,
+    ) => {
+      const order: string[] = [];
+      let bgStarted!: () => void;
+      const bgStartedPromise = new Promise<void>((r) => {
+        bgStarted = r;
+      });
+      const bg = manager.tryRunExclusiveOneKeyOperation({
+        deviceKey: 'pro2-1',
+        priority: 'background',
+        operation: async (lease) => {
+          order.push('bg:start');
+          bgStarted();
+          await new Promise<void>((resolve) => {
+            lease.signal?.addEventListener(
+              'abort',
+              () => {
+                order.push('bg:aborted');
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          order.push('bg:end');
+        },
+      });
+      await bgStartedPromise;
+      await Promise.all([
+        bg,
+        invoke().then(() => {
+          order.push(`${name}:done`);
+        }),
+      ]);
+      expect(order).toEqual([
+        'bg:start',
+        'bg:aborted',
+        'bg:end',
+        `${name}:done`,
+      ]);
+    };
+
+    jest
+      .spyOn(service, 'prepareHardwareTransport')
+      .mockResolvedValue(EHardwareTransportType.WEBUSB);
+    jest.spyOn(service, 'getSDKInstance').mockResolvedValue({
+      searchDevices: jest.fn(async () => ({ success: true, payload: [] })),
+      deviceUnlock: jest.fn(async () => ({ success: true, payload: true })),
+    } as never);
+    jest.spyOn(service, 'resolveHardwareTransport').mockResolvedValue({
+      connectId: 'pro2-1',
+      transportType: EHardwareTransportType.WEBUSB,
+    });
+    jest
+      .spyOn(service as never, 'getSingleFirmwareUsbDevice')
+      .mockResolvedValue({} as never);
+    jest
+      .spyOn(service.connectionManager, 'detectUSBDeviceAvailability')
+      .mockResolvedValue(true);
+
+    await runPreempted('search', () => service.searchDevices());
+    await runPreempted('detect', () =>
+      service.detectUSBDeviceAvailability({ connectId: 'pro2-1' }),
+    );
+    await runPreempted('unlock', () =>
+      service.unlockDevice({ connectId: 'pro2-1' }),
+    );
+
+    // Re-entering from an active normal lease must not deadlock.
+    await expect(
+      manager.runExclusiveOneKeyOperation({
+        deviceKey: 'pro2-1',
+        operation: async () => {
+          await service.unlockDevice({ connectId: 'pro2-1' });
+          await service.searchDevices();
+          return 'ok';
+        },
+      }),
+    ).resolves.toBe('ok');
   });
 });

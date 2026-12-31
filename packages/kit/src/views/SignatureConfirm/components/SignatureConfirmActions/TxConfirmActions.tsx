@@ -93,6 +93,7 @@ import type {
   IGasAccountActionParams,
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ERootRoutes,
   EScanQrCodeModalPages,
@@ -128,6 +129,7 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
+import { getMaxSweepAmount } from '../../utils/maxSweep';
 import { showNextQueuedTx } from '../../utils/txQueue';
 import {
   ConfirmFooterBox,
@@ -943,6 +945,26 @@ function TxConfirmActions(props: IProps) {
         feeInfoEditable,
         tronResourceRentalInfo,
       });
+      if (newUnsignedTxs[0]?.transfersInfo?.[0]?.maxSendUtxoKeys) {
+        // Sign a "Max" sweep only for the amount on the page.
+        const { decimals } = await backgroundApiProxy.serviceNetwork.getNetwork(
+          { networkId },
+        );
+        const shownAmount = nativeTokenTransferAmountToUpdate.isMaxSend
+          ? nativeTokenTransferAmountToUpdate.amountToUpdate
+          : getMaxSweepAmount({ unsignedTx: unsignedTxs[0], decimals });
+        if (
+          getMaxSweepAmount({ unsignedTx: newUnsignedTxs[0], decimals }) !==
+          shownAmount
+        ) {
+          throw new OneKeyLocalError({
+            message: intl.formatMessage({
+              id: ETranslations.privacy_error_review_expired__msg,
+            }),
+            autoToast: true,
+          });
+        }
+      }
     } catch (e: any) {
       if (handleInfiniFailureExit(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
@@ -1280,6 +1302,11 @@ function TxConfirmActions(props: IProps) {
               id: ETranslations.feedback_transaction_submitted,
             }),
         icon: isFeeSponsored ? 'GiftSolid' : undefined,
+        // The background says it as well when it cannot tell whether this page
+        // is still open. The same id leaves one message.
+        toastId: newUnsignedTxs[0].perpsDepositInfo
+          ? result[0].signedTx.txid
+          : undefined,
       });
 
       const signedTx = result[0].signedTx;
@@ -2097,6 +2124,13 @@ function TxConfirmActions(props: IProps) {
           readOnly || isGuardButton
             ? undefined
             : {
+                // 2026-12-30, Android 16 emulator, RN 0.88.0 (REACT-NATIVE-3RP).
+                // When fees arrive but Confirm stays disabled, opacity returns from 0.4 to 1.
+                // Fabric can lift the label into the footer while the exiting screen still
+                // owns it, so addViewAt throws. Keep the parent stable across both states.
+                // Same-frame dismissal passed 8/8 on 6.8.0 and 5/5 in the 6.9.0 footer repro.
+                // A later RN may fix this. Retest without the guard on upgrade.
+                collapsable: platformEnv.isNativeAndroid ? false : undefined,
                 disabled: decodeFailed || isSubmitDisabled,
                 loading:
                   sendTxStatus.isSubmitting ||

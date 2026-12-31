@@ -7,6 +7,7 @@ import { render } from '@testing-library/react';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
+import { EarnFormActionPlacementContext } from '../../../components/EarnFormFooter';
 import { EarnAmountBoxCarryContext } from '../../../components/StakingAmountInput';
 
 import { LOADING_HEADER_CONTROLS } from './HeaderRight';
@@ -23,8 +24,14 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => {
-  function Box({ children }: { children?: ReactNode }) {
-    return <div>{children}</div>;
+  function Box({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) {
+    return <div data-testid={testID}>{children}</div>;
   }
   const Skeleton = Object.assign(() => <i data-testid="skeleton" />, {
     HeadingMd: () => null,
@@ -101,6 +108,9 @@ jest.mock('@onekeyhq/kit/src/views/Earn/protocols', () => ({
   getEarnProtocol: () => ({ getStakePresentation: () => ({}) }),
 }));
 jest.mock('../../../components/EarnFormFooter', () => ({
+  EarnFormActionPlacementContext: jest
+    .requireActual<typeof import('react')>('react')
+    .createContext('footer'),
   EarnFormFooter: () => null,
   useIsEarnActionInline: () => false,
 }));
@@ -190,6 +200,21 @@ beforeEach(() => {
 // QA 054: each switch of protocol in the Earn window turned the amount box
 // into grey bars until the next form had loaded
 describe('the loading form’s amount box', () => {
+  it('keeps the token and replaces pending figures and the action only in columns', () => {
+    const form = shell({ box: { current: LAST_BOX }, keepsToken: true });
+    const view = render(
+      <EarnFormActionPlacementContext.Provider value={400}>
+        {form}
+      </EarnFormActionPlacementContext.Provider>,
+    );
+    expect(view.getByTestId('amount-box')).toBeTruthy();
+    expect(view.getByTestId('earn-loading-summary')).toBeTruthy();
+    expect(view.getByTestId('earn-loading-action')).toBeTruthy();
+    view.rerender(form);
+    expect(view.queryByTestId('earn-loading-summary')).toBeNull();
+    expect(view.queryByTestId('earn-loading-action')).toBeNull();
+  });
+
   it('is grey bars the first time, with no box to keep', () => {
     const view = render(shell(null));
     expect(view.queryByTestId('amount-box')).toBeNull();

@@ -5,6 +5,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -120,6 +121,7 @@ export function MobileTradingTabBar({
 export function useMobileTradingTabs<T extends string>(
   initialTab: T,
   bottomInset = 0,
+  hidden = false,
 ) {
   const ref = useRef<ComponentRef<typeof YStack>>(null);
   const { width, height } = useWindowDimensions();
@@ -131,6 +133,16 @@ export function useMobileTradingTabs<T extends string>(
     width,
     height,
   });
+  // Only the tab survives an unmounted pager. Its scroll offset is gone.
+  useLayoutEffect(() => {
+    if (hidden) {
+      setSelection((prev) =>
+        prev.minHeight || prev.previewMinHeight
+          ? { ...prev, minHeight: 0, previewMinHeight: 0 }
+          : prev,
+      );
+    }
+  }, [hidden]);
   const viewportHeight = Math.max(0, height - tabBarHeight - bottomInset);
   const measureVisibleHeight = useCallback(() => {
     const rect = ref.current?.getBoundingClientRect();

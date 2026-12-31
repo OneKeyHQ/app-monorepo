@@ -12,6 +12,7 @@ import type {
   IStakingInfo,
 } from '@onekeyhq/shared/types/staking';
 import { EClaimType } from '@onekeyhq/shared/types/staking';
+import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useUniversalClaim } from '../../hooks/useUniversalHooks';
@@ -42,6 +43,7 @@ export const useHandleClaim = ({
       claimRequestType,
       isReward,
       stakingInfo,
+      onSubmitted,
       onSuccess,
       portfolioSymbol,
       portfolioRewardSymbol,
@@ -55,7 +57,12 @@ export const useHandleClaim = ({
       claimRequestType?: IEarnClaimType;
       isReward?: boolean;
       stakingInfo?: IStakingInfo;
-      onSuccess?: () => void;
+      onSubmitted?: (
+        txid: string,
+        accountAddress: string,
+        accountPublicKey?: string,
+      ) => void | Promise<void>;
+      onSuccess?: (data?: ISendTxOnSuccessData[]) => void | Promise<void>;
       portfolioSymbol?: string;
       portfolioRewardSymbol?: string;
     }) => {
@@ -90,6 +97,7 @@ export const useHandleClaim = ({
       if (isReward) {
         await handleUniversalClaim({
           taskAccountAddress,
+          onSubmitted,
           amount: claimAmount,
           symbol,
           provider,
@@ -141,6 +149,7 @@ export const useHandleClaim = ({
       ) {
         await handleUniversalClaim({
           taskAccountAddress,
+          onSubmitted,
           amount: claimAmount,
           symbol,
           provider,
@@ -176,6 +185,7 @@ export const useHandleClaim = ({
       }
       await handleUniversalClaim({
         taskAccountAddress,
+        onSubmitted,
         amount: claimAmount,
         symbol,
         provider,

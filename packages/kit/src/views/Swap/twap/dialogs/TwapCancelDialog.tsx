@@ -29,7 +29,6 @@ import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapOrderProgress,
-  isSwapTwapCancelling,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
@@ -60,18 +59,28 @@ import {
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
+// Use part of the divider gap below the row to contain the rotating spinner
+// and the explorer button's hit area without increasing the scroll height.
+const webStatusRowSpacing = { mt: '$-1.5', pb: '$1.5' } as const;
+
 export function TwapCancelDialog({
   order,
   accountId,
   onDone,
   canCancel,
-  onOrderUpdated,
+  isCancelPending,
+  isSellVerified,
+  onSubmitted,
+  onSubmitError,
 }: {
   order: ISwapTwapLocalOrder;
   accountId: string;
   onDone: () => void;
   canCancel: boolean;
-  onOrderUpdated: () => Promise<boolean>;
+  isCancelPending: boolean;
+  isSellVerified?: boolean;
+  onSubmitted: () => void;
+  onSubmitError: () => Promise<boolean>;
 }) {
   const intl = useIntl();
   const [settings] = useSettingsPersistAtom();
@@ -87,7 +96,7 @@ export function TwapCancelDialog({
 
   const ended = isSwapTwapOrderEnded(effectiveState.status);
   const done = ended || order.manualCancel === true;
-  const pending = !done && isSwapTwapCancelling(order);
+  const pending = !done && isCancelPending;
   const [preparing, setPreparing] = useState(true);
   const [executing, setExecuting] = useState(false);
   const [preBuiltRemoveTx, setPreBuiltRemoveTx] = useState<
@@ -97,6 +106,9 @@ export function TwapCancelDialog({
     undefined,
   );
   const [stepStatus, setStepStatus] = useState(ESwapStepStatus.READY);
+  const [verifiedSellDecimals, setVerifiedSellDecimals] = useState<
+    number | undefined
+  >();
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -119,11 +131,21 @@ export function TwapCancelDialog({
     void (async () => {
       setPreparing(true);
       let removeTx: ISwapTwapEvmTx | undefined;
+      let resolvedDecimals: number | undefined;
       try {
-        removeTx = await backgroundApiProxy.serviceSwap.buildTwapRemoveTx(
-          previewOrder,
-          { autoHandleError: false },
-        );
+        const [builtTx, verifiedToken] = await Promise.all([
+          backgroundApiProxy.serviceSwap.buildTwapRemoveTx(previewOrder, {
+            autoHandleError: false,
+          }),
+          typeof backgroundApiProxy.serviceSwap.verifyTwapOrderSellToken ===
+          'function'
+            ? backgroundApiProxy.serviceSwap
+                .verifyTwapOrderSellToken(previewOrder)
+                .catch(() => undefined)
+            : Promise.resolve(undefined),
+        ]);
+        removeTx = builtTx;
+        resolvedDecimals = verifiedToken?.decimals;
       } catch {
         defaultLogger.app.error.log(
           '[twap-cancel] stage=prepare-remove outcome=unavailable',
@@ -180,6 +202,7 @@ export function TwapCancelDialog({
 
       if (cancelled || !mountedRef.current) return;
       setPreBuiltRemoveTx(removeTx);
+      setVerifiedSellDecimals(resolvedDecimals);
       setFeeSummaryText(feeText);
       setPreparing(false);
     })();
@@ -213,10 +236,20 @@ export function TwapCancelDialog({
     ];
   }, [intl, stepStatus]);
 
+  const hasLocalProvenance = Boolean(
+    order.accountId && order.twapSalt && order.twapStaticInput,
+  );
+  const verifiedDecimals =
+    verifiedSellDecimals ??
+    (hasLocalProvenance || (isSellVerified && Boolean(preBuiltRemoveTx))
+      ? order.fromToken.decimals
+      : undefined);
+  const canConfirmCancel = canCancel && verifiedDecimals !== undefined;
+
   // Orders selling the same token share one allowance, so canceling an order
   // must leave that allowance untouched.
   const executeCancel = useCallback(async () => {
-    if (!canCancel || executing || preparing) return;
+    if (!canConfirmCancel || executing || preparing) return;
     setExecuting(true);
     setStepStatus(ESwapStepStatus.LOADING);
     const { networkId } = order;
@@ -226,8 +259,22 @@ export function TwapCancelDialog({
       const removeTx =
         preBuiltRemoveTx ??
         (await backgroundApiProxy.serviceSwap.buildTwapRemoveTx(order));
-      const cancelRes = await sendTwapDirectTransaction({
-        twapCancelOrderId: order.id,
+      await sendTwapDirectTransaction({
+        cancelAttempt: {
+          orderId: order.id,
+          onSubmission: (txid) => {
+            logTwapOrderAction({
+              action: 'cancelResult',
+              networkId,
+              status: txid ? 'submitted' : 'unverified',
+            });
+            onSubmitted();
+            if (mountedRef.current) {
+              setStepStatus(ESwapStepStatus.READY);
+              setExecuting(false);
+            }
+          },
+        },
         networkId: order.networkId,
         accountId,
         userAddress: order.userAddress,
@@ -238,12 +285,6 @@ export function TwapCancelDialog({
           value: removeTx.value,
         },
       });
-      logTwapOrderAction({
-        action: 'cancelResult',
-        networkId,
-        status: cancelRes.txid ? 'submitted' : 'unverified',
-      });
-      if (mountedRef.current) setStepStatus(ESwapStepStatus.READY);
     } catch (err) {
       const cancelledByUser = isTwapUserCancelledError(err);
       logTwapOrderAction({
@@ -267,8 +308,8 @@ export function TwapCancelDialog({
           ),
         });
       }
-    } finally {
-      await onOrderUpdated();
+      // A send error can still leave a broadcast marker. Check before retry.
+      await onSubmitError();
       if (mountedRef.current) {
         setExecuting(false);
       }
@@ -277,20 +318,40 @@ export function TwapCancelDialog({
     accountId,
     executing,
     intl,
-    onOrderUpdated,
-    canCancel,
+    onSubmitError,
+    onSubmitted,
+    canConfirmCancel,
     order,
     preBuiltRemoveTx,
     preparing,
   ]);
 
+  const verifiedOrder = useMemo<ISwapTwapLocalOrder | undefined>(() => {
+    if (verifiedDecimals === undefined) return undefined;
+    if (verifiedDecimals === order.fromToken.decimals) return order;
+    return {
+      ...order,
+      fromToken: {
+        ...order.fromToken,
+        decimals: verifiedDecimals,
+      },
+      fromTokenAmount: new BigNumber(order.fromTokenAmount)
+        .shiftedBy(order.fromToken.decimals - verifiedDecimals)
+        .toFixed(),
+    };
+  }, [order, verifiedDecimals]);
+
   const { knownSold, hasFill } = useMemo(
-    () => getTwapKnownFillAmounts(order, effectiveState),
-    [effectiveState, order],
+    () =>
+      verifiedOrder
+        ? getTwapKnownFillAmounts(verifiedOrder, effectiveState)
+        : { knownSold: undefined, hasFill: effectiveState.filledParts > 0 },
+    [effectiveState, verifiedOrder],
   );
 
   const unsoldDecimal = useMemo(() => {
     if (
+      verifiedDecimals === undefined ||
       !isTwapOrderAtomAmount(effectiveState.totalSellAmount) ||
       !isTwapOrderAtomAmount(effectiveState.executedSellAmount) ||
       (hasFill && !knownSold)
@@ -298,15 +359,15 @@ export function TwapCancelDialog({
       return undefined;
     }
     return new BigNumber(progress.unsoldSellAmount)
-      .shiftedBy(-order.fromToken.decimals)
+      .shiftedBy(-verifiedDecimals)
       .toFixed();
   }, [
     effectiveState.executedSellAmount,
     effectiveState.totalSellAmount,
     hasFill,
     knownSold,
-    order.fromToken.decimals,
     progress.unsoldSellAmount,
+    verifiedDecimals,
   ]);
 
   const filledSummary = useMemo(() => {
@@ -362,7 +423,11 @@ export function TwapCancelDialog({
         ? '取消请求已确认，待 CoW Swap 更新最终状态'
         : 'Cancellation request confirmed. Waiting for the final order status from CoW Swap.';
       return (
-        <XStack alignItems="center" gap="$2">
+        <XStack
+          alignItems="center"
+          gap="$2"
+          $platform-web={webStatusRowSpacing}
+        >
           <Icon name="CheckRadioSolid" size="$4" color="$iconSuccess" />
           <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
             {ended
@@ -378,7 +443,11 @@ export function TwapCancelDialog({
     }
     if (pending)
       return (
-        <XStack alignItems="center" gap="$2">
+        <XStack
+          alignItems="center"
+          gap="$2"
+          $platform-web={webStatusRowSpacing}
+        >
           <Spinner size="small" />
           <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
             {intl.locale?.startsWith('zh')
@@ -419,7 +488,7 @@ export function TwapCancelDialog({
         variant="primary"
         size={platformEnv.isNative ? 'large' : 'medium'}
         loading={executing || preparing}
-        disabled={!canCancel || executing || preparing}
+        disabled={!canConfirmCancel || executing || preparing}
         onPress={() => {
           void executeCancel();
         }}

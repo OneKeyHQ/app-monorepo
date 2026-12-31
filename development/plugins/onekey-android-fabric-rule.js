@@ -66,9 +66,11 @@ const FABRIC_CHECKED_PROPS = new Set([
   'cursor',
   'id',
   'nativeID',
+  'opacity',
   'overflow',
   'pointerEvents',
   'position',
+  'transition',
   'zIndex',
 ]);
 
@@ -332,7 +334,7 @@ function joinSpreadValues(test, consequent, alternate) {
       };
 }
 
-function getFabricProps(attributes, context) {
+function getFabricProps(attributes, context, style) {
   const props = {
     known: new Map(),
     candidates: new Map(),
@@ -460,6 +462,7 @@ function getFabricProps(attributes, context) {
     activeObjects.delete(object);
   }
 
+  if (style) visitSpread(props, style, style);
   for (const attr of attributes) {
     if (attr.type === 'JSXSpreadAttribute') {
       visitSpread(props, attr.argument, attr);
@@ -548,6 +551,14 @@ function hasPermanentStackingContext(
   );
 }
 
+function isNonNativeFile(context) {
+  const filename = context.filename || context.getFilename?.() || '';
+  return (
+    NON_NATIVE_OR_TEST_FILE_RE.test(filename) ||
+    NON_NATIVE_RENDERER_RE.test(filename)
+  );
+}
+
 const noUnsafeAndroidFabricFlattening = {
   meta: {
     type: 'problem',
@@ -558,14 +569,7 @@ const noUnsafeAndroidFabricFlattening = {
     schema: [],
   },
   create(context) {
-    const filename =
-      context.filename || (context.getFilename && context.getFilename()) || '';
-    if (
-      NON_NATIVE_OR_TEST_FILE_RE.test(filename) ||
-      NON_NATIVE_RENDERER_RE.test(filename)
-    ) {
-      return {};
-    }
+    if (isNonNativeFile(context)) return {};
 
     return {
       JSXOpeningElement(node) {
@@ -617,4 +621,78 @@ const noUnsafeAndroidFabricFlattening = {
   },
 };
 
-module.exports = noUnsafeAndroidFabricFlattening;
+// 2026-12-30, OneKey 6.9.0, Android 16 emulator, RN 0.88.0, react-native-screens 4.30.1.
+// On a plain YStack, 0.5 -> 1 let Fabric move a text child to its grandparent.
+// Dismissing in that commit reproduced addViewAt ("already has a parent").
+// 0.5 -> 0.8 and a fixed collapsable={false} both kept the parent stable.
+// StakingAmountResultLine's animated 0.4 -> 1 did not move the text either.
+// A future RN release may fix the race. On upgrade, repeat the same-frame
+// dismissal without the guard to decide whether this warning is still needed.
+function crossesDefaultOpacity(expression, context) {
+  let hasDefault = false;
+  let hasDimmed = false;
+  classifyAndroidValue(
+    expression,
+    (value) => {
+      if (value === 1 || value === undefined) hasDefault = true;
+      if (typeof value === 'number' && value >= 0 && value < 1)
+        hasDimmed = true;
+      return null;
+    },
+    context,
+  );
+  return hasDefault && hasDimmed;
+}
+
+const reviewAndroidFabricOpacity = {
+  meta: {
+    type: 'suggestion',
+    schema: [],
+  },
+  create(context) {
+    if (isNonNativeFile(context) || /\.ios\.[jt]sx?$/i.test(context.filename)) {
+      return {};
+    }
+    return {
+      JSXOpeningElement(node) {
+        const container = getFabricContainerName(node.name);
+        if (!container || container === 'Animated.View' || node.selfClosing)
+          return;
+        const props = getFabricProps(node.attributes, context);
+        const { known } = props;
+        if (!known.has('opacity') && !known.has('style')) return;
+        // Only check direct prop updates. An animation can own the native opacity.
+        if (
+          known.has('transition') ||
+          hasPermanentStackingContext(props, container, context)
+        )
+          return;
+        if (
+          classifyAndroidValue(
+            known.get('pointerEvents'),
+            formsPointerEventsStackingContext,
+            context,
+          ) === true
+        )
+          return;
+
+        const style = known.get('style');
+        const opacity =
+          style && mayOverrideStyle(style, 'opacity', context)
+            ? getFabricProps([], context, style).known.get('opacity')
+            : known.get('opacity');
+        if (!opacity || !crossesDefaultOpacity(opacity, context)) return;
+        context.report({
+          node: node.name,
+          message:
+            'Changing opacity to or from 1 can move a child in Android Fabric. Check its native parent when dismissing in the same frame (REACT-NATIVE-3RP).',
+        });
+      },
+    };
+  },
+};
+
+module.exports = {
+  noUnsafeAndroidFabricFlattening,
+  reviewAndroidFabricOpacity,
+};

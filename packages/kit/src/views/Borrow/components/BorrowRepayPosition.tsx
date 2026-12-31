@@ -274,6 +274,18 @@ function RemainingCollateralInfo({
 // Empty business messages (e.g. 70018) get an internal interceptor fallback.
 function takeRepayBusinessMessage(error: unknown) {
   if (
+    error &&
+    typeof error === 'object' &&
+    'className' in error &&
+    error.className === EOneKeyErrorClassNames.OneKeyLocalError &&
+    'key' in error &&
+    error.key === ETranslations.buy_error_no_quote__msg &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  if (
     !error ||
     typeof error !== 'object' ||
     !('className' in error) ||
@@ -293,6 +305,16 @@ function takeRepayBusinessMessage(error: unknown) {
   errorToastUtils.toastIfErrorDisable(error);
   const message = error.message.trim();
   return message === getServerApiErrorMessage({}) ? undefined : message;
+}
+
+type IRepayPreviewResult<T> =
+  | { data: T; errorMessage?: never }
+  | { data?: never; errorMessage: string | undefined };
+
+function repayAlertTexts(alert: ICheckAmountAlert) {
+  return [alert?.title, alert?.text, alert?.description]
+    .map((item) => (typeof item?.text === 'string' ? item.text.trim() : ''))
+    .filter(Boolean);
 }
 
 function RepayWithCollateralForm({
@@ -342,13 +364,10 @@ function RepayWithCollateralForm({
   const { handleOpenWebSite } = useBrowserAction().current;
   const [amountValue, setAmountValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [storedQuoteResult, setQuoteResult] = useState<
-    | { quote: IRepayWithCollateralQuote; errorMessage?: never }
-    | { quote?: never; errorMessage: string }
-  >();
-  const [storedTransactionConfirmation, setTransactionConfirmation] = useState<
-    IBorrowTransactionConfirmation | undefined
-  >();
+  const [storedQuoteResult, setQuoteResult] =
+    useState<IRepayPreviewResult<IRepayWithCollateralQuote>>();
+  const [storedConfirmationResult, setConfirmationResult] =
+    useState<IRepayPreviewResult<IBorrowTransactionConfirmation>>();
   const [storedCheckAmountMessage, setCheckAmountMessage] = useState('');
   const [storedCheckAmountAlerts, setCheckAmountAlerts] = useState<
     ICheckAmountAlert[]
@@ -647,18 +666,12 @@ function RepayWithCollateralForm({
             },
           );
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setQuoteResult({ quote: resp });
+          setQuoteResult({ data: resp });
         }
       } catch (error) {
         const message = takeRepayBusinessMessage(error);
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setQuoteResult({
-            errorMessage:
-              message ||
-              intl.formatMessage({
-                id: ETranslations.defi_action_unavailable__msg,
-              }),
-          });
+          setQuoteResult({ errorMessage: message });
         }
       }
     },
@@ -730,11 +743,12 @@ function RepayWithCollateralForm({
             },
           );
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setTransactionConfirmation(resp);
+          setConfirmationResult({ data: resp });
         }
-      } catch {
+      } catch (error) {
+        const message = takeRepayBusinessMessage(error);
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setTransactionConfirmation(undefined);
+          setConfirmationResult({ errorMessage: message });
         }
       }
     },
@@ -744,7 +758,7 @@ function RepayWithCollateralForm({
   useEffect(() => {
     debouncedFetchConfirmation.cancel();
     repayRequestKeyRef.current = repayRequestKey;
-    setTransactionConfirmation(undefined);
+    setConfirmationResult(undefined);
 
     if (!repayRequestKey || !selectedCollateral) {
       return;
@@ -809,8 +823,21 @@ function RepayWithCollateralForm({
         const verdict = readEarnCheckAmountResponse(resp);
         const result: unknown = resp.data?.result;
         if (verdict.passed && typeof result === 'boolean') {
-          setCheckAmountMessage('');
-          setCheckAmountAlerts(verdict.alerts);
+          const alerts = verdict.alerts.filter((alert) => {
+            const label = alert?.button?.text?.text;
+            return (
+              repayAlertTexts(alert).length ||
+              (typeof label === 'string' && label.trim())
+            );
+          });
+          setCheckAmountMessage(
+            !result && !alerts.some((alert) => repayAlertTexts(alert).length)
+              ? intl.formatMessage({
+                  id: ETranslations.defi_action_invalid_amount__msg,
+                })
+              : '',
+          );
+          setCheckAmountAlerts(alerts);
           setCheckAmountResult(result);
         } else {
           // A success that says neither yes nor no holds the repay as a
@@ -879,11 +906,13 @@ function RepayWithCollateralForm({
 
   const isRepayRequestCurrent = repayRequestKeyRef.current === repayRequestKey;
   const quoteResult = isRepayRequestCurrent ? storedQuoteResult : undefined;
-  const quote = quoteResult?.quote;
-  const quoteErrorMessage = quoteResult?.errorMessage;
-  const transactionConfirmation = isRepayRequestCurrent
-    ? storedTransactionConfirmation
+  const quote = quoteResult?.data;
+  const confirmationResult = isRepayRequestCurrent
+    ? storedConfirmationResult
     : undefined;
+  const transactionConfirmation = confirmationResult?.data;
+  const previewLoading =
+    !!repayRequestKey && (!quoteResult || !confirmationResult);
   const isCheckAmountRequestCurrent =
     checkAmountRequestKeyRef.current === checkAmountRequestKey;
   const checkAmountMessage = isCheckAmountRequestCurrent
@@ -903,16 +932,25 @@ function RepayWithCollateralForm({
     () => amountValue.length > 0 && !!checkAmountMessage,
     [amountValue.length, checkAmountMessage],
   );
-  const showQuoteError =
-    quoteErrorMessage &&
-    quoteErrorMessage !== checkAmountMessage &&
-    !checkAmountAlerts.some(({ title, text, description }) =>
-      [title, text, description].some(
-        (item) =>
-          typeof item?.text === 'string' &&
-          item.text.trim() === quoteErrorMessage,
-      ),
+  // Parallel checks may report the same reason or different adjustments.
+  const previewErrors = new Set(
+    [quoteResult?.errorMessage, confirmationResult?.errorMessage].filter(
+      (message): message is string => !!message,
+    ),
+  );
+  if (
+    !previewErrors.size &&
+    ((quoteResult && !quote) ||
+      (confirmationResult && !transactionConfirmation))
+  ) {
+    previewErrors.add(
+      intl.formatMessage({ id: ETranslations.defi_action_unavailable__msg }),
     );
+  }
+  previewErrors.delete(checkAmountMessage);
+  for (const text of checkAmountAlerts.flatMap(repayAlertTexts)) {
+    previewErrors.delete(text);
+  }
 
   const isAmountInvalid = useMemo(
     () =>
@@ -1035,7 +1073,7 @@ function RepayWithCollateralForm({
     selectedCollateral,
   ]);
 
-  const usingAmountText = quote?.swapIn ?? (quoteErrorMessage ? '-' : '0');
+  const usingAmountText = quote?.swapIn ?? (repayRequestKey ? '-' : '0');
 
   const priceImpactInfo = useMemo(() => {
     if (!quote?.maxPriceImpact) {
@@ -1072,7 +1110,7 @@ function RepayWithCollateralForm({
   }, [quote?.fillPrice, selectedCollateral?.token.symbol, tokenSymbol]);
 
   const handleSubmit = async () => {
-    if (!selectedCollateral) {
+    if (!selectedCollateral || isButtonDisabled || submitting) {
       return;
     }
     try {
@@ -1121,7 +1159,11 @@ function RepayWithCollateralForm({
     <>
       <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
         <YStack gap="$3">
-          <Stack position="relative" opacity={isDisabled ? 0.7 : 1}>
+          <Stack
+            position="relative"
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
+            opacity={isDisabled ? 0.7 : 1}
+          >
             {amountKeypad.renderAmountBox(
               <StakingAmountInput
                 title={inputTitle}
@@ -1241,9 +1283,9 @@ function RepayWithCollateralForm({
             {isCheckAmountMessageError ? (
               <Notice type="critical" announce title={checkAmountMessage} />
             ) : null}
-            {showQuoteError ? (
-              <Notice type="critical" announce title={quoteErrorMessage} />
-            ) : null}
+            {Array.from(previewErrors, (message) => (
+              <Notice key={message} type="critical" announce title={message} />
+            ))}
 
             {isRepayBlocked ? (
               <Notice
@@ -1414,7 +1456,7 @@ function RepayWithCollateralForm({
         confirmText={intl.formatMessage({ id: ETranslations.defi_repay })}
         confirmButtonProps={{
           onPress: handleSubmit,
-          loading: submitting || checkAmountLoading,
+          loading: submitting || checkAmountLoading || previewLoading,
           disabled: isButtonDisabled,
         }}
         keypad={amountKeypad.keypad}

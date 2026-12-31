@@ -123,10 +123,11 @@ export function TwapOrderSummary({
   const isDetail = variant === 'detail';
   const titleSize = isDetail ? '$bodyLgMedium' : '$bodyMdMedium';
   const subtitleSize = isDetail ? '$bodyMd' : '$bodySm';
+  const cancelling = isSwapTwapCancelling(order);
   const badgeConfig =
     (variant === 'history' && state.status !== ESwapTwapOrderStatus.FILLED) ||
-    (variant === 'open' && isSwapTwapCancelling(order))
-      ? getTwapOrderStatusBadgeConfig(state.status, order)
+    (variant === 'open' && cancelling)
+      ? getTwapOrderStatusBadgeConfig(state.status, cancelling)
       : undefined;
   const networkName =
     networkUtils.getLocalNetworkInfo(order.networkId)?.name ?? order.networkId;

@@ -612,5 +612,65 @@ describe('useRewardsPortfolio last read', () => {
       await act(flush);
       expect(result.current.totals).toBeUndefined();
     });
+
+    it('reuses cached stage rewards immediately without rolling back newer wallet-wide totals, and clears on wallet change', async () => {
+      const { result, rerender } = renderStage();
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(withTotals('0.05'));
+        await flush();
+      });
+      expect(groupIdsOf(result.current.rewards)).toEqual(['a']);
+      expect(result.current.totals?.rewards).toBe('0.05');
+
+      rerender({ stage: 'distributed' });
+      await act(flush);
+      expect(result.current.rewards).toBeUndefined();
+      expect(result.current.totals?.rewards).toBe('0.05');
+      await act(async () => {
+        reads[1].resolve({
+          ...response('b'),
+          stage: 'distributed',
+          totals: { claimable: '0.06', pending: '0', rewards: '0.06' },
+        } as IEarnRewardsPortfolioResponse);
+        await flush();
+      });
+      expect(groupIdsOf(result.current.rewards)).toEqual(['b']);
+      expect(result.current.totals?.rewards).toBe('0.06');
+
+      // Switching back to claimable immediately reuses cached stage list while keeping newer 0.06 wallet totals
+      rerender({ stage: 'claimable' });
+      expect(groupIdsOf(result.current.rewards)).toEqual(['a']);
+      expect(result.current.totals?.rewards).toBe('0.06');
+      expect(result.current.isWaitingForFirstRead).toBe(false);
+      await act(flush);
+      expect(result.current.totals?.rewards).toBe('0.06');
+
+      // Even if the claimable refresh fails offline, header totals do not roll back to 0.05
+      await act(async () => {
+        reads[2].reject(new Error('offline'));
+        await flush();
+      });
+      expect(groupIdsOf(result.current.rewards)).toEqual(['a']);
+      expect(result.current.totals?.rewards).toBe('0.06');
+
+      // Once a fresh claimable read succeeds, wallet totals advance to 0.07
+      await act(async () => {
+        void result.current.refresh();
+        await flush();
+      });
+      await act(async () => {
+        reads[3].resolve(withTotals('0.07'));
+        await flush();
+      });
+      expect(result.current.totals?.rewards).toBe('0.07');
+
+      // Switching wallet clears cached stage responses and totals
+      mockSelectedAddress = 1;
+      rerender({ stage: 'claimable' });
+      await act(flush);
+      expect(result.current.rewards).toBeUndefined();
+      expect(result.current.totals).toBeUndefined();
+    });
   });
 });

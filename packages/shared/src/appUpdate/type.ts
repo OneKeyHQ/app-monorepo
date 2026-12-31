@@ -47,7 +47,7 @@ export function isAllowedDesktopUpdateUrl(url: URL): boolean {
 }
 
 export enum EUpdateStrategy {
-  // Download and install silently in the background; only show UI when ready to install.
+  // Background download without a prompt. The desktop capsule can show progress before installation.
   silent = 0,
   // Block the user until update is applied. Shows a full-screen modal that cannot be dismissed.
   force = 1,
@@ -127,6 +127,8 @@ export interface IPendingInstallTaskBase {
   runningStartedAt?: number;
   /** Builtin reset committed. Retry only the restart, never the original switch. */
   restartOnly?: boolean;
+  /** Retry targeted Electron revocation before any automatic handoff. */
+  quitRevocation?: 'manual' | 'withdraw';
   /** Native process that already consumed this task's manual startup attempt. */
   startupProcessStartAt?: number;
   nextRetryAt?: number;

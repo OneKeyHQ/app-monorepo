@@ -711,6 +711,7 @@ describe('servicePendingInstallTask', () => {
     const replacement = makeAppShellInstallTask({ revision: 2 });
     pendingTaskValue = makeAppShellInstallTask();
     setState({
+      updateStrategy: EUpdateStrategy.seamless,
       latestVersion: '2.0.0',
       status: EAppUpdateStatus.ready,
       downloadedEvent: {
@@ -822,6 +823,39 @@ describe('servicePendingInstallTask', () => {
       } finally {
         Object.assign(env, previous);
       }
+    },
+  );
+
+  test.each([EUpdateStrategy.seamless, EUpdateStrategy.silent])(
+    'desktop renderer recovery defers a fresh bundle (%s) until a new process',
+    async (updateStrategy) => {
+      const { BundleUpdate } = jest.requireMock<{
+        BundleUpdate: { switchBundle: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const readyAt = Date.now() - 1000;
+      setState({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        readyAt,
+        updateStrategy,
+      });
+      const queued = makeSwitchTask({ createdAt: readyAt });
+      pendingTaskValue = queued;
+      Object.defineProperty(globalThis, 'desktopApi', {
+        configurable: true,
+        value: { processStartAt: readyAt - 1000 },
+      });
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+      expect(pendingTaskValue).toEqual(queued);
+
+      Object.defineProperty(globalThis, 'desktopApi', {
+        configurable: true,
+        value: { processStartAt: readyAt + 500 },
+      });
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.switchBundle).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -1031,6 +1065,100 @@ describe('servicePendingInstallTask', () => {
       expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
     },
   );
+
+  describe('legacy desktop startup migration', () => {
+    const {
+      AppUpdate,
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const receipt = {
+      latestVersion: '2.0.0',
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.pkg',
+    };
+
+    beforeEach(() => {
+      setState({
+        status: EAppUpdateStatus.ready,
+        latestVersion: receipt.latestVersion,
+        downloadedEvent: receipt,
+      });
+    });
+
+    test.each([
+      'matching',
+      'app mismatch',
+      'build changed',
+      'unavailable',
+    ] as const)(
+      'the migrated installer goes through the startup environment check (%s)',
+      async (scenario) => {
+        if (scenario === 'app mismatch') {
+          BundleUpdate.getNativeAppVersion.mockResolvedValueOnce('1.1.0');
+        } else if (scenario === 'build changed') {
+          BundleUpdate.getNativeBuildNumber.mockResolvedValueOnce('99');
+        } else if (scenario === 'unavailable') {
+          BundleUpdate.getNativeBuildNumber
+            .mockResolvedValueOnce('100')
+            .mockRejectedValueOnce(new Error('native identity unavailable'));
+        }
+        await createService().processPendingInstallTask();
+
+        if (scenario === 'matching') {
+          expect(AppUpdate.installPackage).toHaveBeenCalledTimes(1);
+          expect(pendingTaskValue).toMatchObject({
+            status: 'applied_waiting_verify',
+            startupProcessStartAt: globalThis.desktopApi?.processStartAt,
+          });
+        } else {
+          expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+          if (scenario === 'unavailable') {
+            expect(pendingTaskValue).toMatchObject({
+              status: 'pending',
+              retryCount: 0,
+            });
+            expect(pendingTaskValue.startupProcessStartAt).toBeUndefined();
+          } else {
+            expect(pendingTaskValue).toBeUndefined();
+          }
+        }
+      },
+    );
+
+    test.each(['replacement', 'backoff'] as const)(
+      'migration cannot claim or replace a concurrent task (%s)',
+      async (scenario) => {
+        const other =
+          scenario === 'replacement'
+            ? makeSwitchTask({ revision: 1000 })
+            : makeAppShellInstallTask({
+                revision: 0,
+                retryCount: 1,
+                nextRetryAt: Date.now() + 60_000,
+                payload: {
+                  ...makeAppShellInstallTask().payload,
+                  updateStrategy: EUpdateStrategy.manual,
+                },
+              });
+        BundleUpdate.getNativeAppVersion.mockImplementationOnce(async () => {
+          if (scenario === 'replacement') {
+            setState({
+              status: EAppUpdateStatus.ready,
+              latestVersion: '1.0.0',
+              jsBundleVersion: '2',
+              updateStrategy: EUpdateStrategy.silent,
+            });
+          }
+          pendingTaskValue = other;
+          return '1.0.0';
+        });
+        await createService().processPendingInstallTask();
+        expect(pendingTaskValue).toEqual(other);
+        expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+        expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+        expect(BundleUpdate.isBundleExists).not.toHaveBeenCalled();
+      },
+    );
+  });
 
   test('recovering and rescheduling a six-day-old manual update keeps its original expiry', async () => {
     const {
@@ -2195,6 +2323,7 @@ describe('servicePendingInstallTask', () => {
       const task = makeAppShellInstallTask();
       pendingTaskValue = task;
       setState({
+        updateStrategy: EUpdateStrategy.seamless,
         latestVersion: task.targetAppVersion,
         status: 'ready' as any,
         sha512: digest,
@@ -2675,16 +2804,22 @@ describe('servicePendingInstallTask', () => {
     );
   });
 
-  test('missing extracted OTA bundle on startup transitions manual ready atom to updateIncomplete', async () => {
+  test('missing OTA bundle enters updateIncomplete when the live strategy changes to manual during lookup', async () => {
     const service = createService();
     const autoUpdate = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
-    autoUpdate.BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+    autoUpdate.BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      appUpdateState = {
+        ...appUpdateState,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      return false;
+    });
 
     setState({
       latestVersion: '1.0.0',
       jsBundleVersion: '2',
       status: EAppUpdateStatus.ready,
-      updateStrategy: EUpdateStrategy.manual,
+      updateStrategy: EUpdateStrategy.silent,
       downloadedEvent: {
         latestVersion: '1.0.0',
         bundleVersion: '2',
@@ -2700,10 +2835,16 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.downloadedEvent).toBeUndefined();
   });
 
-  test('tampered extracted OTA bundle (SHA mismatch) on startup transitions manual ready atom to verifyPackageFailed and clears staging download', async () => {
+  test('a SHA mismatch still clears the OTA download when its strategy changes to manual during lookup', async () => {
     const service = createService();
     const autoUpdate = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
-    autoUpdate.BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+    autoUpdate.BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      appUpdateState = {
+        ...appUpdateState,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      return true;
+    });
     autoUpdate.BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
       createUpdateError({
         code: EUpdateErrorCode.integrityFailed,
@@ -2717,7 +2858,7 @@ describe('servicePendingInstallTask', () => {
       latestVersion: '1.0.0',
       jsBundleVersion: '2',
       status: EAppUpdateStatus.ready,
-      updateStrategy: EUpdateStrategy.manual,
+      updateStrategy: EUpdateStrategy.silent,
       downloadedEvent: {
         latestVersion: '1.0.0',
         bundleVersion: '2',

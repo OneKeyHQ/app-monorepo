@@ -1,5 +1,6 @@
 import * as appUpdateBarrel from '.';
 
+import { Machine as StartupMachine } from './formal/generated/StartupPolicySync';
 import {
   Machine,
   Event as PolicyEvent,
@@ -48,6 +49,126 @@ describe('App-owned update policy', () => {
     expect(Machine.route('InstallNow', 'Restart')).toBe('RestartOnly');
     expect(Machine.route('Startup', 'RetryTask')).toBe('ReadStartup');
     expect(Machine.route('Startup', 'AwaitUnlock')).toBe('Finalize');
+    expect(Machine.route('Refresh', 'ManualInstall')).toBe('ReadRevision');
+    for (const state of [
+      'ManualInstall',
+      'Paused',
+      'Recovery',
+      'Deferred',
+      'RetryDownload',
+      'RetryFetch',
+      'RetryVerify',
+      'RetryPackage',
+      'RetryTask',
+    ] as const) {
+      expect(Machine.route('Withdraw', state)).toBe('Retire');
+    }
+  });
+
+  test('Linux manual handoff, cache withdrawal seed, single-track freeze timer, and background force publish rules', () => {
+    expect(Machine.rules.HandoffOutcome({ started: false, manual: true })).toBe(
+      'ManualRequired',
+    );
+    expect(Machine.rules.HandoffOutcome({ started: true, manual: false })).toBe(
+      'HandedOff',
+    );
+    expect(
+      Machine.rules.HandoffOutcome({ started: false, manual: false }),
+    ).toBe('NotStarted');
+
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: true,
+        status: EAppUpdateStatus.downloadPackage,
+      }),
+    ).toBe('Pending');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.ready,
+      }),
+    ).toBe('Ready');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.manualInstall,
+      }),
+    ).toBe('Ready');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.downloadPackageFailed,
+      }),
+    ).toBe('RetryDownload');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.downloadPackage,
+      }),
+    ).toBe('Recovery');
+
+    expect(
+      Machine.rules.FailureTimer({
+        downloading: true,
+        terminal: true,
+        exhausted: true,
+        retryable: true,
+      }),
+    ).toBe('Freeze');
+    expect(
+      Machine.rules.FailureTimer({
+        downloading: true,
+        terminal: true,
+        exhausted: false,
+        retryable: true,
+      }),
+    ).toBe('Arm');
+    expect(
+      Machine.rules.FailureTimer({
+        downloading: false,
+        terminal: false,
+        exhausted: false,
+        retryable: false,
+      }),
+    ).toBe('Stop');
+
+    expect(
+      Machine.rules.AutoPublish({
+        promoted: false,
+        notify: true,
+        download: false,
+        background: true,
+        forced: true,
+      }),
+    ).toBe('Force');
+    expect(
+      Machine.rules.AutoPublish({
+        promoted: false,
+        notify: true,
+        download: true,
+        background: true,
+        forced: false,
+      }),
+    ).toBe('Download');
+    expect(
+      Machine.rules.AutoPublish({
+        promoted: false,
+        notify: true,
+        download: false,
+        background: false,
+        forced: true,
+      }),
+    ).toBe('Ignore');
+
+    expect(Machine.rules.AutoEntry({ recovery: true, force: true })).toBe(
+      'Resume',
+    );
+    expect(Machine.rules.AutoEntry({ recovery: false, force: true })).toBe(
+      'Force',
+    );
+    expect(Machine.rules.AutoEntry({ recovery: false, force: false })).toBe(
+      'Check',
+    );
   });
 
   test('reentry requires a live direct target and never invents consent for a store or automatic download', () => {
@@ -309,15 +430,22 @@ describe('update checkpoints and action dispatch', () => {
   });
   test('a single click cannot both open a store and start a transfer', () => {
     const actions = {
+      HelpLink: jest.fn(),
       Store: jest.fn(),
       Transfer: jest.fn(),
       Ignore: jest.fn(),
     };
     Machine.act(
-      Machine.rules.PreviewAction({ shell: true, store: true, source: true }),
+      Machine.rules.PreviewAction({
+        extension: false,
+        shell: true,
+        store: true,
+        source: true,
+      }),
       actions,
     );
     expect(actions.Store).toHaveBeenCalledTimes(1);
+    expect(actions.HelpLink).not.toHaveBeenCalled();
     expect(actions.Transfer).not.toHaveBeenCalled();
     expect(actions.Ignore).not.toHaveBeenCalled();
   });
@@ -378,5 +506,346 @@ describe('update checkpoints and action dispatch', () => {
     expect(Object.keys(appUpdateWebOnlyBarrel).toSorted()).toEqual(
       Object.keys(appUpdateBarrel).toSorted(),
     );
+  });
+
+  test('Phase 2 restored Queue/Builtin routes, unified Assess.Check rules, and StartupPolicySync 100% outcome coverage', () => {
+    expect(Machine.route('Check', 'Recovery')).toBe('QueueBuiltin');
+    expect(Machine.route('Startup', 'Pending')).toBe('ReadStartup');
+    expect(Machine.route('Startup', 'Cold')).toBe('ReadStartup');
+    expect(Machine.route('RetryDue', 'RetryDownload')).toBe('ReadBudget');
+    expect(Machine.route('Accept', 'CheckLater')).toBe('ReadReentry');
+    expect(
+      Machine.rules.QueueCommit({ result: 'Stored', rollback: false }),
+    ).toBe('Publish');
+    expect(
+      Machine.rules.QueueCommit({ result: 'Rejected', rollback: false }),
+    ).toBe('Reject');
+    expect(
+      shouldQueuePreparedUpdate({
+        decision: 'appShellUpdate',
+        strategy: EUpdateStrategy.manual,
+        manualDesktop: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      Machine.rules.CheckOffline({
+        manual: false,
+        local: true,
+        offered: false,
+        done: false,
+        details: true,
+      }),
+    ).toBe('WaitRetry');
+    expect(
+      Machine.rules.CheckOffline({
+        manual: true,
+        local: true,
+        offered: false,
+        done: false,
+        details: true,
+      }),
+    ).toBe('ShowDetails');
+    expect(
+      Machine.rules.CheckOffline({
+        manual: true,
+        local: false,
+        offered: false,
+        done: false,
+        details: false,
+      }),
+    ).toBe('PromptRetry');
+
+    expect(
+      Machine.rules.MenuOffer({
+        update: false,
+        details: true,
+        notify: false,
+        shell: true,
+      }),
+    ).toBe('UpToDate');
+    expect(
+      Machine.rules.MenuOffer({
+        update: true,
+        details: true,
+        notify: false,
+        shell: true,
+      }),
+    ).toBe('ActiveTransfer');
+    expect(
+      Machine.rules.MenuOffer({
+        update: true,
+        details: true,
+        notify: true,
+        shell: true,
+      }),
+    ).toBe('ShellNewer');
+    expect(
+      Machine.rules.MenuOffer({
+        update: true,
+        details: false,
+        notify: true,
+        shell: false,
+      }),
+    ).toBe('BundleNewer');
+
+    expect(
+      Machine.rules.PreferenceOutcome({ enabled: false, menuDetails: true }),
+    ).toBe('AutoOff');
+    expect(
+      Machine.rules.PreferenceOutcome({ enabled: true, menuDetails: true }),
+    ).toBe('ShowDetails');
+    expect(
+      Machine.rules.PreferenceOutcome({ enabled: true, menuDetails: false }),
+    ).toBe('Enabled');
+
+    // StartupPolicySync exhaustive outcome coverage (Entry: 4, Splash: 3, LaunchEvents: 2)
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: true,
+        locked: false,
+        travel: false,
+      }),
+    ).toBe('ForceUpdate');
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: false,
+        locked: true,
+        travel: true,
+      }),
+    ).toBe('Lock');
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: false,
+        locked: false,
+        travel: true,
+      }),
+    ).toBe('Travel');
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: false,
+        locked: false,
+        travel: false,
+      }),
+    ).toBe('Continue');
+
+    expect(
+      StartupMachine.rules.Splash({
+        cached: false,
+        displayed: false,
+        immediate: true,
+        pending: true,
+      }),
+    ).toBe('Dismiss');
+    expect(
+      StartupMachine.rules.Splash({
+        cached: false,
+        displayed: false,
+        immediate: false,
+        pending: true,
+      }),
+    ).toBe('WaitTask');
+    expect(
+      StartupMachine.rules.Splash({
+        cached: true,
+        displayed: false,
+        immediate: false,
+        pending: false,
+      }),
+    ).toBe('WaitHome');
+
+    expect(StartupMachine.rules.LaunchEvents({ ready: false })).toBe('Launch');
+    expect(
+      StartupMachine.flow(
+        'LaunchEvents',
+        { ready: true },
+        {
+          Launch: () => 'launch',
+          Wait: () => 'wait',
+        },
+      ),
+    ).toBe('wait');
+  });
+
+  test.each([
+    EAppUpdateStatus.downloadPackage,
+    EAppUpdateStatus.downloadASC,
+    EAppUpdateStatus.verifyASC,
+    EAppUpdateStatus.verifyPackage,
+    EAppUpdateStatus.downloadPackageFailed,
+    EAppUpdateStatus.downloadASCFailed,
+    EAppUpdateStatus.verifyASCFailed,
+    EAppUpdateStatus.verifyPackageFailed,
+    EAppUpdateStatus.failed,
+    EAppUpdateStatus.updateIncomplete,
+    EAppUpdateStatus.ready,
+  ])('silent package header stays available at %s', (status) => {
+    const facts = {
+      needUpdate: true,
+      shell: true,
+      mode: 'Silent' as const,
+      status,
+      store: false,
+      source: true,
+      autoDownload: true,
+    };
+    expect(Machine.rules.HeaderSurface(facts)).toBe('CapsuleActive');
+    expect(Machine.rules.HeaderSurface({ ...facts, needUpdate: false })).toBe(
+      'CapsuleIdle',
+    );
+    expect(Machine.rules.HeaderSurface({ ...facts, mode: 'Seamless' })).toBe(
+      'CapsuleIdle',
+    );
+    for (const excluded of [
+      { store: true },
+      { shell: false },
+      { source: false },
+      { mode: 'Force' as const },
+    ]) {
+      expect(Machine.rules.HeaderSurface({ ...facts, ...excluded })).not.toBe(
+        'CapsuleActive',
+      );
+    }
+  });
+
+  test('Phase 3 peripheral UI projections: VerifyReceipt, HeaderSurface, VersionUpToDate, SettingsVersionItem, and Extension PreviewAction', () => {
+    expect(
+      Machine.rules.PreviewAction({
+        extension: true,
+        shell: true,
+        store: true,
+        source: true,
+      }),
+    ).toBe('HelpLink');
+    expect(Machine.rules.PreviewHelp({ forced: true })).toBe(true);
+    expect(Machine.rules.PreviewHelp({ forced: false })).toBe(false);
+
+    const matching = {
+      missing: false,
+      sameApp: true,
+      sameBundle: true,
+      hidden: false,
+    };
+    expect(Machine.rules.VersionUpToDate(matching)).toBe(true);
+    expect(Machine.rules.VersionUpToDate({ ...matching, sameApp: false })).toBe(
+      false,
+    );
+    expect(
+      Machine.rules.VersionUpToDate({ ...matching, sameBundle: false }),
+    ).toBe(false);
+    expect(Machine.rules.VersionUpToDate({ ...matching, hidden: true })).toBe(
+      false,
+    );
+    expect(
+      Machine.rules.VersionUpToDate({
+        ...matching,
+        missing: true,
+        sameApp: false,
+      }),
+    ).toBe(true);
+
+    expect(
+      Machine.rules.SettingsVersionItem({
+        manualInstall: false,
+        needUpdate: true,
+        mode: 'Silent',
+        ready: false,
+      }),
+    ).toBe('Current');
+    expect(
+      Machine.rules.SettingsVersionItem({
+        manualInstall: false,
+        needUpdate: true,
+        mode: 'Silent',
+        ready: true,
+      }),
+    ).toBe('Upgrade');
+
+    const baseHeader = {
+      needUpdate: true,
+      shell: true,
+      mode: 'Silent' as const,
+      status: EAppUpdateStatus.notify,
+      store: false,
+      source: true,
+      autoDownload: true,
+    };
+    expect(Machine.rules.HeaderSurface(baseHeader)).toBe('CapsuleIdle');
+    expect(
+      Machine.rules.HeaderSurface({
+        ...baseHeader,
+        status: EAppUpdateStatus.done,
+      }),
+    ).toBe('CapsuleIdle');
+    for (const mode of ['Silent', 'Seamless'] as const) {
+      expect(
+        Machine.rules.HeaderSurface({
+          ...baseHeader,
+          mode,
+          status: EAppUpdateStatus.manualInstall,
+        }),
+      ).toBe('Button');
+      expect(
+        Machine.rules.SettingsVersionItem({
+          needUpdate: true,
+          mode,
+          ready: false,
+          manualInstall: true,
+        }),
+      ).toBe('Upgrade');
+    }
+    expect(
+      Machine.rules.HeaderSurface({ ...baseHeader, autoDownload: false }),
+    ).toBe('CapsuleActive');
+    expect(
+      Machine.rules.HeaderSurface({ ...baseHeader, mode: 'Seamless' }),
+    ).toBe('CapsuleIdle');
+    expect(
+      Machine.rules.HeaderSurface({
+        ...baseHeader,
+        shell: false,
+        mode: 'Manual',
+      }),
+    ).toBe('Button');
+    expect(
+      Machine.rules.HeaderSurface({
+        ...baseHeader,
+        shell: false,
+        mode: 'Silent',
+        status: EAppUpdateStatus.downloadPackage,
+      }),
+    ).toBe('Hidden');
+
+    expect(
+      Machine.rules.VerifyReceipt({
+        row: 'download',
+        status: EAppUpdateStatus.downloadPackageFailed,
+        code: 'NETWORK_ERROR',
+        step: 'download',
+        retrying: true,
+      }),
+    ).toBe('processing');
+    expect(
+      Machine.rules.VerifyReceipt({
+        row: 'content',
+        status: EAppUpdateStatus.verifyPackageFailed,
+        code: 'INTEGRITY_FAILED',
+        step: 'verifyPackage',
+        retrying: false,
+      }),
+    ).toBe('failed');
+    expect(
+      Machine.rules.VerifyReceipt({
+        row: 'content',
+        status: EAppUpdateStatus.failed,
+        code: 'INSTALL_LOCATION',
+        step: 'none',
+        retrying: false,
+      }),
+    ).toBe('done');
   });
 });
