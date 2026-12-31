@@ -262,7 +262,7 @@ function MarketWatchlistTokenList({
                   }
                   Toast.success({
                     title: intl.formatMessage({
-                      id: ETranslations.market_remove_from_watchlist,
+                      id: ETranslations.market_remove_from_favorites,
                     }),
                   });
                 } catch {
@@ -302,7 +302,7 @@ function MarketWatchlistTokenList({
                 destructive: true,
                 icon: 'DeleteOutline' as const,
                 label: intl.formatMessage({
-                  id: ETranslations.market_remove_from_watchlist,
+                  id: ETranslations.market_remove_from_favorites,
                 }),
                 onPress: () => {
                   if (item.perpsCoin) {

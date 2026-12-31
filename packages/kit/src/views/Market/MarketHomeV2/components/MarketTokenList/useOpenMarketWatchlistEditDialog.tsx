@@ -271,7 +271,7 @@ function MarketWatchlistEditDialogContent({
         await onRemove(item);
         Toast.success({
           title: intl.formatMessage({
-            id: ETranslations.market_remove_from_watchlist,
+            id: ETranslations.market_remove_from_favorites,
           }),
         });
       } catch {
