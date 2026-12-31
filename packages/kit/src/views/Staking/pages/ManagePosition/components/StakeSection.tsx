@@ -66,7 +66,9 @@ import {
   checkEarnVaultQuote,
   findOffer,
   findPayToken,
+  getEarnSwapDepositPreviewAmount,
   getPayTokenAddress,
+  isOmittedEarnQuoteMinToAmount,
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
   resolveEarnQuoteExpectedAmount,
@@ -504,12 +506,16 @@ const StakeSectionContent = ({
     providerName,
     wrappedToken,
   ]);
-  const wrappedSwapSpec = useMemo(
+  const canonicalWrappedSpec = useMemo(
     () =>
-      !isBorrowStake && tokenInfo?.token.isNative
+      !isBorrowStake
         ? getWrappedStakeTokenSpec({ providerName, networkId })
         : undefined,
-    [isBorrowStake, networkId, providerName, tokenInfo?.token.isNative],
+    [isBorrowStake, networkId, providerName],
+  );
+  const wrappedSwapSpec = useMemo(
+    () => (tokenInfo?.token.isNative ? canonicalWrappedSpec : undefined),
+    [canonicalWrappedSpec, tokenInfo?.token.isNative],
   );
   const wrappedSwapToken = useMemo<IEarnTokenInfo['token'] | undefined>(() => {
     if (
@@ -776,6 +782,8 @@ const StakeSectionContent = ({
   // Told to the deposit modal, which marks the protocols a swap comes before
   const onPayTokenChange = payWith?.onTokenChange;
   const payTokenSymbol = payToken?.token.symbol;
+  const payTokenAddress = payToken?.token.address;
+  const payTokenIsNative = Boolean(payToken?.token.isNative);
   const payTokenNetworkId = payToken?.networkId || networkId;
   const isPayTokenPicked =
     prefersUsdAiUsdc || Boolean(findPayToken(pay.tokens, payKey));
@@ -785,11 +793,20 @@ const StakeSectionContent = ({
         ? {
             symbol: payTokenSymbol,
             networkId: payTokenNetworkId,
+            address: payTokenAddress,
+            isNative: payTokenIsNative,
             isPicked: isPayTokenPicked,
           }
         : undefined,
     );
-  }, [isPayTokenPicked, onPayTokenChange, payTokenNetworkId, payTokenSymbol]);
+  }, [
+    isPayTokenPicked,
+    onPayTokenChange,
+    payTokenAddress,
+    payTokenIsNative,
+    payTokenNetworkId,
+    payTokenSymbol,
+  ]);
   // After a swap paid for the deposit: the deposit form takes over on the
   // tokens it brought in, filled with them and pressed once by itself, as
   // the swap's press asked. Only for the provider the swap was for; picking
@@ -895,25 +912,57 @@ const StakeSectionContent = ({
     canPayWith && destinationAccountAddress && fundingDepositToken
       ? JSON.stringify(['earn-deposit', handoffTarget])
       : undefined;
-  const wrappedRecoveryDestinationKey =
-    canPayWith &&
-    destinationAccountAddress &&
-    wrappedSwapToken &&
-    fundingDepositToken?.isNative
-      ? JSON.stringify([
-          'earn-deposit',
-          buildHandoffTargetForToken(wrappedSwapToken),
-        ])
+  const alternateRecoveryToken = useMemo<
+    Pick<IToken, 'address' | 'isNative'> | undefined
+  >(() => {
+    if (!canonicalWrappedSpec || !fundingDepositToken) return undefined;
+    if (fundingDepositToken.isNative) {
+      return { address: canonicalWrappedSpec.address, isNative: false };
+    }
+    const normalizedFunding = normalizeEarnPayTokenAddress({
+      networkId,
+      address: fundingDepositToken.address,
+      isNative: false,
+    });
+    const normalizedWrapped = normalizeEarnPayTokenAddress({
+      networkId,
+      address: canonicalWrappedSpec.address,
+      isNative: false,
+    });
+    return normalizedFunding === normalizedWrapped
+      ? { address: '', isNative: true }
       : undefined;
-  const primaryDestination = useEarnFunding(primaryDestinationKey);
-  const wrappedRecoveryDestination = useEarnFunding(
-    wrappedRecoveryDestinationKey,
+  }, [canonicalWrappedSpec, fundingDepositToken, networkId]);
+  const secondaryDestinationKey = useMemo(() => {
+    if (!canPayWith || !destinationAccountAddress || !alternateRecoveryToken) {
+      return undefined;
+    }
+    const candidate = JSON.stringify([
+      'earn-deposit',
+      buildHandoffTargetForToken(alternateRecoveryToken),
+    ]);
+    return candidate !== primaryDestinationKey ? candidate : undefined;
+  }, [
+    alternateRecoveryToken,
+    buildHandoffTargetForToken,
+    canPayWith,
+    destinationAccountAddress,
+    primaryDestinationKey,
+  ]);
+  const destinationKeysToCheck = useMemo(
+    () =>
+      [primaryDestinationKey, secondaryDestinationKey].filter(
+        (key): key is string => Boolean(key),
+      ),
+    [primaryDestinationKey, secondaryDestinationKey],
   );
+  const primaryDestination = useEarnFunding(primaryDestinationKey);
+  const secondaryDestination = useEarnFunding(secondaryDestinationKey);
   const destinationKey =
-    !primaryDestination && wrappedRecoveryDestination
-      ? wrappedRecoveryDestinationKey
+    !primaryDestination && secondaryDestination
+      ? secondaryDestinationKey
       : primaryDestinationKey;
-  const destination = primaryDestination ?? wrappedRecoveryDestination;
+  const destination = primaryDestination ?? secondaryDestination;
   const [consumedHandoffs, setConsumedHandoffs] = useState<
     Set<NonNullable<typeof storedHandoff>>
   >(() => new Set());
@@ -959,68 +1008,71 @@ const StakeSectionContent = ({
       scopeIsCurrent() &&
       (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
   }, [handoffScope, pay.isExternalOwner, pay.owner]);
-  const reconcileDestination = useCallback(async () => {
-    if (!destinationKey || !destinationAccountAddress) return;
-    const checkKey = JSON.stringify([
-      destinationKey,
+  const reconcileDestination = useCallback(
+    async (targetDepositKey = destinationKey) => {
+      if (!targetDepositKey || !destinationAccountAddress) return;
+      const checkKey = JSON.stringify([
+        targetDepositKey,
+        accountId,
+        networkId,
+        handoffOwnerScope,
+        handoffOwnerRevision,
+        normalizeTaskAccountAddress(networkId, destinationAccountAddress),
+      ]);
+      // A Recheck joins the check already running for the same record
+      const running = destinationCheckRef.current;
+      if (running?.key === checkKey) return running.promise;
+      const request: { key: string; promise?: Promise<void> } = {
+        key: checkKey,
+      };
+      destinationCheckRef.current = request;
+      const isCurrent = captureDestinationScope();
+      setIsCheckingDestination(true);
+      request.promise = (async () => {
+        try {
+          await reconcileEarnFundingContinuation({
+            depositKey: targetDepositKey,
+            accountId,
+            networkId,
+            accountAddress: destinationAccountAddress,
+          });
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'funding',
+              step: 'recheckDestinationContinuation',
+              reason: 'failed',
+              networkId,
+            },
+            error,
+          );
+          if (isCurrent()) {
+            Toast.error({
+              title: intl.formatMessage({
+                id: ETranslations.global_an_error_occurred,
+              }),
+            });
+          }
+        } finally {
+          if (destinationCheckRef.current === request) {
+            destinationCheckRef.current = undefined;
+            if (isCurrent()) setIsCheckingDestination(false);
+          }
+        }
+      })();
+      return request.promise;
+    },
+    [
       accountId,
-      networkId,
+      captureDestinationScope,
+      destinationAccountAddress,
+      destinationKey,
       handoffOwnerScope,
       handoffOwnerRevision,
-      normalizeTaskAccountAddress(networkId, destinationAccountAddress),
-    ]);
-    // A Recheck joins the check already running for the same record
-    const running = destinationCheckRef.current;
-    if (running?.key === checkKey) return running.promise;
-    const request: { key: string; promise?: Promise<void> } = {
-      key: checkKey,
-    };
-    destinationCheckRef.current = request;
-    const isCurrent = captureDestinationScope();
-    setIsCheckingDestination(true);
-    request.promise = (async () => {
-      try {
-        await reconcileEarnFundingContinuation({
-          depositKey: destinationKey,
-          accountId,
-          networkId,
-          accountAddress: destinationAccountAddress,
-        });
-      } catch (error) {
-        defaultLogger.staking.page.workflowDiagnostic(
-          {
-            flow: 'funding',
-            step: 'recheckDestinationContinuation',
-            reason: 'failed',
-            networkId,
-          },
-          error,
-        );
-        if (isCurrent()) {
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.global_an_error_occurred,
-            }),
-          });
-        }
-      } finally {
-        if (destinationCheckRef.current === request) {
-          destinationCheckRef.current = undefined;
-          if (isCurrent()) setIsCheckingDestination(false);
-        }
-      }
-    })();
-    return request.promise;
-  }, [
-    accountId,
-    captureDestinationScope,
-    destinationAccountAddress,
-    destinationKey,
-    handoffOwnerScope,
-    handoffOwnerRevision,
-    intl,
-    networkId,
-  ]);
+      intl,
+      networkId,
+    ],
+  );
   useEffect(
     () => setIsCheckingDestination(false),
     [destinationKey, handoffOwnerScope, handoffOwnerRevision],
@@ -2063,17 +2115,45 @@ const StakeSectionContent = ({
       expectedAddress?: string,
       depositToken = token,
     ) => {
-      if (!destinationKey || !destinationAccountAddress)
+      if (!primaryDestinationKey || !destinationAccountAddress)
         return handoff ? false : undefined;
       const scopeIsCurrent = handoffScope.capture();
       const isCurrent = () =>
         scopeIsCurrent() &&
         (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
-      const existing = await refreshEarnFunding(destinationKey);
+      let checkedDestinations: Array<{
+        key: string;
+        record: Awaited<ReturnType<typeof refreshEarnFunding>>;
+      }>;
+      try {
+        checkedDestinations = await Promise.all(
+          destinationKeysToCheck.map(async (key) => ({
+            key,
+            record: await refreshEarnFunding(key),
+          })),
+        );
+      } catch {
+        if (isCurrent()) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
+          });
+        }
+        return false;
+      }
       if (!isCurrent()) return false;
-      if (existing) {
-        if (existing.status === 'submitted' || existing.status === 'funded')
-          void reconcileDestination();
+      const blocking = checkedDestinations.find((entry) =>
+        Boolean(entry.record),
+      );
+      if (blocking?.record) {
+        if (
+          blocking.record.status === 'submitted' ||
+          blocking.record.status === 'funded' ||
+          (blocking.record.status === 'unknown' &&
+            blocking.record.destinationRecovery?.uuid)
+        )
+          void reconcileDestination(blocking.key);
         return false;
       }
       if (!handoff) return undefined;
@@ -2118,7 +2198,7 @@ const StakeSectionContent = ({
       )
         return false;
       const guard = reserveEarnFundingContinuation({
-        depositKey: destinationKey,
+        depositKey: primaryDestinationKey,
         amount: intended.toFixed(),
         fundingKey: handoff.fundingKey,
         fundingTxId: handoff.fundingTxId,
@@ -2149,13 +2229,15 @@ const StakeSectionContent = ({
     [
       accountId,
       destinationAccountAddress,
-      destinationKey,
+      destinationKeysToCheck,
       handoff,
       handoffScope,
       handoffTarget,
+      intl,
       networkId,
       pay.isExternalOwner,
       pay.owner,
+      primaryDestinationKey,
       reconcileDestination,
       swapTokenAddress,
     ],
@@ -2440,7 +2522,7 @@ const StakeSectionContent = ({
         });
         return false;
       }
-      if (isCombinedOrder && !destinationKey) {
+      if (isCombinedOrder && !primaryDestinationKey) {
         Toast.error({
           title: intl.formatMessage({
             id: ETranslations.earn_pending_transactions_data_out_of_sync,
@@ -2448,15 +2530,26 @@ const StakeSectionContent = ({
         });
         return false;
       }
-      if (
-        isCombinedOrder &&
-        destinationKey &&
-        (await readHeldEarnFunding(destinationKey))
-      ) {
-        Toast.message({
-          title: intl.formatMessage({ id: ETranslations.global_pending }),
-        });
-        return false;
+      if (isCombinedOrder && destinationKeysToCheck.length) {
+        let heldRecords: Array<Awaited<ReturnType<typeof readHeldEarnFunding>>>;
+        try {
+          heldRecords = await Promise.all(
+            destinationKeysToCheck.map((key) => readHeldEarnFunding(key)),
+          );
+        } catch {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.earn_pending_transactions_data_out_of_sync,
+            }),
+          });
+          return false;
+        }
+        if (heldRecords.some(Boolean)) {
+          Toast.message({
+            title: intl.formatMessage({ id: ETranslations.global_pending }),
+          });
+          return false;
+        }
       }
       return ensureRiskAccepted({
         provider: providerName,
@@ -2466,10 +2559,11 @@ const StakeSectionContent = ({
     },
     [
       depositSymbol,
-      destinationKey,
+      destinationKeysToCheck,
       ensureRiskAccepted,
       intl,
       networkId,
+      primaryDestinationKey,
       protocolExecutesStake,
       providerName,
     ],
@@ -2529,9 +2623,11 @@ const StakeSectionContent = ({
       )?.decimals;
       // Standalone transfers follow Swap's optional minToAmount contract and
       // fall back to the quoted estimate when a provider omits minToAmount.
-      let amount = standaloneTransfer
+      const rawMinimumExpectedAmount = standaloneTransfer
         ? resolveEarnQuoteExpectedAmount(expectedAmount, quotedAmount)
         : expectedAmount;
+      let amount = rawMinimumExpectedAmount;
+      let minimumArrivalAmount = rawMinimumExpectedAmount;
       if (checkVault || isEtherFiFunding) {
         const checked = checkEarnVaultQuote(
           { minToAmount: amount, toAmount: quotedAmount },
@@ -2559,6 +2655,14 @@ const StakeSectionContent = ({
           return false;
         }
         amount = checked.amount;
+        minimumArrivalAmount = isOmittedEarnQuoteMinToAmount(
+          rawMinimumExpectedAmount,
+        )
+          ? checked.amount
+          : getEarnSwapDepositPreviewAmount(
+              rawMinimumExpectedAmount,
+              vaultLimits.precision,
+            );
       }
       // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
       // and its provider checks the balance of each actual input after settlement.
@@ -2720,6 +2824,7 @@ const StakeSectionContent = ({
                   vault: protocolInfo?.vault,
                   token: etherFiCheckToken,
                   amount,
+                  minimumAmount: minimumArrivalAmount,
                 });
                 if (etherFiCheck.status === 'belowMinimum') {
                   failure = intl.formatMessage(

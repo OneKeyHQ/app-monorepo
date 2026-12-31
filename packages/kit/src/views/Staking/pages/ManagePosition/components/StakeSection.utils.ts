@@ -220,17 +220,20 @@ export async function canFundEtherFiVault({
   vault,
   token,
   amount,
+  minimumAmount,
 }: {
   readRpc: IEarnRpcRead;
   networkId: string;
   vault?: string;
   token?: IToken;
   amount: string;
+  minimumAmount?: string;
 }): Promise<
   | { status: 'ok' }
   | { status: 'belowMinimum'; minimumDeposit: string; symbol: string }
   | { status: 'unavailable' }
 > {
+  const effectiveMinAmount = minimumAmount ?? amount;
   if (
     networkId !== getNetworkIdsMap().eth ||
     !vault ||
@@ -238,7 +241,8 @@ export async function canFundEtherFiVault({
     !token ||
     !Number.isInteger(token.decimals) ||
     token.decimals < 0 ||
-    !/^(0|[1-9]\d*)(\.\d+)?$/.test(amount ?? '')
+    !/^(0|[1-9]\d*)(\.\d+)?$/.test(amount ?? '') ||
+    !/^(0|[1-9]\d*)(\.\d+)?$/.test(effectiveMinAmount ?? '')
   ) {
     return { status: 'unavailable' };
   }
@@ -259,12 +263,29 @@ export async function canFundEtherFiVault({
     return { status: 'unavailable' };
   }
   const raw = new BigNumber(amount).shiftedBy(inputSpec.decimals);
-  if (!raw.isFinite() || !raw.isInteger() || raw.lte(0)) {
+  const minRaw = new BigNumber(effectiveMinAmount).shiftedBy(
+    inputSpec.decimals,
+  );
+  if (
+    !raw.isFinite() ||
+    !raw.isInteger() ||
+    raw.lte(0) ||
+    !minRaw.isFinite() ||
+    !minRaw.isInteger() ||
+    minRaw.lte(0) ||
+    minRaw.gt(raw)
+  ) {
     return { status: 'unavailable' };
   }
   const amountRaw = BigInt(raw.toFixed());
+  const minimumAmountRaw = BigInt(minRaw.toFixed());
   const maxUint256 = 2n ** 256n;
-  if (amountRaw <= 0n || amountRaw >= maxUint256) {
+  if (
+    amountRaw <= 0n ||
+    amountRaw >= maxUint256 ||
+    minimumAmountRaw <= 0n ||
+    minimumAmountRaw > amountRaw
+  ) {
     return { status: 'unavailable' };
   }
   const depositAddress = inputSpec.address || EthereumWETH.toLowerCase();
@@ -351,7 +372,7 @@ export async function canFundEtherFiVault({
     const shareScale = 10n ** BigInt(config.shareDecimals);
     const premiumFactor = BigInt(10_000 - premiumBps);
     const slippageFactor = BigInt(10_000 - ETHER_FI_DEFAULT_SLIPPAGE_BPS);
-    const beforePremium = (amountRaw * shareScale) / rateRaw;
+    const beforePremium = (minimumAmountRaw * shareScale) / rateRaw;
     const sharesRaw = (beforePremium * premiumFactor) / 10_000n;
     const minimumMintRaw = (sharesRaw * slippageFactor) / 10_000n;
     if (minimumMintRaw <= 0n) {

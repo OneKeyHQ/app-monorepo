@@ -67,6 +67,8 @@ let mockCurrentForm: {
     onTokenChange?: (token?: {
       symbol: string;
       networkId?: string;
+      address?: string;
+      isNative?: boolean;
       isPicked: boolean;
     }) => void;
   };
@@ -2606,6 +2608,17 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     fireEvent.click(screen.getByRole('button', { name: 'arb-usdai-strategy' }));
     expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
 
+    // Manually picking Arbitrum USDai inside the strategy is preserved across re-renders (P2-R2-02)
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(
+        'evm--42161|0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef',
+      );
+    });
+    view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--42161" />);
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(
+      'evm--42161|0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef',
+    );
+
     // Simulating the form storing synthetic USD_AI_USDC_PAY_KEY, then switching header asset to plain USDai strips it
     act(() => {
       mockCurrentForm.payWith?.onSelectedKeyChange?.('usdai-usdc');
@@ -2685,6 +2698,8 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
       mockCurrentForm.payWith?.onTokenChange?.({
         symbol: 'WETH',
         networkId: 'evm--1',
+        address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+        isNative: false,
         isPicked: true,
       });
     });
@@ -2696,6 +2711,22 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(
       screen
         .getByTestId('offer-card-eth-morpho')
+        .getAttribute('data-pay-route'),
+    ).toBe('swap');
+
+    // A non-canonical namesake WETH contract on Ethereum still requires a swap (P2-R2-04)
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'WETH',
+        networkId: 'evm--1',
+        address: '0x2222222222222222222222222222222222222222',
+        isNative: false,
+        isPicked: true,
+      });
+    });
+    expect(
+      screen
+        .getByTestId('offer-card-eth-etherfi')
         .getAttribute('data-pay-route'),
     ).toBe('swap');
 

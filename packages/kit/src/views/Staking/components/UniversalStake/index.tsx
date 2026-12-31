@@ -1260,6 +1260,10 @@ export function UniversalStake({
     amount: string;
     confirmation?: IStakeTransactionConfirmation;
   }>();
+  const [failedQuote, setFailedQuote] = useState<{
+    fetchConfirmation: typeof fetchTransactionConfirmation;
+    amount: string;
+  }>();
   const updateTransactionConfirmation = useCallback(
     (
       response: IStakeTransactionConfirmation | undefined,
@@ -1272,6 +1276,7 @@ export function UniversalStake({
         shouldApprove: approvedScope,
       };
       setTransactionConfirmation(response);
+      setFailedQuote(undefined);
       setDisplayQuote({
         fetchConfirmation: fetchTransactionConfirmation,
         amount,
@@ -1283,10 +1288,6 @@ export function UniversalStake({
 
   const [transactionConfirmationLoading, setTransactionConfirmationLoading] =
     useState(false);
-  const [failedQuote, setFailedQuote] = useState<{
-    fetchConfirmation: typeof fetchTransactionConfirmation;
-    amount: string;
-  }>();
   // Whether getTransactionConfirmation has settled at least once (success OR
   // failure). The summary placeholder below is restricted to this first-load
   // window: protocols whose response carries no summary would otherwise pulse
@@ -1715,19 +1716,47 @@ export function UniversalStake({
       const scope = transactionConfirmationScopeRef.current;
       if (scope.isAmountPrecisionInvalid)
         throw new OneKeyLocalError('Earn amount precision changed');
+      debouncedFetchTransactionConfirmation.cancel();
       transactionConfirmationRequestIdRef.current += 1;
       const requestId = transactionConfirmationRequestIdRef.current;
+      const fetchConfirmation = fetchTransactionConfirmation;
       const generation = scope.generation;
-      const result = await fetchTransactionConfirmation(amount);
-      if (
-        transactionConfirmationRequestIdRef.current !== requestId ||
-        transactionConfirmationScopeRef.current.generation !== generation ||
-        transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
-      )
-        throw new OneKeyLocalError('Earn amount precision changed');
-      return result;
+      const approvedScope = scope.shouldApprove;
+      const isCurrentRequest = () =>
+        transactionConfirmationRequestIdRef.current === requestId &&
+        transactionConfirmationAmountRef.current === amount &&
+        transactionConfirmationScopeRef.current.generation === generation;
+      try {
+        const result = await fetchConfirmation(amount);
+        if (
+          !isCurrentRequest() ||
+          transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
+        )
+          throw new OneKeyLocalError('Earn amount precision changed');
+        updateTransactionConfirmation(result, amount, approvedScope);
+        return result;
+      } catch (error) {
+        if (
+          isCurrentRequest() &&
+          !transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
+        ) {
+          transactionConfirmationDataScopeRef.current = undefined;
+          setTransactionConfirmation(undefined);
+          setFailedQuote({ fetchConfirmation, amount: amount || '' });
+        }
+        throw error;
+      } finally {
+        if (isCurrentRequest()) {
+          setTransactionConfirmationSettled(true);
+          setTransactionConfirmationLoading(false);
+        }
+      }
     },
-    [fetchTransactionConfirmation],
+    [
+      debouncedFetchTransactionConfirmation,
+      fetchTransactionConfirmation,
+      updateTransactionConfirmation,
+    ],
   );
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled:

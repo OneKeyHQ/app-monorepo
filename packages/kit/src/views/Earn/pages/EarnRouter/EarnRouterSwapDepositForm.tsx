@@ -1729,12 +1729,11 @@ export function EarnRouterSwapDepositForm({
         attempt: previewAttempt,
         isLoading: false,
       };
+      const quoteExpectedAmount =
+        freshQuote.minToAmount || freshQuote.toAmount || '0';
       const mayProceed =
         !beforeSwap ||
-        (await beforeSwap(
-          freshQuote.minToAmount || freshQuote.toAmount || '0',
-          freshQuote.toAmount,
-        ));
+        (await beforeSwap(quoteExpectedAmount, freshQuote.toAmount));
       assertCurrent();
       if (!mayProceed) {
         await reservation.release();
@@ -1750,6 +1749,27 @@ export function EarnRouterSwapDepositForm({
         toAccount,
       });
       assertCurrent();
+      const builtResult = prepared.buildRes?.result;
+      if (beforeSwap && builtResult) {
+        const builtToAmount = builtResult.toAmount || freshQuote.toAmount;
+        const builtExpectedAmount =
+          builtResult.minToAmount || builtToAmount || '0';
+        if (
+          builtExpectedAmount !== quoteExpectedAmount ||
+          builtToAmount !== freshQuote.toAmount
+        ) {
+          const mayUseBuilt = await beforeSwap(
+            builtExpectedAmount,
+            builtToAmount,
+          );
+          assertCurrent();
+          if (!mayUseBuilt) {
+            await reservation.release();
+            dispatch({ type: 'stop' });
+            return;
+          }
+        }
+      }
       setQuoteState(freshPreview);
       dispatch({ type: 'confirm' });
       let activePrepared = prepared;

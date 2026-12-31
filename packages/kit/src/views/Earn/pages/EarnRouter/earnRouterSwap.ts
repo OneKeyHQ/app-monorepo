@@ -153,12 +153,14 @@ export function readEarnProviderMinimum({
   message,
   fromToken,
   amount,
+  quoteLimit,
 }: {
   intl: IntlShape;
   message: unknown;
   fromToken: ISwapToken;
   amount: string;
-}): IEarnSwapLimitIssue | undefined {
+  quoteLimit?: unknown;
+}): IEarnSwapLimitIssue | 'invalid' | undefined {
   if (
     typeof message !== 'string' ||
     message.length > 256 ||
@@ -183,14 +185,35 @@ export function readEarnProviderMinimum({
     return undefined;
   }
   const value = message.slice(prefix.length, message.length - suffix.length);
+  const rawMax =
+    quoteLimit &&
+    typeof quoteLimit === 'object' &&
+    'max' in quoteLimit &&
+    typeof (quoteLimit as { max?: unknown }).max === 'string'
+      ? (quoteLimit as { max: string }).max
+      : undefined;
+  const parsedMin = new BigNumber(value);
+  const parsedMax =
+    rawMax && /^\d+(?:\.\d+)?$/.test(rawMax)
+      ? new BigNumber(rawMax)
+      : undefined;
+  const validMax =
+    parsedMin.isFinite() &&
+    parsedMax &&
+    parsedMax.isFinite() &&
+    parsedMax.gt(0) &&
+    parsedMax.gte(parsedMin)
+      ? rawMax
+      : undefined;
   const result = readEarnSwapQuoteLimit({
-    limit: { min: value },
+    limit: validMax ? { min: value, max: validMax } : { min: value },
     amount,
     decimals: fromToken.decimals,
     source: 'providerText',
     allowEqualMin: true,
   });
-  if (!result || result === 'invalid') return undefined;
+  if (!result) return undefined;
+  if (result === 'invalid') return validMax ? 'invalid' : undefined;
   return result.side === 'min' ? result : undefined;
 }
 
@@ -411,7 +434,14 @@ export function fetchEarnSwapQuote({
                 message: quote.errorMessage,
                 fromToken,
                 amount,
+                quoteLimit: quote.limit,
               });
+              if (minimum === 'invalid') {
+                evictSupersededRoute();
+                quoteIssues.delete(routeKey);
+                quoteHadError = true;
+                return;
+              }
               if (minimum) {
                 evictSupersededRoute();
                 quoteIssues.set(routeKey, minimum);

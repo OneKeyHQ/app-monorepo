@@ -1540,6 +1540,8 @@ it.each([undefined, 'USDT'])(
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
       networkId: otherChain.networkId,
+      address: otherChain.token.address,
+      isNative: Boolean(otherChain.token.isNative),
       isPicked: false,
     });
     expect(screen.queryByTestId('stake-form')).toBeNull();
@@ -1549,6 +1551,8 @@ it.each([undefined, 'USDT'])(
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
       networkId: deposit.networkId,
+      address: deposit.token.address,
+      isNative: Boolean(deposit.token.isNative),
       isPicked: true,
     });
     await waitFor(() =>
@@ -4947,12 +4951,24 @@ it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liq
     code: 70_006,
     message: '认购余额不足',
   });
+  // P1-01 boundary: quoted estimate 4 atomic units (minimumMintRaw=1) passes alone,
+  // while guaranteed minimum 3 atomic units (minimumMintRaw=0) must block!
   await expect(
-    swapProps?.beforeTransfer?.('0.00000001', '0.00000001'),
+    swapProps?.beforeTransfer?.('0.00000003', '0.00000004'),
   ).resolves.toBe(false);
   expect(mockToastError).toHaveBeenLastCalledWith({
     title: 'swap_page.alert.minimum_amount',
   });
+
+  mockToastError.mockClear();
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00000004', '0.00000004'),
+  ).resolves.toBe(true);
+  expect(mockToastError).not.toHaveBeenCalled();
 
   await installEtherFiVaultRpcMock();
   mockCheckAmount.mockResolvedValueOnce({
@@ -5134,6 +5150,47 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
         provider: 'etherfi',
         vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
         symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockReconcileDestination).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depositKey: expect.stringMatching(
+          /c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2/i,
+        ),
+      }),
+    ),
+  );
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      isDisabled: true,
+    }),
+  );
+
+  // P1-03b: Re-entering via WETH entry while paying with ETH (or ETH entry when /v1/asset-list omits WETH) STILL recovers WETH record
+  mockReconcileDestination.mockClear();
+  mockStakeRender.mockClear();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth)],
+  });
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: canonicalWeth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'WETH',
         earnAccount: {
           ...fundingAccount,
           accountId: 'account-1',

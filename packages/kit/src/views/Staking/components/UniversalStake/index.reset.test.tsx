@@ -588,8 +588,19 @@ jest.mock('../EstimateNetworkFee', () => ({
 jest.mock('../BtcFeeRateInput', () => ({ BtcFeeRateInput: () => null }));
 jest.mock('../CalculationList', () => ({ CalculationListItem: () => null }));
 jest.mock('../ManagePageV2ReceiveInput', () => ({
-  ManagePageV2ReceiveInput: ({ loading }: { loading?: boolean }) => (
-    <span data-testid="quote-loading">{loading ? 'true' : 'false'}</span>
+  ManagePageV2ReceiveInput: ({
+    loading,
+    receive,
+  }: {
+    loading?: boolean;
+    receive?: { description?: { text?: string } };
+  }) => (
+    <span
+      data-testid="quote-loading"
+      data-receive={receive?.description?.text ?? ''}
+    >
+      {loading ? 'true' : 'false'}
+    </span>
   ),
 }));
 jest.mock('../ProtocolDetails/EarnActionIcon', () => ({
@@ -2156,6 +2167,7 @@ describe('EtherFi USDT approval reset', () => {
       expect(onQuoteReset).not.toHaveBeenCalled();
     } finally {
       mockRealQuoteRefresh.enabled = false;
+      mockShowEstimate.value = false;
     }
   });
 
@@ -2208,6 +2220,88 @@ describe('EtherFi USDT approval reset', () => {
     });
     expect(onQuoteReset).not.toHaveBeenCalled();
     expect(screen.queryByText('1 STALE_PT')).toBeNull();
+  });
+
+  it('clears stale confirmation on header refresh failure, recovers summary on subsequent refresh success, and settles loading on superseded debounced quotes', async () => {
+    mockAllowanceState.value = '10';
+    mockRealQuoteRefresh.enabled = true;
+    mockShowEstimate.value = true;
+    try {
+      const pendleQuote = (label: string) => ({
+        receive: {
+          title: { text: 'Receive' },
+          description: { text: label },
+        },
+      });
+      mockConfirmation.mockResolvedValueOnce(pendleQuote('10 INIT_PT'));
+      const common = {
+        ...props,
+        providerName: 'pendle',
+        preparationPolicy: undefined,
+        currentAllowance: '10',
+        receiveInputConfig: {
+          enabled: true,
+          price: '1',
+          tokenSymbol: 'PT',
+          tokenAddress: '0xpt',
+          decimals: 18,
+        },
+      };
+      const screen = render(<StakeTaskHarness {...common} refreshKey={1} />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
+          '10 INIT_PT',
+        ),
+      );
+
+      // Header refresh fails -> stale '10 INIT_PT' must be cleared
+      mockConfirmation.mockRejectedValueOnce(
+        new OneKeyLocalError('refresh failed'),
+      );
+      screen.rerender(<StakeTaskHarness {...common} refreshKey={2} />);
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(''),
+      );
+
+      // Next header refresh succeeds -> failedQuote cleared so new '15 FRESH_PT' displays
+      mockConfirmation.mockResolvedValueOnce(pendleQuote('15 FRESH_PT'));
+      screen.rerender(<StakeTaskHarness {...common} refreshKey={3} />);
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
+          '15 FRESH_PT',
+        ),
+      );
+
+      // Debounced request R1 superseded by header refresh R2 must never leave quote-loading stuck true
+      const debouncedR1 = deferred<unknown>();
+      const refreshR2 = deferred<unknown>();
+      mockConfirmation
+        .mockReturnValueOnce(debouncedR1.promise)
+        .mockReturnValueOnce(refreshR2.promise);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(4));
+      expect(screen.getByTestId('quote-loading').textContent).toBe('true');
+      screen.rerender(<StakeTaskHarness {...common} refreshKey={4} />);
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(5));
+      await act(async () => {
+        debouncedR1.resolve(pendleQuote('STALE_R1'));
+        refreshR2.resolve(pendleQuote('22 SETTLED_PT'));
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').textContent).toBe('false'),
+      );
+      expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
+        '22 SETTLED_PT',
+      );
+    } finally {
+      mockRealQuoteRefresh.enabled = false;
+      mockShowEstimate.value = false;
+    }
   });
 
   it('rejects an unsent deposit when late decimals make its amount unrepresentable', async () => {
@@ -5148,6 +5242,7 @@ describe('EtherFi USDT approval reset', () => {
       );
     } finally {
       mockRealQuoteRefresh.enabled = false;
+      mockShowEstimate.value = false;
     }
   });
 

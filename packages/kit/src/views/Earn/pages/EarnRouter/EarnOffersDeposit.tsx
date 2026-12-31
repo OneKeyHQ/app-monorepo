@@ -33,7 +33,11 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioInvestmentsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
+import {
+  ArbitrumUSDC,
+  ArbitrumUSDai,
+  EthereumWETH,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EModalStakingRoutes,
@@ -1039,10 +1043,17 @@ function EarnOffersDepositContent({
   // Sent with an amount of the token itself, Pay with starts on that token
   // even before the withdrawal lands in the wallet
   const [payKey, setPayKey] = useState<string | undefined>(startPayKey);
+  const [strategyPickedPayKey, setStrategyPickedPayKey] = useState<
+    string | undefined
+  >();
+  const selectedStrategyKindRef = useRef<string | undefined>(undefined);
   const handlePayKeyChange = useCallback(
     (value: string | undefined) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       setPayKey(value);
+      setStrategyPickedPayKey(
+        selectedStrategyKindRef.current === 'usdai-usdc' ? value : undefined,
+      );
       onScopedPayKeyChange?.(value);
     },
     [isScopedDraftCurrent, onScopedPayKeyChange],
@@ -1052,6 +1063,8 @@ function EarnOffersDepositContent({
   const [payToken, setPayToken] = useState<{
     symbol: string;
     networkId?: string;
+    address?: string;
+    isNative?: boolean;
     isPicked: boolean;
   }>();
   const handlePayTokenChange = useCallback<
@@ -1111,7 +1124,14 @@ function EarnOffersDepositContent({
   const payPlaceOf = useCallback(
     (
       offer: IEarnDesktopHoldOffer,
-    ): { symbol: string; networkId?: string } | undefined => {
+    ):
+      | {
+          symbol: string;
+          networkId?: string;
+          address?: string;
+          isNative?: boolean;
+        }
+      | undefined => {
       if (payToken?.isPicked) {
         return payToken;
       }
@@ -1198,6 +1218,12 @@ function EarnOffersDepositContent({
         offerNetworkId === getNetworkIdsMap().eth &&
         offerSymbol === 'eth' &&
         placeSymbol === 'weth' &&
+        !place.isNative &&
+        Boolean(place.address) &&
+        normalizeTokenContractAddress({
+          networkId: offerNetworkId,
+          contractAddress: place.address ?? '',
+        })?.toLowerCase() === EthereumWETH.toLowerCase() &&
         getEarnProtocol(
           offer.item.provider.name,
         ).supportsCanonicalWrappedStakeToken()
@@ -1404,30 +1430,52 @@ function EarnOffersDepositContent({
     isLoaded && !needsFirstChoice && !(isRunning && switchingSource)
       ? (match ?? heldOffer ?? firstEnabled)
       : heldOffer;
-  const isStrategyUsdcKey = (key: string | undefined) => {
+  selectedStrategyKindRef.current = selected?.strategyKind;
+  const matchesArbitrumPayKeyContract = (
+    key: string | undefined,
+    targetContract: string,
+  ) => {
     if (!key) return false;
-    if (key === USD_AI_USDC_PAY_KEY) return true;
-    const normalizedArbUsdc = normalizeTokenContractAddress({
-      networkId: getNetworkIdsMap().arbitrum,
-      contractAddress: ArbitrumUSDC,
+    const arbNetworkId = getNetworkIdsMap().arbitrum;
+    const normalizedContract = normalizeTokenContractAddress({
+      networkId: arbNetworkId,
+      contractAddress: targetContract,
     })?.toLowerCase();
     return Boolean(
-      normalizedArbUsdc &&
-      key.startsWith(`${getNetworkIdsMap().arbitrum}|`) &&
-      key.toLowerCase().includes(normalizedArbUsdc),
+      normalizedContract &&
+      key.startsWith(`${arbNetworkId}|`) &&
+      key.toLowerCase().includes(normalizedContract),
     );
   };
+  const isStrategyUsdcKey = (key: string | undefined) =>
+    key === USD_AI_USDC_PAY_KEY ||
+    matchesArbitrumPayKeyContract(key, ArbitrumUSDC);
+  const isStrategyUsdAiAllowedKey = (key: string | undefined) =>
+    isStrategyUsdcKey(key) || matchesArbitrumPayKeyContract(key, ArbitrumUSDai);
   let effectivePayKey = payKey;
   if (selected?.strategyKind === 'usdai-usdc') {
-    effectivePayKey = isStrategyUsdcKey(payKey) ? payKey : USD_AI_USDC_PAY_KEY;
+    if (
+      payKey &&
+      payKey === strategyPickedPayKey &&
+      isStrategyUsdAiAllowedKey(payKey)
+    ) {
+      effectivePayKey = payKey;
+    } else {
+      effectivePayKey = isStrategyUsdcKey(payKey)
+        ? payKey
+        : USD_AI_USDC_PAY_KEY;
+    }
   } else if (selected && payKey === USD_AI_USDC_PAY_KEY) {
     effectivePayKey = undefined;
   }
   useEffect(() => {
+    if (selected?.strategyKind !== 'usdai-usdc' && strategyPickedPayKey) {
+      setStrategyPickedPayKey(undefined);
+    }
     if (selected && !selected.strategyKind && payKey === USD_AI_USDC_PAY_KEY) {
       handlePayKeyChange(undefined);
     }
-  }, [handlePayKeyChange, payKey, selected]);
+  }, [handlePayKeyChange, payKey, selected, strategyPickedPayKey]);
   const payWithWithStrategy = useMemo<IManagePositionPayWith>(
     () =>
       effectivePayKey === payWith.selectedKey

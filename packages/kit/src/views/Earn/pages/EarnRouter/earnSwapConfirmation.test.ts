@@ -1685,6 +1685,25 @@ describe('Earn deposit provider diagnostics', () => {
         source: 'providerText',
       },
     });
+
+    const { request: tightMaxWithText } = await setup('1.0', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '1.0', max: '1.05' },
+        errorMessage: 'Min amount requires 1.0 USDT',
+      }),
+    ]);
+    finish();
+    await expect(tightMaxWithText).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '1.000001',
+        value: '1.000001',
+        source: 'providerText',
+      },
+    });
   });
 
   it('picks the lowest actionable minimum across routes and prefers executable quotes', async () => {

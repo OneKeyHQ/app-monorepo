@@ -99,6 +99,8 @@ export type IManagePositionPayWith = {
   onTokenChange?: (token?: {
     symbol: string;
     networkId?: string;
+    address?: string;
+    isNative?: boolean;
     isPicked: boolean;
   }) => void;
   acrossNetworks?: boolean;
