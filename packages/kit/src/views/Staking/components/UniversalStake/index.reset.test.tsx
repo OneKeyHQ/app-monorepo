@@ -5033,7 +5033,7 @@ describe('EtherFi USDT approval reset', () => {
   });
 
   it.each([EApproveType.Legacy, EApproveType.Permit])(
-    'waits for %s approval before requesting or showing a desktop preview',
+    'requests and displays the desktop yield preview immediately even before %s approval (OK-69676)',
     async (approveType) => {
       jest.useFakeTimers();
       try {
@@ -5049,17 +5049,17 @@ describe('EtherFi USDT approval reset', () => {
           target: { value: '2' },
         });
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).not.toHaveBeenCalled();
-        expect(mockPendleLayout).toHaveBeenLastCalledWith(
-          expect.objectContaining({ hideYieldPreview: true }),
-        );
-        mockAllowanceState.value = '3';
-        view.rerender(<UniversalStake {...deposit} />);
-        await act(async () => jest.advanceTimersByTimeAsync(351));
         expect(mockConfirmation).toHaveBeenCalledTimes(1);
         expect(mockConfirmation).toHaveBeenCalledWith(
           expect.objectContaining({ action: 'stake', amount: '2' }),
         );
+        expect(mockPendleLayout).toHaveBeenLastCalledWith(
+          expect.objectContaining({ hideYieldPreview: false }),
+        );
+        mockAllowanceState.value = '3';
+        view.rerender(<UniversalStake {...deposit} />);
+        await act(async () => jest.advanceTimersByTimeAsync(351));
+        expect(mockConfirmation).toHaveBeenCalledTimes(2);
         expect(mockPendleLayout).toHaveBeenLastCalledWith(
           expect.objectContaining({ hideYieldPreview: false }),
         );
@@ -5069,7 +5069,7 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it('drops a late stake quote and skips periodic refresh after entering approval', async () => {
+  it('drops a late stake quote and hides preview when preparationPolicy enters a setup step', async () => {
     mockAllowanceState.value = '5';
     mockRealQuoteRefresh.enabled = true;
     try {
@@ -5078,8 +5078,8 @@ describe('EtherFi USDT approval reset', () => {
       mockConfirmation.mockReturnValueOnce(quote.promise);
       const common = {
         ...props,
-        providerName: 'pendle',
-        preparationPolicy: undefined,
+        providerName: 'etherfi',
+        preparationPolicy: 'confirm-setup-before-deposit' as const,
         onQuoteReset,
       };
       const view = render(<StakeTaskHarness {...common} refreshKey={1} />);
@@ -5124,11 +5124,11 @@ describe('EtherFi USDT approval reset', () => {
           target: { value: '2' },
         });
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 0 : 1);
+        expect(mockConfirmation).toHaveBeenCalledTimes(1);
         mockAllowanceState.value = '3';
         screen.rerender(<UniversalStake {...pendleProps} />);
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 1 : 2);
+        expect(mockConfirmation).toHaveBeenCalledTimes(2);
       } finally {
         jest.useRealTimers();
       }

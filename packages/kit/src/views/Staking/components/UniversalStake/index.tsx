@@ -163,8 +163,8 @@ import {
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
 import {
-  EARN_FOOT_ROW_INSET,
   EarnFormFooter,
+  useEarnFootRowInset,
   useIsEarnActionInline,
 } from '../EarnFormFooter';
 import { showEarnRiskWarningDialog } from '../EarnRiskWarningDialog';
@@ -1109,7 +1109,7 @@ export function UniversalStake({
       (Boolean(approveTarget.token && !approveTarget.token.isNative) &&
         !allowanceAvailable));
   const isPreparationQuoteDeferred = Boolean(
-    awaitingApproval || (preparationPolicy && isPreparationStep),
+    preparationPolicy && isPreparationStep,
   );
   const estimateFeeScope = useCommittedEarnScopeGuard(
     JSON.stringify([
@@ -1334,18 +1334,14 @@ export function UniversalStake({
   useEffect(() => {
     // Switching ETH/WETH can keep the same amount, but the old quote describes a different action.
     transactionConfirmationDataScopeRef.current = undefined;
-    if (awaitingApproval) {
+    if (isPreparationQuoteDeferred) {
       setDisplayQuote(undefined);
       setFailedQuote(undefined);
     }
     setTransactionConfirmation(undefined);
     setTransactionConfirmationLoading(false);
     setTransactionConfirmationSettled(false);
-  }, [
-    awaitingApproval,
-    fetchTransactionConfirmation,
-    isPreparationQuoteDeferred,
-  ]);
+  }, [fetchTransactionConfirmation, isPreparationQuoteDeferred]);
 
   const protocolVault = shouldSendProtocolVault
     ? protocolInfo?.vault || ''
@@ -5522,6 +5518,7 @@ export function UniversalStake({
     isFeeShort,
   );
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const footRowInset = useEarnFootRowInset(Boolean(isInModalContext));
   // On native the modal's form types its amount on the in-app keypad instead
   // of the system keyboard; a form whose button stands inline keeps the
   // system keyboard. The keypad comes up over the steps and the button only
@@ -6646,9 +6643,7 @@ export function UniversalStake({
                   // In line with the rows over it and the words in the amount
                   // box (their 14 px inset), as every Earn form's fee row
                   <EarnFormFold shows={showsFootFee}>
-                    <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
-                      {footFeeRow}
-                    </YStack>
+                    <YStack px={footRowInset}>{footFeeRow}</YStack>
                   </EarnFormFold>
                 ) : null}
                 {showsWaysRow ? (
@@ -6656,7 +6651,7 @@ export function UniversalStake({
                     ways={ways}
                     pt={footFeeRow && showsFootFee ? '$4' : undefined}
                     pb={isActionInline ? '$3' : undefined}
-                    px={isActionInline ? undefined : '$5'}
+                    px={footRowInset === '$3.5' ? undefined : '$5'}
                   />
                 ) : null}
               </YStack>
