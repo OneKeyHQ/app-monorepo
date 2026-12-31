@@ -411,9 +411,14 @@ export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
     ? windows[0]
     : (state.parts.find((part) => part.status === ESwapTwapPartStatus.OPEN) ??
       nextPendingPart);
-  const unsoldSellAmount = BigNumber.max(
-    new BigNumber(state.totalSellAmount).minus(state.executedSellAmount),
-    0,
+  const totalBN = new BigNumber(state.totalSellAmount);
+  const executedBN = new BigNumber(state.executedSellAmount);
+  const safeExecuted =
+    executedBN.isFinite() && executedBN.gt(0) ? executedBN : new BigNumber(0);
+  const unsoldSellAmount = (
+    totalBN.isFinite() && totalBN.gt(0)
+      ? BigNumber.min(totalBN, BigNumber.max(totalBN.minus(safeExecuted), 0))
+      : new BigNumber(0)
   ).toFixed(0);
   return {
     skippedParts,

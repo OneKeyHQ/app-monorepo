@@ -69,6 +69,7 @@ export function TwapCancelDialog({
   onDone,
   canCancel,
   isCancelPending,
+  isSellVerified,
   onSubmitted,
   onSubmitError,
 }: {
@@ -77,6 +78,7 @@ export function TwapCancelDialog({
   onDone: () => void;
   canCancel: boolean;
   isCancelPending: boolean;
+  isSellVerified?: boolean;
   onSubmitted: () => void;
   onSubmitError: () => Promise<boolean>;
 }) {
@@ -104,6 +106,9 @@ export function TwapCancelDialog({
     undefined,
   );
   const [stepStatus, setStepStatus] = useState(ESwapStepStatus.READY);
+  const [verifiedSellDecimals, setVerifiedSellDecimals] = useState<
+    number | undefined
+  >();
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -126,11 +131,21 @@ export function TwapCancelDialog({
     void (async () => {
       setPreparing(true);
       let removeTx: ISwapTwapEvmTx | undefined;
+      let resolvedDecimals: number | undefined;
       try {
-        removeTx = await backgroundApiProxy.serviceSwap.buildTwapRemoveTx(
-          previewOrder,
-          { autoHandleError: false },
-        );
+        const [builtTx, verifiedToken] = await Promise.all([
+          backgroundApiProxy.serviceSwap.buildTwapRemoveTx(previewOrder, {
+            autoHandleError: false,
+          }),
+          typeof backgroundApiProxy.serviceSwap.verifyTwapOrderSellToken ===
+          'function'
+            ? backgroundApiProxy.serviceSwap
+                .verifyTwapOrderSellToken(previewOrder)
+                .catch(() => undefined)
+            : Promise.resolve(undefined),
+        ]);
+        removeTx = builtTx;
+        resolvedDecimals = verifiedToken?.decimals;
       } catch {
         defaultLogger.app.error.log(
           '[twap-cancel] stage=prepare-remove outcome=unavailable',
@@ -187,6 +202,7 @@ export function TwapCancelDialog({
 
       if (cancelled || !mountedRef.current) return;
       setPreBuiltRemoveTx(removeTx);
+      setVerifiedSellDecimals(resolvedDecimals);
       setFeeSummaryText(feeText);
       setPreparing(false);
     })();
@@ -220,10 +236,20 @@ export function TwapCancelDialog({
     ];
   }, [intl, stepStatus]);
 
+  const hasLocalProvenance = Boolean(
+    order.accountId && order.twapSalt && order.twapStaticInput,
+  );
+  const verifiedDecimals =
+    verifiedSellDecimals ??
+    (hasLocalProvenance || (isSellVerified && Boolean(preBuiltRemoveTx))
+      ? order.fromToken.decimals
+      : undefined);
+  const canConfirmCancel = canCancel && verifiedDecimals !== undefined;
+
   // Orders selling the same token share one allowance, so canceling an order
   // must leave that allowance untouched.
   const executeCancel = useCallback(async () => {
-    if (!canCancel || executing || preparing) return;
+    if (!canConfirmCancel || executing || preparing) return;
     setExecuting(true);
     setStepStatus(ESwapStepStatus.LOADING);
     const { networkId } = order;
@@ -294,19 +320,38 @@ export function TwapCancelDialog({
     intl,
     onSubmitError,
     onSubmitted,
-    canCancel,
+    canConfirmCancel,
     order,
     preBuiltRemoveTx,
     preparing,
   ]);
 
+  const verifiedOrder = useMemo<ISwapTwapLocalOrder | undefined>(() => {
+    if (verifiedDecimals === undefined) return undefined;
+    if (verifiedDecimals === order.fromToken.decimals) return order;
+    return {
+      ...order,
+      fromToken: {
+        ...order.fromToken,
+        decimals: verifiedDecimals,
+      },
+      fromTokenAmount: new BigNumber(order.fromTokenAmount)
+        .shiftedBy(order.fromToken.decimals - verifiedDecimals)
+        .toFixed(),
+    };
+  }, [order, verifiedDecimals]);
+
   const { knownSold, hasFill } = useMemo(
-    () => getTwapKnownFillAmounts(order, effectiveState),
-    [effectiveState, order],
+    () =>
+      verifiedOrder
+        ? getTwapKnownFillAmounts(verifiedOrder, effectiveState)
+        : { knownSold: undefined, hasFill: effectiveState.filledParts > 0 },
+    [effectiveState, verifiedOrder],
   );
 
   const unsoldDecimal = useMemo(() => {
     if (
+      verifiedDecimals === undefined ||
       !isTwapOrderAtomAmount(effectiveState.totalSellAmount) ||
       !isTwapOrderAtomAmount(effectiveState.executedSellAmount) ||
       (hasFill && !knownSold)
@@ -314,15 +359,15 @@ export function TwapCancelDialog({
       return undefined;
     }
     return new BigNumber(progress.unsoldSellAmount)
-      .shiftedBy(-order.fromToken.decimals)
+      .shiftedBy(-verifiedDecimals)
       .toFixed();
   }, [
     effectiveState.executedSellAmount,
     effectiveState.totalSellAmount,
     hasFill,
     knownSold,
-    order.fromToken.decimals,
     progress.unsoldSellAmount,
+    verifiedDecimals,
   ]);
 
   const filledSummary = useMemo(() => {
@@ -443,7 +488,7 @@ export function TwapCancelDialog({
         variant="primary"
         size={platformEnv.isNative ? 'large' : 'medium'}
         loading={executing || preparing}
-        disabled={!canCancel || executing || preparing}
+        disabled={!canConfirmCancel || executing || preparing}
         onPress={() => {
           void executeCancel();
         }}
