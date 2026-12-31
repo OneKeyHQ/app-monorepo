@@ -31,11 +31,13 @@ import {
 } from '../../utils/mobileLayoutTrace';
 import { PerpsCensusProfiler } from '../../utils/PerpsCensusProfiler';
 import {
+  type IManualOrderInput,
   getPerpsOrderPanelEnableTradingModeByAccount,
   shouldReservePerpsMobileEnableTradingLayout,
   shouldShowPerpsOrderPanelTradingButtons,
 } from '../../utils/perpsOrderPanelEnableTrading';
 
+import { ManualOrderInputContext } from './inputs/SizeInput';
 import {
   type ITradingKeypad,
   TradingKeypadContext,
@@ -91,6 +93,7 @@ function PerpTradingPanel({
   keypad?: ITradingKeypad;
 }) {
   const sizeInputRef = useRef<IInputRef>(null);
+  const manualInput = useRef<IManualOrderInput | null>(null);
   const minimumOrderActionRef = useRef<
     ISizeInputMinimumOrderAction | undefined
   >(undefined);
@@ -323,7 +326,9 @@ function PerpTradingPanel({
   );
   return (
     <DebugRenderTracker name="PerpTradingPanel" position="top-right">
-      {content}
+      <ManualOrderInputContext.Provider value={manualInput}>
+        {content}
+      </ManualOrderInputContext.Provider>
     </DebugRenderTracker>
   );
 }

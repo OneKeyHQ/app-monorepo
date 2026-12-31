@@ -1,6 +1,6 @@
 /* eslint-disable import/first */
 
-import { useState } from 'react';
+import { createRef, useState } from 'react';
 import type { PropsWithChildren, ReactNode } from 'react';
 
 import {
@@ -29,7 +29,11 @@ import { PerpTestIDs } from '../../../testIDs';
 import { PerpKeyboardAwareDialogContent } from '../../PerpKeyboardAwareDialogContent';
 
 import { PriceInput } from './PriceInput';
-import { type ISizeInputMinimumOrderAction, SizeInput } from './SizeInput';
+import {
+  type ISizeInputMinimumOrderAction,
+  ManualOrderInputContext,
+  SizeInput,
+} from './SizeInput';
 import { getSizeKeypadShortcuts } from './sizeKeypadShortcuts';
 import { TpslInput } from './TpslInput';
 import { TradingFormInput } from './TradingFormInput';
@@ -37,6 +41,7 @@ import { TradingFormKeypad } from './TradingFormKeypad.native';
 import { TradingIntegerInput } from './TradingIntegerInput';
 import { TradingKeypadContext, createTradingKeypad } from './tradingKeypad';
 
+import type { IManualOrderInput } from '../../../utils/perpsOrderPanelEnableTrading';
 import type { IntlShape } from 'react-intl';
 import type {
   GestureResponderEvent,
@@ -259,6 +264,43 @@ jest.mock('@onekeyhq/components', () => ({
   XStack: 'View',
   YStack: 'View',
 }));
+
+it.each(['usd', 'margin'] as const)(
+  'preserves the entered %s during repricing and clears it on switching to the slider',
+  (unit) => {
+    mockSizeInputUnit = unit;
+    const input = createRef<IManualOrderInput>();
+    const onChange = jest.fn();
+    const field = (price: string, mode = EPerpsSizeInputMode.MANUAL) => (
+      <ManualOrderInputContext.Provider value={input}>
+        <SizeInput
+          testID="size"
+          value=""
+          side="long"
+          symbol="BTC"
+          onChange={onChange}
+          activeAsset={{ universe: { szDecimals: 5 } } as IPerpsActiveAssetAtom}
+          isAssetCtxReady
+          referencePrice={price}
+          sizeInputMode={mode}
+          sliderPercent={50}
+          leverage={10}
+        />
+      </ManualOrderInputContext.Provider>
+    );
+    const view = render(field('50000'));
+    const value = unit === 'usd' ? '100' : '10';
+    fireEvent.changeText(view.getByTestId('size'), value);
+    expect(onChange).toHaveBeenLastCalledWith('0.002');
+    view.rerender(field('50002'));
+    expect(onChange).toHaveBeenLastCalledWith('0.00199');
+    expect(input.current).toEqual({ unit, value });
+    fireEvent.changeText(view.getByTestId('size'), '25');
+    expect(input.current).toEqual({ unit, value: '25' });
+    view.rerender(field('50002', EPerpsSizeInputMode.SLIDER));
+    expect(input.current).toBeNull();
+  },
+);
 
 describe('SizeInput minimum order action', () => {
   beforeEach(() => {

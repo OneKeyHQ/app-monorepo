@@ -1,6 +1,8 @@
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -37,7 +39,11 @@ import {
 } from './sizeKeypadShortcuts';
 import { TradingFormInput } from './TradingFormInput';
 
+import type { IManualOrderInput } from '../../../utils/perpsOrderPanelEnableTrading';
 import type { ISide } from '../selectors/TradeSideToggle';
+
+export const ManualOrderInputContext =
+  createContext<MutableRefObject<IManualOrderInput | null> | null>(null);
 
 type ISizeInputUnit = 'token' | 'usd' | 'margin';
 const MINIMUM_ORDER_NOTIONAL = 10;
@@ -715,6 +721,18 @@ export const SizeInput = memo(
       usdAmount,
       marginAmount,
     ]);
+
+    const manualInput = useContext(ManualOrderInputContext);
+    useLayoutEffect(() => {
+      if (!manualInput) return;
+      manualInput.current =
+        isSliderMode || inputMode === 'token' || !displayValue
+          ? null
+          : { unit: inputMode, value: displayValue };
+      return () => {
+        manualInput.current = null;
+      };
+    }, [displayValue, inputMode, isSliderMode, manualInput]);
 
     return (
       <TradingFormInput

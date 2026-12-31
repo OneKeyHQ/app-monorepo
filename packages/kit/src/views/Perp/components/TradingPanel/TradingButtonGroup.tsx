@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -152,6 +153,7 @@ import { getTradingButtonStyleValues } from '../../utils/styleUtils';
 import { PerpsFirstDepositPromptCard } from './components/PerpsFirstDepositPromptCard';
 import {
   type ISizeInputMinimumOrderAction,
+  ManualOrderInputContext,
   getMinimumOrderToastActionProps,
 } from './inputs/SizeInput';
 import { showEnableTradingStepsDialog } from './modals/EnableTradingStepsDialog';
@@ -497,6 +499,7 @@ function SideButtonInternal({
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
   const [formData] = useTradingFormAtom();
+  const manualInput = useContext(ManualOrderInputContext);
   const [tradingPreferences] = usePerpsTradingPreferencesAtom();
   const [activeTradeInstrumentForMode] = useActiveTradeInstrumentAtom();
   const tradingMode = activeTradeInstrumentForMode.mode;
@@ -1481,6 +1484,7 @@ function SideButtonInternal({
       };
 
       const preEnableOrderPanelState = latestOrderPanelStateRef.current;
+      const inputAtPress = manualInput?.current;
       if (
         preEnableOrderPanelState.isTwapMode &&
         preEnableOrderPanelState.formData.side !== side &&
@@ -1581,8 +1585,8 @@ function SideButtonInternal({
       const review =
         shouldEnableTradingBeforeOrder && !showConfirmation
           ? getPerpsOrderPanelActivationReview(
-              preEnableOrderPanelState,
-              submitState,
+              { ...preEnableOrderPanelState, manualInput: inputAtPress },
+              { ...submitState, manualInput: manualInput?.current },
               !submitState.isSpot &&
                 Boolean(getPerpTradeReduceOnly(submitState.formData)),
             )
