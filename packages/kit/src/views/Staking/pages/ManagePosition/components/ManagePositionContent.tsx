@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react';
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
+import BigNumber from 'bignumber.js';
 import { isEmpty } from 'lodash';
 import { useIntl } from 'react-intl';
 
@@ -288,6 +296,11 @@ export const ManageSectionShell = ({
   const boxCarry = useContext(EarnAmountBoxCarryContext);
   const carriedBox = isEarnDepositForm ? boxCarry?.box.current : undefined;
   const keepsToken = Boolean(carriedBox && boxCarry?.keepsToken);
+  if (keepsToken && boxCarry?.payRoute === 'bridge' && copy.bridgeAnd) {
+    confirmLabel = copy.bridgeAnd(confirmLabel);
+  } else if (keepsToken && boxCarry?.payRoute === 'swap' && copy.swapAnd) {
+    confirmLabel = copy.swapAnd(confirmLabel);
+  }
   const borrowAction = useMemo(() => {
     if (
       [EManagePositionType.Supply, EManagePositionType.Withdraw].includes(type)
@@ -305,9 +318,18 @@ export const ManageSectionShell = ({
   const showsTabLine =
     !hidesTabLine &&
     !(isInModalContext && liftsHeaderControls && tabLabels.length === 1);
-  const columnPending =
+  const isWideColumnDeposit =
     typeof useContext(EarnFormActionPlacementContext) === 'number' &&
     depositOnly;
+  const hasPositiveInitialAmount = Boolean(
+    initialAmount && new BigNumber(initialAmount).gt(0),
+  );
+  // OK-70844: switching protocols with no positive amount entered keeps the
+  // quote area quiet and renders a disabled CTA instead of loading skeletons.
+  const isZeroAmountOfferSwitch = Boolean(
+    isWideColumnDeposit && carriedBox && !hasPositiveInitialAmount,
+  );
+  const columnPending = isWideColumnDeposit && !isZeroAmountOfferSwitch;
   const shellAction = columnPending ? (
     <EarnColumnActions>
       <EarnActionSkeleton />
@@ -490,7 +512,7 @@ export const ManageSectionShell = ({
         ) : null}
 
         {columnPending ? <EarnSummarySkeleton /> : null}
-        {!columnPending && isEarnDepositForm ? (
+        {!columnPending && !isZeroAmountOfferSwitch && isEarnDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.estAnnualRewards,
@@ -525,7 +547,7 @@ export const ManageSectionShell = ({
             }
           />
         ) : null}
-        {!columnPending && isPendleDepositForm ? (
+        {!columnPending && !isZeroAmountOfferSwitch && isPendleDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.atMaturityYouGet,
@@ -855,6 +877,24 @@ export function ManagePositionContent({
     isLoading,
     hasProtocolSwitch: !!stakeProtocolSwitchConfig,
   });
+  const [hasPositiveTypedAmount, setHasPositiveTypedAmount] = useState(() =>
+    Boolean(initialAmount && new BigNumber(initialAmount).gt(0)),
+  );
+  useEffect(() => {
+    setHasPositiveTypedAmount(
+      Boolean(initialAmount && new BigNumber(initialAmount).gt(0)),
+    );
+  }, [initialAmount]);
+  const handleTrackedAmountChange = useCallback(
+    (value: string) => {
+      setHasPositiveTypedAmount(new BigNumber(value).gt(0));
+      onAmountChange?.(value);
+    },
+    [onAmountChange],
+  );
+  const hasPositiveAmount =
+    hasPositiveTypedAmount ||
+    Boolean(initialAmount && new BigNumber(initialAmount).gt(0));
   const switchingFooterAction = useMemo<
     IManagePositionFooterAction | undefined
   >(
@@ -863,11 +903,16 @@ export function ManagePositionContent({
         ? {
             text: switchLoadingActionLabel,
             onPress: () => {},
-            loading: true,
+            loading: !depositOnly || hasPositiveAmount,
             disabled: true,
           }
         : undefined,
-    [isSwitchingProtocol, switchLoadingActionLabel],
+    [
+      depositOnly,
+      hasPositiveAmount,
+      isSwitchingProtocol,
+      switchLoadingActionLabel,
+    ],
   );
 
   // No-wallet CTA takes priority; otherwise the switch-loading state (if any).
@@ -1347,7 +1392,7 @@ export function ManagePositionContent({
       payWith={payWith}
       initialAmount={initialAmount}
       offerSwitch={offerSwitch}
-      onAmountChange={onAmountChange}
+      onAmountChange={handleTrackedAmountChange}
       onHeaderRightChange={onHeaderRightChange}
       hidesTabLine={hidesTabLine}
       utm={utm}

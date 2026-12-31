@@ -90,6 +90,8 @@ jest.mock(
       estAnnualRewards: 'Est. annual rewards',
       atMaturityYouGet: 'At maturity you get',
       pendleRowTitles: [],
+      swapAnd: (action: string) => `Swap and ${action}`,
+      bridgeAnd: (action: string) => `Bridge and ${action}`,
     }),
   }),
 );
@@ -111,7 +113,21 @@ jest.mock('../../../components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext('footer'),
-  EarnFormFooter: () => null,
+  EarnFormFooter: ({
+    confirmText,
+    confirmButtonProps,
+  }: {
+    confirmText?: string;
+    confirmButtonProps?: { testID?: string; disabled?: boolean };
+  }) => (
+    <button
+      type="button"
+      data-testid={confirmButtonProps?.testID ?? 'earn-form-footer'}
+      disabled={confirmButtonProps?.disabled}
+    >
+      {confirmText}
+    </button>
+  ),
   useIsEarnActionInline: () => false,
 }));
 jest.mock('../../../components/ProtocolDetails/EarnAlert', () => ({
@@ -175,7 +191,11 @@ const LAST_BOX: IEarnAmountBoxCarry = {
 };
 
 function shell(
-  carry: { box: { current?: IEarnAmountBoxCarry }; keepsToken: boolean } | null,
+  carry: {
+    box: { current?: IEarnAmountBoxCarry };
+    keepsToken: boolean;
+    payRoute?: 'swap' | 'bridge';
+  } | null,
   props: Partial<ComponentProps<typeof ManageSectionShell>> = {},
 ) {
   return (
@@ -214,6 +234,30 @@ describe('the loading form’s amount box', () => {
     expect(view.queryByTestId('earn-loading-summary')).toBeNull();
     expect(view.queryByTestId('earn-loading-action')).toBeNull();
   });
+
+  it.each(['', '0', undefined])(
+    'skips quote and action skeletons when switching offers in columns without a positive amount (%p, OK-70844)',
+    (initialAmount) => {
+      const view = render(
+        <EarnFormActionPlacementContext.Provider value={400}>
+          {shell(
+            {
+              box: { current: LAST_BOX },
+              keepsToken: true,
+              payRoute: 'swap',
+            },
+            { initialAmount },
+          )}
+        </EarnFormActionPlacementContext.Provider>,
+      );
+      expect(view.getByTestId('amount-box')).toBeTruthy();
+      expect(view.queryByTestId('earn-loading-summary')).toBeNull();
+      expect(view.queryByTestId('earn-loading-action')).toBeNull();
+      const button = view.getByTestId('earn-manage-shell-confirm');
+      expect(button.hasAttribute('disabled')).toBe(true);
+      expect(button.textContent).toBe(`Swap and ${ETranslations.earn_deposit}`);
+    },
+  );
 
   it('is grey bars the first time, with no box to keep', () => {
     const view = render(shell(null));
