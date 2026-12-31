@@ -35,6 +35,8 @@ type IResourceGroupState = {
   // The first estimate has answered, with or without a fee.
   isLoaded?: boolean;
   resourceFee?: IBatchResourceFee;
+  // The last estimate failed, and the fee is from one before it.
+  isFeeStale?: boolean;
   // Free energy was delivered: what the group would have burnt without it,
   // and the revokes that was read for.
   claimedOriginalFee?: string;
@@ -201,6 +203,7 @@ export function useBulkRevokeResources({
             isLoaded: true,
             // An estimate that failed leaves the last one on the page.
             resourceFee: resourceFee ?? prev[key]?.resourceFee,
+            isFeeStale: !resourceFee,
             claimedOriginalFee: claim?.isTronResourceAutoClaimed
               ? claim.txOriginalFee?.totalNative
               : undefined,
@@ -349,7 +352,7 @@ export function useBulkRevokeResources({
 
   const shownGroups = groups.map(
     ({ key, accountId, networkId }): IBulkRevokeResourceGroup => {
-      const { resourceFee, nativeBalance } = states[key] ?? {};
+      const { resourceFee, isFeeStale, nativeBalance } = states[key] ?? {};
       const isRentalEnabled = !rentalDisabled[key];
       return {
         key,
@@ -359,9 +362,11 @@ export function useBulkRevokeResources({
         resourceFee,
         claimedOriginalFee: states[key]?.claimedOriginalFee,
         isRentalEnabled,
-        // Worked out as at the group's turn, which keeps the last word.
+        // Worked out as at the group's turn, which keeps the last word, and
+        // only from an estimate as fresh as the balance next to it: a stale
+        // one may count what free energy or a top-up has covered since.
         shortfall:
-          isNotStarted && resourceFee
+          isNotStarted && resourceFee && !isFeeStale
             ? getRevokeGroupShortfall({
                 resourceFee,
                 isRentalEnabled,

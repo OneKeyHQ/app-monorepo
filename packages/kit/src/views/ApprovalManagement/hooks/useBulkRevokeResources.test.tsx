@@ -564,6 +564,52 @@ describe('useBulkRevokeResources', () => {
       );
     });
 
+    it('stops holding the start when a later estimate fails, until one answers again', async () => {
+      holds(() => '2.24');
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+      expect(result.current.startBlockedBy).toEqual(SHORT_BY_7_76);
+
+      mockEstimateBatchResourceFee.mockRejectedValue(new Error('congested'));
+      await afterSeconds(6);
+
+      // The last estimate stays on the page, and says nothing of the
+      // balance that was read next to the one that failed.
+      expect(result.current.groups[0].resourceFee).toEqual(feeOf('10'));
+      expect(result.current.groups[0].shortfall).toBeUndefined();
+      expect(result.current.startBlockedBy).toBeUndefined();
+
+      mockEstimateBatchResourceFee.mockResolvedValue(feeOf('10'));
+      await afterSeconds(6);
+
+      expect(result.current.startBlockedBy).toEqual(SHORT_BY_7_76);
+    });
+
+    it('does not hold the start on the estimate from before a claim when the one after it fails', async () => {
+      mockPreActionsBeforeConfirm.mockResolvedValue({
+        tronResourceLoginTxUuid: 'a-1',
+      });
+      holds(() => '2.24');
+      const { result } = renderResources([tx('a-1')]);
+      await flush();
+      expect(result.current.startBlockedBy).toEqual(SHORT_BY_7_76);
+
+      // Signed in: the energy is delivered, the balance is read, and the
+      // estimate that would count the energy does not answer.
+      mockPreActionsBeforeConfirm.mockResolvedValue({
+        isTronResourceAutoClaimed: true,
+      });
+      mockEstimateBatchResourceFee.mockRejectedValue(new Error('congested'));
+      await act(async () => {
+        await result.current.signIn?.();
+      });
+
+      expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2);
+      expect(result.current.groups[0].shortfall).toBeUndefined();
+      expect(result.current.startBlockedBy).toBeUndefined();
+      expect(result.current.isLoading).toBe(false);
+    });
+
     it('says nothing once the signing has started', async () => {
       holds(() => '2.24');
       const { result, rerender } = renderResources([tx('a-1')]);
