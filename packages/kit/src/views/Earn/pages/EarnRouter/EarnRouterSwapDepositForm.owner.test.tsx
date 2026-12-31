@@ -3001,49 +3001,69 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(lastFeeCheck()).toMatchObject({ isSponsored: true });
   });
 
-  it('passes disableAutoToast to transaction confirmation previews and shows an immediate fee reserve notice when native Max stays 0 (OK-70841, OK-70835)', async () => {
-    mockNativeConfig.mockResolvedValue({
-      networkId: 'evm--1',
-      reserveGas: 0.001,
-    });
-    mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
-    const tinyNativePay = {
-      ...payToken,
-      amount: '0.0000157',
-      token: {
-        ...payToken.token,
-        address: '',
-        symbol: 'ETH',
-        decimals: 18,
-        isNative: true,
-      },
-    };
-    render(
-      <EarnRouterSwapDepositForm
-        {...props}
-        payToken={tinyNativePay}
-        initialAmount="0.00001"
-        summaryRequest={sendable}
-      />,
-    );
-    await flushQuote();
-    await act(async () => {
-      jest.advanceTimersByTime(400);
-      await Promise.resolve();
-    });
-    expect(mockStakeSummary).toHaveBeenCalledWith(
-      expect.objectContaining({
-        disableAutoToast: true,
-      }),
-    );
+  it.each([
+    ['0.0000157', 'max', '0'],
+    ['0.002', '100%', '0'],
+    ['0.002000001', 'max', '0'],
+    ['0.002000001', '100%', '0'],
+    ['0.00200001', 'max', '0.00000001'],
+  ])(
+    'silences preview and checks the actual native amount filled for %s via %s (OK-70841, OK-70835)',
+    async (balance, control, expected) => {
+      mockNativeConfig.mockResolvedValue({
+        networkId: 'evm--1',
+        reserveGas: 0.001,
+      });
+      mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+      const tinyNativePay = {
+        ...payToken,
+        amount: balance,
+        token: {
+          ...payToken.token,
+          address: '',
+          symbol: 'ETH',
+          decimals: 18,
+          isNative: true,
+        },
+      };
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payToken={tinyNativePay}
+          initialAmount="0.00001"
+          summaryRequest={sendable}
+        />,
+      );
+      await flushQuote();
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        await Promise.resolve();
+      });
+      expect(mockStakeSummary).toHaveBeenCalledWith(
+        expect.objectContaining({
+          disableAutoToast: true,
+        }),
+      );
 
-    mockToastMessage.mockClear();
-    fireEvent.click(screen.getByTestId('max'));
-    expect((screen.getByTestId('amount') as HTMLInputElement).value).toBe('0');
-    expect(mockToastMessage).toHaveBeenCalledWith({
-      title: 'swap_max_insufficient_for_network_fees__msg ETH 0.002',
-    });
-  });
+      mockToastMessage.mockClear();
+      fireEvent.click(
+        control === 'max'
+          ? screen.getByTestId('max')
+          : screen.getByText('100%'),
+      );
+      expect(screen.getByTestId<HTMLInputElement>('amount').value).toBe(
+        expected,
+      );
+      if (expected === '0') {
+        expect(mockToastMessage).toHaveBeenCalledTimes(1);
+        expect(mockToastMessage).toHaveBeenCalledWith({
+          title: 'swap_max_insufficient_for_network_fees__msg ETH 0.002',
+        });
+      } else {
+        expect(mockToastMessage).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('releases onSwapHold when handleStart aborts before prepare because payment intent became stale during refreshEarnFunding (OK-70843)', async () => {
     mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);

@@ -2549,7 +2549,7 @@ export function EarnRouterSwapDepositForm({
         balance: payToken.amount,
         isNative: payToken.token.isNative,
         reserveGas: nativeConfig?.reserveGas,
-        decimals: payToken.token.decimals,
+        decimals: Math.min(payToken.token.decimals, FILL_DECIMALS),
       });
       if (percent >= 100) {
         showPayMaxNotice(resolved);
@@ -2573,31 +2573,10 @@ export function EarnRouterSwapDepositForm({
       showPayMaxNotice,
     ],
   );
-  const handleMax = useCallback(() => {
-    if (!canUseMax) return;
-    const resolved = resolveEarnSwapPayMax({
-      balance: payToken.amount,
-      isNative: payToken.token.isNative,
-      reserveGas: nativeConfig?.reserveGas,
-      decimals: payToken.token.decimals,
-    });
-    showPayMaxNotice(resolved);
-    setAmount(
-      new BigNumber(resolved.max)
-        .decimalPlaces(
-          Math.min(payToken.token.decimals, FILL_DECIMALS),
-          BigNumber.ROUND_DOWN,
-        )
-        .toFixed(),
-    );
-  }, [
-    canUseMax,
-    nativeConfig?.reserveGas,
-    payToken.amount,
-    payToken.token.decimals,
-    payToken.token.isNative,
-    showPayMaxNotice,
-  ]);
+  const handleMax = useCallback(
+    () => handleSelectPercentage(100),
+    [handleSelectPercentage],
+  );
   // Typed as the deposit form's amount (UniversalStake): Pay with changes the
   // token, not the keypad
   const amountKeypad = useEarnAmountKeypad({
