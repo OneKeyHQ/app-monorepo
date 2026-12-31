@@ -1,8 +1,6 @@
 import {
-  createContext,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -11,6 +9,7 @@ import {
 } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
+import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 import { CollapsiblePagerView } from 'react-native-pager-view';
 
@@ -22,12 +21,14 @@ import {
   useTheme,
 } from '@onekeyhq/components';
 import { useTabBarHeight } from '@onekeyhq/components/src/layouts/Page/hooks';
+import { fs, s } from '@onekeyhq/components/src/utils/scale';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
 import { MOBILE_TRADING_TAB_BAR_PROPS } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { useTradingTabStyle } from '@onekeyhq/kit/src/components/useTradingTabStyle';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -58,8 +59,8 @@ import {
 import { MarketStockCategorySelector } from '../components/MarketTokenList/MarketStockCategorySelector';
 import {
   DEFAULT_WATCHLIST_FILTER,
-  type IWatchlistFilterType,
   MarketWatchlistCategorySelector,
+  useWatchlistFilterCategories,
 } from '../components/MarketTokenList/MarketWatchlistCategorySelector';
 import { useOpenMarketWatchlistEditDialog } from '../components/MarketTokenList/useOpenMarketWatchlistEditDialog';
 import { useMarketHomeSelection } from '../hooks/useMarketHomeSelection';
@@ -112,28 +113,6 @@ interface IMobileLayoutProps {
   searchHeader?: ReactNode;
 }
 
-interface ITabBarDynamicContext {
-  filterBarProps: IMobileLayoutProps['filterBarProps'];
-  watchlistFilter: IWatchlistFilterType;
-  onSelectWatchlistFilter: (filter: IWatchlistFilterType) => void;
-  isWatchlistEmpty: boolean;
-  isTokenCacheReady: boolean;
-  onEditWatchlist: () => void;
-  getSpotCategoryIdByTabName: (tabName: string) => string | undefined;
-  stockDataCategoryMap: Record<string, boolean>;
-  stockCategories: IMarketCategoryItem[];
-  selectedStockCategoryId: string;
-  onSelectStockCategory: (categoryId: string) => void;
-  topCoinsCategories: IMarketCategoryItem[];
-  selectedTopCoinsCategoryId: string;
-  onSelectTopCoinsCategory: (categoryId: string) => void;
-  perpsCategories: { tabId: string; name: string }[];
-  selectedCategoryId: string;
-  onSelectCategory: (categoryId: string) => void;
-  activeTabName: string;
-}
-
-const TabBarDynamicContext = createContext<ITabBarDynamicContext | null>(null);
 const EMPTY_MARKET_STOCK_CATEGORIES: IMarketCategoryItem[] = [];
 const EMPTY_MARKET_TOP_COINS_CATEGORIES: IMarketCategoryItem[] = [];
 const MARKET_TAB_ITEM_PRESS_DRAG_GUARD_MS = platformEnv.isNativeIOS ? 700 : 350;
@@ -144,204 +123,14 @@ const STYLES = StyleSheet.create({
   pager: { flex: 1 },
 });
 
-function getMarketHomeSpotSubHeader(ctx: ITabBarDynamicContext) {
-  const categoryId = ctx.getSpotCategoryIdByTabName(ctx.activeTabName);
-  const isStockCategory = isMarketStockCategoryById(
-    ctx.filterBarProps.categories,
-    categoryId,
-  );
-  const hasStockData =
-    isStockCategory ||
-    Boolean(categoryId && ctx.stockDataCategoryMap[categoryId]);
-  const isTopCoins = categoryId === MARKET_TOP_COINS_CATEGORY_ID;
-  const showStockCategorySelector =
-    isStockCategory && ctx.stockCategories.length > 0;
-  const showTopCoinsCategorySelector =
-    isTopCoins && ctx.topCoinsCategories.length > 0;
-
-  return {
-    showCategorySelector:
-      showStockCategorySelector || showTopCoinsCategorySelector,
-    showSpotFilterBar: Boolean(categoryId && !isTopCoins && !hasStockData),
-    showSpotNetworkSelector: shouldShowSpotNetworkSelector(categoryId),
-    showSpotSubHeader: Boolean(categoryId),
-    showStockCategorySelector,
-    showTopCoinsCategorySelector,
-  };
-}
-
-function getMarketHomeTabBarLayout(
-  ctx: ITabBarDynamicContext,
-  watchlistTabName: string,
-  perpsTabName: string,
-) {
-  const spotSubHeader = getMarketHomeSpotSubHeader(ctx);
-  const showWatchlistSubHeader = ctx.activeTabName === watchlistTabName;
-  const showCompactSpotSubHeader =
-    spotSubHeader.showSpotSubHeader &&
-    !spotSubHeader.showSpotFilterBar &&
-    !spotSubHeader.showCategorySelector;
-  let secondaryHeaderHeight = getMarketMobileSecondaryHeaderHeight();
-  if (showWatchlistSubHeader && ctx.isWatchlistEmpty) {
-    secondaryHeaderHeight = 0;
-  } else if (showCompactSpotSubHeader) {
-    secondaryHeaderHeight = MARKET_MOBILE_COMPACT_SECONDARY_HEADER_HEIGHT;
-  }
-
-  return {
-    ...spotSubHeader,
-    secondaryHeaderHeight,
-    showPerpsSubHeader: ctx.activeTabName === perpsTabName,
-    showWatchlistSubHeader,
-  };
-}
-
-interface IMarketHomeTabBarProps {
-  layout: ReturnType<typeof getMarketHomeTabBarLayout>;
-  useNativeCategorySubHeader: boolean;
-}
-
-function MarketHomeTabBar({
-  layout,
-  useNativeCategorySubHeader,
-}: IMarketHomeTabBarProps) {
-  const ctx = useContext(TabBarDynamicContext)!;
-  const {
-    secondaryHeaderHeight,
-    showPerpsSubHeader,
-    showSpotFilterBar,
-    showSpotNetworkSelector,
-    showSpotSubHeader,
-    showStockCategorySelector,
-    showTopCoinsCategorySelector,
-    showWatchlistSubHeader,
-  } = layout;
-
-  const renderWatchlistSubHeaderContent = useCallback(
-    () => (
-      <>
-        <XStack alignItems="center" pr="$3">
-          <XStack flex={1}>
-            <MarketWatchlistCategorySelector
-              selectedFilter={ctx.watchlistFilter}
-              onSelectFilter={ctx.onSelectWatchlistFilter}
-              containerStyle={{ px: '$5', pt: '$3', pb: '$3' }}
-            />
-          </XStack>
-          {ctx.isTokenCacheReady ? (
-            <IconButton
-              testID="market-render-watchlist-sub-header-content-icon-btn"
-              icon="PencilOutline"
-              size="small"
-              variant="tertiary"
-              onPress={ctx.onEditWatchlist}
-            />
-          ) : null}
-        </XStack>
-      </>
-    ),
-    [
-      ctx.isTokenCacheReady,
-      ctx.onEditWatchlist,
-      ctx.onSelectWatchlistFilter,
-      ctx.watchlistFilter,
-    ],
-  );
-
-  const renderSpotSubHeaderContent = useCallback(
-    () => (
-      <>
-        {showSpotFilterBar ? (
-          <MarketFilterBarSmall
-            selectedNetworkId={ctx.filterBarProps.selectedNetworkId}
-            timeRange={ctx.filterBarProps.timeRange}
-            showNetworkSelector={showSpotNetworkSelector}
-            onNetworkIdChange={ctx.filterBarProps.onNetworkIdChange}
-            onTimeRangeChange={ctx.filterBarProps.onTimeRangeChange}
-          />
-        ) : null}
-        {showStockCategorySelector && !useNativeCategorySubHeader ? (
-          <MarketStockCategorySelector
-            categories={ctx.stockCategories}
-            selectedCategoryId={ctx.selectedStockCategoryId}
-            onSelectCategory={ctx.onSelectStockCategory}
-            containerStyle={{ px: '$5', pt: '$3', pb: '$3' }}
-          />
-        ) : null}
-        {showTopCoinsCategorySelector && !useNativeCategorySubHeader ? (
-          <MarketStockCategorySelector
-            categories={ctx.topCoinsCategories}
-            selectedCategoryId={ctx.selectedTopCoinsCategoryId}
-            onSelectCategory={ctx.onSelectTopCoinsCategory}
-            containerStyle={{ px: '$5', pt: '$3', pb: '$3' }}
-          />
-        ) : null}
-      </>
-    ),
-    [
-      ctx.filterBarProps,
-      ctx.onSelectStockCategory,
-      ctx.onSelectTopCoinsCategory,
-      ctx.selectedStockCategoryId,
-      ctx.selectedTopCoinsCategoryId,
-      ctx.stockCategories,
-      ctx.topCoinsCategories,
-      showSpotFilterBar,
-      showSpotNetworkSelector,
-      showStockCategorySelector,
-      showTopCoinsCategorySelector,
-      useNativeCategorySubHeader,
-    ],
-  );
-
-  const renderPerpsSubHeaderContent = useCallback(
-    () => (
-      <>
-        <MarketPerpsCategorySelector
-          categories={ctx.perpsCategories}
-          selectedCategoryId={ctx.selectedCategoryId}
-          onSelectCategory={ctx.onSelectCategory}
-          containerStyle={{ px: '$5', pt: '$3', pb: '$3' }}
-        />
-      </>
-    ),
-    [ctx.onSelectCategory, ctx.perpsCategories, ctx.selectedCategoryId],
-  );
-
-  return (
-    <YStack pointerEvents="box-none" bg="$bgApp">
-      <YStack
-        {...MOBILE_TRADING_TAB_BAR_PROPS}
-        height={MARKET_TAB_BAR_HEIGHT}
-        flexShrink={0}
-      />
-      {secondaryHeaderHeight > 0 ? (
-        <YStack
-          height={secondaryHeaderHeight}
-          overflow={platformEnv.isNativeAndroid ? 'hidden' : undefined}
-          pointerEvents="box-none"
-          position="relative"
-        >
-          {showWatchlistSubHeader ? (
-            <YStack height="100%" bg="$bgApp" justifyContent="flex-end">
-              {renderWatchlistSubHeaderContent()}
-            </YStack>
-          ) : null}
-          {showSpotSubHeader ? (
-            <YStack height="100%" bg="$bgApp" justifyContent="flex-end">
-              {renderSpotSubHeaderContent()}
-            </YStack>
-          ) : null}
-          {showPerpsSubHeader ? (
-            <YStack height="100%" bg="$bgApp" justifyContent="flex-end">
-              {renderPerpsSubHeaderContent()}
-            </YStack>
-          ) : null}
-        </YStack>
-      ) : null}
-    </YStack>
-  );
-}
+const WATCHLIST_EDIT_SIZE = 44;
+const LEGACY_CATEGORY_PADDING = { px: '$5', pt: '$3', pb: '$3' };
+const CATEGORY_STYLE = {
+  height: MARKET_MOBILE_CATEGORY_ROW_HEIGHT,
+  contentPaddingHorizontal: s(20),
+  itemSpacing: s(8),
+  fontSize: fs(14),
+};
 
 function MobileLayoutComponent({
   filterBarProps,
@@ -352,8 +141,8 @@ function MobileLayoutComponent({
   nestedPager = false,
   searchHeader,
 }: IMobileLayoutProps) {
+  const intl = useIntl();
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
-  const isTokenCacheReady = useIsWatchlistTokenCacheReady();
   const {
     watchlistTabName,
     showWatchlistTab,
@@ -533,77 +322,6 @@ function MobileLayoutComponent({
       'selectedTopCoinsCategory',
       filterBarProps.isCategoryConfigLoading,
     );
-  const activeSpotCategoryId = getSpotCategoryIdByTabName(headerTabName);
-  // The Stocks and Top coins tabs share one chip row; this is whichever one
-  // the active page owns.
-  const activeSubCategory = useMemo(() => {
-    if (
-      isMarketStockCategoryById(filterBarProps.categories, activeSpotCategoryId)
-    ) {
-      return {
-        categories: stockCategories,
-        selectedCategoryId: selectedStockCategoryId,
-        onSelectCategory: setSelectedStockCategoryId,
-        testIDPrefix: 'market-native-stock-category',
-      };
-    }
-    if (activeSpotCategoryId === MARKET_TOP_COINS_CATEGORY_ID) {
-      return {
-        categories: topCoinsCategories,
-        selectedCategoryId: selectedTopCoinsCategoryId,
-        onSelectCategory: setSelectedTopCoinsCategoryId,
-        testIDPrefix: 'market-native-top-coins-category',
-      };
-    }
-    return undefined;
-  }, [
-    activeSpotCategoryId,
-    filterBarProps.categories,
-    selectedStockCategoryId,
-    selectedTopCoinsCategoryId,
-    setSelectedStockCategoryId,
-    setSelectedTopCoinsCategoryId,
-    stockCategories,
-    topCoinsCategories,
-  ]);
-  // Android renders these chips with the shared JS selector so they match
-  // the Favorites and Perps chips; the pager hands horizontal drags to any
-  // horizontal scroller in the sticky header, JS or native.
-  const nativeSubHeader = useMemo<
-    CollapsiblePagerNativeSubHeaderConfig | undefined
-  >(
-    () =>
-      platformEnv.isNative &&
-      !platformEnv.isNativeAndroid &&
-      activeSubCategory &&
-      activeSubCategory.categories.length > 0
-        ? {
-            items: activeSubCategory.categories.map((category, index) => ({
-              key: category.id,
-              title: category.name,
-              accessibilityLabel: category.name,
-              testID: `${activeSubCategory.testIDPrefix}-${index}`,
-            })),
-            selectedKey: activeSubCategory.selectedCategoryId,
-            // Mobile lists have no column header; empty titles leave only
-            // the chip row.
-            columns: { leading: '', middle: '', trailing: '' },
-            style: {
-              height: getMarketMobileSecondaryHeaderHeight(),
-              tabsHeight: MARKET_MOBILE_CATEGORY_ROW_HEIGHT,
-              contentPaddingHorizontal: 20,
-              itemSpacing: 8,
-              fontSize: 14,
-              columnFontSize: 12,
-              trailingColumnWidth: 80,
-              columnGap: 8,
-              selectedBackgroundColor: theme.bgActive.val,
-            },
-          }
-        : undefined,
-    [activeSubCategory, theme.bgActive.val],
-  );
-
   const [stockDataCategoryMap, setStockDataCategoryMap] = useState<
     Record<string, boolean>
   >({});
@@ -618,6 +336,129 @@ function MobileLayoutComponent({
   );
   const { perpsCategories, selectedCategoryId, handleSelectCategory } =
     useSyncedMarketPerpsCategory();
+
+  const getSecondaryHeader = useCallback(
+    (tabName: string) => {
+      if (tabName === watchlistTabName) {
+        return isWatchlistEmpty ? undefined : 'watchlist';
+      }
+      if (tabName === perpsTabName) return 'perps';
+      const categoryId = getSpotCategoryIdByTabName(tabName);
+      if (categoryId === MARKET_TOP_COINS_CATEGORY_ID) {
+        return topCoinsCategories.length ? 'top-coins' : undefined;
+      }
+      if (isMarketStockCategoryById(filterBarProps.categories, categoryId)) {
+        return stockCategories.length ? 'stock' : undefined;
+      }
+      return categoryId && !stockDataCategoryMap[categoryId]
+        ? 'filter'
+        : undefined;
+    },
+    [
+      filterBarProps.categories,
+      getSpotCategoryIdByTabName,
+      isWatchlistEmpty,
+      perpsTabName,
+      stockCategories.length,
+      stockDataCategoryMap,
+      topCoinsCategories.length,
+      watchlistTabName,
+    ],
+  );
+  const secondaryHeader = getSecondaryHeader(headerTabName);
+  // An OTA update can run on a binary without the trailing slot or RTL fix.
+  // Keep the previous platform renderers until the mounted pager opts in.
+  const [supportsNativeCategories, setSupportsNativeCategories] =
+    useState<boolean>();
+  const watchlistCategories = useWatchlistFilterCategories();
+  const showWatchlistEdit = useIsWatchlistTokenCacheReady(
+    secondaryHeader === 'watchlist',
+  );
+  const activeSubCategory = useMemo(() => {
+    switch (secondaryHeader) {
+      case 'watchlist':
+        return {
+          type: secondaryHeader,
+          categories: watchlistCategories,
+          selectedCategoryId: watchlistFilter,
+        } as const;
+      case 'stock':
+        return {
+          type: secondaryHeader,
+          categories: stockCategories,
+          selectedCategoryId: selectedStockCategoryId,
+          onSelectCategory: setSelectedStockCategoryId,
+        } as const;
+      case 'top-coins':
+        return {
+          type: secondaryHeader,
+          categories: topCoinsCategories,
+          selectedCategoryId: selectedTopCoinsCategoryId,
+          onSelectCategory: setSelectedTopCoinsCategoryId,
+        } as const;
+      case 'perps':
+        return {
+          type: secondaryHeader,
+          categories: perpsCategories.map(({ tabId, name }) => ({
+            id: tabId,
+            name,
+          })),
+          selectedCategoryId,
+          onSelectCategory: handleSelectCategory,
+        } as const;
+      default:
+        return undefined;
+    }
+  }, [
+    handleSelectCategory,
+    perpsCategories,
+    secondaryHeader,
+    selectedCategoryId,
+    selectedStockCategoryId,
+    selectedTopCoinsCategoryId,
+    setSelectedStockCategoryId,
+    setSelectedTopCoinsCategoryId,
+    stockCategories,
+    topCoinsCategories,
+    watchlistCategories,
+    watchlistFilter,
+  ]);
+  const nativeSubHeader = useMemo<
+    CollapsiblePagerNativeSubHeaderConfig | undefined
+  >(() => {
+    if (!activeSubCategory?.categories.length) return undefined;
+    const {
+      type,
+      categories,
+      selectedCategoryId: selectedId,
+    } = activeSubCategory;
+    const legacyNativeRow =
+      platformEnv.isNativeIOS && (type === 'stock' || type === 'top-coins');
+    if (!supportsNativeCategories && !legacyNativeRow) return undefined;
+    // Different pages share IDs such as "all". Scope native events to the
+    // visible row so a late press cannot change the destination's selection.
+    return {
+      items: categories.map(({ id, name }, index) => ({
+        key: `${type}:${id}`,
+        title: name,
+        accessibilityLabel: name,
+        testID: `market-native-${type}-category-${index}`,
+      })),
+      selectedKey: `${type}:${selectedId}`,
+      columns: { leading: '', middle: '', trailing: '' },
+      style: {
+        ...CATEGORY_STYLE,
+        tabsHeight: MARKET_MOBILE_CATEGORY_ROW_HEIGHT,
+        trailingReservedWidth: showWatchlistEdit ? WATCHLIST_EDIT_SIZE : 0,
+        selectedBackgroundColor: theme.bgActive.val,
+      },
+    };
+  }, [
+    activeSubCategory,
+    showWatchlistEdit,
+    supportsNativeCategories,
+    theme.bgActive.val,
+  ]);
 
   const lastPagerDraggingAtRef = useRef(0);
   const lastPagerUserDragEndedAtRef = useRef(0);
@@ -741,14 +582,25 @@ function MobileLayoutComponent({
 
   const handleNativeSubHeaderPress = useCallback(
     (event: CollapsiblePagerViewOnNativeSubHeaderPressEvent) => {
-      if (!activeSubCategory) return;
       const { key, position } = event.nativeEvent;
-      const category = activeSubCategory.categories[position];
-      if (category && category.id === key) {
-        activeSubCategory.onSelectCategory(category.id);
+      const item = nativeSubHeader?.items[position];
+      if (
+        !activeSubCategory ||
+        !Number.isInteger(position) ||
+        !item ||
+        item.key !== key
+      ) {
+        return;
+      }
+      if (activeSubCategory.type === 'watchlist') {
+        setWatchlistFilter(activeSubCategory.categories[position].id);
+      } else {
+        activeSubCategory.onSelectCategory(
+          activeSubCategory.categories[position].id,
+        );
       }
     },
-    [activeSubCategory],
+    [activeSubCategory, nativeSubHeader, setWatchlistFilter],
   );
 
   const handlePageSelected = useCallback(
@@ -804,70 +656,24 @@ function MobileLayoutComponent({
     ? (scrollContentTabBarOffset ?? 0)
     : tabBarHeight + 40;
 
-  const dynamicCtx = useMemo<ITabBarDynamicContext>(
-    () => ({
-      filterBarProps,
-      watchlistFilter,
-      onSelectWatchlistFilter: setWatchlistFilter,
-      isWatchlistEmpty,
-      isTokenCacheReady,
-      onEditWatchlist: openMarketWatchlistEditDialog,
-      getSpotCategoryIdByTabName,
-      stockDataCategoryMap,
-      stockCategories,
-      selectedStockCategoryId,
-      onSelectStockCategory: setSelectedStockCategoryId,
-      topCoinsCategories,
-      selectedTopCoinsCategoryId,
-      onSelectTopCoinsCategory: setSelectedTopCoinsCategoryId,
-      perpsCategories,
-      selectedCategoryId,
-      onSelectCategory: handleSelectCategory,
-      activeTabName: headerTabName,
-    }),
-    [
-      headerTabName,
-      filterBarProps,
-      getSpotCategoryIdByTabName,
-      handleSelectCategory,
-      isTokenCacheReady,
-      isWatchlistEmpty,
-      openMarketWatchlistEditDialog,
-      perpsCategories,
-      selectedCategoryId,
-      selectedStockCategoryId,
-      selectedTopCoinsCategoryId,
-      setSelectedStockCategoryId,
-      setSelectedTopCoinsCategoryId,
-      setWatchlistFilter,
-      stockCategories,
-      stockDataCategoryMap,
-      topCoinsCategories,
-      watchlistFilter,
-    ],
-  );
-
-  const tabBarLayout = getMarketHomeTabBarLayout(
-    dynamicCtx,
-    watchlistTabName,
-    perpsTabName,
-  );
+  const secondaryHeaderHeight = secondaryHeader
+    ? getMarketMobileSecondaryHeaderHeight()
+    : MARKET_MOBILE_COMPACT_SECONDARY_HEADER_HEIGHT;
   const stickyHeaderHeight = platformEnv.isNativeIOS
-    ? MARKET_TAB_BAR_HEIGHT + tabBarLayout.secondaryHeaderHeight
+    ? MARKET_TAB_BAR_HEIGHT + secondaryHeaderHeight
     : measuredStickyHeaderHeight;
   const stickyHeaderHeights = useMemo(
     () =>
       platformEnv.isNativeIOS
-        ? tabNames.map((tabName) => {
-            const layout = getMarketHomeTabBarLayout(
-              { ...dynamicCtx, activeTabName: tabName },
-              watchlistTabName,
-              perpsTabName,
-            );
-            return MARKET_TAB_BAR_HEIGHT + layout.secondaryHeaderHeight;
-          })
+        ? tabNames.map(
+            (tabName) =>
+              MARKET_TAB_BAR_HEIGHT +
+              (getSecondaryHeader(tabName)
+                ? getMarketMobileSecondaryHeaderHeight()
+                : MARKET_MOBILE_COMPACT_SECONDARY_HEADER_HEIGHT),
+          )
         : undefined,
-    [dynamicCtx, perpsTabName, tabNames, watchlistTabName],
+    [getSecondaryHeader, tabNames],
   );
 
   const getListContainerProps = useMemo(() => {
@@ -906,150 +712,229 @@ function MobileLayoutComponent({
   }, []);
 
   return (
-    <TabBarDynamicContext.Provider value={dynamicCtx}>
-      <YStack flex={1}>
-        <CollapsiblePagerView
-          ref={pagerRef}
-          style={STYLES.pager}
-          onLayout={(event) => {
-            const height = event.nativeEvent.layout.height;
-            if (height > 0) setPagerHeight(height);
-          }}
-          initialPage={initialIndex}
-          headerHeight={headerHeight}
-          stickyHeaderHeight={stickyHeaderHeight}
-          stickyHeaderHeights={stickyHeaderHeights}
-          pageRetentionDistance={1}
-          offscreenPageLimit={1}
-          scrollEnabled
-          nestedScrollEnabled={nestedPager}
-          nativeSmoothHeaderScrollEnabled={platformEnv.isNative}
-          testID="market-native-collapsible-pager"
-          nativeTabBar={nativeTabBar}
-          nativeTabPressAnimationEnabled={false}
-          nativeSubHeader={nativeSubHeader}
-          onNativeTabPress={handleNativeTabPress}
-          onNativeSubHeaderPress={handleNativeSubHeaderPress}
-          onTouchStart={
-            platformEnv.isNativeAndroid ? cancelPagerSync : undefined
-          }
-          onTouchEnd={
-            platformEnv.isNativeAndroid ? handlePagerTouchEnd : undefined
-          }
-          onPageSelected={handlePageSelected}
-          onPageScrollStateChanged={handlePagerScrollStateChanged}
-          header={
-            <YStack bg="$bgApp" pointerEvents="box-none" minHeight={1}>
-              {searchHeader}
-              {hasHighlightSlot ? (
-                <MarketHighlightStrip
-                  highlight={highlight}
-                  highlights={highlights}
-                  compact
-                />
-              ) : null}
-              <MarketBannerList />
-            </YStack>
-          }
-          stickyHeader={
-            <YStack
-              bg="$bgApp"
-              pointerEvents="box-none"
-              onLayout={
-                platformEnv.isNativeIOS
-                  ? undefined
-                  : (event) =>
-                      handleStickyHeaderLayout(
-                        Math.round(event.nativeEvent.layout.height),
-                      )
-              }
-            >
-              <MarketHomeTabBar
-                layout={tabBarLayout}
-                useNativeCategorySubHeader={Boolean(nativeSubHeader)}
+    <YStack flex={1}>
+      <CollapsiblePagerView
+        ref={pagerRef}
+        style={STYLES.pager}
+        onLayout={(event) => {
+          const height = event.nativeEvent.layout.height;
+          if (height > 0) setPagerHeight(height);
+        }}
+        initialPage={initialIndex}
+        headerHeight={headerHeight}
+        stickyHeaderHeight={stickyHeaderHeight}
+        stickyHeaderHeights={stickyHeaderHeights}
+        pageRetentionDistance={1}
+        offscreenPageLimit={1}
+        scrollEnabled
+        nestedScrollEnabled={nestedPager}
+        nativeSmoothHeaderScrollEnabled={platformEnv.isNative}
+        testID="market-native-collapsible-pager"
+        nativeTabBar={nativeTabBar}
+        nativeTabPressAnimationEnabled={false}
+        nativeSubHeader={nativeSubHeader}
+        onCollapsibleStateChanged={
+          supportsNativeCategories === undefined
+            ? ({ nativeEvent }) =>
+                setSupportsNativeCategories(
+                  nativeEvent.supportsNativeSubHeaderReservation === true,
+                )
+            : undefined
+        }
+        onNativeTabPress={handleNativeTabPress}
+        onNativeSubHeaderPress={handleNativeSubHeaderPress}
+        onTouchStart={platformEnv.isNativeAndroid ? cancelPagerSync : undefined}
+        onTouchEnd={
+          platformEnv.isNativeAndroid ? handlePagerTouchEnd : undefined
+        }
+        onPageSelected={handlePageSelected}
+        onPageScrollStateChanged={handlePagerScrollStateChanged}
+        header={
+          <YStack bg="$bgApp" pointerEvents="box-none" minHeight={1}>
+            {searchHeader}
+            {hasHighlightSlot ? (
+              <MarketHighlightStrip
+                highlight={highlight}
+                highlights={highlights}
+                compact
               />
-            </YStack>
-          }
-        >
-          {showWatchlistTab ? (
-            <YStack key="watchlist" flex={1} bg="$bgApp">
-              <MobileMarketNativeWatchlist
-                dataCacheRef={marketWatchlistDataCacheRef}
-                selectedFilter={watchlistFilter}
-                isTabActive={
-                  (activeTabName || tabNames[0] || '') === watchlistTabName
-                }
-                isRouteFocused={isFocused}
-                onEmptyStateChange={setWatchlistShowsEmptyState}
-                listContainerProps={getListContainerProps(watchlistTabName)}
-                shouldSuppressItemPress={shouldSuppressItemPress}
-              />
-            </YStack>
-          ) : null}
-          {spotTabItems.map((item) => {
-            const isStockCategory = isMarketStockCategoryById(
-              filterBarProps.categories,
-              item.categoryId,
-            );
-            const listContainerProps = getListContainerProps(item.tabName);
-            const isCurrentTabActive =
-              (activeTabName || tabNames[0] || '') === item.tabName;
-            let content;
-            if (item.categoryId === MARKET_TOP_COINS_CATEGORY_ID) {
-              content = (
-                <MobileMarketNativeTopCoinsList
-                  dataCacheRef={topCoinsDataCacheRef}
-                  selectedCategoryId={selectedTopCoinsCategoryId}
-                  isTabActive={isCurrentTabActive}
-                  listContainerProps={listContainerProps}
-                  shouldSuppressItemPress={shouldSuppressItemPress}
-                />
-              );
-            } else if (isStockCategory) {
-              content = (
-                <MobileMarketNativeStockList
-                  selectedCategoryId={selectedStockCategoryId}
-                  isTabActive={isCurrentTabActive}
-                  listContainerProps={listContainerProps}
-                  shouldSuppressItemPress={shouldSuppressItemPress}
-                />
-              );
-            } else {
-              content = (
-                <MobileMarketNativeTokenList
-                  networkId={selectedNetworkId}
-                  selectedCategory={item.categoryId}
-                  timeRange={filterBarProps.timeRange}
-                  isTabActive={isCurrentTabActive}
-                  isRouteFocused={isFocused}
-                  listContainerProps={listContainerProps}
-                  onStockDataChange={handleStockDataChange}
-                  shouldSuppressItemPress={shouldSuppressItemPress}
-                />
-              );
+            ) : null}
+            <MarketBannerList />
+          </YStack>
+        }
+        stickyHeader={
+          <YStack
+            bg="$bgApp"
+            pointerEvents="box-none"
+            onLayout={
+              platformEnv.isNativeIOS
+                ? undefined
+                : (event) =>
+                    handleStickyHeaderLayout(
+                      Math.round(event.nativeEvent.layout.height),
+                    )
             }
-            return (
-              <YStack key={item.categoryId} flex={1} bg="$bgApp">
-                {content}
+          >
+            <YStack
+              {...MOBILE_TRADING_TAB_BAR_PROPS}
+              height={MARKET_TAB_BAR_HEIGHT}
+              flexShrink={0}
+            />
+            {secondaryHeaderHeight > 0 ? (
+              <YStack
+                height={secondaryHeaderHeight}
+                overflow={platformEnv.isNativeAndroid ? 'hidden' : undefined}
+                pointerEvents="box-none"
+                justifyContent="flex-end"
+              >
+                {secondaryHeader === 'watchlist' &&
+                (!nativeSubHeader || showWatchlistEdit) ? (
+                  <XStack
+                    pointerEvents="box-none"
+                    alignItems="center"
+                    justifyContent="flex-end"
+                    height={MARKET_MOBILE_CATEGORY_ROW_HEIGHT}
+                  >
+                    {!nativeSubHeader ? (
+                      <XStack flex={1}>
+                        <MarketWatchlistCategorySelector
+                          selectedFilter={watchlistFilter}
+                          onSelectFilter={setWatchlistFilter}
+                          containerStyle={LEGACY_CATEGORY_PADDING}
+                        />
+                      </XStack>
+                    ) : null}
+                    {showWatchlistEdit ? (
+                      <IconButton
+                        testID="market-render-watchlist-sub-header-content-icon-btn"
+                        icon="PencilOutline"
+                        size="small"
+                        variant="tertiary"
+                        width={WATCHLIST_EDIT_SIZE}
+                        height={WATCHLIST_EDIT_SIZE}
+                        m={0}
+                        hitSlop={0}
+                        accessibilityLabel={intl.formatMessage({
+                          id: ETranslations.global_edit,
+                        })}
+                        onPress={openMarketWatchlistEditDialog}
+                      />
+                    ) : null}
+                  </XStack>
+                ) : null}
+                {!nativeSubHeader &&
+                (activeSubCategory?.type === 'stock' ||
+                  activeSubCategory?.type === 'top-coins') ? (
+                  <MarketStockCategorySelector
+                    key={activeSubCategory.type}
+                    categories={activeSubCategory.categories}
+                    selectedCategoryId={activeSubCategory.selectedCategoryId}
+                    onSelectCategory={activeSubCategory.onSelectCategory}
+                    containerStyle={LEGACY_CATEGORY_PADDING}
+                  />
+                ) : null}
+                {!nativeSubHeader && secondaryHeader === 'perps' ? (
+                  <MarketPerpsCategorySelector
+                    categories={perpsCategories}
+                    selectedCategoryId={selectedCategoryId}
+                    onSelectCategory={handleSelectCategory}
+                    containerStyle={LEGACY_CATEGORY_PADDING}
+                  />
+                ) : null}
+                {secondaryHeader === 'filter' ? (
+                  <MarketFilterBarSmall
+                    selectedNetworkId={filterBarProps.selectedNetworkId}
+                    timeRange={filterBarProps.timeRange}
+                    showNetworkSelector={shouldShowSpotNetworkSelector(
+                      getSpotCategoryIdByTabName(headerTabName),
+                    )}
+                    onNetworkIdChange={filterBarProps.onNetworkIdChange}
+                    onTimeRangeChange={filterBarProps.onTimeRangeChange}
+                  />
+                ) : null}
               </YStack>
-            );
-          })}
-          {showPerpsTab ? (
-            <YStack key="perps" flex={1} bg="$bgApp">
-              <MobileMarketNativePerpsList
-                dataCacheRef={perpsDataCacheRef}
-                selectedCategoryId={selectedCategoryId}
-                isTabActive={
-                  (activeTabName || tabNames[0] || '') === perpsTabName
-                }
-                listContainerProps={getListContainerProps(perpsTabName)}
+            ) : null}
+          </YStack>
+        }
+      >
+        {showWatchlistTab ? (
+          <YStack key="watchlist" flex={1} bg="$bgApp">
+            <MobileMarketNativeWatchlist
+              dataCacheRef={marketWatchlistDataCacheRef}
+              selectedFilter={watchlistFilter}
+              isTabActive={
+                (activeTabName || tabNames[0] || '') === watchlistTabName
+              }
+              isRouteFocused={isFocused}
+              onEmptyStateChange={setWatchlistShowsEmptyState}
+              listContainerProps={getListContainerProps(watchlistTabName)}
+              shouldSuppressItemPress={shouldSuppressItemPress}
+            />
+          </YStack>
+        ) : null}
+        {spotTabItems.map((item) => {
+          const isStockCategory = isMarketStockCategoryById(
+            filterBarProps.categories,
+            item.categoryId,
+          );
+          const listContainerProps = getListContainerProps(item.tabName);
+          const isCurrentTabActive =
+            (activeTabName || tabNames[0] || '') === item.tabName;
+          let content;
+          if (item.categoryId === MARKET_TOP_COINS_CATEGORY_ID) {
+            content = (
+              <MobileMarketNativeTopCoinsList
+                dataCacheRef={topCoinsDataCacheRef}
+                selectedCategoryId={selectedTopCoinsCategoryId}
+                isTabActive={isCurrentTabActive}
+                listContainerProps={listContainerProps}
                 shouldSuppressItemPress={shouldSuppressItemPress}
               />
+            );
+          } else if (isStockCategory) {
+            content = (
+              <MobileMarketNativeStockList
+                selectedCategoryId={selectedStockCategoryId}
+                isTabActive={isCurrentTabActive}
+                listContainerProps={listContainerProps}
+                shouldSuppressItemPress={shouldSuppressItemPress}
+              />
+            );
+          } else {
+            content = (
+              <MobileMarketNativeTokenList
+                networkId={selectedNetworkId}
+                selectedCategory={item.categoryId}
+                timeRange={filterBarProps.timeRange}
+                isTabActive={isCurrentTabActive}
+                isRouteFocused={isFocused}
+                listContainerProps={listContainerProps}
+                onStockDataChange={handleStockDataChange}
+                shouldSuppressItemPress={shouldSuppressItemPress}
+              />
+            );
+          }
+          return (
+            <YStack key={item.categoryId} flex={1} bg="$bgApp">
+              {content}
             </YStack>
-          ) : null}
-        </CollapsiblePagerView>
-      </YStack>
-    </TabBarDynamicContext.Provider>
+          );
+        })}
+        {showPerpsTab ? (
+          <YStack key="perps" flex={1} bg="$bgApp">
+            <MobileMarketNativePerpsList
+              dataCacheRef={perpsDataCacheRef}
+              selectedCategoryId={selectedCategoryId}
+              isTabActive={
+                (activeTabName || tabNames[0] || '') === perpsTabName
+              }
+              listContainerProps={getListContainerProps(perpsTabName)}
+              shouldSuppressItemPress={shouldSuppressItemPress}
+            />
+          </YStack>
+        ) : null}
+      </CollapsiblePagerView>
+    </YStack>
   );
 }
 

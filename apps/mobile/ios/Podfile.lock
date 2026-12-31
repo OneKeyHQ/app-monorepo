@@ -2437,7 +2437,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-pager-view (6.9.0-39):
+  - react-native-pager-view (6.9.0-41):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -4903,7 +4903,7 @@ SPEC CHECKSUMS:
   react-native-keyboard-controller: 8e4aaae6b15664bda1cf867ab1720213cbf52492
   react-native-native-list: 35c6d58b11a07413e6a61a9e520f78ab403ea9f8
   react-native-netinfo: aac21e38ce217d5625187e3388fba2ff22a422d1
-  react-native-pager-view: 405f15133fc89d7ae28a343cbad1cf1c0c7a8282
+  react-native-pager-view: aaefcb51b9f23382c60adf448ebb04bc6ee25ccf
   react-native-quick-base64: 3f24d3c28843c94ac266b2d7b3afb3c32e86196f
   react-native-safe-area-context: ec6954aaf61fa1985272c71b5ca32ebc3e87c3a6
   react-native-skia: 6276d26c85494e87642b7f6e0c693de1736277a0

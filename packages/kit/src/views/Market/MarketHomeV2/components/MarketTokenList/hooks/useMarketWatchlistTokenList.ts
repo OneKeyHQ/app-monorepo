@@ -95,9 +95,14 @@ export function subscribeWatchlistTokenCache(cb: () => void) {
 }
 
 const getIsReady = () => watchlistTokenCache.length > 0;
+const skipSubscription = () => () => undefined;
 
-export function useIsWatchlistTokenCacheReady(): boolean {
-  return useSyncExternalStore(subscribeWatchlistTokenCache, getIsReady);
+export function useIsWatchlistTokenCacheReady(enabled = true): boolean {
+  const ready = useSyncExternalStore(
+    enabled ? subscribeWatchlistTokenCache : skipSubscription,
+    getIsReady,
+  );
+  return enabled && ready;
 }
 
 export interface IUseMarketWatchlistTokenListParams {
