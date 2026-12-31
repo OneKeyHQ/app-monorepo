@@ -485,6 +485,94 @@ describe('PreSwapDialogContent approval failure result', () => {
 });
 
 describe('PreSwapDialogContent analytics integration', () => {
+  it.each([
+    { delay: 1000, expired: false, repeat: false },
+    { delay: 2500, expired: true, repeat: false },
+    { delay: 2500, expired: true, repeat: true },
+    { delay: 2500, expired: true, repeat: false, reverted: true },
+  ])(
+    'checks the original deadline after a partial batch approval settles %#',
+    async ({ delay, expired, repeat, reverted }) => {
+      jest.useFakeTimers();
+      try {
+        const initial = makeState();
+        initial.preSwapData.supportPreBuild = false;
+        initial.steps[0].type = ESwapStepType.BATCH_APPROVE_SWAP;
+        if (initial.quoteResult) initial.quoteResult.expiredTime = 10;
+        const onConfirm = jest.fn();
+        const refresh = jest.fn(async () => {});
+        const start = jest.fn();
+        render(
+          <StateProvider initialState={initial}>
+            <PreSwapDialogContent
+              onConfirm={onConfirm}
+              refreshReviewQuote={refresh}
+              onDone={jest.fn()}
+              preSwapBeforeStepActions={jest.fn()}
+              preSwapStepsStart={start}
+            />
+          </StateProvider>,
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(8000);
+        });
+        fireEvent.click(screen.getByTestId('swap-btn'));
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+        // Another tap can arrive while the parent awaits its region check.
+        if (repeat) fireEvent.click(screen.getByTestId('swap-btn'));
+        onConfirm.mockClear();
+        // The approval was submitted, but the swap stopped before broadcast.
+        act(() => {
+          mockSetReviewState((prev) => ({
+            ...prev,
+            preSwapData: {
+              ...prev.preSwapData,
+              reviewRequiresConfirmation: !reverted,
+            },
+            steps: [
+              {
+                type: ESwapStepType.APPROVE_TX,
+                status: ESwapStepStatus.PENDING,
+                txHash: 'approval-tx',
+              },
+              { type: ESwapStepType.SEND_TX, status: ESwapStepStatus.READY },
+            ],
+          }));
+        });
+        act(() => {
+          jest.advanceTimersByTime(delay);
+        });
+        expect(screen.queryByTestId('swap-btn')).toBeNull();
+        act(() => {
+          mockSetReviewState((prev) => ({
+            ...prev,
+            steps: [
+              {
+                ...prev.steps[0],
+                status: reverted
+                  ? ESwapStepStatus.FAILED
+                  : ESwapStepStatus.SUCCESS,
+                canRetry: Boolean(reverted),
+                approvalConfirmedFailed: Boolean(reverted),
+              },
+              prev.steps[1],
+            ],
+          }));
+        });
+        expect(start).not.toHaveBeenCalled();
+        expect(onConfirm).not.toHaveBeenCalled();
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('swap-btn'));
+        });
+        expect(refresh).toHaveBeenCalledTimes(expired ? 1 : 0);
+        expect(onConfirm).toHaveBeenCalledTimes(expired ? 0 : 1);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
   it('resumes the original quote deadline after a batch fee change', async () => {
     jest.useFakeTimers();
     try {

@@ -5481,6 +5481,9 @@ export function useSwapBuildTx({
                 preSwapData: {
                   ...prev.preSwapData,
                   ...freshReview?.preSwapData,
+                  reviewRequiresConfirmation: freshReview
+                    ? freshReview.preSwapData.reviewRequiresConfirmation
+                    : prev.preSwapData.reviewRequiresConfirmation,
                   fromTokenAmount: rebuiltQuoteResult.fromAmount,
                   toTokenAmount: rebuiltQuoteResult.toAmount,
                   rateDifference:
@@ -5714,7 +5717,11 @@ export function useSwapBuildTx({
                 prev.quoteResult === data && reviewGuard.isCurrent()
                   ? {
                       ...prev,
-                      steps: separateSteps,
+                      // A fee change can revisit a batch that was already
+                      // split after submitting an approval. Keep its progress.
+                      steps: prev.steps.some((step) => step.txHash)
+                        ? prev.steps
+                        : separateSteps,
                       preSwapData: {
                         ...prev.preSwapData,
                         shouldFallback: true,

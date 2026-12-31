@@ -2614,6 +2614,94 @@ describe('useSwapBuildTx review rebuild', () => {
       });
     });
 
+    it('preserves a confirmed approval when fee estimation falls back to separate steps', async () => {
+      mockGasAccountEnabled = false;
+      mockBatchEstimateFee.mockRejectedValueOnce(
+        new Error('batch estimate failed'),
+      );
+      const { result, store } = renderExecutionReview({
+        reviewQuote: approvalQuote,
+        steps: [
+          {
+            type: ESwapStepType.APPROVE_TX,
+            status: ESwapStepStatus.SUCCESS,
+            txHash: 'approval-tx',
+          },
+          { type: ESwapStepType.SEND_TX, status: ESwapStepStatus.READY },
+        ],
+        preSwapData: {
+          fromToken: token,
+          supportNetworkFeeLevel: true,
+          reviewRequiresConfirmation: true,
+        },
+      });
+      const submitted = store.get(swapStepsAtom()).steps;
+      await act(async () => {
+        await result.current.preSwapBeforeStepActions(
+          approvalQuote,
+          token,
+          toToken,
+        );
+      });
+      const state = store.get(swapStepsAtom());
+      expect(state.preSwapData.shouldFallback).toBe(true);
+      expect(state.steps).toEqual(submitted);
+      expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+    });
+
+    it('does not carry a previous fee confirmation into a refreshed approval batch', async () => {
+      const { result, store } = renderExecutionReview({
+        reviewQuote: approvalQuote,
+        steps: [
+          {
+            type: ESwapStepType.APPROVE_TX,
+            status: ESwapStepStatus.SUCCESS,
+            isResetApprove: true,
+            txHash: 'reset-tx',
+          },
+          { type: ESwapStepType.APPROVE_TX, status: ESwapStepStatus.READY },
+          { type: ESwapStepType.SEND_TX, status: ESwapStepStatus.READY },
+        ],
+        preSwapData: { fromToken: token, reviewRequiresConfirmation: true },
+      });
+      await act(async () => {
+        await result.current.rebuildSwapWithSlippage({
+          slippagePercentage: 1,
+          preserveSlippageMode: true,
+          freshQuote: { ...approvalQuote, quoteId: 'fresh' },
+          buildFreshReviewState: (quoteResult) =>
+            buildSwapReviewState({
+              accountId: 'hd-repro--0',
+              networkId: token.networkId,
+              batchApproveAndSwapEnabled: true,
+              fromToken: token,
+              toToken,
+              fromTokenAmount: quoteResult.fromAmount,
+              toTokenAmount: quoteResult.toAmount,
+              quoteResult,
+              swapType: ESwapTabSwitchType.SWAP,
+              supportPreBuild: true,
+              slippage: 1,
+              texts: {
+                wrap: 'Wrap',
+                approveAndSwap: 'Approve and swap',
+                approveAndSign: 'Approve and sign',
+                revokeApprove: 'Revoke approval',
+                approveToken: 'Approve',
+                approveTokenWithTarget: 'Approve token',
+                signAndSubmit: 'Sign and submit',
+                sign: 'Sign',
+                confirmSwap: 'Confirm swap',
+                swap: 'Swap',
+              },
+            }),
+        });
+      });
+      const refreshed = store.get(swapStepsAtom());
+      expect(refreshed.steps[0].type).toBe(ESwapStepType.BATCH_APPROVE_SWAP);
+      expect(refreshed.preSwapData.reviewRequiresConfirmation).toBeFalsy();
+    });
+
     async function reviewApprovalSwap({
       customFee = false,
       separate = false,

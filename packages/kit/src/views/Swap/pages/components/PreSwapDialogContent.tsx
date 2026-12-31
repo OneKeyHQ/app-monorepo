@@ -1125,6 +1125,7 @@ const PreSwapDialogContent = ({
     resultStep.canRetry &&
     !resultStep.submitResultUnknown &&
     resultStep !== swapSteps.steps[swapSteps.steps.length - 1];
+  const canRefreshReview = canRefreshSwapReviewSteps(swapSteps.steps);
   const retryHardwareSigning =
     isHwWallet &&
     // Embedded reviews cannot refresh or track a time-limited quote.
@@ -1134,16 +1135,23 @@ const PreSwapDialogContent = ({
     (resultStep.type === ESwapStepType.SEND_TX ||
       resultStep.type === ESwapStepType.WRAP_TX ||
       resultStep.type === ESwapStepType.BATCH_APPROVE_SWAP) &&
-    canRefreshSwapReviewSteps(swapSteps.steps);
-  // Only the in-flight confirmation freezes the provider deadline. A failed
-  // signature or changed fee must not extend it for a second attempt.
+    canRefreshReview;
+  const canReconfirmReview = Boolean(
+    preSwapData.reviewRequiresConfirmation && canRefreshReview,
+  );
+  // A reverted approval may offer an inline retry without a result page.
+  const retryRevertedApproval =
+    canRefreshReview &&
+    swapSteps.steps.some(
+      (step) =>
+        step.status === ESwapStepStatus.FAILED && step.approvalConfirmedFailed,
+    );
+  // Both a changed fee and a confirmed partial approval can return a batch
+  // to review. A new confirmation must respect the original quote deadline.
   useLayoutEffect(() => {
-    const feeChanged =
-      preSwapData.reviewRequiresConfirmation &&
-      swapSteps.steps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP &&
-      swapSteps.steps[0].status === ESwapStepStatus.READY;
     if (
-      feeChanged ||
+      canReconfirmReview ||
+      retryRevertedApproval ||
       retryHardwareSigning ||
       (isHwWallet && retryFailedApproval)
     ) {
@@ -1151,20 +1159,14 @@ const PreSwapDialogContent = ({
       resumeQuoteRef.current = undefined;
     }
   }, [
+    canReconfirmReview,
     isHwWallet,
-    preSwapData.reviewRequiresConfirmation,
     retryFailedApproval,
     retryHardwareSigning,
-    swapSteps.steps,
+    retryRevertedApproval,
   ]);
   const canShowExpiredQuoteRefresh = Boolean(
-    quoteExpired &&
-    refreshReviewQuote &&
-    canRefreshSwapReviewSteps(swapSteps.steps),
-  );
-  const canResumeAfterApproval = Boolean(
-    preSwapData.reviewRequiresConfirmation &&
-    canRefreshSwapReviewSteps(swapSteps.steps),
+    quoteExpired && refreshReviewQuote && canRefreshReview,
   );
   const supportSlippageRebuild = Boolean(
     rebuildReviewWithSlippage &&
@@ -1437,7 +1439,7 @@ const PreSwapDialogContent = ({
           {swapSteps.steps.length > 0 &&
           (swapSteps.steps[0].status === ESwapStepStatus.READY ||
             canShowExpiredQuoteRefresh ||
-            canResumeAfterApproval) ? (
+            canReconfirmReview) ? (
             <YStack gap="$4">
               {/* Info items */}
               {showPreSwapTipInfo ? (
