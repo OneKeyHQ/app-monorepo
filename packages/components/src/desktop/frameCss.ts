@@ -19,7 +19,7 @@ html[data-ws-collapsed] { --ws-now: 0px; }
   background-color: var(--bgSidebar);
   width: var(--ws-w, 220px);
   overflow: hidden;
-  transition: width var(--ws-ms-sidebar-show) var(--ws-ease-move);
+  transition: width var(--ws-ms-sidebar-show) var(--ws-ease-show);
 }
 /* In dark, macOS dyes the glass with the wallpaper's color, strongly. A neutral layer of the glass's own lightness brings it down. It starts clear at the window's edge,
    where glass shows what is behind, and is whole 140 in. A window in the background has no
@@ -35,20 +35,20 @@ html[data-ws-glass][data-ws-inactive] .t_dark .ws-sidebar, html[data-ws-glass][d
 }
 html[data-ws-glass] .ws-sidebar { background-color: transparent; }
 .ws-inner { position: relative; width: var(--ws-w, 220px); height: 100%; box-sizing: border-box; padding: 0 10px; display: flex; flex-direction: column; }
-html[data-ws-collapsed] .ws-sidebar { width: 0; transition-duration: var(--ws-ms-sidebar-hide); }
+html[data-ws-collapsed] .ws-sidebar { width: 0; transition-duration: var(--ws-ms-sidebar-hide); transition-timing-function: var(--ws-ease-move); }
 /* The content slides out with the edge, as one panel, rather than being cut by it in place. Gone once hidden, not just
    clipped: a clipped row or drag bar would still catch clicks meant for the page. */
-.ws-inner { visibility: visible; transition: visibility 0s, transform var(--ws-ms-sidebar-show) var(--ws-ease-move), background-color var(--ws-ms-fade) ease-out, box-shadow var(--ws-ms-fade) ease-out; }
+.ws-inner { visibility: visible; transition: visibility 0s, transform var(--ws-ms-sidebar-show) var(--ws-ease-show), background-color var(--ws-ms-fade) ease-out, box-shadow var(--ws-ms-fade) ease-out; }
 html[data-ws-collapsed] .ws-inner {
   visibility: hidden; transform: translateX(calc(-1 * var(--ws-w, 220px)));
-  transition-duration: 0s, var(--ws-ms-sidebar-hide); transition-delay: var(--ws-ms-sidebar-hide), 0s;
+  transition-duration: 0s, var(--ws-ms-sidebar-hide); transition-delay: var(--ws-ms-sidebar-hide), 0s; transition-timing-function: var(--ws-ease-move);
 }
 /* Reduced motion: nothing moves. The content fades, and the width snaps (after the fade, when hiding). */
 @media (prefers-reduced-motion: reduce) {
   .ws-sidebar { transition: width 0s; }
-  html[data-ws-collapsed] .ws-sidebar { transition-delay: var(--ws-ms-fade); }
+  html[data-ws-collapsed] .ws-sidebar { transition: width 0s var(--ws-ms-fade); }
   .ws-inner { transition: visibility 0s, opacity var(--ws-ms-fade) ease-out; }
-  html[data-ws-collapsed] .ws-inner { transform: none; opacity: 0; transition-duration: 0s, var(--ws-ms-fade); transition-delay: var(--ws-ms-fade), 0s; }
+  html[data-ws-collapsed] .ws-inner { transform: none; opacity: 0; transition-duration: 0s, var(--ws-ms-fade); transition-delay: var(--ws-ms-fade), 0s; transition-timing-function: ease-out; }
 }
 /* Pointing at its button while it is hidden floats the sidebar over the page (DesktopFrame/peek.ts): the page's
    own color, as glass only shows under the page, with the floating level's edge and shadow. It fades in over a few px and out faster. */
@@ -215,9 +215,9 @@ html[data-ws-resizing="max"], html[data-ws-resizing="max"] * { cursor: w-resize 
 /* The bell ends the sidebar's top row, above the device icon (x 196). */
 .ws-bell { position: fixed; top: var(--ws-head-tool); left: calc(var(--ws-w, 220px) - 38px); }
 .ws-search { position: fixed; top: var(--ws-head-tool); left: calc(var(--ws-w, 220px) - 70px); }
-/* Both fade where they are: out before the sidebar's edge reaches them, back in once it has passed. Hidden, not just
+/* Both fade where they are: out as the sidebar's edge comes for them, back in once it has passed. Hidden, not just
    clear, so they take no click or focus. */
-.ws-only-open { transition: opacity var(--ws-ms-fade) ease-out var(--ws-ms-tools-hide), visibility 0s; }
+.ws-only-open { transition: opacity var(--ws-ms-fade) ease-out var(--ws-ms-tools-show), visibility 0s; }
 html[data-ws-collapsed] .ws-only-open { opacity: 0; visibility: hidden; transition: opacity var(--ws-ms-tools-hide) ease-out, visibility 0s var(--ws-ms-tools-hide); }
 /* With the float they come and go as it does. */
 html[data-ws-collapsed][data-ws-peek="out"] .ws-only-open { transition: opacity var(--ws-ms-float-hide) ease-out, visibility 0s var(--ws-ms-float-hide); }
@@ -251,9 +251,9 @@ html[data-ws-instant] .ws-only-open { transition: none !important; }
 .ws-bar {
   position: relative; flex-shrink: 0; height: var(--ws-head); box-sizing: border-box; padding: 0 16px 0 var(--ws-left-text);
   display: flex; align-items: center; gap: 8px; background: var(--ws-page);
-  transition: padding-left var(--ws-ms-sidebar-show) var(--ws-ease-move);
+  transition: padding-left var(--ws-ms-sidebar-show) var(--ws-ease-show);
 }
-html[data-ws-collapsed] .ws-bar { padding-left: var(--ws-left-text-hidden); transition-duration: var(--ws-ms-sidebar-hide); }
+html[data-ws-collapsed] .ws-bar { padding-left: var(--ws-left-text-hidden); transition-duration: var(--ws-ms-sidebar-hide); transition-timing-function: var(--ws-ease-move); }
 .ws-bar::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 0.5px; background: var(--ws-line);
   opacity: 0; transition: opacity var(--ws-ms-fade) ease-out;

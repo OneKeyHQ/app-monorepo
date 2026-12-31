@@ -73,7 +73,7 @@ export function Tip({
   children: ReactElement;
 }) {
   const [open, setOpen] = useState(false);
-  // Gone without its way out, which would still move with the button.
+  // Taken away in the same frame: closing alone leaves it a frame longer, moving with the button.
   const [isGone, setIsGone] = useState(false);
   useEffect(() => {
     if (!open) return undefined;
@@ -110,9 +110,8 @@ export function Tip({
       disableHoverablePopup
     >
       <TooltipTrigger render={children} />
-      {/* Along a row of buttons the tip changes place without playing its entrance again. */}
       {isGone ? null : (
-        <TooltipContent side={side} className="tw:data-instant:animate-none!">
+        <TooltipContent side={side}>
           {label}
           {keys?.length ? <Keys keys={keys} /> : null}
         </TooltipContent>

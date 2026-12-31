@@ -16,7 +16,7 @@ import {
 
 const INSTANT = 'data-ws-instant';
 
-// What the keyboard does lands at once: held keys would otherwise trail behind.
+// A new width lands at once: what is in the sidebar takes it at once too, so a sliding edge would trail behind it. So does what the keyboard does.
 export function atOnce(change: () => void) {
   const root = document.documentElement;
   root.toggleAttribute(INSTANT, true);
@@ -84,7 +84,7 @@ function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
   atOnce(() => frame.set({ width: clampWidth(target) }));
 }
 
-const reset = () => frame.set({ width: SIDEBAR_WIDTH });
+const reset = () => atOnce(() => frame.set({ width: SIDEBAR_WIDTH }));
 
 export function ResizeHandle() {
   const { width } = useFrame();

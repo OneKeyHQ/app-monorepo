@@ -68,11 +68,13 @@ export const LEFT_WITH_MENU = {
 
 // Motion. What answers the pointer or the keyboard has none; only what comes, goes or moves does.
 //   out    comes in or slides by itself
-//   move   the sidebar and what follows its edge
+//   show   the sidebar coming, and what follows its edge: most of the way at once, then it settles
+//   move   the same going
 //   lock   the lock's door: it starts at once and glides
 // A fade is the plain ease-out.
 export const EASE = {
   out: 'cubic-bezier(0.23, 1, 0.32, 1)',
+  show: 'cubic-bezier(0.32, 0.72, 0, 1)',
   move: 'cubic-bezier(0.645, 0.045, 0.355, 1)',
   lock: 'cubic-bezier(0.36, 0.03, 0.12, 1)',
 } as const;
@@ -83,7 +85,8 @@ export const MS = {
   'slide-far': 200,
   'sidebar-show': 240,
   'sidebar-hide': 190,
-  // The sidebar's buttons, gone before its edge gets to them.
+  // The sidebar's buttons: back once its edge has passed them, and gone as it comes for them.
+  'tools-show': 120,
   'tools-hide': 90,
   // The sidebar floating over the page.
   'float-show': 120,
