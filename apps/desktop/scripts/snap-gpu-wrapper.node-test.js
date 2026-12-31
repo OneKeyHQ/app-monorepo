@@ -8,6 +8,9 @@ const path = require('node:path');
 const { test: nodeTest } = require('node:test');
 
 const { default: SnapTarget } = require('app-builder-lib/out/targets/snap');
+const {
+  validateConfiguration,
+} = require('app-builder-lib/out/util/config/config');
 const { Arch } = require('builder-util');
 
 const test = process.platform === 'linux' ? nodeTest : nodeTest.skip;
@@ -159,6 +162,18 @@ async function descriptor(executableWrapper) {
   );
   return target.createDescriptor(Arch.x64);
 }
+
+nodeTest('electron-builder validates the Snap wrapper option', async () => {
+  const debugLogger = { isEnabled: false };
+  await validateConfiguration(
+    { snap: { executableWrapper: 'app/resources/snap-gpu-wrapper.sh' } },
+    debugLogger,
+  );
+  await assert.rejects(
+    validateConfiguration({ snap: { executableWrapper: {} } }, debugLogger),
+    /executableWrapper/,
+  );
+});
 
 test('packaging inserts the wrapper after desktop setup without changing command arguments', async (t) => {
   const f = fixture(t);
