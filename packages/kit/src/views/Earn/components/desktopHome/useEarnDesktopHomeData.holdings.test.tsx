@@ -790,3 +790,69 @@ it('refreshes an internal wallet when the latest cache lookup fails', async () =
   expect(view.result.current.holdings.get('usdc')?.amount).toBe('5');
   view.unmount();
 });
+
+it('keeps isFreshLoaded true within 119.9s first-frame TTL and false after 120.1s expiry until fresh balances return (P2-R18-02)', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.setSystemTime(new Date('2026-12-31T00:00:00Z'));
+    mockActiveAccountId = 'external--wc--fresh-ttl-test--0';
+    mockSelectedAccountId = mockActiveAccountId;
+    mockSelected = 0;
+    mockBackgroundSelected = 0;
+    mockGetAccountsLocalTokens.mockResolvedValue(local('1'));
+    mockFetchAccountTokens.mockResolvedValue(fresh('10'));
+
+    const first = renderHook(() =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+    );
+    await waitFor(() => expect(first.result.current.isFreshLoaded).toBe(true));
+    first.unmount();
+
+    // At 119.9s (< 120s first-frame TTL): retained fresh frame is still valid -> isFreshLoaded is true before new RPC resolves
+    jest.advanceTimersByTime(119_900);
+    const pendingAt119 = Promise.withResolvers<ReturnType<typeof fresh>>();
+    mockFetchAccountTokens.mockReturnValueOnce(pendingAt119.promise);
+    const withinTtl = renderHook(() =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+    );
+    await waitFor(() => expect(withinTtl.result.current.isLoaded).toBe(true));
+    expect(withinTtl.result.current.isFreshLoaded).toBe(true);
+    await act(async () => {
+      pendingAt119.resolve(fresh('10'));
+      await pendingAt119.promise;
+    });
+    withinTtl.unmount();
+
+    // Advance 120.1s past that fresh write: localDB cache ('1') loads first with isLoaded=true & isFreshLoaded=false until fresh fetch ('10') settles
+    jest.advanceTimersByTime(120_100);
+    const pendingAt120 = Promise.withResolvers<ReturnType<typeof fresh>>();
+    mockFetchAccountTokens.mockReturnValueOnce(pendingAt120.promise);
+    const afterTtl = renderHook(() =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+    );
+    await waitFor(() => expect(afterTtl.result.current.isLoaded).toBe(true));
+    expect(afterTtl.result.current.holdings.get('usdc')?.amount).toBe('1');
+    expect(afterTtl.result.current.isFreshLoaded).toBe(false);
+
+    await act(async () => {
+      pendingAt120.resolve(fresh('10'));
+      await pendingAt120.promise;
+    });
+    await waitFor(() =>
+      expect(afterTtl.result.current.isFreshLoaded).toBe(true),
+    );
+    expect(afterTtl.result.current.holdings.get('usdc')?.amount).toBe('10');
+    afterTtl.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});

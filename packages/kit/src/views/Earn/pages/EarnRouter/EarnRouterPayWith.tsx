@@ -452,6 +452,7 @@ export function usePayTokens({
         : pickDefaultPayToken(heldTokens, funding),
     [acrossNetworks, depositSymbol, funding, heldTokens],
   );
+  const isFreshWalletLoaded = wallet.isFreshLoaded ?? wallet.isLoaded;
   const resolveDefaultPaySymbol = useMemo(
     () =>
       ownerMatchesForm
@@ -459,14 +460,14 @@ export function usePayTokens({
             groups: wallet.networkGroups,
             payableSymbols,
             swapNetworks,
-            isWalletLoaded: wallet.isLoaded,
+            isWalletLoaded: isFreshWalletLoaded,
           })
         : undefined,
     [
+      isFreshWalletLoaded,
       ownerMatchesForm,
       payableSymbols,
       swapNetworks,
-      wallet.isLoaded,
       wallet.networkGroups,
     ],
   );
@@ -550,6 +551,7 @@ export function usePayTokens({
     // ranks by it too (pickDefaultPayTokenAcrossNetworks)
     funding,
     isLoaded: ownerMatchesForm && wallet.isLoaded,
+    isFreshLoaded: ownerMatchesForm && isFreshWalletLoaded,
     hasError: ownerMatchesForm && wallet.hasError,
     isExternalOwner,
     owner,

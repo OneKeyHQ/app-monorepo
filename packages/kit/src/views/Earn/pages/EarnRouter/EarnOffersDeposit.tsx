@@ -1315,7 +1315,10 @@ function EarnOffersDepositContent({
           if (!handoffPayCurrencyRef.current) {
             currentResolvedPayCurrencyRef.current = upperTokenSymbol;
           }
-        } else if (!token.isPicked) {
+        } else if (
+          !token.isPicked &&
+          token.resolveDefaultPaySymbol?.isAuthoritative !== false
+        ) {
           defaultPayRevisionRef.current += 1;
           const rev = defaultPayRevisionRef.current;
           if (!observedPayKey) {

@@ -1108,6 +1108,7 @@ type IWalletFresh = {
   sharedScope?: string;
   groups: Map<string, IWalletFreshGroup>;
   failedAttempts?: Map<string, number>;
+  settledKeys?: Set<string>;
 };
 const INITIAL_WALLET_CACHE: IWalletCache = {
   accounts: [],
@@ -1225,6 +1226,19 @@ function mergeWalletFreshFailures(
   b?.forEach((sequence, key) => {
     merged.set(key, Math.max(merged.get(key) ?? 0, sequence));
   });
+  return merged;
+}
+
+function mergeWalletSettledKeys(
+  a: Set<string> | undefined,
+  b: Iterable<string> | undefined,
+) {
+  const merged = new Set(a ?? []);
+  if (b) {
+    for (const key of b) {
+      merged.add(key);
+    }
+  }
   return merged;
 }
 
@@ -1581,17 +1595,18 @@ export function useEarnDesktopWalletHoldings({
           kept.sequence > afterSequence(key) &&
           (isDesktopDesign || !isForced) &&
           Date.now() - kept.fetchedAt < WALLET_LIST_MAX_AGE;
-        cache.accounts
-          .filter((item) => wanted.has(item.networkId))
-          .forEach((item) => {
-            const key = walletGroupKey(item);
-            const kept = previous.get(key);
-            if (kept && isReusable(kept, key)) {
-              groups.set(key, kept);
-            } else {
-              stale.push(item);
-            }
-          });
+        const wantedAccounts = cache.accounts.filter((item) =>
+          wanted.has(item.networkId),
+        );
+        wantedAccounts.forEach((item) => {
+          const key = walletGroupKey(item);
+          const kept = previous.get(key);
+          if (kept && isReusable(kept, key)) {
+            groups.set(key, kept);
+          } else {
+            stale.push(item);
+          }
+        });
         const limit = pLimit(REQUEST_CONCURRENCY);
         await Promise.all(
           stale.map((item) =>
@@ -1721,14 +1736,25 @@ export function useEarnDesktopWalletHoldings({
             )
               failures.delete(key);
           });
+          const settledKeys = mergeWalletSettledKeys(
+            latest?.sharedScope === sharedScope
+              ? latest.settledKeys
+              : undefined,
+            wantedAccounts.map(walletGroupKey),
+          );
           const next: IWalletFresh = {
             scope,
             sharedScope,
             groups: isExternal ? merged : groups,
             failedAttempts: failures,
+            settledKeys,
           };
           freshRef.current = next;
-          keepFirstFrame<IWalletFresh>(freshKey, { ...next, groups: merged });
+          keepFirstFrame<IWalletFresh>(freshKey, {
+            ...next,
+            groups: merged,
+            settledKeys,
+          });
           if (isExternal) notifyWalletShared();
           return next;
         }
@@ -1895,6 +1921,31 @@ export function useEarnDesktopWalletHoldings({
     (!isExternal || (isOwnerCurrent() && !hasError)) &&
     visibleCache.scope === scope &&
     (visibleCache.hasTokens || !refreshKey || visibleFresh.scope === scope);
+  const wantedNetworkSet = useMemo(
+    () => new Set(refreshKey ? refreshKey.split(',').filter(Boolean) : []),
+    [refreshKey],
+  );
+  const hasAllWantedFreshGroups = useMemo(() => {
+    if (!wantedNetworkSet.size) return true;
+    const wantedAccounts = visibleCache.accounts.filter((item) =>
+      wantedNetworkSet.has(item.networkId),
+    );
+    if (!wantedAccounts.length) return true;
+    if (visibleFresh.scope !== scope) return false;
+    return wantedAccounts.every((item) => {
+      const key = walletGroupKey(item);
+      return (
+        visibleFresh.groups.has(key) ||
+        Boolean(visibleFresh.failedAttempts?.has(key)) ||
+        Boolean(visibleFresh.settledKeys?.has(key))
+      );
+    });
+  }, [scope, visibleCache.accounts, visibleFresh, wantedNetworkSet]);
+  const isFreshLoaded =
+    ownerReady &&
+    (!isExternal || (isOwnerCurrent() && !hasError)) &&
+    visibleCache.scope === scope &&
+    hasAllWantedFreshGroups;
   // The guide needs only Base. A local token list alone cannot establish
   // its balance; networkGroups already excludes revoked owners and failures.
   const isGuideBalanceReady = isExternal
@@ -1919,6 +1970,7 @@ export function useEarnDesktopWalletHoldings({
     accounts,
     accountNetworkIds,
     isLoaded,
+    isFreshLoaded,
     isGuideBalanceReady,
     hasError,
     refresh,

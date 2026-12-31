@@ -486,7 +486,12 @@ export function useEarnNetworkAssets({
 
   // The desktop public catalog follows the home list, even on networks
   // the wallet cannot use. Keep wallet scope for account recommendations.
-  const { accountNetworkIds, isLoaded: isWalletLoaded } = wallet;
+  const {
+    accountNetworkIds,
+    isLoaded: isWalletLoaded,
+    isFreshLoaded: isWalletFreshLoaded,
+  } = wallet;
+  const isAuthoritativeWalletLoaded = isWalletFreshLoaded ?? isWalletLoaded;
   const resolveDefaultPaySymbol = useMemo(
     () =>
       typeof createEarnDefaultPaySymbolResolver === 'function'
@@ -498,10 +503,15 @@ export function useEarnNetworkAssets({
               typeof getCachedPayWithSwapNetworks === 'function'
                 ? getCachedPayWithSwapNetworks
                 : undefined,
-            isWalletLoaded,
+            isWalletLoaded: isAuthoritativeWalletLoaded,
           })
         : undefined,
-    [isWalletLoaded, payableSymbols, swapNetworks, wallet.networkGroups],
+    [
+      isAuthoritativeWalletLoaded,
+      payableSymbols,
+      swapNetworks,
+      wallet.networkGroups,
+    ],
   );
   return useMemo(() => {
     const accountScope =

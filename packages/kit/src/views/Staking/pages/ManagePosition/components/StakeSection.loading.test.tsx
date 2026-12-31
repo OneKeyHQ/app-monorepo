@@ -20,6 +20,7 @@ const mockFormMounted = jest.fn();
 const mockFormUnmounted = jest.fn();
 let mockPayHasError = false;
 let mockPayLoaded = true;
+let mockPayFreshLoaded: boolean | undefined;
 let mockPayCanPickOther = true;
 const mockPayRefresh = jest.fn(async () => undefined);
 const mockRememberPickedPayToken = jest.fn();
@@ -120,6 +121,7 @@ jest.mock(
       canPickOtherTokens: mockPayCanPickOther,
       defaultToken: mockPayToken,
       isLoaded: mockPayLoaded,
+      isFreshLoaded: mockPayFreshLoaded ?? mockPayLoaded,
       hasError: mockPayHasError,
       isExternalOwner: mockPayExternal,
       owner: mockPayExternal && !mockPayOwnerMissing ? mockPayOwner : undefined,
@@ -746,6 +748,7 @@ beforeEach(() => {
   platformEnv.isNative = false;
   mockPayHasError = false;
   mockPayLoaded = true;
+  mockPayFreshLoaded = undefined;
   mockPayCanPickOther = true;
   mockPayExternal = false;
   mockPayOwnerMissing = false;
@@ -1868,6 +1871,7 @@ it('shows a wallet retry instead of an endless pay-with placeholder', async () =
   await waitFor(() => expect(mockPayRefresh).toHaveBeenCalledTimes(1));
   mockPayHasError = false;
   mockPayLoaded = true;
+  mockPayFreshLoaded = undefined;
   view.rerender(makeView());
   expect(screen.queryByTestId('earn-deposit-wallet-retry')).toBeNull();
 });
@@ -5861,4 +5865,99 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   expect(controlledPayKey).toBe(sUsde.key);
   expect(mockSwapRender).toHaveBeenCalled();
   swapToWethHandoffView.unmount();
+
+  // P2-R18-02 (120.1s expired first-frame cache): stale localDB ETH snapshot (isLoaded=true, isFreshLoaded=false) must NOT wipe restored '5' USDT draft before fresh ETH+USDT balances confirm
+  const ethStalePayToken = {
+    key: 'evm--1|eth',
+    token: {
+      $key: 'evm--1|eth',
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '',
+      decimals: 18,
+      isNative: true,
+      networkId: 'evm--1',
+    },
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '0.0005',
+    fiatValueUsd: '1',
+    priceUsd: '2000',
+    isDepositToken: false,
+  };
+  const usdtFreshPayToken = {
+    key: 'evm--1|usdt',
+    token: {
+      $key: 'evm--1|usdt',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+      decimals: 6,
+      isNative: false,
+      networkId: 'evm--1',
+    },
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '10',
+    fiatValueUsd: '10',
+    priceUsd: '1',
+    isDepositToken: false,
+  };
+  const usdcVaultToken = {
+    ...tokenInfo.token,
+    $key: 'evm--1|usdc',
+    symbol: 'USDC',
+    name: 'USD Coin',
+    address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    decimals: 6,
+    isNative: false,
+    networkId: 'evm--1',
+  };
+  const onRestoredAmountSpy = jest.fn<void, [string]>();
+  mockPayLoaded = true;
+  mockPayFreshLoaded = false;
+  mockPayCanPickOther = true;
+  mockPayToken = ethStalePayToken;
+  mockPayHeldTokens = [ethStalePayToken];
+  mockAvailablePayTokens = [ethStalePayToken];
+  const drawStaleRestore = () => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: usdcVaultToken }}
+      protocolInfo={{
+        ...nativeProtocol,
+        provider: 'Morpho',
+        symbol: 'USDC',
+        vault: '0x7777777777777777777777777777777777777777',
+      }}
+      initialAmount="5"
+      onAmountChange={onRestoredAmountSpy}
+      payWith={{
+        acrossNetworks: true,
+        initialAmountPaySymbol: 'USDT',
+      }}
+    />
+  );
+  const staleRestoreView = render(drawStaleRestore());
+  // Simulate mount echo from EarnRouterSwapDepositForm while stale ETH cache is displayed
+  act(() => {
+    const lastProps =
+      mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+    expect(lastProps?.isPaymentSelectionBlocked).toBe(true);
+    lastProps?.onAmountChange?.('5');
+  });
+  expect(onRestoredAmountSpy).not.toHaveBeenCalledWith('');
+
+  // Fresh balances return ($1 ETH + $10 USDT, isFreshLoaded=true): switches to USDT and keeps '5'
+  mockPayFreshLoaded = true;
+  mockPayToken = usdtFreshPayToken;
+  mockPayHeldTokens = [usdtFreshPayToken, ethStalePayToken];
+  mockAvailablePayTokens = [usdtFreshPayToken, ethStalePayToken];
+  staleRestoreView.rerender(drawStaleRestore());
+  const finalSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  expect(finalSwapProps?.isPaymentSelectionBlocked).toBe(false);
+  expect(onRestoredAmountSpy).not.toHaveBeenCalledWith('');
+  staleRestoreView.unmount();
 });

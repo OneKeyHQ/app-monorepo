@@ -140,7 +140,7 @@ export type IManagePositionPayWith = {
     isNative?: boolean;
     isPicked: boolean;
     directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
-    resolveDefaultPaySymbol?: (params: {
+    resolveDefaultPaySymbol?: ((params: {
       depositSymbol: string;
       depositNetworkId: string;
       preferSymbol?: string;
@@ -160,7 +160,11 @@ export type IManagePositionPayWith = {
       supportsSwapFunding?: boolean;
       supportsStandaloneSwap?: boolean;
       acrossNetworks?: boolean;
-    }) => string | undefined;
+    }) => string | undefined) & {
+      isAuthoritative?: boolean;
+      walletFingerprint?: string;
+      filterMask?: number;
+    };
   }) => void;
   acrossNetworks?: boolean;
 };

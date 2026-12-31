@@ -696,6 +696,7 @@ const StakeSectionContent = ({
   const currentActualPaySymbolRef = useRef<string | undefined>(
     payWith?.initialAmountPaySymbol?.toUpperCase(),
   );
+  const isPayAuthoritativeRef = useRef(true);
   const [payCurrencyResetEpoch, setPayCurrencyResetEpoch] = useState(0);
   const handleAmountChange = useCallback(
     (value: string) => {
@@ -706,9 +707,18 @@ const StakeSectionContent = ({
         return;
       }
       typedAmountRef.current = value;
-      typedAmountPaySymbolRef.current = value
-        ? currentActualPaySymbolRef.current
-        : undefined;
+      if (value === '') {
+        setStartAmount(undefined);
+        typedAmountPaySymbolRef.current = undefined;
+      } else {
+        setStartAmount((prev) => (prev === undefined ? prev : value));
+        if (!isPayAuthoritativeRef.current && typedAmountPaySymbolRef.current) {
+          // Keep restored draft currency across mount echoes until fresh
+          // wallet balances confirm the actual payment token.
+        } else {
+          typedAmountPaySymbolRef.current = currentActualPaySymbolRef.current;
+        }
+      }
       onAmountChange?.(value);
     },
     [
@@ -1814,20 +1824,35 @@ const StakeSectionContent = ({
     resolveDefaultPaySymbol,
   ]);
 
+  const isPayAuthoritative =
+    !canPayWith || Boolean(pay.isFreshLoaded ?? pay.isLoaded);
+  isPayAuthoritativeRef.current = isPayAuthoritative;
   let comparisonPaySymbol = '';
-  if (reportedPaySymbol) {
+  if (reportedPaySymbol && (reportedPayIsPicked || isPayAuthoritative)) {
     comparisonPaySymbol = reportedPaySymbol.toUpperCase();
-  } else if (!canPayWith || pay.isLoaded) {
+  } else if (isPayAuthoritative) {
     comparisonPaySymbol = (
       effectiveStakeTokenInfo?.token.symbol || depositSymbol
     ).toUpperCase();
   }
+  const provisionalPaySymbol = (
+    reportedPaySymbol ||
+    effectiveStakeTokenInfo?.token.symbol ||
+    depositSymbol
+  ).toUpperCase();
   currentActualPaySymbolRef.current =
-    comparisonPaySymbol ||
-    (effectiveStakeTokenInfo?.token.symbol || depositSymbol).toUpperCase();
+    comparisonPaySymbol || provisionalPaySymbol;
   const expectedAmountPaySymbol =
     typedAmountPaySymbolRef.current ??
     payWith?.initialAmountPaySymbol?.toUpperCase();
+  const isPendingDraftCurrencyConfirm = Boolean(
+    !handoff &&
+    rawInputStartAmount &&
+    !isPayAuthoritative &&
+    !reportedPayIsPicked &&
+    expectedAmountPaySymbol &&
+    expectedAmountPaySymbol !== provisionalPaySymbol,
+  );
   const isUsdAiUsdcActualPay =
     isUSDai &&
     networkId === getNetworkIdsMap().arbitrum &&
@@ -3631,6 +3656,7 @@ const StakeSectionContent = ({
           isDisabled={
             isDisabled ||
             isPaymentSelectionBlocked ||
+            isPendingDraftCurrencyConfirm ||
             (pay.isExternalOwner && !pay.owner?.isCurrent()) ||
             Boolean(payToken.accountId && payToken.accountId !== accountId) ||
             Boolean(footerActionOverride) ||
@@ -3709,7 +3735,9 @@ const StakeSectionContent = ({
         isDisabled={
           isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
         }
-        isPaymentSelectionBlocked={isPaymentSelectionBlocked}
+        isPaymentSelectionBlocked={
+          isPaymentSelectionBlocked || isPendingDraftCurrencyConfirm
+        }
         isPaymentIntentCurrent={isPaymentIntentCurrent}
         apr={payOfferApr}
         payToken={payToken}
