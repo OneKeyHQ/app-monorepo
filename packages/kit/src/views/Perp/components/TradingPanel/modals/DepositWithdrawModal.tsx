@@ -112,6 +112,7 @@ import {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import usePerpDeposit from '../../../hooks/usePerpDeposit';
+import { isPerpsDirectDepositToken } from '../../../hooks/usePerpDepositUtils';
 import { usePerpsAmountKeypad } from '../../../hooks/usePerpsAmountKeypad';
 import {
   notePerpsDepositPreparing,
@@ -388,7 +389,7 @@ function DepositWithdrawContent({
     setDepositShortcutAmount,
     source: amountSource,
     tokenAmount,
-    tokenAmountBN,
+    tokenAmountBN: unroundedTokenAmountBN,
     convertedAmount,
   } = usePerpsAmountInput({
     unit: selectedAction === 'deposit' ? depositInputUnit : 'token',
@@ -1081,6 +1082,15 @@ function DepositWithdrawContent({
   const availableBalanceBN = useMemo(
     () => new BigNumber(availableBalance.balance || '0'),
     [availableBalance.balance],
+  );
+
+  // Direct USDC balance checks must use the same truncated quantity as confirmation.
+  const tokenAmountBN = useMemo(
+    () =>
+      isPerpsDirectDepositToken(currentPerpsDepositSelectedToken)
+        ? new BigNumber(tokenAmount || '0')
+        : unroundedTokenAmountBN,
+    [currentPerpsDepositSelectedToken, tokenAmount, unroundedTokenAmountBN],
   );
 
   const maximumWithdrawAmountBN = useMemo(() => {
