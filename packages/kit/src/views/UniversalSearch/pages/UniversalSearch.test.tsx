@@ -122,16 +122,19 @@ jest.mock('@onekeyhq/components', () => {
     ),
     Empty: ({ title }: { title: string }) => <div>{title}</div>,
     SearchBar: ({
+      placeholder,
       value,
       onChangeText,
       onSearchTextChange,
     }: {
+      placeholder?: string;
       value: string;
       onChangeText: (value: string) => void;
       onSearchTextChange: (value: string) => void;
     }) => (
       <input
         aria-label="Search"
+        placeholder={placeholder}
         value={value}
         onChange={(event) => {
           onChangeText(event.target.value);
@@ -815,6 +818,34 @@ it('keeps Watchlist hidden for DApp-only searches', async () => {
   expect(
     screen.queryByRole('button', { name: ETranslations.global_watchlist }),
   ).toBeNull();
+});
+
+it.each([
+  ['the default scope', undefined, ETranslations.global_search_everything],
+  [
+    'market assets only',
+    [
+      EUniversalSearchType.MarketStock,
+      EUniversalSearchType.V2MarketToken,
+      EUniversalSearchType.Perp,
+    ],
+    ETranslations.market_search_token_stock_address,
+  ],
+  [
+    'dApps only',
+    [EUniversalSearchType.Dapp],
+    ETranslations.global_search_everything,
+  ],
+])('names what %s searches in the placeholder', (_, filterTypes, expected) => {
+  render(
+    <UniversalSearch
+      source={EUniversalSearchSource.Unknown}
+      filterTypes={filterTypes}
+    />,
+  );
+  expect(
+    screen.getByRole('textbox', { name: 'Search' }).getAttribute('placeholder'),
+  ).toBe(expected);
 });
 
 const supportTitle = ETranslations.global_contact_us;

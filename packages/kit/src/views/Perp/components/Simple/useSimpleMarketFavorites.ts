@@ -59,8 +59,8 @@ export function useSimpleMarketFavorites() {
           Toast.success({
             title: intl.formatMessage({
               id: isInWatchlist
-                ? ETranslations.market_remove_from_watchlist
-                : ETranslations.market_add_to_watchlist,
+                ? ETranslations.market_remove_from_favorites
+                : ETranslations.market_add_to_favorites,
             }),
           });
         } catch {

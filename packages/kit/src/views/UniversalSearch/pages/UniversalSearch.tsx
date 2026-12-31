@@ -322,6 +322,21 @@ export function UniversalSearch({
     () => new Set(filterTypes?.length ? filterTypes : getDefaultFilterTypes()),
     [filterTypes],
   );
+  // A search scoped to market assets (the Market detail favorites sidebar) says
+  // so in its placeholder instead of promising to search anything.
+  const isMarketOnlySearch = useMemo(
+    () =>
+      Array.from(allowedSearchTypeSet).every((type) =>
+        PRIMARY_SEARCH_TYPES.includes(type),
+      ),
+    [allowedSearchTypeSet],
+  );
+  let searchPlaceholderId = ETranslations.global_search_everything;
+  if (isMarketOnlySearch) {
+    searchPlaceholderId = ETranslations.market_search_token_stock_address;
+  } else if (platformEnv.isWebDappMode) {
+    searchPlaceholderId = ETranslations.global_search;
+  }
   // Plain O(1) Set lookups — no useMemo needed; each boolean is stable by value
   // whenever allowedSearchTypeSet is.
   const shouldIncludeSettings = allowedSearchTypeSet.has(
@@ -2022,11 +2037,7 @@ export function UniversalSearch({
                 : undefined
             }
             py={searchBarGlassActive ? '$2' : undefined}
-            placeholder={intl.formatMessage({
-              id: platformEnv.isWebDappMode
-                ? ETranslations.global_search
-                : ETranslations.global_search_everything,
-            })}
+            placeholder={intl.formatMessage({ id: searchPlaceholderId })}
             onSearchTextChange={handleTextChange}
             onChangeText={handleChangeText}
           />
