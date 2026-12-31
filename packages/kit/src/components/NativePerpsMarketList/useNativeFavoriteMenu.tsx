@@ -37,9 +37,9 @@ export function useWatchlistContextMenus() {
     if (!platformEnv.isNative) return undefined;
     const titles = {
       moveToTop: intl.formatMessage({ id: ETranslations.market_move_to_top }),
-      add: intl.formatMessage({ id: ETranslations.market_add_to_watchlist }),
+      add: intl.formatMessage({ id: ETranslations.market_add_to_favorites }),
       remove: intl.formatMessage({
-        id: ETranslations.market_remove_from_watchlist,
+        id: ETranslations.market_remove_from_favorites,
       }),
     };
     return {
