@@ -2298,6 +2298,20 @@ describe('EtherFi USDT approval reset', () => {
       expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
         '22 SETTLED_PT',
       );
+
+      // Pre-approval Pendle header refresh works when !isPreparationQuoteDeferred
+      mockAllowanceState.value = '0';
+      mockConfirmation.mockResolvedValueOnce(
+        pendleQuote('30 PRE_APPROVE_REFRESH_PT'),
+      );
+      screen.rerender(
+        <StakeTaskHarness {...common} currentAllowance="0" refreshKey={5} />,
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
+          '30 PRE_APPROVE_REFRESH_PT',
+        ),
+      );
     } finally {
       mockRealQuoteRefresh.enabled = false;
       mockShowEstimate.value = false;

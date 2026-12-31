@@ -4960,6 +4960,21 @@ it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liq
     title: 'swap_page.alert.minimum_amount',
   });
 
+  // Even when destination wallet already holds >= toAmount (so server checkAmount succeeds with code=0),
+  // a sub-minimum guaranteed minToAmount (3 atomic units -> minimumMintRaw=0) must STILL block!
+  mockToastError.mockClear();
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 0,
+    message: '',
+    data: { alerts: [] },
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00000003', '0.00000004'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({
+    title: 'swap_page.alert.minimum_amount',
+  });
+
   mockToastError.mockClear();
   mockCheckAmount.mockResolvedValueOnce({
     code: 70_006,
@@ -5075,6 +5090,38 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       inputTokenAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
     }),
   );
+
+  // Mobile native WETH swap pre-funding also defers 70006 when BoringVault checks pass
+  platformEnv.isNative = true;
+  view.rerender(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  const mobileSwapProps = mockSwapRender.mock.lastCall?.[0];
+  await expect(mobileSwapProps?.beforeSwap?.('0.01', '0.0101')).resolves.toBe(
+    true,
+  );
+  platformEnv.isNative = false;
   view.unmount();
 
   // P1-02: When /v1/asset-list omits WETH, do NOT fabricate WETH routing

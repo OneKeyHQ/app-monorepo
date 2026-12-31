@@ -1761,7 +1761,7 @@ export function UniversalStake({
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled:
       stakePresentation.quoteRefresh === 'periodic' &&
-      !awaitingApproval &&
+      !isPreparationQuoteDeferred &&
       !isRetainedTask &&
       !isAmountPrecisionInvalid,
     refreshKey,

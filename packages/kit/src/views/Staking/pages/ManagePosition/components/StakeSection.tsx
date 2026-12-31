@@ -2614,7 +2614,8 @@ const StakeSectionContent = ({
       const isUnitasFunding =
         standaloneTransfer && isVaultFunding && !!vaultLimits.minimumDeposit;
       const isEtherFiFunding =
-        isVaultFunding &&
+        !isBorrowStake &&
+        !usdAiInput &&
         isPreFunding &&
         earnUtils.isEtherFiProvider({ providerName });
       const checkVault = isMorphoFunding || isSparkFunding || isUnitasFunding;
@@ -2757,6 +2758,58 @@ const StakeSectionContent = ({
           // The deposit form holds its button on an alert as on an error
           const success = isEarnSuccessCode(response.code);
           const alerts = response.data?.alerts;
+          const verifyEtherFiPreFunding = async () => {
+            const etherFiCheckToken =
+              preFundingWrappedToken ?? payWithDepositToken;
+            const isEligibleStakeAsset = Boolean(
+              hasCurrentStakeAssets &&
+              stakeAssetsList?.status === 'success' &&
+              etherFiCheckToken &&
+              selectableStakeAssets.some(
+                (asset) =>
+                  Boolean(asset.info.isNative) ===
+                    Boolean(etherFiCheckToken.isNative) &&
+                  normalizeEarnPayTokenAddress({
+                    networkId,
+                    address: asset.info.address,
+                    isNative: asset.info.isNative,
+                  }) ===
+                    normalizeEarnPayTokenAddress({
+                      networkId,
+                      address: etherFiCheckToken.address,
+                      isNative: etherFiCheckToken.isNative,
+                    }),
+              ),
+            );
+            if (!isEligibleStakeAsset) {
+              return intl.formatMessage({
+                id: ETranslations.defi_action_unavailable__msg,
+              });
+            }
+            const etherFiCheck = await canFundEtherFiVault({
+              readRpc: createEarnRpcReader(networkId),
+              networkId,
+              vault: protocolInfo?.vault,
+              token: etherFiCheckToken,
+              amount,
+              minimumAmount: minimumArrivalAmount,
+            });
+            if (etherFiCheck.status === 'belowMinimum') {
+              return intl.formatMessage(
+                { id: ETranslations.swap_page_alert_minimum_amount },
+                {
+                  number: etherFiCheck.minimumDeposit,
+                  symbol: etherFiCheck.symbol,
+                },
+              );
+            }
+            if (etherFiCheck.status !== 'ok') {
+              return intl.formatMessage({
+                id: ETranslations.defi_action_unavailable__msg,
+              });
+            }
+            return undefined;
+          };
           if (alerts !== undefined && !Array.isArray(alerts)) {
             failure = failureMessage(undefined);
           } else if (alerts?.length) {
@@ -2791,56 +2844,10 @@ const StakeSectionContent = ({
                 id: ETranslations.defi_action_unavailable__msg,
               });
             } else if (isEtherFiFunding) {
-              const etherFiCheckToken =
-                preFundingWrappedToken ?? payWithDepositToken;
-              const isEligibleStakeAsset = Boolean(
-                hasCurrentStakeAssets &&
-                stakeAssetsList?.status === 'success' &&
-                etherFiCheckToken &&
-                selectableStakeAssets.some(
-                  (asset) =>
-                    Boolean(asset.info.isNative) ===
-                      Boolean(etherFiCheckToken.isNative) &&
-                    normalizeEarnPayTokenAddress({
-                      networkId,
-                      address: asset.info.address,
-                      isNative: asset.info.isNative,
-                    }) ===
-                      normalizeEarnPayTokenAddress({
-                        networkId,
-                        address: etherFiCheckToken.address,
-                        isNative: etherFiCheckToken.isNative,
-                      }),
-                ),
-              );
-              if (!isEligibleStakeAsset) {
-                failure = intl.formatMessage({
-                  id: ETranslations.defi_action_unavailable__msg,
-                });
-              } else {
-                const etherFiCheck = await canFundEtherFiVault({
-                  readRpc: createEarnRpcReader(networkId),
-                  networkId,
-                  vault: protocolInfo?.vault,
-                  token: etherFiCheckToken,
-                  amount,
-                  minimumAmount: minimumArrivalAmount,
-                });
-                if (etherFiCheck.status === 'belowMinimum') {
-                  failure = intl.formatMessage(
-                    { id: ETranslations.swap_page_alert_minimum_amount },
-                    {
-                      number: etherFiCheck.minimumDeposit,
-                      symbol: etherFiCheck.symbol,
-                    },
-                  );
-                } else if (etherFiCheck.status !== 'ok') {
-                  failure = intl.formatMessage({
-                    id: ETranslations.defi_action_unavailable__msg,
-                  });
-                }
-              }
+              failure = await verifyEtherFiPreFunding();
             }
+          } else if (isEtherFiFunding && minimumArrivalAmount !== amount) {
+            failure = await verifyEtherFiPreFunding();
           }
         }
       } catch {

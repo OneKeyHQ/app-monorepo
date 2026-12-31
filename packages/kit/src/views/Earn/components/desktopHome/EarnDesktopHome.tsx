@@ -625,8 +625,11 @@ export function EarnDesktopHome({
     (!isConfirmedOrCachedEmpty && !arePositionsSettled);
 
   const hasHoldError =
-    !(isWideDesktop && isConfirmedOrCachedEmpty) &&
-    Boolean(hold.failedSymbols?.length);
+    !(
+      isWideDesktop &&
+      isConfirmedOrCachedEmpty &&
+      desktopHoldRows.length === 0
+    ) && Boolean(hold.failedSymbols?.length);
   // One Retry for one read (OK-69806): on a wide screen the Earn tab's list
   // says the tokens it is missing and reads them again itself, as the phone
   // home's list does, so this line leaves them to it while that list is in

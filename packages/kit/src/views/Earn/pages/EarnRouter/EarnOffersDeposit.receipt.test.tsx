@@ -445,6 +445,10 @@ jest.mock('./earnRouter.utils', () => ({
     jest.requireActual<typeof import('./earnRouter.utils')>(
       './earnRouter.utils',
     ).parseEarnProtocolOfferKey,
+  parsePickedPayTokenKey:
+    jest.requireActual<typeof import('./earnRouter.utils')>(
+      './earnRouter.utils',
+    ).parsePickedPayTokenKey,
 }));
 jest.mock('./earnRouterModalSize', () => ({
   EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH: 500,
@@ -2617,6 +2621,17 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--42161" />);
     expect(mockCurrentForm.payWith?.selectedKey).toBe(
       'evm--42161|0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef',
+    );
+
+    // Manually picking non-held Arbitrum USDai via real picker key format is ALSO preserved (P2-R2-02)
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(
+        'earn-pay-picked|evm--42161|0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef|wallet-a',
+      );
+    });
+    view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--42161" />);
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(
+      'earn-pay-picked|evm--42161|0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef|wallet-a',
     );
 
     // Simulating the form storing synthetic USD_AI_USDC_PAY_KEY, then switching header asset to plain USDai strips it

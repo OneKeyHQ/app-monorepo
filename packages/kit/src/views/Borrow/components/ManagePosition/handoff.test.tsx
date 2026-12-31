@@ -139,6 +139,7 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext('footer'),
+  useEarnFootRowInset: () => '$5',
   useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({
     confirmButtonProps,

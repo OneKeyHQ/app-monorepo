@@ -125,7 +125,10 @@ import {
   EarnOfferFormSkeleton,
   EarnOffersBesideLayout,
 } from './EarnOffersBesideLayout';
-import { parseEarnProtocolOfferKey } from './earnRouter.utils';
+import {
+  parseEarnProtocolOfferKey,
+  parsePickedPayTokenKey,
+} from './earnRouter.utils';
 import {
   buildOfferRowProps,
   getOfferLogo,
@@ -1431,27 +1434,49 @@ function EarnOffersDepositContent({
       ? (match ?? heldOffer ?? firstEnabled)
       : heldOffer;
   selectedStrategyKindRef.current = selected?.strategyKind;
-  const matchesArbitrumPayKeyContract = (
-    key: string | undefined,
-    targetContract: string,
-  ) => {
-    if (!key) return false;
-    const arbNetworkId = getNetworkIdsMap().arbitrum;
-    const normalizedContract = normalizeTokenContractAddress({
-      networkId: arbNetworkId,
-      contractAddress: targetContract,
-    })?.toLowerCase();
-    return Boolean(
-      normalizedContract &&
-      key.startsWith(`${arbNetworkId}|`) &&
-      key.toLowerCase().includes(normalizedContract),
-    );
-  };
-  const isStrategyUsdcKey = (key: string | undefined) =>
-    key === USD_AI_USDC_PAY_KEY ||
-    matchesArbitrumPayKeyContract(key, ArbitrumUSDC);
-  const isStrategyUsdAiAllowedKey = (key: string | undefined) =>
-    isStrategyUsdcKey(key) || matchesArbitrumPayKeyContract(key, ArbitrumUSDai);
+  const matchesArbitrumPayKeyContract = useCallback(
+    (key: string | undefined, targetContract: string) => {
+      if (!key) return false;
+      const arbNetworkId = getNetworkIdsMap().arbitrum;
+      const normalizedContract = normalizeTokenContractAddress({
+        networkId: arbNetworkId,
+        contractAddress: targetContract,
+      })?.toLowerCase();
+      if (!normalizedContract) return false;
+      const picked = parsePickedPayTokenKey(key);
+      if (picked) {
+        return (
+          picked.networkId === arbNetworkId &&
+          normalizeTokenContractAddress({
+            networkId: arbNetworkId,
+            contractAddress: picked.address,
+          })?.toLowerCase() === normalizedContract
+        );
+      }
+      const hasExplicitOtherNetwork =
+        (key.includes('|') && !key.startsWith(`${arbNetworkId}|`)) ||
+        (/evm--\d+/i.test(key) && !key.includes(arbNetworkId));
+      if (hasExplicitOtherNetwork) return false;
+      const isArbScoped =
+        key.startsWith(`${arbNetworkId}|`) ||
+        key.includes(arbNetworkId) ||
+        (!isAcrossNetworks && (scopeNetworkId ?? networkId) === arbNetworkId);
+      return isArbScoped && key.toLowerCase().includes(normalizedContract);
+    },
+    [isAcrossNetworks, networkId, scopeNetworkId],
+  );
+  const isStrategyUsdcKey = useCallback(
+    (key: string | undefined) =>
+      key === USD_AI_USDC_PAY_KEY ||
+      matchesArbitrumPayKeyContract(key, ArbitrumUSDC),
+    [matchesArbitrumPayKeyContract],
+  );
+  const isStrategyUsdAiAllowedKey = useCallback(
+    (key: string | undefined) =>
+      isStrategyUsdcKey(key) ||
+      matchesArbitrumPayKeyContract(key, ArbitrumUSDai),
+    [isStrategyUsdcKey, matchesArbitrumPayKeyContract],
+  );
   let effectivePayKey = payKey;
   if (selected?.strategyKind === 'usdai-usdc') {
     if (
@@ -1753,7 +1778,7 @@ function EarnOffersDepositContent({
         assetScope,
       });
     },
-    [assetScope, handlePayKeyChange],
+    [assetScope, handlePayKeyChange, isStrategyUsdcKey],
   );
   const warmOfferForm = useWarmOfferForm({
     networkId,

@@ -1150,5 +1150,26 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
       hasPositions: 'true',
       holdCount: '0',
     });
+
+    // Empty-position revisit on account A with cached hold rows still exposes Retry when getHoldingEarn fails
+    mockMarkets.mockReturnValue(markets([], 'A'));
+    mockHold.mockReturnValue({
+      rows: [],
+      isLoaded: true,
+      isDisplayUnavailable: true,
+      failedSymbols: ['USDC'],
+      retry: jest.fn(async () => undefined),
+    });
+    revisit.rerender(
+      <Home
+        data={{
+          ...portfolioData,
+          investments: [],
+          isLoading: false,
+          isSettled: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId('earn-assets-retry')).toBeTruthy();
   });
 });
