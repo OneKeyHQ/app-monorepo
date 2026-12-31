@@ -1581,6 +1581,7 @@ describe.each([
           {...props}
           payToken={spent}
           payNetworkId="evm--56"
+          fundingAssetGuard={{ available: false, isCurrent: () => false }}
           summaryRequest={sendable}
         />
       );
@@ -1588,10 +1589,13 @@ describe.each([
       const view = render(draw());
       await settleQuote();
       expect(mockUseEarnWays.mock.calls.at(-1)?.[0].transfer).toBeUndefined();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].enabled).toBe(false);
       // Sent from here before: the payment stays, its order to take up
       mockTransferSent.mockReturnValue(true);
       view.rerender(draw());
       await settleQuote();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].enabled).toBe(true);
+      expect(action().disabled).toBe(true);
       expect(mockUseEarnWays.mock.calls.at(-1)?.[0].transfer).toEqual({
         source: spent,
         fromAmount: '1',
@@ -1681,15 +1685,36 @@ describe.each([
       },
     );
 
+    it('can look up a pending bridge without allowing a new transfer when the asset is unavailable', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+          fundingAssetGuard={{ available: false, isCurrent: () => false }}
+        />,
+      );
+      await settleQuote();
+      const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+      expect(ways?.enabled).toBe(true);
+      expect(ways?.need).toMatchObject({ networkId: 'evm--1' });
+      expect(action().disabled).toBe(true);
+      fireEvent.click(action());
+      expect(mockRunWays).not.toHaveBeenCalled();
+    });
+
     it('holds what pays while the payment is out, then lets it go (12-10)', async () => {
       mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
       const onTransferHold = jest.fn();
+      let eligible = true;
       const draw = () => (
         <EarnRouterSwapDepositForm
           {...props}
           payNetworkId="evm--56"
           summaryRequest={sendable}
           onTransferHold={onTransferHold}
+          fundingAssetGuard={{ available: eligible, isCurrent: () => eligible }}
         />
       );
       const view = render(draw());
@@ -1700,12 +1725,16 @@ describe.each([
       view.rerender(draw());
       expect(onTransferHold).toHaveBeenLastCalledWith(payToken);
       const held = onTransferHold.mock.calls.length;
+      eligible = false;
+      view.rerender(draw());
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].enabled).toBe(true);
       mockWaysPhase = 'added';
       view.rerender(draw());
       expect(onTransferHold).toHaveBeenCalledTimes(held);
       mockWaysPhase = 'idle';
       view.rerender(draw());
       expect(onTransferHold).toHaveBeenLastCalledWith(undefined);
+      expect(action().disabled).toBe(true);
     });
 
     it.each([

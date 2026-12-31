@@ -954,22 +954,49 @@ const StakeSectionContent = ({
     (Boolean(wrappedSwapToken) &&
       !storedHandoff &&
       rawPayMode === 'swapThenDeposit');
-  // The retained token identifies an in-flight swap, but only a current
-  // asset list can authorize a new one. Invalidate old quotes even on A-B-A.
-  const canFundWrappedAsset = Boolean(confirmedWrappedStakeAsset);
-  const wrappedFundingScope = useCommittedEarnScopeGuard(
+  // Keep tracking a sent order, but invalidate its preflight if the vault
+  // stops accepting the target asset, even if it returns before the quote.
+  const checkFundingAsset =
+    usesWrappedSwapFunding || (isEtherFiProvider && !isBorrowStake);
+  const fundingToken = usesWrappedSwapFunding
+    ? wrappedSwapToken
+    : payWithDepositToken;
+  const fundingAssetId = checkFundingAsset
+    ? getEarnPaymentAssetId({
+        networkId,
+        address: fundingToken?.address,
+        isNative: fundingToken?.isNative,
+      })
+    : undefined;
+  const canFundAsset = usesWrappedSwapFunding
+    ? Boolean(confirmedWrappedStakeAsset)
+    : Boolean(
+        fundingAssetId &&
+        hasCurrentStakeAssets &&
+        stakeAssetsList?.status === 'success' &&
+        selectableStakeAssets.some(
+          ({ info }) =>
+            getEarnPaymentAssetId({
+              networkId: info.networkId || networkId,
+              address: info.address,
+              isNative: info.isNative,
+            }) === fundingAssetId,
+        ),
+      );
+  const fundingAssetScope = useCommittedEarnScopeGuard(
     JSON.stringify([
       wrappedAssetScopeKey,
       usesWrappedSwapFunding,
-      canFundWrappedAsset,
+      fundingAssetId,
+      canFundAsset,
     ]),
   );
-  const wrappedFundingGuard = useMemo(
+  const fundingAssetGuard = useMemo(
     () => ({
-      available: canFundWrappedAsset,
-      isCurrent: () => canFundWrappedAsset && wrappedFundingScope.isCurrent(),
+      available: canFundAsset,
+      isCurrent: () => canFundAsset && fundingAssetScope.isCurrent(),
     }),
-    [canFundWrappedAsset, wrappedFundingScope],
+    [canFundAsset, fundingAssetScope],
   );
   const resolvedWrappedSwapToken = hasValidStoredWrappedStakeToken
     ? storedHandoff?.stakeToken
@@ -3095,27 +3122,7 @@ const StakeSectionContent = ({
           const verifyEtherFiPreFunding = async () => {
             const etherFiCheckToken =
               preFundingWrappedToken ?? payWithDepositToken;
-            const isEligibleStakeAsset = Boolean(
-              hasCurrentStakeAssets &&
-              stakeAssetsList?.status === 'success' &&
-              etherFiCheckToken &&
-              selectableStakeAssets.some(
-                (asset) =>
-                  Boolean(asset.info.isNative) ===
-                    Boolean(etherFiCheckToken.isNative) &&
-                  normalizeEarnPayTokenAddress({
-                    networkId,
-                    address: asset.info.address,
-                    isNative: asset.info.isNative,
-                  }) ===
-                    normalizeEarnPayTokenAddress({
-                      networkId,
-                      address: etherFiCheckToken.address,
-                      isNative: etherFiCheckToken.isNative,
-                    }),
-              ),
-            );
-            if (!isEligibleStakeAsset) {
+            if (!fundingAssetGuard.isCurrent()) {
               return intl.formatMessage({
                 id: ETranslations.defi_action_unavailable__msg,
               });
@@ -3198,7 +3205,7 @@ const StakeSectionContent = ({
       borrowApiCtx.borrowApiParams,
       depositSymbol,
       destinationAccountAddress,
-      hasCurrentStakeAssets,
+      fundingAssetGuard,
       intl,
       isBorrowStake,
       isPendleProvider,
@@ -3211,8 +3218,6 @@ const StakeSectionContent = ({
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
-      selectableStakeAssets,
-      stakeAssetsList?.status,
       stakeAssetsSymbol,
       stakeRequestSymbol,
       tokenInfo?.token,
@@ -3787,9 +3792,7 @@ const StakeSectionContent = ({
           isPaymentSelectionBlocked || isPendingDraftCurrencyConfirm
         }
         isPaymentIntentCurrent={isPaymentIntentCurrent}
-        fundingAssetGuard={
-          usesWrappedSwapFunding ? wrappedFundingGuard : undefined
-        }
+        fundingAssetGuard={checkFundingAsset ? fundingAssetGuard : undefined}
         apr={payOfferApr}
         payToken={payToken}
         payTokens={pay.heldTokens}

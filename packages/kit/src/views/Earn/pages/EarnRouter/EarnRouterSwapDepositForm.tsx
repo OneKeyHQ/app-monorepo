@@ -2158,8 +2158,8 @@ export function EarnRouterSwapDepositForm({
   // The fee of the step the button runs (the swap), as the window's supply
   // form shows its own over the button (D233)
   const showsFeeRow = isWide && typeof formActionPlacement === 'number';
-  const canUseWays =
-    fundingAssetGuard?.available !== false &&
+  const canFundAsset = fundingAssetGuard?.available !== false;
+  const supportsWays =
     (isEarnDesktopDesignPlatform() || isPhoneSheet) &&
     isIdle &&
     (isSwappable || isBridgeStep) &&
@@ -2181,7 +2181,7 @@ export function EarnRouterSwapDepositForm({
     });
   // Read only where the fee row shows: the payer's coin balance is asked
   // for nowhere else
-  const checksFee = canUseWays && showsFeeRow;
+  const checksFee = supportsWays && canFundAsset && showsFeeRow;
   const feeShortfall = useEarnFeeShortfall({
     accountId: checksFee ? account?.accountId : undefined,
     networkId: checksFee ? account?.networkId : undefined,
@@ -2248,6 +2248,9 @@ export function EarnRouterSwapDepositForm({
           source: payToken,
           fromAmount: amount,
         })));
+  // A pending transfer must remain observable even if the vault no longer
+  // accepts the token. Only an eligible asset can start another payment.
+  const canUseWays = supportsWays && (canFundAsset || isTransfer);
   const balanceNeed = useMemo(() => {
     if (isTransfer) {
       return bridgeStepAmount
@@ -2521,7 +2524,7 @@ export function EarnRouterSwapDepositForm({
         (answeredSummary.lendingLoading ||
           answeredSummary.lendingAmount !== depositAmount)));
   const canStart =
-    fundingAssetGuard?.available !== false &&
+    canFundAsset &&
     isSwappable &&
     !isDisabled &&
     !retainedFunding &&
@@ -2695,6 +2698,7 @@ export function EarnRouterSwapDepositForm({
   const runsWays =
     Boolean(waysButton) && !(isTransferIdle && showsRefreshQuote);
   const canTransfer =
+    canFundAsset &&
     hasAmount &&
     Boolean(depositAmount) &&
     !isPendleLineComing &&

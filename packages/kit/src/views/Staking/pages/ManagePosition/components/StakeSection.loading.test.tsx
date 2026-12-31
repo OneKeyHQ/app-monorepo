@@ -4887,7 +4887,7 @@ async function installEtherFiVaultRpcMock(options?: {
   });
 }
 
-it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liquid BTC only when on-chain BoringVault checks pass (OK-70842)', async () => {
+async function renderLiquidBtcBridge() {
   await installEtherFiVaultRpcMock();
   const cbBtc = {
     ...tokenInfo.token,
@@ -4936,7 +4936,56 @@ it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liq
   );
 
   await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
-  const swapProps = mockSwapRender.mock.lastCall?.[0];
+  return mockSwapRender.mock.lastCall?.[0];
+}
+
+it('invalidates a pending SOL to cbBTC bridge when the vault removes and restores cbBTC (OK-70842)', async () => {
+  const initial = await renderLiquidBtcBridge();
+  mockCheckAmount.mockResolvedValue({ code: 70_006, message: '认购余额不足' });
+  const otherAsset = item({
+    ...tokenInfo.token,
+    symbol: 'WBTC',
+    address: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
+    decimals: 8,
+  });
+  mockGetEarnAssetsList.mockResolvedValueOnce({ assets: [otherAsset] });
+  jest.useFakeTimers();
+  try {
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xother',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => jest.advanceTimersByTimeAsync(3000));
+    expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(2);
+    expect(initial?.isPaymentIntentCurrent?.()).toBe(true);
+    await expect(
+      initial?.beforeTransfer?.('0.00105', '0.001066'),
+    ).resolves.toBe(false);
+    expect(mockProxyRpc).not.toHaveBeenCalled();
+    expect(initial?.fundingAssetGuard?.isCurrent()).toBe(false);
+    expect(mockSwapRender.mock.lastCall?.[0].fundingAssetGuard?.available).toBe(
+      false,
+    );
+
+    await act(async () => jest.advanceTimersByTimeAsync(7000));
+    expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(3);
+    expect(initial?.fundingAssetGuard?.isCurrent()).toBe(false);
+    const restored = mockSwapRender.mock.lastCall?.[0];
+    expect(restored?.fundingAssetGuard?.isCurrent()).toBe(true);
+    await expect(
+      restored?.beforeTransfer?.('0.00105', '0.001066'),
+    ).resolves.toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liquid BTC only when on-chain BoringVault checks pass (OK-70842)', async () => {
+  const swapProps = await renderLiquidBtcBridge();
   mockCheckAmount.mockResolvedValueOnce({
     code: 70_006,
     message: '认购余额不足',
