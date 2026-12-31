@@ -1211,5 +1211,28 @@ describe('the list past its first twenty tokens', () => {
       max: '11.4',
     });
     expect(arbUsdc?.item.tvlFiatValue).toBe('500');
+
+    // P2-R7-02: Small positive rate (<0.01%) formats as <0.01% rather than 0.00%
+    const tinyUsdcEth = catalog(1, 'USDC', {
+      assetId: 'usdc',
+      symbol: 'USDC',
+      name: 'USD Coin',
+      offers: [
+        {
+          ...catalogProtocol,
+          actionType: 'deposit',
+          offerId: 'eth-usdc-tiny',
+          networkId: 'evm--1',
+          symbol: 'USDC',
+          rate: { kind: 'apy', value: '0.004' },
+          tvlFiatValue: '100',
+        },
+      ],
+    })[0];
+    const tinyProjected = appendCatalogStrategies([tinyUsdcEth, usdAiMulti]);
+    expect(
+      tinyProjected.find((row) => row.item.assetId === 'usdc')?.item.aprInfo
+        ?.normal.text,
+    ).toBe('<0.01% - 11.40%');
   });
 });

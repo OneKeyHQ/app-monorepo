@@ -719,6 +719,7 @@ export function EarnRouterSwapDepositForm({
   payTokens,
   onBridgeLanded,
   onTransferHold,
+  onSwapHold,
 }: {
   // The deposit's account and network: where the swap's tokens land
   accountId: string;
@@ -819,6 +820,7 @@ export function EarnRouterSwapDepositForm({
    * so the form stays to hand over what lands (12-10)
    */
   onTransferHold?: (payToken: IEarnRouterPayToken | undefined) => void;
+  onSwapHold?: (isHeld: boolean) => void;
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
@@ -1115,6 +1117,17 @@ export function EarnRouterSwapDepositForm({
   const isInsufficient =
     hasAmount && amountValue.gt(payToken.amount) && !isTransferHeld;
   const isIdle = flow.status === 'idle';
+  const onSwapHoldRef = useRef(onSwapHold);
+  useLayoutEffect(() => {
+    onSwapHoldRef.current = onSwapHold;
+  }, [onSwapHold]);
+  useLayoutEffect(() => {
+    const isHeld = !isIdle || Boolean(retainedFunding);
+    onSwapHold?.(isHeld);
+    return () => {
+      onSwapHold?.(false);
+    };
+  }, [isIdle, onSwapHold, retainedFunding]);
 
   // What the swap service quotes for the amount, asked again as it changes.
   // More than the balance is quoted too, as the Swap page and the Pendle
@@ -1592,6 +1605,7 @@ export function EarnRouterSwapDepositForm({
     }
     const run = new AbortController();
     runRef.current = run;
+    onSwapHoldRef.current?.(true);
     const fundingIsCurrent = fundingScope.capture();
     const isCurrent = () =>
       fundingIsCurrent() &&

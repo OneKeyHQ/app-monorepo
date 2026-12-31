@@ -1056,11 +1056,13 @@ function EarnOffersDepositContent({
     string | undefined
   >(startStrategyPickedPayKey);
   const selectedStrategyKindRef = useRef<string | undefined>(undefined);
+  const activeEffectivePayKeyRef = useRef<string | undefined>(startPayKey);
   const handlePayKeyChange = useCallback(
     (value: string | undefined) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       const nextStrategyPicked =
         selectedStrategyKindRef.current === 'usdai-usdc' ? value : undefined;
+      activeEffectivePayKeyRef.current = value;
       setPayKey(value);
       setStrategyPickedPayKey(nextStrategyPicked);
       onScopedPayKeyChange?.(value, nextStrategyPicked);
@@ -1075,13 +1077,19 @@ function EarnOffersDepositContent({
     address?: string;
     isNative?: boolean;
     isPicked: boolean;
+    ownerPayKey?: string;
   }>();
+  const paySymbolByKeyRef = useRef(new Map<string, string>());
   const handlePayTokenChange = useCallback<
     NonNullable<IManagePositionPayWith['onTokenChange']>
   >(
     (token) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
-      setPayToken(token);
+      const ownerPayKey = activeEffectivePayKeyRef.current;
+      if (token?.symbol && ownerPayKey) {
+        paySymbolByKeyRef.current.set(ownerPayKey, token.symbol.toUpperCase());
+      }
+      setPayToken(token ? { ...token, ownerPayKey } : undefined);
     },
     [isScopedDraftCurrent],
   );
@@ -1499,6 +1507,7 @@ function EarnOffersDepositContent({
   } else if (selected && payKey === USD_AI_USDC_PAY_KEY) {
     effectivePayKey = undefined;
   }
+  activeEffectivePayKeyRef.current = effectivePayKey;
   useEffect(() => {
     if (
       selected &&
@@ -1571,12 +1580,19 @@ function EarnOffersDepositContent({
     if (matchesArbitrumPayKeyContract(effectivePayKey, ArbitrumUSDai)) {
       return 'USDAI';
     }
-    return (payToken?.symbol || selectedSymbol).toUpperCase();
+    const ownedTokenSymbol =
+      (payToken?.ownerPayKey === effectivePayKey
+        ? payToken.symbol
+        : undefined) ?? paySymbolByKeyRef.current.get(effectivePayKey);
+    return ownedTokenSymbol
+      ? ownedTokenSymbol.toUpperCase()
+      : `KEY:${effectivePayKey}`;
   }, [
     classPaySymbol,
     effectivePayKey,
     isStrategyUsdcKey,
     matchesArbitrumPayKeyContract,
+    payToken?.ownerPayKey,
     payToken?.symbol,
     pickedClass,
     selected,

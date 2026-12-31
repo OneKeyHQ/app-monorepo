@@ -404,7 +404,14 @@ it('projects Arbitrum USD.AI from USDai into flexible USDC offers without duplic
     projectCatalog(usdAi, new Map(), 'usd'),
   ]);
   expect(rows[0].offers).toHaveLength(2);
-  expect(rows[0].offers[1]).toMatchObject({
+  // OK-70861: 12% USD.AI strategy sorts ahead of 3.1% plain USDC by descending APY
+  expect(rows[0].offers.map((offer) => offer.key)).toEqual([
+    'strategy:usdai-usdc:usd-ai-arb',
+    'morpho-usdc',
+  ]);
+  expect(
+    rows[0].offers.find((offer) => offer.strategyKind === 'usdai-usdc'),
+  ).toMatchObject({
     key: 'strategy:usdai-usdc:usd-ai-arb',
     strategyKind: 'usdai-usdc',
     catalogAsset: { assetId: 'usdc', category: 'stable' },

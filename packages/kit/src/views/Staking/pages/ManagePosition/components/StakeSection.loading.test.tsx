@@ -51,6 +51,12 @@ const mockSwapRender = jest.fn<
         amount: string,
         quotedAmount?: string,
       ) => Promise<boolean>;
+      onTransferHold?: (
+        payToken:
+          | import('@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils').IEarnRouterPayToken
+          | undefined,
+      ) => void;
+      onSwapHold?: (isHeld: boolean) => void;
       onSwapped: (result: {
         amount: string;
         balance?: string;
@@ -5457,10 +5463,16 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   const preDoneCallsBefore = mockSwapRender.mock.calls.length;
   jest.useFakeTimers();
   try {
+    const preDoneInitialSwapProps =
+      mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+    act(() => {
+      preDoneInitialSwapProps?.onSwapHold?.(true);
+    });
+    // P2-R6-01 + P2-R7-01: Both transient error AND temporary WETH omission while swap is held before Done preserve WETH target
     mockGetEarnAssetsList
       .mockRejectedValueOnce(new OneKeyLocalError('pre-done 3s error'))
       .mockResolvedValueOnce({
-        assets: [item(nativeEth), item(canonicalWeth)],
+        assets: [item(nativeEth)],
       });
     act(() => {
       appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
@@ -5482,6 +5494,25 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     await act(async () => {
       await jest.advanceTimersByTimeAsync(7000);
     });
+    for (const [rendered] of mockSwapRender.mock.calls.slice(
+      preDoneCallsBefore,
+    )) {
+      expect(rendered.depositToken?.symbol).toBe('WETH');
+    }
+    mockGetEarnAssetsList.mockResolvedValueOnce({
+      assets: [item(nativeEth), item(canonicalWeth)],
+    });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-pre-done-recover',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
     const activeSwapProps =
       mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
     expect(activeSwapProps?.depositToken?.symbol).toBe('WETH');
@@ -5493,6 +5524,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
         fundingTxId: '0xswap-pre-done',
         funding: { kind: 'swap', actionLabel: 'Swap' },
       });
+      activeSwapProps?.onSwapHold?.(false);
     });
     expect(mockStakeRender).toHaveBeenLastCalledWith(
       expect.objectContaining({

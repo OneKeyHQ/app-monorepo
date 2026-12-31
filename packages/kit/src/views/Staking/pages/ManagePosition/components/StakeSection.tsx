@@ -513,6 +513,7 @@ const StakeSectionContent = ({
         : undefined,
     [isBorrowStake, networkId, providerName],
   );
+  const [isSwapFundingHeld, setIsSwapFundingHeld] = useState(false);
   const wrappedAssetScopeKey = JSON.stringify([
     accountId,
     networkId,
@@ -524,9 +525,14 @@ const StakeSectionContent = ({
     { scopeKey: string; asset: IEarnTokenItem } | undefined
   >(undefined);
   if (hasCurrentStakeAssets && stakeAssetsList?.status === 'success') {
-    lastConfirmedWrappedAssetRef.current = confirmedWrappedStakeAsset
-      ? { scopeKey: wrappedAssetScopeKey, asset: confirmedWrappedStakeAsset }
-      : undefined;
+    if (confirmedWrappedStakeAsset) {
+      lastConfirmedWrappedAssetRef.current = {
+        scopeKey: wrappedAssetScopeKey,
+        asset: confirmedWrappedStakeAsset,
+      };
+    } else if (!isSwapFundingHeld) {
+      lastConfirmedWrappedAssetRef.current = undefined;
+    }
   } else if (
     lastConfirmedWrappedAssetRef.current?.scopeKey !== wrappedAssetScopeKey
   ) {
@@ -535,7 +541,7 @@ const StakeSectionContent = ({
   const retainedConfirmedWrappedAsset =
     confirmedWrappedStakeAsset ??
     (lastConfirmedWrappedAssetRef.current?.scopeKey === wrappedAssetScopeKey &&
-    stakeAssetsList?.status !== 'success'
+    (stakeAssetsList?.status !== 'success' || isSwapFundingHeld)
       ? lastConfirmedWrappedAssetRef.current.asset
       : undefined);
   const wrappedSwapSpec = useMemo(
@@ -3472,6 +3478,7 @@ const StakeSectionContent = ({
           setPayKey(landed.key);
         }}
         onTransferHold={setHeldPayToken}
+        onSwapHold={setIsSwapFundingHeld}
         // A bridge pays from the token's own network and account
         payNetworkId={
           payMode === 'bridgeThenDeposit' ? payToken.networkId : undefined

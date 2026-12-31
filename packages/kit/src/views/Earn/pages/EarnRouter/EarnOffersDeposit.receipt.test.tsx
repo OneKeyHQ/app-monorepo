@@ -2981,6 +2981,60 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
     expect(mockCurrentForm.initialAmount).toBeUndefined();
     expect(onAmountChange).toHaveBeenLastCalledWith('');
+
+    // Explicit ETH payKey + real onTokenChange reporting across ETH -> Arbitrum USDC strategy -> ETH also clears in both directions
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.('evm--1|native-eth');
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--1',
+        isNative: true,
+        isPicked: true,
+      });
+      mockCurrentForm.onAmountChange?.('0.125');
+    });
+    view.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDC',
+        networkId: 'evm--42161',
+        address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+        isNative: false,
+        isPicked: true,
+      });
+      mockCurrentForm.onAmountChange?.('2');
+    });
+    view.rerender(
+      <EarnOffersDeposit
+        symbol="ETH"
+        networkId="evm--1"
+        assetPick={{ kind: 'token', symbol: 'ETH', networkId: 'evm--1' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('evm--1|native-eth');
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    expect(onAmountChange).toHaveBeenLastCalledWith('');
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--1',
+        isNative: true,
+        isPicked: true,
+      });
+    });
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
   });
 
   it('omits swap badge when paying an Ethereum ether.fi ETH offer directly with WETH', () => {

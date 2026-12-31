@@ -411,6 +411,14 @@ function catalogOfferPositionKey(offer: IEarnCatalogOffer): string {
   ]);
 }
 
+function formatCatalogPercentage(value: string): string {
+  const num = new BigNumber(value);
+  if (num.gt(0) && num.lt(0.01)) {
+    return '<0.01%';
+  }
+  return `${num.toFixed(2)}%`;
+}
+
 function summarizeProjectedCatalogItem(
   baseItem: IEarnCatalogItem,
   offers: readonly IEarnDesktopHoldOffer[],
@@ -439,9 +447,9 @@ function summarizeProjectedCatalogItem(
     const isHighlighted = rateSourceOffers.some(({ aprInfo: info }) =>
       Boolean(info?.highlight),
     );
-    const minText = `${new BigNumber(min).toFixed(2)}%`;
-    const maxText = `${new BigNumber(max).toFixed(2)}%`;
-    const text = min === max ? maxText : `${minText} - ${maxText}`;
+    const minText = formatCatalogPercentage(min);
+    const maxText = formatCatalogPercentage(max);
+    const text = minText === maxText ? maxText : `${minText} - ${maxText}`;
     const normal = isHighlighted
       ? { text, color: '$textSuccess' as const }
       : { text };
