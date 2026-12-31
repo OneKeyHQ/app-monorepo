@@ -4,6 +4,8 @@ import {
   formatLocalizedNumberString,
   numberFormat,
 } from '@onekeyhq/shared/src/utils/numberUtils';
+import { convertFiatStrictToDisplayCurrency } from '@onekeyhq/shared/src/utils/portfolioPayload';
+import type { ICurrencyItem } from '@onekeyhq/shared/types/currency';
 
 // An amount written in full: every digit it carries, grouped as the locale writes numbers, never rounded and never
 // shortened to a unit (1.23454 stays 1.23454, 1234567890.5 is not 1.2346B). A leading plus stays: it says the amount
@@ -34,4 +36,35 @@ export function formatHeroRefundAmount(value: string) {
     formatter: 'balance',
     formatterOptions: { keepLeadingZero: true },
   });
+}
+
+// What the new page's leading amount is worth, in the currency the app shows. A price can be quoted in another one
+// (the request that reads a transaction prices its tokens in US dollars, and the token says so): it is converted
+// first, and where it can't be, the amount shows no worth rather than one under the wrong currency's sign. A price
+// that names no currency is already in the app's. Nothing without a price.
+export function getHeroAmountWorth({
+  amount,
+  price,
+  priceCurrency,
+  displayCurrency,
+  currencyMap,
+}: {
+  amount: string;
+  price: number | string | undefined;
+  priceCurrency?: string;
+  displayCurrency: string;
+  currencyMap: Record<string, ICurrencyItem>;
+}) {
+  const converted = convertFiatStrictToDisplayCurrency({
+    currencyMap,
+    sourceCurrency: priceCurrency,
+    targetCurrency: displayCurrency,
+    value: price,
+  });
+  const priceBN = new BigNumber(converted.value ?? Number.NaN);
+  const worth = new BigNumber(amount).abs().times(priceBN);
+  if (!priceBN.gt(0) || !worth.isFinite()) {
+    return undefined;
+  }
+  return worth.toFixed();
 }

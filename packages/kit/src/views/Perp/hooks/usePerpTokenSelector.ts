@@ -254,7 +254,9 @@ const EMPTY_SPOT_QUOTES: ISpotAssetCtxsMap = {};
 
 // The modal freezes sort order. Wake it for the first prices, then read the
 // latest snapshot on the next user action without following every tick.
-export function useTokenSelectorSpotQuotes(mode: 'live' | 'initial' | 'off') {
+export function useTokenSelectorSpotQuotes(
+  mode: 'live' | 'initial' | 'paused' | 'off',
+) {
   const store = useStore();
   const atom = spotAssetCtxsMapAtom.atom();
   const getSnapshot = useCallback(
@@ -284,8 +286,7 @@ export function useTokenSelectorListQuotes(
     [items],
   );
   const assetCtxsByDex = useSimpleMarketAssetCtxs(visible && hasPerps);
-  const spotPriceMap = useTokenSelectorSpotQuotes(
-    visible && hasSpot ? 'live' : 'off',
-  );
+  const spotMode = visible ? 'live' : 'paused';
+  const spotPriceMap = useTokenSelectorSpotQuotes(hasSpot ? spotMode : 'off');
   return { assetCtxsByDex, spotPriceMap };
 }

@@ -84,11 +84,8 @@ export function createSwapAmountKeypadStore() {
       dismiss = blur;
       raised = value;
     },
-    // While the keypad is up, a touch anywhere on the page but the pay card
-    // puts it away. A touch bubbles from where it lands up to the page, so
-    // the pay card stamps its own touches before the page sees them; the
-    // keypad lives in its own overlay window, so its keys never reach the
-    // page.
+    // The pay card and editable Limit fields stamp touches
+    // before they bubble to the page. The keypad lives in its own window.
     markPayCardTouch: (event: GestureResponderEvent) => {
       payCardTouchStamp = event.nativeEvent.timestamp;
     },
@@ -106,7 +103,9 @@ export function createSwapAmountKeypadStore() {
     // the page, and on Android nothing else puts the keys away, so what the
     // button opens (the review sheet) would open under them
     lower: () => {
-      if (raised) dismiss();
+      if (!raised) return false;
+      dismiss();
+      return true;
     },
     // The button is measured again each time the keypad rises: a page laid
     // out while it wasn't in front can have reported a stale position

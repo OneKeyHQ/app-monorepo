@@ -44,6 +44,8 @@ const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 // From one field to another, the first loses its focus just before the next
 // takes it: the keypad waits for that, or it would dip in between
 const HANDOVER_MS = 50;
+// Inline keys have no exit animation to cover iOS's two-frame focus gap.
+const INLINE_HANDOVER_MS = 100;
 // Going down, the keys leave Done's place at once, and Buy or Sell can be right
 // under it: that place goes on taking the taps until the slide is over, and for
 // a double tap's length from closing at least
@@ -314,11 +316,20 @@ export function TradingFormKeypad({
   inline?: boolean;
   action?: ReactNode;
 }) {
-  const field = useSyncExternalStore(
+  const panel = useSyncExternalStore(
     keypad.subscribe,
-    keypad.getField,
-    keypad.getField,
+    keypad.getPanel,
+    keypad.getPanel,
   );
+  const field = panel?.field;
+  const handover = panel?.holding ? panel : undefined;
+  useEffect(() => {
+    if (!handover) return;
+    const timer = setTimeout(() => {
+      if (keypad.getPanel() === handover) keypad.dismiss();
+    }, INLINE_HANDOVER_MS);
+    return () => clearTimeout(timer);
+  }, [keypad, handover]);
   const id = field?.id;
   useEffect(() => {
     if (!id || !platformEnv.isNativeAndroid) return undefined;
@@ -331,6 +342,18 @@ export function TradingFormKeypad({
 
   if (!inline) return <PageKeypad keypad={keypad} field={field} />;
   if (!field) return null;
+  if (keypad.holdOnBlur) {
+    return (
+      <View
+        collapsable={false}
+        pointerEvents={handover ? 'none' : 'auto'}
+        accessibilityElementsHidden={Boolean(handover)}
+        importantForAccessibility={handover ? 'no-hide-descendants' : 'auto'}
+      >
+        <KeypadPanel key={panel.session} keypad={keypad} field={field} inline />
+      </View>
+    );
+  }
   if (action) {
     return (
       <YStack px="$5" pt="$3" gap="$2">

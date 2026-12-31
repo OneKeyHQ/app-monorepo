@@ -4562,6 +4562,48 @@ describe('Trade Again history initialization', () => {
     },
   );
 
+  it.each([
+    { type: ESwapTabSwitchType.SWAP, to: marketToken },
+    { type: ESwapTabSwitchType.BRIDGE, to: bnb },
+  ])(
+    'replaces a populated pair without empty selectors on $type Trade Again',
+    async ({ type, to }) => {
+      const { fromToken, toToken } = swapDefaultSetTokens['evm--1'];
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      mockStore.set(swapNetworks(), [freshNetwork, cachedBsc]);
+      mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+      mockStore.set(swapSelectFromTokenAtom(), fromToken);
+      mockStore.set(swapSelectToTokenAtom(), toToken);
+      const view = renderMarket(
+        {},
+        `store:${EJotaiContextStoreNames.swapHomeTradePanel}`,
+      );
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalled());
+      const emptySides: string[] = [];
+      const unsubscribe = [
+        swapSelectFromTokenAtom(),
+        swapSelectToTokenAtom(),
+      ].map((token, index) =>
+        mockStore.sub(token, () => {
+          if (!mockStore.get(token))
+            emptySides.push(index === 0 ? 'from' : 'to');
+        }),
+      );
+      view.rerender({
+        tradeAgainFromHistory: true,
+        swapTabSwitchType: type,
+        importFromToken: toToken,
+        importToToken: to,
+      });
+      await waitFor(() => {
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(toToken);
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(to);
+      });
+      unsubscribe.forEach((stop) => stop());
+      expect(emptySides).toEqual([]);
+    },
+  );
+
   it('does not wait for or apply an earlier pending Home account read', async () => {
     const homeRead = deferred<{
       selectedAccount: IAccountSelectorSelectedAccount;
@@ -4707,6 +4749,44 @@ describe('Trade Again history initialization', () => {
       expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
     });
   });
+
+  it.each(['none', 'change', 'reselect'])(
+    'keeps the old pair during a cache miss and respects a later edit (%s)',
+    async (edit) => {
+      const request = deferred<ISwapNetwork[]>();
+      mockGetNetworkCache.mockResolvedValue({ data: [freshNetwork] });
+      mockFetchNetworks.mockReturnValue(request.promise);
+      const { fromToken, toToken } = swapDefaultSetTokens['evm--1'];
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      mockStore.set(swapSelectFromTokenAtom(), fromToken);
+      mockStore.set(swapSelectToTokenAtom(), toToken);
+      renderMarket({
+        tradeAgainFromHistory: true,
+        importFromToken: toToken,
+        importToToken: bnb,
+        swapTabSwitchType: ESwapTabSwitchType.BRIDGE,
+      });
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalled());
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+      if (edit === 'change') {
+        act(() => mockStore.set(swapSelectToTokenAtom(), marketToken));
+      } else if (edit === 'reselect') {
+        // Selecting the displayed pair again only changes the edit revision.
+        act(() =>
+          mockStore.set(swapTabPrefillEditRevisionAtom(), (n) => n + 1),
+        );
+      }
+      await act(async () => request.resolve([freshNetwork, cachedBsc]));
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(
+        edit === 'none' ? toToken : fromToken,
+      );
+      const expectedTo = edit === 'change' ? marketToken : toToken;
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(
+        edit === 'none' ? bnb : expectedTo,
+      );
+    },
+  );
 
   it('does not replace two unsupported history networks with a default pair', async () => {
     const from = {

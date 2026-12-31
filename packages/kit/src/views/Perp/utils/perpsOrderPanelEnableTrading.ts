@@ -309,6 +309,7 @@ type IActivationOrder = {
   szDecimals: number;
   twapTriggerReferencePriceBN: BigNumber;
   computedSizeForSide: BigNumber;
+  orderValue: BigNumber;
   maxPositionSize?: number;
   midPriceBN: BigNumber;
 };
@@ -354,10 +355,19 @@ export function getPerpsOrderPanelActivationReview(
       return { blocked: true };
   }
   if (!size.isFinite() || !size.gt(0)) return {};
-  if (reduceOnly || formData.sizeInputMode !== EPerpsSizeInputMode.SLIDER)
+  if (formData.sizeInputMode !== EPerpsSizeInputMode.SLIDER) return {};
+  if (formData.orderMode === 'twap') {
+    if (reduceOnly) return {};
+    if (
+      after.maxPositionSize !== undefined &&
+      !size.lte(after.maxPositionSize)
+    ) {
+      return { blocked: true };
+    }
+  } else if (!before.orderValue.isFinite() || !before.orderValue.gt(0)) {
+    // A missing quote leaves only a percentage on screen. Use the first
+    // priced form after activation to validate and submit that percentage.
     return {};
-  if (after.maxPositionSize !== undefined && !size.lte(after.maxPositionSize)) {
-    return { blocked: true };
   }
   return { reviewedSize: size.toFixed() };
 }
