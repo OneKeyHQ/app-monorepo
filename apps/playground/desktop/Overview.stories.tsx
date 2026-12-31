@@ -8,6 +8,7 @@ import { Button } from '@onekeyhq/components/src/desktop/ui/button';
 import * as Address from './browser/Address.stories';
 import * as NetworkAndAccount from './browser/NetworkAndAccount.stories';
 import * as TabStrip from './browser/TabStrip.stories';
+import * as AppDialog from './containers/AppDialog.stories';
 import * as Command from './containers/Command.stories';
 import * as ContextMenu from './containers/ContextMenu.stories';
 import * as Dialog from './containers/Dialog.stories';
@@ -23,6 +24,7 @@ import * as ButtonStories from './controls/Button.stories';
 import * as Input from './controls/Input.stories';
 import * as InputGroup from './controls/InputGroup.stories';
 import * as Keys from './controls/Keys.stories';
+import * as PasscodeField from './controls/PasscodeField.stories';
 import * as Separator from './controls/Separator.stories';
 import * as Skeleton from './controls/Skeleton.stories';
 import * as Spinner from './controls/Spinner.stories';
@@ -53,6 +55,7 @@ const PARTS: Array<{ title: string; files: IFile[] }> = [
       Tabs,
       Input,
       InputGroup,
+      PasscodeField,
       Textarea,
       Badge,
       Keys,
@@ -69,6 +72,7 @@ const PARTS: Array<{ title: string; files: IFile[] }> = [
       Popover,
       DropdownMenu,
       ContextMenu,
+      AppDialog,
       Dialog,
       Command,
       Item,

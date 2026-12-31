@@ -13,6 +13,9 @@ import {
 
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 
+/**
+ * shadcn's own, only for the global search's window. Any other dialog is an AppDialog.
+ */
 const meta = { title: 'Containers/Dialog', component: Dialog } satisfies Meta<
   typeof Dialog
 >;
