@@ -1,5 +1,6 @@
 // shadcn's (base-nova), as it comes. Only the icons are ours.
 // Changed from the original: the separator lines up with the items' content instead of running edge to edge.
+// `anchor`: what it stands beside when nothing opens it by a click.
 import * as React from 'react';
 
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
@@ -24,16 +25,18 @@ function DropdownMenuContent({
   alignOffset = 0,
   side = 'bottom',
   sideOffset = 4,
+  anchor,
   className,
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<
     MenuPrimitive.Positioner.Props,
-    'align' | 'alignOffset' | 'side' | 'sideOffset'
+    'align' | 'alignOffset' | 'side' | 'sideOffset' | 'anchor'
   >) {
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
+        anchor={anchor}
         className="tw:isolate tw:z-50 tw:outline-none"
         align={align}
         alignOffset={alignOffset}

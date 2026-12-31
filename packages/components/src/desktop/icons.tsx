@@ -11,6 +11,8 @@ const icon = (name: IGlyph) =>
   };
 
 export const ChevronRightIcon = icon('chevronRight');
+export const ChevronDownIcon = icon('chevronDown');
+export const ChevronUpIcon = icon('chevronUp');
 export const CheckIcon = icon('check');
 export const SearchIcon = icon('search');
 export const XIcon = icon('close');

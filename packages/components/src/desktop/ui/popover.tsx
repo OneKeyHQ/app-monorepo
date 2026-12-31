@@ -1,4 +1,5 @@
 // shadcn's (base-nova), as it comes. Only the icons are ours.
+// `anchor`: what it stands beside when nothing opens it by a click, and `collisionAvoidance`: where it goes without room.
 import * as React from 'react';
 
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
@@ -18,19 +19,28 @@ function PopoverContent({
   alignOffset = 0,
   side = 'bottom',
   sideOffset = 4,
+  anchor,
+  collisionAvoidance,
   ...props
 }: PopoverPrimitive.Popup.Props &
   Pick<
     PopoverPrimitive.Positioner.Props,
-    'align' | 'alignOffset' | 'side' | 'sideOffset'
+    | 'align'
+    | 'alignOffset'
+    | 'side'
+    | 'sideOffset'
+    | 'anchor'
+    | 'collisionAvoidance'
   >) {
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
+        anchor={anchor}
         align={align}
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        collisionAvoidance={collisionAvoidance}
         className="tw:isolate tw:z-50"
       >
         <PopoverPrimitive.Popup

@@ -1,5 +1,6 @@
 // What everything in this folder needs on the page: its values as --ws-…, the icons, the components' own styles, and the
 // window's frame.
+import { ACCOUNT_CSS } from './accountCss';
 import { BROWSER_CSS } from './browserCss';
 import { FRAME_CSS } from './frameCss';
 import { HEAD } from './head';
@@ -37,6 +38,7 @@ export function putStyles() {
     FRAME_CSS,
     BROWSER_CSS,
     SEARCH_CSS,
+    ACCOUNT_CSS,
     LOCK_CSS,
     UPDATE_CSS,
   ].join('\n');
