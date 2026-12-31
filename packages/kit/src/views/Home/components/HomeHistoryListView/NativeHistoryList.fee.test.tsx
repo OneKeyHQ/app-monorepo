@@ -22,6 +22,7 @@ let mockNativeListProps: {
 };
 let mockResolveVault: (value: { hideFeeInfoInHistoryList: boolean }) => void;
 let mockIsNative = true;
+let mockIsNativeIOS26Plus = false;
 let mockSettingsHideValue = false;
 let mockCanReplaceTx = false;
 let mockStatus = 'confirmed';
@@ -69,6 +70,9 @@ jest.mock('@onekeyfe/react-native-native-list', () => ({
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {
+    get isNativeIOS26Plus() {
+      return mockIsNativeIOS26Plus;
+    },
     get isNative() {
       return mockIsNative;
     },
@@ -223,6 +227,7 @@ jest.mock('./historyActivityRows', () => ({
 
 beforeEach(() => {
   mockIsNative = true;
+  mockIsNativeIOS26Plus = false;
   mockSettingsHideValue = false;
   mockCanReplaceTx = false;
   mockStatus = 'confirmed';
@@ -256,6 +261,45 @@ const baseProps = {
   observeFrozenTop: false,
   onAwayFromTopChange() {},
 } as IHomeHistoryListViewProps;
+
+it('rearms iOS 26 pagination after clearing a filter without remounting', () => {
+  mockIsNativeIOS26Plus = true;
+  const onEndReached = jest.fn();
+  const list = (paused: boolean, loading = false, id = history.id) => (
+    <NativeHistoryList
+      {...baseProps}
+      data={[{ ...history, id }]}
+      onEndReached={paused ? undefined : onEndReached}
+      hasMore={!paused}
+      isLoadingMore={loading}
+    />
+  );
+  const { rerender } = render(list(false));
+  const initial = mockSnapshot.generation;
+  expect(mockSnapshot.capabilities?.loadMore).toBe(true);
+  rerender(list(true));
+  expect(mockSnapshot.capabilities?.loadMore).toBe(false);
+  rerender(list(false));
+  const resumed = mockSnapshot.generation;
+  expect(resumed).toBeGreaterThan(initial);
+  expect(mockSnapshot.capabilities?.loadMore).toBe(true);
+  rerender(list(false, true));
+  expect(mockSnapshot.capabilities?.loadMore).toBe(false);
+  rerender(list(false));
+  expect(mockSnapshot.generation).toBe(resumed);
+  rerender(list(false, false, 'older-tx'));
+  expect(mockSnapshot.generation).toBeGreaterThan(resumed);
+  expect(mockNativeListMounts).toBe(1);
+});
+
+it('keeps the native generation stable on older platforms', () => {
+  const { rerender } = render(<NativeHistoryList {...baseProps} />);
+  const initial = mockSnapshot.generation;
+  rerender(
+    <NativeHistoryList {...baseProps} hasMore onEndReached={jest.fn()} />,
+  );
+  expect(mockSnapshot.generation).toBe(initial);
+});
 
 it('renders an undated private transaction without a section header or a spacer', () => {
   const { rerender } = render(

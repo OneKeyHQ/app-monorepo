@@ -888,22 +888,30 @@ export function NativeHistoryList(
       settings.currencyInfo.symbol,
     ],
   );
-  const rowStructure = useMemo(
-    () => JSON.stringify(rows.map((row) => row.key)),
-    [rows],
+  // NativeList emits end-reached once per generation. iOS 26 keeps the
+  // scroll host across filters, so rearm on resume or a new page tail,
+  // never just because a request stopped loading.
+  const pageTail =
+    platformEnv.isNativeIOS26Plus && onEndReached ? data.at(-1)?.id : undefined;
+  const generationKey = useMemo(
+    () =>
+      platformEnv.isNative
+        ? pageTail
+        : JSON.stringify(rows.map((row) => row.key)),
+    [pageTail, rows],
   );
-  const [webGeneration, setWebGeneration] = useState({
-    structure: rowStructure,
+  const [listGeneration, setListGeneration] = useState({
+    key: generationKey,
     generation: 1,
   });
-  if (!platformEnv.isNative && webGeneration.structure !== rowStructure) {
+  if (listGeneration.key !== generationKey) {
     // Commit structure and generation together, including interrupted renders.
-    setWebGeneration({
-      structure: rowStructure,
-      generation: webGeneration.generation + 1,
+    setListGeneration({
+      key: generationKey,
+      generation: listGeneration.generation + 1,
     });
   }
-  const generation = platformEnv.isNative ? 1 : webGeneration.generation;
+  const { generation } = listGeneration;
   const snapshot = useMemo<NativeListSnapshot>(
     () => ({
       schemaVersion: 1,
