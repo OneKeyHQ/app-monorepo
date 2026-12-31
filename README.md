@@ -116,7 +116,7 @@ Run these commands from the root directory:
 ## 🔰 Security
 
 - Please read the [Bug Bounty Rules](docs/BUG_RULES.md), we have detailed the exact plan in this article.
-- Report suspected vulnerabilities privately to **dev@onekey.so** or via [BugRap](https://bugrap.io/bounties/OneKey).
+- Report suspected vulnerabilities privately to **security@onekey.so**.
 - Please do **NOT** create publicly viewable issues for suspected security vulnerabilities.
 - As an open source project, although we are not yet profitable, we try to give some rewards to white hat hackers who disclose vulnerabilities to us in a timely manner.
 - Verify what you download: releases are signed with the OneKey release signing key, fingerprint `EB68 AE54 4F1F DD8C D264  624F B369 A67A 90BF 387B`. See [Verifying OneKey App Downloads](SECURITY.md#verifying-onekey-app-downloads).
