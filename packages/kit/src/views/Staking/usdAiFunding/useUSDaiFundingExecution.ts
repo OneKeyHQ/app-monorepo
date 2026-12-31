@@ -1418,6 +1418,7 @@ export function useUSDaiFundingExecution({
   return {
     persistedRecord,
     progress,
+    fundingReadFailed: rows === null,
     resumeAmount,
     isRunning,
     errorCode: isCurrentGroupError ? errorCode : undefined,

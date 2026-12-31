@@ -633,8 +633,10 @@ export function USDaiUsdcDepositForm({
     [quote.confirmation?.tooltip, rewardLabel, rewardValues],
   );
 
+  const awaitingFunding = !progress && !execution.fundingReadFailed;
   const isConfirmDisabled =
     locked ||
+    awaitingFunding ||
     isCheckingRecovery ||
     progress?.kind === 'blocked' ||
     (progress?.kind === 'new' &&
@@ -666,7 +668,7 @@ export function USDaiUsdcDepositForm({
     confirmLabelId = ETranslations.global_resume;
   } else if (requiresCombinedApproveSwap) {
     confirmLabelId = ETranslations.swap_page_approve_and_swap;
-  } else if (progress?.kind === 'new') {
+  } else if (awaitingFunding || progress?.kind === 'new') {
     confirmLabelId = ETranslations.earn_deposit;
   }
   const confirmText = intl.formatMessage({ id: confirmLabelId });

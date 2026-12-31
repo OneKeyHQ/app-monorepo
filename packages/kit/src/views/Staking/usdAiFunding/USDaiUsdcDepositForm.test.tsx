@@ -145,15 +145,21 @@ jest.mock('../components/EarnFormFooter', () => ({
     keypadRaised,
     progress,
     confirmText,
+    confirmButtonProps,
   }: {
     keypad?: ReactNode;
     keypadRaised?: boolean;
     progress?: ReactNode;
     confirmText?: string;
+    confirmButtonProps: { disabled: boolean };
   }) => (
     <div>
       {progress}
-      <button type="button" data-testid="submit">
+      <button
+        type="button"
+        disabled={confirmButtonProps.disabled}
+        data-testid="submit"
+      >
         {confirmText}
       </button>
       {keypadRaised ? keypad : null}
@@ -310,6 +316,21 @@ describe('the keypad under the amount', () => {
     mockResumeApprovals = undefined;
     mockCapturedExecutionSuccess = undefined;
     mockAmountBoxCarry.mockClear();
+  });
+
+  it('keeps Deposit disabled during the first funding read and only offers Retry on failure', () => {
+    mockExecutionOverrides = { progress: undefined };
+    const view = render(<USDaiUsdcDepositForm {...props} />);
+    const submit = () => screen.getByTestId<HTMLButtonElement>('submit');
+    expect(submit().textContent).toBe('earn.deposit');
+    expect(submit().disabled).toBe(true);
+    mockExecutionOverrides = { progress: undefined, fundingReadFailed: true };
+    view.rerender(<USDaiUsdcDepositForm {...props} />);
+    expect(submit().textContent).toBe('global.retry');
+    mockExecutionOverrides = {};
+    view.rerender(<USDaiUsdcDepositForm {...props} />);
+    expect(submit().textContent).toBe('earn.deposit');
+    expect(submit().disabled).toBe(true);
   });
 
   it('hides swap details for a carried amount beyond USDC precision', () => {
