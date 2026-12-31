@@ -926,26 +926,32 @@ class ServiceDApp extends ServiceBase {
     );
   }
 
-  private async isConnectionApprovalAccountAvailable(
+  private async resolveApprovedConnectionAccount(
     accountInfo: IConnectionAccountInfo,
   ) {
-    if (!accountInfo.networkId) {
-      return false;
+    const { accountId, networkId, address } = accountInfo;
+    if (!networkId || typeof address !== 'string' || !address.trim()) {
+      return null;
     }
     try {
       const account = await this.backgroundApi.serviceAccount.getAccount({
-        accountId: accountInfo.accountId,
-        networkId: accountInfo.networkId,
+        accountId,
+        networkId,
       });
-      const addressMatches = networkUtils.isEvmNetwork({
-        networkId: accountInfo.networkId,
-      })
-        ? account.address.toLowerCase() === accountInfo.address.toLowerCase()
-        : account.address === accountInfo.address;
-      return account.id === accountInfo.accountId && addressMatches;
+      const addressMatches = networkUtils.isEvmNetwork({ networkId })
+        ? /^0x[0-9a-f]{40}$/i.test(address) &&
+          account.address.toLowerCase() === address.toLowerCase()
+        : account.address === address;
+      return account.id === accountId && addressMatches ? account : null;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  private async isConnectionApprovalAccountAvailable(
+    accountInfo: IConnectionAccountInfo,
+  ) {
+    return Boolean(await this.resolveApprovedConnectionAccount(accountInfo));
   }
 
   @backgroundMethod()
@@ -1337,7 +1343,13 @@ class ServiceDApp extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getConnectedAccountsInfo({
+  async getConnectedAccountsInfo(params: IGetDAppAccountInfoParams) {
+    const accounts = await this.getConnectedAccounts(params);
+    return accounts?.map(({ accountInfo }) => accountInfo) ?? null;
+  }
+
+  @backgroundMethod()
+  async getConnectedAccounts({
     origin,
     scope,
     isWalletConnectRequest,
@@ -1365,57 +1377,26 @@ class ServiceDApp extends ServiceBase {
           walletConnectTopic,
         );
       if (Array.isArray(accountsInfo) && accountsInfo.length) {
-        if (shouldAlignPrimaryAccount) {
-          const accountInfo = await this.alignPrimaryAccountToHomeAccount({
-            origin,
-            connectedAccountInfo: accountsInfo[0],
-            storageType: isWalletConnectRequest
-              ? 'walletConnect'
-              : 'injectedProvider',
-          });
-          if (accountInfo) {
-            allAccountsInfo.push(accountInfo);
-          }
-        } else {
-          allAccountsInfo.push(...accountsInfo);
-        }
+        const candidates = shouldAlignPrimaryAccount
+          ? [
+              await this.alignPrimaryAccountToHomeAccount({
+                origin,
+                connectedAccountInfo: accountsInfo[0],
+                storageType,
+              }),
+            ]
+          : accountsInfo;
+        const resolved = await Promise.all(
+          candidates.filter(Boolean).map(async (accountInfo) => {
+            const account =
+              await this.resolveApprovedConnectionAccount(accountInfo);
+            return account ? { account, accountInfo } : null;
+          }),
+        );
+        allAccountsInfo.push(...resolved.filter(Boolean));
       }
     }
-    if (!allAccountsInfo.length) {
-      return null;
-    }
-
-    return allAccountsInfo;
-  }
-
-  @backgroundMethod()
-  async getConnectedAccounts(params: IGetDAppAccountInfoParams) {
-    const accountsInfo = await this.getConnectedAccountsInfo(params);
-    if (!accountsInfo) return null;
-    const result = await Promise.all(
-      accountsInfo.map(async (accountInfo) => {
-        const { accountId, networkId } = accountInfo;
-        try {
-          const account = await this.backgroundApi.serviceAccount.getAccount({
-            accountId,
-            networkId: networkId || '',
-          });
-          return {
-            account,
-            accountInfo,
-          };
-        } catch (e) {
-          console.error('getConnectedAccounts', e);
-          return null;
-        }
-      }),
-    );
-    const finalAccountsInfo = result.filter(Boolean);
-    if (finalAccountsInfo.length !== accountsInfo.length) {
-      console.log('getConnectedAccounts: ===> some accounts not found');
-      return null;
-    }
-    return finalAccountsInfo;
+    return allAccountsInfo.length ? allAccountsInfo : null;
   }
 
   @backgroundMethod()
@@ -1476,33 +1457,24 @@ class ServiceDApp extends ServiceBase {
     provider: EOAuthSocialLoginProvider;
     scope?: IInjectedProviderNamesStrings;
   }): Promise<boolean> {
-    // Fetch in parallel — the two reads are independent and this function
-    // runs inside the provider semaphore, so cutting one RTT keeps the
-    // hot path snappier for keyless-aware dApps.
+    // Use the same resolved approvals as the provider. A stale keyless
+    // entry cannot authorize the remaining accounts in a mixed session.
+    if (scope && !getNetworkImplsFromDappScope(scope)?.length) return false;
     const [connected, keyless] = await Promise.all([
-      this.findInjectedAccountByOrigin(origin),
+      scope
+        ? this.getConnectedAccountsInfo({ origin, scope })
+        : this.findInjectedAccountByOrigin(origin),
       this.backgroundApi.serviceAccount.getKeylessWallet(),
     ]);
-    if (!connected?.length) return false;
-    // Scope-filter so a Solana/Cosmos keyless authorization doesn't satisfy
-    // an EVM eth_requestAccounts (origin-only lookup returns ALL scopes).
-    // If a scope was provided but doesn't resolve to known impls, fail
-    // closed rather than widening to all-scopes (an unknown scope must not
-    // satisfy a request it can't be matched against).
-    let candidates = connected;
-    if (scope) {
-      const impls = getNetworkImplsFromDappScope(scope);
-      if (!impls?.length) return false;
-      candidates = connected.filter((c) => impls.includes(c.networkImpl));
+    if (keyless?.keylessDetailsInfo?.keylessProvider !== provider) return false;
+    for (const candidate of connected ?? []) {
+      if (
+        accountUtils.isKeylessWallet({ walletId: candidate.walletId }) &&
+        (scope || (await this.resolveApprovedConnectionAccount(candidate)))
+      )
+        return true;
     }
-    // Iterate (not connected[0]) — accountSelectorNum ordering is not
-    // semantically meaningful; the keyless entry can sit at any index.
-    const hasKeylessAuth = candidates.some(
-      (c) =>
-        c.walletId && accountUtils.isKeylessWallet({ walletId: c.walletId }),
-    );
-    if (!hasKeylessAuth) return false;
-    return keyless?.keylessDetailsInfo?.keylessProvider === provider;
+    return false;
   }
 
   @backgroundMethod()
@@ -1658,17 +1630,26 @@ class ServiceDApp extends ServiceBase {
         storageType,
         params.walletConnectTopic,
       );
-    const map =
-      await this.backgroundApi.simpleDb.dappConnection.getAccountSelectorMap({
-        sceneUrl: params.walletConnectTopic
-          ? accountSelectorUtils.buildWalletConnectSceneUrl({
-              topic: params.walletConnectTopic,
-            })
-          : params.origin,
-      });
-    const existSelectedAccount = map?.[accountSelectorNum];
-    let updatedAccountInfo: IConnectionAccountInfo | null = null;
-    if (existSelectedAccount) {
+    const connection = this.backgroundApi.simpleDb.dappConnection;
+    if (isDifferentNetworkImpl) {
+      const map =
+        await this.backgroundApi.simpleDb.dappConnection.getAccountSelectorMap({
+          sceneUrl: params.walletConnectTopic
+            ? accountSelectorUtils.buildWalletConnectSceneUrl({
+                topic: params.walletConnectTopic,
+              })
+            : params.origin,
+        });
+      const existSelectedAccount = map?.[accountSelectorNum];
+      if (
+        !existSelectedAccount ||
+        !(await this.resolveApprovedConnectionAccount(existSelectedAccount))
+      ) {
+        throw new OneKeyLocalError(
+          'Switch network failed, approval is no longer valid',
+        );
+      }
+
       const { selectedAccount, activeAccount } =
         await this.backgroundApi.serviceAccountSelector.buildActiveAccountInfoFromSelectedAccount(
           {
@@ -1683,33 +1664,52 @@ class ServiceDApp extends ServiceBase {
         throw new OneKeyLocalError('Switch network failed, account not found');
       }
 
-      updatedAccountInfo = {
+      const updatedAccountInfo = {
         ...selectedAccount,
         accountId: activeAccount?.account.id,
         address: activeAccount?.account.address,
         networkImpl: activeAccount?.account.impl,
       };
-    }
-    const network = await this.backgroundApi.serviceNetwork.getNetwork({
-      networkId: newNetworkId,
-    });
-    // update account info if network impl is different, tbtc !== btc
-    if (isDifferentNetworkImpl && updatedAccountInfo) {
-      await this.backgroundApi.simpleDb.dappConnection.updateConnectionAccountInfo(
-        {
-          origin: params.origin,
-          accountSelectorNum,
-          updatedAccountInfo,
-          storageType,
-          walletConnectTopic: params.walletConnectTopic,
-        },
-      );
+
+      await connection.updateConnectionAccountInfo({
+        origin: params.origin,
+        accountSelectorNum,
+        updatedAccountInfo,
+        storageType,
+        walletConnectTopic: params.walletConnectTopic,
+      });
     } else {
-      await this.backgroundApi.simpleDb.dappConnection.updateNetworkId(
+      const network = await this.backgroundApi.serviceNetwork.getNetwork({
+        networkId: newNetworkId,
+      });
+      const approvals = await connection.findAccountsInfoByOriginAndScope(
+        params.origin,
+        storageType,
+        network.impl,
+        params.walletConnectTopic,
+      );
+      const updates = await Promise.all(
+        (approvals ?? []).map(async (previous) => {
+          if (!(await this.resolveApprovedConnectionAccount(previous)))
+            return null;
+          const account = await this.backgroundApi.serviceAccount.getAccount({
+            accountId: previous.accountId,
+            networkId: newNetworkId,
+          });
+          if (account.id !== previous.accountId || !account.address?.trim()) {
+            throw new OneKeyLocalError(
+              'Switch network failed, account not found',
+            );
+          }
+          return { previous, address: account.address };
+        }),
+      );
+      await connection.updateNetworkId(
         params.origin,
         network.impl,
         newNetworkId,
         storageType,
+        updates.filter(Boolean),
         params.walletConnectTopic,
       );
     }
@@ -2248,6 +2248,9 @@ class ServiceDApp extends ServiceBase {
     connectedAccountInfo: IConnectionAccountInfo;
     storageType: IConnectionStorageType;
   }) {
+    if (!(await this.resolveApprovedConnectionAccount(connectedAccountInfo))) {
+      return null;
+    }
     const currentSettings = await settingsPersistAtom.get();
     if (
       currentSettings.alignPrimaryAccountMode !==

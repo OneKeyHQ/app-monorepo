@@ -4,6 +4,8 @@ const mockSettingsPersistAtomGet = jest.fn();
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
+  permissionRequired: () => () => undefined,
+  providerApiMethod: () => () => undefined,
   backgroundMethod:
     () =>
     (_target: unknown, _propertyKey: string, descriptor: PropertyDescriptor) =>
@@ -58,6 +60,7 @@ import {
 
 import { SimpleDbEntityAccountSelector } from '../dbs/simple/entity/SimpleDbEntityAccountSelector';
 import { SimpleDbEntityDappConnection } from '../dbs/simple/entity/SimpleDbEntityDappConnection';
+import ProviderApiEthereum from '../providers/ProviderApiEthereum';
 
 import ServiceDApp from './ServiceDApp';
 
@@ -129,11 +132,16 @@ function buildSelectedAccount(walletSuffix: string) {
   } satisfies IAccountSelectorSelectedAccount;
 }
 
+function fixtureEvmAddress(walletSuffix: string) {
+  const hex = Buffer.from(walletSuffix).toString('hex');
+  return `0x${hex.slice(-38).padStart(38, '0')}ab`;
+}
+
 function buildConnectionAccount(walletSuffix: string): IConnectionAccountInfo {
   const selectedAccount = buildSelectedAccount(walletSuffix);
   return {
     accountId: `${selectedAccount.walletId}--m/44'/60'/0'/0/0`,
-    address: `0x-${walletSuffix}`,
+    address: fixtureEvmAddress(walletSuffix),
     deriveType: 'default',
     focusedWallet: selectedAccount.focusedWallet,
     indexedAccountId: selectedAccount.indexedAccountId,
@@ -179,7 +187,7 @@ function createHarness({
       }
       const walletSuffix = accountId.slice('hd-'.length).split('--m/')[0];
       return {
-        address: `0x-${walletSuffix}`,
+        address: fixtureEvmAddress(walletSuffix),
         id: accountId,
       };
     },
@@ -187,12 +195,38 @@ function createHarness({
   const backgroundApi = {
     providers: {},
     serviceAccount: {
+      getKeylessWallet: jest.fn(async () => ({
+        keylessDetailsInfo: {
+          keylessProvider: EOAuthSocialLoginProvider.Google,
+        },
+      })),
       getAccount,
     },
     serviceDiscovery: {
       buildWebsiteIconUrl: jest.fn(async () => 'https://icon.test/icon.png'),
     },
+    serviceAccountSelector: {
+      buildActiveAccountInfoFromSelectedAccount: jest.fn(
+        async ({
+          selectedAccount,
+        }: {
+          selectedAccount: IConnectionAccountInfo;
+        }) => ({
+          selectedAccount,
+          activeAccount: {
+            account: {
+              id: selectedAccount.accountId,
+              address: 'osmo1current',
+              impl: 'cosmos',
+            },
+          },
+        }),
+      ),
+    },
     serviceNetwork: {
+      containsNetwork: jest.fn(async () => true),
+      updateRecentNetwork: jest.fn(async () => undefined),
+      getNetwork: jest.fn(async () => ({ impl: 'cosmos' })),
       getNetworkIdsByImpls: jest.fn(async () => ({
         networkIds: ['evm--1'],
       })),
@@ -275,6 +309,233 @@ describe('ServiceDApp connection approval transaction', () => {
   afterEach(() => {
     emitSpy.mockRestore();
     jest.useRealTimers();
+  });
+
+  it.each([
+    ['reused EVM ID', 'evm--1', 'evm', fixtureEvmAddress('different'), false],
+    [
+      'EVM checksum casing',
+      'evm--1',
+      'evm',
+      fixtureEvmAddress('active').replace(/ab$/, 'AB'),
+      true,
+    ],
+    ['missing address', 'evm--1', 'evm', '', false],
+    ['invalid address', 'evm--1', 'evm', '0x-invalid', false],
+    ['case-sensitive address', 'sol--101', 'sol', 'FixturE', false],
+  ] as const)(
+    'binds the connection to the approved address (%s)',
+    async (_scenario, networkId, networkImpl, currentAddress, authorized) => {
+      const harness = createHarness();
+      const approved = {
+        ...buildConnectionAccount('active'),
+        networkId,
+        networkImpl,
+        address:
+          networkImpl === 'sol' ? 'Fixture' : fixtureEvmAddress('active'),
+      };
+      const origin = 'https://address-binding.test';
+      await harness.dappConnection.upsertConnection({
+        accountsInfo: [approved],
+        origin,
+        storageType: 'injectedProvider',
+      });
+      harness.getAccount.mockResolvedValue({
+        id: approved.accountId,
+        address: currentAddress,
+      });
+
+      const resolved = await harness.service.getConnectedAccounts({
+        origin,
+        options: { networkImpl },
+      });
+      if (authorized) {
+        expect(resolved).toEqual([
+          {
+            account: { id: approved.accountId, address: currentAddress },
+            accountInfo: { ...approved, num: 0 },
+          },
+        ]);
+      } else {
+        expect(resolved).toBeNull();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'checks mixed keyless approvals against resolved accounts (stale: %s)',
+    async (stale) => {
+      const harness = createHarness();
+      const keyless = buildConnectionAccount('keyless-1');
+      const valid = buildConnectionAccount('other');
+      const origin = 'https://mixed-keyless.test';
+      await harness.dappConnection.upsertConnection({
+        accountsInfo: [valid, keyless],
+        origin,
+        storageType: 'injectedProvider',
+      });
+      const keylessAddress = stale
+        ? fixtureEvmAddress('stale')
+        : keyless.address;
+      harness.getAccount.mockImplementation(async ({ accountId }) => ({
+        id: accountId,
+        address: accountId === valid.accountId ? valid.address : keylessAddress,
+      }));
+      const provider = new ProviderApiEthereum({
+        backgroundApi: { serviceDApp: harness.service },
+      });
+      await expect(
+        harness.service.isOriginAuthorizedKeylessProvider({
+          origin,
+          scope: provider.providerName,
+          provider: EOAuthSocialLoginProvider.Google,
+        }),
+      ).resolves.toBe(!stale);
+    },
+  );
+
+  it('switches Cosmos addresses only for accounts with valid original approvals', async () => {
+    jest.useFakeTimers();
+    const harness = createHarness();
+    const origin = 'https://network-switch.test';
+    const oldNetworkId = 'cosmos--cosmoshub-4';
+    const newNetworkId = 'cosmos--osmosis-1';
+    const account = {
+      ...buildConnectionAccount('hub'),
+      networkImpl: 'cosmos',
+      networkId: oldNetworkId,
+      address: 'cosmos1original',
+    };
+    const other = {
+      ...buildConnectionAccount('stale'),
+      networkImpl: 'cosmos',
+      networkId: oldNetworkId,
+      address: 'cosmos1stale',
+    };
+    await harness.dappConnection.upsertConnection({
+      origin,
+      accountsInfo: [account, other],
+      storageType: 'injectedProvider',
+    });
+    harness.getAccount.mockImplementation(async ({ accountId, networkId }) => {
+      const address =
+        networkId === oldNetworkId ? account.address : 'osmo1current';
+      return {
+        id: accountId,
+        address: accountId === other.accountId ? 'cosmos1replacement' : address,
+      };
+    });
+    const params = { origin, options: { networkImpl: 'cosmos' } };
+    await harness.service.switchConnectedNetwork({
+      ...params,
+      oldNetworkId,
+      newNetworkId,
+    });
+    const raw = (await harness.dappConnection.getRawData())?.data
+      .injectedProvider[origin];
+    expect(Object.values(raw?.connectionMap ?? {})).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          networkId: newNetworkId,
+          address: 'osmo1current',
+          accountId: account.accountId,
+        }),
+        expect.objectContaining({
+          networkId: oldNetworkId,
+          address: other.address,
+          accountId: other.accountId,
+        }),
+      ]),
+    );
+    expect(raw?.addressMap.osmo1current).toHaveLength(1);
+    expect(raw?.addressMap[account.address]).toBeUndefined();
+    await expect(
+      harness.service.getConnectedAccountsInfo(params),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        accountId: account.accountId,
+        address: 'osmo1current',
+      }),
+    ]);
+  });
+
+  it('requires fresh Ethereum approval when a restored ID belongs to another address', async () => {
+    const harness = createHarness();
+    const approved = buildConnectionAccount('reused');
+    const origin = 'https://provider-reapproval.test';
+    await harness.dappConnection.upsertConnection({
+      accountsInfo: [approved],
+      origin,
+      storageType: 'injectedProvider',
+    });
+    harness.getAccount.mockResolvedValue({
+      id: approved.accountId,
+      address: fixtureEvmAddress('new-wallet'),
+    });
+    jest
+      .spyOn(harness.service, 'tryOpenExistingExtensionWindow')
+      .mockImplementation(() => undefined);
+    const openConfirmation = jest
+      .spyOn(harness.service, 'openConnectionModal')
+      .mockResolvedValue(undefined);
+    const provider = new ProviderApiEthereum({
+      backgroundApi: { serviceDApp: harness.service },
+    });
+    const request = { origin, scope: provider.providerName };
+    await expect(provider.eth_accounts(request)).resolves.toEqual([]);
+    await expect(provider.eth_requestAccounts(request)).resolves.toEqual([]);
+    expect(openConfirmation).toHaveBeenCalledTimes(1);
+    expect(openConfirmation).toHaveBeenCalledWith(request);
+  });
+
+  it('keeps valid approvals when another account ID in the session is reused', async () => {
+    const harness = createHarness();
+    const stale = buildConnectionAccount('reused');
+    const valid = buildConnectionAccount('valid');
+    const origin = 'https://mixed-approval.test';
+    await harness.dappConnection.upsertConnection({
+      accountsInfo: [stale, valid],
+      origin,
+      storageType: 'injectedProvider',
+    });
+    harness.getAccount.mockResolvedValueOnce({
+      id: stale.accountId,
+      address: fixtureEvmAddress('replacement'),
+    });
+    const resolved = await harness.service.getConnectedAccounts({
+      origin,
+      options: { networkImpl: 'evm' },
+    });
+    expect(resolved).toEqual([
+      expect.objectContaining({
+        accountInfo: expect.objectContaining({ accountId: valid.accountId }),
+      }),
+    ]);
+  });
+
+  it('checks the original approval before changing the followed Home account', async () => {
+    const harness = createHarness({
+      alignPrimaryAccountMode: EAlignPrimaryAccountMode.AlwaysUsePrimaryAccount,
+    });
+    const approved = buildConnectionAccount('reused');
+    const origin = 'https://follow-home.test';
+    await harness.dappConnection.upsertConnection({
+      accountsInfo: [approved],
+      origin,
+      storageType: 'injectedProvider',
+    });
+    harness.getAccount.mockResolvedValue({
+      id: approved.accountId,
+      address: fixtureEvmAddress('replacement'),
+    });
+    const compare = jest.spyOn(harness.service, 'isSameConnectedAccount');
+    await expect(
+      harness.service.getConnectedAccounts({
+        origin,
+        options: { networkImpl: 'evm' },
+      }),
+    ).resolves.toBeNull();
+    expect(compare).not.toHaveBeenCalled();
   });
 
   it('emits the previous Home selection as the UI compare-and-swap baseline', async () => {
@@ -622,7 +883,7 @@ describe('ServiceDApp connection approval transaction', () => {
           }, 0);
         }
         const walletSuffix = accountId.slice('hd-'.length).split('--m/')[0];
-        return { address: `0x-${walletSuffix}`, id: accountId };
+        return { address: fixtureEvmAddress(walletSuffix), id: accountId };
       },
     );
     const approval = harness.service.approveConnectionSession({
