@@ -226,7 +226,7 @@ jest.mock('@onekeyhq/components', () => ({
   ),
   useIsOverlayPage: () => true,
   rootNavigationRef: { current: null },
-  Toast: { error: jest.fn() },
+  Toast: { error: jest.fn(), message: jest.fn() },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ...jest.requireActual<
@@ -2795,6 +2795,47 @@ describe('useSwapBuildTx review rebuild', () => {
         expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe(total);
         await confirm();
         expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each([
+      ['0.801', '0.7', true],
+      ['0.808', '0.8', true],
+      ['0.808000001', '0.7', false],
+      ['0.801', '0.8001', false],
+      ['0.801', '0', false],
+    ] as const)(
+      'checks the reviewed rate against the new suggestion %s and low tier %s',
+      async (suggested, low, reuse) => {
+        const fees = (gasPrice: string, floor = '0.7') => ({
+          common: gasCommon,
+          txFees: ['50000', '230000'].map((gasLimit) => ({
+            payer: 'user',
+            gas: [
+              { gasLimit, gasPrice: floor },
+              { gasLimit, gasPrice },
+            ],
+          })),
+        });
+        mockBatchEstimateFee
+          .mockResolvedValueOnce(fees('0.8'))
+          .mockResolvedValue(fees(suggested, low));
+        const { confirm, state } = await reviewApprovalSwap();
+        await confirm();
+        if (!reuse) {
+          expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+          expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+          return;
+        }
+        expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+        for (const [index, fee] of fees('0.8').txFees.entries()) {
+          expect(mockUpdateUnsignedTx).toHaveBeenNthCalledWith(
+            index + 1,
+            expect.objectContaining({
+              feeInfo: expect.objectContaining({ gas: fee.gas[1] }),
+            }),
+          );
+        }
       },
     );
 
