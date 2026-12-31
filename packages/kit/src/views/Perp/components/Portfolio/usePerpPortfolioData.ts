@@ -57,21 +57,29 @@ export function usePerpPortfolioData(
     { watchLoading: false, checkIsFocused: false },
   );
 
-  const startTime = useMemo(
-    () => getStartTimeForPeriod(timePeriod),
-    [timePeriod],
+  // A return to the same account and period starts a new ledger request.
+  const netDepositsRequest = useMemo(
+    () =>
+      address
+        ? { address, startTime: getStartTimeForPeriod(timePeriod) }
+        : null,
+    [address, timePeriod],
   );
 
   const { result: netDepositsData } = usePromiseResult(
     async () => {
-      if (!address) return null;
-      return backgroundApiProxy.serviceHyperliquid.getPortfolioNetDeposits({
-        address,
-        startTime,
-      });
+      if (!netDepositsRequest) return null;
+      const updates =
+        await backgroundApiProxy.serviceHyperliquid.getPortfolioNetDeposits(
+          netDepositsRequest,
+        );
+      return {
+        request: netDepositsRequest,
+        amount: sumPerpsNetDeposits(updates),
+      };
     },
-    [address, startTime],
-    { watchLoading: true, checkIsFocused: false },
+    [netDepositsRequest],
+    { undefinedResultIfError: true, checkIsFocused: false },
   );
 
   const chartData = useMemo(() => {
@@ -114,10 +122,10 @@ export function usePerpPortfolioData(
     };
   }, [chartData]);
 
-  const netDeposits = useMemo(
-    () => sumPerpsNetDeposits(netDepositsData),
-    [netDepositsData],
-  );
+  const netDeposits =
+    netDepositsData?.request === netDepositsRequest
+      ? netDepositsData.amount
+      : null;
 
   return {
     chartData,
