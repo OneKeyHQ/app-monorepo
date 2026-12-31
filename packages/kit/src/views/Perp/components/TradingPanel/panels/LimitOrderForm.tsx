@@ -32,6 +32,7 @@ import {
   useBboForOrderPrice,
   useHyperliquidActions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { getPerpsMarketDataLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import { shouldRedirectOnboardingToTravelMode } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
 import {
   perpsActiveAccountStatusAtom,
@@ -102,6 +103,7 @@ import {
   getEnableTradingDialogConfirmDecision,
   shouldShowPerpsFirstDepositPrompt,
 } from '../../../utils/enableTradingDialogConfirm';
+import { getPerpsBboInteractiveRefreshDelayMs } from '../../../utils/l2BookFreshness';
 import { isBelowMinimumOrderValue } from '../../../utils/minimumOrderGuard';
 import {
   getPerpsMarketDataBlockedMessageIds,
@@ -122,10 +124,12 @@ import { PerpsAccountNumberValue } from '../components/PerpsAccountNumberValue';
 import { PerpsFirstDepositPromptCard } from '../components/PerpsFirstDepositPromptCard';
 import { PriceInput } from '../inputs/PriceInput';
 import {
+  type ISizeInputDisplayValueChangePayload,
   type ISizeInputMinimumOrderAction,
   SizeInput,
   getMinimumOrderToastActionProps,
 } from '../inputs/SizeInput';
+import { convertPerpsSizeDisplayValueToToken } from '../inputs/sizeInputConversion';
 import { TpSlFormInput } from '../inputs/TpSlFormInput';
 import { showEnableTradingStepsDialog } from '../modals/EnableTradingStepsDialog';
 import { showOrderConfirmDialog } from '../modals/OrderConfirmModal';
@@ -227,6 +231,8 @@ export function LimitOrderForm({
     isSpot && tradingPreferences.sizeInputUnit === 'margin'
       ? 'usd'
       : tradingPreferences.sizeInputUnit;
+  const sizeInputUnitRef = useRef(resolvedSizeInputUnit);
+  sizeInputUnitRef.current = resolvedSizeInputUnit;
   const [spotActiveAsset] = useSpotActiveAssetAtom();
   const [isSpotActiveAssetCtxReady] = useSpotActiveAssetCtxReadyAtom();
   const [{ balances: spotBalances }] = useSpotBalancesAtom();
@@ -244,7 +250,8 @@ export function LimitOrderForm({
   // All form state is local; this never writes tradingFormAtom (the main panel's).
   const [side, setSide] = useState<ITradeSide>('long');
   const [price, setPrice] = useState(seededPrice);
-  const [size, setSize] = useState('');
+  const [manualInput, setManualInput] =
+    useState<ISizeInputDisplayValueChangePayload>();
   const [sizeInputMode, setSizeInputMode] = useState<EPerpsSizeInputMode>(
     EPerpsSizeInputMode.MANUAL,
   );
@@ -311,9 +318,21 @@ export function LimitOrderForm({
     [displayCoin, isSpot, spotUniverse?.baseName, symbol],
   );
 
-  // Track BBO + mid in refs so the side-button press handlers can resolve the
-  // concrete price without depending on the latest render closure.
-  const bbo = useBboForOrderPrice(isBBOActive);
+  // A silent BBO stream must expire the preview used for unit conversions.
+  const rawBbo = useBboForOrderPrice(isBBOActive);
+  const [expiredBbo, setExpiredBbo] = useState<typeof rawBbo>(null);
+  useEffect(() => {
+    const delay = getPerpsBboInteractiveRefreshDelayMs({
+      bboTime: rawBbo?.time,
+      bboReceivedAt: getPerpsMarketDataLocalReceivedAt(rawBbo),
+    });
+    if (delay === undefined) return;
+    const timer = setTimeout(() => setExpiredBbo(rawBbo), delay);
+    return () => clearTimeout(timer);
+  }, [rawBbo]);
+  const bbo = rawBbo === expiredBbo ? null : rawBbo;
+
+  // Resolve the latest BBO and mid after asynchronous order checks.
   const bboRef = useRef(bbo);
   bboRef.current = bbo;
   const midPriceBNRef = useRef(midPriceBN);
@@ -322,12 +341,12 @@ export function LimitOrderForm({
 
   // With a BBO mode the price comes from the live orderbook; otherwise the typed input.
   const resolvePriceForSide = useCallback(
-    (forSide: ITradeSide) =>
+    (forSide: ITradeSide, quote = bboRef.current) =>
       calculateOrderPrice(
         'limit',
         price,
         bboPriceMode ?? undefined,
-        bboRef.current,
+        quote,
         midPriceBNRef.current,
         forSide,
         'standard',
@@ -342,14 +361,6 @@ export function LimitOrderForm({
       ),
     [bboPriceMode, isSpot, price, szDecimals],
   );
-
-  const referencePriceBN = useMemo(
-    () => resolvePriceForSide(side).price,
-    [resolvePriceForSide, side],
-  );
-  const referencePriceString = referencePriceBN.gt(0)
-    ? referencePriceBN.toFixed()
-    : '';
 
   // Spot available balances (total minus on-hold), mirroring PerpTradingForm.
   const spotAvailableBaseBN = useMemo(() => {
@@ -412,9 +423,21 @@ export function LimitOrderForm({
   const computeSizeBN = useCallback(
     (forSide: ITradeSide, refPrice: BigNumber) => {
       const refPriceStr = refPrice.gt(0) ? refPrice.toFixed() : '';
+      // The cached token size can belong to the other side or a previous
+      // quote. Size the visible amount at the side's BBO or typed limit.
+      const manualSize =
+        manualInput && manualInput.inputMode !== 'token'
+          ? convertPerpsSizeDisplayValueToToken({
+              displayValue: manualInput.displayValue,
+              inputMode: manualInput.inputMode,
+              referencePrice: refPriceStr,
+              leverage,
+              szDecimals,
+            })
+          : manualInput?.displayValue;
       return resolveTradingSizeBN({
         sizeInputMode,
-        manualSize: size,
+        manualSize,
         sizePercent,
         side: forSide,
         price: refPriceStr,
@@ -437,7 +460,8 @@ export function LimitOrderForm({
       activeAssetCtx?.ctx?.markPrice,
       activeAssetData?.leverage?.value,
       activeAssetData?.maxTradeSzs,
-      size,
+      leverage,
+      manualInput,
       sizeInputMode,
       sizePercent,
       szDecimals,
@@ -499,7 +523,7 @@ export function LimitOrderForm({
     activeAssetData?.coin === activeAsset?.coin;
   const sideStats = useMemo(() => {
     const buildStats = (targetSide: ITradeSide) => {
-      const sidePriceBN = resolvePriceForSide(targetSide).price;
+      const sidePriceBN = resolvePriceForSide(targetSide, bbo).price;
       const sideSizeBN = computeSizeBN(targetSide, sidePriceBN);
       const sideOrderValueBN =
         !sideSizeBN.isFinite() ||
@@ -514,6 +538,7 @@ export function LimitOrderForm({
           liquidationPriceBN: null,
           marginRequiredBN: new BigNumber(0),
           orderValueBN: sideOrderValueBN,
+          priceBN: sidePriceBN,
           sizeBN: sideSizeBN,
         };
       }
@@ -557,6 +582,7 @@ export function LimitOrderForm({
           : null,
         marginRequiredBN: sideMarginRequiredBN,
         orderValueBN: sideOrderValueBN,
+        priceBN: sidePriceBN,
         sizeBN: sideSizeBN,
       };
     };
@@ -569,6 +595,7 @@ export function LimitOrderForm({
     activeAsset?.margin?.marginTiers,
     activeAsset?.universe?.maxLeverage,
     activeAssetCtx?.ctx?.markPrice,
+    bbo,
     computeSizeBN,
     crossAvailableAfterMaintenance,
     currentCoinPosition,
@@ -781,10 +808,11 @@ export function LimitOrderForm({
     showDepositWithdrawModal,
   ]);
 
-  const spotOrderValueBN = useMemo(
-    () => computeSizeBN(side, referencePriceBN).multipliedBy(referencePriceBN),
-    [computeSizeBN, referencePriceBN, side],
-  );
+  const { priceBN: referencePriceBN, orderValueBN: spotOrderValueBN } =
+    sideStats[side];
+  const referencePriceString = referencePriceBN.gt(0)
+    ? referencePriceBN.toFixed()
+    : '';
   const spotAvailableDisplay = useMemo(() => {
     if (!isSpot) {
       return '';
@@ -809,7 +837,11 @@ export function LimitOrderForm({
 
   // Size/slider/mode coordination replicates PerpTradingForm, in local state.
   const handleManualSizeChange = useCallback((value: string) => {
-    setSize(value);
+    setManualInput((input) =>
+      input && input.tokenValue !== value
+        ? { ...input, tokenValue: value }
+        : input,
+    );
     setSizeInputMode(EPerpsSizeInputMode.MANUAL);
     setSizePercent(0);
   }, []);
@@ -818,7 +850,7 @@ export function LimitOrderForm({
     setSizeInputMode((mode) => {
       if (mode === EPerpsSizeInputMode.SLIDER) {
         setSizePercent(0);
-        setSize('');
+        setManualInput(undefined);
         return EPerpsSizeInputMode.MANUAL;
       }
       return mode;
@@ -832,17 +864,15 @@ export function LimitOrderForm({
       const clamped = Math.max(0, Math.min(100, value));
       setSizeInputMode(EPerpsSizeInputMode.SLIDER);
       setSizePercent(clamped);
-      setSize('');
+      setManualInput(undefined);
     },
     [],
   );
 
   const sliderValue =
     sizeInputMode === EPerpsSizeInputMode.SLIDER ? sizePercent : 0;
-  const sliderEnabled = useMemo(() => {
-    const maxBN = computeSizeBN(side, referencePriceBN);
-    return referencePriceBN.gt(0) && maxBN.isFinite();
-  }, [computeSizeBN, referencePriceBN, side]);
+  const sliderEnabled =
+    referencePriceBN.gt(0) && sideStats[side].sizeBN.isFinite();
 
   const handleBBOToggle = useCallback(() => {
     setBboPriceMode((prev) =>
@@ -881,13 +911,24 @@ export function LimitOrderForm({
 
   const showMinimumOrderToast = useCallback(() => {
     const minimumOrderAction = minimumOrderActionRef.current;
+    const unit = sizeInputUnitRef.current;
     Toast.message({
       title: intl.formatMessage(
         { id: ETranslations.perp_size_least },
         { amount: minimumOrderAction?.amountLabel ?? '$10' },
       ),
       ...getMinimumOrderToastActionProps(
-        minimumOrderAction,
+        minimumOrderAction && {
+          ...minimumOrderAction,
+          onPress: () => {
+            // Keep the advertised amount unless the unit has changed.
+            const action =
+              sizeInputUnitRef.current === unit
+                ? minimumOrderAction
+                : minimumOrderActionRef.current;
+            action?.onPress();
+          },
+        },
         intl.formatMessage({
           id: ETranslations.fill_minimum_amount__action,
         }),
@@ -1434,10 +1475,11 @@ export function LimitOrderForm({
 
       {/* Size + slider */}
       <SizeInput
-        value={size}
+        value={manualInput?.tokenValue ?? ''}
         side={side}
         symbol={displayName}
         onChange={handleManualSizeChange}
+        onDisplayValueChange={setManualInput}
         activeAsset={selectedTradeAsset}
         isAssetCtxReady={isSpot ? isSpotActiveAssetCtxReady : isAssetCtxReady}
         referencePrice={referencePriceString}
