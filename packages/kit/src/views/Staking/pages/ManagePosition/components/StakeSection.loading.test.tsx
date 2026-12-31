@@ -5820,5 +5820,45 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       isDisabled: false,
     }),
   );
+  // P2-R13-02: Even if wallet still only lists sUSDe during active WETH handoff, opening Pay with selects WETH and picking sUSDe exits handoff back to sUSDe swap form
+  mockPayCanPickOther = true;
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  controlledPayKey = undefined;
+  mockPushModal.mockClear();
+  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  fireEvent.click(screen.getByRole('button', { name: 'Select token' }));
+  expect(mockPushModal).toHaveBeenCalledTimes(1);
+  const pickerModalParams = mockPushModal.mock.calls[0]?.[1]?.params as {
+    selectedToken?: {
+      address?: string;
+      isNative?: boolean;
+      networkId?: string;
+    };
+    onSelect: (
+      token: import('@onekeyhq/shared/src/routes').IEarnPayWithToken,
+    ) => void;
+  };
+  expect(pickerModalParams.selectedToken).toMatchObject({
+    address: canonicalWeth.address,
+    isNative: false,
+    networkId: 'evm--1',
+  });
+  mockSwapRender.mockClear();
+  await act(async () => {
+    pickerModalParams.onSelect({
+      symbol: sUsde.token.symbol,
+      name: sUsde.token.name,
+      networkId: 'evm--1',
+      contractAddress: sUsde.token.address,
+      decimals: sUsde.token.decimals,
+      logoURI: '',
+      isNative: false,
+      payWithAccountId: 'account-1',
+    });
+  });
+  expect(controlledPayKey).toBe(sUsde.key);
+  expect(mockSwapRender).toHaveBeenCalled();
   swapToWethHandoffView.unmount();
 });

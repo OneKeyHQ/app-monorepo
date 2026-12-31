@@ -17,6 +17,7 @@ import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 
 import {
   canPayEarnDepositWithOtherTokens,
+  createEarnDefaultPaySymbolResolver,
   filterPayTokensBySwapNetworks,
   listEarnNetworkIds,
   listPayTokens,
@@ -53,9 +54,13 @@ export function getCachedPayWithSwapNetworks() {
   return payWithSwapNetworks;
 }
 
-function readPayWithSwapNetworks() {
+export function readPayWithSwapNetworks() {
+  const serviceSwap = backgroundApiProxy.serviceSwap;
+  if (typeof serviceSwap?.fetchSwapNetworks !== 'function') {
+    return Promise.resolve(payWithSwapNetworks);
+  }
   if (!payWithSwapNetworksRead) {
-    payWithSwapNetworksRead = backgroundApiProxy.serviceSwap
+    payWithSwapNetworksRead = serviceSwap
       .fetchSwapNetworks({ autoHandleError: false })
       .then((networks) => {
         payWithSwapNetworks = networks;
@@ -447,6 +452,17 @@ export function usePayTokens({
         : pickDefaultPayToken(heldTokens, funding),
     [acrossNetworks, depositSymbol, funding, heldTokens],
   );
+  const resolveDefaultPaySymbol = useMemo(
+    () =>
+      ownerMatchesForm
+        ? createEarnDefaultPaySymbolResolver({
+            groups: wallet.networkGroups,
+            payableSymbols,
+            swapNetworks,
+          })
+        : undefined,
+    [ownerMatchesForm, payableSymbols, swapNetworks, wallet.networkGroups],
+  );
   // After a transaction: the wallet's balances, and the picks' own, which
   // the wallet's list doesn't carry
   const { accounts, refresh: refreshWallet } = wallet;
@@ -522,6 +538,7 @@ export function usePayTokens({
     // False where the deposit's own token is the only one that pays
     canPickOtherTokens,
     defaultToken,
+    resolveDefaultPaySymbol,
     // What pays on the deposit's network: a preferred token's own start
     // ranks by it too (pickDefaultPayTokenAcrossNetworks)
     funding,

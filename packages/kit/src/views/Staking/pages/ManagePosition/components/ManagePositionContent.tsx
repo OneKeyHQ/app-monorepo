@@ -109,6 +109,27 @@ export type IManagePositionPayWith = {
     isNative?: boolean;
     isPicked: boolean;
     directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
+    resolveDefaultPaySymbol?: (params: {
+      depositSymbol: string;
+      depositNetworkId: string;
+      preferSymbol?: string;
+      depositToken?: {
+        address?: string;
+        isNative?: boolean;
+        decimals?: number;
+        balanceMultiplier?: string;
+      };
+      swapOutputToken?: {
+        address?: string;
+        isNative?: boolean;
+        decimals?: number;
+        balanceMultiplier?: string;
+      };
+      zapInputs?: Array<{ address?: string; isNative?: boolean }>;
+      supportsSwapFunding?: boolean;
+      supportsStandaloneSwap?: boolean;
+      acrossNetworks?: boolean;
+    }) => string | undefined;
   }) => void;
   acrossNetworks?: boolean;
 };

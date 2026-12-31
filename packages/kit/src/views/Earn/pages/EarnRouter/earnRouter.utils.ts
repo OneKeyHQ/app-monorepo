@@ -505,6 +505,113 @@ export function pickDefaultPayTokenAcrossNetworks(
   return paysHere(all) ?? all[0];
 }
 
+export type IEarnDefaultPaySymbolResolver = (params: {
+  depositSymbol: string;
+  depositNetworkId: string;
+  preferSymbol?: string;
+  depositToken?: IEarnDepositFunding['depositToken'];
+  swapOutputToken?: IEarnDepositFunding['swapOutputToken'];
+  zapInputs?: IEarnDepositFunding['zapInputs'];
+  supportsSwapFunding?: boolean;
+  supportsStandaloneSwap?: boolean;
+  acrossNetworks?: boolean;
+}) => string | undefined;
+
+export function createEarnDefaultPaySymbolResolver({
+  groups,
+  payableSymbols,
+  swapNetworks,
+  getSwapNetworks,
+}: {
+  groups: IEarnDesktopWalletNetworkGroup[];
+  payableSymbols?: Set<string>;
+  swapNetworks?: IEarnSwapNetworkSupport[];
+  getSwapNetworks?: () => IEarnSwapNetworkSupport[] | undefined;
+}): IEarnDefaultPaySymbolResolver {
+  const payable = payableSymbols?.size ? payableSymbols : undefined;
+  return ({
+    depositSymbol,
+    depositNetworkId,
+    preferSymbol,
+    depositToken,
+    swapOutputToken,
+    zapInputs,
+    supportsSwapFunding = true,
+    supportsStandaloneSwap = true,
+    acrossNetworks = true,
+  }) => {
+    const resolvedDepositToken = depositToken
+      ? {
+          ...depositToken,
+          decimals: depositToken.decimals ?? 18,
+        }
+      : undefined;
+    const resolvedSwapOutputToken = swapOutputToken
+      ? {
+          ...swapOutputToken,
+          decimals: swapOutputToken.decimals ?? 18,
+        }
+      : undefined;
+    const funding: IEarnDepositFunding = {
+      depositNetworkId,
+      depositToken: resolvedDepositToken,
+      swapOutputToken: resolvedSwapOutputToken,
+      zapInputs,
+      supportsSwapFunding,
+      supportsStandaloneSwap,
+    };
+    const preferKey = preferSymbol?.toLowerCase();
+    if (acrossNetworks) {
+      const tokens = filterPayTokensBySwapNetworks({
+        tokens: listPayTokensAcrossNetworks({
+          groups,
+          depositSymbol,
+          depositNetworkId,
+          payableSymbols: payable,
+          depositToken: resolvedDepositToken,
+        }),
+        depositNetworkId,
+        swapNetworks: swapNetworks ?? getSwapNetworks?.(),
+      });
+      if (preferKey) {
+        const preferred = tokens.find(
+          (item) => item.token.symbol.toLowerCase() === preferKey,
+        );
+        if (preferred) {
+          return (
+            pickDefaultPayTokenAcrossNetworks(
+              tokens.filter(
+                (item) => item.token.symbol.toLowerCase() === preferKey,
+              ),
+              preferKey,
+              funding,
+            ) ?? preferred
+          ).token.symbol;
+        }
+      }
+      return pickDefaultPayTokenAcrossNetworks(tokens, depositSymbol, funding)
+        ?.token.symbol;
+    }
+    const group = groups.find((item) => item.networkId === depositNetworkId);
+    const tokens = listPayTokens({
+      group,
+      depositSymbol,
+      depositNetworkId,
+      payableSymbols: payable,
+      depositToken: resolvedDepositToken,
+    });
+    if (preferKey) {
+      const preferred = tokens.find(
+        (item) => item.token.symbol.toLowerCase() === preferKey,
+      );
+      if (preferred) {
+        return preferred.token.symbol;
+      }
+    }
+    return pickDefaultPayToken(tokens, funding)?.token.symbol;
+  };
+}
+
 /**
  * The networks Earn offers on, sorted so a key built from them holds still:
  * where views spanning every network fetch the wallet's balances fresh, as

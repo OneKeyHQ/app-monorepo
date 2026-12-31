@@ -1224,6 +1224,9 @@ const StakeSectionContent = ({
     payKey,
     setPayKey,
   ]);
+  const activeHandoffToken = handoff
+    ? (handoff.stakeToken ?? fundingDepositToken ?? tokenInfo?.token)
+    : undefined;
   // Pay with's picker: Swap's, kept to this network, in a modal over the
   // form. Picking another token starts the amount over, as an amount of the
   // last token means nothing in this one
@@ -1311,7 +1314,25 @@ const StakeSectionContent = ({
         });
       }
       if (!isPickCurrent()) return;
-      if (item.key === payToken?.key) {
+      const isSameAsActiveToken = activeHandoffToken
+        ? item.networkId === networkId &&
+          Boolean(item.token.isNative) ===
+            Boolean(activeHandoffToken.isNative) &&
+          normalizeEarnPayTokenAddress({
+            networkId,
+            address: item.token.address,
+            isNative: item.token.isNative,
+          }) ===
+            normalizeEarnPayTokenAddress({
+              networkId,
+              address: activeHandoffToken.address,
+              isNative: activeHandoffToken.isNative,
+            })
+        : item.key === payToken?.key;
+      if (isSameAsActiveToken) {
+        if (handoff && payKey !== item.key) {
+          setPayKey(item.key);
+        }
         return true;
       }
       // The form is built again for the new token (another path, its own
@@ -1333,8 +1354,10 @@ const StakeSectionContent = ({
     },
     [
       accountId,
+      activeHandoffToken,
       depositSymbol,
       formOwnerCapability,
+      handoff,
       isPayAcrossNetworks,
       isExternalForm,
       intl,
@@ -1344,6 +1367,7 @@ const StakeSectionContent = ({
       pay.isExternalOwner,
       pay.owner,
       pay.pickerOwnerKey,
+      payKey,
       payToken?.key,
       payWith,
       setPayKey,
@@ -1366,16 +1390,25 @@ const StakeSectionContent = ({
         payTokenAddresses: payTokenAddressesKey
           ? payTokenAddressesKey.split(',')
           : [],
-        selectedToken: payToken
-          ? {
-              address: payToken.token.address,
-              isNative: Boolean(payToken.token.isNative),
-              networkId: payToken.networkId || networkId,
-              ...(acrossNetworks
-                ? { payWithAccountId: payToken.accountId }
-                : undefined),
-            }
-          : undefined,
+        selectedToken:
+          (activeHandoffToken ?? payToken?.token)
+            ? {
+                address: (activeHandoffToken ?? payToken?.token)?.address ?? '',
+                isNative: Boolean(
+                  (activeHandoffToken ?? payToken?.token)?.isNative,
+                ),
+                networkId: activeHandoffToken
+                  ? networkId
+                  : payToken?.networkId || networkId,
+                ...(acrossNetworks
+                  ? {
+                      payWithAccountId: activeHandoffToken
+                        ? accountId
+                        : payToken?.accountId,
+                    }
+                  : undefined),
+              }
+            : undefined,
         acrossNetworks,
         usdAiOnly: isUSDai,
         externalOwner: pay.owner,
@@ -1440,6 +1473,7 @@ const StakeSectionContent = ({
     });
   }, [
     accountId,
+    activeHandoffToken,
     canPickPayToken,
     formOwnerCapability,
     handlePickPayToken,
@@ -1735,6 +1769,7 @@ const StakeSectionContent = ({
   const reportedPayIsNative = Boolean(reportedPayToken?.isNative);
   const reportedPayNetworkId = handoff ? networkId : payTokenNetworkId;
   const reportedPayIsPicked = handoff ? true : isPayTokenPicked;
+  const resolveDefaultPaySymbol = pay.resolveDefaultPaySymbol;
   useEffect(() => {
     onPayTokenChange?.(
       reportedPaySymbol
@@ -1745,6 +1780,7 @@ const StakeSectionContent = ({
             isNative: reportedPayIsNative,
             isPicked: reportedPayIsPicked,
             directPayInputs,
+            resolveDefaultPaySymbol,
           }
         : undefined,
     );
@@ -1756,6 +1792,7 @@ const StakeSectionContent = ({
     reportedPayIsPicked,
     reportedPayNetworkId,
     reportedPaySymbol,
+    resolveDefaultPaySymbol,
   ]);
 
   let comparisonPaySymbol = '';

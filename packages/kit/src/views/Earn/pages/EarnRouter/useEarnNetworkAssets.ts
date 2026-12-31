@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -16,6 +16,7 @@ import type {
 } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 
 import {
   collectLendingOffers,
@@ -45,10 +46,15 @@ import {
   groupCatalogDeposits,
 } from './earnCatalogAssets';
 import {
+  createEarnDefaultPaySymbolResolver,
   getEarnContractBalance,
   listEarnNetworkIds,
   listPayTokens,
 } from './earnRouter.utils';
+import {
+  getCachedPayWithSwapNetworks,
+  readPayWithSwapNetworks,
+} from './EarnRouterPayWith';
 import { readEarnAssetProtocols } from './readEarnAssetProtocols';
 import {
   getProtocolTokenKey,
@@ -58,6 +64,7 @@ import {
 } from './readEarnProtocolTokenAddresses';
 import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
 
+import type { IEarnDefaultPaySymbolResolver } from './earnRouter.utils';
 import type { IDesktopCatalogRow } from '../../components/desktopHome/desktopCatalog';
 import type {
   IEarnDesktopHoldOffer,
@@ -97,6 +104,8 @@ export type IEarnNetworkAssets = {
   // ranks them for its default
   heldNetworkIdsBySymbol: Map<string, string[]>;
   heldFiatBySymbol?: Map<string, Map<string, number>>;
+  payableSymbols?: ReadonlySet<string>;
+  resolveDefaultPaySymbol?: IEarnDefaultPaySymbolResolver;
   // The networks Earn pays on, those the wallet holds any of first: the
   // selector's network column
   networks: IEarnAssetSelectNetwork[];
@@ -196,6 +205,32 @@ export function useEarnNetworkAssets({
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
   const [{ availableAssetsByType = {} }] = useEarnAtom();
+  const payableSymbols = useMemo(
+    () =>
+      new Set(
+        Object.values(availableAssetsByType).flatMap((list) =>
+          (list ?? []).map((asset) => asset.symbol.toLowerCase()),
+        ),
+      ),
+    [availableAssetsByType],
+  );
+  const [swapNetworks, setSwapNetworks] = useState<ISwapNetwork[] | undefined>(
+    () =>
+      typeof getCachedPayWithSwapNetworks === 'function'
+        ? getCachedPayWithSwapNetworks()
+        : undefined,
+  );
+  useEffect(() => {
+    if (!enabled || networkId || typeof readPayWithSwapNetworks !== 'function')
+      return undefined;
+    let active = true;
+    void readPayWithSwapNetworks().then((networks) => {
+      if (active && networks) setSwapNetworks(networks);
+    });
+    return () => {
+      active = false;
+    };
+  }, [enabled, networkId]);
   const assets = useMemo(
     () =>
       desktop
@@ -452,6 +487,21 @@ export function useEarnNetworkAssets({
   // The desktop public catalog follows the home list, even on networks
   // the wallet cannot use. Keep wallet scope for account recommendations.
   const { accountNetworkIds, isLoaded: isWalletLoaded } = wallet;
+  const resolveDefaultPaySymbol = useMemo(
+    () =>
+      typeof createEarnDefaultPaySymbolResolver === 'function'
+        ? createEarnDefaultPaySymbolResolver({
+            groups: wallet.networkGroups,
+            payableSymbols,
+            swapNetworks,
+            getSwapNetworks:
+              typeof getCachedPayWithSwapNetworks === 'function'
+                ? getCachedPayWithSwapNetworks
+                : undefined,
+          })
+        : undefined,
+    [payableSymbols, swapNetworks, wallet.networkGroups],
+  );
   return useMemo(() => {
     const accountScope =
       !networkId && accountNetworkIds.length
@@ -720,6 +770,8 @@ export function useEarnNetworkAssets({
       offersBySymbol,
       heldNetworkIdsBySymbol,
       heldFiatBySymbol,
+      payableSymbols,
+      resolveDefaultPaySymbol,
       networks,
       networkById: new Map(networks.map((item) => [item.id, item])),
       stableSymbols,
@@ -751,8 +803,10 @@ export function useEarnNetworkAssets({
     lendingOffers,
     network,
     networkId,
+    payableSymbols,
     protocolTokenAddresses,
     protocols,
+    resolveDefaultPaySymbol,
     stableSymbols,
   ]);
 }

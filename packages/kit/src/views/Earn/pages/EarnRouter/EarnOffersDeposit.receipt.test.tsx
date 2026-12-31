@@ -77,6 +77,11 @@ let mockCurrentForm: {
       isNative?: boolean;
       isPicked: boolean;
       directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
+      resolveDefaultPaySymbol?: (params: {
+        depositSymbol: string;
+        depositNetworkId: string;
+        preferSymbol?: string;
+      }) => string | undefined;
     }) => void;
     initialAmountPaySymbol?: string;
   };
@@ -4153,5 +4158,117 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.initialAmount).toBe('0.01');
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
     splitHoldingView.unmount();
+
+    // Case F (P1-R10-01 clear-then-retype during WETH handoff before WETH key arrives): switching to Morpho ETH must NOT carry 0.0100 as sUSDe
+    const morphoEthOffer = {
+      kind: 'protocol' as const,
+      key: 'eth-morpho',
+      apr: 3.1,
+      isFixedRate: false,
+      item: {
+        symbol: 'ETH',
+        network: { networkId: 'evm--1' },
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Morpho ETH',
+          vault: '0x4444444444444444444444444444444444444444',
+        },
+      },
+    };
+    mockVisibleOffers = [
+      etherFiEthOffer,
+      morphoEthOffer,
+    ] as unknown as typeof mockOffers;
+    const clearRetypeView = render(
+      <EarnOffersDeposit
+        symbol="ETH"
+        networkId="evm--1"
+        offerKey="eth-etherfi"
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'sUSDe',
+        networkId: 'evm--1',
+        address: '0x9D39A5DE30e57443BfF2A8307A4256c8797A3497',
+        isNative: false,
+        isPicked: false,
+      });
+      mockCurrentForm.onAmountChange?.('32');
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onHandoffAmount?.({
+        amount: '0.0123',
+        symbol: 'WETH',
+      });
+    });
+    // Before WETH key arrives, user clears input '' and types '0.0100' (still WETH), then switches to Morpho ETH (whose default pay is sUSDe)
+    act(() => {
+      mockCurrentForm.onAmountChange?.('');
+    });
+    act(() => {
+      mockCurrentForm.onAmountChange?.('0.0100');
+    });
+    const mountsBeforeMorphoSwitch = mockFormMountCount;
+    fireEvent.click(screen.getByRole('button', { name: 'eth-morpho' }));
+    expect(mockFormMountCount).toBeGreaterThan(mountsBeforeMorphoSwitch);
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    clearRetypeView.unmount();
+
+    // Case G (P2-R9-01 cross-network child-only refresh + P2-R13-01 non-payable token filtering): Arb -> Base -> child refreshes ETH > USDT while parent networkAssets stays stale & includes non-payable TEST/ZEC -> type 0.01 ETH -> back to Arb preserves 0.01 ETH
+    mockVisibleOffers = [
+      arbMorpho1,
+      baseMorphoOffer,
+    ] as unknown as typeof mockOffers;
+    const staleParentWithNonPayableAssets: IEarnNetworkAssets = {
+      ...splitHoldingAssets,
+      payableSymbols: new Set(['eth', 'usdc', 'usdt']),
+      heldNetworkIdsBySymbol: new Map([
+        ['eth', ['evm--42161']],
+        ['usdt', ['evm--42161']],
+        ['test', ['evm--42161']],
+      ]),
+      heldFiatBySymbol: new Map([
+        ['eth', new Map([['evm--42161', 1]])],
+        ['usdt', new Map([['evm--42161', 10]])],
+        ['test', new Map([['evm--42161', 500]])],
+      ]),
+    };
+    const childRefreshView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC' }}
+        networkAssets={staleParentWithNonPayableAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDT',
+        networkId: 'evm--42161',
+        address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9',
+        isNative: false,
+        isPicked: false,
+        resolveDefaultPaySymbol: () => 'USDT',
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'base-morpho-1' }));
+    // Only child usePayTokens refreshes so ETH ($100) now outranks USDT ($10), while parent networkAssets remains un-refreshed
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--42161',
+        address: '',
+        isNative: true,
+        isPicked: false,
+        resolveDefaultPaySymbol: () => 'ETH',
+      });
+      mockCurrentForm.onAmountChange?.('0.01');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-1' }));
+    expect(mockCurrentForm.initialAmount).toBe('0.01');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
+    childRefreshView.unmount();
   });
 });
