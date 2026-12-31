@@ -180,6 +180,8 @@ function BulkRevoke() {
 
   const isAborted = useRef(false);
   const progressStateRef = useRef(progressState);
+  // Goes up while a run is parked, so a revoke can tell that it waited.
+  const parkedCountRef = useRef(0);
 
   // Parks a paused run until it is resumed or cancelled. Resolves to false
   // once the run is aborted so the caller leaves the loop without touching
@@ -190,6 +192,7 @@ function BulkRevoke() {
     if (progressStateRef.current === ERevokeProgressState.InProgress) {
       return true;
     }
+    parkedCountRef.current += 1;
     await timerUtils.wait(1000);
     return waitUntilInProgress();
   }, [isAborted]);
@@ -473,7 +476,10 @@ function BulkRevoke() {
         const plan = groupPlans.get(groupKey);
 
         // The txs were built together before this page opened: each is
-        // refreshed when its turn comes.
+        // refreshed when its turn comes. One that waited through a pause
+        // after that starts over, so nothing is ordered or signed for a tx
+        // that may be past its time.
+        const parkedCount = parkedCountRef.current;
         let updatedTx = await refreshExpiringTx(tx);
 
         if (!(await waitUntilInProgress())) {
@@ -585,6 +591,11 @@ function BulkRevoke() {
           totalFiatForDisplay: feeResult.totalFiatForDisplay,
         };
 
+        if (parkedCountRef.current !== parkedCount) {
+          i -= 1;
+          continue;
+        }
+
         // This revoke goes ahead: the rental its group planned is ordered
         // and paid now, once, and not for a group none of whose revokes got
         // here.
@@ -609,7 +620,7 @@ function BulkRevoke() {
           }
         }
         const rental = readRental();
-        if (rental === 'expired') {
+        if (rental === 'expired' || parkedCountRef.current !== parkedCount) {
           i -= 1;
           continue;
         }
