@@ -1,9 +1,10 @@
-import type { IWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
-
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
-import type { ILoggerUtmParams } from '../../../utmParams';
+import type {
+  ILoggerUtmParams,
+  ILoggerWebOpenParams,
+} from '../../../utmParams';
 
 export class RouterScene extends BaseScene {
   @LogToLocal()
@@ -50,7 +51,7 @@ export class RouterScene extends BaseScene {
   }
 
   @LogToServer()
-  public webToAppOpened(params: IWebOpenAttribution & ILoggerUtmParams) {
+  public webToAppOpened(params: ILoggerWebOpenParams) {
     return params;
   }
 

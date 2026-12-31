@@ -3,9 +3,13 @@ import {
   normalizeUtmValue,
 } from '../utils/webOpenInAppLinkCore';
 
-import type { IWebUtmParams } from '../utils/webOpenInAppLinkCore';
+import type {
+  IWebOpenAttribution,
+  IWebUtmParams,
+} from '../utils/webOpenInAppLinkCore';
 
 export type ILoggerUtmParams = IWebUtmParams;
+export type ILoggerWebOpenParams = IWebOpenAttribution & ILoggerUtmParams;
 
 const loggerGlobalUtmParams: ILoggerUtmParams = {};
 const reportedUtmParamSnapshots = new Set<string>();
