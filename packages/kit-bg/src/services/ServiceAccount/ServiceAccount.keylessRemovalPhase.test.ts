@@ -619,15 +619,37 @@ describe('ServiceAccount Keyless removal phase', () => {
     expect(finalizeRemovedKeylessWalletSideEffects).not.toHaveBeenCalled();
   });
 
-  test.each([false, true])(
-    'declines removal without an explicit commit boundary (retired acknowledged: %s)',
-    async (acknowledged) => {
-      const { remove, removeWallet } = setupRemoval(acknowledged);
-      removeWallet.mockImplementationOnce(async ({ assertCanCommit }) => {
-        assertCanCommit?.(false);
+  function setupAutoCommit(acknowledged = false) {
+    const context = setupRemoval(acknowledged);
+    jest
+      .mocked(simpleDb.botWallet.getBotWalletsForParent)
+      .mockResolvedValue([]);
+    context.removeWallet.mockImplementationOnce(async ({ assertCanCommit }) =>
+      assertCanCommit?.(false),
+    );
+    return context;
+  }
+
+  test('an irreversible acknowledgement needs no explicit IndexedDB commit', async () => {
+    const { remove, removeWallet } = setupAutoCommit(true);
+    await expect(remove()).resolves.toBe(true);
+    expect(removeWallet.mock.calls).toEqual([[{ walletId: keylessWallet.id }]]);
+  });
+
+  test.each([EKeylessSunsetPhase.RecoveryOnly, EKeylessSunsetPhase.Retired])(
+    'rechecks %s before falling back to IndexedDB auto-commit',
+    async (phase) => {
+      const { remove, removeWallet, serviceSetting } = setupAutoCommit();
+      serviceSetting.getEffectiveKeylessSunsetConfigSync.mockReturnValue({
+        phase,
       });
-      await expect(remove()).resolves.toBe(false);
-      expect(simpleDb.botWallet.getBotWalletsForParent).not.toHaveBeenCalled();
+      const allowed = phase !== EKeylessSunsetPhase.Retired;
+      await expect(remove()).resolves.toBe(allowed);
+      expect(removeWallet).toHaveBeenCalledTimes(allowed ? 2 : 1);
+      if (allowed)
+        expect(removeWallet).toHaveBeenLastCalledWith({
+          walletId: keylessWallet.id,
+        });
     },
   );
 

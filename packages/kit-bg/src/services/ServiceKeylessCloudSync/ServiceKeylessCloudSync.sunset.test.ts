@@ -1,3 +1,4 @@
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import type { IPrimeCloudSyncPersistAtomData } from '../../states/jotai/atoms/prime';
@@ -176,9 +177,13 @@ describe('admitting a new sync', () => {
     };
   }
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
 
-  function setupMigration() {
+  function setupMigration(retireOnSwitch = false) {
     const context = setup(Active);
     const { service } = context;
     const walletId = 'hd-keyless-1';
@@ -187,18 +192,27 @@ describe('admitting a new sync', () => {
       isCloudSyncEnabledKeyless: false,
       currentCloudSyncKeylessWalletId: walletId,
     };
+    let persisted = state;
+    const persistEnable = jest.fn(async () => undefined);
     const enabledWrites: boolean[] = [];
     mockSync.get.mockImplementation(async () => state);
     mockSync.set.mockImplementation(
       async (update: (v: typeof state) => typeof state) => {
         state = update(state);
         enabledWrites.push(!!state.isCloudSyncEnabledKeyless);
+        if (retireOnSwitch && state.isCloudSyncEnabledKeyless) {
+          context.getEffectiveKeylessSunsetConfig.mockResolvedValue({
+            phase: Retired,
+          });
+        }
+        if (state.isCloudSyncEnabledKeyless) await persistEnable();
+        persisted = state;
       },
     );
     const clearLocalMasterPassword = jest.fn(async () => undefined);
     const closing = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    // Pause the real OneKey ID disable after its persisted write.
+    // Pause cache invalidation while the legacy mode is still available.
     const prime = Object.assign(
       Object.create(ServicePrimeCloudSync.prototype) as InstanceType<
         typeof ServicePrimeCloudSync
@@ -206,6 +220,7 @@ describe('admitting a new sync', () => {
       {
         backgroundApi: service.backgroundApi,
         startServerSyncFlow: context.startServerSyncFlow,
+        cancelPublicAccountSnapshotImport: jest.fn(),
         clearCachedSyncCredential: async () => {
           closing.resolve();
           await release.promise;
@@ -217,23 +232,22 @@ describe('admitting a new sync', () => {
       serviceMasterPassword: { clearLocalMasterPassword },
       servicePrimeCloudSync: prime,
     });
-    const hydrate = jest
-      .spyOn(service, 'hydrateKeylessSyncCredentialFromStorageIfNeeded')
-      .mockResolvedValue(undefined);
+    mockStorage.getCredential.mockResolvedValue(null);
     return {
       ...context,
       closing,
       release,
-      hydrate,
       clearLocalMasterPassword,
       enabledWrites,
       getState: () => state,
+      getPersisted: () => persisted,
+      persistEnable,
       prime,
     };
   }
 
   it.each([RecoveryOnly, Retired, Active])(
-    'rechecks %s after disabling OneKey ID and before committing software sync',
+    'rechecks %s after preparing the switch and before committing software sync',
     async (phase) => {
       const migration = setupMigration();
       const result = migration.service.toggleCloudSyncKeyless({
@@ -279,24 +293,106 @@ describe('admitting a new sync', () => {
     expect(migration.startServerSyncFlow).not.toHaveBeenCalled();
   });
 
-  it('does not launch software sync if the phase changes during credential hydration', async () => {
-    const migration = setupMigration();
-    mockStorage.getCredential.mockResolvedValue(null);
-    migration.hydrate.mockImplementationOnce(async () => {
-      migration.getEffectiveKeylessSunsetConfig.mockResolvedValue({
-        phase: RecoveryOnly,
+  it.each(['hydration', 'dialog', 'mode write', 'first sync'] as const)(
+    'preserves OneKey ID when sunset interrupts the %s',
+    async (stage) => {
+      const migration = setupMigration(stage === 'mode write');
+      const { service, getEffectiveKeylessSunsetConfig } = migration;
+      migration.release.resolve();
+      if (stage === 'hydration') {
+        mockStorage.getCredential.mockImplementationOnce(async () => {
+          expect(migration.getState().isCloudSyncEnabled).toBe(true);
+          getEffectiveKeylessSunsetConfig.mockResolvedValue({
+            phase: RecoveryOnly,
+          });
+          return null;
+        });
+      } else if (stage === 'first sync') {
+        migration.startServerSyncFlow.mockImplementationOnce(async () => {
+          getEffectiveKeylessSunsetConfig.mockResolvedValue({ phase: Retired });
+          await service.disableSoftwareKeylessCloudSyncIfSunset();
+        });
+      } else if (stage === 'dialog') {
+        jest
+          .spyOn(service, 'showDialogLoading')
+          .mockImplementation(async () => {
+            getEffectiveKeylessSunsetConfig.mockResolvedValue({
+              phase: Retired,
+            });
+          });
+      }
+      await expect(
+        service.toggleCloudSyncKeyless({
+          enabled: true,
+          silentEnable: stage !== 'dialog',
+          forceEnable: stage !== 'dialog',
+        }),
+      ).resolves.toBe(false);
+      expect(migration.getState()).toMatchObject({
+        isCloudSyncEnabled: true,
+        isCloudSyncEnabledKeyless: false,
       });
-    });
-    migration.release.resolve();
-    await expect(
-      migration.service.toggleCloudSyncKeyless({
+      expect(migration.clearLocalMasterPassword).not.toHaveBeenCalled();
+      expect(migration.startServerSyncFlow).toHaveBeenCalledTimes(
+        stage === 'first sync' ? 1 : 0,
+      );
+    },
+  );
+
+  it.each([
+    { silentEnable: false, retireOnSwitch: true },
+    { silentEnable: true, retireOnSwitch: false },
+  ])(
+    'rolls back a failed mode write (silent: $silentEnable, retired: $retireOnSwitch)',
+    async ({ silentEnable, retireOnSwitch }) => {
+      const migration = setupMigration(retireOnSwitch);
+      const error = new Error('mode write failed');
+      migration.persistEnable.mockRejectedValueOnce(error);
+      migration.release.resolve();
+      await expect(
+        migration.service.toggleCloudSyncKeyless({
+          enabled: true,
+          silentEnable,
+          forceEnable: silentEnable,
+        }),
+      ).rejects.toBe(error);
+      expect(migration.getState()).toMatchObject({
+        isCloudSyncEnabled: true,
+        isCloudSyncEnabledKeyless: false,
+      });
+      expect(migration.getPersisted()).toEqual(migration.getState());
+      expect(migration.clearLocalMasterPassword).not.toHaveBeenCalled();
+      expect(migration.startServerSyncFlow).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    'retries only password cleanup after a forced migration (repeat enable: %s)',
+    async (repeat) => {
+      const migration = setupMigration();
+      const { clearLocalMasterPassword, startServerSyncFlow } = migration;
+      migration.release.resolve();
+      if (repeat) {
+        startServerSyncFlow.mockImplementationOnce(async () => {
+          await migration.service.setCloudSyncEnabledKeyless(true);
+        });
+      }
+      clearLocalMasterPassword.mockRejectedValueOnce(
+        new Error('storage write failed'),
+      );
+      await migration.service.toggleCloudSyncKeyless({
         enabled: true,
         silentEnable: true,
-      }),
-    ).resolves.toBe(false);
-    expect(migration.startServerSyncFlow).not.toHaveBeenCalled();
-    expect(migration.getState().isCloudSyncEnabledKeyless).toBe(false);
-  });
+        forceEnable: true,
+      });
+      expect(startServerSyncFlow).toHaveBeenCalledTimes(1);
+      expect(clearLocalMasterPassword).toHaveBeenCalledTimes(2);
+      expect(clearLocalMasterPassword).toHaveBeenLastCalledWith({
+        skipDisableCloudSync: true,
+      });
+      expect(migration.getState().isCloudSyncEnabledKeyless).toBe(true);
+    },
+  );
 
   it.each([RecoveryOnly, Retired])(
     'rejects both software entrypoints in %s before any prompt or migration',

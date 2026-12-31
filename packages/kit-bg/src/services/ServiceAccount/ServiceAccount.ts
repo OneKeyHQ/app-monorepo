@@ -5968,24 +5968,28 @@ class ServiceAccount extends ServiceBase {
     const removalBlocked = new OneKeyLocalError(
       'Keyless wallet removal could not be authorized at commit',
     );
+    const explicitCommitUnavailable = new OneKeyLocalError(
+      'IndexedDB requires auto-commit',
+    );
+    const warningExpired = () =>
+      needsConfirmation(
+        serviceSetting.getEffectiveKeylessSunsetConfigSync().phase,
+      );
+    const assertCanCommit = (canCommit: boolean) => {
+      if (warningExpired()) throw removalBlocked;
+      if (!canCommit) throw explicitCommitUnavailable;
+    };
     try {
-      await localDb.removeWallet({
-        walletId,
-        assertCanCommit: (canCommit) => {
-          if (
-            !canCommit ||
-            needsConfirmation(
-              serviceSetting.getEffectiveKeylessSunsetConfigSync().phase,
-            )
-          ) {
-            throw removalBlocked;
-          }
-        },
-      });
+      await localDb.removeWallet(
+        expectedKeylessRetired ? { walletId } : { walletId, assertCanCommit },
+      );
     } catch (error) {
-      // Only a confirmed veto may abandon the identity exit journal.
       if (error === removalBlocked) return false;
-      throw error;
+      if (error !== explicitCommitUnavailable) throw error;
+      // IndexedDB reports this before issuing any writes. Recheck once more
+      // after unwinding the empty transaction, then let the browser commit.
+      if (warningExpired()) return false;
+      await localDb.removeWallet({ walletId });
     }
     await this.removeChildBotWalletsForKeylessParent({
       parentKeylessWalletId: walletId,

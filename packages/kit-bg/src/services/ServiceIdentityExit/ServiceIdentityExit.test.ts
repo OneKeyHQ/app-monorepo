@@ -1490,7 +1490,9 @@ describe('ServiceIdentityExit', () => {
         expect(removeWallet).toHaveBeenCalledTimes(1);
         expect(removeWallet).toHaveBeenCalledWith({
           walletId: wallet.id,
-          assertCanCommit: expect.any(Function),
+          ...(before === Retired
+            ? {}
+            : { assertCanCommit: expect.any(Function) }),
         });
       }
     });
