@@ -17,6 +17,7 @@ const mockActiveAccount = { accountId: 'wallet-a', accountAddress: address };
 let mockWithdrawable: string;
 let mockUsdc: string | null | undefined;
 let mockPartialUsdc: string | undefined;
+let mockMainDexUsdc: string | undefined;
 let mockMode: string | undefined;
 let mockModeSource: 'live' | 'cache';
 let mockModeAddress = address;
@@ -78,6 +79,7 @@ jest.mock('../../states/jotai/atoms', () => ({
       availableUsdc:
         mockUsdc === undefined ? mockWithdrawable : (mockUsdc ?? undefined),
       partialUsdcWithdrawable: mockPartialUsdc,
+      mainDexWithdrawable: mockMainDexUsdc,
       isLoading: mockValuationLoading,
     }),
   },
@@ -141,6 +143,7 @@ describe('USDC withdrawal emergency policy', () => {
     mockModeAddress = address;
     mockUsdc = undefined;
     mockPartialUsdc = undefined;
+    mockMainDexUsdc = undefined;
     mockModeSource = 'live';
     mockMode = 'unifiedAccount';
     fetchUserAbstraction.mockReset().mockResolvedValue(undefined);
@@ -268,6 +271,7 @@ describe('USDC withdrawal emergency policy', () => {
           expect(send).not.toHaveBeenCalled();
           mockDisplayCache = source === 'spot' ? 'perp' : 'spot';
           mockWithdrawable = '3.01';
+          mockMainDexUsdc = mode === 'disabled' ? '3.01' : '0';
           await expect(service.withdraw(request)).rejects.toThrow();
           await service.withdraw({ ...request, amount: '3' });
           expect(send).toHaveBeenCalledTimes(1);
@@ -303,6 +307,7 @@ describe('USDC withdrawal emergency policy', () => {
         mockUsdc = null;
         await expect(service.withdraw(request)).rejects.toThrow();
         mockUsdc = '3.01';
+        mockMainDexUsdc = '3.01';
         await expect(service.withdraw(request)).rejects.toThrow();
         expect(send).not.toHaveBeenCalled();
         await service.withdraw({ ...request, amount: '3' });
@@ -310,18 +315,46 @@ describe('USDC withdrawal emergency policy', () => {
         expect(signingGuard).toBeDefined();
         expect(() => signingGuard?.()).not.toThrow();
         mockUsdc = '3';
+        mockMainDexUsdc = '3';
         expect(() => signingGuard?.()).toThrow();
+      });
+
+      it('keeps the main DEX limit when metadata completes during signing', async () => {
+        mockMode = 'disabled';
+        mockUsdc = null;
+        mockPartialUsdc = '100';
+        mockMainDexUsdc = '100';
+        await service.withdraw(request);
+        expect(signingGuard).toBeDefined();
+        expect(() => signingGuard?.()).not.toThrow();
+
+        mockPartialUsdc = undefined;
+        mockUsdc = '20';
+        mockMainDexUsdc = '0';
+        expect(() => signingGuard?.()).toThrow(
+          ETranslations.earn_insufficient_balance,
+        );
+        await expect(service.withdraw(request)).rejects.toThrow(
+          ETranslations.earn_insufficient_balance,
+        );
+        expect(send).toHaveBeenCalledTimes(1);
+        mockMainDexUsdc = '10.01';
+        mockUsdc = '30.01';
+        await service.withdraw(request);
+        expect(send).toHaveBeenCalledTimes(2);
       });
 
       it('reserves the fee against only the confirmed USDC in a partial summary', async () => {
         mockMode = 'disabled';
         mockUsdc = null;
         mockPartialUsdc = '0';
+        mockMainDexUsdc = '0';
         mockWithdrawable = '23';
         await expect(service.withdraw(request)).rejects.toThrow(
           ETranslations.earn_insufficient_balance,
         );
         mockPartialUsdc = '100';
+        mockMainDexUsdc = '100';
         mockWithdrawable = '120';
         mockDisplayCache = 'perp';
         await expect(service.withdraw(request)).rejects.toThrow(
@@ -337,8 +370,10 @@ describe('USDC withdrawal emergency policy', () => {
           expect.objectContaining({ amount: '10', sourceDex: '' }),
         );
         mockPartialUsdc = '10.01';
+        mockMainDexUsdc = '10.01';
         expect(() => signingGuard?.()).not.toThrow();
         mockPartialUsdc = '10';
+        mockMainDexUsdc = '10';
         expect(() => signingGuard?.()).toThrow(
           ETranslations.earn_insufficient_balance,
         );
@@ -407,6 +442,20 @@ describe('USDC withdrawal emergency policy', () => {
         expect(send).toHaveBeenCalledTimes(1);
         expect(withdraw3).not.toHaveBeenCalled();
       });
+    },
+  );
+
+  it.each([false, true])(
+    'preserves the complete bridge balance (forced: %s)',
+    async (forced) => {
+      if (forced) policy.withdrawChannel = 'legacy';
+      jest.mocked(getLiveUsdcWithdrawRoute).mockResolvedValue('bridge');
+      mockMode = 'disabled';
+      mockUsdc = '20';
+      mockMainDexUsdc = '0';
+      await service.withdraw(params);
+      expect(withdraw3).toHaveBeenCalledTimes(1);
+      expect(() => signingGuard?.()).not.toThrow();
     },
   );
 

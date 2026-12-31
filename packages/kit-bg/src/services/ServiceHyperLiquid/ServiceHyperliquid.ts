@@ -3106,6 +3106,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         withdrawable: webData2.clearinghouseState?.withdrawable,
         // webData2 reports only the default (USDC) clearinghouse.
         usdcWithdrawable: webData2.clearinghouseState?.withdrawable,
+        mainDexWithdrawable: webData2.clearinghouseState?.withdrawable,
         totalUnrealizedPnl,
       };
       await perpsActiveAccountSummaryAtom.set((prev) =>
@@ -3249,9 +3250,10 @@ export default class ServiceHyperliquid extends ServiceBase {
       usdcWithdrawable: hasUnknownCollateral
         ? undefined
         : usdcWithdrawable.toFixed(),
+      mainDexWithdrawable: mainDex,
       partialUsdcWithdrawable:
         hasUnknownCollateral && mainDex
-          ? { mainDex, knownTotal: usdcWithdrawable.toFixed() }
+          ? usdcWithdrawable.toFixed()
           : undefined,
       accountValue: aggregated.accountValue.toFixed(),
       totalMarginUsed: aggregated.totalMarginUsed.toFixed(),

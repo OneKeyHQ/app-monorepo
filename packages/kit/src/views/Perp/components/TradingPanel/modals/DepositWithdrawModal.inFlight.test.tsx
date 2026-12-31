@@ -123,10 +123,11 @@ const mockWithdraw = jest.fn();
 const mockWithdrawRoute = mockStore<'bridge' | 'cctp' | undefined>('bridge');
 const mockWithdrawDestination = mockStore('arbitrum');
 const mockRetryRoute = jest.fn(async () => true);
-let mockWithdrawReady = false;
+let mockWithdrawReady: boolean | 'cache' = false;
 let mockWithdrawalBalance: {
   availableUsdc?: string;
   partialUsdcWithdrawable?: string;
+  mainDexWithdrawable?: string;
 };
 let mockPressKey: (key: string) => void;
 let mockAmountInput: ComponentProps<typeof AutoSizeAmountInput>;
@@ -341,7 +342,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
       ? {
           accountAddress: mockAccount.get().accountAddress,
           mode: 'disabled',
-          source: 'live',
+          source: mockWithdrawReady === 'cache' ? 'cache' : 'live',
         }
       : undefined,
   ],
@@ -484,6 +485,7 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
   };
   return {
     text: () => button()?.textContent,
+    maxButton: () => form.queryByTestId('perp-withdraw-max'),
     fillPercent: async (percent: number) => {
       fireEvent.click(form.getByTestId(`perp-dw-shortcut-${percent}`));
       await settle();
@@ -659,6 +661,75 @@ it.each(['page', 'dialog'] as const)(
     expect(mockWithdraw).toHaveBeenCalledWith(
       expect.objectContaining({ amount: '10' }),
     );
+  },
+);
+
+it('keeps a live main balance visible while rechecking a cached mode', async () => {
+  mockRouteParams = { actionType: 'withdraw' };
+  mockWithdrawReady = 'cache';
+  mockWithdrawRoute.set('cctp');
+  mockWithdrawalBalance = { availableUsdc: '120', mainDexWithdrawable: '100' };
+  const mode = createDeferred<string>();
+  mockFetchMode.mockReturnValueOnce(mode.promise);
+  const form = await openForm('dialog');
+  await form.enterAmount('10');
+  expect(form.maxButton()).not.toBeNull();
+  expect(form.text()).not.toBe(ETranslations.earn_insufficient_balance);
+  await form.press();
+  expect(mockWithdraw).not.toHaveBeenCalled();
+  mockWithdrawReady = true;
+  mode.resolve('disabled');
+  await settle();
+  await form.press();
+  expect(mockWithdraw).toHaveBeenCalledTimes(1);
+  expect(Toast.error).not.toHaveBeenCalled();
+});
+
+it('does not treat a display-only total as zero or as spendable main DEX USDC', async () => {
+  mockRouteParams = { actionType: 'withdraw' };
+  mockWithdrawReady = true;
+  mockWithdrawRoute.set('cctp');
+  mockWithdrawalBalance = { availableUsdc: '120' };
+  const form = await openForm('dialog');
+  await form.enterAmount('10');
+  expect(form.maxButton()).toBeNull();
+  expect(form.text()).not.toBe(ETranslations.earn_insufficient_balance);
+  await form.press();
+  expect(mockWithdraw).not.toHaveBeenCalled();
+  expect(Toast.error).not.toHaveBeenCalled();
+
+  mockWithdrawalBalance = { availableUsdc: '20', mainDexWithdrawable: '0' };
+  await form.enterAmount('9');
+  expect(form.maxButton()).not.toBeNull();
+  expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+  mockWithdrawalBalance = { availableUsdc: '120', mainDexWithdrawable: '100' };
+  await form.enterAmount('11');
+  await form.press();
+  expect(mockWithdraw).toHaveBeenCalledTimes(1);
+});
+
+it.each(['hyperevm', 'arbitrum'] as const)(
+  'uses only main DEX USDC for the %s amount and Max with complete metadata',
+  async (destination) => {
+    platformEnv.isNative = true;
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawReady = true;
+    mockWithdrawDestination.set(destination);
+    mockWithdrawRoute.set('cctp');
+    mockWithdrawalBalance = {
+      availableUsdc: '120',
+      mainDexWithdrawable: '100',
+    };
+    const form = await openForm();
+    await form.fillPercent(100);
+    expect(form.amount()).toBe('99.99');
+    await form.enterAmount('100');
+    expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+    await form.press();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+    await form.enterAmount('10');
+    await form.press();
+    expect(mockWithdraw).toHaveBeenCalledTimes(1);
   },
 );
 

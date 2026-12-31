@@ -87,6 +87,7 @@ import { EModalReceiveRoutes } from '@onekeyhq/shared/src/routes/receive';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import { getUsdcWithdrawalBalance } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
@@ -339,10 +340,6 @@ function DepositWithdrawContent({
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
   const [, setPerpsCustomSettings] = usePerpsCustomSettingsAtom();
   const [mode] = usePerpsAbstractionModeAtom();
-  const withdrawable =
-    computedValue?.availableUsdc ??
-    computedValue?.partialUsdcWithdrawable ??
-    '';
   const [depositInputUnit, setDepositInputUnit] = useState<'token' | 'usd'>(
     'usd',
   );
@@ -468,6 +465,8 @@ function DepositWithdrawContent({
     withdrawRoute === 'cctp';
   const needsWithdrawReserve =
     selectedAction === 'withdraw' && shouldReserveWithdrawGas;
+  const { amount: withdrawable = '', waitingForMainDex } =
+    getUsdcWithdrawalBalance(computedValue, mode?.mode, needsWithdrawReserve);
   const {
     result: reserveResult,
     setResult: setReserveResult,
@@ -1065,7 +1064,8 @@ function DepositWithdrawContent({
   ]);
   const hasCachedWithdrawableValue = withdrawable !== '';
   const shouldShowWithdrawableSkeleton =
-    perpsAccountLoading?.selectAccountLoading && !hasCachedWithdrawableValue;
+    waitingForMainDex ||
+    (perpsAccountLoading?.selectAccountLoading && !hasCachedWithdrawableValue);
 
   const amountBN = useMemo(() => new BigNumber(amount || '0'), [amount]);
 
@@ -1789,6 +1789,7 @@ function DepositWithdrawContent({
     : {};
 
   const isInsufficientBalance = useMemo(() => {
+    if (waitingForMainDex) return false;
     const checkBN = selectedAction === 'deposit' ? tokenAmountBN : amountBN;
     // Same ceiling the amount is validated against, or typing the displayed
     // balance disables submit with nothing explaining why.
@@ -1798,6 +1799,7 @@ function DepositWithdrawContent({
         : maximumWithdrawAmountBN;
     return checkBN.gt(limitBN) && checkBN.gt(0);
   }, [
+    waitingForMainDex,
     amountBN,
     tokenAmountBN,
     availableBalanceBN,

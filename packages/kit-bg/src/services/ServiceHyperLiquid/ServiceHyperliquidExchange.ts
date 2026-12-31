@@ -64,6 +64,7 @@ import {
   formatHlSize,
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
+  getUsdcWithdrawalBalance,
   getValidPerpsPrice,
   getValidPriceDecimals,
   inferTpsl,
@@ -3121,11 +3122,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         );
       }
       // Both the route preflight and the wallet prompt can outlive the form balance.
-      const { availableUsdc, partialUsdcWithdrawable } = jotaiDefaultStore.get(
+      const computed = jotaiDefaultStore.get(
         perpsComputedAccountValueAtom.atom(),
       );
       const maximum = new BigNumber(
-        availableUsdc ?? partialUsdcWithdrawable ?? '',
+        getUsdcWithdrawalBalance(computed, mode, needsReserve).amount ?? '',
       )
         .minus(reserve)
         .decimalPlaces(USDC_TOKEN_INFO.decimals, BigNumber.ROUND_DOWN);
