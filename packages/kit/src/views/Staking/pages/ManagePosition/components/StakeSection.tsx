@@ -1771,9 +1771,24 @@ const StakeSectionContent = ({
   const reportedPayIsPicked = handoff ? true : isPayTokenPicked;
   const resolveDefaultPaySymbol = pay.resolveDefaultPaySymbol;
   const onDefaultPayResolverChange = payWith?.onDefaultPayResolverChange;
+  const reportedDepositToken = useMemo(
+    () =>
+      tokenInfo?.token
+        ? {
+            address: tokenInfo.token.address,
+            isNative: Boolean(tokenInfo.token.isNative),
+            decimals: tokenInfo.token.decimals,
+          }
+        : undefined,
+    [tokenInfo?.token],
+  );
   useEffect(() => {
-    onDefaultPayResolverChange?.(resolveDefaultPaySymbol);
-  }, [onDefaultPayResolverChange, resolveDefaultPaySymbol]);
+    onDefaultPayResolverChange?.(resolveDefaultPaySymbol, reportedDepositToken);
+  }, [
+    onDefaultPayResolverChange,
+    reportedDepositToken,
+    resolveDefaultPaySymbol,
+  ]);
   useEffect(() => {
     onPayTokenChange?.(
       reportedPaySymbol

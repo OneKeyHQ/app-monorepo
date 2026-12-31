@@ -4584,5 +4584,156 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.initialAmount).toBe('25');
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDC');
     stablecoinClassView.unmount();
+
+    // Case M (P2-R17-01 wide -> narrow resize when legacy protocols arrive before USDC contract address in assetTokens): Ethereum Morpho USDC with $1 ETH + $10 USDT preserves typed '5' USDT without misclassifying unresolved USDC address as native ETH
+    const ethMorphoUsdcWide = {
+      kind: 'protocol' as const,
+      key: 'catalog:eth-morpho-usdc',
+      apr: 4.8,
+      isFixedRate: false,
+      catalogOffer: {
+        disable: false,
+        token: {
+          address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+          decimals: 6,
+        },
+      },
+      item: {
+        symbol: 'USDC',
+        network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Morpho USDC',
+          vault: '0x7777777777777777777777777777777777777777',
+        },
+      },
+    };
+    const ethMorphoUsdcNarrowNoCatalog = {
+      kind: 'protocol' as const,
+      key: 'legacy:eth-morpho-usdc',
+      apr: 4.8,
+      isFixedRate: false,
+      item: ethMorphoUsdcWide.item,
+    };
+    const realEthResolver = jest
+      .requireActual<typeof import('./earnRouter.utils')>('./earnRouter.utils')
+      .createEarnDefaultPaySymbolResolver({
+        groups: [
+          {
+            networkId: 'evm--1',
+            accountId: 'acc-1',
+            tokens: [
+              {
+                $key: 'evm--1-eth',
+                symbol: 'ETH',
+                name: 'Ethereum',
+                address: '',
+                decimals: 18,
+                isNative: true,
+                networkId: 'evm--1',
+              },
+              {
+                $key: 'evm--1-usdt',
+                symbol: 'USDT',
+                name: 'Tether USD',
+                address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+                decimals: 6,
+                isNative: false,
+                networkId: 'evm--1',
+              },
+            ],
+            map: {
+              'evm--1-eth': {
+                balanceParsed: '0.0005',
+                fiatValue: '1',
+                price: '2000',
+                currency: 'usd',
+              },
+              'evm--1-usdt': {
+                balanceParsed: '10',
+                fiatValue: '10',
+                price: '1',
+                currency: 'usd',
+              },
+            },
+          },
+        ] as never,
+        payableSymbols: new Set(['eth', 'usdc', 'usdt']),
+        isWalletLoaded: true,
+      });
+    const onAmountSpy = jest.fn();
+    mockVisibleOffers = [ethMorphoUsdcWide] as unknown as typeof mockOffers;
+    const wideAssets: IEarnNetworkAssets = {
+      ...splitHoldingAssets,
+      tokens: [
+        {
+          symbol: 'USDC',
+          name: 'USD Coin',
+          logoURI: '',
+          type: 'stable',
+          networks: [{ id: 'evm--1', name: 'Ethereum', logoURI: '' }],
+          addresses: [],
+          isListed: true,
+        },
+      ],
+      offersBySymbol: new Map([['usdc', [ethMorphoUsdcWide as never]]]),
+      heldNetworkIdsBySymbol: new Map([
+        ['eth', ['evm--1']],
+        ['usdt', ['evm--1']],
+      ]),
+      heldFiatBySymbol: new Map([
+        ['eth', new Map([['evm--1', 1]])],
+        ['usdt', new Map([['evm--1', 10]])],
+      ]),
+      resolveDefaultPaySymbol: realEthResolver,
+    };
+    const resizeDelayedAddressView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="catalog:eth-morpho-usdc"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--1' }}
+        networkAssets={wideAssets}
+        onAmountChange={onAmountSpy}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(realEthResolver);
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDT',
+        networkId: 'evm--1',
+        address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+        isNative: false,
+        isPicked: false,
+        resolveDefaultPaySymbol: realEthResolver,
+      });
+      mockCurrentForm.onAmountChange?.('5');
+    });
+    expect(onAmountSpy).toHaveBeenLastCalledWith('5');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+
+    // Simulate narrow layout before assetTokens resolves USDC's contract address (no catalogOffer, addresses: [])
+    mockVisibleOffers = [
+      ethMorphoUsdcNarrowNoCatalog,
+    ] as unknown as typeof mockOffers;
+    const narrowDelayedAssets: IEarnNetworkAssets = {
+      ...wideAssets,
+      offersBySymbol: new Map([
+        ['usdc', [ethMorphoUsdcNarrowNoCatalog as never]],
+      ]),
+    };
+    resizeDelayedAddressView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="catalog:eth-morpho-usdc"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--1' }}
+        networkAssets={narrowDelayedAssets}
+        onAmountChange={onAmountSpy}
+      />,
+    );
+    expect(onAmountSpy.mock.calls).toEqual([['5']]);
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+    resizeDelayedAddressView.unmount();
   });
 });

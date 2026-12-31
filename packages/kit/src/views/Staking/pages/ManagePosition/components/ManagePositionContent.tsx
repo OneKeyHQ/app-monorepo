@@ -127,6 +127,11 @@ export type IManagePositionPayWith = {
       isAuthoritative?: boolean;
       walletFingerprint?: string;
     },
+    depositToken?: {
+      address?: string;
+      isNative?: boolean;
+      decimals?: number;
+    },
   ) => void;
   onTokenChange?: (token?: {
     symbol: string;

@@ -417,6 +417,34 @@ function getOfferFormKind(offer: IEarnDesktopHoldOffer, symbol: string) {
   return 'normal';
 }
 
+function isConfirmedChainNativeSymbol(
+  offerNetworkId: string,
+  symbol: string,
+  loadedNetwork?: { id: string; symbol?: string } | null,
+) {
+  const upper = symbol.trim().toUpperCase();
+  if (!upper) return false;
+  if (loadedNetwork && loadedNetwork.id === offerNetworkId) {
+    return loadedNetwork.symbol?.trim().toUpperCase() === upper;
+  }
+  const ids = getNetworkIdsMap();
+  if (
+    offerNetworkId === ids.eth ||
+    offerNetworkId === ids.arbitrum ||
+    offerNetworkId === ids.base ||
+    offerNetworkId === 'evm--10'
+  ) {
+    return upper === 'ETH';
+  }
+  if (offerNetworkId === 'evm--56') return upper === 'BNB';
+  if (offerNetworkId === 'evm--137') {
+    return upper === 'POL' || upper === 'MATIC';
+  }
+  if (offerNetworkId === 'evm--43114') return upper === 'AVAX';
+  if (offerNetworkId === ids.sol) return upper === 'SOL';
+  return false;
+}
+
 type IOfferFormParams = {
   networkId: string;
   symbol: string;
@@ -1083,6 +1111,7 @@ function EarnOffersDepositContent({
   const selectedStrategyKindRef = useRef<string | undefined>(undefined);
   const activeEffectivePayKeyRef = useRef<string | undefined>(startPayKey);
   const activeSelectedOfferKeyRef = useRef<string | undefined>(undefined);
+  const activeSelectedDepositRouteRef = useRef<string | undefined>(undefined);
   const activeSelectedSymbolRef = useRef<string | undefined>(undefined);
   const activeOfferNetworkIdRef = useRef<string | undefined>(networkId);
   const activePickedClassSymbolRef = useRef<string | undefined>(undefined);
@@ -1123,12 +1152,16 @@ function EarnOffersDepositContent({
     new Map<string, { symbol: string; revision: number }>(),
   );
   const paySymbolByKeyRef = useRef(new Map<string, string>());
+  const offerTokenByRouteRef = useRef(
+    new Map<string, { address: string; isNative: boolean; decimals: number }>(),
+  );
   const lastFrameScopeRef = useRef(frameScope);
   if (lastFrameScopeRef.current !== frameScope) {
     lastFrameScopeRef.current = frameScope;
     defaultPaySymbolByOfferKeyRef.current.clear();
     defaultPaySymbolByNetworkAssetRef.current.clear();
     paySymbolByKeyRef.current.clear();
+    offerTokenByRouteRef.current.clear();
     latestChildDefaultResolverRef.current = undefined;
     if (childDefaultPayResolver !== undefined) {
       setChildDefaultPayResolver(undefined);
@@ -1170,6 +1203,7 @@ function EarnOffersDepositContent({
     ownerPayKey?: string;
     observedPayKey?: string;
     ownerOfferKey?: string;
+    ownerDepositRoute?: string;
     hasChildResolver?: boolean;
   }>();
   const [keepsInitialUsdAiUsdcKey, setKeepsInitialUsdAiUsdcKey] = useState(
@@ -1179,9 +1213,36 @@ function EarnOffersDepositContent({
   const handleDefaultPayResolverChange = useCallback<
     NonNullable<IManagePositionPayWith['onDefaultPayResolverChange']>
   >(
-    (resolver) => {
+    (resolver, depositToken) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
-      if (latestChildDefaultResolverRef.current === resolver) return;
+      const ownerDepositRoute = activeSelectedDepositRouteRef.current;
+      let didUpdateOfferToken = false;
+      if (depositToken && ownerDepositRoute) {
+        const trimmedDepositAddress = depositToken.address?.trim() ?? '';
+        const nextIsNative = Boolean(
+          depositToken.isNative ?? !trimmedDepositAddress,
+        );
+        const nextDecimals = depositToken.decimals ?? 18;
+        const existing = offerTokenByRouteRef.current.get(ownerDepositRoute);
+        if (
+          !existing ||
+          existing.address !== trimmedDepositAddress ||
+          existing.isNative !== nextIsNative ||
+          existing.decimals !== nextDecimals
+        ) {
+          offerTokenByRouteRef.current.set(ownerDepositRoute, {
+            address: trimmedDepositAddress,
+            isNative: nextIsNative,
+            decimals: nextDecimals,
+          });
+          didUpdateOfferToken = true;
+        }
+      }
+      if (
+        latestChildDefaultResolverRef.current === resolver &&
+        !didUpdateOfferToken
+      )
+        return;
       latestChildDefaultResolverRef.current = resolver;
       defaultPaySymbolByOfferKeyRef.current.clear();
       defaultPaySymbolByNetworkAssetRef.current.clear();
@@ -1225,6 +1286,7 @@ function EarnOffersDepositContent({
       const observedPayKey = activeEffectivePayKeyRef.current;
       const effectiveOwnerPayKey = token?.isPicked ? observedPayKey : undefined;
       const ownerOfferKey = activeSelectedOfferKeyRef.current;
+      const ownerDepositRoute = activeSelectedDepositRouteRef.current;
       const defaultAssetScopeKey = activeDefaultAssetScopeKeyRef.current;
       const vaultInputsKey = activeOfferDirectInputsKeyRef.current;
       if (
@@ -1303,6 +1365,7 @@ function EarnOffersDepositContent({
               ownerPayKey: effectiveOwnerPayKey,
               observedPayKey,
               ownerOfferKey,
+              ownerDepositRoute,
               hasChildResolver: Boolean(token.resolveDefaultPaySymbol),
             }
           : undefined,
@@ -2055,6 +2118,10 @@ function EarnOffersDepositContent({
   const selectedSymbol = selected
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
+  const selectedDepositRoute = selected
+    ? getDepositRoute(selected, selectedSymbol)
+    : undefined;
+  activeSelectedDepositRouteRef.current = selectedDepositRoute;
   activeSelectedSymbolRef.current = selectedSymbol;
   activeOfferNetworkIdRef.current = selected
     ? getOfferNetworkId(selected) || networkId
@@ -2349,9 +2416,39 @@ function EarnOffersDepositContent({
       (assetTokens ?? [])
         .find((t) => t.symbol.toLowerCase() === selectedSymbol.toLowerCase())
         ?.addresses?.find((a) => a.networkId === offerNet)?.address;
-    const trimmedOfferAddress = rawOfferAddress?.trim() ?? '';
-    const isNativeDepositToken = !trimmedOfferAddress;
-    const offerDecimals = catalogToken?.decimals ?? 18;
+    const cachedRouteToken = selectedDepositRoute
+      ? offerTokenByRouteRef.current.get(selectedDepositRoute)
+      : undefined;
+    let hasResolvedOfferToken = false;
+    let trimmedOfferAddress = '';
+    let isNativeDepositToken = false;
+    let offerDecimals = catalogToken?.decimals ?? 18;
+    if (rawOfferAddress !== undefined) {
+      trimmedOfferAddress = rawOfferAddress.trim();
+      isNativeDepositToken = !trimmedOfferAddress;
+      offerDecimals =
+        catalogToken?.decimals ?? cachedRouteToken?.decimals ?? 18;
+      hasResolvedOfferToken = true;
+      if (selectedDepositRoute) {
+        offerTokenByRouteRef.current.set(selectedDepositRoute, {
+          address: trimmedOfferAddress,
+          isNative: isNativeDepositToken,
+          decimals: offerDecimals,
+        });
+      }
+    } else if (cachedRouteToken) {
+      trimmedOfferAddress = cachedRouteToken.address;
+      isNativeDepositToken = cachedRouteToken.isNative;
+      offerDecimals = cachedRouteToken.decimals;
+      hasResolvedOfferToken = true;
+    } else if (
+      isConfirmedChainNativeSymbol(offerNet, selectedSymbol, network)
+    ) {
+      trimmedOfferAddress = '';
+      isNativeDepositToken = true;
+      offerDecimals = 18;
+      hasResolvedOfferToken = true;
+    }
     const vaultInputsKey = getOfferDirectInputsKey(frameScope, selected);
     const directInputs = vaultInputsKey
       ? directPayInputsByOffer[vaultInputsKey]
@@ -2368,11 +2465,13 @@ function EarnOffersDepositContent({
       depositSymbol: selectedSymbol,
       depositNetworkId: offerNet,
       preferSymbol: pickedClass ? classPaySymbol : undefined,
-      depositToken: {
-        address: trimmedOfferAddress,
-        isNative: isNativeDepositToken,
-        decimals: offerDecimals,
-      },
+      depositToken: hasResolvedOfferToken
+        ? {
+            address: trimmedOfferAddress,
+            isNative: isNativeDepositToken,
+            decimals: offerDecimals,
+          }
+        : undefined,
       swapOutputToken: usesCanonicalWethSwap
         ? {
             address: EthereumWETH,
@@ -2392,14 +2491,21 @@ function EarnOffersDepositContent({
       acrossNetworks: isAcrossNetworks,
     };
     activeResolverParamsRef.current = resolverParams;
+    const matchesSelectedOfferOrRoute =
+      payToken?.ownerOfferKey === selected.key ||
+      Boolean(
+        selectedDepositRoute &&
+        payToken?.ownerDepositRoute === selectedDepositRoute,
+      );
     if (!prefersOpeningDepositToken) {
       if (
         payToken &&
-        !payToken.hasChildResolver &&
         !payToken.isPicked &&
         !payToken.ownerPayKey &&
         payToken.observedPayKey === undefined &&
-        payToken.ownerOfferKey === selected.key
+        matchesSelectedOfferOrRoute &&
+        (!payToken.hasChildResolver ||
+          (!hasResolvedOfferToken && !shouldPreferNetworkResolver))
       ) {
         return payToken.symbol.toUpperCase();
       }
@@ -2499,6 +2605,7 @@ function EarnOffersDepositContent({
     isAcrossNetworks,
     isStrategyUsdcKey,
     matchesArbitrumPayKeyContract,
+    network,
     networkDefaultPayResolver,
     networkId,
     payToken,
@@ -2507,6 +2614,7 @@ function EarnOffersDepositContent({
     resolveExplicitPayKeyCurrency,
     selected,
     selectedDefaultAssetScopeKey,
+    selectedDepositRoute,
     selectedSymbol,
   ]);
   currentResolvedPayCurrencyRef.current = resolvedStrategyPayCurrency;
@@ -2516,7 +2624,9 @@ function EarnOffersDepositContent({
   >(undefined);
   const pendingDraftAmountClearRef = useRef(false);
   const candidateAmount = typedAmountRef.current || startAmount;
-  const selectionIdentity = selected ? `${pickId}|${selected.key}` : undefined;
+  const selectionIdentity = selected
+    ? `${pickId}|${selectedDepositRoute ?? selected.key}`
+    : undefined;
   if (
     selectionIdentity &&
     (!committedCurrencyContext ||
@@ -2570,9 +2680,28 @@ function EarnOffersDepositContent({
         committedCurrencyContext?.selectionIdentity === selectionIdentity &&
         !exceedsStrategyUsdcDecimals,
       );
+      const selectedOfferNet = getOfferNetworkId(selected) || networkId;
+      const hasResolvedSelectedOfferToken = Boolean(
+        selected.catalogOffer?.token?.address !== undefined ||
+        (selected.kind === 'lending' &&
+          selected.offer.tokenAddress !== undefined) ||
+        (assetTokens ?? [])
+          .find((t) => t.symbol.toLowerCase() === selectedSymbol.toLowerCase())
+          ?.addresses?.some((a) => a.networkId === selectedOfferNet) ||
+        (selectedDepositRoute &&
+          offerTokenByRouteRef.current.has(selectedDepositRoute)) ||
+        isConfirmedChainNativeSymbol(selectedOfferNet, selectedSymbol, network),
+      );
+      const isPendingOfferTokenSameSelection = Boolean(
+        !hasResolvedSelectedOfferToken &&
+        !effectivePayKey &&
+        committedCurrencyContext?.selectionIdentity === selectionIdentity &&
+        !exceedsStrategyUsdcDecimals,
+      );
       if (
         isUnconfirmedOpaqueTargetForKnownCurrency ||
-        isActiveHandoffSameSelection
+        isActiveHandoffSameSelection ||
+        isPendingOfferTokenSameSelection
       ) {
         // Keep known draft currency (or active swap/bridge handoff amount) intact
       } else if (
