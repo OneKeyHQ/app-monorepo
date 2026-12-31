@@ -1826,13 +1826,57 @@ export function useEarnDesktopWalletHoldings({
     [cache, isExternal, scope, sharedCache, sharedScope],
   );
   const sharedFresh = readFirstFrame<IWalletFresh>(freshKey);
-  const visibleFresh = useMemo(
-    () =>
-      isExternal && sharedFresh?.sharedScope === sharedScope
-        ? { ...sharedFresh, scope }
-        : fresh,
-    [fresh, isExternal, scope, sharedFresh, sharedScope],
-  );
+  const visibleFresh = useMemo<IWalletFresh>(() => {
+    const inScopeShared =
+      sharedFresh?.sharedScope === sharedScope ? sharedFresh : undefined;
+    if (isExternal) {
+      return inScopeShared ? { ...inScopeShared, scope } : fresh;
+    }
+    const localFresh = fresh.scope === scope ? fresh : undefined;
+    if (!localFresh && !inScopeShared) {
+      return fresh;
+    }
+    if (localFresh && !inScopeShared) {
+      return localFresh;
+    }
+    if (!localFresh && inScopeShared) {
+      return { ...inScopeShared, scope };
+    }
+    const mergedGroups = mergeWalletFreshGroups(
+      localFresh?.groups,
+      inScopeShared?.groups,
+      isEarnDesktopDesignPlatform(),
+    );
+    const mergedFailedAttempts = mergeWalletFreshFailures(
+      localFresh?.failedAttempts,
+      inScopeShared?.failedAttempts,
+    );
+    const mergedFailedFreshKeys = mergeWalletFreshFailures(
+      localFresh?.failedFreshKeys,
+      inScopeShared?.failedFreshKeys,
+    );
+    mergedGroups.forEach((item, key) => {
+      const failure = mergedFailedAttempts.get(key);
+      if (!item.hasError && failure !== undefined && item.sequence > failure) {
+        mergedFailedAttempts.delete(key);
+      }
+      const freshFailure = mergedFailedFreshKeys.get(key);
+      if (
+        !item.hasError &&
+        freshFailure !== undefined &&
+        item.sequence > freshFailure
+      ) {
+        mergedFailedFreshKeys.delete(key);
+      }
+    });
+    return {
+      scope,
+      sharedScope,
+      groups: mergedGroups,
+      failedAttempts: mergedFailedAttempts,
+      failedFreshKeys: mergedFailedFreshKeys,
+    };
+  }, [fresh, isExternal, scope, sharedFresh, sharedScope]);
 
   const derived = useMemo(() => {
     if (
@@ -1946,8 +1990,6 @@ export function useEarnDesktopWalletHoldings({
     () => new Set(refreshKey ? refreshKey.split(',').filter(Boolean) : []),
     [refreshKey],
   );
-  const sharedFreshInScope =
-    sharedFresh?.sharedScope === sharedScope ? sharedFresh : undefined;
   let hasAllWantedFreshGroups = false;
   let earliestFreshExpiryAt: number | undefined;
   if (
@@ -1965,33 +2007,16 @@ export function useEarnDesktopWalletHoldings({
       );
       if (!wantedAccounts.length) {
         hasAllWantedFreshGroups = true;
-      } else if (visibleFresh.scope === scope || sharedFreshInScope) {
+      } else if (visibleFresh.scope === scope) {
         const now = Date.now();
         let minExpiryAt = Number.POSITIVE_INFINITY;
         const allFresh = wantedAccounts.every((item) => {
           const key = walletGroupKey(item);
-          const localGroup =
-            visibleFresh.scope === scope
-              ? visibleFresh.groups.get(key)
-              : undefined;
-          const sharedGroup = sharedFreshInScope?.groups.get(key);
-          let groupEntry = localGroup;
-          if (
-            sharedGroup &&
-            (!groupEntry || sharedGroup.sequence > groupEntry.sequence)
-          ) {
-            groupEntry = sharedGroup;
-          }
+          const groupEntry = visibleFresh.groups.get(key);
           if (!groupEntry || groupEntry.hasError) return false;
           const failedSeq = Math.max(
-            visibleFresh.scope === scope
-              ? (visibleFresh.failedFreshKeys?.get(key) ?? 0)
-              : 0,
-            visibleFresh.scope === scope
-              ? (visibleFresh.failedAttempts?.get(key) ?? 0)
-              : 0,
-            sharedFreshInScope?.failedFreshKeys?.get(key) ?? 0,
-            sharedFreshInScope?.failedAttempts?.get(key) ?? 0,
+            visibleFresh.failedFreshKeys?.get(key) ?? 0,
+            visibleFresh.failedAttempts?.get(key) ?? 0,
           );
           if (failedSeq > 0 && groupEntry.sequence <= failedSeq) {
             return false;

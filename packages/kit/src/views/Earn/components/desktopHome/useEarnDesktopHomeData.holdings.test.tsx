@@ -29,20 +29,27 @@ const mockGetAllNetworkAccounts = jest.fn(async (_args: unknown) => ({
     },
   ],
 }));
-const local = (amount: string) => [
-  {
-    accountId: mockActiveAccountId,
-    networkId: 'evm--1',
-    tokenList: [{ $key: 'usdc', symbol: 'USDC' }],
-    smallBalanceTokenList: [],
-    tokenListMap: {
-      usdc: {
-        balanceParsed: amount,
-        fiatValue: '1',
-      },
+const local = (amount: string, symbol = 'USDC') => {
+  const key = symbol.toLowerCase();
+  const tokenListMap: Record<
+    string,
+    { balanceParsed: string; fiatValue: string }
+  > = {
+    [key]: {
+      balanceParsed: amount,
+      fiatValue: '1',
     },
-  },
-];
+  };
+  return [
+    {
+      accountId: mockActiveAccountId,
+      networkId: 'evm--1',
+      tokenList: [{ $key: key, symbol }],
+      smallBalanceTokenList: [],
+      tokenListMap,
+    },
+  ];
+};
 const mockGetAccountsLocalTokens = jest.fn(async () =>
   local(mockBackgroundSelected ? '2' : '1'),
 );
@@ -51,11 +58,15 @@ const mockGetAddress = jest.fn(async () =>
 );
 const mockFetchAccountTokens = jest.fn(async (_args: unknown) => fresh('3'));
 
-function fresh(amount: string) {
+function fresh(amount: string, symbol = 'USDC') {
+  const key = symbol.toLowerCase();
+  const map: Record<string, { balanceParsed: string; fiatValue: string }> = {
+    [key]: { balanceParsed: amount, fiatValue: amount },
+  };
   return {
     tokens: {
-      data: [{ $key: 'usdc', symbol: 'USDC' }],
-      map: { usdc: { balanceParsed: amount, fiatValue: amount } },
+      data: [{ $key: key, symbol }],
+      map,
     },
     smallBalanceTokens: { data: [], map: {} },
   };
@@ -1129,4 +1140,126 @@ it('keeps isFreshLoaded false when account or address loading fails before any b
   expect(internalLocalFailureView.result.current.isFreshLoaded).toBe(false);
   expect(mockFetchAccountTokens).toHaveBeenCalledTimes(0);
   internalLocalFailureView.unmount();
+});
+
+it('keeps internal-wallet holdings and isFreshLoaded on the same snapshot across async transitions and sibling recovery (P2-R22-01)', async () => {
+  // 1. Local cache ETH -> async RPC USDT: never renders an intermediate frame where isFreshLoaded=true while holdings still only have ETH
+  mockActiveAccountId = 'imported--atomic-fresh-snapshot--0';
+  mockSelectedAccountId = '';
+  mockGetAllNetworkAccounts.mockResolvedValue({
+    accountsInfo: [
+      {
+        accountId: mockActiveAccountId,
+        networkId: 'evm--1',
+        apiAddress: '0xaaa',
+      },
+    ],
+  });
+  mockGetAccountsLocalTokens.mockResolvedValue(local('1', 'ETH'));
+  const pendingUsdt = Promise.withResolvers<ReturnType<typeof fresh>>();
+  mockFetchAccountTokens.mockReturnValueOnce(pendingUsdt.promise);
+
+  const observedFrames: Array<{
+    isFreshLoaded: boolean;
+    hasEth: boolean;
+    hasUsdt: boolean;
+  }> = [];
+  function SnapshotProbe() {
+    const state = useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1'],
+    });
+    observedFrames.push({
+      isFreshLoaded: state.isFreshLoaded,
+      hasEth: state.holdings.has('eth'),
+      hasUsdt: state.holdings.has('usdt'),
+    });
+    return null;
+  }
+  const probeView = render(<SnapshotProbe />);
+  await waitFor(() =>
+    expect(observedFrames.some((frame) => frame.hasEth)).toBe(true),
+  );
+  await act(async () => {
+    pendingUsdt.resolve(fresh('10', 'USDT'));
+    await pendingUsdt.promise;
+  });
+  await waitFor(() =>
+    expect(
+      observedFrames.some((frame) => frame.isFreshLoaded && frame.hasUsdt),
+    ).toBe(true),
+  );
+  expect(
+    observedFrames.some(
+      (frame) => frame.isFreshLoaded && frame.hasEth && !frame.hasUsdt,
+    ),
+  ).toBe(false);
+  probeView.unmount();
+
+  // 2. Mounted sibling recovery: View 0 fails ('5' / false), Sibling View 1 refreshes and succeeds ('8' / true) -> View 0 updates to '8' / true too
+  mockActiveAccountId = 'imported--sibling-recovery-snapshot--0';
+  mockSelectedAccountId = '';
+  mockFetchAccountTokens.mockReset();
+  mockGetAllNetworkAccounts.mockResolvedValue({
+    accountsInfo: [
+      {
+        accountId: mockActiveAccountId,
+        networkId: 'evm--1',
+        apiAddress: '0xaaa',
+      },
+    ],
+  });
+  mockGetAccountsLocalTokens.mockResolvedValue(local('1'));
+  const view0Fail = Promise.withResolvers<ReturnType<typeof fresh>>();
+  mockFetchAccountTokens
+    .mockResolvedValueOnce(fresh('5'))
+    .mockReturnValueOnce(view0Fail.promise)
+    .mockResolvedValueOnce(fresh('8'));
+
+  const siblingViews = renderHook(() => [
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1'],
+    }),
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1'],
+    }),
+  ]);
+  await waitFor(() =>
+    expect([
+      siblingViews.result.current[0]?.holdings.get('usdc')?.amount,
+      siblingViews.result.current[0]?.isFreshLoaded,
+      siblingViews.result.current[1]?.holdings.get('usdc')?.amount,
+      siblingViews.result.current[1]?.isFreshLoaded,
+    ]).toEqual(['5', true, '5', true]),
+  );
+  await act(async () => {
+    void siblingViews.result.current[0]?.refresh();
+  });
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    view0Fail.reject(new Error('rpc offline'));
+    await view0Fail.promise.catch(() => undefined);
+  });
+  await waitFor(() =>
+    expect([
+      siblingViews.result.current[0]?.holdings.get('usdc')?.amount,
+      siblingViews.result.current[0]?.isFreshLoaded,
+      siblingViews.result.current[1]?.holdings.get('usdc')?.amount,
+      siblingViews.result.current[1]?.isFreshLoaded,
+    ]).toEqual(['5', false, '5', false]),
+  );
+  await act(async () => {
+    await siblingViews.result.current[1]?.refresh();
+  });
+  await waitFor(() =>
+    expect([
+      siblingViews.result.current[0]?.holdings.get('usdc')?.amount,
+      siblingViews.result.current[0]?.isFreshLoaded,
+      siblingViews.result.current[1]?.holdings.get('usdc')?.amount,
+      siblingViews.result.current[1]?.isFreshLoaded,
+    ]).toEqual(['8', true, '8', true]),
+  );
+  siblingViews.unmount();
 });
