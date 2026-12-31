@@ -1444,6 +1444,56 @@ it('invalidates a still young external balance after a null local read until the
   expect(view.result.current.holdings.get('usdt')?.amount).toBe('8');
 });
 
+it('keeps a failed local read from another view past the first-frame TTL until a newer RPC succeeds', async () => {
+  jest.useFakeTimers();
+  try {
+    mockActiveAccountId = 'external--wc--sibling-expiry--0';
+    mockSelectedAccountId = mockActiveAccountId;
+    mockGetAllNetworkAccounts.mockResolvedValue({
+      accountsInfo: [
+        {
+          accountId: mockActiveAccountId,
+          networkId: 'evm--1',
+          apiAddress: '0xaaa',
+        },
+      ],
+    });
+    mockFetchAccountTokens
+      .mockResolvedValueOnce(fresh('5'))
+      .mockResolvedValueOnce(fresh('8'));
+    const view = renderHook(() =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+    );
+    await waitFor(() => expect(view.result.current.isFreshLoaded).toBe(true));
+    expect(view.result.current.holdings.get('usdc')?.amount).toBe('5');
+
+    mockGetAccountsLocalTokens.mockResolvedValueOnce([null]);
+    const sibling = renderHook(() =>
+      useEarnDesktopWalletHoldings({ isActive: true, refreshNetworkIds: [] }),
+    );
+    await waitFor(() =>
+      expect(view.result.current.networkGroups).toHaveLength(0),
+    );
+    sibling.unmount();
+    act(() => {
+      jest.advanceTimersByTime(120_100);
+    });
+    view.rerender();
+    expect(view.result.current.isFreshLoaded).toBe(false);
+    expect(view.result.current.holdings.has('usdc')).toBe(false);
+    expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1);
+    await act(async () => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.isFreshLoaded).toBe(true));
+    expect(view.result.current.holdings.get('usdc')?.amount).toBe('8');
+    view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('refreshes a held payment network after it leaves the Earn catalog and its balance expires', async () => {
   mockActiveAccountId = 'hd--wallet--ttl--1';
   mockSelectedAccountId = '';

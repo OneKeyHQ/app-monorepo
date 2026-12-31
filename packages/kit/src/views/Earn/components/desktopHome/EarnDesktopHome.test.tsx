@@ -191,7 +191,15 @@ jest.mock('./EarnDesktopYourLoans', () => ({
   useEarnDesktopYourLoansProps: jest.fn(),
 }));
 jest.mock('./EarnPhoneHome', () => ({
-  EarnPhoneHome: ({ header }: { header: React.ReactNode }) => header,
+  EarnPhoneHome: ({
+    header,
+    assetsError,
+  }: ComponentProps<typeof import('./EarnPhoneHome').EarnPhoneHome>) => (
+    <>
+      {header}
+      {assetsError}
+    </>
+  ),
 }));
 jest.mock('./EarnPhoneLoansPreview', () => ({}));
 
@@ -367,10 +375,26 @@ describe('the line over the tabs for a read that failed', () => {
       retryAssets,
     });
     mockHold.mockReturnValue({ failedSymbols: ['SOL'], retry: retryHold });
-    render(<Home />);
+    const view = render(<Home />);
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
+    mockMarkets.mockReturnValue(markets([loan('3')]));
+    view.rerender(<Home />);
     fireEvent.click(screen.getByTestId('earn-assets-retry'));
     expect(retryHold).toHaveBeenCalledTimes(1);
     expect(retryAssets).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late holdings failure on the narrow empty home', () => {
+    mockWide = false;
+    const empty: typeof portfolioData = {
+      ...portfolioData,
+      isSettled: true,
+      principalRead: 'complete',
+    };
+    const view = render(<Home data={empty} />);
+    mockHold.mockReturnValue({ failedSymbols: ['USDC'], retry: retryHold });
+    view.rerender(<Home data={empty} />);
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
   });
 
   it('says a refresh of the tokens that failed while the list keeps its rows, as that list does not', () => {
@@ -1004,7 +1028,13 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
       isSettled: true,
       principalRead: 'complete',
     };
-    const view = render(<Home data={emptySettled} value="0" income="0" />);
+    // A cold recommendation can finish before the portfolio read.
+    const view = render(<Home />);
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      holdCount: '0',
+    });
+    view.rerender(<Home data={emptySettled} value="0" income="0" />);
     expect(screen.getByTestId('tiles').dataset).toMatchObject({
       loading: 'false',
       holdCount: '0',

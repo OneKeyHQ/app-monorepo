@@ -1897,8 +1897,10 @@ export function useEarnDesktopWalletHoldings({
     getWalletSharedVersion,
     getWalletSharedVersion,
   );
+  // A mounted view must keep newer account and failure information even
+  // after the first frame expires. A new owner still needs a current read.
   const sharedCache = readFirstFrame<IWalletCache>(cacheKey, {
-    orOlder: shareEnabled && cache.scope === scope,
+    orOlder: (isExternal || shareEnabled) && cache.scope === scope,
   });
   const visibleCache = useMemo(
     () =>

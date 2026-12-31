@@ -476,13 +476,17 @@ export function EarnPhoneHomePage({
   if (model.isEmptyPortfolio || model.hasNoWallet) {
     sectionMode = 'trending';
   } else if (
+    model.arePositionsSettled &&
     model.phoneShowsHoldings &&
     !model.hideUnavailableHoldings &&
     (!model.hasMissingAssetError || model.hold.rows.length > 0)
   ) {
     sectionMode = 'holdings';
   }
-  const hasHoldError = Boolean(model.hold.failedSymbols?.length);
+  const hasHoldError =
+    model.arePositionsSettled &&
+    sectionMode !== 'trending' &&
+    Boolean(model.hold.failedSymbols?.length);
 
   // The "+N" reward pill: My portfolio on its Rewards tab
   const handleOpenRewards = useCallback(
