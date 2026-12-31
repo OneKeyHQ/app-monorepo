@@ -18,6 +18,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { preloadEarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect';
 import { useEarnActions } from '@onekeyhq/kit/src/states/jotai/contexts/earn/actions';
+import { validateAmountInputForStaking } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import {
   isUnsupportedAaveNativeReserve,
   shouldUseAaveNativeGateway,
@@ -521,10 +522,17 @@ const StakeSectionContent = ({
     normalizeTaskAccountAddress(networkId, protocolInfo?.vault),
     Boolean(tokenInfo?.token.isNative),
   ]);
+  const lastConfirmedSelectableAssetsRef = useRef<
+    { scopeKey: string; assets: IEarnTokenItem[] } | undefined
+  >(undefined);
   const lastConfirmedWrappedAssetRef = useRef<
     { scopeKey: string; asset: IEarnTokenItem } | undefined
   >(undefined);
   if (hasCurrentStakeAssets && stakeAssetsList?.status === 'success') {
+    lastConfirmedSelectableAssetsRef.current = {
+      scopeKey: wrappedAssetScopeKey,
+      assets: selectableStakeAssets,
+    };
     if (confirmedWrappedStakeAsset) {
       lastConfirmedWrappedAssetRef.current = {
         scopeKey: wrappedAssetScopeKey,
@@ -533,11 +541,29 @@ const StakeSectionContent = ({
     } else if (!isSwapFundingHeld) {
       lastConfirmedWrappedAssetRef.current = undefined;
     }
-  } else if (
-    lastConfirmedWrappedAssetRef.current?.scopeKey !== wrappedAssetScopeKey
-  ) {
-    lastConfirmedWrappedAssetRef.current = undefined;
+  } else {
+    if (
+      lastConfirmedSelectableAssetsRef.current?.scopeKey !==
+      wrappedAssetScopeKey
+    ) {
+      lastConfirmedSelectableAssetsRef.current = undefined;
+    }
+    if (
+      lastConfirmedWrappedAssetRef.current?.scopeKey !== wrappedAssetScopeKey
+    ) {
+      lastConfirmedWrappedAssetRef.current = undefined;
+    }
   }
+  const retainedSelectableStakeAssets = useMemo(
+    () =>
+      selectableStakeAssets.length > 0 ||
+      stakeAssetsList?.status === 'success' ||
+      lastConfirmedSelectableAssetsRef.current?.scopeKey !==
+        wrappedAssetScopeKey
+        ? selectableStakeAssets
+        : lastConfirmedSelectableAssetsRef.current.assets,
+    [selectableStakeAssets, stakeAssetsList?.status, wrappedAssetScopeKey],
+  );
   const retainedConfirmedWrappedAsset =
     confirmedWrappedStakeAsset ??
     (lastConfirmedWrappedAssetRef.current?.scopeKey === wrappedAssetScopeKey &&
@@ -572,12 +598,12 @@ const StakeSectionContent = ({
   const payZapInputs = useMemo(
     () =>
       takesSelectableAssets
-        ? selectableStakeAssets.map((asset) => ({
+        ? retainedSelectableStakeAssets.map((asset) => ({
             address: asset.info.address,
             isNative: asset.info.isNative,
           }))
         : undefined,
-    [selectableStakeAssets, takesSelectableAssets],
+    [retainedSelectableStakeAssets, takesSelectableAssets],
   );
   const pay = usePayTokens({
     accountId,
@@ -664,6 +690,13 @@ const StakeSectionContent = ({
   // Under the deposit modal's protocol slot, another protocol remounts the
   // input below; it starts from what was typed, so the amount stays put
   const typedAmountRef = useRef(initialAmount);
+  const typedAmountPaySymbolRef = useRef<string | undefined>(
+    initialAmount ? payWith?.initialAmountPaySymbol?.toUpperCase() : undefined,
+  );
+  const currentActualPaySymbolRef = useRef<string | undefined>(
+    payWith?.initialAmountPaySymbol?.toUpperCase(),
+  );
+  const [payCurrencyResetEpoch, setPayCurrencyResetEpoch] = useState(0);
   const handleAmountChange = useCallback(
     (value: string) => {
       if (
@@ -673,6 +706,9 @@ const StakeSectionContent = ({
         return;
       }
       typedAmountRef.current = value;
+      typedAmountPaySymbolRef.current = value
+        ? currentActualPaySymbolRef.current
+        : undefined;
       onAmountChange?.(value);
     },
     [
@@ -684,7 +720,9 @@ const StakeSectionContent = ({
       pay.owner,
     ],
   );
-  const inputStartAmount = offerSwitch ? typedAmountRef.current : startAmount;
+  const rawInputStartAmount = offerSwitch
+    ? typedAmountRef.current
+    : startAmount;
   const [ownPayKey, setOwnPayKey] = useState<string>();
   const payKey = payWith?.onSelectedKeyChange ? payWith.selectedKey : ownPayKey;
   const setPayKey = payWith?.onSelectedKeyChange ?? setOwnPayKey;
@@ -818,6 +856,13 @@ const StakeSectionContent = ({
   const payTokenNetworkId = payToken?.networkId || networkId;
   const isPayTokenPicked =
     prefersUsdAiUsdc || Boolean(findPayToken(pay.tokens, payKey));
+  const hasResolvedSelectableAssets =
+    takesSelectableAssets &&
+    ((hasCurrentStakeAssets && stakeAssetsList?.status === 'success') ||
+      retainedSelectableStakeAssets.length > 0);
+  const directPayInputs = hasResolvedSelectableAssets
+    ? payZapInputs
+    : undefined;
   useEffect(() => {
     onPayTokenChange?.(
       payTokenSymbol
@@ -827,10 +872,12 @@ const StakeSectionContent = ({
             address: payTokenAddress,
             isNative: payTokenIsNative,
             isPicked: isPayTokenPicked,
+            directPayInputs,
           }
         : undefined,
     );
   }, [
+    directPayInputs,
     isPayTokenPicked,
     onPayTokenChange,
     payTokenAddress,
@@ -876,7 +923,7 @@ const StakeSectionContent = ({
       address: payToken.token.address,
       isNative: payToken.token.isNative,
     });
-    return selectableStakeAssets.find(
+    return retainedSelectableStakeAssets.find(
       (asset) =>
         Boolean(asset.info.isNative) === Boolean(payToken.token.isNative) &&
         (Boolean(payToken.token.isNative) || Boolean(selectedPayAddress)) &&
@@ -890,7 +937,7 @@ const StakeSectionContent = ({
     networkId,
     payToken,
     rawPayMode,
-    selectableStakeAssets,
+    retainedSelectableStakeAssets,
     stakeAssetPolicy.selection,
   ]);
   const hasValidStoredWrappedStakeToken = Boolean(
@@ -1297,6 +1344,7 @@ const StakeSectionContent = ({
       easeModalHeightChanges();
       setStartAmount(undefined);
       typedAmountRef.current = undefined;
+      typedAmountPaySymbolRef.current = undefined;
       setHandoff(undefined);
       setPayKey(item.key);
       return true;
@@ -1645,14 +1693,67 @@ const StakeSectionContent = ({
         },
       };
     }
+    if (!isSwapPath && zapSelectedStakeAsset) {
+      return {
+        ...tokenInfo,
+        balanceParsed:
+          payToken?.amount || zapSelectedStakeAsset.balanceParsed || '0',
+        price: zapSelectedStakeAsset.price || '0',
+        token: {
+          ...tokenInfo.token,
+          ...zapSelectedStakeAsset.info,
+        } as IEarnTokenInfo['token'],
+      };
+    }
     return tokenInfo;
   }, [
     activeStakeAsset,
     handoff?.balance,
     handoff?.stakeToken,
     hasValidHandoffWrappedStakeToken,
+    isSwapPath,
+    payToken?.amount,
     tokenInfo,
+    zapSelectedStakeAsset,
   ]);
+
+  let comparisonPaySymbol = '';
+  if (payToken?.token.symbol) {
+    comparisonPaySymbol = payToken.token.symbol.toUpperCase();
+  } else if (!canPayWith || pay.isLoaded) {
+    comparisonPaySymbol = (
+      effectiveStakeTokenInfo?.token.symbol || depositSymbol
+    ).toUpperCase();
+  }
+  currentActualPaySymbolRef.current =
+    comparisonPaySymbol ||
+    (effectiveStakeTokenInfo?.token.symbol || depositSymbol).toUpperCase();
+  const expectedAmountPaySymbol =
+    typedAmountPaySymbolRef.current ??
+    payWith?.initialAmountPaySymbol?.toUpperCase();
+  const isUsdAiUsdcActualPay =
+    isUSDai &&
+    networkId === getNetworkIdsMap().arbitrum &&
+    comparisonPaySymbol === 'USDC';
+  const isAmountIncompatibleWithActualPay = Boolean(
+    rawInputStartAmount &&
+    comparisonPaySymbol &&
+    ((expectedAmountPaySymbol &&
+      expectedAmountPaySymbol !== comparisonPaySymbol) ||
+      (isUsdAiUsdcActualPay &&
+        !validateAmountInputForStaking(rawInputStartAmount, 6))),
+  );
+  const inputStartAmount = isAmountIncompatibleWithActualPay
+    ? undefined
+    : rawInputStartAmount;
+  useLayoutEffect(() => {
+    if (!isAmountIncompatibleWithActualPay) return;
+    typedAmountRef.current = undefined;
+    typedAmountPaySymbolRef.current = undefined;
+    setStartAmount(undefined);
+    setPayCurrencyResetEpoch((epoch) => epoch + 1);
+    onAmountChange?.('');
+  }, [isAmountIncompatibleWithActualPay, onAmountChange]);
 
   const selectedStakeTokenAddress = useMemo(
     () =>
@@ -3412,7 +3513,7 @@ const StakeSectionContent = ({
     ) {
       return (
         <USDaiUsdcDepositForm
-          key={`usd-ai-usdc|${accountId}|${networkId}|${protocolInfo?.vault ?? ''}|${payToken.key}`}
+          key={`usd-ai-usdc|${accountId}|${networkId}|${protocolInfo?.vault ?? ''}|${payToken.key}|${payCurrencyResetEpoch}`}
           accountId={accountId}
           networkId={networkId}
           vault={protocolInfo?.vault || undefined}
@@ -3463,7 +3564,7 @@ const StakeSectionContent = ({
     return (
       <EarnRouterSwapDepositForm
         // Another provider or token starts the form over
-        key={`${providerName}|${protocolInfo?.vault ?? ''}|${payToken.key}`}
+        key={`${providerName}|${protocolInfo?.vault ?? ''}|${payToken.key}|${payCurrencyResetEpoch}`}
         accountId={accountId}
         networkId={networkId}
         externalOwner={pay.owner}
@@ -3550,6 +3651,7 @@ const StakeSectionContent = ({
 
   return isBorrowStake ? (
     <ManagePosition
+      key={`borrow-input-${providerName}-${borrowApiCtx.borrowApiParams?.marketAddress ?? ''}-${borrowApiCtx.borrowApiParams?.reserveAddress ?? ''}-${payCurrencyResetEpoch}`}
       accountId={accountId}
       accountAddress={isExternalForm ? borrowAccountAddress : undefined}
       ownerCapability={formOwnerCapability}
@@ -3631,7 +3733,7 @@ const StakeSectionContent = ({
         // form and drops the previous protocol's transactionConfirmation.
         // Sourced from protocolInfo (same origin as the manage data), so the
         // key flips exactly when fresh protocol data lands.
-        key={`stake-input-${protocolInfo?.provider ?? ''}-${protocolInfo?.vault ?? ''}-${selectedStakeTokenUniqueKey || tokenInfo?.token?.uniqueKey || 'default'}`}
+        key={`stake-input-${protocolInfo?.provider ?? ''}-${protocolInfo?.vault ?? ''}-${selectedStakeTokenUniqueKey || tokenInfo?.token?.uniqueKey || 'default'}-${payCurrencyResetEpoch}`}
         accountId={accountId}
         networkId={networkId}
         decimals={

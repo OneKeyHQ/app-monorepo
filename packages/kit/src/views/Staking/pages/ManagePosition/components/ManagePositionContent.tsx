@@ -95,6 +95,7 @@ export type IManagePositionPayWith = {
   preferDepositToken?: boolean;
   selectedKey?: string;
   preferSymbol?: string;
+  initialAmountPaySymbol?: string;
   onSelectedKeyChange?: (key: string) => void;
   onTokenChange?: (token?: {
     symbol: string;
@@ -102,6 +103,7 @@ export type IManagePositionPayWith = {
     address?: string;
     isNative?: boolean;
     isPicked: boolean;
+    directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
   }) => void;
   acrossNetworks?: boolean;
 };
