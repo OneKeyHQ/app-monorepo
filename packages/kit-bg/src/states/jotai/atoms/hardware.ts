@@ -1,6 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
 import type { IAirGapUrJson } from '@onekeyhq/qr-wallet-sdk';
+import {
+  type IPQDemoSettingsAtom,
+  PQ_DEMO_SETTINGS_DEFAULT,
+} from '@onekeyhq/shared/src/config/pqDemo';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IHardwareDeviceColor } from '@onekeyhq/shared/src/utils/hardwareDeviceColors';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -534,4 +538,15 @@ export const {
 } = globalAtom<IHardwareWalletXfpStatus>({
   initialValue: {},
   name: EAtomNames.hardwareWalletXfpStatusAtom,
+});
+
+export { PQ_DEMO_SETTINGS_DEFAULT };
+export type { IPQDemoSettingsAtom };
+
+export const {
+  target: pqDemoSettingsPersistAtom,
+  use: usePqDemoSettingsPersistAtom,
+} = globalAtom<IPQDemoSettingsAtom>({
+  initialValue: PQ_DEMO_SETTINGS_DEFAULT,
+  name: EAtomNames.pqDemoSettingsPersistAtom,
 });

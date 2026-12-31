@@ -194,6 +194,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     transactionStep,
     signOnly,
   } = route.params;
+  const pqPayment = unsignedTxs[0]?.transfersInfo?.[0];
 
   const {
     updateUnsignedTxs,
@@ -309,6 +310,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       // which would otherwise read as 0 and falsely trip the insufficient
       // native balance checks.
       const balance =
+        pqPayment?.pqSigner?.balance ??
         transferPayload?.selectedUtxoTotalAmount ??
         tokenResp?.[0]?.balanceParsed;
       const normalizedPrice = parsePositiveNativePrice(tokenResp?.[0]?.price);
@@ -330,6 +332,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       networkId,
       inscriptionProtectionState.localEnabled,
       inscriptionProtectionState.serverEnabled,
+      pqPayment?.pqSigner?.balance,
       transferPayload?.selectedUtxoTotalAmount,
     ],
   );
@@ -1091,6 +1094,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
 
   usePreCheckTokenBalance({
     networkId,
+    pqOwnerAmount: pqPayment?.pqAccountAddress ? '0' : undefined,
     transferPayload,
   });
 
@@ -1530,6 +1534,18 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
               {...confirmModal.headerProps}
             />
             <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
+              {pqPayment?.pqSigner ? (
+                <Notice
+                  mb="$3"
+                  type="info"
+                  title="Post-Quantum Signature · ECDSA + leanSPHINCS"
+                  description={
+                    intl.locale.startsWith('zh')
+                      ? `Sepolia 测试账户 ${pqPayment.pqAccountAddress} 将转出 ${pqPayment.amount} mUSDC。签名地址 ${pqPayment.pqSigner.address} 支付 Gas。请在 Pro 2 上核对并确认双签。`
+                      : `Sepolia test account ${pqPayment.pqAccountAddress} sends ${pqPayment.amount} mUSDC. Signer ${pqPayment.pqSigner.address} pays gas. Review and confirm both signatures on Pro 2.`
+                  }
+                />
+              ) : null}
               {renderTxQueueController()}
               {renderTxConfirmContent()}
             </Page.Body>

@@ -1001,6 +1001,7 @@ function TxConfirmActions(props: IProps) {
       if (
         vaultSettings?.replaceTxEnabled &&
         newUnsignedTxs.length === 1 &&
+        !newUnsignedTxs[0].transfersInfo?.[0]?.pqAccountAddress &&
         !isNil(newUnsignedTxs[0].nonce)
       ) {
         const encodedTx = unsignedTxs[0].encodedTx as IEncodedTxEvm;
@@ -1271,14 +1272,20 @@ function TxConfirmActions(props: IProps) {
       });
 
       successCommitted = true;
+      let submittedTitle = isFeeSponsored
+        ? intl.formatMessage({
+            id: ETranslations.wallet_gas_sponsored_transaction_submitted__msg,
+          })
+        : intl.formatMessage({
+            id: ETranslations.feedback_transaction_submitted,
+          });
+      if (transferInfo?.pqSigner) {
+        submittedTitle = intl.locale.startsWith('zh')
+          ? '双签已提交 · ECDSA + leanSPHINCS'
+          : 'Dual signature submitted · ECDSA + leanSPHINCS';
+      }
       Toast.success({
-        title: isFeeSponsored
-          ? intl.formatMessage({
-              id: ETranslations.wallet_gas_sponsored_transaction_submitted__msg,
-            })
-          : intl.formatMessage({
-              id: ETranslations.feedback_transaction_submitted,
-            }),
+        title: submittedTitle,
         icon: isFeeSponsored ? 'GiftSolid' : undefined,
         // The background says it as well when it cannot tell whether this page
         // is still open. The same id leaves one message.

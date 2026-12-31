@@ -738,6 +738,15 @@ export type ITransferInfo = {
   note?: string; // Algo chain note
 
   hexData?: string; // evm tx hex data
+  pqAccountAddress?: string;
+  pqDualSignRequested?: boolean;
+  // Sepolia owner and frozen EIP-1559 quote, in wei. The balance is in ETH.
+  pqSigner?: {
+    address: string;
+    balance: string;
+    maxFeePerGas: string;
+    maxPriorityFeePerGas: string;
+  };
 
   xrpMemoFields?: IXrpMemoField[]; // https://xrpl.org/docs/references/protocol/transactions/common-fields#memos-field
 

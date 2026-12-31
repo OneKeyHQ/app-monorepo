@@ -21,9 +21,11 @@ import { usePromiseResult } from '../../../hooks/usePromiseResult';
 
 function usePreCheckTokenBalance({
   networkId,
+  pqOwnerAmount,
   transferPayload,
 }: {
   networkId: string;
+  pqOwnerAmount?: string;
   transferPayload?: ITransferPayload;
 }) {
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
@@ -98,6 +100,9 @@ function usePreCheckTokenBalance({
         );
       }
 
+      // The shared Sepolia test allowance pays the full amount.
+      if (pqOwnerAmount !== undefined)
+        nativeTokenTransferBN = new BigNumber(pqOwnerAmount);
       const nativeTokenBalanceBN = new BigNumber(nativeTokenInfo.balance);
       // Gas account sponsors the network fee, so for max-send the user
       // can afford to transfer the full native balance — the fee
@@ -114,6 +119,7 @@ function usePreCheckTokenBalance({
         : new BigNumber(sendSelectedFeeInfo?.totalNative ?? 0);
 
       if (
+        pqOwnerAmount === undefined &&
         transferPayload?.isMaxSend &&
         !transferPayload.isPrivateSend &&
         isSendNativeTokenOnly &&
@@ -185,6 +191,7 @@ function usePreCheckTokenBalance({
     nativeTokenInfo.balance,
     nativeTokenInfo.isLoading,
     networkId,
+    pqOwnerAmount,
     payWithTokenInfo.address,
     sendSelectedFeeInfo?.totalNative,
     transferPayload?.amountToSend,

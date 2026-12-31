@@ -170,7 +170,8 @@ describe('useSignatureConfirm', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockPrepareUnsigned.mockResolvedValue(unsignedTx);
+    mockWaitForPrerequisite.mockReset();
+    mockPrepareUnsigned.mockReset().mockResolvedValue(unsignedTx);
     mockPrepareUnsignedTxs.mockImplementation(
       async (params) => params.unsignedTxs,
     );
@@ -200,6 +201,37 @@ describe('useSignatureConfirm', () => {
       );
     },
   );
+
+  it('opens one review with fixed fees for a sponsored Sepolia PQ payment', async () => {
+    const payment = [
+      {
+        uuid: 'pay',
+        transfersInfo: [
+          { from: '0x12', to: '0x34', amount: '1', pqAccountAddress: '0x56' },
+        ],
+      },
+    ] as IUnsignedTxPro[];
+    mockPrepareUnsignedTxs.mockResolvedValueOnce(payment);
+    const { result } = renderHook(() =>
+      useSignatureConfirm({
+        accountId: 'account-id',
+        networkId: 'evm--11155111',
+      }),
+    );
+    await act(async () =>
+      result.current.navigationToTxConfirm({
+        transfersInfo: [{ from: '0x12', to: '0x34', amount: '1' }],
+        isInternalTransfer: true,
+        prerequisites: { isCurrent: () => true },
+        sameModal: true,
+      }),
+    );
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush.mock.calls[0][1].unsignedTxs).toEqual(payment);
+    expect(mockPush.mock.calls[0][1].feeInfoEditable).toBe(false);
+    expect(mockPush.mock.calls[0][1].transactionStep).toBeUndefined();
+    expect(mockWaitForPrerequisite).not.toHaveBeenCalled();
+  });
 
   it.each([true, false])(
     'opens the transfer only after its prerequisite confirms (submit=%s)',

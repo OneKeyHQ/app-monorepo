@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 
+import { EDeviceType } from '@onekeyfe/hd-shared';
 import {
   useFocusEffect,
   useIsFocused,
@@ -134,6 +135,14 @@ import type {
   IAccountDeriveInfo,
   ITransferInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
+import {
+  PQ_ETH_LIMIT,
+  PQ_MUSDC_LIMIT,
+  PQ_PAYMENT_ADDRESS,
+  PQ_SEPOLIA_CHAIN_ID,
+  PQ_SEPOLIA_NETWORK_ID,
+  getPqDemoPresetDeployment,
+} from '@onekeyhq/shared/src/config/pqDemo';
 import { POLLING_INTERVAL_FOR_TOKEN } from '@onekeyhq/shared/src/consts/walletConsts';
 import {
   IMPL_STARKNET,
@@ -227,6 +236,7 @@ import { SendConfirmProviderMirror } from '../../components/SendConfirmProvider/
 import { AttentionPulse } from './components/AttentionPulse';
 import { showPrivateSendGuideDialog } from './components/PrivateSendGuideDialog';
 import { PrivateSendSwitch } from './components/PrivateSendSwitch';
+import { SepoliaPaymentDetails } from './components/SepoliaPaymentDetails';
 import { UnfoldOnMount } from './components/UnfoldOnMount';
 import { useAutoSwitchDeriveType } from './hooks/useAutoSwitchDeriveType';
 import { useSendTxMessageComposition } from './hooks/useSendTxMessageComposition';
@@ -1609,7 +1619,68 @@ function SendAmountInputContainer({
     ? selectedSendPool?.spendableParsed
     : '0';
 
+  const { result: pqDevice } = usePromiseResult(async () => {
+    if (
+      networkId !== PQ_SEPOLIA_NETWORK_ID ||
+      !accountUtils.isHwWallet({ walletId })
+    )
+      return undefined;
+    const device = await backgroundApiProxy.serviceAccount.getWalletDeviceSafe({
+      walletId,
+    });
+    return { walletId, pro2: device?.deviceType === EDeviceType.Pro2 };
+  }, [networkId, walletId]);
+  const pqWalletId = pqDevice?.pro2 ? pqDevice.walletId : undefined;
+  const resolvingPQDevice =
+    platformEnv.isDesktop &&
+    networkId === PQ_SEPOLIA_NETWORK_ID &&
+    accountUtils.isHwWallet({ walletId }) &&
+    tokenDetails?.info.address?.toLowerCase() ===
+      getPqDemoPresetDeployment(
+        PQ_SEPOLIA_CHAIN_ID,
+      )?.tokenAddress?.toLowerCase() &&
+    pqDevice?.walletId !== walletId;
+  const pqLimit = useMemo(() => {
+    if (
+      !walletId ||
+      walletId !== pqWalletId ||
+      networkId !== PQ_SEPOLIA_NETWORK_ID ||
+      isNFT ||
+      !tokenDetails ||
+      sendMode !== ESendMode.PUBLIC ||
+      txMessage
+    )
+      return undefined;
+    const preset = getPqDemoPresetDeployment(PQ_SEPOLIA_CHAIN_ID);
+    if (tokenDetails.info.isNative) {
+      return recipientAddress?.toLowerCase() ===
+        preset?.relayerAddress?.toLowerCase()
+        ? undefined
+        : PQ_ETH_LIMIT;
+    }
+    return tokenDetails.info.address?.toLowerCase() ===
+      preset?.tokenAddress?.toLowerCase()
+      ? PQ_MUSDC_LIMIT
+      : undefined;
+  }, [
+    walletId,
+    pqWalletId,
+    networkId,
+    isNFT,
+    tokenDetails,
+    sendMode,
+    txMessage,
+    recipientAddress,
+  ]);
+
+  const pqDualSign = Boolean(
+    platformEnv.isDesktop &&
+    pqLimit &&
+    tokenDetails &&
+    !tokenDetails.info.isNative,
+  );
   const maxBalance = useMemo(() => {
+    if (pqLimit) return pqLimit;
     if (usesPrivateBalance) return privateAvailable ?? '0';
     if (!tokenDetails) return '0';
     // `??` (not `||`) so a genuine "0" subtotal is kept, not replaced by the
@@ -1634,6 +1705,7 @@ function SendAmountInputContainer({
       }) ?? balance
     );
   }, [
+    pqLimit,
     privateAvailable,
     usesPrivateBalance,
     selectedUtxoTotalAmount,
@@ -1649,9 +1721,10 @@ function SendAmountInputContainer({
     // Backend may report "--" for an unknown price, which parses to NaN. Guard
     // the multiplication so an unknown price cannot produce a NaN fiat amount.
     const priceBN = new BigNumber(tokenDetails.price ?? 0);
-    const spendable = usesPrivateBalance
-      ? maxBalance
-      : (selectedUtxoTotalAmount ?? sourcePoolSpendableParsed);
+    const spendable =
+      pqLimit || usesPrivateBalance
+        ? maxBalance
+        : (selectedUtxoTotalAmount ?? sourcePoolSpendableParsed);
     if (
       spendable !== undefined &&
       priceBN.isFinite() &&
@@ -1659,7 +1732,11 @@ function SendAmountInputContainer({
     ) {
       return new BigNumber(spendable).times(priceBN).toFixed();
     }
-    if (usesPrivateBalance || sourcePoolSpendableParsed !== undefined)
+    if (
+      pqLimit ||
+      usesPrivateBalance ||
+      sourcePoolSpendableParsed !== undefined
+    )
       return '0';
     return tokenDetails.fiatValue ?? '0';
   }, [
@@ -1667,6 +1744,7 @@ function SendAmountInputContainer({
     selectedUtxoTotalAmount,
     sourcePoolSpendableParsed,
     usesPrivateBalance,
+    pqLimit,
     maxBalance,
   ]);
 
@@ -2791,6 +2869,7 @@ function SendAmountInputContainer({
   );
   const showBuyButton = useMemo(
     () =>
+      !pqLimit &&
       !starknetPrivacyKind &&
       isInsufficientBalance &&
       !isNFT &&
@@ -2798,6 +2877,7 @@ function SendAmountInputContainer({
       isBuySupported &&
       !(isWatchingWallet && !platformEnv.isDev),
     [
+      pqLimit,
       starknetPrivacyKind,
       isInsufficientBalance,
       isNFT,
@@ -2808,6 +2888,7 @@ function SendAmountInputContainer({
   );
   const showSwapButton = useMemo(
     () =>
+      !pqLimit &&
       !starknetPrivacyKind &&
       isInsufficientBalance &&
       !isNFT &&
@@ -2816,6 +2897,7 @@ function SendAmountInputContainer({
       !!sendSwapFromToken &&
       !(isWatchingWallet && !platformEnv.isDev),
     [
+      pqLimit,
       starknetPrivacyKind,
       isInsufficientBalance,
       isNFT,
@@ -4138,6 +4220,10 @@ function SendAmountInputContainer({
               from: account.address,
               to: submitRecipientAddress,
               amount: transferAmount,
+              ...(pqLimit && !pqDualSign
+                ? { pqAccountAddress: PQ_PAYMENT_ADDRESS }
+                : {}),
+              ...(pqDualSign ? { pqDualSignRequested: true } : {}),
               nftInfo:
                 isNFT && nftDetails
                   ? {
@@ -4244,6 +4330,8 @@ function SendAmountInputContainer({
       currentUtxoSelectionStrategy,
       selectedSendPool?.key,
       isSendPoolReady,
+      pqLimit,
+      pqDualSign,
       selectedUtxoTotalAmount,
       displayTxMessageForm,
       form,
@@ -4304,7 +4392,7 @@ function SendAmountInputContainer({
   );
 
   const isSubmitDisabled = useMemo(() => {
-    if (isSubmitting || !isSendPoolReady) return true;
+    if (isSubmitting || resolvingPQDevice || !isSendPoolReady) return true;
     if (
       starknetPrivacyKind &&
       (currentAccountId !== accountId ||
@@ -4341,6 +4429,7 @@ function SendAmountInputContainer({
     return false;
   }, [
     isSubmitting,
+    resolvingPQDevice,
     isSendPoolReady,
     starknetPrivacyKind,
     isPrivateBalanceUnavailable,
@@ -5476,6 +5565,9 @@ function SendAmountInputContainer({
     (isPrivateSendNativeToken && privateSendMaxInputAmount === undefined);
 
   const renderBalanceRowContent = useCallback(() => {
+    const pqLimitLabel = intl.locale.startsWith('zh')
+      ? 'PQ 单笔测试上限'
+      : 'PQ test limit per payment';
     // While loading, only the balance gives way: line for line as tall as
     // the label and balance it stands in for, so the card keeps its height,
     // and the private send switch and Max (disabled) keep their places
@@ -5557,7 +5649,9 @@ function SendAmountInputContainer({
               }
               color="$textSubdued"
             >
-              {intl.formatMessage({ id: ETranslations.global_available })}
+              {pqLimit
+                ? pqLimitLabel
+                : intl.formatMessage({ id: ETranslations.global_available })}
             </SizableText>
             <XStack alignItems="center" mt="$0.5">
               <NumberSizeableText
@@ -5642,6 +5736,7 @@ function SendAmountInputContainer({
     );
   }, [
     applyMax,
+    pqLimit,
     balanceInfoContent,
     intl,
     isBalanceRowLoading,
@@ -6285,10 +6380,14 @@ function SendAmountInputContainer({
     showBalanceCardRow,
   ]);
 
+  const insufficientLabel = intl.locale.startsWith('zh')
+    ? '超过 PQ 单笔测试上限'
+    : 'Above PQ test limit';
+  const balanceLabel = pqLimit
+    ? insufficientLabel
+    : intl.formatMessage({ id: ETranslations.insufficient_funds__action });
   const footerConfirmText = isInsufficientBalance
-    ? intl.formatMessage({
-        id: ETranslations.insufficient_funds__action,
-      })
+    ? balanceLabel
     : intl.formatMessage({
         id: ETranslations.send_preview_button,
       });
@@ -7168,6 +7267,13 @@ function SendAmountInputContainer({
         </Stack>
       ) : null}
 
+      {pqDualSign && account?.id ? (
+        <SepoliaPaymentDetails
+          key={account.id}
+          accountId={account.id}
+          submitting={isSubmitting}
+        />
+      ) : null}
       {renderPageBody}
 
       {useDirectFooter ? null : <Page.Footer {...footerProps} />}
