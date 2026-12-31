@@ -483,11 +483,14 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
     fireEvent.change(form.getByTestId('amount'), { target: { value } });
     await settle();
   };
+  const shortcut = (percent: number) =>
+    form.getByTestId(`perp-dw-shortcut-${percent}`) as HTMLButtonElement;
   return {
     text: () => button()?.textContent,
     maxButton: () => form.queryByTestId('perp-withdraw-max'),
+    shortcut,
     fillPercent: async (percent: number) => {
-      fireEvent.click(form.getByTestId(`perp-dw-shortcut-${percent}`));
+      fireEvent.click(shortcut(percent));
       await settle();
     },
     amount: () => (form.getByTestId('amount') as HTMLInputElement).value,
@@ -707,6 +710,59 @@ it('does not treat a display-only total as zero or as spendable main DEX USDC', 
   await form.press();
   expect(mockWithdraw).toHaveBeenCalledTimes(1);
 });
+
+describe.each(['hyperevm', 'arbitrum'] as const)(
+  'native %s withdrawal shortcuts',
+  (destination) => {
+    beforeEach(() => {
+      platformEnv.isNative = true;
+      mockRouteParams = { actionType: 'withdraw' };
+      mockWithdrawReady = true;
+      mockWithdrawDestination.set(destination);
+      mockWithdrawRoute.set('cctp');
+      mockWithdrawalBalance = { availableUsdc: '120' };
+    });
+
+    const receiveBalance = async (mainDexWithdrawable: string) => {
+      mockWithdrawalBalance = { availableUsdc: '120', mainDexWithdrawable };
+      act(() => mockAccount.set({ ...ACCOUNT_1 }));
+      await settle();
+    };
+
+    it.each([
+      [25, '24.99'],
+      [50, '49.99'],
+      [100, '99.99'],
+    ] as const)(
+      'waits for the main DEX balance before filling %i%%',
+      async (percent, expected) => {
+        const form = await openForm();
+        expect(form.shortcut(percent).disabled).toBe(true);
+        await form.fillPercent(percent);
+        expect(form.amount()).toBe('');
+        await receiveBalance('100');
+        expect(form.amount()).toBe('');
+        expect(form.shortcut(percent).disabled).toBe(false);
+        await form.fillPercent(percent);
+        expect(form.amount()).toBe(expected);
+      },
+    );
+
+    it('preserves manual input while waiting and recognizes a confirmed zero', async () => {
+      const form = await openForm();
+      act(() => {
+        mockPressKey('1');
+        mockPressKey('0');
+      });
+      expect(form.amount()).toBe('10');
+      await receiveBalance('0');
+      expect(form.amount()).toBe('10');
+      expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+      await form.enterAmount('');
+      expect(form.shortcut(100).disabled).toBe(false);
+    });
+  },
+);
 
 it.each(['hyperevm', 'arbitrum'] as const)(
   'uses only main DEX USDC for the %s amount and Max with complete metadata',

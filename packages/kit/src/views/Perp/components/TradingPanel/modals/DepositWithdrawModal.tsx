@@ -2755,6 +2755,8 @@ function DepositWithdrawContent({
   const withdrawSlotAction: ReactNode = errorMessage ? (
     <XStack px="$5">{renderAmountReason(errorMessage)}</XStack>
   ) : undefined;
+  const canFillWithdrawAmount =
+    isWithdrawDestinationReady && !waitingForMainDex;
   // A share of what Max fills; 100% is Max itself
   const fillAmountPercent = (percent: 25 | 50 | 100) => {
     if (selectedAction === 'deposit') {
@@ -2780,7 +2782,7 @@ function DepositWithdrawContent({
       setDepositShortcutAmount(tokenShare, token, 'partial');
       return;
     }
-    if (!isWithdrawDestinationReady) return;
+    if (!canFillWithdrawAmount) return;
     if (percent === 100) {
       handleMaxPress();
       return;
@@ -3119,7 +3121,7 @@ function DepositWithdrawContent({
               showAction: showRetry || amountBN.gt(0),
               ctaDisabled: withdrawCtaDisabled,
               onCtaPress: onWithdrawPress,
-              shortcutsDisabled: !isWithdrawDestinationReady || isSubmitting,
+              shortcutsDisabled: !canFillWithdrawAmount || isSubmitting,
               slotAction: showRetry ? undefined : withdrawSlotAction,
             })
           : null}
