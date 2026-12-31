@@ -129,11 +129,11 @@ it('lists the holdings with no way to a page of them all, which the phone design
   expect(mockHoldCard.props?.onOpenAll).toBeUndefined();
 });
 
-it("draws the holdings card's outline while the holdings load", () => {
+it('omits the holdings card skeleton while holdings load so the phone home does not stall on balance queries (OK-69908)', () => {
   render(
     <EarnPhoneHoldingSection {...baseProps} mode="holdings" isHoldLoading />,
   );
-  expect(screen.getByTestId('hold-card-skeleton')).toBeTruthy();
+  expect(screen.queryByTestId('hold-card-skeleton')).toBeNull();
   expect(screen.queryByTestId('hold-card')).toBeNull();
 });
 
