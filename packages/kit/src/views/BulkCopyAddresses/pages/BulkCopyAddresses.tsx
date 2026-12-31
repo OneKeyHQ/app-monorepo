@@ -18,6 +18,7 @@ import {
   SizableText,
   Skeleton,
   Stack,
+  Toast,
   XStack,
   YStack,
   useMedia,
@@ -50,11 +51,14 @@ import type { IBatchCreateAccount } from '@onekeyhq/shared/types/account';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { ControlledNetworkSelectorTrigger } from '../../../components/AccountSelector';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import { ListItem } from '../../../components/ListItem';
 import { WalletAvatar } from '../../../components/WalletAvatar';
 import { useAccountData } from '../../../hooks/useAccountData';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
+import { getWalletAccessStatus } from '../../../utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '../../../utils/botWalletDisabledToast';
 import { EmptyNoWalletView } from '../../AccountManagerStacks/pages/AccountSelectorStack/WalletDetails/EmptyView';
 import { BATCH_CREATE_ACCONT_MAX_COUNT } from '../../AccountManagerStacks/pages/BatchCreateAccount/BatchCreateAccountFormBase';
 import { showBatchCreateAccountProcessingDialog } from '../../AccountManagerStacks/pages/BatchCreateAccount/ProcessingDialog';
@@ -162,9 +166,10 @@ function BulkCopyAddresses({
     size: 'large',
   });
 
+  const keylessRoute = accountUtils.isKeylessWallet({ walletId });
   const form = useForm({
     defaultValues: {
-      selectedWalletId: walletId,
+      selectedWalletId: keylessRoute ? undefined : walletId,
       selectedNetworkId: networkId,
     },
     mode: 'onChange',
@@ -179,12 +184,20 @@ function BulkCopyAddresses({
     mode: 'onChange',
   });
 
-  const { selectedWalletId, selectedNetworkId } = form.watch();
+  const { selectedWalletId: formWalletId, selectedNetworkId } = form.watch();
+  const requestedWalletId = formWalletId ?? walletId;
   const formRangeWatchFields = formRange.watch();
 
-  const isHwWallet = accountUtils.isHwWallet({ walletId: selectedWalletId });
+  const { isSunset } = useKeylessSunset();
+  const isSelectable = useCallback(
+    ({ id, isMocked, deprecated }: IBulkCopyWallet, cached = false) =>
+      !isMocked &&
+      !deprecated &&
+      !((isSunset || cached) && accountUtils.isKeylessWallet({ walletId: id })),
+    [isSunset],
+  );
 
-  const { result: availableWallets, run: refreshAvailableWallets } =
+  const { result: walletOptions, run: refreshAvailableWallets } =
     usePromiseResult(
       async () => {
         const { wallets } = await backgroundApiProxy.serviceAccount.getWallets({
@@ -194,51 +207,30 @@ function BulkCopyAddresses({
           includingAccounts: true,
         });
 
-        const availableWalletsTemp: IBulkCopyWallet[] = [];
-
-        const isWalletDeactivatedBotWallet = async (id: string) => {
-          if (!accountUtils.isBotWallet({ walletId: id })) {
-            return false;
-          }
-          return backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
-            walletId: id,
-          });
-        };
-
+        const candidates: IBulkCopyWallet[] = [];
         for (const wallet of wallets) {
           if (
             !accountUtils.isQrWallet({ walletId: wallet.id }) &&
             !accountUtils.isOthersWallet({ walletId: wallet.id }) &&
             !wallet.deprecated
           ) {
-            // eslint-disable-next-line no-await-in-loop
-            const isWalletDeactivated = await isWalletDeactivatedBotWallet(
-              wallet.id,
-            );
-            if (!wallet.isMocked && !isWalletDeactivated) {
-              availableWalletsTemp.push(wallet);
-            }
-            if (wallet.hiddenWallets?.length) {
-              for (const hiddenWallet of wallet.hiddenWallets) {
-                if (!hiddenWallet.deprecated && !hiddenWallet.isMocked) {
-                  // eslint-disable-next-line no-await-in-loop
-                  const isHiddenWalletDeactivated =
-                    await isWalletDeactivatedBotWallet(hiddenWallet.id);
-                  if (!isHiddenWalletDeactivated) {
-                    availableWalletsTemp.push({
-                      ...hiddenWallet,
-                      parentWalletName: wallet.name,
-                    });
-                  }
-                }
+            if (isSelectable(wallet)) candidates.push(wallet);
+            for (const hiddenWallet of wallet.hiddenWallets ?? []) {
+              if (isSelectable(hiddenWallet)) {
+                candidates.push({
+                  ...hiddenWallet,
+                  parentWalletName: wallet.name,
+                });
               }
             }
           }
         }
-
-        return availableWalletsTemp;
+        const statuses = await Promise.all(
+          candidates.map(({ id }) => getWalletAccessStatus({ walletId: id })),
+        );
+        return candidates.filter((_, index) => statuses[index] === 'allowed');
       },
-      [],
+      [isSelectable],
       {
         // Snapshot so a re-entry paints the wallet picker immediately; the
         // fresh list replaces it as soon as the request resolves (OK-61586).
@@ -246,16 +238,21 @@ function BulkCopyAddresses({
       },
     );
 
-  // Derived from the current list (cached or fresh) so a deactivated wallet
-  // that was previously selectable cannot stay reachable once its status
-  // flips, and a cached list resolves the selection on the first frame.
-  const walletsMap = useMemo(() => {
-    const walletsMapTemp: Record<string, IBulkCopyWallet> = {};
-    for (const wallet of availableWallets ?? []) {
-      walletsMapTemp[wallet.id] = wallet;
-    }
-    return walletsMapTemp;
-  }, [availableWallets]);
+  // SWR supplies the snapshot synchronously on mount. Only the new array
+  // returned by the background checks above can authorize Keyless selection.
+  const [walletSnapshot] = useState(walletOptions);
+  const checkingSnapshot =
+    !isSunset && walletOptions === walletSnapshot && !!walletOptions?.length;
+  const availableWallets = useMemo(
+    () =>
+      walletOptions?.filter((wallet) => isSelectable(wallet, checkingSnapshot)),
+    [isSelectable, walletOptions, checkingSnapshot],
+  );
+  const selectedWallet = availableWallets?.find(
+    ({ id }) => id === requestedWalletId,
+  );
+  const selectedWalletId = selectedWallet?.id;
+  const isHwWallet = accountUtils.isHwWallet({ walletId: selectedWalletId });
 
   // Keep the available-wallet list reactive: bot wallet activate /
   // deactivate emits WalletUpdate (debounced) — without this the picker
@@ -267,20 +264,26 @@ function BulkCopyAddresses({
     };
   }, [refreshAvailableWallets]);
 
-  // If the wallet that was passed in via route params (or previously selected)
-  // is no longer available — e.g. it became a deactivated Bot Wallet and was
-  // filtered out — fall back to the first available wallet so the page does
-  // not silently keep operating on a hidden, blocked wallet.
   useEffect(() => {
-    if (!availableWallets || availableWallets.length === 0) {
+    // Don't preselect the route or enumerate a fallback while it is unverified.
+    if (
+      !availableWallets ||
+      (checkingSnapshot && keylessRoute && !formWalletId)
+    ) {
       return;
     }
-    if (!selectedWalletId || !walletsMap[selectedWalletId]) {
-      form.setValue('selectedWalletId', availableWallets[0].id);
+    const nextWalletId = selectedWalletId ?? availableWallets[0]?.id ?? '';
+    if (nextWalletId !== formWalletId) {
+      form.setValue('selectedWalletId', nextWalletId);
     }
-  }, [availableWallets, selectedWalletId, form, walletsMap]);
-
-  const selectedWallet = walletsMap[selectedWalletId ?? ''];
+  }, [
+    availableWallets,
+    formWalletId,
+    selectedWalletId,
+    keylessRoute,
+    form,
+    checkingSnapshot,
+  ]);
 
   const { vaultSettings } = useAccountData({
     networkId: selectedNetworkId,
@@ -933,6 +936,23 @@ function BulkCopyAddresses({
 
   const handleExportAddressesImpl = useCallback(
     async ({ exportWithoutDevice }: { exportWithoutDevice?: boolean }) => {
+      if (!selectedWalletId) return;
+      const status = await getWalletAccessStatus({
+        walletId: selectedWalletId,
+      });
+      if (isUnmountedRef.current) return;
+      if (status === 'unavailable') {
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.global_unknown_error_retry_message,
+          }),
+        });
+        return;
+      }
+      if (status !== 'allowed') {
+        showBotWalletDisabledToast('bulkCopy', status);
+        return;
+      }
       if (copyType === EBulkCopyType.Account) {
         let enumeratedAccounts = networkAccountsByDeriveType;
         let enumeratedNetworkAccounts = networkAccounts;
@@ -1026,6 +1046,7 @@ function BulkCopyAddresses({
     },
     [
       copyType,
+      intl,
       networkAccountsByDeriveType,
       networkAccounts,
       accountsScopeKey,
@@ -1096,13 +1117,7 @@ function BulkCopyAddresses({
     void getDefaultDeriveType();
   }, [formRange, selectedNetworkId]);
 
-  useEffect(() => {
-    if (availableWallets?.length && !selectedWallet) {
-      form.setValue('selectedWalletId', availableWallets?.[0]?.id);
-    }
-  }, [availableWallets, selectedWallet, form]);
-
-  if (availableWallets && availableWallets.length === 0) {
+  if (availableWallets?.length === 0 && !checkingSnapshot) {
     return (
       <Page>
         <Page.Header

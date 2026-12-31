@@ -4,7 +4,6 @@ import { ActionList, Dialog, useClipboard } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { shouldHideBotWalletExport } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ECoreApiExportedSecretKeyType } from '@onekeyhq/shared/src/types/coreEnums';
 
@@ -14,11 +13,9 @@ export function WalletActionExport({ onClose }: { onClose: () => void }) {
   const { copyText } = useClipboard();
 
   const { network, account, wallet } = activeAccount;
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
+  });
 
   const exportAccountCredentialKey = useCallback(
     async ({ keyType }: { keyType: ECoreApiExportedSecretKeyType }) => {
@@ -52,12 +49,7 @@ export function WalletActionExport({ onClose }: { onClose: () => void }) {
     [account?.id, network?.id, copyText, onClose],
   );
 
-  if (
-    shouldHideBotWalletExport({
-      isBotWallet,
-      isBotWalletDeactivated,
-    })
-  ) {
+  if (blockReason) {
     return null;
   }
 

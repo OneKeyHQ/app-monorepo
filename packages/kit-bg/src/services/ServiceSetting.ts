@@ -679,19 +679,26 @@ class ServiceSetting extends ServiceBase {
     }
   }
 
+  private keylessSunsetGeneration = 0;
+
   private _fetchKeylessSunsetConfig = memoizee(
-    async () => {
+    async (generation: number) => {
       const parsed = parseKeylessSunsetConfig(
         await this.fetchUtilitySettingValue(KEYLESS_SUNSET_CONFIG_SETTING_KEY),
       );
+      if (generation !== this.keylessSunsetGeneration) return;
       if (parsed === undefined) {
         throw new OneKeyLocalError('Invalid keyless sunset config response');
       }
-      await settingsPersistAtom.set((prev) => ({
-        ...prev,
-        keylessSunsetConfig: parsed,
-      }));
-      if (isKeylessSunset(parsed.phase)) {
+      await settingsPersistAtom.set((prev) =>
+        generation === this.keylessSunsetGeneration
+          ? { ...prev, keylessSunsetConfig: parsed }
+          : prev,
+      );
+      if (
+        generation === this.keylessSunsetGeneration &&
+        isKeylessSunset(parsed.phase)
+      ) {
         void this.backgroundApi.serviceKeylessCloudSync
           ?.disableSoftwareKeylessCloudSyncIfSunset?.()
           .catch(() => undefined);
@@ -711,11 +718,14 @@ class ServiceSetting extends ServiceBase {
     forceRefresh?: boolean;
   } = {}) {
     if (forceRefresh) {
+      this.keylessSunsetGeneration += 1;
       void this._fetchKeylessSunsetConfig.clear();
     }
+    const generation = this.keylessSunsetGeneration;
     try {
-      await this._fetchKeylessSunsetConfig();
+      await this._fetchKeylessSunsetConfig(generation);
     } catch (error) {
+      if (generation !== this.keylessSunsetGeneration) return;
       void this._fetchKeylessSunsetConfig.clear();
       defaultLogger.setting.page.consoleError(
         'fetchKeylessSunsetConfig error',

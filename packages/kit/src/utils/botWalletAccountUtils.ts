@@ -2,34 +2,47 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { isKeylessSunset } from '@onekeyhq/kit-bg/src/utils/keylessSunset';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 export type IDeactivatedWalletBlockReason = 'bot' | 'keylessSunset';
 
-export async function getDeactivatedWalletReasonForWalletId({
+// Bulk copy requires an explicit allowance. A failed phase lookup is neither
+// permission to expose addresses nor evidence that the wallet was retired.
+export async function getWalletAccessStatus({
   walletId,
 }: {
   walletId?: string;
-}): Promise<IDeactivatedWalletBlockReason | undefined> {
+}): Promise<IDeactivatedWalletBlockReason | 'allowed' | 'unavailable'> {
   if (!walletId) {
-    return undefined;
+    return 'unavailable';
   }
   if (accountUtils.isKeylessWallet({ walletId })) {
     try {
       const sunsetConfig =
         await backgroundApiProxy.serviceSetting?.getEffectiveKeylessSunsetConfig?.();
-      return isKeylessSunset(sunsetConfig?.phase) ? 'keylessSunset' : undefined;
+      if (sunsetConfig?.phase === EKeylessSunsetPhase.Active) return 'allowed';
+      return isKeylessSunset(sunsetConfig?.phase)
+        ? 'keylessSunset'
+        : 'unavailable';
     } catch {
-      return undefined;
+      return 'unavailable';
     }
   }
   if (!accountUtils.isBotWallet({ walletId })) {
-    return undefined;
+    return 'allowed';
   }
   const isDeactivated =
     await backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
       walletId,
     });
-  return isDeactivated ? 'bot' : undefined;
+  return isDeactivated ? 'bot' : 'allowed';
+}
+
+export async function getDeactivatedWalletReasonForWalletId(params: {
+  walletId?: string;
+}): Promise<IDeactivatedWalletBlockReason | undefined> {
+  const status = await getWalletAccessStatus(params);
+  return status === 'allowed' || status === 'unavailable' ? undefined : status;
 }
 
 function getAccountBlockReason(accountId?: string) {
@@ -43,7 +56,8 @@ export async function isAccountIdDeactivatedBotWallet({
 }: {
   accountId?: string;
 }): Promise<boolean> {
-  return Boolean(await getAccountBlockReason(accountId));
+  if (!accountId || !accountUtils.isBotAccount({ accountId })) return false;
+  return (await getAccountBlockReason(accountId)) === 'bot';
 }
 
 // Resolve every owner accountId for an address, including BTC fresh-address
@@ -102,10 +116,4 @@ export async function getDeactivatedWalletReasonForAddress(
     }
   }
   return undefined;
-}
-
-export async function isAddressOwnedByDeactivatedBotWallet(
-  params: IWalletAddress,
-): Promise<boolean> {
-  return Boolean(await getDeactivatedWalletReasonForAddress(params));
 }

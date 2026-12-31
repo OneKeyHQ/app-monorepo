@@ -833,6 +833,32 @@ export function useKeylessWallet() {
     ],
   );
 
+  const shouldStopForLocalKeylessWallet = useCallback(
+    (prepareResult: IKeylessCreateWithOneKeyIdPrepareResult) => {
+      if (
+        prepareResult.status ===
+        EKeylessCreateWithOneKeyIdPrepareStatus.LocalKeylessDataUnavailable
+      ) {
+        throwLocalizedOneKeyIdLoginError({
+          intl,
+          key: ETranslations.keyless_wallet_data_unavailable__desc,
+          reason: `Keyless wallet creation preparation failed: local data unavailable. ${
+            prepareResult.errorMessage || ''
+          }`,
+        });
+      }
+      if (
+        prepareResult.status ===
+        EKeylessCreateWithOneKeyIdPrepareStatus.LocalKeylessExists
+      ) {
+        showLocalKeylessWalletExistsDialog();
+        return true;
+      }
+      return false;
+    },
+    [intl, showLocalKeylessWalletExistsDialog],
+  );
+
   const startKeylessCreateOrRestoreWithOAuthProvider = useCallback(
     async ({
       provider,
@@ -884,8 +910,11 @@ export function useKeylessWallet() {
         });
         return;
       }
-      const { status, displayEmail } =
+      const prepareResult =
         await serviceKeylessWallet.prepareKeylessCreateWithOneKeyId();
+      // Another tab may have restored the wallet during OAuth.
+      if (shouldStopForLocalKeylessWallet(prepareResult)) return;
+      const { status, displayEmail } = prepareResult;
       if (
         status !==
           EKeylessCreateWithOneKeyIdPrepareStatus.NeedOneKeyIdOAuthLogin &&
@@ -934,6 +963,7 @@ export function useKeylessWallet() {
       intl,
       persistKeylessOAuthSession,
       persistKeylessOAuthSessionAfterConflictCheck,
+      shouldStopForLocalKeylessWallet,
       showKeylessWalletNotFound,
       signInWithSocialLogin,
     ],
@@ -1296,33 +1326,14 @@ export function useKeylessWallet() {
   const handleHealthyPreparedKeylessCreateWithOneKeyId = useCallback(
     async ({
       provider,
-      prepareResult: initialPrepareResult,
+      prepareResult,
       onTryOtherProvider,
     }: {
       provider: EOAuthSocialLoginProvider;
       prepareResult: IKeylessCreateWithOneKeyIdPrepareResult;
       onTryOtherProvider?: ITryOtherKeylessProvider;
     }) => {
-      const prepareResult = initialPrepareResult;
-      if (
-        prepareResult.status ===
-        EKeylessCreateWithOneKeyIdPrepareStatus.LocalKeylessDataUnavailable
-      ) {
-        throwLocalizedOneKeyIdLoginError({
-          intl,
-          key: ETranslations.keyless_wallet_data_unavailable__desc,
-          reason: `Keyless wallet creation preparation failed: local data unavailable. ${
-            prepareResult.errorMessage || ''
-          }`,
-        });
-      }
-      if (
-        prepareResult.status ===
-        EKeylessCreateWithOneKeyIdPrepareStatus.LocalKeylessExists
-      ) {
-        showLocalKeylessWalletExistsDialog();
-        return;
-      }
+      if (shouldStopForLocalKeylessWallet(prepareResult)) return;
 
       if (!canCreateRef.current) {
         await startKeylessCreateOrRestoreWithOAuthProvider({
@@ -1437,7 +1448,7 @@ export function useKeylessWallet() {
       intl,
       reauthenticateCurrentOneKeyIdWithOAuthProvider,
       showContinueWithCurrentOneKeyIdDialog,
-      showLocalKeylessWalletExistsDialog,
+      shouldStopForLocalKeylessWallet,
       startKeylessCreateOrRestoreWithOAuthProvider,
     ],
   );

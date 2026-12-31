@@ -101,6 +101,51 @@ describe('ServiceSetting keyless sunset config', () => {
     expect(disableSync).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [Retired, Active, 0],
+    [Active, Retired, 1],
+    [Retired, RecoveryOnly, 1],
+  ] as const)(
+    'ignores a late %s response after a forced %s refresh',
+    async (older, latest, calls) => {
+      const { service, get, persisted, disableSync } = setup({
+        phase: Retired,
+      });
+      const first = Promise.withResolvers<ReturnType<typeof response>>();
+      const second = Promise.withResolvers<ReturnType<typeof response>>();
+      get
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const slow = service.fetchKeylessSunsetConfig();
+      const fast = service.fetchKeylessSunsetConfig({ forceRefresh: true });
+      second.resolve(response(JSON.stringify({ phase: latest })));
+      await fast;
+      first.resolve(response(JSON.stringify({ phase: older })));
+      await slow;
+      await service.fetchKeylessSunsetConfig();
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(persisted()).toEqual({ phase: latest });
+      expect(mockSettings.set).toHaveBeenCalledTimes(1);
+      expect(disableSync).toHaveBeenCalledTimes(calls);
+    },
+  );
+
+  it('does not evict a newer cached rollback when a superseded request fails', async () => {
+    const { service, get, persisted, disableSync } = setup({ phase: Retired });
+    const first = Promise.withResolvers<ReturnType<typeof response>>();
+    get
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(response('{"phase":"active"}'));
+    const slow = service.fetchKeylessSunsetConfig();
+    await service.fetchKeylessSunsetConfig({ forceRefresh: true });
+    first.reject(new Error('offline'));
+    await slow;
+    await service.fetchKeylessSunsetConfig();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(persisted()).toEqual({ phase: Active });
+    expect(disableSync).not.toHaveBeenCalled();
+  });
+
   it('keeps the last config and retries after failed and invalid responses', async () => {
     const { service, get, persisted } = setup(recovery);
     get

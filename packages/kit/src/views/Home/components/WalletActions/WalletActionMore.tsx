@@ -16,7 +16,6 @@ import {
   useAccountSelectorSceneInfo,
   useActiveAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { shouldHideBotWalletExport } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import {
   useDevSettingsPersistAtom,
   useSettingsPersistAtom,
@@ -53,7 +52,7 @@ import { WalletPortfolioSpotlight } from './WalletPortfolioSpotlight';
 type IRenderMoreItemsParams = {
   handleActionListClose: () => void | Promise<void>;
   resolvedVaultSettings?: IVaultSettings;
-  resolvedIsBotWalletDeactivated?: boolean;
+  resolvedExportBlocked?: boolean;
 };
 
 export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
@@ -119,11 +118,9 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
     [account?.id, network?.id],
   );
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: activeAccount?.wallet?.id,
-    },
-  );
+  const { isBotWallet, blockReason } = useBotWalletDeactivatedStatus({
+    walletId: activeAccount?.wallet?.id,
+  });
 
   const isApprovalEnabled = useMemo(() => {
     const networksSupportApproval = getNetworksSupportBulkRevokeApproval();
@@ -151,7 +148,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
     ({
       handleActionListClose,
       resolvedVaultSettings = vaultSettings,
-      resolvedIsBotWalletDeactivated = isBotWalletDeactivated,
+      resolvedExportBlocked = !!blockReason,
     }: IRenderMoreItemsParams) => {
       const groups = getMoreActionGroups();
       const elements: ReactNode[] = [];
@@ -307,10 +304,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
             case 'export':
               return (
                 devSettings?.settings?.showDevExportPrivateKey &&
-                !shouldHideBotWalletExport({
-                  isBotWallet,
-                  isBotWalletDeactivated: resolvedIsBotWalletDeactivated,
-                })
+                !resolvedExportBlocked
               );
             default:
               return config.moreActions.includes(action);
@@ -389,8 +383,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       isAddressListEnabled,
       getActionCustomization,
       devSettings?.settings?.showDevExportPrivateKey,
-      isBotWallet,
-      isBotWalletDeactivated,
+      blockReason,
       sceneName,
       sceneUrl,
       showRiskApprovalsDot,
@@ -403,30 +396,29 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       handleActionListClose,
     }: Pick<IRenderMoreItemsParams, 'handleActionListClose'>) => {
       const walletId = activeAccount?.wallet?.id;
-      const [resolvedVaultSettings, resolvedIsBotWalletDeactivated] =
-        await Promise.all([
-          network?.id
-            ? backgroundApiProxy.serviceNetwork.getVaultSettings({
-                networkId: network.id,
-              })
-            : Promise.resolve(vaultSettings),
-          isBotWallet && walletId
-            ? backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
-                walletId,
-              })
-            : Promise.resolve(isBotWalletDeactivated),
-        ]);
+      const [resolvedVaultSettings, resolvedExportBlocked] = await Promise.all([
+        network?.id
+          ? backgroundApiProxy.serviceNetwork.getVaultSettings({
+              networkId: network.id,
+            })
+          : Promise.resolve(vaultSettings),
+        isBotWallet && walletId
+          ? backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
+              walletId,
+            })
+          : Promise.resolve(!!blockReason),
+      ]);
 
       return renderItems({
         handleActionListClose,
         resolvedVaultSettings,
-        resolvedIsBotWalletDeactivated,
+        resolvedExportBlocked,
       });
     },
     [
       activeAccount?.wallet?.id,
       isBotWallet,
-      isBotWalletDeactivated,
+      blockReason,
       network?.id,
       renderItems,
       vaultSettings,

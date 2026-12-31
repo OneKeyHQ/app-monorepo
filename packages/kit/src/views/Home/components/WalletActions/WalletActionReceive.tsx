@@ -63,11 +63,9 @@ function WalletActionReceive({
     map,
   } = useHomeTokenListSnapshot();
   const [tokenListState] = useTokenListStateAtom();
-  const { blockReason, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
+  });
 
   const isReceiveDisabled =
     wallet?.type === WALLET_TYPE_WATCHING || !!blockReason;
@@ -147,7 +145,7 @@ function WalletActionReceive({
   if (renderTrigger) {
     return renderTrigger({
       disabled: customization?.disabled ?? isReceiveDisabled,
-      allowPressWhenDisabled: isBotWalletDeactivated,
+      allowPressWhenDisabled: !!blockReason,
       onPress: handleReceiveOnPress,
     });
   }
@@ -155,7 +153,7 @@ function WalletActionReceive({
   return (
     <RawActions.Receive
       disabled={customization?.disabled ?? isReceiveDisabled}
-      allowPressWhenDisabled={isBotWalletDeactivated}
+      allowPressWhenDisabled={!!blockReason}
       highlighted={Boolean(highlighted && !isReceiveDisabled)}
       onPress={handleReceiveOnPress}
       label={

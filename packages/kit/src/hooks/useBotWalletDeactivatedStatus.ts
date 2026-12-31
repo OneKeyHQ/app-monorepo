@@ -57,17 +57,16 @@ export function useBotWalletDeactivatedStatus({
     };
   }, [isBotWallet, run]);
 
-  // Keep the existing disabled flags for consumers that only need visibility.
   if (isKeylessSunset) {
     return {
-      isBotWallet: true,
-      isBotWalletDeactivated: true,
+      isBotWallet: false,
+      isBotWalletDeactivated: false,
       blockReason: 'keylessSunset',
     };
   }
   return {
     isBotWallet,
-    isBotWalletDeactivated: !!result,
+    isBotWalletDeactivated: isBotWallet && !!result,
     blockReason: isBotWallet && result ? 'bot' : undefined,
   };
 }

@@ -2,6 +2,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 
+import { Dialog } from '@onekeyhq/components';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
 import {
   OAuthLoginCancelError,
@@ -473,6 +474,44 @@ describe('Keyless sign-in after creating is turned off', () => {
     });
     expect(mockNavigate).not.toHaveBeenCalled();
   });
+
+  it.each([
+    EKeylessCreateWithOneKeyIdPrepareStatus.LocalKeylessExists,
+    EKeylessCreateWithOneKeyIdPrepareStatus.LocalKeylessDataUnavailable,
+  ])(
+    'stops before storing or restoring if preparation changes to %s during OAuth',
+    async (status) => {
+      const login = Promise.withResolvers<unknown>();
+      mockSignInWithSocialLogin.mockReturnValueOnce(login.promise);
+      const { startSignIn } = setup();
+      const pending = startSignIn(Google);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockPrepare).toHaveBeenCalledTimes(1);
+      expect(mockSignInWithSocialLogin).toHaveBeenCalledWith(Google);
+      mockPrepare.mockResolvedValue({ status, walletId: 'hd-keyless-1' });
+      await act(async () => {
+        login.resolve({
+          session: { accessToken: buildToken(), refreshToken: 'refresh-token' },
+        });
+        if (
+          status ===
+          EKeylessCreateWithOneKeyIdPrepareStatus.LocalKeylessDataUnavailable
+        ) {
+          await expect(pending).rejects.toThrow('local data unavailable');
+        } else {
+          await pending;
+          expect(Dialog.show).toHaveBeenCalledTimes(1);
+        }
+      });
+      expect(mockPrepare).toHaveBeenCalledTimes(2);
+      expect(mockClearLostSignIn).not.toHaveBeenCalled();
+      expect(mockRunIdentityExit).not.toHaveBeenCalled();
+      expect(mockGetConflictInfo).not.toHaveBeenCalled();
+      expectNothingStored();
+    },
+  );
 
   it('does not ask to sign in when a wallet is already on this device', async () => {
     mockPrepare.mockResolvedValue({

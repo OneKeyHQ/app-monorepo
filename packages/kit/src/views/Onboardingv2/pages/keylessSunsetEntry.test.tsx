@@ -32,7 +32,7 @@ const mockCheckKeylessWalletLocalExistence = jest.fn<
   [
     {
       signInProvider: EOAuthSocialLoginProvider;
-      onTryOtherProvider: (provider: EOAuthSocialLoginProvider) => void;
+      onTryOtherProvider?: (provider: EOAuthSocialLoginProvider) => void;
     },
   ]
 >();
@@ -224,11 +224,12 @@ describe('CreateNewWallet opened by a website', () => {
     expect(mockHandleGoogleLogin).not.toHaveBeenCalled();
     expect(mockCheckKeylessWalletLocalExistence).not.toHaveBeenCalled();
     expect(screen.queryByText('Google')).toBeTruthy();
+    expect(screen.queryByText('Apple')).toBeNull();
     await act(async () => {
-      fireEvent.click(screen.getByText('Apple'));
+      fireEvent.click(screen.getByText('Google'));
     });
     expect(mockCheckKeylessWalletLocalExistence.mock.calls[0][0]).toMatchObject(
-      { signInProvider: Apple },
+      { signInProvider: Google, onTryOtherProvider: undefined },
     );
   });
 
@@ -286,6 +287,25 @@ describe('OneKeyIDLoginPage', () => {
     expect(screen.queryByText('Apple')).toBeNull();
   });
 
+  it.each([
+    [Google, 'Google'],
+    [Apple, 'Apple'],
+  ] as const)(
+    'does not offer another sign-in after a locked %s lookup',
+    async (provider, label) => {
+      mockAccess = RECOVERY_ONLY;
+      mockRouteParams = { mode: KeylessCreateOrRestore, provider };
+      render(<OneKeyIDLoginPage />);
+      await act(async () => {
+        fireEvent.click(screen.getByText(label));
+      });
+      expect(mockCheckKeylessWalletLocalExistence).toHaveBeenCalledWith({
+        signInProvider: provider,
+        onTryOtherProvider: undefined,
+      });
+    },
+  );
+
   it('shows both providers for recovery and switches to the other on request', async () => {
     mockAccess = RECOVERY_ONLY;
     mockRouteParams = { mode: KeylessCreateOrRestore };
@@ -307,7 +327,7 @@ describe('OneKeyIDLoginPage', () => {
       secondSignIn.promise,
     );
     await act(async () => {
-      onTryOtherProvider(Apple);
+      onTryOtherProvider?.(Apple);
     });
     expect(mockCheckKeylessWalletLocalExistence).toHaveBeenCalledTimes(2);
     expect(mockCheckKeylessWalletLocalExistence.mock.calls[1][0]).toMatchObject(

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -11,6 +18,7 @@ import {
   ScrollView,
   SizableText,
   Stack,
+  Toast,
   XStack,
   YStack,
   useClipboard,
@@ -27,6 +35,12 @@ import csvExporterUtils from '@onekeyhq/shared/src/utils/csvExporterUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useAccountData } from '../../../hooks/useAccountData';
+import useAppNavigation from '../../../hooks/useAppNavigation';
+import { useBotWalletDeactivatedStatus } from '../../../hooks/useBotWalletDeactivatedStatus';
+import { usePromiseResult } from '../../../hooks/usePromiseResult';
+import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
+import { getWalletAccessStatus } from '../../../utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '../../../utils/botWalletDisabledToast';
 import { BulkCopyAddressesTestIDs } from '../testIDs';
 
 function ExportAddresses({
@@ -49,6 +63,52 @@ function ExportAddresses({
   } = route.params;
 
   const { wallet, network } = useAccountData({ walletId, networkId });
+
+  const navigation = useAppNavigation();
+  const isFocused = useRouteIsFocused();
+  const { blockReason } = useBotWalletDeactivatedStatus({ walletId });
+  const { result: access, setResult: setAccess } = usePromiseResult(
+    async () => ({
+      walletId,
+      status: blockReason ?? (await getWalletAccessStatus({ walletId })),
+    }),
+    [walletId, blockReason],
+  );
+  const status =
+    blockReason ?? (access?.walletId === walletId ? access.status : undefined);
+  const canDisplay = !!walletId && status === 'allowed';
+  const retryMessage = intl.formatMessage({
+    id: ETranslations.global_unknown_error_retry_message,
+  });
+  // Invalidate in-flight copies and CSV lookups as soon as this result is hidden.
+  const visibleWalletId = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    visibleWalletId.current = canDisplay ? walletId : undefined;
+    return () => {
+      visibleWalletId.current = undefined;
+    };
+  }, [canDisplay, walletId]);
+
+  useEffect(() => {
+    if (isFocused && status && status !== 'allowed') {
+      if (status === 'unavailable') {
+        Toast.error({ title: retryMessage });
+      } else {
+        showBotWalletDisabledToast('bulkCopy', status);
+      }
+      navigation.pop();
+    }
+  }, [status, isFocused, navigation, retryMessage]);
+
+  const canExport = useCallback(async () => {
+    const latest = await getWalletAccessStatus({ walletId });
+    if (visibleWalletId.current !== walletId) return false;
+    if (latest !== 'allowed') {
+      setAccess({ walletId, status: latest });
+      return false;
+    }
+    return true;
+  }, [walletId, setAccess]);
 
   const addressesData = useMemo(() => {
     const data: {
@@ -115,40 +175,53 @@ function ExportAddresses({
 
   const handleExportAddresses = useCallback(async () => {
     setIsExporting(true);
-
-    for (const item of addressesData) {
-      if (item.type === 'address') {
-        const queryResult =
-          await backgroundApiProxy.serviceAccountProfile.queryAddress({
-            networkId,
-            address: item.address ?? '',
-            enableWalletName: true,
-            skipValidateAddress: true,
-          });
-        item.accountName = queryResult.accountName ?? item.accountName;
+    try {
+      if (!(await canExport())) return;
+      for (const item of addressesData) {
+        if (item.type === 'address') {
+          const queryResult =
+            await backgroundApiProxy.serviceAccountProfile.queryAddress({
+              networkId,
+              address: item.address ?? '',
+              enableWalletName: true,
+              skipValidateAddress: true,
+            });
+          item.accountName = queryResult.accountName ?? item.accountName;
+        }
       }
+
+      const exportData = addressesData
+        .filter((item) => item.type === 'address')
+        .map((item) => ({
+          'Account name': item.accountName,
+          [`${network?.name ?? ''} address`]: item.address,
+          'Derivation path': item.deriveType,
+        }));
+
+      const filename = parentWalletName
+        ? `${parentWalletName}_${wallet?.name ?? ''}_${
+            network?.name ?? ''
+          }_addresses_${new Date().getTime()}.csv`
+        : `${wallet?.name ?? ''}_${
+            network?.name ?? ''
+          }_addresses_${new Date().getTime()}.csv`;
+
+      if (await canExport()) {
+        await csvExporterUtils.exportCSV(exportData, filename);
+      }
+    } finally {
+      setIsExporting(false);
     }
-
-    const exportData = addressesData
-      .filter((item) => item.type === 'address')
-      .map((item) => ({
-        'Account name': item.accountName,
-        [`${network?.name ?? ''} address`]: item.address,
-        'Derivation path': item.deriveType,
-      }));
-
-    const filename = parentWalletName
-      ? `${parentWalletName}_${wallet?.name ?? ''}_${
-          network?.name ?? ''
-        }_addresses_${new Date().getTime()}.csv`
-      : `${wallet?.name ?? ''}_${
-          network?.name ?? ''
-        }_addresses_${new Date().getTime()}.csv`;
-
-    await csvExporterUtils.exportCSV(exportData, filename);
-    setIsExporting(false);
-  }, [addressesData, network?.name, parentWalletName, wallet?.name, networkId]);
-  const handleCopyAddresses = useCallback(() => {
+  }, [
+    addressesData,
+    canExport,
+    network?.name,
+    parentWalletName,
+    wallet?.name,
+    networkId,
+  ]);
+  const handleCopyAddresses = useCallback(async () => {
+    if (!(await canExport())) return;
     copyText(
       addressesData
         .filter((item) => item.type === 'address')
@@ -157,13 +230,13 @@ function ExportAddresses({
         .join('\n'),
       ETranslations.global_bulk_copy_addresses_addresses_copied,
     );
-  }, [addressesData, copyText]);
+  }, [addressesData, canExport, copyText]);
 
   useEffect(() => {
-    if (addressesData.length > 0) {
+    if (canDisplay && addressesData.length > 0) {
       defaultLogger.prime.usage.bulkCopyAddressSuccess();
     }
-  }, [addressesData]);
+  }, [addressesData, canDisplay]);
 
   const renderAddresses = useCallback(() => {
     return (
@@ -263,6 +336,8 @@ function ExportAddresses({
       </ScrollView>
     );
   }, [addressesData]);
+
+  if (!canDisplay) return null;
 
   return (
     <Page>

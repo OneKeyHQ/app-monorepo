@@ -140,14 +140,22 @@ function OneKeyIDLoginPage() {
   const [isResetMode, setIsResetMode] = useState(false);
   const route = useAppRoute<
     IOnboardingParamListV2,
-    EOnboardingPagesV2.OneKeyIDLogin
+    EOnboardingPagesV2.OneKeyIDLogin | EOnboardingPagesV2.CreateNewWallet
   >();
   const loggingInProviderRef = useRef<EOAuthSocialLoginProvider | null>(null);
   loggingInProviderRef.current = loggingInProvider;
-  // CreateNewWallet shows this page in its own place, without a mode.
+  // The extension can also open CreateNewWallet, which embeds this page.
+  const params = route?.params;
   const mode =
-    route?.params?.mode ??
-    EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
+    params && 'mode' in params
+      ? params.mode
+      : EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
+  const extensionProvider =
+    params && 'fromExt' in params && params.fromExt
+      ? params.autoLoginKeylessProvider
+      : undefined;
+  const requiredProvider =
+    params && 'provider' in params ? params.provider : extensionProvider;
   const intl = useIntl();
   const { canCreate } = useKeylessSunset();
 
@@ -157,7 +165,6 @@ function OneKeyIDLoginPage() {
   const isCreateOrRestoreMode =
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
   const isRecoveryOnly = isCreateOrRestoreMode && !canCreate;
-  const requiredProvider = route?.params?.provider;
 
   const { signInWithSocialLogin } = useOneKeyAuth();
   const {
@@ -197,9 +204,11 @@ function OneKeyIDLoginPage() {
         if (isCreateOrRestoreMode && !isResetMode) {
           await checkKeylessWalletLocalExistence({
             signInProvider: provider,
-            onTryOtherProvider: (otherProvider) => {
-              void handleSocialLogin(otherProvider);
-            },
+            onTryOtherProvider: requiredProvider
+              ? undefined
+              : (otherProvider) => {
+                  void handleSocialLogin(otherProvider);
+                },
           });
           return;
         }
@@ -253,6 +262,7 @@ function OneKeyIDLoginPage() {
       isResetMode,
       isVerifyMode,
       mode,
+      requiredProvider,
       signInWithSocialLogin,
     ],
   );

@@ -2,9 +2,12 @@
 
 import type { ReactNode } from 'react';
 
-import { render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 
-import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
+import {
+  useKeylessSunset,
+  useKeylessSunsetNotice,
+} from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import {
   EKeylessSunsetPhase,
   type IKeylessSunsetConfig,
@@ -15,7 +18,13 @@ import { KeylessSunsetHomeBanner } from './KeylessSunsetHomeBanner';
 let mockWalletId: string | undefined;
 let mockConfig: IKeylessSunsetConfig | undefined;
 let mockOverride: EKeylessSunsetPhase | 'remote';
+let mockOnActive: (() => void) | undefined;
 
+jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () => ({
+  useHandleAppStateActive: (handler?: () => void) => {
+    mockOnActive = handler;
+  },
+}));
 jest.mock('react-intl', () => ({ useIntl: () => ({ locale: 'zh-CN' }) }));
 jest.mock('@onekeyhq/components', () => ({
   YStack: ({ children, testID }: { children: ReactNode; testID?: string }) => (
@@ -43,6 +52,64 @@ describe('KeylessSunsetHomeBanner', () => {
     mockWalletId = 'hd-keyless-1';
     mockConfig = undefined;
     mockOverride = 'remote';
+  });
+
+  describe('countdown', () => {
+    const day = 86_400_000;
+    beforeEach(() => {
+      jest.useFakeTimers();
+      mockConfig = {
+        phase: EKeylessSunsetPhase.RecoveryOnly,
+        sunsetTimestamp: Date.now() + day + 1000,
+      };
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('updates the mounted banner at each day boundary and stops at zero', () => {
+      render(<KeylessSunsetHomeBanner />);
+      act(() => jest.advanceTimersByTime(999));
+      expect(screen.getByText(/2 天后下线/)).toBeTruthy();
+      act(() => jest.advanceTimersByTime(1));
+      expect(screen.getByText(/1 天后下线/)).toBeTruthy();
+      act(() => jest.advanceTimersByTime(day));
+      expect(screen.getByText(/0 天后下线/)).toBeTruthy();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('resyncs on foreground and cancels the rescheduled timer on unmount', () => {
+      const view = render(<KeylessSunsetHomeBanner />);
+      expect(screen.getByText(/2 天后下线/)).toBeTruthy();
+      jest.setSystemTime(Date.now() + 5000);
+      act(() => mockOnActive?.());
+      expect(screen.getByText(/1 天后下线/)).toBeTruthy();
+      expect(jest.getTimerCount()).toBe(1);
+      view.unmount();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('replaces the deadline timer and clears it when the wallet or phase changes', () => {
+      const { result, rerender } = renderHook(
+        (id: string) => useKeylessSunsetNotice(id),
+        { initialProps: 'hd-keyless-1' },
+      );
+      expect(jest.getTimerCount()).toBe(1);
+      mockConfig = {
+        phase: EKeylessSunsetPhase.RecoveryOnly,
+        sunsetTimestamp: Date.now() + 2000,
+      };
+      rerender('hd-keyless-1');
+      expect(result.current?.title).toContain('1 天后下线');
+      expect(jest.getTimerCount()).toBe(1);
+      rerender('hd-1');
+      expect(jest.getTimerCount()).toBe(0);
+      rerender('hd-keyless-1');
+      expect(jest.getTimerCount()).toBe(1);
+      mockOverride = EKeylessSunsetPhase.Retired;
+      rerender('hd-keyless-1');
+      expect(jest.getTimerCount()).toBe(0);
+    });
   });
 
   it.each([

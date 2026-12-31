@@ -1,5 +1,7 @@
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
+export const KEYLESS_SUNSET_DAY_MS = 86_400_000;
+
 // TODO(i18n): replace hardcoded copy once locale entries are added.
 function language(locale?: string) {
   return locale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
@@ -9,10 +11,12 @@ export function getKeylessSunsetCopy({
   locale,
   phase,
   sunsetTimestamp,
+  now = Date.now(),
 }: {
   locale?: string;
   phase?: EKeylessSunsetPhase;
   sunsetTimestamp?: number;
+  now?: number;
 }) {
   const zh = language(locale) === 'zh';
   if (phase === EKeylessSunsetPhase.Retired) {
@@ -29,7 +33,7 @@ export function getKeylessSunsetCopy({
   if (sunsetTimestamp) {
     const days = Math.max(
       0,
-      Math.ceil((sunsetTimestamp - Date.now()) / 86_400_000),
+      Math.ceil((sunsetTimestamp - now) / KEYLESS_SUNSET_DAY_MS),
     );
     title = zh
       ? `Keyless 钱包将于 ${days} 天后下线`

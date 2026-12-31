@@ -43,7 +43,9 @@ export function AccountExportPrivateKeyButton({
   const { blockReason } = useBotWalletDeactivatedStatus({
     walletId: wallet?.id,
   });
-  const isExportBlocked = !!blockReason;
+  const isExportBlocked =
+    !!blockReason &&
+    !(blockReason === 'keylessSunset' && exportType === 'publicKey');
 
   return (
     <ActionList.Item
@@ -54,7 +56,7 @@ export function AccountExportPrivateKeyButton({
       disabled={isExportBlocked}
       allowPressWhenDisabled={isExportBlocked}
       onPress={async () => {
-        if (blockReason) {
+        if (isExportBlocked) {
           showBotWalletDisabledToast('export', blockReason);
           return;
         }
