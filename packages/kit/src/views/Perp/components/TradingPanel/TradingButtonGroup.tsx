@@ -835,6 +835,7 @@ function SideButtonInternal({
     activeTradeInstrument,
     computedSizeForSide,
     maxPositionSize: calculations.maxPositionSize,
+    isPerpMarginInsufficient: calculations.isPerpMarginInsufficient,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -864,6 +865,7 @@ function SideButtonInternal({
     activeTradeInstrument,
     computedSizeForSide,
     maxPositionSize: calculations.maxPositionSize,
+    isPerpMarginInsufficient: calculations.isPerpMarginInsufficient,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -1509,6 +1511,7 @@ function SideButtonInternal({
         return;
       }
       let hasLoggedDeferredClick = false;
+      let insufficientMargin = false;
 
       if (shouldEnableTradingBeforeOrder) {
         const isDepositRequired =
@@ -1560,10 +1563,7 @@ function SideButtonInternal({
         if (postEnableTradingResult === 'stop') {
           return;
         }
-        if (postEnableTradingResult === 'noEnoughMargin') {
-          showNoEnoughMarginToast(postEnableState.isSpot);
-          return;
-        }
+        insufficientMargin = postEnableTradingResult === 'noEnoughMargin';
       }
 
       // Validate the order only AFTER trading is enabled (matching the
@@ -1572,7 +1572,7 @@ function SideButtonInternal({
       // wrongly raise the "minimum $10" toast and swallow the enable-trading
       // dialog. Running validation here covers both the just-enabled path and
       // accounts that can already trade.
-      const submitState = latestOrderPanelStateRef.current;
+      let submitState = latestOrderPanelStateRef.current;
       const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
         formData: submitState.formData,
         side,
@@ -1591,6 +1591,23 @@ function SideButtonInternal({
                 Boolean(getPerpTradeReduceOnly(submitState.formData)),
             )
           : undefined;
+      if (review?.manualSize !== undefined) {
+        const size = new BigNumber(review.manualSize);
+        const value = size.multipliedBy(submitState.effectivePriceBN);
+        insufficientMargin = submitState.isPerpMarginInsufficient(size);
+        submitState = {
+          ...submitState,
+          formData: { ...submitState.formData, size: review.manualSize },
+          computedSizeForSide: size,
+          orderValue: value,
+          isMinimumOrderNotMetForSide: isBelowMinimumOrderValue(value),
+          isNoEnoughMargin: insufficientMargin,
+        };
+      }
+      if (insufficientMargin) {
+        showNoEnoughMarginToast(submitState.isSpot);
+        return;
+      }
       if (review?.blocked) {
         Toast.error({
           title: intl.formatMessage({
@@ -1710,7 +1727,10 @@ function SideButtonInternal({
           aggressiveLimitPriceWarning,
         });
       } else {
-        void handleConfirmRef.current(side, review?.reviewedSize);
+        void handleConfirmRef.current(
+          side,
+          review?.manualSize ?? review?.reviewedSize,
+        );
       }
     },
     1000,

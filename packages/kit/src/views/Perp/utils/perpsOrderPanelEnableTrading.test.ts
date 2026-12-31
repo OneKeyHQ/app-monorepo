@@ -237,8 +237,29 @@ describe('getPerpsOrderPanelActivationReview', () => {
       expect(
         getPerpsOrderPanelActivationReview(press, activated, false),
       ).toEqual({});
+      // The quote can render before SizeInput writes its conversion back.
+      for (const [mid, pendingSize, expected] of [
+        [50_500, '0.00202', '0.00198'],
+        [49_500, '0.00198', '0.00202'],
+        [50_002, '0.002', '0.00199'],
+        [50_000.5, '0.00199', '0.002'],
+        // The price can return to the press price before the size catches up.
+        [50_000, '0.00199', '0.002'],
+      ] as const) {
+        const pending = {
+          ...activated,
+          midPriceBN: new BigNumber(mid),
+          formData: { ...press.formData, size: pendingSize },
+          computedSizeForSide: new BigNumber(pendingSize),
+        };
+        expect(
+          getPerpsOrderPanelActivationReview(press, pending, false),
+        ).toEqual({
+          manualSize: expected,
+        });
+      }
       for (const change of [
-        { midPriceBN: press.midPriceBN },
+        { midPriceBN: press.midPriceBN, manualInput: { unit, value: '9' } },
         { manualInput: { unit, value: '9' } },
         {
           manualInput: {

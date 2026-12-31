@@ -12,8 +12,11 @@ import {
   formatTwapPriceForOrder,
   getTwapTriggerAbove,
 } from '@onekeyhq/shared/src/utils/hyperliquidTwapUtils';
+import { formatPriceToSignificantDigits } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
+
+import { convertPerpsSizeDisplayValueToToken } from '../components/TradingPanel/inputs/sizeInputConversion';
 
 import type BigNumber from 'bignumber.js';
 
@@ -322,25 +325,44 @@ export function getPerpsOrderPanelActivationReview(
   before: IActivationOrder,
   after: IActivationOrder,
   reduceOnly: boolean,
-): { blocked?: boolean; reviewedSize?: string } {
+): { blocked?: boolean; reviewedSize?: string; manualSize?: string } {
   const {
     formData: pressed,
     computedSizeForSide: size,
     midPriceBN: mid,
   } = before;
   // A quote tick can change the token size without changing the amount entered.
-  const repriced =
+  const manualInput =
     !before.isSpot &&
     pressed.orderMode === 'standard' &&
     pressed.type === 'market' &&
     pressed.sizeInputMode === EPerpsSizeInputMode.MANUAL &&
-    !mid.eq(after.midPriceBN) &&
+    (!mid.eq(after.midPriceBN) || pressed.size !== after.formData.size) &&
     before.manualInput?.value &&
-    isEqual(before.manualInput, after.manualInput);
-  const formData = repriced
+    isEqual(before.manualInput, after.manualInput)
+      ? before.manualInput
+      : undefined;
+  const formData = manualInput
     ? { ...pressed, size: after.formData.size }
     : pressed;
   if (!isEqual(formData, after.formData)) return { blocked: true };
+
+  // SizeInput writes in an effect. A new quote can render before that write.
+  if (manualInput) {
+    const manualSize = convertPerpsSizeDisplayValueToToken({
+      displayValue: manualInput.value,
+      inputMode: manualInput.unit,
+      referencePrice: formatPriceToSignificantDigits(
+        after.midPriceBN,
+        after.szDecimals,
+      ),
+      leverage: pressed.leverage ?? 1,
+      szDecimals: after.szDecimals,
+    });
+    return manualSize && !after.computedSizeForSide.eq(manualSize)
+      ? { manualSize }
+      : {};
+  }
 
   const twap =
     formData.orderMode === 'twap' && formData.twapTriggerPrice?.trim();
