@@ -12,7 +12,11 @@ export function equalsIgnoreCase(
   a: string | undefined | null,
   b: string | undefined | null,
 ): boolean {
-  return a?.toUpperCase() === b?.toUpperCase();
+  if (a == null || b == null) {
+    return a === b;
+  }
+
+  return a.toUpperCase() === b.toUpperCase();
 }
 
 const STRINGIFY_REPLACER = {
