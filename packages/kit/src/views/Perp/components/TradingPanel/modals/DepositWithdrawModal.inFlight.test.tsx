@@ -120,6 +120,9 @@ const mockService = (methods: object = {}) =>
 
 const mockAccount = mockStore(ACCOUNT_1);
 const mockWithdraw = jest.fn();
+const mockWithdrawRoute = mockStore<'bridge' | 'cctp'>('bridge');
+const mockWithdrawDestination = mockStore('arbitrum');
+const mockRetryRoute = jest.fn(async () => true);
 let mockWithdrawReady = false;
 let mockWithdrawalBalance: {
   availableUsdc?: string;
@@ -178,6 +181,18 @@ const mockNavigation = {
 const mockBackground = mockWithFallback(
   {
     serviceHyperliquid: mockService({ fetchUserAbstraction: mockFetchMode }),
+    serviceHyperliquidExchange: mockService({
+      getUsdcWithdrawFee: async () => ({
+        components: [
+          { kind: 'cctpForwarding', amount: '0.2', isEstimate: false },
+        ],
+      }),
+      getUsdcWithdrawReserve: async () => ({
+        accountAddress: mockAccount.get().accountAddress,
+        reserve: '0.01',
+        isEstimate: false,
+      }),
+    }),
     serviceAccount: mockService({
       getNetworkAccount: async (params: { indexedAccountId?: string }) => {
         const account = [ACCOUNT_1, ACCOUNT_2].find(
@@ -415,12 +430,12 @@ jest.mock('../inputs/TradingFormInput', () => ({}));
 jest.mock('./DepositTokenSelectionContent', () => ({}));
 jest.mock('./useUsdcWithdrawRouting', () => ({
   useUsdcWithdrawRouting: () => ({
-    withdrawRoute: 'bridge',
+    withdrawRoute: mockWithdrawRoute.use()[0],
     isWithdrawRouteReady: mockRouteParams.actionType === 'withdraw',
-    withdrawDestinationId: 'arbitrum',
+    withdrawDestinationId: mockWithdrawDestination.use()[0],
     withdrawDestinations: [],
     refreshWithdrawRoute: () => undefined,
-    retryWithdrawRoute: async () => true,
+    retryWithdrawRoute: mockRetryRoute,
   }),
 }));
 
@@ -530,6 +545,8 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   mockRouteParams = { actionType: 'deposit' };
   mockWithdrawReady = false;
+  mockWithdrawRoute.set('bridge');
+  mockWithdrawDestination.set('arbitrum');
   mockWithdrawalBalance = { availableUsdc: '500' };
   mockAccount.set(ACCOUNT_1);
   mockFetchMode.mockReset().mockResolvedValue(undefined);
@@ -622,8 +639,13 @@ it.each(['page', 'dialog'] as const)(
     platformEnv.isNative = entry === 'page';
     mockRouteParams = { actionType: 'withdraw' };
     mockWithdrawReady = true;
-    mockWithdrawalBalance = { partialUsdcWithdrawable: '100' };
+    mockWithdrawalBalance = { partialUsdcWithdrawable: '0' };
     const form = await openForm(entry);
+    await form.enterAmount('10');
+    expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+    await form.press();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+    mockWithdrawalBalance = { partialUsdcWithdrawable: '100' };
     await form.enterAmount('101');
     expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
     await form.press();
@@ -635,6 +657,46 @@ it.each(['page', 'dialog'] as const)(
     expect(mockWithdraw).toHaveBeenCalledWith(
       expect.objectContaining({ amount: '10' }),
     );
+  },
+);
+
+it('reports one failed manual mode retry when Arbitrum switches to the bridge', async () => {
+  mockRouteParams = { actionType: 'withdraw' };
+  mockWithdrawRoute.set('cctp');
+  mockRetryRoute.mockImplementationOnce(async () => {
+    mockWithdrawRoute.set('bridge');
+    return false;
+  });
+  const form = await openForm();
+  expect(form.text()).toBe(ETranslations.global_retry);
+  expect(Toast.error).not.toHaveBeenCalled();
+  await form.press();
+  expect(mockRetryRoute).toHaveBeenCalledTimes(1);
+  expect(form.text()).toBe(ETranslations.global_retry);
+  expect(Toast.error).toHaveBeenCalledTimes(1);
+  expect(mockWithdraw).not.toHaveBeenCalled();
+});
+
+it.each(['account', 'destination'])(
+  'drops pending mode feedback after changing the %s',
+  async (change) => {
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawRoute.set('cctp');
+    const pending = createDeferred<boolean>();
+    mockRetryRoute.mockReturnValueOnce(pending.promise);
+    const form = await openForm();
+    await form.press();
+    expect(mockRetryRoute).toHaveBeenCalledTimes(1);
+    act(() => {
+      if (change === 'account') mockAccount.set(ACCOUNT_2);
+      else mockWithdrawDestination.set('base');
+    });
+    await settle();
+    pending.resolve(false);
+    await settle();
+    expect(form.text()).toBe(ETranslations.global_retry);
+    expect(Toast.error).not.toHaveBeenCalled();
+    expect(mockWithdraw).not.toHaveBeenCalled();
   },
 );
 

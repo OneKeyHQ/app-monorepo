@@ -3243,14 +3243,15 @@ export default class ServiceHyperliquid extends ServiceBase {
       else if (collateralToken === undefined && !amount.isZero())
         hasUnknownCollateral = true;
     });
+    const mainDex = statesByDex.get('')?.withdrawable;
     const summary: IPerpsActiveAccountSummaryAtom = {
       accountAddress: activeAddress as IHex,
       usdcWithdrawable: hasUnknownCollateral
         ? undefined
         : usdcWithdrawable.toFixed(),
       partialUsdcWithdrawable:
-        hasUnknownCollateral && statesByDex.get('')?.withdrawable
-          ? usdcWithdrawable.toFixed()
+        hasUnknownCollateral && mainDex
+          ? { mainDex, knownTotal: usdcWithdrawable.toFixed() }
           : undefined,
       accountValue: aggregated.accountValue.toFixed(),
       totalMarginUsed: aggregated.totalMarginUsed.toFixed(),

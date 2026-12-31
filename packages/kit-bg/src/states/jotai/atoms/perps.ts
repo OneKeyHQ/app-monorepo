@@ -171,7 +171,7 @@ export type IPerpsActiveAccountSummaryAtom =
       withdrawable: string | undefined;
       usdcWithdrawable?: string;
       // Live withdrawal only. Keep partial totals out of the display cache.
-      partialUsdcWithdrawable?: string;
+      partialUsdcWithdrawable?: { mainDex: string; knownTotal: string };
       isDisplayCache?: boolean;
       totalUnrealizedPnl: string | undefined;
     }
@@ -595,16 +595,21 @@ export const {
     }
 
     // disabled / dexAbstraction: account value = spot + perps clearinghouse
+    const partial =
+      modeData?.source === 'live' && !activeSummary?.isDisplayCache
+        ? activeSummary?.partialUsdcWithdrawable
+        : undefined;
     return {
       accountValue,
       accountHealthEquityUsd,
       hasOutcomeBalances,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,
+      // Without abstraction, transfers can only debit the main DEX.
       partialUsdcWithdrawable:
-        modeData?.source === 'live' && !activeSummary?.isDisplayCache
-          ? activeSummary?.partialUsdcWithdrawable
-          : undefined,
+        mode === EHyperLiquidAbstractionMode.DISABLED
+          ? partial?.mainDex
+          : partial?.knownTotal,
       isLoading: accountValue === undefined,
     };
   },

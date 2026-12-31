@@ -1820,13 +1820,10 @@ function DepositWithdrawContent({
     };
   }, [selectedAccount.accountId]);
 
+  const modeScopeKey = [withdrawAmountScope, withdrawDestinationId].join(':');
   const { showRetry, isRetrying, retry } = useWithdrawRetry({
-    scopeKey: [
-      selectedAccount.accountId,
-      selectedAccount.accountAddress?.toLowerCase(),
-      withdrawDestinationId,
-      withdrawRoute,
-    ].join(':'),
+    scopeKey: `${modeScopeKey}:${withdrawRoute}`,
+    modeScopeKey,
     routeReady: isWithdrawRouteReady,
     enabled:
       selectedAction === 'withdraw' &&

@@ -316,6 +316,11 @@ describe('USDC withdrawal emergency policy', () => {
       it('reserves the fee against only the confirmed USDC in a partial summary', async () => {
         mockMode = 'disabled';
         mockUsdc = null;
+        mockPartialUsdc = '0';
+        mockWithdrawable = '23';
+        await expect(service.withdraw(request)).rejects.toThrow(
+          ETranslations.earn_insufficient_balance,
+        );
         mockPartialUsdc = '100';
         mockWithdrawable = '120';
         mockDisplayCache = 'perp';

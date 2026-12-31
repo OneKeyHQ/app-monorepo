@@ -5,6 +5,7 @@ import { useRouteIsFocusedWhenEnabled } from '@onekeyhq/kit/src/hooks/useRouteIs
 
 export function useWithdrawRetry({
   scopeKey,
+  modeScopeKey = scopeKey,
   routeReady,
   routeFailed,
   modeFailed = false,
@@ -16,6 +17,7 @@ export function useWithdrawRetry({
   retryReserve,
 }: {
   scopeKey: string;
+  modeScopeKey?: string;
   routeReady: boolean;
   routeFailed?: boolean;
   modeFailed?: boolean;
@@ -40,6 +42,12 @@ export function useWithdrawRetry({
 
   useEffect(() => {
     notification.current = 'initial';
+  }, [modeScopeKey]);
+
+  useEffect(() => {
+    // A manual mode retry belongs to the account and destination even if
+    // refreshing the route invalidates the previous fee checks.
+    if (notification.current === 'shown') notification.current = 'initial';
     setRetryingScope(undefined);
     return () => {
       retryInFlight.current = undefined;

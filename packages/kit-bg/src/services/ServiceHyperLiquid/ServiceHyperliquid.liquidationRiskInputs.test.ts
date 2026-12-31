@@ -195,7 +195,7 @@ describe('Perps account selection and liquidation risk snapshots', () => {
       ['xyz', '20'],
       ['other', '35'],
     ]);
-    expect(partial.partialUsdcWithdrawable).toBe('120');
+    expect(partial.partialUsdcWithdrawable).toBe('100');
     await perpsAbstractionModeAtom.set({
       accountAddress: USER,
       mode: EHyperLiquidAbstractionMode.DISABLED,
@@ -218,6 +218,31 @@ describe('Perps account selection and liquidation risk snapshots', () => {
     ]);
     expect(missingMain.partialUsdcWithdrawable).toBeUndefined();
     expect(missingMain.availableUsdc).toBeUndefined();
+  });
+
+  it('does not fund a disabled-mode withdrawal from another DEX while metadata is incomplete', async () => {
+    await perpsAbstractionModeAtom.set({
+      accountAddress: USER,
+      mode: EHyperLiquidAbstractionMode.DISABLED,
+      source: 'live',
+    });
+    const metadata = (
+      service as unknown as { collateralTokensByDex: Map<string, number> }
+    ).collateralTokensByDex;
+    metadata.set('xyz', 0);
+    const partial = await receiveMarkets([
+      ['', '0'],
+      ['xyz', '20'],
+      ['other', '3'],
+    ]);
+    expect(partial.availableUsdc).toBeUndefined();
+    expect(partial.partialUsdcWithdrawable).toBe('0');
+    const complete = await receiveMarkets([
+      ['', '0'],
+      ['xyz', '20'],
+    ]);
+    expect(complete.availableUsdc).toBe('20');
+    expect(complete.partialUsdcWithdrawable).toBeUndefined();
   });
 
   it.each([UNIFIED, PORTFOLIO])(
