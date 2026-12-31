@@ -18,6 +18,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import {
   buildSwapLiveActivitySnapshot,
   canAdvanceLiveActivityStatus,
+  getLiveActivityStatus,
   getSwapLiveActivityOrderKey,
   isLiveActivityTerminal,
 } from '@onekeyhq/shared/src/utils/liveActivityUtils';
@@ -77,13 +78,16 @@ function hasFinalContent(content: ILiveActivityInstance['content']) {
 // TO_SUCCESS can precede a partial fill. Only the order's own settlement
 // can retire a push subscription, never the projection of a single leg.
 function isSettledSwap(
-  status: ESwapTxHistoryStatus,
+  order: Pick<ISwapTxHistory, 'status' | 'extraStatus' | 'crossChainStatus'>,
   display: ILiveActivityStatus,
 ) {
+  // A provider may confirm a refund in the details while the order still
+  // says success or failure. Check the current evidence, not cached display fields.
+  if (display === 'refunded')
+    return getLiveActivityStatus(order) === 'refunded';
   return (
-    (status === ESwapTxHistoryStatus.SUCCESS && display === 'done') ||
-    (status === ESwapTxHistoryStatus.REFUNDED && display === 'refunded') ||
-    (status === ESwapTxHistoryStatus.CANCELED && display === 'canceled')
+    (order.status === ESwapTxHistoryStatus.SUCCESS && display === 'done') ||
+    (order.status === ESwapTxHistoryStatus.CANCELED && display === 'canceled')
   );
 }
 
@@ -983,7 +987,7 @@ class ServiceLiveActivity extends ServiceBase {
     const snapshot = buildSwapLiveActivitySnapshot(history);
     if (!snapshot || !canPresentAfterPushFailure(snapshot.content.status))
       return;
-    const settled = isSettledSwap(history.status, snapshot.content.status);
+    const settled = isSettledSwap(history, snapshot.content.status);
     if (checkTerminal && !settled) return;
     if (
       reconcileNow &&
@@ -1052,7 +1056,14 @@ class ServiceLiveActivity extends ServiceBase {
     if (history.sourceTxFailed || !(await this.canTrackRealActivity())) return;
     const snapshot = buildSwapLiveActivitySnapshot(history, status);
     if (snapshot) {
-      const settled = isSettledSwap(status.state, snapshot.content.status);
+      const settled = isSettledSwap(
+        {
+          status: status.state,
+          extraStatus: status.extraStatus,
+          crossChainStatus: status.crossChainStatus,
+        },
+        snapshot.content.status,
+      );
       // Keep intermediate progress under APNs control.
       if (
         !settled &&

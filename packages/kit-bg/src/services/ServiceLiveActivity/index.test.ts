@@ -22,6 +22,7 @@ import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
   EProtocolOfExchange,
   ESwapCrossChainStatus,
+  ESwapExtraStatus,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
@@ -339,6 +340,55 @@ describe('Live Activity subscription lifecycle', () => {
       },
     });
     expect(liveActivity.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      state: ESwapTxHistoryStatus.FAILED,
+      crossChainStatus: ESwapCrossChainStatus.REFUNDED,
+    },
+    {
+      state: ESwapTxHistoryStatus.SUCCESS,
+      extraStatus: ESwapExtraStatus.REFUNDED,
+    },
+  ])(
+    'ends a subscribed card when a $state response confirms a refund',
+    async (response) => {
+      const service = new ServiceLiveActivity({ backgroundApi: {} });
+      const history = createHistory('to-btc');
+      await service.onSwapBroadcast(history);
+      const card = status.activities[0];
+      card.supportsSwapTerminal = true;
+      await service.onSwapStatus({ history, status: response });
+      expect(card.content.status).toBe('refunded');
+      expect(liveActivity.update).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('recovers a confirmed refund from history but does not infer it from an incomplete response', async () => {
+    const history = createHistory('to-btc');
+    const service = new ServiceLiveActivity({
+      backgroundApi: {
+        simpleDb: {
+          swapHistory: { getSwapHistoryList: async () => [history] },
+        },
+      },
+    });
+    await service.onSwapBroadcast(history);
+    const card = status.activities[0];
+    card.supportsSwapTerminal = true;
+    history.status = ESwapTxHistoryStatus.FAILED;
+    history.crossChainStatus = ESwapCrossChainStatus.REFUNDING;
+    await service.resumeRemoteSubscriptions();
+    history.crossChainStatus = ESwapCrossChainStatus.REFUNDED;
+    await service.onSwapStatus({
+      history,
+      status: { state: ESwapTxHistoryStatus.FAILED },
+    });
+    expect(liveActivity.update).not.toHaveBeenCalled();
+    await service.resumeRemoteSubscriptions();
+    expect(card.content.status).toBe('refunded');
+    expect(liveActivity.update).toHaveBeenCalledTimes(1);
   });
 
   it('recovers a settled order on resume without overwriting a remote refund', async () => {
