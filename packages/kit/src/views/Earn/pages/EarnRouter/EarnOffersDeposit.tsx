@@ -1121,6 +1121,8 @@ function EarnOffersDepositContent({
     Parameters<IEarnDefaultPaySymbolResolver>[0] | undefined
   >(undefined);
   const currentResolvedPayCurrencyRef = useRef<string | undefined>(undefined);
+  const amountPayCurrencyRef = useRef<string | undefined>(undefined);
+  const isPendingPayCurrencyResolutionRef = useRef(false);
   const [hasSwitchedOffer, setHasSwitchedOffer] = useState(false);
   const lastSelectedOfferRef = useRef<
     { frameScope: string; pickId: string; key: string } | undefined
@@ -2618,6 +2620,8 @@ function EarnOffersDepositContent({
     selectedSymbol,
   ]);
   currentResolvedPayCurrencyRef.current = resolvedStrategyPayCurrency;
+  amountPayCurrencyRef.current = amountPayCurrency;
+  isPendingPayCurrencyResolutionRef.current = false;
   const [amountResetEpoch, setAmountResetEpoch] = useState(0);
   const [committedCurrencyContext, setCommittedCurrencyContext] = useState<
     { selectionIdentity: string; payKey: string | undefined } | undefined
@@ -2698,10 +2702,55 @@ function EarnOffersDepositContent({
         committedCurrencyContext?.selectionIdentity === selectionIdentity &&
         !exceedsStrategyUsdcDecimals,
       );
+      const activeChildResolverForGuard =
+        latestChildDefaultResolverRef.current && childDefaultPayResolver
+          ? childDefaultPayResolver
+          : latestChildDefaultResolverRef.current;
+      const shouldPreferNetworkResolverForGuard = Boolean(
+        activeChildResolverForGuard &&
+        networkDefaultPayResolver &&
+        activeChildResolverForGuard.walletFingerprint !== undefined &&
+        activeChildResolverForGuard.walletFingerprint ===
+          networkDefaultPayResolver.walletFingerprint &&
+        (networkDefaultPayResolver.filterMask ?? 0) >
+          (activeChildResolverForGuard.filterMask ?? 0),
+      );
+      const activeDefaultResolverForGuard = shouldPreferNetworkResolverForGuard
+        ? networkDefaultPayResolver
+        : (activeChildResolverForGuard ?? networkDefaultPayResolver);
+      const selectedProviderName =
+        selected.kind === 'protocol'
+          ? selected.item.provider.name
+          : selected.offer.market.provider;
+      const isRestoredScopedDraft = Boolean(
+        openingAmount &&
+        startAmountPayCurrency &&
+        hasInitialAmountProp === false,
+      );
+      const isPendingWalletDefaultForDraft = Boolean(
+        !effectivePayKey &&
+        selected.strategyKind !== 'usdai-usdc' &&
+        !prefersOpeningDepositToken &&
+        takesEarnPayWith(selectedProviderName) &&
+        !exceedsStrategyUsdcDecimals &&
+        ((activeDefaultResolverForGuard &&
+          activeDefaultResolverForGuard.isAuthoritative === false) ||
+          (isRestoredScopedDraft &&
+            !activeDefaultResolverForGuard &&
+            !payToken &&
+            (!committedCurrencyContext ||
+              committedCurrencyContext.selectionIdentity ===
+                selectionIdentity)) ||
+          (networkAssets?.isLoaded === false &&
+            !activeDefaultResolverForGuard)),
+      );
+      isPendingPayCurrencyResolutionRef.current =
+        isPendingOfferTokenSameSelection || isPendingWalletDefaultForDraft;
       if (
         isUnconfirmedOpaqueTargetForKnownCurrency ||
         isActiveHandoffSameSelection ||
-        isPendingOfferTokenSameSelection
+        isPendingOfferTokenSameSelection ||
+        isPendingWalletDefaultForDraft
       ) {
         // Keep known draft currency (or active swap/bridge handoff amount) intact
       } else if (
@@ -2860,10 +2909,20 @@ function EarnOffersDepositContent({
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       typedAmountRef.current = value;
-      const nextPayCurrency = value
-        ? (handoffPayCurrencyRef.current ??
-          currentResolvedPayCurrencyRef.current)
-        : undefined;
+      let nextPayCurrency: string | undefined;
+      if (value) {
+        if (handoffPayCurrencyRef.current) {
+          nextPayCurrency = handoffPayCurrencyRef.current;
+        } else if (
+          isPendingPayCurrencyResolutionRef.current &&
+          amountPayCurrencyRef.current &&
+          !amountPayCurrencyRef.current.startsWith('KEY:')
+        ) {
+          nextPayCurrency = amountPayCurrencyRef.current;
+        } else {
+          nextPayCurrency = currentResolvedPayCurrencyRef.current;
+        }
+      }
       const nextPayKey = value ? activeEffectivePayKeyRef.current : undefined;
       setAmountPayCurrency(nextPayCurrency);
       if (value === '') {
@@ -3470,11 +3529,14 @@ function EarnOffersDepositContent({
   // Beside the form only where the modal is wide and the window holds it;
   // under the amount box otherwise
   const isRoutesBeside = routesBeside && isWindowColumns;
-  // Past 1024 px the form moves beside the offers or under them and is built
-  // anew there: it starts on what was typed, as for another token's form
-  const [shownBeside, setShownBeside] = useState(isRoutesBeside);
-  if (shownBeside !== isRoutesBeside) {
-    setShownBeside(isRoutesBeside);
+  // Across 1024 px or 768 px (beside layout, phone sheet, or inline pick row),
+  // a layout container change rebuilds the form on what was typed so far.
+  const hasPickRow = Boolean(pickPill);
+  const formContainerKey = `${String(isRoutesBeside)}|${String(isPhoneSheet)}|${String(hasPickRow)}`;
+  const [shownFormContainer, setShownFormContainer] =
+    useState(formContainerKey);
+  if (shownFormContainer !== formContainerKey) {
+    setShownFormContainer(formContainerKey);
     setStartAmount(typedAmountRef.current || undefined);
   }
   const routes = listsRoutes ? (
@@ -3611,15 +3673,12 @@ function EarnOffersDepositContent({
       {pickPill}
     </XStack>
   ) : null;
-  const withPick = (form: ReactNode) =>
-    pickRow ? (
-      <YStack>
-        {pickRow}
-        {form}
-      </YStack>
-    ) : (
-      form
-    );
+  const withPick = (content: ReactNode) => (
+    <YStack>
+      {pickRow}
+      {content}
+    </YStack>
+  );
   if (allDisabled && !isRunning) return withPick(<YStack>{routes}</YStack>);
   const catalogUnavailable =
     desktopCatalog &&
@@ -3880,7 +3939,11 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       {...props}
       key={ownerKey}
       amount={draft?.amount}
-      hasInitialAmountProp={Boolean(props.amount)}
+      hasInitialAmountProp={
+        Boolean(props.amount) &&
+        (!draft?.amountPayCurrency ||
+          draft.amountPayCurrency.toUpperCase() === props.symbol.toUpperCase())
+      }
       startPayKey={draft?.payKey}
       startStrategyPickedPayKey={draft?.strategyPickedPayKey}
       startAmountPayCurrency={draft?.amountPayCurrency}

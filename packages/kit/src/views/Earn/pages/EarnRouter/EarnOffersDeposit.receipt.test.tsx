@@ -79,6 +79,11 @@ let mockCurrentForm: {
         isAuthoritative?: boolean;
         walletFingerprint?: string;
       },
+      depositToken?: {
+        address?: string;
+        isNative?: boolean;
+        decimals?: number;
+      },
     ) => void;
     onTokenChange?: (token?: {
       symbol: string;
@@ -4735,5 +4740,164 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(onAmountSpy.mock.calls).toEqual([['5']]);
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
     resizeDelayedAddressView.unmount();
+
+    // Case N (P2-R18-01 single-column 900 -> 375px & routesBeside=false 1200 -> 375px across 768px pickPill / isPhoneSheet breakpoints): preserves typed '5' USDT across container remounts
+    mockVisibleOffers = [ethMorphoUsdcWide] as unknown as typeof mockOffers;
+    mockIsPhoneSheet = false;
+    const singleColBreakpointView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="catalog:eth-morpho-usdc"
+        routesBeside={false}
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--1' }}
+        networkAssets={wideAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(realEthResolver);
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDT',
+        networkId: 'evm--1',
+        address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+        isNative: false,
+        isPicked: false,
+        resolveDefaultPaySymbol: realEthResolver,
+      });
+      mockCurrentForm.onAmountChange?.('5');
+    });
+    // Cross 768px: pickPill moves into form body and/or isPhoneSheet flips true while routesBeside stays false
+    mockIsPhoneSheet = true;
+    mockVisibleOffers = [
+      ethMorphoUsdcNarrowNoCatalog,
+    ] as unknown as typeof mockOffers;
+    singleColBreakpointView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="catalog:eth-morpho-usdc"
+        routesBeside={false}
+        pickPill={<div data-testid="inline-pick-pill" />}
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--1' }}
+        networkAssets={narrowDelayedAssets}
+      />,
+    );
+    expect(mockCurrentForm.initialAmount).toBe('5');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+    mockIsPhoneSheet = false;
+    singleColBreakpointView.unmount();
+
+    // Case O (P2-R18-02 external wallet A -> B -> A restore on narrow Morpho USDC when protocols & USDC address load before wallet A balances return): preserves '5' USDT draft until wallet balances settle
+    const externalIdA = 'external--wc--test--a';
+    const externalIdB = 'external--wc--test--b';
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'external',
+        othersWalletAccountId: externalIdA,
+      },
+    });
+    mockExternalOwnerToken = 'owner-a';
+    mockVisibleOffers = [
+      ethMorphoUsdcNarrowNoCatalog,
+    ] as unknown as typeof mockOffers;
+    const externalRestoreView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(
+        realEthResolver,
+        ethMorphoUsdcWide.catalogOffer.token,
+      );
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDT',
+        networkId: 'evm--1',
+        address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+        isNative: false,
+        isPicked: false,
+        resolveDefaultPaySymbol: realEthResolver,
+      });
+      mockCurrentForm.onAmountChange?.('5');
+    });
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+
+    // Switch to external wallet B
+    act(() => {
+      mockExternalOwnerToken = 'owner-b';
+      mockSelectorStore.set(selectedAccountsAtom(), {
+        0: {
+          ...defaultSelectedAccount(),
+          walletId: 'external',
+          othersWalletAccountId: externalIdB,
+        },
+      });
+    });
+    externalRestoreView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+
+    // Switch back to external wallet A: protocols & USDC address are ready, but wallet A balances are still loading (isAuthoritative: false)
+    act(() => {
+      mockExternalOwnerToken = 'owner-a';
+      mockSelectorStore.set(selectedAccountsAtom(), {
+        0: {
+          ...defaultSelectedAccount(),
+          walletId: 'external',
+          othersWalletAccountId: externalIdA,
+        },
+      });
+    });
+    externalRestoreView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+    expect(mockCurrentForm.initialAmount).toBe('5');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+
+    // Child StakeSection reports USDC depositToken while wallet balances are not loaded yet (isAuthoritative: false)
+    const pendingWalletResolver = Object.assign(() => undefined, {
+      isAuthoritative: false,
+      walletFingerprint: '',
+      filterMask: 1,
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(
+        pendingWalletResolver,
+        ethMorphoUsdcWide.catalogOffer.token,
+      );
+      mockCurrentForm.onAmountChange?.('5');
+    });
+    expect(mockCurrentForm.initialAmount).toBe('5');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+
+    // Wallet A balances finish loading ($10 USDT): '5' USDT remains intact
+    act(() => {
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(
+        realEthResolver,
+        ethMorphoUsdcWide.catalogOffer.token,
+      );
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDT',
+        networkId: 'evm--1',
+        address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+        isNative: false,
+        isPicked: false,
+        resolveDefaultPaySymbol: realEthResolver,
+      });
+    });
+    expect(mockCurrentForm.initialAmount).toBe('5');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+    externalRestoreView.unmount();
   });
 });
