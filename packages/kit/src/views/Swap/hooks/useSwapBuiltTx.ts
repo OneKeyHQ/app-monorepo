@@ -1627,6 +1627,10 @@ export function useSwapBuildTx({
                   : Math.min(sequenceDeadline, reviewDeadline ?? Infinity),
             });
           } catch (error) {
+            if (isSwapReviewSigningFailureBeforeBroadcast(error)) {
+              onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
+              throw error;
+            }
             if (isSwapReviewQuoteExpiredWithoutSubmission(error)) {
               onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
               if (
@@ -5979,6 +5983,10 @@ export function useSwapBuildTx({
                   partialStep: {
                     status: ESwapStepStatus.LOADING,
                     errorMessage: undefined,
+                    ...(canRetry &&
+                      type !== ESwapStepType.APPROVE_TX && {
+                        canRetry: false,
+                      }),
                   },
                 }),
               );
@@ -6407,6 +6415,7 @@ export function useSwapBuildTx({
               }
               const shouldFallback =
                 !isXmrSource &&
+                !isSwapReviewSigningFailureBeforeBroadcast(error) &&
                 !(
                   step.type === ESwapStepType.BATCH_APPROVE_SWAP &&
                   reviewGuard.execution.batchFeePayer
@@ -6477,7 +6486,7 @@ export function useSwapBuildTx({
                 }),
               });
               if (
-                isXmrSource &&
+                signAndSendProgress.succeededCount === 0 &&
                 isSwapReviewSigningFailureBeforeBroadcast(error)
               ) {
                 failedStepPatch.canRetry = true;

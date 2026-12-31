@@ -465,6 +465,9 @@ const PreSwapDialogContent = ({
       reviewRebuildState?.phase,
     ],
   );
+  const quoteLifetime =
+    preSwapData.swapBuildResultData?.swapInfo?.swapBuildResData.result
+      ?.expiredTime ?? quoteResult?.expiredTime;
   const {
     expired: quoteExpired,
     checkExpired,
@@ -477,9 +480,7 @@ const PreSwapDialogContent = ({
     absoluteDeadline: isXmrSource
       ? preSwapData.swapBuildResultData?.orderDeadline
       : undefined,
-    expiredTime:
-      preSwapData.swapBuildResultData?.swapInfo?.swapBuildResData.result
-        ?.expiredTime ?? quoteResult?.expiredTime,
+    expiredTime: quoteLifetime,
     ready: Boolean(
       swapSteps.steps[0]?.status === ESwapStepStatus.READY &&
       !isPrimaryButtonDisabled &&
@@ -494,19 +495,6 @@ const PreSwapDialogContent = ({
       setShowPreSwapTipInfo(undefined);
     }
   }, [quoteExpired]);
-
-  // Returning to review after a fee change resumes the original provider
-  // deadline. A second confirmation must not extend the quote's lifetime.
-  useEffect(() => {
-    if (
-      preSwapData.reviewRequiresConfirmation &&
-      swapSteps.steps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP &&
-      swapSteps.steps[0].status === ESwapStepStatus.READY
-    ) {
-      resumeQuoteRef.current?.();
-      resumeQuoteRef.current = undefined;
-    }
-  }, [preSwapData.reviewRequiresConfirmation, swapSteps.steps]);
 
   const isQuoteValid = useCallback(() => !checkExpired(), [checkExpired]);
 
@@ -1137,6 +1125,38 @@ const PreSwapDialogContent = ({
     resultStep.canRetry &&
     !resultStep.submitResultUnknown &&
     resultStep !== swapSteps.steps[swapSteps.steps.length - 1];
+  const retryHardwareSigning =
+    isHwWallet &&
+    // Embedded reviews cannot refresh or track a time-limited quote.
+    (refreshReviewQuote || quoteLifetime === undefined) &&
+    resultStep?.status === ESwapStepStatus.FAILED &&
+    resultStep.canRetry &&
+    (resultStep.type === ESwapStepType.SEND_TX ||
+      resultStep.type === ESwapStepType.WRAP_TX ||
+      resultStep.type === ESwapStepType.BATCH_APPROVE_SWAP) &&
+    canRefreshSwapReviewSteps(swapSteps.steps);
+  // Only the in-flight confirmation freezes the provider deadline. A failed
+  // signature or changed fee must not extend it for a second attempt.
+  useLayoutEffect(() => {
+    const feeChanged =
+      preSwapData.reviewRequiresConfirmation &&
+      swapSteps.steps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+      swapSteps.steps[0].status === ESwapStepStatus.READY;
+    if (
+      feeChanged ||
+      retryHardwareSigning ||
+      (isHwWallet && retryFailedApproval)
+    ) {
+      resumeQuoteRef.current?.();
+      resumeQuoteRef.current = undefined;
+    }
+  }, [
+    isHwWallet,
+    preSwapData.reviewRequiresConfirmation,
+    retryFailedApproval,
+    retryHardwareSigning,
+    swapSteps.steps,
+  ]);
   const canShowExpiredQuoteRefresh = Boolean(
     quoteExpired &&
     refreshReviewQuote &&
@@ -1285,7 +1305,12 @@ const PreSwapDialogContent = ({
       />
       {showResultContent && resultStep && !canShowExpiredQuoteRefresh ? (
         <PreSwapConfirmResult
-          onConfirm={retryFailedApproval ? handleRetry : onDone}
+          onConfirm={
+            retryFailedApproval || retryHardwareSigning ? handleRetry : onDone
+          }
+          allowRetry={
+            !isHwWallet || !!retryFailedApproval || !!retryHardwareSigning
+          }
           fromToken={preSwapData?.fromToken}
           supportUrl={quoteResult?.supportUrl}
           lastStep={resultStep}

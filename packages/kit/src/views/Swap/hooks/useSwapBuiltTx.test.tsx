@@ -477,6 +477,33 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
     mockNavigateTxConfirm.mockReset();
   });
 
+  it.each([true, false])(
+    'handles a hardware timeout according to the send stage (before broadcast: %s)',
+    async (beforeBroadcast) => {
+      mockFromAccountId = 'hw-repro--0';
+      const { result, store } = renderExecutionReview();
+      const error = Object.assign(new OneKeyLocalError('Device timed out'), {
+        code: 809,
+        $isHardwareError: true,
+      });
+      mockSignAndSendTransaction.mockRejectedValueOnce(
+        beforeBroadcast ? createSwapReviewSigningFailure(error) : error,
+      );
+      await act(async () => {
+        await result.current.preSwapStepsStart();
+      });
+      const step = store.get(swapStepsAtom()).steps[0];
+      expect(step.status).toBe(ESwapStepStatus.FAILED);
+      expect(Boolean(step.submitResultUnknown)).toBe(!beforeBroadcast);
+      expect(mockNavigateTxConfirm).not.toHaveBeenCalled();
+      expect(mockGenerateSwapHistory).not.toHaveBeenCalled();
+      if (beforeBroadcast) {
+        expect(step.errorMessage).toBe(error.message);
+        expect(step.canRetry).toBe(true);
+      }
+    },
+  );
+
   describe('TWAP review input', () => {
     const recipient = {
       address: '0x1111111111111111111111111111111111111111',
