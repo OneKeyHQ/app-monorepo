@@ -1235,6 +1235,58 @@ function mergeWalletFreshFailures(
   return merged;
 }
 
+function mergeWalletFreshSnapshots({
+  base,
+  incoming,
+  scope,
+  sharedScope,
+  useSequence,
+}: {
+  base: IWalletFresh | undefined;
+  incoming: IWalletFresh | undefined;
+  scope: string;
+  sharedScope: string;
+  useSequence: boolean;
+}): IWalletFresh | undefined {
+  if (!base && !incoming) return undefined;
+  if (base && !incoming) return { ...base, scope, sharedScope };
+  if (!base && incoming) return { ...incoming, scope, sharedScope };
+  const mergedGroups = mergeWalletFreshGroups(
+    base?.groups,
+    incoming?.groups,
+    useSequence,
+  );
+  const mergedFailedAttempts = mergeWalletFreshFailures(
+    base?.failedAttempts,
+    incoming?.failedAttempts,
+  );
+  const mergedFailedFreshKeys = mergeWalletFreshFailures(
+    base?.failedFreshKeys,
+    incoming?.failedFreshKeys,
+  );
+  mergedGroups.forEach((item, key) => {
+    const failure = mergedFailedAttempts.get(key);
+    if (!item.hasError && failure !== undefined && item.sequence > failure) {
+      mergedFailedAttempts.delete(key);
+    }
+    const freshFailure = mergedFailedFreshKeys.get(key);
+    if (
+      !item.hasError &&
+      freshFailure !== undefined &&
+      item.sequence > freshFailure
+    ) {
+      mergedFailedFreshKeys.delete(key);
+    }
+  });
+  return {
+    scope,
+    sharedScope,
+    groups: mergedGroups,
+    failedAttempts: mergedFailedAttempts,
+    failedFreshKeys: mergedFailedFreshKeys,
+  };
+}
+
 /**
  * What the wallet holds of each token across networks, with its value. The
  * wallet home's cached lists answer at once; the networks Earn offers on are
@@ -1826,57 +1878,42 @@ export function useEarnDesktopWalletHoldings({
     [cache, isExternal, scope, sharedCache, sharedScope],
   );
   const sharedFresh = readFirstFrame<IWalletFresh>(freshKey);
+  const retainedVisibleFreshRef = useRef<IWalletFresh | undefined>(undefined);
+  if (
+    retainedVisibleFreshRef.current &&
+    (retainedVisibleFreshRef.current.sharedScope !== sharedScope ||
+      (isExternal && (!ownerReady || !isOwnerCurrent())))
+  ) {
+    retainedVisibleFreshRef.current = undefined;
+  }
+  const retainedInScope = retainedVisibleFreshRef.current;
   const visibleFresh = useMemo<IWalletFresh>(() => {
+    const useSequence = isEarnDesktopDesignPlatform();
     const inScopeShared =
       sharedFresh?.sharedScope === sharedScope ? sharedFresh : undefined;
-    if (isExternal) {
-      return inScopeShared ? { ...inScopeShared, scope } : fresh;
-    }
     const localFresh = fresh.scope === scope ? fresh : undefined;
-    if (!localFresh && !inScopeShared) {
-      return fresh;
-    }
-    if (localFresh && !inScopeShared) {
-      return localFresh;
-    }
-    if (!localFresh && inScopeShared) {
-      return { ...inScopeShared, scope };
-    }
-    const mergedGroups = mergeWalletFreshGroups(
-      localFresh?.groups,
-      inScopeShared?.groups,
-      isEarnDesktopDesignPlatform(),
-    );
-    const mergedFailedAttempts = mergeWalletFreshFailures(
-      localFresh?.failedAttempts,
-      inScopeShared?.failedAttempts,
-    );
-    const mergedFailedFreshKeys = mergeWalletFreshFailures(
-      localFresh?.failedFreshKeys,
-      inScopeShared?.failedFreshKeys,
-    );
-    mergedGroups.forEach((item, key) => {
-      const failure = mergedFailedAttempts.get(key);
-      if (!item.hasError && failure !== undefined && item.sequence > failure) {
-        mergedFailedAttempts.delete(key);
-      }
-      const freshFailure = mergedFailedFreshKeys.get(key);
-      if (
-        !item.hasError &&
-        freshFailure !== undefined &&
-        item.sequence > freshFailure
-      ) {
-        mergedFailedFreshKeys.delete(key);
-      }
-    });
-    return {
+    const baseAndLocal = mergeWalletFreshSnapshots({
+      base: retainedInScope,
+      incoming: isExternal && inScopeShared ? undefined : localFresh,
       scope,
       sharedScope,
-      groups: mergedGroups,
-      failedAttempts: mergedFailedAttempts,
-      failedFreshKeys: mergedFailedFreshKeys,
-    };
-  }, [fresh, isExternal, scope, sharedFresh, sharedScope]);
+      useSequence,
+    });
+    const combined = mergeWalletFreshSnapshots({
+      base: baseAndLocal,
+      incoming: inScopeShared,
+      scope,
+      sharedScope,
+      useSequence,
+    });
+    return combined ?? fresh;
+  }, [fresh, isExternal, retainedInScope, scope, sharedFresh, sharedScope]);
+  if (
+    visibleFresh.scope === scope &&
+    (!isExternal || (ownerReady && isOwnerCurrent()))
+  ) {
+    retainedVisibleFreshRef.current = visibleFresh;
+  }
 
   const derived = useMemo(() => {
     if (
@@ -1894,7 +1931,7 @@ export function useEarnDesktopWalletHoldings({
     if (visibleFresh.scope === scope) {
       const allowed = new Set(visibleCache.accounts.map(walletGroupKey));
       visibleFresh.groups.forEach((item, key) => {
-        if (!isExternal || allowed.has(key)) groups.set(key, item.group);
+        if (allowed.has(key)) groups.set(key, item.group);
       });
     }
     if (isExternal) {

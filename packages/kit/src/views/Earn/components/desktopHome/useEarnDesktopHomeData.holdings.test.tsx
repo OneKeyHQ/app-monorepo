@@ -1262,4 +1262,124 @@ it('keeps internal-wallet holdings and isFreshLoaded on the same snapshot across
     ]).toEqual(['8', true, '8', true]),
   );
   siblingViews.unmount();
+
+  // 3. P2-R23-01: Internal wallet disabling Ethereum (keeping only Arbitrum) must drop Ethereum's old shared fresh group
+  mockActiveAccountId = 'hd--disable-network-test--0';
+  mockSelectedAccountId = '';
+  let enabledNetworks = ['evm--1', 'evm--42161'];
+  mockGetAllNetworkAccounts.mockImplementation(async () => ({
+    accountsInfo: enabledNetworks.map((networkId) => ({
+      accountId: mockActiveAccountId,
+      networkId,
+      apiAddress: '0xaaa',
+    })),
+  }));
+  mockGetAccountsLocalTokens.mockImplementation(async () =>
+    enabledNetworks.map((networkId) => ({
+      ...local('0', networkId === 'evm--1' ? 'USDT' : 'USDC')[0],
+      networkId,
+    })),
+  );
+  mockFetchAccountTokens.mockImplementation(async (args: unknown) => {
+    const netId = (args as { networkId?: string })?.networkId;
+    return netId === 'evm--1' ? fresh('5', 'USDT') : fresh('2', 'USDC');
+  });
+  const networkFilterView = renderHook(() =>
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1', 'evm--42161'],
+    }),
+  );
+  await waitFor(() =>
+    expect(networkFilterView.result.current.holdings.get('usdt')?.amount).toBe(
+      '5',
+    ),
+  );
+  enabledNetworks = ['evm--42161'];
+  await act(async () => {
+    await networkFilterView.result.current.refresh();
+  });
+  await waitFor(() =>
+    expect(networkFilterView.result.current.accountNetworkIds).toEqual([
+      'evm--42161',
+    ]),
+  );
+  expect(networkFilterView.result.current.holdings.get('usdt')).toBeUndefined();
+  expect(networkFilterView.result.current.holdings.get('usdc')?.amount).toBe(
+    '2',
+  );
+  networkFilterView.unmount();
+
+  // 4. P2-R23-02: Mounted sibling view recovered to '8' must stay on '8' / false (never regressing to '5' / false) after 120.1s TTL expiry
+  jest.useFakeTimers();
+  try {
+    jest.setSystemTime(new Date('2026-12-31T02:00:00Z'));
+    mockActiveAccountId = 'imported--ttl-retain-recovered--0';
+    mockSelectedAccountId = '';
+    mockGetAllNetworkAccounts.mockResolvedValue({
+      accountsInfo: [
+        {
+          accountId: mockActiveAccountId,
+          networkId: 'evm--1',
+          apiAddress: '0xaaa',
+        },
+      ],
+    });
+    mockGetAccountsLocalTokens.mockResolvedValue(local('1'));
+    const failOnce = Promise.withResolvers<ReturnType<typeof fresh>>();
+    mockFetchAccountTokens
+      .mockResolvedValueOnce(fresh('5'))
+      .mockReturnValueOnce(failOnce.promise)
+      .mockResolvedValueOnce(fresh('8'));
+
+    const ttlSiblings = renderHook(() => [
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+    ]);
+    await waitFor(() =>
+      expect([
+        ttlSiblings.result.current[0]?.holdings.get('usdc')?.amount,
+        ttlSiblings.result.current[0]?.isFreshLoaded,
+      ]).toEqual(['5', true]),
+    );
+    await act(async () => {
+      void ttlSiblings.result.current[0]?.refresh();
+    });
+    await act(async () => {
+      failOnce.reject(new Error('rpc offline'));
+      await failOnce.promise.catch(() => undefined);
+    });
+    await waitFor(() =>
+      expect(ttlSiblings.result.current[0]?.isFreshLoaded).toBe(false),
+    );
+    await act(async () => {
+      await ttlSiblings.result.current[1]?.refresh();
+    });
+    await waitFor(() =>
+      expect([
+        ttlSiblings.result.current[0]?.holdings.get('usdc')?.amount,
+        ttlSiblings.result.current[0]?.isFreshLoaded,
+        ttlSiblings.result.current[1]?.holdings.get('usdc')?.amount,
+        ttlSiblings.result.current[1]?.isFreshLoaded,
+      ]).toEqual(['8', true, '8', true]),
+    );
+    act(() => {
+      jest.advanceTimersByTime(120_100);
+    });
+    expect([
+      ttlSiblings.result.current[0]?.holdings.get('usdc')?.amount,
+      ttlSiblings.result.current[0]?.isFreshLoaded,
+      ttlSiblings.result.current[1]?.holdings.get('usdc')?.amount,
+      ttlSiblings.result.current[1]?.isFreshLoaded,
+    ]).toEqual(['8', false, '8', false]);
+    ttlSiblings.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
 });
