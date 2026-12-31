@@ -38,6 +38,7 @@ const mockSwapRender = jest.fn<
     {
       isDisabled?: boolean;
       isPaymentIntentCurrent?: () => boolean;
+      fundingAssetGuard?: { available: boolean; isCurrent: () => boolean };
       isPaymentSelectionBlocked?: boolean;
       depositToken?: {
         symbol: string;
@@ -5470,6 +5471,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   try {
     const preDoneInitialSwapProps =
       mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+    expect(preDoneInitialSwapProps?.fundingAssetGuard?.isCurrent()).toBe(true);
     act(() => {
       preDoneInitialSwapProps?.onSwapHold?.(true);
     });
@@ -5504,6 +5506,13 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     )) {
       expect(rendered.depositToken?.symbol).toBe('WETH');
     }
+    expect(preDoneInitialSwapProps?.fundingAssetGuard?.isCurrent()).toBe(false);
+    expect(mockSwapRender.mock.lastCall?.[0].fundingAssetGuard?.available).toBe(
+      false,
+    );
+    expect(
+      mockSwapRender.mock.lastCall?.[0].fundingAssetGuard?.isCurrent(),
+    ).toBe(false);
     mockGetEarnAssetsList.mockResolvedValueOnce({
       assets: [item(nativeEth), item(canonicalWeth)],
     });
@@ -5521,6 +5530,8 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     const activeSwapProps =
       mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
     expect(activeSwapProps?.depositToken?.symbol).toBe('WETH');
+    expect(preDoneInitialSwapProps?.fundingAssetGuard?.isCurrent()).toBe(false);
+    expect(activeSwapProps?.fundingAssetGuard?.isCurrent()).toBe(true);
     await act(async () => {
       activeSwapProps?.onSwapped({
         amount: '0.025',

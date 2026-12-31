@@ -949,6 +949,23 @@ const StakeSectionContent = ({
     (Boolean(wrappedSwapToken) &&
       !storedHandoff &&
       rawPayMode === 'swapThenDeposit');
+  // The retained token identifies an in-flight swap, but only a current
+  // asset list can authorize a new one. Invalidate old quotes even on A-B-A.
+  const canFundWrappedAsset = Boolean(confirmedWrappedStakeAsset);
+  const wrappedFundingScope = useCommittedEarnScopeGuard(
+    JSON.stringify([
+      wrappedAssetScopeKey,
+      usesWrappedSwapFunding,
+      canFundWrappedAsset,
+    ]),
+  );
+  const wrappedFundingGuard = useMemo(
+    () => ({
+      available: canFundWrappedAsset,
+      isCurrent: () => canFundWrappedAsset && wrappedFundingScope.isCurrent(),
+    }),
+    [canFundWrappedAsset, wrappedFundingScope],
+  );
   const resolvedWrappedSwapToken = hasValidStoredWrappedStakeToken
     ? storedHandoff?.stakeToken
     : wrappedSwapToken;
@@ -3750,6 +3767,9 @@ const StakeSectionContent = ({
           isPaymentSelectionBlocked || isPendingDraftCurrencyConfirm
         }
         isPaymentIntentCurrent={isPaymentIntentCurrent}
+        fundingAssetGuard={
+          usesWrappedSwapFunding ? wrappedFundingGuard : undefined
+        }
         apr={payOfferApr}
         payToken={payToken}
         payTokens={pay.heldTokens}

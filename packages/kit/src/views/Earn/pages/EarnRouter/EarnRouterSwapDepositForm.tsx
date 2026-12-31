@@ -692,6 +692,7 @@ export function EarnRouterSwapDepositForm({
   supportsSwapFunding = true,
   isDisabled,
   isPaymentIntentCurrent,
+  fundingAssetGuard,
   isPaymentSelectionBlocked,
   apr,
   payToken,
@@ -739,6 +740,8 @@ export function EarnRouterSwapDepositForm({
   /** The provider takes no deposits now (paused, capped) */
   isDisabled?: boolean;
   isPaymentIntentCurrent?: () => boolean;
+  // Only governs new sends. A broadcast swap must still be tracked.
+  fundingAssetGuard?: { available: boolean; isCurrent: () => boolean };
   isPaymentSelectionBlocked?: boolean;
   /** The provider's rate, in percent, when known */
   apr?: number;
@@ -822,6 +825,7 @@ export function EarnRouterSwapDepositForm({
   onTransferHold?: (payToken: IEarnRouterPayToken | undefined) => void;
   onSwapHold?: (isHeld: boolean) => void;
 }) {
+  const isFundingAssetCurrent = fundingAssetGuard?.isCurrent;
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const isWide = useIsEarnDesktopDesign();
@@ -1729,7 +1733,11 @@ export function EarnRouterSwapDepositForm({
       }
       const { signal } = run;
       const assertCurrent = () => {
-        if (!isCurrent() || signal.aborted)
+        if (
+          !isCurrent() ||
+          signal.aborted ||
+          isFundingAssetCurrent?.() === false
+        )
           throw new EarnSwapError('cancelled');
       };
       let confirmationOwnsReservation = false;
@@ -1816,6 +1824,7 @@ export function EarnRouterSwapDepositForm({
             fundingKey,
             reservation,
             isCurrent,
+            isSendCurrent: isFundingAssetCurrent,
             signal,
             navigateToConfirm: navigationToTxConfirm,
             swapRecovery,
@@ -1828,6 +1837,7 @@ export function EarnRouterSwapDepositForm({
               currencyMap,
               useGasAccountByDefault,
               rebuildPrepared: async (slippagePercentage) => {
+                assertCurrent();
                 const rebuiltPrepared = await prepareEarnSwap({
                   quote: freshQuote,
                   fromToken,
@@ -1837,6 +1847,7 @@ export function EarnRouterSwapDepositForm({
                   toAccount,
                   slippageOverride: slippagePercentage,
                 });
+                assertCurrent();
                 const rebuiltResult = rebuiltPrepared.buildRes.result;
                 const mayUseRebuilt =
                   !beforeSwap ||
@@ -1847,6 +1858,7 @@ export function EarnRouterSwapDepositForm({
                       '0',
                     rebuiltResult.toAmount || freshQuote.toAmount,
                   ));
+                assertCurrent();
                 if (!mayUseRebuilt) {
                   const blockedError = new EarnSwapError('unsupported');
                   blockedError.autoToast = false;
@@ -2054,6 +2066,7 @@ export function EarnRouterSwapDepositForm({
     fundingScope,
     isBridge,
     isFundingRouteAvailable,
+    isFundingAssetCurrent,
     isPaymentIntentCurrent,
     externalOwner,
     requiresExternalOwner,
@@ -2146,6 +2159,7 @@ export function EarnRouterSwapDepositForm({
   // form shows its own over the button (D233)
   const showsFeeRow = isWide && typeof formActionPlacement === 'number';
   const canUseWays =
+    fundingAssetGuard?.available !== false &&
     (isEarnDesktopDesignPlatform() || isPhoneSheet) &&
     isIdle &&
     (isSwappable || isBridgeStep) &&
@@ -2311,6 +2325,7 @@ export function EarnRouterSwapDepositForm({
       const isSendCurrent = () =>
         isBridgeStep &&
         quoteIsCurrent() &&
+        (isFundingAssetCurrent?.() ?? true) &&
         (isPaymentIntentCurrent?.() ?? true) &&
         (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
       try {
@@ -2367,6 +2382,7 @@ export function EarnRouterSwapDepositForm({
       intl,
       isBridge,
       isPaymentIntentCurrent,
+      isFundingAssetCurrent,
       currencyInfo,
       currencyMap,
       navigationToTxConfirm,
@@ -2505,6 +2521,7 @@ export function EarnRouterSwapDepositForm({
         (answeredSummary.lendingLoading ||
           answeredSummary.lendingAmount !== depositAmount)));
   const canStart =
+    fundingAssetGuard?.available !== false &&
     isSwappable &&
     !isDisabled &&
     !retainedFunding &&

@@ -3065,6 +3065,38 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     },
   );
 
+  it('releases the reservation if WETH stops being accepted while the fresh quote is pending', async () => {
+    const refresh = Promise.withResolvers<IFetchQuoteResult>();
+    const quote = { toAmount: '1' } as IFetchQuoteResult;
+    mockQuote.mockResolvedValueOnce(quote).mockReturnValueOnce(refresh.promise);
+    let eligible = true;
+    const onSwapHold = jest.fn();
+    render(
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={sendable}
+          onSwapHold={onSwapHold}
+          fundingAssetGuard={{ available: true, isCurrent: () => eligible }}
+        />,
+      ),
+    );
+    await flushQuote();
+    await act(async () => {
+      fireEvent.click(button());
+    });
+    expect(mockQuote).toHaveBeenCalledTimes(2);
+    eligible = false;
+    await act(async () => {
+      refresh.resolve(quote);
+      await refresh.promise;
+    });
+    expect(mockPrepareSwap).not.toHaveBeenCalled();
+    expect(mockConfirmSwap).not.toHaveBeenCalled();
+    expect(mockReleaseReservation).toHaveBeenCalledTimes(1);
+    expect(onSwapHold).toHaveBeenLastCalledWith(false);
+  });
+
   it('releases onSwapHold when handleStart aborts before prepare because payment intent became stale during refreshEarnFunding (OK-70843)', async () => {
     mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
     let resolveRefreshFirst: ((value: IRetainedFunding) => void) | undefined;
