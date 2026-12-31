@@ -297,7 +297,7 @@ struct SwapLiveActivityRequest: Decodable {
   }
   struct TerminalFallback: Decodable {
     enum Reason: String, Decodable {
-      case jpushFailed, subscriptionRejected
+      case jpushFailed, subscriptionRejected, swapTerminal
     }
     let activityId: String
     let reason: Reason

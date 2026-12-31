@@ -38,7 +38,10 @@ import type {
   ISwapToken,
   ISwapTxHistory,
 } from '@onekeyhq/shared/types/swap/types';
-import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
+import {
+  EProtocolOfExchange,
+  ESwapTxHistoryStatus,
+} from '@onekeyhq/shared/types/swap/types';
 
 import { settingsPersistAtom } from '../../states/jotai/atoms/settings';
 import ServiceBase from '../ServiceBase';
@@ -68,6 +71,19 @@ function hasFinalContent(content: ILiveActivityInstance['content']) {
   return (
     isLiveActivityTerminal(content.status) ||
     content.failureDetail === 'refundFailed'
+  );
+}
+
+// TO_SUCCESS can precede a partial fill. Only the order's own settlement
+// can retire a push subscription, never the projection of a single leg.
+function isSettledSwap(
+  status: ESwapTxHistoryStatus,
+  display: ILiveActivityStatus,
+) {
+  return (
+    (status === ESwapTxHistoryStatus.SUCCESS && display === 'done') ||
+    (status === ESwapTxHistoryStatus.REFUNDED && display === 'refunded') ||
+    (status === ESwapTxHistoryStatus.CANCELED && display === 'canceled')
   );
 }
 
@@ -284,7 +300,7 @@ class ServiceLiveActivity extends ServiceBase {
           await liveActivity.end(item.order.orderKey);
         } else if (item.pushRegistration !== 'notRequested') {
           await this.syncSubscription(item);
-          await this.recoverAfterPushFailure(item, reconcileNow);
+          await this.recoverSwapStatus(item, reconcileNow);
         }
       }),
     );
@@ -512,10 +528,21 @@ class ServiceLiveActivity extends ServiceBase {
     }
   }
 
-  private async present(snapshot: ILiveActivityStartRequest, create: boolean) {
+  private async present(
+    snapshot: ILiveActivityStartRequest,
+    create: boolean,
+    settlement?: ISwapTxHistory['txInfo'],
+  ) {
     if (!platformEnv.isNativeIOS || this.activityHalted) {
       return;
     }
+    // Even without a subscription, a successful leg alone must not end a card.
+    if (
+      !snapshot.order.isMock &&
+      snapshot.content.status === 'done' &&
+      !settlement
+    )
+      return;
     this.pruneReplacementState();
     const generation = this.testEndpointGeneration;
     const { orderKey, depositTxId, expiresAtMs, networkId } = snapshot.order;
@@ -570,16 +597,38 @@ class ServiceLiveActivity extends ServiceBase {
           );
           if (!instance) return undefined;
           if (instance.pushRegistration !== 'notRequested') {
-            const terminalFallback =
-              await this.getPushFailureFallback(instance);
+            const terminalFallback:
+              | ILiveActivityPushFailureFallback
+              | undefined =
+              settlement &&
+              this.canReconcileTerminal(instance) &&
+              canAdvanceLiveActivityStatus(
+                instance.content.status,
+                snapshot.content.status,
+              ) &&
+              instance.order.provider === snapshot.order.provider &&
+              (instance.order.depositTxId === depositTxId ||
+                instance.order.depositTxId === settlement.walletTxId)
+                ? { activityId: instance.activityId, reason: 'swapTerminal' }
+                : await this.getPushFailureFallback(instance);
             if (!terminalFallback || !canPresent()) return undefined;
             // The provider may have normalized the deposit tx ID since the
             // card was created. Target the identity stored on the native card.
-            return liveActivity.update({
+            const result = await liveActivity.update({
               ...localizedSnapshot,
               order: instance.order,
               terminalFallback,
             });
+            const subscription = this.subscriptions.get(instance.activityId);
+            if (
+              subscription &&
+              !result.activities.some(
+                (item) => item.activityId === instance.activityId,
+              )
+            ) {
+              subscription.lastOrderStatus = snapshot.content.status;
+            }
+            return result;
           }
           if (!canPresent()) return undefined;
         }
@@ -888,16 +937,34 @@ class ServiceLiveActivity extends ServiceBase {
     };
   }
 
-  private async recoverAfterPushFailure(
+  // Registration acknowledges the binding, not delivery. The native shell
+  // checks the latest APNs state again inside its serialized mutation.
+  private canReconcileTerminal(instance: ILiveActivityInstance) {
+    const { activityId, order, content, pushRegistration } = instance;
+    return (
+      instance.supportsSwapTerminal &&
+      !order.isMock &&
+      !!order.serviceOrderId &&
+      order.expiresAtMs > Date.now() &&
+      !hasFinalContent(content) &&
+      (this.subscriptions.get(activityId)?.remote ||
+        (pushRegistration === 'pending' &&
+          !this.remoteAttempts.has(activityId)))
+    );
+  }
+
+  private async recoverSwapStatus(
     instance: ILiveActivityInstance,
     reconcileNow: boolean,
   ) {
     const { activityId, order } = instance;
     const generation = this.testEndpointGeneration;
     if (!reconcileNow && this.fallbackChecks.has(activityId)) return;
-    if (!(await this.getPushFailureFallback(instance))) return;
-    // Swap stops polling after its terminal result. Recover it from history if
-    // the result arrived before push setup failed, including after a JS restart.
+    const checkTerminal = reconcileNow && this.canReconcileTerminal(instance);
+    if (!checkTerminal && !(await this.getPushFailureFallback(instance)))
+      return;
+    // Swap stops polling at settlement. Reconcile on resume and at the normal
+    // cleanup interval, never on every native registration poll.
     const histories =
       await this.backgroundApi.simpleDb.swapHistory.getSwapHistoryList();
     if (
@@ -912,10 +979,12 @@ class ServiceLiveActivity extends ServiceBase {
     };
     this.fallbackChecks.set(activityId, check);
     const history = findActivityHistory(histories, order);
-    if (!history) return;
+    if (!history || history.sourceTxFailed) return;
     const snapshot = buildSwapLiveActivitySnapshot(history);
     if (!snapshot || !canPresentAfterPushFailure(snapshot.content.status))
       return;
+    const settled = isSettledSwap(history.status, snapshot.content.status);
+    if (checkTerminal && !settled) return;
     if (
       reconcileNow &&
       instance.content.revision !== undefined &&
@@ -944,7 +1013,7 @@ class ServiceLiveActivity extends ServiceBase {
           check.nextRefundCheckAtMs = startedAtMs + RECONCILE_POLL_MS;
         });
     } else {
-      await this.present(snapshot, false);
+      await this.present(snapshot, false, settled ? history.txInfo : undefined);
     }
   }
 
@@ -980,11 +1049,13 @@ class ServiceLiveActivity extends ServiceBase {
     history: ISwapTxHistory;
     status: IFetchSwapTxHistoryStatusResponse;
   }) {
-    if (!(await this.canTrackRealActivity())) return;
+    if (history.sourceTxFailed || !(await this.canTrackRealActivity())) return;
     const snapshot = buildSwapLiveActivitySnapshot(history, status);
     if (snapshot) {
-      // A subscribed activity receives its state through ActivityKit pushes.
+      const settled = isSettledSwap(status.state, snapshot.content.status);
+      // Keep intermediate progress under APNs control.
       if (
+        !settled &&
         [...this.subscriptions.values()].some(
           (subscription) =>
             subscription.remote &&
@@ -998,7 +1069,7 @@ class ServiceLiveActivity extends ServiceBase {
         this.lastStatusRevision + 1,
       );
       snapshot.content.revision = this.lastStatusRevision;
-      await this.present(snapshot, false);
+      await this.present(snapshot, false, settled ? history.txInfo : undefined);
     }
   }
 
