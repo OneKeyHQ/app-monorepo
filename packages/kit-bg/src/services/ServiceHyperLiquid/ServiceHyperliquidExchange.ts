@@ -47,7 +47,6 @@ import { isUnifiedPortfolioMode } from '@onekeyhq/shared/src/utils/hyperliquidPo
 import {
   assertValidScaleOrderLegs,
   buildScaleOrderLegs,
-  getScaleOrderReferencePrice,
 } from '@onekeyhq/shared/src/utils/hyperliquidScaleOrderUtils';
 import {
   formatTwapMinimumOrderNotional,
@@ -217,9 +216,7 @@ type IPlaceOrderRawOptions = IOrderLogOptions &
   IOrderAccountGuardOptions &
   Pick<IOrderOpenParams, 'reviewedMarket'> & {
     spotLimitSize?: string;
-    sliderReview?:
-      | { size: string; price: string; market?: boolean }
-      | { size: string; trigger: true };
+    perpSliderSize?: string;
   };
 
 interface IOrderAssetPrecision {
@@ -422,20 +419,16 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     return { formattedOrders, precisionMap };
   }
 
-  // Read the background's own capacity frame after all asynchronous checks.
-  // TWAP uses the same live mark for both sides of the price conversion.
-  private _assertSliderCapacity(
+  // Preserve the reviewed base quantity and check its account and market.
+  private _assertReviewedPerpOrder(
     orders: Pick<IOrderParams, 'a' | 'b' | 's'>[],
     precision: IOrderAssetPrecision | undefined,
     owner: string | undefined,
-    review: { size: string; price?: string; trigger?: boolean },
+    review: { size: string; twap?: boolean },
   ) {
     const active = jotaiDefaultStore.get(perpsActiveAssetAtom.atom());
     const data = jotaiDefaultStore.get(perpsActiveAssetDataAtom.atom());
     const first = orders[0];
-    const markPrice = getValidPerpsPrice(data?.markPx);
-    const price =
-      review.price === undefined ? markPrice : getValidPerpsPrice(review.price);
     if (
       first &&
       owner &&
@@ -446,26 +439,27 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       active.coin === precision.coin &&
       data?.assetId === first.a &&
       data.coin === precision.coin &&
-      data.accountAddress?.toLowerCase() === owner.toLowerCase() &&
-      markPrice &&
-      price
+      data.accountAddress?.toLowerCase() === owner.toLowerCase()
     ) {
       const size = orders.reduce(
         (total, order) => total.plus(order.s),
         new BigNumber(0),
       );
-      const maxSize = computeMaxTradeSize({
-        side: first.b ? 'long' : 'short',
-        price,
-        markPrice,
-        availableToTrade: review.trigger
-          ? (data.availableToTrade ?? [])
-          : undefined,
-        maxTradeSzs: data.maxTradeSzs,
-        leverageValue: data.leverage?.value,
-        szDecimals: precision.szDecimals,
-      });
-      if (size.gt(0) && size.eq(review.size) && size.lte(maxSize)) return;
+      if (size.isFinite() && size.gt(0) && size.eq(review.size)) {
+        if (!review.twap) return;
+        const markPrice = getValidPerpsPrice(data.markPx);
+        if (markPrice) {
+          const maxSize = computeMaxTradeSize({
+            side: first.b ? 'long' : 'short',
+            price: markPrice,
+            markPrice,
+            maxTradeSzs: data.maxTradeSzs,
+            leverageValue: data.leverage?.value,
+            szDecimals: precision.szDecimals,
+          });
+          if (size.lte(maxSize)) return;
+        }
+      }
     }
     throw new OneKeyLocalError(
       appLocale.intl.formatMessage({
@@ -543,7 +537,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         }),
       );
     }
-    return mid;
   }
 
   private async _buildLogContext(includeDeviceType = false) {
@@ -1438,51 +1431,36 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         options.reviewedMarket,
       );
     }
-    const { sliderReview, spotLimitSize } = options;
-    let liveMid: string | undefined;
+    const { perpSliderSize, spotLimitSize } = options;
     if (grouping === 'positionTpsl' || options.action === 'orderTrigger') {
-      liveMid = await this._assertTriggerDirections(
+      await this._assertTriggerDirections(
         formattedOrders,
         precisionMap.get(formattedOrders[0].a)?.coin,
         options.action === 'orderTrigger',
       );
       this.assertOrderClientUnchanged(client);
-    } else if (
-      sliderReview &&
-      'market' in sliderReview &&
-      sliderReview.market
-    ) {
-      const { a } = formattedOrders[0];
-      liveMid = await this._getOrderMid(a, precisionMap.get(a)?.coin, true);
     }
     const startedAt = Date.now();
     this._assertExchangeUserAddress(expectedAccountAddress);
     this._assertSelectedAccountAddress(options.expectedAccountAddress);
     if (spotLimitSize !== undefined) {
       this.assertOrderClientUnchanged(client);
-      this._assertSpotLimitBalance(
+      this._assertReviewedSpotLimit(
         formattedOrders[0],
         spotLimitSize,
         options.expectedAccountAddress,
       );
     }
-    if (sliderReview) {
+    if (perpSliderSize !== undefined) {
       this.assertOrderClientUnchanged(client);
-      const { t, p } = formattedOrders[0];
-      // Sum all scale legs, but never count attached reduce-only TP/SL orders.
-      this._assertSliderCapacity(
+      // Sum scale legs, excluding any attached reduce-only TP/SL orders.
+      this._assertReviewedPerpOrder(
         options.action === 'multiOrder'
           ? formattedOrders
           : formattedOrders.slice(0, 1),
         precisionMap.get(formattedOrders[0].a),
         options.expectedAccountAddress,
-        // Use the live mid only for capacity, leaving the wire price intact.
-        'trigger' in sliderReview
-          ? {
-              ...sliderReview,
-              price: 'trigger' in t && t.trigger.isMarket ? liveMid : String(p),
-            }
-          : { ...sliderReview, price: liveMid ?? sliderReview.price },
+        { size: perpSliderSize },
       );
     }
     try {
@@ -1687,12 +1665,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           action: 'multiOrder',
           expectedAccountAddress,
           expectedSigner,
-          sliderReview:
+          perpSliderSize:
             fromPerpSlider && !reduceOnly && assetType === 'perp'
-              ? {
-                  size: params.size,
-                  price: getScaleOrderReferencePrice(params).toFixed(),
-                }
+              ? params.size
               : undefined,
           originalParams: params,
           extra: {
@@ -1724,7 +1699,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     return formatSpotPriceToValid(adjustedPrice.toFixed(), params.szDecimals);
   }
 
-  private _assertSpotLimitBalance(
+  private _assertReviewedSpotLimit(
     order: IOrderParams,
     reviewedSize: string,
     owner: string | undefined,
@@ -1747,14 +1722,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       coin &&
       size.eq(reviewedSize) &&
       spend.isFinite() &&
-      spend.gt(0) &&
-      // The live feed and the account-scoped snapshot publish in sequence.
-      [live.balances, snapshot.balances].every((balances) => {
-        const balance = balances.find((item) => item.coin === coin);
-        return (
-          balance && spend.lte(new BigNumber(balance.total).minus(balance.hold))
-        );
-      })
+      spend.gt(0)
     )
       return;
     throw new OneKeyLocalError(
@@ -1934,16 +1902,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         {
           action: 'orderOpen',
           reviewedMarket: params.reviewedMarket,
-          // The wire price already includes market slippage.
-          sliderReview:
+          perpSliderSize:
             fromPerpSlider &&
             !params.reduceOnly &&
             params.tradingUiMode !== 'simple'
-              ? {
-                  size: params.size,
-                  price: params.price,
-                  market: params.type === 'market',
-                }
+              ? params.size
               : undefined,
           tradingUiMode: params.tradingUiMode ?? 'pro',
           expectedAccountAddress:
@@ -2034,10 +1997,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           action: 'orderTrigger',
           expectedAccountAddress,
           expectedSigner,
-          sliderReview:
-            fromPerpSlider && !params.reduceOnly
-              ? { size: params.size, trigger: true }
-              : undefined,
+          perpSliderSize:
+            fromPerpSlider && !params.reduceOnly ? params.size : undefined,
           originalParams: params,
           extra: {
             triggerOrderType: params.triggerOrderType,
@@ -2437,8 +2398,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
     if (fromPerpSlider && !reduceOnly) {
       this._assertSelectedAccountAddress(expectedAccountAddress);
-      this._assertSliderCapacity([twap], precision, expectedAccountAddress, {
+      this._assertReviewedPerpOrder([twap], precision, expectedAccountAddress, {
         size: params.size,
+        twap: true,
       });
     }
     try {

@@ -357,20 +357,30 @@ export function useSwapTwapOrders({
 
       if (initial) {
         // Keep the local seed private: a second list can share this store.
-        cached = await backgroundApiProxy.serviceSwap
-          .getTwapOrders(scope)
-          .catch(() => undefined);
+        // Only seed orders already indexed by CoW (OK-70580).
+        cached = (
+          await backgroundApiProxy.serviceSwap
+            .getTwapOrders(scope)
+            .catch(() => undefined)
+        )?.filter((item) => Boolean(item.lastState));
         if (!isCurrent()) return [];
         if (cached) {
           setLoad({ address: owner, phase: 'cached', orders: cached });
         }
       } else if (createdOrder) {
-        const withCreated = (previous: ISwapTwapLocalOrder[]) => [
-          createdOrder,
-          ...previous.filter((item) => item.id !== createdOrder.id),
-        ];
-        setOrders(withCreated);
-        // A broadcast confirms the new row, not the rest of a pending snapshot.
+        const isIndexed = Boolean(createdOrder.lastState);
+        const withCreated = (previous: ISwapTwapLocalOrder[]) =>
+          isIndexed
+            ? [
+                createdOrder,
+                ...previous.filter((item) => item.id !== createdOrder.id),
+              ]
+            : previous;
+        if (isIndexed) {
+          setOrders(withCreated);
+        }
+        // Trigger an immediate CoW refresh without publishing a non-indexed
+        // local row before CoW indexes it (OK-70580).
         setLoad((current) => {
           if (current?.phase === 'ready') return current;
           const previous = current?.orders ?? [];

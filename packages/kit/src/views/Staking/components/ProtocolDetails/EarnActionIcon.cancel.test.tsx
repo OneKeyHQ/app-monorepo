@@ -6,6 +6,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import {
   EClaimType,
   EStakingActionType,
@@ -32,6 +33,14 @@ const mockUseUniversalWithdraw = jest.fn<
 >();
 const mockPushModal = jest.fn();
 const mockPush = jest.fn();
+const mockWaitForTxFinalStatus = jest.fn<
+  Promise<EOnChainHistoryTxStatus | undefined>,
+  [unknown]
+>();
+
+jest.mock('@onekeyhq/kit/src/utils/waitForTxFinalStatus', () => ({
+  waitForTxFinalStatus: (params: unknown) => mockWaitForTxFinalStatus(params),
+}));
 
 jest.mock('../../hooks/useUniversalHooks', () => ({
   useUniversalWithdraw: (params: Parameters<typeof useUniversalWithdraw>[0]) =>
@@ -421,5 +430,89 @@ it('keeps the new account claim locked when an old account request finishes', as
   await act(async () => {
     finish[1]?.();
   });
+  expect(button.hasAttribute('disabled')).toBe(false);
+});
+
+it('keeps Claim disabled after broadcast until on-chain confirmation settles and then triggers onActionSuccess (OK-69221)', async () => {
+  mockWaitForTxFinalStatus.mockClear();
+  let resolveFinality: (status: EOnChainHistoryTxStatus) => void = () => {};
+  mockWaitForTxFinalStatus.mockImplementationOnce(
+    () =>
+      new Promise<EOnChainHistoryTxStatus>((resolve) => {
+        resolveFinality = resolve;
+      }),
+  );
+  jest.mocked(useHandleClaim).mockReturnValue(
+    jest.fn(async ({ onSubmitted, onSuccess }) => {
+      await onSubmitted?.('0xclaimtx', owner);
+      await onSuccess?.([
+        {
+          signedTx: { txid: '0xclaimtx', rawTx: '0x' },
+          decodedTx: { txid: '0xclaimtx' },
+        } as never,
+      ]);
+    }),
+  );
+  const onActionSuccess = jest.fn();
+  const action = {
+    type: EClaimType.Claim,
+    text: { text: 'Claim' },
+    disabled: false,
+  };
+  const screen = render(
+    <EarnActionIcon
+      actionIcon={action}
+      protocolInfo={protocolInfo}
+      onActionSuccess={onActionSuccess}
+    />,
+  );
+  const button = screen.getByRole('button', { name: 'Claim' });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  // Broadcast alone does not unlock Claim (even past 10s) or refetch pre-confirmation on-chain balance
+  expect(button.hasAttribute('disabled')).toBe(true);
+  expect(onActionSuccess).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveFinality(EOnChainHistoryTxStatus.Success);
+  });
+  await waitFor(() => expect(onActionSuccess).toHaveBeenCalledTimes(1));
+  expect(mockWaitForTxFinalStatus).toHaveBeenCalledTimes(1);
+  expect(button.hasAttribute('disabled')).toBe(false);
+});
+
+it('does not trigger onActionSuccess when waitForTxFinalStatus times out as undefined (OK-69221)', async () => {
+  mockWaitForTxFinalStatus.mockClear();
+  mockWaitForTxFinalStatus.mockResolvedValueOnce(undefined);
+  jest.mocked(useHandleClaim).mockReturnValue(
+    jest.fn(async ({ onSubmitted, onSuccess }) => {
+      await onSubmitted?.('0xpendingtx', owner);
+      await onSuccess?.([
+        {
+          signedTx: { txid: '0xpendingtx', rawTx: '0x' },
+          decodedTx: { txid: '0xpendingtx' },
+        } as never,
+      ]);
+    }),
+  );
+  const onActionSuccess = jest.fn();
+  const screen = render(
+    <EarnActionIcon
+      actionIcon={{
+        type: EClaimType.Claim,
+        text: { text: 'Claim' },
+        disabled: false,
+      }}
+      protocolInfo={protocolInfo}
+      onActionSuccess={onActionSuccess}
+    />,
+  );
+  const button = screen.getByRole('button', { name: 'Claim' });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  expect(mockWaitForTxFinalStatus).toHaveBeenCalledTimes(1);
+  expect(onActionSuccess).not.toHaveBeenCalled();
   expect(button.hasAttribute('disabled')).toBe(false);
 });

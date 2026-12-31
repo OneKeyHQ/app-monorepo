@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "Винагороди та прогрес торгівлі можна переглянути будь-коли за допомогою значка винагород угорі торгового екрана.",
   "perps_recall_entry_hint__desc": "Тут можна будь-коли переглянути винагороди та прогрес торгівлі.",
   "perps_recall_hidden__desc": "Винагороди та прогрес торгівлі й надалі доступні в центрі акцій.",
+  "perps_recall_join_countdown__desc": "До завершення реєстрації: {time}",
   "perps_recall_payout_skipped__title": "Винагороду не виплачено",
   "perps_recall_progress__desc": "Переглянути винагороди та прогрес торгівлі",
   "perps_recall_remind_later__action": "Нагадати пізніше",

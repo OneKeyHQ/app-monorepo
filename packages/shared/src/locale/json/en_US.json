@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "View your rewards and trading progress anytime using the rewards icon at the top of the trading screen.",
   "perps_recall_entry_hint__desc": "View your rewards and trading progress here anytime.",
   "perps_recall_hidden__desc": "You can still view your rewards and trading progress in the Campaign Center.",
+  "perps_recall_join_countdown__desc": "{time} left to join",
   "perps_recall_payout_skipped__title": "Payout skipped",
   "perps_recall_progress__desc": "View your rewards and trading progress",
   "perps_recall_remind_later__action": "Remind me later",

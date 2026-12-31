@@ -9,6 +9,11 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      private_fonts_artifact:
+        description: Encrypted font artifact from this run. Fetch fonts locally when omitted.
+        type: string
+        required: false
+        default: ''
       build_number:
         type: string
         required: true
@@ -74,11 +79,11 @@ env:
   YARN_ENABLE_GLOBAL_CACHE: true
 
 jobs:
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
+  # Standalone builds fetch their own fonts. A caller can supply the same-run artifact.
   private-fonts:
     if: >-
       ${{
+        !inputs.private_fonts_artifact &&
         (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_repository.full_name == github.repository))
       }}
@@ -91,10 +96,14 @@ jobs:
     needs: private-fonts
     runs-on: ubuntu-24.04
     env:
+      PRIVATE_FONTS_ARTIFACT: ${{ inputs.private_fonts_artifact || needs.private-fonts.outputs.artifact }}
       TEST_ENDPOINT: ${{ inputs.test_endpoint || 'app.onekeytest.com' }}
 
     if: >-
       ${{
+        !cancelled() &&
+        (needs.private-fonts.result == 'success' ||
+          (needs.private-fonts.result == 'skipped' && inputs.private_fonts_artifact != '')) &&
         (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_repository.full_name == github.repository)) &&
         (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
@@ -116,14 +125,14 @@ jobs:
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
 # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ env.PRIVATE_FONTS_ARTIFACT }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -388,9 +397,14 @@ jobs:
   build-production:
     needs: private-fonts
     runs-on: ubuntu-24.04
+    env:
+      PRIVATE_FONTS_ARTIFACT: ${{ inputs.private_fonts_artifact || needs.private-fonts.outputs.artifact }}
 
     if: >-
       ${{
+        !cancelled() &&
+        (needs.private-fonts.result == 'success' ||
+          (needs.private-fonts.result == 'skipped' && inputs.private_fonts_artifact != '')) &&
         (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_repository.full_name == github.repository)) &&
         (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
@@ -408,14 +422,14 @@ jobs:
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
 # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ env.PRIVATE_FONTS_ARTIFACT }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}

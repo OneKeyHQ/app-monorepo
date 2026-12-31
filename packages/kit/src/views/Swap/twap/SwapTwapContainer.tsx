@@ -21,6 +21,7 @@ import {
   SizableText,
   XStack,
   YStack,
+  useBackHandler,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
@@ -172,6 +173,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const tabBarOffset = useScrollContentTabBarOffset();
   const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
+  useBackHandler(
+    keypadStore?.lower,
+    platformEnv.isNativeAndroid && visible && !!keypadStore,
+  );
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [rateChartOpen, setRateChartOpen] = useState(false);
@@ -665,6 +670,11 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      onScrollBeginDrag={
+        platformEnv.isNativeAndroid
+          ? keypadStore?.handleScrollBeginDrag
+          : undefined
+      }
       ref={scrollViewRef}
       bottomOffset={bottomOffset}
     >

@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "Награды и прогресс торговли можно посмотреть в любое время, нажав на значок наград в верхней части торгового экрана.",
   "perps_recall_entry_hint__desc": "Здесь можно в любое время посмотреть награды и прогресс торговли.",
   "perps_recall_hidden__desc": "Награды и прогресс торговли по-прежнему доступны в центре акций.",
+  "perps_recall_join_countdown__desc": "До конца регистрации: {time}",
   "perps_recall_payout_skipped__title": "Награда не выплачена",
   "perps_recall_progress__desc": "Посмотреть награды и прогресс торговли",
   "perps_recall_remind_later__action": "Напомнить позже",

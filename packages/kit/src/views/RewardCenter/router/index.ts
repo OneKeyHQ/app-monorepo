@@ -7,27 +7,15 @@ import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 
+import { subsidyGuestModalSize, subsidyModalSize } from './subsidyModalSize';
+
 const SubsidyCenterModal = LazyLoadPage(
   () => import('../pages/SubsidyCenter/SubsidyCenter'),
-);
-
-const SubsidyBenefitDetails = LazyLoadPage(
-  () => import('../pages/SubsidyCenter/SubsidyBenefitDetails'),
 );
 
 const SubsidyHistoryModal = LazyLoadPage(
   () => import('../pages/SubsidyCenter/SubsidyHistory'),
 );
-
-const subsidyModalSize = {
-  modalContentMaxWidth: 800,
-  modalContentMaxHeight: 520,
-};
-
-const subsidyGuestModalSize = {
-  modalContentMaxWidth: 440,
-  modalContentMaxHeight: 440,
-};
 
 export const RewardCenterStack: IModalFlowNavigatorConfig<
   EModalRewardCenterRoutes,
@@ -38,7 +26,8 @@ export const RewardCenterStack: IModalFlowNavigatorConfig<
     component: SubsidyCenterModal,
     rewrite: '/reward-center',
     exact: true,
-    // Resolve the wider member layout before the lazy page mounts.
+    // Size the lazy page on entry. Once mounted, Page.Header keeps the size
+    // in sync with the visible layout while the login dialog closes.
     options: () => {
       if (platformEnv.isNative) return subsidyModalSize;
       const user = jotaiDefaultStore.get(primePersistAtom.atom());
@@ -46,11 +35,6 @@ export const RewardCenterStack: IModalFlowNavigatorConfig<
         ? subsidyModalSize
         : subsidyGuestModalSize;
     },
-  },
-  {
-    name: EModalRewardCenterRoutes.SubsidyBenefitDetails,
-    component: SubsidyBenefitDetails,
-    ...subsidyGuestModalSize,
   },
   {
     name: EModalRewardCenterRoutes.SubsidyHistory,

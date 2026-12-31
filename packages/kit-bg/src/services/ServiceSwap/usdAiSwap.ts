@@ -70,11 +70,19 @@ function isAddress(value: unknown, address: string) {
   return typeof value === 'string' && isSameEvmAddress(value, address);
 }
 
-function slippageFloor(expected: BigNumber, slippage: number) {
+function slippageBound(
+  expected: BigNumber,
+  slippage: number,
+  roundingMode: BigNumber.RoundingMode,
+) {
   return expected
     .times(new BigNumber(100).minus(slippage))
     .shiftedBy(-2)
-    .integerValue(BigNumber.ROUND_DOWN);
+    .integerValue(roundingMode);
+}
+
+function slippageFloor(expected: BigNumber, slippage: number) {
+  return slippageBound(expected, slippage, BigNumber.ROUND_DOWN);
 }
 
 function minimumOutput(
@@ -177,10 +185,7 @@ export function verifyUSDaiSwap({
   const effectiveSlippage = getUSDaiSwapSlippage(quote, build.slippage);
   const quoteExpected = new BigNumber(quote.toAmount ?? '').shiftedBy(decimals);
   const buildExpected = new BigNumber(build.toAmount ?? '').shiftedBy(decimals);
-  const quoteFloor = BigNumber.max(
-    minimum,
-    minimumOutput(quote, decimals, quoteSlippage),
-  );
+  const explicitQuoteFloor = minimumOutput(quote, decimals, quoteSlippage);
   const buildFloor = minimumOutput(build, decimals, effectiveSlippage);
   if (
     !quoteExpected.isInteger() ||
@@ -191,12 +196,19 @@ export function verifyUSDaiSwap({
   )
     return rejectSwap();
   const quoteSlippageFloor = slippageFloor(quoteExpected, quoteSlippage);
+  const quoteSlippageCeiling = slippageBound(
+    quoteExpected,
+    quoteSlippage,
+    BigNumber.ROUND_CEIL,
+  );
   // Keep any floor explicitly promised above the quote's own ordinary slippage
-  // (quote.minToAmount or LI.FI estimate.toAmountMin) unscaled and without any
-  // 1-unit relaxation, independent of build.slippage tightening.
-  const strictQuoteFloor = quoteFloor.gt(quoteSlippageFloor)
-    ? quoteFloor
-    : new BigNumber(0);
+  // (quote.minToAmount above floor, or LI.FI estimate.toAmountMin above its
+  // rounded slippage product) unscaled and without any 1-unit relaxation,
+  // independent of build.slippage tightening.
+  const strictQuoteFloor = BigNumber.max(
+    explicitQuoteFloor.gt(quoteSlippageFloor) ? explicitQuoteFloor : 0,
+    minimum.gt(quoteSlippageCeiling) ? minimum : 0,
+  );
   if (
     (integrator !== '' && integrator !== 'onekey') ||
     !isAddress(receiver, owner) ||

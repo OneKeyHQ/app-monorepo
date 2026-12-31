@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { StyleSheet } from 'react-native';
 
@@ -20,11 +20,13 @@ import {
   useClipboard,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { showClaimWithKycDialog } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/showKYCDialog';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import {
   EEarnLabels,
   EStakingActionType,
@@ -63,12 +65,20 @@ type IActionTrigger = ({
   disabled?: boolean;
 }) => React.ReactNode;
 
+type IEarnClaimSubmittedInfo = {
+  txid: string;
+  accountId: string;
+  networkId: string;
+  expectedAccountAddress?: string;
+};
+
 // Hook to handle claim action press
 function useHandleClaimAction({
   protocolInfo,
   tokenInfo,
   token,
   onSuccess,
+  onClaimSubmitted,
 }: {
   protocolInfo?: IProtocolInfo;
   tokenInfo?: IEarnTokenInfo;
@@ -77,10 +87,32 @@ function useHandleClaimAction({
   // balances the claim invalidates. Optional: existing call sites pass nothing
   // and keep what they do today.
   onSuccess?: () => void;
+  // Optional parent-scoped broadcast handoff so forms that re-render during
+  // quote refreshes retain the claim lock across child remounts (OK-69221).
+  onClaimSubmitted?: (info: IEarnClaimSubmittedInfo) => void;
 }) {
+  const accountId = protocolInfo?.earnAccount?.accountId || '';
+  const networkId = protocolInfo?.networkId || tokenInfo?.networkId || '';
+  const scope = useCommittedEarnScopeGuard(
+    JSON.stringify([
+      accountId,
+      networkId,
+      protocolInfo?.provider,
+      protocolInfo?.vault,
+      token?.address,
+    ]),
+  );
+  const abortRef = useRef<AbortController | undefined>(undefined);
+  const runningRef = useRef(false);
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
   const handleClaim = useHandleClaim({
-    accountId: protocolInfo?.earnAccount?.accountId || '',
-    networkId: tokenInfo?.networkId || '',
+    accountId,
+    networkId,
   });
 
   return useCallback(
@@ -91,43 +123,136 @@ function useHandleClaimAction({
       actionIcon: IEarnClaimActionIcon;
       setLoading: (loading: boolean) => void;
     }) => {
+      if (runningRef.current) return;
+      const isCurrent = scope.capture();
+      if (!isCurrent()) return;
+      runningRef.current = true;
       setLoading(true);
-      setTimeout(() => {
-        setLoading(false);
-      }, 10 * 1000);
       const claimAmount =
         protocolInfo?.claimable || actionIcon.data?.balance || '0';
       const receiveToken = earnUtils.convertEarnTokenToIToken(token);
+      let awaitingOnChainConfirmation = false;
+      const seenTxids = new Set<string>();
+      const preparationTimer = setTimeout(() => {
+        if (!awaitingOnChainConfirmation && isCurrent()) {
+          runningRef.current = false;
+          setLoading(false);
+        }
+      }, 10 * 1000);
 
-      await handleClaim({
-        claimType: actionIcon.type,
-        symbol: protocolInfo?.symbol || '',
-        protocolInfo,
-        tokenInfo: tokenInfo
-          ? {
-              ...tokenInfo,
-              token: token as IEarnToken,
-            }
-          : undefined,
-        claimAmount,
-        claimTokenAddress: token?.address,
-        stakingInfo: {
-          label: EEarnLabels.Claim,
-          protocol: earnUtils.getEarnProviderName({
-            providerName: tokenInfo?.provider || '',
-          }),
-          protocolLogoURI: protocolInfo?.providerDetail.logoURI,
-          receive: receiveToken
-            ? { token: receiveToken, amount: claimAmount }
+      const waitConfirmation = async (
+        txid: string,
+        expectedAccountAddress?: string,
+      ) => {
+        const trimmedTxid = txid.trim();
+        if (!trimmedTxid || !accountId || !networkId) return;
+        const normalizedKey = trimmedTxid.toLowerCase();
+        if (seenTxids.has(normalizedKey) || awaitingOnChainConfirmation) return;
+        seenTxids.add(normalizedKey);
+        clearTimeout(preparationTimer);
+        if (onClaimSubmitted) {
+          onClaimSubmitted({
+            txid: trimmedTxid,
+            accountId,
+            networkId,
+            expectedAccountAddress: expectedAccountAddress || undefined,
+          });
+          return;
+        }
+        awaitingOnChainConfirmation = true;
+        runningRef.current = true;
+        if (isCurrent()) setLoading(true);
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        try {
+          const finalStatus = await waitForTxFinalStatus({
+            accountId,
+            networkId,
+            txid: trimmedTxid,
+            expectedAccountAddress: expectedAccountAddress || undefined,
+            signal: controller.signal,
+          });
+          if (
+            !controller.signal.aborted &&
+            isCurrent() &&
+            finalStatus === EOnChainHistoryTxStatus.Success
+          ) {
+            await Promise.resolve(onSuccess?.());
+          }
+        } finally {
+          if (abortRef.current === controller) {
+            abortRef.current = undefined;
+          }
+          awaitingOnChainConfirmation = false;
+          runningRef.current = false;
+          if (isCurrent()) setLoading(false);
+        }
+      };
+
+      try {
+        await handleClaim({
+          claimType: actionIcon.type,
+          symbol: protocolInfo?.symbol || '',
+          protocolInfo,
+          tokenInfo: tokenInfo
+            ? {
+                ...tokenInfo,
+                token: token as IEarnToken,
+              }
             : undefined,
-          tags: protocolInfo?.stakeTag ? [protocolInfo.stakeTag] : [],
-        },
-        portfolioSymbol: token?.symbol,
-        onSuccess,
-      });
-      setLoading(false);
+          claimAmount,
+          claimTokenAddress: token?.address,
+          stakingInfo: {
+            label: EEarnLabels.Claim,
+            protocol: earnUtils.getEarnProviderName({
+              providerName: tokenInfo?.provider || '',
+            }),
+            protocolLogoURI: protocolInfo?.providerDetail.logoURI,
+            receive: receiveToken
+              ? { token: receiveToken, amount: claimAmount }
+              : undefined,
+            tags: protocolInfo?.stakeTag ? [protocolInfo.stakeTag] : [],
+          },
+          portfolioSymbol: token?.symbol,
+          onSubmitted: (txid, accountAddress) => {
+            void waitConfirmation(txid, accountAddress);
+          },
+          onSuccess: async (data) => {
+            const last = data?.[data.length - 1];
+            const txid =
+              last?.signedTx?.txid?.trim() || last?.decodedTx?.txid?.trim();
+            if (txid && accountId && networkId) {
+              await waitConfirmation(
+                txid,
+                protocolInfo?.earnAccount?.accountAddress,
+              );
+              return;
+            }
+            if (!onClaimSubmitted && isCurrent()) {
+              await Promise.resolve(onSuccess?.());
+            }
+          },
+        });
+      } finally {
+        clearTimeout(preparationTimer);
+        if (!awaitingOnChainConfirmation) {
+          runningRef.current = false;
+          if (isCurrent()) setLoading(false);
+        }
+      }
     },
-    [handleClaim, protocolInfo, tokenInfo, token, onSuccess],
+    [
+      accountId,
+      handleClaim,
+      networkId,
+      onClaimSubmitted,
+      onSuccess,
+      protocolInfo,
+      scope,
+      token,
+      tokenInfo,
+    ],
   );
 }
 
@@ -330,6 +455,7 @@ function BasicClaimActionIcon({
   token,
   trigger,
   onSuccess,
+  onClaimSubmitted,
 }: {
   actionIcon: IEarnClaimActionIcon;
   protocolInfo?: IProtocolInfo;
@@ -337,10 +463,12 @@ function BasicClaimActionIcon({
   token?: IEarnToken;
   trigger?: IActionTrigger;
   onSuccess?: () => void;
+  onClaimSubmitted?: (info: IEarnClaimSubmittedInfo) => void;
 }) {
   const [loading, setLoading] = useState(false);
   const handleClaimAction = useHandleClaimAction({
     onSuccess,
+    onClaimSubmitted,
     protocolInfo,
     tokenInfo,
     token,
@@ -583,6 +711,7 @@ function BasicEarnActionIcon({
   onHistory,
   trigger,
   onActionSuccess,
+  onClaimSubmitted,
 }: {
   title?: string;
   actionIcon?: IEarnActionIcon;
@@ -594,6 +723,7 @@ function BasicEarnActionIcon({
   // Fires after a claim confirms, so a caller showing the balance the claim
   // changed can refetch it. Currently only the phone Portfolio tab passes it.
   onActionSuccess?: () => void;
+  onClaimSubmitted?: (info: IEarnClaimSubmittedInfo) => void;
 }) {
   const [cancelLoading, setCancelLoading] = useState(false);
   const openStakingRoute = useOpenStakingModalRoute();
@@ -755,6 +885,7 @@ function BasicEarnActionIcon({
           actionIcon={actionIcon}
           trigger={trigger}
           onSuccess={onActionSuccess}
+          onClaimSubmitted={onClaimSubmitted}
         />
       );
     case 'claimWithKyc': {

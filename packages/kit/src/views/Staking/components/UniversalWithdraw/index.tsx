@@ -535,6 +535,26 @@ export function UniversalWithdraw({
   }, [amountValue, balance, maxWithdrawAmountMode, redeemAllShares]);
   const [selectedWithdrawPathIndex, setSelectedWithdrawPathIndex] = useState(0);
   const [claimRefreshKey, setClaimRefreshKey] = useState(0);
+  const [awaitingClaimRefreshKey, setAwaitingClaimRefreshKey] =
+    useState<number>();
+  const pendingClaimsRef = useRef(
+    new Map<
+      string,
+      {
+        scope: string;
+        txid: string;
+        controller: AbortController;
+      }
+    >(),
+  );
+  const [, setPendingClaimsRevision] = useState(0);
+  useEffect(
+    () => () => {
+      pendingClaimsRef.current.forEach((entry) => entry.controller.abort());
+      pendingClaimsRef.current.clear();
+    },
+    [],
+  );
   // Tracks the withdraw type the user explicitly picked in the path selector.
   // Default selection always prefers the first enabled option (instant); this
   // ref lets an explicit manual choice (e.g. queued in the overlap range) win,
@@ -3360,6 +3380,7 @@ export function UniversalWithdraw({
           actionSymbol,
           previewVault,
           accountAddress,
+          claimRefreshKey,
         ])
       : undefined;
   const [waysPreview, setWaysPreview] = useState<{
@@ -3561,7 +3582,106 @@ export function UniversalWithdraw({
       />
     );
   }
-  const handleClaimed = () => setClaimRefreshKey((key) => key + 1);
+  const quoteScopeRef = useRef(quoteScope);
+  useLayoutEffect(() => {
+    quoteScopeRef.current = quoteScope;
+  }, [quoteScope]);
+  useEffect(
+    () => () => {
+      let changed = false;
+      pendingClaimsRef.current.forEach((entry, key) => {
+        if (entry.scope === quoteScope) {
+          entry.controller.abort();
+          pendingClaimsRef.current.delete(key);
+          changed = true;
+        }
+      });
+      if (changed) {
+        setPendingClaimsRevision((rev) => rev + 1);
+      }
+    },
+    [quoteScope],
+  );
+  const isClaimTxPending = Array.from(pendingClaimsRef.current.values()).some(
+    (entry) => entry.scope === quoteScope,
+  );
+  const handleClaimed = useCallback(() => {
+    setClaimRefreshKey((key) => {
+      const next = key + 1;
+      setAwaitingClaimRefreshKey(next);
+      return next;
+    });
+  }, []);
+  const handleClaimSubmitted = useCallback(
+    ({
+      txid,
+      accountId: claimAccountId,
+      networkId: claimNetworkId,
+      expectedAccountAddress,
+    }: {
+      txid: string;
+      accountId: string;
+      networkId: string;
+      expectedAccountAddress?: string;
+    }) => {
+      const trimmedTxid = txid.trim();
+      const normalizedTxid = trimmedTxid.toLowerCase();
+      if (!normalizedTxid) return;
+      const submittedScope = quoteScopeRef.current;
+      const claimKey = `${submittedScope}::${normalizedTxid}`;
+      if (pendingClaimsRef.current.has(claimKey)) {
+        return;
+      }
+      const controller = new AbortController();
+      pendingClaimsRef.current.set(claimKey, {
+        scope: submittedScope,
+        txid: normalizedTxid,
+        controller,
+      });
+      setPendingClaimsRevision((rev) => rev + 1);
+      void (async () => {
+        try {
+          const finalStatus = await waitForTxFinalStatus({
+            accountId: claimAccountId,
+            networkId: claimNetworkId,
+            txid: trimmedTxid,
+            expectedAccountAddress,
+            signal: controller.signal,
+          });
+          if (
+            !controller.signal.aborted &&
+            pendingClaimsRef.current.get(claimKey)?.controller === controller &&
+            quoteScopeRef.current === submittedScope &&
+            finalStatus === EOnChainHistoryTxStatus.Success
+          ) {
+            handleClaimed();
+          }
+        } finally {
+          if (
+            pendingClaimsRef.current.get(claimKey)?.controller === controller
+          ) {
+            pendingClaimsRef.current.delete(claimKey);
+            setPendingClaimsRevision((rev) => rev + 1);
+          }
+        }
+      })();
+    },
+    [handleClaimed],
+  );
+  const hasSettledClaimRefresh =
+    awaitingClaimRefreshKey !== undefined &&
+    claimRefreshKey >= awaitingClaimRefreshKey &&
+    (isAmountEmpty
+      ? !waysPreviewScope || waysPreview?.scope === waysPreviewScope
+      : isTransactionConfirmationCurrent);
+  useEffect(() => {
+    if (hasSettledClaimRefresh) {
+      setAwaitingClaimRefreshKey(undefined);
+    }
+  }, [hasSettledClaimRefresh]);
+  const isClaimRefreshing =
+    awaitingClaimRefreshKey !== undefined && !hasSettledClaimRefresh;
+  const isClaimBusy = isClaimTxPending || isClaimRefreshing;
   // A single way's claim, on its own line under the result it holds back,
   // Claim on it whatever its state (WD-16, P0R-4)
   const claimRows =
@@ -3580,8 +3700,10 @@ export function UniversalWithdraw({
                   tip={box.tip}
                   protocolInfo={protocolInfo}
                   tokenInfo={tokenInfo}
-                  isLocked={isActionLocked}
+                  isLocked={isActionLocked || isClaimBusy}
+                  isClaimPending={isClaimBusy}
                   onClaimed={handleClaimed}
+                  onClaimSubmitted={handleClaimSubmitted}
                 />,
               ]
             : [],
@@ -4179,8 +4301,10 @@ export function UniversalWithdraw({
                       tip={tip}
                       protocolInfo={protocolInfo}
                       tokenInfo={tokenInfo}
-                      isLocked={isActionLocked || isWaysHeld}
+                      isLocked={isActionLocked || isWaysHeld || isClaimBusy}
+                      isClaimPending={isClaimBusy}
                       onClaimed={handleClaimed}
+                      onClaimSubmitted={handleClaimSubmitted}
                     />
                   );
                 }

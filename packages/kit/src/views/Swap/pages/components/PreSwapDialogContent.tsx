@@ -119,6 +119,7 @@ interface IPreSwapDialogContentProps {
   reviewAnalytics?: ISwapReviewAnalytics;
   analyticsCreateFrom?: string;
   analyticsInitialState?: ISwapReviewState;
+  isNetworkFeeConfirmationPending?: () => boolean;
   onConfirm: (
     isQuoteValid?: ISwapReviewQuoteValidity,
     onCancelConfirmation?: () => void,
@@ -160,6 +161,7 @@ const PreSwapDialogContent = ({
   analyticsCreateFrom = 'swapPage',
   onDone,
   onConfirm,
+  isNetworkFeeConfirmationPending,
   disableGlobalApproveSync = false,
   preSwapBeforeStepActions,
   preSwapStepsStart,
@@ -685,6 +687,7 @@ const PreSwapDialogContent = ({
 
   const handleConfirmPress = useCallback(() => {
     if (
+      isNetworkFeeConfirmationPending?.() ||
       isRefreshingQuoteRef.current ||
       isPrimaryButtonDisabled ||
       !isQuoteValid()
@@ -710,6 +713,7 @@ const PreSwapDialogContent = ({
   }, [
     isPrimaryButtonDisabled,
     isQuoteValid,
+    isNetworkFeeConfirmationPending,
     onConfirm,
     validatedQuoteShowTip,
     reviewAnalytics,

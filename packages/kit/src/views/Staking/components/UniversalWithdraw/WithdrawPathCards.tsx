@@ -366,7 +366,9 @@ export function WithdrawPathClaim({
   protocolInfo,
   tokenInfo,
   isLocked,
+  isClaimPending,
   onClaimed,
+  onClaimSubmitted,
   placement,
   testID,
   lineTestID,
@@ -376,7 +378,14 @@ export function WithdrawPathClaim({
   protocolInfo?: IProtocolInfo;
   tokenInfo?: IEarnTokenInfo;
   isLocked: boolean;
+  isClaimPending?: boolean;
   onClaimed: () => void;
+  onClaimSubmitted?: (info: {
+    txid: string;
+    accountId: string;
+    networkId: string;
+    expectedAccountAddress?: string;
+  }) => void;
   // In a way's row, or as a line of its own for a single way (WD-16)
   placement: 'row' | 'line';
   testID?: string;
@@ -394,18 +403,21 @@ export function WithdrawPathClaim({
       tokenInfo={tokenInfo}
       token={data.token.info}
       onActionSuccess={onClaimed}
+      onClaimSubmitted={onClaimSubmitted}
       trigger={({ onPress, disabled, loading }) => {
         // Claim always shows where it belongs: held by the server, the form's
         // lock or a claim on its way, it stays, disabled or spinning (P0R-4)
+        const busy = Boolean(loading || isClaimPending);
+        const blocked = Boolean(disabled || isLocked || isClaimPending);
         const claimButton = (
           <Button
             testID={testID}
             size="small"
             variant="tertiary"
             hitSlop={hitSlop}
-            disabled={disabled || isLocked}
-            loading={loading}
-            onPress={disabled || isLocked ? undefined : onPress}
+            disabled={blocked}
+            loading={busy}
+            onPress={blocked ? undefined : onPress}
           >
             {button.text.text}
           </Button>

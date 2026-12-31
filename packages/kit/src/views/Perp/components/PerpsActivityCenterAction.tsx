@@ -29,7 +29,10 @@ import { usePerpsRecallEntry } from '../hooks/usePerpsRecallEntry';
 import { usePerpsRecallProgress } from '../hooks/usePerpsRecallProgress';
 
 import { PerpsCampaignIllustration } from './PerpsCampaignIllustration';
-import { showPerpsRecallDialog } from './PerpsRecallDialog';
+import {
+  getPerpsRecallDialogTitle,
+  showPerpsRecallDialog,
+} from './PerpsRecallDialog';
 import { PerpsRecallIllustration } from './PerpsRecallIllustration';
 
 type IActivityCenterSource = 'activityHub' | 'perpsMenu';
@@ -78,9 +81,10 @@ function usePerpsActivityHubProps(
     entrySource,
     viewportRef,
   });
+  const dialogTitle = getPerpsRecallDialogTitle(intl, progress);
   const detailEntry: IActivityHubDetailEntry | undefined = progress
     ? {
-        title: intl.formatMessage({ id: ETranslations.perps_recall__title }),
+        title: dialogTitle,
         isEnded: hasEnded || progress.payoutStatus !== 'pending',
         subtitle: intl.formatMessage({
           id: ETranslations.perps_recall_progress__desc,
@@ -92,6 +96,7 @@ function usePerpsActivityHubProps(
         onOpen: () => {
           showPerpsRecallDialog({
             intl,
+            title: dialogTitle,
             activityId: progress.activityId,
             entrySource,
             instanceId,
