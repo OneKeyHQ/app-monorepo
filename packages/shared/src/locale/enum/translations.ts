@@ -4883,6 +4883,7 @@ export enum ETranslations {
   perps_recall_entry_accessibility__desc = 'perps_recall_entry_accessibility__desc',
   perps_recall_entry_hint__desc = 'perps_recall_entry_hint__desc',
   perps_recall_hidden__desc = 'perps_recall_hidden__desc',
+  perps_recall_join_countdown__desc = 'perps_recall_join_countdown__desc',
   perps_recall_payout_skipped__title = 'perps_recall_payout_skipped__title',
   perps_recall_progress__desc = 'perps_recall_progress__desc',
   perps_recall_remind_later__action = 'perps_recall_remind_later__action',

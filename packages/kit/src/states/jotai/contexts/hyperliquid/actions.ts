@@ -278,8 +278,8 @@ function captureOrderSigner(): IPerpsOrderSigner {
   return signer;
 }
 
-// Only the submitted snapshot has a reviewed size. Keep slider mode so the
-// order still checks the owner of the live capacity before using it.
+// Only the submitted snapshot has a reviewed size. Preserve the slider mode
+// for account and market checks, without applying the percentage again.
 type IOrderFormData = ITradingFormData & { reviewedSize?: string };
 
 function resolveOrderSize(
@@ -308,6 +308,12 @@ function resolveOrderSize(
   }
 
   const size = new BigNumber(reviewedSize);
+  if (!size.isFinite() || size.lte(0)) {
+    throw new OneKeyLocalError(getPerpsTargetMarketDataChangedMessage());
+  }
+  // Only TWAP retains the local capacity check after quantity review.
+  if (form.orderMode !== 'twap') return reviewedSize;
+
   let maxSize: BigNumber;
   if (spot) {
     // The base balance is already in tokens. Only a buy converts quote to base.
@@ -323,12 +329,7 @@ function resolveOrderSize(
   } else {
     maxSize = computeMaxTradeSize({ ...context, side });
   }
-  if (
-    !size.isFinite() ||
-    !size.gt(0) ||
-    !maxSize.isFinite() ||
-    !size.lte(maxSize)
-  ) {
+  if (!maxSize.isFinite() || !size.lte(maxSize)) {
     throw new OneKeyLocalError(getPerpsTargetMarketDataChangedMessage());
   }
   return reviewedSize;
@@ -338,24 +339,17 @@ function resolveSubmittedSize(
   form: IOrderFormData,
   {
     openingPerp,
-    capacityMarkPrice,
     ...context
-  }: Omit<Parameters<typeof computeMaxTradeSize>[0], 'side'> & {
+  }: Parameters<typeof resolveOrderSize>[1] & {
     openingPerp: boolean;
-    spot?: IActiveTradeInstrument;
-    capacityMarkPrice?: string;
   },
 ) {
-  const reviewed =
+  const size = resolveOrderSize(form, context);
+  return openingPerp &&
     form.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
-    form.reviewedSize !== undefined;
-  const size = resolveOrderSize(
-    form,
-    reviewed && !context.spot && capacityMarkPrice !== undefined
-      ? { ...context, markPrice: capacityMarkPrice }
-      : context,
-  );
-  return openingPerp && reviewed ? { size, fromPerpSlider: true } : { size };
+    form.reviewedSize !== undefined
+    ? { size, fromPerpSlider: true }
+    : { size };
 }
 
 function resolveSubmitOrderTradeInstrument({
@@ -3602,26 +3596,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
             const openingPerp =
               params.tradingUiMode !== 'simple' && !formData.reduceOnly;
-            const checkMarket =
-              openingPerp &&
-              formData.type === 'market' &&
-              formData.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
-              formData.reviewedSize !== undefined;
-            const capacityPrice = checkMarket
-              ? (getValidPerpsPrice(activeAssetCtxValue?.ctx?.midPrice) ??
-                getValidPerpsPrice(
-                  get(perpsAllMidsAtom())?.mids?.[activeAssetValue.coin],
-                ))
-              : params.price;
-            if (checkMarket && !capacityPrice) {
-              throw new OneKeyLocalError(
-                getPerpsTargetMarketDataChangedMessage(),
-              );
-            }
             const orderSize = resolveSubmittedSize(formData, {
               openingPerp,
-              capacityMarkPrice: activeAssetDataValue?.markPx,
-              price: capacityPrice,
+              price: params.price,
               markPrice: activeAssetCtxValue?.ctx?.markPrice,
               maxTradeSzs: activeAssetDataValue?.maxTradeSzs,
               leverageValue: activeAssetDataValue?.leverage?.value,
@@ -3737,52 +3714,35 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               triggerOrderType,
               triggerPrice: formData.triggerPrice,
               executionPrice: formData.executionPrice,
-              // Reductions have no opening-margin check. A quote update
-              // alone must not reprice their percentage after confirmation.
               midPrice: reduceOnly ? (reviewedMid ?? midPrice) : midPrice,
             });
 
             const balance = activeAssetDataValue?.availableToTrade;
-            // A reduction can still use the position-side limit without free
-            // margin. Opening triggers must never fall back to a stale size.
+            // Only a slider without a confirmed size needs an estimate. A reduce-only
+            // trigger can use its position-side limit without free margin.
             const usePositionLimit =
               reduceOnly &&
               !new BigNumber(
                 balance?.[formData.side === 'long' ? 0 : 1] ?? 0,
               ).gt(0);
-            const positions = get(perpsActivePositionAtom());
-            let positionLimit: BigNumber | undefined;
             if (
               reduceOnly &&
               formData.reviewedSize !== undefined &&
-              formData.sizeInputMode === EPerpsSizeInputMode.SLIDER &&
-              positions.accountAddress
+              formData.sizeInputMode === EPerpsSizeInputMode.SLIDER
             ) {
+              const positions = get(perpsActivePositionAtom());
               if (
+                positions.accountAddress &&
                 positions.accountAddress.toLowerCase() !==
-                params.expectedAccountAddress?.toLowerCase()
+                  params.expectedAccountAddress?.toLowerCase()
               ) {
                 throw new OneKeyLocalError(
                   getPerpsTargetMarketDataChangedMessage(),
                 );
               }
-              const position = positions.activePositions.find(
-                (pos) => pos.position.coin === activeAssetValue.coin,
-              )?.position;
-              const closable = getReduceOnlyPositionMaxSize({
-                reduceOnly,
-                side: formData.side,
-                positionSize: position?.szi,
-                szDecimals: activeAssetValue.universe?.szDecimals,
-              });
-              // A fully covered reduction needs no opening margin. Otherwise
-              // retain the original trigger sizing checks and reduce-only flag.
-              if (closable?.gte(formData.reviewedSize))
-                positionLimit = closable;
             }
             const orderSize = resolveSubmittedSize(formData, {
               openingPerp: !reduceOnly,
-              maxSize: positionLimit,
               price: effectivePrice.toFixed(),
               // The position-side limit is quoted at the account's mark.
               markPrice:
@@ -3932,7 +3892,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             });
             const orderSize = resolveSubmittedSize(formData, {
               openingPerp: !isSpot && !reduceOnly,
-              capacityMarkPrice: activeAssetDataValue?.markPx,
               spot: isSpot ? activeTradeInstrument : undefined,
               price: referencePrice.toFixed(),
               markPrice: activeAssetCtxValue?.ctx?.markPrice,

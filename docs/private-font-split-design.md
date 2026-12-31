@@ -34,6 +34,11 @@
 3. 构建 job 下载 artifact，解密到 `$RUNNER_TEMP`，导出 `ONEKEY_PRIVATE_FONTS_DIR`。
    `fonts:sync` 按构建 checkout 的锁文件再次校验，然后编译；构建 job 不接触 PAT。
 
+`release-app-bundles` 的 Web Embed、Desktop、iOS、Android 和 Web 共用一次字体下载。
+`release-desktop-all` 的 Renderer 和三个打包 job 也共用一次下载。
+父工作流通过 `private_fonts_artifact` 传递本次运行内的加密产物名称，子工作流无需接收 PAT。
+单独触发构建时，工作流自行下载字体。指定的产物缺失或解密失败时，构建直接失败。
+
 | 构建类型 | 处理 |
 |---|---|
 | Desktop、Web、Ext、OTA bundle | 使用上述流程，并设置 `ONEKEY_REQUIRE_PRIVATE_FONTS=1` |

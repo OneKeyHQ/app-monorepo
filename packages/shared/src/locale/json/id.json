@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "Lihat hadiah dan progres trading kapan saja melalui ikon hadiah di bagian atas layar trading.",
   "perps_recall_entry_hint__desc": "Lihat hadiah dan progres trading Anda di sini kapan saja.",
   "perps_recall_hidden__desc": "Anda tetap dapat melihat hadiah dan progres trading di pusat kampanye.",
+  "perps_recall_join_countdown__desc": "Sisa {time} untuk bergabung",
   "perps_recall_payout_skipped__title": "Hadiah tidak dibayarkan",
   "perps_recall_progress__desc": "Lihat hadiah dan progres trading",
   "perps_recall_remind_later__action": "Ingatkan saya nanti",

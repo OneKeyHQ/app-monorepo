@@ -478,7 +478,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
     });
 
     it.each([true, false])(
-      'rechecks spendable balance after metadata lookup (buy=%s)',
+      'sends the reviewed spot limit once even when balance feeds disagree (buy=%s)',
       async (isBuy) => {
         getMeta.mockImplementationOnce(async () => {
           const balances = spotBalances.map((balance) => ({
@@ -488,16 +488,15 @@ describe('ServiceHyperliquidExchange account guard', () => {
           jotaiDefaultStore.set(mockSpotFunds, { isLoaded: true, balances });
           return meta;
         });
-        await expect(
-          service.placeSpotOrder({ ...spot, isBuy }),
-        ).rejects.toThrow(ETranslations.target_market_data_changed__msg);
-        expect(orderCalls()).toBe(0);
-        jotaiDefaultStore.set(mockSpotFunds, {
-          isLoaded: true,
-          balances: spotBalances,
-        });
         await service.placeSpotOrder({ ...spot, isBuy });
         expect(orderCalls()).toBe(1);
+        expect(
+          mockExchangeClients[0].order.mock.calls[0][0].orders[0],
+        ).toMatchObject({
+          b: isBuy,
+          s: spot.sz,
+          p: spot.limitPx,
+        });
       },
     );
 
@@ -518,7 +517,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
     );
   });
 
-  describe('reviewed perpetual slider capacity', () => {
+  describe('reviewed perpetual slider orders', () => {
     const sliderOrder = {
       ...confirmedOrder,
       size: '1',
@@ -532,34 +531,27 @@ describe('ServiceHyperliquidExchange account guard', () => {
       jotaiDefaultStore.set(mockCapacity, capacity);
     });
 
-    it.each(['100', '110'])(
-      'uses the latest mid %s and capacity at market submission',
-      async (markPx) => {
+    it.each([true, false])(
+      'preserves a full-size market order when only the mid ticks higher (buy=%s)',
+      async (isBuy) => {
         getTradingUniverse.mockImplementationOnce(async () => {
           jotaiDefaultStore.set(mockAssetCtx, {
             coin: 'BTC',
             assetId: 0,
-            ctx: { midPrice: '110' },
-          });
-          jotaiDefaultStore.set(mockCapacity, {
-            ...capacity,
-            markPx,
-            maxTradeSzs: [markPx === '110' ? '0.999' : '1', '4'],
+            ctx: { midPrice: '100.01' },
           });
           return tradingUniverse;
         });
-        await expect(
-          service.orderOpen({ ...sliderOrder, type: 'market' }),
-        ).rejects.toThrow(changed);
-        expect(orderCalls()).toBe(0);
-        jotaiDefaultStore.set(mockCapacity, { ...capacity, markPx: '110' });
-        await service.orderOpen({ ...sliderOrder, type: 'market' });
+        await service.orderOpen({ ...sliderOrder, isBuy, type: 'market' });
         expect(orderCalls()).toBe(1);
+        expect(
+          mockExchangeClients[0].order.mock.calls[0][0].orders[0],
+        ).toMatchObject({ b: isBuy, s: '1' });
       },
     );
 
     it.each(['market', 'limit', 'scale', 'twap'] as const)(
-      'blocks a late drop before %s submission and permits a retry at the exact cap',
+      'checks the %s payload and the existing TWAP capacity limit after a late drop',
       async (kind) => {
         const client = mockExchangeClients[0];
         client.twapOrder.mockResolvedValue({
@@ -605,17 +597,18 @@ describe('ServiceHyperliquidExchange account guard', () => {
           });
           return tradingUniverse;
         });
-        await expect(submit()).rejects.toThrow(changed);
-        expect(client.order).not.toHaveBeenCalled();
-        expect(client.twapOrder).not.toHaveBeenCalled();
-        jotaiDefaultStore.set(mockCapacity, capacity);
-        await submit();
         if (kind === 'twap') {
+          await expect(submit()).rejects.toThrow(changed);
+          expect(client.order).not.toHaveBeenCalled();
+          expect(client.twapOrder).not.toHaveBeenCalled();
+          jotaiDefaultStore.set(mockCapacity, capacity);
+          await submit();
           expect(client.twapOrder).toHaveBeenCalledTimes(1);
           expect(client.twapOrder).toHaveBeenCalledWith({
             twap: { a: 0, b: true, s: '1', r: false, m: 5, t: false },
           });
         } else {
+          await submit();
           expect(client.order).toHaveBeenCalledTimes(1);
           const orders = client.order.mock.calls[0][0].orders;
           expect(orders.map((order) => order.s)).toEqual(
@@ -630,27 +623,50 @@ describe('ServiceHyperliquidExchange account guard', () => {
       { ...capacity, accountAddress: ADDRESS_B },
       { ...capacity, coin: 'xyz:BTC' },
       { ...capacity, assetId: 1 },
-      { ...capacity, markPx: '0' },
-      { ...capacity, maxTradeSzs: ['1', 'NaN'] },
-    ])('rejects unavailable or unrelated capacity frame %#', async (frame) => {
-      jotaiDefaultStore.set(mockCapacity, frame);
-      await expect(
-        service.orderOpen({ ...sliderOrder, isBuy: false }),
-      ).rejects.toThrow(changed);
-      expect(orderCalls()).toBe(0);
-    });
+    ])(
+      'rejects unavailable or unrelated account or market data %#',
+      async (frame) => {
+        jotaiDefaultStore.set(mockCapacity, frame);
+        await expect(
+          service.orderOpen({ ...sliderOrder, isBuy: false }),
+        ).rejects.toThrow(changed);
+        expect(orderCalls()).toBe(0);
+      },
+    );
 
-    it('uses the sell side and the reviewed limit price, not raw base capacity', async () => {
+    it('does not require a second numerical estimate for a reviewed limit', async () => {
       jotaiDefaultStore.set(mockCapacity, {
         ...capacity,
-        maxTradeSzs: ['4', '1.1'],
+        markPx: '0',
+        maxTradeSzs: ['1', 'NaN'],
       });
-      const sell = { ...sliderOrder, isBuy: false };
-      await expect(
-        service.orderOpen({ ...sell, price: '111' }),
-      ).rejects.toThrow(changed);
-      await service.orderOpen({ ...sell, price: '110' });
+      await service.orderOpen({ ...sliderOrder, isBuy: false });
       expect(orderCalls()).toBe(1);
+    });
+
+    it('surfaces a venue rejection once and leaves retry to the user', async () => {
+      const client = mockExchangeClients[0];
+      const error = new OneKeyLocalError('Insufficient margin to place order.');
+      client.order.mockRejectedValueOnce(error);
+      jotaiDefaultStore.set(mockCapacity, {
+        ...capacity,
+        maxTradeSzs: ['0', '0'],
+      });
+      await expect(service.orderOpen(sliderOrder)).rejects.toBe(error);
+      expect(orderCalls()).toBe(1);
+      jotaiDefaultStore.set(mockCapacity, capacity);
+      await service.orderOpen(sliderOrder);
+      expect(orderCalls()).toBe(2);
+      expect(
+        client.order.mock.calls.map(([payload]) => payload.orders[0].s),
+      ).toEqual(['1', '1']);
+    });
+
+    it('rejects a reviewed quantity that would change at venue precision', async () => {
+      await expect(
+        service.orderOpen({ ...sliderOrder, size: '0.123456789' }),
+      ).rejects.toThrow(changed);
+      expect(orderCalls()).toBe(0);
     });
 
     it('does not trade against a prior market after a background switch', async () => {
@@ -662,14 +678,20 @@ describe('ServiceHyperliquidExchange account guard', () => {
       expect(orderCalls()).toBe(0);
     });
 
-    it.each([true, false])(
-      'checks the selected side at the final trigger price (market=%s)',
-      async (market) => {
+    it.each([
+      [true, false],
+      [false, false],
+      [true, true],
+      [false, true],
+    ] as const)(
+      'keeps the trigger direction and size when available margin changes (market=%s, reduceOnly=%s)',
+      async (market, reduceOnly) => {
         const params = {
           ...sliderOrder,
           isBuy: false,
           triggerPx: '95',
-          reduceOnly: false,
+          reduceOnly,
+          fromPerpSlider: !reduceOnly,
           tpsl: 'sl' as const,
           triggerOrderType: market
             ? ETriggerOrderType.TRIGGER_MARKET
@@ -689,9 +711,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
             return '100';
           },
         );
-        await expect(service.orderTrigger(params)).rejects.toThrow(changed);
-        expect(orderCalls()).toBe(0);
-        setBalance(market ? '10' : '8');
         await service.orderTrigger(params);
         expect(orderCalls()).toBe(1);
         expect(
@@ -699,7 +718,8 @@ describe('ServiceHyperliquidExchange account guard', () => {
         ).toMatchObject({
           s: '1',
           b: false,
-          r: false,
+          r: reduceOnly,
+          t: { trigger: { triggerPx: '95', tpsl: 'sl', isMarket: market } },
         });
       },
     );

@@ -1595,20 +1595,25 @@ function SideButtonInternal({
         });
         return;
       }
-      // Validate the same quantity that will be sent, at the latest price.
+      // A tick during activation can bring a reviewed order above the
+      // minimum, but should not invalidate one that already met it.
+      // TWAP always checks the latest reference price.
       const validationState =
         review?.reviewedSize === undefined
           ? submitState
           : {
               ...submitState,
               computedSizeForSide: preEnableOrderPanelState.computedSizeForSide,
-              isMinimumOrderNotMetForSide: isBelowMinimumOrderValue(
-                preEnableOrderPanelState.computedSizeForSide.multipliedBy(
-                  submitState.isTwapMode
-                    ? submitState.twapReferencePriceBN
-                    : submitState.effectivePriceBN,
+              isMinimumOrderNotMetForSide:
+                (submitState.isTwapMode ||
+                  preEnableOrderPanelState.isMinimumOrderNotMetForSide) &&
+                isBelowMinimumOrderValue(
+                  preEnableOrderPanelState.computedSizeForSide.multipliedBy(
+                    submitState.isTwapMode
+                      ? submitState.twapReferencePriceBN
+                      : submitState.effectivePriceBN,
+                  ),
                 ),
-              ),
             };
       const validation = validateOrderPanelState({
         orderPanelState: validationState,
@@ -1653,7 +1658,7 @@ function SideButtonInternal({
         const reduceOnlyError = getReduceOnlyOrderGuardError({
           reduceOnly,
           side,
-          size: submitState.computedSizeForSide,
+          size: validationState.computedSizeForSide,
           positionSize: position?.szi,
           missingPositionMessage: submitState.isTwapMode
             ? intl.formatMessage({

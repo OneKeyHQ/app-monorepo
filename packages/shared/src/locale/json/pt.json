@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "Consulta as tuas recompensas e o progresso a qualquer momento através do ícone de recompensas no topo do ecrã de negociação.",
   "perps_recall_entry_hint__desc": "Consulta aqui as tuas recompensas e o progresso de negociação a qualquer momento.",
   "perps_recall_hidden__desc": "Podes continuar a consultar as tuas recompensas e o progresso no centro de campanhas.",
+  "perps_recall_join_countdown__desc": "Faltam {time} para aderir",
   "perps_recall_payout_skipped__title": "Recompensa não paga",
   "perps_recall_progress__desc": "Ver recompensas e progresso de negociação",
   "perps_recall_remind_later__action": "Lembrar-me mais tarde",

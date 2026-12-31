@@ -376,6 +376,34 @@ describe('PreSwapDialogContent approval failure result', () => {
 });
 
 describe('PreSwapDialogContent analytics integration', () => {
+  it('ignores another Confirm until the network fee warning finishes closing', () => {
+    const initial = makeState();
+    initial.preSwapData.supportPreBuild = false;
+    let pending = false;
+    const onConfirm = jest.fn(() => {
+      pending = true;
+    });
+    render(
+      <StateProvider initialState={initial}>
+        <PreSwapDialogContent
+          isNetworkFeeConfirmationPending={() => pending}
+          onConfirm={onConfirm}
+          onDone={jest.fn()}
+          preSwapBeforeStepActions={jest.fn()}
+          preSwapStepsStart={jest.fn()}
+        />
+      </StateProvider>,
+    );
+
+    const pressConfirm = () => fireEvent.click(screen.getByTestId('swap-btn'));
+    pressConfirm();
+    pressConfirm();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    pending = false;
+    pressConfirm();
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+
   it('resumes the original quote deadline after a batch fee change', async () => {
     jest.useFakeTimers();
     try {

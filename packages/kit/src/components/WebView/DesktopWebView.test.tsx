@@ -53,10 +53,6 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
-jest.mock('@onekeyhq/shared/src/background/backgroundUtils', () => ({
-  waitForDataLoaded: jest.fn(),
-}));
-
 jest.mock('@onekeyhq/shared/src/utils/stringUtils', () => ({
   __esModule: true,
   default: {

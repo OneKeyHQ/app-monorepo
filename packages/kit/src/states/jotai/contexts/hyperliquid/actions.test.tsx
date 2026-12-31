@@ -3250,6 +3250,27 @@ describe('useHyperliquidActions.loadTwapData', () => {
     },
   );
 
+  it('does not use a reduce-only trigger after the position owner changes', async () => {
+    const { actions, params, store } = setupSlider(accountAddress);
+    store.set(perpsActivePositionAtom(), {
+      accountAddress: '0x1234',
+      activePositions: [],
+    });
+    await act(async () => {
+      await expect(
+        actions.triggerOrder({
+          ...params,
+          formData: {
+            ...params.formData,
+            triggerReduceOnly: true,
+            reviewedSize: '1',
+          },
+        }),
+      ).rejects.toThrow(ETranslations.target_market_data_changed__msg);
+    });
+    expect(mockSubmitSizedOrder).not.toHaveBeenCalled();
+  });
+
   it('keeps a full trigger limit size when only the market mark moves', async () => {
     const { actions, params } = setupSlider(accountAddress);
     jest.mocked(perpsActiveAssetCtxAtom.get).mockResolvedValue({
@@ -3276,8 +3297,75 @@ describe('useHyperliquidActions.loadTwapData', () => {
     );
   });
 
-  it.each(['standard', 'trigger', 'scale', 'twap'] as const)(
-    'keeps the reviewed slider quantity within current capacity for %s',
+  it('keeps reduce-only and the confirmed size when opening capacity changes', async () => {
+    const { actions, params } = setupSlider(accountAddress);
+    await act(async () => {
+      await actions.orderOpen({
+        ...params,
+        formData: {
+          ...params.formData,
+          reviewedSize: '2.01',
+          reduceOnly: true,
+        },
+      });
+    });
+    expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(1);
+    expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ size: '2.01', reduceOnly: true }),
+    );
+    expect(mockSubmitSizedOrder.mock.calls[0][0]).not.toHaveProperty(
+      'fromPerpSlider',
+    );
+  });
+
+  it.each([EPerpsSizeInputMode.SLIDER, EPerpsSizeInputMode.MANUAL])(
+    'keeps the live TWAP minimum for a reviewed %s order',
+    async (sizeInputMode) => {
+      const { actions, params } = setupSlider(accountAddress);
+      jest.mocked(perpsActiveAssetCtxAtom.get).mockResolvedValue({
+        coin: 'BTC',
+        assetId: 0,
+        ctx: { ...formatAssetCtx(null), markPrice: '99.99', midPrice: '99.99' },
+      });
+      await act(async () => {
+        await expect(
+          actions.placeTwapOrder({
+            ...params,
+            formData: {
+              ...params.formData,
+              sizeInputMode,
+              size: '1',
+              orderMode: 'twap',
+              reviewedSize: '1',
+            },
+          }),
+        ).rejects.toThrow();
+      });
+      expect(mockPlaceTwapOrder).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retains the TWAP slider capacity check', async () => {
+    const { actions, params } = setupSlider(accountAddress);
+    const submit = (reviewedSize: string) =>
+      actions.placeTwapOrder({
+        ...params,
+        formData: { ...params.formData, orderMode: 'twap', reviewedSize },
+      });
+    await act(async () => {
+      await submit('2');
+      await expect(submit('2.01')).rejects.toThrow(
+        ETranslations.target_market_data_changed__msg,
+      );
+    });
+    expect(mockPlaceTwapOrder).toHaveBeenCalledTimes(1);
+    expect(mockPlaceTwapOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ size: '2' }),
+    );
+  });
+
+  it.each(['standard', 'trigger', 'scale'] as const)(
+    'keeps the reviewed slider quantity when estimates move for %s',
     async (orderMode) => {
       const { actions, params } = setupSlider(accountAddress);
       jest.spyOn(tradingModeAtom, 'get').mockResolvedValue('perp');
@@ -3287,8 +3375,6 @@ describe('useHyperliquidActions.loadTwapData', () => {
         universe: undefined,
       });
       jest.spyOn(spotActiveAssetCtxAtom, 'get').mockResolvedValue(undefined);
-      // Capacity and market marks arrive independently. The size feed and
-      // mid both say 100, so the reviewed maximum is still two tokens.
       jest.mocked(perpsActiveAssetCtxAtom.get).mockResolvedValue({
         coin: 'BTC',
         assetId: 0,
@@ -3302,18 +3388,26 @@ describe('useHyperliquidActions.loadTwapData', () => {
         actions.submitOrder({
           ...params,
           expectedSigner: pageSigner,
-          formData: { ...params.formData, orderMode, reviewedSize },
+          formData: {
+            ...params.formData,
+            orderMode,
+            triggerReduceOnly: false,
+            reviewedSize,
+          },
         });
-      const send =
-        orderMode === 'twap' ? mockPlaceTwapOrder : mockSubmitSizedOrder;
       await act(async () => {
         await submit('2');
-        await expect(submit('2.01')).rejects.toThrow(
-          ETranslations.target_market_data_changed__msg,
-        );
+        await submit('2.01');
       });
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(send).toHaveBeenCalledWith(expect.objectContaining({ size: '2' }));
+      expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(2);
+      expect(mockSubmitSizedOrder).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ size: '2' }),
+      );
+      expect(mockSubmitSizedOrder).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ size: '2.01' }),
+      );
     },
   );
 
@@ -3321,7 +3415,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
     ['short', 'BTC', '100', '51'],
     ['long', 'USDC', '1200', '601'],
   ] as const)(
-    'keeps the reviewed spot %s size unless the live balance falls short',
+    'preserves the reviewed spot %s size across a balance update',
     async (side, coin, total, hold) => {
       const { actions, params, store } = setupSlider(accountAddress);
       store.set(activeTradeInstrumentAtom(), {
@@ -3364,11 +3458,12 @@ describe('useHyperliquidActions.loadTwapData', () => {
             expect.objectContaining({ sz: '50' }),
           );
           setBalance(hold);
-          await expect(actions.placeSpotOrder(order)).rejects.toThrow(
-            ETranslations.target_market_data_changed__msg,
-          );
+          await actions.placeSpotOrder(order);
         });
-        expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(1);
+        expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(2);
+        expect(mockSubmitSizedOrder).toHaveBeenLastCalledWith(
+          expect.objectContaining({ sz: '50' }),
+        );
       } finally {
         jotaiDefaultStore.set(spotBalancesAtom.atom(), previous);
       }
@@ -3434,7 +3529,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
   });
 
   it.each(['long', 'short'] as const)(
-    'keeps the reviewed spot limit and checks available funds (%s)',
+    'keeps the reviewed spot limit across a hold update (%s)',
     async (side) => {
       const { store, result } = setup();
       store.set(activeTradeInstrumentAtom(), {
@@ -3497,12 +3592,10 @@ describe('useHyperliquidActions.loadTwapData', () => {
           funds('0');
           await submit();
           funds(side === 'long' ? '74.1961' : '0.00247');
-          await expect(submit()).rejects.toThrow(
-            ETranslations.target_market_data_changed__msg,
-          );
+          await submit();
         });
-        expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(1);
-        expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+        expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(2);
+        expect(mockSubmitSizedOrder).toHaveBeenLastCalledWith(
           expect.objectContaining({ sz: '0.00246', fromSpotSlider: true }),
         );
       } finally {
@@ -3511,7 +3604,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
     },
   );
 
-  it('uses the latest mid to check a reviewed market order without changing its slippage reference', async () => {
+  it('keeps the confirmed market size and slippage reference when only the mid moves', async () => {
     const asset = { assetId: 0, coin: 'BTC', universe: undefined };
     jest
       .spyOn(perpsActiveAssetAtom, 'get')
@@ -3529,7 +3622,11 @@ describe('useHyperliquidActions.loadTwapData', () => {
       availableToTrade: ['10', '10'] as [string, string],
     };
     const read = jest.spyOn(perpsActiveAssetDataAtom, 'get');
-    read.mockResolvedValue({ ...capacity, maxTradeSzs: ['0.99', '2'] });
+    read.mockResolvedValue({
+      ...capacity,
+      markPx: '100',
+      maxTradeSzs: ['1', '2'],
+    });
     const { store, result } = setup();
     store.set(activeTradeInstrumentAtom(), { mode: 'perp', ...asset });
     mockSubmitSizedOrder.mockClear().mockResolvedValue({ status: 'ok' });
@@ -3549,11 +3646,9 @@ describe('useHyperliquidActions.loadTwapData', () => {
         },
       });
     await act(async () => {
-      await expect(submit()).rejects.toThrow();
-      expect(mockSubmitSizedOrder).not.toHaveBeenCalled();
-      read.mockResolvedValue({ ...capacity, maxTradeSzs: ['1', '2'] });
       await submit();
     });
+    expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(1);
     expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
       expect.objectContaining({ price: '100', size: '1' }),
     );
@@ -5000,7 +5095,10 @@ describe('useHyperliquidActions.triggerOrder', () => {
   it.each([
     ['short', '50000', '50000', '100', '0.01', '0.01', true, '0.005'],
     ['short', '50000', '50000', '40', '0.01', '0.01', true, '0.02'],
-    ['short', '50000', '50000', '40', '0.03', undefined, true, '0.02'],
+    ['short', '50000', '50000', '40', '0.03', '0.03', true, '0.02'],
+    ['short', '50000', '50000', '40', '0.03', '0.03', true, undefined],
+    ['short', '50000', '50000', '49.99', '0.01', '0.01', true, '0.005'],
+    ['short', '50000', '50000', '0.01', '0.03', '0.03', true, undefined],
     ['long', '49900', '50000', '100', undefined, '0.01', false, undefined],
     ['long', '50000', '50000', '100', undefined, '0.01', false, undefined],
     ['long', '50100', '50000', '100', undefined, '0.01', false, undefined],
@@ -5008,8 +5106,8 @@ describe('useHyperliquidActions.triggerOrder', () => {
     ['short', undefined, undefined, '100', '0.01', '0.01', false, undefined],
     ['long', '50000', '50050', '100', '0.01', '0.01', false, undefined],
     ['short', '50000', '50000', '50', '0.01', '0.01', false, undefined],
-    ['long', '50000', '50000', '49.99', '0.01', undefined, false, undefined],
-    ['short', '50000', '50000', '0', '0.01', undefined, false, undefined],
+    ['long', '50000', '50000', '49.99', '0.01', '0.01', false, undefined],
+    ['short', '50000', '50000', '0', '0.01', '0.01', false, undefined],
     ['short', '50000', '50050', '100', '0.01', '0.01', true, undefined],
     ['long', '50000', '49950', '100', '0.01', '0.01', true, undefined],
     ['long', '49999', '50000', '0', '0.02', '0.02', true, undefined],
@@ -5107,9 +5205,11 @@ describe('useHyperliquidActions.triggerOrder', () => {
           return;
         }
         await order;
+        expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(1);
         expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
           expect.objectContaining({
             size: expected,
+            reduceOnly,
             triggerPx: '49000',
             tpsl: side === 'long' ? 'tp' : 'sl',
           }),

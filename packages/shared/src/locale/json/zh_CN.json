@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "点击交易页面顶部的奖励图标，随时查看奖励和交易进度",
   "perps_recall_entry_hint__desc": "随时在这里查看奖励和交易进度",
   "perps_recall_hidden__desc": "你仍可在活动中心查看奖励和交易进度",
+  "perps_recall_join_countdown__desc": "报名还剩 {time}",
   "perps_recall_payout_skipped__title": "未发放奖励",
   "perps_recall_progress__desc": "查看奖励和交易进度",
   "perps_recall_remind_later__action": "下次提醒我",

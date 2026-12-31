@@ -8,6 +8,7 @@ import { Provider, createStore } from 'jotai';
 import {
   ProviderJotaiContextHyperliquid,
   perpsAllAssetCtxsAtom,
+  usePerpsCtxByCoin,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { spotAssetCtxsMapAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -22,6 +23,7 @@ import {
   useTokenSelectorListQuotes,
   useTokenSelectorSpotQuotes,
 } from './usePerpTokenSelector';
+import { useSpotAssetCtxByPair } from './useSpotAssetCtxByPair';
 
 import type { ITokenSelectorListItem } from '../components/TokenSelector/PerpTokenSelector';
 
@@ -248,9 +250,46 @@ it('pauses retained pages and reads current quotes on preview', () => {
   expect(result.current.assetCtxsByDex?.[0][0].markPx).toBe('2');
   rerender(false);
   const paused = result.current;
+  expect(paused.spotPriceMap['@1']?.markPx).toBe('1');
+  expect(paused.assetCtxsByDex?.[0][0].markPx).toBe('2');
   feeds.spot('3');
   feeds.perp('4');
   expect(result.current).toBe(paused);
+  rerender(true);
+  expect(result.current.spotPriceMap['@1'].markPx).toBe('3');
+  expect(result.current.assetCtxsByDex?.[0][0].markPx).toBe('4');
+});
+
+it('keeps hidden row quotes without subscribing or reusing another instrument', () => {
+  const feeds = createQuoteFeeds();
+  const { result, rerender } = renderHook(
+    ({ active, index }) => ({
+      perp: usePerpsCtxByCoin(0, index, active)?.markPx,
+      spot: useSpotAssetCtxByPair(`@${index + 1}`, active)?.markPx,
+    }),
+    { wrapper: feeds.wrapper, initialProps: { active: true, index: 0 } },
+  );
+  feeds.perp('10');
+  feeds.spot('20');
+  expect(result.current).toEqual({ perp: '10', spot: '20' });
+  const live = result.current;
+  feeds.perp('10');
+  feeds.spot('20');
+  expect(result.current).toBe(live);
+  rerender({ active: false, index: 0 });
+  const paused = result.current;
+  expect(paused).toEqual({ perp: '10', spot: '20' });
+  feeds.perp('11');
+  feeds.spot('21');
+  expect(result.current).toBe(paused);
+  rerender({ active: false, index: 1 });
+  expect(result.current).toStrictEqual({ perp: undefined, spot: undefined });
+  rerender({ active: false, index: 0 });
+  expect(result.current).toEqual({ perp: '11', spot: '21' });
+  rerender({ active: true, index: 0 });
+  feeds.perp('12');
+  feeds.spot('22');
+  expect(result.current).toEqual({ perp: '12', spot: '22' });
 });
 
 it('hydrates spot sorting once and reads fresh prices on demand', () => {
@@ -267,6 +306,7 @@ it('hydrates spot sorting once and reads fresh prices on demand', () => {
   expect(result.current['@1'].markPx).toBe('2');
   rerender('off');
   const inactive = result.current;
+  expect(inactive).toEqual({});
   feeds.spot('3');
   expect(result.current).toBe(inactive);
   rerender('initial');

@@ -566,4 +566,34 @@ describe('Stocks pay balance recovery', () => {
     });
     expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(2);
   });
+
+  it('publishes a fresh maxAmountSnapshot on committed Max/100% and leaves it untouched while balance is unavailable', async () => {
+    const { result } = renderStockPay();
+    await expectFailedAccountLookup(result);
+    act(() => {
+      result.current.balance.onBalanceMaxPress();
+      result.current.balance.onSelectPercentageStage(100);
+    });
+    expect(result.current.balance.inputValue).toBe('');
+    expect(result.current.balance.maxAmountSnapshot).toBeUndefined();
+
+    mockGetNetworkAccount.mockResolvedValue(recoveredAccount);
+    mockFetchSwapTokenDetails.mockResolvedValue([
+      { ...payToken, balanceParsed: '12.5' },
+    ]);
+    act(() => result.current.action.onPress?.());
+    await waitFor(() => {
+      expect(result.current.balance.balanceActionsReady).toBe(true);
+    });
+
+    act(() => result.current.balance.onBalanceMaxPress());
+    const firstSnapshot = result.current.balance.maxAmountSnapshot;
+    expect(result.current.balance.inputValue).toBe('12.5');
+    expect(firstSnapshot?.displayAmount).toBe('12.5');
+
+    act(() => result.current.balance.onSelectPercentageStage(100));
+    const secondSnapshot = result.current.balance.maxAmountSnapshot;
+    expect(secondSnapshot?.displayAmount).toBe('12.5');
+    expect(secondSnapshot).not.toBe(firstSnapshot);
+  });
 });
