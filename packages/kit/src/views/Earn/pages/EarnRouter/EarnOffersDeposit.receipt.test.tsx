@@ -3500,5 +3500,305 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.payWith?.selectedKey).toBe(`${usdAiKey}-usdc`);
     expect(mockCurrentForm.initialAmount).toBeUndefined();
     extView.unmount();
+
+    // 4. Local-network fallback priority (P2-R9-01): Arbitrum ETH $100 + Solana SOL $500 (0 USDC) keeps 0.01 ETH across two Arbitrum Morpho USDC offers
+    mockUseExternalActive = false;
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: defaultSelectedAccount(),
+    });
+    const morphoArbUsdcSecondOffer = {
+      ...morphoArbUsdcOffer,
+      key: 'arb-morpho-usdc-2',
+      apr: 4.8,
+      item: {
+        ...morphoArbUsdcOffer.item,
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Morpho USDC 2',
+          vault: '0x8888888888888888888888888888888888888888',
+        },
+      },
+    };
+    mockVisibleOffers = [
+      morphoArbUsdcOffer,
+      morphoArbUsdcSecondOffer,
+    ] as unknown as typeof mockOffers;
+    const localEthOverSolAssets: IEarnNetworkAssets = {
+      tokens: [
+        {
+          symbol: 'SOL',
+          name: 'Solana',
+          logoURI: '',
+          type: 'sol',
+          fiatValue: 500,
+          balance: '3',
+          networks: [
+            { id: 'sol--101', name: 'Solana', logoURI: '', fiatValue: 500 },
+          ],
+          addresses: [],
+        },
+        {
+          symbol: 'ETH',
+          name: 'Ethereum',
+          logoURI: '',
+          type: 'eth',
+          fiatValue: 100,
+          balance: '0.04',
+          networks: [
+            { id: 'evm--42161', name: 'Arbitrum', logoURI: '', fiatValue: 100 },
+          ],
+          addresses: [],
+        },
+      ],
+      offersBySymbol: new Map([
+        [
+          'usdc',
+          [morphoArbUsdcOffer as never, morphoArbUsdcSecondOffer as never],
+        ],
+      ]),
+      heldNetworkIdsBySymbol: new Map([
+        ['sol', ['sol--101']],
+        ['eth', ['evm--42161']],
+      ]),
+      networks: [],
+      networkById: new Map(),
+      stableSymbols: new Set(['USDC']),
+      isLoaded: true,
+    };
+    const localPriorityView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-usdc"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={localEthOverSolAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--42161',
+        isNative: true,
+        isPicked: false,
+      });
+      mockCurrentForm.onAmountChange?.('0.01');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-usdc-2' }));
+    expect(mockCurrentForm.initialAmount).toBe('0.01');
+    localPriorityView.unmount();
+
+    // 5. External wallet A picks held ETH ('evm--42161|native') and types 0.125; after A -> B -> A, ETH is gone and form reports default USDC (isPicked: false) -> clears 0.125
+    mockUseExternalActive = true;
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'external',
+        othersWalletAccountId: externalId,
+      },
+    });
+    mockSelectorStore.set(activeAccountsAtom(), {
+      0: {
+        ...defaultActiveAccountInfo(),
+        account: {
+          id: externalId,
+          address: '0x1111111111111111111111111111111111111111',
+        } as never,
+      },
+    });
+    mockExternalOwnerToken = 'owner-held-eth-a';
+    const heldEthRestoreView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-usdc"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={usdcOnlyAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.('evm--42161|native');
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--42161',
+        isNative: true,
+        isPicked: true,
+      });
+      mockCurrentForm.onAmountChange?.('0.125');
+    });
+    act(() => {
+      mockExternalOwnerToken = 'owner-held-eth-b';
+      mockSelectorStore.set(activeAccountsAtom(), {
+        0: {
+          ...defaultActiveAccountInfo(),
+          account: {
+            id: externalId,
+            address: '0x2222222222222222222222222222222222222222',
+          } as never,
+        },
+      });
+    });
+    heldEthRestoreView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-usdc"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={usdcOnlyAssets}
+      />,
+    );
+    act(() => {
+      mockExternalOwnerToken = 'owner-held-eth-a';
+      mockSelectorStore.set(activeAccountsAtom(), {
+        0: {
+          ...defaultActiveAccountInfo(),
+          account: {
+            id: externalId,
+            address: '0x1111111111111111111111111111111111111111',
+          } as never,
+        },
+      });
+    });
+    heldEthRestoreView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-usdc"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={usdcOnlyAssets}
+      />,
+    );
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDC',
+        networkId: 'evm--42161',
+        address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+        isNative: false,
+        isPicked: false,
+      });
+    });
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    heldEthRestoreView.unmount();
+
+    // 6. Phone earnSheet strategy details handoff (P2-R10-02): opening plain Arbitrum USDai offer with explicit startPayKey keeps USDC preference
+    mockUseExternalActive = false;
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: defaultSelectedAccount(),
+    });
+    mockVisibleOffers = [usdAiOffer] as unknown as typeof mockOffers;
+    const sheetDetailsView = render(
+      <EarnOffersDeposit
+        symbol="USDai"
+        networkId="evm--42161"
+        offerKey={plainKey}
+        startPayKey={`${usdAiKey}-usdc`}
+      />,
+    );
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(`${usdAiKey}-usdc`);
+    sheetDetailsView.unmount();
+  });
+
+  it('omits Swap badge on ether.fi Liquid ETH when default unpicked weETH is used under ETH class comparison (P2-R9-03)', () => {
+    const weEthAddress = '0xCd5fE23C85820F7B72D0926FC9b05b43E359b7ee';
+    const etherFiEthOffer = {
+      kind: 'protocol' as const,
+      key: 'eth-etherfi',
+      apr: 3.5,
+      isFixedRate: false,
+      item: {
+        symbol: 'ETH',
+        network: { networkId: 'evm--1' },
+        provider: {
+          name: 'EtherFi',
+          vaultName: 'Liquid ETH',
+          vault: '0xf0bb20865277abd641a307ece5ee04e79073416c',
+        },
+      },
+    };
+    const morphoEthOffer = {
+      kind: 'protocol' as const,
+      key: 'eth-morpho',
+      apr: 2.9,
+      isFixedRate: false,
+      item: {
+        symbol: 'ETH',
+        network: { networkId: 'evm--1' },
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Morpho ETH',
+          vault: '0x1111111111111111111111111111111111111111',
+        },
+      },
+    };
+    mockVisibleOffers = [
+      etherFiEthOffer,
+      morphoEthOffer,
+    ] as unknown as typeof mockOffers;
+    render(
+      <EarnOffersDeposit
+        symbol="weETH"
+        networkId="evm--1"
+        assetPick={{ kind: 'class', assetClass: 'eth' }}
+        networkAssets={{
+          tokens: [
+            {
+              symbol: 'weETH',
+              name: 'Wrapped eETH',
+              logoURI: '',
+              type: 'eth',
+              fiatValue: 2500,
+              balance: '1',
+              networks: [{ id: 'evm--1', name: 'Ethereum', logoURI: '' }],
+              addresses: [{ networkId: 'evm--1', address: weEthAddress }],
+              isListed: true,
+            },
+            {
+              symbol: 'ETH',
+              name: 'Ethereum',
+              logoURI: '',
+              type: 'eth',
+              networks: [{ id: 'evm--1', name: 'Ethereum', logoURI: '' }],
+              addresses: [],
+              isListed: true,
+            },
+          ],
+          offersBySymbol: new Map([
+            ['eth', [etherFiEthOffer as never, morphoEthOffer as never]],
+          ]),
+          heldNetworkIdsBySymbol: new Map([['weeth', ['evm--1']]]),
+          networks: [],
+          networkById: new Map(),
+          stableSymbols: new Set(),
+          isLoaded: true,
+        }}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'weETH',
+        networkId: 'evm--1',
+        address: weEthAddress,
+        isNative: false,
+        isPicked: false,
+        directPayInputs: [
+          { isNative: true },
+          {
+            address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+            isNative: false,
+          },
+          { address: weEthAddress, isNative: false },
+        ],
+      });
+    });
+    expect(
+      screen
+        .getByTestId('offer-card-eth|eth-etherfi')
+        .getAttribute('data-pay-route'),
+    ).toBeNull();
+    expect(
+      screen
+        .getByTestId('offer-card-eth|eth-morpho')
+        .getAttribute('data-pay-route'),
+    ).toBe('swap');
   });
 });

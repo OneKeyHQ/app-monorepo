@@ -57,6 +57,7 @@ const mockSwapRender = jest.fn<
           | undefined,
       ) => void;
       onSwapHold?: (isHeld: boolean) => void;
+      onAmountChange?: (value: string) => void;
       onSwapped: (result: {
         amount: string;
         balance?: string;
@@ -5713,4 +5714,80 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   );
   expect(onIncompatibleAmountClear).toHaveBeenCalledWith('');
   incompatiblePayView.unmount();
+
+  // P1-R10-01: Typing 32 sUSDe, completing swap into 0.0123 WETH, and wallet refresh switching payToken to WETH preserves initialAmount='0.0123' and autoSubmitKey=1
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  mockStakeRender.mockClear();
+  mockSwapRender.mockClear();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  let controlledPayKey: string | undefined = sUsde.key;
+  const drawSwapToWethHandoff = () => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      offerSwitch={<div />}
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{
+        acrossNetworks: true,
+        selectedKey: controlledPayKey,
+        onSelectedKeyChange: (nextKey) => {
+          controlledPayKey = nextKey;
+        },
+      }}
+    />
+  );
+  const swapToWethHandoffView = render(drawSwapToWethHandoff());
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({ symbol: 'WETH' }),
+      }),
+    ),
+  );
+  const typedSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  act(() => {
+    typedSwapProps?.onAmountChange?.('32');
+  });
+  await act(async () => {
+    typedSwapProps?.onSwapped({
+      amount: '0.0123',
+      balance: '0.0123',
+      fundingKey: 'swap-r10-weth',
+      fundingTxId: '0xswap-r10-weth',
+      funding: { kind: 'swap', actionLabel: 'Swap' },
+    });
+  });
+  // Wallet refresh now lists WETH and switches Pay with to WETH
+  mockPayToken = directWethPayToken;
+  mockPayHeldTokens = [sUsde, directWethPayToken];
+  mockAvailablePayTokens = [sUsde, directWethPayToken];
+  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  expect(controlledPayKey).toBe(directWethPayToken.key);
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      tokenSymbol: 'WETH',
+      initialAmount: '0.0123',
+      autoSubmitKey: 1,
+      isDisabled: false,
+    }),
+  );
+  swapToWethHandoffView.unmount();
 });

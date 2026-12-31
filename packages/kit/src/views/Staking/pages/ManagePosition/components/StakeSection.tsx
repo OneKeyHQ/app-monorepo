@@ -1524,6 +1524,16 @@ const StakeSectionContent = ({
         return;
       handoffSequenceRef.current += 1;
       const sequence = handoffSequenceRef.current;
+      const landedSymbol = (
+        (usesWrappedSwapFunding
+          ? resolvedWrappedSwapToken?.symbol
+          : fundingDepositToken?.symbol) || depositSymbol
+      ).toUpperCase();
+      typedAmountPaySymbolRef.current =
+        amount && landedSymbol ? landedSymbol : undefined;
+      if (landedSymbol) {
+        currentActualPaySymbolRef.current = landedSymbol;
+      }
       onAmountChange?.(amount);
       if (
         handoffSequenceRef.current !== sequence ||
@@ -1533,6 +1543,8 @@ const StakeSectionContent = ({
         return;
       setStartAmount(amount);
       typedAmountRef.current = amount;
+      typedAmountPaySymbolRef.current =
+        amount && landedSymbol ? landedSymbol : undefined;
       setHandoff({
         amount,
         balance,
@@ -1553,6 +1565,8 @@ const StakeSectionContent = ({
       );
     },
     [
+      depositSymbol,
+      fundingDepositToken?.symbol,
       handoffTarget,
       handoffOwnerScope,
       handoffOwnerRevision,
@@ -1564,6 +1578,7 @@ const StakeSectionContent = ({
       refreshPayTokens,
       pay.isExternalOwner,
       pay.owner,
+      resolvedWrappedSwapToken?.symbol,
       usesWrappedSwapFunding,
       wrappedSwapToken,
     ],
@@ -1736,6 +1751,7 @@ const StakeSectionContent = ({
     networkId === getNetworkIdsMap().arbitrum &&
     comparisonPaySymbol === 'USDC';
   const isAmountIncompatibleWithActualPay = Boolean(
+    !handoff &&
     rawInputStartAmount &&
     comparisonPaySymbol &&
     ((expectedAmountPaySymbol &&
@@ -3574,6 +3590,7 @@ const StakeSectionContent = ({
         onBridgeLanded={(landedAmount) => {
           const landed = pay.tokens.find((item) => item.isDepositToken);
           if (!landed) return;
+          currentActualPaySymbolRef.current = landed.token.symbol.toUpperCase();
           handleAmountChange(landedAmount);
           setStartAmount(landedAmount);
           setPayKey(landed.key);
