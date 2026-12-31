@@ -366,6 +366,19 @@ export function useEarnNetworkAssets({
   const wallet = useEarnDesktopWalletHoldings({
     isActive: enabled,
     refreshNetworkIds,
+    isPaySource: !networkId
+      ? (group) =>
+          (!swapNetworks?.length ||
+            swapNetworks.some(
+              (net) =>
+                net.networkId === group.networkId && net.supportCrossChainSwap,
+            )) &&
+          listPayTokens({
+            group,
+            depositSymbol: '',
+            payableSymbols: payableSymbols.size ? payableSymbols : undefined,
+          }).length > 0
+      : undefined,
   });
   const { hasError: walletHasError, refresh: refreshWallet } = wallet;
   const hasCatalogError = Boolean(

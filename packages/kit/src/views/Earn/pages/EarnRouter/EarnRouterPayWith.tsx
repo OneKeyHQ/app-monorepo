@@ -314,11 +314,25 @@ export function usePayTokens({
       ),
     [availableAssetsByType],
   );
+  const [swapNetworks, setSwapNetworks] = useState(() => payWithSwapNetworks);
   const wallet = useEarnDesktopWalletHoldings({
     isActive: enabled,
     refreshNetworkIds,
+    isPaySource: acrossNetworks
+      ? (group) =>
+          filterPayTokensBySwapNetworks({
+            tokens: listPayTokens({
+              group,
+              depositSymbol,
+              depositNetworkId: networkId,
+              depositToken,
+              payableSymbols: payableSymbols.size ? payableSymbols : undefined,
+            }),
+            depositNetworkId: networkId,
+            swapNetworks,
+          }).length > 0
+      : undefined,
   });
-  const [swapNetworks, setSwapNetworks] = useState(() => payWithSwapNetworks);
   useEffect(() => {
     if (!acrossNetworks || !enabled) return undefined;
     let active = true;
@@ -423,6 +437,7 @@ export function usePayTokens({
     () => canPayEarnDepositWithOtherTokens(funding, acrossNetworks),
     [acrossNetworks, funding],
   );
+  const { accounts, refresh: refreshWallet } = wallet;
   const picked = usePickedPayTokens(
     picksKey,
     acrossNetworks ? undefined : networkId,
@@ -431,19 +446,38 @@ export function usePayTokens({
     () =>
       mergePickedPayTokens(
         heldTokens,
-        picked.map((item) => {
-          const isDepositToken = matchesEarnDepositToken(
-            item.token,
-            item.networkId,
-            depositToken,
-            networkId,
-          );
-          return item.isDepositToken === isDepositToken
-            ? item
-            : { ...item, isDepositToken };
-        }),
+        picked
+          .filter(
+            (item) =>
+              !indexedAccountId ||
+              !acrossNetworks ||
+              accounts.some(
+                (account) =>
+                  account.networkId === item.networkId &&
+                  account.accountId === item.accountId,
+              ),
+          )
+          .map((item) => {
+            const isDepositToken = matchesEarnDepositToken(
+              item.token,
+              item.networkId,
+              depositToken,
+              networkId,
+            );
+            return item.isDepositToken === isDepositToken
+              ? item
+              : { ...item, isDepositToken };
+          }),
       ),
-    [heldTokens, picked, depositToken, networkId],
+    [
+      heldTokens,
+      picked,
+      depositToken,
+      networkId,
+      indexedAccountId,
+      acrossNetworks,
+      accounts,
+    ],
   );
   const defaultToken = useMemo(
     () =>
@@ -473,7 +507,6 @@ export function usePayTokens({
   );
   // After a transaction: the wallet's balances, and the picks' own, which
   // the wallet's list doesn't carry
-  const { accounts, refresh: refreshWallet } = wallet;
   const refresh = useCallback(
     async (
       alsoNetworkIds?: string[],

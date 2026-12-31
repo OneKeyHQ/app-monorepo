@@ -478,7 +478,7 @@ it('refreshes cached bridge picks only for the current wallet source accounts', 
   mockFetchSwapTokenDetails.mockResolvedValue([
     { ...token('30'), networkId: sourceNetworkId },
   ]);
-  const { result } = renderHook(() =>
+  const { result, rerender } = renderHook(() =>
     usePayTokens({
       accountId: 'wallet-b-destination',
       indexedAccountId: 'wallet-b',
@@ -501,6 +501,16 @@ it('refreshes cached bridge picks only for the current wallet source accounts', 
       contractAddress,
     }),
   );
+  expect(
+    result.current.tokens.some(
+      (item) => item.accountId === currentSourceAccountId,
+    ),
+  ).toBe(true);
+  mockWalletAccounts = [{ accountId: 'wallet-b-destination', networkId }];
+  rerender();
+  expect(
+    result.current.tokens.some((item) => item.networkId === sourceNetworkId),
+  ).toBe(false);
 });
 
 it('keeps a selected holding fallback out of cached token detail refreshes', async () => {

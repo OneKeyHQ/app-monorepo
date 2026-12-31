@@ -50,8 +50,9 @@ const local = (amount: string, symbol = 'USDC') => {
     },
   ];
 };
-const mockGetAccountsLocalTokens = jest.fn(async () =>
-  local(mockBackgroundSelected ? '2' : '1'),
+const mockGetAccountsLocalTokens = jest.fn(
+  async (): Promise<Array<ReturnType<typeof local>[number] | null>> =>
+    local(mockBackgroundSelected ? '2' : '1'),
 );
 const mockGetAddress = jest.fn(async () =>
   mockBackgroundSelected ? '0xbbb' : '0xaaa',
@@ -1284,6 +1285,15 @@ it('keeps internal-wallet holdings and isFreshLoaded on the same snapshot across
     const netId = (args as { networkId?: string })?.networkId;
     return netId === 'evm--1' ? fresh('5', 'USDT') : fresh('2', 'USDC');
   });
+  const sibling = renderHook(() =>
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1', 'evm--42161'],
+    }),
+  );
+  await waitFor(() =>
+    expect(sibling.result.current.holdings.get('usdt')?.amount).toBe('5'),
+  );
   const networkFilterView = renderHook(() =>
     useEarnDesktopWalletHoldings({
       isActive: true,
@@ -1308,6 +1318,9 @@ it('keeps internal-wallet holdings and isFreshLoaded on the same snapshot across
   expect(networkFilterView.result.current.holdings.get('usdc')?.amount).toBe(
     '2',
   );
+  expect(sibling.result.current.accountNetworkIds).toEqual(['evm--42161']);
+  expect(sibling.result.current.holdings.has('usdt')).toBe(false);
+  sibling.unmount();
   networkFilterView.unmount();
 
   // 4. P2-R23-02: Mounted sibling view recovered to '8' must stay on '8' / false (never regressing to '5' / false) after 120.1s TTL expiry
@@ -1381,5 +1394,105 @@ it('keeps internal-wallet holdings and isFreshLoaded on the same snapshot across
     ttlSiblings.unmount();
   } finally {
     jest.useRealTimers();
+  }
+});
+
+it('invalidates a still young external balance after a null local read until the next successful RPC', async () => {
+  mockActiveAccountId = 'external--wc--null--1';
+  mockGetAllNetworkAccounts.mockResolvedValue({
+    accountsInfo: [
+      {
+        accountId: mockActiveAccountId,
+        networkId: 'evm--1',
+        apiAddress: '0xaaa',
+      },
+    ],
+  });
+  mockSelectedAccountId = mockActiveAccountId;
+  mockFetchAccountTokens.mockResolvedValueOnce(fresh('5', 'USDT'));
+  const view = renderHook(() =>
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1'],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.isFreshLoaded).toBe(true));
+  expect(view.result.current.holdings.get('usdt')?.amount).toBe('5');
+  mockGetAccountsLocalTokens.mockResolvedValueOnce([null]);
+  const pending = Promise.withResolvers<ReturnType<typeof fresh>>();
+  mockFetchAccountTokens.mockReturnValueOnce(pending.promise);
+  await act(async () => view.result.current.refresh());
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2));
+  expect(view.result.current.networkGroups).toHaveLength(0);
+  expect(view.result.current.isFreshLoaded).toBe(false);
+  // A second local read cannot re-authorize the pre-failure RPC.
+  const sibling = renderHook(() =>
+    useEarnDesktopWalletHoldings({ isActive: true, refreshNetworkIds: [] }),
+  );
+  await waitFor(() => expect(sibling.result.current.isLoaded).toBe(true));
+  await waitFor(() =>
+    expect(mockGetAccountsLocalTokens).toHaveBeenCalledTimes(3),
+  );
+  expect(view.result.current.isFreshLoaded).toBe(false);
+  expect(view.result.current.networkGroups).toHaveLength(0);
+  sibling.unmount();
+  await act(async () => {
+    pending.resolve(fresh('8', 'USDT'));
+    await pending.promise;
+  });
+  await waitFor(() => expect(view.result.current.isFreshLoaded).toBe(true));
+  expect(view.result.current.holdings.get('usdt')?.amount).toBe('8');
+});
+
+it('refreshes a held payment network after it leaves the Earn catalog and its balance expires', async () => {
+  mockActiveAccountId = 'hd--wallet--ttl--1';
+  mockSelectedAccountId = '';
+  const networks = ['evm--1', 'evm--42161'];
+  mockGetAllNetworkAccounts.mockResolvedValue({
+    accountsInfo: networks.map((networkId) => ({
+      networkId,
+      accountId: mockActiveAccountId,
+      apiAddress: '0xaaa',
+    })),
+  });
+  mockGetAccountsLocalTokens.mockImplementation(async () =>
+    networks.map((networkId) => ({ ...local('0')[0], networkId })),
+  );
+  let expired = false;
+  mockFetchAccountTokens.mockImplementation(async (args: unknown) =>
+    (args as { networkId: string }).networkId === 'evm--1'
+      ? fresh('5', 'ETH')
+      : fresh(expired ? '0' : '2', 'USDC'),
+  );
+  const view = renderHook(
+    (refreshNetworkIds: string[]) =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds,
+        isPaySource: (group) =>
+          group.tokens.some((token) => token.symbol === 'USDC'),
+      }),
+    { initialProps: networks },
+  );
+  await waitFor(() =>
+    expect(view.result.current.holdings.get('usdc')?.amount).toBe('2'),
+  );
+  expired = true;
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 121_000);
+  try {
+    mockFetchAccountTokens.mockClear();
+    view.rerender(['evm--1']);
+    expect(view.result.current.isFreshLoaded).toBe(false);
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    await waitFor(() => expect(view.result.current.isFreshLoaded).toBe(true));
+    expect(mockFetchAccountTokens).toHaveBeenCalledWith(
+      expect.objectContaining({ networkId: 'evm--42161' }),
+    );
+    expect(view.result.current.holdings.get('usdc')?.amount).not.toBe('2');
+  } finally {
+    clock.mockRestore();
+    view.unmount();
   }
 });

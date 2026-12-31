@@ -1090,8 +1090,7 @@ type IWalletCache = {
   hasTokens: boolean;
   accountsVerified?: boolean;
   hasError?: boolean;
-  failedNetworkKeys?: string[];
-  failedAtSequence?: number;
+  localFailures?: Map<string, number>;
   unverifiedNetworkKeys?: string[];
   unverifiedNetworkIds?: string[];
   sequence?: number;
@@ -1295,8 +1294,10 @@ function mergeWalletFreshSnapshots({
 export function useEarnDesktopWalletHoldings({
   isActive,
   refreshNetworkIds,
+  isPaySource,
 }: {
   isActive: boolean;
+  isPaySource?: (group: IEarnDesktopWalletNetworkGroup) => boolean;
   /** Networks fetched again after the cache, sorted so the key holds still */
   refreshNetworkIds: string[];
 }) {
@@ -1337,6 +1338,13 @@ export function useEarnDesktopWalletHoldings({
       ownerToken &&
       isOwnerReady),
   );
+  const enabledOnly = !accountUtils.isOthersAccount({
+    accountId: accountId ?? '',
+  });
+  const shareEnabled =
+    isEarnDesktopDesignPlatform() &&
+    Boolean(accountId || indexedAccountId) &&
+    enabledOnly;
   const accountScope = `${accountId ?? ''}|${indexedAccountId ?? ''}`;
   const cacheScope = isExternal
     ? `${accountScope}|external|${ownerToken ?? 'pending'}`
@@ -1424,13 +1432,11 @@ export function useEarnDesktopWalletHoldings({
               deriveType: undefined,
               // The wallet home's rule: imported and watched accounts
               // keep networks the user turned off
-              networksEnabledOnly: !accountUtils.isOthersAccount({
-                accountId: accountId ?? '',
-              }),
+              networksEnabledOnly: enabledOnly,
               excludeTestNetwork: true,
               ...(isExternal ? { skipCache: true } : undefined),
             });
-          const failedNetworkKeys: string[] = [];
+          const localFailures = new Map<string, number>();
           const unverifiedNetworkKeys: string[] = [];
           const unverifiedNetworkIds: string[] = [];
           const verifiedAccounts = isExternal
@@ -1489,7 +1495,8 @@ export function useEarnDesktopWalletHoldings({
           if (isExternal) {
             locals.forEach((local, index) => {
               const item = verifiedAccounts[index];
-              if (!local && item) failedNetworkKeys.push(walletGroupKey(item));
+              if (!local && item)
+                localFailures.set(walletGroupKey(item), walletFreshSequence);
             });
           }
           if (isExternal && !(await verifyOwnerCurrent())) {
@@ -1511,8 +1518,7 @@ export function useEarnDesktopWalletHoldings({
               (group) => group.tokens.length > 0,
             ),
             accountsVerified: true,
-            failedNetworkKeys,
-            failedAtSequence: walletFreshSequence,
+            localFailures,
             unverifiedNetworkKeys,
             unverifiedNetworkIds,
             sequence: requestSequence,
@@ -1546,15 +1552,27 @@ export function useEarnDesktopWalletHoldings({
           orOlder: true,
         });
         if (
-          isExternal &&
+          (isExternal || (shareEnabled && latest?.accountsVerified)) &&
           latest?.sharedScope === sharedScope &&
           (latest.sequence ?? 0) > (next.sequence ?? 0)
         ) {
           next = { ...latest, scope };
+        } else if (
+          isExternal &&
+          latest?.sharedScope === sharedScope &&
+          latest.localFailures?.size
+        ) {
+          // Another view's successful local read cannot authorize an older RPC.
+          const localFailures = new Map(latest.localFailures);
+          next.localFailures?.forEach((seq, key) =>
+            localFailures.set(key, Math.max(seq, localFailures.get(key) ?? 0)),
+          );
+          next = { ...next, localFailures };
         }
         cacheRef.current = next;
         keepFirstFrame(cacheKey, next);
-        if (isExternal) notifyWalletShared();
+        if (isExternal || (shareEnabled && next.accountsVerified))
+          notifyWalletShared();
         return next;
       }
       return INITIAL_WALLET_CACHE;
@@ -1562,6 +1580,8 @@ export function useEarnDesktopWalletHoldings({
     [
       accountId,
       cacheKey,
+      enabledOnly,
+      shareEnabled,
       freshKey,
       indexedAccountId,
       isActive,
@@ -1581,7 +1601,19 @@ export function useEarnDesktopWalletHoldings({
     },
   );
 
-  const refreshKey = refreshNetworkIds.join(',');
+  // A bridge source can outlive its catalog entry. Once discovered, keep
+  // checking it even if a failed read temporarily removes its token list.
+  const [paySources, setPaySources] = useState<{
+    scope: string;
+    ids: string[];
+  }>();
+  const extraIds =
+    isPaySource && paySources?.scope === scope
+      ? paySources.ids
+      : EMPTY_NETWORK_IDS;
+  const refreshKey = extraIds.length
+    ? [...new Set([...refreshNetworkIds, ...extraIds])].toSorted().join(',')
+    : refreshNetworkIds.join(',');
   const freshRef = useRef(keptFresh);
   const freshRunRef = useRef(0);
   // A forced refresh remains pending until its current pass is accepted.
@@ -1647,9 +1679,7 @@ export function useEarnDesktopWalletHoldings({
             forceAfterSequence,
             previousFailures.get(key) ?? 0,
             previousFreshFailures.get(key) ?? 0,
-            cache.failedNetworkKeys?.includes(key)
-              ? (cache.failedAtSequence ?? 0)
-              : 0,
+            cache.localFailures?.get(key) ?? 0,
           );
         const isReusable = (kept: IWalletFreshGroup | undefined, key: string) =>
           kept &&
@@ -1867,15 +1897,17 @@ export function useEarnDesktopWalletHoldings({
     getWalletSharedVersion,
     getWalletSharedVersion,
   );
-  const sharedCache = readFirstFrame<IWalletCache>(cacheKey);
+  const sharedCache = readFirstFrame<IWalletCache>(cacheKey, {
+    orOlder: shareEnabled && cache.scope === scope,
+  });
   const visibleCache = useMemo(
     () =>
-      isExternal &&
+      (isExternal || (shareEnabled && sharedCache?.accountsVerified)) &&
       sharedCache?.sharedScope === sharedScope &&
       (sharedCache.sequence ?? 0) > (cache.sequence ?? 0)
         ? { ...sharedCache, scope }
         : cache,
-    [cache, isExternal, scope, sharedCache, sharedScope],
+    [cache, isExternal, scope, shareEnabled, sharedCache, sharedScope],
   );
   const sharedFresh = readFirstFrame<IWalletFresh>(freshKey);
   const retainedVisibleFreshRef = useRef<IWalletFresh | undefined>(undefined);
@@ -1936,16 +1968,12 @@ export function useEarnDesktopWalletHoldings({
     }
     if (isExternal) {
       if (visibleCache.hasError) groups.clear();
-      visibleCache.failedNetworkKeys?.forEach((key) => {
+      visibleCache.localFailures?.forEach((failureSequence, key) => {
         const item =
           visibleFresh.scope === scope
             ? visibleFresh.groups.get(key)
             : undefined;
-        if (
-          !item ||
-          item.hasError ||
-          item.sequence <= (visibleCache.failedAtSequence ?? 0)
-        )
+        if (!item || item.hasError || item.sequence <= failureSequence)
           groups.delete(key);
       });
       if (visibleFresh.scope === scope) {
@@ -2027,6 +2055,22 @@ export function useEarnDesktopWalletHoldings({
     () => new Set(refreshKey ? refreshKey.split(',').filter(Boolean) : []),
     [refreshKey],
   );
+  const missingSources =
+    isActive && isPaySource
+      ? networkGroups
+          .filter(
+            (group) =>
+              group.networkId &&
+              !wantedNetworkSet.has(group.networkId) &&
+              isPaySource(group),
+          )
+          .map((group) => group.networkId)
+      : EMPTY_NETWORK_IDS;
+  useEffect(() => {
+    if (missingSources.length) {
+      setPaySources({ scope, ids: [...extraIds, ...missingSources] });
+    }
+  }, [scope, extraIds, missingSources]);
   let hasAllWantedFreshGroups = false;
   let earliestFreshExpiryAt: number | undefined;
   if (
@@ -2054,6 +2098,7 @@ export function useEarnDesktopWalletHoldings({
           const failedSeq = Math.max(
             visibleFresh.failedFreshKeys?.get(key) ?? 0,
             visibleFresh.failedAttempts?.get(key) ?? 0,
+            visibleCache.localFailures?.get(key) ?? 0,
           );
           if (failedSeq > 0 && groupEntry.sequence <= failedSeq) {
             return false;
@@ -2085,6 +2130,7 @@ export function useEarnDesktopWalletHoldings({
     ownerReady &&
     (!isExternal || (isOwnerCurrent() && !hasError)) &&
     visibleCache.scope === scope &&
+    !missingSources.length &&
     hasAllWantedFreshGroups;
   // The guide needs only Base. A local token list alone cannot establish
   // its balance; networkGroups already excludes revoked owners and failures.
