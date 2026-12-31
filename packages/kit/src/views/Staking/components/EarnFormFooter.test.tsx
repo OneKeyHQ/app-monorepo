@@ -14,8 +14,10 @@ import {
 import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
 
 import {
+  EARN_FOOT_ROW_INSET,
   EarnFormActionPlacementContext,
   EarnFormFooter,
+  useEarnFootRowInset,
 } from './EarnFormFooter';
 
 import type { IEarnWaysState } from '../../Earn/components/EarnWaysRow/earnWays.types';
@@ -491,5 +493,46 @@ describe('the keyboard', () => {
     expect(mockPressHaptic).toBeUndefined();
     renderForm({ keypad: <span>keys</span> });
     expect(mockPressHaptic).toBe('light');
+  });
+});
+
+describe('wide two-column fee inset and progress spacing (OK-70847, OK-70840)', () => {
+  const ReadInset = ({ modal }: { modal: boolean }) => (
+    <span data-testid="foot-inset">{String(useEarnFootRowInset(modal))}</span>
+  );
+
+  it('uses $3.5 inset inside StakingFormWrapper for inline and wide two-column forms, and 34px only for narrow modal footers', () => {
+    const view = render(<ReadInset modal />);
+    expect(view.getByTestId('foot-inset').textContent).toBe(
+      String(EARN_FOOT_ROW_INSET),
+    );
+
+    view.rerender(
+      <EarnFormActionPlacementContext.Provider value={320}>
+        <ReadInset modal />
+      </EarnFormActionPlacementContext.Provider>,
+    );
+    expect(view.getByTestId('foot-inset').textContent).toBe('$3.5');
+
+    view.rerender(<ReadInset modal={false} />);
+    expect(view.getByTestId('foot-inset').textContent).toBe('$3.5');
+  });
+
+  it('omits extra pt=$5 / px=$5 wrapper around progress in wide two-column layout so StakingFormWrapper gap=$4 stays symmetric', () => {
+    const view = render(
+      <EarnFormActionPlacementContext.Provider value={320}>
+        <EarnFormFooter
+          isInModalContext
+          animateProgress={false}
+          progress={<span>1. Swap · 2. Deposit</span>}
+          confirmText="Swap and Deposit"
+          confirmButtonProps={{}}
+        />
+      </EarnFormActionPlacementContext.Provider>,
+    );
+    expect(view.getByTestId('earn-footer-wide-path').textContent).toBe(
+      '1. Swap · 2. Deposit',
+    );
+    expect(view.queryByTestId('earn-footer-modal-path')).toBeNull();
   });
 });

@@ -35,6 +35,22 @@ export function useIsEarnActionInline(isInModalContext: boolean) {
   return !isInModalContext || placement === 'inline';
 }
 
+// A row over the button where the footer does not hold the form's own 20 px
+// padding: that padding and the 14 px the form's rows and the amount box's
+// words are inset by, so the row lines up with them
+export const EARN_FOOT_ROW_INSET = 34;
+
+export function useEarnFootRowInset(
+  isInModalContext: boolean,
+): '$3.5' | number {
+  const placement = useContext(EarnFormActionPlacementContext);
+  return !isInModalContext ||
+    placement === 'inline' ||
+    typeof placement === 'number'
+    ? '$3.5'
+    : EARN_FOOT_ROW_INSET;
+}
+
 // The buttons take the form's full width, as Swap's: one button whole, two
 // in equal halves
 export const EARN_FULL_WIDTH_BUTTONS: IXStackProps = {
@@ -67,10 +83,6 @@ const PATH_EASE_MS = 200;
 // In the column of the rows' text above it (the summary's inset: the
 // amount box's own 14 px), close over the button it explains
 const PATH_INSET = '$3.5';
-// A row over the button where the footer does not hold the form's own 20 px
-// padding: that padding and the 14 px the form's rows and the amount box's
-// words are inset by, so the row lines up with them
-export const EARN_FOOT_ROW_INSET = 34;
 
 // The steps above the button, easing in and out: they stay drawn while
 // their space closes
@@ -226,15 +238,25 @@ export function EarnFormFooter({
         </YStack>
       ) : null}
       {guideSlot?.ways ? (
-        <EarnWaysRow ways={guideSlot.ways} px="$5" pt="$3" />
+        <EarnWaysRow
+          ways={guideSlot.ways}
+          px={isWide ? undefined : '$5'}
+          pt="$3"
+        />
       ) : null}
       {extraContent}
       <FooterPath progress={progress} animate={animateProgress}>
-        {(path) => (
-          <Stack px="$5" pt="$5">
-            <Stack px={PATH_INSET}>{path}</Stack>
-          </Stack>
-        )}
+        {(path) =>
+          isWide ? (
+            <Stack testID="earn-footer-wide-path" px={PATH_INSET}>
+              {path}
+            </Stack>
+          ) : (
+            <Stack testID="earn-footer-modal-path" px="$5" pt="$5">
+              <Stack px={PATH_INSET}>{path}</Stack>
+            </Stack>
+          )
+        }
       </FooterPath>
     </>
   );
