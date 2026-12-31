@@ -983,7 +983,7 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
     principalRead: 'complete',
   };
 
-  it('preserves Hold-to-Earn recommendations when an empty portfolio holds eligible spot assets', () => {
+  it('keeps the empty portfolio on trending tiles even with eligible spot assets', () => {
     const sampleHoldRow = {
       key: 'usdc',
       token: { symbol: 'USDC', logoURI: 'https://example.org/usdc-wallet.png' },
@@ -1007,11 +1007,11 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
     const view = render(<Home data={emptySettled} value="0" income="0" />);
     expect(screen.getByTestId('tiles').dataset).toMatchObject({
       loading: 'false',
-      holdCount: '1',
+      holdCount: '0',
       holdDisabled: 'false',
     });
 
-    // Revisit while hold is loading reuses the spot-only wallet's cached rows as read-only
+    // A revisit must not bring back the spot-only wallet's recommendations.
     mockHold.mockReturnValue({
       rows: [],
       isLoaded: false,
@@ -1023,8 +1023,8 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
     );
     expect(screen.getByTestId('tiles').dataset).toMatchObject({
       loading: 'false',
-      holdCount: '1',
-      holdDisabled: 'true',
+      holdCount: '0',
+      holdDisabled: 'false',
     });
   });
 
@@ -1151,7 +1151,7 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
       holdCount: '0',
     });
 
-    // Empty-position revisit on account A with cached hold rows still exposes Retry when getHoldingEarn fails
+    // Empty-position revisit on account A with cached hold rows must not expose Retry when getHoldingEarn fails
     mockMarkets.mockReturnValue(markets([], 'A'));
     mockHold.mockReturnValue({
       rows: [],
@@ -1173,9 +1173,9 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
     );
     expect(screen.getByTestId('tiles').dataset).toMatchObject({
       hasPositions: 'false',
-      holdCount: '1',
-      holdDisabled: 'true',
+      holdCount: '0',
+      holdDisabled: 'false',
     });
-    expect(screen.getByTestId('earn-assets-retry')).toBeTruthy();
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
   });
 });

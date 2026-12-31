@@ -549,7 +549,7 @@ export function EarnDesktopHome({
       earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
         hasPositions: false,
         shares: null,
-        ...(isHoldDisplayReady ? { holdRows: hold.rows } : {}),
+        holdRows: [],
       });
       return;
     }
@@ -562,31 +562,18 @@ export function EarnDesktopHome({
   }, [
     desktopSnapshotScope,
     hasPositions,
-    hold.rows,
     isCompleteHeroValuation,
     isEmptyPortfolio,
-    isHoldDisplayReady,
     shares,
   ]);
 
   useEffect(() => {
-    if (!desktopSnapshotScope || !isHoldDisplayReady) {
-      return;
-    }
-    if (hasPositions || isEmptyPortfolio) {
-      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
-        hasPositions,
-        ...(isEmptyPortfolio ? { shares: null } : {}),
-        holdRows: hold.rows,
-      });
-    }
-  }, [
-    desktopSnapshotScope,
-    hasPositions,
-    hold.rows,
-    isEmptyPortfolio,
-    isHoldDisplayReady,
-  ]);
+    if (!desktopSnapshotScope || !hasPositions || !isHoldDisplayReady) return;
+    earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+      hasPositions: true,
+      holdRows: hold.rows,
+    });
+  }, [desktopSnapshotScope, hasPositions, hold.rows, isHoldDisplayReady]);
 
   const isConfirmedOrCachedEmpty =
     hasNoWallet ||
@@ -607,7 +594,7 @@ export function EarnDesktopHome({
   );
 
   let desktopHoldRows = hold.rows;
-  if (hasNoWallet) {
+  if (isConfirmedOrCachedEmpty) {
     desktopHoldRows = [];
   } else if (isHoldDisplayReady) {
     desktopHoldRows = hold.rows;
@@ -625,11 +612,8 @@ export function EarnDesktopHome({
     (!isConfirmedOrCachedEmpty && !arePositionsSettled);
 
   const hasHoldError =
-    !(
-      isWideDesktop &&
-      isConfirmedOrCachedEmpty &&
-      desktopHoldRows.length === 0
-    ) && Boolean(hold.failedSymbols?.length);
+    !(isWideDesktop && isConfirmedOrCachedEmpty) &&
+    Boolean(hold.failedSymbols?.length);
   // One Retry for one read (OK-69806): on a wide screen the Earn tab's list
   // says the tokens it is missing and reads them again itself, as the phone
   // home's list does, so this line leaves them to it while that list is in
