@@ -20,6 +20,7 @@ let mockOpenProviderList: (() => void) | undefined;
 let mockListsLimitOrders: boolean | undefined;
 let mockRefreshesLimitOrders: boolean | undefined;
 let mockIsFocused = true;
+let mockBackPress: (() => boolean) | undefined;
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (!ref) return;
@@ -75,6 +76,9 @@ jest.mock('@onekeyhq/components', () => {
   return {
     EPageType: { modal: 'modal' },
     isNativeTablet: () => mockTablet,
+    useBackHandler: (handler: () => boolean, enabled: boolean) => {
+      mockBackPress = enabled ? handler : undefined;
+    },
     Keyboard: { AwareScrollView },
     XStack: mockView('row'),
     YStack: mockView(),
@@ -140,7 +144,7 @@ jest.mock('./SwapProTabListContainer', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: { isNative: true, isNativeAndroid: true },
 }));
 jest.mock('./SwapQuoteInput', () => () => <input data-testid="pay" />);
 jest.mock('./SwapQuoteStockMarketStatusAlert', () => ({
@@ -171,6 +175,25 @@ function renderContainer(
   act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 1200 } } }));
   return view;
 }
+
+it('uses Android Back to finish an active Limit edit before navigating away', () => {
+  mockKeypadStore = createSwapAmountKeypadStore();
+  const blur = jest.fn();
+  mockIsFocused = true;
+  renderContainer(ESwapTabSwitchType.LIMIT, null);
+  expect(mockBackPress?.()).toBe(false);
+  mockKeypadStore.setRaised(true, blur);
+  expect(mockBackPress?.()).toBe(true);
+  expect(blur).toHaveBeenCalledTimes(1);
+  mockKeypadStore.setRaised(false);
+  expect(mockBackPress?.()).toBe(false);
+  mockIsFocused = false;
+  renderContainer(ESwapTabSwitchType.LIMIT, null);
+  expect(mockBackPress).toBeUndefined();
+  mockIsFocused = true;
+  renderContainer(ESwapTabSwitchType.SWAP, null);
+  expect(mockBackPress).toBeUndefined();
+});
 
 describe('the provider list beside the swap form', () => {
   it.each([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE])(

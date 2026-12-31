@@ -22,34 +22,42 @@ export function usePerpsAmountInput({
 }) {
   // Only edits replace the source. Rounded display values must never become
   // the input to the next conversion or change the quoted token amount.
-  const [source, setSource] = useState({ amount: '', unit, resetKey });
-  // Reset before effects can interpret the previous token's amount as this one.
-  if (source.resetKey !== resetKey) {
-    setSource({ amount: '', unit, resetKey });
-  }
+  const [source, setSource] = useState<{
+    amount: string;
+    unit: IAmountUnit;
+    resetKey?: string;
+    usdShareDraft?: string;
+  }>({ amount: '', unit, resetKey });
   const setAmount = useCallback(
     (amount: string) => setSource({ amount, unit, resetKey }),
     [unit, resetKey],
   );
   const priceBN = useMemo(() => new BigNumber(tokenPrice || '0'), [tokenPrice]);
-  const setMaxDepositAmount = useCallback(
+  const setDepositShortcutAmount = useCallback(
     (
-      maxAmount: BigNumber,
+      quantity: BigNumber,
       token: Pick<
         IPerpsDepositToken,
         'networkId' | 'contractAddress' | 'price'
       >,
+      shortcut: 'max' | 'partial' = 'max',
     ) => {
       if (isPerpsDirectDepositToken(token)) {
-        // Rounding Max to USD cents can leave a full 5 USDC balance below the minimum.
-        setSource({ amount: maxAmount.toFixed(), unit: 'token', resetKey });
+        // Rounding a 5 USDC share to USD cents can put it below the minimum.
+        setSource({
+          amount: quantity.toFixed(),
+          unit: 'token',
+          resetKey,
+          usdShareDraft:
+            shortcut === 'partial' && unit === 'usd' ? '' : undefined,
+        });
         return;
       }
       const price = token.price ? new BigNumber(token.price) : priceBN;
       const amount =
         unit === 'usd' && price.gt(0)
-          ? maxAmount.multipliedBy(price).decimalPlaces(2, BigNumber.ROUND_DOWN)
-          : maxAmount;
+          ? quantity.multipliedBy(price).decimalPlaces(2, BigNumber.ROUND_DOWN)
+          : quantity;
       setAmount(amount.toFixed());
     },
     [priceBN, resetKey, setAmount, unit],
@@ -76,30 +84,49 @@ export function usePerpsAmountInput({
   );
   const getDisplayAmount = useCallback(
     (displayUnit: IAmountUnit, decimals = tokenDecimals) => {
-      if (
-        displayUnit === source.unit ||
-        !sourceAmountBN.gt(0) ||
-        !priceBN.gt(0)
-      ) {
+      if (displayUnit === source.unit || !sourceAmountBN.gt(0)) {
         return source.amount;
       }
-      return displayUnit === 'usd'
-        ? sourceAmountBN
-            .multipliedBy(priceBN)
-            .toFixed(2, BigNumber.ROUND_HALF_UP)
-        : tokenAmountBN.decimalPlaces(decimals, BigNumber.ROUND_DOWN).toFixed();
+      if (!priceBN.gt(0)) {
+        return source.usdShareDraft || source.amount;
+      }
+      if (displayUnit === 'usd') {
+        const usd = sourceAmountBN
+          .multipliedBy(priceBN)
+          .decimalPlaces(2, BigNumber.ROUND_HALF_UP);
+        // Padding a USD shortcut with zeros would use up the keypad's decimal places.
+        return source.usdShareDraft !== undefined
+          ? usd.toFixed()
+          : usd.toFixed(2);
+      }
+      return tokenAmountBN
+        .decimalPlaces(decimals, BigNumber.ROUND_DOWN)
+        .toFixed();
     },
     [priceBN, source, sourceAmountBN, tokenAmountBN, tokenDecimals],
   );
 
+  const amount = getDisplayAmount(unit);
+  // Reset before effects can interpret the previous token's amount as this one.
+  if (source.resetKey !== resetKey) {
+    setSource({ amount: '', unit, resetKey });
+  } else if (
+    unit === 'usd' &&
+    source.usdShareDraft !== undefined &&
+    source.usdShareDraft !== amount
+  ) {
+    // Only the USD field needs a fallback. Transfers keep the exact token amount.
+    setSource({ ...source, usdShareDraft: amount });
+  }
+
   return {
-    amount: getDisplayAmount(unit),
+    amount,
     convertedAmount: getDisplayAmount(
       unit === 'usd' ? 'token' : 'usd',
       Math.min(tokenDecimals, 8),
     ),
     setAmount,
-    setMaxDepositAmount,
+    setDepositShortcutAmount,
     source,
     tokenAmountBN,
     tokenAmount,

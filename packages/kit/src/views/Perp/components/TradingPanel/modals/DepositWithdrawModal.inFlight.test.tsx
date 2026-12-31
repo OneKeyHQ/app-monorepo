@@ -3,7 +3,7 @@
 // Closes the deposit form while a deposit is on its way and opens it again. The
 // form and the hooks that build and send the deposit are the real ones; the
 // background, the navigation and the look of the page are stand-ins.
-import type { ReactElement, ReactNode } from 'react';
+import type { ComponentProps, ReactElement, ReactNode } from 'react';
 
 import {
   act,
@@ -13,6 +13,7 @@ import {
   renderHook,
 } from '@testing-library/react';
 
+import type { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import type {
   IPerpsDepositSending,
   IPerpsDepositToken,
@@ -117,6 +118,10 @@ const mockService = (methods: object = {}) =>
   mockWithFallback(methods, async () => undefined);
 
 const mockAccount = mockStore(ACCOUNT_1);
+const mockWithdraw = jest.fn();
+let mockWithdrawReady = false;
+let mockPressKey: (key: string) => void;
+let mockAmountInput: ComponentProps<typeof AutoSizeAmountInput>;
 const mockFetchMode = jest.fn<Promise<string | undefined>, [string]>();
 const mockModeError = jest.fn<void, [string]>();
 const mockTokens = mockStore<object>({ tokens: {} });
@@ -184,6 +189,10 @@ const mockBackground = mockWithFallback(
     serviceSwap: mockService({
       fetchPerpDepositQuote: mockFetchQuote,
       cancelFetchPerpDepositQuote: mockCancelQuote,
+      fetchSwapNativeTokenConfig: async () => ({
+        networkId: ETH.networkId,
+        reserveGas: '0.0001',
+      }),
     }),
     serviceWebviewPerp: mockService({
       fetchPerpsDepositTokensFromWalletTokenList: async () => ({ tokens: [] }),
@@ -262,6 +271,7 @@ jest.mock('@onekeyhq/components', () => {
     {
       Button,
       IconButton: Button,
+      Haptics: { warning: jest.fn() },
       PageHeader: ({ headerRight }: { headerRight: () => ReactNode }) =>
         headerRight(),
       Dialog: {
@@ -295,13 +305,6 @@ jest.mock('@onekeyhq/components', () => {
     Box,
   );
 });
-jest.mock(
-  '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor',
-  () => ({
-    useAmountEditor: () => ({}),
-    useAmountEditSession: () => () => true,
-  }),
-);
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   get default() {
@@ -311,7 +314,15 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   perpsActiveAccountAtom: { get: async () => mockAccount.get() },
   usePerpsActiveAccountAtom: () => mockAccount.use(),
-  usePerpsAbstractionModeAtom: () => [undefined],
+  usePerpsAbstractionModeAtom: () => [
+    mockWithdrawReady
+      ? {
+          accountAddress: mockAccount.get().accountAddress,
+          mode: 'disabled',
+          source: 'live',
+        }
+      : undefined,
+  ],
   usePerpsDepositTokensAtom: () => mockTokens.use(),
   usePerpsDepositSendingAtom: () => mockSending.use(),
   usePerpsDepositOrderAtom: () => [{ orders: [] }, jest.fn()],
@@ -331,31 +342,45 @@ jest.mock(
     const { createElement } =
       jest.requireActual<typeof import('react')>('react');
     return {
-      AutoSizeAmountInput: (props: {
-        value: string;
-        onChange: (value: string) => void;
-        inputProps: { editable: boolean };
-      }) =>
-        createElement('input', {
+      AutoSizeAmountInput: (props: typeof mockAmountInput) => {
+        mockAmountInput = props;
+        return createElement('input', {
           'data-testid': 'amount',
           value: props.value,
-          disabled: !props.inputProps.editable,
+          disabled: !props.inputProps?.editable,
           onChange: (event: { target: { value: string } }) =>
-            props.onChange(event.target.value),
-        }),
+            props.onChange?.(event.target.value),
+        });
+      },
     };
   },
 );
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
-  AmountKeypadKeys: () => null,
-  AmountKeypadShortcut: () => null,
-  AmountKeypadPanel: (props: { showAction: boolean; action: ReactNode }) =>
-    props.showAction ? props.action : null,
+  AmountKeypadKeys: (props: { onKeyPress: typeof mockPressKey }) => {
+    mockPressKey = props.onKeyPress;
+    return null;
+  },
+  AmountKeypadShortcut: jest.requireMock<typeof import('@onekeyhq/components')>(
+    '@onekeyhq/components',
+  ).Button,
+  AmountKeypadPanel: (props: {
+    showAction: boolean;
+    action: ReactNode;
+    shortcuts: ReactNode;
+    children: ReactNode;
+  }) => (
+    <>
+      {props.children}
+      {props.showAction ? props.action : props.shortcuts}
+    </>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions',
-  () => ({ useHyperliquidActions: () => ({ current: {} }) }),
+  () => ({
+    useHyperliquidActions: () => ({ current: { withdraw: mockWithdraw } }),
+  }),
 );
 jest.mock('@onekeyhq/kit/src/views/Earn/earnWindowReturn', () => ({
   captureEarnWindowReturnOnSend: () => undefined,
@@ -384,6 +409,7 @@ jest.mock('./DepositTokenSelectionContent', () => ({}));
 jest.mock('./useUsdcWithdrawRouting', () => ({
   useUsdcWithdrawRouting: () => ({
     withdrawRoute: 'bridge',
+    isWithdrawRouteReady: mockWithdrawReady,
     withdrawDestinationId: 'arbitrum',
     withdrawDestinations: [],
     refreshWithdrawRoute: () => undefined,
@@ -434,6 +460,10 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
   };
   return {
     text: () => button()?.textContent,
+    fillPercent: async (percent: number) => {
+      fireEvent.click(form.getByTestId(`perp-dw-shortcut-${percent}`));
+      await settle();
+    },
     amount: () => (form.getByTestId('amount') as HTMLInputElement).value,
     openHistory: () => {
       fireEvent.click(form.getByTestId('perp-deposit-withdraw-history'));
@@ -460,12 +490,21 @@ const useToken = (token: IPerpsDepositToken) =>
     currentPerpsDepositSelectedToken: token,
   });
 
+const refreshSelectedToken = (token: IPerpsDepositToken) =>
+  act(() =>
+    mockTokens.set((prev) => ({
+      ...prev,
+      currentPerpsDepositSelectedToken: token,
+    })),
+  );
+
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   // The form logs a deposit that fails.
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   mockRouteParams = { actionType: 'deposit' };
+  mockWithdrawReady = false;
   mockAccount.set(ACCOUNT_1);
   mockFetchMode.mockReset().mockResolvedValue(undefined);
   mockSending.set([]);
@@ -485,6 +524,72 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+it.each([
+  ['address', { ...ACCOUNT_1, accountAddress: ACCOUNT_2.accountAddress }],
+  ['account ID', { ...ACCOUNT_2, accountAddress: ACCOUNT_1.accountAddress }],
+] as const)(
+  'starts a new withdrawal amount when the %s changes',
+  async (_, next) => {
+    platformEnv.isNative = true;
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawReady = true;
+    const form = await openForm();
+    await form.enterAmount('37');
+    act(() =>
+      mockAccount.set({
+        ...ACCOUNT_1,
+        accountAddress: ACCOUNT_1.accountAddress.toUpperCase(),
+      }),
+    );
+    await settle();
+    expect(form.amount()).toBe('37');
+
+    act(() => mockAccount.set(next));
+    await settle();
+    expect(form.amount()).toBe('');
+    await form.press();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+
+    await form.enterAmount('16');
+    await form.press();
+    expect(mockWithdraw).toHaveBeenCalledTimes(1);
+    expect(mockWithdraw).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userAccountId: next.accountId,
+        userAddress: next.accountAddress,
+        amount: '16',
+      }),
+    );
+  },
+);
+
+it('discards pending withdrawal keys when the account changes in the same render', async () => {
+  platformEnv.isNative = true;
+  mockRouteParams = { actionType: 'withdraw' };
+  mockWithdrawReady = true;
+  const form = await openForm();
+  const pressForFirstAccount = mockPressKey;
+  act(() => {
+    pressForFirstAccount('3');
+    mockAccount.set(ACCOUNT_2);
+  });
+  await settle();
+  expect(form.amount()).toBe('');
+  act(() => {
+    pressForFirstAccount('7');
+    mockPressKey('1');
+    mockPressKey('6');
+  });
+  expect(form.amount()).toBe('16');
+  await form.press();
+  expect(mockWithdraw).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userAccountId: ACCOUNT_2.accountId,
+      amount: '16',
+    }),
+  );
+});
+
 it('logs a failed withdrawal mode refresh without the account and lets the user retry', async () => {
   mockRouteParams = { actionType: 'withdraw' };
   mockFetchMode.mockRejectedValueOnce(new TypeError(ACCOUNT_1.accountAddress));
@@ -501,6 +606,30 @@ it('logs a failed withdrawal mode refresh without the account and lets the user 
 
 describe('a deposit through a swap', () => {
   beforeEach(() => useToken(ETH));
+
+  it('fits long native deposit amounts and keeps the token suffix and keypad', async () => {
+    platformEnv.isNative = true;
+    useToken({ ...ETH, price: '1999.87' });
+    const form = await openForm();
+    await form.enterAmount('200');
+    act(() => mockAmountInput.valueProps?.onPress?.());
+    expect(form.amount()).toBe('0.100006500422527464');
+    expect(mockAmountInput).toMatchObject({
+      autoSize: true,
+      maxFontSize: 48,
+      tokenSymbol: 'ETH',
+    });
+    act(() => mockPressKey('backspace'));
+    expect(form.amount()).toBe('0.10000650042252746');
+  });
+
+  it('still reserves gas and rounds down in USD for swap shortcuts', async () => {
+    platformEnv.isNative = true;
+    useToken({ ...ETH, price: '1999.87', balanceParsed: '0.01' });
+    const form = await openForm();
+    await form.fillPercent(50);
+    expect(form.amount()).toBe('9.89');
+  });
 
   it.each([false, true])(
     'keeps the button fetching from debounce to response and allows retry (native: %s)',
@@ -865,6 +994,119 @@ describe('a deposit through a swap', () => {
 
 describe('a direct USDC deposit', () => {
   beforeEach(() => useToken(ARB_USDC));
+
+  it.each([
+    [25, '20', '0.999'],
+    [50, '10', '1.001'],
+    [50, '10.000001', '0.999894'],
+    [100, '5', '0.999'],
+  ] as const)(
+    'previews and confirms 5 USDC for %i%% of %s at $%s',
+    async (percent, balanceParsed, price) => {
+      platformEnv.isNative = true;
+      const token = { ...ARB_USDC, balanceParsed, price };
+      useToken(token);
+      const form = await openForm();
+      await form.fillPercent(percent);
+      expect(mockAmountInput.valueProps?.value).toBe('5');
+      refreshSelectedToken({ ...token, price: '1.003' });
+      expect(form.amount()).toBe('5.02');
+      act(() => mockAmountInput.valueProps?.onPress?.());
+      expect(form.amount()).toBe('5');
+      await form.press();
+      expect(mockPrepareTx).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transfersInfo: [expect.objectContaining({ amount: '5' })],
+          perpsDepositInfo: expect.objectContaining({
+            fromAmount: '5',
+            amount: '5',
+          }),
+        }),
+      );
+      expect(mockSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [25, '20', '5', '.', '5.5'],
+    [50, '10.2', '5.1', '', '5.15'],
+  ] as const)(
+    'keeps the USD keypad editable after %i%% of %s USDC',
+    async (percent, balanceParsed, draft, decimal, edited) => {
+      platformEnv.isNative = true;
+      useToken({ ...ARB_USDC, balanceParsed });
+      const form = await openForm();
+      await form.fillPercent(percent);
+      expect(form.amount()).toBe(draft);
+      if (decimal) act(() => mockPressKey(decimal));
+      act(() => mockPressKey('5'));
+      expect(form.amount()).toBe(edited);
+      expect(mockAmountInput.valueProps?.value).toBe(edited);
+      act(() => mockPressKey('backspace'));
+      expect(form.amount()).toBe(draft + decimal);
+    },
+  );
+
+  it('keeps a USD share editable when its price disappears', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '10.246912' };
+    useToken(token);
+    const form = await openForm();
+    await form.fillPercent(50);
+    expect(form.amount()).toBe('5.12');
+
+    refreshSelectedToken({ ...token, price: undefined });
+    expect(mockAmountInput.reversible).toBe(false);
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+    act(() => mockPressKey('backspace'));
+    expect(form.amount()).toBe('5.1');
+
+    refreshSelectedToken(token);
+    expect(mockAmountInput.valueProps?.value).toBe('5.1');
+  });
+
+  it('keeps the last USD display and recovers the exact unedited share', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '10.246912' };
+    useToken(token);
+    const form = await openForm();
+    await form.fillPercent(50);
+    refreshSelectedToken({ ...token, price: '1.003' });
+    expect(form.amount()).toBe('5.14');
+    refreshSelectedToken({ ...token, price: undefined });
+    expect(form.amount()).toBe('5.14');
+    refreshSelectedToken(token);
+    expect(form.amount()).toBe('5.12');
+    expect(mockAmountInput.valueProps?.value).toBe('5.123456');
+  });
+
+  it('keeps a share under the direct minimum ineligible even when it displays $5', async () => {
+    platformEnv.isNative = true;
+    useToken({ ...ARB_USDC, balanceParsed: '9.999999' });
+    const form = await openForm();
+    await form.fillPercent(50);
+    expect(form.amount()).toBe('5');
+    expect(mockAmountInput.valueProps?.value).toBe('4.999999');
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the balance after a shortcut and accepts a new USD edit', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '100', price: '0.999' };
+    useToken(token);
+    const form = await openForm();
+    await form.fillPercent(25);
+    expect(mockAmountInput.valueProps?.value).toBe('25');
+    refreshSelectedToken({ ...token, balanceParsed: '24.999999' });
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+    await form.enterAmount('4.99');
+    expect(mockAmountInput.valueProps?.value).toBe('4.994994');
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+  });
 
   it('leaves nothing behind when its confirm page is left unconfirmed', async () => {
     const form = await openForm();

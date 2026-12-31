@@ -1159,7 +1159,11 @@ function RepayWithCollateralForm({
     <>
       <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
         <YStack gap="$3">
-          <Stack position="relative" opacity={isDisabled ? 0.7 : 1}>
+          <Stack
+            position="relative"
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
+            opacity={isDisabled ? 0.7 : 1}
+          >
             {amountKeypad.renderAmountBox(
               <StakingAmountInput
                 title={inputTitle}

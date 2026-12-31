@@ -2510,4 +2510,126 @@ describe('TWAP order details', () => {
       mockWindowHeight = 800;
     }
   });
+
+  it('blocks deposit on unverified recovered orders and unlocks top-up & cancel precision only after on-chain verification (OK-69926)', async () => {
+    const lowDecimalToken = '0x056fd409e1d7a124bd7017459dfea2f387b6d5cd';
+    const recoveredHash = `0x${'b'.repeat(64)}`;
+    const recoveredTxId = `0x${'c'.repeat(64)}`;
+    const recoveredOrder: ISwapTwapLocalOrder = {
+      ...mockOrder,
+      accountId: undefined,
+      cowTwapHash: recoveredHash,
+      createTxId: recoveredTxId,
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+      fromToken: {
+        networkId: 'evm--1',
+        symbol: 'USDT',
+        decimals: 18,
+        contractAddress: lowDecimalToken,
+      },
+      fromTokenAmount: '0.00000000000001',
+      numberOfParts: 2,
+      lastState: {
+        ...confirmedSchedule({
+          ...mockOrder,
+          numberOfParts: 2,
+          fromTokenAmount: '100',
+          fromToken: {
+            networkId: 'evm--1',
+            symbol: 'USDT',
+            decimals: 2,
+            contractAddress: lowDecimalToken,
+          },
+        }),
+        sellToken: lowDecimalToken,
+        totalSellAmount: '10000',
+        partSellAmount: '5000',
+        executedSellAmount: '0',
+      },
+    };
+    mockInitialOrder = recoveredOrder;
+    mockSnapshot = recoveredOrder;
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'fetchSwapTokenDetails')
+      .mockResolvedValue([
+        {
+          ...recoveredOrder.fromToken,
+          decimals: 2,
+          balanceParsed: '10',
+        },
+      ]);
+    mockAllowance.mockResolvedValue({
+      approveAmounted: '1000',
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+    });
+
+    // 1) When on-chain sell token verification fails, deposit & cancel confirm are blocked and cancel dialog withholds unverified decimals
+    (
+      backgroundApiProxy.serviceSwap as unknown as {
+        verifyTwapOrderSellToken?: jest.Mock;
+      }
+    ).verifyTwapOrderSellToken = jest
+      .fn()
+      .mockRejectedValueOnce(new OneKeyLocalError('unverified order identity'))
+      .mockRejectedValueOnce(new OneKeyLocalError('unverified order identity'))
+      .mockResolvedValue({
+        contractAddress: lowDecimalToken,
+        decimals: 2,
+        allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+      });
+    mockBuildRemoveTx.mockRejectedValueOnce(
+      new OneKeyLocalError('unverified order identity'),
+    );
+
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(topUpRequest()).toBeUndefined();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('swap-twap-detail-cancel-btn'));
+    });
+    expect(screen.getByText('– USDT')).toBeTruthy();
+    expect(screen.queryByText('0.00000000000001')).toBeNull();
+    expect(
+      screen
+        .getByTestId('swap-twap-cancel-confirm-btn')
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    await act(async () => {
+      await mockClose();
+    });
+
+    // 2) Once on-chain verification succeeds with decimals=2 & proven VaultRelayer spender, top-up and cancel confirm unlock with 100 USDT
+    mockBuildRemoveTx.mockResolvedValueOnce({
+      to: '0x02',
+      data: '0x01',
+      value: '0',
+    });
+    await poll();
+    expect(
+      screen
+        .getByTestId('swap-twap-detail-top-up-btn')
+        .hasAttribute('disabled'),
+    ).toBe(false);
+    expect(topUpRequest()).toMatchObject({
+      payToken: expect.objectContaining({
+        contractAddress: lowDecimalToken,
+        decimals: 2,
+      }),
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('swap-twap-detail-cancel-btn'));
+    });
+    expect(screen.getByText('100')).toBeTruthy();
+    expect(
+      screen
+        .getByTestId('swap-twap-cancel-confirm-btn')
+        .hasAttribute('disabled'),
+    ).toBe(false);
+    delete (
+      backgroundApiProxy.serviceSwap as unknown as {
+        verifyTwapOrderSellToken?: jest.Mock;
+      }
+    ).verifyTwapOrderSellToken;
+  });
 });

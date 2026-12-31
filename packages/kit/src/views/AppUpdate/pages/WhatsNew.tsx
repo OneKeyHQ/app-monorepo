@@ -60,7 +60,9 @@ function WhatsNew({
   }, []);
   const handleClose = useCallback(() => {
     setTimeout(() => {
-      void backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfo(true);
+      void backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfo(true, {
+        background: true,
+      });
     }, 250);
   }, []);
   return (

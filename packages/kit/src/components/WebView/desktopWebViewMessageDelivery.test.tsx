@@ -13,6 +13,8 @@ jest.mock('@onekeyfe/cross-inpage-provider-core', () => ({
   },
 }));
 
+const mockReceive = jest.fn();
+
 jest.mock('@onekeyfe/onekey-cross-webview', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -20,6 +22,8 @@ jest.mock('@onekeyfe/onekey-cross-webview', () => {
       globalOnMessageEnabled = false;
 
       webviewWrapper: unknown;
+
+      receive = mockReceive;
     },
     // Mirrors the real dist/useWebViewBridge.js so parent re-render
     // behavior matches production.
@@ -70,10 +74,6 @@ jest.mock('@onekeyhq/components', () => {
       React.createElement('div', { 'data-testid': 'spinner', ...props }),
   };
 });
-
-jest.mock('@onekeyhq/shared/src/background/backgroundUtils', () => ({
-  waitForDataLoaded: jest.fn(),
-}));
 
 jest.mock('@onekeyhq/shared/src/utils/stringUtils', () => ({
   __esModule: true,
@@ -270,5 +270,70 @@ describe('desktop webview injected message delivery', () => {
 
     dispatch(node, 'dom-ready');
     expect(deliveredSymbols(node)).toContain('navigation');
+  });
+});
+
+describe('desktop webview bridge message origin', () => {
+  const PAGE_ORIGIN = 'https://tradingview.example.com';
+  const OTHER_ORIGIN = 'https://other.example.com';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  async function mountWebview() {
+    const { container } = mount(
+      jest.fn().mockResolvedValue('file:///preload.js'),
+    );
+    const node = await getWebviewNode(container);
+    dispatch(node, 'dom-ready');
+    return node;
+  }
+
+  function sendBridgeMessage(node: Element, ...args: unknown[]) {
+    dispatch(node, 'ipc-message', { channel: 'onekey-js-bridge', args });
+  }
+
+  it('uses the origin attached by the preload', async () => {
+    const node = await mountWebview();
+    const data = JSON.stringify({ origin: PAGE_ORIGIN, id: 1 });
+
+    sendBridgeMessage(node, data, PAGE_ORIGIN);
+
+    expect(mockReceive).toHaveBeenCalledTimes(1);
+    expect(mockReceive).toHaveBeenCalledWith(data, { origin: PAGE_ORIGIN });
+  });
+
+  it('drops messages whose origin differs from the attached origin', async () => {
+    const node = await mountWebview();
+
+    sendBridgeMessage(
+      node,
+      JSON.stringify({ origin: OTHER_ORIGIN }),
+      PAGE_ORIGIN,
+    );
+    sendBridgeMessage(node, JSON.stringify({ origin: PAGE_ORIGIN }));
+    sendBridgeMessage(node, JSON.stringify({ origin: 'null' }), 'null');
+
+    expect(mockReceive).not.toHaveBeenCalled();
+  });
+
+  it('keeps the sender origin when the webview URL changes after sending', async () => {
+    const node = await mountWebview();
+    Object.assign(node, {
+      getURL: () => `${OTHER_ORIGIN}/`,
+      src: `${OTHER_ORIGIN}/`,
+    });
+    const data = JSON.stringify({ origin: PAGE_ORIGIN });
+
+    sendBridgeMessage(
+      node,
+      JSON.stringify({ origin: OTHER_ORIGIN }),
+      PAGE_ORIGIN,
+    );
+    sendBridgeMessage(node, data, PAGE_ORIGIN);
+
+    expect(mockReceive).toHaveBeenCalledTimes(1);
+    expect(mockReceive).toHaveBeenCalledWith(data, { origin: PAGE_ORIGIN });
   });
 });

@@ -785,6 +785,7 @@ export function TradingViewChartSettings({
                 gap="$3"
                 alignItems="center"
                 opacity={settingsValue.options.latestPrice ? 1 : 0.5}
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
               >
                 <SettingsColorField
                   label={intl.formatMessage({
@@ -1048,7 +1049,10 @@ export function TradingViewChartSettings({
             <XStack
               gap="$3"
               alignItems="center"
+              // The row and the Select trigger each changed native parents
+              // on exit. Pinning either one alone still allows the other move.
               opacity={settingsValue.options.crossLine ? 1 : 0.5}
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
             >
               <SettingsSelect
                 testID="crosshair-line-style"

@@ -61,7 +61,7 @@ const CREATE_LITE_CARD_SECTION_LIST = (
 
 export default function Home() {
   const intl = useIntl();
-  const liteCard = useLiteCard();
+  const liteCard = useLiteCard({ isLiteCardHome: true });
   const sections = useMemo(
     () => CREATE_LITE_CARD_SECTION_LIST(liteCard, intl),
     [liteCard, intl],

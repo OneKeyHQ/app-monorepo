@@ -1,5 +1,6 @@
 // cspell:ignore clsag clsags subaddr rsig vinis randMult
 import { chacha20poly1305 } from '@noble/ciphers/chacha';
+import { hmac } from '@noble/hashes/hmac';
 import { keccak_256 as keccak256 } from '@noble/hashes/sha3';
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 
@@ -704,6 +705,107 @@ describe('Monero KeyringHardware', () => {
       ]) {
         expect(logged).not.toContain(secret);
       }
+    });
+  });
+
+  describe('xmrGetTxKeysFromDevice', () => {
+    const PATH = "m/44'/128'/0'";
+    const VIEW_KEY = '1f'.repeat(32);
+    const MATERIAL = {
+      salt: '11'.repeat(32),
+      randMult: '12'.repeat(32),
+      txEncKeys: 'ab'.repeat(76),
+      txPrefixHash: '56'.repeat(32),
+    };
+    const ACK_SALT = '7e'.repeat(32);
+    const K0 = 'aa'.repeat(32);
+    const K1 = 'bb'.repeat(32);
+
+    const sealAck = (keys: string[]) => {
+      const passwd = keccak256(
+        keccak256(
+          Uint8Array.from([
+            ...bufferUtils.hexToBytes(VIEW_KEY),
+            ...bufferUtils.hexToBytes(MATERIAL.txPrefixHash),
+          ]),
+        ),
+      );
+      const encKey = hmac(keccak256, bufferUtils.hexToBytes(ACK_SALT), passwd);
+      const nonce = bufferUtils.hexToBytes('24'.repeat(12));
+      const ct = chacha20poly1305(encKey, nonce).encrypt(
+        bufferUtils.hexToBytes(keys.join('')),
+      );
+      return bufferUtils.bytesToHex(Uint8Array.from([...nonce, ...ct]));
+    };
+
+    const callArgs = {
+      deviceParams: deviceParams as never,
+      deviceMaterial: MATERIAL,
+      viewPrivateKeyHex: VIEW_KEY,
+    };
+
+    it('requests tx keys with reason 0, decrypts them, and logs no secrets', async () => {
+      const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+        (level) => jest.spyOn(console, level).mockImplementation(() => {}),
+      );
+      const txKeys = sealAck([K0, K1]);
+      const moneroGetTxKey = jest.fn().mockResolvedValue({
+        success: true,
+        payload: { path: PATH, salt: ACK_SALT, txKeys },
+      });
+      const keyring = createKeyring({
+        sdk: {
+          moneroGetAddress: jest.fn(),
+          moneroGetWatchKey: jest.fn(),
+          moneroGetTxKey,
+        },
+        network: 'testnet',
+      });
+
+      await expect(keyring.xmrGetTxKeysFromDevice(callArgs)).resolves.toEqual({
+        txKey: K0,
+        additionalTxKeys: [K1],
+      });
+      expect(moneroGetTxKey).toHaveBeenCalledWith(
+        'connect-1',
+        'device-1',
+        expect.objectContaining({
+          path: PATH,
+          networkType: 1,
+          ...MATERIAL,
+          reason: 0,
+        }),
+      );
+      const logged = spies
+        .flatMap((spy) => spy.mock.calls)
+        .map((args) => stringUtils.stableStringify(args))
+        .join('\n');
+      for (const secret of [VIEW_KEY, K0, K1, MATERIAL.txEncKeys, txKeys]) {
+        expect(logged).not.toContain(secret);
+      }
+    });
+
+    it('converts device errors and rejects SDKs without moneroGetTxKey', async () => {
+      const errKeyring = createKeyring({
+        sdk: {
+          moneroGetAddress: jest.fn(),
+          moneroGetWatchKey: jest.fn(),
+          moneroGetTxKey: jest.fn().mockResolvedValue({
+            success: false,
+            payload: { code: 800, error: 'Action cancelled by user' },
+          }),
+        },
+      });
+      await expect(
+        errKeyring.xmrGetTxKeysFromDevice(callArgs),
+      ).rejects.toThrow();
+
+      const oldSdkKeyring = createKeyring({
+        sdk: { moneroGetAddress: jest.fn(), moneroGetWatchKey: jest.fn() },
+      });
+      await expect(
+        oldSdkKeyring.xmrGetTxKeysFromDevice(callArgs),
+      ).rejects.toThrow('cannot export Monero hardware transaction keys');
     });
   });
 });

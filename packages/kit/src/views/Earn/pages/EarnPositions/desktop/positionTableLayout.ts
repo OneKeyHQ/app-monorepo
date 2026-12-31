@@ -29,6 +29,10 @@ const BALANCE_FLEX = 1.5;
 const USD_FLEX = 1;
 // The app's small button reading "Sell Early"; a longer label is cut short
 const ACTION_COLUMN_WIDTH = 112;
+// Supply beside Withdraw: 192px holds the widest pair of labels the app has
+// (German, 191px). The amount and the value keep 212px first, so a narrow or
+// zoomed-in window goes back to one button's width, and the pair stacks
+const SUPPLY_ACTIONS_WIDTH = 'clamp(112px, 100% - 512px, 192px)' as const;
 // A lending supply's collateral switch, or the mark of an asset that is none,
 // at the end of the first column: the amounts and values after it start and
 // end where every other table's do
@@ -42,7 +46,7 @@ export const POSITION_COLLATERAL_SLOT_WIDTH = 56;
 export const TOTAL_CHEVRON_SLOT = 24;
 
 type IColumnProps = {
-  width?: number | typeof COLUMN_UNDER_FIGURES;
+  width?: number | typeof COLUMN_UNDER_FIGURES | typeof SUPPLY_ACTIONS_WIDTH;
   flex?: number;
   flexBasis?: number;
   flexShrink?: number;
@@ -65,11 +69,14 @@ export type IPositionTableColumns = {
 
 export function positionTableColumns({
   hasActions,
+  hasSupplyAction = false,
   endInset = 0,
   isUnderFigures = false,
 }: {
   /** whether any row of the table has a button */
   hasActions: boolean;
+  /** whether any row has Supply beside its Withdraw */
+  hasSupplyAction?: boolean;
   /** the room kept at the right: TOTAL_CHEVRON_SLOT under a total */
   endInset?: number;
   /** a detail page's table, under the figures of its holding */
@@ -94,7 +101,12 @@ export function positionTableColumns({
       ai: 'flex-end',
     },
     ...(hasActions
-      ? { action: { width: ACTION_COLUMN_WIDTH, flexShrink: 0 } }
+      ? {
+          action: {
+            width: hasSupplyAction ? SUPPLY_ACTIONS_WIDTH : ACTION_COLUMN_WIDTH,
+            flexShrink: 0,
+          },
+        }
       : undefined),
   };
 }

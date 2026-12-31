@@ -596,6 +596,10 @@ function BasicSelect<
         position="relative"
         flex={1}
         flexBasis={platformEnv.isNative ? undefined : 'auto'}
+        // Android 16, RN 0.88.0 (2026-12-30): enabling a trigger during a
+        // screen pop moved its input even with a stable settings row above it.
+        // Retest on RN upgrades before removing this guard.
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
       >
         <Input
           value={labelComponent ? '' : label}

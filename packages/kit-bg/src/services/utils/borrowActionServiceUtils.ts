@@ -395,6 +395,49 @@ export async function getBorrowCheckAmount(
   return response.data;
 }
 
+function extractBorrowCheckFailureMessage(response: {
+  message?: string;
+  data?: IBorrowCheckAmount;
+}): string | undefined {
+  const alertText = (response.data?.alerts ?? [])
+    .flatMap((alert) => [alert?.description, alert?.text, alert?.title])
+    .find((item) => typeof item?.text === 'string' && item.text.trim());
+  return alertText?.text.trim() || response.message?.trim() || undefined;
+}
+
+/**
+ * Morpho lends and gives collateral back through its router, which has to be
+ * allowed to act for the account, once per network. The transaction that
+ * allows it, or nothing when it is allowed already
+ */
+export async function borrowBuildMorphoAuthorizationTransaction(
+  service: IBorrowActionServiceContext,
+  params: {
+    networkId: string;
+    provider: string;
+    marketAddress: string;
+    reserveAddress: string;
+    accountId: string;
+    expectedAccountAddress?: string;
+    action: 'borrow' | 'withdraw';
+    amount: string;
+  },
+): Promise<IBorrowUnsignedTransaction | undefined> {
+  const response = await getBorrowCheckAmount(service, params);
+  if (!isSuccessfulPreview(response.code) || response.data?.result !== true) {
+    throw new OneKeyLocalError(
+      extractBorrowCheckFailureMessage(response) ||
+        'Borrow amount check failed',
+    );
+  }
+  const isAllowed = !response.data.quote?.approvals?.some(
+    ({ type }) => type === 'authorize',
+  );
+  if (isAllowed) return undefined;
+  const { action: _action, amount: _amount, ...market } = params;
+  return borrowBuildApproveDelegationTransaction(service, market);
+}
+
 export async function getBorrowEstimateFee(
   service: IBorrowActionServiceContext,
   params: {
@@ -522,6 +565,27 @@ export async function borrowBuildRepayTransaction(
     accountId,
     expectedAccountAddress,
   });
+  // Morpho closes a loan on a quote just read: the most it may take, for the
+  // interest still to come, and until when
+  let quote: IBorrowCheckAmount['quote'];
+  if (repayAll && params.provider === EBorrowProviderEnum.MorphoMarket) {
+    const check = await getBorrowCheckAmount(service, {
+      ...params,
+      action: 'repay',
+    });
+    if (
+      !isSuccessfulPreview(check.code) ||
+      check.data?.result !== true ||
+      !check.data.quote?.maxRepayAssets ||
+      !check.data.quote?.deadline
+    ) {
+      throw new OneKeyLocalError(
+        extractBorrowCheckFailureMessage(check) ||
+          'Morpho full repayment quote unavailable',
+      );
+    }
+    quote = check.data.quote;
+  }
   const client = await service.getClient(EServiceEndpointEnum.Earn);
   const response = await client.post<{
     data: IBorrowUnsignedTransaction;
@@ -529,6 +593,9 @@ export async function borrowBuildRepayTransaction(
     ...rest,
     accountAddress,
     ...(repayAll !== undefined ? { repayAll } : {}),
+    ...(quote
+      ? { maxRepayAssets: quote.maxRepayAssets, deadline: quote.deadline }
+      : {}),
   });
   return response.data.data;
 }

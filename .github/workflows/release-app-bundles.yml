@@ -3,6 +3,10 @@ name: release-app-bundles
 on:
   workflow_dispatch:
     inputs:
+      confirm_large_diff:
+        description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
+        type: string
+        required: false
       pr_number:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false
@@ -476,10 +480,11 @@ jobs:
         run: python3 .github/scripts/ci-dependencies.py cleanup
 
   desktop-bundle:
-    needs: prepare-params
+    needs: [prepare-params, private-fonts]
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-desktop-bundle.yml
     with:
+      private_fonts_artifact: ${{ needs.private-fonts.outputs.artifact }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
       build_source: ${{ needs.prepare-params.outputs.build_source }}
@@ -487,7 +492,6 @@ jobs:
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
     secrets:
-      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
       SENTRY_TOKEN: ${{ secrets.SENTRY_TOKEN }}
@@ -509,10 +513,11 @@ jobs:
   # release-native-bundle.yml to a single platform. Both jobs run in
   # parallel — a failure in one does not block the other.
   native-bundle-ios:
-    needs: [prepare-params, web-embed-build]
+    needs: [prepare-params, web-embed-build, private-fonts]
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      private_fonts_artifact: ${{ needs.private-fonts.outputs.artifact }}
       platform: ios
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -522,7 +527,6 @@ jobs:
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
     secrets:
-      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
       JPUSH_KEY: ${{ secrets.JPUSH_KEY }}
@@ -543,10 +547,11 @@ jobs:
       ONRAMPER_API_KEY: ${{ secrets.ONRAMPER_API_KEY }}
 
   native-bundle-android:
-    needs: [prepare-params, web-embed-build]
+    needs: [prepare-params, web-embed-build, private-fonts]
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-native-bundle.yml
     with:
+      private_fonts_artifact: ${{ needs.private-fonts.outputs.artifact }}
       platform: android
       web_embed_artifact: ${{ needs.web-embed-build.outputs.artifact_name }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
@@ -556,7 +561,6 @@ jobs:
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
     secrets:
-      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
       JPUSH_KEY: ${{ secrets.JPUSH_KEY }}
@@ -574,10 +578,11 @@ jobs:
       ACTION_SIGN_SECERT_KEY: ${{ secrets.ACTION_SIGN_SECERT_KEY }}
 
   web-bundle:
-    needs: prepare-params
+    needs: [prepare-params, private-fonts]
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/release-web.yml
     with:
+      private_fonts_artifact: ${{ needs.private-fonts.outputs.artifact }}
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
       build_source: ${{ needs.prepare-params.outputs.build_source }}
@@ -587,7 +592,6 @@ jobs:
       skip_pages_deploy: true
       test_endpoint: app-bundle.onekeytest.com
     secrets:
-      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
       ONEKEY_AUTOMATION_TOKEN: ${{ secrets.ONEKEY_AUTOMATION_TOKEN }}

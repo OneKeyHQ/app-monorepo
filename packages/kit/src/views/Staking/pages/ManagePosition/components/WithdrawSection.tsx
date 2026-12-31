@@ -1161,6 +1161,7 @@ export const WithdrawSection = ({
       const isQueued = Boolean(useEthenaCooldown) || withdrawType === 'queued';
       const isShareTokenWithdraw = amountUnit === 'shares';
       const notifySuccess = (result?: IUniversalWithdrawResult) => {
+        const effectiveIsQueued = result?.isQueued ?? isQueued;
         onSuccess?.({
           amount,
           symbol:
@@ -1169,8 +1170,8 @@ export const WithdrawSection = ({
               : protocolInfo?.withdrawApprove?.inputToken?.symbol) ??
             effectiveTokenSymbol,
           logoURI: token?.logoURI,
-          isQueued,
-          claimableAt: isQueued ? result?.claimableAt : undefined,
+          isQueued: effectiveIsQueued,
+          claimableAt: effectiveIsQueued ? result?.claimableAt : undefined,
           isShareAmount: isShareTokenWithdraw,
           receivedAmount: isShareTokenWithdraw ? undefined : receiveAmount,
         });

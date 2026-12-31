@@ -893,7 +893,14 @@ export function NormalManageContent({
     // An order provider has no amount for the withdraw side: its Withdraw
     // tab and Redeem open the order list. Switching to it would also loop
     // through the page's remembered tab into opening that list (G2.4)
-    if (depositOnly || opensOrderPicker) {
+    if (depositOnly) {
+      if (selectedTabIndex !== 0) {
+        setSelectedTabIndex(0);
+        onTabChange?.('deposit');
+      }
+      return;
+    }
+    if (opensOrderPicker) {
       return;
     }
     if (depositDisabled && selectedTabIndex === 0) {

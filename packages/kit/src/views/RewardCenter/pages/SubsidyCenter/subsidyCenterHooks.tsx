@@ -17,22 +17,24 @@ import type { ISubsidyPanel } from './DesktopSubsidyLayout';
 export function useSubsidySignIn() {
   const intl = useIntl();
   const { isLoggedIn, loginOneKeyId } = useOneKeyAuth();
-  const loginPending = useRef(false);
+  const loginPendingRef = useRef(false);
+  const [loginPending, setLoginPending] = useState(false);
   const isMounted = useIsMounted();
   const showLogin = async (onSuccess?: () => void) => {
-    if (loginPending.current) return;
-    loginPending.current = true;
+    if (loginPendingRef.current) return;
+    loginPendingRef.current = true;
+    setLoginPending(true);
     try {
       await loginOneKeyId();
+      if (isMounted.current) onSuccess?.();
     } catch (error) {
       showOneKeyIdLoginFailedToast({ error, intl });
-      return;
     } finally {
-      loginPending.current = false;
+      loginPendingRef.current = false;
+      if (isMounted.current) setLoginPending(false);
     }
-    if (isMounted.current) onSuccess?.();
   };
-  return { signedIn: Boolean(isLoggedIn), showLogin };
+  return { isLoggedIn: Boolean(isLoggedIn), loginPending, showLogin };
 }
 
 // Which benefit is open: the panel beside the sidebar on the wide page, the
@@ -52,18 +54,18 @@ export function useSubsidyPanels({
     setPanel('tron');
     setClaimDialogOpen(!wide);
   }, [wide]);
-  // The detail route can outlive a breakpoint change. Consume its selection
-  // on the focused parent, using the current layout rather than the old one.
-  const [pendingBenefit, setPendingBenefit] = useState<ISubsidyBenefit>();
+  // Select the panel before the first member render. Only the TRON sheet
+  // needs to wait for focus and the current breakpoint after sign-in.
+  const [pendingTron, setPendingTron] = useState(false);
+  const resumeAfterLogin = useCallback((benefit: ISubsidyBenefit) => {
+    setPanel(benefit);
+    setPendingTron(benefit === 'tron');
+  }, []);
   useEffect(() => {
-    if (!canResume || !pendingBenefit) return;
-    setPendingBenefit(undefined);
-    if (pendingBenefit === 'tron') {
-      openTron();
-    } else {
-      setPanel(pendingBenefit);
-    }
-  }, [canResume, pendingBenefit, openTron]);
+    if (!canResume || !pendingTron) return;
+    setPendingTron(false);
+    setClaimDialogOpen(!wide);
+  }, [canResume, pendingTron, wide]);
 
   // The claim sheet opens once the page has settled; opening it during the
   // push transition would race the modal animation.
@@ -75,7 +77,7 @@ export function useSubsidyPanels({
   return {
     activePanel,
     setPanel,
-    resumeAfterLogin: setPendingBenefit,
+    resumeAfterLogin,
     openTron,
     handlePageMounted,
     claimDialog: {

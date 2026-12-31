@@ -308,4 +308,29 @@ describe('EarnNavigation.openEarnForToken', () => {
     });
     expect(navigation.pushModal).not.toHaveBeenCalled();
   });
+
+  it('passes fromPortfolio when opening a single matured redeem-only vault so position detail loads (OK-69503)', async () => {
+    setSurface('iOS');
+    const maturedPendle = {
+      ...protocol('pendle', 'evm--1', EStakeProtocolGroupEnum.WithdrawOnly),
+      aprInfo: {
+        button: {
+          type: 'redeem' as const,
+          text: { text: 'Redeemable' },
+          disabled: false,
+        },
+      },
+    };
+    await openEarnForToken({
+      protocolList: [maturedPendle],
+    });
+    expect(pushToEarnProtocolDetails).toHaveBeenLastCalledWith(
+      navigation,
+      expect.objectContaining({
+        provider: 'pendle',
+        vault: 'pendle-vault',
+        fromPortfolio: true,
+      }),
+    );
+  });
 });

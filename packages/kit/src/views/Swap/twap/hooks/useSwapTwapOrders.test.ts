@@ -592,23 +592,24 @@ describe('TWAP order list reconciliation', () => {
     expect(result.current.historyOrders).toEqual([cancelled]);
   });
 
-  it('shows a newly broadcast order immediately without replaying stale siblings', async () => {
+  it('waits for CoW indexing before publishing a newly broadcast order without replaying stale siblings (OK-70580)', async () => {
     mockRefresh.mockResolvedValueOnce([cancelled]);
     const { result } = renderHook(() => useSwapTwapOrders());
     await waitFor(() =>
       expect(result.current.historyOrders).toEqual([cancelled]),
     );
     const createdOrder = { ...order, id: 'new', isBroadcasted: true };
+    const indexedOrder = { ...createdOrder, lastState: open.lastState };
     const refresh = Promise.withResolvers<ISwapTwapLocalOrder[]>();
     mockGet.mockResolvedValueOnce([createdOrder, open]);
     mockRefresh.mockReturnValueOnce(refresh.promise);
     await act(async () => {
       void result.current.refreshOrders({ createdOrder });
     });
-    expect(result.current.openOrders).toEqual([createdOrder]);
+    expect(result.current.openOrders).toEqual([]);
     expect(result.current.historyOrders).toEqual([cancelled]);
-    await act(async () => refresh.resolve([createdOrder, cancelled]));
-    expect(result.current.openOrders).toEqual([createdOrder]);
+    await act(async () => refresh.resolve([indexedOrder, cancelled]));
+    expect(result.current.openOrders).toEqual([indexedOrder]);
   });
 
   it('does not unlock stale rows when a broadcast overtakes the initial refresh', async () => {
@@ -624,14 +625,15 @@ describe('TWAP order list reconciliation', () => {
       expect(result.current.historyOrders).toEqual([cancelled]),
     );
     const createdOrder = { ...order, id: 'new', isBroadcasted: true };
+    const indexedOrder = { ...createdOrder, lastState: open.lastState };
     await act(async () => {
       void result.current.refreshOrders({ createdOrder });
       initial.resolve([open]);
     });
-    expect(result.current.openOrders.map((item) => item.id)).toEqual(['new']);
+    expect(result.current.openOrders).toEqual([]);
     expect(result.current.historyOrders).toEqual([cancelled]);
-    await act(async () => latest.resolve([createdOrder, cancelled]));
-    expect(result.current.openOrders).toEqual([createdOrder]);
+    await act(async () => latest.resolve([indexedOrder, cancelled]));
+    expect(result.current.openOrders).toEqual([indexedOrder]);
   });
 });
 

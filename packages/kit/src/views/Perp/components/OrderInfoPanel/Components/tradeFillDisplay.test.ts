@@ -12,6 +12,7 @@ import {
   getTradeFillExtraRows,
   getTradeHistoryMarketOptions,
   getTradeHistoryPairName,
+  withSelectedPerpMarket,
 } from './tradeFillDisplay';
 
 describe('getTradeHistoryPairName', () => {
@@ -363,6 +364,35 @@ describe('trade history filters', () => {
       ),
     ).toEqual([records[1]]);
   });
+
+  it('shows the selected perp even before its first fill without changing the source options', () => {
+    const markets = getTradeHistoryMarketOptions([baseFill], {}, 'Spot');
+    const selected = withSelectedPerpMarket(markets, 'xyz:TSLA', 'Spot');
+    expect(selected).toEqual([
+      { coin: 'xyz:TSLA', label: 'TSLA (xyz)' },
+      { coin: 'BTC', label: 'BTC' },
+    ]);
+    expect(withSelectedPerpMarket(selected, 'xyz:TSLA', 'Spot')).toBe(selected);
+    expect(withSelectedPerpMarket(markets, undefined, 'Spot')).toEqual([
+      { coin: 'BTC', label: 'BTC' },
+    ]);
+  });
+
+  it('distinguishes an untraded perp from a traded spot market with the same name', () => {
+    const markets = [{ coin: 'spot:ETH', label: 'ETH' }];
+    expect(withSelectedPerpMarket(markets, 'ETH', 'Spot')).toEqual([
+      { coin: 'ETH', label: 'ETH' },
+      { coin: 'spot:ETH', label: 'ETH (Spot)' },
+    ]);
+    expect(markets[0].label).toBe('ETH');
+  });
+
+  it.each(['active', 'spot:ETH', '@107', 'ETH/USDC', '#1'])(
+    'does not synthesize a perp option for %s',
+    (market) => {
+      expect(withSelectedPerpMarket([], market, 'Spot')).toEqual([]);
+    },
+  );
 
   it('only offers indexed spot markets once metadata provides a stable asset name', () => {
     const records = [{ ...baseFill, coin: '@107' }];

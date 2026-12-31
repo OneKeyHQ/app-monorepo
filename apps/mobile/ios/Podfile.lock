@@ -3276,7 +3276,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeLiteCard (6.9.0-39):
+  - ReactNativeLiteCard (6.9.0-40):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -4957,7 +4957,7 @@ SPEC CHECKSUMS:
   ReactNativeGetRandomValues: dc109f2abbe84b3088fafd0e14052eb11c86bf04
   ReactNativeImageCropPicker: 7e7656a6eacdb9a78f23076a6949f06c53eb5a71
   ReactNativeJpush: cfccc87a8ccecddf77ebfda2084ca334a08338e9
-  ReactNativeLiteCard: b5b1ec8b79f7ebcf515b6d7872f0848178afaa43
+  ReactNativeLiteCard: a6ee48aee306f9f616c73e2fd769fc282cf021ea
   ReactNativeNativeLogger: a307fc377cac36609392254158677b3eb61fa330
   ReactNativeNetworkThrottle: 309e940988bad0d29cd2e0d0886808822cfafc44
   ReactNativePasskeys: 9e950e8cbf0e7d6aad9df4dcd21cee0efeb4e5cd
