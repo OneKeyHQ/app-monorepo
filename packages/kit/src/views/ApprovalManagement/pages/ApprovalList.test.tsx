@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 
 import ApprovalList from './ApprovalList';
 
@@ -26,6 +26,22 @@ const mockFetchAccountApprovals = jest.fn<Promise<object>, unknown[]>(
     contractMap: {},
   }),
 );
+// By default the account can be asked on Ethereum only, as before TRON.
+const mockDefaultQueryAccounts = async ({
+  accountId,
+}: {
+  accountId: string;
+}): Promise<Record<string, string>> =>
+  accountId ? { 'evm--1': accountId } : {};
+const mockGetApprovalQueryAccounts = jest.fn(mockDefaultQueryAccounts);
+const mockGetAccountsByIndexedAccounts = jest.fn(
+  async (_params: {
+    indexedAccountIds: string[];
+    networkId: string;
+  }): Promise<{ accounts: { id: string }[] }> => ({
+    accounts: [{ id: 'hd-1--allnetwork-0' }],
+  }),
+);
 const mockActions = {
   current: {
     toggleIsBulkRevokeMode: jest.fn(),
@@ -43,6 +59,7 @@ const mockActions = {
 const mockApprovalListAtom = [{ approvals: [], delegations: [] }];
 const mockTokenMapAtom = [{ tokenMap: {} }];
 const mockContractMapAtom = [{ contractMap: {} }];
+// The object stays the same; a test sets its network before rendering.
 const mockSearchNetworkAtom = [{ networkId: 'evm--1' }];
 const mockSelectedTokensAtom = [{ selectedTokens: {} }];
 
@@ -72,7 +89,11 @@ jest.mock('@onekeyhq/shared/src/config/networkIds', () => ({
   getNetworkIdsMap: () => ({ onekeyall: 'onekeyall--0' }),
 }));
 jest.mock('@onekeyhq/shared/src/config/presetNetworks', () => ({
-  getNetworksSupportBulkRevokeApproval: () => ({ 'evm--1': true }),
+  getNetworksSupportBulkRevokeApproval: () => ({
+    'evm--1': true,
+    'evm--56': true,
+    'tron--0x2b6653dc': true,
+  }),
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: { RefreshApprovalList: 'RefreshApprovalList' },
@@ -105,13 +126,19 @@ jest.mock('@onekeyhq/shared/src/utils/approvalUtils', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
-  default: { isAllNetwork: () => false },
+  default: {
+    isAllNetwork: ({ networkId }: { networkId: string }) =>
+      networkId === 'onekeyall--0',
+  },
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceAccount: {
       getWallets: (...args: unknown[]) => mockGetWallets(...args),
+      getAccountsByIndexedAccounts: (
+        ...args: Parameters<typeof mockGetAccountsByIndexedAccounts>
+      ) => mockGetAccountsByIndexedAccounts(...args),
     },
     serviceNetwork: {
       getGlobalDeriveTypeOfNetwork: async () => 'default',
@@ -119,11 +146,18 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceApproval: {
       fetchAccountApprovals: (...args: unknown[]) =>
         mockFetchAccountApprovals(...args),
+      getApprovalQueryAccounts: (
+        ...args: Parameters<typeof mockGetApprovalQueryAccounts>
+      ) => mockGetApprovalQueryAccounts(...args),
     },
   },
 }));
 jest.mock('../../../components/AccountSelector', () => ({
-  NetworkSelectorTriggerApproval: () => null,
+  NetworkSelectorTriggerApproval: ({
+    networkIds,
+  }: {
+    networkIds: string[];
+  }) => <div data-testid="network-filter">{networkIds.join(' ')}</div>,
 }));
 jest.mock('../../../components/ApprovalListView', () => ({
   __esModule: true,
@@ -208,6 +242,11 @@ function openFor(walletId: string, wallets: IMockWallet[]) {
 beforeEach(() => {
   mockGetWallets.mockClear();
   mockFetchAccountApprovals.mockClear();
+  mockGetApprovalQueryAccounts.mockReset();
+  mockGetApprovalQueryAccounts.mockImplementation(mockDefaultQueryAccounts);
+  mockGetAccountsByIndexedAccounts.mockClear();
+  mockActions.current.updateApprovalList.mockClear();
+  mockSearchNetworkAtom[0].networkId = 'evm--1';
 });
 
 // The modal used to count wallets with the Prime bulk-tool filter, which drops
@@ -285,5 +324,248 @@ it('asks for wallets without the un-backed-up HD ones', async () => {
   expect(mockGetWallets).toHaveBeenCalledWith({
     ignoreEmptySingletonWalletAccounts: true,
     ignoreNonBackedUpWallets: true,
+  });
+});
+
+const ALL_NETWORKS = 'onekeyall--0';
+const ETH = 'evm--1';
+const BSC = 'evm--56';
+const TRON = 'tron--0x2b6653dc';
+const HD_EVM_ACCOUNT = "hd-1--m/44'/60'/0'/0/0";
+const HD_TRON_ACCOUNT = "hd-1--m/44'/195'/0'/0/0";
+
+function open({
+  walletId,
+  accountId,
+  networkId,
+  indexedAccountId,
+  searchNetworkId = networkId,
+}: {
+  walletId: string;
+  accountId: string;
+  networkId: string;
+  indexedAccountId?: string;
+  searchNetworkId?: string;
+}) {
+  mockWallets = [{ id: walletId }];
+  mockRouteParams = { walletId, accountId, networkId, indexedAccountId };
+  mockSearchNetworkAtom[0].networkId = searchNetworkId;
+  return render(<ApprovalList />);
+}
+
+const offeredNetworks = () =>
+  screen.getByTestId('network-filter').textContent?.split(' ');
+
+// The filter used to offer every network that lists approvals and the request
+// fell back to the opened account, so a TRON address was asked for EVM
+// approvals and an EVM one for TRON approvals.
+describe('network filter', () => {
+  it('offers a watch-only TRON account TRON only', async () => {
+    mockGetApprovalQueryAccounts.mockResolvedValue({ [TRON]: 'watching--trx' });
+
+    open({ walletId: 'watching', accountId: 'watching--trx', networkId: TRON });
+
+    await waitFor(() =>
+      expect(offeredNetworks()).toEqual([ALL_NETWORKS, TRON]),
+    );
+    expect(mockGetApprovalQueryAccounts).toHaveBeenCalledWith({
+      accountId: 'watching--trx',
+      indexedAccountId: undefined,
+    });
+    await waitFor(() =>
+      expect(mockFetchAccountApprovals).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'watching--trx',
+          networkId: TRON,
+        }),
+      ),
+    );
+  });
+
+  it('offers an imported EVM account the EVM networks only', async () => {
+    mockGetApprovalQueryAccounts.mockResolvedValue({
+      [ETH]: 'imported--evm',
+      [BSC]: 'imported--evm',
+    });
+
+    open({ walletId: 'imported', accountId: 'imported--evm', networkId: ETH });
+
+    await waitFor(() =>
+      expect(offeredNetworks()).toEqual([ALL_NETWORKS, ETH, BSC]),
+    );
+  });
+
+  it('offers an HD account only the networks it has an address on', async () => {
+    mockGetApprovalQueryAccounts.mockResolvedValue({
+      [ETH]: HD_EVM_ACCOUNT,
+      [BSC]: HD_EVM_ACCOUNT,
+    });
+
+    open({
+      walletId: 'hd-1',
+      accountId: HD_EVM_ACCOUNT,
+      networkId: ETH,
+      indexedAccountId: 'hd-1--0',
+    });
+
+    await waitFor(() =>
+      expect(offeredNetworks()).toEqual([ALL_NETWORKS, ETH, BSC]),
+    );
+    expect(mockGetApprovalQueryAccounts).toHaveBeenCalledWith({
+      accountId: HD_EVM_ACCOUNT,
+      indexedAccountId: 'hd-1--0',
+    });
+  });
+
+  it('keeps every network in until the account networks are known', async () => {
+    const pending: ((value: Record<string, string>) => void)[] = [];
+    mockGetApprovalQueryAccounts.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+
+    open({ walletId: 'watching', accountId: 'watching--trx', networkId: TRON });
+
+    // Dropping TRON here would make the trigger reset the selection.
+    expect(offeredNetworks()).toEqual([ALL_NETWORKS, ETH, BSC, TRON]);
+    expect(mockFetchAccountApprovals).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    await act(async () => {
+      pending.forEach((resolve) => resolve({ [TRON]: 'watching--trx' }));
+    });
+
+    await waitFor(() =>
+      expect(offeredNetworks()).toEqual([ALL_NETWORKS, TRON]),
+    );
+  });
+});
+
+describe('account asked for a network', () => {
+  it('asks with the account of the selected network, not the opened one', async () => {
+    mockGetApprovalQueryAccounts.mockResolvedValue({
+      [ETH]: HD_EVM_ACCOUNT,
+      [TRON]: HD_TRON_ACCOUNT,
+    });
+
+    open({
+      walletId: 'hd-1',
+      accountId: HD_EVM_ACCOUNT,
+      networkId: ETH,
+      indexedAccountId: 'hd-1--0',
+      searchNetworkId: TRON,
+    });
+
+    await waitFor(() =>
+      expect(mockFetchAccountApprovals).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: HD_TRON_ACCOUNT,
+          networkId: TRON,
+        }),
+      ),
+    );
+    expect(mockFetchAccountApprovals).not.toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: HD_EVM_ACCOUNT, networkId: TRON }),
+    );
+  });
+
+  it.each([
+    [
+      'an HD account without a TRON address',
+      {
+        walletId: 'hd-1',
+        accountId: HD_EVM_ACCOUNT,
+        indexedAccountId: 'hd-1--0',
+      },
+    ],
+    [
+      'an imported EVM account',
+      { walletId: 'imported', accountId: 'imported--evm' },
+    ],
+  ])(
+    'requests no TRON approvals for %s and shows an empty list',
+    async (_label, account) => {
+      mockGetApprovalQueryAccounts.mockResolvedValue({
+        [ETH]: account.accountId,
+      });
+
+      open({ ...account, networkId: ETH, searchNetworkId: TRON });
+
+      await waitFor(() =>
+        expect(mockActions.current.updateApprovalList).toHaveBeenCalledWith({
+          data: [],
+          delegations: [],
+        }),
+      );
+      expect(mockFetchAccountApprovals).not.toHaveBeenCalledWith(
+        expect.objectContaining({ networkId: TRON }),
+      );
+      // The delegations of the opened account still come from its own network.
+      expect(mockFetchAccountApprovals).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: account.accountId,
+          networkId: ETH,
+        }),
+      );
+    },
+  );
+
+  it('sends no request when the opened account has no address on its own network', async () => {
+    mockGetApprovalQueryAccounts.mockResolvedValue({});
+
+    open({ walletId: 'watching', accountId: 'watching--trx', networkId: ETH });
+
+    await waitFor(() =>
+      expect(mockActions.current.updateApprovalList).toHaveBeenCalledWith({
+        data: [],
+        delegations: undefined,
+      }),
+    );
+    expect(mockFetchAccountApprovals).not.toHaveBeenCalled();
+  });
+
+  it('asks All Networks with the standalone account itself', async () => {
+    open({
+      walletId: 'watching',
+      accountId: 'watching--trx',
+      networkId: ALL_NETWORKS,
+    });
+
+    await waitFor(() =>
+      expect(mockFetchAccountApprovals).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'watching--trx',
+          networkId: ALL_NETWORKS,
+        }),
+      ),
+    );
+    expect(mockFetchAccountApprovals).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks All Networks with the all-network account of an HD account', async () => {
+    open({
+      walletId: 'hd-1',
+      accountId: HD_EVM_ACCOUNT,
+      networkId: ALL_NETWORKS,
+      indexedAccountId: 'hd-1--0',
+    });
+
+    await waitFor(() =>
+      expect(mockFetchAccountApprovals).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'hd-1--allnetwork-0',
+          networkId: ALL_NETWORKS,
+          indexedAccountId: 'hd-1--0',
+        }),
+      ),
+    );
+    expect(mockGetAccountsByIndexedAccounts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        indexedAccountIds: ['hd-1--0'],
+        networkId: ALL_NETWORKS,
+      }),
+    );
   });
 });

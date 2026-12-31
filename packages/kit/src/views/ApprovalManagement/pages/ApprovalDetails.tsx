@@ -54,6 +54,7 @@ import {
 import ApprovedTokenItem from '../components/ApprovedTokenItem';
 import { useBulkRevoke } from '../hooks/useBulkRevoke';
 import { ApprovalManagementTestIDs } from '../testIDs';
+import { getRevokeConfirmTransferPayload } from '../utils/revokeConfirmUtils';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -288,10 +289,17 @@ function ApprovalDetails() {
 
         if (!isMountedRef.current) return;
 
+        const transferPayload = await getRevokeConfirmTransferPayload({
+          unsignedTxs: [unsignedTx],
+        });
+
+        if (!isMountedRef.current) return;
+
         const confirmParams = {
           accountId: approval.accountId,
           networkId: approval.networkId,
           unsignedTxs: [unsignedTx],
+          ...(transferPayload ? { transferPayload } : {}),
         };
         // On a phone the confirmation floats over these details in its own sheet, as revoking from the list does.
         if (isConfirmSheetEnabled) {

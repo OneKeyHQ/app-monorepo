@@ -1304,6 +1304,33 @@ class ServiceSend extends ServiceBase {
       : EEarlierBroadcastAttempt.None;
   }
 
+  // The txs of a list that an earlier attempt already put on the network, by
+  // uuid, read from the records on the device at no request. The send only
+  // replays these, so whoever prices or orders something for the txs still
+  // to be sent leaves them out.
+  @backgroundMethod()
+  async getUnsignedTxUuidsOnNetwork({
+    accountId,
+    networkId,
+    unsignedTxs,
+  }: ISendTxBaseParams & { unsignedTxs: IUnsignedTxPro[] }): Promise<string[]> {
+    const attempts = await Promise.all(
+      unsignedTxs.map((unsignedTx) =>
+        this.getEarlierBroadcastAttempt({
+          accountId,
+          networkId,
+          unsignedTx,
+          askChain: false,
+        }),
+      ),
+    );
+    return unsignedTxs.flatMap(({ uuid }, index) =>
+      uuid && attempts[index] === EEarlierBroadcastAttempt.OnNetwork
+        ? [uuid]
+        : [],
+    );
+  }
+
   @backgroundMethod()
   public async abortGasAccountSubmit(submitId: string): Promise<void> {
     this.gasAccountSubmitAborters.get(submitId)?.abort();
@@ -4717,6 +4744,22 @@ class ServiceSend extends ServiceBase {
     const { networkId, accountId, isNativeToken, isSameAmount } = params;
     const vault = await vaultFactory.getVault({ networkId, accountId });
     return vault.getBulkSendMaxTransfersPerTx({ isNativeToken, isSameAmount });
+  }
+
+  // Txs that are built together and signed one after another can wait long
+  // enough for a network to refuse them (TRON). Asks the vault for the tx as
+  // it should be signed now: most networks return it unchanged. The caller
+  // does this before the tx is shown or handed to signing, never inside
+  // signing, where a retry is matched against what was signed before.
+  @backgroundMethod()
+  async refreshExpiringUnsignedTx(params: {
+    networkId: string;
+    accountId: string;
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<IUnsignedTxPro> {
+    const { networkId, accountId, unsignedTx } = params;
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    return vault.refreshExpiringUnsignedTx({ unsignedTx });
   }
 
   // The txs of a bulk send are built together and signed one after another,

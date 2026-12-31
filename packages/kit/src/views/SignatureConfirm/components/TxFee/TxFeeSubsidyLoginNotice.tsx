@@ -21,7 +21,7 @@ import { SignatureConfirmTestIDs } from '../../testIDs';
 // Placeholder until product supplies the translated copy: shown when the
 // claim that follows the login is turned down or cannot be sent, so the fee
 // staying as it was does not read as the login having done nothing.
-const TRON_CLAIM_FAILED_MESSAGE =
+export const TRON_CLAIM_FAILED_MESSAGE =
   'Unable to claim free energy. The network fee shown is what you pay.';
 
 export function TxFeeSubsidyLoginNotice({

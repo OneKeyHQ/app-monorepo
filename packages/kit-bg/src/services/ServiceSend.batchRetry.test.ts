@@ -2678,6 +2678,27 @@ describe('ServiceSend.getEarlierBroadcastAttempt', () => {
     );
   });
 
+  it('lists the txs of a batch that already went out, at no request', async () => {
+    const { service, vault } = makeService();
+    const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+    vault.broadcastTransaction.mockImplementationOnce(async ({ signedTx }) => ({
+      txid: signedTx.txid,
+    }));
+    failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+    await expect(batchSend(service, unsignedTxs)).rejects.toThrow('timeout');
+    vault.checkSignedTxBroadcastStatus.mockClear();
+
+    // u0 went out, u1 left the device with no verdict, u2 was never signed
+    await expect(
+      service.getUnsignedTxUuidsOnNetwork({
+        accountId,
+        networkId,
+        unsignedTxs: [...unsignedTxs, buildUnsignedTx('u2')],
+      }),
+    ).resolves.toEqual(['u0']);
+    expect(vault.checkSignedTxBroadcastStatus).not.toHaveBeenCalled();
+  });
+
   it('finds nothing once the chain ruled the earlier payload out', async () => {
     const store = createBroadcastRecordsStore();
     const { service, vault } = makeService(store);

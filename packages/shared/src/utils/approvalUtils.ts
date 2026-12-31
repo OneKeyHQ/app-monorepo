@@ -1,7 +1,10 @@
+import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import type {
   IApproval,
   IContractApproval,
 } from '@onekeyhq/shared/types/approval';
+
+import networkUtils from './networkUtils';
 
 const ERC20_APPROVAL_IDENTITY = 'erc20';
 const PERMIT2_EXPIRATION_MAX_SECONDS = 281_474_976_710_655;
@@ -185,6 +188,23 @@ function checkIsExistRiskApprovals({
   return contractApprovals.some((item) => item.isRiskContract);
 }
 
+// A standalone account (imported, watch-only, external) belongs to one chain.
+// On All Networks it has approvals to list only when a network that lists
+// approvals is of that chain.
+function isStandaloneAccountApprovalSupported({
+  createAtNetwork,
+}: {
+  createAtNetwork: string | undefined;
+}) {
+  if (!createAtNetwork) {
+    return false;
+  }
+  const impl = networkUtils.getNetworkImpl({ networkId: createAtNetwork });
+  return Object.keys(getNetworksSupportBulkRevokeApproval()).some(
+    (networkId) => networkUtils.getNetworkImpl({ networkId }) === impl,
+  );
+}
+
 export default {
   buildContractMapKey,
   buildTokenMapKey,
@@ -196,4 +216,5 @@ export default {
   buildToggleSelectAllTokensMap,
   checkIsSelectAllTokens,
   checkIsExistRiskApprovals,
+  isStandaloneAccountApprovalSupported,
 };

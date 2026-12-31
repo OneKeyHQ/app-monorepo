@@ -14,7 +14,10 @@ import {
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
-import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import type {
+  IApproveInfo,
+  ITransferPayload,
+} from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -24,6 +27,7 @@ import {
 import { EModalApprovalManagementRoutes } from '@onekeyhq/shared/src/routes/approvalManagement';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import approvalUtils from '@onekeyhq/shared/src/utils/approvalUtils';
+import { promiseAllSettledSlidingWindow } from '@onekeyhq/shared/src/utils/promiseAllSettledSlidingWindow';
 import type { IAddressInfo } from '@onekeyhq/shared/types/address';
 import type {
   IApproval,
@@ -33,6 +37,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import { useIsMounted } from '../../../hooks/useIsMounted';
 import { LinkedDeck } from '../../../hooks/useLinkedList';
 import {
   pushOwnConfirmSheet,
@@ -40,8 +45,12 @@ import {
 } from '../../../hooks/useSignatureConfirm';
 import { usePrimeAvailable } from '../../Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../Prime/hooks/usePrimeFeatureAccess';
+import { refreshExpiringTx } from '../../SignatureConfirm/utils/txQueue';
+import { getRevokeConfirmTransferPayload } from '../utils/revokeConfirmUtils';
 
 import type { IHasId } from '../../../hooks/useLinkedList';
+
+const BUILD_REVOKE_TXS_CONCURRENCY = 3;
 
 function useBulkRevoke() {
   const intl = useIntl();
@@ -56,6 +65,8 @@ function useBulkRevoke() {
   // The method dialog hands the same pending close to every tap, so a double
   // tap would otherwise start two usages and push two BulkRevoke pages.
   const isStartingBulkRevokeRef = useRef(false);
+  const isOpeningOneByOneRevokeRef = useRef(false);
+  const isMountedRef = useIsMounted();
   const navigation = useAppNavigation();
 
   const navigationToBulkRevoke = useCallback(
@@ -121,15 +132,46 @@ function useBulkRevoke() {
 
   const navigationToOneByOneRevoke = useCallback(
     async ({ unsignedTxs }: { unsignedTxs: (IUnsignedTxPro & IHasId)[] }) => {
+      // The step before the confirm page takes a moment on TRON: a second tap
+      // meanwhile must not open the page twice.
+      if (isOpeningOneByOneRevokeRef.current) {
+        return;
+      }
+      isOpeningOneByOneRevokeRef.current = true;
+      // The revoke button keeps its loading state until the page opens.
+      setIsBuildingRevokeTxs(true);
+      let transferPayload: ITransferPayload | undefined;
+      // The txs were built when the choice of how to revoke was offered. The
+      // one the page opens with is refreshed first, as the ones after it are
+      // at their turn.
+      let txs = unsignedTxs;
+      try {
+        txs = [
+          await refreshExpiringTx(unsignedTxs[0]),
+          ...unsignedTxs.slice(1),
+        ];
+        transferPayload = await getRevokeConfirmTransferPayload({
+          unsignedTxs: txs,
+        });
+      } finally {
+        isOpeningOneByOneRevokeRef.current = false;
+        if (isMountedRef.current) {
+          setIsBuildingRevokeTxs(false);
+        }
+      }
+      if (!isMountedRef.current) {
+        return;
+      }
       const confirmParams = {
-        accountId: unsignedTxs[0].accountId as string,
-        networkId: unsignedTxs[0].networkId as string,
-        unsignedTxs: [unsignedTxs[0]],
-        isQueueMode: unsignedTxs.length > 1,
+        accountId: txs[0].accountId as string,
+        networkId: txs[0].networkId as string,
+        unsignedTxs: [txs[0]],
+        isQueueMode: txs.length > 1,
         unsignedTxQueue:
-          unsignedTxs.length > 1
-            ? new LinkedDeck<IUnsignedTxPro & IHasId>(unsignedTxs)
+          txs.length > 1
+            ? new LinkedDeck<IUnsignedTxPro & IHasId>(txs)
             : undefined,
+        ...(transferPayload ? { transferPayload } : {}),
       };
       // The new confirm page floats over the approvals in its own sheet, as the wallet's other requests do (T1.7).
       if (isConfirmSheetEnabled) {
@@ -146,7 +188,7 @@ function useBulkRevoke() {
       }
       navigation.push(EModalApprovalManagementRoutes.TxConfirm, confirmParams);
     },
-    [isConfirmSheetEnabled, navigation],
+    [isConfirmSheetEnabled, isMountedRef, navigation],
   );
 
   const navigationToBulkRevokeProcess = useCallback(
@@ -273,32 +315,45 @@ function useBulkRevoke() {
           });
         }
 
-        for (const revokeInfo of revokeInfos) {
-          const {
-            accountId,
-            networkId,
-            owner,
-            spender,
-            amount,
-            tokenInfo,
-            permit2Info,
-          } = revokeInfo;
-          const unsignedTx =
-            await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
-              networkId,
+        // Several are built at a time, so the list opens sooner and a tx
+        // that expires (TRON) is younger when its turn comes. The txs keep
+        // the order of the selection.
+        const builtTxs = await promiseAllSettledSlidingWindow(
+          revokeInfos.map((revokeInfo) => async () => {
+            const {
               accountId,
-              approveInfo: {
-                owner,
-                spender,
-                amount,
-                tokenInfo,
-                permit2Info,
-              },
-              withoutNonce: true,
-              withUuid: true,
-            });
-          unsignedTxs.push(unsignedTx as IUnsignedTxPro & IHasId);
-        }
+              networkId,
+              owner,
+              spender,
+              amount,
+              tokenInfo,
+              permit2Info,
+            } = revokeInfo;
+            const unsignedTx =
+              await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx(
+                {
+                  networkId,
+                  accountId,
+                  approveInfo: {
+                    owner,
+                    spender,
+                    amount,
+                    tokenInfo,
+                    permit2Info,
+                  },
+                  withoutNonce: true,
+                  withUuid: true,
+                },
+              );
+            return unsignedTx as IUnsignedTxPro & IHasId;
+          }),
+          { concurrency: BUILD_REVOKE_TXS_CONCURRENCY },
+        );
+        builtTxs.forEach((unsignedTx) => {
+          if (unsignedTx) {
+            unsignedTxs.push(unsignedTx);
+          }
+        });
       } catch (error) {
         setIsBuildingRevokeTxs(false);
         throw error;

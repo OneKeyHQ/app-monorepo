@@ -33,6 +33,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import approvalUtils from '@onekeyhq/shared/src/utils/approvalUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
@@ -181,8 +182,8 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
           accountId: account?.id ?? '',
         })
       ) {
-        return networkUtils.isEvmNetwork({
-          networkId: account?.createAtNetwork ?? '',
+        return approvalUtils.isStandaloneAccountApprovalSupported({
+          createAtNetwork: account?.createAtNetwork,
         });
       }
       return true;

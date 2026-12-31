@@ -34,6 +34,7 @@ import type {
   ITabHomeParamList,
 } from '@onekeyhq/shared/src/routes/tabHome';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import approvalUtils from '@onekeyhq/shared/src/utils/approvalUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IContractApproval } from '@onekeyhq/shared/types/approval';
@@ -224,8 +225,8 @@ function ApprovalListPageContent() {
             await backgroundApiProxy.serviceAccount.getDBAccount({
               accountId: accountId ?? '',
             });
-          supported = networkUtils.isEvmNetwork({
-            networkId: dbAccount?.createAtNetwork ?? '',
+          supported = approvalUtils.isStandaloneAccountApprovalSupported({
+            createAtNetwork: dbAccount?.createAtNetwork,
           });
         } catch {
           supported = false;

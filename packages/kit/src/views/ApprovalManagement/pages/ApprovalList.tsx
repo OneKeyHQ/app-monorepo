@@ -155,30 +155,40 @@ function ApprovalList() {
     }
 
     try {
-      let realAccountId = accountId;
+      let realAccountId: string | undefined = accountId;
 
-      const globalDeriveType =
-        await backgroundApiProxy.serviceNetwork.getGlobalDeriveTypeOfNetwork({
-          networkId: queryNetworkId,
-        });
-
-      if (indexedAccountId) {
+      if (!networkUtils.isAllNetwork({ networkId: queryNetworkId })) {
+        const accountIdByNetwork =
+          await backgroundApiProxy.serviceApproval.getApprovalQueryAccounts({
+            accountId,
+            indexedAccountId,
+          });
+        realAccountId = accountIdByNetwork[queryNetworkId];
+      } else if (indexedAccountId) {
+        const globalDeriveType =
+          await backgroundApiProxy.serviceNetwork.getGlobalDeriveTypeOfNetwork({
+            networkId: queryNetworkId,
+          });
         const { accounts } =
           await backgroundApiProxy.serviceAccount.getAccountsByIndexedAccounts({
-            indexedAccountIds: [indexedAccountId ?? ''],
+            indexedAccountIds: [indexedAccountId],
             networkId: queryNetworkId,
             deriveType: globalDeriveType,
           });
-        realAccountId = accounts[0]?.id ?? accountId;
+        realAccountId = accounts[0]?.id;
       }
 
-      const tokenRequest =
-        backgroundApiProxy.serviceApproval.fetchAccountApprovals({
-          accountId: realAccountId,
-          networkId: queryNetworkId,
-          indexedAccountId,
-          networksEnabledOnly: false,
-        });
+      // An account without an address on this network has nothing to list
+      // there. Asking with another account would list approvals that are not
+      // its own, so nothing is requested.
+      const tokenRequest = realAccountId
+        ? backgroundApiProxy.serviceApproval.fetchAccountApprovals({
+            accountId: realAccountId,
+            networkId: queryNetworkId,
+            indexedAccountId,
+            networksEnabledOnly: false,
+          })
+        : undefined;
       const delegationRequest =
         queryNetworkId === networkId
           ? tokenRequest
@@ -195,11 +205,11 @@ function ApprovalList() {
 
       if (sequence !== request.current) return;
       updateApprovalList({
-        data: resp.contractApprovals,
-        delegations: delegationResponse.delegations,
+        data: resp?.contractApprovals ?? [],
+        delegations: delegationResponse?.delegations,
       });
-      updateTokenMap({ data: resp.tokenMap });
-      updateContractMap({ data: resp.contractMap });
+      updateTokenMap({ data: resp?.tokenMap ?? {} });
+      updateContractMap({ data: resp?.contractMap ?? {} });
     } finally {
       if (sequence === request.current)
         updateApprovalListState({
@@ -347,16 +357,28 @@ function ApprovalList() {
     handleListTypeChange(EApprovalListType.Eip7702);
   }, [handleListTypeChange, updateIsBulkRevokeMode]);
 
+  const { result: queryAccounts } = usePromiseResult(
+    async () =>
+      backgroundApiProxy.serviceApproval.getApprovalQueryAccounts({
+        accountId,
+        indexedAccountId,
+      }),
+    [accountId, indexedAccountId],
+  );
+  // Only the networks this account has an address on are offered. Until they
+  // are known every network stays in, so the trigger does not reset a valid
+  // selection to its first item.
+  const availableNetworkIds = useMemo(
+    () => [
+      getNetworkIdsMap().onekeyall,
+      ...Object.keys(getNetworksSupportBulkRevokeApproval()).filter(
+        (n) => !queryAccounts || !!queryAccounts[n],
+      ),
+    ],
+    [queryAccounts],
+  );
+
   const renderNetworkFilter = useCallback(() => {
-    const networksSupportBulkRevokeApproval =
-      getNetworksSupportBulkRevokeApproval();
-
-    const availableNetworkIds: string[] = [getNetworkIdsMap().onekeyall];
-
-    Object.keys(networksSupportBulkRevokeApproval).forEach((n) => {
-      availableNetworkIds.push(n);
-    });
-
     return (
       <XStack
         alignItems="center"
@@ -388,6 +410,7 @@ function ApprovalList() {
       </XStack>
     );
   }, [
+    availableNetworkIds,
     searchNetworkId,
     delegations,
     updateSearchNetwork,

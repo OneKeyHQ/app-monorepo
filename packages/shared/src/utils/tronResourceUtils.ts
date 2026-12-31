@@ -1,5 +1,12 @@
 import BigNumber from 'bignumber.js';
 
+import { ETronResourceRentalPayType } from '../../types/fee';
+import {
+  tronTokenAddressMainnet,
+  tronTokenAddressTestnet,
+} from '../consts/chainConsts';
+
+import type { IFeeTron, ITronResourceRentalInfo } from '../../types/fee';
 import type {
   ITronAccountResources,
   ITronAccountResourcesRaw,
@@ -73,5 +80,80 @@ export function parseTronAccountResources(
     energyTotal: energyTotal.toFixed(),
     netAvailable: netAvailable.toFixed(),
     netTotal: netTotal.toFixed(),
+  };
+}
+
+// What a fee estimate offers as an energy rental. Whether the rental is
+// switched on belongs to the page that shows it.
+export type ITronRentalQuote = {
+  rentalInfo: Pick<
+    ITronResourceRentalInfo,
+    | 'isResourceRentalNeeded'
+    | 'payType'
+    | 'payTokenInfo'
+    | 'saveTRX'
+    | 'createOrderParams'
+    | 'resourcePrice'
+  >;
+  // The token the rental is paid with when that is not TRX, and how much of
+  // it the account holds.
+  payToken?: { address: string; balance: string; symbol: string };
+};
+
+// Reads the rental offer out of an estimate, of one tx or of a batch. An
+// estimate without order params offers none.
+export function buildTronRentalQuote({
+  feeTron,
+  isTestnet,
+}: {
+  feeTron: IFeeTron | undefined;
+  isTestnet: boolean | undefined;
+}): ITronRentalQuote | undefined {
+  if (!feeTron?.createOrderParams) {
+    return undefined;
+  }
+  const { createOrderParams, saveTRX, info, payWithUSDT, balances } = feeTron;
+  const tokenAddress = (
+    isTestnet ? tronTokenAddressTestnet : tronTokenAddressMainnet
+  )[info?.payCoinCode];
+  // A batch estimate names the coin only; an estimate of one tx also says
+  // outright whether it is USDT.
+  const isPaidWithToken =
+    payWithUSDT ?? (!!tokenAddress && tokenAddress !== 'native');
+
+  return {
+    rentalInfo: {
+      isResourceRentalNeeded: true,
+      payType: isPaidWithToken
+        ? ETronResourceRentalPayType.Token
+        : ETronResourceRentalPayType.Native,
+      payTokenInfo: {
+        symbol: info?.payCoinCode ?? '',
+        price: feeTron.tokenPrices?.[tokenAddress] ?? '0',
+        trxRatio: info?.ratio ?? '0',
+        exchangeFee: info?.exchangeFee ?? 0,
+        payTxFeeAmount: new BigNumber(info?.payCoinAmt ?? 0)
+          .minus(info?.purchaseTRXFee ?? 0)
+          .toFixed(),
+        payPurchaseTrxAmount: new BigNumber(
+          info?.purchaseTRXFee ?? 0,
+        ).toFixed(),
+        extraTrxNum: info?.extraTrxNum ?? 0,
+        totalAmount: new BigNumber(info?.payCoinAmt ?? 0).toFixed(),
+      },
+      saveTRX,
+      createOrderParams,
+      resourcePrice: {
+        price: info?.orderPrice,
+        minutes: info?.pledgeMinute,
+      },
+    },
+    payToken: isPaidWithToken
+      ? {
+          address: tokenAddress,
+          balance: balances?.[tokenAddress] ?? '0',
+          symbol: info?.payCoinCode,
+        }
+      : undefined,
   };
 }

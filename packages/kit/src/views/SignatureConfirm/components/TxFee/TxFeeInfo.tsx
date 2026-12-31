@@ -74,10 +74,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
-  tronTokenAddressMainnet,
-  tronTokenAddressTestnet,
-} from '@onekeyhq/shared/src/consts/chainConsts';
-import {
   BATCH_APPROVE_GAS_FEE_RATIO_FOR_SWAP,
   BATCH_SEND_TXS_FEE_DOWN_RATIO_FOR_TOTAL,
   BATCH_SEND_TXS_FEE_UP_RATIO_FOR_APPROVE,
@@ -115,6 +111,7 @@ import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { convertFiatStrictToDisplayCurrency } from '@onekeyhq/shared/src/utils/portfolioPayload';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { buildTronRentalQuote } from '@onekeyhq/shared/src/utils/tronResourceUtils';
 import { ALGO_TX_MIN_FEE } from '@onekeyhq/shared/types/algo';
 import {
   EFeeType,
@@ -849,67 +846,25 @@ function TxFeeInfo(props: IProps) {
         }
 
         // update tron resource rental fee info
-        if (r.feeTron && r.feeTron[0]) {
-          if (r.feeTron[0].createOrderParams) {
-            const {
-              createOrderParams,
-              saveTRX,
-              info,
-              payWithUSDT,
-              balances,
-              tokenPrices,
-            } = r.feeTron[0];
+        const rentalQuote = buildTronRentalQuote({
+          feeTron: r.feeTron?.[0],
+          isTestnet: network?.isTestnet,
+        });
+        if (rentalQuote) {
+          updateTronResourceRentalInfo({
+            ...rentalQuote.rentalInfo,
+            isResourceRentalEnabled: tronRentalUpdated.current
+              ? undefined
+              : true,
+          });
 
-            const tokenAddress = network?.isTestnet
-              ? tronTokenAddressTestnet[info.payCoinCode]
-              : tronTokenAddressMainnet[info.payCoinCode];
+          tronRentalUpdated.current = true;
 
-            updateTronResourceRentalInfo({
-              isResourceRentalNeeded: true,
-              isResourceRentalEnabled: tronRentalUpdated.current
-                ? undefined
-                : true,
-              payType: payWithUSDT
-                ? ETronResourceRentalPayType.Token
-                : ETronResourceRentalPayType.Native,
-              payTokenInfo: {
-                symbol: info?.payCoinCode ?? '',
-                price: tokenPrices[tokenAddress] ?? '0',
-                trxRatio: info?.ratio ?? '0',
-                exchangeFee: info?.exchangeFee ?? 0,
-                payTxFeeAmount: new BigNumber(info?.payCoinAmt ?? 0)
-                  .minus(info?.purchaseTRXFee ?? 0)
-                  .toFixed(),
-                payPurchaseTrxAmount: new BigNumber(
-                  info?.purchaseTRXFee ?? 0,
-                ).toFixed(),
-                extraTrxNum: info?.extraTrxNum ?? 0,
-                totalAmount: new BigNumber(info?.payCoinAmt ?? 0).toFixed(),
-              },
-              saveTRX,
-              createOrderParams,
-              resourcePrice: {
-                price: info.orderPrice,
-                minutes: info.pledgeMinute,
-              },
-            });
-
-            tronRentalUpdated.current = true;
-
-            if (payWithUSDT) {
-              // Preserve the enabled state derived from resource rental config.
-              updatePayWithTokenInfo({
-                address: tokenAddress,
-                balance: balances[tokenAddress] ?? '0',
-                symbol: info.payCoinCode,
-              });
-            } else {
-              resetPayWithTokenInfo();
-            }
+          if (rentalQuote.payToken) {
+            // Preserve the enabled state derived from resource rental config.
+            updatePayWithTokenInfo(rentalQuote.payToken);
           } else {
-            resetTronResourceRentalInfo();
             resetPayWithTokenInfo();
-            tronRentalUpdated.current = false;
           }
         } else {
           resetTronResourceRentalInfo();

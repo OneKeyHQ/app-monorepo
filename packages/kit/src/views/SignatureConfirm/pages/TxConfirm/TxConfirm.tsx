@@ -157,6 +157,10 @@ import {
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import {
+  getQueuedTxTransferPayload,
+  showNextQueuedTx,
+} from '../../utils/txQueue';
 
 import { TxConfirmState, useTxConfirmDecodedTxs } from './TxConfirmState';
 
@@ -184,7 +188,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const intl = useIntl();
 
   const {
-    transferPayload,
+    transferPayload: openingTransferPayload,
     sourceInfo,
     unsignedTxs,
     isQueueMode,
@@ -229,6 +233,19 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
   });
 
+  const currentTxUuid =
+    reactiveUnsignedTxs?.[0]?.uuid ?? unsignedTxs?.[0]?.uuid;
+  const transferPayload = useMemo(
+    () =>
+      getQueuedTxTransferPayload({
+        transferPayload: openingTransferPayload,
+        isQueueMode,
+        firstTxUuid: unsignedTxs?.[0]?.uuid,
+        currentTxUuid,
+      }),
+    [openingTransferPayload, isQueueMode, unsignedTxs, currentTxUuid],
+  );
+
   const {
     decodedTxs: readTxs,
     isBuildingDecodedTxs,
@@ -240,8 +257,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     transferPayload,
     sourceInfo,
   });
-  const currentTxUuid =
-    reactiveUnsignedTxs?.[0]?.uuid ?? unsignedTxs?.[0]?.uuid;
   const [devSettings] = useDevSettingsPersistAtom();
   const isNewConfirmLayout = getDevSettingsNewConfirmLayout(devSettings);
   // Today's page shows only what is read now. On the new one, a request read again (its amount edited) stays up as it
@@ -1417,12 +1432,11 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     if (!unsignedTxQueue || unsignedTxQueue.size <= 1) {
       return;
     }
-    unsignedTxQueue.removeCurrent();
-    if (unsignedTxQueue.current) {
-      // The next request is unread from the same render, so the button can't send it before it is read.
-      updateDecodedTxsInit(false);
-      updateUnsignedTxs([unsignedTxQueue.current]);
-    }
+    void showNextQueuedTx({
+      unsignedTxQueue,
+      updateDecodedTxsInit,
+      updateUnsignedTxs,
+    });
   }, [unsignedTxQueue, updateDecodedTxsInit, updateUnsignedTxs]);
   const isQueueSkipShown =
     isNewLayoutPage &&

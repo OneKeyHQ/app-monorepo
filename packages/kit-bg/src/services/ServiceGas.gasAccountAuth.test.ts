@@ -405,3 +405,68 @@ describe('ServiceGas batchEstimateFee Gas Account sequence request (OK-68612)', 
     expect(txFees[1].gasAccountQuote).toBeUndefined();
   });
 });
+
+describe('ServiceGas batchEstimateFee on TRON', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (settingsPersistAtom.get as unknown as jest.Mock).mockResolvedValue({});
+  });
+
+  it('hands back the summary of the whole batch', async () => {
+    const { service, post } = createService({});
+    const summary = {
+      requiredEnergy: 67_528,
+      requiredBandwidth: 690,
+      originalFee: 7_442_800,
+      energyDeficit: 67_528,
+      bandwidthDeficit: 345,
+      baseFeeAfterRental: '0',
+      rentalPaymentResourcesIncluded: false,
+      createOrderParams: { pledgeNum: 67_528 },
+    };
+    post.mockResolvedValueOnce({
+      data: {
+        data: {
+          isEIP1559: false,
+          feeDecimals: 6,
+          feeSymbol: 'TRX',
+          nativeDecimals: 6,
+          nativeSymbol: 'TRX',
+          baseFee: '7.0978',
+          feeTron: [summary],
+          result: [{ baseFee: '3.3764' }, { baseFee: '3.7214' }],
+        },
+      },
+    } as never);
+    const encodedTxs = [
+      { txID: 'a' },
+      { txID: 'b' },
+    ] as unknown as IEncodedTx[];
+
+    const result = await service.batchEstimateFee({
+      accountId,
+      networkId: 'tron--0x2b6653dc',
+      encodedTxs,
+    });
+
+    // The plain batch request: no Gas Account field goes out for TRON.
+    expect(post.mock.calls[0]).toEqual([
+      '/wallet/v1/account/estimate-fee-batch',
+      { networkId: 'tron--0x2b6653dc', encodedTxList: encodedTxs },
+      expect.anything(),
+    ]);
+    expect(result.common.baseFee).toBe('7.0978');
+    expect(result.feeTron).toEqual([summary]);
+    expect(result.txFees).toHaveLength(2);
+  });
+
+  it('carries no batch summary for a network that has none', async () => {
+    const { service } = createService({});
+    const result = await service.batchEstimateFee({
+      accountId,
+      networkId,
+      encodedTxs: [],
+    });
+    expect(result.feeTron).toBeUndefined();
+  });
+});
