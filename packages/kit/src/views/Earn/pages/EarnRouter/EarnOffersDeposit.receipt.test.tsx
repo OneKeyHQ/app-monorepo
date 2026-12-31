@@ -2017,6 +2017,67 @@ describe('the window while its form works (EARN-01, EARN-07, EARN-09, EARN-12, E
       isLoaded: true,
     }) as unknown as IEarnNetworkAssets;
 
+  it.each(['USDT', 'USDC'])(
+    'restores only a compatible %s draft after picking USD.AI and switching HD accounts',
+    (currency) => {
+      mockUseExternalActive = true;
+      platformEnv.isDesktop = true;
+      mockColumns = true;
+      const networkId = 'evm--42161';
+      const regular = {
+        ...mockOffers[0],
+        item: {
+          symbol: 'USDC',
+          network: { networkId },
+          provider: { name: 'Morpho', vaultName: 'Morpho USDC', vault: '0xa' },
+        },
+      };
+      const strategy = {
+        ...mockOffers[1],
+        strategyKind: 'usdai-usdc',
+        item: {
+          symbol: 'USDai',
+          network: { networkId },
+          provider: { name: 'usdai', vaultName: 'Staked USDai', vault: '0xb' },
+        },
+      };
+      const assets = stableAssets([], [regular, strategy]);
+      assets.heldNetworkIdsBySymbol.set(currency.toLowerCase(), [networkId]);
+      const draw = () => (
+        <EarnOffersDeposit
+          routesBeside
+          symbol="USDC"
+          networkId={networkId}
+          networkAssets={assets}
+          offerKey={regular.key}
+        />
+      );
+      selectHdAccount('A');
+      const view = render(draw());
+      act(() => {
+        mockCurrentForm.payWith?.onTokenChange?.({
+          symbol: currency,
+          networkId,
+          isPicked: false,
+        });
+        mockCurrentForm.onAmountChange?.('5');
+      });
+      expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe(currency);
+      fireEvent.click(screen.getByRole('button', { name: strategy.key }));
+      expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+      const expected = currency === 'USDC' ? '5' : '';
+      expect(mockCurrentForm.initialAmount ?? '').toBe(expected);
+      act(() => selectHdAccount('B'));
+      view.rerender(draw());
+      expect(mockCurrentForm.initialAmount).toBeUndefined();
+      act(() => selectHdAccount('A'));
+      view.rerender(draw());
+      expect(mockCurrentForm.provider).toBe('Morpho');
+      expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+      expect(mockCurrentForm.initialAmount ?? '').toBe(expected);
+    },
+  );
+
   it.each([
     ['ETH', 'usdc|a'],
     ['USDC', 'usdc|b'],
@@ -5186,33 +5247,34 @@ it('keeps the focused form mounted when the window crosses both breakpoints', ()
   }
 });
 
+function selectHdAccount(name: string) {
+  const indexedAccountId = `hd--wallet--${name}`;
+  mockSelectorStore.set(selectedAccountsAtom(), {
+    0: {
+      ...defaultSelectedAccount(),
+      walletId: 'hd--wallet',
+      indexedAccountId,
+    },
+  });
+  mockSelectorStore.set(activeAccountsAtom(), {
+    0: {
+      ...defaultActiveAccountInfo(),
+      ready: true,
+      indexedAccount: {
+        walletId: 'hd--wallet',
+        name,
+        index: name === 'A' ? 0 : 1,
+        idHash: indexedAccountId,
+        id: indexedAccountId,
+      },
+    },
+  });
+}
+
 it('restores the HD draft only for its indexed account', () => {
   mockUseExternalActive = true;
   platformEnv.isDesktop = true;
-  const select = (name: string) => {
-    const indexedAccountId = `hd--wallet--${name}`;
-    mockSelectorStore.set(selectedAccountsAtom(), {
-      0: {
-        ...defaultSelectedAccount(),
-        walletId: 'hd--wallet',
-        indexedAccountId,
-      },
-    });
-    mockSelectorStore.set(activeAccountsAtom(), {
-      0: {
-        ...defaultActiveAccountInfo(),
-        ready: true,
-        indexedAccount: {
-          walletId: 'hd--wallet',
-          name,
-          index: name === 'A' ? 0 : 1,
-          idHash: indexedAccountId,
-          id: indexedAccountId,
-        },
-      },
-    });
-  };
-  select('A');
+  selectHdAccount('A');
   const draw = () => (
     <EarnOffersDeposit symbol="USDC" networkId="evm--1" offerKey="a" />
   );
@@ -5229,11 +5291,11 @@ it('restores the HD draft only for its indexed account', () => {
   );
   view.rerender(draw());
   expect(screen.queryByTestId('deposit-form')).toBeNull();
-  act(() => select('B'));
+  act(() => selectHdAccount('B'));
   view.rerender(draw());
   expect(mockCurrentForm.initialAmount).toBeUndefined();
   act(() => mockCurrentForm.onAmountChange?.('1'));
-  act(() => select('A'));
+  act(() => selectHdAccount('A'));
   view.rerender(draw());
   expect(mockCurrentForm.initialAmount).toBe('2');
 });

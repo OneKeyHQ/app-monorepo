@@ -3190,23 +3190,19 @@ function EarnOffersDepositContent({
         handlePayKeyChange(undefined);
       }
       easeModalHeightChanges();
-      let carriedAmount = typedAmountRef.current || undefined;
-      if (forcedStrategyUsdcPayKey && carriedAmount) {
-        const wasNonUsdcPayToken = Boolean(
-          payTokenRef.current &&
-          payTokenRef.current.symbol.toUpperCase() !== 'USDC',
-        );
-        if (
-          wasNonUsdcPayToken ||
-          !validateAmountInputForStaking(carriedAmount, 6)
-        ) {
-          carriedAmount = undefined;
-          typedAmountRef.current = '';
-          outcomeCarry.current = undefined;
-          onAmountChange?.('');
-        }
+      const carriedAmount = typedAmountRef.current || undefined;
+      if (
+        forcedStrategyUsdcPayKey &&
+        carriedAmount &&
+        ((payTokenRef.current &&
+          payTokenRef.current.symbol.toUpperCase() !== 'USDC') ||
+          !validateAmountInputForStaking(carriedAmount, 6))
+      ) {
+        // Clear the account's draft as well as the amount in this form.
+        handleAmountChange('');
+      } else {
+        setStartAmount(carriedAmount);
       }
-      setStartAmount(carriedAmount);
       setHasSwitchedOffer(true);
       setPick({
         key: offer.key,
@@ -3217,10 +3213,9 @@ function EarnOffersDepositContent({
     [
       assetScope,
       clearHandoffCurrency,
+      handleAmountChange,
       handlePayKeyChange,
       isStrategyUsdcKey,
-      onAmountChange,
-      outcomeCarry,
     ],
   );
   const warmOfferForm = useWarmOfferForm({
