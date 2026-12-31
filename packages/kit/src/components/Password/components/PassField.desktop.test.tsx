@@ -1,8 +1,9 @@
 /** @jest-environment jsdom */
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   dismissNativeStorageRecovery,
   requestNativeStorageRecovery,
@@ -14,6 +15,7 @@ import {
 
 import { LockField } from '../../../provider/Container/AppStateLockContainer/desktop/LockField';
 
+import { DialogField, TurnContext } from './DialogField.desktop';
 import { PassField } from './PassField.desktop';
 
 // jest maps every `@onekeyhq/components/...` onto one shared mock: here the field is the real one.
@@ -24,6 +26,7 @@ jest.mock('@onekeyhq/components', () => ({
   ...jest.requireActual<object>(
     '../../../../../components/src/desktop/ui/button',
   ),
+  DialogFoot: ({ children }: { children: ReactNode }) => children,
   FIRST_FRAME_ID: 'unl-boot',
   Dialog: { confirm: jest.fn() },
   Icon: () => null,
@@ -83,6 +86,7 @@ const show = (
   const calls = { onBiologyAuth: jest.fn(), onInputPasswordAuth: jest.fn() };
   const element = (more?: Partial<ComponentProps<typeof PassField>>) => (
     <Field
+      variant="lock"
       authType={[]}
       inAppStateLock
       isEnable={false}
@@ -291,4 +295,146 @@ it('keeps its dots once it was right and they are wiped', () => {
   fireEvent.change(input, { target: { value: 'typed' } });
   now({ status: { value: EPasswordVerifyStatus.VERIFIED } });
   expect(input.placeholder).toBe('•••••');
+});
+
+it.each(['lock', 'dialog'] as const)(
+  'takes back what it said as one types: %s',
+  (variant) => {
+    const view = show({ variant });
+    view.now({
+      status: { value: EPasswordVerifyStatus.RETRY, message: 'Not that' },
+    });
+    expect(view.queryByText('Not that')).not.toBeNull();
+    view.now({ status: { value: EPasswordVerifyStatus.DEFAULT } });
+    expect(view.queryByText('Not that')).toBeNull();
+    // Nor is it back while what was typed is checked.
+    fireEvent.change(view.input, { target: { value: 'typed' } });
+    view.now({ status: { value: EPasswordVerifyStatus.VERIFYING } });
+    expect(view.queryByText('Not that')).toBeNull();
+  },
+);
+
+it.each([
+  ['lock', 'auth_enter_your_passcode'],
+  ['dialog', 'Passcode'],
+] as const)('says what goes into it, once: %s', (variant, label) => {
+  const { input } = show({ variant });
+  expect([input.placeholder, input.getAttribute('aria-label')]).toEqual([
+    label,
+    label,
+  ]);
+});
+
+describe('with a button of its own', () => {
+  const confirm = (view: { getByTestId: (id: string) => HTMLElement }) =>
+    view.getByTestId('verifying-password') as HTMLButtonElement;
+
+  it('sends by the button, which waits for something typed', async () => {
+    const view = show({ variant: 'dialog' });
+    expect(view.getAllByTestId('verifying-password')).toHaveLength(1);
+    expect(confirm(view).disabled).toBe(true);
+    fireEvent.change(view.input, { target: { value: 'typed' } });
+    expect(view.getAllByTestId('verifying-password')).toHaveLength(1);
+    fireEvent.click(confirm(view));
+    await settle();
+    expect(view.onInputPasswordAuth).toHaveBeenCalledTimes(1);
+  });
+
+  it('is off while it has to be waited, and on while it is checked', () => {
+    const view = show({ variant: 'dialog', confirmBtnDisabled: true });
+    fireEvent.change(view.input, { target: { value: 'typed' } });
+    expect(confirm(view).disabled).toBe(true);
+    view.now({
+      confirmBtnDisabled: false,
+      status: { value: EPasswordVerifyStatus.VERIFYING },
+    });
+    expect(confirm(view).disabled).toBe(false);
+    expect(confirm(view).getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('keeps what it said while that is checked again, and says it anew', () => {
+    const wrong = () => ({
+      status: { value: EPasswordVerifyStatus.RETRY, message: 'Not that' },
+    });
+    const view = show({ variant: 'dialog' });
+    fireEvent.change(view.input, { target: { value: 'typed' } });
+    view.now(wrong());
+    const first = view.getByText('Not that');
+    view.now({ status: { value: EPasswordVerifyStatus.VERIFYING } });
+    expect(view.getByText('Not that')).toBe(first);
+    view.now(wrong());
+    expect(view.getByText('Not that')).not.toBe(first);
+  });
+
+  it('leaves as it was once it was right: no tick', () => {
+    const view = show({ variant: 'dialog' });
+    fireEvent.change(view.input, { target: { value: 'typed' } });
+    view.now({ status: { value: EPasswordVerifyStatus.VERIFYING } });
+    view.now({ status: { value: EPasswordVerifyStatus.VERIFIED } });
+    expect(view.queryByLabelText('Show passcode')).not.toBeNull();
+    expect(view.input.placeholder).toBe('•••••');
+  });
+
+  it('leaves Return on the empty field to the finger', () => {
+    // A submit button that is off would keep Return from the form.
+    expect(confirm(show({ variant: 'dialog' })).type).toBe('button');
+  });
+});
+
+describe('when the dialog has its turn', () => {
+  const ask = (props: Partial<ComponentProps<typeof PassField>>) => {
+    const onTurn = jest.fn();
+    const Field = (more: ComponentProps<typeof PassField>) => (
+      <TurnContext.Provider value={onTurn}>
+        <DialogField {...more} />
+      </TurnContext.Provider>
+    );
+    return { onTurn, ...show({ inAppStateLock: false, ...props }, Field) };
+  };
+
+  it('is at once without Touch ID', () => {
+    expect(ask({ isEnable: false }).onTurn).toHaveBeenCalled();
+  });
+
+  it('is not while the finger is waited for, nor once it did', async () => {
+    const { onTurn, onBiologyAuth, now } = ask({ isEnable: true });
+    await settle();
+    expect(onBiologyAuth).toHaveBeenCalledTimes(1);
+    now({
+      isEnable: true,
+      status: { value: EPasswordVerifyStatus.VERIFYING },
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+    });
+    now({ isEnable: true, status: { value: EPasswordVerifyStatus.VERIFIED } });
+    expect(onTurn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    EPasswordVerifyStatus.RETRY,
+    EPasswordVerifyStatus.ERROR,
+    EPasswordVerifyStatus.DEFAULT,
+  ])('is when the finger did not do (%s)', async (value) => {
+    const { onTurn, now } = ask({ isEnable: true });
+    await settle();
+    now({
+      isEnable: true,
+      status: { value: EPasswordVerifyStatus.VERIFYING },
+    });
+    now({ isEnable: true, status: { value } });
+    expect(onTurn).toHaveBeenCalled();
+  });
+
+  it('is when the finger could not be asked for', async () => {
+    jest
+      .spyOn(backgroundApiProxy.servicePassword, 'checkBiometricAuthChanged')
+      .mockRejectedValueOnce(new Error('unavailable'));
+    const { onTurn, onBiologyAuth } = ask({ isEnable: true });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(700);
+    });
+    expect(onBiologyAuth).not.toHaveBeenCalled();
+    expect(onTurn).toHaveBeenCalled();
+  });
 });

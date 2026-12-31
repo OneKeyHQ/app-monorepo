@@ -54,7 +54,7 @@ export function PasscodeField({
   // Its name, and its hint while nothing is typed.
   label: string;
   state?: IPasscodeState;
-  // How many letters there were, once it is done and they are wiped.
+  // How many letters there were, once it was right and they are wiped.
   dots?: number;
   finger?: { label: string; icon?: ReactNode; onClick: () => void };
   // An arrow in the field, for a form without a button of its own.
@@ -68,7 +68,7 @@ export function PasscodeField({
   const saidId = useId();
   const [isShown, setIsShown] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
-  const hasDots = state === 'done' && dots > 0;
+  const hasDots = dots > 0;
   const isFinger = state === 'asking' || state === 'done';
   const hint = (isFinger && finger?.label) || label;
 

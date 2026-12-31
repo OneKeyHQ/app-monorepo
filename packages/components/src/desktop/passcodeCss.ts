@@ -1,9 +1,9 @@
-// The field a passcode is typed into (PasscodeField.tsx). What it stands on and where its words go can be the place's own, as
-// on the lock screen (lock/lockCss.ts); left alone it is shadcn's hairline, with a line kept for its words so nothing moves.
+// The field a passcode is typed into (PasscodeField.tsx), as big as any other field. What it stands on and where its words go
+// can be the place's own, as on the lock screen (lock/lockCss.ts); left alone it is shadcn's hairline, with a line kept for its
+// words so nothing moves.
 export const PASSCODE_CSS = `
 .ws-pass { position: relative; }
-.ws-pass [data-slot="input-group"] { height: 40px; border-radius: var(--ws-radius-lg); transition: none; }
-.ws-pass input { font-size: 15px; padding-left: 12px; }
+.ws-pass [data-slot="input-group"] { transition: none; }
 .ws-pass [data-slot="input-group-addon"] { gap: 2px; min-width: 34px; justify-content: flex-end; }
 /* The finger, the arrow, the ring and the check are all on one point. */
 .ws-pass [data-slot="input-group-addon"] > svg { margin-right: -0.8px; }
@@ -18,7 +18,7 @@ export const PASSCODE_CSS = `
 .ws-pass[data-dots] input::placeholder { color: var(--text) !important; opacity: 1; }
 /* As tall as the field to press, and out to its end; to look at, as small as before. Counted from inside the button's own border; one over at the top, as it drops by one when pressed. */
 .ws-pass [data-slot="button"][data-size="icon-xs"] { position: relative; }
-.ws-pass [data-slot="button"][data-size="icon-xs"]::before { content: ''; position: absolute; inset: -10px -2px -9px; }
+.ws-pass [data-slot="button"][data-size="icon-xs"]::before { content: ''; position: absolute; inset: -6px -2px -5px; }
 .ws-pass [data-slot="button"][data-size="icon-xs"]:last-child::before { right: -6px; }
 .ws-pass [data-slot="button"][data-size="icon-xs"]:first-child::before { left: -9px; }
 /* The field's own ring, not shadcn's heavier one, and a pixel less, to stay clear of its edge. */

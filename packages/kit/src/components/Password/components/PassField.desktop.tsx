@@ -13,6 +13,7 @@ import type { Ref } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Dialog, Icon, onVisibilityStateChange } from '@onekeyhq/components';
+import { DialogFoot } from '@onekeyhq/components/src/desktop/AppDialog';
 import {
   PasscodeField,
   shake,
@@ -62,6 +63,9 @@ interface IPassFieldProps {
   // would have nowhere to render.
   inAppStateLock?: boolean;
   className?: string;
+  // Whose it is. A dialog's title asks for the passcode, so the field only says what goes into it; its button is at the dialog's
+  // foot, in place of the arrow in the field; and it leaves as it is once it was right, without a tick.
+  variant: 'lock' | 'dialog';
   // What was typed before the field was there, for a place that is there before it.
   early?: {
     typed: () => string;
@@ -93,10 +97,12 @@ export function PassField({
   onInputPasswordAuth,
   onShowSecureStorageDetails,
   className,
+  variant,
   early,
   onRefuse,
 }: IPassFieldProps) {
   const intl = useIntl();
+  const isInDialog = variant === 'dialog';
   const form = useForm<IPasswordVerifyForm>({
     mode: 'onSubmit',
     reValidateMode: 'onSubmit',
@@ -441,6 +447,17 @@ export function PassField({
         )
       : undefined);
 
+  // In a dialog, which is as high as what is said, that stays while the same passcode is checked again: it would get shorter and
+  // taller in a moment. And every refusal is a new one, to be read out again, even in the same words.
+  const [last, setLast] = useState({ said, status, count: 0 });
+  if (
+    !isVerifying &&
+    (said !== last.said || (isRefused && status !== last.status))
+  ) {
+    setLast({ said, status, count: last.count + 1 });
+  }
+  const saidInDialog = isChecking ? last.said : said;
+
   useEffect(() => {
     const input = inputRef.current;
     if (!isRefused || !input) return;
@@ -449,11 +466,14 @@ export function PassField({
   }, [isRefused, status, onRefuse]);
 
   let state: IPasscodeState | undefined;
-  if (isVerified) state = 'done';
+  if (isVerified && !isInDialog) state = 'done';
   else if (isChecking && isLate) state = 'checking';
   else if (isAsking) state = 'asking';
   else if (showBiologyAuthAction && !count) state = 'finger';
   else if (count) state = 'typed';
+  // A dialog leaves at once when it was right, which says so, and as it was: a tick would only be a flash.
+  const [held, setHeld] = useState(state);
+  if (!isVerified && state !== held) setHeld(state);
 
   return (
     <form
@@ -473,11 +493,15 @@ export function PassField({
         readOnly={isVerifying || isVerified}
         aria-invalid={isError || undefined}
         data-testid="password-input"
-        label={intl.formatMessage({
-          id: ETranslations.auth_enter_your_passcode,
-        })}
-        state={state}
-        dots={count}
+        label={
+          isInDialog
+            ? 'Passcode'
+            : intl.formatMessage({
+                id: ETranslations.auth_enter_your_passcode,
+              })
+        }
+        state={isVerified && isInDialog ? held : state}
+        dots={isVerified ? count : 0}
         finger={
           isEnable
             ? {
@@ -490,11 +514,21 @@ export function PassField({
               }
             : undefined
         }
-        send={{
-          label: intl.formatMessage({ id: ETranslations.global_unlock }),
-          disabled: confirmBtnDisabled,
-        }}
-        said={said}
+        send={
+          isInDialog
+            ? undefined
+            : {
+                label: intl.formatMessage({ id: ETranslations.global_unlock }),
+                disabled: confirmBtnDisabled,
+              }
+        }
+        said={
+          isInDialog && saidInDialog ? (
+            <span key={last.count}>{saidInDialog}</span>
+          ) : (
+            said
+          )
+        }
         until={alertText}
         action={
           onShowSecureStorageDetails ? (
@@ -511,6 +545,21 @@ export function PassField({
           ) : undefined
         }
       />
+      {isInDialog ? (
+        // Not a submit button: while it is off, Return on the empty field would not reach the form, which asks for the finger.
+        // It keeps its color while the passcode is checked, and a second press is nothing.
+        <DialogFoot>
+          {/* oxlint-disable-next-line onekey/require-testid */}
+          <Button
+            data-testid="verifying-password"
+            disabled={!count || confirmBtnDisabled}
+            aria-busy={isVerifying || undefined}
+            onClick={() => void submitPassword()}
+          >
+            {intl.formatMessage({ id: ETranslations.global_confirm })}
+          </Button>
+        </DialogFoot>
+      ) : null}
     </form>
   );
 }

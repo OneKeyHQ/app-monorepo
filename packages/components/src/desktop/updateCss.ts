@@ -58,7 +58,7 @@ html[data-ws-inactive] .ws-up-aside { color: inherit; }
 /* The details. What is new ends where the checks end, and stays quieter than the version it is about. */
 .ws-up-details.ws-up-details { width: 288px; padding: 12px; gap: 8px; cursor: default; user-select: none; font-variant-numeric: normal; }
 .ws-up-details button { font-family: var(--f-family, system-ui); }
-.ws-up-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px -8px 0 0; }
+.ws-up-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px -10px 0 0; }
 .ws-up-head button { position: relative; }
 .ws-up-head button::before { content: ""; position: absolute; inset: -4px; }
 .ws-up-head button:not(:hover) { color: var(--textSubdued); }

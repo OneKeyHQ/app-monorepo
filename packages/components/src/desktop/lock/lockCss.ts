@@ -29,15 +29,15 @@ ${ART_CSS}
 .unl .unl-forgot { position: absolute; bottom: 20px; left: 50%; translate: -50%; color: var(--textSubdued); }
 
 /* The field's own box, at its own place, ready to be typed into: what comes, comes into it. */
-.unl-waiting { position: absolute; inset: 0 0 auto; display: none; height: 40px; border-radius: var(--ws-radius-lg); background: var(--ws-lock-field); box-shadow: var(--ws-ring), var(--ws-shadow-sm); -webkit-app-region: no-drag; }
+.unl-waiting { position: absolute; inset: 0 0 auto; display: none; height: 32px; border-radius: var(--ws-radius-lg); background: var(--ws-lock-field); box-shadow: var(--ws-ring), var(--ws-shadow-sm); -webkit-app-region: no-drag; }
 .unl-waiting:has(input:focus-visible) { box-shadow: var(--ws-focus), var(--ws-shadow-sm); }
-.unl-waiting input { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 0 45px 0 12px; border: 1px solid transparent; outline: 0; background: none; color: inherit; font: inherit; font-size: 15px; }
+.unl-waiting input { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 0 45px 0 10px; border: 1px solid transparent; outline: 0; background: none; color: inherit; font: inherit; }
 .unl-waiting input::placeholder { color: var(--textSubdued); opacity: 1; }
 ${WAITS} .unl-waiting { display: block; }
 ${WAITS} .unl-asked:has(> .unl-waiting) > :not(.unl-waiting) { visibility: hidden; }
 ${WAITS} .unl-forgot { visibility: hidden; }
 /* A quick start says nothing. Where the field shows that it is checking, a slow one shows that it is coming. */
-.unl-waiting svg { position: absolute; right: 8.2px; top: 12px; width: 16px; height: 16px; color: var(--iconSubdued); pointer-events: none; animation: unl-come var(--ws-ms-lock-slow-in) ease-out var(--ws-ms-lock-slow) backwards, unl-turn var(--ws-ms-lock-turn) linear infinite; will-change: transform; }
+.unl-waiting svg { position: absolute; right: 8.2px; top: 8px; width: 16px; height: 16px; color: var(--iconSubdued); pointer-events: none; animation: unl-come var(--ws-ms-lock-slow-in) ease-out var(--ws-ms-lock-slow) backwards, unl-turn var(--ws-ms-lock-turn) linear infinite; will-change: transform; }
 @keyframes unl-come { from { opacity: 0; } }
 @keyframes unl-turn { to { transform: rotate(1turn); } }
 /* What else can be used arrives at once, and only where it was waited for: locking by hand covers at once. */

@@ -14,12 +14,13 @@ const shakeMark = (input: Element) =>
 export function LockField(
   props: Omit<
     ComponentProps<typeof PassField>,
-    'className' | 'early' | 'onRefuse'
+    'variant' | 'className' | 'early' | 'onRefuse'
   >,
 ) {
   return (
     <PassField
       {...props}
+      variant="lock"
       className="unl-field"
       early={EARLY}
       onRefuse={shakeMark}
