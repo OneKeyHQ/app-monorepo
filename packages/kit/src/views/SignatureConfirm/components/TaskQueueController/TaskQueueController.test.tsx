@@ -14,6 +14,8 @@ import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { LinkedDeck } from '@onekeyhq/kit/src/hooks/useLinkedList';
 import type { IHasId } from '@onekeyhq/kit/src/hooks/useLinkedList';
 
+import { showNextQueuedTx } from '../../utils/txQueue';
+
 import TaskQueueController from './TaskQueueController';
 
 type IRefreshParams = { unsignedTx: IUnsignedTxPro };
@@ -122,6 +124,68 @@ describe('TaskQueueController', () => {
       [rebuiltFrom(first)],
     ]);
     expect(taskQueue.size).toBe(2);
+  });
+
+  describe('while the request an arrow moved to is built', () => {
+    // The page still shows the request before it.
+    const pressNextAndHoldTheBuild = () => {
+      let deliver: (unsignedTx: IUnsignedTxPro) => void = () => {};
+      mockRefreshExpiringUnsignedTx.mockReturnValueOnce(
+        new Promise((resolve) => {
+          deliver = resolve;
+        }),
+      );
+      const second = tx('tx-2');
+      const taskQueue = new LinkedDeck<IUnsignedTxPro & IHasId>([
+        tx('tx-1'),
+        second,
+        tx('tx-3'),
+      ]);
+      render(<TaskQueueController taskQueue={taskQueue} />);
+      fireEvent.click(screen.getByTestId('ChevronRightSmallSolid'));
+      return {
+        taskQueue,
+        finishTheBuild: async () => {
+          deliver(rebuiltFrom(second));
+          await waitFor(() => expect(mockPage).toHaveLength(2));
+        },
+      };
+    };
+
+    it('does not move the queue on when the arrow is pressed again', async () => {
+      const { taskQueue, finishTheBuild } = pressNextAndHoldTheBuild();
+
+      fireEvent.click(screen.getByTestId('ChevronRightSmallSolid'));
+      await finishTheBuild();
+
+      expect(taskQueue.current?.uuid).toBe('tx-2');
+      expect(mockPage).toEqual([
+        'decodedTxsInit:false',
+        [rebuiltFrom(tx('tx-2'))],
+      ]);
+      expect(mockRefreshExpiringUnsignedTx).toHaveBeenCalledTimes(1);
+    });
+
+    it('removes no request when Cancel is pressed', async () => {
+      const { taskQueue, finishTheBuild } = pressNextAndHoldTheBuild();
+
+      // What Cancel does on a page with arrows: it leaves the request the
+      // queue stands at, which is not the one on the page yet.
+      void showNextQueuedTx({
+        unsignedTxQueue: taskQueue,
+        updateDecodedTxsInit: (init) =>
+          mockPage.push(`decodedTxsInit:${String(init)}`),
+        updateUnsignedTxs: (unsignedTxs) => mockPage.push(unsignedTxs),
+      });
+      await finishTheBuild();
+
+      expect(taskQueue.size).toBe(3);
+      expect(taskQueue.current?.uuid).toBe('tx-2');
+      expect(mockPage).toEqual([
+        'decodedTxsInit:false',
+        [rebuiltFrom(tx('tx-2'))],
+      ]);
+    });
   });
 
   it('draws nothing without a queue', () => {

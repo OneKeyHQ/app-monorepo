@@ -6,7 +6,7 @@ import { LinkedDeck } from '../../../hooks/useLinkedList';
 import {
   getQueuedTxTransferPayload,
   refreshExpiringTx,
-  showCurrentQueuedTx,
+  showAdjacentQueuedTx,
   showNextQueuedTx,
 } from './txQueue';
 
@@ -162,7 +162,7 @@ describe('showNextQueuedTx', () => {
     expect(page).toEqual(['decodedTxsInit:false', [second]]);
   });
 
-  it('shows only the latest request when one is skipped while it is refreshed', async () => {
+  it('removes nothing more when it is asked for again while the next request is built', async () => {
     const pending = new Map<string, (value: IUnsignedTxPro) => void>();
     mockRefreshExpiringUnsignedTx.mockImplementation(
       ({ unsignedTx }) =>
@@ -172,17 +172,46 @@ describe('showNextQueuedTx', () => {
     );
     const second = tx('tx-2');
     const third = tx('tx-3');
-    const { params, updateUnsignedTxs } = setup([tx('tx-1'), second, third]);
+    const { params, updateUnsignedTxs, unsignedTxQueue } = setup([
+      tx('tx-1'),
+      second,
+      third,
+    ]);
 
+    // Skip, and Skip again before the second request is on the page: it was
+    // never shown, so it is not the one to leave.
     const showingSecond = showNextQueuedTx(params);
-    const showingThird = showNextQueuedTx(params);
-    const rebuiltThird = rebuiltFrom(third);
-    pending.get('tx-3')?.(rebuiltThird);
+    const pressedAgain = showNextQueuedTx(params);
+    expect(unsignedTxQueue.size).toBe(2);
+    expect(unsignedTxQueue.current?.uuid).toBe('tx-2');
     pending.get('tx-2')?.(rebuiltFrom(second));
-    await Promise.all([showingSecond, showingThird]);
+    await Promise.all([showingSecond, pressedAgain]);
 
-    expect(updateUnsignedTxs).toHaveBeenCalledTimes(1);
-    expect(updateUnsignedTxs).toHaveBeenCalledWith([rebuiltThird]);
+    expect(updateUnsignedTxs.mock.calls).toEqual([[[rebuiltFrom(second)]]]);
+    expect(mockRefreshExpiringUnsignedTx).toHaveBeenCalledTimes(1);
+
+    // Shown, the second request can be left like any other.
+    const showingThird = showNextQueuedTx(params);
+    pending.get('tx-3')?.(rebuiltFrom(third));
+    await showingThird;
+
+    expect(unsignedTxQueue.size).toBe(1);
+    expect(updateUnsignedTxs).toHaveBeenLastCalledWith([rebuiltFrom(third)]);
+  });
+
+  it('moves on again after a request that could not be refreshed', async () => {
+    mockRefreshExpiringUnsignedTx.mockRejectedValue(new Error('network'));
+    const third = tx('tx-3');
+    const { params, updateUnsignedTxs } = setup([
+      tx('tx-1'),
+      tx('tx-2'),
+      third,
+    ]);
+
+    await showNextQueuedTx(params);
+    await showNextQueuedTx(params);
+
+    expect(updateUnsignedTxs).toHaveBeenLastCalledWith([third]);
   });
 
   it('does nothing more when the queue has no next request', async () => {
@@ -228,8 +257,8 @@ describe('refreshExpiringTx', () => {
 });
 
 // The arrows of the queue move to a request without leaving one.
-describe('showCurrentQueuedTx', () => {
-  it('shows the request the arrows moved to as it was built again, and keeps the whole queue', async () => {
+describe('showAdjacentQueuedTx', () => {
+  it('shows the request the arrows move to as it was built again, and keeps the whole queue', async () => {
     const first = tx('tx-1');
     const second = tx('tx-2');
     const { params, page, unsignedTxQueue } = setup([first, second]);
@@ -237,10 +266,8 @@ describe('showCurrentQueuedTx', () => {
       rebuiltFrom(unsignedTx),
     );
 
-    unsignedTxQueue.next();
-    await showCurrentQueuedTx(params);
-    unsignedTxQueue.prev();
-    await showCurrentQueuedTx(params);
+    await showAdjacentQueuedTx(params, 'next');
+    await showAdjacentQueuedTx(params, 'prev');
 
     // The button is held back each time before the request changes, and a
     // request that is come back to is refreshed again.
@@ -253,7 +280,7 @@ describe('showCurrentQueuedTx', () => {
     expect(unsignedTxQueue.size).toBe(2);
   });
 
-  it('shows only the request the queue stands at when the arrows are pressed twice', async () => {
+  it('keeps the queue where the arrows moved it until that request is shown', async () => {
     const pending = new Map<string, (value: IUnsignedTxPro) => void>();
     mockRefreshExpiringUnsignedTx.mockImplementation(
       ({ unsignedTx }) =>
@@ -262,22 +289,23 @@ describe('showCurrentQueuedTx', () => {
         }),
     );
     const second = tx('tx-2');
-    const third = tx('tx-3');
     const { params, updateUnsignedTxs, unsignedTxQueue } = setup([
       tx('tx-1'),
       second,
-      third,
+      tx('tx-3'),
     ]);
 
-    unsignedTxQueue.next();
-    const showingSecond = showCurrentQueuedTx(params);
-    unsignedTxQueue.next();
-    const showingThird = showCurrentQueuedTx(params);
+    const showingSecond = showAdjacentQueuedTx(params, 'next');
+    // The arrow again, and Cancel: neither acts on a request that is not on
+    // the page yet.
+    const pressedAgain = showAdjacentQueuedTx(params, 'next');
+    const cancelled = showNextQueuedTx(params);
     pending.get('tx-2')?.(rebuiltFrom(second));
-    pending.get('tx-3')?.(rebuiltFrom(third));
-    await Promise.all([showingSecond, showingThird]);
+    await Promise.all([showingSecond, pressedAgain, cancelled]);
 
-    expect(updateUnsignedTxs.mock.calls).toEqual([[[rebuiltFrom(third)]]]);
+    expect(unsignedTxQueue.size).toBe(3);
+    expect(unsignedTxQueue.current?.uuid).toBe('tx-2');
+    expect(updateUnsignedTxs.mock.calls).toEqual([[[rebuiltFrom(second)]]]);
   });
 });
 

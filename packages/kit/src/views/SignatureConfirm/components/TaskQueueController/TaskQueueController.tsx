@@ -12,7 +12,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { showCurrentQueuedTx } from '../../utils/txQueue';
+import { showAdjacentQueuedTx } from '../../utils/txQueue';
 
 type IProps<T> = {
   taskQueue: LinkedDeck<T & IHasId> | undefined;
@@ -31,21 +31,18 @@ function TaskQueueController<T>(props: IProps<T>) {
         return;
       }
 
-      if (direction === 'prev') {
-        taskQueue.prev();
-      } else {
-        taskQueue.next();
-      }
-
-      // As when a request is left: the one the queue stands at now is
-      // refreshed before it is shown, and the button waits for it.
-      void showCurrentQueuedTx({
-        unsignedTxQueue: taskQueue as unknown as LinkedDeck<
-          IUnsignedTxPro & IHasId
-        >,
-        updateDecodedTxsInit,
-        updateUnsignedTxs,
-      });
+      // As when a request is left: the one the queue moves to is refreshed
+      // before it is shown, and the button waits for it.
+      void showAdjacentQueuedTx(
+        {
+          unsignedTxQueue: taskQueue as unknown as LinkedDeck<
+            IUnsignedTxPro & IHasId
+          >,
+          updateDecodedTxsInit,
+          updateUnsignedTxs,
+        },
+        direction,
+      );
     },
     [taskQueue, updateDecodedTxsInit, updateUnsignedTxs],
   );
