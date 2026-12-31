@@ -107,7 +107,12 @@ jest.mock(
   () => ({ getBorrowDoneInfo: jest.fn() }),
 );
 jest.mock('@onekeyhq/kit/src/views/Earn/protocols', () => ({
-  getEarnProtocol: () => ({ getStakePresentation: () => ({}) }),
+  getEarnProtocol: (provider?: string) => ({
+    getStakePresentation: () =>
+      provider?.toLowerCase() === 'pendle'
+        ? { transactionLayout: 'market' }
+        : {},
+  }),
 }));
 jest.mock('../../../components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: jest
@@ -189,6 +194,8 @@ const LAST_BOX: IEarnAmountBoxCarry = {
   currency: '$',
   balance: '49.4256',
 };
+
+const SWITCH_CARRY = { box: { current: LAST_BOX }, keepsToken: true };
 
 function shell(
   carry: {
@@ -281,6 +288,35 @@ describe('the loading form’s amount box', () => {
     },
   );
 
+  it.each(['', '0', undefined])(
+    'uses ManageSectionShell with disabled Buy button instead of SpecialManageSectionShell when switching to Pendle USDe in columns without a positive amount (%p, OK-70844, P2-R14-02)',
+    (initialAmount) => {
+      const view = render(
+        <EarnFormActionPlacementContext.Provider value={400}>
+          <EarnAmountBoxCarryContext.Provider value={SWITCH_CARRY}>
+            <ManagePositionContent
+              networkId="evm--1"
+              symbol="USDe"
+              provider="Pendle"
+              accountId="account-1"
+              isInModalContext
+              depositOnly
+              initialAmount={initialAmount}
+              payWith={{ preferSymbol: 'USDT' }}
+              offerSwitch={<div />}
+            />
+          </EarnAmountBoxCarryContext.Provider>
+        </EarnFormActionPlacementContext.Provider>,
+      );
+      expect(view.queryByTestId('earn-loading-summary')).toBeNull();
+      expect(view.queryByTestId('earn-loading-action')).toBeNull();
+      expect(view.queryByText(ETranslations.earn_holdings)).toBeNull();
+      const button = view.getByTestId('earn-manage-shell-confirm');
+      expect(button.hasAttribute('disabled')).toBe(true);
+      expect(button.textContent).toBe(ETranslations.global_buy);
+    },
+  );
+
   it('is grey bars the first time, with no box to keep', () => {
     const view = render(shell(null));
     expect(view.queryByTestId('amount-box')).toBeNull();
@@ -338,8 +374,6 @@ describe('the loading form’s amount box', () => {
     expect(view.queryByTestId('amount-box')).toBeNull();
   });
 });
-
-const SWITCH_CARRY = { box: { current: LAST_BOX }, keepsToken: true };
 
 it('keeps the desktop clock in place before the new offer starts loading', () => {
   const onHeaderRightChange = jest.fn();

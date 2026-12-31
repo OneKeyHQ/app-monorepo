@@ -1083,6 +1083,9 @@ function EarnOffersDepositContent({
   const selectedStrategyKindRef = useRef<string | undefined>(undefined);
   const activeEffectivePayKeyRef = useRef<string | undefined>(startPayKey);
   const activeSelectedOfferKeyRef = useRef<string | undefined>(undefined);
+  const activeSelectedSymbolRef = useRef<string | undefined>(undefined);
+  const activeOfferNetworkIdRef = useRef<string | undefined>(networkId);
+  const activePickedClassSymbolRef = useRef<string | undefined>(undefined);
   const activeOfferDirectInputsKeyRef = useRef<string | undefined>(undefined);
   const activeDefaultAssetScopeKeyRef = useRef<string | undefined>(undefined);
   const currentResolvedPayCurrencyRef = useRef<string | undefined>(undefined);
@@ -1100,6 +1103,9 @@ function EarnOffersDepositContent({
     setHandoffPayCurrency((prev) => (prev === undefined ? prev : undefined));
   }, []);
   const defaultPayRevisionRef = useRef(0);
+  const [childDefaultPayResolver, setChildDefaultPayResolver] = useState<
+    IEarnDefaultPaySymbolResolver | undefined
+  >(undefined);
   const latestChildDefaultResolverRef = useRef<
     IEarnDefaultPaySymbolResolver | undefined
   >(undefined);
@@ -1117,6 +1123,9 @@ function EarnOffersDepositContent({
     defaultPaySymbolByNetworkAssetRef.current.clear();
     paySymbolByKeyRef.current.clear();
     latestChildDefaultResolverRef.current = undefined;
+    if (childDefaultPayResolver !== undefined) {
+      setChildDefaultPayResolver(undefined);
+    }
     handoffPayCurrencyRef.current = undefined;
     handoffBoundKeyRef.current = undefined;
     handoffScopeRef.current = undefined;
@@ -1155,6 +1164,38 @@ function EarnOffersDepositContent({
     () =>
       startPayKey === USD_AI_USDC_PAY_KEY && !offerKey?.startsWith('strategy:'),
   );
+  const handleDefaultPayResolverChange = useCallback<
+    NonNullable<IManagePositionPayWith['onDefaultPayResolverChange']>
+  >(
+    (resolver) => {
+      if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      if (latestChildDefaultResolverRef.current === resolver) return;
+      latestChildDefaultResolverRef.current = resolver;
+      defaultPaySymbolByOfferKeyRef.current.clear();
+      defaultPaySymbolByNetworkAssetRef.current.clear();
+      if (
+        !handoffPayCurrencyRef.current &&
+        !activeEffectivePayKeyRef.current &&
+        resolver &&
+        resolver.isAuthoritative !== false
+      ) {
+        const resolved = resolver({
+          depositSymbol: activeSelectedSymbolRef.current ?? '',
+          depositNetworkId: activeOfferNetworkIdRef.current ?? '',
+          preferSymbol: activePickedClassSymbolRef.current,
+        });
+        const fallbackSym =
+          resolved ||
+          activePickedClassSymbolRef.current ||
+          activeSelectedSymbolRef.current;
+        if (fallbackSym) {
+          currentResolvedPayCurrencyRef.current = fallbackSym.toUpperCase();
+        }
+      }
+      setChildDefaultPayResolver(() => resolver);
+    },
+    [isScopedDraftCurrent],
+  );
   const handlePayTokenChange = useCallback<
     NonNullable<IManagePositionPayWith['onTokenChange']>
   >(
@@ -1165,8 +1206,24 @@ function EarnOffersDepositContent({
       const ownerOfferKey = activeSelectedOfferKeyRef.current;
       const defaultAssetScopeKey = activeDefaultAssetScopeKeyRef.current;
       const vaultInputsKey = activeOfferDirectInputsKeyRef.current;
-      if (token?.resolveDefaultPaySymbol) {
+      if (
+        token?.resolveDefaultPaySymbol &&
+        latestChildDefaultResolverRef.current !== token.resolveDefaultPaySymbol
+      ) {
         latestChildDefaultResolverRef.current = token.resolveDefaultPaySymbol;
+        setChildDefaultPayResolver(() => token.resolveDefaultPaySymbol);
+      }
+      if (!token && !observedPayKey) {
+        defaultPaySymbolByOfferKeyRef.current.clear();
+        defaultPaySymbolByNetworkAssetRef.current.clear();
+        if (!handoffPayCurrencyRef.current) {
+          const fallbackSym =
+            activePickedClassSymbolRef.current ||
+            activeSelectedSymbolRef.current;
+          if (fallbackSym) {
+            currentResolvedPayCurrencyRef.current = fallbackSym.toUpperCase();
+          }
+        }
       }
       if (token?.symbol) {
         const upperTokenSymbol = token.symbol.toUpperCase();
@@ -1250,11 +1307,13 @@ function EarnOffersDepositContent({
       selectedKey: payKey,
       onSelectedKeyChange: handlePayKeyChange,
       preferSymbol: pickedClass ? classPaySymbol : undefined,
+      onDefaultPayResolverChange: handleDefaultPayResolverChange,
       onTokenChange: handlePayTokenChange,
       acrossNetworks: isAcrossNetworks,
     }),
     [
       classPaySymbol,
+      handleDefaultPayResolverChange,
       isAcrossNetworks,
       openingAmount,
       payKey,
@@ -1439,11 +1498,13 @@ function EarnOffersDepositContent({
   // A pick in the title keeps the card it was on where the new list has
   // it: one token's card stays checked as its kind is compared, and back
   const [keyPickId, setKeyPickId] = useState(pickId);
+  const [keyAssetScope, setKeyAssetScope] = useState(assetScope);
   // What was typed, carried to a form another token starts over
   const typedAmountRef = useRef(openingAmount ?? '');
   const [startAmount, setStartAmount] = useState(openingAmount);
   if (keyPickId !== pickId) {
     setKeyPickId(pickId);
+    setKeyAssetScope(assetScope);
     handoffPayCurrencyRef.current = undefined;
     handoffBoundKeyRef.current = undefined;
     handoffScopeRef.current = undefined;
@@ -1493,6 +1554,9 @@ function EarnOffersDepositContent({
     } else {
       setPick({ key: undefined, route: undefined, assetScope });
     }
+  } else if (keyAssetScope !== assetScope) {
+    setKeyAssetScope(assetScope);
+    setStartAmount(typedAmountRef.current || undefined);
   }
   // The offer asked for, else the best rate, once both the protocol list and
   // the lending markets are in: a market paying more would otherwise take the
@@ -1967,6 +2031,11 @@ function EarnOffersDepositContent({
   const selectedSymbol = selected
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
+  activeSelectedSymbolRef.current = selectedSymbol;
+  activeOfferNetworkIdRef.current = selected
+    ? getOfferNetworkId(selected) || networkId
+    : networkId;
+  activePickedClassSymbolRef.current = pickedClass ? classPaySymbol : undefined;
   const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
   const isSelectedUsdAiOffer = Boolean(
     selected?.kind === 'protocol' &&
@@ -2020,6 +2089,9 @@ function EarnOffersDepositContent({
   if (lastParentHoldingsContentKeyRef.current !== parentHoldingsContentKey) {
     lastParentHoldingsContentKeyRef.current = parentHoldingsContentKey;
     latestChildDefaultResolverRef.current = undefined;
+    if (childDefaultPayResolver !== undefined) {
+      setChildDefaultPayResolver(undefined);
+    }
     defaultPaySymbolByOfferKeyRef.current.clear();
     defaultPaySymbolByNetworkAssetRef.current.clear();
   }
@@ -2231,7 +2303,9 @@ function EarnOffersDepositContent({
       }) &&
       offerNet === getNetworkIdsMap().arbitrum;
     const liveDefaultResolver =
-      latestChildDefaultResolverRef.current ?? networkDefaultPayResolver;
+      (latestChildDefaultResolverRef.current && childDefaultPayResolver
+        ? childDefaultPayResolver
+        : latestChildDefaultResolverRef.current) ?? networkDefaultPayResolver;
     if (!prefersOpeningDepositToken) {
       if (
         payToken &&
@@ -2382,6 +2456,7 @@ function EarnOffersDepositContent({
     );
   }, [
     assetTokens,
+    childDefaultPayResolver,
     classPaySymbol,
     directPayInputsByOffer,
     effectiveHandoffPayCurrency,
@@ -2408,7 +2483,7 @@ function EarnOffersDepositContent({
     { selectionIdentity: string; payKey: string | undefined } | undefined
   >(undefined);
   const pendingDraftAmountClearRef = useRef(false);
-  const candidateAmount = startAmount || typedAmountRef.current;
+  const candidateAmount = typedAmountRef.current || startAmount;
   const selectionIdentity = selected ? `${pickId}|${selected.key}` : undefined;
   if (
     selectionIdentity &&
@@ -2613,6 +2688,8 @@ function EarnOffersDepositContent({
       setAmountPayCurrency(nextPayCurrency);
       if (value === '') {
         setStartAmount(undefined);
+      } else {
+        setStartAmount((prev) => (prev === undefined ? prev : value));
       }
       // A box with no amount left (emptied, or "0." after a Backspace) has
       // no figures to carry to the next protocol, nor to the next amount

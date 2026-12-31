@@ -1770,6 +1770,10 @@ const StakeSectionContent = ({
   const reportedPayNetworkId = handoff ? networkId : payTokenNetworkId;
   const reportedPayIsPicked = handoff ? true : isPayTokenPicked;
   const resolveDefaultPaySymbol = pay.resolveDefaultPaySymbol;
+  const onDefaultPayResolverChange = payWith?.onDefaultPayResolverChange;
+  useEffect(() => {
+    onDefaultPayResolverChange?.(resolveDefaultPaySymbol);
+  }, [onDefaultPayResolverChange, resolveDefaultPaySymbol]);
   useEffect(() => {
     onPayTokenChange?.(
       reportedPaySymbol

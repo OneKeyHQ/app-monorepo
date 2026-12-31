@@ -102,6 +102,32 @@ export type IManagePositionPayWith = {
     symbol: string;
     payKey?: string;
   }) => void;
+  onDefaultPayResolverChange?: (
+    resolver?: ((params: {
+      depositSymbol: string;
+      depositNetworkId: string;
+      preferSymbol?: string;
+      depositToken?: {
+        address?: string;
+        isNative?: boolean;
+        decimals?: number;
+        balanceMultiplier?: string;
+      };
+      swapOutputToken?: {
+        address?: string;
+        isNative?: boolean;
+        decimals?: number;
+        balanceMultiplier?: string;
+      };
+      zapInputs?: Array<{ address?: string; isNative?: boolean }>;
+      supportsSwapFunding?: boolean;
+      supportsStandaloneSwap?: boolean;
+      acrossNetworks?: boolean;
+    }) => string | undefined) & {
+      isAuthoritative?: boolean;
+      walletFingerprint?: string;
+    },
+  ) => void;
   onTokenChange?: (token?: {
     symbol: string;
     networkId?: string;
@@ -1060,9 +1086,14 @@ export function ManagePositionContent({
       ].includes(type),
     [type],
   );
+  const isMarketLayout =
+    getEarnProtocol(provider).getStakePresentation().transactionLayout ===
+    'market';
   const normalizedSymbol = symbol.toLowerCase();
   const isSpecialManage =
-    !isBorrowType && ['usde', 'ada'].includes(normalizedSymbol);
+    !isBorrowType &&
+    !isMarketLayout &&
+    ['usde', 'ada'].includes(normalizedSymbol);
   const isUSDEManage = !isBorrowType && normalizedSymbol === 'usde';
   const isADAManage = !isBorrowType && normalizedSymbol === 'ada';
 
@@ -1251,10 +1282,7 @@ export function ManagePositionContent({
       <ManageSectionShell
         type={type}
         defaultTab={defaultTab}
-        isPendleProvider={
-          getEarnProtocol(provider).getStakePresentation().transactionLayout ===
-          'market'
-        }
+        isPendleProvider={isMarketLayout}
         fallbackTokenImageUri={fallbackTokenImageUri}
         depositOnly={depositOnly}
         withdrawOnly={withdrawOnly}
@@ -1273,10 +1301,7 @@ export function ManagePositionContent({
     );
   }
 
-  if (
-    getEarnProtocol(provider).getStakePresentation().transactionLayout ===
-    'market'
-  ) {
+  if (isMarketLayout) {
     if (shouldShowWarning && warningElement) {
       return <YStack px="$5">{warningElement}</YStack>;
     }

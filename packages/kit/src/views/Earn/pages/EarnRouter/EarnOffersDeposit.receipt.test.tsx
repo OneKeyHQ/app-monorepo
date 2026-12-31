@@ -70,6 +70,16 @@ let mockCurrentForm: {
       symbol: string;
       payKey?: string;
     }) => void;
+    onDefaultPayResolverChange?: (
+      resolver?: ((params: {
+        depositSymbol: string;
+        depositNetworkId: string;
+        preferSymbol?: string;
+      }) => string | undefined) & {
+        isAuthoritative?: boolean;
+        walletFingerprint?: string;
+      },
+    ) => void;
     onTokenChange?: (token?: {
       symbol: string;
       networkId?: string;
@@ -4420,5 +4430,87 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.initialAmount).toBe('0.01');
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
     sameSymbolNetView.unmount();
+
+    // Case J (P2-R13-01 async swapNetworks / payableSymbols arrival dropping ZEC/TEST -> onTokenChange(undefined) + onDefaultPayResolverChange): typing '25' tags 'USDC' and preserves across Base remount
+    const asyncFilterView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC' }}
+        networkAssets={onlyExcludedAssets}
+      />,
+    );
+    // Before swapNetworks arrives, child briefly saw ZEC
+    act(() => {
+      const preFilterResolver = Object.assign(() => 'ZEC', {
+        isAuthoritative: true,
+        walletFingerprint: 'zec-before-filter',
+      });
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(preFilterResolver);
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ZEC',
+        networkId: 'zec--0',
+        address: '',
+        isNative: true,
+        isPicked: false,
+        resolveDefaultPaySymbol: preFilterResolver,
+      });
+    });
+    // Async swapNetworks arrives: ZEC is filtered out, no payToken left -> onTokenChange(undefined) + updated empty authoritative resolver
+    act(() => {
+      const postFilterResolver = Object.assign(() => undefined, {
+        isAuthoritative: true,
+        walletFingerprint: 'zec-after-filter',
+      });
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(postFilterResolver);
+      mockCurrentForm.payWith?.onTokenChange?.(undefined);
+    });
+    act(() => {
+      mockCurrentForm.onAmountChange?.('25');
+    });
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDC');
+    fireEvent.click(screen.getByRole('button', { name: 'base-morpho-1' }));
+    expect(mockCurrentForm.initialAmount).toBe('25');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDC');
+    asyncFilterView.unmount();
+
+    // Case K (P2-R15-01 editing a landed handoff amount '10' -> '1' / '7' / '0' before switching Arbitrum USDC -> Base USDC): Base mounts with edited amount when both pay in USDC, never stale '10'
+    const usdcHeldAcrossNetAssets: IEarnNetworkAssets = {
+      ...sameSymbolNetAssets,
+      heldNetworkIdsBySymbol: new Map([['usdc', ['evm--42161']]]),
+      heldFiatBySymbol: new Map([['usdc', new Map([['evm--42161', 10]])]]),
+    };
+    ['1', '7', '0'].forEach((editedAmount) => {
+      const editHandoffView = render(
+        <EarnOffersDeposit
+          symbol="USDC"
+          networkId="evm--42161"
+          offerKey="arb-morpho-1"
+          assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+          networkAssets={usdcHeldAcrossNetAssets}
+        />,
+      );
+      act(() => {
+        mockCurrentForm.payWith?.onHandoffAmount?.({
+          amount: '10',
+          symbol: 'USDC',
+        });
+      });
+      act(() => {
+        mockCurrentForm.onAmountChange?.(editedAmount);
+      });
+      editHandoffView.rerender(
+        <EarnOffersDeposit
+          symbol="USDC"
+          networkId="evm--8453"
+          offerKey="base-morpho-1"
+          assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--8453' }}
+          networkAssets={usdcHeldAcrossNetAssets}
+        />,
+      );
+      expect(mockCurrentForm.initialAmount).toBe(editedAmount);
+      editHandoffView.unmount();
+    });
   });
 });
