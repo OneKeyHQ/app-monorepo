@@ -357,7 +357,10 @@ export const ManageSectionShell = ({
   // OK-70844: switching protocols with no positive amount entered keeps the
   // quote area quiet and renders a disabled CTA instead of loading skeletons.
   const isZeroAmountOfferSwitch = Boolean(
-    isWideColumnDeposit && carriedBox && !hasPositiveInitialAmount,
+    isWideColumnDeposit &&
+    (isEarnDepositForm || isPendleDepositForm) &&
+    boxCarry?.box.current &&
+    !hasPositiveInitialAmount,
   );
   const columnPending = isWideColumnDeposit && !isZeroAmountOfferSwitch;
   const shellAction = columnPending ? (

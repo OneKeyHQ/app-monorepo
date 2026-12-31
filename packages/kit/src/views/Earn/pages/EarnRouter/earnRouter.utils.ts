@@ -505,7 +505,7 @@ export function pickDefaultPayTokenAcrossNetworks(
   return paysHere(all) ?? all[0];
 }
 
-export type IEarnDefaultPaySymbolResolver = (params: {
+export type IEarnDefaultPaySymbolResolver = ((params: {
   depositSymbol: string;
   depositNetworkId: string;
   preferSymbol?: string;
@@ -515,21 +515,53 @@ export type IEarnDefaultPaySymbolResolver = (params: {
   supportsSwapFunding?: boolean;
   supportsStandaloneSwap?: boolean;
   acrossNetworks?: boolean;
-}) => string | undefined;
+}) => string | undefined) & {
+  isAuthoritative?: boolean;
+  walletFingerprint?: string;
+};
+
+export function buildEarnWalletHoldingsFingerprint(
+  groups: IEarnDesktopWalletNetworkGroup[],
+): string {
+  return groups
+    .map((group) => {
+      const entries = (group.tokens ?? [])
+        .map((token) => {
+          const fiat = group.map?.[token.$key];
+          if (
+            !fiat ||
+            token.defiMarked ||
+            fiat.sharedBalanceExcludedFromTotal
+          ) {
+            return '';
+          }
+          return `${token.$key}:${fiat.balanceParsed ?? ''}:${fiat.fiatValue ?? ''}:${fiat.currency ?? ''}`;
+        })
+        .filter(Boolean)
+        .toSorted()
+        .join(',');
+      return `${group.networkId ?? ''}|${group.accountId ?? ''}|${entries}`;
+    })
+    .toSorted()
+    .join(';');
+}
 
 export function createEarnDefaultPaySymbolResolver({
   groups,
   payableSymbols,
   swapNetworks,
   getSwapNetworks,
+  isWalletLoaded = true,
 }: {
   groups: IEarnDesktopWalletNetworkGroup[];
   payableSymbols?: Set<string>;
   swapNetworks?: IEarnSwapNetworkSupport[];
   getSwapNetworks?: () => IEarnSwapNetworkSupport[] | undefined;
+  isWalletLoaded?: boolean;
 }): IEarnDefaultPaySymbolResolver {
   const payable = payableSymbols?.size ? payableSymbols : undefined;
-  return ({
+  const walletFingerprint = buildEarnWalletHoldingsFingerprint(groups);
+  const resolver: IEarnDefaultPaySymbolResolver = ({
     depositSymbol,
     depositNetworkId,
     preferSymbol,
@@ -610,6 +642,9 @@ export function createEarnDefaultPaySymbolResolver({
     }
     return pickDefaultPayToken(tokens, funding)?.token.symbol;
   };
+  resolver.isAuthoritative = isWalletLoaded;
+  resolver.walletFingerprint = walletFingerprint;
+  return resolver;
 }
 
 /**

@@ -498,9 +498,10 @@ export function useEarnNetworkAssets({
               typeof getCachedPayWithSwapNetworks === 'function'
                 ? getCachedPayWithSwapNetworks
                 : undefined,
+            isWalletLoaded,
           })
         : undefined,
-    [payableSymbols, swapNetworks, wallet.networkGroups],
+    [isWalletLoaded, payableSymbols, swapNetworks, wallet.networkGroups],
   );
   return useMemo(() => {
     const accountScope =

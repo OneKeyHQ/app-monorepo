@@ -4254,7 +4254,7 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
       });
     });
     fireEvent.click(screen.getByRole('button', { name: 'base-morpho-1' }));
-    // Only child usePayTokens refreshes so ETH ($100) now outranks USDT ($10), while parent networkAssets remains un-refreshed
+    // Only child usePayTokens refreshes so ETH ($100) now outranks USDT ($10), while parent networkAssets rebuilds new catalog/Map references with unchanged stale balances (P2-R9-01)
     act(() => {
       mockCurrentForm.payWith?.onTokenChange?.({
         symbol: 'ETH',
@@ -4266,9 +4266,159 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
       });
       mockCurrentForm.onAmountChange?.('0.01');
     });
+    const rebuiltStaleParentAssets: IEarnNetworkAssets = {
+      ...staleParentWithNonPayableAssets,
+      tokens: staleParentWithNonPayableAssets.tokens.map((t) => ({ ...t })),
+      heldNetworkIdsBySymbol: new Map([
+        ['eth', ['evm--42161']],
+        ['usdt', ['evm--42161']],
+        ['test', ['evm--42161']],
+      ]),
+      heldFiatBySymbol: new Map([
+        ['eth', new Map([['evm--42161', 1]])],
+        ['usdt', new Map([['evm--42161', 10]])],
+        ['test', new Map([['evm--42161', 500]])],
+      ]),
+    };
+    childRefreshView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC' }}
+        networkAssets={rebuiltStaleParentAssets}
+      />,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-1' }));
     expect(mockCurrentForm.initialAmount).toBe('0.01');
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
     childRefreshView.unmount();
+
+    // Case H (P2-R13-01 authoritative empty resolver): when all wallet holdings are non-payable (TEST/ZEC) so resolver returns undefined, fall back to depositSymbol ('USDC') rather than excluded 'TEST'
+    const onlyExcludedAssets: IEarnNetworkAssets = {
+      ...staleParentWithNonPayableAssets,
+      tokens: [
+        {
+          symbol: 'TEST',
+          name: 'Test Token',
+          logoURI: '',
+          type: 'other',
+          fiatValue: 500,
+          balance: '500',
+          networks: [
+            { id: 'evm--42161', name: 'Arbitrum', logoURI: '', fiatValue: 500 },
+          ],
+          addresses: [],
+          isListed: true,
+        },
+      ],
+      payableSymbols: new Set(['usdc', 'usdt']),
+      heldNetworkIdsBySymbol: new Map([['test', ['evm--42161']]]),
+      heldFiatBySymbol: new Map([['test', new Map([['evm--42161', 500]])]]),
+      resolveDefaultPaySymbol: Object.assign(() => undefined, {
+        isAuthoritative: true,
+        walletFingerprint: 'only-test-500',
+      }),
+    };
+    const excludedOnlyView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC' }}
+        networkAssets={onlyExcludedAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDC',
+        networkId: 'evm--42161',
+        address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+        isNative: false,
+        isPicked: false,
+        resolveDefaultPaySymbol: Object.assign(() => undefined, {
+          isAuthoritative: true,
+          walletFingerprint: 'only-test-500',
+        }),
+      });
+      mockCurrentForm.onAmountChange?.('25');
+    });
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDC');
+    fireEvent.click(screen.getByRole('button', { name: 'base-morpho-1' }));
+    expect(mockCurrentForm.initialAmount).toBe('25');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDC');
+    excludedOnlyView.unmount();
+
+    // Case I (P2-R14-01 same-symbol cross-network header switch after USDC handoff clear): switching Arbitrum USDC -> Base USDC clears stale USDC handoff so 0.01 ETH carries across Base offers
+    const baseMorpho2 = {
+      ...baseMorphoOffer,
+      key: 'base-morpho-2',
+      apr: 4.5,
+      item: {
+        ...baseMorphoOffer.item,
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Base Morpho 2',
+          vault: '0x3333333333333333333333333333333333333333',
+        },
+      },
+    };
+    mockVisibleOffers = [
+      arbMorpho1,
+      baseMorphoOffer,
+      baseMorpho2,
+    ] as unknown as typeof mockOffers;
+    const sameSymbolNetAssets: IEarnNetworkAssets = {
+      ...splitHoldingAssets,
+      offersBySymbol: new Map([
+        [
+          'usdc',
+          [arbMorpho1 as never, baseMorphoOffer as never, baseMorpho2 as never],
+        ],
+      ]),
+    };
+    const sameSymbolNetView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={sameSymbolNetAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onHandoffAmount?.({
+        amount: '10',
+        symbol: 'USDC',
+      });
+    });
+    act(() => {
+      mockCurrentForm.onAmountChange?.('');
+    });
+    // Switch header assetPick from Arbitrum USDC to Base USDC (same symbol 'USDC', different networkId)
+    sameSymbolNetView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--8453"
+        offerKey="base-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--8453' }}
+        networkAssets={sameSymbolNetAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--42161',
+        address: '',
+        isNative: true,
+        isPicked: false,
+      });
+      mockCurrentForm.onAmountChange?.('0.01');
+    });
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
+    fireEvent.click(screen.getByRole('button', { name: 'base-morpho-2' }));
+    expect(mockCurrentForm.initialAmount).toBe('0.01');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
+    sameSymbolNetView.unmount();
   });
 });

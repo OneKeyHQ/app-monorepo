@@ -259,6 +259,28 @@ describe('the loading form’s amount box', () => {
     },
   );
 
+  it.each(['', '0', undefined])(
+    'skips quote and action skeletons and shows disabled Buy button when switching to Pendle in columns without a positive amount (%p, OK-70844, P2-R14-02)',
+    (initialAmount) => {
+      const view = render(
+        <EarnFormActionPlacementContext.Provider value={400}>
+          {shell(
+            {
+              box: { current: LAST_BOX },
+              keepsToken: false,
+            },
+            { initialAmount, isPendleProvider: true },
+          )}
+        </EarnFormActionPlacementContext.Provider>,
+      );
+      expect(view.queryByTestId('earn-loading-summary')).toBeNull();
+      expect(view.queryByTestId('earn-loading-action')).toBeNull();
+      const button = view.getByTestId('earn-manage-shell-confirm');
+      expect(button.hasAttribute('disabled')).toBe(true);
+      expect(button.textContent).toBe(ETranslations.global_buy);
+    },
+  );
+
   it('is grey bars the first time, with no box to keep', () => {
     const view = render(shell(null));
     expect(view.queryByTestId('amount-box')).toBeNull();

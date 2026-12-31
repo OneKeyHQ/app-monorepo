@@ -459,9 +459,16 @@ export function usePayTokens({
             groups: wallet.networkGroups,
             payableSymbols,
             swapNetworks,
+            isWalletLoaded: wallet.isLoaded,
           })
         : undefined,
-    [ownerMatchesForm, payableSymbols, swapNetworks, wallet.networkGroups],
+    [
+      ownerMatchesForm,
+      payableSymbols,
+      swapNetworks,
+      wallet.isLoaded,
+      wallet.networkGroups,
+    ],
   );
   // After a transaction: the wallet's balances, and the picks' own, which
   // the wallet's list doesn't carry
