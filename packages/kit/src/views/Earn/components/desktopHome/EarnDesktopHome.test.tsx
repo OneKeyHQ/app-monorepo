@@ -1167,9 +1167,15 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
           investments: [],
           isLoading: false,
           isSettled: true,
+          principalRead: 'complete',
         }}
       />,
     );
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      hasPositions: 'false',
+      holdCount: '1',
+      holdDisabled: 'true',
+    });
     expect(screen.getByTestId('earn-assets-retry')).toBeTruthy();
   });
 });

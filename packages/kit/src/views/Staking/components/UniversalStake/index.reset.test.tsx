@@ -2299,18 +2299,34 @@ describe('EtherFi USDT approval reset', () => {
         '22 SETTLED_PT',
       );
 
-      // Pre-approval Pendle header refresh works when !isPreparationQuoteDeferred
+      // Pre-approval Pendle header refresh works when !isPreparationQuoteDeferred (with currentAllowance="0" unchanged)
+      screen.unmount();
       mockAllowanceState.value = '0';
+      mockConfirmation.mockResolvedValueOnce(
+        pendleQuote('25 PRE_APPROVE_INIT_PT'),
+      );
+      const preApproveCommon = { ...common, currentAllowance: '0' };
+      const preApproveScreen = render(
+        <StakeTaskHarness {...preApproveCommon} refreshKey={1} />,
+      );
+      fireEvent.change(preApproveScreen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      await waitFor(() =>
+        expect(
+          preApproveScreen.getByTestId('quote-loading').dataset.receive,
+        ).toBe('25 PRE_APPROVE_INIT_PT'),
+      );
       mockConfirmation.mockResolvedValueOnce(
         pendleQuote('30 PRE_APPROVE_REFRESH_PT'),
       );
-      screen.rerender(
-        <StakeTaskHarness {...common} currentAllowance="0" refreshKey={5} />,
+      preApproveScreen.rerender(
+        <StakeTaskHarness {...preApproveCommon} refreshKey={2} />,
       );
       await waitFor(() =>
-        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
-          '30 PRE_APPROVE_REFRESH_PT',
-        ),
+        expect(
+          preApproveScreen.getByTestId('quote-loading').dataset.receive,
+        ).toBe('30 PRE_APPROVE_REFRESH_PT'),
       );
     } finally {
       mockRealQuoteRefresh.enabled = false;

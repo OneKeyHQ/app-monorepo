@@ -391,12 +391,20 @@ export function useEarnNetworkAssets({
           contractAddress: address,
         }),
       ]);
-    for (const { item } of rows) {
+    for (const { item, offers } of rows) {
       for (const offer of item.offers) {
         byAddress.set(
           addressKey(offer.networkId, offer.token.address),
           item.assetId,
         );
+      }
+      for (const offer of offers) {
+        if (offer.strategyKind === 'usdai-usdc') {
+          byAddress.set(
+            addressKey(getOfferNetworkId(offer), ArbitrumUSDC),
+            item.assetId,
+          );
+        }
       }
     }
     wallet.networkGroups.forEach((group) => {

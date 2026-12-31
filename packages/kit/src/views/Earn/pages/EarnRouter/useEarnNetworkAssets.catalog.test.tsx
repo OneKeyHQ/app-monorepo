@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import { renderHook } from '@testing-library/react';
+import BigNumber from 'bignumber.js';
 
 import {
   ArbitrumSUSDai,
@@ -11,7 +12,10 @@ import type { IEarnCatalogItem } from '@onekeyhq/shared/types/earn/desktopCatalo
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
-import { projectCatalog } from '../../components/desktopHome/desktopCatalog';
+import {
+  appendCatalogStrategies,
+  projectCatalog,
+} from '../../components/desktopHome/desktopCatalog';
 import { USD_AI_STRATEGY_KIND } from '../../utils/usdAiOtherStrategy';
 
 import { getCatalogClassHint, holdingMenuTokens } from './earnCatalogAssets';
@@ -30,6 +34,8 @@ import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDes
 let mockProtocolError = false;
 let mockWide = false;
 let mockAccountNetworks: string[] = [];
+let mockWalletNetworkGroups: { networkId: string }[] = [];
+const mockListPayTokens = jest.fn<unknown[], [unknown]>(() => []);
 let mockCatalogRows: ReturnType<typeof projectCatalog>[] = [];
 const mockMarkets = jest.fn();
 const mockDesktop = jest.fn();
@@ -106,7 +112,7 @@ jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
   useEarnDesktopWalletHoldings: () => ({
     hasError: false,
     refresh: jest.fn(),
-    networkGroups: [],
+    networkGroups: mockWalletNetworkGroups,
     accountNetworkIds: mockAccountNetworks,
     isLoaded: true,
   }),
@@ -121,7 +127,7 @@ jest.mock('../EarnAssetSelect/earnAssetSelect.utils', () => ({
 jest.mock('./earnRouter.utils', () => ({
   getEarnContractBalance: jest.fn(),
   listEarnNetworkIds: () => [],
-  listPayTokens: () => [],
+  listPayTokens: (args: unknown) => mockListPayTokens(args),
 }));
 jest.mock('./readEarnAssetProtocols', () => ({
   readEarnAssetProtocols: jest.fn(),
@@ -139,6 +145,9 @@ beforeEach(() => {
   platformEnv.isNative = false;
   mockWide = false;
   mockAccountNetworks = [];
+  mockWalletNetworkGroups = [];
+  mockListPayTokens.mockReset();
+  mockListPayTokens.mockReturnValue([]);
   mockCatalogRows = [];
   mockMarkets.mockClear();
   mockDesktop.mockClear();
@@ -542,4 +551,74 @@ it('matches pasted Arbitrum USDC contract onto non-catalog USD.AI USDC-to-sUSDai
       rate: 11.4,
     },
   ]);
+});
+
+it('binds Arbitrum USDC wallet holdings to the USDC catalog token when Arbitrum only offers the projected USD.AI strategy (P2-R4-02)', () => {
+  mockWide = true;
+  platformEnv.isDesktop = true;
+  const usdcEthOnly = makeCatalogRow('USDC', '4.2');
+  const usdAiArbitrum = projectCatalog(
+    {
+      assetId: 'usdai-arb',
+      category: 'stable',
+      symbol: 'USDai',
+      logoURI: 'USDai',
+      productType: 'flexible',
+      rateRange: null,
+      tvlFiatValue: null,
+      offers: [
+        {
+          kind: 'protocol',
+          offerId: 'usdai-arb-1',
+          networkId: 'evm--42161',
+          symbol: 'USDai',
+          provider: 'USDai',
+          token: { address: ArbitrumUSDai, decimals: 18 },
+          vault: ArbitrumSUSDai,
+          logoURI: 'USDai',
+          withdrawal: [],
+          rate: { kind: 'apy', value: '11.4' },
+          tvlFiatValue: null,
+          actionType: 'deposit',
+          actions: ['deposit'],
+        },
+      ],
+    },
+    new Map([
+      ['evm--42161', { id: 'evm--42161', name: 'Arbitrum', logoURI: '' }],
+    ]),
+    'usd',
+  );
+  mockCatalogRows = appendCatalogStrategies([usdcEthOnly, usdAiArbitrum]);
+  mockWalletNetworkGroups = [{ networkId: 'evm--42161' }];
+  mockListPayTokens.mockImplementation((args: unknown) => {
+    const { group } = args as { group: { networkId: string } };
+    if (group.networkId !== 'evm--42161') return [];
+    return [
+      {
+        amount: new BigNumber('15'),
+        fiatValueUsd: new BigNumber('15'),
+        token: {
+          symbol: 'USDC',
+          name: 'USD Coin',
+          logoURI: 'usdc.png',
+          address: ArbitrumUSDC,
+          isNative: false,
+        },
+      },
+    ];
+  });
+
+  const { result } = renderHook(() => useEarnNetworkAssets({}));
+  const usdcToken = result.current.tokens.find(
+    (token) => token.symbol === 'USDC',
+  );
+  expect(
+    usdcToken?.networks.find((network) => network.id === 'evm--42161'),
+  ).toMatchObject({
+    id: 'evm--42161',
+    rate: 11.4,
+    balance: '15',
+    fiatValue: 15,
+  });
 });

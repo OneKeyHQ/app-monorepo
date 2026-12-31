@@ -744,6 +744,7 @@ function EarnOffersDepositContent({
   onOpenAssetSelect,
   pickPill,
   startPayKey,
+  startStrategyPickedPayKey,
   onLeaveForDetails,
   onScopedPayKeyChange,
   isScopedDraftCurrent,
@@ -817,8 +818,12 @@ function EarnOffersDepositContent({
   utm?: IEarnUtmParams;
   // Pay with's token to start on (the window opened again as it was left)
   startPayKey?: string;
+  startStrategyPickedPayKey?: string;
   draftOwner?: { accountId: string; ownerToken: string };
-  onScopedPayKeyChange?: (value: string | undefined) => void;
+  onScopedPayKeyChange?: (
+    value: string | undefined,
+    strategyPickedValue?: string,
+  ) => void;
   isScopedDraftCurrent?: () => boolean;
   // Details closes the window for an offer's page: what the window held, so
   // Back from that page can open it again
@@ -1048,16 +1053,16 @@ function EarnOffersDepositContent({
   const [payKey, setPayKey] = useState<string | undefined>(startPayKey);
   const [strategyPickedPayKey, setStrategyPickedPayKey] = useState<
     string | undefined
-  >();
+  >(startStrategyPickedPayKey);
   const selectedStrategyKindRef = useRef<string | undefined>(undefined);
   const handlePayKeyChange = useCallback(
     (value: string | undefined) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      const nextStrategyPicked =
+        selectedStrategyKindRef.current === 'usdai-usdc' ? value : undefined;
       setPayKey(value);
-      setStrategyPickedPayKey(
-        selectedStrategyKindRef.current === 'usdai-usdc' ? value : undefined,
-      );
-      onScopedPayKeyChange?.(value);
+      setStrategyPickedPayKey(nextStrategyPicked);
+      onScopedPayKeyChange?.(value, nextStrategyPicked);
     },
     [isScopedDraftCurrent, onScopedPayKeyChange],
   );
@@ -1494,13 +1499,26 @@ function EarnOffersDepositContent({
     effectivePayKey = undefined;
   }
   useEffect(() => {
-    if (selected?.strategyKind !== 'usdai-usdc' && strategyPickedPayKey) {
+    if (
+      selected &&
+      selected.strategyKind !== 'usdai-usdc' &&
+      strategyPickedPayKey
+    ) {
       setStrategyPickedPayKey(undefined);
+      if (payKey !== USD_AI_USDC_PAY_KEY) {
+        onScopedPayKeyChange?.(payKey, undefined);
+      }
     }
     if (selected && !selected.strategyKind && payKey === USD_AI_USDC_PAY_KEY) {
       handlePayKeyChange(undefined);
     }
-  }, [handlePayKeyChange, payKey, selected, strategyPickedPayKey]);
+  }, [
+    handlePayKeyChange,
+    onScopedPayKeyChange,
+    payKey,
+    selected,
+    strategyPickedPayKey,
+  ]);
   const payWithWithStrategy = useMemo<IManagePositionPayWith>(
     () =>
       effectivePayKey === payWith.selectedKey
@@ -2517,7 +2535,10 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       : undefined;
   const initialIdentity = useRef(currentIdentity);
   const drafts = useRef(
-    new Map<string, { amount?: string; payKey?: string }>(),
+    new Map<
+      string,
+      { amount?: string; payKey?: string; strategyPickedPayKey?: string }
+    >(),
   );
   const seeded = useRef(false);
   const ready = Boolean(
@@ -2530,12 +2551,24 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
           props.draftOwner.ownerToken === owner.ownerToken
       : initialIdentity.current && initialIdentity.current === currentIdentity,
   );
-  const initialDraft = useMemo(
+  const initialDraft = useMemo<
+    | { amount?: string; payKey?: string; strategyPickedPayKey?: string }
+    | undefined
+  >(
     () =>
       canUseInitial
-        ? { amount: props.amount, payKey: props.startPayKey }
+        ? {
+            amount: props.amount,
+            payKey: props.startPayKey,
+            strategyPickedPayKey: props.startStrategyPickedPayKey,
+          }
         : undefined,
-    [canUseInitial, props.amount, props.startPayKey],
+    [
+      canUseInitial,
+      props.amount,
+      props.startPayKey,
+      props.startStrategyPickedPayKey,
+    ],
   );
   const draft =
     drafts.current.get(ownerKey) ??
@@ -2551,7 +2584,7 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   const isScopedDraftCurrent = () =>
     ready && owner.isCurrent() && selector.isCurrent();
   const updateDraft = (
-    change: { amount?: string; payKey?: string },
+    change: { amount?: string; payKey?: string; strategyPickedPayKey?: string },
     kind: 'amount' | 'payKey',
   ) => {
     if (!isScopedDraftCurrent()) return;
@@ -2565,9 +2598,15 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       key={ownerKey}
       amount={draft?.amount}
       startPayKey={draft?.payKey}
+      startStrategyPickedPayKey={draft?.strategyPickedPayKey}
       isScopedDraftCurrent={isScopedDraftCurrent}
       onAmountChange={(value) => updateDraft({ amount: value }, 'amount')}
-      onScopedPayKeyChange={(value) => updateDraft({ payKey: value }, 'payKey')}
+      onScopedPayKeyChange={(value, strategyPickedValue) =>
+        updateDraft(
+          { payKey: value, strategyPickedPayKey: strategyPickedValue },
+          'payKey',
+        )
+      }
     />
   );
   if (ready) return form;

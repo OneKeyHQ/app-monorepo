@@ -2659,6 +2659,147 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
   });
 
+  it('preserves manually picked Arbitrum USDai payKey and typed amount on USD.AI strategy across external wallet owner switches (P2-R4-01)', () => {
+    const externalId = 'external--60--a';
+    const addresses = [
+      '0x00000000000000000000000000000000000000aa',
+      '0x00000000000000000000000000000000000000bb',
+    ];
+    const externalActive = (selectedIndex: number) => {
+      const address = addresses[selectedIndex];
+      const dbAccount = {
+        id: externalId,
+        name: 'External',
+        type: undefined,
+        coinType: '60',
+        impl: 'evm',
+        path: '',
+        pub: '',
+        address: '',
+        addresses: {},
+        connectedAddresses: { evm: addresses.join(',') },
+        selectedAddress: { evm: selectedIndex },
+        connectionInfoRaw: undefined,
+      };
+      return {
+        ...defaultActiveAccountInfo(),
+        ready: true,
+        isOthersWallet: true,
+        wallet: {
+          id: 'external',
+          name: 'External',
+          type: 'external' as const,
+          backuped: true,
+          accounts: [externalId],
+          nextIds: {},
+          walletNo: 0,
+        },
+        dbAccount,
+        account: {
+          ...dbAccount,
+          address,
+          addressDetail: {
+            isValid: true,
+            networkId: 'evm--42161',
+            address,
+            baseAddress: address,
+            normalizedAddress: address,
+            displayAddress: address,
+            allowEmptyAddress: false,
+          },
+        },
+      };
+    };
+    mockVisibleOffers = [
+      {
+        kind: 'protocol',
+        key: 'arb-morpho-usdc',
+        apr: 6,
+        isFixedRate: false,
+        item: {
+          symbol: 'USDC',
+          network: { networkId: 'evm--42161' },
+          provider: { name: 'Morpho', vaultName: 'Morpho USDC', vault: '0xm' },
+        },
+      },
+      {
+        kind: 'protocol',
+        key: 'arb-usdai-strategy',
+        apr: 11.4,
+        isFixedRate: false,
+        strategyKind: 'usdai-usdc',
+        item: {
+          symbol: 'USDai',
+          network: { networkId: 'evm--42161' },
+          provider: {
+            name: 'USD.AI',
+            vaultName: 'Staked USDai',
+            vault: '0x0B2b2B2076d95dda7817e785989fE353fe955ef9',
+          },
+        },
+      },
+    ] as unknown as typeof mockOffers;
+    mockUseExternalActive = true;
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'external',
+        othersWalletAccountId: externalId,
+      },
+    });
+    mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(0) });
+    mockExternalOwnerToken = 'owner-a';
+    const pickedUsdAiKey =
+      'earn-pay-picked|evm--42161|0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef|wallet-a';
+    const tree = (
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-usdai-strategy"
+      />
+    );
+    const view = render(tree);
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+    act(() => {
+      mockCurrentForm.onAmountChange?.('2');
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(pickedUsdAiKey);
+    });
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(pickedUsdAiKey);
+
+    // Switch external wallet A -> B: wallet B starts clean on default Arbitrum USDC
+    act(() => {
+      mockExternalOwnerToken = 'owner-b';
+      mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(1) });
+    });
+    view.rerender(tree);
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+
+    // Switch external wallet B -> A: wallet A restores both typed amount and picked Arbitrum USDai
+    act(() => {
+      mockExternalOwnerToken = 'owner-a';
+      mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(0) });
+    });
+    view.rerender(tree);
+    expect(mockCurrentForm.initialAmount).toBe('2');
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(pickedUsdAiKey);
+
+    // Leaving the strategy on wallet A clears strategyPickedPayKey in wallet A's draft
+    fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-usdc' }));
+    act(() => {
+      mockExternalOwnerToken = 'owner-b';
+      mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(1) });
+    });
+    view.rerender(tree);
+    act(() => {
+      mockExternalOwnerToken = 'owner-a';
+      mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(0) });
+    });
+    view.rerender(tree);
+    expect(mockCurrentForm.initialAmount).toBe('2');
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+  });
+
   it('omits swap badge when paying an Ethereum ether.fi ETH offer directly with WETH', () => {
     mockVisibleOffers = [
       {
