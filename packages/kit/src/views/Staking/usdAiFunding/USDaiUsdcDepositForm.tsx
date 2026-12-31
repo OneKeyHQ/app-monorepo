@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -57,6 +58,12 @@ import {
   useOnBlurAmountValue,
 } from '../components/StakingAmountInput';
 import StakingFormWrapper from '../components/StakingFormWrapper';
+import {
+  EarnFormCompactContext,
+  EarnFormFold,
+  EarnOutcomeHero,
+  type IEarnOutcome,
+} from '../components/UniversalStake/EarnFormSummary';
 import { useHandleSwap } from '../hooks/useHandleSwap';
 import { getTypedAmountValue } from '../utils/utils';
 
@@ -573,6 +580,7 @@ export function USDaiUsdcDepositForm({
     }
   }, [clearExecutionError, initialAmount]);
 
+  const isCompact = useContext(EarnFormCompactContext);
   const rewardValues = useMemo(
     () =>
       buildUSDaiRewardDisplayValues(quote.confirmation?.rewards, !hasAmount),
@@ -587,6 +595,15 @@ export function USDaiUsdcDepositForm({
       id: ETranslations.earn_est_annual_rewards__title,
     });
   }, [intl, quote.confirmation?.title?.text]);
+  const rewardOutcome = useMemo<IEarnOutcome>(
+    () => ({
+      label: rewardLabel,
+      tooltip: quote.confirmation?.tooltip,
+      values: rewardValues,
+      isEarning: true,
+    }),
+    [quote.confirmation?.tooltip, rewardLabel, rewardValues],
+  );
 
   const isConfirmDisabled =
     locked ||
@@ -835,6 +852,38 @@ export function USDaiUsdcDepositForm({
           />
         ) : null}
 
+        {isCompact ? (
+          <YStack mb="$-4">
+            <EarnFormFold
+              shows={hasAmount && (rewardValues.length > 0 || quote.isQuoting)}
+            >
+              <YStack px="$3.5" pb="$4">
+                <EarnOutcomeHero
+                  testID="usdai-annual-rewards"
+                  outcome={rewardOutcome}
+                  isPending={
+                    hasAmount && quote.isQuoting && rewardValues.length === 0
+                  }
+                  isDimmed={
+                    hasAmount && quote.isQuoting && rewardValues.length > 0
+                  }
+                />
+              </YStack>
+            </EarnFormFold>
+          </YStack>
+        ) : (
+          <YStack px="$3.5">
+            <EarnOutcomeHero
+              testID="usdai-annual-rewards"
+              outcome={rewardOutcome}
+              isPending={
+                hasAmount && quote.isQuoting && rewardValues.length === 0
+              }
+              isDimmed={hasAmount && quote.isQuoting && rewardValues.length > 0}
+            />
+          </YStack>
+        )}
+
         <YStack
           borderWidth={1}
           borderColor="$borderSubdued"
@@ -843,41 +892,6 @@ export function USDaiUsdcDepositForm({
           py="$5"
           gap="$4"
         >
-          <YStack gap="$1.5" testID="usdai-annual-rewards">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {rewardLabel}
-            </SizableText>
-            {hasAmount && rewardValues.length > 0 ? (
-              <YStack gap="$1">
-                {rewardValues.map((item, index) => (
-                  <XStack
-                    key={`${item.main}-${index}`}
-                    ai="center"
-                    gap="$1.5"
-                    flexWrap="wrap"
-                  >
-                    <SizableText size="$bodyLgMedium" color="$text">
-                      {item.main}
-                    </SizableText>
-                    {item.suffix ? (
-                      <SizableText size="$bodyLgMedium" color="$textSubdued">
-                        {item.suffix}
-                      </SizableText>
-                    ) : null}
-                  </XStack>
-                ))}
-              </YStack>
-            ) : (
-              <XStack ai="center" gap="$1.5" flexWrap="wrap">
-                <SizableText size="$bodyLgMedium" color="$text">
-                  {hasAmount ? '–' : '0 USDai'}
-                </SizableText>
-              </XStack>
-            )}
-          </YStack>
-
-          <Divider />
-
           <YStack gap="$3.5">
             {showSwapDetails ? (
               <XStack
