@@ -3,18 +3,14 @@ import {
   type IKeylessSunsetConfig,
 } from '@onekeyhq/shared/types/setting';
 
-const mockSettings = { get: jest.fn(), set: jest.fn() };
-const mockDevSettings = { get: jest.fn() };
+import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
+import { settingsPersistAtom } from '../states/jotai/atoms/settings';
+import { globalJotaiStorageReadyHandler } from '../states/jotai/jotaiStorage';
+import { jotaiDefaultStore } from '../states/jotai/utils/jotaiDefaultStore';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators');
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { setting: { page: { consoleError: jest.fn() } } },
-}));
-jest.mock('../states/jotai/atoms/settings', () => ({
-  settingsPersistAtom: mockSettings,
-}));
-jest.mock('../states/jotai/atoms/devSettings', () => ({
-  devSettingsPersistAtom: mockDevSettings,
 }));
 
 const { default: ServiceSetting, parseKeylessSunsetConfig } =
@@ -29,21 +25,17 @@ function response(value: string) {
 }
 
 function override(phase: EKeylessSunsetPhase | 'remote', enabled = true) {
-  mockDevSettings.get.mockResolvedValue({
+  jotaiDefaultStore.set(devSettingsPersistAtom.atom(), {
     enabled,
     settings: { keylessSunsetPhaseOverride: phase },
   });
 }
 
 function setup(initial?: IKeylessSunsetConfig) {
-  let settings = { keylessSunsetConfig: initial };
-  mockSettings.get.mockImplementation(async () => settings);
-  mockSettings.set.mockImplementation(
-    async (update: (prev: typeof settings) => typeof settings) => {
-      settings = update(settings);
-      return settings;
-    },
-  );
+  jotaiDefaultStore.set(settingsPersistAtom.atom(), (prev) => ({
+    ...prev,
+    keylessSunsetConfig: initial,
+  }));
   override('remote', false);
   const get = jest.fn();
   const disableSoftwareKeylessCloudSyncIfSunset = jest.fn(async () => true);
@@ -58,13 +50,42 @@ function setup(initial?: IKeylessSunsetConfig) {
     service,
     get,
     disableSync: disableSoftwareKeylessCloudSyncIfSunset,
-    persisted: () => settings.keylessSunsetConfig,
+    persisted: () =>
+      jotaiDefaultStore.get(settingsPersistAtom.atom()).keylessSunsetConfig,
     effective: () => service.getEffectiveKeylessSunsetConfig(),
   };
 }
 
 describe('ServiceSetting keyless sunset config', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeAll(() => globalJotaiStorageReadyHandler.resolveReady(true));
+  beforeEach(() => {
+    jest.spyOn(settingsPersistAtom, 'set');
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('sees retirement synchronously on publication and honors the current developer override', async () => {
+    const { service, get, effective } = setup(recovery);
+    expect(await effective()).toEqual(recovery);
+    get.mockResolvedValueOnce(response('{"phase":"retired"}'));
+    const published = jest.fn(() =>
+      service.getEffectiveKeylessSunsetConfigSync(),
+    );
+    const unsubscribe = settingsPersistAtom.sub(published);
+    try {
+      await service.fetchKeylessSunsetConfig();
+      expect(published).toHaveReturnedWith({ phase: Retired });
+      override(RecoveryOnly);
+      expect(service.getEffectiveKeylessSunsetConfigSync()).toEqual({
+        phase: RecoveryOnly,
+      });
+      override(RecoveryOnly, false);
+      expect(service.getEffectiveKeylessSunsetConfigSync()).toEqual({
+        phase: Retired,
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
 
   it.each([{ phase: Active }, recovery, { phase: Retired }])(
     'accepts a valid $phase configuration',
@@ -125,7 +146,7 @@ describe('ServiceSetting keyless sunset config', () => {
       await service.fetchKeylessSunsetConfig();
       expect(get).toHaveBeenCalledTimes(2);
       expect(persisted()).toEqual({ phase: latest });
-      expect(mockSettings.set).toHaveBeenCalledTimes(1);
+      expect(settingsPersistAtom.set).toHaveBeenCalledTimes(1);
       expect(disableSync).toHaveBeenCalledTimes(calls);
     },
   );
@@ -155,7 +176,7 @@ describe('ServiceSetting keyless sunset config', () => {
     expect(persisted()).toEqual(recovery);
     await service.fetchKeylessSunsetConfig();
     expect(get).toHaveBeenCalledTimes(2);
-    expect(mockSettings.set).not.toHaveBeenCalled();
+    expect(settingsPersistAtom.set).not.toHaveBeenCalled();
     expect(persisted()).toEqual(recovery);
   });
 
@@ -169,7 +190,7 @@ describe('ServiceSetting keyless sunset config', () => {
       get.mockRejectedValueOnce(new Error('offline'));
       await service.fetchKeylessSunsetConfig();
       expect(await effective()).toEqual({ phase });
-      expect(mockSettings.set).not.toHaveBeenCalled();
+      expect(settingsPersistAtom.set).not.toHaveBeenCalled();
     },
   );
 

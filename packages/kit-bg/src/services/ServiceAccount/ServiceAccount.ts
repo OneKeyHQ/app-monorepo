@@ -5953,11 +5953,11 @@ class ServiceAccount extends ServiceBase {
     walletId: string,
     expectedKeylessRetired: boolean,
   ): Promise<boolean> {
-    // Settings can refresh while getWalletSafe is pending. Keep this check
-    // adjacent to the first destructive write for both kinds of capability.
-    const { phase } =
-      await this.backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig();
-    if (phase === EKeylessSunsetPhase.Retired && !expectedKeylessRetired) {
+    const { serviceSetting } = this.backgroundApi;
+    const needsConfirmation = (phase: EKeylessSunsetPhase) =>
+      phase === EKeylessSunsetPhase.Retired && !expectedKeylessRetired;
+    const { phase } = await serviceSetting.getEffectiveKeylessSunsetConfig();
+    if (needsConfirmation(phase)) {
       return false;
     }
 
@@ -5965,7 +5965,28 @@ class ServiceAccount extends ServiceBase {
     // boundary after a crash and resume child cleanup without another
     // password; deleting children first could lose them while the surviving
     // parent made recovery incorrectly conclude that no removal had started.
-    await localDb.removeWallet({ walletId });
+    const removalBlocked = new OneKeyLocalError(
+      'Keyless wallet removal could not be authorized at commit',
+    );
+    try {
+      await localDb.removeWallet({
+        walletId,
+        assertCanCommit: (canCommit) => {
+          if (
+            !canCommit ||
+            needsConfirmation(
+              serviceSetting.getEffectiveKeylessSunsetConfigSync().phase,
+            )
+          ) {
+            throw removalBlocked;
+          }
+        },
+      });
+    } catch (error) {
+      // Only a confirmed veto may abandon the identity exit journal.
+      if (error === removalBlocked) return false;
+      throw error;
+    }
     await this.removeChildBotWalletsForKeylessParent({
       parentKeylessWalletId: walletId,
     });

@@ -97,6 +97,7 @@ import {
   settingsPersistAtom,
   termsConsentPersistAtom,
 } from '../states/jotai/atoms/settings';
+import { jotaiDefaultStore } from '../states/jotai/utils/jotaiDefaultStore';
 import {
   isKeylessSunset,
   isValidKeylessSunsetPhase,
@@ -743,6 +744,15 @@ class ServiceSetting extends ServiceBase {
     return resolveKeylessSunsetConfig(
       settings?.keylessSunsetConfig,
       devSettings,
+    );
+  }
+
+  // BG commit guards must first await getEffectiveKeylessSunsetConfig to
+  // hydrate both atoms, then read them without yielding before commit.
+  getEffectiveKeylessSunsetConfigSync(): IKeylessSunsetConfig {
+    return resolveKeylessSunsetConfig(
+      jotaiDefaultStore.get(settingsPersistAtom.atom())?.keylessSunsetConfig,
+      jotaiDefaultStore.get(devSettingsPersistAtom.atom()),
     );
   }
 

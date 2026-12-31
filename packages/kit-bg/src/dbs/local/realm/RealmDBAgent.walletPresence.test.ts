@@ -77,6 +77,28 @@ it('updates the hint in the last wallet removal transaction', async () => {
   expect(order).toEqual(['invalidate', 'commit', 'publish:false']);
 });
 
+it('cancels a vetoed wallet removal before publishing presence', async () => {
+  const { agent, order } = createAgent(4);
+  const veto = new OneKeyLocalError('Removal vetoed');
+  const assertCanCommit = jest.fn(() => {
+    throw veto;
+  });
+  await expect(
+    agent.withTransaction(
+      bucket,
+      (tx) =>
+        agent.txRemoveRecords({
+          tx,
+          name: ELocalDBStoreNames.Wallet,
+          recordPairs: [[wallet, null]],
+        }),
+      { assertCanCommit },
+    ),
+  ).rejects.toBe(veto);
+  expect(assertCanCommit).toHaveBeenCalledWith(true);
+  expect(order).toEqual(['cancel']);
+});
+
 it('skips hint writes when presence is unchanged or the transaction aborts', async () => {
   const { agent, order } = createAgent(4);
   await agent.withTransaction(bucket, (tx) =>

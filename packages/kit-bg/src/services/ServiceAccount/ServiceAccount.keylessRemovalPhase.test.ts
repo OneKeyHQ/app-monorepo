@@ -1,5 +1,7 @@
 /* eslint-disable import/first */
 
+import 'fake-indexeddb/auto';
+
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
   backgroundMethod:
@@ -119,10 +121,18 @@ import {
   revealEntropyToMnemonic,
 } from '@onekeyhq/core/src/secret';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ECoreApiExportedSecretKeyType } from '@onekeyhq/shared/src/types/coreEnums';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
+import { LocalDbIndexed } from '../../dbs/local/indexed/LocalDbIndexed';
 import localDb from '../../dbs/local/localDb';
+import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
+import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import simpleDb from '../../dbs/simple/simpleDb';
 import {
   identityLifecycleMutex,
@@ -554,55 +564,145 @@ describe('ServiceAccount Keyless removal phase', () => {
     expect(onWalletCreated).toHaveBeenCalledTimes(1);
   });
 
+  function setupRemoval(expectedKeylessRetired = false) {
+    const phase = expectedKeylessRetired
+      ? EKeylessSunsetPhase.Retired
+      : EKeylessSunsetPhase.RecoveryOnly;
+    const serviceSetting = {
+      getEffectiveKeylessSunsetConfig: async () => ({ phase }),
+      getEffectiveKeylessSunsetConfigSync: jest.fn(() => ({ phase })),
+    };
+    const service = Object.assign(
+      Object.create(ServiceAccount.prototype) as ServiceAccount,
+      { backgroundApi: { serviceSetting } },
+    );
+    jest.spyOn(service, 'getWalletSafe').mockResolvedValue(keylessWallet);
+    const params = {
+      expectedIdentity,
+      operationId: 'operation-1',
+      lifecycleRevision: 7,
+    };
+    const remove = () =>
+      service.removeKeylessWalletWithCapability({
+        ...params,
+        expectedKeylessRetired,
+        capability: createKeylessWalletRemovalCapability(params),
+      });
+    const removeWallet = jest.spyOn(localDb, 'removeWallet');
+    return { service, serviceSetting, remove, removeWallet };
+  }
+
   test('returns after child cascade and parent-row deletion without running post-delete side effects', async () => {
     const phaseOrder: string[] = [];
     jest
       .spyOn(simpleDb.botWallet, 'getBotWalletsForParent')
-      .mockImplementation(async () => {
+      .mockImplementationOnce(async () => {
         phaseOrder.push('children');
         return [];
       });
-    const removeWallet = jest
-      .spyOn(localDb, 'removeWallet')
-      .mockImplementation(async () => {
-        phaseOrder.push('parent');
-      });
-    const service = new ServiceAccount({
-      backgroundApi: {
-        serviceSetting: {
-          getEffectiveKeylessSunsetConfig: async () => ({
-            phase: EKeylessSunsetPhase.RecoveryOnly,
-          }),
-        },
-      },
+    const { service, remove, removeWallet } = setupRemoval();
+    removeWallet.mockImplementationOnce(async ({ assertCanCommit }) => {
+      assertCanCommit?.(true);
+      phaseOrder.push('parent');
     });
-    jest.spyOn(service, 'getWalletSafe').mockResolvedValue(keylessWallet);
     const finalizeRemovedKeylessWalletSideEffects = jest
       .spyOn(service, 'finalizeRemovedKeylessWalletSideEffects')
       .mockRejectedValue(new Error('Cloud cleanup failed'));
-    const operationId = 'operation-1';
-    const lifecycleRevision = 7;
-    const capability = createKeylessWalletRemovalCapability({
-      expectedIdentity,
-      operationId,
-      lifecycleRevision,
-    });
 
-    await expect(
-      service.removeKeylessWalletWithCapability({
-        capability,
-        expectedIdentity,
-        expectedKeylessRetired: false,
-        operationId,
-        lifecycleRevision,
-      }),
-    ).resolves.toBe(true);
+    await expect(remove()).resolves.toBe(true);
 
     expect(phaseOrder).toEqual(['parent', 'children']);
     expect(removeWallet).toHaveBeenCalledWith({
       walletId: expectedIdentity.walletId,
+      assertCanCommit: expect.any(Function),
     });
     expect(finalizeRemovedKeylessWalletSideEffects).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])(
+    'declines removal without an explicit commit boundary (retired acknowledged: %s)',
+    async (acknowledged) => {
+      const { remove, removeWallet } = setupRemoval(acknowledged);
+      removeWallet.mockImplementationOnce(async ({ assertCanCommit }) => {
+        assertCanCommit?.(false);
+      });
+      await expect(remove()).resolves.toBe(false);
+      expect(simpleDb.botWallet.getBotWalletsForParent).not.toHaveBeenCalled();
+    },
+  );
+
+  test('rolls back a late retirement and allows a newly acknowledged removal', async () => {
+    const { remove, removeWallet, serviceSetting } = setupRemoval();
+    const db = new LocalDbIndexed();
+    const walletId = keylessWallet.id;
+    const credential = { id: walletId, credential: 'test-record' };
+    const { Wallet, Credential } = ELocalDBStoreNames;
+    await db.withTransaction(
+      EIndexedDBBucketNames.account,
+      async (tx) => {
+        await db.txAddRecords({ tx, name: Wallet, records: [keylessWallet] });
+        await db.txAddRecords({ tx, name: Credential, records: [credential] });
+      },
+      { skipCloudCredentialWarmup: true },
+    );
+    const rolledBack = jest.fn();
+    const txRemove = db.txRemoveRecords.bind(db);
+    jest.spyOn(db, 'txRemoveRecords').mockImplementation(async (params) => {
+      await txRemove(params);
+      if (params.name === Wallet) {
+        params.tx.stores?.[Wallet].transaction.addEventListener(
+          'abort',
+          rolledBack,
+        );
+        serviceSetting.getEffectiveKeylessSunsetConfigSync.mockReturnValue({
+          phase: EKeylessSunsetPhase.Retired,
+        });
+      }
+    });
+    const emit = jest.spyOn(appEventBus, 'emit');
+    removeWallet.mockImplementationOnce(db.removeWallet.bind(db));
+    await expect(remove()).resolves.toBe(false);
+    expect(rolledBack).toHaveBeenCalledTimes(1);
+    expect(emit).not.toHaveBeenCalledWith(EAppEventBusNames.WalletRemove, {
+      walletId,
+    });
+    expect(simpleDb.botWallet.getBotWalletsForParent).not.toHaveBeenCalled();
+    const reopened = new LocalDbIndexed();
+    await expect(
+      reopened.getRecordById({ name: Wallet, id: walletId }),
+    ).resolves.toEqual(keylessWallet);
+    await expect(
+      reopened.getRecordById({ name: Credential, id: walletId }),
+    ).resolves.toEqual(credential);
+
+    const retry = setupRemoval(true);
+    retry.removeWallet.mockImplementationOnce(
+      reopened.removeWallet.bind(reopened),
+    );
+    jest
+      .spyOn(simpleDb.botWallet, 'getBotWalletsForParent')
+      .mockResolvedValueOnce([]);
+    await expect(retry.remove()).resolves.toBe(true);
+    expect(emit).toHaveBeenCalledWith(EAppEventBusNames.WalletRemove, {
+      walletId,
+    });
+    for (const name of [Wallet, Credential]) {
+      const { records } = await reopened.getRecordsByIds({
+        name,
+        ids: [walletId],
+      });
+      expect(records[0]).toBeFalsy();
+    }
+  });
+
+  test('propagates database failures even when a rollback cannot be confirmed', async () => {
+    const { remove, removeWallet } = setupRemoval();
+    const error = new OneKeyLocalError(
+      'Local wallet transaction rollback could not be confirmed',
+    );
+    removeWallet.mockRejectedValueOnce(error);
+    await expect(remove()).rejects.toBe(error);
+    expect(simpleDb.botWallet.getBotWalletsForParent).not.toHaveBeenCalled();
   });
 
   test('continues independent post-delete side effects after earlier failures', async () => {

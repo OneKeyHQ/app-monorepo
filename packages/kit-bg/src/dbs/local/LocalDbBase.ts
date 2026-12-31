@@ -294,6 +294,7 @@ import type {
   ILocalDBRecordUpdater,
   ILocalDBTransaction,
   ILocalDBTxGetRecordByIdResult,
+  ILocalDBWithTransactionOptions,
   ITrezorThpCredential,
 } from './types';
 import type { IVerifiedDeviceIdentity } from './verifiedDeviceIdentity';
@@ -466,6 +467,11 @@ function buildLocalSecretEnvelopeLayerAdapterRequiredErrorMessage({
     return 'Local secret envelope layer adapter is required';
   }
 }
+
+type IWalletRemovalGuard = Pick<
+  ILocalDBWithTransactionOptions,
+  'assertCanCommit'
+>;
 
 type IAddAndUpdateSyncItemsParams = {
   items: IDBCloudSyncItem[];
@@ -8817,14 +8823,20 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async removeWallet({
     walletId,
     isRemoveToMocked,
-  }: IDBRemoveWalletParams): Promise<void> {
-    return this.removeWallets({ walletIds: [walletId], isRemoveToMocked });
+    assertCanCommit,
+  }: IDBRemoveWalletParams & IWalletRemovalGuard): Promise<void> {
+    return this.removeWallets({
+      walletIds: [walletId],
+      isRemoveToMocked,
+      assertCanCommit,
+    });
   }
 
   async removeWallets({
     walletIds,
     isRemoveToMocked,
-  }: {
+    assertCanCommit,
+  }: IWalletRemovalGuard & {
     walletIds: string[];
     isRemoveToMocked?: boolean;
   }): Promise<void> {
@@ -8963,7 +8975,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           }
         }
       },
-      { skipCloudCredentialWarmup: true },
+      {
+        skipCloudCredentialWarmup: true,
+        assertCanCommit,
+        confirmRollbackOnError: !!assertCanCommit,
+      },
     );
 
     for (const { walletId, wallet, cleanupDevice } of removals) {

@@ -368,6 +368,9 @@ function createFixture({
       getEffectiveKeylessSunsetConfig: jest.fn(async () => ({
         phase: EKeylessSunsetPhase.Active,
       })),
+      getEffectiveKeylessSunsetConfigSync: jest.fn(() => ({
+        phase: EKeylessSunsetPhase.Active,
+      })),
     },
     simpleDb: {
       prime: {
@@ -1365,13 +1368,15 @@ describe('ServiceIdentityExit', () => {
     'environment switch',
     'OAuth switch',
     'malformed OAuth switch',
-  ])('last wallet read during %s', (path) => {
-    const { RecoveryOnly, Retired } = EKeylessSunsetPhase;
+  ])('phases at confirmation, wallet read and commit during %s', (path) => {
+    const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
     test.each([
-      [RecoveryOnly, Retired, 'blocked'],
-      [RecoveryOnly, RecoveryOnly, 'completed'],
-      [Retired, Retired, 'completed'],
-    ] as const)('%s to %s returns %s', async (before, after, status) => {
+      [Active, Active, Active, 'completed'],
+      [RecoveryOnly, Retired, Retired, 'blocked'],
+      [RecoveryOnly, RecoveryOnly, Retired, 'blocked'],
+      [RecoveryOnly, RecoveryOnly, RecoveryOnly, 'completed'],
+      [Retired, Retired, Retired, 'completed'],
+    ] as const)('%s / %s / %s => %s', async (before, read, commit, status) => {
       const wallet = path.includes('malformed')
         ? { ...keylessWallet, keylessDetailsInfo: undefined }
         : keylessWallet;
@@ -1419,7 +1424,7 @@ describe('ServiceIdentityExit', () => {
       const plan = await fixture.service.prepareIdentityExit(intent);
       expectReadyPlan(plan);
 
-      // Exercise the real capability checks and pause only the final database read.
+      // Exercise the real capability checks, then simulate a refresh at commit.
       const account = new ServiceAccount({
         backgroundApi: fixture.backgroundApi,
       });
@@ -1431,7 +1436,11 @@ describe('ServiceIdentityExit', () => {
       );
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
-      const removeWallet = jest.spyOn(localDb, 'removeWallet');
+      const removeWallet = jest
+        .spyOn(localDb, 'removeWallet')
+        .mockImplementation(async ({ assertCanCommit }) => {
+          assertCanCommit?.(true);
+        });
       jest.mocked(localDb).getWalletSafe.mockImplementationOnce(async () => {
         entered.resolve();
         await release.promise;
@@ -1448,7 +1457,10 @@ describe('ServiceIdentityExit', () => {
           expect.objectContaining({ status: 'executing' }),
         ]);
         serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue({
-          phase: after,
+          phase: read,
+        });
+        serviceSetting.getEffectiveKeylessSunsetConfigSync.mockReturnValue({
+          phase: commit,
         });
       } finally {
         release.resolve();
@@ -1456,7 +1468,7 @@ describe('ServiceIdentityExit', () => {
       const receipt = await result;
       expect(isIdentityRecoveryReady()).toBe(true);
       if (status === 'blocked') {
-        expect(removeWallet).not.toHaveBeenCalled();
+        expect(removeWallet).toHaveBeenCalledTimes(read === Retired ? 0 : 1);
         expect(
           mockSimpleDb.botWallet.getBotWalletsForParent,
         ).not.toHaveBeenCalled();
@@ -1478,6 +1490,7 @@ describe('ServiceIdentityExit', () => {
         expect(removeWallet).toHaveBeenCalledTimes(1);
         expect(removeWallet).toHaveBeenCalledWith({
           walletId: wallet.id,
+          assertCanCommit: expect.any(Function),
         });
       }
     });
