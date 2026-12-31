@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "ट्रेडिंग स्क्रीन के ऊपर रिवॉर्ड आइकन से अपने रिवॉर्ड और ट्रेडिंग की प्रगति कभी भी देखें।",
   "perps_recall_entry_hint__desc": "अपने रिवॉर्ड और ट्रेडिंग की प्रगति यहाँ कभी भी देखें।",
   "perps_recall_hidden__desc": "आप अभियान केंद्र में अपने रिवॉर्ड और ट्रेडिंग की प्रगति अब भी देख सकते हैं।",
+  "perps_recall_join_countdown__desc": "शामिल होने के लिए {time} शेष",
   "perps_recall_payout_skipped__title": "रिवॉर्ड का भुगतान नहीं हुआ",
   "perps_recall_progress__desc": "अपने रिवॉर्ड और ट्रेडिंग की प्रगति देखें",
   "perps_recall_remind_later__action": "बाद में याद दिलाएँ",

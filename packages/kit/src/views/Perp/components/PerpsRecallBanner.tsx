@@ -23,7 +23,10 @@ import { usePerpsRecallEntry } from '../hooks/usePerpsRecallEntry';
 import { usePerpsRecallProgress } from '../hooks/usePerpsRecallProgress';
 
 import { PerpsRecallDesktopHint } from './PerpsRecallDesktopHint';
-import { showPerpsRecallDialog } from './PerpsRecallDialog';
+import {
+  getPerpsRecallDialogTitle,
+  showPerpsRecallDialog,
+} from './PerpsRecallDialog';
 import { PerpsRecallIllustration } from './PerpsRecallIllustration';
 
 import type { ViewInstance } from 'react-native';
@@ -137,12 +140,14 @@ export function PerpsRecallBanner({
   });
   if (!progress?.title?.trim() || isBannerHidden) return null;
   const title = progress.title.replace(/\bUSDT\b/g, 'USDC');
+  const dialogTitle = getPerpsRecallDialogTitle(intl, progress);
   const { activityId } = progress;
   const handlePress = () => {
     tracking.trackClick();
     void refresh();
     showPerpsRecallDialog({
       intl,
+      title: dialogTitle,
       activityId,
       entrySource: 'banner',
       instanceId,

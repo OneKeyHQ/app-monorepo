@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "ট্রেডিং স্ক্রিনের উপরে পুরস্কার আইকন থেকে যেকোনো সময় আপনার পুরস্কার ও ট্রেডিংয়ের অগ্রগতি দেখুন।",
   "perps_recall_entry_hint__desc": "এখানে যেকোনো সময় আপনার পুরস্কার ও ট্রেডিংয়ের অগ্রগতি দেখুন।",
   "perps_recall_hidden__desc": "আপনি এখনও ক্যাম্পেইন সেন্টারে আপনার পুরস্কার ও ট্রেডিংয়ের অগ্রগতি দেখতে পারবেন।",
+  "perps_recall_join_countdown__desc": "যোগ দিতে আর {time} বাকি",
   "perps_recall_payout_skipped__title": "পুরস্কার পরিশোধ করা হয়নি",
   "perps_recall_progress__desc": "আপনার পুরস্কার ও ট্রেডিংয়ের অগ্রগতি দেখুন",
   "perps_recall_remind_later__action": "পরে মনে করিয়ে দিন",

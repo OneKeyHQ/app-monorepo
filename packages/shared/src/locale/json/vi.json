@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "Xem phần thưởng và tiến độ giao dịch bất cứ lúc nào qua biểu tượng phần thưởng ở đầu màn hình giao dịch.",
   "perps_recall_entry_hint__desc": "Xem phần thưởng và tiến độ giao dịch tại đây bất cứ lúc nào.",
   "perps_recall_hidden__desc": "Bạn vẫn có thể xem phần thưởng và tiến độ giao dịch trong trung tâm chiến dịch.",
+  "perps_recall_join_countdown__desc": "Còn {time} để tham gia",
   "perps_recall_payout_skipped__title": "Phần thưởng không được chi trả",
   "perps_recall_progress__desc": "Xem phần thưởng và tiến độ giao dịch",
   "perps_recall_remind_later__action": "Nhắc tôi sau",

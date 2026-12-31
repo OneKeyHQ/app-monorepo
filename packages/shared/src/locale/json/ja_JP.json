@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "取引画面上部の報酬アイコンから、いつでも報酬と取引の進捗を確認できます。",
   "perps_recall_entry_hint__desc": "ここからいつでも報酬と取引の進捗を確認できます。",
   "perps_recall_hidden__desc": "キャンペーンセンターから引き続き報酬と取引の進捗を確認できます。",
+  "perps_recall_join_countdown__desc": "参加受付終了まで残り {time}",
   "perps_recall_payout_skipped__title": "報酬の支払いなし",
   "perps_recall_progress__desc": "報酬と取引の進捗を確認",
   "perps_recall_remind_later__action": "後で通知する",
