@@ -27942,6 +27942,7 @@
     "packages/kit/src/views/RewardCenter/pages/SubsidyCenter/subsidyRecordUtils.ts": 11441,
     "packages/kit/src/views/RewardCenter/pages/SubsidyCenter/useSubsidyRecords.ts": 14416,
     "packages/kit/src/views/RewardCenter/router/index.ts": 21177,
+    "packages/kit/src/views/RewardCenter/router/subsidyModalSize.ts": 7813,
     "packages/kit/src/views/RewardCenter/testIDs.ts": 11592,
     "packages/kit/src/views/RewardCenter/tronClaim/RewardCenterAccountSelectorSync.tsx": 8160,
     "packages/kit/src/views/RewardCenter/tronClaim/tronIssuanceState.ts": 11327,
