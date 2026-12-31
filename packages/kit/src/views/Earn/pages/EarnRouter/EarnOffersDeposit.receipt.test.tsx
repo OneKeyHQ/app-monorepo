@@ -4512,5 +4512,77 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
       expect(mockCurrentForm.initialAmount).toBe(editedAmount);
       editHandoffView.unmount();
     });
+
+    // Case L (P2-R13-01 stable class entry from USDT after async $500 ZEC / TEST filtering): typing '25' on Arbitrum USDC binds to 'USDC' (not non-held 'USDT' / 'ZEC') and survives switching to Base USDC
+    const onlyExcludedStableClassAssets: IEarnNetworkAssets = {
+      ...onlyExcludedAssets,
+      tokens: [
+        ...onlyExcludedAssets.tokens,
+        {
+          symbol: 'USDC',
+          name: 'USD Coin',
+          logoURI: '',
+          type: 'stable',
+          networks: [],
+          addresses: [],
+          isListed: true,
+        },
+        {
+          symbol: 'USDT',
+          name: 'Tether USD',
+          logoURI: '',
+          type: 'stable',
+          networks: [],
+          addresses: [],
+          isListed: true,
+        },
+      ],
+    };
+    const stablecoinClassView = render(
+      <EarnOffersDeposit
+        symbol="USDT"
+        networkId="evm--42161"
+        offerKey="usdc|arb-morpho-1"
+        assetPick={{ kind: 'class', assetClass: 'stable' }}
+        networkAssets={onlyExcludedStableClassAssets}
+      />,
+    );
+    act(() => {
+      const preFilterClassResolver = Object.assign(() => 'ZEC', {
+        isAuthoritative: true,
+        walletFingerprint: 'zec-before-filter',
+        filterMask: 0,
+      });
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(
+        preFilterClassResolver,
+      );
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ZEC',
+        networkId: 'zec--0',
+        address: '',
+        isNative: true,
+        isPicked: false,
+        resolveDefaultPaySymbol: preFilterClassResolver,
+      });
+    });
+    act(() => {
+      const postFilterClassResolver = Object.assign(() => undefined, {
+        isAuthoritative: true,
+        walletFingerprint: 'only-test-500',
+        filterMask: 3,
+      });
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(
+        postFilterClassResolver,
+      );
+      mockCurrentForm.payWith?.onTokenChange?.(undefined);
+    });
+    act(() => {
+      mockCurrentForm.onAmountChange?.('25');
+    });
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDC');
+    fireEvent.click(screen.getByRole('button', { name: 'usdc|base-morpho-1' }));
+    expect(mockCurrentForm.initialAmount).toBe('25');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDC');
+    stablecoinClassView.unmount();
   });
 });

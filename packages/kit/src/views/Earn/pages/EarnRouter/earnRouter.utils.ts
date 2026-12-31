@@ -518,6 +518,7 @@ export type IEarnDefaultPaySymbolResolver = ((params: {
 }) => string | undefined) & {
   isAuthoritative?: boolean;
   walletFingerprint?: string;
+  filterMask?: number;
 };
 
 export function buildEarnWalletHoldingsFingerprint(
@@ -644,6 +645,8 @@ export function createEarnDefaultPaySymbolResolver({
   };
   resolver.isAuthoritative = isWalletLoaded;
   resolver.walletFingerprint = walletFingerprint;
+  resolver.filterMask =
+    (payable ? 1 : 0) | ((swapNetworks ?? getSwapNetworks?.())?.length ? 2 : 0);
   return resolver;
 }
 

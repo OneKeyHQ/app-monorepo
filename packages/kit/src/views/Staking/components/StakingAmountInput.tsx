@@ -113,6 +113,9 @@ export const EarnAmountBoxCarryContext = createContext<{
   // The funding step before deposit on the next offer, so an empty-amount
   // switch keeps the CTA label steady ("Swap and Deposit" / "Bridge and Deposit")
   payRoute?: 'swap' | 'bridge';
+  // True once the user switches between offers in view, even if the previous
+  // offer rendered a non-input special layout (e.g. Ethena USDe -> Pendle USDe)
+  hasSwitchedOffer?: boolean;
 } | null>(null);
 
 // A loaded form leaves what its box shows for the next one's loading form

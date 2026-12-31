@@ -385,7 +385,7 @@ export const ManageSectionShell = ({
   const isZeroAmountOfferSwitch = Boolean(
     isWideColumnDeposit &&
     (isEarnDepositForm || isPendleDepositForm) &&
-    boxCarry?.box.current &&
+    (boxCarry?.box.current || boxCarry?.hasSwitchedOffer) &&
     !hasPositiveInitialAmount,
   );
   const columnPending = isWideColumnDeposit && !isZeroAmountOfferSwitch;

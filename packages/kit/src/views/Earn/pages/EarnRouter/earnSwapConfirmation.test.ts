@@ -1704,6 +1704,59 @@ describe('Earn deposit provider diagnostics', () => {
         source: 'providerText',
       },
     });
+
+    // P2-R16-01: stricter structured minimum outranks rounded provider text minimum ('5' vs '5.004679')
+    const { request: stricterStructuredMin } = await setup('3', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '5.004679' },
+        errorMessage: 'Min amount requires 5 USDT',
+      }),
+    ]);
+    finish();
+    await expect(stricterStructuredMin).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.004679',
+        value: '5.004679',
+        source: 'structured',
+      },
+    });
+
+    // P2-R16-01: sub-6-decimal structured minimum ('5.0046791') outranks 6-decimal provider text ('5.004679')
+    const { request: subDecimalStructuredMin } = await setup('4', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '5.0046791' },
+        errorMessage: 'Min amount requires 5.004679 USDT',
+      }),
+    ]);
+    finish();
+    await expect(subDecimalStructuredMin).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.0046791',
+        value: '5.00468',
+        source: 'structured',
+      },
+    });
+
+    // P2-R16-01: contradictory provider text minimum ('6.2') exceeding structured max ('5.5') fails closed as unknown
+    const { request: textExceedsStructuredMax } = await setup('3', 'en-US');
+    send([
+      row('cow', {
+        limit: { max: '5.5' },
+        errorMessage: 'Min amount requires 6.2 USDT',
+      }),
+    ]);
+    finish();
+    await expect(textExceedsStructuredMax).rejects.toMatchObject({
+      reason: 'unknown',
+    });
   });
 
   it('picks the lowest actionable minimum across routes and prefers executable quotes', async () => {

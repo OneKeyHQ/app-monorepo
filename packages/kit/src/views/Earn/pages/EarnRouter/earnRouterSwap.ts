@@ -154,12 +154,14 @@ export function readEarnProviderMinimum({
   fromToken,
   amount,
   quoteLimit,
+  allowEqualMin = true,
 }: {
   intl: IntlShape;
   message: unknown;
   fromToken: ISwapToken;
   amount: string;
   quoteLimit?: unknown;
+  allowEqualMin?: boolean;
 }): IEarnSwapLimitIssue | 'invalid' | undefined {
   if (
     typeof message !== 'string' ||
@@ -185,35 +187,34 @@ export function readEarnProviderMinimum({
     return undefined;
   }
   const value = message.slice(prefix.length, message.length - suffix.length);
-  const rawMax =
+  const parsedMin = /^\d+(?:\.\d+)?$/.test(value)
+    ? new BigNumber(value)
+    : undefined;
+  if (!parsedMin || !parsedMin.isFinite() || !parsedMin.gt(0)) {
+    return undefined;
+  }
+  const hasQuoteMax = Boolean(
     quoteLimit &&
     typeof quoteLimit === 'object' &&
+    !Array.isArray(quoteLimit) &&
     'max' in quoteLimit &&
-    typeof (quoteLimit as { max?: unknown }).max === 'string'
-      ? (quoteLimit as { max: string }).max
-      : undefined;
-  const parsedMin = new BigNumber(value);
-  const parsedMax =
-    rawMax && /^\d+(?:\.\d+)?$/.test(rawMax)
-      ? new BigNumber(rawMax)
-      : undefined;
-  const validMax =
-    parsedMin.isFinite() &&
-    parsedMax &&
-    parsedMax.isFinite() &&
-    parsedMax.gt(0) &&
-    parsedMax.gte(parsedMin)
-      ? rawMax
-      : undefined;
+    (quoteLimit as { max?: unknown }).max !== undefined,
+  );
+  const rawMax = hasQuoteMax
+    ? (quoteLimit as { max?: unknown }).max
+    : undefined;
+  if (typeof fromToken.decimals !== 'number') {
+    return hasQuoteMax ? 'invalid' : undefined;
+  }
   const result = readEarnSwapQuoteLimit({
-    limit: validMax ? { min: value, max: validMax } : { min: value },
+    limit: hasQuoteMax ? { min: value, max: rawMax } : { min: value },
     amount,
     decimals: fromToken.decimals,
     source: 'providerText',
-    allowEqualMin: true,
+    allowEqualMin,
   });
   if (!result) return undefined;
-  if (result === 'invalid') return validMax ? 'invalid' : undefined;
+  if (result === 'invalid') return 'invalid';
   return result.side === 'min' ? result : undefined;
 }
 
@@ -428,26 +429,6 @@ export function fetchEarnSwapQuote({
               return;
             }
             const toAmount = new BigNumber(quote.toAmount ?? '');
-            if (depositQuoteIntl && quote.errorMessage) {
-              const minimum = readEarnProviderMinimum({
-                intl: depositQuoteIntl,
-                message: quote.errorMessage,
-                fromToken,
-                amount,
-                quoteLimit: quote.limit,
-              });
-              if (minimum === 'invalid') {
-                evictSupersededRoute();
-                quoteIssues.delete(routeKey);
-                quoteHadError = true;
-                return;
-              }
-              if (minimum) {
-                evictSupersededRoute();
-                quoteIssues.set(routeKey, minimum);
-                return;
-              }
-            }
             const isLimitOnlyRejection =
               !quote.errorMessage && (!toAmount.isFinite() || !toAmount.gt(0));
             let limit: ReturnType<typeof readEarnSwapQuoteLimit>;
@@ -469,10 +450,36 @@ export function fetchEarnSwapQuote({
               }
               return;
             }
-            if (limit) {
+            let minimum: IEarnSwapLimitIssue | undefined;
+            if (depositQuoteIntl && quote.errorMessage) {
+              const rawMinimum = readEarnProviderMinimum({
+                intl: depositQuoteIntl,
+                message: quote.errorMessage,
+                fromToken,
+                amount,
+                quoteLimit: quote.limit,
+                allowEqualMin: !limit,
+              });
+              if (rawMinimum === 'invalid') {
+                evictSupersededRoute();
+                quoteIssues.delete(routeKey);
+                quoteHadError = true;
+                return;
+              }
+              minimum = rawMinimum;
+            }
+            let resolvedLimit = limit ?? minimum;
+            if (limit && minimum) {
+              resolvedLimit =
+                limit.side === 'max' ||
+                new BigNumber(limit.value).gte(minimum.value)
+                  ? limit
+                  : minimum;
+            }
+            if (resolvedLimit) {
               evictSupersededRoute();
               if (depositQuoteIntl) {
-                quoteIssues.set(routeKey, limit);
+                quoteIssues.set(routeKey, resolvedLimit);
               }
               return;
             }
