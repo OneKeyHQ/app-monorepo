@@ -5725,6 +5725,8 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     assets: [item(nativeEth), item(canonicalWeth)],
   });
   let controlledPayKey: string | undefined = sUsde.key;
+  const onHandoffAmount = jest.fn();
+  const onHandoffTokenChange = jest.fn();
   const drawSwapToWethHandoff = () => (
     <StakeSection
       accountId="account-1"
@@ -5746,6 +5748,8 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       payWith={{
         acrossNetworks: true,
         selectedKey: controlledPayKey,
+        onHandoffAmount,
+        onTokenChange: onHandoffTokenChange,
         onSelectedKeyChange: (nextKey) => {
           controlledPayKey = nextKey;
         },
@@ -5765,6 +5769,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   act(() => {
     typedSwapProps?.onAmountChange?.('32');
   });
+  onHandoffTokenChange.mockClear();
   await act(async () => {
     typedSwapProps?.onSwapped({
       amount: '0.0123',
@@ -5774,13 +5779,23 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       funding: { kind: 'swap', actionLabel: 'Swap' },
     });
   });
-  // Wallet refresh now lists WETH and switches Pay with to WETH
-  mockPayToken = directWethPayToken;
-  mockPayHeldTokens = [sUsde, directWethPayToken];
-  mockAvailablePayTokens = [sUsde, directWethPayToken];
+  expect(onHandoffAmount).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount: '0.0123',
+      symbol: 'WETH',
+    }),
+  );
+  // Full swap exhausted sUSDe: wallet refresh now lists only ETH + WETH (0 sUSDe) and never emits transient ETH fallback during active handoff
+  mockPayToken = ethDefaultPayToken;
+  mockPayHeldTokens = [ethDefaultPayToken, directWethPayToken];
+  mockAvailablePayTokens = [ethDefaultPayToken, directWethPayToken];
   swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  mockPayToken = directWethPayToken;
   swapToWethHandoffView.rerender(drawSwapToWethHandoff());
   expect(controlledPayKey).toBe(directWethPayToken.key);
+  for (const [reported] of onHandoffTokenChange.mock.calls) {
+    expect(reported).toMatchObject({ symbol: 'WETH', isPicked: true });
+  }
   expect(mockStakeRender).toHaveBeenLastCalledWith(
     expect.objectContaining({
       tokenSymbol: 'WETH',

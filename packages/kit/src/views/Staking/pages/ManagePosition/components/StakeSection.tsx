@@ -850,9 +850,6 @@ const StakeSectionContent = ({
   }
   // Told to the deposit modal, which marks the protocols a swap comes before
   const onPayTokenChange = payWith?.onTokenChange;
-  const payTokenSymbol = payToken?.token.symbol;
-  const payTokenAddress = payToken?.token.address;
-  const payTokenIsNative = Boolean(payToken?.token.isNative);
   const payTokenNetworkId = payToken?.networkId || networkId;
   const isPayTokenPicked =
     prefersUsdAiUsdc || Boolean(findPayToken(pay.tokens, payKey));
@@ -863,28 +860,6 @@ const StakeSectionContent = ({
   const directPayInputs = hasResolvedSelectableAssets
     ? payZapInputs
     : undefined;
-  useEffect(() => {
-    onPayTokenChange?.(
-      payTokenSymbol
-        ? {
-            symbol: payTokenSymbol,
-            networkId: payTokenNetworkId,
-            address: payTokenAddress,
-            isNative: payTokenIsNative,
-            isPicked: isPayTokenPicked,
-            directPayInputs,
-          }
-        : undefined,
-    );
-  }, [
-    directPayInputs,
-    isPayTokenPicked,
-    onPayTokenChange,
-    payTokenAddress,
-    payTokenIsNative,
-    payTokenNetworkId,
-    payTokenSymbol,
-  ]);
   // After a swap paid for the deposit: the deposit form takes over on the
   // tokens it brought in, filled with them and pressed once by itself, as
   // the swap's press asked. Only for the provider the swap was for; picking
@@ -1534,7 +1509,16 @@ const StakeSectionContent = ({
       if (landedSymbol) {
         currentActualPaySymbolRef.current = landedSymbol;
       }
-      onAmountChange?.(amount);
+      const onHandoffAmount = payWith?.onHandoffAmount;
+      if (onHandoffAmount) {
+        onHandoffAmount({
+          amount,
+          symbol: landedSymbol,
+          payKey: handoffPayKey,
+        });
+      } else {
+        onAmountChange?.(amount);
+      }
       if (
         handoffSequenceRef.current !== sequence ||
         !isPaymentIntentCurrent() ||
@@ -1567,6 +1551,7 @@ const StakeSectionContent = ({
     [
       depositSymbol,
       fundingDepositToken?.symbol,
+      handoffPayKey,
       handoffTarget,
       handoffOwnerScope,
       handoffOwnerRevision,
@@ -1575,6 +1560,7 @@ const StakeSectionContent = ({
       onAmountChange,
       onRefreshTokenInfo,
       payTokenNetworkId,
+      payWith?.onHandoffAmount,
       refreshPayTokens,
       pay.isExternalOwner,
       pay.owner,
@@ -1730,6 +1716,37 @@ const StakeSectionContent = ({
     payToken?.amount,
     tokenInfo,
     zapSelectedStakeAsset,
+  ]);
+
+  const reportedPayToken = handoff
+    ? effectiveStakeTokenInfo?.token
+    : payToken?.token;
+  const reportedPaySymbol = reportedPayToken?.symbol;
+  const reportedPayAddress = reportedPayToken?.address;
+  const reportedPayIsNative = Boolean(reportedPayToken?.isNative);
+  const reportedPayNetworkId = handoff ? networkId : payTokenNetworkId;
+  const reportedPayIsPicked = handoff ? true : isPayTokenPicked;
+  useEffect(() => {
+    onPayTokenChange?.(
+      reportedPaySymbol
+        ? {
+            symbol: reportedPaySymbol,
+            networkId: reportedPayNetworkId,
+            address: reportedPayAddress,
+            isNative: reportedPayIsNative,
+            isPicked: reportedPayIsPicked,
+            directPayInputs,
+          }
+        : undefined,
+    );
+  }, [
+    directPayInputs,
+    onPayTokenChange,
+    reportedPayAddress,
+    reportedPayIsNative,
+    reportedPayIsPicked,
+    reportedPayNetworkId,
+    reportedPaySymbol,
   ]);
 
   let comparisonPaySymbol = '';
@@ -3590,8 +3607,21 @@ const StakeSectionContent = ({
         onBridgeLanded={(landedAmount) => {
           const landed = pay.tokens.find((item) => item.isDepositToken);
           if (!landed) return;
-          currentActualPaySymbolRef.current = landed.token.symbol.toUpperCase();
-          handleAmountChange(landedAmount);
+          const landedSymbol = landed.token.symbol.toUpperCase();
+          currentActualPaySymbolRef.current = landedSymbol;
+          typedAmountRef.current = landedAmount;
+          typedAmountPaySymbolRef.current = landedAmount
+            ? landedSymbol
+            : undefined;
+          if (payWith?.onHandoffAmount) {
+            payWith.onHandoffAmount({
+              amount: landedAmount,
+              symbol: landedSymbol,
+              payKey: landed.key,
+            });
+          } else {
+            onAmountChange?.(landedAmount);
+          }
           setStartAmount(landedAmount);
           setPayKey(landed.key);
         }}

@@ -97,6 +97,11 @@ export type IManagePositionPayWith = {
   preferSymbol?: string;
   initialAmountPaySymbol?: string;
   onSelectedKeyChange?: (key: string) => void;
+  onHandoffAmount?: (handoff: {
+    amount: string;
+    symbol: string;
+    payKey?: string;
+  }) => void;
   onTokenChange?: (token?: {
     symbol: string;
     networkId?: string;

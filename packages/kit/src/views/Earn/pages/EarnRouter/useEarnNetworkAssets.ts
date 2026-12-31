@@ -96,6 +96,7 @@ export type IEarnNetworkAssets = {
   // network it sits on, Earn's or not, the most valuable first, as Pay with
   // ranks them for its default
   heldNetworkIdsBySymbol: Map<string, string[]>;
+  heldFiatBySymbol?: Map<string, Map<string, number>>;
   // The networks Earn pays on, those the wallet holds any of first: the
   // selector's network column
   networks: IEarnAssetSelectNetwork[];
@@ -643,15 +644,27 @@ export function useEarnNetworkAssets({
     });
     const networks = listAssetSelectNetworks(tokens);
     const heldNetworkIdsBySymbol = new Map<string, string[]>();
+    const heldFiatBySymbol = new Map<string, Map<string, number>>();
     held.bySymbol.forEach((byNetwork, key) => {
-      const ids = Array.from(byNetwork)
+      const positiveEntries = Array.from(byNetwork)
         .filter(([, item]) => item.amount.gt(0))
         .toSorted(
           (a, b) => b[1].fiatValueUsd.comparedTo(a[1].fiatValueUsd) ?? 0,
-        )
-        .map(([id]) => id);
-      if (ids.length) {
-        heldNetworkIdsBySymbol.set(key, ids);
+        );
+      if (positiveEntries.length) {
+        heldNetworkIdsBySymbol.set(
+          key,
+          positiveEntries.map(([id]) => id),
+        );
+        heldFiatBySymbol.set(
+          key,
+          new Map(
+            positiveEntries.map(([id, item]) => [
+              id,
+              item.fiatValueUsd.toNumber(),
+            ]),
+          ),
+        );
       }
     });
     return {
@@ -701,6 +714,7 @@ export function useEarnNetworkAssets({
           },
       offersBySymbol,
       heldNetworkIdsBySymbol,
+      heldFiatBySymbol,
       networks,
       networkById: new Map(networks.map((item) => [item.id, item])),
       stableSymbols,

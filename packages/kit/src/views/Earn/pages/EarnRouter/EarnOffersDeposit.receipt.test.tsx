@@ -65,6 +65,11 @@ let mockCurrentForm: {
     preferDepositToken?: boolean;
     selectedKey?: string;
     onSelectedKeyChange?: (key: string | undefined) => void;
+    onHandoffAmount?: (handoff: {
+      amount: string;
+      symbol: string;
+      payKey?: string;
+    }) => void;
     onTokenChange?: (token?: {
       symbol: string;
       networkId?: string;
@@ -3800,5 +3805,220 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
         .getByTestId('offer-card-eth|eth-morpho')
         .getAttribute('data-pay-route'),
     ).toBe('swap');
+  });
+
+  it('preserves swap handoff amount without remounting across full-balance and unpicked-default sUSDe->WETH refresh transitions and ranks Arbitrum ETH over USDT via heldFiatBySymbol (P1-R10-01, P2-R9-01)', () => {
+    const etherFiEthOffer = {
+      kind: 'protocol' as const,
+      key: 'eth-etherfi',
+      apr: 3.5,
+      isFixedRate: false,
+      item: {
+        symbol: 'ETH',
+        network: { networkId: 'evm--1' },
+        provider: {
+          name: 'EtherFi',
+          vaultName: 'Liquid ETH',
+          vault: '0xf0bb20865277abd641a307ece5ee04e79073416c',
+        },
+      },
+    };
+    mockVisibleOffers = [etherFiEthOffer] as unknown as typeof mockOffers;
+    const wethKey = 'evm--1|0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+    const stakedUsdKey = 'evm--1|0x9d39a5de30e57443bff2a8307a4256c8797a3497';
+
+    // Case A (Row 2): Manually picked 32 sUSDe fully swapped, wallet refresh leaves ETH + WETH
+    const mountsBeforeRow2 = mockFormMountCount;
+    const row2View = render(
+      <EarnOffersDeposit
+        symbol="ETH"
+        networkId="evm--1"
+        offerKey="eth-etherfi"
+      />,
+    );
+    expect(mockFormMountCount).toBe(mountsBeforeRow2 + 1);
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(stakedUsdKey);
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'sUSDe',
+        networkId: 'evm--1',
+        address: '0x9D39A5DE30e57443BfF2A8307A4256c8797A3497',
+        isNative: false,
+        isPicked: true,
+      });
+      mockCurrentForm.onAmountChange?.('32');
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onHandoffAmount?.({
+        amount: '0.0123',
+        symbol: 'WETH',
+      });
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(wethKey);
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'WETH',
+        networkId: 'evm--1',
+        address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+        isNative: false,
+        isPicked: true,
+      });
+    });
+    expect(mockFormMountCount).toBe(mountsBeforeRow2 + 1);
+    expect(mockCurrentForm.initialAmount).toBe('0.0123');
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(wethKey);
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('WETH');
+    row2View.unmount();
+
+    // Case B (Row 3): Default unpicked sUSDe (remains largest holding after swap), wallet refresh switches to WETH key
+    const mountsBeforeRow3 = mockFormMountCount;
+    const row3View = render(
+      <EarnOffersDeposit
+        symbol="ETH"
+        networkId="evm--1"
+        offerKey="eth-etherfi"
+      />,
+    );
+    expect(mockFormMountCount).toBe(mountsBeforeRow3 + 1);
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'sUSDe',
+        networkId: 'evm--1',
+        address: '0x9D39A5DE30e57443BfF2A8307A4256c8797A3497',
+        isNative: false,
+        isPicked: false,
+      });
+      mockCurrentForm.onAmountChange?.('32');
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onHandoffAmount?.({
+        amount: '0.0123',
+        symbol: 'WETH',
+      });
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(wethKey);
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'WETH',
+        networkId: 'evm--1',
+        address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+        isNative: false,
+        isPicked: true,
+      });
+    });
+    expect(mockFormMountCount).toBe(mountsBeforeRow3 + 1);
+    expect(mockCurrentForm.initialAmount).toBe('0.0123');
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(wethKey);
+    row3View.unmount();
+
+    // Case C (P2-R9-01): Arbitrum ETH $100 + Arbitrum USDT $10 + Solana SOL $500 (0 USDC), while Earn catalog only lists ETH on Ethereum
+    const arbMorpho1 = {
+      kind: 'protocol' as const,
+      key: 'arb-morpho-1',
+      apr: 5.5,
+      isFixedRate: false,
+      item: {
+        symbol: 'USDC',
+        tokenAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+        network: { networkId: 'evm--42161' },
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Morpho 1',
+          vault: '0x7777777777777777777777777777777777777777',
+        },
+      },
+    };
+    const arbMorpho2 = {
+      ...arbMorpho1,
+      key: 'arb-morpho-2',
+      apr: 5.1,
+      item: {
+        ...arbMorpho1.item,
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Morpho 2',
+          vault: '0x6666666666666666666666666666666666666666',
+        },
+      },
+    };
+    mockVisibleOffers = [
+      arbMorpho1,
+      arbMorpho2,
+    ] as unknown as typeof mockOffers;
+    const multiLocalAssets: IEarnNetworkAssets = {
+      tokens: [
+        {
+          symbol: 'ETH',
+          name: 'Ethereum',
+          logoURI: '',
+          type: 'eth',
+          // Catalog only lists ETH on Ethereum (evm--1) with $0 there!
+          networks: [{ id: 'evm--1', name: 'Ethereum', logoURI: '' }],
+          addresses: [],
+          isListed: true,
+        },
+        {
+          symbol: 'USDT',
+          name: 'Tether',
+          logoURI: '',
+          type: 'stable',
+          fiatValue: 10,
+          balance: '10',
+          networks: [
+            { id: 'evm--42161', name: 'Arbitrum', logoURI: '', fiatValue: 10 },
+          ],
+          addresses: [],
+          isListed: true,
+        },
+        {
+          symbol: 'SOL',
+          name: 'Solana',
+          logoURI: '',
+          type: 'sol',
+          fiatValue: 500,
+          balance: '3',
+          networks: [
+            { id: 'sol--101', name: 'Solana', logoURI: '', fiatValue: 500 },
+          ],
+          addresses: [],
+          isListed: true,
+        },
+      ],
+      offersBySymbol: new Map([
+        ['usdc', [arbMorpho1 as never, arbMorpho2 as never]],
+      ]),
+      heldNetworkIdsBySymbol: new Map([
+        ['eth', ['evm--42161']],
+        ['usdt', ['evm--42161']],
+        ['sol', ['sol--101']],
+      ]),
+      heldFiatBySymbol: new Map([
+        ['eth', new Map([['evm--42161', 100]])],
+        ['usdt', new Map([['evm--42161', 10]])],
+        ['sol', new Map([['sol--101', 500]])],
+      ]),
+      networks: [],
+      networkById: new Map(),
+      stableSymbols: new Set(['USDC', 'USDT']),
+      isLoaded: true,
+    };
+    const multiLocalView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={multiLocalAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.onAmountChange?.('0.01');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-2' }));
+    expect(mockCurrentForm.initialAmount).toBe('0.01');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
+    multiLocalView.unmount();
   });
 });
