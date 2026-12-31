@@ -989,6 +989,17 @@ export function LightweightChart({
       .applyOptions({ scaleMargins: chartConfig.priceScaleMargins });
   }, [chartConfig.priceScaleMargins, chartConfig.priceScalePosition]);
 
+  // Both move the line under unchanged data, and the pulse dot is an overlay
+  // that has to follow it. The scale settles on the next chart frame; while new
+  // data is still laying out, the updater leaves the dot to that refresh.
+  useEffect(() => {
+    if (!chartRef.current) return undefined;
+    const rafId = requestAnimationFrame(() =>
+      lastPointPositionUpdaterRef.current?.(),
+    );
+    return () => cancelAnimationFrame(rafId);
+  }, [chartConfig.priceScaleMargins, chartConfig.referenceLine]);
+
   // The fill ranges follow the data, so they are applied in place rather than
   // rebuilding the chart (see preserveChartInstanceOnDataChange).
   useEffect(() => {
