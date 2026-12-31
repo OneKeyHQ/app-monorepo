@@ -1596,6 +1596,67 @@ describe('Earn deposit provider diagnostics', () => {
     },
   );
 
+  it('bumps a rounded minimum by 1 ULP instead of throwing unknown when the user enters the exact displayed threshold (OK-70839)', async () => {
+    const eth18: ISwapToken = {
+      ...usdt,
+      contractAddress: '',
+      isNative: true,
+      symbol: 'ETH',
+      decimals: 18,
+    };
+    const intlZh = createIntl({
+      locale: 'zh-CN',
+      messages: await LOCALE_LOADERS['zh-CN'](),
+    });
+    const textWithEmptyLimit = fetchEarnSwapQuote({
+      fromToken: eth18,
+      toToken: steth,
+      account: payer,
+      amount: '0.000063769',
+      distinguishQuoteErrors: true,
+      depositQuoteIntl: intlZh,
+    });
+    send([
+      {
+        ...row('cow', {
+          limit: {},
+          errorMessage: '最低金额要求 0.000063769 ETH',
+        }),
+        fromTokenInfo: eth18,
+      },
+    ]);
+    finish();
+    await expect(textWithEmptyLimit).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '0.00006377',
+        value: '0.00006377',
+        source: 'providerText',
+      },
+    });
+
+    const { request: structuredRejected } = await setup('5.004679', 'en-US');
+    send([
+      row('okx', {
+        limit: { min: '5.004679' },
+        errorMessage: 'below minimum',
+      }),
+    ]);
+    finish();
+    await expect(structuredRejected).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.00468',
+        value: '5.00468',
+        source: 'structured',
+      },
+    });
+  });
+
   it('picks the lowest actionable minimum across routes and prefers executable quotes', async () => {
     const { request } = await setup('3');
     send([row('a', { limit: { min: '20' } })]);

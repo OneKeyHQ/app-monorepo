@@ -359,6 +359,13 @@ export type IEarnDepositFunding = {
     decimals?: number;
     balanceMultiplier?: string;
   };
+  /** Canonical wrapped token a same-chain swap delivers when depositToken is native */
+  swapOutputToken?: {
+    address?: string;
+    isNative?: boolean;
+    decimals?: number;
+    balanceMultiplier?: string;
+  };
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: { address?: string; isNative?: boolean }[];
   // False where the protocol runs the stake itself: no combined order of a
@@ -388,9 +395,10 @@ export function canFundEarnDepositOnNetwork(
   // A protocol that runs the deposit itself (Unitas), or a non-EVM contract
   // token (Solana Kamino), is paid here too where standalone ways run: the
   // swap is a step of its own, then the deposit (12-10)
+  const swapOutput = funding.swapOutputToken ?? depositToken;
   if (
     mode !== 'swapThenDeposit' ||
-    depositToken?.decimals === undefined ||
+    swapOutput?.decimals === undefined ||
     tokenRebaseUtils.isScalingBalanceMultiplier(
       payToken.token.balanceMultiplier,
     )
@@ -399,10 +407,10 @@ export function canFundEarnDepositOnNetwork(
   }
   const output = {
     networkId: depositNetworkId,
-    contractAddress: depositToken.address ?? '',
-    isNative: depositToken.isNative,
-    decimals: depositToken.decimals,
-    balanceMultiplier: depositToken.balanceMultiplier,
+    contractAddress: swapOutput.address ?? '',
+    isNative: swapOutput.isNative,
+    decimals: swapOutput.decimals,
+    balanceMultiplier: swapOutput.balanceMultiplier,
   };
   if (funding.supportsStandaloneSwap !== false) {
     return canVerifyEarnStandaloneSwapOutput({
@@ -436,13 +444,14 @@ export function canPayEarnDepositWithOtherTokens(
   // on its own network is swapped first too, each then deposited on the
   // next press (12-10)
   if (acrossNetworks) return true;
-  if (depositToken?.decimals === undefined) return false;
+  const swapOutput = funding.swapOutputToken ?? depositToken;
+  if (swapOutput?.decimals === undefined) return false;
   const output = {
     networkId: depositNetworkId,
-    contractAddress: depositToken.address ?? '',
-    isNative: depositToken.isNative,
-    decimals: depositToken.decimals,
-    balanceMultiplier: depositToken.balanceMultiplier,
+    contractAddress: swapOutput.address ?? '',
+    isNative: swapOutput.isNative,
+    decimals: swapOutput.decimals,
+    balanceMultiplier: swapOutput.balanceMultiplier,
   };
   if (funding.supportsStandaloneSwap) {
     return canVerifyEarnStandaloneSwapOutput({
@@ -1291,11 +1300,13 @@ export function readEarnSwapQuoteLimit({
   amount,
   decimals,
   source = 'structured',
+  allowEqualMin = false,
 }: {
   limit: unknown;
   amount: string;
   decimals: number;
   source?: IEarnSwapLimitIssue['source'];
+  allowEqualMin?: boolean;
 }): IEarnSwapLimitIssue | 'invalid' | undefined {
   if (limit === undefined) return undefined;
   if (
@@ -1329,6 +1340,29 @@ export function readEarnSwapQuoteLimit({
       side: 'min',
       raw: min.toFixed(),
       value: lower.toFixed(),
+      source,
+    };
+  }
+  if (allowEqualMin && min && lower && input.lte(lower)) {
+    const stepDecimals = Math.min(
+      decimals,
+      Math.max(
+        lower.decimalPlaces() ?? 0,
+        input.decimalPlaces() ?? 0,
+        Math.min(decimals, 2),
+      ),
+    );
+    const bumped = BigNumber.max(input, lower)
+      .plus(new BigNumber(1).shiftedBy(-stepDecimals))
+      .decimalPlaces(decimals, BigNumber.ROUND_CEIL);
+    if (upper && bumped.gt(upper)) {
+      return 'invalid';
+    }
+    return {
+      kind: 'limit',
+      side: 'min',
+      raw: bumped.toFixed(),
+      value: bumped.toFixed(),
       source,
     };
   }
@@ -1708,34 +1742,74 @@ export function getEarnSwapDepositAmount({
     .toFixed();
 }
 
-/**
- * Max for a pay token: all of it, except the network's coin, which keeps
- * what the swap and the deposit after it cost in fees
- */
-export function getEarnSwapPayMax({
+export type IEarnSwapPayMaxNotice =
+  | 'none'
+  | 'reserveExceedsBalance'
+  | 'reserveUnknown';
+
+export function resolveEarnSwapPayMax({
   balance,
   isNative,
   reserveGas,
   decimals,
+  reserveMultiplier = 2,
 }: {
   balance: string;
   isNative?: boolean;
   reserveGas?: number | string;
   decimals: number;
-}) {
+  reserveMultiplier?: number;
+}): {
+  max: string;
+  requiredGas: string;
+  notice: IEarnSwapPayMaxNotice;
+} {
   const amount = new BigNumber(balance);
   if (!amount.isFinite() || amount.lte(0)) {
-    return '0';
+    return { max: '0', requiredGas: '0', notice: 'none' };
   }
   if (!isNative) {
-    return amount.toFixed();
+    return { max: amount.toFixed(), requiredGas: '0', notice: 'none' };
   }
   const reserve = new BigNumber(reserveGas ?? 0);
-  const kept = reserve.isFinite() && reserve.gt(0) ? reserve.times(2) : 0;
-  const max = amount.minus(kept);
-  return max.gt(0)
-    ? max.decimalPlaces(decimals, BigNumber.ROUND_DOWN).toFixed()
-    : '0';
+  if (!reserve.isFinite() || !reserve.gt(0)) {
+    return {
+      max: amount.decimalPlaces(decimals, BigNumber.ROUND_DOWN).toFixed(),
+      requiredGas: '0',
+      notice: 'reserveUnknown',
+    };
+  }
+  const kept = reserve.times(reserveMultiplier);
+  const rawMax = amount.minus(kept);
+  const max = rawMax.gt(0)
+    ? rawMax.decimalPlaces(decimals, BigNumber.ROUND_DOWN)
+    : new BigNumber(0);
+  if (!max.gt(0)) {
+    return {
+      max: '0',
+      requiredGas: kept.toFixed(),
+      notice: 'reserveExceedsBalance',
+    };
+  }
+  return {
+    max: max.toFixed(),
+    requiredGas: kept.toFixed(),
+    notice: 'none',
+  };
+}
+
+/**
+ * Max for a pay token: all of it, except the network's coin, which keeps
+ * what the swap and the deposit after it cost in fees
+ */
+export function getEarnSwapPayMax(params: {
+  balance: string;
+  isNative?: boolean;
+  reserveGas?: number | string;
+  decimals: number;
+  reserveMultiplier?: number;
+}) {
+  return resolveEarnSwapPayMax(params).max;
 }
 
 // ---------- Pendle on the swap path ----------

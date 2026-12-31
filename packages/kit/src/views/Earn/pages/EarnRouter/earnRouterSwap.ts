@@ -188,6 +188,7 @@ export function readEarnProviderMinimum({
     amount,
     decimals: fromToken.decimals,
     source: 'providerText',
+    allowEqualMin: true,
   });
   if (!result || result === 'invalid') return undefined;
   return result.side === 'min' ? result : undefined;
@@ -403,12 +404,18 @@ export function fetchEarnSwapQuote({
             if (!matchesEarnQuoteDiagnostic(request)) {
               return;
             }
+            const toAmount = new BigNumber(quote.toAmount ?? '');
+            const hasQuoteRejection =
+              Boolean(quote.errorMessage) ||
+              !toAmount.isFinite() ||
+              !toAmount.gt(0);
             let limit: ReturnType<typeof readEarnSwapQuoteLimit>;
             if (typeof fromToken.decimals === 'number') {
               limit = readEarnSwapQuoteLimit({
                 limit: quote.limit,
                 amount,
                 decimals: fromToken.decimals,
+                allowEqualMin: hasQuoteRejection,
               });
             } else if (quote.limit !== undefined) {
               limit = 'invalid';
@@ -432,7 +439,7 @@ export function fetchEarnSwapQuote({
               return;
             }
             quoteIssues.delete(routeKey);
-            if (quote.limit === undefined && quote.errorMessage) {
+            if (quote.errorMessage) {
               const minimum = readEarnProviderMinimum({
                 intl: depositQuoteIntl,
                 message: quote.errorMessage,
@@ -445,9 +452,7 @@ export function fetchEarnSwapQuote({
               }
               return;
             }
-            const toAmount = new BigNumber(quote.toAmount ?? '');
             if (
-              quote.errorMessage ||
               !matchesEarnQuoteRequest(request) ||
               !toAmount.isFinite() ||
               !toAmount.gt(0)

@@ -67,9 +67,9 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { EarnLendingSummary } from '../../../Borrow/components/ManagePosition/modules/InfoDisplaySection/EarnLendingSummary';
 import {
-  EARN_FOOT_ROW_INSET,
   EarnFormActionPlacementContext,
   EarnFormFooter,
+  useEarnFootRowInset,
   useIsEarnActionInline,
 } from '../../../Staking/components/EarnFormFooter';
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
@@ -159,8 +159,8 @@ import {
   getEarnSwapDepositAmount,
   getEarnSwapDepositPreviewAmount,
   getEarnSwapFee,
-  getEarnSwapPayMax,
   keepPendleMarketRows,
+  resolveEarnSwapPayMax,
 } from './earnRouter.utils';
 import { type IPickedPayOwner } from './EarnRouterPayWith';
 import {
@@ -426,6 +426,7 @@ function useDepositSummary({
                   accountId: request.accountId,
                   action: 'supply',
                   amount: requestAmount,
+                  disableAutoToast: true,
                 },
               );
             if (requestAmount === '0' && allowSharedCache && canPublish()) {
@@ -462,6 +463,7 @@ function useDepositSummary({
               outputTokenAddress: request.outputTokenAddress,
               slippage:
                 request.kind === 'pendle' ? request.slippage : undefined,
+              disableAutoToast: true,
             });
           if (requestAmount === '0' && allowSharedCache && canPublish()) {
             keepFirstFrame(
@@ -2085,6 +2087,7 @@ export function EarnRouterSwapDepositForm({
   // non-native layout has them; the phone's come with its own forms
   const formActionPlacement = useContext(EarnFormActionPlacementContext);
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const footRowInset = useEarnFootRowInset(Boolean(isInModalContext));
   // The fee of the step the button runs (the swap), as the window's supply
   // form shows its own over the button (D233)
   const showsFeeRow = isWide && typeof formActionPlacement === 'number';
@@ -2459,17 +2462,44 @@ export function EarnRouterSwapDepositForm({
     Boolean(account) &&
     Boolean(landingAccount);
 
+  const showPayMaxNotice = useCallback(
+    (result: ReturnType<typeof resolveEarnSwapPayMax>) => {
+      if (result.notice === 'reserveExceedsBalance') {
+        Toast.message({
+          title: intl.formatMessage(
+            { id: ETranslations.swap_max_insufficient_for_network_fees__msg },
+            {
+              token: payToken.token.symbol,
+              amount: numberFormat(result.requiredGas, {
+                formatter: 'balance',
+              }),
+            },
+          ),
+        });
+      } else if (result.notice === 'reserveUnknown') {
+        Toast.message({
+          title: intl.formatMessage({
+            id: ETranslations.swap_native_token_max_tip,
+          }),
+        });
+      }
+    },
+    [intl, payToken.token.symbol],
+  );
   const handleSelectPercentage = useCallback(
     (percent: number) => {
       if (percent >= 100 && !canUseMax) return;
-      const max = getEarnSwapPayMax({
+      const resolved = resolveEarnSwapPayMax({
         balance: payToken.amount,
         isNative: payToken.token.isNative,
         reserveGas: nativeConfig?.reserveGas,
         decimals: payToken.token.decimals,
       });
+      if (percent >= 100) {
+        showPayMaxNotice(resolved);
+      }
       setAmount(
-        new BigNumber(percent >= 100 ? max : payToken.amount)
+        new BigNumber(percent >= 100 ? resolved.max : payToken.amount)
           .times(percent >= 100 ? 1 : percent / 100)
           .decimalPlaces(
             Math.min(payToken.token.decimals, FILL_DECIMALS),
@@ -2484,19 +2514,20 @@ export function EarnRouterSwapDepositForm({
       payToken.amount,
       payToken.token.decimals,
       payToken.token.isNative,
+      showPayMaxNotice,
     ],
   );
   const handleMax = useCallback(() => {
     if (!canUseMax) return;
+    const resolved = resolveEarnSwapPayMax({
+      balance: payToken.amount,
+      isNative: payToken.token.isNative,
+      reserveGas: nativeConfig?.reserveGas,
+      decimals: payToken.token.decimals,
+    });
+    showPayMaxNotice(resolved);
     setAmount(
-      new BigNumber(
-        getEarnSwapPayMax({
-          balance: payToken.amount,
-          isNative: payToken.token.isNative,
-          reserveGas: nativeConfig?.reserveGas,
-          decimals: payToken.token.decimals,
-        }),
-      )
+      new BigNumber(resolved.max)
         .decimalPlaces(
           Math.min(payToken.token.decimals, FILL_DECIMALS),
           BigNumber.ROUND_DOWN,
@@ -2509,6 +2540,7 @@ export function EarnRouterSwapDepositForm({
     payToken.amount,
     payToken.token.decimals,
     payToken.token.isNative,
+    showPayMaxNotice,
   ]);
   // Typed as the deposit form's amount (UniversalStake): Pay with changes the
   // token, not the keypad
@@ -3210,10 +3242,7 @@ export function EarnRouterSwapDepositForm({
       // In line with the rows over it and the words in the amount box (their
       // 14 px inset), as every Earn form's fee row
       <EarnFormFold shows={showsFootFee}>
-        <Stack
-          px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}
-          testID="earn-swap-network-fee"
-        >
+        <Stack px={footRowInset} testID="earn-swap-network-fee">
           {isTransferOut ? (
             // The payment is out: its row says where it comes from and how
             // long its order gives it, in the fee's place until it lands
@@ -3347,7 +3376,7 @@ export function EarnRouterSwapDepositForm({
                   ways={ways}
                   pt={feeRow && showsFootFee ? '$4' : undefined}
                   pb={isActionInline ? '$3' : undefined}
-                  px={isActionInline ? undefined : '$5'}
+                  px={footRowInset === '$3.5' ? undefined : '$5'}
                 />
               ) : null}
             </YStack>

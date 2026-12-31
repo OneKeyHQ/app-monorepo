@@ -87,6 +87,7 @@ type IDialogShowMockArg = {
   };
 };
 const mockShowDialog = jest.fn<unknown, [IDialogShowMockArg]>();
+const mockToastMessage = jest.fn<void, [{ title?: string }]>();
 const mockRecoverSwapFunding = jest.fn<Promise<unknown>, [string]>();
 // This runtime has the confirmation of the swap's claim open
 let mockOwnConfirmationOpen = false;
@@ -182,6 +183,9 @@ jest.mock('react-intl', () => ({
       ) {
         return `${id} ${values?.amount ?? ''} ${values?.token ?? ''}`;
       }
+      if (id === 'swap_max_insufficient_for_network_fees__msg') {
+        return `${id} ${values?.token ?? ''} ${values?.amount ?? ''}`;
+      }
       return id;
     },
   }),
@@ -245,7 +249,7 @@ jest.mock('@onekeyhq/components', () => ({
   Stack: Box,
   XStack: Box,
   YStack: Box,
-  Toast: { error: jest.fn() },
+  Toast: { error: jest.fn(), message: mockToastMessage },
   rootNavigationRef: { current: null },
   useDeepCompareEffect: useEffect,
   useIsKeyboardShown: () => mockKeyboardShown,
@@ -322,6 +326,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     'footer' | 'inline' | 'fixed' | number
   >('footer'),
   useIsEarnActionInline: () => mockActionInline,
+  useEarnFootRowInset: () => (mockActionInline ? '$3.5' : 34),
   EarnFormFooter: ({
     confirmButtonProps,
     confirmText,
@@ -2994,5 +2999,49 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(screen.getByText('prime.status_free')).toBeTruthy();
     expect(screen.queryByText('0.42')).toBeNull();
     expect(lastFeeCheck()).toMatchObject({ isSponsored: true });
+  });
+
+  it('passes disableAutoToast to transaction confirmation previews and shows an immediate fee reserve notice when native Max stays 0 (OK-70841, OK-70835)', async () => {
+    mockNativeConfig.mockResolvedValue({
+      networkId: 'evm--1',
+      reserveGas: 0.001,
+    });
+    mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+    const tinyNativePay = {
+      ...payToken,
+      amount: '0.0000157',
+      token: {
+        ...payToken.token,
+        address: '',
+        symbol: 'ETH',
+        decimals: 18,
+        isNative: true,
+      },
+    };
+    render(
+      <EarnRouterSwapDepositForm
+        {...props}
+        payToken={tinyNativePay}
+        initialAmount="0.00001"
+        summaryRequest={sendable}
+      />,
+    );
+    await flushQuote();
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+    expect(mockStakeSummary).toHaveBeenCalledWith(
+      expect.objectContaining({
+        disableAutoToast: true,
+      }),
+    );
+
+    mockToastMessage.mockClear();
+    fireEvent.click(screen.getByTestId('max'));
+    expect((screen.getByTestId('amount') as HTMLInputElement).value).toBe('0');
+    expect(mockToastMessage).toHaveBeenCalledWith({
+      title: 'swap_max_insufficient_for_network_fees__msg ETH 0.002',
+    });
   });
 });
