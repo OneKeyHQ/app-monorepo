@@ -98,9 +98,10 @@ export async function getBorrowTransactionConfirmation(
     eModeId?: number;
     collateralReserveAddress?: string;
     slippageBps?: number;
+    disableAutoToast?: boolean;
   },
 ) {
-  const { expectedAccountAddress, ...request } = params;
+  const { expectedAccountAddress, disableAutoToast, ...request } = params;
   const { accountId, amount, ...rest } =
     earnUtils.normalizeBorrowAddressParams(request);
   const amountNumber = BigNumber(amount || 0);
@@ -110,16 +111,29 @@ export async function getBorrowTransactionConfirmation(
     expectedAccountAddress,
   });
   const client = await service.getClient(EServiceEndpointEnum.Earn);
-  const response = await client.get<{
-    code: unknown;
-    data: IBorrowTransactionConfirmation;
-  }>('/earn/v1/borrow/transaction-confirmation', {
-    params: {
-      ...rest,
-      amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
-      accountAddress,
-    },
-  });
+  let response: {
+    data: {
+      code: unknown;
+      data: IBorrowTransactionConfirmation;
+    };
+  };
+  try {
+    response = await client.get<{
+      code: unknown;
+      data: IBorrowTransactionConfirmation;
+    }>('/earn/v1/borrow/transaction-confirmation', {
+      params: {
+        ...rest,
+        amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
+        accountAddress,
+      },
+    });
+  } catch (error) {
+    if (disableAutoToast && error && typeof error === 'object') {
+      (error as { autoToast?: boolean }).autoToast = false;
+    }
+    throw error;
+  }
   // Other actions can omit blockRepay. Kamino's collateral repayment must
   // explicitly report whether the projected position blocks repayment.
   if (

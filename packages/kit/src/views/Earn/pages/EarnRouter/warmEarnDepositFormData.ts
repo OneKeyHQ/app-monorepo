@@ -67,6 +67,7 @@ export function warmEarnDepositFormData(params: IWarmFormParams) {
           accountId,
           action: 'supply',
           amount: '0',
+          disableAutoToast: true,
         }),
     ).catch(() => undefined);
   }
@@ -123,6 +124,7 @@ export function warmEarnDepositFormData(params: IWarmFormParams) {
             isNative: token?.isNative,
           }),
           outputTokenAddress: '',
+          disableAutoToast: true,
         }),
     ).catch(() => undefined);
   });

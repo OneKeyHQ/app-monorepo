@@ -1281,4 +1281,40 @@ describe('borrowActionServiceUtils', () => {
       },
     });
   });
+
+  it('clears autoToast on errors when disableAutoToast is true without sending it as a query param (OK-70841)', async () => {
+    const apiError = Object.assign(new Error('余额不足'), {
+      code: 70_028,
+      autoToast: true,
+    });
+    get.mockRejectedValueOnce(apiError);
+
+    await expect(
+      getBorrowTransactionConfirmation(service, {
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xMARKET',
+        reserveAddress: '0xRESERVE',
+        accountId: 'account-1',
+        action: 'supply',
+        amount: '5',
+        disableAutoToast: true,
+      }),
+    ).rejects.toBe(apiError);
+    expect(apiError.autoToast).toBe(false);
+    expect(get).toHaveBeenCalledWith(
+      '/earn/v1/borrow/transaction-confirmation',
+      {
+        params: {
+          networkId: 'evm--1',
+          provider: 'aave',
+          marketAddress: '0xmarket',
+          reserveAddress: '0xreserve',
+          action: 'supply',
+          amount: '5',
+          accountAddress,
+        },
+      },
+    );
+  });
 });
