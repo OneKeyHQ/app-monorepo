@@ -5126,3 +5126,33 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     crossCurrencyEditView.unmount();
   });
 });
+
+it('keeps the focused form mounted when the window crosses both breakpoints', () => {
+  mockColumns = true;
+  const draw = () => (
+    <EarnOffersDeposit
+      routesBeside
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+      pickPill={mockIsPhoneSheet ? <span>USDC</span> : undefined}
+    />
+  );
+  const view = render(draw());
+  act(() => mockCurrentForm.onAmountChange?.('5'));
+  const form = screen.getByTestId('deposit-form');
+  form.tabIndex = 0;
+  form.focus();
+  const mounts = mockFormMountCount;
+  for (const [columns, phone] of [
+    [false, false],
+    [false, true],
+    [true, false],
+  ]) {
+    mockColumns = columns;
+    mockIsPhoneSheet = phone;
+    view.rerender(draw());
+    expect(mockFormMountCount).toBe(mounts);
+    expect(document.activeElement).toBe(form);
+  }
+});

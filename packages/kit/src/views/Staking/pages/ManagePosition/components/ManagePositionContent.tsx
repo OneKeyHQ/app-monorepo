@@ -792,6 +792,7 @@ export function ManagePositionContent({
     loadFailed,
     retryOwner,
   } = useManagePage({
+    depositOnly,
     catalogProtocol: depositOnly ? catalogProtocol : undefined,
     accountId,
     networkId,

@@ -165,6 +165,7 @@ export function warmManagePageData(params: IWarmManagePageParams) {
  * requests return no form data; request keys isolate protocol switches.
  */
 export const useManagePage = ({
+  depositOnly,
   catalogProtocol,
   accountId,
   networkId,
@@ -192,6 +193,7 @@ export const useManagePage = ({
   undefinedResultIfReRun?: boolean;
   externalOwner?: IManagePageExternalOwner;
   catalogProtocol?: IStakeProtocolListItem;
+  depositOnly?: boolean;
 }) => {
   const { locale } = useIntl();
   const { id: currencyId } = useCurrency();
@@ -510,8 +512,20 @@ export const useManagePage = ({
   const loadFailed = Boolean(
     isCurrentResult && result && 'loadFailed' in result && result.loadFailed,
   );
-  const protocolList = isCurrentResult ? result.protocolList : undefined;
-  const earnAccount = isCurrentResult ? result.earnAccount : undefined;
+  // Only the catalog source changed at the phone breakpoint. Preserve the
+  // mounted deposit input, but leave both actions locked until revalidated.
+  const switchingCatalog = Boolean(
+    depositOnly &&
+    type === EManagePositionType.Staking &&
+    result?.managePageData &&
+    result.requestKey ===
+      (fromDepositCatalog ? accountKey : `deposit:${accountKey}`) &&
+    (!isExternal || (ownerReady && ownerCurrent?.())),
+  );
+  const displayResult =
+    isCurrentResult || switchingCatalog ? result : undefined;
+  const protocolList = displayResult?.protocolList;
+  const earnAccount = displayResult?.earnAccount;
   // Catalog entries synthesize Available. Non-vault providers still need
   // the account's registered group, even when the manage page allows deposits.
   const matchingProtocol =
@@ -523,8 +537,8 @@ export const useManagePage = ({
       protocolVault: vault,
     });
   const managePageData =
-    isCurrentResult && (!needsVerifiedProtocol || matchingProtocol)
-      ? result.managePageData
+    switchingCatalog || !needsVerifiedProtocol || matchingProtocol
+      ? displayResult?.managePageData
       : undefined;
   const withdrawApprove = managePageData ? result?.withdrawApprove : undefined;
   const withdrawApprovalUnavailable = Boolean(
@@ -545,8 +559,8 @@ export const useManagePage = ({
     if (!needsVerifiedProtocol) {
       return vault;
     }
-    return matchingProtocol?.provider.vault;
-  }, [matchingProtocol, needsVerifiedProtocol, vault]);
+    return switchingCatalog ? vault : matchingProtocol?.provider.vault;
+  }, [matchingProtocol, needsVerifiedProtocol, switchingCatalog, vault]);
 
   const tokenInfo: IEarnTokenInfo | undefined = useMemo(() => {
     if (!managePageData) {
@@ -710,7 +724,8 @@ export const useManagePage = ({
 
   // Closed whatever the account holds
   const depositClosed = useMemo(() => {
-    if (fromDepositCatalog && !matchingProtocol) return true;
+    if (switchingCatalog || (fromDepositCatalog && !matchingProtocol))
+      return true;
     if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
       return true;
     }
@@ -729,6 +744,7 @@ export const useManagePage = ({
     fromDepositCatalog,
     needsVerifiedProtocol,
     depositsEnabled,
+    switchingCatalog,
     matchingProtocol,
     isExternal,
     ownerReady,
@@ -876,7 +892,7 @@ export const useManagePage = ({
     protocolInfo,
     depositDisabled,
     depositNeedsHolding,
-    withdrawDisabled,
+    withdrawDisabled: switchingCatalog || withdrawDisabled,
     withdrawApprovalUnavailable,
     alerts,
     alertsHolding,

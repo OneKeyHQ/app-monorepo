@@ -40,6 +40,7 @@ import {
   EthereumWETH,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalStakingRoutes,
   ETabEarnRoutes,
@@ -3898,38 +3899,34 @@ function EarnOffersDepositContent({
       </EarnFormRunningContext.Provider>
     </EarnGuideFooterSlotContext.Provider>
   );
-  if (isPhoneSheet) {
-    // Its lines (what goes in, the fee) under the offer's card, as the
-    // phone design orders them
-    return (
-      <EarnFormCompactContext.Provider value>
-        {withPick(
-          <EarnFormOffersInlineContext.Provider value>
-            <EarnSheetPhoneLayout
-              form={form}
-              strip={renderFacts(selected, true, true)}
-            />
-          </EarnFormOffersInlineContext.Provider>,
-        )}
-      </EarnFormCompactContext.Provider>
-    );
-  }
+  const facts =
+    isRoutesBeside || isPhoneSheet
+      ? renderFacts(selected, true, true)
+      : undefined;
   return (
     <EarnFormCompactContext.Provider value>
-      {isRoutesBeside ? (
-        <EarnOffersBesideLayout
-          header={pickRow}
-          form={form}
-          facts={renderFacts(selected, true, true)}
-          column={routes}
-        />
-      ) : (
-        withPick(
-          <EarnFormOffersInlineContext.Provider value={listsRoutes}>
-            {form}
-          </EarnFormOffersInlineContext.Provider>,
-        )
-      )}
+      <EarnFormOffersInlineContext.Provider
+        value={isPhoneSheet || (!isRoutesBeside && listsRoutes)}
+      >
+        {platformEnv.isNative ? (
+          withPick(
+            isPhoneSheet ? (
+              <EarnSheetPhoneLayout form={form} strip={facts} />
+            ) : (
+              form
+            ),
+          )
+        ) : (
+          <EarnOffersBesideLayout
+            header={pickRow}
+            form={form}
+            facts={facts}
+            column={routes}
+            beside={isRoutesBeside && !isPhoneSheet}
+            phone={isPhoneSheet}
+          />
+        )}
+      </EarnFormOffersInlineContext.Provider>
     </EarnFormCompactContext.Provider>
   );
 }
