@@ -535,6 +535,22 @@ describe('desktop subsidy guest navigation', () => {
     expect(mockLogin).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['subsidy-tron-claim', ETranslations.subsidy_tron_energy__title],
+    ['subsidy-detail-multichain', ETranslations.subsidy_multichain__title],
+  ])('restores the %s preview after a narrow layout', (card, title) => {
+    const view = render(<SubsidyCenterModal />);
+    fireEvent.click(screen.getByTestId(card));
+    mockWide = false;
+    view.rerender(<SubsidyCenterModal />);
+    expect(screen.queryByText('Back')).toBeNull();
+    mockWide = true;
+    view.rerender(<SubsidyCenterModal />);
+    expect(screen.getByText(title)).toBeTruthy();
+    fireEvent.click(screen.getByText('Back'));
+    expect(screen.getByText(ETranslations.subsidy_center__title)).toBeTruthy();
+  });
+
   it('returns on Esc without blocking dismissal of the parent modal', () => {
     render(<SubsidyCenterModal />);
     fireEvent.click(screen.getByTestId('subsidy-tron-claim'));

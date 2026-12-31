@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { useNavigation } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -299,13 +299,19 @@ const guestContentStyle = { flexGrow: 1 };
 const offscreen = { x: '100%' } as const;
 
 export function DesktopGuestLayout({
+  benefit,
+  onBenefitChange,
   onSignIn,
 }: {
-  onSignIn: (benefit?: ISubsidyBenefit) => Promise<void>;
+  benefit?: ISubsidyBenefit;
+  onBenefitChange: (benefit?: ISubsidyBenefit) => void;
+  onSignIn: ISignIn;
 }) {
   const intl = useIntl();
-  const [benefit, setBenefit] = useState<ISubsidyBenefit>();
-  const closeDetails = useCallback(() => setBenefit(undefined), []);
+  const closeDetails = useCallback(
+    () => onBenefitChange(undefined),
+    [onBenefitChange],
+  );
   const renderBack = useCallback(
     () => <NavBackButton onPress={closeDetails} />,
     [closeDetails],
@@ -341,7 +347,7 @@ export function DesktopGuestLayout({
       <Page.Body overflow="hidden">
         <Stack flex={1} {...(benefit && { inert: true })}>
           <ScrollView contentContainerStyle={guestContentStyle}>
-            <DesktopGuestBenefits openDetails={setBenefit} />
+            <DesktopGuestBenefits openDetails={onBenefitChange} />
           </ScrollView>
         </Stack>
         {/* Slide only the details over the list, leaving the shared footer in place. */}
@@ -365,7 +371,7 @@ export function DesktopGuestLayout({
           ) : null}
         </AnimatePresence>
       </Page.Body>
-      <GuestSignInFooter onSignIn={() => onSignIn(benefit)} />
+      <GuestSignInFooter onSignIn={onSignIn} />
     </>
   );
 }

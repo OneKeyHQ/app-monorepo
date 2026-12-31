@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIsFocused, useRoute } from '@react-navigation/core';
@@ -110,6 +110,12 @@ function SubsidyCenter() {
       ? Boolean(historyQuery.data?.hasMore)
       : recordTotal > SUBSIDY_RECENT_RECORD_LIMIT;
   const desktopGuest = wide && !signedIn;
+  // The wide layout unmounts when the window narrows. Keep the preview
+  // for this guest session so widening the window restores it.
+  const [guestBenefit, setGuestBenefit] = useState<ISubsidyBenefit>();
+  useEffect(() => {
+    if (signedIn) setGuestBenefit(undefined);
+  }, [signedIn]);
   const { pageBackgroundColor, headerStyle, headerBackgroundColor } =
     useSettingsPageStyle(wide && signedIn);
   // The TRON energy entries that predate the subsidy center (wallet "More",
@@ -159,8 +165,12 @@ function SubsidyCenter() {
     return (
       <Page onMounted={handlePageMounted}>
         <DesktopGuestLayout
-          onSignIn={(benefit) =>
-            showLogin(benefit ? () => resumeAfterLogin(benefit) : undefined)
+          benefit={guestBenefit}
+          onBenefitChange={setGuestBenefit}
+          onSignIn={() =>
+            showLogin(
+              guestBenefit ? () => resumeAfterLogin(guestBenefit) : undefined,
+            )
           }
         />
       </Page>
