@@ -87,7 +87,7 @@ describe('earn position model: protocol rows', () => {
     ]);
   });
 
-  it('sorts rows by value and adds each row up from its cards, rewards included', () => {
+  it('sorts rows by principal value and adds each row up from its cards, rewards excluded', () => {
     const values = view.protocols.map((protocol) => protocol.value.value);
     expect(values).toEqual(values.toSorted((a, b) => b - a));
     view.protocols.forEach((protocol) => {
@@ -97,14 +97,42 @@ describe('earn position model: protocol rows', () => {
       );
       expect(protocol.value.value).toBeCloseTo(cardSum, 9);
     });
-    // Everstake: 0.1 ETH staked + 0.05 ETH to collect + 0.001 ETH of yield
+    // Everstake: 0.1 ETH staked + 0.05 ETH principal to collect (0.001 ETH reward excluded)
     expect(protocolRow('evm--1-everstake').value.value).toBeCloseTo(
-      0.1 * 3150 + 0.05 * 3150 + 0.001 * 3150,
+      0.1 * 3150 + 0.05 * 3150,
       9,
     );
   });
 
-  it('leaves the rewards out of the header DeFi Assets figure, debts subtracted', () => {
+  it('values a reward-only card at $0.00 available principal instead of unavailable', () => {
+    const baseEverstake = fixturePosition('everstake:evm--1:eth');
+    const rewardOnly: IEarnPortfolioPosition = {
+      ...baseEverstake,
+      assets: [],
+      debts: [],
+    };
+    const built = buildEarnPortfolioView({
+      response: {
+        positions: { 'evm--1': [rewardOnly] },
+        protocolSummaries: [],
+        errors: [],
+      },
+      translate,
+    });
+    expect(built.protocols).toHaveLength(1);
+    expect(built.protocols[0].value).toEqual({
+      value: 0,
+      hasAvailableValue: true,
+      hasUnavailableValue: false,
+    });
+    expect(built.protocols[0].positions[0].value).toEqual({
+      value: 0,
+      hasAvailableValue: true,
+      hasUnavailableValue: false,
+    });
+  });
+
+  it('matches the header DeFi Assets figure to the protocol row principal sum, debts subtracted and rewards left out', () => {
     const rowSum = view.protocols.reduce(
       (sum, protocol) => sum + protocol.value.value,
       0,
@@ -116,7 +144,7 @@ describe('earn position model: protocol rows', () => {
       .flatMap((section) => section.assets)
       .reduce((sum, asset) => sum + asset.value, 0);
     expect(rewardSum).toBeGreaterThan(0);
-    expect(view.totalValue).toBeCloseTo(rowSum - rewardSum, 9);
+    expect(view.totalValue).toBeCloseTo(rowSum, 9);
     expect(sumEarnDefiAssets(view.protocols)).toBe(view.totalValue);
     // the loan: supplied minus borrowed, its MORPHO and KAT left out
     expect(
@@ -311,8 +339,8 @@ describe('earn position model: one card per holding', () => {
       ETranslations.wallet_defi_position_module_rewards,
     ]);
     expect(loan.meta).toEqual({ kind: 'healthFactor', healthFactor: 1.62 });
-    // 0.02 WETH * 3150 + 1.2 MORPHO * 1.2 + 3 KAT * 0.05 - 20.01 USDC
-    expect(loan.value.value).toBeCloseTo(44.58, 9);
+    // 0.02 WETH * 3150 - 20.01 USDC (MORPHO and KAT rewards excluded from principal)
+    expect(loan.value.value).toBeCloseTo(42.99, 9);
   });
 
   it('keeps the rewards and the principal to redeem on the one Everstake card', () => {
@@ -383,9 +411,8 @@ describe('earn position model: one card per holding', () => {
     ).toEqual([['USDT', '0.0026', 'pending', 'text']]);
     expect(native.hasRewards).toBe(true);
     expect(native.claimableRewards).toEqual([]);
-    // the card's value counts it, the way it counts every reward, with the
-    // withdrawal in progress the holding folds in
-    expect(native.value.value).toBeCloseTo((2 + 0.0026 + 0.112) * 0.9992, 9);
+    // the card's principal value excludes rewards while keeping withdrawals in progress
+    expect(native.value.value).toBeCloseTo((2 + 0.112) * 0.9992, 9);
     const base = card(
       protocolRow('evm--8453-morpho'),
       'morpho:evm--8453:0xbase',
