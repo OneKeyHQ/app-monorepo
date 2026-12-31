@@ -7,6 +7,7 @@ import {
   XStack,
   YStack,
   isNativeTablet,
+  useBackHandler,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
@@ -155,6 +156,10 @@ const SwapSwapMbContainer = ({
   const showPane = !!pane && !pane.isHidden && panelBeside;
   const tabBarHeight = useScrollContentTabBarOffset();
   const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
+  useBackHandler(
+    keypadStore?.lower,
+    platformEnv.isNativeAndroid && isLimitMode && isFocused && !!keypadStore,
+  );
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   const scrollMetricsRef = useRef({
     offsetY: 0,

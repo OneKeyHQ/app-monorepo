@@ -99,6 +99,17 @@ describe('AmountInput selection', () => {
     expect(onSelectionChange).toHaveBeenCalledWith(selectAll);
   });
 
+  it('does not replay a previous Android caret over an externally filled amount', () => {
+    mockIsAndroid = true;
+    const input = (value: string) => (
+      <AmountInput useNativeSelection value={value} onChange={jest.fn()} />
+    );
+    const view = render(input('1'));
+    act(() => mockInputProps.onFocus?.({}));
+    view.rerender(input('1.332284673677352793'));
+    expect(mockInputProps.selection).toBeUndefined();
+  });
+
   it('leaves the selection to its owner elsewhere', () => {
     mockIsAndroid = false;
     const onSelectionChange = jest.fn();

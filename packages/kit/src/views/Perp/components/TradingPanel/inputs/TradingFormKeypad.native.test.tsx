@@ -2,13 +2,18 @@
 
 import type { PropsWithChildren } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import { TradingFormKeypad } from './TradingFormKeypad.native';
+import { createTradingKeypad } from './tradingKeypad';
 
 import type { ITradingKeypad } from './tradingKeypad';
 
 const mockPlatform = { isNativeAndroid: false };
+const mockKey = jest.fn<
+  void,
+  [{ onPress: (key: string) => void; onClear: () => void }]
+>();
 
 jest.mock('react-native', () => ({
   BackHandler: { addEventListener: () => ({ remove: jest.fn() }) },
@@ -38,14 +43,34 @@ jest.mock('@onekeyfe/react-native-native-overlay', () => ({
 }));
 // Jest maps every path under the package to this one mock
 jest.mock('@onekeyhq/components', () => ({
+  Haptics: { keyboardTap: jest.fn(), impact: jest.fn() },
+  ImpactFeedbackStyle: { Medium: 'Medium' },
+  XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   ImperativeOverlayMountBody: ({ children }: PropsWithChildren) => (
     <>{children}</>
   ),
   YStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   useKeyboardHeight: () => 0,
 }));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: () => '' }),
+}));
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/AmountKeypadKey', () => ({
+  AmountKeypadKey: (
+    props: Parameters<typeof mockKey>[0] & { value: string },
+  ) => {
+    if (props.value !== '2') return null;
+    mockKey(props);
+    return <div data-testid="keys" />;
+  },
+}));
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
-  AmountKeypadKeys: () => <div data-testid="keys" />,
+  get AmountKeypadKeys() {
+    return jest.requireActual<
+      typeof import('@onekeyhq/kit/src/components/AmountKeypad/AmountKeypad')
+    >('@onekeyhq/kit/src/components/AmountKeypad/AmountKeypad')
+      .AmountKeypadKeys;
+  },
   AmountKeypadPanel: ({ children }: PropsWithChildren) => <div>{children}</div>,
   AmountKeypadShortcut: () => null,
 }));
@@ -75,9 +100,10 @@ const field = {
   onKeyPress: jest.fn(),
   onClear: jest.fn(),
 };
+const panel = { field, holding: false };
 const keypad = {
   subscribe: () => () => undefined,
-  getField: () => field,
+  getPanel: () => panel,
   dismiss: jest.fn(),
   reveal: jest.fn(),
 } as unknown as ITradingKeypad;
@@ -101,3 +127,37 @@ test('leaves a dialog keypad in its dialog root', () => {
   expect(screen.getByTestId('keys')).toBeTruthy();
   expect(screen.queryByTestId('keypad-gesture-root')).toBeNull();
 });
+
+test.each([false, true])(
+  'queued iOS keys and clears cannot target a refocused field (batched: %s)',
+  (batched) => {
+    mockPlatform.isNativeAndroid = false;
+    const store = createTradingKeypad(
+      { scrollBy: jest.fn() },
+      { holdOnBlur: true },
+    );
+    const first = { ...field, blurInput: jest.fn() };
+    const next = { ...first, onKeyPress: jest.fn(), onClear: jest.fn() };
+    store.focus(first, null);
+    render(<TradingFormKeypad keypad={store} inline />);
+    const keys = screen.getByTestId('keys');
+    const [queued] = mockKey.mock.calls[mockKey.mock.calls.length - 1];
+    if (batched) {
+      act(() => {
+        store.blur(first.id);
+        store.focus(next, null);
+      });
+    } else {
+      act(() => store.blur(first.id));
+      expect(screen.getByTestId('keys')).toBe(keys);
+      act(() => store.focus(next, null));
+    }
+    queued.onPress('2');
+    queued.onClear();
+    expect(next.onKeyPress).not.toHaveBeenCalled();
+    expect(next.onClear).not.toHaveBeenCalled();
+    const [current] = mockKey.mock.calls[mockKey.mock.calls.length - 1];
+    current.onPress('2');
+    expect(next.onKeyPress).toHaveBeenCalledWith('2');
+  },
+);

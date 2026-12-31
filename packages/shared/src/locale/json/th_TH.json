@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "ดูรางวัลและความคืบหน้าการเทรดได้ทุกเมื่อผ่านไอคอนรางวัลที่ด้านบนของหน้าจอเทรด",
   "perps_recall_entry_hint__desc": "ดูรางวัลและความคืบหน้าการเทรดได้ที่นี่ทุกเมื่อ",
   "perps_recall_hidden__desc": "คุณยังสามารถดูรางวัลและความคืบหน้าการเทรดได้ในศูนย์แคมเปญ",
+  "perps_recall_join_countdown__desc": "เหลือเวลาเข้าร่วมอีก {time}",
   "perps_recall_payout_skipped__title": "ไม่มีการจ่ายรางวัล",
   "perps_recall_progress__desc": "ดูรางวัลและความคืบหน้าการเทรด",
   "perps_recall_remind_later__action": "เตือนฉันภายหลัง",

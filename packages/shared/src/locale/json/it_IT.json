@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "Consulta ricompense e progressi in qualsiasi momento tramite l’icona delle ricompense nella parte superiore della schermata di trading.",
   "perps_recall_entry_hint__desc": "Consulta qui ricompense e progressi di trading in qualsiasi momento.",
   "perps_recall_hidden__desc": "Puoi continuare a consultare ricompense e progressi nel centro campagne.",
+  "perps_recall_join_countdown__desc": "Mancano {time} per partecipare",
   "perps_recall_payout_skipped__title": "Ricompensa non erogata",
   "perps_recall_progress__desc": "Visualizza ricompense e progressi di trading",
   "perps_recall_remind_later__action": "Ricordamelo più tardi",

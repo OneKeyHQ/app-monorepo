@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIsFocused, useRoute } from '@react-navigation/core';
@@ -29,6 +29,8 @@ import type {
 import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
+import { subsidyModalSize } from '../../router/subsidyModalSize';
+
 import { MultichainBenefitCard, TronBenefitCard } from './BenefitCard';
 import { DesktopSubsidyLayout } from './DesktopSubsidyLayout';
 import { MobileSubsidyLayout } from './MobileSubsidyLayout';
@@ -40,10 +42,8 @@ import {
 } from './subsidyCenterHooks';
 import { SubsidyFAQ } from './SubsidyFAQ';
 import {
-  DesktopGuestGuideButton,
   DesktopGuestLayout,
   GuestSignInCard,
-  GuestSignInFooter,
   TronGuestDetails,
 } from './SubsidyGuest';
 import {
@@ -71,12 +71,6 @@ import {
 import type { ISubsidyPanel } from './DesktopSubsidyLayout';
 import type { RouteProp } from '@react-navigation/core';
 
-const guestScrollProps = { contentContainerStyle: { flexGrow: 1 } };
-
-function renderGuestGuide() {
-  return <DesktopGuestGuideButton />;
-}
-
 function SubsidyCenter() {
   const intl = useIntl();
   const navigation =
@@ -88,13 +82,15 @@ function SubsidyCenter() {
         EModalRewardCenterRoutes.RewardCenter
       >
     >();
-  const { signedIn, showLogin } = useSubsidySignIn();
+  const { isLoggedIn, loginPending, showLogin } = useSubsidySignIn();
   const identity = useSubsidyIdentity();
   const { gtMd } = useMedia();
   const wide = Boolean(
     gtMd &&
     (platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension),
   );
+  // The auth atom updates before the login dialog has finished closing.
+  const signedIn = isLoggedIn && !(wide && loginPending);
   // False while the full record list covers this page.
   const isFocused = useIsFocused();
   const summaryQuery = useSubsidySummary(identity);
@@ -114,6 +110,12 @@ function SubsidyCenter() {
       ? Boolean(historyQuery.data?.hasMore)
       : recordTotal > SUBSIDY_RECENT_RECORD_LIMIT;
   const desktopGuest = wide && !signedIn;
+  // The wide layout unmounts when the window narrows. Keep the preview
+  // for this guest session so widening the window restores it.
+  const [guestBenefit, setGuestBenefit] = useState<ISubsidyBenefit>();
+  useEffect(() => {
+    if (signedIn) setGuestBenefit(undefined);
+  }, [signedIn]);
   const { pageBackgroundColor, headerStyle, headerBackgroundColor } =
     useSettingsPageStyle(wide && signedIn);
   // The TRON energy entries that predate the subsidy center (wallet "More",
@@ -158,6 +160,22 @@ function SubsidyCenter() {
   const loadingClaimDetails = useLoadingClaimDetails(
     routeParams?.networkId || network?.id,
   );
+
+  if (desktopGuest) {
+    return (
+      <Page onMounted={handlePageMounted}>
+        <DesktopGuestLayout
+          benefit={guestBenefit}
+          onBenefitChange={setGuestBenefit}
+          onSignIn={() =>
+            showLogin(
+              guestBenefit ? () => resumeAfterLogin(guestBenefit) : undefined,
+            )
+          }
+        />
+      </Page>
+    );
+  }
 
   // The blocks below are built once; the wide and the narrow page only
   // arrange them.
@@ -226,9 +244,6 @@ function SubsidyCenter() {
     exhausted = false,
     claimDetails: rewardClaimDetails,
   }: Partial<ITronRewardCardState> = {}) => {
-    if (desktopGuest) {
-      return <DesktopGuestLayout onSignedIn={resumeAfterLogin} />;
-    }
     // An entry that fixes the account (transaction confirmation) hides the
     // selector, so the claim view names the account in plain text instead.
     const claimDetails = rewardClaimDetails && {
@@ -341,15 +356,17 @@ function SubsidyCenter() {
       backgroundColor={pageBackgroundColor}
       onMounted={handlePageMounted}
       safeAreaEnabled={wide}
-      scrollEnabled={desktopGuest}
-      scrollProps={desktopGuest ? guestScrollProps : undefined}
     >
       <Page.Header
         headerContainerBackgroundColor={headerBackgroundColor}
         headerStyle={headerStyle}
         title={intl.formatMessage({ id: ETranslations.subsidy_center__title })}
         headerTitle={undefined}
-        headerRight={desktopGuest ? renderGuestGuide : undefined}
+        {...(!platformEnv.isNative && {
+          ...subsidyModalSize,
+          headerLeft: undefined,
+        })}
+        headerRight={undefined}
       />
       <Page.Body>
         {wide ? (
@@ -384,7 +401,6 @@ function SubsidyCenter() {
           />
         )}
       </Page.Body>
-      {desktopGuest ? <GuestSignInFooter onSignIn={showLogin} /> : null}
     </Page>
   );
 }

@@ -1,9 +1,12 @@
+import { useEffect, useState } from 'react';
+
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import Svg, { Circle } from 'react-native-svg';
 
 import type { IIconProps } from '@onekeyhq/components';
 import {
+  Button,
   Divider,
   Icon,
   Image,
@@ -19,17 +22,106 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { openGuideUrl } from './Guide/perpGuideData';
+
+import type { IntlShape } from 'react-intl';
+
+const HOUR_MS = timerUtils.getTimeDurationMs({ hour: 1 });
+
+// Campaign B invitations show the time left to join, rounded up to whole hours
+// so the last hour still reads "1h" instead of disappearing early.
+export function formatPerpsRecallJoinCountdown(
+  intl: IntlShape,
+  remainingMs: number,
+): string | null {
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return null;
+  const totalHours = Math.ceil(remainingMs / HOUR_MS);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  const parts: string[] = [];
+  if (days > 0) {
+    parts.push(
+      intl.formatMessage(
+        { id: ETranslations.market_trading_hours_duration_days__title },
+        { days },
+      ),
+    );
+  }
+  if (hours > 0) {
+    parts.push(
+      intl.formatMessage(
+        { id: ETranslations.market_trading_hours_duration_hours__title },
+        { hours },
+      ),
+    );
+  }
+  return intl.formatMessage(
+    { id: ETranslations.perps_recall_join_countdown__desc },
+    { time: parts.join(' ') },
+  );
+}
+
+function usePerpsRecallJoinCountdown(
+  joinDeadlineMs: number | undefined,
+  enabled: boolean,
+) {
+  const [now, setNow] = useState(Date.now);
+  const active =
+    enabled && joinDeadlineMs !== undefined && joinDeadlineMs > now;
+  useEffect(() => {
+    if (!active) return;
+    const interval = setInterval(
+      () => setNow(Date.now()),
+      timerUtils.getTimeDurationMs({ minute: 1 }),
+    );
+    return () => clearInterval(interval);
+  }, [active]);
+  useEffect(() => {
+    if (enabled && joinDeadlineMs !== undefined) {
+      setNow(Date.now());
+    }
+  }, [enabled, joinDeadlineMs]);
+  return joinDeadlineMs === undefined ? undefined : joinDeadlineMs - now;
+}
+
+function formatJoinedAccountText(
+  progress: Pick<IPerpsRecallProgress, 'copy' | 'onekeyIdDisplay'>,
+): string | null {
+  const accountLabel = progress.copy?.joinedAccountLabel?.trim();
+  const accountDisplay = progress.onekeyIdDisplay?.trim();
+  if (accountLabel && accountDisplay) {
+    if (accountLabel.includes(accountDisplay)) {
+      return accountLabel;
+    }
+    let separator = ': ';
+    if (accountLabel.endsWith('：')) {
+      separator = '';
+    } else if (accountLabel.endsWith(':')) {
+      separator = ' ';
+    }
+    return `${accountLabel}${separator}${accountDisplay}`;
+  }
+  return accountLabel || accountDisplay || null;
+}
 
 export function PerpsRecallProgressCard({
   progress,
   hasEnded,
+  isLoggedIn = true,
+  isConfirming = false,
+  mergedNotice,
+  onConfirm,
   onOpenHelp,
   impressionRef,
 }: {
   progress: IPerpsRecallProgress;
   hasEnded: boolean;
+  isLoggedIn?: boolean;
+  isConfirming?: boolean;
+  mergedNotice?: string | null;
+  onConfirm?: () => void;
   impressionRef?: (node: IImpressionHost) => void;
   onOpenHelp?: () => void;
 }) {
@@ -40,6 +132,8 @@ export function PerpsRecallProgressCard({
     hideSeconds: true,
     timeZone: 'UTC',
   })} UTC`;
+  const isInvited =
+    progress.status === 'invited' || progress.joinStatus === 'invited';
   const achieved = progress.status === 'achieved';
   const paid = progress.payoutStatus === 'paid';
   const skipped = progress.payoutStatus === 'skipped';
@@ -51,7 +145,7 @@ export function PerpsRecallProgressCard({
     new BigNumber(progress.volume).div(target).times(100),
   ).toNumber();
   let featuredReward = progress.totalReward;
-  if (achieved || hasEnded) {
+  if (!isInvited && (achieved || hasEnded)) {
     featuredReward = progress.earnedReward;
   }
   if (paid) {
@@ -79,6 +173,76 @@ export function PerpsRecallProgressCard({
         ? ETranslations.perps_recall_target_not_reached__title
         : ETranslations.perps_recall_awaiting_results__title;
   }
+
+  const helpLink = progress.blogUrl ? (
+    <SizableText
+      testID="perps-recall-help"
+      size="$bodySm"
+      color="$textInteractive"
+      textDecorationLine="underline"
+      cursor="pointer"
+      accessibilityRole="link"
+      onPress={
+        onOpenHelp ??
+        (() => {
+          if (progress.blogUrl) openGuideUrl(progress.blogUrl);
+        })
+      }
+    >
+      {intl.formatMessage({ id: ETranslations.global_learn_more })}
+    </SizableText>
+  ) : null;
+
+  const sheetDescription = progress.copy?.sheetDescription?.trim();
+  const sheetFootnote = progress.copy?.sheetFootnote?.trim();
+  // Campaign B: `deadline` is the sign-up cutoff while invited, so the generic
+  // "campaign ends" line would be wrong; show the time left to join instead.
+  const parsedJoinDeadline =
+    isInvited &&
+    progress.campaignType === 'new_user_b' &&
+    progress.joinDeadlineAt
+      ? Date.parse(progress.joinDeadlineAt)
+      : NaN;
+  const joinDeadlineMs = Number.isFinite(parsedJoinDeadline)
+    ? parsedJoinDeadline
+    : undefined;
+  const joinRemainingMs = usePerpsRecallJoinCountdown(
+    joinDeadlineMs,
+    !hasEnded,
+  );
+  const joinCountdownText =
+    joinRemainingMs !== undefined && !hasEnded
+      ? formatPerpsRecallJoinCountdown(intl, joinRemainingMs)
+      : null;
+  let invitedDescription: string | null = sheetDescription || null;
+  if (!invitedDescription && joinDeadlineMs === undefined) {
+    invitedDescription = intl.formatMessage(
+      {
+        id: hasEnded
+          ? ETranslations.perps_recall_campaign_ended__desc
+          : ETranslations.perps_recall_campaign_ends__desc,
+      },
+      { date: deadline },
+    );
+  }
+  const hasInvitedFooter = Boolean(
+    invitedDescription || helpLink || joinCountdownText || sheetFootnote,
+  );
+  const confirmButtonText =
+    progress.copy?.confirmButton?.trim() ||
+    intl.formatMessage({ id: ETranslations.global_confirm });
+  const loginGuideText = !isLoggedIn ? progress.copy?.loginGuide?.trim() : null;
+  const joinedAccountText = !isInvited
+    ? formatJoinedAccountText(progress)
+    : null;
+  const mergedHintText =
+    !isInvited && (progress.isAddressMerged || mergedNotice)
+      ? progress.copy?.addressMergedHint?.trim() || mergedNotice?.trim() || null
+      : null;
+  const otherDeviceHintText =
+    !isInvited && !hasEnded && progress.status === 'running'
+      ? progress.copy?.otherDeviceHint?.trim() || null
+      : null;
 
   return (
     <YStack
@@ -155,67 +319,164 @@ export function PerpsRecallProgressCard({
         </Stack>
       </XStack>
 
-      <YStack gap="$4" p="$3" borderRadius="$4" bg={surfaceBg}>
-        <XStack alignItems="center" gap="$3">
-          <RecallProgressRing percentage={percentage} achieved={achieved} />
-          <YStack flex={1} minWidth={0} gap="$1">
-            <SizableText size="$bodyMdMedium">
-              {intl.formatMessage({
-                id: achieved
-                  ? ETranslations.perps_recall_target_completed__title
-                  : ETranslations.referral_perps_trading_volume,
-              })}
-            </SizableText>
+      {isInvited ? (
+        <YStack gap="$4">
+          <YStack gap="$4" p="$3" borderRadius="$4" bg={surfaceBg}>
+            <XStack alignItems="center" justifyContent="space-between" gap="$3">
+              <SizableText size="$bodyMdMedium">
+                {intl.formatMessage({
+                  id: ETranslations.referral_perps_trading_volume,
+                })}
+              </SizableText>
+              <SizableText size="$bodyMdMedium" testID="perps-recall-target">
+                {`$${formatLocalizedNumberString(target)}`}
+              </SizableText>
+            </XStack>
+            {hasInvitedFooter ? (
+              <Divider
+                borderColor={isDarkTheme ? '$borderStrong' : '$borderSubdued'}
+              />
+            ) : null}
+            {invitedDescription || helpLink ? (
+              <SizableText
+                testID="perps-recall-details"
+                size="$bodySm"
+                color="$textSubdued"
+              >
+                {invitedDescription}
+                {invitedDescription && helpLink ? ' ' : null}
+                {helpLink}
+              </SizableText>
+            ) : null}
+            {joinCountdownText ? (
+              <SizableText
+                testID="perps-recall-join-countdown"
+                size="$bodySmMedium"
+              >
+                {joinCountdownText}
+              </SizableText>
+            ) : null}
+            {sheetFootnote ? (
+              <SizableText
+                testID="perps-recall-footnote"
+                size="$bodyXs"
+                color="$textSubdued"
+              >
+                {sheetFootnote}
+              </SizableText>
+            ) : null}
+          </YStack>
+          <YStack gap="$2">
+            <Button
+              testID="perps-recall-confirm-btn"
+              variant="primary"
+              size="large"
+              loading={isConfirming}
+              disabled={hasEnded || isConfirming}
+              onPress={onConfirm}
+            >
+              {confirmButtonText}
+            </Button>
+            {loginGuideText ? (
+              <SizableText
+                testID="perps-recall-login-guide"
+                size="$bodyXs"
+                color="$textSubdued"
+                textAlign="center"
+              >
+                {loginGuideText}
+              </SizableText>
+            ) : null}
+          </YStack>
+        </YStack>
+      ) : (
+        <YStack gap="$3">
+          <YStack gap="$4" p="$3" borderRadius="$4" bg={surfaceBg}>
+            <XStack alignItems="center" gap="$3">
+              <RecallProgressRing percentage={percentage} achieved={achieved} />
+              <YStack flex={1} minWidth={0} gap="$1">
+                <SizableText size="$bodyMdMedium">
+                  {intl.formatMessage({
+                    id: achieved
+                      ? ETranslations.perps_recall_target_completed__title
+                      : ETranslations.referral_perps_trading_volume,
+                  })}
+                </SizableText>
+                <SizableText
+                  size="$bodySm"
+                  color="$textSubdued"
+                  testID="perps-recall-traded"
+                >
+                  {achieved
+                    ? `$${formatLocalizedNumberString(progress.volume)}`
+                    : `$${formatLocalizedNumberString(progress.volume)} / $${formatLocalizedNumberString(target)}`}
+                </SizableText>
+              </YStack>
+            </XStack>
+            <Divider
+              borderColor={isDarkTheme ? '$borderStrong' : '$borderSubdued'}
+            />
             <SizableText
+              testID="perps-recall-details"
               size="$bodySm"
               color="$textSubdued"
-              testID="perps-recall-traded"
             >
-              {achieved
-                ? `$${formatLocalizedNumberString(progress.volume)}`
-                : `$${formatLocalizedNumberString(progress.volume)} / $${formatLocalizedNumberString(target)}`}
+              {intl.formatMessage(
+                {
+                  id: hasEnded
+                    ? ETranslations.perps_recall_campaign_ended__desc
+                    : ETranslations.perps_recall_campaign_ends__desc,
+                },
+                { date: deadline },
+              )}
+              {helpLink ? <> {helpLink}</> : null}
             </SizableText>
           </YStack>
-        </XStack>
-        <Divider
-          borderColor={isDarkTheme ? '$borderStrong' : '$borderSubdued'}
-        />
-        <SizableText
-          testID="perps-recall-details"
-          size="$bodySm"
-          color="$textSubdued"
-        >
-          {intl.formatMessage(
-            {
-              id: hasEnded
-                ? ETranslations.perps_recall_campaign_ended__desc
-                : ETranslations.perps_recall_campaign_ends__desc,
-            },
-            { date: deadline },
-          )}
-          {progress.blogUrl ? (
-            <>
-              {' '}
+
+          {mergedHintText ? (
+            <XStack
+              alignItems="flex-start"
+              gap="$2"
+              p="$3"
+              borderRadius="$3"
+              bg="$bgInfo"
+            >
+              <Icon name="InfoCircleOutline" size="$4" color="$iconInfo" />
               <SizableText
-                testID="perps-recall-help"
-                size="$bodySm"
-                color="$textInteractive"
-                textDecorationLine="underline"
-                cursor="pointer"
-                accessibilityRole="link"
-                onPress={
-                  onOpenHelp ??
-                  (() => {
-                    if (progress.blogUrl) openGuideUrl(progress.blogUrl);
-                  })
-                }
+                testID="perps-recall-merged-hint"
+                size="$bodyXs"
+                color="$textInfo"
+                flex={1}
               >
-                {intl.formatMessage({ id: ETranslations.global_learn_more })}
+                {mergedHintText}
               </SizableText>
-            </>
+            </XStack>
           ) : null}
-        </SizableText>
-      </YStack>
+
+          {joinedAccountText || otherDeviceHintText ? (
+            <YStack gap="$1" px="$1">
+              {joinedAccountText ? (
+                <SizableText
+                  testID="perps-recall-joined-account"
+                  size="$bodyXs"
+                  color="$textSubdued"
+                >
+                  {joinedAccountText}
+                </SizableText>
+              ) : null}
+              {otherDeviceHintText ? (
+                <SizableText
+                  testID="perps-recall-other-device-hint"
+                  size="$bodyXs"
+                  color="$textSubdued"
+                >
+                  {otherDeviceHintText}
+                </SizableText>
+              ) : null}
+            </YStack>
+          ) : null}
+        </YStack>
+      )}
     </YStack>
   );
 }

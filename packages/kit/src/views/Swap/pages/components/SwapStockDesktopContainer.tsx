@@ -28,7 +28,6 @@ import {
   usePopoverContext,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
@@ -98,6 +97,7 @@ import { getStockTokenFiatValue } from '../../hooks/swapStockFiatValueUtils';
 import { useRefreshQuoteWhenStockMarketReopens } from '../../hooks/useRefreshQuoteWhenStockMarketReopens';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '../../hooks/useSwapAccount.utils';
+import { useSwapAmountEditor } from '../../hooks/useSwapAmountEditor';
 import { useShouldShowSwapLocalData } from '../../hooks/useSwapLocalDataVisibility';
 import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import {
@@ -945,8 +945,18 @@ export function StockAmountInput({
   const amountKeypadStore = useSwapAmountKeypadStore();
   const keypadApplies = Boolean(amountKeypadStore);
   const isRouteFocused = useRouteIsFocused();
-  const editor = useAmountEditor(inputValue ?? '');
   const [amountFocused, setAmountFocused] = useState(false);
+  const {
+    editor,
+    onFocus: handleKeypadFocus,
+    onBlur: handleKeypadBlur,
+    onTouchCancel: handleKeypadTouchCancel,
+  } = useSwapAmountEditor({
+    value: inputValue ?? '',
+    maxAmountSnapshot: amountInputState.maxAmountSnapshot,
+    focused: amountFocused,
+    enabled: keypadApplies,
+  });
   // Bumped when the keypad refuses a key, which shakes the card
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
   const handleKeypadReject = useCallback(
@@ -955,20 +965,21 @@ export function StockAmountInput({
   );
   const handleAmountInputFocus = useCallback(() => {
     if (keypadApplies) {
+      handleKeypadFocus();
       setAmountFocused(true);
       return;
     }
     setPercentageInputStageShow(true);
     raisePercentageBar();
-  }, [keypadApplies, raisePercentageBar]);
+  }, [handleKeypadFocus, keypadApplies, raisePercentageBar]);
   const handleAmountInputBlur = useCallback(() => {
-    if (keypadApplies) editor.reset();
+    if (keypadApplies) handleKeypadBlur();
     setAmountFocused(false);
     lowerPercentageBar();
     setTimeout(() => {
       setPercentageInputStageShow(false);
     }, 200);
-  }, [editor, keypadApplies, lowerPercentageBar]);
+  }, [handleKeypadBlur, keypadApplies, lowerPercentageBar]);
   const showPercentageInput = useMemo(
     () => Boolean(inputToken && (percentageInputStageShow || inputValue)),
     [inputToken, inputValue, percentageInputStageShow],
@@ -1028,6 +1039,7 @@ export function StockAmountInput({
       onTouchStart={
         keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
       }
+      onTouchCancel={keypadApplies ? handleKeypadTouchCancel : undefined}
     >
       <XStack
         pt="$3.5"

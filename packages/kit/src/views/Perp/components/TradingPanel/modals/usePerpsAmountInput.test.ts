@@ -30,7 +30,10 @@ describe('usePerpsAmountInput', () => {
         initialProps,
       });
       act(() =>
-        result.current.setMaxDepositAmount(new BigNumber(balance), arbUsdc),
+        result.current.setDepositShortcutAmount(
+          new BigNumber(balance),
+          arbUsdc,
+        ),
       );
       expect(result.current.amount).toBe('5.00');
       expect(result.current.convertedAmount).toBe(balance);
@@ -60,7 +63,7 @@ describe('usePerpsAmountInput', () => {
     { ...arbUsdc, contractAddress: '' },
   ])('keeps USD Max rounded down for swap deposits on $networkId', (token) => {
     const { result } = renderHook(usePerpsAmountInput, { initialProps });
-    act(() => result.current.setMaxDepositAmount(new BigNumber(5), token));
+    act(() => result.current.setDepositShortcutAmount(new BigNumber(5), token));
     expect(result.current.source.unit).toBe('usd');
     expect(result.current.amount).toBe('4.99');
     expect(result.current.tokenAmount).toBe('4.990528');

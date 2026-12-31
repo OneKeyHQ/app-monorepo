@@ -25,6 +25,7 @@ import { useScopedAcknowledgement } from '@onekeyhq/kit/src/hooks/useScopedAckno
 import {
   getDevSettingsNewConfirmLayout,
   useBatchTxSignAtom,
+  useCurrencyPersistAtom,
   useDevSettingsPersistAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -80,7 +81,7 @@ import {
   MINUS_SIGN,
   computeSignExitGate,
   formatRecipientLine,
-  normalizeNativePrice,
+  getNativePriceInDisplayCurrency,
 } from './utils';
 
 import type { RouteProp } from '@react-navigation/core';
@@ -152,6 +153,7 @@ function BatchTxConfirm() {
   const isSignExitBlockedRef = useRef(isSignExitBlocked);
 
   const [settings] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
   const [atomProgress] = useBatchTxSignAtom();
 
   const [loadError, setLoadError] = useState(false);
@@ -217,7 +219,7 @@ function BatchTxConfirm() {
   const decimals = network?.decimals ?? 8;
   const symbol = network?.symbol ?? 'BTC';
 
-  const { result: nativePrice } = usePromiseResult(
+  const { result: nativePriceInfo } = usePromiseResult(
     async () => {
       const nativeTokenAddress =
         await backgroundApiProxy.serviceToken.getNativeTokenAddress({
@@ -231,8 +233,11 @@ function BatchTxConfirm() {
         });
       // The API can deliver a no-price sentinel ('--' on signet, '0' on
       // testnet3) which is truthy and would flow into the fiat math as NaN;
-      // normalize so only a finite positive price survives.
-      return normalizeNativePrice(tokenResp?.[0]?.price);
+      // only a finite positive price survives the conversion below.
+      return {
+        price: tokenResp?.[0]?.price,
+        priceCurrency: tokenResp?.[0]?.currency,
+      };
     },
     [networkId, accountId],
     // An offline/failed price fetch degrades to "no fiat line" (formatFiat
@@ -240,6 +245,13 @@ function BatchTxConfirm() {
     // as an unhandled rejection.
     { undefinedResultIfError: true },
   );
+
+  const nativePrice = getNativePriceInDisplayCurrency({
+    price: nativePriceInfo?.price,
+    priceCurrency: nativePriceInfo?.priceCurrency,
+    displayCurrency: settings.currencyInfo.id,
+    currencyMap,
+  });
 
   // What each request pays, their total and the fee read as a balance does, leading zeros written out, as the leading
   // amount of the other confirm pages does.

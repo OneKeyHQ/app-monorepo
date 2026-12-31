@@ -4878,6 +4878,7 @@
   "perps_recall_entry_accessibility__desc": "Über das Prämiensymbol oben im Handelsbildschirm kannst du jederzeit deine Prämien und deinen Handelsfortschritt einsehen.",
   "perps_recall_entry_hint__desc": "Hier kannst du jederzeit deine Prämien und deinen Handelsfortschritt einsehen.",
   "perps_recall_hidden__desc": "Du kannst deine Prämien und deinen Handelsfortschritt weiterhin im Aktionscenter einsehen.",
+  "perps_recall_join_countdown__desc": "Noch {time} zur Teilnahme",
   "perps_recall_payout_skipped__title": "Prämie nicht ausgezahlt",
   "perps_recall_progress__desc": "Prämien und Handelsfortschritt ansehen",
   "perps_recall_remind_later__action": "Später erinnern",
