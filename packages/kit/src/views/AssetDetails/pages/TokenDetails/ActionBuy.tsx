@@ -12,17 +12,23 @@ import {
   useTabIsRefreshingFocused,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { ActionItem } from '@onekeyhq/kit/src/views/Home/components/WalletActions/RawActions';
-import { isKeylessSunset } from '@onekeyhq/kit-bg/src/utils/keylessSunset';
 import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   openFiatCryptoUrl,
   openUrlExternal,
@@ -41,14 +47,6 @@ type IActionBuyProps = IActionProps & {
 type IActionBuyContentProps = Omit<IActionBuyProps, 'isTabView'> & {
   focusParam: boolean;
 };
-
-async function blockKeylessBuyIfSunset() {
-  const { phase } =
-    await backgroundApiProxy.serviceSetting.getEffectiveKeylessSunsetConfig();
-  if (!isKeylessSunset(phase)) return false;
-  showBotWalletDisabledToast('addMoney', 'keylessSunset');
-  return true;
-}
 
 // Shared with the aggregate Overview tab, which resolves the concrete network
 // via the aggregate network selector before opening the fiat widget.
@@ -73,6 +71,9 @@ export async function openFiatCryptoWidget({
   source: IActionProps['source'];
   isSoftwareWalletOnlyUser: boolean;
 }) {
+  if (type === 'buy' && (await blockIfKeylessSunset({ walletId, accountId }))) {
+    return;
+  }
   if (
     await backgroundApiProxy.serviceAccount.checkIsWalletNotBackedUp({
       walletId,
@@ -80,14 +81,6 @@ export async function openFiatCryptoWidget({
   ) {
     return;
   }
-
-  // Menus, the network selector and the widget request can outlive the phase.
-  const isKeylessBuy =
-    type === 'buy' &&
-    source === 'tokenDetails' &&
-    (accountUtils.isKeylessWallet({ walletId }) ||
-      accountUtils.isKeylessAccount({ accountId }));
-  if (isKeylessBuy && (await blockKeylessBuyIfSunset())) return;
 
   if (type === 'buy') {
     defaultLogger.wallet.walletActions.buyStarted({
@@ -119,23 +112,25 @@ export async function openFiatCryptoWidget({
       tokenAddress,
       accountId,
       entryFrom: EHeadlessBuyEntry.TokenDetail,
-      shouldBlockBuy: isKeylessBuy ? blockKeylessBuyIfSunset : undefined,
+      walletId,
     }))
   ) {
     return;
   }
 
-  const { url } = await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
+  const widget = await getFiatCryptoWidget({
+    walletId,
     networkId,
     tokenAddress,
     accountId,
     type,
   });
+  if (!widget) return;
+  const { url } = widget;
   if (!url) {
     Toast.error({ title: 'Failed to get widget url' });
     return;
   }
-  if (isKeylessBuy && (await blockKeylessBuyIfSunset())) return;
   if (platformEnv.isDesktop || platformEnv.isNative) {
     openFiatCryptoUrl(url);
   } else {
@@ -151,7 +146,7 @@ function ActionBuyContent({
   walletId,
   walletType,
   disabled,
-  buyBlockedByKeylessSunset = false,
+  buyBlockedByKeylessSunset,
   source,
   focusParam,
   inList = false,
@@ -206,7 +201,11 @@ function ActionBuyContent({
   }, [isResolved, walletType, neitherSupported]);
 
   const effectiveDisabled = disabled || isDisabled;
-  const isBuyBlocked = isBuySupported && buyBlockedByKeylessSunset;
+  const { isSunset } = useKeylessSunset();
+  const isBuyBlocked =
+    isBuySupported &&
+    (buyBlockedByKeylessSunset ??
+      (isSunset && !!getKeylessDestinationWalletId({ walletId, accountId })));
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 

@@ -243,6 +243,9 @@ it.each([
       .spyOn(keylessSyncCredentialStorage, 'getCredential')
       .mockResolvedValue(credential.keylessCredential ?? null);
     const backgroundApi = {
+      serviceSetting: {
+        getEffectiveKeylessSunsetConfig: async () => ({ phase: 'active' }),
+      },
       localDb,
       simpleDb,
       serviceApp: { isAppLocked: async () => false },

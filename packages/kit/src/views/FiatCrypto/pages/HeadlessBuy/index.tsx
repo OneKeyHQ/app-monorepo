@@ -41,6 +41,7 @@ import {
   usePreventRemove,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import {
   NativeAmountKeypad,
   applyAmountKeypadKey,
@@ -48,6 +49,11 @@ import {
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { getBotWalletDisabledMessage } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -88,6 +94,7 @@ import { getProviderDisplayName } from '../../components/Headless/ProviderLogo';
 import { EBuyActionState } from '../../components/Headless/types';
 import { useOnramperCheckout } from '../../components/Headless/useOnramperCheckout';
 import { useHeadlessBuyOrders } from '../../hooks/useHeadlessBuyOrders';
+import { getFiatCryptoWidget } from '../../utils/openFiatCryptoOrHeadless';
 
 import type { RouteProp } from '@react-navigation/core';
 import type { NativeStackHeaderItem } from '@react-navigation/native-stack';
@@ -157,6 +164,8 @@ function HeadlessBuyPage() {
       RouteProp<IModalFiatCryptoParamList, EModalFiatCryptoRoutes.HeadlessBuy>
     >();
   const { networkId, accountId, tokenAddress, token, entryFrom } = route.params;
+  const { isSunset } = useKeylessSunset();
+  const buyBlocked = isSunset && !!getKeylessDestinationWalletId({ accountId });
   const navigation = useAppNavigation();
   const reactNavigation = useNavigation();
   const isFocused = useIsFocused();
@@ -518,16 +527,17 @@ function HeadlessBuyPage() {
   // offline, a timeout or a server error would otherwise leave a button that
   // seems to do nothing.
   const openWebFallback = useCallback(async () => {
+    if (await blockIfKeylessSunset({ accountId })) return;
     let url: string | undefined;
     try {
-      const widget =
-        await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-          networkId,
-          tokenAddress: activeToken?.address ?? tokenAddress,
-          accountId,
-          // This page is buy-only (sell always stays on the web widget).
-          type: 'buy',
-        });
+      const widget = await getFiatCryptoWidget({
+        networkId,
+        tokenAddress: activeToken?.address ?? tokenAddress,
+        accountId,
+        // This page is buy-only (sell always stays on the web widget).
+        type: 'buy',
+      });
+      if (!widget) return;
       url = widget.url;
     } catch {
       // Reported below like an empty URL.
@@ -576,7 +586,8 @@ function HeadlessBuyPage() {
   // cancelling a native gesture after the fact leaves native and JS
   // navigation state out of sync and has frozen the app on close
   // (intermittent hard-hang, device-observed).
-  usePreventRemove(mode === 'review', ({ data }) => {
+  const reviewing = mode === 'review' && !buyBlocked;
+  usePreventRemove(reviewing, ({ data }) => {
     if (allowLeaveRef.current) {
       // Completed checkout: let the blocked action (the success-page reset)
       // through.
@@ -601,8 +612,8 @@ function HeadlessBuyPage() {
   }, [reactNavigation]);
   const backLabel = intl.formatMessage({ id: ETranslations.global_back });
   const closeLabel = intl.formatMessage({ id: ETranslations.global_close });
-  const showBackButton = mode === 'review' || !isStackRoot;
-  const handleBackPress = mode === 'review' ? exitReview : goBack;
+  const showBackButton = reviewing || !isStackRoot;
+  const handleBackPress = reviewing ? exitReview : goBack;
   const buildIOS26HeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
       showBackButton
@@ -638,11 +649,9 @@ function HeadlessBuyPage() {
   if (platformEnv.isNativeIOS26Plus) {
     headerLeftOptions = {
       unstable_headerLeftItems:
-        mode === 'review' || isStackRoot
-          ? buildIOS26HeaderLeftItems
-          : undefined,
+        reviewing || isStackRoot ? buildIOS26HeaderLeftItems : undefined,
     };
-  } else if (platformEnv.isNativeIOS || mode === 'review') {
+  } else if (platformEnv.isNativeIOS || reviewing) {
     headerLeftOptions = { headerLeft: renderHeaderLeft };
   } else {
     // The JS header draws the navigator's own button when none is given.
@@ -974,6 +983,24 @@ function HeadlessBuyPage() {
           mr="$-1.5"
         />
       </XStack>
+    );
+  }
+
+  // Remove the SDK pay button if the phase changes on this screen. Keep
+  // the checkout hook mounted and the existing order recovery path available.
+  if (buyBlocked && !unknownOutcomeTransactionId) {
+    return (
+      <Page>
+        <Page.Header
+          title={intl.formatMessage({ id: ETranslations.global_buy })}
+          {...headerLeftOptions}
+        />
+        <Page.Body>
+          <SizableText p="$5" color="$textSubdued" textAlign="center">
+            {getBotWalletDisabledMessage('addMoney', 'keylessSunset')}
+          </SizableText>
+        </Page.Body>
+      </Page>
     );
   }
 

@@ -1,19 +1,37 @@
 /* eslint-disable import/first */
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { EHeadlessBuyEntry } from '@onekeyhq/shared/types/fiatCrypto';
+import type { IFiatCryptoToken } from '@onekeyhq/shared/types/fiatCrypto';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
+
 const mockGetHeadlessBuyToken = jest.fn<
   Promise<IFiatCryptoToken | undefined>,
   [unknown]
 >();
+const mockToast = jest.fn<void, unknown[]>();
+const mockWidget = jest.fn(async () => ({
+  url: 'https://example.com/buy',
+  build: true,
+}));
+const mockPhase = jest.fn(async () => ({ phase: EKeylessSunsetPhase.Active }));
+const mockCanUseHeadless = jest.fn(() => true);
 const mockNavigate = jest.fn<void, [unknown, unknown]>();
 const mockEntryDecided = jest.fn<void, [unknown]>();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceSetting: { getEffectiveKeylessSunsetConfig: () => mockPhase() },
     serviceFiatCrypto: {
+      generateWidgetUrl: () => mockWidget(),
       getHeadlessBuyToken: (params: unknown) => mockGetHeadlessBuyToken(params),
     },
   },
+}));
+
+jest.mock('@onekeyhq/kit/src/utils/botWalletDisabledToast', () => ({
+  showBotWalletDisabledToast: (...args: unknown[]) => mockToast(...args),
 }));
 
 jest.mock('@onekeyhq/shared/src/appGlobals', () => ({
@@ -30,7 +48,7 @@ jest.mock('@onekeyhq/shared/src/appGlobals', () => ({
 
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/onramper/canUseHeadless',
-  () => ({ canUseHeadless: () => true }),
+  () => ({ canUseHeadless: () => mockCanUseHeadless() }),
 );
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -49,10 +67,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 
-import { EHeadlessBuyEntry } from '@onekeyhq/shared/types/fiatCrypto';
-import type { IFiatCryptoToken } from '@onekeyhq/shared/types/fiatCrypto';
-
-import { tryOpenHeadlessBuy } from './openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from './openFiatCryptoOrHeadless';
 
 const NOW = 1_800_000_000_000;
 
@@ -71,7 +89,11 @@ function buildToken(overrides: Partial<IFiatCryptoToken>): IFiatCryptoToken {
 const SERVER_SUPPORTED = buildToken({ headlessSupported: true });
 const SERVER_UNSUPPORTED = buildToken({ headlessSupported: false });
 
-function open(params: { token?: IFiatCryptoToken; tokenFetchedAt?: number }) {
+function open(params: {
+  accountId?: string;
+  token?: IFiatCryptoToken;
+  tokenFetchedAt?: number;
+}) {
   return tryOpenHeadlessBuy({
     networkId: 'evm--1',
     tokenAddress: '',
@@ -93,6 +115,12 @@ beforeEach(() => {
   mockGetHeadlessBuyToken.mockReset();
   mockNavigate.mockReset();
   mockEntryDecided.mockReset();
+  mockPhase
+    .mockReset()
+    .mockResolvedValue({ phase: EKeylessSunsetPhase.Active });
+  mockToast.mockClear();
+  mockWidget.mockClear();
+  mockCanUseHeadless.mockReset().mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -249,5 +277,76 @@ describe('tryOpenHeadlessBuy region flag re-check deadline', () => {
     expect(mockEntryDecided).toHaveBeenCalledWith(
       expect.objectContaining({ decision: 'native', tokenSource: 'lookup' }),
     );
+  });
+});
+
+describe('Keyless buy policy', () => {
+  const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+  const accountId = 'hd-keyless-1--evm';
+  const buy = {
+    accountId,
+    type: 'buy',
+    networkId: 'evm--1',
+    tokenAddress: '',
+  } as const;
+
+  it.each([RecoveryOnly, Retired])(
+    'consumes both native and web taps without a token request in %s',
+    async (phase) => {
+      mockPhase.mockResolvedValue({ phase });
+      await expect(
+        open({ accountId, token: SERVER_SUPPORTED, tokenFetchedAt: NOW }),
+      ).resolves.toBe(true);
+      mockCanUseHeadless.mockReturnValueOnce(false);
+      await expect(open({ accountId })).resolves.toBe(true);
+      expect(mockToast.mock.calls).toEqual([
+        ['addMoney', 'keylessSunset'],
+        ['addMoney', 'keylessSunset'],
+      ]);
+      expect(mockGetHeadlessBuyToken).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['supported', 'unsupported', 'rejected'])(
+    'rechecks after a %s token lookup before either navigation or fallback',
+    async (outcome) => {
+      mockGetHeadlessBuyToken.mockImplementation(async () => {
+        mockPhase.mockResolvedValue({ phase: Retired });
+        if (outcome === 'rejected') throw new OneKeyLocalError('offline');
+        return outcome === 'supported' ? SERVER_SUPPORTED : SERVER_UNSUPPORTED;
+      });
+      await expect(open({ accountId })).resolves.toBe(true);
+      expect(mockToast).toHaveBeenCalledWith('addMoney', 'keylessSunset');
+      expect(mockNavigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows active Keyless buys and never checks the phase for other accounts', async () => {
+    const row = { token: SERVER_SUPPORTED, tokenFetchedAt: NOW };
+    await expect(open({ ...row, accountId })).resolves.toBe(true);
+    mockPhase.mockClear().mockResolvedValue({ phase: RecoveryOnly });
+    await expect(open(row)).resolves.toBe(true);
+    expect(mockPhase).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledTimes(2);
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it('consumes an explicit block, a late URL and a late error, while preserving Sell and ordinary failures', async () => {
+    const blocked = { blockedByKeylessSunset: true, url: '', build: false };
+    mockWidget.mockResolvedValueOnce(blocked);
+    await expect(getFiatCryptoWidget(buy)).resolves.toBeUndefined();
+    mockPhase.mockResolvedValue({ phase: RecoveryOnly });
+    await expect(getFiatCryptoWidget(buy)).resolves.toBeUndefined();
+    mockWidget.mockRejectedValueOnce(new Error('late error'));
+    await expect(getFiatCryptoWidget(buy)).resolves.toBeUndefined();
+    await expect(
+      getFiatCryptoWidget({ ...buy, type: 'sell' }),
+    ).resolves.toMatchObject({ build: true });
+    mockPhase.mockResolvedValue({ phase: Active });
+    mockWidget.mockRejectedValueOnce(new Error('offline'));
+    await expect(getFiatCryptoWidget(buy)).rejects.toThrow('offline');
+    expect(mockToast).toHaveBeenCalledTimes(3);
+    expect(mockToast).toHaveBeenCalledWith('addMoney', 'keylessSunset');
   });
 });

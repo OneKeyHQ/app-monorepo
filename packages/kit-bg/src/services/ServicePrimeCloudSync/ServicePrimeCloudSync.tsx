@@ -5196,6 +5196,10 @@ class ServicePrimeCloudSync extends ServiceBase {
     return this.oneKeyIdCloudSyncToggleOperation;
   }
 
+  isOneKeyIdCloudSyncToggleCurrent(operation: symbol) {
+    return operation === this.oneKeyIdCloudSyncToggleOperation;
+  }
+
   @backgroundMethod()
   async setCloudSyncEnabled(
     enabled: boolean,
@@ -5223,8 +5227,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     if (enabled) return false;
     const currentOperation =
       operation ?? this.invalidateOneKeyIdCloudSyncToggle();
-    if (currentOperation !== this.oneKeyIdCloudSyncToggleOperation)
-      return false;
+    if (!this.isOneKeyIdCloudSyncToggleCurrent(currentOperation)) return false;
     if (!skipClearLocalMasterPassword) {
       await this.backgroundApi.serviceMasterPassword.clearLocalMasterPassword({
         skipDisableCloudSync: true,
@@ -5238,7 +5241,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       await primeCloudSyncPersistAtom.set((value) => {
         // Returning the same value on a persisted atom can still write it.
         // Abort the updater instead of publishing this runtime's old value.
-        if (currentOperation !== this.oneKeyIdCloudSyncToggleOperation)
+        if (!this.isOneKeyIdCloudSyncToggleCurrent(currentOperation))
           throw superseded;
         return {
           ...value,
@@ -5302,7 +5305,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     try {
       return await this.setCloudSyncEnabledWithKeyLock(false, { operation });
     } finally {
-      if (operation === this.oneKeyIdCloudSyncToggleOperation) {
+      if (this.isOneKeyIdCloudSyncToggleCurrent(operation)) {
         void this.backgroundApi.servicePrime.apiFetchPrimeUserInfo();
       }
     }

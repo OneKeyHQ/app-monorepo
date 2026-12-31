@@ -39,7 +39,10 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions';
-import { isAccountIdDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import {
+  blockIfKeylessSunset,
+  isAccountIdDeactivatedBotWallet,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDeactivatedWarningDialog } from '@onekeyhq/kit/src/utils/botWalletWarningDialog';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import {
@@ -97,6 +100,10 @@ import {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import usePerpDeposit from '../../../hooks/usePerpDeposit';
+import {
+  blockPerpsDeposit,
+  getPerpsDepositConfirmGuards,
+} from '../../../hooks/useShowDepositWithdrawModal';
 import { PerpsAccountSelectorProviderMirror } from '../../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../../PerpsProviderMirror';
 import { getPerpDepositErrorCode } from '../../../utils/perpDepositAnalytics';
@@ -106,6 +113,7 @@ import {
   PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
   usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
+import { PerpsDepositGuard } from '../../TradingGuardWrapper';
 import { InputAccessoryDoneButton } from '../inputs/TradingFormInput';
 
 import {
@@ -353,7 +361,17 @@ function PerpsNativeAmountKeypad({
   );
 }
 
-function DepositWithdrawContent({
+function DepositWithdrawContent(props: IDepositWithdrawContentProps) {
+  const form = <DepositWithdrawForm {...props} />;
+  if (props.params.actionType === 'withdraw') return form;
+  return (
+    <PerpsDepositGuard selectedAccount={props.selectedAccount}>
+      {form}
+    </PerpsDepositGuard>
+  );
+}
+
+function DepositWithdrawForm({
   params,
   selectedAccount,
   onClose,
@@ -604,6 +622,7 @@ function DepositWithdrawContent({
   }, [accountResult?.wallet?.id, selectedAccount.accountId]);
 
   const handleBuyPress = useCallback(async () => {
+    if (await blockPerpsDeposit(selectedAccount)) return;
     if (!currentPerpsDepositSelectedToken || !accountResult) {
       return;
     }
@@ -661,6 +680,8 @@ function DepositWithdrawContent({
       },
     };
 
+    if (await blockPerpsDeposit(selectedAccount)) return;
+    if (await blockIfKeylessSunset(navParams)) return;
     navigation.pushModal(EModalRoutes.ReceiveModal, {
       screen: EModalReceiveRoutes.ReceiveSelector,
       params: navParams,
@@ -1501,6 +1522,11 @@ function DepositWithdrawContent({
 
   const handleConfirm = useCallback(async () => {
     if (
+      selectedAction === 'deposit' &&
+      (await blockPerpsDeposit(selectedAccount))
+    )
+      return;
+    if (
       !isValidAmount ||
       !selectedAccount.accountAddress ||
       !checkAccountSupport ||
@@ -1567,7 +1593,8 @@ function DepositWithdrawContent({
       }
       if (
         selectedAction === 'deposit' &&
-        (await checkDepositWalletNotBackedUp())
+        ((await checkDepositWalletNotBackedUp()) ||
+          (await blockPerpsDeposit(selectedAccount)))
       ) {
         return;
       }
@@ -1579,6 +1606,7 @@ function DepositWithdrawContent({
             return;
           }
           await normalizeTxConfirm({
+            ...getPerpsDepositConfirmGuards(selectedAccount),
             onSuccess: async (data: ISendTxOnSuccessData[]) => {
               if (data?.[0]) {
                 const fromTxId = data[0].signedTx.txid;
@@ -1668,9 +1696,7 @@ function DepositWithdrawContent({
     isValidAmount,
     isWithdrawDestinationReady,
     checkAccountSupport,
-    selectedAccount.accountAddress,
-    selectedAccount.accountId,
-    selectedAccount.walletType,
+    selectedAccount,
     validateAmountBeforeSubmit,
     selectedAction,
     checkDepositWalletNotBackedUp,
@@ -3078,6 +3104,11 @@ export async function showDepositWithdrawDialog(
   intl: IntlShape,
 ) {
   const selectedAccount = await perpsActiveAccountAtom.get();
+  if (
+    params.actionType === 'deposit' &&
+    (await blockPerpsDeposit(selectedAccount))
+  )
+    return;
   if (!selectedAccount.accountId || !selectedAccount.accountAddress) {
     console.error('[DepositWithdrawModal] Missing required parameters');
     Toast.error({

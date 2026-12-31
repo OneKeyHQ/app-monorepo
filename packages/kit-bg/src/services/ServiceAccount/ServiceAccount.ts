@@ -214,7 +214,7 @@ import {
 } from '../../states/jotai/atoms';
 import { hardwareForceTransportAtom } from '../../states/jotai/atoms/desktopBluetooth';
 import { appIsLocked } from '../../states/jotai/atoms/passwordLock';
-import { isKeylessSunset } from '../../utils/keylessSunset';
+import { checkKeylessActive, isKeylessSunset } from '../../utils/keylessSunset';
 import {
   hasStoredLedgerChainFingerprint,
   verifySeedMatch as verifyLedgerSeedMatch,
@@ -1669,6 +1669,13 @@ class ServiceAccount extends ServiceBase {
     return keyTypes;
   }
 
+  private async isPublicKeyExportBlocked(accountId: string) {
+    return (
+      accountUtils.isKeylessAccount({ accountId }) &&
+      !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+    );
+  }
+
   @backgroundMethod()
   @toastIfError()
   async exportAccountKeysByType({
@@ -1685,13 +1692,20 @@ class ServiceAccount extends ServiceBase {
     exportType: IExportKeyType;
     accountName: string | undefined;
   }) {
-    if (!accountId && !indexedAccountId) {
+    const exportAccountId = accountId || indexedAccountId;
+    if (!exportAccountId) {
       throw new OneKeyLocalError('accountId or indexedAccountId is required');
     }
     if (accountId && indexedAccountId) {
       throw new OneKeyLocalError(
         'accountId and indexedAccountId can not be used at the same time',
       );
+    }
+    if (
+      exportType === 'publicKey' &&
+      (await this.isPublicKeyExportBlocked(exportAccountId))
+    ) {
+      return undefined;
     }
     let dbAccountId = accountId;
     if (indexedAccountId) {
@@ -1819,7 +1833,11 @@ class ServiceAccount extends ServiceBase {
     networkId: string;
     keyType: ECoreApiExportedSecretKeyType;
   }): Promise<string | undefined> {
+    // A denied export returns no key so the UI can show the localized sunset message.
+    if (await this.isPublicKeyExportBlocked(accountId)) return undefined;
     const buildResult = async (account: IDBAccount | undefined) => {
+      // Password verification can outlive the phase that allowed the request.
+      if (await this.isPublicKeyExportBlocked(accountId)) return undefined;
       if (!account) {
         throw new OneKeyLocalError(
           'exportAccountPublicKey ERROR: account not found',

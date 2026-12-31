@@ -20,8 +20,12 @@ import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfi
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useTokenListStateAtom } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList';
 import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -208,6 +212,14 @@ function WalletActionSend({
                     ) {
                       return;
                     }
+                    if (
+                      await blockIfKeylessSunset(
+                        { walletId: wallet?.id, accountId: account?.id },
+                        'receive',
+                      )
+                    ) {
+                      return;
+                    }
                     if (!claimChoice(false)) {
                       return;
                     }
@@ -231,6 +243,13 @@ function WalletActionSend({
                         showBotWalletDisabledToast('addMoney', blockReason);
                         return;
                       }
+                      if (
+                        await blockIfKeylessSunset({
+                          walletId: wallet?.id,
+                          accountId: account?.id,
+                        })
+                      )
+                        return;
                       if (
                         await blockIfWalletLocalSecretEnvelopeUnavailable({
                           walletId: wallet?.id,
@@ -257,23 +276,22 @@ function WalletActionSend({
                             networkId: network.id,
                             tokenAddress: '',
                             accountId: account?.id ?? '',
+                            walletId: wallet?.id,
                             entryFrom:
                               EHeadlessBuyEntry.HomeInsufficientGasDialog,
                           })
                         ) {
                           return;
                         }
-                        const { url } =
-                          await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl(
-                            {
-                              networkId: network.id,
-                              tokenAddress: '',
-                              accountId: account?.id ?? '',
-                              type: 'buy',
-                            },
-                          );
-                        if (url) {
-                          openFiatCryptoUrl(url);
+                        const widget = await getFiatCryptoWidget({
+                          walletId: wallet?.id,
+                          networkId: network.id,
+                          tokenAddress: '',
+                          accountId: account?.id ?? '',
+                          type: 'buy',
+                        });
+                        if (widget?.url) {
+                          openFiatCryptoUrl(widget.url);
                         }
                       } catch {
                         navigation.pushModal(EModalRoutes.FiatCryptoModal, {

@@ -23,6 +23,7 @@ import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWal
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import { formatPortfolioPercent } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/formatPortfolioPercent';
@@ -489,6 +490,11 @@ function TokenDetailsOverview(props: IProps) {
         enableNetworkAfterSelect: true,
         closeAfterSelect: false,
         onSelect: async (token: IAccountToken) => {
+          const destination = {
+            walletId,
+            accountId: token.accountId || accountId,
+          };
+          if (await blockIfKeylessSunset(destination)) return;
           // The chain-tab Buy button disables itself via this same check; the
           // selector cannot know support upfront, so gate after selection
           // instead of letting the widget request fail with a generic error.
@@ -499,6 +505,7 @@ function TokenDetailsOverview(props: IProps) {
               type: 'buy',
             });
           if (!isBuySupported) {
+            if (await blockIfKeylessSunset(destination)) return;
             Toast.error({
               title: intl.formatMessage(
                 {

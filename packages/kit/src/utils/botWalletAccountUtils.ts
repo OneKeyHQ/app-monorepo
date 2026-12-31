@@ -4,6 +4,8 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
+import { showBotWalletDisabledToast } from './botWalletDisabledToast';
+
 export type IDeactivatedWalletBlockReason = 'bot' | 'keylessSunset';
 
 // Bulk copy requires an explicit allowance. A failed phase lookup is neither
@@ -36,6 +38,41 @@ export async function getWalletAccessStatus({
       walletId,
     });
   return isDeactivated ? 'bot' : 'allowed';
+}
+
+type IWalletDestination = {
+  walletId?: string | null;
+  accountId?: string | null;
+  indexedAccountId?: string | null;
+};
+
+// The destination can be a different account from the one on Home, and
+// cross-network entries sometimes only have an indexed account.
+export function getKeylessDestinationWalletId({
+  walletId,
+  accountId,
+  indexedAccountId,
+}: IWalletDestination) {
+  if (walletId && accountUtils.isKeylessWallet({ walletId })) return walletId;
+  for (const id of [accountId, indexedAccountId]) {
+    if (id) {
+      const owner = accountUtils.getWalletIdFromAccountId({ accountId: id });
+      if (accountUtils.isKeylessWallet({ walletId: owner })) return owner;
+    }
+  }
+}
+
+// A menu or an async lookup can outlive the phase in the render that opened it.
+export async function blockIfKeylessSunset(
+  destination: IWalletDestination,
+  scene: 'addMoney' | 'receive' | 'export' = 'addMoney',
+) {
+  const walletId = getKeylessDestinationWalletId(destination);
+  if (!walletId || (await getWalletAccessStatus({ walletId })) === 'allowed') {
+    return false;
+  }
+  showBotWalletDisabledToast(scene, 'keylessSunset');
+  return true;
 }
 
 export async function getDeactivatedWalletReasonForWalletId(params: {

@@ -5,6 +5,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { navigateToBackupWalletReminderPage } from '@onekeyhq/kit/src/hooks/usePageNavigation';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import type {
   IDBAccount,
@@ -40,12 +44,13 @@ export function AccountExportPrivateKeyButton({
 }) {
   const navigation = useAppNavigation();
 
-  const { blockReason } = useBotWalletDeactivatedStatus({
-    walletId: wallet?.id,
+  const keylessWalletId = getKeylessDestinationWalletId({
+    walletId: wallet?.id ?? indexedAccount?.walletId,
+    accountId: account?.id,
+    indexedAccountId: indexedAccount?.id,
   });
-  const isExportBlocked =
-    !!blockReason &&
-    !(blockReason === 'keylessSunset' && exportType === 'publicKey');
+  const walletId = keylessWalletId ?? wallet?.id ?? indexedAccount?.walletId;
+  const { blockReason } = useBotWalletDeactivatedStatus({ walletId });
 
   return (
     <ActionList.Item
@@ -53,22 +58,28 @@ export function AccountExportPrivateKeyButton({
       icon={icon}
       label={label}
       onClose={() => {}}
-      disabled={isExportBlocked}
-      allowPressWhenDisabled={isExportBlocked}
+      disabled={!!blockReason}
+      allowPressWhenDisabled={!!blockReason}
       onPress={async () => {
-        if (isExportBlocked) {
+        if (blockReason) {
           showBotWalletDisabledToast('export', blockReason);
           return;
         }
         if (
           await backgroundApiProxy.serviceAccount.checkIsWalletNotBackedUp({
-            walletId: wallet?.id ?? '',
+            walletId: walletId ?? '',
           })
         ) {
           onClose?.();
           return;
         }
 
+        if (
+          keylessWalletId &&
+          (await blockIfKeylessSunset({ walletId: keylessWalletId }, 'export'))
+        ) {
+          return;
+        }
         if (exportType === 'mnemonic') {
           onClose?.();
           const { mnemonic } =
@@ -79,7 +90,7 @@ export function AccountExportPrivateKeyButton({
             );
           if (mnemonic) ensureSensitiveTextEncoded(mnemonic);
           navigateToBackupWalletReminderPage({
-            walletId: wallet?.id ?? '',
+            walletId: walletId ?? '',
             accountName: accountName ?? '',
             isWalletBackedUp: wallet?.backuped ?? false,
             mnemonic,

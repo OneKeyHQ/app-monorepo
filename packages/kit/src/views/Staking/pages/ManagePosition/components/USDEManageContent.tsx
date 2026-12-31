@@ -6,6 +6,7 @@ import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
@@ -131,8 +132,9 @@ export function USDEManageContent({
     };
   }, [holdings?.token]);
 
-  const handleReceive = useCallback(() => {
+  const handleReceive = useCallback(async () => {
     if (!token || !earnAccount) return;
+    if (await blockIfKeylessSunset(earnAccount, 'receive')) return;
 
     appNavigation.pushModal(EModalRoutes.ReceiveModal, {
       screen: EModalReceiveRoutes.ReceiveToken,

@@ -119,6 +119,7 @@ import {
   revealEntropyToMnemonic,
 } from '@onekeyhq/core/src/secret';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
+import { ECoreApiExportedSecretKeyType } from '@onekeyhq/shared/src/types/coreEnums';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import localDb from '../../dbs/local/localDb';
@@ -165,6 +166,102 @@ function createDeferred() {
   });
   return { promise, resolve };
 }
+
+describe('ServiceAccount public key export', () => {
+  const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+  const { publicKey, xpub } = ECoreApiExportedSecretKeyType;
+  const accountId = `${keylessWallet.id}--btc`;
+  const networkId = 'btc--0';
+  const exportParams = {
+    networkId,
+    accountName: undefined,
+    exportType: 'publicKey',
+    deriveType: 'default',
+    accountId: undefined,
+    indexedAccountId: `${keylessWallet.id}--0`,
+  } as const;
+
+  function setup(phase: EKeylessSunsetPhase, id = accountId) {
+    const getConfig = jest.fn(async () => ({ phase }));
+    const prompt = jest.fn(async () => ({}));
+    const account = { id, pub: 'test-public', xpub: 'test-extended' };
+    const resolveId = jest.fn(async () => id);
+    const getAccount = jest.fn(async () => account);
+    const service = Object.assign(
+      Object.create(ServiceAccount.prototype) as ServiceAccount,
+      {
+        backgroundApi: {
+          serviceSetting: { getEffectiveKeylessSunsetConfig: getConfig },
+          servicePassword: { promptPasswordVerifyByAccount: prompt },
+        },
+        getDbAccountIdFromIndexedAccountId: resolveId,
+        getDBAccountSafe: async () => account,
+        getNetworkSupportedExportKeyTypes: async () => [xpub],
+        getAccount,
+      },
+    );
+    const exportKey = (keyType: ECoreApiExportedSecretKeyType) =>
+      service.exportAccountPublicKey({ accountId: id, networkId, keyType });
+    return { service, exportKey, getConfig, prompt, resolveId, getAccount };
+  }
+
+  it.each([RecoveryOnly, Retired])(
+    'blocks direct and indexed exports before verification in %s',
+    async (phase) => {
+      const { service, exportKey, prompt, resolveId, getAccount } =
+        setup(phase);
+      await expect(
+        service.exportAccountKeysByType(exportParams),
+      ).resolves.toBeUndefined();
+      await expect(exportKey(publicKey)).resolves.toBeUndefined();
+      await expect(exportKey(xpub)).resolves.toBeUndefined();
+      expect(resolveId).not.toHaveBeenCalled();
+      expect(prompt).not.toHaveBeenCalled();
+      expect(getAccount).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps indexed xpub export behind password verification while active', async () => {
+    const { service, prompt } = setup(Active);
+    await expect(service.exportAccountKeysByType(exportParams)).resolves.toBe(
+      'test-extended',
+    );
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [accountId, Active],
+    ['hd-1--btc', RecoveryOnly],
+    ['hd-1--btc', Retired],
+    ['hd-bot--hd-keyless-1--0--btc', Retired],
+  ] as const)(
+    'keeps public key and xpub available for %s in %s',
+    async (id, phase) => {
+      const { exportKey, getConfig, prompt } = setup(phase, id);
+      await expect(exportKey(publicKey)).resolves.toBe('test-public');
+      await expect(exportKey(xpub)).resolves.toBe('test-extended');
+      expect(prompt).toHaveBeenCalledTimes(2);
+      if (id !== accountId) expect(getConfig).not.toHaveBeenCalled();
+    },
+  );
+
+  it('withholds the result if sunset starts during verification', async () => {
+    const { exportKey, getConfig, prompt } = setup(Active);
+    prompt.mockImplementationOnce(async () => {
+      getConfig.mockResolvedValue({ phase: Retired });
+      return {};
+    });
+    await expect(exportKey(publicKey)).resolves.toBeUndefined();
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not export if the effective phase cannot be read', async () => {
+    const { exportKey, getConfig, prompt } = setup(Active);
+    getConfig.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(exportKey(xpub)).resolves.toBeUndefined();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+});
 
 describe('ServiceAccount Keyless removal phase', () => {
   beforeEach(() => {

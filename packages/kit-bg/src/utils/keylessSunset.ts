@@ -12,6 +12,19 @@ export function isKeylessSunset(phase: unknown): boolean {
   );
 }
 
+// New inbound actions require an explicit active phase. A read failure
+// must not enable an action or trigger destructive sunset cleanup.
+export async function checkKeylessActive(serviceSetting: {
+  getEffectiveKeylessSunsetConfig(): Promise<IKeylessSunsetConfig>;
+}): Promise<boolean> {
+  try {
+    const { phase } = await serviceSetting.getEffectiveKeylessSunsetConfig();
+    return phase === EKeylessSunsetPhase.Active;
+  } catch {
+    return false;
+  }
+}
+
 export function isValidKeylessSunsetPhase(
   value: unknown,
 ): value is EKeylessSunsetPhase {

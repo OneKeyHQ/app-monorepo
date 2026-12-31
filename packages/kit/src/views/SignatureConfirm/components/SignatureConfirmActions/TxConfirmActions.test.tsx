@@ -6,6 +6,7 @@ import { act, cleanup, render } from '@testing-library/react';
 
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { getPerpsDepositConfirmGuards } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import { createDepositTaskController } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/controller';
 import { createDepositTask } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/state';
 import { waitForEarnTransactionConfirm } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/transactionConfirm';
@@ -19,6 +20,7 @@ import {
 import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes/scanQrCode';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import TxConfirmActions from './TxConfirmActions';
 
@@ -30,6 +32,15 @@ type IFooterActions = {
 
 const mockFooterActions = jest.fn<null, [IFooterActions]>(() => null);
 const mockBatchSend = jest.fn<Promise<unknown>, [unknown]>();
+const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+let mockPerpsPhase = Active;
+const perpsAccount = {
+  accountId: 'hd-keyless-1--evm',
+  indexedAccountId: 'hd-keyless-1--0',
+  accountAddress: '0x1111111111111111111111111111111111111111' as const,
+  deriveType: 'default' as const,
+};
+let mockPerpsAccount = perpsAccount;
 const mockAllowance = jest.fn<
   Promise<{ allowanceParsed: string }>,
   [unknown]
@@ -115,6 +126,9 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceSetting: {
+      getEffectiveKeylessSunsetConfig: async () => ({ phase: mockPerpsPhase }),
+    },
     serviceAccount: {
       getAccountAddressForApi: jest.fn(async () => '0xpayer'),
       getAccount: jest.fn(async () => ({ address: '0xpayer' })),
@@ -198,8 +212,12 @@ jest.mock('../../hooks/useGasAccountAnalyticsContext', () => ({
   useGasAccountAnalyticsContext: () => undefined,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  perpsActiveAccountAtom: { atom: () => 'perps' },
   useDevSettingsPersistAtom: () => [mockDevSettings],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore', () => ({
+  jotaiDefaultStore: { get: () => mockPerpsAccount },
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: { BatchSendTxBroadcasted: 'BatchSendTxBroadcasted' },
@@ -258,6 +276,102 @@ function getFooterActions() {
     mockFooterActions.mock.calls.length - 1
   ][0];
 }
+
+describe('direct Perps deposits at final confirmation', () => {
+  const regular = {
+    ...perpsAccount,
+    accountId: 'hd-1--evm',
+    indexedAccountId: 'hd-1--0',
+  };
+  function openConfirm(selected = perpsAccount) {
+    mockPerpsAccount = selected;
+    mockPerpsPhase = Active;
+    render(
+      <TxConfirmActions
+        accountId={selected.accountId}
+        networkId="evm--42161"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        gasAccountScenario="perps"
+        {...getPerpsDepositConfirmGuards(selected)}
+      />,
+    );
+  }
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+  });
+  afterEach(() => {
+    cleanup();
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+  });
+
+  it.each([RecoveryOnly, Retired])(
+    'stops before pre-actions when the confirmation page enters %s',
+    async (phase) => {
+      const prepare = jest.spyOn(
+        backgroundApiProxy.serviceSignatureConfirm,
+        'preActionsBeforeSending',
+      );
+      openConfirm();
+      mockPerpsPhase = phase;
+      await act(async () => {
+        await getFooterActions().onConfirm?.();
+      });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(mockBatchSend).not.toHaveBeenCalled();
+      expect(Toast.error).toHaveBeenCalledTimes(1);
+      expect(Toast.error).toHaveBeenCalledWith({
+        title: expect.stringContaining('Keyless'),
+      });
+    },
+  );
+
+  it.each(['phase', 'account'])(
+    'checks the %s again after pre-actions and before signing',
+    async (change) => {
+      openConfirm();
+      jest
+        .spyOn(
+          backgroundApiProxy.serviceSignatureConfirm,
+          'preActionsBeforeSending',
+        )
+        .mockImplementationOnce(async () => {
+          if (change === 'phase') mockPerpsPhase = Retired;
+          else mockPerpsAccount = regular;
+          return undefined;
+        });
+      await act(async () => {
+        await getFooterActions().onConfirm?.();
+      });
+      expect(mockBatchSend).not.toHaveBeenCalled();
+      expect(Toast.error).toHaveBeenCalledTimes(change === 'phase' ? 1 : 0);
+    },
+  );
+
+  it.each([
+    [perpsAccount, Active],
+    [regular, RecoveryOnly],
+    [regular, Retired],
+  ] as const)('sends once for %j in %s', async (account, phase) => {
+    openConfirm(account);
+    mockPerpsPhase = phase;
+    mockGetWallet.mockResolvedValueOnce(undefined);
+    mockGetDevice.mockResolvedValueOnce(undefined);
+    mockBatchSend.mockResolvedValueOnce([
+      {
+        signedTx: { uuid: 'tx-uuid-1', txid: 'txid-1' },
+        decodedTx: { actions: [] },
+      },
+    ]);
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    expect(mockBatchSend).toHaveBeenCalledTimes(1);
+    expect(Toast.error).not.toHaveBeenCalled();
+  });
+});
 
 describe('TxConfirmActions Gas Account failure exit', () => {
   beforeEach(() => {

@@ -42,6 +42,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import { ListItem } from '../../../components/ListItem';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '../../../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { useReviewControl } from '../../../components/ReviewControl';
@@ -49,7 +50,15 @@ import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useExchangeAppDetection } from '../../../hooks/useExchangeAppDetection';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
-import { tryOpenHeadlessBuy } from '../../FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '../../../utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '../../../utils/botWalletDisabledToast';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '../../FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { HomeTokenListProviderMirror } from '../../Home/components/HomeTokenListProvider/HomeTokenListProviderMirror';
 import { WalletActionBuy } from '../../Home/components/WalletActions/WalletActionBuy';
 import { WalletActionReceive } from '../../Home/components/WalletActions/WalletActionReceive';
@@ -127,12 +136,45 @@ function ReceiveSelectorContent() {
     activeAccount: { account, network, wallet, indexedAccount },
   } = useActiveAccount({ num: 0 });
 
-  // Use route params if provided, otherwise fallback to active account
-  const accountId = route.params?.accountId ?? account?.id;
+  // A token route can belong to Swap or Perps. Never mix its destination
+  // with the indexed account selected on Home for a different wallet.
+  const destination =
+    route.params?.walletId ||
+    route.params?.accountId ||
+    route.params?.indexedAccountId
+      ? route.params
+      : {
+          walletId: wallet?.id,
+          accountId: account?.id,
+          indexedAccountId: indexedAccount?.id,
+        };
+  const { walletId, accountId } = destination;
+  const indexedAccountId =
+    destination.indexedAccountId ??
+    (walletId && walletId === wallet?.id ? indexedAccount?.id : undefined);
   const networkId = route.params?.networkId ?? network?.id;
-  const walletId = route.params?.walletId ?? wallet?.id;
-  const indexedAccountId = route.params?.indexedAccountId ?? indexedAccount?.id;
   const { token, onClose, showSwapEntry, showDoneButton } = route.params ?? {};
+
+  const { isSunset } = useKeylessSunset();
+  const keylessWalletId = getKeylessDestinationWalletId({
+    walletId,
+    accountId,
+    indexedAccountId,
+  });
+  const isBlocked = isSunset && !!keylessWalletId;
+  const blockEntry = useCallback(
+    async (scene: 'receive' | 'addMoney', resolvedAccountId?: string) => {
+      if (isBlocked) {
+        showBotWalletDisabledToast(scene, 'keylessSunset');
+        return true;
+      }
+      return blockIfKeylessSunset(
+        { walletId: keylessWalletId, accountId: resolvedAccountId },
+        scene,
+      );
+    },
+    [isBlocked, keylessWalletId],
+  );
 
   // Exchanges cannot withdraw to Lightning invoices, so the
   // "receive from exchange" section is hidden on Lightning networks
@@ -187,6 +229,7 @@ function ReceiveSelectorContent() {
   // Only the support flag is kept from page load. The widget URL is signed
   // for one use and expires, so it is fetched when Buy is pressed.
   const { result: isSupported } = usePromiseResult(async () => {
+    if (isBlocked) return false;
     if (accountId && networkId && token) {
       try {
         return await backgroundApiProxy.serviceFiatCrypto.isTokenSupported({
@@ -200,10 +243,11 @@ function ReceiveSelectorContent() {
       }
     }
     return true;
-  }, [accountId, networkId, token]);
+  }, [accountId, networkId, token, isBlocked]);
 
   const handleReceiveOnPress = useCallback(
     async ({ onPress }: { onPress: () => void }) => {
+      if (await blockEntry('receive')) return;
       if (
         await blockIfWalletLocalSecretEnvelopeUnavailable({
           walletId,
@@ -212,6 +256,7 @@ function ReceiveSelectorContent() {
       ) {
         return;
       }
+      if (await blockEntry('receive')) return;
       if (token) {
         navigation.push(EModalReceiveRoutes.ReceiveToken, {
           networkId,
@@ -228,6 +273,7 @@ function ReceiveSelectorContent() {
       }
     },
     [
+      blockEntry,
       token,
       accountId,
       networkId,
@@ -240,6 +286,7 @@ function ReceiveSelectorContent() {
 
   const handleBuyOnPress = useCallback(
     async ({ onPress }: { onPress: () => void }) => {
+      if (await blockEntry('addMoney')) return;
       // Without an account or network the support probe is skipped and
       // reports true, but there is no address to pay out to: the generic buy
       // entry handles that case.
@@ -263,6 +310,7 @@ function ReceiveSelectorContent() {
             networkId,
             tokenAddress: token.address,
             accountId,
+            walletId: keylessWalletId,
             entryFrom: EHeadlessBuyEntry.ReceiveSelector,
           })
         ) {
@@ -270,13 +318,15 @@ function ReceiveSelectorContent() {
         }
         let url: string | undefined;
         try {
-          ({ url } =
-            await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-              networkId,
-              tokenAddress: token.address,
-              accountId,
-              type: 'buy',
-            }));
+          const widget = await getFiatCryptoWidget({
+            walletId: keylessWalletId,
+            networkId,
+            tokenAddress: token.address,
+            accountId,
+            type: 'buy',
+          });
+          if (!widget) return;
+          url = widget.url;
         } catch (_error) {
           // Falls back to the generic buy entry below.
         }
@@ -291,7 +341,15 @@ function ReceiveSelectorContent() {
       }
       onPress();
     },
-    [token, isSupported, networkId, accountId, walletId],
+    [
+      blockEntry,
+      token,
+      isSupported,
+      networkId,
+      accountId,
+      walletId,
+      keylessWalletId,
+    ],
   );
 
   const handleSwapOnPress = useCallback(() => {
@@ -323,6 +381,7 @@ function ReceiveSelectorContent() {
       const supportedAssets =
         await backgroundApiProxy.serviceToken.getBinanceSupportedAssets();
 
+      if (await blockEntry('receive')) return;
       navigation.push(EModalReceiveRoutes.ReceiveSelectToken, {
         title: intl.formatMessage({ id: ETranslations.global_select_crypto }),
         networkId,
@@ -338,6 +397,7 @@ function ReceiveSelectorContent() {
         },
         onSelect: async (selectedToken: IToken) => {
           try {
+            if (await blockEntry('receive', selectedToken.accountId)) return;
             const tokenNetworkId = selectedToken.networkId ?? networkId ?? '';
             const tokenAccountId =
               await backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(
@@ -347,13 +407,17 @@ function ReceiveSelectorContent() {
                   accountId: selectedToken.accountId ?? accountId ?? '',
                 },
               );
+            if (await blockEntry('receive', tokenAccountId)) return;
             const accountAddress =
               await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
                 accountId: tokenAccountId,
                 networkId: tokenNetworkId,
               });
 
-            if (!accountAddress) {
+            if (
+              !accountAddress ||
+              (await blockEntry('receive', tokenAccountId))
+            ) {
               return;
             }
 
@@ -368,6 +432,7 @@ function ReceiveSelectorContent() {
                 ).toUpperCase(),
               });
 
+            if (await blockEntry('receive', tokenAccountId)) return;
             if (
               !preOrderResult.withdrawWalletAddress ||
               preOrderResult.withdrawWalletAddress.toLowerCase() !==
@@ -402,10 +467,11 @@ function ReceiveSelectorContent() {
     } catch (error) {
       console.error('[BinanceConnect] Error fetching supported assets:', error);
     }
-  }, [navigation, intl, networkId, accountId, indexedAccountId]);
+  }, [blockEntry, navigation, intl, networkId, accountId, indexedAccountId]);
 
   const handleExchangePress = useCallback(
     async (config: IExchangeConfig) => {
+      if (await blockEntry('receive')) return;
       if (
         await blockIfWalletLocalSecretEnvelopeUnavailable({
           walletId,
@@ -414,6 +480,7 @@ function ReceiveSelectorContent() {
       ) {
         return;
       }
+      if (await blockEntry('receive')) return;
       defaultLogger.transaction.receive.clickExchangeEntry({
         exchangeSource: config.id,
         walletType: wallet?.type,
@@ -440,6 +507,7 @@ function ReceiveSelectorContent() {
           aggregateTokenSelectorScreen:
             EModalReceiveRoutes.ReceiveSelectAggregateToken,
           onSelect: async (selectedToken: IToken) => {
+            if (await blockEntry('receive', selectedToken.accountId)) return;
             const tokenNetworkId = selectedToken.networkId ?? networkId ?? '';
             const tokenAccountId =
               await backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(
@@ -449,6 +517,7 @@ function ReceiveSelectorContent() {
                   accountId: selectedToken.accountId ?? accountId ?? '',
                 },
               );
+            if (await blockEntry('receive', tokenAccountId)) return;
             const isHardware =
               accountUtils.isHwWallet({ walletId }) ||
               accountUtils.isQrWallet({ walletId });
@@ -473,7 +542,8 @@ function ReceiveSelectorContent() {
                       networkId: tokenNetworkId,
                     },
                   );
-                if (!address) return;
+                if (!address || (await blockEntry('receive', tokenAccountId)))
+                  return;
                 navigation.push(EModalReceiveRoutes.ExchangeOpenRedirect, {
                   exchangeSource: config.id,
                   address,
@@ -499,6 +569,7 @@ function ReceiveSelectorContent() {
       }
     },
     [
+      blockEntry,
       isExchangeInstalled,
       handleBinancePress,
       navigation,
@@ -536,7 +607,7 @@ function ReceiveSelectorContent() {
               source="receiveSelector"
               // This row buys the given token itself; the Home account's
               // address type step would start a second purchase after it.
-              withAddressTypeStep={!token}
+              withAddressTypeStep={!token && !isBlocked}
               renderTrigger={({ onPress, disabled }) => (
                 <ReceiveOptions
                   testID={ReceiveTestIDs.BuyCryptoOption}
@@ -610,7 +681,8 @@ function ReceiveSelectorContent() {
                     </XStack>
                   }
                   onPress={() => handleBuyOnPress({ onPress })}
-                  disabled={token ? !isSupported : disabled}
+                  opacity={isBlocked ? 0.5 : undefined}
+                  disabled={!isBlocked && (token ? !isSupported : disabled)}
                 />
               )}
             />
@@ -633,7 +705,8 @@ function ReceiveSelectorContent() {
                     onPress,
                   })
                 }
-                disabled={disabled}
+                opacity={isBlocked ? 0.5 : undefined}
+                disabled={!isBlocked && disabled}
               />
             )}
           />
@@ -658,6 +731,7 @@ function ReceiveSelectorContent() {
           {isLightningNetwork ? null : (
             <YStack
               testID={ReceiveTestIDs.ExchangeList}
+              opacity={isBlocked ? 0.5 : undefined}
               bg="$neutral2"
               borderRadius="$4"
               borderCurve="continuous"
@@ -717,7 +791,7 @@ function ReceiveSelectorContent() {
                       });
                       void handleReceiveOnPress({ onPress });
                     }}
-                    disabled={disabled}
+                    disabled={!isBlocked && disabled}
                     gap="$4"
                     nativePressableStyle={{ flexShrink: 0 }}
                     userSelect="none"

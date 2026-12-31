@@ -1788,6 +1788,29 @@ describe('hardware Cloud key source lifecycle', () => {
     expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
   });
 
+  test('a phase change while looking up the software wallet keeps the selected hardware key', async () => {
+    const { service, backgroundApi } = setup([{ pwdHash: credential.pwdHash }]);
+    mockConfig.hardwareCloudSyncKeySource = source;
+    mockConfig.currentCloudSyncKeylessWalletId = source.credentialId;
+    mockStored = credential;
+    backgroundApi.serviceAccount.getKeylessWallet.mockImplementationOnce(
+      async () => {
+        backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+          {
+            phase: EKeylessSunsetPhase.RecoveryOnly,
+          },
+        );
+        return { id: 'hd-keyless-test' };
+      },
+    );
+    await expect(service.selectKeylessCloudSyncKey()).resolves.toBe(false);
+    expect(mockStored).toBe(credential);
+    expect(mockConfig.hardwareCloudSyncKeySource).toEqual(source);
+    expect(mockConfig.currentCloudSyncKeylessWalletId).toBe(
+      source.credentialId,
+    );
+  });
+
   test('switching to Keyless keeps records synced with the hardware key for rebuilding', async () => {
     const { service } = setup([{ pwdHash: credential.pwdHash }]);
     mockConfig.hardwareCloudSyncKeySource = source;
@@ -3112,19 +3135,31 @@ describe('hardware Cloud key source lifecycle', () => {
     },
   );
 
-  test('a hardware key needs no wallet record in the App', async () => {
-    const { service, backgroundApi } = setup();
-    mockConfig.hardwareCloudSyncKeySource = source;
-    mockConfig.currentCloudSyncKeylessWalletId = source.credentialId;
-    mockStored = credential;
-    await expect(service.getKeylessWallet()).resolves.toBeNull();
-    await expect(service.setCloudSyncEnabledKeyless(true)).resolves.toBe(true);
-    expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
-    expect(
-      backgroundApi.serviceAccount.getKeylessWallet,
-    ).not.toHaveBeenCalled();
-    expect(backgroundApi.serviceApp.showToast).not.toHaveBeenCalled();
-  });
+  test.each([
+    EKeylessSunsetPhase.Active,
+    EKeylessSunsetPhase.RecoveryOnly,
+    EKeylessSunsetPhase.Retired,
+  ])(
+    'a hardware key needs no wallet record in the App in %s',
+    async (phase) => {
+      const { service, backgroundApi } = setup();
+      backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+        { phase },
+      );
+      mockConfig.hardwareCloudSyncKeySource = source;
+      mockConfig.currentCloudSyncKeylessWalletId = source.credentialId;
+      mockStored = credential;
+      await expect(service.getKeylessWallet()).resolves.toBeNull();
+      await expect(service.setCloudSyncEnabledKeyless(true)).resolves.toBe(
+        true,
+      );
+      expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
+      expect(
+        backgroundApi.serviceAccount.getKeylessWallet,
+      ).not.toHaveBeenCalled();
+      expect(backgroundApi.serviceApp.showToast).not.toHaveBeenCalled();
+    },
+  );
 
   test('does not acknowledge cancellation once the atomic commit has started', async () => {
     const { service } = setup();
@@ -3145,6 +3180,7 @@ describe('hardware Cloud key source lifecycle', () => {
       .spyOn(service, 'selectKeylessCloudSyncKey')
       .mockImplementation(async () => {
         mockConfig.hardwareCloudSyncKeySource = undefined;
+        return true;
       });
     const enable = jest
       .spyOn(service, 'enableKeylessCloudSyncWithMigrationIfNeeded')

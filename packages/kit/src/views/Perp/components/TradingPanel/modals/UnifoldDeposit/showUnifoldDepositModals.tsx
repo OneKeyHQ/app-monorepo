@@ -12,8 +12,11 @@ import {
 } from '@onekeyhq/components';
 import type { IDialogInstance, useInTabDialog } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import { blockPerpsDeposit } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { TPerpDepositEntrySource } from '@onekeyhq/shared/src/logger/scopes/perp/type';
+
+import { PerpsDepositGuard } from '../../../TradingGuardWrapper';
 
 import { DepositMethodIllustration } from './DepositMethodIllustration';
 import { getUnifoldDesktopDialogBodyMaxHeight } from './unifoldDialogLayout';
@@ -47,14 +50,16 @@ function DesktopTransferBody({
 }) {
   const bodyMaxHeight = useDesktopDialogBodyMaxHeight();
   return (
-    <UnifoldTransferContent
-      expectedRecipient={expectedRecipient}
-      bodyMaxHeight={bodyMaxHeight}
-      onOpenTracker={onOpenTracker}
-      analyticsEntrySource={analyticsEntrySource}
-      trackDefaultSourceSelection
-      useDialogHeader
-    />
+    <PerpsDepositGuard>
+      <UnifoldTransferContent
+        expectedRecipient={expectedRecipient}
+        bodyMaxHeight={bodyMaxHeight}
+        onOpenTracker={onOpenTracker}
+        analyticsEntrySource={analyticsEntrySource}
+        trackDefaultSourceSelection
+        useDialogHeader
+      />
+    </PerpsDepositGuard>
   );
 }
 
@@ -257,10 +262,12 @@ function showUnifoldTrackerDialogContent({
 }) {
   const holder: { instance?: IDialogInstance } = {};
   const handleDepositPress = async () => {
+    if (await blockPerpsDeposit()) return;
     await holder.instance?.close();
     onDepositPress();
   };
   const handleBackPress = async () => {
+    if (await blockPerpsDeposit()) return;
     await holder.instance?.close();
     onBackPress?.();
   };

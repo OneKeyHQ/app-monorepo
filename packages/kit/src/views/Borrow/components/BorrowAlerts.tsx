@@ -7,6 +7,7 @@ import { Alert, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
@@ -55,6 +56,13 @@ export const BorrowAlerts = memo(
       }
 
       if (
+        await blockIfKeylessSunset(
+          { walletId, accountId, indexedAccountId },
+          'receive',
+        )
+      )
+        return;
+      if (
         await blockIfWalletLocalSecretEnvelopeUnavailable({
           walletId,
           accountId,
@@ -82,6 +90,13 @@ export const BorrowAlerts = memo(
           return;
         }
 
+        if (
+          await blockIfKeylessSunset(
+            { walletId, accountId: networkAccount.id, indexedAccountId },
+            'receive',
+          )
+        )
+          return;
         navigation.pushModal(EModalRoutes.ReceiveModal, {
           screen: EModalReceiveRoutes.ReceiveToken,
           params: {

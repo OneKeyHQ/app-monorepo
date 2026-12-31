@@ -69,7 +69,7 @@ import {
   getCloudSyncStorageEnvironment,
   getCloudSyncStorageEnvironmentForRuntime,
 } from '../../states/jotai/jotaiStorageConsts';
-import { isKeylessSunset } from '../../utils/keylessSunset';
+import { checkKeylessActive, isKeylessSunset } from '../../utils/keylessSunset';
 import ServiceBase from '../ServiceBase';
 import keylessSyncCredentialStorage from '../ServiceKeylessWallet/utils/keylessSyncCredentialStorage';
 import {
@@ -1061,11 +1061,13 @@ class ServiceKeylessCloudSync extends ServiceBase {
   @backgroundMethod()
   @toastIfError()
   async selectKeylessCloudSyncKey() {
-    await this.runWithCloudSyncSourceLock(async () => {
+    if (!(await checkKeylessActive(this.backgroundApi.serviceSetting)))
+      return false;
+    return this.runWithCloudSyncSourceLock(async () => {
       await this.assertCloudSyncStorageScopeCurrent();
       const selected = (await primeCloudSyncPersistAtom.get())
         .hardwareCloudSyncKeySource;
-      if (!selected) return;
+      if (!selected) return true;
       this.keylessSyncSettingAttempts += 1;
       try {
         const wallet =
@@ -1082,10 +1084,17 @@ class ServiceKeylessCloudSync extends ServiceBase {
         await this.assertCloudKeySelectionCanChange(wallet.id, {
           rebuildsLocalItems: true,
         });
-        // Do not keep the hardware key after leaving it; Keyless repairs its own.
-        await this.repairCredentialMutex.runExclusive(() =>
-          keylessSyncCredentialStorage.removeAllCredentials(),
+        // The phase can change while waiting for a repair. Keep the hardware
+        // key intact unless switching to software is still allowed.
+        const removed = await this.repairCredentialMutex.runExclusive(
+          async () => {
+            if (!(await checkKeylessActive(this.backgroundApi.serviceSetting)))
+              return false;
+            await keylessSyncCredentialStorage.removeAllCredentials();
+            return true;
+          },
         );
+        if (!removed) return false;
         await this.backgroundApi.servicePrimeCloudSync.clearCachedSyncCredential();
         await primeCloudSyncPersistAtom.set((value) => ({
           ...value,
@@ -1095,6 +1104,7 @@ class ServiceKeylessCloudSync extends ServiceBase {
         }));
         this.cloudAccountImportGeneration += 1;
         this.currentCloudSyncKeylessWalletIdCache = wallet.id;
+        return true;
       } finally {
         this.keylessSyncSettingAttempts -= 1;
       }
@@ -3576,14 +3586,11 @@ class ServiceKeylessCloudSync extends ServiceBase {
 
     // A hardware key has no wallet record; its credential was checked above.
     if (shouldEnableKeyless && !hardwareSource) {
-      if (await this.isKeylessSunsetActive()) {
-        await primeCloudSyncPersistAtom.set((v) => ({
-          ...v,
-          isCloudSyncEnabledKeyless: false,
-        }));
+      if (!(await checkKeylessActive(this.backgroundApi.serviceSetting)))
         return false;
-      }
       const keylessWallet = await this.getKeylessWallet();
+      if (!(await checkKeylessActive(this.backgroundApi.serviceSetting)))
+        return false;
       if (!keylessWallet) {
         await this.setPersistedCurrentCloudSyncKeylessWalletId(null);
         await primeCloudSyncPersistAtom.set((v) => ({
@@ -3604,18 +3611,52 @@ class ServiceKeylessCloudSync extends ServiceBase {
       await this.setPersistedCurrentCloudSyncKeylessWalletId(keylessWallet.id);
     }
 
+    const prime = this.backgroundApi.servicePrimeCloudSync;
+    let clearLegacyPassword = false;
     if (shouldEnableKeyless) {
       const { isCloudSyncEnabled } = await primeCloudSyncPersistAtom.get();
-      if (isCloudSyncEnabled) {
-        await this.backgroundApi.servicePrimeCloudSync.setCloudSyncEnabledWithKeyLock(
-          false,
+      // Persisting the wallet ID can yield. Keep a live OneKey ID subscription
+      // intact if the phase changed before the mode switch.
+      if (
+        !hardwareSource &&
+        !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+      ) {
+        return false;
+      }
+      if (isCloudSyncEnabled && !hardwareSource) {
+        // Retain the legacy credential until the software key is committed.
+        // A new OneKey ID activation is not available after a cancelled switch.
+        const operation = prime.invalidateOneKeyIdCloudSyncToggle();
+        const stopped = await prime.setCloudSyncEnabledWithKeyLock(false, {
+          operation,
+          skipClearLocalMasterPassword: true,
+        });
+        if (stopped === false) return false;
+        const active = await checkKeylessActive(
+          this.backgroundApi.serviceSetting,
         );
+        if (!prime.isOneKeyIdCloudSyncToggleCurrent(operation)) return false;
+        if (!active) {
+          await primeCloudSyncPersistAtom.set((v) => {
+            if (
+              !prime.isOneKeyIdCloudSyncToggleCurrent(operation) ||
+              v.hardwareCloudSyncKeySource ||
+              v.isCloudSyncEnabledKeyless
+            )
+              return v;
+            return { ...v, isCloudSyncEnabled: true };
+          });
+          return false;
+        }
+        clearLegacyPassword = true;
+      } else if (isCloudSyncEnabled) {
+        await prime.setCloudSyncEnabledWithKeyLock(false);
       }
     }
 
     // A newer explicit Keyless setting must not be restored over by an
     // earlier OneKey ID initialization, even when both are temporarily off.
-    this.backgroundApi.servicePrimeCloudSync.invalidateOneKeyIdCloudSyncToggle();
+    prime.invalidateOneKeyIdCloudSyncToggle();
     const endingHardwareSession = !shouldEnableKeyless && !!hardwareSource;
     if (endingHardwareSession) {
       this.hardwareSessionEnding = true;
@@ -3641,7 +3682,14 @@ class ServiceKeylessCloudSync extends ServiceBase {
           !!v.isCloudSyncEnabledKeyless ||
           !!v.lastSyncTimeKeyless,
       }));
-      await this.backgroundApi.servicePrimeCloudSync.clearCachedSyncCredential();
+      if (clearLegacyPassword) {
+        await this.backgroundApi.serviceMasterPassword.clearLocalMasterPassword(
+          {
+            skipDisableCloudSync: true,
+          },
+        );
+      }
+      await prime.clearCachedSyncCredential();
 
       if (shouldEnableKeyless) {
         // Re-hydrate credential cache after clearing stale entries
@@ -3693,6 +3741,13 @@ class ServiceKeylessCloudSync extends ServiceBase {
   }) {
     const sourceAtStart = (await primeCloudSyncPersistAtom.get())
       .hardwareCloudSyncKeySource?.credentialId;
+    if (
+      enabled &&
+      !sourceAtStart &&
+      !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+    ) {
+      return false;
+    }
     const setEnabled = (value: boolean) =>
       onlyIfSyncOff
         ? this.setCloudSyncEnabledKeyless(value, { onlyIfSyncOff: true })
@@ -3707,8 +3762,18 @@ class ServiceKeylessCloudSync extends ServiceBase {
             handleLocalSecretEnvelopeUnavailable,
         });
         const shouldEnable = success || forceEnable;
+        // A failed software preparation must not disable a hardware key
+        // selected while the password prompt was open.
+        if (
+          (await primeCloudSyncPersistAtom.get()).hardwareCloudSyncKeySource
+            ?.credentialId !== sourceAtStart
+        ) {
+          return false;
+        }
         const applied = await setEnabled(shouldEnable);
-        if (onlyIfSyncOff && !applied) return false;
+        // A phase transition during preparation can veto the write under the
+        // key lock. Never start a sync for a rejected enable.
+        if (!applied && (shouldEnable || onlyIfSyncOff)) return false;
         if (success) {
           if (!silentEnable) {
             await timerUtils.wait(0);
@@ -3717,27 +3782,27 @@ class ServiceKeylessCloudSync extends ServiceBase {
                 id: ETranslations.global_syncing,
               }),
             });
-            try {
-              await this.backgroundApi.servicePrimeCloudSync.startServerSyncFlow(
-                {
-                  setUndefinedTimeToNow: true,
-                  callerName: 'Enable Keyless Cloud Sync',
-                  // Re-apply scene updates after the Keyless wallet,
-                  // credential, and cached password are all ready. Bot Wallet
-                  // items can be skipped during the earlier login window.
-                  forceSync: true,
-                },
-              );
-            } finally {
-              await timerUtils.wait(1000);
-              await this.hideDialogLoading();
+          }
+          try {
+            // Credential hydration and the loading dialog can both yield after commit.
+            if (
+              !sourceAtStart &&
+              !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+            ) {
+              await this.disableSoftwareKeylessCloudSyncIfSunset();
+              return false;
             }
-          } else {
             await this.backgroundApi.servicePrimeCloudSync.startServerSyncFlow({
               setUndefinedTimeToNow: true,
               callerName: 'Enable Keyless Cloud Sync',
+              // Replay scene updates that were skipped during login.
               forceSync: true,
             });
+          } finally {
+            if (!silentEnable) {
+              await timerUtils.wait(1000);
+              await this.hideDialogLoading();
+            }
           }
         }
       } else {
@@ -3790,6 +3855,11 @@ class ServiceKeylessCloudSync extends ServiceBase {
     handleLocalSecretEnvelopeUnavailable?: boolean;
     onlyIfSyncOff?: boolean;
   } = {}) {
+    if (
+      !(await primeCloudSyncPersistAtom.get()).hardwareCloudSyncKeySource &&
+      !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+    )
+      return;
     const runMigration = async () => {
       const current = await primeCloudSyncPersistAtom.get();
       const { isCloudSyncEnabled } = current;
@@ -3947,7 +4017,7 @@ class ServiceKeylessCloudSync extends ServiceBase {
 
   @backgroundMethod()
   async autoEnableCloudSyncKeyless() {
-    if (await this.isKeylessSunsetActive()) {
+    if (!(await checkKeylessActive(this.backgroundApi.serviceSetting))) {
       this.pendingAutoEnableCloudSyncKeyless = false;
       return;
     }
@@ -3969,7 +4039,7 @@ class ServiceKeylessCloudSync extends ServiceBase {
     }
     try {
       if (config.hardwareCloudSyncKeySource) {
-        await this.selectKeylessCloudSyncKey();
+        if (!(await this.selectKeylessCloudSyncKey())) return;
       }
       const { wallets } =
         await this.backgroundApi.serviceAccount.getAllWallets();

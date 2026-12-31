@@ -9,6 +9,7 @@ import type { IFiatCryptoToken } from '@onekeyhq/shared/types/fiatCrypto';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
+import ActionBuy from './ActionBuy';
 import TokenDetailsHeader from './TokenDetailsHeader';
 import TokenDetailsOverview from './TokenDetailsOverview';
 
@@ -411,6 +412,19 @@ it('rechecks Keyless after the aggregate network selector opens', async () => {
   const view = renderBuy('overview', 'hd-keyless-1');
   await view.pressBuy();
   mockPhase = Retired;
+  mockSupport.mockClear();
+  await view.selectNetwork();
+  expect(mockSupport).not.toHaveBeenCalled();
+  expectBlocked();
+});
+
+it('uses the Keyless reason if sunset starts during the Overview support check', async () => {
+  const view = renderBuy('overview', 'hd-keyless-1');
+  await view.pressBuy();
+  mockSupport.mockImplementationOnce(async () => {
+    mockPhase = RecoveryOnly;
+    return false;
+  });
   await view.selectNetwork();
   expectBlocked();
 });
@@ -443,3 +457,32 @@ it('blocks the Buy menu item and still allows cash out', async () => {
   );
   expect(mockOpenUrl).toHaveBeenCalledTimes(1);
 });
+
+describe.each(['earn', 'homePage', 'swap'] as const)(
+  'ActionBuy from %s',
+  (source) => {
+    it.each([RecoveryOnly, Retired])(
+      'infers a Keyless destination in %s with no explicit flag',
+      async (phase) => {
+        mockPhase = phase;
+        const view = render(
+          <ActionBuy
+            accountId="hd-keyless-1--evm"
+            walletId=""
+            walletType="hd"
+            source={source}
+            networkId="evm--1"
+            tokenAddress=""
+            tokenSymbol="ETH"
+            showButtonStyle
+            trackID="earn-buy"
+          />,
+        );
+        await act(async () => {
+          fireEvent.click(view.getByTestId('earn-buy'));
+        });
+        expectBlocked();
+      },
+    );
+  },
+);
