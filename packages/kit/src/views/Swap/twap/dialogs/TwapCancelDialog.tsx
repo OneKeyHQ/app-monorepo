@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { formatValue } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapOrderProgress,
   isSwapTwapOrderEnded,
@@ -191,7 +192,8 @@ export function TwapCancelDialog({
           });
           const fiatBN = new BigNumber(calc.totalFiat || '0');
           if (fiatBN.isFinite() && fiatBN.gt(0)) {
-            feeText = `~${settings.currencyInfo.symbol}${fiatBN.toFixed(2)}`;
+            const { formattedValue, meta } = formatValue(calc.totalFiat);
+            feeText = `${meta.leading ?? '~'}${settings.currencyInfo.symbol}${formattedValue}`;
           }
         } catch {
           defaultLogger.app.error.log(
