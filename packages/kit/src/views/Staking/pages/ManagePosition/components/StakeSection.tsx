@@ -142,6 +142,8 @@ import { useStakeAssets } from '../../../hooks/useStakeAssets';
 import { useUniversalStake } from '../../../hooks/useUniversalHooks';
 import { USDaiUsdcDepositForm } from '../../../usdAiFunding/USDaiUsdcDepositForm';
 import {
+  getWrappedStakeTokenSpec,
+  isValidWrappedStakeToken,
   resolveEarnStakeRequestSymbol,
   resolveEarnStakeType,
   resolveWrappedStakeAsset,
@@ -301,10 +303,6 @@ const StakeSectionContent = ({
       : null;
   const earnProtocol = useMemo(
     () => getEarnProtocol(providerName),
-    [providerName],
-  );
-  const isNativeProvider = useMemo(
-    () => earnUtils.isNativeProvider({ providerName }),
     [providerName],
   );
   const stakeAssetPolicy = earnProtocol.getStakeAssetPolicy();
@@ -467,24 +465,98 @@ const StakeSectionContent = ({
   const protocolExecutesStake = earnUtils.isProtocolExecutedStake({
     providerName,
   });
-  // The tokens Pendle and native staking take in themselves, as the form's
-  // pay mode reads them
-  const payZapInputs = useMemo(
+  const wrappedStakeAsset = useMemo(() => {
+    if (stakeAssetPolicy.selection !== 'wrapped') {
+      return undefined;
+    }
+    return (
+      resolveWrappedStakeAsset({
+        assets: selectableStakeAssets,
+        networkId,
+        providerName,
+      }) ?? (wrappedToken ? { info: wrappedToken } : undefined)
+    );
+  }, [
+    stakeAssetPolicy.selection,
+    selectableStakeAssets,
+    networkId,
+    providerName,
+    wrappedToken,
+  ]);
+  const wrappedSwapSpec = useMemo(
     () =>
-      isPendleProvider || isNativeProvider
-        ? selectableStakeAssets.map((asset) => ({
-            address: asset.info.address,
-            isNative: asset.info.isNative,
-          }))
+      !isBorrowStake && tokenInfo?.token.isNative
+        ? getWrappedStakeTokenSpec({ providerName, networkId })
         : undefined,
-    [isNativeProvider, isPendleProvider, selectableStakeAssets],
+    [isBorrowStake, networkId, providerName, tokenInfo?.token.isNative],
   );
+  const wrappedSwapToken = useMemo<IEarnTokenInfo['token'] | undefined>(() => {
+    if (!wrappedSwapSpec || !tokenInfo?.token) return undefined;
+    const validWrappedInfo =
+      wrappedStakeAsset?.info &&
+      isValidWrappedStakeToken({
+        providerName,
+        networkId,
+        token: wrappedStakeAsset.info,
+      })
+        ? wrappedStakeAsset.info
+        : undefined;
+    return {
+      ...tokenInfo.token,
+      ...(validWrappedInfo ?? { name: 'Wrapped Ether' }),
+      address: wrappedSwapSpec.address,
+      symbol: wrappedSwapSpec.symbol,
+      decimals: wrappedSwapSpec.decimals,
+      isNative: false,
+    };
+  }, [
+    networkId,
+    providerName,
+    tokenInfo?.token,
+    wrappedStakeAsset?.info,
+    wrappedSwapSpec,
+  ]);
+  // The tokens Pendle and wrapped-ETH staking take in themselves, as the form's
+  // pay mode reads them
+  const takesSelectableAssets =
+    isPendleProvider || stakeAssetPolicy.selection === 'wrapped';
+  const payZapInputs = useMemo(() => {
+    if (!takesSelectableAssets) return undefined;
+    const inputs = selectableStakeAssets.map((asset) => ({
+      address: asset.info.address,
+      isNative: asset.info.isNative,
+    }));
+    if (
+      wrappedSwapSpec &&
+      !inputs.some(
+        (item) =>
+          !item.isNative &&
+          item.address?.toLowerCase() === wrappedSwapSpec.address.toLowerCase(),
+      )
+    ) {
+      inputs.push({ address: wrappedSwapSpec.address, isNative: false });
+    }
+    if (
+      tokenInfo?.token.isNative &&
+      !inputs.some((item) => Boolean(item.isNative))
+    ) {
+      inputs.push({ address: tokenInfo.token.address, isNative: true });
+    }
+    return inputs;
+  }, [
+    selectableStakeAssets,
+    takesSelectableAssets,
+    tokenInfo?.token.address,
+    tokenInfo?.token.isNative,
+    wrappedSwapSpec,
+  ]);
   const pay = usePayTokens({
     accountId,
     indexedAccountId: tokenInfo?.indexedAccountId,
     networkId,
     depositSymbol,
     depositToken: payWithDepositToken,
+    swapOutputToken: wrappedSwapToken,
     enabled: canPayWith && Boolean(depositSymbol),
     acrossNetworks: isPayAcrossNetworks,
     zapInputs: payZapInputs,
@@ -730,6 +802,33 @@ const StakeSectionContent = ({
   // tokens it brought in, filled with them and pressed once by itself, as
   // the swap's press asked. Only for the provider the swap was for; picking
   // another token in Pay with ends it
+  const [storedHandoff, setHandoff] = useState<{
+    amount: string;
+    balance?: string;
+    target: string;
+    autoSubmitKey?: number;
+    fundingKey: string;
+    fundingTxId: string;
+    funding?: Parameters<
+      ComponentProps<typeof EarnRouterSwapDepositForm>['onSwapped']
+    >[0]['funding'];
+    ownerScope?: string;
+    ownerRevision?: string;
+    stakeToken?: IEarnTokenInfo['token'];
+  }>();
+  const rawPayMode = resolvePayMode({
+    payToken,
+    takesOtherTokens: Boolean(payZapInputs?.length),
+    zapInputs: payZapInputs,
+    depositNetworkId: isPayAcrossNetworks ? networkId : undefined,
+  });
+  const usesWrappedSwapFunding =
+    Boolean(wrappedSwapToken) &&
+    (Boolean(storedHandoff?.stakeToken) ||
+      (!storedHandoff && rawPayMode === 'swapThenDeposit'));
+  const fundingDepositToken = usesWrappedSwapFunding
+    ? wrappedSwapToken
+    : tokenInfo?.token;
   const handoffTarget = JSON.stringify([
     accountId,
     networkId,
@@ -741,8 +840,8 @@ const StakeSectionContent = ({
     normalizeTaskAccountAddress(networkId, protocolInfo?.vault),
     normalizeTaskAccountAddress(networkId, borrowMarketAddress),
     normalizeTaskAccountAddress(networkId, borrowReserveAddress),
-    normalizeTaskAccountAddress(networkId, tokenInfo?.token.address),
-    Boolean(tokenInfo?.token.isNative),
+    normalizeTaskAccountAddress(networkId, fundingDepositToken?.address),
+    Boolean(fundingDepositToken?.isNative),
   ]);
   const handoffOwnerScope = pay.isExternalOwner ? pay.owner?.token : 'legacy';
   const handoffOwnerRevision = pay.isExternalOwner
@@ -757,23 +856,10 @@ const StakeSectionContent = ({
       ? earnAccount.accountAddress
       : undefined;
   const destinationKey =
-    canPayWith && destinationAccountAddress && tokenInfo?.token
+    canPayWith && destinationAccountAddress && fundingDepositToken
       ? JSON.stringify(['earn-deposit', handoffTarget])
       : undefined;
   const destination = useEarnFunding(destinationKey);
-  const [storedHandoff, setHandoff] = useState<{
-    amount: string;
-    balance?: string;
-    target: string;
-    autoSubmitKey?: number;
-    fundingKey: string;
-    fundingTxId: string;
-    funding?: Parameters<
-      ComponentProps<typeof EarnRouterSwapDepositForm>['onSwapped']
-    >[0]['funding'];
-    ownerScope?: string;
-    ownerRevision?: string;
-  }>();
   const [consumedHandoffs, setConsumedHandoffs] = useState<
     Set<NonNullable<typeof storedHandoff>>
   >(() => new Set());
@@ -930,16 +1016,16 @@ const StakeSectionContent = ({
   // What a swap buys: the provider form's own token. Pendle's is its buy
   // side's (USDC for PT-sUSDe), not the page's, so the swap path names it by
   // itself and the hand-off pays with it
-  const swapTokenAddress = tokenInfo?.token
+  const swapTokenAddress = fundingDepositToken
     ? normalizeEarnPayTokenAddress({
         networkId,
-        address: tokenInfo.token.address,
-        isNative: tokenInfo.token.isNative,
+        address: fundingDepositToken.address,
+        isNative: fundingDepositToken.isNative,
       })
     : undefined;
   // Pay with moves to the token the swap brought once the wallet lists it
   const handoffPayKey = pay.heldTokens.find((item) =>
-    isPendleProvider
+    isPendleProvider || usesWrappedSwapFunding
       ? item.networkId === networkId &&
         getPayTokenAddress(item) === swapTokenAddress
       : item.isDepositToken,
@@ -1198,17 +1284,7 @@ const StakeSectionContent = ({
     }),
     [canPickPayToken],
   );
-  const payMode = handoff
-    ? 'direct'
-    : resolvePayMode({
-        payToken,
-        takesOtherTokens: isPendleProvider || isNativeProvider,
-        zapInputs: selectableStakeAssets.map((asset) => ({
-          address: asset.info.address,
-          isNative: asset.info.isNative,
-        })),
-        depositNetworkId: isPayAcrossNetworks ? networkId : undefined,
-      });
+  const payMode = handoff ? 'direct' : rawPayMode;
   // A swap first, or a bridge (a swap on the way where it's another token):
   // both are the swap path's form
   const isSwapPath =
@@ -1270,6 +1346,7 @@ const StakeSectionContent = ({
         ownerScope: handoffOwnerScope,
         ownerRevision: handoffOwnerRevision,
         autoSubmitKey: amount ? sequence : undefined,
+        stakeToken: usesWrappedSwapFunding ? wrappedSwapToken : undefined,
       });
       // The page's balance and Pay with's list, as the swap moved both; a
       // bridge moved its own network's too
@@ -1290,6 +1367,8 @@ const StakeSectionContent = ({
       refreshPayTokens,
       pay.isExternalOwner,
       pay.owner,
+      usesWrappedSwapFunding,
+      wrappedSwapToken,
     ],
   );
   // The rate the swap path estimates with: this provider's among the
@@ -1372,6 +1451,30 @@ const StakeSectionContent = ({
         }) === selectedPayAddress,
     );
   }
+  if (
+    !retainedTask &&
+    handoff?.stakeToken &&
+    isValidWrappedStakeToken({
+      providerName,
+      networkId,
+      token: handoff.stakeToken,
+    })
+  ) {
+    activeStakeAsset = selectableStakeAssets.find((asset) =>
+      isValidWrappedStakeToken({
+        providerName,
+        networkId,
+        token: asset.info,
+      }),
+    ) ?? {
+      info: handoff.stakeToken,
+      balance: '0',
+      balanceParsed: handoff.balance ?? '0',
+      fiatValue: '0',
+      price: String(tokenInfo?.price ?? '0'),
+      price24h: '0',
+    };
+  }
   if (retainedTask) {
     activeStakeAsset = findRetainedDepositAsset({
       assets: selectableStakeAssets,
@@ -1406,24 +1509,6 @@ const StakeSectionContent = ({
       effectiveStakeTokenInfo?.token.isNative,
     ],
   );
-  const wrappedStakeAsset = useMemo(() => {
-    if (stakeAssetPolicy.selection !== 'wrapped') {
-      return undefined;
-    }
-    return (
-      resolveWrappedStakeAsset({
-        assets: selectableStakeAssets,
-        networkId,
-        providerName,
-      }) ?? (wrappedToken ? { info: wrappedToken } : undefined)
-    );
-  }, [
-    stakeAssetPolicy.selection,
-    selectableStakeAssets,
-    networkId,
-    providerName,
-    wrappedToken,
-  ]);
   const stakeType = useMemo(
     () =>
       resolveEarnStakeType({
@@ -1547,9 +1632,22 @@ const StakeSectionContent = ({
     if (!protocolInfo?.provider) {
       return undefined;
     }
+    const swapSummaryToken = usesWrappedSwapFunding
+      ? wrappedSwapToken
+      : undefined;
+    const summarySymbol = swapSummaryToken
+      ? resolveEarnStakeRequestSymbol({
+          providerName,
+          protocolSymbol: stakeAssetsSymbol || protocolInfo.symbol,
+          tokenSymbol: swapSummaryToken.symbol,
+          tokenIsNative: swapSummaryToken.isNative,
+          wrappedTokenSymbol:
+            wrappedStakeAsset?.info.symbol ?? swapSummaryToken.symbol,
+        })
+      : stakeRequestSymbol || effectiveStakeTokenInfo?.token.symbol || '';
     const request = {
       provider: protocolInfo.provider,
-      symbol: stakeRequestSymbol || effectiveStakeTokenInfo?.token.symbol || '',
+      symbol: summarySymbol,
       vault: earnUtils.shouldSendEarnProtocolVault({
         providerName: protocolInfo.provider,
       })
@@ -1578,7 +1676,12 @@ const StakeSectionContent = ({
     return {
       kind: 'staking',
       ...request,
-      inputTokenAddress: selectedStakeTokenAddress,
+      inputTokenAddress: swapSummaryToken
+        ? resolveStakeTokenAddress({
+            address: swapSummaryToken.address,
+            isNative: swapSummaryToken.isNative,
+          })
+        : selectedStakeTokenAddress,
       outputTokenAddress: receiveInputConfig?.tokenAddress ?? '',
     };
   }, [
@@ -1591,12 +1694,18 @@ const StakeSectionContent = ({
     pendleSlippage,
     protocolInfo?.earnAccount?.accountAddress,
     protocolInfo?.provider,
+    protocolInfo?.symbol,
     protocolInfo?.vault,
+    providerName,
     receiveInputConfig?.tokenAddress,
     receiveInputConfig?.tokenSymbol,
     selectedStakeTokenAddress,
+    stakeAssetsSymbol,
     stakeRequestSymbol,
     tokenInfo?.token,
+    usesWrappedSwapFunding,
+    wrappedStakeAsset?.info.symbol,
+    wrappedSwapToken,
   ]);
   const approveSpenderAddress = useMemo(() => {
     if (borrowApiCtx.isBorrow) {
@@ -2354,6 +2463,7 @@ const StakeSectionContent = ({
       usdAiInput?: IUSDaiStakeInput,
       quotedAmount = expectedAmount,
       standaloneTransfer = false,
+      isPreFunding = false,
     ) => {
       // Only the destination balance is expected to be missing before funding.
       // Check the full quote against caps, even when slippage lowers the minimum.
@@ -2367,14 +2477,20 @@ const StakeSectionContent = ({
         earnUtils.isSparkProvider({ providerName });
       const isUnitasFunding =
         standaloneTransfer && isVaultFunding && !!vaultLimits.minimumDeposit;
+      const isEtherFiFunding =
+        isVaultFunding &&
+        isPreFunding &&
+        earnUtils.isEtherFiProvider({ providerName });
       const checkVault = isMorphoFunding || isSparkFunding || isUnitasFunding;
-      const decimals = payWithDepositToken?.decimals;
+      const decimals = (
+        usesWrappedSwapFunding ? wrappedSwapToken : payWithDepositToken
+      )?.decimals;
       // Standalone transfers follow Swap's optional minToAmount contract and
       // fall back to the quoted estimate when a provider omits minToAmount.
       let amount = standaloneTransfer
         ? resolveEarnQuoteExpectedAmount(expectedAmount, quotedAmount)
         : expectedAmount;
-      if (checkVault) {
+      if (checkVault || isEtherFiFunding) {
         const checked = checkEarnVaultQuote(
           { minToAmount: amount, toAmount: quotedAmount },
           vaultLimits,
@@ -2388,7 +2504,11 @@ const StakeSectionContent = ({
           });
           return false;
         }
-        if (!protocolInfo?.vault || decimals === undefined || checked.error) {
+        if (
+          (!isEtherFiFunding && !protocolInfo?.vault) ||
+          decimals === undefined ||
+          checked.error
+        ) {
           Toast.error({
             title: intl.formatMessage({
               id: ETranslations.defi_action_unavailable__msg,
@@ -2426,10 +2546,39 @@ const StakeSectionContent = ({
             failure = failureMessage(response.data?.alerts?.[0]?.text?.text);
           }
         } else {
+          const preFundingWrappedToken =
+            isPreFunding &&
+            !standaloneTransfer &&
+            usesWrappedSwapFunding &&
+            wrappedSwapToken
+              ? wrappedSwapToken
+              : undefined;
+          let checkSymbol = stakeRequestSymbol || depositSymbol;
+          if (usdAiInput) {
+            checkSymbol = 'USDai';
+          } else if (preFundingWrappedToken) {
+            checkSymbol = resolveEarnStakeRequestSymbol({
+              providerName,
+              protocolSymbol: stakeAssetsSymbol || protocolInfo?.symbol,
+              tokenSymbol: preFundingWrappedToken.symbol,
+              tokenIsNative: false,
+              wrappedTokenSymbol: preFundingWrappedToken.symbol,
+            });
+          }
+          const checkStakeType =
+            usdAiInput?.stakeType ??
+            (preFundingWrappedToken
+              ? resolveEarnStakeType({
+                  providerName,
+                  vaultSymbol: stakeAssetsSymbol,
+                  tokenSymbol: preFundingWrappedToken.symbol,
+                  tokenIsNative: false,
+                })
+              : stakeType);
           const response = await backgroundApiProxy.serviceStaking.checkAmount({
             accountId,
             networkId,
-            symbol: usdAiInput ? 'USDai' : stakeRequestSymbol || depositSymbol,
+            symbol: checkSymbol,
             provider: providerName,
             action: ECheckAmountActionType.STAKING,
             amount,
@@ -2439,9 +2588,12 @@ const StakeSectionContent = ({
               ? protocolInfo?.vault || ''
               : undefined,
             withdrawAll: false,
-            stakeType: usdAiInput?.stakeType ?? stakeType,
+            stakeType: checkStakeType,
             ...(usdAiInput
               ? { inputTokenAddress: usdAiInput.inputTokenAddress }
+              : {}),
+            ...(preFundingWrappedToken
+              ? { inputTokenAddress: preFundingWrappedToken.address }
               : {}),
             // Pendle's buy with the token the swap brings, checked as its own
             // form checks a buy
@@ -2465,7 +2617,8 @@ const StakeSectionContent = ({
             failure = failureMessage(alerts[0]?.text?.text);
           } else if (!success) {
             // 70006 is checked again by UniversalStake after delivery.
-            if (response.code !== 70_006 || !checkVault) {
+            const ignoresPreFundingBalance = checkVault || isEtherFiFunding;
+            if (response.code !== 70_006 || !ignoresPreFundingBalance) {
               failure = failureMessage(response.message);
             } else if (
               isUnitasFunding &&
@@ -2516,24 +2669,28 @@ const StakeSectionContent = ({
       payWithDepositToken,
       pendleSlippage,
       vaultLimits,
+      protocolInfo?.symbol,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
+      stakeAssetsSymbol,
       stakeRequestSymbol,
       tokenInfo?.token,
+      usesWrappedSwapFunding,
+      wrappedSwapToken,
     ],
   );
   const handleBeforeSwap = useCallback(
     async (expectedAmount: string, quotedAmount?: string) =>
       (await handleBeforeFunding()) &&
-      validateStakeAmount(expectedAmount, undefined, quotedAmount),
+      validateStakeAmount(expectedAmount, undefined, quotedAmount, false, true),
     [handleBeforeFunding, validateStakeAmount],
   );
   const handleBeforeTransfer = useCallback(
     async (expectedAmount: string, quotedAmount?: string) =>
       !isUSDai &&
       (await handleBeforeFunding(false)) &&
-      validateStakeAmount(expectedAmount, undefined, quotedAmount, true),
+      validateStakeAmount(expectedAmount, undefined, quotedAmount, true, true),
     [isUSDai, handleBeforeFunding, validateStakeAmount],
   );
   // The balance the swap left, read on chain, until the page's own catches up
@@ -2920,7 +3077,7 @@ const StakeSectionContent = ({
     isSwapPath &&
     payToken
   ) {
-    const depositTokenToBuy = tokenInfo?.token;
+    const depositTokenToBuy = fundingDepositToken;
     if (
       !depositTokenToBuy ||
       !Number.isInteger(depositTokenToBuy.decimals) ||
@@ -2947,7 +3104,7 @@ const StakeSectionContent = ({
     }
     // The wallet's entry for the token the swap buys, for its price
     const heldSwapToken = pay.tokens.find((item) =>
-      isPendleProvider
+      isPendleProvider || usesWrappedSwapFunding
         ? item.networkId === networkId &&
           getPayTokenAddress(item) === swapTokenAddress
         : item.isDepositToken,
@@ -3068,8 +3225,11 @@ const StakeSectionContent = ({
         payToken={payToken}
         payTokens={pay.heldTokens}
         depositToken={{
-          // Pendle's buy side's token is not the page's
-          symbol: isPendleProvider ? depositTokenToBuy.symbol : depositSymbol,
+          // Pendle's buy side's token (or canonical WETH for wrapped-ETH swaps) is not the page's
+          symbol:
+            isPendleProvider || usesWrappedSwapFunding
+              ? depositTokenToBuy.symbol
+              : depositSymbol,
           name: depositTokenToBuy.name,
           logoURI: depositTokenToBuy.logoURI || fallbackTokenImageUri,
           priceUsd:

@@ -38,6 +38,13 @@ const mockSwapRender = jest.fn<
       isDisabled?: boolean;
       isPaymentIntentCurrent?: () => boolean;
       isPaymentSelectionBlocked?: boolean;
+      depositToken?: {
+        symbol: string;
+        address: string;
+        decimals: number;
+        isNative?: boolean;
+      };
+      summaryRequest?: unknown;
       onOpenPayWith?: () => void;
       beforeSwap?: (amount: string, quotedAmount?: string) => Promise<boolean>;
       beforeTransfer?: (
@@ -4743,3 +4750,166 @@ it.each([
     );
   },
 );
+
+it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liquid BTC while blocking real errors (OK-70842)', async () => {
+  const cbBtc = {
+    ...tokenInfo.token,
+    symbol: 'cbBTC',
+    address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf',
+    decimals: 8,
+    isNative: false,
+  };
+  const solPay = {
+    key: 'sol--101|native',
+    networkId: 'sol--101',
+    accountId: 'sol-account',
+    amount: '0.8732',
+    fiatValueUsd: '140',
+    priceUsd: '160',
+    isDepositToken: false,
+    token: {
+      $key: 'sol',
+      networkId: 'sol--101',
+      address: '',
+      symbol: 'SOL',
+      name: 'Solana',
+      decimals: 9,
+      isNative: true,
+    },
+  };
+  mockPayToken = solPay;
+  mockPayHeldTokens = [solPay];
+  mockAvailablePayTokens = [solPay];
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(cbBtc)] });
+
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, balanceParsed: '0', token: cbBtc }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0x2d07958b9ffdb57c9e9e35d23f35b3277a0d2f0e',
+        symbol: 'cbBTC',
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+
+  await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
+  const swapProps = mockSwapRender.mock.lastCall?.[0];
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00105', '0.001066'),
+  ).resolves.toBe(true);
+  expect(mockToastError).not.toHaveBeenCalled();
+
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_099,
+    message: 'vault paused',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00105', '0.001066'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({ title: 'vault paused' });
+});
+
+it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WETH (OK-70843)', async () => {
+  const nativeEth = {
+    ...tokenInfo.token,
+    symbol: 'ETH',
+    address: '',
+    decimals: 18,
+    isNative: true,
+  };
+  const canonicalWeth = {
+    ...tokenInfo.token,
+    symbol: 'WETH',
+    address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    decimals: 18,
+    isNative: false,
+  };
+  const sUsde = {
+    key: 'evm--1|susde',
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '0.1913',
+    fiatValueUsd: '0.24',
+    priceUsd: '1.25',
+    isDepositToken: false,
+    token: {
+      $key: 'susde',
+      networkId: 'evm--1',
+      address: '0x9D39A5DE30e57443BfF2A8307A4256c8797A3497',
+      symbol: 'sUSDe',
+      name: 'Staked USDe',
+      decimals: 18,
+      isNative: false,
+    },
+  };
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({
+          symbol: 'WETH',
+          address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+          decimals: 18,
+          isNative: false,
+        }),
+        summaryRequest: expect.objectContaining({
+          kind: 'staking',
+          provider: 'etherfi',
+          symbol: 'WETH',
+          inputTokenAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+        }),
+      }),
+    ),
+  );
+
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  const swapProps = mockSwapRender.mock.lastCall?.[0];
+  await expect(swapProps?.beforeSwap?.('0.01', '0.0101')).resolves.toBe(true);
+  expect(mockCheckAmount).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      provider: 'etherfi',
+      symbol: 'WETH',
+      inputTokenAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    }),
+  );
+});

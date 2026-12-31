@@ -261,6 +261,7 @@ export function usePayTokens({
   networkId,
   depositSymbol,
   depositToken,
+  swapOutputToken,
   zapInputs,
   supportsSwapFunding,
   supportsStandaloneSwap = isEarnDesktopDesignPlatform(),
@@ -272,6 +273,7 @@ export function usePayTokens({
   networkId: string;
   depositSymbol: string;
   depositToken?: IEarnDepositFunding['depositToken'];
+  swapOutputToken?: IEarnDepositFunding['swapOutputToken'];
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: IEarnDepositFunding['zapInputs'];
   // False where the protocol runs the stake itself: no combined order of a
@@ -397,6 +399,7 @@ export function usePayTokens({
     () => ({
       depositNetworkId: networkId,
       depositToken,
+      swapOutputToken,
       zapInputs,
       supportsSwapFunding,
       supportsStandaloneSwap,
@@ -406,6 +409,7 @@ export function usePayTokens({
       networkId,
       supportsStandaloneSwap,
       supportsSwapFunding,
+      swapOutputToken,
       zapInputs,
     ],
   );

@@ -8,7 +8,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { getEarnProtocol } from '../../Earn/protocols';
 
-function getWrappedStakeTokenSpec({
+export function getWrappedStakeTokenSpec({
   providerName,
   networkId,
 }: {
