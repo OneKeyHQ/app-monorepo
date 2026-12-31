@@ -223,8 +223,8 @@ function useMarketFavoriteState(): INativeFavoriteState {
       Toast.success({
         title: intl.formatMessage({
           id: isInWatchlist
-            ? ETranslations.market_remove_from_watchlist
-            : ETranslations.market_add_to_watchlist,
+            ? ETranslations.market_remove_from_favorites
+            : ETranslations.market_add_to_favorites,
         }),
       });
     },
@@ -549,7 +549,7 @@ function MobileMarketNativeWatchlistImpl({
         }
         Toast.success({
           title: intl.formatMessage({
-            id: ETranslations.market_remove_from_watchlist,
+            id: ETranslations.market_remove_from_favorites,
           }),
         });
       } catch {

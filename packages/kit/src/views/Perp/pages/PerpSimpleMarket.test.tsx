@@ -206,6 +206,9 @@ const Box = ({
   justifyContent?: string;
   display?: string;
   accessibilityLabel?: string;
+  alignContent?: string;
+  minHeight?: number;
+  onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
   accessibilityElementsHidden?: boolean;
 }>) =>
   onPress ? (
@@ -401,6 +404,7 @@ const mocks = {
     SizableText: Box,
     NumberSizeableText: Box,
     Skeleton: Empty,
+    getTokenValue: () => 20,
     XStack: Box,
     YStack: Box,
     useMedia: () => ({ gtMd: false }),
@@ -693,6 +697,41 @@ const { default: PerpSimpleMarket } =
   require('./PerpSimpleMarket') as typeof import('./PerpSimpleMarket');
 const { SimplePositionSummary } =
   require('../components/Simple/SimplePositionCard') as typeof import('../components/Simple/SimplePositionCard');
+
+it.each([
+  [20.000_015, 'center'],
+  [42, undefined],
+] as const)(
+  'preserves the home position layout on resume at a measured height of %f',
+  (height, alignContent) => {
+    const stacks = jest.spyOn(mocks['@onekeyhq/components'], 'XStack');
+    const details = () =>
+      stacks.mock.calls.findLast(([props]) => props.onLayout)?.[0];
+    const row = (owner?: string) => (
+      <SimplePositionSummary
+        item={positionItem}
+        accountAddress={owner}
+        onPress={jest.fn()}
+      />
+    );
+    const badge = 'perps-simple-liquidation-BTC';
+    hideValue = false;
+    try {
+      const view = render(row(accountAddress));
+      expect(view.getByTestId(badge)).toBeTruthy();
+      details()?.onLayout?.({ nativeEvent: { layout: { height } } });
+      view.rerender(row());
+      expect(view.queryByTestId(badge)).toBeNull();
+      expect(details()).toMatchObject({ minHeight: height, alignContent });
+      view.rerender(row(accountAddress));
+      expect(view.getByTestId(badge)).toBeTruthy();
+      expect(details()?.minHeight).toBeUndefined();
+    } finally {
+      stacks.mockRestore();
+      hideValue = true;
+    }
+  },
+);
 
 it('opens live liquidation distance without opening the market and hides it for private or unavailable positions', () => {
   const close = jest.fn();

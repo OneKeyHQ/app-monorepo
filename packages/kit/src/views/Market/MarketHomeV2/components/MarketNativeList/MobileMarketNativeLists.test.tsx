@@ -1039,7 +1039,7 @@ describe('MobileMarketNativeWatchlist system context menu', () => {
           },
           {
             actionKey: 'watchlist-remove',
-            title: ETranslations.market_remove_from_watchlist,
+            title: ETranslations.market_remove_from_favorites,
             iosSystemImage: 'star.slash',
             icon: 'DeleteOutline',
             destructive: true,
@@ -1538,7 +1538,7 @@ describe('native listing favorite menus', () => {
         actions: [
           {
             actionKey: 'watchlist-add',
-            title: ETranslations.market_add_to_watchlist,
+            title: ETranslations.market_add_to_favorites,
             iosSystemImage: 'star',
             icon: 'StarOutline',
           },
@@ -1558,7 +1558,7 @@ describe('native listing favorite menus', () => {
       render(list);
       expect(menuKeys()).toEqual(['watchlist-remove']);
       expect(firstRow().contextMenu?.actions[0]).toMatchObject({
-        title: ETranslations.market_remove_from_watchlist,
+        title: ETranslations.market_remove_from_favorites,
         destructive: true,
       });
       await choose('watchlist-remove');

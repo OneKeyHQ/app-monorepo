@@ -1,6 +1,5 @@
 export enum EModalRewardCenterRoutes {
   RewardCenter = 'RewardCenter',
-  SubsidyBenefitDetails = 'SubsidyBenefitDetails',
   SubsidyHistory = 'SubsidyHistory',
 }
 
@@ -25,9 +24,5 @@ export type IModalRewardCenterParamList = {
         onClose?: (result: IRewardCenterCloseResult) => void;
       }
     | undefined;
-  [EModalRewardCenterRoutes.SubsidyBenefitDetails]: {
-    benefit: ISubsidyBenefit;
-    onSignedIn: (benefit: ISubsidyBenefit) => void;
-  };
   [EModalRewardCenterRoutes.SubsidyHistory]: undefined;
 };
