@@ -917,6 +917,32 @@ describe('native market home selection restoration', () => {
     expect(mockNativeSelections.stocks).toBe('consumer-tech');
   });
 
+  it('resets the legacy Android scroll offset between equal-width rows with All selected', () => {
+    jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    mockSelection = {
+      tab: 'trending',
+      selectedStockCategory: 'all',
+      selectedTopCoinsCategory: 'all',
+    };
+    const view = renderLayout({
+      ...categoryFilterBarProps,
+      topCoinsCategories: stockCategories,
+    });
+    reportPagerCapabilities();
+    const row = () => view.getByTestId('legacy-categories');
+
+    row().scrollLeft = 120;
+    pressNativeTab('Top coins');
+    const topCoinsOffset = row().scrollLeft;
+    row().scrollLeft = 80;
+    pressNativeTab('Stocks');
+
+    expect([topCoinsOffset, row().scrollLeft]).toEqual([0, 0]);
+    expect(mockNativeSelections.stocks).toBe('all');
+    expect(mockNativeSelections.topCoins).toBe('all');
+  });
+
   it.each([true, false])(
     'keeps one interactive Favorites and Perps row on legacy builds (iOS=%s)',
     (isIOS) => {

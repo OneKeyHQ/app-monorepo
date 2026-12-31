@@ -826,6 +826,7 @@ function MobileLayoutComponent({
                 (activeSubCategory?.type === 'stock' ||
                   activeSubCategory?.type === 'top-coins') ? (
                   <MarketStockCategorySelector
+                    key={activeSubCategory.type}
                     categories={activeSubCategory.categories}
                     selectedCategoryId={activeSubCategory.selectedCategoryId}
                     onSelectCategory={activeSubCategory.onSelectCategory}
