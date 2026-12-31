@@ -21,6 +21,7 @@ import {
   clearWindowProgressBar,
   updateWindowProgressBar,
 } from '@onekeyhq/desktop/app/windowProgressBar';
+import { isAllowedDesktopUpdateUrl } from '@onekeyhq/shared/src/appUpdate/type';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EUpdateErrorCode,
@@ -91,7 +92,17 @@ class DesktopApiAppBundleUpdate {
       resourcesDir: () =>
         typeof process.resourcesPath === 'string' ? process.resourcesPath : '',
       download: (options) =>
-        downloadNodeFile({ ...options, transport: requestUpdateUrl }),
+        downloadNodeFile({
+          ...options,
+          transport: (url, headers, signal) =>
+            requestUpdateUrl(
+              url,
+              headers,
+              signal,
+              undefined,
+              isAllowedDesktopUpdateUrl,
+            ),
+        }),
       onProgress: (event) => {
         const window = this.getMainWindow();
         window?.webContents.send(ipcMessageKeys.UPDATE_DOWNLOADING, event);

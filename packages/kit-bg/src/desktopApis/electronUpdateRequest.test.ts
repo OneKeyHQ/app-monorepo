@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { Readable } from 'stream';
 
+import { isAllowedDesktopUpdateUrl } from '@onekeyhq/shared/src/appUpdate/type';
 import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
 import { requestUpdateUrl } from './electronUpdateRequest';
@@ -316,16 +317,13 @@ test('sets default Cache-Control: no-cache when not provided and preserves custo
 });
 
 test('validateUrl rejects untrusted initial URL and untrusted HTTPS redirect before sending request', async () => {
-  const allowOneKeyOnly = (url: URL) =>
-    url.hostname.endsWith('.onekey-asset.com');
-
   await expect(
     requestUpdateUrl(
       'https://evil.example/installer.zip',
       {},
       undefined,
       60_000,
-      allowOneKeyOnly,
+      isAllowedDesktopUpdateUrl,
     ),
   ).rejects.toMatchObject({
     message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
@@ -346,7 +344,7 @@ test('validateUrl rejects untrusted initial URL and untrusted HTTPS redirect bef
       {},
       undefined,
       60_000,
-      allowOneKeyOnly,
+      isAllowedDesktopUpdateUrl,
     ),
   ).rejects.toMatchObject({
     message: expect.stringContaining('"code":"SECURITY_REJECTED"'),

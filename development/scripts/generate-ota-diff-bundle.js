@@ -151,6 +151,7 @@ function assertSafeRelativePath(relPath, label) {
     throw new Error(`${label} contains an empty file path key`);
   }
   if (
+    /[\r\n]/.test(relPath) ||
     relPath.includes('\0') ||
     relPath.includes('\\') ||
     path.isAbsolute(relPath)
@@ -1324,20 +1325,13 @@ function generateOtaDiffBundle(options) {
     fs.rmSync(resolvedOutputZipPath, { force: true });
 
     // Store .bsdiff patches uncompressed (-n .bsdiff) since BSDIFFZ1 streams are already zlib-9 compressed.
-    const zipArgs =
-      patchPayloads.size > 0
-        ? [
-            '-X',
-            '-q',
-            '-n',
-            '.bsdiff',
-            resolvedOutputZipPath,
-            ...canonicalEntries,
-          ]
-        : ['-X', '-q', resolvedOutputZipPath, ...canonicalEntries];
-    execFileSyncImpl('zip', zipArgs, {
+    const zipArgs = ['-X', '-q'];
+    if (patchPayloads.size > 0) zipArgs.push('-n', '.bsdiff');
+    // Keep file names out of argv so leading dashes stay literal and large lists fit.
+    execFileSyncImpl('zip', [...zipArgs, resolvedOutputZipPath, '-@'], {
       cwd: stagingDir,
-      stdio: 'inherit',
+      input: `${canonicalEntries.join('\n')}\n`,
+      stdio: ['pipe', 'inherit', 'inherit'],
       env: { ...process.env, TZ: 'UTC' },
     });
   } finally {

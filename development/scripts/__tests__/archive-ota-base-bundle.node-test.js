@@ -2894,7 +2894,7 @@ test('checkApprovalStillCurrent detects current, superseded, and deleted approva
   // checkApprovalStillCurrent on release/6.9.0 MUST report superseded (conflictBranch: 'x').
   const liveA = { ...liveB, desktopReleaseRunId: '10001' };
   const releaseSha = '7'.repeat(40);
-  const makeCrossBranchGh = (xFileObj) => (_cmd, args) => {
+  const makeCrossBranchGh = (xFileObj, history) => (_cmd, args) => {
     const endpoint = args[1];
     if (endpoint === `repos/${repo}/branches/release%2F6.9.0`) {
       return JSON.stringify({ protected: true, commit: { sha: releaseSha } });
@@ -2927,6 +2927,12 @@ test('checkApprovalStillCurrent detects current, superseded, and deleted approva
         ),
       });
     }
+    if (
+      endpoint ===
+      `repos/${repo}/commits?sha=${branchSha}&path=${encodeURIComponent(approvalPath)}&per_page=1`
+    ) {
+      return JSON.stringify(history);
+    }
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   };
 
@@ -2943,16 +2949,22 @@ test('checkApprovalStillCurrent detects current, superseded, and deleted approva
   assert.equal(crossConflict.conflictBranch, 'x');
   assert.match(crossConflict.reason, /canonical branch "x".*10001 -> 20002/);
 
-  // When canonical x does NOT have the approval file yet (404), release/6.9.0 stays current.
-  const crossNoXFile = checkApprovalStillCurrent({
-    repo,
-    ref: 'refs/heads/release/6.9.0',
-    approvalRecordPath: approvalPath,
-    expectedRunId: '10001',
-    expectedSourceCommit: VALID_COMMIT,
-    execFileSyncImpl: makeCrossBranchGh(null),
-  });
-  assert.equal(crossNoXFile.current, true);
+  // A release-only approval is valid until x has explicitly removed it.
+  const checkMissingOnX = (history) =>
+    checkApprovalStillCurrent({
+      repo,
+      ref: 'refs/heads/release/6.9.0',
+      approvalRecordPath: approvalPath,
+      expectedRunId: '10001',
+      expectedSourceCommit: VALID_COMMIT,
+      execFileSyncImpl: makeCrossBranchGh(null, history),
+    });
+  assert.equal(checkMissingOnX([]).current, true);
+  const revoked = checkMissingOnX([{ sha: '6'.repeat(40) }]);
+  assert.equal(revoked.current, false);
+  assert.equal(revoked.deleted, true);
+  assert.equal(revoked.conflictBranch, 'x');
+  assert.throws(() => checkMissingOnX(null), /approval history/i);
 });
 
 test('live mobile/desktop archival and tip verify-approval enforce canonical x artifact digest before pushing to GHCR', () =>

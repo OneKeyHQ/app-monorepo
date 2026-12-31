@@ -1684,11 +1684,24 @@ function checkApprovalStillCurrent({
       checkCanonicalBase: false,
       execFileSyncImpl,
     });
-    if (!canonical.current && !canonical.deleted) {
+    // A missing file is valid for a release-only approval, but not after revocation on x.
+    let revoked = false;
+    if (canonical.deleted) {
+      const history = ghApiJson(
+        `repos/${expectedRepo}/commits?sha=${canonical.branchHeadSha}&path=${encodeURIComponent(normalizedRelPath)}&per_page=1`,
+      );
+      if (!Array.isArray(history)) {
+        throw new Error(
+          `Invalid approval history for ${normalizedRelPath} on x`,
+        );
+      }
+      revoked = history.length > 0;
+    }
+    if (!canonical.current && (!canonical.deleted || revoked)) {
       return {
         current: false,
         superseded: true,
-        deleted: false,
+        deleted: revoked,
         branch: headBranch,
         branchHeadSha,
         conflictBranch: 'x',

@@ -11,6 +11,7 @@ const {
   HASH_ALGORITHMS,
   RESERVED_METADATA_KEYS,
   generateOtaDiffBundle,
+  validateFullMetadataSpec,
 } = require('../generate-ota-diff-bundle');
 
 const SCRIPT_PATH = path.resolve(__dirname, '../generate-ota-diff-bundle.js');
@@ -539,22 +540,34 @@ test('rejects malformed target hashes and stale changed file contents', () =>
     );
   }));
 
+test('rejects line breaks in zip stdin entries', () => {
+  for (const key of ['a\nb', 'a\rb']) {
+    assert.throws(
+      () => validateFullMetadataSpec({ [key]: 'a'.repeat(64) }, 'ios'),
+      /unsafe file path/,
+    );
+  }
+});
+
 test('produces byte-for-byte identical ZIP archives across repeated builds', () =>
   withTempDir((tmpDir) => {
     const baseMetadataPath = path.join(tmpDir, 'base.json');
     const targetBundleDir = path.join(tmpDir, 'dist');
     const changed = Buffer.from('console.log("deterministic");');
     const nested = Buffer.from('export const x = 1;');
+    const asset = '-asset with spaces.png';
 
     writeTestFile(baseMetadataPath, JSON.stringify({}, null, 2));
     writeTestFile(path.join(targetBundleDir, 'main.jsbundle.hbc'), changed);
     writeTestFile(path.join(targetBundleDir, 'segments/1.hbc'), nested);
+    writeTestFile(path.join(targetBundleDir, asset), nested);
     writeTestFile(
       path.join(targetBundleDir, 'metadata.json'),
       JSON.stringify(
         {
           'main.jsbundle.hbc': hashData(changed, 'sha256'),
           'segments/1.hbc': hashData(nested, 'sha256'),
+          [asset]: hashData(nested, 'sha256'),
         },
         null,
         2,
@@ -584,6 +597,7 @@ test('produces byte-for-byte identical ZIP archives across repeated builds', () 
       });
 
     const first = runBuild('run-a');
+    assert.ok(listZipEntries(first.outputZipPath).includes(asset));
     // Touch target files with a different mtime before the second build.
     const later = new Date(Date.now() + 60_000);
     fs.utimesSync(
