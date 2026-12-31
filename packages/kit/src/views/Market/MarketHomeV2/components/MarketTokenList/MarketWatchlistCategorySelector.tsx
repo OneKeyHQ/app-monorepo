@@ -29,7 +29,7 @@ interface IMarketWatchlistCategorySelectorProps {
   containerStyle?: Record<string, unknown>;
 }
 
-function useWatchlistFilterCategories() {
+export function useWatchlistFilterCategories() {
   const intl = useIntl();
   return useMemo(
     () => [

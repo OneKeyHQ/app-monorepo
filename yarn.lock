@@ -11274,7 +11274,7 @@ __metadata:
     react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.9.0-39"
     react-native-network-logger: "npm:2.0.1"
     react-native-nitro-modules: "npm:0.37.2"
-    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.9.0-39"
+    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.9.0-41"
     react-native-passkeys: "npm:0.3.3"
     react-native-permissions: "npm:5.4.4"
     react-native-ping: "npm:@onekeyfe/react-native-ping@6.9.0-39"
@@ -43866,9 +43866,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.9.0-39":
-  version: 6.9.0-39
-  resolution: "@onekeyfe/react-native-pager-view@npm:6.9.0-39"
+"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.9.0-41":
+  version: 6.9.0-41
+  resolution: "@onekeyfe/react-native-pager-view@npm:6.9.0-41"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
@@ -43878,7 +43878,7 @@ __metadata:
   peerDependenciesMeta:
     react-dom:
       optional: true
-  checksum: 10/368018c7fb56ad42bd2017c0a035c85c0abb9d3877649cb2a494d15cb4cffc4891ec3f1d5cf567bdca55f38c678a813d6e26729fb0ac33dcbb6c1dd00767e0f7
+  checksum: 10/34fc9294def9850a090fb960e7d957fe6569ebe97ba5ce4f417c0614cfc46feaa5a97e7d0adc24a3d039b4e58e29817e7706c8c84adf4010a94b4077a4f8aa20
   languageName: node
   linkType: hard
 

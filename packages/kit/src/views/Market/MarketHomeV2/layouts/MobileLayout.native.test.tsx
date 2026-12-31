@@ -12,6 +12,7 @@ import type {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketHighlight } from '@onekeyhq/shared/types/marketV2';
 
@@ -54,6 +55,9 @@ type IMockPagerProps = {
   onScrollEdgeCapability?: (event: {
     nativeEvent: { available: boolean };
   }) => void;
+  onCollapsibleStateChanged?: (event: {
+    nativeEvent: { supportsNativeSubHeaderReservation?: boolean };
+  }) => void;
   nativeTabPressAnimationEnabled?: boolean;
   nativeSubHeader?: CollapsiblePagerNativeSubHeaderConfig;
   nativeTabBar?: CollapsiblePagerNativeTabBarConfig;
@@ -65,12 +69,6 @@ type IMockPagerProps = {
     nativeEvent: { pageScrollState: IPagerState };
   }) => void;
   onNativeTabPress: (event: CollapsiblePagerViewOnNativeTabPressEvent) => void;
-};
-
-type IMockCategorySelectorProps = {
-  categories: IMarketCategoryItem[];
-  selectedCategoryId: string;
-  onSelectCategory: (categoryId: string) => void;
 };
 
 let mockStickyHeaderLayout: ((event: IMockLayoutEvent) => void) | undefined;
@@ -103,9 +101,15 @@ let mockUseRealTabsLogic = false;
 let mockPerpDisabled = false;
 const mockSetSelectedTab = jest.fn();
 let mockPagerProps: IMockPagerProps | undefined;
+let mockHasFavorites = false;
+let mockCacheReady = true;
+let mockOnEmptyStateChange: (empty: boolean) => void;
+const mockOpenWatchlistEdit = jest.fn();
 let mockHighlights: IMarketHighlight[] | undefined = [];
 let mockHighlightsLoading: boolean | undefined;
-let mockCategorySelectorProps: IMockCategorySelectorProps | undefined;
+let mockPerpsCategories: { tabId: string; name: string }[] = [];
+let mockPerpsListCategory: string | undefined;
+const mockSelectPerps = jest.fn();
 let mockSelection: IMarketSelectedTabAtom;
 let mockPreferences: IMarketHomePreferences;
 const mockSelectionListeners = new Set<() => void>();
@@ -145,7 +149,7 @@ const mockTabsLogic = {
 const mockTheme = Object.fromEntries(
   ['bgApp', 'bgActive', 'text', 'textSubdued', 'borderActive'].map((key) => [
     key,
-    { val: '#000000' },
+    { val: key === 'bgActive' ? '#323232' : '#000000' },
   ]),
 );
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
@@ -162,7 +166,7 @@ jest.mock('react-native-pager-view', () => {
           setPageWithoutAnimation: mockSetPageWithoutAnimation,
         }));
         return (
-          <div>
+          <div data-testid="market-pager">
             <div data-testid="pager-header">{props.header}</div>
             {props.stickyHeader}
             {props.children}
@@ -190,7 +194,28 @@ jest.mock('@onekeyhq/components', () => ({
     semibold: 'Inter-SemiBold',
     bold: 'Inter-Bold',
   },
-  IconButton: () => null,
+  IconButton: ({
+    onPress,
+    accessibilityLabel,
+    width,
+    height,
+    hitSlop,
+  }: {
+    onPress: () => void;
+    accessibilityLabel: string;
+    width: number;
+    height: number;
+    hitSlop: number;
+  }) => (
+    <button
+      type="button"
+      style={{ width, height }}
+      data-hit-slop={hitSlop}
+      onClick={onPress}
+    >
+      {accessibilityLabel}
+    </button>
+  ),
   getFontSize: (size: string) => (size === '$headingSm' ? 14 : 16),
   getTokenValue: (token: string) => Number(token.slice(1)) * 4,
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
@@ -220,7 +245,9 @@ jest.mock('@onekeyhq/components', () => ({
       </div>
     );
   },
+  fs: (size: number) => size,
   s: (size: number) => size,
+  useMedia: () => ({ md: true }),
   useScrollContentTabBarOffset: () => 0,
   useTabBarHeight: () => 0,
   useTheme: () => mockTheme,
@@ -256,7 +283,9 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
-  useMarketWatchListV2Atom: () => [{ isMounted: true, data: [] }],
+  useMarketWatchListV2Atom: () => [
+    { isMounted: true, data: mockHasFavorites ? [{}] : [] },
+  ],
 }));
 jest.mock('./hooks', () => ({
   useMarketTabsLogic: (
@@ -307,7 +336,14 @@ jest.mock('../components/MarketFilterBarSmall', () => ({
   MarketFilterBarSmall: () => null,
 }));
 jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
-  MobileMarketNativePerpsList: ({ isTabActive }: { isTabActive?: boolean }) => {
+  MobileMarketNativePerpsList: ({
+    isTabActive,
+    selectedCategoryId,
+  }: {
+    isTabActive?: boolean;
+    selectedCategoryId: string;
+  }) => {
+    mockPerpsListCategory = selectedCategoryId;
     mockNativeActivityState.perps = { isTabActive };
     return null;
   },
@@ -357,16 +393,19 @@ jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
     return null;
   },
   MobileMarketNativeWatchlist: ({
+    onEmptyStateChange,
     selectedFilter,
     listContainerProps,
     isTabActive,
     isRouteFocused,
   }: {
     selectedFilter: string;
+    onEmptyStateChange: (empty: boolean) => void;
     listContainerProps: IMockListContainerProps;
     isTabActive?: boolean;
     isRouteFocused?: boolean;
   }) => {
+    mockOnEmptyStateChange = onEmptyStateChange;
     mockWatchlistContainerProps = listContainerProps;
     mockNativeSelections.watchlist = selectedFilter;
     mockNativeActivityState.watchlist = { isTabActive, isRouteFocused };
@@ -375,41 +414,56 @@ jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
 }));
 jest.mock(
   '../components/MarketPerpsList/hooks/useSyncedMarketPerpsCategory',
-  () => ({
-    useSyncedMarketPerpsCategory: () => ({
-      perpsCategories: [],
-      selectedCategoryId: 'hot',
-      handleSelectCategory: jest.fn(),
-    }),
-  }),
+  () => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    return {
+      useSyncedMarketPerpsCategory: () => {
+        const [selectedCategoryId, setSelectedCategoryId] =
+          React.useState('hot');
+        return {
+          perpsCategories: mockPerpsCategories,
+          selectedCategoryId,
+          handleSelectCategory: (id: string) => {
+            mockSelectPerps(id);
+            setSelectedCategoryId(id);
+          },
+        };
+      },
+    };
+  },
 );
-jest.mock('../components/MarketPerpsList/MarketPerpsCategorySelector', () => ({
-  MarketPerpsCategorySelector: () => null,
-}));
 jest.mock(
   '../components/MarketTokenList/hooks/useMarketWatchlistTokenList',
   () => ({
     marketWatchlistDataCacheRef: { current: undefined },
-    useIsWatchlistTokenCacheReady: () => true,
+    useIsWatchlistTokenCacheReady: (enabled = true) =>
+      enabled && mockCacheReady,
   }),
 );
-jest.mock('../components/MarketTokenList/MarketStockCategorySelector', () => ({
-  MarketStockCategorySelector: (props: IMockCategorySelectorProps) => {
-    mockCategorySelectorProps = props;
-    return null;
-  },
+jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({
+  ScrollableFilterBar: ({ children }: PropsWithChildren) => (
+    <div data-testid="legacy-categories">{children}</div>
+  ),
 }));
-jest.mock(
-  '../components/MarketTokenList/MarketWatchlistCategorySelector',
-  () => ({
-    DEFAULT_WATCHLIST_FILTER: 'all',
-    MarketWatchlistCategorySelector: () => null,
-  }),
-);
+jest.mock('../components/CategoryFilterItem', () => ({
+  CategoryFilterItemWithLayout: ({
+    name,
+    isSelected,
+    onPress,
+  }: {
+    name: string;
+    isSelected: boolean;
+    onPress: () => void;
+  }) => (
+    <button type="button" aria-pressed={isSelected} onClick={onPress}>
+      {name}
+    </button>
+  ),
+}));
 jest.mock(
   '../components/MarketTokenList/useOpenMarketWatchlistEditDialog',
   () => ({
-    useOpenMarketWatchlistEditDialog: () => jest.fn(),
+    useOpenMarketWatchlistEditDialog: () => mockOpenWatchlistEdit,
   }),
 );
 
@@ -442,27 +496,34 @@ const categoryFilterBarProps: IMarketFilterBarProps = {
   isCategoryConfigLoading: false,
 };
 
-function renderLayout(props: IMarketFilterBarProps = filterBarProps) {
-  return render(
+function getLayout(props: IMarketFilterBarProps) {
+  return (
     <MobileLayout
       filterBarProps={props}
       selectedNetworkId="evm--1"
       onTabChange={jest.fn()}
-    />,
+    />
   );
+}
+
+function renderLayout(props: IMarketFilterBarProps = filterBarProps) {
+  return render(getLayout(props));
 }
 
 beforeEach(() => {
   jest.restoreAllMocks();
   jest.clearAllMocks();
   mockPagerProps = undefined;
+  mockHasFavorites = false;
+  mockCacheReady = true;
   mockHighlights = [];
   mockHighlightsLoading = false;
   mockStickyHeaderLayout = undefined;
   mockTrendingListContainerProps = undefined;
   mockSuppressPress = undefined;
   mockWatchlistContainerProps = undefined;
-  mockCategorySelectorProps = undefined;
+  mockPerpsCategories = [];
+  mockPerpsListCategory = undefined;
   mockSelection = { tab: 'trending' };
   mockPreferences = {};
   mockSelectionInFlight = false;
@@ -724,6 +785,25 @@ describe('native market home tab presses', () => {
   });
 });
 
+function reportPagerCapabilities(supportsNativeSubHeaderReservation?: boolean) {
+  act(() =>
+    mockPagerProps?.onCollapsibleStateChanged?.({
+      nativeEvent:
+        supportsNativeSubHeaderReservation === undefined
+          ? {}
+          : { supportsNativeSubHeaderReservation },
+    }),
+  );
+}
+
+function pressNativeCategory(key: string, position: number) {
+  act(() => {
+    mockPagerProps?.onNativeSubHeaderPress?.({
+      nativeEvent: { key, position },
+    } as CollapsiblePagerViewOnNativeSubHeaderPressEvent);
+  });
+}
+
 describe('native market home selection restoration', () => {
   beforeEach(() => {
     mockSelection = {
@@ -739,7 +819,7 @@ describe('native market home selection restoration', () => {
     renderLayout(categoryFilterBarProps);
 
     expect(mockPagerProps?.initialPage).toBe(2);
-    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('ai-tech');
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('stock:ai-tech');
     expect(mockNativeSelections).toEqual({
       stocks: 'ai-tech',
       topCoins: 'defi',
@@ -750,27 +830,23 @@ describe('native market home selection restoration', () => {
 
   it('persists native chip presses and restores both categories after leaving the page', () => {
     const first = renderLayout(categoryFilterBarProps);
-    act(() => {
-      mockPagerProps?.onNativeSubHeaderPress?.({
-        nativeEvent: { key: 'consumer-tech', position: 2 },
-      } as CollapsiblePagerViewOnNativeSubHeaderPressEvent);
-    });
-    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('consumer-tech');
+    pressNativeCategory('stock:consumer-tech', 2);
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe(
+      'stock:consumer-tech',
+    );
 
     pressNativeTab('Top coins');
     act(() =>
       mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 3 } }),
     );
-    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('defi');
-    act(() => {
-      mockPagerProps?.onNativeSubHeaderPress?.({
-        nativeEvent: { key: 'chains', position: 1 },
-      } as CollapsiblePagerViewOnNativeSubHeaderPressEvent);
-    });
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('top-coins:defi');
+    pressNativeCategory('top-coins:chains', 1);
     first.unmount();
 
     renderLayout(categoryFilterBarProps);
-    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('chains');
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe(
+      'top-coins:chains',
+    );
     expect(mockNativeSelections).toEqual({
       stocks: 'consumer-tech',
       topCoins: 'chains',
@@ -787,33 +863,250 @@ describe('native market home selection restoration', () => {
     expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
     expect(mockNativeSelections.stocks).toBe('ai-tech');
 
-    view.rerender(
-      <MobileLayout
-        filterBarProps={categoryFilterBarProps}
-        selectedNetworkId="evm--1"
-        onTabChange={jest.fn()}
-      />,
-    );
-    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('ai-tech');
+    view.rerender(getLayout(categoryFilterBarProps));
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('stock:ai-tech');
     expect(mockSetPreferences).not.toHaveBeenCalled();
   });
 
-  it('restores and persists the Android JS category selector', () => {
+  it('switches Android stock and top coin categories to native after capability detection', () => {
     jest.replaceProperty(platformEnv, 'isNativeIOS', false);
     jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
     const first = renderLayout(categoryFilterBarProps);
-
     expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
-    expect(mockCategorySelectorProps?.selectedCategoryId).toBe('ai-tech');
-    act(() => mockCategorySelectorProps?.onSelectCategory('consumer-tech'));
+    expect(first.getByRole('button', { pressed: true }).textContent).toBe(
+      'AI Tech',
+    );
+    reportPagerCapabilities(true);
+    expect(mockPagerProps?.onCollapsibleStateChanged).toBeUndefined();
+    expect(first.queryByTestId('legacy-categories')).toBeNull();
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('stock:ai-tech');
+    pressNativeCategory('stock:consumer-tech', 2);
     expect(mockNativeSelections.stocks).toBe('consumer-tech');
     first.unmount();
 
-    renderLayout(categoryFilterBarProps);
-    expect(mockCategorySelectorProps?.selectedCategoryId).toBe('consumer-tech');
+    const second = renderLayout(categoryFilterBarProps);
+    expect(second.getByRole('button', { pressed: true }).textContent).toBe(
+      'Consumer Tech',
+    );
+    reportPagerCapabilities(true);
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe(
+      'stock:consumer-tech',
+    );
+    pressNativeTab('Top coins');
+    expect(second.queryByTestId('legacy-categories')).toBeNull();
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('top-coins:defi');
+    pressNativeCategory('top-coins:chains', 1);
+    expect(mockNativeSelections.topCoins).toBe('chains');
     expect(mockNativeSelections.stocks).toBe('consumer-tech');
     expect(mockSelection.selectedTopCoinsCategory).toBe('defi');
   });
+
+  it('keeps both Android spot selectors usable when an older pager omits the capability', () => {
+    jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    const view = renderLayout(categoryFilterBarProps);
+    reportPagerCapabilities();
+    expect(mockPagerProps?.onCollapsibleStateChanged).toBeUndefined();
+    expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+    act(() => view.getByText('Consumer Tech').click());
+    expect(mockNativeSelections.stocks).toBe('consumer-tech');
+    pressNativeTab('Top coins');
+    expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+    act(() => view.getByText('L1/L2').click());
+    expect(mockNativeSelections.topCoins).toBe('chains');
+    expect(mockNativeSelections.stocks).toBe('consumer-tech');
+  });
+
+  it.each([true, false])(
+    'keeps one interactive Favorites and Perps row on legacy builds (iOS=%s)',
+    (isIOS) => {
+      jest.replaceProperty(platformEnv, 'isNativeIOS', isIOS);
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', !isIOS);
+      mockTabsLogic.selectedTabName = 'Favorites';
+      mockHasFavorites = true;
+      mockPerpsCategories = [
+        { tabId: 'hot', name: 'Hot' },
+        { tabId: 'crypto', name: 'Crypto' },
+      ];
+      const view = renderLayout(categoryFilterBarProps);
+      // Some shells never send diagnostics, others report no support.
+      if (isIOS) reportPagerCapabilities(false);
+      expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+      expect(view.getAllByTestId('legacy-categories')).toHaveLength(1);
+      act(() => view.getByText(ETranslations.global_perp).click());
+      expect(mockNativeSelections.watchlist).toBe('perps');
+      act(() => view.getByText(ETranslations.global_edit).click());
+      expect(mockOpenWatchlistEdit).toHaveBeenCalledTimes(1);
+      pressNativeTab('Perps');
+      act(() =>
+        mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 4 } }),
+      );
+      expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+      expect(view.getAllByTestId('legacy-categories')).toHaveLength(1);
+      expect(view.queryByText(ETranslations.global_edit)).toBeNull();
+      act(() => view.getByText('Crypto').click());
+      expect(mockPerpsListCategory).toBe('crypto');
+    },
+  );
+
+  it.each([true, false])(
+    'reserves exactly the editor hit area for nonempty native Favorites (iOS=%s)',
+    (isIOS) => {
+      jest.replaceProperty(platformEnv, 'isNativeIOS', isIOS);
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', !isIOS);
+      mockTabsLogic.selectedTabName = 'Favorites';
+      mockCacheReady = false;
+      const view = renderLayout(categoryFilterBarProps);
+      const rerender = () => view.rerender(getLayout(categoryFilterBarProps));
+      expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+      expect(view.queryByTestId('legacy-categories')).toBeNull();
+      mockHasFavorites = true;
+      rerender();
+      expect(view.getAllByTestId('legacy-categories')).toHaveLength(1);
+      expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+      reportPagerCapabilities(true);
+      expect(view.getAllByTestId('market-pager')).toHaveLength(1);
+      expect(view.queryByTestId('legacy-categories')).toBeNull();
+      expect(view.queryByRole('button')).toBeNull();
+      expect(mockPagerProps?.nativeSubHeader).toMatchObject({
+        selectedKey: 'watchlist:stocks',
+        items: [
+          { key: 'watchlist:all', title: ETranslations.global_all },
+          {
+            key: 'watchlist:spot',
+            title: ETranslations.prime_crypto_payment__label,
+          },
+          {
+            key: 'watchlist:stocks',
+            title: ETranslations.perps_token_selector_stocks,
+          },
+          {
+            key: 'watchlist:perps',
+            title: ETranslations.global_perp,
+            accessibilityLabel: ETranslations.global_perp,
+          },
+        ],
+        style: { trailingReservedWidth: 0 },
+      });
+      expect(mockNativeSelections.watchlist).toBe('stocks');
+      mockCacheReady = true;
+      rerender();
+      const edit = view.getByRole('button', {
+        name: ETranslations.global_edit,
+      });
+      expect(edit.style.width).toBe('44px');
+      expect(edit.style.height).toBe('44px');
+      expect(edit.getAttribute('data-hit-slop')).toBe('0');
+      expect(
+        mockPagerProps?.nativeSubHeader?.style?.trailingReservedWidth,
+      ).toBe(44);
+      pressNativeCategory('watchlist:perps', 2);
+      expect(mockNativeSelections.watchlist).toBe('stocks');
+      pressNativeCategory('watchlist:perps', 3);
+      expect(mockOpenWatchlistEdit).not.toHaveBeenCalled();
+      expect(mockNativeSelections.watchlist).toBe('perps');
+      expect(mockPreferences.watchlistFilter).toBe('perps');
+      act(() => edit.click());
+      expect(mockOpenWatchlistEdit).toHaveBeenCalledTimes(1);
+      mockCacheReady = false;
+      rerender();
+      expect(view.queryByRole('button')).toBeNull();
+      expect(
+        mockPagerProps?.nativeSubHeader?.style?.trailingReservedWidth,
+      ).toBe(0);
+      mockCacheReady = true;
+      act(() => mockOnEmptyStateChange(true));
+      expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+      expect(view.queryByRole('button')).toBeNull();
+      if (isIOS) expect(mockPagerProps?.stickyHeaderHeight).toBe(44);
+      pressNativeCategory('watchlist:all', 0);
+      act(() => mockOnEmptyStateChange(false));
+      expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe(
+        'watchlist:perps',
+      );
+      if (isIOS) expect(mockPagerProps?.stickyHeaderHeight).toBe(100);
+      pressNativeTab('Stocks');
+      if (isIOS)
+        act(() =>
+          mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 2 } }),
+        );
+      expect(view.queryByTestId('legacy-categories')).toBeNull();
+      expect(view.queryByRole('button')).toBeNull();
+      expect(mockPagerProps?.nativeSubHeader).toMatchObject({
+        selectedKey: 'stock:ai-tech',
+        style: { trailingReservedWidth: 0 },
+      });
+    },
+  );
+
+  it('ignores a delayed press on an identically named category after paging', () => {
+    renderLayout(categoryFilterBarProps);
+    pressNativeTab('Top coins');
+    // iOS owns the old header until the destination page is visible.
+    expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('stock:ai-tech');
+    act(() =>
+      mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 3 } }),
+    );
+    pressNativeCategory('stock:all', 0);
+    pressNativeCategory('top-coins:chains', -1);
+    pressNativeCategory('top-coins:chains', 1.5);
+    pressNativeCategory('top-coins:chains', 2);
+    expect(mockSetPreferences).not.toHaveBeenCalled();
+    expect(mockNativeSelections.topCoins).toBe('defi');
+    pressNativeCategory('top-coins:all', 0);
+    expect(mockNativeSelections.topCoins).toBe('all');
+  });
+
+  it.each([true, false])(
+    'tracks perps config changes and rejects stale positions (iOS=%s)',
+    (isIOS) => {
+      jest.replaceProperty(platformEnv, 'isNativeIOS', isIOS);
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', !isIOS);
+      mockTabsLogic.selectedTabName = 'Perps';
+      const view = renderLayout(categoryFilterBarProps);
+      expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+      const rerender = () => view.rerender(getLayout(categoryFilterBarProps));
+      reportPagerCapabilities(true);
+      const hot = { tabId: 'hot', name: 'Trending' };
+      const crypto = { tabId: 'crypto', name: 'Криптовалюта' };
+      mockPerpsCategories = [hot, crypto];
+      rerender();
+      expect(view.queryByTestId('legacy-categories')).toBeNull();
+      expect(mockPagerProps?.nativeSubHeader).toMatchObject({
+        selectedKey: 'perps:hot',
+        items: [
+          { key: 'perps:hot', title: 'Trending' },
+          {
+            key: 'perps:crypto',
+            title: crypto.name,
+            accessibilityLabel: crypto.name,
+            testID: 'market-native-perps-category-1',
+          },
+        ],
+        style: {
+          height: 56,
+          tabsHeight: 56,
+          itemSpacing: 8,
+          fontSize: 14,
+          selectedBackgroundColor: mockTheme.bgActive.val,
+        },
+      });
+      mockPerpsCategories = [crypto, hot];
+      rerender();
+      pressNativeCategory('perps:crypto', 1);
+      expect(mockSelectPerps).not.toHaveBeenCalled();
+      pressNativeCategory('perps:crypto', 0);
+      expect(mockSelectPerps).toHaveBeenCalledWith('crypto');
+      expect(mockPerpsListCategory).toBe('crypto');
+      expect(mockPagerProps?.nativeSubHeader?.selectedKey).toBe('perps:crypto');
+      mockPerpsCategories = [];
+      rerender();
+      pressNativeCategory('perps:hot', 1);
+      expect(mockPagerProps?.nativeSubHeader).toBeUndefined();
+      expect(mockSelectPerps).toHaveBeenCalledTimes(1);
+      expect(mockSetPreferences).not.toHaveBeenCalled();
+    },
+  );
 });
 
 it('keeps Market tabs opaque when native scroll edge support is available', () => {
