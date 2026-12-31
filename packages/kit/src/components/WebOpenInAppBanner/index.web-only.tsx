@@ -13,10 +13,13 @@ import {
 } from '@onekeyhq/components';
 import type { IStackProps } from '@onekeyhq/components';
 import Logo from '@onekeyhq/kit/assets/logo_round_decorated.png';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/settings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { getLoggerUtmParamsFromUrl } from '@onekeyhq/shared/src/logger/utmParams';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import type { IWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
 import {
   buildWebOpenInAppDeepLink,
   getWebOpenInAppUtmParams,
@@ -59,9 +62,10 @@ const isBannerPlatform =
 // Read once at startup, before client-side navigation drops the query.
 const landingUtmParams = getLoggerUtmParamsFromUrl(globalThis.location?.href);
 
-function buildCurrentPageDeepLink() {
+function buildCurrentPageDeepLink(attribution?: IWebOpenAttribution) {
   return buildWebOpenInAppDeepLink(globalThis.location.href, {
     landingUtmParams,
+    attribution,
   });
 }
 
@@ -107,8 +111,9 @@ function getBannerState() {
   return bannerState;
 }
 
-function handleOpen() {
-  defaultLogger.app.page.webOpenInAppBanner({ action: 'open' });
+function handleOpen(instanceId: string) {
+  const attribution = { web_instance_id: instanceId, click_id: generateUUID() };
+  defaultLogger.app.page.webOpenInAppBanner({ action: 'open', ...attribution });
   cancelFallback?.();
   cancelFallback = scheduleDeepLinkFallbackHint({
     onFallback: () => {
@@ -117,9 +122,33 @@ function handleOpen() {
       defaultLogger.app.page.webOpenInAppBanner({ action: 'openFailed' });
     },
   });
-  openAppViaDeepLink(buildCurrentPageDeepLink(), {
+  openAppViaDeepLink(buildCurrentPageDeepLink(attribution), {
     utmParams: getCurrentUtmParams(),
   });
+}
+
+// Safari owns the button. Link its document to the App without counting a tap.
+let smartBannerAttribution: IWebOpenAttribution | undefined;
+function syncSmartBanner(instanceId: string) {
+  if (
+    isIOSSafariBrowser() &&
+    !isWebOpenInAppBannerExcludedPath(getCurrentPathname())
+  ) {
+    const meta = globalThis.document.head.querySelector<HTMLMetaElement>(
+      'meta[name="apple-itunes-app"][content*="app-argument="]',
+    );
+    if (meta && smartBannerAttribution?.web_instance_id !== instanceId) {
+      smartBannerAttribution = {
+        click_id: meta.dataset.clickId || generateUUID(),
+        web_instance_id: instanceId,
+      };
+      defaultLogger.app.page.webOpenInAppBanner({
+        action: 'smartBannerReady',
+        ...smartBannerAttribution,
+      });
+    }
+  }
+  syncSmartAppBannerArgument(buildCurrentPageDeepLink(smartBannerAttribution));
 }
 
 function handleDownload() {
@@ -147,6 +176,7 @@ function handleDismiss() {
  */
 export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
   const intl = useIntl();
+  const [{ instanceId }] = useSettingsPersistAtom();
   const { md: isMobileLayout } = useMedia();
   const { isDismissed, isOpenFailed, pathname } = useSyncExternalStore(
     subscribeBannerState,
@@ -168,10 +198,21 @@ export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
     setTimeout(() => {
       setBannerState({ pathname: getCurrentPathname() });
       if (platformEnv.isWeb && !platformEnv.isWebEmbed) {
-        syncSmartAppBannerArgument(buildCurrentPageDeepLink());
+        syncSmartBanner(instanceId);
       }
     });
   });
+
+  useEffect(() => {
+    if (
+      isFloating &&
+      platformEnv.isWeb &&
+      !platformEnv.isWebEmbed &&
+      isIOSSafariBrowser()
+    ) {
+      syncSmartBanner(instanceId);
+    }
+  }, [instanceId, isFloating]);
 
   useEffect(() => {
     if (isVisible && !hasLoggedShow) {
@@ -220,7 +261,7 @@ export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
       size="small"
       variant="secondary"
       flexShrink={0}
-      onPress={handleOpen}
+      onPress={() => handleOpen(instanceId)}
       testID="web-open-in-app-banner-open"
     >
       {intl.formatMessage({ id: ETranslations.open_in_mobile_app })}

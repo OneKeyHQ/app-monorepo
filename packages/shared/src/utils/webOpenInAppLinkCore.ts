@@ -4,6 +4,31 @@
 
 export type IWebUtmParams = Record<string, string>;
 
+export type IWebOpenAttribution = {
+  click_id: string;
+  // Safari may consume the head meta before the Web settings are available.
+  web_instance_id?: string;
+};
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+export function getWebOpenAttribution(
+  clickId: unknown,
+  webInstanceId?: unknown,
+): IWebOpenAttribution | undefined {
+  if (typeof clickId !== 'string' || !UUID_PATTERN.test(clickId)) {
+    return undefined;
+  }
+  if (webInstanceId === undefined) {
+    return { click_id: clickId };
+  }
+  if (typeof webInstanceId !== 'string' || !UUID_PATTERN.test(webInstanceId)) {
+    return undefined;
+  }
+  return { click_id: clickId, web_instance_id: webInstanceId };
+}
+
 // Must match ONEKEY_APP_DEEP_LINK + EOneKeyDeepLinkPath.web_open.
 export const WEB_OPEN_IN_APP_DEEP_LINK = 'onekey-wallet://web_open';
 // The App drops deep links longer than this (see processDeepLinkUrl).
@@ -204,10 +229,19 @@ export function getWebOpenInAppTargetUrl(
 function buildLink(
   targetUrl: string | undefined,
   utmParams: IWebUtmParams,
+  attribution?: IWebOpenAttribution,
 ): string {
   const query: string[] = [];
   if (targetUrl) {
     query.push(`url=${encodeURIComponent(targetUrl)}`);
+  }
+  if (attribution) {
+    query.push(`click_id=${encodeURIComponent(attribution.click_id)}`);
+    if (attribution.web_instance_id) {
+      query.push(
+        `web_instance_id=${encodeURIComponent(attribution.web_instance_id)}`,
+      );
+    }
   }
   Object.keys(utmParams).forEach((key) => {
     query.push(`${key}=${encodeURIComponent(utmParams[key])}`);
@@ -231,7 +265,9 @@ export function buildWebOpenInAppDeepLink(
   pageUrl: string,
   {
     landingUtmParams,
+    attribution,
   }: {
+    attribution?: IWebOpenAttribution;
     /** UTM of the landing page; see getWebOpenInAppUtmParams. */
     landingUtmParams?: IWebUtmParams;
   } = {},
@@ -247,6 +283,7 @@ export function buildWebOpenInAppDeepLink(
     const link = buildLink(
       getWebOpenInAppTargetUrl(pageUrl, candidate),
       candidate,
+      attribution,
     );
     if (link.length <= WEB_OPEN_IN_APP_MAX_LINK_LENGTH) {
       return link;

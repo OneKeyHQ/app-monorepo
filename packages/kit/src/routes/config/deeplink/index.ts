@@ -26,6 +26,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { getLoggerUtmParamsFromUrl } from '@onekeyhq/shared/src/logger/utmParams';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EAppUpdateRoutes,
@@ -44,6 +45,7 @@ import { parseMarketWidgetLinkUrl } from '@onekeyhq/shared/src/utils/marketWidge
 import { dismissNativeInAppBrowser } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { buildSwapTabNavigationParams } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { getWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
@@ -503,8 +505,24 @@ function parseWebOpenTarget(
   }
 }
 
-async function processWebOpenDeepLink(parsedUrl: Linking.ParsedURL) {
+async function processWebOpenDeepLink({
+  url,
+  parsedUrl,
+}: IProcessDeepLinkParams) {
   const target = parseWebOpenTarget(parsedUrl);
+  const { queryParams } = parsedUrl;
+  // A launch-only link has no target. Reject invalid wrapped pages for attribution.
+  const attribution = getWebOpenAttribution(
+    queryParams?.click_id,
+    queryParams?.web_instance_id,
+  );
+  if (attribution && (target || queryParams?.url === undefined)) {
+    // UTM snapshots are de-duplicated separately. Each handoff needs its own event.
+    defaultLogger.app.router.webToAppOpened({
+      ...getLoggerUtmParamsFromUrl(url),
+      ...attribution,
+    });
+  }
   if (target) {
     await processOneKeyAppUniversalLink(target);
   }
@@ -821,7 +839,7 @@ const processDeepLinkUrl = memoizee(
         return;
       }
       if (getOneKeyDeepLinkPath(parsedUrl) === EOneKeyDeepLinkPath.web_open) {
-        await processWebOpenDeepLink(parsedUrl);
+        await processWebOpenDeepLink({ url, parsedUrl });
         return;
       }
       if (await processOneKeyAppUniversalLink({ url, parsedUrl })) {

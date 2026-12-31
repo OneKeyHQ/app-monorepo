@@ -151,10 +151,17 @@
               return;
             }
             try {
+              // Safari can read the link before Web has loaded its instance ID.
+              // Keep one join key per document, even if Safari caches this URL.
+              var clickId = globalThis.crypto && globalThis.crypto.randomUUID
+                ? globalThis.crypto.randomUUID()
+                : undefined;
+              if (clickId) meta.dataset.clickId = clickId;
               meta.content =
                 'app-id=1609559473, app-argument=' +
                 globalThis.__onekeyWebOpenInAppLink.buildWebOpenInAppDeepLink(
-                  location.href
+                  location.href,
+                  { attribution: clickId ? { click_id: clickId } : undefined }
                 );
             } catch (error) {
               meta.content = 'app-id=1609559473';

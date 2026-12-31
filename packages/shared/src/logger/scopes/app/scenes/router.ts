@@ -1,3 +1,5 @@
+import type { IWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
+
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
@@ -45,6 +47,11 @@ export class RouterScene extends BaseScene {
   @LogToLocal()
   public pageMounted(pageName: string) {
     return { pageName };
+  }
+
+  @LogToServer()
+  public webToAppOpened(params: IWebOpenAttribution & ILoggerUtmParams) {
+    return params;
   }
 
   @LogToServer()

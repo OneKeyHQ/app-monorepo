@@ -1,4 +1,5 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
 import type { ENotificationPushTopicTypes } from '@onekeyhq/shared/types/notification';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -31,10 +32,11 @@ export class PageScene extends BaseScene {
    * so the page's utm_* params come along without being repeated here.
    */
   @LogToServer()
-  @LogToLocal()
-  public webOpenInAppBanner(params: {
-    action: 'show' | 'open' | 'openFailed' | 'download' | 'dismiss';
-  }) {
+  public webOpenInAppBanner(
+    params:
+      | { action: 'show' | 'openFailed' | 'download' | 'dismiss' }
+      | ({ action: 'open' | 'smartBannerReady' } & IWebOpenAttribution),
+  ) {
     return params;
   }
 

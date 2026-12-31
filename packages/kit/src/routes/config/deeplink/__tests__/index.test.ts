@@ -1200,6 +1200,11 @@ describe('web_open deep link (web open-in-App entries)', () => {
   const navigate = jest.fn();
   const switchTabAsync = jest.fn(async () => {});
   const originalRootAppNavigation = appGlobals.$rootAppNavigation;
+  const attribution = {
+    web_instance_id: 'ebd03a38-1888-492b-8027-9e6c4994d74e',
+    click_id: '4275114e-e6af-47b2-b379-a6d63d1a3414',
+  };
+  let openedSpy: jest.SpyInstance;
   let utmReportSpy: jest.SpyInstance;
 
   beforeEach(() => {
@@ -1212,15 +1217,72 @@ describe('web_open deep link (web open-in-App entries)', () => {
       perpConfigCommon: {},
       perpConfigLoaded: true,
     });
+    openedSpy = jest
+      .spyOn(defaultLogger.app.router, 'webToAppOpened')
+      .mockImplementation((params) => params);
     utmReportSpy = jest
       .spyOn(defaultLogger.app.router, 'utmParamsCaptured')
       .mockImplementation((params) => params);
   });
 
   afterEach(() => {
+    openedSpy.mockRestore();
     utmReportSpy.mockRestore();
     appGlobals.$rootAppNavigation = originalRootAppNavigation;
   });
+
+  it('reports separate opens for the same campaign, independently of UTM deduplication', async () => {
+    const next = {
+      ...attribution,
+      click_id: 'bb9a2568-e260-4176-8c14-2314fc91e776',
+    };
+    for (const ids of [attribution, next]) {
+      const url = buildWebOpenInAppDeepLink(
+        'https://app.onekey.so/market?utm_source=repeat_open',
+        { attribution: ids },
+      );
+      expect(isSupportedColdStartDeepLinkUrl(url)).toBe(true);
+      handleDeepLinkUrl({ url });
+      await flushAsyncTasks();
+      expect(openedSpy).toHaveBeenLastCalledWith({
+        ...ids,
+        utm_source: 'repeat_open',
+      });
+    }
+    expect(openedSpy).toHaveBeenCalledTimes(2);
+    expect(utmReportSpy).toHaveBeenCalledTimes(1);
+    expect(utmReportSpy).toHaveBeenCalledWith({ utm_source: 'repeat_open' });
+  });
+
+  it.each([attribution, { click_id: attribution.click_id }])(
+    'links a launch without a destination or UTM, including early Safari links',
+    async (ids) => {
+      const url = buildWebOpenInAppDeepLink('https://app.onekey.so/', {
+        attribution: ids,
+      });
+      handleDeepLinkUrl({ url });
+      await flushAsyncTasks();
+      expect(openedSpy).toHaveBeenCalledWith(ids);
+      expect(utmReportSpy).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'click_id=bad',
+    `web_instance_id=${attribution.web_instance_id}`,
+    `click_id=${attribution.click_id}&web_instance_id=bad`,
+  ])(
+    'ignores invalid attribution without blocking routing: %s',
+    async (query) => {
+      handleDeepLinkUrl({
+        url: `${buildWebOpenInAppDeepLink('https://app.onekey.so/perps')}&${query}`,
+      });
+      await flushAsyncTasks();
+      expect(openedSpy).not.toHaveBeenCalled();
+      expect(switchTabAsync).toHaveBeenCalledWith(ETabRoutes.Perp);
+    },
+  );
 
   it('reports the page UTM and opens the matching native page', async () => {
     const url = buildWebOpenInAppDeepLink(
@@ -1233,6 +1295,7 @@ describe('web_open deep link (web open-in-App entries)', () => {
     handleDeepLinkUrl({ url });
     await flushAsyncTasks();
 
+    expect(openedSpy).not.toHaveBeenCalled();
     expect(utmReportSpy).toHaveBeenCalledWith({
       utm_source: 'x_web_open',
       utm_campaign: 'c1',
@@ -1307,12 +1370,13 @@ describe('web_open deep link (web open-in-App entries)', () => {
     'https://app.onekey.so/clip/market?network=evm--56&address=0x1',
     'not-a-url',
   ])('ignores a web_open page outside the web app: %s', async (pageUrl) => {
-    const url = `onekey-wallet://web_open?url=${encodeURIComponent(pageUrl)}`;
+    const url = `onekey-wallet://web_open?url=${encodeURIComponent(pageUrl)}&click_id=${attribution.click_id}`;
     handleDeepLinkUrl({ url });
     await flushAsyncTasks();
 
     expect(navigate).not.toHaveBeenCalled();
     expect(switchTabAsync).not.toHaveBeenCalled();
+    expect(openedSpy).not.toHaveBeenCalled();
     expect(reportInstallAttribution).not.toHaveBeenCalled();
     expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
   });

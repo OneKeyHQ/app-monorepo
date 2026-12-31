@@ -94,6 +94,24 @@ describe('buildWebOpenInAppDeepLink', () => {
     );
   });
 
+  it('only uses supplied IDs on the outer link, even when UTM needs trimming', () => {
+    const attribution = {
+      web_instance_id: 'ebd03a38-1888-492b-8027-9e6c4994d74e',
+      click_id: '4275114e-e6af-47b2-b379-a6d63d1a3414',
+    };
+    const long = '中'.repeat(128);
+    const page = `https://app.onekey.so/market?web_instance_id=spoof&click_id=spoof&utm_source=tg&utm_a=${long}&utm_b=${long}&utm_c=${long}&utm_d=${long}`;
+    const link = buildWebOpenInAppDeepLink(page, { attribution });
+    expect(link.length).toBeLessThanOrEqual(WEB_OPEN_IN_APP_MAX_LINK_LENGTH);
+    expect(Object.fromEntries(new URL(link).searchParams)).toEqual({
+      ...attribution,
+      url: 'https://app.onekey.so/market',
+      utm_source: 'tg',
+    });
+    expect(buildWebOpenInAppDeepLink(page)).not.toContain('spoof');
+    expect(getUtmParamsFromUrl(link)).toEqual({ utm_source: 'tg' });
+  });
+
   it('trims UTM tier by tier and keeps the target page when too long', () => {
     const long = '中'.repeat(128);
     const query = [
