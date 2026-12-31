@@ -1,6 +1,8 @@
 import BigNumber from 'bignumber.js';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { convertFiatStrictToDisplayCurrency } from '@onekeyhq/shared/src/utils/portfolioPayload';
+import type { ICurrencyItem } from '@onekeyhq/shared/types/currency';
 import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 import type { IHostSecurity } from '@onekeyhq/shared/types/discovery';
 
@@ -59,6 +61,30 @@ export function normalizeNativePrice(
     return undefined;
   }
   return priceBn.toFixed();
+}
+
+// That price in the currency the app shows. The wallet API quotes it in the
+// currency it names, which can be another one; without a rate for it there is
+// no fiat line, rather than one under the wrong currency's sign.
+export function getNativePriceInDisplayCurrency({
+  price,
+  priceCurrency,
+  displayCurrency,
+  currencyMap,
+}: {
+  price: number | string | undefined;
+  priceCurrency: string | undefined;
+  displayCurrency: string;
+  currencyMap: Record<string, ICurrencyItem>;
+}): string | undefined {
+  return (
+    convertFiatStrictToDisplayCurrency({
+      currencyMap,
+      sourceCurrency: priceCurrency,
+      targetCurrency: displayCurrency,
+      value: normalizeNativePrice(price),
+    }).value ?? undefined
+  );
 }
 
 // Single decision table for whether ANY signing exit (Sign all, per-row
